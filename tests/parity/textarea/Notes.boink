@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+
+Row : { id : Str, text : Str }
+
+Model : { note : Str, open : Bool, rows : List(Row) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { note: "hello\nworld", open: Bool.False, rows: [{ id: "a", text: "one" }] }
+</script>
+
+<main>
+	<style>textarea { display: block; width: 200px; height: 60px; }</style>
+	<textarea id="note" bind:value={note}></textarea>
+	<p id="text">{note}</p>
+	<button id="open" onclick={|_| open = Bool.True}>open</button>
+	<button id="add" onclick={|_| rows = rows.append({ id: "b", text: "two" })}>add</button>
+	<button id="reset" onclick={|_| note = "reset"}>reset</button>
+	{#if open}<textarea id="late" bind:value={note}></textarea>{/if}
+	{#each rows as row (row.id)}<textarea id={"row-${row.id}"} bind:value={row.text}></textarea>{/each}
+</main>

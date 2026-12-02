@@ -107,21 +107,14 @@ pub fn is_file_input(k: usize, n: blitz_dom::NodeId) -> bool {
     win(k).is_some_and(|v| router::is_file_input(&v.doc, n))
 }
 
-/// The file input at the client point (`x`, `y`) of window `k` (a drop's target): the
-/// element hit there, or its nearest ancestor, that is `<input type=file>`.
+/// The file input that takes a drop at the client point (`x`, `y`) of window `k`.
 pub fn file_input_at(k: usize, x: f32, y: f32) -> Option<blitz_dom::NodeId> {
     view::flush();
     let v = win(k)?;
     v.resolve();
     let s = v.doc.viewport_scroll();
-    let mut at = v.doc.hit(x + s.x as f32, y + s.y as f32).map(|h| h.node_id);
-    while let Some(n) = at {
-        if router::is_file_input(&v.doc, n) {
-            return Some(n);
-        }
-        at = v.doc.get_node(n).and_then(|x| x.parent);
-    }
-    None
+    let hit = v.doc.hit(x + s.x as f32, y + s.y as f32).map(|h| h.node_id);
+    crate::fileinput::drop_target(&v.doc, hit?)
 }
 
 /// An event at element `n` of window `k` that the host makes itself (a picked file's
@@ -155,6 +148,17 @@ pub fn element_event(k: usize, n: blitz_dom::NodeId, event: &str, data: &str) ->
     out
 }
 
+/// The file input `n` of window `k` gets the picked files of `lines` (a handle's line each:
+/// `ID\tSIZE\tMIME\tNAME`): it shows them, and its `change` gets the first one's line ("" when
+/// there is none), as the web's file input.
+pub fn picked(k: usize, n: blitz_dom::NodeId, lines: &[String]) -> Vec<Pending> {
+    view::flush();
+    if let Some(v) = win(k) {
+        v.set_files(n, lines);
+    }
+    element_event(k, n, "change", lines.first().map_or("", String::as_str))
+}
+
 /// The picks whose file chooser ended (`store::take_picks`): the file input's `change` with
 /// the new handle's line (`ID\tSIZE\tMIME\tNAME`), as the web's file input. A line per event
 /// in `log`. True when one ran.
@@ -165,7 +169,8 @@ pub fn run_picks(log: &mut Vec<String>) -> bool {
             log.push("  picked file: its file input is gone".to_string());
             continue;
         }
-        let p = element_event(k, n, "change", &data);
+        let lines: Vec<String> = Some(data).filter(|d| !d.is_empty()).into_iter().collect();
+        let p = picked(k, n, &lines);
         run(k, p, log);
         ran = true;
     }
@@ -177,11 +182,11 @@ pub fn run_picks(log: &mut Vec<String>) -> bool {
 /// its `change` gets the handle's line, as a drop on the web's file input picks the file
 /// (docs/BOINK_SPECS.md 6.17).
 pub fn drop_files(k: usize, n: blitz_dom::NodeId, paths: &[String], log: &mut Vec<String>) {
-    let line = paths.first().and_then(|p| crate::store::add_path(p)).unwrap_or_default();
+    let lines: Vec<String> = paths.first().and_then(|p| crate::store::add_path(p)).into_iter().collect();
     let p = element_event(k, n, "drop", "");
     run(k, p, log);
     if is_file_input(k, n) {
-        let p = element_event(k, n, "change", &line);
+        let p = picked(k, n, &lines);
         run(k, p, log);
     }
 }

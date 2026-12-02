@@ -177,7 +177,7 @@
 #                      saves its model on SIGTERM, the next run opens with it, a field rename
 #                      starts fresh with the notice (scripts/blitz.sh keep_window);
 #                      hidden display, skipped as blitz-window
-#   blitz-a11y         scripts/blitz.sh a11y: counter, todos, widgets, titles and windows read
+#   blitz-a11y         scripts/blitz.sh a11y: counter, todos, widgets, titles, files and windows read
 #                      and acted on over AT-SPI (tests/blitz/a11y) in a private D-Bus session
 #                      (the user's session and settings untouched); on the hidden display,
 #                      the test sets the X input focus on the app's window itself (Xvfb has

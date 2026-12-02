@@ -6,7 +6,7 @@ docs/gpu/blitz-design.md 9.2). Reuses the helpers of tests/dvui/a11y/atspi.py.
 
 BIN_DIR holds the apps, built against the Blitz platform: counter
 (examples/blitz/counter.roc), todos (examples/blitz/todos.roc), widgets
-(examples/widgets/blitz.roc), titles (titles.roc, here) and windows
+(examples/widgets/blitz.roc), titles and files (titles.roc, files.roc, here) and windows
 (examples/blitz/windows.roc). Each app runs in a real window on this display
 (self-closing: `--boink-exit-after`, and killed at the end of its check), and the script reads its accessible tree from the AT-SPI bus:
 roles, names, states, values and text, then acts through AT-SPI (Action `click`,
@@ -156,9 +156,9 @@ def doc_text(nodes):
 
 
 class App:
-    def __init__(self, exe, args, log):
+    def __init__(self, exe, args, log, **extra):
         self.log = open(log, "w")
-        env = dict(os.environ, BOINK_QUIET_ASSETS="1")
+        env = dict(os.environ, BOINK_QUIET_ASSETS="1", **extra)
         # Self-closing: at most 40 s after the first frame, whatever happens here.
         self.proc = subprocess.Popen([exe, *args, "--boink-exit-after", "40000"], cwd="/", env=env, stdout=self.log, stderr=subprocess.STDOUT)
         self.app = A.find_app(self.proc.pid, 15)
@@ -404,6 +404,41 @@ def check_titles(bin_dir, tmp):
         a.close()
 
 
+def check_files(bin_dir, tmp):
+    """File inputs (DF7): a push button named by its label, else "Choose file", described by its
+    file; a press opens the file chooser, here the answer of BOINK_CHOOSER (no dialog). A
+    disabled one takes no press."""
+    path = os.path.join(tmp, "hello.txt")
+    with open(path, "w") as f:
+        f.write("hello")
+    a = App(os.path.join(bin_dir, "files"), [], os.path.join(tmp, "files.log"), BOINK_CHOOSER=path)
+    try:
+        if a.app is None:
+            return fail("files: not on the AT-SPI bus in 15 s")
+        nodes, _ = until(a.app, lambda ns: find(ns, "push button", "Choose file") is not None)
+        if SHOW:
+            A.dump(nodes)
+        COUNTS["files"] = len(nodes)
+        files = {n: acc for n in ("Choose file", "Resume", "Locked") if (acc := need(nodes, "push button", n, "files: ")) is not None}
+        for n, acc in files.items():
+            if acc.get_description() != "No file chosen":
+                fail(f"files: {n}: description {acc.get_description()!r}, want 'No file chosen'")
+            locked = n == "Locked"
+            if has_state(acc, "focusable") == locked or has_state(acc, "enabled") == locked:
+                fail(f"files: {n}: {sorted(A.states(acc))}, want {'neither' if locked else 'both'} focusable and enabled")
+            actions = [Atspi.Action.get_action_name(acc, i) for i in range(Atspi.Action.get_n_actions(acc))] if acc.get_action_iface() else []
+            if ("click" in actions) == locked:
+                fail(f"files: {n}: actions {actions}, want {'no click' if locked else 'click'}")
+        if "Choose file" in files:
+            A.press(files["Choose file"], FAILS, "Choose file")
+            nodes, ok = until(a.app, lambda ns: find(ns, "push button", "Choose file").get_description() == "hello.txt" and "picked hello.txt" in doc_text(ns))
+            if not ok:
+                got = find(nodes, "push button", "Choose file")
+                fail(f"files: pressing Choose file: description {got and got.get_description()!r}, document text {doc_text(nodes)!r}; want 'hello.txt' and 'picked hello.txt'")
+    finally:
+        a.close()
+
+
 def check_windows(bin_dir, tmp):
     a = App(os.path.join(bin_dir, "windows"), ["prefs", "bare"], os.path.join(tmp, "windows.log"))
     try:
@@ -462,7 +497,7 @@ def main():
     Atspi.init()
     tmp = os.path.join(os.environ.get("TMPDIR", "/nonexistent"), "a11y-blitz")
     os.makedirs(tmp, exist_ok=True)
-    for check in (check_counter, check_todos, check_widgets, check_titles, check_windows):
+    for check in (check_counter, check_todos, check_widgets, check_titles, check_files, check_windows):
         check(bin_dir, tmp)
     if FAILS:
         print(f"[a11y] {len(FAILS)} failure(s); app logs in {tmp}")
@@ -473,7 +508,7 @@ def main():
         + "; roles, names, states (focusable, checkable/checked, selectable/selected, modal, editable, expandable/expanded),"
         " no unknown objects, sort attributes, the active descendant (focused, active-descendant-changed), values (slider, separator),"
         " text; click on buttons, check box, column header, combobox, option; SetTextContents on an entry;"
-        " SetCurrentValue on a slider; window names that follow their titles; three windows as frames, one closed and the app quit over AT-SPI"
+        " SetCurrentValue on a slider; window names that follow their titles; file inputs named, described by their file, pressed (BOINK_CHOOSER); three windows as frames, one closed and the app quit over AT-SPI"
         + "".join(f"; skipped (not passed): {m}" for m in SKIPS)
     )
     return 0

@@ -577,7 +577,11 @@ Present in Blitz [source: `DomEventData`]: pointer*, mouse*, touch*, `click`, `d
 `input` (text, password, checkbox, radio, file), `textarea`, `button`, `label`, `details`, forms;
 focus with Tab (`focus_next_node`); `overflow: auto/scroll` scrolling with wheel and drag; overlay
 scrollbars behind `blitz-paint/scrollbars`. Props (`Html.prop_of("value")`, `checked`) map to
-`set_attribute` plus the text-input value update Blitz does for `value` [source: `mutator.rs`, "Update text input value"].
+`set_attribute` plus the text-input value update Blitz does for `value` [source: `mutator.rs`, "Update text input value"];
+the `value` of a `textarea` with no editor yet makes its editor (`blitzview.rs` `textarea_editor`), as
+Blitz would make it from the element's text. A file input is a button "Choose file" and the chosen
+file's name or the number of files, as generated content of the host's UA sheet
+(`platforms/blitz/host/src/fileinput.rs`); to AT-SPI a push button described by that text (`a11y.rs`).
 
 ### 8.3 Components we write (Roc + CSS, in a `packages/html` companion `packages/ui`)
 

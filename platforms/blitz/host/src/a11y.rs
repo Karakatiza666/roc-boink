@@ -195,7 +195,8 @@ pub fn update_tree(view: &mut BlitzView, retitled: bool) -> Option<TreeUpdate> {
 }
 
 /// What the host adds to Blitz's nodes: the window named by its title, the Click action on
-/// every node with a `click` handler, SetValue on text fields.
+/// every node with a `click` handler, SetValue on text fields, and a file input as a button
+/// (`file_input`).
 fn complete(view: &BlitzView, t: &mut TreeUpdate) {
     let title = view.shell.title();
     for (id, node) in t.nodes.iter_mut() {
@@ -210,10 +211,34 @@ fn complete(view: &BlitzView, t: &mut TreeUpdate) {
         if clickable && !node.is_disabled() && !node.supports_action(Action::Click) {
             node.add_action(Action::Click);
         }
+        if crate::router::is_file_input(&view.doc, n) {
+            file_input(view, n, node);
+        }
         let text_field = view.doc.get_node(n).and_then(|d| d.element_data()).is_some_and(|e| e.text_input_data().is_some() && e.attr(blitz_dom::local_name!("readonly")).is_none());
         if text_field && !node.is_disabled() {
             node.add_action(Action::SetValue);
         }
+    }
+}
+
+/// A file input is a button (Blitz has no role for it: a text field) that opens the file
+/// chooser, named by its label, its `title` or, with neither, "Choose file" (HTML-AAM). The text
+/// it shows after the button is its value and, when the app gives it no description, its
+/// description (AT-SPI has no value of a button).
+fn file_input(view: &BlitzView, n: NodeId, node: &mut accesskit::Node) {
+    if view.attr(n, "role").is_none() {
+        node.set_role(accesskit::Role::Button);
+        if !node.is_disabled() {
+            node.add_action(Action::Click);
+        }
+    }
+    if node.label().is_none_or(|l| l.trim().is_empty()) {
+        node.set_label(crate::fileinput::BUTTON);
+    }
+    let files = view.files_text(n);
+    node.set_value(files);
+    if node.description().is_none() && node.described_by().is_empty() {
+        node.set_description(files);
     }
 }
 
@@ -360,6 +385,42 @@ mod tests {
         let n = name(u.frame(v, false));
         v.doc.clear_changes();
         n
+    }
+
+    /// DF7: a file input is a button with a name; its files are its description and value, and
+    /// a pick sends its node.
+    #[test]
+    fn a_file_input_is_a_button_with_a_name() {
+        let mut b = Blitz::new(400, 300, 1.0, Fonts::Bundled);
+        let html = "<input type=\"file\"><input type=\"file\" aria-label=\"Photo\" aria-description=\"PNG only\"><label for=\"f\">Resume</label><input id=\"f\" type=\"file\" disabled><input type=\"file\" title=\"Pick\" role=\"link\">";
+        b.apply_all(&[
+            Op::Template { id: 0, html: html.into(), refs: vec![vec![0], vec![1], vec![3], vec![4]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+        ]);
+        let node = |b: &Blitz, t: &TreeUpdate, h: u32| {
+            let id = AkId(b.node_of(h).unwrap().1.as_u64());
+            t.nodes.iter().find(|(i, _)| *i == id).map(|(_, n)| n.clone())
+        };
+        let mut u = Updates::default();
+        b.main().resolve();
+        let t = u.whole(b.main()).unwrap();
+        let of = |h| {
+            let n = node(&b, &t, h).unwrap();
+            (n.role(), n.label().unwrap_or("").to_string(), n.description().unwrap_or("").to_string(), n.value().unwrap_or("").to_string(), n.supports_action(Action::Click))
+        };
+        let s = String::from;
+        use accesskit::Role::{Button, Link};
+        assert_eq!(of(0), (Button, s("Choose file"), s("No file chosen"), s("No file chosen"), true));
+        assert_eq!(of(1), (Button, s("Photo"), s("PNG only"), s("No file chosen"), true));
+        assert_eq!(of(2), (Button, s("Resume"), s("No file chosen"), s("No file chosen"), false), "disabled");
+        assert_eq!(of(3), (Link, s("Pick"), s("No file chosen"), s("No file chosen"), true), "the app's role");
+        b.main().doc.clear_changes();
+        let (_, n) = b.node_of(0).unwrap();
+        // No layout between: the pick itself marks the node, whatever it lays out.
+        b.main().set_files(n, &["1\t5\ttext/plain\thello.txt".to_string()]);
+        let t = u.frame(b.main(), false).expect("the pick is sent");
+        let n = node(&b, &t, 0).expect("the input is sent");
+        assert_eq!((n.label(), n.description(), n.value()), (Some("Choose file"), Some("hello.txt"), Some("hello.txt")));
     }
 
     fn title(b: &mut Blitz, h: u32, t: &str) {

@@ -1021,7 +1021,7 @@ impl Spec {
                     ui::run(k, p, &mut self.r.log);
                 }
                 if ui::is_file_input(k, n) {
-                    let p = ui::element_event(k, n, "change", lines.first().map_or("", String::as_str));
+                    let p = ui::picked(k, n, &lines);
                     ui::run(k, p, &mut self.r.log);
                 }
                 self.r.settle();

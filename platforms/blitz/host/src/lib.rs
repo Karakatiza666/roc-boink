@@ -57,6 +57,8 @@ pub mod blitzview;
 pub mod completion;
 pub mod dev;
 pub mod engine;
+/// What `<input type=file>` shows (DF7).
+pub mod fileinput;
 pub mod fonts;
 pub mod fragment;
 pub mod goldens;

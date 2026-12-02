@@ -78,7 +78,9 @@ pub fn enter_spec_mode() {
 /// A host mutant of the spec gate is on (`BOINK_SPEC_MUTANT=NAME`, scripts/spec-driver.sh):
 /// `set-noop` (71 writes nothing), `reload-keeps-engine` (`reload` drops the handles only),
 /// `files-no-handle` (`files` and `drop` send the lines but keep no handle),
-/// `save-unrecorded` (82 records nothing), `digest-sha1` (81's SHA-256 is SHA-1).
+/// `save-unrecorded` (82 records nothing), `digest-sha1` (81's SHA-256 is SHA-1),
+/// `files-unshown` (a file input does not show its files), `textarea-from-content` (a bound
+/// textarea's editor is made from the text in it).
 #[cfg(feature = "spec")]
 pub fn mutant(name: &str) -> bool {
     static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();

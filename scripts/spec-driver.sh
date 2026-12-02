@@ -513,6 +513,11 @@ if [ $mutant = 1 ]; then
 		# key subscription does not prevent Enter's default.
 		kill_host_mutant tests/blitz/links/enter.scm links-any-scheme "Enter on a link that opens any scheme" '^fail [0-9]* host "expect" "opened" #' "at the first refused link" || exit 1
 		kill_mutant tests/blitz/links/enter.scm 'Html.keyboard("keydown", ["Enter"], True,' 'Html.keyboard("keydown", ["Enter"], False,' "a key subscription that does not prevent Enter" '^fail [0-9]* expect-text css "#clicks" ' "at the prevented Enter" || exit 1
+		# DF7: a file input that does not show its files (host/src/blitzview.rs `set_files`),
+		# killed by the golden after the picks. DF2: a bound textarea whose editor Blitz makes
+		# from the text in it (`textarea_editor`): empty at its first layout.
+		kill_host_mutant tests/blitz/specs/file_input.scm files-unshown "a file input that does not show its files" '^fail 11 host "expect" "pixels" ' "at the golden after the picks" || exit 1
+		kill_host_mutant tests/parity/specs/textarea_mount.scm textarea-from-content "a textarea's editor made from its content" '^fail 2 expect-value ' "at the first value" || exit 1
 		# XS1d: the Blitz prototypes parsed by html5ever again (host/src/blitzview.rs
 		# `parser_prototype`): the misplaced-markup spec's first mount moves nodes, and the
 		# checked ref walk ends the app with the fatal error that names the template.

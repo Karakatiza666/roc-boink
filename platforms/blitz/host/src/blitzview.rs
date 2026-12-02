@@ -39,6 +39,9 @@
 //! - PROP `value` on a text input keeps the editor (its caret and an IME composition in
 //!   progress) when the value is already the editor's committed text, as `runtime.js` only
 //!   sets the property when it differs.
+//! - PROP `value` on a `<textarea>` with no editor makes its editor with that text. Blitz makes
+//!   a textarea's editor at its first layout, from the text in it, which a bound textarea has
+//!   not (the engine writes the `value` attribute; the DOM's `value` is not a child).
 //! - BOOL `checked` also sets the checkbox state (Blitz parses only "true"/"false").
 //! - REMOVE drops the nodes (the engine never reinserts a removed block: its handles go
 //!   back to the template's free list) and forgets their listeners.
@@ -111,6 +114,7 @@ use crate::fonts::Fonts;
 use crate::motion::{Side, Spec};
 use crate::shell::{AssetNet, BASE_URL, HostShell};
 use crate::fragment::{self, AttrName, Ns, Sink};
+use blitz_dom::node::{SpecialElementData, TextInputData};
 use blitz_dom::{AnimationPlayState, BaseDocument, DocumentConfig, DocumentMutator, LocalName, Namespace, Node, NodeData, NodeId, Prefix, QualName, UserAgentStylesheet, local_name, ns};
 use blitz_html::HtmlDocument;
 use blitz_traits::shell::{ColorScheme, Viewport};
@@ -129,10 +133,8 @@ pub const NOTICE_ID: &str = "boink-dev-notice";
 /// and keeps its input; one below the error overlay's z-index.
 const NOTICE_CSS: &str = "position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 2147483646; pointer-events: none; margin: 0; padding: 8px 12px; border-radius: 6px; background: #27272a; color: #fafafa; border-left: 4px solid #fbbf24; font-family: sans-serif; font-size: 13px; line-height: 1.4; text-align: left; white-space: pre-wrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);";
 
-/// The host's additions to Blitz's user-agent sheet. A file input: Blitz without its cargo
-/// feature `file-input` (which blocks the main thread in a modal dialog) gives it no content,
-/// so the host gives it a box a click can reach (the click opens the file chooser, `store.rs`).
-const HOST_UA_CSS: &str = "boink-window { display: block; }\ninput[type=\"file\"] { min-width: 10em; min-height: 1.4em; border: 1px solid #767676; border-radius: 3px; background-color: #efefef; }\n";
+/// The host's additions to Blitz's user-agent sheet (with `fileinput::UA_CSS`).
+const HOST_UA_CSS: &str = "boink-window { display: block; }\n";
 
 /// The size of a secondary window that names none (logical px).
 pub const DEFAULT_CHILD_SIZE: (f64, f64) = (480.0, 360.0);
@@ -593,6 +595,8 @@ pub struct BlitzView {
     pub shell: Arc<HostShell>,
     pub body: NodeId,
     pub listeners: HashMap<NodeId, Vec<Listener>>,
+    /// The file inputs with chosen files -> the text they show (`fileinput.rs`).
+    files: HashMap<NodeId, String>,
     /// (Template id, namespace) -> the prototype built in this document (detached).
     protos: HashMap<(u32, Ns), Proto>,
     /// This window's `boink-window` element: (the window whose document holds it, node).
@@ -657,7 +661,7 @@ pub fn config(shell: &Arc<HostShell>, w: u32, h: u32, scale: f32, fonts: Fonts) 
         font_ctx: Some(crate::fonts::context(fonts)),
         viewport: Some(Viewport { reduced_motion: crate::anim::reduced_motion(), ..Viewport::new((w as f32 * scale) as u32, (h as f32 * scale) as u32, scale, ColorScheme::Light) }),
         base_url: Some(BASE_URL.into()),
-        ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(HOST_UA_CSS)],
+        ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(HOST_UA_CSS), UserAgentStylesheet::parse(crate::fileinput::UA_CSS)],
         net_provider: Some(Arc::new(AssetNet)),
         shell_provider: Some(shell.clone()),
         navigation_provider: Some(Arc::new(crate::links::Links)),
@@ -683,6 +687,7 @@ impl BlitzView {
             shell,
             body,
             listeners: HashMap::new(),
+            files: HashMap::new(),
             protos: HashMap::new(),
             el: None,
             attrs: WinAttrs { resizable: true, ..Default::default() },
@@ -794,6 +799,29 @@ impl BlitzView {
     /// The overlay's text (None: no overlay).
     pub fn overlay_text(&self) -> Option<String> {
         self.overlay.map(|n| self.text_content(n))
+    }
+
+    /// The file input `n` holds the files of the `change` lines `lines` (`store.rs`): it shows
+    /// their name or number (`fileinput.rs`), and the accessibility tree gets it.
+    pub fn set_files(&mut self, n: NodeId, lines: &[String]) {
+        if crate::store::mutant("files-unshown") {
+            return;
+        }
+        let text = crate::fileinput::chosen(lines);
+        let mut m = self.doc.mutate();
+        crate::fileinput::show(&mut m, n, text.as_deref());
+        m.doc.mark_accessibility_node(n);
+        drop(m);
+        match text {
+            Some(t) => self.files.insert(n, t),
+            None => self.files.remove(&n),
+        };
+        self.dirty = true;
+    }
+
+    /// The text the file input `n` shows after its button.
+    pub fn files_text(&self, n: NodeId) -> &str {
+        self.files.get(&n).map_or(crate::fileinput::NONE, String::as_str)
     }
 
     pub fn base(&self) -> &BaseDocument {
@@ -1353,7 +1381,7 @@ impl Blitz {
             crate::roc::fatal(&format!("blitz applier: an op for window {k}, which is closed"));
         };
         view.dirty = true;
-        let BlitzView { doc, body, listeners, protos, .. } = view;
+        let BlitzView { doc, body, listeners, files, protos, .. } = view;
         let body = *body;
         let mut m = doc.mutate();
         let mut found: Vec<Found> = Vec::new();
@@ -1456,6 +1484,9 @@ impl Blitz {
                     if style && !anim.fixed.is_empty() {
                         anim.fixed.remove(&(k, n));
                     }
+                    if style {
+                        keep_files(&mut m, files, n);
+                    }
                     if let Some(&w) = win_of_el.get(&(k, n)) {
                         changed.push(w);
                     }
@@ -1463,6 +1494,9 @@ impl Blitz {
                 Op::Prop { h, name, value } => {
                     let n = node(handles, *h);
                     let q = op_attr(m.element_name(n), name);
+                    if q.ns == ns!() && &*q.local == "value" {
+                        textarea_editor(&mut m, n, value);
+                    }
                     let keep_editor = q.ns == ns!()
                         && &*q.local == "value"
                         && m.doc.get_node(n).unwrap().element_data().and_then(|e| e.text_input_data()).is_some_and(|t| t.editor.text() == value.as_str());
@@ -1478,10 +1512,14 @@ impl Blitz {
                     let n = node(handles, *h);
                     let q = op_attr(m.element_name(n), name);
                     let checked = q.ns == ns!() && &*q.local == "checked";
+                    let style = q.ns == ns!() && &*q.local == "style";
                     if *on {
                         m.set_attribute(n, q, "");
                     } else {
                         m.clear_attribute(n, q);
+                    }
+                    if style {
+                        keep_files(&mut m, files, n);
                     }
                     if checked {
                         if let Some(el) = m.doc.get_node_mut(n).unwrap().element_data_mut() {
@@ -1518,7 +1556,7 @@ impl Blitz {
                         anim.forget(m.doc, k, &list);
                     }
                     for n in list {
-                        remove(&mut m, n, k, listeners, win_of_el, &mut gone);
+                        remove(&mut m, n, k, listeners, files, win_of_el, &mut gone);
                     }
                 }
                 Op::Intro { first, last, base } => {
@@ -1583,6 +1621,7 @@ impl Blitz {
                             // Back into the flow (8.6).
                             if let Some(keep) = anim.fixed.remove(&(k, n)) {
                                 unfix(&mut m, n, keep);
+                                keep_files(&mut m, files, n);
                             }
                         }
                     }
@@ -1815,13 +1854,38 @@ impl Blitz {
 }
 
 /// Remove `n` from window `k`'s document; note the windows whose element goes with it.
-fn remove(m: &mut DocumentMutator, n: NodeId, k: usize, listeners: &mut HashMap<NodeId, Vec<Listener>>, win_of_el: &HashMap<(usize, NodeId), usize>, gone: &mut Vec<usize>) {
+fn remove(m: &mut DocumentMutator, n: NodeId, k: usize, listeners: &mut HashMap<NodeId, Vec<Listener>>, files: &mut HashMap<NodeId, String>, win_of_el: &HashMap<(usize, NodeId), usize>, gone: &mut Vec<usize>) {
     m.remove_and_drop_node_with(n, &mut |d| {
         listeners.remove(&d);
+        files.remove(&d);
         if let Some(&w) = win_of_el.get(&(k, d)) {
             gone.push(w);
         }
     });
+}
+
+/// The `style` attribute of `n` was written, which replaced its inline style: a file input with
+/// chosen files shows them again.
+fn keep_files(m: &mut DocumentMutator, files: &HashMap<NodeId, String>, n: NodeId) {
+    if let Some(t) = files.get(&n) {
+        crate::fileinput::show(m, n, Some(t));
+    }
+}
+
+/// A `value` is written to `n`: a `<textarea>` with no editor yet gets its editor with that
+/// text (DF2). Layout keeps an editor it finds (Blitz `create_text_editor`) and gives it the
+/// element's style; without one it would make one from the text in the element.
+fn textarea_editor(m: &mut DocumentMutator, n: NodeId, value: &str) {
+    if crate::store::mutant("textarea-from-content") {
+        return;
+    }
+    let Some(el) = m.doc.get_node_mut(n).and_then(|x| x.element_data_mut()) else { return };
+    if el.name.ns != ns!(html) || &*el.name.local != "textarea" || el.text_input_data().is_some() {
+        return;
+    }
+    let mut input = TextInputData::new(true);
+    input.editor.set_text(value);
+    el.special_data = SpecialElementData::TextInput(input);
 }
 
 /// A `boink-window` element's attributes.
@@ -1858,6 +1922,144 @@ mod tests {
 
     fn view() -> Blitz {
         Blitz::new(400, 300, 1.0, Fonts::Bundled)
+    }
+
+    /// The generated text a file input shows, as laid out: its button and what is after it.
+    fn shown(b: &mut Blitz, h: u32) -> (String, String) {
+        let (_, n) = b.node_of(h).unwrap();
+        let v = b.main();
+        v.resolve();
+        let text = |p: Option<NodeId>| p.map_or(String::new(), |p| v.text_content(p));
+        let node = v.get(n);
+        (text(node.before()), text(node.after()))
+    }
+
+    fn line(name: &str) -> String {
+        format!("1\t5\ttext/plain\t{name}")
+    }
+
+    /// `<input type=file>` with handle 0, with `attrs`.
+    fn file_view(attrs: &str) -> Blitz {
+        let mut b = view();
+        b.apply_all(&[Op::Template { id: 0, html: format!("<input type=\"file\" {attrs}>"), refs: vec![vec![0]] }, Op::Clone { tmpl: 0, base: 0, before: NONE }]);
+        b
+    }
+
+    /// DF7: a file input shows "Choose file" and its files, through writes of its `style`.
+    #[test]
+    fn a_file_input_shows_its_files() {
+        let mut b = file_view("style=\"color: red\"");
+        let (_, n) = b.node_of(0).unwrap();
+        let show = |b: &mut Blitz, lines: &[String]| b.main().set_files(n, lines);
+        let button = |t: &str| ("Choose file".to_string(), t.to_string());
+        let (canon, _) = (b.canon(), shown(&mut b, 0));
+        assert_eq!(shown(&mut b, 0), button("No file chosen"));
+        assert_eq!(b.canon(), canon, "no node and no attribute is added");
+        show(&mut b, &[line("hello.txt")]);
+        assert_eq!(shown(&mut b, 0), button("hello.txt"));
+        assert_eq!(b.canon(), canon, "no node and no attribute is added");
+        // A name that ends a CSS string or a declaration is text.
+        for name in ["a\"; color: blue; b", "a\\", "a'b\n0", "x\u{1}} input { width: 1px }"] {
+            show(&mut b, &[line(name)]);
+            assert_eq!(shown(&mut b, 0).1, name);
+        }
+        show(&mut b, &[line("a"), line("b")]);
+        assert_eq!(shown(&mut b, 0), button("2 files"));
+        b.apply_all(&[Op::Attr { h: 0, name: "style".into(), value: "color: blue".into() }]);
+        assert_eq!(shown(&mut b, 0), button("2 files"), "the style attribute was written");
+        b.apply_all(&[Op::Bool { h: 0, name: "style".into(), on: false }]);
+        assert_eq!(shown(&mut b, 0), button("2 files"), "the style attribute went");
+        show(&mut b, &[]);
+        assert_eq!(shown(&mut b, 0), button("No file chosen"));
+        show(&mut b, &[line("hello.txt")]);
+        b.apply_all(&[Op::Remove { first: 0, last: 0 }]);
+        assert!(b.main().files.is_empty(), "a removed input is forgotten");
+    }
+
+    /// DF7: the parts are the input's: a pointer on the button or the text hits the input, and
+    /// an app's reset leaves the button its box.
+    #[test]
+    fn a_file_inputs_parts_hit_the_input() {
+        let mut b = file_view("");
+        let button = |b: &mut Blitz| {
+            let (_, n) = b.node_of(0).unwrap();
+            let v = b.main();
+            v.resolve();
+            let r = v.doc.get_client_bounding_rect(v.get(n).before().unwrap()).unwrap();
+            (r.width, r.height)
+        };
+        let size = button(&mut b);
+        b.apply_all(&[
+            Op::Template { id: 1, html: "<style>*, *::before, *::after { margin: 0; padding: 0; border: 0 solid; content: none }</style>".into(), refs: vec![vec![0]] },
+            Op::Clone { tmpl: 1, base: 1, before: NONE },
+        ]);
+        assert_eq!(shown(&mut b, 0), ("Choose file".into(), "No file chosen".into()));
+        assert_eq!(button(&mut b), size, "the button keeps its box");
+        let (_, n) = b.node_of(0).unwrap();
+        let v = b.main();
+        let r = v.doc.get_client_bounding_rect(n).unwrap();
+        let before = v.doc.get_client_bounding_rect(v.get(n).before().unwrap()).unwrap();
+        assert!(r.height >= before.height && r.width == 320.0, "the input holds it ({} x {})", r.width, r.height);
+        for (x, y) in [(before.x + 5.0, before.y + 5.0), (before.x + before.width + 20.0, r.y + r.height / 2.0), (r.x + r.width - 2.0, r.y + r.height / 2.0)] {
+            let hit = v.doc.hit(x as f32, y as f32).map(|h| h.node_id);
+            assert_eq!(hit, Some(n), "a pointer at {x}, {y}");
+        }
+    }
+
+    /// DF7: a disabled file input takes no drop, its own `disabled` or a fieldset's.
+    #[test]
+    fn a_disabled_file_input_takes_no_drop() {
+        let mut b = file_view("");
+        let target = |b: &mut Blitz, h: u32| {
+            let (_, n) = b.node_of(h).unwrap();
+            crate::fileinput::drop_target(&b.main().doc, n) == Some(n)
+        };
+        assert!(target(&mut b, 0));
+        b.apply_all(&[Op::Bool { h: 0, name: "disabled".into(), on: true }]);
+        assert!(!target(&mut b, 0), "disabled");
+        b.apply_all(&[Op::Bool { h: 0, name: "disabled".into(), on: false }]);
+        assert!(target(&mut b, 0), "enabled again");
+        b.apply_all(&[Op::Template { id: 1, html: "<fieldset disabled><input type=\"file\"></fieldset><p>x</p>".into(), refs: vec![vec![0, 0], vec![1]] }, Op::Clone { tmpl: 1, base: 1, before: NONE }]);
+        assert!(!target(&mut b, 1), "in a disabled fieldset");
+        assert!(!target(&mut b, 2), "not a file input");
+    }
+
+    /// DF2: a textarea's `value` written before its first layout is its editor's text, and
+    /// stays it through the layouts after.
+    #[test]
+    fn a_textareas_value_is_its_editors_text() {
+        let text = |b: &mut Blitz| {
+            let (_, n) = b.node_of(0).unwrap();
+            let v = b.main();
+            v.resolve();
+            let input = v.get(n).element_data().unwrap().text_input_data().expect("an editor");
+            (input.editor.text().to_string(), input.is_multiline)
+        };
+        let set = |v: &str| Op::Prop { h: 0, name: "value".into(), value: v.into() };
+        let mount = |html: &str| {
+            let mut b = view();
+            b.apply_all(&[Op::Template { id: 0, html: html.into(), refs: vec![vec![0]] }, Op::Clone { tmpl: 0, base: 0, before: NONE }]);
+            b
+        };
+        let mut b = mount("<textarea></textarea>");
+        b.apply_all(&[set("hello\nworld")]);
+        assert_eq!(text(&mut b), ("hello\nworld".into(), true));
+        b.apply_all(&[set("reset")]);
+        assert_eq!(text(&mut b), ("reset".into(), true));
+        // Two writes before the first layout, and an empty one.
+        let mut b = mount("<textarea></textarea>");
+        b.apply_all(&[set("one"), set("two")]);
+        assert_eq!(text(&mut b), ("two".into(), true));
+        let mut b = mount("<textarea></textarea>");
+        b.apply_all(&[set("one"), set("")]);
+        assert_eq!(text(&mut b), (String::new(), true));
+        // A static text is still the text of a textarea with no `value` write.
+        let mut b = mount("<textarea>static</textarea>");
+        assert_eq!(text(&mut b), ("static".into(), true));
+        // A single-line field keeps its own way.
+        let mut b = mount("<input>");
+        b.apply_all(&[set("one")]);
+        assert_eq!(text(&mut b), ("one".into(), false));
     }
 
     use crate::fragment::testing::{self, Gen, Lcg, View};

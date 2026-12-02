@@ -1,0 +1,104 @@
+//! What an `<input type=file>` shows (BOINK_CONSOLIDATE DF7): a button "Choose file" and, after
+//! it, the name of the chosen file, the number of the chosen files, or "No file chosen", as in
+//! browsers. Blitz gives the input no content (its cargo feature `file-input`, whose label
+//! comes with a modal dialog on the main thread, is off), so both parts are generated content
+//! of the host's user-agent sheet: no nodes, so selectors, event targets and the render law see
+//! the input alone. The text after the button is the custom property `VAR`, an inline style
+//! property with no `style` attribute, as a FLIP's (`blitzview.rs`).
+//!
+//! `BlitzView::set_files` sets the text when files are picked or dropped (`ui::picked`); a write
+//! of the `style` attribute replaces the inline style, and the applier sets it again. `a11y.rs`
+//! gives the input its role, name and description from the same texts.
+
+use blitz_dom::{BaseDocument, DocumentMutator, NodeId};
+
+/// The button's text, and the input's accessible name when it has none of its own.
+pub const BUTTON: &str = "Choose file";
+/// The text of an input with no chosen file.
+pub const NONE: &str = "No file chosen";
+/// The custom property with the text after the button (unset: `NONE`).
+const VAR: &str = "--boink-files";
+
+/// The user-agent rules. The size, text color and focus ring (Blitz's `input:focus`) are the
+/// input's own, for the app to style; the parts' content and box are `!important`, so that an
+/// app's reset (`*::before { padding: 0; border: 0 }`) keeps the button a button. A pointer goes
+/// through them to the input: Blitz would give an event on them their own node as its target,
+/// which is no file input.
+pub const UA_CSS: &str = r#"
+input[type="file"] { box-sizing: border-box; width: 20em; max-width: 100%; padding: 1px; border: none; border-radius: 3px; background-color: transparent; white-space: nowrap; overflow: clip; }
+input[type="file"]::before { content: "Choose file" !important; display: inline-block; box-sizing: content-box; margin: 0 !important; margin-inline-end: 6px !important; padding: 1px 6px !important; border: 1px solid #767676 !important; border-radius: 3px; background-color: #efefef; color: black; pointer-events: none !important; }
+input[type="file"]::after { content: var(--boink-files, "No file chosen") !important; pointer-events: none !important; }
+input[type="file"]:disabled { color: #767676; }
+input[type="file"]:disabled::before { border-color: #c4c4c4 !important; color: #767676; }
+"#;
+
+/// The text for the files of the `change` lines `lines` (`store.rs`: `ID\tSIZE\tMIME\tNAME`):
+/// the name of one file, the number of several, None when there is none.
+pub fn chosen(lines: &[String]) -> Option<String> {
+    match lines {
+        [] => None,
+        [one] => one.splitn(4, '\t').nth(3).map(str::to_string),
+        many => Some(format!("{} files", many.len())),
+    }
+}
+
+/// `text` as a CSS string: any character a file name can have (a quote, a newline) is in it.
+fn css_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_control() => out.push_str(&format!("\\{:x} ", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The input `n` shows `text` after its button (None: `NONE`).
+pub fn show(m: &mut DocumentMutator, n: NodeId, text: Option<&str>) {
+    match text {
+        Some(t) => m.set_style_property(n, VAR, &css_string(t)),
+        None => m.remove_style_property(n, VAR),
+    }
+}
+
+/// The file input that takes a drop on `n`: `n` or its nearest ancestor that is one, if it is
+/// not disabled.
+pub fn drop_target(d: &BaseDocument, n: NodeId) -> Option<NodeId> {
+    let mut at = Some(n);
+    while let Some(n) = at {
+        let node = d.get_node(n)?;
+        if crate::router::is_file_input(d, n) {
+            return node.element_data().is_some_and(|e| !e.is_actually_disabled()).then_some(n);
+        }
+        at = node.parent;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chosen_names_one_and_counts_several() {
+        let l = |n: &str| format!("1\t5\ttext/plain\t{n}");
+        assert_eq!(chosen(&[]), None);
+        assert_eq!(chosen(&[l("a.txt")]).as_deref(), Some("a.txt"));
+        assert_eq!(chosen(&[l("a\tb\nc")]).as_deref(), Some("a\tb\nc"), "the name is the rest of the line");
+        assert_eq!(chosen(&["1\t5\t\tx".to_string()]).as_deref(), Some("x"), "no MIME");
+        assert_eq!(chosen(&[l("a"), l("b"), l("c")]).as_deref(), Some("3 files"));
+    }
+
+    #[test]
+    fn css_strings() {
+        assert_eq!(css_string("a.txt"), "\"a.txt\"");
+        assert_eq!(css_string("a\"b\\c"), "\"a\\\"b\\\\c\"");
+        assert_eq!(css_string("a\n1\u{7f}"), "\"a\\a 1\\7f \"");
+    }
+}

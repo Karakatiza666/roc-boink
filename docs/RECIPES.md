@@ -295,6 +295,23 @@ Environment variables can hide a working driver: `VK_DRIVER_FILES` and `VK_ICD_F
 
 An app in a directory with `.boink` templates is built by `boink` (the `ops` flavor when the app exposes `ops`). `boink dev` runs on Blitz too (`--host=blitz`), and `scripts/package-blitz.sh` makes the SDK archive `roc-boink-blitz-VERSION-x86_64-linux.tar.gz` with a prebuilt host, for app authors who have only `roc`. Design: [docs/gpu/blitz-design.md](gpu/blitz-design.md).
 
+An `<input type="file">` is a "Choose file" button and the chosen file's name, or the number of files. It takes the app's font, color, width and outline; the button has no selector of its own. A click opens the system's file chooser, and a drop on the input picks the dropped file, unless it is disabled.
+
+### Keyboard
+
+A Blitz window does not do everything a browser does with keys. These do not work:
+
+- `readonly` and `maxlength`: a user can edit a read-only field and type past the length.
+- Tab does not leave an `<iframe srcdoc>` once focus is in it.
+- A click on the `<label>` of a `select`, `textarea` or `button` does not focus or click it, and a click on the label of a file input opens no chooser.
+- `<input type="reset">` does nothing, and `<input type="image">` does not submit its form.
+- A positive `tabindex` does not change the Tab order: Tab follows the document.
+- The Menu key does nothing.
+- Escape does not clear a search field, and Shift+Insert and Ctrl+Shift+V (paste), Ctrl+Delete, PageUp and PageDown in a `textarea` and the arrow keys in a number field do nothing. There is no paste by the middle mouse button.
+- `details` sends no `toggle` event.
+
+Not available: `<input>` of type `date`, `time`, `datetime-local` and `color` has no editor or picker (typing and Enter change nothing), `contenteditable` cannot be edited, `popover` and `popovertarget` show nothing, and an unknown `type` is not a text field. Use text fields or controls of the app's own.
+
 ## 6. Desktop on DVUI
 
 `platforms/dvui` with `packages/dvui`: a GPU UI drawn with [DVUI](https://github.com/david-vanderson/dvui) on SDL3 on Linux, with tasks, HTTP(S), stdio and WebSockets. The platform gets bug fixes only; the Blitz platform (recipe 5) supersedes it.

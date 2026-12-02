@@ -150,7 +150,7 @@
 #                                       (anyrender patches 0001, 0002), and with
 #                                       BOINK_SHARED_GPU=0 make three of each
 #   scripts/blitz.sh a11y               the AT-SPI check (M6, tests/blitz/a11y): counter,
-#                                       todos, widgets, titles and windows in real windows on this
+#                                       todos, widgets, titles, files and windows in real windows on this
 #                                       display, read and acted on over AT-SPI in a private
 #                                       D-Bus session with a private HOME and memory GSettings
 #                                       (the user's session and settings are never touched;
@@ -1803,7 +1803,7 @@ a11y() {
 		sh tests/blitz/macos/ax-check.sh "$dir"
 		return
 	fi
-	for a in examples/blitz/counter.roc:counter examples/blitz/todos.roc:todos examples/widgets/blitz.roc:widgets tests/blitz/a11y/titles.roc:titles examples/blitz/windows.roc:windows; do
+	for a in examples/blitz/counter.roc:counter examples/blitz/todos.roc:todos examples/widgets/blitz.roc:widgets tests/blitz/a11y/titles.roc:titles tests/blitz/a11y/files.roc:files examples/blitz/windows.roc:windows; do
 		rm -f "$dir/${a#*:}"
 		"$ROC" build --output="$dir/${a#*:}" "${a%:*}" > "$OUT/a11y-build-${a#*:}.log" 2>&1 || { cat "$OUT/a11y-build-${a#*:}.log"; echo "blitz: FAIL a11y: ${a%:*} did not build"; return 1; }
 	done

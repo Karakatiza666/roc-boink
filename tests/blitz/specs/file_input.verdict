@@ -1,0 +1,19 @@
+test "A file input shows what it is and what it holds"
+ok 1 size 400 190 1
+ok 2 expect-visible role button "Choose file"
+ok 3 expect-visible role button "Resume"
+ok 4 expect-visible role button "Locked"
+ok 5 host "expect" "pixels" "tests/blitz/specs/goldens/file-none.png" "32" "1"
+ok 6 files role button "Choose file" "hello.txt"
+ok 7 expect-text css "#name" "hello.txt"
+ok 8 files role button "Resume" "hello.txt" "notes.md"
+ok 9 files role button "Locked" "notes.md"
+ok 10 files role button "Styled" "a file with a long \"name\".txt"
+ok 11 host "expect" "pixels" "tests/blitz/specs/goldens/file-chosen.png" "32" "1"
+ok 12 click role button "Lock"
+ok 13 expect-disabled role button "Locked" true
+ok 14 focus role button "Choose file"
+ok 15 expect-focused css "#plain"
+ok 16 host "expect" "pixels" "tests/blitz/specs/goldens/file-locked.png" "32" "1"
+ok 17 expect-law
+passed 17 of 17

@@ -880,7 +880,8 @@ Kinds 70 to 73 and 80 to 84 (M11, M13) run on the web (runtime.js: `localStorage
 the `File` objects of an input's or a drop's event) and on macOS (hostlib/store.zig:
 UserDefaults, the open panel and drops), on the desktop (`platforms/blitz/host/src/store.rs`: the local
 area in `<data dir>/boink-storage.json`, written atomically on the IO pool at the end of a turn and at the
-quit; the file chooser on its own thread, a drop from the OS on a file input; reads, digests and saves wait
+quit; the file chooser on its own thread, a drop from the OS on an enabled file input, which shows the
+file's name; reads, digests and saves wait
 on the IO pool, as kind 30) and on DVUI (hostlib/store.zig in `tasks.zig`: the local area in
 `<data dir>/boink-storage.json`, written atomically on the job pool at the end of a turn and at the exit;
 `Dvui.file_button`, a drop on an `on_picked` node; real reads, digests and saves on the job pool; ST1b). On the
