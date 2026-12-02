@@ -73,6 +73,10 @@
 #                                      with BOINK_AX_RECORD=1) the tree is recorded only, for a person
 #                                      to read and copy there. The role locators of the app's specs
 #                                      with no element of that role and name in the tree are reported
+#   scripts/macos.sh ax-mutant APP     the mutant of `ax`: the host that names a control and not its cell
+#                                      (Views.swift less its `(ax-mutant)` line) must differ from
+#                                      tests/macos/ax/APP.ax, and each spec of APP must fail at a role
+#                                      or label locator
 #   scripts/macos.sh shot APP          screenshots (item 5): `start` and `render` with BOINK_SHOT, in the
 #                                      light and the dark appearance, into .tmp/macos/shots/
 #                                      APP-light.png and APP-dark.png, for a person; not compared
@@ -400,10 +404,10 @@ live() { # app
 
 # A spec of an app (examples/macos/APP/specs/SPEC.scm) in the spec mode of the test host.
 spec() { # app spec
-	local app=$1 name=$2 exe=${BOINK_EXE:-$ROOT/$OUT/$1} code=0
-	local scm=examples/macos/$app/specs/$name.scm work=$OUT/spec-$app-$name
+	local app=$1 name=$2 exe=${BOINK_EXE:-$ROOT/$OUT/$1} code=0 tag=${SPEC_TAG:-}
+	local scm=examples/macos/$app/specs/$name.scm work=$OUT/spec-$app-$name$tag
 	[ -d "examples/macos/$app" ] || scm=tests/spec/specs/$name.scm
-	local verdict=$OUT/$app.$name.verdict err=$OUT/$app.$name.err
+	local verdict=$OUT/$app.$name$tag.verdict err=$OUT/$app.$name$tag.err
 	[ -f "$scm" ] || { echo "macos: no $scm" >&2; return 1; }
 	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
 	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
@@ -573,20 +577,20 @@ for scm in sys.argv[2:]:
 EOF
 }
 
-# The accessibility tree (item 3).
-ax() { # app
-	local app=$1 code=0
-	local golden=tests/macos/ax/$1.ax out=$OUT/ax/$1.ax steps=$ROOT/$OUT/ax.steps
+# The accessibility tree (item 3). EXE: a mutant's program instead of the app's (its tree is APP.mutant.ax).
+ax() { # app [exe]
+	local app=$1 exe=${2:-} code=0 tag=${2:+.mutant}
+	local golden=tests/macos/ax/$1.ax out=$OUT/ax/$1$tag.ax steps=$ROOT/$OUT/ax.steps
 	mkdir -p "$OUT/ax"
 	printf 'start\nax\n' > "$steps"
-	run_steps "$app" "$steps" "$OUT/$app.ax.out" || code=$?
-	show_err "$OUT/$app.ax.err" "ax $app"
-	if [ "$code" -ne 0 ] || ! grep -qx '> ax' "$OUT/$app.ax.out"; then
-		sed 's/^/  /' "$OUT/$app.ax.out" | tail -20
+	BOINK_EXE=${exe:-${BOINK_EXE:-$ROOT/$OUT/$app}} run_steps "$app" "$steps" "$OUT/$app.ax$tag.out" || code=$?
+	show_err "$OUT/$app.ax$tag.err" "ax $app"
+	if [ "$code" -ne 0 ] || ! grep -qx '> ax' "$OUT/$app.ax$tag.out"; then
+		sed 's/^/  /' "$OUT/$app.ax$tag.out" | tail -20
 		echo "macos: FAIL ax $app: the run failed (exit $code)"
 		return 1
 	fi
-	sed '1,/^> ax$/d' "$OUT/$app.ax.out" > "$out"
+	sed '1,/^> ax$/d' "$OUT/$app.ax$tag.out" > "$out"
 	echo "macos: ax $app: $(wc -l < "$out" | tr -d ' ') lines, $(grep -c ' unnamed$' "$out" || true) unnamed controls, the tree:"
 	sed 's/^/  /' "$out"
 	spec_roles "$app" "$out"
@@ -599,6 +603,37 @@ ax() { # app
 	else
 		echo "macos: ax $app: recorded, not compared (no $golden): read $out in the artifact, then copy it there"
 	fi
+}
+
+# The mutant of `ax` (AX4): the test host that names a control but not its cell (Views.swift less
+# its `(ax-mutant)` line, as 5dab6051 was) must fail the tree against its golden, and each spec
+# of the app must fail at a role or label locator (Spec.swift reads the element's name).
+ax_mutant() { # app
+	local app=$1 exe=$ROOT/$OUT/$1.no-cell-name scm name bad=0
+	[ -f "tests/macos/ax/$app.ax" ] || { echo "macos: FAIL ax-mutant $app: no tests/macos/ax/$app.ax"; return 1; }
+	mutant_exe "$app" Views.swift '(ax-mutant)' 1 "$exe" || return 1
+	if ax "$app" "$exe" > "$OUT/$app.ax-mutant.log" 2>&1; then
+		sed 's/^/  /' "$OUT/$app.ax-mutant.log" | tail -30
+		echo "macos: FAIL ax-mutant $app: the tree equals the golden without the cell's name"
+		return 1
+	fi
+	grep -q '^macos: FAIL ax .* differs' "$OUT/$app.ax-mutant.log" || { sed 's/^/  /' "$OUT/$app.ax-mutant.log" | tail -30; echo "macos: FAIL ax-mutant $app: it failed, but not at the tree"; return 1; }
+	echo "macos: ax-mutant $app: the tree killed; its diff:"
+	sed -n '/^[-+][^-+]/s/^/  /p' "$OUT/$app.ax-mutant.log"
+	for scm in "examples/macos/$app/specs/"*.scm; do
+		[ -f "$scm" ] || continue
+		name=$(basename "$scm" .scm)
+		BOINK_EXE=$exe SPEC_TAG=.mutant spec "$app" "$name" > "$OUT/$app.$name.ax-mutant.log" 2>&1 || true
+		if grep -Eq '^fail [0-9]+ [a-z-]+ (role [a-z]+|label) "' "$OUT/$app.$name.mutant.verdict" 2> /dev/null; then
+			echo "macos: ax-mutant $app: spec $name killed ($(grep -m1 '^fail ' "$OUT/$app.$name.mutant.verdict")); its verdict lines:"
+			sed 's/^/  /' "$OUT/$app.$name.mutant.verdict"
+		else
+			sed 's/^/  /' "$OUT/$app.$name.ax-mutant.log" | tail -30
+			echo "macos: FAIL ax-mutant $app: spec $name did not fail at a role or label locator"
+			bad=1
+		fi
+	done
+	return $bad
 }
 
 # Screenshots (item 5), for a person.
@@ -787,11 +822,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax | gated/window | gated/tab | gated/tab-mutant) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/tab | report/tab-mutant) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -923,6 +958,7 @@ spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2
 edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; edit "$2" ;;
 edit-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit-mutant APP" >&2; exit 2; }; edit_mutant "$2" ;;
 ax) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax APP" >&2; exit 2; }; ax "$2" ;;
+ax-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax-mutant APP" >&2; exit 2; }; ax_mutant "$2" ;;
 shot) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh shot APP" >&2; exit 2; }; shot "$2" ;;
 tab) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab APP" >&2; exit 2; }; tab "$2" ;;
 tab-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab-mutant APP" >&2; exit 2; }; tab_mutant "$2" ;;

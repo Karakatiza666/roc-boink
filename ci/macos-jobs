@@ -22,6 +22,8 @@
 #   edit-mutant APP  (apps job) the test host without its Edit menu: the edit steps must fail
 #   ax APP     (apps job) the accessibility tree after the start, against tests/macos/ax/APP.ax, or
 #              recorded when there is none (scripts/macos.sh ax); APP `all`: every example
+#   ax-mutant APP  (apps job) the host that names a control and not its cell: the tree and the app's
+#              specs must fail (scripts/macos.sh ax-mutant)
 #   shot APP   (apps job, reported) screenshots, light and dark, in the shots-OS artifact; APP `all` (the same line also feeds the releases job, below)
 #   window APP (apps job) resize and close, gated; the key view loop and full screen, reported
 #   tab APP    (apps job) the Tab order from launch, after a change of the page, plain and with full keyboard
@@ -115,6 +117,7 @@ timings
 edit todos_tpl
 edit-mutant todos_tpl
 ax all
+ax-mutant names_tpl
 window todos_tpl
 tab todos_tpl
 tab gallery_tpl

@@ -54,6 +54,7 @@ timings
 edit todos_tpl
 edit-mutant todos_tpl
 ax all
+ax-mutant names_tpl
 window todos_tpl
 tab todos_tpl
 tab gallery_tpl
