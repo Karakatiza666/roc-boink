@@ -1,0 +1,47 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# KC1: template text of more than one line in a comment of the generated code.
+Sub : { pick : Str }
+
+Row : { id : U64, name : Str, done : Bool }
+
+Model : { rows : List(Row), sub : Sub, draft : Str }
+
+load! : Str, Io({}) => Try(Str, [Canceled])
+load! = |s, io| {
+	io.sleep!(1)?
+	Ok(s)
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [{ id: 1, name: "A", done: Bool.False }, { id: 2, name: "B", done: Bool.True }], sub: { pick: "" }, draft: "d" }
+</script>
+
+<main>
+	<!-- The key: a multi-line string with a `#`, also in the helpers of the items. -->
+	{#each rows as key_row (Str.concat(key_row.id.to_str(),
+\\# ${key_row.name}
+))}<i onclick={|_| key_row.name = "x"}>{key_row.name}</i>{/each}
+	<!-- `keep_if`. -->
+	{#each rows.keep_if(|r|
+		r.done
+	) as kept (kept.id)}<b>{kept.name}</b>{/each}
+	<!-- `select=`. -->
+	{#each rows as sel_row (sel_row.name) select={
+		sub.pick
+	}}<u class:on={selected} onclick={|_| select}>{sel_row.name}</u>{/each}
+	<!-- A task, cut in the middle of a character of more than one byte. -->
+	{#await |io| load!(draft.concat("éééééééééééé"), io)}<s>w</s>{:then v}<s>{v}</s>{/await}
+	{#await |io| load!(draft.concat("aéééééééééééé"), io)}<s>w</s>{:then v}<s>{v}</s>{/await}
+	<button
+		onclick={|_|
+			draft = Str.concat(draft,
+\\# text
+			)
+		}
+	>{draft}</button>
+</main>

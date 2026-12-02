@@ -1,0 +1,18 @@
+Comments.boink:26:2  keys  {#each rows as key_row (Str.concat(key_row.id.to_str(), \\# ${key_row.name} ))}  reads rows
+Comments.boink:28:20  handler  click, item  writes rows[].name
+Comments.boink:28:41  hole  text  reads rows.name
+Comments.boink:30:2  keys  {#each rows.keep_if(|r| r.done ) as kept (kept.id)}  reads rows
+Comments.boink:32:26  hole  text  reads rows.name
+Comments.boink:34:2  hole  {#each} select: sub.pick  reads sub.pick
+Comments.boink:34:2  keys  {#each rows as sel_row (sel_row.name) select={ sub.pick }}  reads rows
+Comments.boink:36:17  hole  class:on  reads rows sub.pick
+Comments.boink:36:40  handler  click, select  writes sub.pick
+Comments.boink:36:49  hole  text  reads rows.name
+Comments.boink:38:10  hole  {#await} key (the model names the task reads)  reads draft
+Comments.boink:38:75  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Comments.boink:38:88  hole  text  reads nothing
+Comments.boink:39:10  hole  {#await} key (the model names the task reads)  reads draft
+Comments.boink:39:76  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Comments.boink:39:89  hole  text  reads nothing
+Comments.boink:42:4  handler  click, no list  writes draft
+Comments.boink:46:4  hole  text  reads draft

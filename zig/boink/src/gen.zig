@@ -1307,7 +1307,15 @@ pub const Gen = struct {
     fn shortText(g: *Gen, s: []const u8) ![]const u8 {
         const c = try collapse(g.a, s);
         if (c.len <= 48) return c;
-        return g.print("{s} ...", .{c[0..44]});
+        // Not in the middle of a character: Roc rejects the comment.
+        var end: usize = 44;
+        while (c[end] & 0xC0 == 0x80) end -= 1;
+        return g.print("{s} ...", .{c[0..end]});
+    }
+
+    /// The tag of an `{#each}` in one line, for a comment (a key can be of more than one).
+    fn tagText(g: *Gen, ea: *const parse.Each) ![]const u8 {
+        return collapse(g.a, g.src[ea.open..ea.tag_end]);
     }
 
     /// The body of a handler: the leaves, their runs, the free names, from the tokens (3.2).
@@ -5025,7 +5033,7 @@ pub const Gen = struct {
                 return g.fail(info.outer_pos.items[0], "SELECT", "An item of an `{{#each ... select=}}` reads `{s}`, a field outside the item: the host refreshes only the old and the new selected item. Without `select=`, the items refresh when `{s}` changes.", .{ info.outer.items[0], info.outer.items[0] });
             g.table = .texts;
             const r = try Buf.of(g.a, try g.readPlace(sel, "boink_m"));
-            const what = try g.print("{{#each}} select: {s}", .{ea.select.?.span.text(g.src)});
+            const what = try g.print("{{#each}} select: {s}", .{try collapse(g.a, ea.select.?.span.text(g.src))});
             g.next_deps = if (g.component) ALL_FIELDS else (try g.placeBits(sel)) | (try g.enclosingBits(&.{}));
             by = .{ .kind = 0, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
         } else if (info.outer.items.len > 0) {
@@ -5075,7 +5083,7 @@ pub const Gen = struct {
             try kr.buf(g.a, try g.wrapped("boink_str", kc));
             try kr.s(g.a, ")");
         }
-        const tag_text = g.src[ea.open..ea.tag_end];
+        const tag_text = try g.tagText(ea);
         g.next_deps = if (g.component) ALL_FIELDS else (try g.boundBits(kb)) | (try g.placeBits(info.src)) | (try g.enclosingBits(kb));
         const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
         // The stored mark (W5): a root field shown index for index, whose keys read only it,
@@ -5972,7 +5980,7 @@ pub const Gen = struct {
             const crash_ = try g.print("crash \"boink: stale each index ({s})\"", .{loc});
             const idx = try g.envIdx(info.depth);
             try o.ln(a, 0, "");
-            try o.ln(a, 0, try g.print("# ---- {s}, {s}, depth {d} ----", .{ g.src[info.node.open..info.node.tag_end], loc, info.depth }));
+            try o.ln(a, 0, try g.print("# ---- {s}, {s}, depth {d} ----", .{ try g.tagText(info.node), loc, info.depth }));
             var sep = false;
             if (info.used_item) if (g.eachPart(@intCast(id))) |p| {
                 // An each over a part value (AW6.4): the item is read from the value by its env index.
