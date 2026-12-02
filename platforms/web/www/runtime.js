@@ -2010,7 +2010,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
 
   const contentOf = (n) => (n instanceof HTMLTemplateElement ? n.content : n);
   // A canonical form: comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:`
-// before SVG and MathML tags; without leaving nodes and the phase attributes of an animation.
+// before SVG and MathML tags; without leaving nodes, an animation's phase attributes, a details' open.
   function canon(node) {
     let out = '';
     let text = '';
@@ -2025,7 +2025,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       if (kind !== 1) continue;
       out += esc(text);
       text = '';
-      const attrs = [...attrsOf(c)].filter((a) => !PHASE.has(a.name)).map((a) => `${a.name}="${escAttr(a.value)}"`).sort();
+      const attrs = [...attrsOf(c)].filter((a) => !PHASE.has(a.name) && (a.name !== 'open' || nameOf(c) !== 'details')).map((a) => `${a.name}="${escAttr(a.value)}"`).sort();
       const tag = (nsOf(c) === SVG_NS ? 'svg:' : nsOf(c) === MATH_NS ? 'math:' : '') + nameOf(c);
       out += `<${[tag, ...attrs].join(' ')}>${canon(c)}</${tag}>`;
     }

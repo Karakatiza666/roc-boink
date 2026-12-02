@@ -582,6 +582,9 @@ the `value` of a `textarea` with no editor yet makes its editor (`blitzview.rs` 
 Blitz would make it from the element's text. A file input is a button "Choose file" and the chosen
 file's name or the number of files, as generated content of the host's UA sheet
 (`platforms/blitz/host/src/fileinput.rs`); to AT-SPI a push button described by that text (`a11y.rs`).
+Enter and Space on a focused one are a click (KB1, Blitz patch 0055), and the router opens the chooser at
+an uncancelled click (`router.rs` `FILE_CLICKS`). Enter and Space on a details' first summary are a click too,
+which toggles its `open`; the render law leaves that `open` out (`opdom.rs` `law_attr`, both canons).
 
 ### 8.3 Components we write (Roc + CSS, in a `packages/html` companion `packages/ui`)
 

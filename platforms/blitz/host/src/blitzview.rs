@@ -1818,7 +1818,7 @@ impl Blitz {
                     text.clear();
                     let tag = el.name.local.to_string();
                     let xlink = |at: &blitz_dom::Attribute| if at.name.ns == ns!(xlink) { "xlink:" } else { "" };
-                    let mut a: Vec<String> = el.attrs().iter().filter(|at| !PHASE.contains(&&*at.name.local)).map(|at| format!("{}{}=\"{}\"", xlink(at), at.name.local, esc_attr(&at.value))).collect();
+                    let mut a: Vec<String> = el.attrs().iter().filter(|at| !PHASE.contains(&&*at.name.local) && crate::opdom::law_attr(&tag, &at.name.local)).map(|at| format!("{}{}=\"{}\"", xlink(at), at.name.local, esc_attr(&at.value))).collect();
                     a.sort();
                     let mut open = vec![tag.clone()];
                     open.extend(a);

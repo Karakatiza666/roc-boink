@@ -1,0 +1,7 @@
+test "details: the law still compares a dialog's open"
+ok 1 expect-law
+ok 2 click css "#close-dlg"
+ok 3 expect-no-attr css "#dlg" "open"
+ok 4 click css "#guard"
+ok 5 expect-law-fail "render <dialog id=\"dlg\" open=\"\">, live DOM <dialog id=\"dlg\">"
+passed 5 of 5

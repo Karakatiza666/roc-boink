@@ -11,33 +11,78 @@ once while the key is held: an auto-repeated keydown does not click, so a
 held Enter opens no second page. The synthetic click goes through the
 click's handlers and default action, as a pointer click does. Space does
 not click a link.
+
+A focused file input (`input type=file`, the type in any ASCII case) is
+pressed as a button: Enter clicks it on keydown, Space on keyup, as in
+Chromium. The embedder opens its file chooser at the click. So is the
+first `summary` of a `details` (also when it is not the first child): its
+click toggles the details. Another summary takes no key, as in Chromium.
+
+A click from a label's control, or from inside it, is not given to the
+control again when the walk up from the control reaches the label (HTML:
+the label's activation behavior does nothing then). Before, a control that
+no branch takes (a file input without the `file-input` feature, an `input
+type=button`) was clicked by its label without end, a stack overflow, at a
+click on the control and at a click on its label. Keys reach the same
+path.
 ---
- packages/blitz-dom/src/events/keyboard.rs |  17 +-
- tests/blitz-tests/tests/all.rs            |   1 +
- tests/blitz-tests/tests/link_keyboard.rs  | 327 ++++++++++++++++++++++
- 3 files changed, 340 insertions(+), 5 deletions(-)
+ packages/blitz-dom/src/events/keyboard.rs     |  37 +-
+ packages/blitz-dom/src/events/pointer.rs      |   8 +
+ tests/blitz-tests/tests/all.rs                |   4 +
+ .../blitz-tests/tests/file_input_keyboard.rs  | 294 ++++++++++++++++
+ .../blitz-tests/tests/label_control_click.rs  |  91 +++++
+ tests/blitz-tests/tests/link_keyboard.rs      | 327 ++++++++++++++++++
+ tests/blitz-tests/tests/summary_keyboard.rs   | 185 ++++++++++
+ 7 files changed, 938 insertions(+), 8 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/file_input_keyboard.rs
+ create mode 100644 tests/blitz-tests/tests/label_control_click.rs
  create mode 100644 tests/blitz-tests/tests/link_keyboard.rs
+ create mode 100644 tests/blitz-tests/tests/summary_keyboard.rs
 
 diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
-index fbff2f8e..d932dcdc 100644
+index fbff2f8e..ebee6434 100644
 --- a/packages/blitz-dom/src/events/keyboard.rs
 +++ b/packages/blitz-dom/src/events/keyboard.rs
-@@ -94,9 +94,10 @@ pub(crate) fn handle_key_or_input_event(
+@@ -92,11 +92,12 @@ pub(crate) fn handle_key_or_input_event(
+ }
+ 
  /// Keyboard activation of a focused control (HTML "activation behavior"): Enter on keydown
- /// clicks a button (`button`, `input type=button|submit|reset|image`); Space on keyup clicks a
- /// button, a checkbox or a radio button whose Space keydown started the activation (a keyup
+-/// clicks a button (`button`, `input type=button|submit|reset|image`); Space on keyup clicks a
+-/// button, a checkbox or a radio button whose Space keydown started the activation (a keyup
 -/// alone, after the focus moved to the control, does nothing, as in browsers). The click is
 -/// a synthetic one, so the click's own default action (submit, toggle) follows as for a
 -/// pointer click.
-+/// alone, after the focus moved to the control, does nothing, as in browsers). Enter on keydown
-+/// also clicks a link (an `a` with an `href`), with any modifier, but not again while the key is
-+/// held. The click is a synthetic one, so the click's own default action (submit, toggle,
-+/// follow) follows as for a pointer click.
++/// clicks a button (`button`, `input type=button|submit|reset|image|file`, the first `summary`
++/// of a `details`); Space on keyup clicks a button, a checkbox or a radio button whose Space
++/// keydown started the activation (a keyup alone, after the focus moved to the control, does
++/// nothing, as in browsers). Enter on keydown also clicks a link (an `a` with an `href`), with
++/// any modifier, but not again while the key is held. The click is a synthetic one, so the
++/// click's own default action (submit, toggle, follow) follows as for a pointer click.
  pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, event: &BlitzKeyEvent, keyup: bool) {
      if doc.focus_node_id != Some(target) {
          return;
-@@ -113,8 +114,14 @@ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, even
-             && matches!(input_type, Some("button" | "submit" | "reset" | "image")));
+@@ -108,13 +109,33 @@ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, even
+         return;
+     };
+     let input_type = element.attr(local_name!("type"));
++    // A file input is pressed as a button: the embedder opens its file chooser at the click
++    let is_file = element.name.local == local_name!("input")
++        && input_type.is_some_and(|t| t.eq_ignore_ascii_case("file"));
++    // So is a details' first summary: its click toggles the details
++    let is_summary = element.name.local == local_name!("summary")
++        && doc.nodes[target].parent.is_some_and(|p| {
++            let details = &doc.nodes[p];
++            details.data.is_element_with_tag_name(&local_name!("details"))
++                && details.children.iter().copied().find(|&c| {
++                    doc.nodes[c].data.is_element_with_tag_name(&local_name!("summary"))
++                }) == Some(target)
++        });
+     let is_button = element.name.local == local_name!("button")
+         || (element.name.local == local_name!("input")
+-            && matches!(input_type, Some("button" | "submit" | "reset" | "image")));
++            && matches!(input_type, Some("button" | "submit" | "reset" | "image")))
++        || is_file
++        || is_summary;
      let is_check = element.name.local == local_name!("input")
          && matches!(input_type, Some("checkbox" | "radio"));
 +    let is_link =
@@ -52,7 +97,7 @@ index fbff2f8e..d932dcdc 100644
          return;
      }
      let activate = match keyup {
-@@ -123,7 +130,7 @@ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, even
+@@ -123,7 +144,7 @@ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, even
              if space && (is_button || is_check) {
                  doc.space_activation = Some(target);
              }
@@ -61,11 +106,42 @@ index fbff2f8e..d932dcdc 100644
          }
          true => space && doc.space_activation.take() == Some(target),
      };
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 60e22764..e4f71227 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -742,6 +742,14 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                     if let Some(target_node_id) =
+                         doc.label_bound_input_element(node_id).map(|n| n.id)
+                     {
++                        // A click from the control (or inside it) is not given back to it, as in
++                        // HTML: the walk up reaches this label again, without end
++                        let from_control =
++                            std::iter::successors(Some(target), |&id| doc.nodes[id].parent)
++                                .any(|id| id == target_node_id);
++                        if from_control {
++                            break 'matched true;
++                        }
+                         // Apply default click event action for target node
+                         let target_node = doc.get_node_mut(target_node_id).unwrap();
+                         let syn_event = target_node.synthetic_click_event_data(event.mods);
 diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
-index 3fbfab26..0b19f132 100644
+index 88782f0d..8712fe2d 100644
 --- a/tests/blitz-tests/tests/all.rs
 +++ b/tests/blitz-tests/tests/all.rs
-@@ -60,6 +60,7 @@ mod interaction_state_teardown;
+@@ -30,6 +30,7 @@ mod disabled_click;
+ mod display_contents;
+ mod event_queue;
+ mod fieldset_disabled;
++mod file_input_keyboard;
+ mod fixed_in_stacking_context;
+ mod fixed_viewport_scroll;
+ mod flex_grid_order;
+@@ -58,9 +59,11 @@ mod inline_svg_serialize;
+ mod inner_html_leak;
+ mod interaction_state_canonicalization;
+ mod interaction_state_teardown;
++mod label_control_click;
  mod lang_attribute;
  mod line_break;
  mod link_cursor;
@@ -73,6 +149,411 @@ index 3fbfab26..0b19f132 100644
  mod link_rel_attribute;
  mod native_wheel_data;
  mod one_axis_clip;
+@@ -92,6 +95,7 @@ mod stale_dirty_descendants;
+ mod stale_interaction_state;
+ mod stale_node_mapping;
+ mod style_property_invalidation;
++mod summary_keyboard;
+ mod svg_attr_sizing;
+ mod svg_background_size;
+ mod text_selection_anonymous_block;
+diff --git a/tests/blitz-tests/tests/file_input_keyboard.rs b/tests/blitz-tests/tests/file_input_keyboard.rs
+new file mode 100644
+index 00000000..c5e1c005
+--- /dev/null
++++ b/tests/blitz-tests/tests/file_input_keyboard.rs
+@@ -0,0 +1,294 @@
++//! Enter and Space on a focused file input (`input type=file`) click it, as a button: Enter at
++//! each keydown, Space at the keyup of a Space pressed on it. The embedder opens the file
++//! chooser at the click.
++
++use std::sync::Arc;
++
++use blitz_dom::{Document, DocumentConfig, EventDriver, EventHandler, QualName, local_name, ns};
++use blitz_html::{HtmlDocument, HtmlProvider};
++use blitz_test_harness::{Harness, key_event};
++use blitz_traits::events::{DomEvent, EventState, KeyState, UiEvent};
++use blitz_traits::node_id::NodeId;
++use blitz_traits::shell::{ColorScheme, Viewport};
++use keyboard_types::{Key, Modifiers, NamedKey};
++
++const PAGE: &str = r##"<html><body style="margin:0">
++    <input id="file" type="file">
++    <input id="upper" type="FILE">
++    <label id="label"><input id="wrapped" type="file"></label>
++    <fieldset id="set"><input id="inset" type="file"></fieldset>
++    <input id="text">
++    <button id="button" type="button">button</button>
++</body></html>"##;
++
++/// What a test's handler does at the event of this name.
++enum Do {
++    Prevent(&'static str),
++    Disable(&'static str, &'static str),
++    Focus(&'static str, NodeId),
++}
++
++struct Handler {
++    events: Vec<String>,
++    does: Option<Do>,
++}
++
++impl EventHandler for &mut Handler {
++    fn handle_event(
++        &mut self,
++        chain: &[NodeId],
++        event: &mut DomEvent,
++        doc: &mut dyn Document,
++        event_state: &mut EventState,
++    ) {
++        let name = event.name();
++        // Once per event, at its target (the chain starts there)
++        if chain.first() != Some(&event.target) {
++            return;
++        }
++        if ["keydown", "click", "keyup"].contains(&name) {
++            let id = doc
++                .inner()
++                .get_node(event.target)
++                .and_then(|n| {
++                    let el = n.element_data()?;
++                    Some(el.attr(local_name!("id")).unwrap_or(&el.name.local).to_string())
++                })
++                .unwrap_or_default();
++            self.events.push(format!("{id}.{name}"));
++        }
++        match self.does {
++            Some(Do::Prevent(at)) if at == name => event_state.prevent_default(),
++            Some(Do::Disable(at, selector)) if at == name => {
++                let node = doc.inner().query_selector(selector).unwrap().unwrap();
++                let disabled = QualName::new(None, ns!(), local_name!("disabled"));
++                doc.inner_mut().mutate().set_attribute(node, disabled, "");
++            }
++            Some(Do::Focus(at, node)) if at == name => {
++                doc.inner_mut().set_focus_to(node);
++            }
++            _ => {}
++        }
++    }
++}
++
++struct Page {
++    harness: Harness,
++}
++
++impl Page {
++    fn new() -> Self {
++        let doc = HtmlDocument::from_html(
++            PAGE,
++            DocumentConfig {
++                viewport: Some(Viewport::new(400, 300, 1.0, ColorScheme::Light)),
++                html_parser_provider: Some(Arc::new(HtmlProvider) as _),
++                ..Default::default()
++            },
++        );
++        let mut harness = Harness::wrap(doc);
++        harness.pump();
++        Self { harness }
++    }
++
++    /// The focus on `selector`, then these events: the keydown, click and keyup events that
++    /// were dispatched, each with its target's id.
++    fn run(&mut self, selector: &str, events: Vec<UiEvent>, does: Option<Do>) -> String {
++        let node = self.harness.node(selector);
++        self.harness.base_mut().set_focus_to(node);
++        assert_eq!(self.harness.focused(), Some(node), "{selector} has the focus");
++        let mut handler = Handler {
++            events: Vec::new(),
++            does,
++        };
++        let mut driver = EventDriver::new(&mut self.harness.doc, &mut handler);
++        for event in events {
++            driver.handle_ui_event(event);
++        }
++        self.harness.pump();
++        handler.events.join(" ")
++    }
++}
++
++fn down(key: Key, modifiers: Modifiers, repeat: bool) -> UiEvent {
++    let mut event = key_event(key, KeyState::Pressed, modifiers);
++    event.is_auto_repeating = repeat;
++    UiEvent::KeyDown(event)
++}
++
++fn up(key: Key, modifiers: Modifiers) -> UiEvent {
++    UiEvent::KeyUp(key_event(key, KeyState::Released, modifiers))
++}
++
++fn press(key: Key, modifiers: Modifiers) -> Vec<UiEvent> {
++    vec![down(key.clone(), modifiers, false), up(key, modifiers)]
++}
++
++const ENTER: Key = Key::Named(NamedKey::Enter);
++
++fn space() -> Key {
++    Key::Character(" ".into())
++}
++
++const NONE: Modifiers = Modifiers::empty();
++
++#[test]
++fn enter_clicks_at_the_keydown_and_space_at_the_keyup() {
++    let mut page = Page::new();
++    assert_eq!(
++        page.run("#file", press(ENTER, NONE), None),
++        "file.keydown file.click file.keyup"
++    );
++    assert_eq!(
++        page.run("#file", press(space(), NONE), None),
++        "file.keydown file.keyup file.click"
++    );
++    // The type is ASCII case-insensitive
++    assert_eq!(
++        page.run("#upper", press(ENTER, NONE), None),
++        "upper.keydown upper.click upper.keyup"
++    );
++    assert_eq!(
++        page.run("#upper", press(space(), NONE), None),
++        "upper.keydown upper.keyup upper.click"
++    );
++}
++
++#[test]
++fn a_held_key_clicks_as_for_a_button() {
++    let mut page = Page::new();
++    let held = |key: Key| {
++        let mut events: Vec<_> = (0..3).map(|n| down(key.clone(), NONE, n > 0)).collect();
++        events.push(up(key, NONE));
++        events
++    };
++    // Enter at each keydown, as Chromium 156 does for a file input and Blitz for a button
++    assert_eq!(
++        page.run("#file", held(ENTER), None),
++        "file.keydown file.click file.keydown file.click file.keydown file.click file.keyup"
++    );
++    // Space once, at its keyup
++    assert_eq!(
++        page.run("#file", held(space()), None),
++        "file.keydown file.keydown file.keydown file.keyup file.click"
++    );
++}
++
++#[test]
++fn shift_alone_of_the_modifiers_keeps_the_click() {
++    let mut page = Page::new();
++    for modifiers in [
++        Modifiers::SHIFT,
++        Modifiers::CONTROL,
++        Modifiers::ALT,
++        Modifiers::META,
++        Modifiers::CONTROL | Modifiers::SHIFT,
++    ] {
++        let clicked = modifiers == Modifiers::SHIFT;
++        assert_eq!(
++            page.run("#file", press(ENTER, modifiers), None),
++            if clicked {
++                "file.keydown file.click file.keyup"
++            } else {
++                "file.keydown file.keyup"
++            },
++            "Enter {modifiers:?}"
++        );
++        assert_eq!(
++            page.run("#file", press(space(), modifiers), None),
++            if clicked {
++                "file.keydown file.keyup file.click"
++            } else {
++                "file.keydown file.keyup"
++            },
++            "Space {modifiers:?}"
++        );
++    }
++}
++
++#[test]
++fn a_disabled_file_input_is_not_clicked() {
++    let mut page = Page::new();
++    // Disabled by the keydown's handler: the state is read after the handlers ran, and the
++    // focus leaves it (the keyup goes to the root)
++    assert_eq!(
++        page.run("#file", press(ENTER, NONE), Some(Do::Disable("keydown", "#file"))),
++        "file.keydown html.keyup"
++    );
++    let mut page = Page::new();
++    assert_eq!(
++        page.run("#file", press(space(), NONE), Some(Do::Disable("keyup", "#file"))),
++        "file.keydown file.keyup"
++    );
++    // In a fieldset that becomes disabled
++    let mut page = Page::new();
++    assert_eq!(
++        page.run("#inset", press(ENTER, NONE), Some(Do::Disable("keydown", "#set"))),
++        "inset.keydown html.keyup"
++    );
++}
++
++#[test]
++fn a_prevented_key_does_not_click() {
++    let mut page = Page::new();
++    assert_eq!(
++        page.run("#file", press(ENTER, NONE), Some(Do::Prevent("keydown"))),
++        "file.keydown file.keyup"
++    );
++    assert_eq!(
++        page.run("#file", press(space(), NONE), Some(Do::Prevent("keydown"))),
++        "file.keydown file.keyup"
++    );
++    assert_eq!(
++        page.run("#file", press(space(), NONE), Some(Do::Prevent("keyup"))),
++        "file.keydown file.keyup"
++    );
++    // Enter's keyup is not part of it
++    assert_eq!(
++        page.run("#file", press(ENTER, NONE), Some(Do::Prevent("keyup"))),
++        "file.keydown file.click file.keyup"
++    );
++}
++
++#[test]
++fn only_the_focused_file_input_and_one_space_press_on_it() {
++    let mut page = Page::new();
++    // The focus moved away in the keydown's handler
++    let button = page.harness.node("#button");
++    assert_eq!(
++        page.run("#file", press(ENTER, NONE), Some(Do::Focus("keydown", button))),
++        "file.keydown button.keyup"
++    );
++    // A Space pressed on the file input and released on the button, and the other way round
++    page.run("#file", vec![down(space(), NONE, false)], None);
++    assert_eq!(page.run("#button", vec![up(space(), NONE)], None), "button.keyup");
++    page.run("#button", vec![down(space(), NONE, false)], None);
++    assert_eq!(page.run("#file", vec![up(space(), NONE)], None), "file.keyup");
++    // Other keys
++    for key in [
++        Key::Character("a".into()),
++        Key::Named(NamedKey::Escape),
++        Key::Named(NamedKey::ArrowDown),
++    ] {
++        assert_eq!(
++            page.run("#file", press(key.clone(), NONE), None),
++            "file.keydown file.keyup",
++            "{key:?}"
++        );
++    }
++    // A text field is no file input
++    assert_eq!(page.run("#text", press(space(), NONE), None), "text.keydown text.keyup");
++}
++
++#[test]
++fn a_file_input_in_a_label_is_clicked_once() {
++    let mut page = Page::new();
++    assert_eq!(
++        page.run("#wrapped", press(ENTER, NONE), None),
++        "wrapped.keydown wrapped.click wrapped.keyup"
++    );
++    assert_eq!(
++        page.run("#wrapped", press(space(), NONE), None),
++        "wrapped.keydown wrapped.keyup wrapped.click"
++    );
++}
+diff --git a/tests/blitz-tests/tests/label_control_click.rs b/tests/blitz-tests/tests/label_control_click.rs
+new file mode 100644
+index 00000000..ef6c0c9b
+--- /dev/null
++++ b/tests/blitz-tests/tests/label_control_click.rs
+@@ -0,0 +1,91 @@
++//! A click that comes from a label's control (or from inside it) is not given to the control
++//! again when the walk up from the control reaches the label. Before, a control that no
++//! activation branch takes (a file input without the `file-input` feature, an
++//! `input type=button`) was clicked by its label without end: a stack overflow. A click on the
++//! label itself still clicks its control, inside the label or named by `for`.
++
++use std::sync::mpsc;
++use std::time::Duration;
++
++use blitz_test_harness::Harness;
++
++const PAGE: &str = r#"<html><body style="margin:0">
++    <style>label, input { display: block; height: 30px; margin: 0 } label { width: 300px }</style>
++    <label id="lf">File<input id="file" type="file" style="width:100px"></label>
++    <label id="lb">Button<input id="button" type="button" value="b" style="width:100px"></label>
++    <label id="lc">Check<input id="check" type="checkbox" style="width:20px"></label>
++    <label id="for-check" for="far-check">Far check</label>
++    <label id="for-file" for="far-file">Far file</label>
++    <div><input id="far-check" type="checkbox" style="width:20px"><input id="far-file" type="file" style="width:100px"></div>
++</body></html>"#;
++
++/// Runs `f` in a thread and fails when it does not end within 30 s (an endless loop; an
++/// endless recursion aborts the test binary with a stack overflow)
++fn limited(f: fn()) {
++    let (tx, rx) = mpsc::channel();
++    std::thread::spawn(move || {
++        f();
++        let _ = tx.send(());
++    });
++    rx.recv_timeout(Duration::from_secs(30)).expect("the click ends within 30 s");
++}
++
++/// A mouse click 4 px inside the element's top left corner, which must hit it or a node in it
++fn click(harness: &mut Harness, selector: &str) {
++    let rect = harness.layout_rect(selector);
++    let (x, y) = (rect.x + 4.0, rect.y + 4.0);
++    let node = harness.node(selector);
++    let mut hit = Some(harness.hit_node(x, y));
++    while hit.is_some_and(|id| id != node) {
++        hit = harness.base().get_node(hit.unwrap()).unwrap().parent;
++    }
++    assert_eq!(hit, Some(node), "a click at ({x}, {y}) hits {selector}");
++    harness.click_at(x, y);
++}
++
++fn is_checked(harness: &Harness, selector: &str) -> bool {
++    let node = harness.node(selector);
++    let doc = harness.base();
++    doc.get_node(node).unwrap().element_data().unwrap().checkbox_input_checked() == Some(true)
++}
++
++#[test]
++fn a_click_on_a_file_input_in_its_label_ends() {
++    limited(|| click(&mut Harness::from_html(PAGE), "#file"));
++}
++
++#[test]
++fn a_click_on_a_button_input_in_its_label_ends() {
++    limited(|| click(&mut Harness::from_html(PAGE), "#button"));
++}
++
++#[test]
++fn a_click_on_the_label_of_an_inner_control_ends() {
++    limited(|| {
++        let mut harness = Harness::from_html(PAGE);
++        click(&mut harness, "#lf");
++        click(&mut harness, "#lb");
++    });
++}
++
++#[test]
++fn a_checkbox_in_its_label_toggles_once() {
++    let mut harness = Harness::from_html(PAGE);
++    click(&mut harness, "#check");
++    assert!(is_checked(&harness, "#check"), "a click on the checkbox");
++    click(&mut harness, "#lc");
++    assert!(!is_checked(&harness, "#check"), "a click on its label");
++}
++
++#[test]
++fn a_label_with_for_clicks_its_control() {
++    limited(|| {
++        let mut harness = Harness::from_html(PAGE);
++        click(&mut harness, "#for-check");
++        assert!(is_checked(&harness, "#far-check"), "the first click on the label");
++        click(&mut harness, "#for-check");
++        assert!(!is_checked(&harness, "#far-check"), "the second click on the label");
++        assert_eq!(harness.focused(), Some(harness.node("#far-check")));
++        click(&mut harness, "#for-file");
++    });
++}
 diff --git a/tests/blitz-tests/tests/link_keyboard.rs b/tests/blitz-tests/tests/link_keyboard.rs
 new file mode 100644
 index 00000000..d196d8c9
@@ -405,4 +886,195 @@ index 00000000..d196d8c9
 +    page.run("#frag", enter(), Some(Do::Prevent("click")));
 +    assert!(!page.harness.base().is_animating());
 +    assert_eq!(page.harness.base().viewport_scroll().y, 0.0);
++}
+diff --git a/tests/blitz-tests/tests/summary_keyboard.rs b/tests/blitz-tests/tests/summary_keyboard.rs
+new file mode 100644
+index 00000000..d311aa5c
+--- /dev/null
++++ b/tests/blitz-tests/tests/summary_keyboard.rs
+@@ -0,0 +1,185 @@
++//! Enter and Space on a focused first `summary` of a `details` click it, as a button: Enter at
++//! each keydown, Space at the keyup of a Space pressed on it. The click toggles the details'
++//! `open`, as a pointer click does. A second summary and a summary outside a details take no
++//! key, as in Chromium 156.
++
++use std::sync::Arc;
++
++use blitz_dom::{Document, DocumentConfig, EventDriver, EventHandler, local_name};
++use blitz_html::{HtmlDocument, HtmlProvider};
++use blitz_test_harness::{Harness, key_event};
++use blitz_traits::events::{DomEvent, EventState, KeyState, UiEvent};
++use blitz_traits::node_id::NodeId;
++use blitz_traits::shell::{ColorScheme, Viewport};
++use keyboard_types::{Key, Modifiers, NamedKey};
++
++const PAGE: &str = r##"<html><body style="margin:0">
++    <details id="d"><summary id="s">More</summary><p>inside</p></details>
++    <details id="o" open><summary id="os">Open</summary><summary id="second">Second</summary></details>
++    <details id="late"><p>before</p><summary id="ls">Late</summary></details>
++    <summary id="outside">Outside</summary>
++    <button id="button" type="button">button</button>
++</body></html>"##;
++
++/// What a test's handler does at the event of this name.
++enum Do {
++    Prevent(&'static str),
++}
++
++struct Handler {
++    events: Vec<String>,
++    does: Option<Do>,
++}
++
++impl EventHandler for &mut Handler {
++    fn handle_event(
++        &mut self,
++        chain: &[NodeId],
++        event: &mut DomEvent,
++        doc: &mut dyn Document,
++        event_state: &mut EventState,
++    ) {
++        let name = event.name();
++        // Once per event, at its target (the chain starts there)
++        if chain.first() != Some(&event.target) {
++            return;
++        }
++        if ["keydown", "click", "keyup"].contains(&name) {
++            let id = doc
++                .inner()
++                .get_node(event.target)
++                .and_then(|n| {
++                    let el = n.element_data()?;
++                    Some(el.attr(local_name!("id")).unwrap_or(&el.name.local).to_string())
++                })
++                .unwrap_or_default();
++            self.events.push(format!("{id}.{name}"));
++        }
++        match self.does {
++            Some(Do::Prevent(at)) if at == name => event_state.prevent_default(),
++            _ => {}
++        }
++    }
++}
++
++struct Page {
++    harness: Harness,
++}
++
++impl Page {
++    fn new() -> Self {
++        let doc = HtmlDocument::from_html(
++            PAGE,
++            DocumentConfig {
++                viewport: Some(Viewport::new(400, 300, 1.0, ColorScheme::Light)),
++                html_parser_provider: Some(Arc::new(HtmlProvider) as _),
++                ..Default::default()
++            },
++        );
++        let mut harness = Harness::wrap(doc);
++        harness.pump();
++        Self { harness }
++    }
++
++    /// The focus on `selector`, then these events: the keydown, click and keyup events that
++    /// were dispatched, each with its target's id.
++    fn run(&mut self, selector: &str, events: Vec<UiEvent>, does: Option<Do>) -> String {
++        let node = self.harness.node(selector);
++        self.harness.base_mut().set_focus_to(node);
++        assert_eq!(self.harness.focused(), Some(node), "{selector} has the focus");
++        let mut handler = Handler {
++            events: Vec::new(),
++            does,
++        };
++        let mut driver = EventDriver::new(&mut self.harness.doc, &mut handler);
++        for event in events {
++            driver.handle_ui_event(event);
++        }
++        self.harness.pump();
++        handler.events.join(" ")
++    }
++}
++
++fn down(key: Key, modifiers: Modifiers, repeat: bool) -> UiEvent {
++    let mut event = key_event(key, KeyState::Pressed, modifiers);
++    event.is_auto_repeating = repeat;
++    UiEvent::KeyDown(event)
++}
++
++fn up(key: Key, modifiers: Modifiers) -> UiEvent {
++    UiEvent::KeyUp(key_event(key, KeyState::Released, modifiers))
++}
++
++fn press(key: Key, modifiers: Modifiers) -> Vec<UiEvent> {
++    vec![down(key.clone(), modifiers, false), up(key, modifiers)]
++}
++
++const ENTER: Key = Key::Named(NamedKey::Enter);
++
++fn space() -> Key {
++    Key::Character(" ".into())
++}
++
++const NONE: Modifiers = Modifiers::empty();
++
++
++fn is_open(page: &Page, selector: &str) -> bool {
++    page.harness.attr(selector, "open").is_some()
++}
++
++#[test]
++fn enter_and_space_toggle_the_details() {
++    let mut page = Page::new();
++    assert_eq!(page.run("#s", press(ENTER, NONE), None), "s.keydown s.click s.keyup");
++    assert!(is_open(&page, "#d"), "open after Enter");
++    assert_eq!(page.run("#s", press(space(), NONE), None), "s.keydown s.keyup s.click");
++    assert!(!is_open(&page, "#d"), "closed after Space");
++    // Shift alone of the modifiers keeps the click
++    page.run("#s", press(ENTER, Modifiers::SHIFT), None);
++    assert!(is_open(&page, "#d"), "open after Shift+Enter");
++    for modifiers in [Modifiers::CONTROL, Modifiers::ALT, Modifiers::META] {
++        assert_eq!(page.run("#s", press(ENTER, modifiers), None), "s.keydown s.keyup", "{modifiers:?}");
++        assert_eq!(page.run("#s", press(space(), modifiers), None), "s.keydown s.keyup", "{modifiers:?}");
++    }
++    assert!(is_open(&page, "#d"), "still open");
++}
++
++#[test]
++fn the_first_summary_need_not_be_the_first_child() {
++    let mut page = Page::new();
++    assert_eq!(page.run("#ls", press(ENTER, NONE), None), "ls.keydown ls.click ls.keyup");
++    assert!(is_open(&page, "#late"));
++}
++
++#[test]
++fn a_held_enter_toggles_at_each_keydown() {
++    let mut page = Page::new();
++    let mut events: Vec<_> = (0..3).map(|n| down(ENTER, NONE, n > 0)).collect();
++    events.push(up(ENTER, NONE));
++    assert_eq!(
++        page.run("#s", events, None),
++        "s.keydown s.click s.keydown s.click s.keydown s.click s.keyup"
++    );
++    assert!(is_open(&page, "#d"), "open, closed, open");
++}
++
++#[test]
++fn another_summary_takes_no_key() {
++    let mut page = Page::new();
++    for selector in ["#second", "#outside"] {
++        let id = &selector[1..];
++        assert_eq!(page.run(selector, press(ENTER, NONE), None), format!("{id}.keydown {id}.keyup"));
++        assert_eq!(page.run(selector, press(space(), NONE), None), format!("{id}.keydown {id}.keyup"));
++    }
++    // A second summary shows only in an open details
++    assert!(is_open(&page, "#o"), "still open");
++}
++
++#[test]
++fn a_prevented_key_or_click_does_not_toggle() {
++    let mut page = Page::new();
++    assert_eq!(page.run("#s", press(ENTER, NONE), Some(Do::Prevent("keydown"))), "s.keydown s.keyup");
++    assert_eq!(page.run("#s", press(space(), NONE), Some(Do::Prevent("keyup"))), "s.keydown s.keyup");
++    assert_eq!(page.run("#s", press(ENTER, NONE), Some(Do::Prevent("click"))), "s.keydown s.click s.keyup");
++    assert!(!is_open(&page, "#d"));
 +}

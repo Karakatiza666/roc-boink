@@ -554,6 +554,11 @@ if [ $mutant = 1 ]; then
 	# SP4a: the web host line `resub` (platforms/web/www/test-resub.js) that replays nothing:
 	# the scheme subscription sends no second first value, so the log lacks its last entry.
 	served_mutant 'the resub hook replays nothing' tests/parity/specs/media_resub.scm expect-text platforms/web/www/test-resub.js 'app.devApply(() => { R.ops = [ptr, w.length]; return true; });' ''
+	# KB1: the render law leaves out a details' `open` only: comparing it again fails the
+	# details spec at its first law check after a toggle; leaving out `open` of every element
+	# lets the dialog that its form closed pass the law (dialog_law.scm).
+	served_mutant 'the law compares a details open' tests/parity/specs/details.scm expect-law platforms/web/www/runtime.js " && (a.name !== 'open' || nameOf(c) !== 'details')" ''
+	served_mutant 'the law leaves out open on every element' tests/parity/specs/dialog_law.scm expect-law-fail platforms/web/www/runtime.js "(a.name !== 'open' || nameOf(c) !== 'details')" "a.name !== 'open'"
 	while IFS='|' read -r -u 3 spec old new check what; do
 		case $spec in '#'* | '') continue ;; esac
 		served_mutant "$what" "$spec" "$check" "$(app_of "$spec")" "$old" "$new"

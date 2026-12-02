@@ -70,6 +70,12 @@ fn esc(t: &str) -> String {
     t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// An attribute the render law compares: all but the `open` of a `details`, which the user
+/// toggles as in a browser (BOINK_SPECS 6.5; spec host mutant `details-open-compared`).
+pub fn law_attr(tag: &str, name: &str) -> bool {
+    name != "open" || tag != "details" || crate::store::mutant("details-open-compared")
+}
+
 fn esc_attr(t: &str) -> String {
     esc(t).replace('"', "&quot;")
 }
@@ -301,7 +307,8 @@ impl Dom {
     }
 
     /// The canonical form (`runtime.js` `canon`): comments dropped, adjacent texts
-    /// joined, attributes sorted; without the nodes of leaving blocks.
+    /// joined, attributes sorted; without the nodes of leaving blocks and the `open` of a
+    /// `details` (`law_attr`).
     pub fn canon(&self, n: usize) -> String {
         let mut out = String::new();
         let mut text = String::new();
@@ -314,7 +321,7 @@ impl Dom {
                 Kind::Element { tag, attrs, .. } => {
                     out.push_str(&esc(&text));
                     text.clear();
-                    let mut a: Vec<String> = attrs.iter().map(|(k, v)| format!("{k}=\"{}\"", esc_attr(v))).collect();
+                    let mut a: Vec<String> = attrs.iter().filter(|(k, _)| law_attr(tag, k)).map(|(k, v)| format!("{k}=\"{}\"", esc_attr(v))).collect();
                     a.sort();
                     let mut open = vec![tag.clone()];
                     open.extend(a);

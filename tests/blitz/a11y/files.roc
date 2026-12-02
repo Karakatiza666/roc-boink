@@ -9,11 +9,12 @@ import core.View
 import core.Ctx
 
 # DF7: the file inputs' role, name, description, states and action (check.py check_files, which
-# answers the file chooser with BOINK_CHOOSER).
-Model : { name : Str }
+# answers the file chooser with BOINK_CHOOSER). KB1: Enter and Space on the focused one pick
+# again; `picks` counts the picks.
+Model : { name : Str, picks : U64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { name: "nothing" }
+init! = |_args, _ctx| { name: "nothing", picks: 0 }
 
 view : View(Model)
 view =
@@ -21,10 +22,10 @@ view =
 		"div",
 		[],
 		[
-			el("input", [attr("type", "file"), on_file(|f, m| { ..m, name: f.name })], []),
+			el("input", [attr("type", "file"), on_file(|f, m| { ..m, name: f.name, picks: m.picks + 1 })], []),
 			el("label", [attr("for", "resume")], [text("Resume")]),
 			el("input", [attr("type", "file"), attr("id", "resume")], []),
 			el("input", [attr("type", "file"), attr("aria-label", "Locked"), attr("disabled", "")], []),
-			el("p", [], [text_of(|m| "picked ${m.name}")]),
+			el("p", [], [text_of(|m| "picked ${m.name} ${m.picks.to_str()}")]),
 		],
 	)

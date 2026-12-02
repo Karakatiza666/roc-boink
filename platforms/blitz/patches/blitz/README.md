@@ -136,6 +136,14 @@ test -p blitz-tests --test all` 517 passed and the same 2 failed (`inline_svg_re
 5 new tests of `text_undo`; `cargo test -p blitz-dom --no-default-features --features
 svg,woff,accessibility --lib` 153 passed and the same 1 failed, with the 22 new tests of `text_history` and
 `events::keyboard` (they need a font).
+0055 with KB1 and LB1 (BOINK_CONSOLIDATE KB1, LB1), the same way: `cargo test -p blitz-tests
+--test all` 549 passed and the same 2 failed (`inline_svg_restyle`), with the 7 tests of
+`file_input_keyboard` (5 fail without the file input change), the 5 of `summary_keyboard` (4
+fail without the summary change) and the 5 of `label_control_click` (3 end in a stack overflow
+without the label change, run one by one; measured 2026-12-02, on the series to 0055;
+with 0056 and 0057 on top, 554 passed and the same 2 failed);
+`cargo test -p blitz-dom --no-default-features --features svg,woff,accessibility` 131 passed
+and the same 1 failed.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -183,10 +191,12 @@ a line to `tests/blitz-tests/tests/all.rs` after 0037's. 0048 edits 0028's lines
 (`node/scrollbar.rs`, `draw_scrollbars` in `render.rs`), which no earlier patch touches. 0052
 adds a field to 0037's `AnimationInfo` and sets it in 0045's `get_animations`, and a test
 and a class of `PAGE` to 0037's `animation_events.rs`. 0055 edits 0009's `handle_activation_key`
-(with 0022's line as context); its line in `tests/blitz-tests/tests/all.rs` is beside upstream's
-`link_cursor`, not at the end. 0056 → 0057: 0057 uses 0056's
-`shortcut_letter`, edits `edit_by_key` next to 0056's lines and adds a test to its
-`text_history.rs`; 0056 adds a line to `tests/blitz-tests/tests/all.rs` after 0053's.
+(with 0022's line as context) and upstream's label branch of `handle_click`; its lines in
+`tests/blitz-tests/tests/all.rs` are in name order (beside upstream's `link_cursor`,
+`fieldset_disabled`, `lang_attribute` and `style_property_invalidation`), not at the end.
+0056 → 0057: 0057 uses 0056's `shortcut_letter`, edits `edit_by_key` next to 0056's lines and
+adds a test to its `text_history.rs`; 0056 adds a line to `tests/blitz-tests/tests/all.rs`
+after 0053's. 0056 and 0057 have 0055's lines in `keyboard.rs` and `all.rs` as context.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -238,7 +248,7 @@ and a class of `PAGE` to 0037's `animation_events.rs`. 0055 edits 0009's `handle
 | 0052 | `get_animations`: the end time of each entry | A4 | blitz-tests `get_animations_gives_the_end_time` (measured); `queue/leave` (measured); host build | low |
 | 0053 | a button's `auto` width is fit-content in block layout | Q3i | blitz-tests `button_fit_content` (measured); `queue/buttons` (measured) | low |
 | 0054 | the CSS of an inline `svg` reaches usvg as presentation attributes | SV1 | blitz-tests `inline_svg_css` (measured); `queue/svg_style` (measured) | medium |
-| 0055 | Enter follows a focused link | LK1 | blitz-tests `link_keyboard` (measured); `links/enter` (measured); host `links::tests::enter_is_a_click`; the link check of `scripts/blitz.sh window` (measured) | low |
+| 0055 | Enter follows a focused link; Enter and Space press a file input and a details' summary; a label does not click its control again | LK1, KB1, LB1 | blitz-tests `link_keyboard`, `file_input_keyboard`, `label_control_click`, `summary_keyboard` (measured); `links/enter` (measured), `parity/file_keys`, `parity/details`; host `links::tests::enter_is_a_click`; the link check of `scripts/blitz.sh window` (measured) and the files check of `scripts/blitz.sh a11y` | low |
 | 0056 | undo and redo in text inputs | UR1 | blitz-dom `text_history`, blitz-tests `text_undo`; `m3/undo` (measured); host build | medium |
 | 0057 | copy, cut and paste under caps lock and in other scripts; Ctrl+Shift+V pastes | UR1 | blitz-dom `copy_cut_and_paste_in_every_layout`; `m3/undo` | low |
 
@@ -2012,8 +2022,9 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   root is applied by its CSS box and by usvg, as before.
 ### 0055 Follow a focused link with Enter
 
-- **File:** `0055-Follow-a-focused-link-with-Enter.patch` (+340 −5, 3 files; the code +12 −5).
-- **Milestone:** BOINK_CONSOLIDATE LK1. **Patch rule:** missing feature.
+- **File:** `0055-Follow-a-focused-link-with-Enter.patch` (+938 −8, 7 files; the code +37 −8).
+- **Milestone:** BOINK_CONSOLIDATE LK1, KB1 (file input), LB1 (label). **Patch rule:** missing
+  feature (LK1, KB1); bug, a crash (LB1).
 - **What / why:** 0009 gives buttons, checkboxes and radio buttons their keyboard activation; a
   focused link had none, so a keyboard user could not follow it. Enter on keydown now queues the
   same synthetic click for a focused `a` with an `href`. The click's handlers run, and its
@@ -2027,23 +2038,60 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
     focused element inside a link (a button in one is a button: its click reaches the link);
   - a prevented keydown gives no click, a prevented click no navigation; the `href` and the
     focus are read after the keydown's handlers.
-- **Without it:** Enter on a focused link does nothing.
-- **Touches:** `blitz-dom/src/events/keyboard.rs` (`handle_activation_key`, from 0009).
-  `tests/blitz-tests/tests/link_keyboard.rs` (new), `all.rs`.
+- **KB1, file input:** a focused `input type=file` (the type in any ASCII case) is pressed as a
+  button: Enter clicks it on keydown, at each auto-repeat too, Space on keyup after a Space
+  keydown on it, with Shift alone of the modifiers; the host opens its file chooser at the click
+  (`router.rs`, `FILE_CLICKS`). As Chromium 156 (measured 2026-12-01, real key presses), but for
+  Ctrl, Alt or Meta with Space, which Chromium takes and Blitz does not (as for a button).
+- **KB1, summary:** the first `summary` of a `details` (also when it is not the first child) is
+  pressed the same way; the click's default action (upstream's summary branch of
+  `handle_click`) toggles the details' `open`. Another summary, and a summary outside a
+  `details`, take no key (Chromium 156: such a summary is not even focusable; on Blitz every
+  summary is, a Tab-order difference left as it is).
+- **LB1, label:** upstream's label branch of `handle_click` gives the click to the label's
+  control. For a click that came from the control (or from inside it), the walk up from the
+  control reaches the label again; a control that no branch takes (a file input without the
+  `file-input` feature, which the host and blitz-tests build without; an `input type=button`)
+  was given the click again without end: a stack overflow at a click on such a control in its
+  label, and at a click on the label itself (measured 2026-12-02). Now the label does nothing
+  when the control is the click's target or one of its ancestors (HTML, the label element's
+  activation behavior). Key clicks (LK1, KB1) take the same default action.
+- **Without it:** Enter on a focused link does nothing; Enter and Space on a focused file input
+  or a details' summary do nothing; a click on a file input or a button input inside its label, or on that label,
+  aborts the app.
+- **Touches:** `blitz-dom/src/events/keyboard.rs` (`handle_activation_key`, from 0009),
+  `blitz-dom/src/events/pointer.rs` (`handle_click`, the label branch).
+  `tests/blitz-tests/tests/link_keyboard.rs`, `file_input_keyboard.rs`,
+  `label_control_click.rs`, `summary_keyboard.rs` (new), `all.rs`.
 - **Covered by:** blitz-tests `link_keyboard` (7 tests; 5 fail without it, 2 check that it does
   not activate too much). The host's `links/enter` (fails without it at its first Enter) and the
   link check in a real window (a press, a refused scheme, Space, and an Enter held through 21
-  repeats: one call of the opener).
-- **Rebase risk:** low. One condition in a function of ours. **Drop when:** upstream follows a
-  focused link on Enter.
-- **Look for:** as 0009. If upstream has it and this patch stays, a link is followed twice.
+  repeats: one call of the opener). `file_input_keyboard` (7 tests; 5 fail without the keyboard
+  change, 2 check that it does not activate too much; the uppercase type is killed by a mutant
+  that compares the type with its case, and the label test ends in a stack overflow without
+  the label change). `label_control_click` (5 tests; the 3 clicks on a control in its label or
+  on the label end in a stack overflow without the label change; a label that never clicks its
+  control fails the 2 others: a checkbox in its label, labels with `for`). `summary_keyboard`
+  (5 tests; 4 fail without the summary change; a mutant that takes every summary fails
+  `another_summary_takes_no_key`, one that takes only a first child fails
+  `the_first_summary_need_not_be_the_first_child`). The specs
+  `tests/parity/specs/file_keys.scm` and `details.scm` (web and Blitz) and the files check of `scripts/blitz.sh
+  a11y` (Return and space on the focused file input, real keys).
+- **Rebase risk:** low. Two conditions in a function of ours and one guard in upstream's label
+  branch. **Drop when:** upstream follows a focused link on Enter, presses a focused file input
+  and a details' summary from the keyboard and stops the label's click at its own control (each
+  part on its own).
+- **Look for:** as 0009. If upstream has it and this patch stays, a link is followed twice. If
+  upstream's label branch changes, keep a test that clicks a file input in its label.
 - **Limits:** a modifier is in the click's `mods`, which `handle_click` does not read (nor for a
   pointer click): a new tab or window is the browser's. A link inside a disabled button gets no
   click (0022), and a link with a `disabled` attribute of its own gets one that does not follow
   it, as with a pointer (`handle_click`); Chromium follows both. `handle_click` knows no `area`.
   A window that gets the input focus while Enter is held gets keydowns that are not
   auto-repeats (winit-x11: its synthetic press, then the first real one), and each follows the
-  focused link: two calls of the opener per focus-in (measured 2026-12-01).
+  focused link: two calls of the opener per focus-in (measured 2026-12-01). A click on a label
+  runs its control's default action only (no `click` event at the control), so a click on the
+  label of a file input opens no chooser (docs/RECIPES.md, recipe 5).
 
 ### 0056 Undo and redo in text inputs
 

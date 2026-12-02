@@ -1,4 +1,5 @@
-# The app mutants of the typed parity checks (docs/BOINK_SPECS.md 6.5, SP3e), one per family:
+# The app mutants of the typed parity checks (docs/BOINK_SPECS.md 6.5, SP3e), one per family,
+# and KB1's key subscription that does not prevent Enter and Space (file_keys.scm):
 # SPEC|OLD|NEW|CHECK|WHAT. OLD becomes NEW (once) in the spec's html app; the spec must then fail
 # first at a CHECK step, on the Blitz host (scripts/spec-driver.sh) and the web
 # (scripts/spec-web.sh) runners.
@@ -7,3 +8,4 @@ tests/parity/specs/flip_remove.scm|.it { width: 100px;|.it { width: 101px;|expec
 tests/parity/specs/builtin_once.scm|box("p2", [Html.transition(Anim.fade({ duration: 200,|box("p2", [Html.transition(Anim.fade({ duration: 201,|expect-keyframes|a tenth built-in spec
 tests/parity/specs/anim_timing.scm|#spacer { height: 1000px; }|#spacer { height: 1100px; }|expect-scroll|a taller page
 tests/parity/specs/anim_clock.scm|"${name} ${k} ${ev}"|"${name} ${k}: ${ev}"|expect-entry|another event log format
+tests/parity/specs/file_keys.scm|Html.keyboard("keydown", ["Enter", " "], Bool.True,|Html.keyboard("keydown", ["Enter", " "], Bool.False,|expect-text|a key subscription that does not prevent Enter and Space on a file input

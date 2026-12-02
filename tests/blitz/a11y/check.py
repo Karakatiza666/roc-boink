@@ -407,7 +407,8 @@ def check_titles(bin_dir, tmp):
 def check_files(bin_dir, tmp):
     """File inputs (DF7): a push button named by its label, else "Choose file", described by its
     file; a press opens the file chooser, here the answer of BOINK_CHOOSER (no dialog). A
-    disabled one takes no press."""
+    disabled one takes no press. KB1: Enter and Space (real keys, XTEST) on the focused one
+    open the chooser too, one pick each."""
     path = os.path.join(tmp, "hello.txt")
     with open(path, "w") as f:
         f.write("hello")
@@ -431,12 +432,40 @@ def check_files(bin_dir, tmp):
                 fail(f"files: {n}: actions {actions}, want {'no click' if locked else 'click'}")
         if "Choose file" in files:
             A.press(files["Choose file"], FAILS, "Choose file")
-            nodes, ok = until(a.app, lambda ns: find(ns, "push button", "Choose file").get_description() == "hello.txt" and "picked hello.txt" in doc_text(ns))
+            nodes, ok = until(a.app, lambda ns: find(ns, "push button", "Choose file").get_description() == "hello.txt" and "picked hello.txt 1" in doc_text(ns))
             if not ok:
                 got = find(nodes, "push button", "Choose file")
-                fail(f"files: pressing Choose file: description {got and got.get_description()!r}, document text {doc_text(nodes)!r}; want 'hello.txt' and 'picked hello.txt'")
+                fail(f"files: pressing Choose file: description {got and got.get_description()!r}, document text {doc_text(nodes)!r}; want 'hello.txt' and 'picked hello.txt 1'")
+            else:
+                file_keys(a, files["Choose file"])
     finally:
         a.close()
+
+
+def file_keys(a, acc):
+    """KB1: Enter, then Space, on the focused file input: each one more pick (BOINK_CHOOSER)."""
+    try:
+        keys = A.Keys()
+    except (OSError, AttributeError) as e:
+        return skip(f"files: Enter and Space: {e}")
+    try:
+        why = A.focus_window(a.proc.pid)
+        if why is not None:
+            return skip(f"files: Enter and Space: {why}")
+        try:
+            Atspi.Component.grab_focus(acc)
+        except Exception as e:  # noqa: BLE001
+            return fail(f"files: Choose file: grab_focus ({e})")
+        _, ok = until(a.app, lambda ns: has_state(find(ns, "push button", "Choose file"), "focused"))
+        if not ok:
+            return fail("files: Choose file has no focus after grab_focus")
+        for n, key in ((2, "Return"), (3, "space")):
+            keys.press(key)
+            nodes, ok = until(a.app, lambda ns: f"picked hello.txt {n}" in doc_text(ns))
+            if not ok:
+                fail(f"files: {key} on the focused Choose file: document text {doc_text(nodes)!r}, want 'picked hello.txt {n}'")
+    finally:
+        keys.close()
 
 
 def check_windows(bin_dir, tmp):
@@ -508,7 +537,7 @@ def main():
         + "; roles, names, states (focusable, checkable/checked, selectable/selected, modal, editable, expandable/expanded),"
         " no unknown objects, sort attributes, the active descendant (focused, active-descendant-changed), values (slider, separator),"
         " text; click on buttons, check box, column header, combobox, option; SetTextContents on an entry;"
-        " SetCurrentValue on a slider; window names that follow their titles; file inputs named, described by their file, pressed (BOINK_CHOOSER); three windows as frames, one closed and the app quit over AT-SPI"
+        " SetCurrentValue on a slider; window names that follow their titles; file inputs named, described by their file, pressed (BOINK_CHOOSER) and opened with Enter and Space; three windows as frames, one closed and the app quit over AT-SPI"
         + "".join(f"; skipped (not passed): {m}" for m in SKIPS)
     )
     return 0

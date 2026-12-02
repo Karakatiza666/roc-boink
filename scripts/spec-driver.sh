@@ -512,6 +512,10 @@ if [ $mutant = 1 ]; then
 		# LK1: Enter on a link takes the same way: a link that opens any scheme, and an app whose
 		# key subscription does not prevent Enter's default.
 		kill_host_mutant tests/blitz/links/enter.scm links-any-scheme "Enter on a link that opens any scheme" '^fail [0-9]* host "expect" "opened" #' "at the first refused link" || exit 1
+		# KB1: the render law leaves out a details' `open` (`opdom.rs` `law_attr`): compared again,
+		# the details spec fails at its first toggle, step 2 (the Blitz spec host checks the law
+		# after every step).
+		kill_host_mutant tests/parity/specs/details.scm details-open-compared "the law compares a details' open" '^fail 2 press css "#s" "Enter" # .*render law' "at the first toggle" || exit 1
 		kill_mutant tests/blitz/links/enter.scm 'Html.keyboard("keydown", ["Enter"], True,' 'Html.keyboard("keydown", ["Enter"], False,' "a key subscription that does not prevent Enter" '^fail [0-9]* expect-text css "#clicks" ' "at the prevented Enter" || exit 1
 		# DF7: a file input that does not show its files (host/src/blitzview.rs `set_files`),
 		# killed by the golden after the picks. DF2: a bound textarea whose editor Blitz makes
