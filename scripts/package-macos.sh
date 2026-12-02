@@ -433,7 +433,9 @@ sdk() {
 	work=$(mktemp -d "$REL/work.XXXXXX")
 	serve_pid=
 	# shellcheck disable=SC2064
-	trap "[ -z \"\$serve_pid\" ] || kill \"\$serve_pid\" 2> /dev/null || true; rm -rf '$work'" EXIT
+	# The server ends without the shell's "Terminated" notice: `wait` reaps it with stderr
+	# closed. A server that fails before that is reported with its log (serve_dir, fetch).
+	trap "[ -z \"\$serve_pid\" ] || { kill \"\$serve_pid\" && wait \"\$serve_pid\"; } 2> /dev/null || true; rm -rf '$work'" EXIT
 	bundles "$work" "$out" "$base"
 	local core_url=$base/$core_file appkit_url=$base/$appkit_file
 
@@ -517,7 +519,9 @@ prime() { # home out
 	work=$(mktemp -d "$REL/prime.XXXXXX")
 	serve_pid=
 	# shellcheck disable=SC2064
-	trap "[ -z \"\$serve_pid\" ] || kill \"\$serve_pid\" 2> /dev/null || true; rm -rf '$work'" EXIT
+	# The server ends without the shell's "Terminated" notice: `wait` reaps it with stderr
+	# closed. A server that fails before that is reported with its log (serve_dir, fetch).
+	trap "[ -z \"\$serve_pid\" ] || { kill \"\$serve_pid\" && wait \"\$serve_pid\"; } 2> /dev/null || true; rm -rf '$work'" EXIT
 	serve_dir "$(cd "$out" && pwd)" "$work"
 	list=$(python3 -I -c 'import json, sys; print(" ".join(f["file"] for f in json.load(open(sys.argv[1]))["files"] if f["file"].endswith(".tar.zst")))' "$out/manifest-macos.json") && [ -n "$list" ] || die "$out/manifest-macos.json names no bundle"
 	for f in $list; do
