@@ -1,0 +1,9 @@
+# examples/macos/gallery_tpl: the Tab order (scripts/macos.sh tab, gated; Mac only) from launch on
+# the Controls page, after the change to the Text page, and back. Tab in the text area is a tab
+# character, so the focus stays there.
+start
+taborder
+choose segmented "Text"
+taborder
+choose segmented "Controls"
+taborder

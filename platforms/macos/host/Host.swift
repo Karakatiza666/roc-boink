@@ -374,6 +374,9 @@ final class Host: NSObject, NSTextFieldDelegate {
             document.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
         ])
         window.contentView = content
+        // Tab follows the page: AppKit computes the key view loop again when views come and go
+        // (a row, a {#key} block). Set once; the content view is never replaced.
+        window.autorecalculatesKeyViewLoop = true  // key view loop (tab-mutant)
         listenForShortcuts()
         // The answers of HTTP requests enter the engine as turns of this host (Http.swift).
         http.host = self
@@ -415,6 +418,22 @@ final class Host: NSObject, NSTextFieldDelegate {
             return 1
         }
         drain()
+        focusFirstKeyView()  // key view loop (tab-mutant)
+    }
+
+    /// The first view of the page that Tab reaches takes the focus, as in a native window at
+    /// launch (a text field; with full keyboard access, any control): the window's initial first
+    /// responder, and its first responder now, since the step mode shows the window before the start.
+    func focusFirstKeyView() {
+        var first: NSView?
+        root.walk { n in
+            guard first == nil, let view = n.view else { return }
+            let key = (view as? NSScrollView)?.documentView ?? view
+            if key.canBecomeKeyView { first = key }
+        }
+        guard let first else { return }
+        window.initialFirstResponder = first
+        _ = window.makeFirstResponder(first)
     }
 
     /// Teardown, once: stop every timer and subscription source, then unmount and drop
