@@ -81,10 +81,10 @@ On a machine that many sessions share, run each build or test through `scripts/j
 
 | Tier | Slots (locks in `.tmp/`) | MemoryMax | Swap | Timeout |
 |---|---|---|---|---|
-| heavy | 3: `heavy.lock` (the lock that `flock .tmp/heavy.lock` users take), `heavy2.lock`, `heavy3.lock` | 16G | 0 | 600 s at most |
+| heavy | 4: `heavy.lock` (the lock that `flock .tmp/heavy.lock` users take), `heavy2.lock`, `heavy3.lock`, `heavy4.lock` | 16G | 0 | 600 s at most |
 | medium | 2: `medium1.lock`, `medium2.lock` | 6G | 0 | 600 s at most |
 
-A job runs as medium when its measured peak is about 4 GB or less, so it has headroom under 6G. A build of the Roc compiler is always heavy. A job that needs more than 16G, such as a zig build of the Roc compiler itself, takes several slots with `scripts/job.sh --slots heavy=N[,medium=M] [--mem SIZE] -- <command>`: its MemoryMax is the sum of its slots (16G each heavy, 6G each medium) or a smaller `--mem`. It keeps the slots it gets while it waits for the rest, and only one such job gathers at a time (`.tmp/multi.lock`), so it is not starved and cannot deadlock. Do not hold one lock while waiting for another in a script of your own; use `--slots`. One step that cannot be split, such as a ReleaseFast compile of the Roc compiler, may take up to 1800 s with `--long`, and only with `--slots heavy=3`; every other job has 600 s at most. Peaks measured with `--peak` (worktree with a cold Zig cache, `-Droc=tools/roc/roc`):
+A job runs as medium when its measured peak is about 4 GB or less, so it has headroom under 6G. A build of the Roc compiler is always heavy. A job that needs more than 16G, such as a zig build of the Roc compiler itself, takes several slots with `scripts/job.sh --slots heavy=N[,medium=M] [--mem SIZE] -- <command>` (N from 0 to 4, M from 0 to 2): its MemoryMax is the sum of its slots (16G each heavy, 6G each medium) or a smaller `--mem`. It keeps the slots it gets while it waits for the rest, and only one such job gathers at a time (`.tmp/multi.lock`), so it is not starved and cannot deadlock. Do not hold one lock while waiting for another in a script of your own; use `--slots`. One step that cannot be split, such as a ReleaseFast compile of the Roc compiler, may take up to 1800 s with `--long`, and only with `--slots heavy=3` or `--slots heavy=4`; every other job has 600 s at most. Peaks measured with `--peak` (worktree with a cold Zig cache, `-Droc=tools/roc/roc`):
 
 | Job | Peak | Tier |
 |---|---|---|

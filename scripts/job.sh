@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
 # Run one job in a memory-capped scope, holding a slot of its tier for the job's lifetime.
-# Many sessions share this machine: three heavy jobs run at a time, and two medium jobs may
+# Many sessions share this machine: four heavy jobs run at a time, and two medium jobs may
 # run beside them. The slot counts are HEAVY_SLOTS and MEDIUM_SLOTS below (one line each).
 #
 #   scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND [ARG...]
 #   scripts/job.sh --slots heavy=N[,medium=M] [--mem SIZE] [--timeout N] [--long] [--peak] -- COMMAND...
 #
-# --long allows --timeout up to 1800 s, only with --slots heavy=3 (every heavy slot): for one step
-# that cannot be split, such as a ReleaseFast compile of the Roc compiler. Every other job: 600 s.
+# --long allows --timeout up to 1800 s, only with --slots heavy=3 or heavy=4: for one step that
+# cannot be split, such as a ReleaseFast compile of the Roc compiler. Every other job: 600 s.
 #
 #   tier    slots                              MemoryMax  swap  timeout
-#   heavy   3  .tmp/heavy.lock, heavy2.lock,    16G        0     600 s at most
-#              heavy3.lock
+#   heavy   4  .tmp/heavy.lock, heavy2.lock,    16G        0     600 s at most
+#              heavy3.lock, heavy4.lock
 #   medium  2  .tmp/medium1.lock, medium2.lock  6G         0     600 s at most
 #
 # Which tier: a job whose measured memory.peak is at most about 4 GB runs as medium (it
 # leaves headroom under 6G); a build of the Roc compiler is always heavy. A zig build of the
-# Roc compiler itself (MemoryMax=40G) holds all three heavy slots: 40G + 2 x 16G + 2 x 6G
-# would be over app.slice's 78G. The jobs measured
+# Roc compiler itself (MemoryMax=40G) holds three heavy slots (--slots heavy=3), so at most one
+# other heavy job runs beside it: 40G + 16G + 2 x 6G stays under app.slice's 78G. The jobs measured
 # so far and their peaks are in README.md, "Capped jobs". A job not listed there runs as
 # heavy with --peak until its peak is known.
 #
 # The locks are in the main checkout's .tmp/ (from `git rev-parse --git-common-dir`), so
 # the same slots count from every worktree. Heavy slot 1 is heavy.lock, the lock that
-# `flock .tmp/heavy.lock CMD` and `.tmp/heavy-run` users take, and slots 2 and 3 are heavy2.lock
-# and heavy3.lock (as in heavy-run), so all of them count against each other. A job waits for whichever slot of
+# `flock .tmp/heavy.lock CMD` and `.tmp/heavy-run` users take, and slots 2 to 4 are heavy2.lock,
+# heavy3.lock and heavy4.lock, so all of them count against each other. A job waits for whichever slot of
 # its tier frees first: flock(1) cannot wait on two locks at once, so the wrapper tries every
 # slot without blocking, then waits in the kernel on one slot for up to 1 s (flock -w 1),
 # then on the next, and so on: no busy loop, and a slot that frees is taken within about a
@@ -52,7 +52,7 @@
 # inside its caller's scope). Do not wrap job.sh or a JOB_TIER ci.sh in `flock heavy.lock`:
 # the inner heavy job would wait for the outer one.
 set -u
-HEAVY_SLOTS=3  # heavy.lock heavy2.lock heavy3.lock ...
+HEAVY_SLOTS=4  # heavy.lock heavy2.lock heavy3.lock heavy4.lock ...
 MEDIUM_SLOTS=2 # medium1.lock medium2.lock ...
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 # mono: seconds on CLOCK_MONOTONIC, which stops while the machine is suspended
@@ -84,7 +84,7 @@ fi
 
 usage() {
 	echo "usage: scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND [ARG...]" >&2
-	echo "       scripts/job.sh --slots heavy=N[,medium=M] [--mem SIZE] [--timeout N] [--peak] -- COMMAND..." >&2
+	echo "       scripts/job.sh --slots heavy=N[,medium=M] [--mem SIZE] [--timeout N] [--long] [--peak] -- COMMAND..." >&2
 	exit 2
 }
 die() { echo "job.sh: $*" >&2; exit 2; }
@@ -137,12 +137,12 @@ done
 [ $# -gt 0 ] || usage
 if [ "$long" = 1 ]; then
 	# The one exception to 600 s (the user, 2026-12-02): a step that cannot be split, such as
-	# one ReleaseFast compile of the Roc compiler, with every heavy slot held.
-	[ "$tier" = --slots ] && [ "$nh" -eq "$HEAVY_SLOTS" ] ||
-		die "--long needs --slots heavy=$HEAVY_SLOTS (every heavy slot)"
+	# one ReleaseFast compile of the Roc compiler, with three or four heavy slots held.
+	[ "$tier" = --slots ] && [ "$nh" -ge 3 ] ||
+		die "--long needs --slots heavy=3 or heavy=4"
 	[ "$tmo" -le 1800 ] || die "--timeout $tmo is over 1800 s, the most a --long job may take"
 else
-	[ "$tmo" -le 600 ] || die "--timeout $tmo is over 600 s, the most one job may take; split the job (one step that cannot be split: --long with --slots heavy=$HEAVY_SLOTS)"
+	[ "$tmo" -le 600 ] || die "--timeout $tmo is over 600 s, the most one job may take; split the job (one step that cannot be split: --long with --slots heavy=3 or heavy=4)"
 fi
 
 wt=$(cd "$(dirname "$self")/.." && pwd)
