@@ -12,6 +12,11 @@ only the browser name of the session differs (--browser).
 
 Only the steps of examples/hydrate and examples/await are implemented (plain urllib, no pip). A
 step it lacks makes the spec fail with "not implemented", which is a finding, not a pass.
+
+    safari-spec.py --check NAME.txt [NAME.txt ...]
+
+reads the lines with no browser: each verb must be implemented and each css locator must parse;
+`wait` runs for real. It runs anywhere (Linux too); what the steps do in Safari only Safari shows.
 It also logs the browser's version and the feature check of WebAssembly JSPI (no flag is set).
 """
 import argparse
@@ -46,6 +51,16 @@ FEATURE_JS = (
 
 class Fail(Exception):
     pass
+
+
+# The verbs Runner.step implements (`--check` reads a spec against it).
+IMPLEMENTED = {
+    "expect-status", "expect-header", "expect-body-has", "expect-body-lacks", "expect-hydrated", "expect-law",
+    "expect-no-task-errors", "click", "fill", "expect-text", "expect-attr", "expect-no-attr",
+    "expect-document-title", "advance", "host", "wait", "until",
+}
+# The longest `wait` a spec may ask (ms): the whole Safari run has 240 s (scripts/safari-spec.sh).
+WAIT_MAX_MS = 60_000
 
 
 def tokens(line):
@@ -221,6 +236,19 @@ class Runner:
             got = str(d.sync_js("return String(app.tasks())"))
             if got != toks[3][1]:
                 raise Fail("got %s" % got)
+        elif verb == "wait":
+            # As the web runner's `wait` (tests/spec/web.roc `Wait(ms)`: `Sleep.millis!(ms)`): the
+            # runner sleeps MS ms of real time, the page runs on; no clock step, no sync. The
+            # spec's MS bounds it (at most WAIT_MAX_MS, so a typo cannot use up the run's 240 s).
+            ms = int(toks[1][1])
+            if len(toks) != 2 or ms < 0 or ms > WAIT_MAX_MS:
+                raise Fail("wait takes one time in ms, 0 to %d" % WAIT_MAX_MS)
+            end = time.monotonic() + ms / 1000.0
+            while True:
+                left = end - time.monotonic()
+                if left <= 0:
+                    break
+                time.sleep(left)
         elif verb == "until":
             ms = int(toks[1][1])
             end = time.time() + ms / 1000.0
@@ -277,14 +305,51 @@ def run_spec(d, base, lines_file, page, out):
     return failed == 0
 
 
+def check(lines_file):
+    """--check: no browser. Each step's words are read, its verb (and an `until`'s inner verb) must
+    be one this runner implements, each css locator must parse, and `wait` runs for real (it needs
+    no page) with its measured time. True: every step passes."""
+    lines = [l.rstrip("\n") for l in open(lines_file, encoding="utf-8") if l.strip()]
+    steps = lines[1:]
+    while steps and steps[0].split(" ", 1)[0] in ("app", "page", "hosts"):
+        steps = steps[1:]
+    print(lines[0])
+    r = Runner(None, "")
+    ok = True
+    for n, line in enumerate(steps, 1):
+        try:
+            toks = tokens(line)
+            inner = toks[2:] if toks[0][1] == "until" else toks
+            if inner[0][1] not in IMPLEMENTED:
+                raise Fail("not implemented in safari-spec.py: %s" % inner[0][1])
+            if len(inner) > 1 and inner[1] == ("w", "css"):
+                locator(inner, 1)
+            if inner[0][1] == "wait":
+                t0 = time.monotonic()
+                r.step(inner)
+                print("checked %d %s # slept %.0f ms" % (n, line, (time.monotonic() - t0) * 1000))
+                continue
+            print("checked %d %s" % (n, line))
+        except (Fail, IndexError, ValueError) as e:
+            ok = False
+            print("fail %d %s # %s" % (n, line, e))
+    print("%s: %d steps, %s" % (lines_file, len(steps), "all implemented" if ok else "NOT all implemented"))
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--driver", required=True)
-    ap.add_argument("--base", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--check", action="store_true", help="no browser: read the steps, run `wait` (NAME.txt only)")
+    ap.add_argument("--driver")
+    ap.add_argument("--base")
+    ap.add_argument("--out")
     ap.add_argument("--browser", default="safari")
     ap.add_argument("specs", nargs="+")
     a = ap.parse_args()
+    if a.check:
+        sys.exit(0 if all([check(s.split("=", 1)[0]) for s in a.specs]) else 1)
+    if not (a.driver and a.base and a.out):
+        ap.error("--driver, --base and --out are required without --check")
     d = WebDriver(a.driver, a.browser)
     ok = True
     try:
