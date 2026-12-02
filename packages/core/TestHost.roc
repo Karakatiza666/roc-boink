@@ -915,34 +915,47 @@ print = |live| printed(live, Bool.False)
 # The live DOM. `law`: an await's part is between the bytes 2 and 3, and a settled
 # part is byte 5 (`law_ok` checks it against its own static render).
 printed : Live(s), Bool -> Str
-printed = |live, law|
+printed = |live, law| printed_in(live, law, Html)
+
+# `printed` in a place of namespace `ns`: an HTML void element has no children, and the text
+# of an HTML raw text element is as it is, without a text that would end it (`View.render`).
+printed_in : Live(s), Bool, [Html, Svg, Math] -> Str
+printed_in = |live, law, ns|
 	match live {
 		LText(t) | LHole(_, t) => View.escape_text(t)
 		LEl(_, tag, las, lcs) => {
-			raw = View.is_raw_text(tag)
-			inner = lcs.fold(
-				"",
-				|acc, c|
-					Str.concat(
-						acc,
-						match c {
-							LText(t) | LHole(_, t) if raw => t
-							_ => printed(c, law)
-						},
-					),
-			)
-			"${View.open_tag(tag, resolved(tag, las))}${inner}${View.close_tag(tag)}"
+			own = View.ns_of(tag, ns)
+			kids = View.kids_ns(own, tag)
+			raw = own == Html and View.is_raw_text(tag)
+			inner =
+				if View.is_void_in(own, tag) {
+					""
+				} else if raw {
+					View.raw_join(
+						tag,
+						lcs.map(
+							|c|
+								match c {
+									LText(t) | LHole(_, t) => t
+									_ => printed_in(c, law, kids)
+								},
+						),
+					)
+				} else {
+					lcs.fold("", |acc, c| Str.concat(acc, printed_in(c, law, kids)))
+				}
+			"${View.open_tag(tag, resolved(tag, las))}${inner}${View.close_in(own, tag)}"
 		}
-		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, printed(li, law)))
-		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, printed(c, law)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => printed(lc, law)
+		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, printed_in(li, law, ns)))
+		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, printed_in(c, law, ns)))
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => printed_in(lc, law, ns)
 		LAwait(_, _, _, _, part, lc) =>
 			if !law {
-				printed(lc, law)
+				printed_in(lc, law, ns)
 			} else {
 				match part {
 					Ok(_) => "\u(2)\u(5)\u(3)"
-					Err(Pending) => "\u(2)${printed(lc, law)}\u(3)"
+					Err(Pending) => "\u(2)${printed_in(lc, law, ns)}\u(3)"
 				}
 			}
 		LSub(_, _, _, _) => ""

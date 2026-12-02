@@ -1,0 +1,40 @@
+# Void and raw text elements (docs/RECIPES.md, "XSS"): PLACE TAG TEXT PAGE, each field
+# percent-encoded (uppercase hex). An element TAG with the one child text TEXT, in PLACE: `html`
+# (in a `div`), `svg`, `math`, `fo` (in an `svg` `foreignObject`), `mtext` (in a `math` `mtext`).
+# PAGE is the element as the static render prints it there. Void (`br`, `img`, ...) and raw text
+# (`style`, `script`) go by the ASCII-lowercased tag, in HTML only: a void element has no
+# children; raw text is printed as it is, and not at all when it would end its element (`</` and
+# the name in any case, or `<!--` in a `script`); in SVG and MathML the text is escaped.
+# Read by hostlib/tables_test.zig (the engine's printer and the DVUI dump),
+# platforms/blitz/host/src/fragment.rs (the reader), tests/unit/MarkupTests.roc (View.render,
+# TestHost) and tests/spec/markup/app.roc (the hosts).
+html br x <br>
+html BR x <BR>
+html IMG x <IMG>
+html Wbr x <Wbr>
+html input x <input>
+html style a<b&amp;c>d <style>a<b&amp;c>d</style>
+html STYLE a<b&amp;c>d <STYLE>a<b&amp;c>d</STYLE>
+html STYLE </style><b>x</b> <STYLE></STYLE>
+html STYLE a</STYLE%20<i>x</i> <STYLE></STYLE>
+html Style x</StYlE><b>x</b> <Style></Style>
+html style x</script><b>x</b> <style>x</script><b>x</b></style>
+html style <!--<b>x</b>--> <style><!--<b>x</b>--></style>
+html Script if%20(1%20<%202)%20{} <Script>if%20(1%20<%202)%20{}</Script>
+html SCRIPT </Script><b>x</b> <SCRIPT></SCRIPT>
+html script <!--<script> <script></script>
+html script x</style><b>x</b> <script>x</style><b>x</b></script>
+html textarea a<b&amp; <textarea>a&lt;b&amp;amp;</textarea>
+svg style a<b&amp;c <style>a&lt;b&amp;amp;c</style>
+svg STYLE a<b <STYLE>a&lt;b</STYLE>
+svg script a<b</script><b>x</b> <script>a&lt;b&lt;/script&gt;&lt;b&gt;x&lt;/b&gt;</script>
+svg Script <!--<b>x</b> <Script>&lt;!--&lt;b&gt;x&lt;/b&gt;</Script>
+svg source x <source>x</source>
+svg link x <link>x</link>
+math style a<b</style><i>x</i> <style>a&lt;b&lt;/style&gt;&lt;i&gt;x&lt;/i&gt;</style>
+math script a<b <script>a&lt;b</script>
+fo style a<b <style>a<b</style>
+fo STYLE </style><b>x</b> <STYLE></STYLE>
+fo br x <br>
+mtext style a<b <style>a<b</style>
+mtext BR x <BR>

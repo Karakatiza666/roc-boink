@@ -913,13 +913,6 @@ pub const Tree = struct {
 
     // ------------------------------------------------------------ canonical dump
 
-    const VOID = [_][]const u8{ "area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" };
-
-    fn isVoid(tag: []const u8) bool {
-        for (VOID) |v| if (std.mem.eql(u8, v, tag)) return true;
-        return false;
-    }
-
     fn escape(t: *const Tree, out: *std.ArrayList(u8), s: []const u8, attr_value: bool) void {
         for (s) |c| {
             const rep: ?[]const u8 = switch (c) {
@@ -933,19 +926,28 @@ pub const Tree = struct {
         }
     }
 
-    /// The tree as `View.render_in` prints the view.
+    /// The tree as `View.render_in` prints the view: an HTML void element (`compile.isVoid`)
+    /// has no children, the text of an HTML raw text element (`compile.rawOf`) is as it is,
+    /// without a text that would end it with the text before it (`compile.endsRaw`).
     pub fn dump(t: *const Tree, out: *std.ArrayList(u8)) void {
         var c = t.nodes.items[0].first;
-        while (c != NONE) : (c = t.nodes.items[c].next) t.dumpNode(c, out);
+        while (c != NONE) : (c = t.nodes.items[c].next) t.dumpNode(c, out, .html, .none, 0);
     }
 
-    fn dumpNode(t: *const Tree, h: u32, out: *std.ArrayList(u8)) void {
+    /// Node `h` in a place of namespace `ns`; in a raw text element `raw`, whose text starts at
+    /// `raw_at` in `out`.
+    fn dumpNode(t: *const Tree, h: u32, out: *std.ArrayList(u8), ns: compile.Ns, raw: compile.Raw, raw_at: usize) void {
         const gpa = t.gpa;
         const n = &t.nodes.items[h];
         if (n.flags.leaving) return;
         switch (n.pkind) {
-            .text => t.escape(out, t.protoOf(h).name, false),
-            .hole_text => t.escape(out, n.text.items, false),
+            .text, .hole_text => {
+                const s = if (n.pkind == .text) t.protoOf(h).name else n.text.items;
+                if (raw == .none) return t.escape(out, s, false);
+                const at = out.items.len;
+                out.appendSlice(gpa, s) catch oom();
+                if (compile.endsRaw(raw, out.items[raw_at..])) out.shrinkRetainingCapacity(at);
+            },
             .anchor, .sub => {},
             .element => {
                 const p = t.protoOf(h);
@@ -989,9 +991,12 @@ pub const Tree = struct {
                     out.append(gpa, '"') catch oom();
                 }
                 out.append(gpa, '>') catch oom();
+                const own = compile.nsOf(p.name, ns);
+                if (compile.isVoid(own, p.name)) return;
+                const inner = out.items.len;
                 var c = n.first;
-                while (c != NONE) : (c = t.nodes.items[c].next) t.dumpNode(c, out);
-                if (!isVoid(p.name)) {
+                while (c != NONE) : (c = t.nodes.items[c].next) t.dumpNode(c, out, compile.kidsNs(own, p.name), compile.rawOf(own, p.name), inner);
+                {
                     out.appendSlice(gpa, "</") catch oom();
                     out.appendSlice(gpa, p.name) catch oom();
                     out.append(gpa, '>') catch oom();
@@ -1116,6 +1121,37 @@ test "clone, text, attributes in op order, flags, style holes, escapes" {
     try tt.expect(t.node(1).flags.checked);
     try tt.expectEqualStrings("primary", t.node(1).style.bg.token);
     try tt.expectEqual(@as(u32, 2), t.check_lines); // style hole "color" is no prop, "1px" no width
+}
+
+test "XS1 (d): the dump prints void and raw text elements as View.render_in (rows of hostlib/test/markup.txt)" {
+    var t = try Tree.init(tt.allocator);
+    defer t.deinit();
+    tmpl(&t, 0, &.{
+        desc(.element, NONE, "div", &.{}),
+        desc(.element, 0, "BR", &.{}), // 1: void, its text is not printed
+        desc(.text, 1, "x", &.{}),
+        desc(.element, 0, "STYLE", &.{}), // 3: raw, a hole that would end it
+        desc(.hole_text, 3, "", &.{}),
+        desc(.element, 0, "Script", &.{}), // 5: raw
+        desc(.text, 5, "if (a < b) {}", &.{}),
+        desc(.element, NONE, "svg", &.{}), // 7
+        desc(.element, 7, "style", &.{}), // 8: SVG, escaped
+        desc(.text, 8, "a<b", &.{}),
+        desc(.element, 7, "source", &.{}), // 10: not void in SVG
+        desc(.text, 10, "x", &.{}),
+        desc(.element, 7, "foreignObject", &.{}), // 12
+        desc(.element, 12, "style", &.{}), // 13: HTML again, raw
+        desc(.hole_text, 13, "", &.{}),
+        desc(.element, NONE, "math", &.{}), // 15
+        desc(.element, 15, "style", &.{}), // 16: MathML, escaped
+        desc(.text, 16, "a</style><i>x</i>", &.{}),
+    });
+    t.clone(0, 1, NONE);
+    t.text(1 + 4, "</style><b>x</b>");
+    t.text(1 + 14, "a<b");
+    const d = try dumped(&t);
+    defer tt.allocator.free(d);
+    try tt.expectEqualStrings("<div><BR><STYLE></STYLE><Script>if (a < b) {}</Script></div><svg><style>a&lt;b</style><source>x</source><foreignObject><style>a<b</style></foreignObject></svg><math><style>a&lt;/style&gt;&lt;i&gt;x&lt;/i&gt;</style></math>", d);
 }
 
 test "keyed splices: move and remove sibling ranges; selectors; task events" {

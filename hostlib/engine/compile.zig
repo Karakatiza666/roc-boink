@@ -367,14 +367,64 @@ const ANCHOR = "<!---->";
 
 const VOID = [_][]const u8{ "area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" };
 
-/// The raw text elements of HTML: the parser reads their text with no character
-/// references (`View.render` and `runtime.js` `build` agree).
-pub fn isRawText(tag: []const u8) bool {
-    return std.mem.eql(u8, tag, "style") or std.mem.eql(u8, tag, "script");
+/// The namespace of an element, as every host makes it (`runtime.js` `childNs`, the Blitz
+/// reader's `Ns`, `View.render`).
+pub const Ns = enum(u8) { html, svg, math };
+
+/// The namespace of an element `tag` in a place of namespace `place`: `svg` is SVG, `math` MathML.
+pub fn nsOf(tag: []const u8, place: Ns) Ns {
+    if (std.mem.eql(u8, tag, "svg")) return .svg;
+    if (std.mem.eql(u8, tag, "math")) return .math;
+    return place;
 }
 
-pub fn isVoid(tag: []const u8) bool {
-    for (VOID) |v| if (std.mem.eql(u8, v, tag)) return true;
+/// The namespace of the children of an element `tag` of namespace `ns`: HTML again in SVG's
+/// `foreignObject`, `desc` and `title` and in MathML's `mi`, `mo`, `mn`, `ms` and `mtext`.
+pub fn kidsNs(ns: Ns, tag: []const u8) Ns {
+    const again: []const []const u8 = switch (ns) {
+        .html => return .html,
+        .svg => &.{ "foreignObject", "desc", "title" },
+        .math => &.{ "mi", "mo", "mn", "ms", "mtext" },
+    };
+    for (again) |t| if (std.mem.eql(u8, t, tag)) return .html;
+    return ns;
+}
+
+/// A raw text element of HTML: the parser reads its text with no character references, up
+/// to its end tag. `style` and `script` by the ASCII-lowercased name, in HTML only (SVG and
+/// MathML `style` and `script` have escaped text). `View.render`, `runtime.js` `build` and
+/// the Blitz reader (`is_raw`) agree.
+pub const Raw = enum(u8) { none, style, script };
+
+pub fn rawOf(ns: Ns, tag: []const u8) Raw {
+    if (ns != .html) return .none;
+    if (std.ascii.eqlIgnoreCase(tag, "style")) return .style;
+    if (std.ascii.eqlIgnoreCase(tag, "script")) return .script;
+    return .none;
+}
+
+/// A void element: no children, no end tag. By the ASCII-lowercased name, in HTML only.
+pub fn isVoid(ns: Ns, tag: []const u8) bool {
+    if (ns != .html) return false;
+    for (VOID) |v| if (std.ascii.eqlIgnoreCase(v, tag)) return true;
+    return false;
+}
+
+/// Whether raw text `text` would end its element `raw`, or in a `script` start a comment that
+/// hides the end tag: `</` and the element's name in any case, or `<!--` in a `script`. Such a
+/// text is not written (`View.ends_raw`).
+pub fn endsRaw(raw: Raw, text: []const u8) bool {
+    return switch (raw) {
+        .none => false,
+        .style => holds(text, "</style"),
+        .script => holds(text, "</script") or holds(text, "<!--"),
+    };
+}
+
+/// Whether `text` holds `part`, in any ASCII case.
+fn holds(text: []const u8, part: []const u8) bool {
+    var i: usize = 0;
+    while (i + part.len <= text.len) : (i += 1) if (std.ascii.eqlIgnoreCase(text[i..][0..part.len], part)) return true;
     return false;
 }
 
@@ -406,8 +456,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// attribute index within the node (NONE for a text hole).
         /// `deps`: the fields the hole reads (ALL: unknown). `name` points to the `a` of its op
         /// (the engine reads the op's `n` for the reader mark of a derive).
+        /// HTML: `raw`, the raw text element of a text hole, whose value the engine does not
+        /// write when it would end the element (`endsRaw`).
         pub const Hole = if (html)
-            struct { kind: u8, ref: u32, name: *const S, f: F, deps: Deps = all_deps }
+            struct { kind: u8, ref: u32, name: *const S, f: F, deps: Deps = all_deps, raw: Raw = .none }
         else
             struct { kind: u8, ref: u32, name: *const S, f: F, attr: u32, deps: Deps = all_deps };
 
@@ -475,6 +527,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             ix: u8 = 0,
             ix_bit: u8 = IX_ALL,
             ctx: Ctx = no_ctx,
+            /// HTML: the namespace of the slot's place, where a child that the engine compiles on
+            /// its own is printed (`NS_SEED`).
+            ns: Ns = .html,
 
             /// The read bits of the index path of the each (ALL: all).
             pub fn ixDeps(sl: *const @This()) u64 {
@@ -576,8 +631,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             subs: std.ArrayList(Sub) = .empty,
             nderives: u32 = 0,
             path: std.ArrayList(u32) = .empty,
-            /// Inside a raw text element (`style`, `script`): text is written as it is.
-            raw: bool = false,
+            /// Inside a raw text element (`style`, `script`): text is written as it is. Its
+            /// static text since the start tag or the last hole or slot anchor starts at `raw_at`
+            /// in `html` (an anchor's `<!--` is not text; a hole's value is checked alone).
+            raw: Raw = .none,
+            raw_at: usize = 0,
+            /// The namespace of the place at hand (the children of the open element).
+            ns: Ns = .html,
             anim: u8 = 0,
         } else struct {
             protos: std.ArrayList(Proto) = .empty,
@@ -637,6 +697,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// The label context for the next compile (`Slot.ctx` of the slot whose child it is;
         /// the engine sets it, the compile takes it). 0: none, the root (LC1).
         pub var SEED: u32 = 0;
+        /// The namespace of the place of the next compile (`Slot.ns`; the engine sets it, the
+        /// compile takes it). The root is HTML.
+        pub var NS_SEED: Ns = .html;
         /// The text of the seed of the compile at hand, when the child is not bounded: while
         /// it is the scope in effect (no scope of the child's own around the op), names join
         /// to it but the empty label is all (or DERIVE_PLACE), as at the root (LC1: the
@@ -989,7 +1052,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (id & CTX_BOUNDED == 0) SEED_AT = &buf;
                 }
             }
-            return c.template(&p);
+            const ns = NS_SEED;
+            NS_SEED = .html;
+            return c.template(&p, ns);
         }
 
         /// The scope in effect is the seed of an unbounded child (`SEED_AT`).
@@ -1201,11 +1266,18 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return strOf(&@field(c.ops[i], field));
         }
 
-        // One template from the node at `p.*`.
-        fn template(c: *Self, p: *usize) Allocator.Error!u32 {
+        /// The anchor of a hole or a slot. In a raw text element, the check of static text
+        /// (`endsRaw`) starts after it: the anchor's `<!--` is not text of the element.
+        fn anchor(gpa: Allocator, b: *Builder) Allocator.Error!void {
+            try b.html.appendSlice(gpa, ANCHOR);
+            if (b.raw != .none) b.raw_at = b.html.items.len;
+        }
+
+        // One template from the node at `p.*`, in a place of namespace `ns`.
+        fn template(c: *Self, p: *usize, ns: Ns) Allocator.Error!u32 {
             if (!html) return c.treeTemplate(p);
             const gpa = c.gpa;
-            var b = Builder{};
+            var b = Builder{ .ns = ns };
             defer b.path.deinit(gpa);
             var w = Walk{};
             try c.node(&b, &w, p);
@@ -1436,7 +1508,16 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (html) {
                         // The HTML parser reads the text of `style` and `script` as it is
                         // (raw text): an escape there would reach the stylesheet as `&lt;`.
-                        if (b.raw) try b.html.appendSlice(gpa, t) else try escape(gpa, &b.html, t, false);
+                        // A text that would end the element, with the text before it, is not written.
+                        if (b.raw != .none) {
+                            const at = b.html.items.len;
+                            try b.html.appendSlice(gpa, t);
+                            if (endsRaw(b.raw, b.html.items[b.raw_at..])) {
+                                b.html.shrinkRetainingCapacity(at);
+                                tell("the raw text", t);
+                                return;
+                            }
+                        } else try escape(gpa, &b.html, t, false);
                         if (!w.text) w.n += 1;
                         w.text = true;
                     } else {
@@ -1448,8 +1529,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 TEXT_OF => {
                     if (html) {
                         const r = try c.here(b, w);
-                        try b.html.appendSlice(gpa, ANCHOR);
-                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .deps = c.sets(c.str(i, "b"), 0, true) });
+                        try anchor(gpa, b);
+                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .deps = c.sets(c.str(i, "b"), 0, true), .raw = b.raw });
                         w.* = .{ .n = w.n + 1 };
                     } else {
                         const r = try c.proto(b, .{ .kind = .hole_text, .parent = w.parent, .name = c.empty, .arg = c.empty });
@@ -1466,7 +1547,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (o.code == DERIVE and (o.n > 1 or (o.n == 1 and b.slots.items.len != b.nderives))) return error.OutOfMemory;
                     const r = if (html) r: {
                         const r = try c.here(b, w);
-                        try b.html.appendSlice(gpa, ANCHOR);
+                        try anchor(gpa, b);
                         break :r r;
                     } else try c.proto(b, .{ .kind = .anchor, .parent = w.parent, .name = c.empty, .arg = c.empty });
                     if (use_gates and o.code == EACH_SEL and o.n >= GATE_N) {
@@ -1480,10 +1561,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             const e = &c.ops[p.*];
                             p.* += 1;
                             const ix = c.takeIndex();
-                            const child = try c.template(p);
+                            const child = try c.template(p, placeNs(b));
                             try b.slots.append(gpa, .{ .kind = SLOT_EACH, .ref = r, .text = e.text, .keys = e.keys, .child = child, .key = &e.a, .branch = e.branch, .diff = diff, .gated = true, .keys_deps = c.sets(strOf(&e.b), 0, true), .ix = ix.bits, .ix_bit = ix.bit });
                         } else {
-                            const child = try c.template(p);
+                            const child = try c.template(p, placeNs(b));
                             try b.slots.append(gpa, .{ .kind = SLOT_GATE, .ref = r, .text = o.text, .keys = o.keys, .child = child, .key = &o.a, .branch = o.branch, .diff = diff, .gated = true });
                         }
                         if (html) w.* = .{ .n = w.n + 1 };
@@ -1505,7 +1586,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     const stored = (o.code == EACH or o.code == EACH_SEL) and c.stored_at == i;
                     // The index mark before it, read before the items too: an inner each has its own.
                     const ix = c.takeIndex();
-                    const child = if (o.code == SWITCH or o.code == DERIVE) 0 else try c.template(p);
+                    const child = if (o.code == SWITCH or o.code == DERIVE) 0 else try c.template(p, placeNs(b));
                     if (use_sets) c.pair = pair;
                     // The sets: an each has its keys first, then its watched hole; a show or switch its hole.
                     const ob = c.str(i, "b");
@@ -1536,6 +1617,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         // so is a switch or await child under a write base (LC1b): its "" is
                         // the use's scope, not all. A derive child keeps `DERIVE_PLACE`.
                         .ctx = if (use_sets and (o.code == SWITCH or o.code == AWAIT or o.code == DERIVE)) c.context((o.code == SWITCH and o.n == 2) or (c.base.len > 0 and o.code != DERIVE)) else no_ctx,
+                        .ns = placeNs(b),
                     });
                     b.nderives += @intFromBool(o.code == DERIVE and o.n == 1);
                     if (html) w.* = .{ .n = w.n + 1 };
@@ -1723,7 +1805,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             }
             const n = c.ops[i].n;
             if (!html) {
-                // Tree: void tags keep their children (`View.render` prints them).
+                // Tree: void tags keep their children (a host prints none, as `View.render`).
                 var cw = Walk{ .parent = r };
                 for (0..n) |_| {
                     if (p.* >= c.ops.len) return error.OutOfMemory; // malformed: the host traps on it
@@ -1731,20 +1813,28 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 }
                 return;
             }
-            if (isVoid(tag)) {
+            const own = nsOf(tag, b.ns);
+            if (isVoid(own, tag)) {
                 for (0..n) |_| c.skip(p);
                 return;
             }
             try b.path.append(gpa, w.n);
-            const was_raw = b.raw;
-            b.raw = isRawText(tag);
+            const was = .{ b.raw, b.raw_at, b.ns };
+            b.raw = rawOf(own, tag);
+            b.raw_at = b.html.items.len;
+            b.ns = kidsNs(own, tag);
             var cw = Walk{};
             for (0..n) |_| try c.node(b, &cw, p);
-            b.raw = was_raw;
+            b.raw, b.raw_at, b.ns = was;
             _ = b.path.pop();
             try b.html.appendSlice(gpa, "</");
             try b.html.appendSlice(gpa, tag);
             try b.html.append(gpa, '>');
+        }
+
+        // The namespace of the place at hand (tree: no HTML is printed, so HTML).
+        fn placeNs(b: *const Builder) Ns {
+            return if (html) b.ns else .html;
         }
 
         fn tell(what: []const u8, name: []const u8) void {

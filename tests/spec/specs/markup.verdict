@@ -1,0 +1,27 @@
+test "markup: void and raw text by the lowercased tag, in HTML only"
+ok 1 expect-law
+ok 2 click css "#show-one"
+ok 3 expect-law
+ok 4 expect-count css "#one > *" 3
+ok 5 click css "#show-fx"
+ok 6 expect-absent css "#fx-html > i"
+ok 7 expect-absent css "#fx-fo > i"
+ok 8 expect-absent css "#fx-mtext > i"
+ok 9 expect-absent css "#fx-svg > i"
+ok 10 expect-law
+ok 11 expect-count css "#fx p" 4
+ok 12 click css "#show-rows"
+ok 13 expect-law
+ok 14 expect-count css "#rows > .row" 28
+ok 15 expect-count css "#rows .void" 14
+ok 16 expect-count css "#rows .void:empty" 14
+ok 17 expect-count css "#rows b, #rows i" 0
+ok 18 click css "#flip"
+ok 19 expect-law
+ok 20 expect-count css "#rows .void:empty" 14
+ok 21 expect-count css "#rows b, #rows i" 0
+ok 22 click css "#flip"
+ok 23 expect-law
+ok 24 expect-count css "#rows .void:empty" 14
+ok 25 expect-count css "#rows b, #rows i" 0
+passed 25 of 25

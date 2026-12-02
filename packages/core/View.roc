@@ -111,12 +111,12 @@ View(s) := [
 	## The static render at an env, for a settled part (its render closure). `law`: an
 	## await part is printed between the bytes 2 and 3 (the law check masks it).
 	render_in : View(s), s, List(U64), Bool -> Str
-	render_in = |view, model, env, law| render_at(view, model, env, law, Bool.False)
+	render_in = |view, model, env, law| render_at(view, model, env, law, Bool.False, Html)
 
 	## `render_in` in law mode, without the attributes `refuses` names: the page as the web
 	## host and `TestHost` have it. The native hosts load no page, so they keep them.
 	render_law : View(s), s, List(U64) -> Str
-	render_law = |view, model, env| render_at(view, model, env, Bool.True, Bool.True)
+	render_law = |view, model, env| render_at(view, model, env, Bool.True, Bool.True, Html)
 
 	## Static text.
 	text : Str -> View(s)
@@ -255,7 +255,7 @@ View(s) := [
 	## print of its tree (HTML for the views of the `Html` frontend). The
 	## render law compares a live tree with it.
 	render : View(s), s -> Str
-	render = |view, model| render_at(view, model, [], Bool.False, Bool.True)
+	render = |view, model| render_at(view, model, [], Bool.False, Bool.True, Html)
 
 	## The open tag of an element. Both backends print with it. What is no name is not
 	## printed (`tag_of`, `keeps_name`). A declaration that `keeps_style` refuses is left out
@@ -327,14 +327,70 @@ View(s) := [
 	keeps_style : Str, Str -> Bool
 	keeps_style = |name, value| Css.keeps(name, value)
 
-	## The close tag. A void element (for example `input`) has none.
+	## The close tag of an HTML element. A void element (for example `input`) has none.
 	close_tag : Str -> Str
-	close_tag = |tag| if (is_void(tag)) "" else "</${View.tag_of(tag)}>"
+	close_tag = |tag| View.close_in(Html, tag)
 
-	## Whether the HTML parser reads the text of `tag` as raw text: `style` and
-	## `script`. Their text is printed as it is, with no escapes.
+	## The close tag of an element of namespace `ns`. An HTML void element has none.
+	close_in : [Html, Svg, Math], Str -> Str
+	close_in = |ns, tag| if (View.is_void_in(ns, tag)) "" else "</${View.tag_of(tag)}>"
+
+	## Whether `tag` in namespace `ns` is a void element (no children, no end tag): by its
+	## ASCII-lowercased name, in HTML only. The engine has the same rule (compile.zig `isVoid`),
+	## and hostlib/test/markup.txt holds both to one table.
+	is_void_in : [Html, Svg, Math], Str -> Bool
+	is_void_in = |ns, tag| ns == Html and is_void(tag.with_ascii_lowercased())
+
+	## Whether the HTML parser reads the text of an HTML element `tag` as raw text: `style`
+	## and `script`, by the ASCII-lowercased name. Their text is printed as it is, with no
+	## escapes. In SVG and MathML they are not raw text (`render` escapes their text).
 	is_raw_text : Str -> Bool
-	is_raw_text = |tag| tag == "style" or tag == "script"
+	is_raw_text = |tag| {
+		name = tag.with_ascii_lowercased()
+		name == "style" or name == "script"
+	}
+
+	## The namespace of an element `tag` in a place of namespace `ns`: `svg` is SVG, `math`
+	## MathML, any other the place's (runtime.js `build`, compile.zig `nsOf`).
+	ns_of : Str, [Html, Svg, Math] -> [Html, Svg, Math]
+	ns_of = |tag, ns|
+		match tag {
+			"svg" => Svg
+			"math" => Math
+			_ => ns
+		}
+
+	## The namespace of the children of an element `tag` of namespace `ns`: HTML again in SVG's
+	## `foreignObject`, `desc` and `title` and MathML's `mi`, `mo`, `mn`, `ms` and `mtext`.
+	kids_ns : [Html, Svg, Math], Str -> [Html, Svg, Math]
+	kids_ns = |ns, tag|
+		match (ns, tag) {
+			(Svg, "foreignObject") | (Svg, "desc") | (Svg, "title") => Html
+			(Math, "mi") | (Math, "mo") | (Math, "mn") | (Math, "ms") | (Math, "mtext") => Html
+			_ => ns
+		}
+
+	## Whether raw text `text` would end its element `tag`, or in a `script` start a comment
+	## that hides the end tag: `</` and the element's name in any case, or `<!--` in a
+	## `script`. Such a text is not written (compile.zig `endsRaw`).
+	ends_raw : Str, Str -> Bool
+	ends_raw = |tag, raw| {
+		low = raw.with_ascii_lowercased()
+		name = tag.with_ascii_lowercased()
+		low.contains("</${name}") or (name == "script" and low.contains("<!--"))
+	}
+
+	## The text of a raw text element `tag` from the texts of its children, as they are: a
+	## child's text is left out when it would end the element with the text before it.
+	raw_join : Str, List(Str) -> Str
+	raw_join = |tag, texts|
+		texts.fold(
+			"",
+			|acc, t| {
+				joined = Str.concat(acc, t)
+				if (View.ends_raw(tag, joined)) acc else joined
+			},
+		)
 
 	## The env entry of the item with key `k` at position `i`: `i`, or the index into the
 	## source list of an indexed key "\u(01)<index> <key>" (an `{#each}` over a derived
@@ -429,46 +485,56 @@ is_blank = |node|
 # Each hole kind is called at one place, so its dispatch code is not
 # repeated (docs/BOINK_SIGNALS.md, 8.4): the holes of a node are
 # listed first, then called in one `map`.
-# `law`: mark await parts (`render_in`). `urls`: leave out what `View.refuses` names.
-render_at : View(s), s, List(U64), Bool, Bool -> Str
-render_at = |node, model, env, law, urls| {
+# `law`: mark await parts (`render_in`). `urls`: leave out what `View.refuses` names. `ns`: the
+# namespace of the node's place. An HTML void element has no children; the text of an HTML
+# raw text element is as it is (`render_raw`), without a text that would end it.
+render_at : View(s), s, List(U64), Bool, Bool, [Html, Svg, Math] -> Str
+render_at = |node, model, env, law, urls, ns| {
 	texts = holes_of(node).map(|h| h(model, env, 0))
 	text = texts.first() ?? ""
 	match node {
 		Text(t) => View.escape_text(t)
 		TextOf(_) => View.escape_text(text)
 		El(tag, attrs, cs) => {
-			raw = View.is_raw_text(tag)
-			inner = cs.fold("", |acc, c| Str.concat(acc, if (raw) render_raw(c, model, env, law, urls) else render_at(c, model, env, law, urls)))
+			own = View.ns_of(tag, ns)
+			kids = View.kids_ns(own, tag)
+			inner =
+				if View.is_void_in(own, tag) {
+					""
+				} else if own == Html and View.is_raw_text(tag) {
+					View.raw_join(tag, cs.map(|c| render_raw(c, model, env, law, urls, kids)))
+				} else {
+					cs.fold("", |acc, c| Str.concat(acc, render_at(c, model, env, law, urls, kids)))
+				}
 			rattrs = resolve(attrs, texts)
-			"${View.open_tag(tag, if (urls) without_refused(View.tag_of(tag), rattrs) else rattrs)}${inner}${View.close_tag(tag)}"
+			"${View.open_tag(tag, if (urls) without_refused(View.tag_of(tag), rattrs) else rattrs)}${inner}${View.close_in(own, tag)}"
 		}
 		Each(keys, item) | EachBy(_, keys, _, item) =>
 		# The accumulator is a plain string, so each concat appends in place.
-			keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)), law, urls)))
-		Show(_, c) => if (text != "") render_at(c, model, env, law, urls) else ""
-		Switch(_, _, branch) => render_at(branch(text), model, env, law, urls)
-		Keyed(_, c) | Gate(_, c) => render_at(c, model, env, law, urls)
+			keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)), law, urls, ns)))
+		Show(_, c) => if (text != "") render_at(c, model, env, law, urls, ns) else ""
+		Switch(_, _, branch) => render_at(branch(text), model, env, law, urls, ns)
+		Keyed(_, c) | Gate(_, c) => render_at(c, model, env, law, urls, ns)
 		Sub(_, _, _) => ""
 		# From nothing: the first call of a derive always gives its child.
 		Derive(g) =>
 			match g(model, env, 0) {
-				Ok((c, _)) => render_at(c, model, env, law, urls)
+				Ok((c, _)) => render_at(c, model, env, law, urls, ns)
 				Err(_) => ""
 			}
 		# The pending part (as Svelte SSR); in law mode between the bytes 2 and 3.
-		Await(_, p, _) => if (law) "\u(2)${render_at(p, model, env, law, urls)}\u(3)" else render_at(p, model, env, law, urls)
+		Await(_, p, _) => if (law) "\u(2)${render_at(p, model, env, law, urls, ns)}\u(3)" else render_at(p, model, env, law, urls, ns)
 	}
 }
 
 # A child of a raw text element (`style`, `script`): its text as it is, since the HTML
 # parser reads raw text with no character references (the engine writes templates so too).
-render_raw : View(s), s, List(U64), Bool, Bool -> Str
-render_raw = |node, model, env, law, urls|
+render_raw : View(s), s, List(U64), Bool, Bool, [Html, Svg, Math] -> Str
+render_raw = |node, model, env, law, urls, ns|
 	match node {
 		Text(t) => t
 		TextOf(h) => h(model, env, 0)
-		_ => render_at(node, model, env, law, urls)
+		_ => render_at(node, model, env, law, urls, ns)
 	}
 
 # The holes of a node, in order (a flag is a text hole).

@@ -131,7 +131,8 @@ const HTML_NS = 'http://www.w3.org/1999/xhtml';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MATH_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
-// Raw text elements: the HTML parser reads their text with no character references.
+// Raw text elements (the HTML parser reads their text with no character references) and void
+// elements: by `localName`, in HTML only.
 const RAW_TEXT = new Set(['style', 'script']);
 const VOID = new Set(['area', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"' };
@@ -174,7 +175,8 @@ const focusOn = (el) => (el instanceof HTMLElement ? focusHtml(el) : el.focus())
 // HTML integration points of SVG, text integration points of MathML.
 const HTML_IN = { [SVG_NS]: new Set(['foreignObject', 'desc', 'title']), [MATH_NS]: new Set(['mi', 'mo', 'mn', 'ms', 'mtext']) };
 
-// The namespace of a child element of `parent` (an element or a fragment).
+// The namespace of a child element of `parent` (an element or a fragment). By name: a form's
+// field can take its place, but a form is HTML either way.
 function childNs(parent) {
   const ns = parent.namespaceURI;
   return (ns === SVG_NS || ns === MATH_NS) && !HTML_IN[ns].has(parent.localName) ? ns : HTML_NS;
@@ -193,11 +195,11 @@ function build(html, ns = HTML_NS, all) {
   while (i < html.length) {
     const top = stack[stack.length - 1];
     const into = top instanceof HTMLTemplateElement ? top.content : top;
-    if (RAW_TEXT.has(top.localName) && top.namespaceURI === HTML_NS) {
-      // Raw text (`style`, `script`): as it is up to the end tag, no escapes (the host
+    if (top !== frag && nsOf(top) === HTML_NS && RAW_TEXT.has(nameOf(top))) {
+      // Raw text (`style`, `script`): as it is up to the end tag in any case, no escapes (the host
       // and `View.render` write it so, as the HTML parser reads it).
-      const j = html.indexOf(`</${top.localName}`, i);
-      const end = j < 0 ? html.length : j;
+      const j = html.slice(i).search(RegExp(`</${nameOf(top)}`, 'i'));
+      const end = j < 0 ? html.length : i + j;
       if (end > i) appendTo(into, document.createTextNode(html.slice(i, end)));
       stack.pop();
       i = j < 0 ? end : html.indexOf('>', end) + 1;
@@ -231,7 +233,7 @@ function build(html, ns = HTML_NS, all) {
       }
       i = html.indexOf('>', i) + 1;
       appendTo(into, el);
-      if (!(tns === HTML_NS && VOID.has(tag))) stack.push(el);
+      if (!(tns === HTML_NS && VOID.has(nameOf(el)))) stack.push(el);
     }
   }
   return frag;

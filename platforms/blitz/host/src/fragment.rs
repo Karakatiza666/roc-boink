@@ -16,10 +16,10 @@
 //! | Element | `<TAG` + attributes + `>` children `</TAG>` (TAG as the view has it) |
 //! | Static attribute | ` NAME="VALUE"`; VALUE escapes `& < > "` as `&amp; &lt; &gt; &quot;` |
 //! | Boolean attribute | ` NAME` (static render only) |
-//! | Void element | `<TAG ...>`, no children, no end tag (`VOID`, by name in any namespace) |
+//! | Void element | `<TAG ...>`, no children, no end tag (`is_void`: by the ASCII-lowercased name, HTML only) |
 //! | Text | `& < >` escaped; adjacent static texts are one node; empty text gives no node |
 //! | Text hole, slot anchor | `<!---->` |
-//! | Raw text | the children of `style` and `script` (by name, any namespace) as they are |
+//! | Raw text | the children of `style` and `script` (`is_raw`: by the ASCII-lowercased name, HTML only) as they are, up to `</` and the name in any case |
 //!
 //! The reader is total: every input ends, every index is checked, nothing panics, one pass.
 //! An unterminated tag, attribute value, comment or raw text ends at the end of the input; a
@@ -71,17 +71,26 @@ impl Ns {
 /// The engine's void elements (`compile.zig` `isVoid`): no children, no end tag.
 pub const VOID: [&str; 12] = ["area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
 
-/// A void element: the printer writes no children and no end tag. By its printed name, in
-/// any namespace, as `compile.zig` `isVoid` decides it today. XS1 (d) changes the printer and
-/// this pair (`is_void`, `is_raw`) in one commit, so the printer and every reader agree.
-pub fn is_void(_ns: Ns, tag: &str) -> bool {
-    VOID.contains(&tag)
+/// A void element: the printer writes no children and no end tag. By the ASCII-lowercased
+/// name, in HTML only, as `compile.zig` `isVoid` and `View.is_void_in` decide it. The printers
+/// and this pair (`is_void`, `is_raw`) change together, so the printer and every reader agree.
+pub fn is_void(ns: Ns, tag: &str) -> bool {
+    ns == Ns::Html && VOID.iter().any(|v| v.eq_ignore_ascii_case(tag))
 }
 
 /// A raw text element: the printer writes its text as it is, up to its end tag
-/// (`compile.zig` `isRawText`). By its printed name, in any namespace (see `is_void`).
-pub fn is_raw(_ns: Ns, tag: &str) -> bool {
-    matches!(tag, "style" | "script")
+/// (`compile.zig` `rawOf`): `style` and `script` by the ASCII-lowercased name, in HTML only
+/// (see `is_void`). Its text never holds `</` and its name in any case (`compile.zig`
+/// `endsRaw`), so the first such bytes are its end tag.
+pub fn is_raw(ns: Ns, tag: &str) -> bool {
+    ns == Ns::Html && (tag.eq_ignore_ascii_case("style") || tag.eq_ignore_ascii_case("script"))
+}
+
+/// The offset of the first `needle` in `hay`, in any ASCII case, with no copy: the reader stays
+/// one pass over the input however many raw text elements it has. `needle` is ASCII (`</` and
+/// a raw text tag), so the offset is a char boundary.
+fn find_ignore_ascii_case(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w.eq_ignore_ascii_case(needle))
 }
 
 /// An attribute name after the tree rules: in the xlink namespace (`xlink:NAME`, `local` is
@@ -187,7 +196,7 @@ pub fn build<S: Sink>(sink: &mut S, html: &str, ns: Ns) -> Vec<S::Node> {
         let made = if let Some(o) = stack.last().filter(|o| is_raw(o.ns, o.tag)) {
             // Raw text: as it is up to the end tag, no references decoded; then the end tag.
             let (node, close) = (o.node, format!("</{}", o.tag));
-            let end = html[i..].find(&close).map_or(n, |j| i + j);
+            let end = find_ignore_ascii_case(&html.as_bytes()[i..], close.as_bytes()).map_or(n, |j| i + j);
             if end > i {
                 let t = sink.text(&html[i..end]);
                 sink.append(node, t);
@@ -563,11 +572,11 @@ pub mod testing {
             refs: &[(&[0, 0], "\"a\\r\\nb\""), (&[0, 1], "<!---->")],
         },
         Case {
-            name: "s: SVG style with a > b (raw text by name)",
+            name: "s: SVG style with a > b (escaped text, no raw text in SVG)",
             ns: Ns::Html,
             html: r#"<svg><style>a>b{c:&lt;}</style><g id="t"><!----></g></svg>"#,
-            tree: r#"<svg:svg><svg:style>"a>b{c:&lt;}"</><svg:g id="t"><!----></></>"#,
-            refs: &[(&[0, 0, 0], "\"a>b{c:&lt;}\""), (&[0, 1], "svg:g#t"), (&[0, 1, 0], "<!---->")],
+            tree: r#"<svg:svg><svg:style>"a>b{c:<}"</><svg:g id="t"><!----></></>"#,
+            refs: &[(&[0, 0, 0], "\"a>b{c:<}\""), (&[0, 1], "svg:g#t"), (&[0, 1, 0], "<!---->")],
         },
         Case {
             name: "t: xlink:href on use",
@@ -620,15 +629,18 @@ pub mod testing {
         },
     ];
 
-    /// XS1 (d) vectors (manager decision 8): the reader takes void and raw text from the
-    /// printed name in any namespace, as the printer does today, so `BR`, `IMG` and `STYLE`
-    /// are neither (their names fold to lowercase), and an SVG `style` or `script` is raw.
+    /// XS1 (d) vectors: void and raw text by the ASCII-lowercased name, in HTML only, so `BR`
+    /// and `IMG` are void, `STYLE` is raw text, and an SVG or MathML `style` or `script` is
+    /// neither.
     pub const XS1D_VECTORS: &[(Ns, &str, &str)] = &[
-        (Ns::Html, "<BR>x</BR>", r#"<br>"x"</>"#),
-        (Ns::Html, "<IMG>x</IMG>", r#"<img>"x"</>"#),
-        (Ns::Html, "<STYLE>a&lt;b</STYLE>", r#"<style>"a<b"</>"#),
-        (Ns::Svg, "<style>a<b</style><g></g>", r#"<svg:style>"a<b"</><svg:g></>"#),
-        (Ns::Svg, "<script>if (a<b) {}</script><g></g>", r#"<svg:script>"if (a<b) {}"</><svg:g></>"#),
+        (Ns::Html, "<BR>x", r#"<br></>"x""#),
+        (Ns::Html, "<IMG>x", r#"<img></>"x""#),
+        (Ns::Html, "<STYLE>a&lt;b</STYLE>", r#"<style>"a&lt;b"</>"#),
+        // The end tag in a different case from the start tag still ends the raw text.
+        (Ns::Html, "<style>a</STYLE>b", r#"<style>"a"</>"b""#),
+        (Ns::Html, "<SCRIPT>a</script>b", r#"<script>"a"</>"b""#),
+        (Ns::Svg, "<style>a&lt;b</style><g></g>", r#"<svg:style>"a<b"</><svg:g></>"#),
+        (Ns::Svg, "<script>if (a&lt;b) {}</script><g></g>", r#"<svg:script>"if (a<b) {}"</><svg:g></>"#),
     ];
 
     /// The XS1 (f) payloads (`.tmp/xs1f-probe/probe.rs`) as the engine prints them, and the
@@ -682,7 +694,7 @@ pub mod testing {
 
     pub const GEN_TAGS: &[&str] = &[
         "table", "tbody", "tr", "td", "span", "p", "a", "div", "li", "select", "option", "svg", "foreignObject", "math", "mi", "style", "script", "input", "textarea", "title",
-        "template", "pre", "plaintext", "Div", "BR",
+        "template", "pre", "plaintext", "Div", "BR", "STYLE", "Script", "IMG",
     ];
 
     fn gen_text(r: &mut Lcg, raw: bool) -> String {
@@ -713,7 +725,7 @@ pub mod testing {
                         attrs.push((k, gen_text(r, false)));
                     }
                 }
-                let raw = matches!(tag.as_str(), "style" | "script");
+                let raw = tag.eq_ignore_ascii_case("style") || tag.eq_ignore_ascii_case("script");
                 let kids = (0..r.below(4)).map(|_| random_view(r, depth - 1, raw)).collect();
                 Gen::El(tag, attrs, kids)
             }
@@ -725,21 +737,23 @@ pub mod testing {
         if attr { t.replace('"', "&quot;") } else { t }
     }
 
-    /// A port of the engine's printer (`compile.zig` `node`, `element`): attributes escaped,
-    /// texts escaped (raw in `style` and `script`), a hole `<!---->`, void children skipped.
-    pub fn print(g: &[Gen], raw: bool, out: &mut String) {
+    /// A port of the engine's printer (`compile.zig` `node`, `element`) in a place of namespace
+    /// `ns`: attributes escaped, texts escaped (raw in HTML `style` and `script`), a hole
+    /// `<!---->`, void children skipped.
+    pub fn print(g: &[Gen], ns: Ns, raw: bool, out: &mut String) {
         for n in g {
             match n {
                 Gen::Text(t) => out.push_str(&if raw { t.clone() } else { esc(t, false) }),
                 Gen::Hole => out.push_str("<!---->"),
                 Gen::El(tag, attrs, kids) => {
+                    let ens = Ns::of(tag, ns);
                     out.push_str(&format!("<{tag}"));
                     for (k, v) in attrs {
                         out.push_str(&format!(" {k}=\"{}\"", esc(v, true)));
                     }
                     out.push('>');
-                    if !VOID.contains(&tag.as_str()) {
-                        print(kids, matches!(tag.as_str(), "style" | "script"), out);
+                    if !is_void(ens, tag) {
+                        print(kids, ens.child_of(tag), is_raw(ens, tag), out);
                         out.push_str(&format!("</{tag}>"));
                     }
                 }
@@ -778,7 +792,7 @@ pub mod testing {
                         out.push_str(&format!(" {}={v:?}", attr_name(ens, k).qualified()));
                     }
                     out.push('>');
-                    if !VOID.contains(&tag.as_str()) {
+                    if !is_void(ens, tag) {
                         printed(kids, ens.child_of(tag), out);
                     }
                     out.push_str("</>");
@@ -940,11 +954,61 @@ mod tests {
         for k in 0..2_000 {
             let g: Vec<Gen> = (0..1 + r.below(3)).map(|_| random_view(&mut r, 4, false)).collect();
             let mut html = String::new();
-            print(&g, false, &mut html);
+            print(&g, Ns::Html, false, &mut html);
             let mut want = String::new();
             printed(&g, Ns::Html, &mut want);
             assert_eq!(tree_dump(&html, Ns::Html), want, "tree {k}: {html:?}");
         }
+    }
+
+    /// XS1 (d): the rows of hostlib/test/markup.txt, each element's static render in its place:
+    /// the printer's port prints it, and the reader makes the element with no children (void),
+    /// its text as it is (raw text), none (a raw text that would end it) or its text decoded.
+    #[test]
+    fn markup_table() {
+        let decoded = |s: &str| {
+            let b = s.as_bytes();
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i < b.len() {
+                if b[i] == b'%' {
+                    out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+                    i += 3;
+                } else {
+                    out.push(b[i]);
+                    i += 1;
+                }
+            }
+            String::from_utf8(out).unwrap()
+        };
+        let mut n = 0;
+        for line in include_str!("../../../../hostlib/test/markup.txt").lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
+            let f: Vec<String> = line.split(' ').map(decoded).collect();
+            let (place, tag, text, page) = (f[0].as_str(), f[1].as_str(), f[2].as_str(), f[3].as_str());
+            let wrap: &[&str] = match place {
+                "html" => &["div"],
+                "svg" => &["svg"],
+                "math" => &["math"],
+                "fo" => &["svg", "foreignObject"],
+                "mtext" => &["math", "mtext"],
+                _ => panic!("{line}: no such place"),
+            };
+            let ns = wrap.iter().fold(Ns::Html, |ns, t| Ns::of(t, ns).child_of(t));
+            let ens = Ns::of(tag, ns);
+            let low = text.to_ascii_lowercase();
+            let ends = is_raw(ens, tag) && (low.contains(&format!("</{}", tag.to_ascii_lowercase())) || (tag.eq_ignore_ascii_case("script") && low.contains("<!--")));
+            let kids = if is_void(ens, tag) || ends { vec![] } else { vec![Gen::Text(text.to_string())] };
+            let g = wrap.iter().rev().fold(Gen::El(tag.to_string(), vec![], kids), |inner, t| Gen::El(t.to_string(), vec![], vec![inner]));
+            let mut html = String::new();
+            print(std::slice::from_ref(&g), Ns::Html, false, &mut html);
+            let around = wrap.iter().rev().fold(page.to_string(), |inner, t| format!("<{t}>{inner}</{t}>"));
+            assert_eq!(html, around, "{line}: the printer");
+            let mut want = String::new();
+            printed(std::slice::from_ref(&g), Ns::Html, &mut want);
+            assert_eq!(tree_dump(&around, Ns::Html), want, "{line}: the reader");
+            n += 1;
+        }
+        assert!(n >= 30);
     }
 
     #[test]

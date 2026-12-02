@@ -2253,7 +2253,7 @@ mod tests {
         for k in 0..2_000 {
             let g: Vec<Gen> = (0..1 + r.below(3)).map(|_| well_formed(&mut r, 4, "div", false)).collect();
             let mut html = String::new();
-            testing::print(&g, false, &mut html);
+            testing::print(&g, Ns::Html, false, &mut html);
             let built = blitz_dump(&mut v, &html, Ns::Html);
             let doc = &mut v.main().doc;
             let parsed = {

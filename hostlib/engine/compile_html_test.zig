@@ -89,6 +89,23 @@ test "the text of style and script is raw: not escaped, as the HTML parser reads
     try tt.expectEqualStrings("<div><style>a > b { content: \"<&>\" }</style><script>if (a < b && c) {}</script><p>a &lt; b</p></div>", out.list.items[r].html);
 }
 
+test "in style and script, a static text after a hole or slot is checked from that anchor on" {
+    var out = Out{};
+    defer out.deinit();
+    const rows = [_]struct { ops: []const TOp, html: []const u8 }{
+        // The anchor's `<!--` is not text of the element: the static text is kept.
+        .{ .ops = &.{ el("script", 2), op(TEXT_OF, "", "", 1), op(TEXT, " /* s */ ", "", 0) }, .html = "<script><!----> /* s */ </script>" },
+        .{ .ops = &.{ el("script", 3), op(TEXT, "a", "", 0), op(TEXT_OF, "", "", 1), op(TEXT, "b", "", 0) }, .html = "<script>a<!---->b</script>" },
+        .{ .ops = &.{ el("script", 2), op(SWITCH, "", "", 3), op(TEXT, " /* s */ ", "", 0) }, .html = "<script><!----> /* s */ </script>" },
+        .{ .ops = &.{ el("style", 2), op(TEXT_OF, "", "", 1), op(TEXT, " /* s */ ", "", 0) }, .html = "<style><!----> /* s */ </style>" },
+        // A static text that would end the element is still not written.
+        .{ .ops = &.{ el("script", 2), op(TEXT_OF, "", "", 1), op(TEXT, "</script><b>", "", 0) }, .html = "<script><!----></script>" },
+        .{ .ops = &.{ el("script", 2), op(TEXT_OF, "", "", 1), op(TEXT, "<!--", "", 0) }, .html = "<script><!----></script>" },
+        .{ .ops = &.{ el("style", 2), op(TEXT_OF, "", "", 1), op(TEXT, "</STYLE><b>", "", 0) }, .html = "<style><!----></style>" },
+    };
+    for (rows) |row| try tt.expectEqualStrings(row.html, out.list.items[try run(&out, row.ops)].html);
+}
+
 test "static attributes go in the HTML; a text hole is a comment with a ref" {
     var out = Out{};
     defer out.deinit();
@@ -1066,6 +1083,27 @@ test "a refused tag is boink-refused with its attributes, holes, handlers and ch
     try tt.expectEqual(@as(u32, 9), tm.holes[1].f);
     try tt.expectEqual(@as(usize, 1), tm.handlers.len);
     try tt.expectEqual(tm.holes[0].ref, tm.handlers[0].ref);
+}
+
+test "a flag, attribute or property hole whose name is no name makes no hole and no ref" {
+    var out = Out{};
+    defer out.deinit();
+    // Alone on its element: the element is static, with the refs of a plain `p` (none of its own).
+    const plain = out.list.items[try run(&out, &.{ el("div", 1), el("p", 0) })];
+    for ([_]u8{ BOOL, ATTR, compile.PROP }) |code| {
+        const r = try run(&out, &.{ el("div", 1), el("p", 0), op(code, "x><b", "", 7) });
+        const tm = out.list.items[r];
+        try tt.expectEqualStrings("<div><p></p></div>", tm.html);
+        try tt.expectEqual(@as(usize, 0), tm.holes.len);
+        try tt.expectEqual(plain.nrefs, tm.nrefs);
+        try tt.expectEqualSlices(u32, plain.refs, tm.refs);
+    }
+    // Beside a hole with a name: that one alone.
+    const r = try run(&out, &.{ el("p", 0), op(ATTR, "x y", "", 5), op(compile.PROP, "a\"b", "", 6), op(ATTR, "lang", "", 7), op(BOOL, "=", "", 8) });
+    const tm = out.list.items[r];
+    try tt.expectEqual(@as(usize, 1), tm.holes.len);
+    try tt.expectEqual(@as(u32, 7), tm.holes[0].f);
+    try tt.expectEqual(HOLE_ATTR, tm.holes[0].kind);
 }
 
 test "no name makes markup: 18,720 elements" {

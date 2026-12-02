@@ -308,6 +308,7 @@ pub fn Engine(comptime H: type) type {
             CREATED = &made;
             H.lowered(lowered);
             if (SETS) Compiler.SEED = tmpl(ti).slots[si].ctx;
+            Compiler.NS_SEED = tmpl(ti).slots[si].ns;
             const child = compileOps(lowered.ops.items()[from..], lowered.gates.items());
             CREATED = null;
             STAT_COMPILES += 1;
@@ -1053,6 +1054,11 @@ pub fn Engine(comptime H: type) type {
         // -------------------------------------------------------------------
 
         fn writeHole(i: u32, h: *const Hole, value: []const u8, flag: bool) void {
+            // A text hole in a raw text element: a value that would end the element is not written.
+            if (H.output == .html) if (compile.endsRaw(h.raw, value)) {
+                if (DEBUG) if (compile.refused) |f| f("the raw text", @tagName(h.raw), value);
+                return H.writeHole(blk(i).base + h.ref, h, "", flag);
+            };
             H.writeHole(blk(i).base + h.ref, h, value, flag);
         }
 
