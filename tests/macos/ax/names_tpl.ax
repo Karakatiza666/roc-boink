@@ -1,0 +1,21 @@
+# ax names_tpl light 360x315
+window.standardwindow "names_tpl" disabled
+  # not NSAccessibility: NSAccessibilityReparentingCellProxy
+  scrollarea disabled
+    textfield "Name" value=""
+    scrollarea disabled
+      textarea "Note" value="" disabled
+      scrollbar disabled
+    slider "Left gain" value="40"
+      valueindicator disabled
+    popupbutton "Fruit" value="Apple"
+    radiogroup "Size"
+      radiobutton.segment "Small" value="1"
+      radiobutton.segment "Large" value="0"
+    button "Right"
+    button "No channel"
+  button.closebutton
+  button.fullscreenbutton
+    group disabled
+  button.minimizebutton
+# unnamed: 0
