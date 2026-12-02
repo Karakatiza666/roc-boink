@@ -4,7 +4,10 @@
 # run beside them. The slot counts are HEAVY_SLOTS and MEDIUM_SLOTS below (one line each).
 #
 #   scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND [ARG...]
-#   scripts/job.sh --slots heavy=N[,medium=M] [--mem SIZE] [--timeout N] [--peak] -- COMMAND...
+#   scripts/job.sh --slots heavy=N[,medium=M] [--mem SIZE] [--timeout N] [--long] [--peak] -- COMMAND...
+#
+# --long allows --timeout up to 1800 s, only with --slots heavy=3 (every heavy slot): for one step
+# that cannot be split, such as a ReleaseFast compile of the Roc compiler. Every other job: 600 s.
 #
 #   tier    slots                              MemoryMax  swap  timeout
 #   heavy   3  .tmp/heavy.lock, heavy2.lock,    16G        0     600 s at most
@@ -110,7 +113,7 @@ medium) mem=6G n=$MEDIUM_SLOTS slots=$medium_slots ;;
 *) usage ;;
 esac
 shift
-tmo=600 peak=0
+tmo=600 peak=0 long=0
 while [ $# -gt 0 ]; do
 	case $1 in
 	--mem)
@@ -124,14 +127,23 @@ while [ $# -gt 0 ]; do
 	--timeout)
 		tmo=${2:-}
 		case $tmo in '' | *[!0-9]*) echo "job.sh: --timeout needs a number of seconds" >&2; exit 2 ;; esac
-		[ "$tmo" -le 600 ] || { echo "job.sh: --timeout $tmo is over 600 s, the most one job may take; split the job" >&2; exit 2; }
 		shift 2 ;;
+	--long) long=1; shift ;;
 	--peak) peak=1; shift ;;
 	--) shift; break ;;
 	*) usage ;;
 	esac
 done
 [ $# -gt 0 ] || usage
+if [ "$long" = 1 ]; then
+	# The one exception to 600 s (the user, 2026-12-02): a step that cannot be split, such as
+	# one ReleaseFast compile of the Roc compiler, with every heavy slot held.
+	[ "$tier" = --slots ] && [ "$nh" -eq "$HEAVY_SLOTS" ] ||
+		die "--long needs --slots heavy=$HEAVY_SLOTS (every heavy slot)"
+	[ "$tmo" -le 1800 ] || die "--timeout $tmo is over 1800 s, the most a --long job may take"
+else
+	[ "$tmo" -le 600 ] || die "--timeout $tmo is over 600 s, the most one job may take; split the job (one step that cannot be split: --long with --slots heavy=$HEAVY_SLOTS)"
+fi
 
 wt=$(cd "$(dirname "$self")/.." && pwd)
 common=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
