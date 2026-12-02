@@ -23,7 +23,7 @@ for p in rows:
 if len(set(rows)) != len(rows):
     bad.append("licenses/joy/README.md lists a path twice")
 
-shipped = ["hostlib", "platforms/web", "packages/core", "packages/html", "packages/ui"]
+shipped = ["hostlib", "platforms/web", "platforms/macos", "packages/core", "packages/html", "packages/ui", "packages/macos"]
 files = [os.path.join(d, f) for r in shipped for d, _, fs in os.walk(r) for f in fs if re.search(r"\.(zig|roc|js|mjs|html|css)$", f)]
 # Made from platforms/web/main.roc by zig build (zig/boink/src/flavor.zig): not a source.
 made = subprocess.run(["git", "check-ignore", "--no-index", *files], capture_output=True, text=True).stdout.split()
@@ -79,6 +79,11 @@ notices = open("THIRD_PARTY_NOTICES.md").read()
 for p in ("licenses/joy/LICENSE", "licenses/joy/README.md"):
     if rows and p not in notices:
         bad.append(f"THIRD_PARTY_NOTICES.md does not name {p}")
+# The macOS SDK ships platforms/macos/THIRD_PARTY_LICENSES.md and licenses/ (scripts/package-macos.sh).
+mac = open("platforms/macos/THIRD_PARTY_LICENSES.md").read()
+for p in ("licenses/joy/LICENSE", "licenses/boink/", "zig-LICENSE", "musl-COPYRIGHT", "llvm-LICENSE.TXT"):
+    if p not in mac:
+        bad.append(f"platforms/macos/THIRD_PARTY_LICENSES.md does not name {p}")
 for b in bad:
     print("licenses-check:", b, file=sys.stderr)
 sys.exit(1 if bad else 0)
