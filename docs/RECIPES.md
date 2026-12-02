@@ -43,6 +43,8 @@ zig-out/bin/boink dev examples/todomvc_tpl/app.roc # build, serve on :8788, rebu
 
 `serve.mjs` serves each example under its own prefix: `examples/<app>/www/index.html` (or `platforms/web/www/index.html`), `runtime.js` and `build/<opt>/<app>.wasm`. The default page mounts with `check: true` (the render law after each update; add `?nocheck` to the URL to turn it off). It is a development server: `cache-control: no-store`, no compression, and test routes for the examples (`/quote`, `/slow`, `/search`, `/signup`).
 
+A template item that reads its own list (`{todos.keep_if(|t| !t.done).len()}` in `{#each todos as todo}`) runs in every item when that list's read path changes: a `done` write in a list of 100 items calls 200 holes (each item's `done` hole and its count hole), not 1. A write of another path (a title) still calls 1. To pay once, show the count outside the `{#each}` (docs/TEMPLATES_DESIGN.md 5.5, EL1).
+
 `boink dev` keeps the model across a reload when the app exposes `keep`, and applies a change of markup only with no build ([TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 12.1).
 
 ### Release build, any static host

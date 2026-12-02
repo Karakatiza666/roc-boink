@@ -1,0 +1,6 @@
+── ● SELECT ── Bad.boink:9:64
+
+9 | 		<li class:on={selected} onclick={|_| select}>{row.label} of {rows.len()}</li>
+    		                                                             ^
+
+An item of an `{#each ... select=}` reads or writes `rows`, a place outside its item: the host refreshes only the old and the new selected item. Without `select=`, the items refresh when `rows` changes.

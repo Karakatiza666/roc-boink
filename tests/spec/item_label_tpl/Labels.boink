@@ -1,16 +1,32 @@
 <script lang="roc">
 import core.Ctx
+import Ttl
 
 # The template of tests/spec/specs/item_label.scm and item_label_other.scm
 # (docs/BOINK_SIGNALS.md 4.6, SE1): eaches over one list with other keys, and an item handler
 # that writes the list of a sibling each. The origin of an item write is the item of its own
 # each: a sibling each refreshes as for a write from outside its items. The selection of the
 # inner each of `others` is a field of its item (`select={other.a}`), which a sibling each shows.
+# IL1 (docs/BOINK_WRITES.md 3.7): a stored each keyed by the title of its items, and an item
+# handler of another each that writes a title. Each cell has its own list:
+# - ka: the key is the title; also an `update` of a title at the root.
+# - kj: the key joins the id and the title.
+# - kf: the key is a function of the whole item (`title_of(o)`).
+# - kn: the writer is in an each in the items of `grp`.
+# - ks: the keyed each is in a snippet.
+# - kw: the write is through a snippet parameter.
+# - kc: the write is in a component whose state is the item.
 Todo : { id : U64, title : Str }
 
 Other : { id : U64, a : Str, tags : List(Str) }
 
-Model : { todos : List(Todo), others : List(Other) }
+Model : { todos : List(Todo), others : List(Other), ka : List(Todo), kj : List(Todo), kf : List(Todo), kn : List(Todo), grp : List(U64), ks : List(Todo), kw : List(Todo), kc : List(Todo) }
+
+title_of : Todo -> Str
+title_of = |t| t.title
+
+ab : List(Todo)
+ab = [{ id: 1, title: "A" }, { id: 2, title: "B" }]
 </script>
 
 <script module lang="roc">
@@ -18,8 +34,20 @@ init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	todos: [{ id: 1, title: "A" }, { id: 2, title: "B" }],
 	others: [{ id: 1, a: "x", tags: ["S"] }, { id: 2, a: "x", tags: ["S"] }],
+	ka: ab,
+	kj: ab,
+	kf: ab,
+	kn: ab,
+	grp: [1],
+	ks: ab,
+	kw: ab,
+	kc: ab,
 }
 </script>
+
+{#snippet listed(xs)}<ol>{#each xs as o (o.title)}<li class="sb">{o.title}</li>{/each}</ol>{/snippet}
+
+{#snippet titled(x)}<button class="w" onclick={|_| x.title = x.title.concat("x")}>w</button>{/snippet}
 
 <main>
 	{#each todos as todo (todo.id)}
@@ -40,4 +68,19 @@ init! = |_flags, _ctx| {
 	{#each others as same (same.id)}
 		<i class="e">{same.a}</i>
 	{/each}
+	{#each ka as w (w.id)}<button class="ka" onclick={|_| w.title = w.title.concat("x")}>w</button>{/each}
+	{#each ka as o (o.title)}<i class="kb">{o.title}</i>{/each}
+	<button id="ku" onclick={|_| ka = ka.update(1, |t| { ..t, title: "U" })}>u</button>
+	{#each kj as w (w.id)}<button class="ja" onclick={|_| w.title = w.title.concat("x")}>w</button>{/each}
+	{#each kj as o (Str.concat(o.id.to_str(), o.title))}<i class="jb">{o.id}</i>{/each}
+	{#each kf as w (w.id)}<button class="fa" onclick={|_| w.title = w.title.concat("x")}>w</button>{/each}
+	{#each kf as o (title_of(o))}<i class="fb">{o.title}</i>{/each}
+	{#each grp as gx (gx)}{#each kn as w (w.id)}<button class="na" onclick={|_| w.title = w.title.concat("x")}>w</button>{/each}{/each}
+	{#each kn as o (o.title)}<i class="nb">{o.title}</i>{/each}
+	{#each ks as w (w.id)}<button class="sa" onclick={|_| w.title = w.title.concat("x")}>w</button>{/each}
+	{@render listed(ks)}
+	<p class="wa">{#each kw as w (w.id)}{@render titled(w)}{/each}</p>
+	{#each kw as o (o.title)}<i class="wb">{o.title}</i>{/each}
+	{#each kc as w (w.id)}<Ttl state={w} />{/each}
+	{#each kc as o (o.title)}<i class="cb">{o.title}</i>{/each}
 </main>

@@ -1,0 +1,25 @@
+test "item labels: a write of a field that a stored each reads in its key"
+ok 1 click css ".ka" @0
+ok 2 expect-text css ".kb" @0 "Ax"
+ok 3 expect-law
+ok 4 click css "#ku"
+ok 5 expect-text css ".kb" @1 "U"
+ok 6 expect-law
+ok 7 click css ".ja" @0
+ok 8 expect-law
+ok 9 click css ".fa" @0
+ok 10 expect-text css ".fb" @0 "Ax"
+ok 11 expect-law
+ok 12 click css ".na" @0
+ok 13 expect-text css ".nb" @0 "Ax"
+ok 14 expect-law
+ok 15 click css ".sa" @0
+ok 16 expect-text css ".sb" @0 "Ax"
+ok 17 expect-law
+ok 18 click css ".wa .w" @0
+ok 19 expect-text css ".wb" @0 "Ax"
+ok 20 expect-law
+ok 21 click css ".ca" @0
+ok 22 expect-text css ".cb" @0 "Ax"
+ok 23 expect-law
+passed 23 of 23

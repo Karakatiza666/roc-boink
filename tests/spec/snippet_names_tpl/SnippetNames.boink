@@ -112,9 +112,10 @@ init! = |_flags, _ctx| {
 	<button class="closure" onclick={|_| it = "C"; x.name = it}>c</button>
 {/snippet}
 
-<!-- `selected` of two eaches. -->
+<!-- `selected` of two eaches. The caller's is shown outside the inner each: an item of an
+     `{#each ... select=}` may read only its item, its index and its own `selected` (SELECT). -->
 {#snippet sel(x, outer)}
-	{#each x.tags as it (it.id) select={x.name}}<i class="sel" class:on={selected} title="{outer} {word(selected)}" onclick={|_| select}>{it.id}</i>{/each}
+	<b class="selo">{outer}</b>{#each x.tags as it (it.id) select={x.name}}<i class="sel" class:on={selected} title="{word(selected)}" onclick={|_| select}>{it.id}</i>{/each}
 {/snippet}
 
 <!-- The value of a part, and of the caller's part. -->

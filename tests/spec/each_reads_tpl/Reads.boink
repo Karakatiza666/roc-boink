@@ -1,0 +1,93 @@
+<script lang="roc">
+import core.Ctx
+import Rows
+
+# The template of tests/spec/specs/each_reads.scm (docs/TEMPLATES_DESIGN.md 5.5, EL1): the items
+# of an each read or write a place that is not under their own item. Each cell has its own list,
+# so that a write of one cell reaches no other cell.
+# - cnt: the count of the own list in each item, `cnt.keep_if(..).len()` (it reads `cnt.done`).
+# - ky: the key reads the own list (`ky.len()`): no stored mark and no drop self.
+# - sib: the items read `sib.filter`, another path of the root field of their list.
+# - sw: an item writes `sw`, the root of its list, as a whole.
+# - mf: an item handler with `|full` writes the own list (mode 1, as without `|full`).
+# - sl: `selected` of the outer item in an inner each.
+# - cp: a component whose items read a prop that reads its state's list.
+# - pa: an each over `pa.keep_if(..)` in each item of `pa`.
+Tag : { tid : U64, name : Str }
+
+Todo : { id : U64, title : Str, done : Bool }
+
+Row : { id : U64, tags : List(Tag) }
+
+Data : { rows : List(Todo), filter : Str }
+
+Model : { cnt : List(Todo), ky : List(Todo), sib : Data, sw : Data, mf : List(Todo), sl : List(Row), selk : Str, cp : Data, pa : List(Todo), flt : Str }
+
+t0 : U64 -> Todo
+t0 = |id| { id, title: "t${id.to_str()}", done: Bool.False }
+
+three : List(Todo)
+three = [t0(1), t0(2), t0(3)]
+
+row : U64 -> Row
+row = |id| { id, tags: [{ tid: 1, name: "a${id.to_str()}" }, { tid: 2, name: "b${id.to_str()}" }] }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	cnt: three,
+	ky: three,
+	sib: { rows: three, filter: "f" },
+	sw: { rows: three, filter: "f" },
+	mf: three,
+	sl: [row(1), row(2)],
+	selk: "1",
+	cp: { rows: three, filter: "f" },
+	pa: three,
+	flt: "all",
+}
+</script>
+
+<main>
+	<ol id="cnt">
+		{#each cnt as c (c.id)}
+			<li><s class="ct">{c.title}</s> <i class="cd">{Str.inspect(c.done)}</i> <b class="cn">{cnt.keep_if(|x| !x.done).len()}</b><button class="c1" onclick={|_| c.done = !c.done}>d</button><button class="c2" onclick={|_| c.title = c.title.concat("x")}>t</button></li>
+		{/each}
+	</ol>
+	<ol id="ky">
+		{#each ky as k (Str.inspect((k.id, ky.len())))}
+			<li><i class="kt">{k.title}</i><button class="k6" onclick={|_| drop(k)}>x</button></li>
+		{/each}
+	</ol>
+	<button id="k4" onclick={|_| ky = ky.append(t0(4))}>a</button>
+	<ol id="sib">
+		{#each sib.rows as r (r.id)}
+			<li><i class="st">{sib.filter}</i><button class="s1" onclick={|_| sib.filter = sib.filter.concat("x")}>f</button><button class="s2" onclick={|_| sib = { ..sib, filter: "h" }}>g</button></li>
+		{/each}
+	</ol>
+	<button id="s0" onclick={|_| sib.filter = "g"}>o</button>
+	<ol id="sw">
+		{#each sw.rows as r (r.id)}
+			<li><i class="wt">{r.title}</i><button class="w2" onclick={|_| sw = { ..sw, rows: sw.rows.map(|x| { ..x, title: "q" }) }}>w</button></li>
+		{/each}
+	</ol>
+	<ol id="mf">
+		{#each mf as m (m.id)}
+			<li><i class="mt">{Str.inspect(m.done)}</i><button class="m1" onclick|full={|_| mf = mf.map(|x| { ..x, done: Bool.True })}>1</button></li>
+		{/each}
+	</ol>
+	<ol id="sl">
+		{#each sl as rw (rw.id) select={selk}}
+			<li><button class="l1" onclick={|_| select}>s</button>{#each rw.tags as tag (tag.tid)}<b class="lt" class:on={selected}>{tag.name}</b>{/each}</li>
+		{/each}
+	</ol>
+	<button id="l0" onclick={|_| selk = "2"}>o</button>
+	<Rows state={cp} label={cp.rows.keep_if(|x| !x.done).len()} />
+	<button id="pf" onclick={|_| flt = if flt == "all" "left" else "all"}>f</button>
+	<ol id="pa">
+		{#each pa as p (p.id)}
+			<li><button class="p1" onclick={|_| p.done = !p.done}>x</button><button class="p2" onclick={|_| p.title = p.title.concat("z")}>y</button><span>{#each pa.keep_if(|x| flt == "all" or !x.done) as u (u.id)}<u>{u.title}</u>{/each}</span></li>
+		{/each}
+	</ol>
+</main>

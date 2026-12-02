@@ -1,0 +1,30 @@
+test "each reads: an inner item reads or writes a place outside its own item"
+ok 1 click css ".i2" @0
+ok 2 expect-text css ".it" @1 "q"
+ok 3 expect-law
+ok 4 click css ".i1" @1
+ok 5 expect-text css ".it" @3 "r"
+ok 6 expect-law
+ok 7 click css ".o1" @0
+ok 8 expect-law
+ok 9 click css ".o6" @0
+ok 10 expect-text css ".ot" @0 "1 False"
+ok 11 expect-law
+ok 12 click css ".e1" @1
+ok 13 expect-law
+ok 14 click css ".w8" @0
+ok 15 expect-text css ".wt" @1 "q"
+ok 16 expect-law
+ok 17 click css ".f3" @0
+ok 18 expect-text css ".ft" @1 "q"
+ok 19 expect-law
+ok 20 click css "#n3"
+ok 21 expect-count css ".nx" 0
+ok 22 expect-law
+ok 23 click css ".c2" @0
+ok 24 expect-text css ".cc" @1 "1 q"
+ok 25 expect-law
+ok 26 click css ".h1" @0
+ok 27 expect-text css ".hx" @2 "i1#"
+ok 28 expect-law
+passed 28 of 28

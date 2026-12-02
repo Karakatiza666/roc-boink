@@ -295,7 +295,7 @@ boink_view =
 
 # The names of the mask bits in `b`: paths of the model (a list's items are one path).
 boink_labels : Str
-boink_labels = "rows rows[].name rows.name sub.pick draft"
+boink_labels = "rows rows.name sub.pick draft"
 
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
@@ -305,25 +305,25 @@ boink_spec_0 = [
 	{ c: 4, n: 0, a: "", b: "1", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "i", b: "", i: 0, j: 0 },
 	{ c: 20, n: 0, a: "click", b: "2", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "4", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 0, j: 0 },
 	{ c: 4, n: 0, a: "", b: "1", i: 1, j: 0 },
 	{ c: 1, n: 1, a: "b", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "4", i: 1, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 1, j: 0 },
 	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
-	{ c: 9, n: 0, a: "", b: "1 8", i: 2, j: 2 },
+	{ c: 9, n: 0, a: "", b: "1 4", i: 2, j: 2 },
 	{ c: 1, n: 1, a: "u", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "class", b: "9", i: 3, j: 0 },
-	{ c: 23, n: 0, a: "click", b: "8", i: 1, j: 0 },
-	{ c: 3, n: 0, a: "", b: "4", i: 4, j: 0 },
-	{ c: 17, n: 0, a: "", b: "16", i: 5, j: 0 },
+	{ c: 11, n: 0, a: "class", b: "5", i: 3, j: 0 },
+	{ c: 23, n: 0, a: "click", b: "4", i: 1, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 4, j: 0 },
+	{ c: 17, n: 0, a: "", b: "8", i: 5, j: 0 },
 	{ c: 1, n: 1, a: "s", b: "", i: 0, j: 0 },
 	{ c: 2, n: 0, a: "w", b: "", i: 0, j: 0 },
-	{ c: 17, n: 0, a: "", b: "16", i: 5, j: 1 },
+	{ c: 17, n: 0, a: "", b: "8", i: 5, j: 1 },
 	{ c: 1, n: 1, a: "s", b: "", i: 0, j: 0 },
 	{ c: 2, n: 0, a: "w", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
-	{ c: 20, n: 0, a: "click", b: "16", i: 2, j: 0 },
-	{ c: 3, n: 0, a: "", b: "16", i: 8, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "8", i: 2, j: 0 },
+	{ c: 3, n: 0, a: "", b: "8", i: 8, j: 0 },
 ]
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }

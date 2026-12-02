@@ -13,7 +13,7 @@ ok 11 expect-law
 ok 12 click css "button" @3
 ok 13 expect-text css "#first" "item"
 ok 14 expect-text css "button" @2 "item of 1"
-ok 15 expect-calls 3
+ok 15 expect-calls 2
 ok 16 expect-law
 ok 17 click css "button" @0
 ok 18 expect-text css "#left" "2 items"

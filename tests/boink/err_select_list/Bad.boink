@@ -1,0 +1,11 @@
+<script lang="roc">
+Row : { id : U64, label : Str }
+
+Model : { rows : List(Row), selected : Str }
+</script>
+
+<ul>
+	{#each rows as row (row.id) select={selected}}
+		<li class:on={selected} onclick={|_| select}>{row.label} of {rows.len()}</li>
+	{/each}
+</ul>

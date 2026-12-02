@@ -43,25 +43,27 @@ boink_over_log = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over
 # ---- holes ----
 boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
+		# Kid.boink:9:3 {#each} outer reads: tags
+		0 => ""
 		# Kid.boink:9:57 title
-		0 => {
+		1 => {
 			scope = boink_item_0(boink_sc, boink_m, boink_env, boink_d)
 			boink_str(scope)
 		}
 		# Kid.boink:9:65 text
-		1 => {
+		2 => {
 			tags = (boink_sc.get)(boink_m, boink_env, boink_d).tags
 			scope = boink_item_0(boink_sc, boink_m, boink_env, boink_d)
 			boink_str(Str.join_with(tags.map(|props| props.concat(scope)), ","))
 		}
 		# Kid.boink:13:21 text
-		2 => {
+		3 => {
 			tags = (boink_sc.get)(boink_m, boink_env, boink_d).tags
 			props = tags.len().to_str()
 			boink_str(props)
 		}
 		# Kid.boink:16:21 text
-		3 => {
+		4 => {
 			log = (boink_sc.get)(boink_m, boink_env, boink_d).log
 			boink_str(log)
 		}
@@ -100,10 +102,10 @@ boink_view = |boink_sc, boink_props|
 		"div",
 		[Static("class", "kidroot")],
 		[
-			View.el("ul", [Static("class", "kid")], [Each(boink_k(boink_sc, boink_props, 0), View.el("li", [Static("class", "scope"), Hole(11, "title", boink_t(boink_sc, boink_props, 0))], [TextOf(boink_t(boink_sc, boink_props, 1))]))]),
-			View.el("div", [], [View.el("p", [Static("class", "props")], [TextOf(boink_t(boink_sc, boink_props, 2))])]),
+			View.el("ul", [Static("class", "kid")], [EachBy(1, boink_k(boink_sc, boink_props, 0), boink_t(boink_sc, boink_props, 0), View.el("li", [Static("class", "scope"), Hole(11, "title", boink_t(boink_sc, boink_props, 1))], [TextOf(boink_t(boink_sc, boink_props, 2))]))]),
+			View.el("div", [], [View.el("p", [Static("class", "props")], [TextOf(boink_t(boink_sc, boink_props, 3))])]),
 			View.el("button", [Static("class", "kidev"), boink_on(boink_sc, boink_props, "click log", 0, 0)], [View.text("k")]),
-			View.el("p", [Static("class", "kidlog")], [TextOf(boink_t(boink_sc, boink_props, 3))]),
+			View.el("p", [Static("class", "kidlog")], [TextOf(boink_t(boink_sc, boink_props, 4))]),
 		],
 	)
 
@@ -123,22 +125,22 @@ boink_spec_0 = [
 	{ c: 10, n: 0, a: "class", b: "kidroot", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "ul", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "kid", i: 0, j: 0 },
-	{ c: 4, n: 0, a: "", b: "", i: 0, j: 0 },
+	{ c: 9, n: 1, a: "", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "li", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "scope", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "title", b: "1", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "1", i: 1, j: 0 },
+	{ c: 11, n: 0, a: "title", b: "1", i: 1, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 2, j: 0 },
 	{ c: 1, n: 1, a: "div", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "props", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "1", i: 2, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 3, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "kidev", i: 0, j: 0 },
 	{ c: 20, n: 0, a: "click log", b: "", i: 0, j: 0 },
 	{ c: 2, n: 0, a: "k", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "kidlog", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "2", i: 3, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 4, j: 0 },
 ]
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }

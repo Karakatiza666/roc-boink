@@ -1,0 +1,29 @@
+<script lang="roc">
+# EL1 (docs/TEMPLATES_DESIGN.md 5.5): the places an item reads or writes outside its own item,
+# and the each that watches each one, at its path. `boink explain` shows the watch as
+# `{#each} outer reads: ...`.
+Tag : { tid : U64, name : Str }
+
+Todo : { id : U64, title : Str, done : Bool, tags : List(Tag) }
+
+Data : { rows : List(Todo), filter : Str }
+
+Model : { todos : List(Todo), data : Data, other : Str, more : List(Todo) }
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+</script>
+
+<main>
+	<!-- The own list, by name and through a function of `model`: the path `todos.done`. -->
+	<ul>{#each todos as todo (todo.id)}<li>{todo.title} {todos.keep_if(|t| !t.done).len()} {left(model)}<button onclick={|_| todo.done = !todo.done}>d</button><button onclick={|_| todo.title = "q"}>t</button></li>{/each}</ul>
+	<!-- IL1: a derived list keyed by the title is not stored, so the title write keeps its item label. -->
+	<ol>{#each todos.keep_if(|t| !t.done) as o (o.title)}<li>{o.title}</li>{/each}</ol>
+	<!-- Another path of the root field, and a write of the root from an item. -->
+	<ul>{#each data.rows as r (r.id)}<li>{data.filter}<button onclick={|_| data = { ..data, filter: "h" }}>w</button></li>{/each}</ul>
+	<!-- Nested: the inner item reads the outer item; it writes the outer list; an each over another list. -->
+	<ol>{#each more as m (m.id)}<li>{#each m.tags as tag (tag.tid)}<b>{m.title}<button onclick={|_| more = more.map(|x| { ..x, title: "q" })}>q</button></b>{/each}{#each data.rows as d ("k")}<i>x</i>{/each}</li>{/each}</ol>
+	<!-- The key reads the own list: no stored mark, no drop self. `|full` that writes the own list: mode 1. -->
+	<ol>{#each todos as k (Str.inspect((k.id, todos.len())))}<li>{k.title}<button onclick={|_| drop(k)}>x</button><button onclick|full={|_| todos = todos.map(|x| { ..x, done: Bool.True })}>a</button></li>{/each}</ol>
+	<p>{other}</p>
+</main>

@@ -1,0 +1,91 @@
+<script lang="roc">
+import core.Ctx
+import Card
+
+# The template of tests/spec/specs/each_reads_nest.scm (docs/TEMPLATES_DESIGN.md 5.5, EL1): an
+# each in the items of another each. Each cell has its own list.
+# - ni: an inner item reads and writes `t.title`, a field of the outer item.
+# - no: an inner item reads its own list through the outer item (`t.tags.len()`).
+# - ne: an each over the same list in each item; an inner item writes `o.done`.
+# - nw: an inner item writes the outer item as a whole (`t = { ..t, tags: .. }`).
+# - nf: an inner item writes the outer list (`nf = nf.map(..)`).
+# - one: the inner each is over another root field (`oned.rows`), with a key that reads no item.
+# - nc: a component in an inner item has the outer item as its state.
+# - ot: the inner each is over another list, `oth`, that the items of a sibling each write.
+Tag : { tid : U64, name : Str }
+
+Todo : { id : U64, title : Str, done : Bool, tags : List(Tag) }
+
+Data : { rows : List(Todo), filter : Str }
+
+Sub : { id : U64, a : Str }
+
+Model : { ni : List(Todo), no : List(Todo), ne : List(Todo), nw : List(Todo), nf : List(Todo), one : List(Todo), oned : Data, nc : List(Todo), ot : List(Todo), oth : List(Sub) }
+
+t0 : U64 -> Todo
+t0 = |id| { id, title: "t${id.to_str()}", done: Bool.False, tags: [{ tid: 1, name: "x" }, { tid: 2, name: "y" }] }
+
+two : List(Todo)
+two = [t0(1), t0(2)]
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	ni: two,
+	no: two,
+	ne: two,
+	nw: two,
+	nf: two,
+	one: two,
+	oned: { rows: [t0(1)], filter: "f" },
+	nc: two,
+	ot: two,
+	oth: [{ id: 1, a: "i1" }, { id: 2, a: "i2" }],
+}
+</script>
+
+<main>
+	<ol id="ni">
+		{#each ni as t (t.id)}
+			<li><button class="i1" onclick={|_| t.title = "r"}>1</button>{#each t.tags as tag (tag.tid)}<b><i class="it">{t.title}</i><button class="i2" onclick={|_| t.title = "q"}>2</button></b>{/each}</li>
+		{/each}
+	</ol>
+	<ol id="no">
+		{#each no as t (t.id)}
+			<li>{#each t.tags as tag (tag.tid)}<b><i class="ot">{t.tags.len()} {Str.inspect(t.tags.any(|x| x.name == "q"))}</i><button class="o1" onclick={|_| tag.name = "q"}>1</button><button class="o6" onclick={|_| drop(tag)}>6</button></b>{/each}</li>
+		{/each}
+	</ol>
+	<ol id="ne">
+		{#each ne as t (t.id)}
+			<li><i class="et">{Str.inspect(t.done)}</i>{#each ne as o (o.id)}<b><button class="e1" onclick={|_| o.done = !o.done}>1</button></b>{/each}</li>
+		{/each}
+	</ol>
+	<ol id="nw">
+		{#each nw as t (t.id)}
+			<li>{#each t.tags as tag (tag.tid)}<b><i class="wt">{tag.name}</i><button class="w8" onclick={|_| t = { ..t, tags: t.tags.map(|x| { ..x, name: "q" }) }}>2</button></b>{/each}</li>
+		{/each}
+	</ol>
+	<ol id="nf">
+		{#each nf as t (t.id)}
+			<li><i class="ft">{t.title}</i>{#each t.tags as tag (tag.tid)}<b>{tag.name}<button class="f3" onclick={|_| nf = nf.map(|x| { ..x, title: "q" })}>3</button></b>{/each}</li>
+		{/each}
+	</ol>
+	<ol id="one">
+		{#each one as t (t.id)}
+			<li>{#each oned.rows as _r ("k")}<b class="nx">x</b>{/each}</li>
+		{/each}
+	</ol>
+	<button id="n3" onclick={|_| oned.rows = []}>o</button>
+	<ol id="nc">
+		{#each nc as t (t.id)}
+			<li>{#each t.tags as tag (tag.tid)}<b><Card state={t} label={1.U64} /><button class="c2" onclick={|_| t.title = "q"}>2</button></b>{/each}</li>
+		{/each}
+	</ol>
+	<ol id="ot">
+		{#each ot as s (s.id)}
+			<li>{#each oth as h (h.id)}<p class="hx">{h.a}</p>{/each}</li>
+		{/each}
+	</ol>
+	{#each oth as z (z.id)}<button class="h1" onclick={|_| z.a = z.a.concat("#")}>w</button>{/each}
+</main>

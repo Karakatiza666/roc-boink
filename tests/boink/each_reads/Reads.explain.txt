@@ -1,0 +1,26 @@
+Reads.boink:14:1  function  left  m reads todos.done
+Reads.boink:19:6  hole  {#each} outer reads: todos.done  reads todos.done
+Reads.boink:19:6  keys  {#each todos as todo (todo.id)}  reads todos
+Reads.boink:19:42  hole  text  reads todos.title
+Reads.boink:19:55  hole  text  reads todos.done
+Reads.boink:19:90  hole  text  reads todos.done
+Reads.boink:19:123  handler  click, item  writes todos[].done
+Reads.boink:19:178  handler  click, item  writes todos[].title
+Reads.boink:21:6  keys  {#each todos.keep_if(|t| !t.done) as o (o.title)}  reads todos
+Reads.boink:21:60  hole  text  reads todos.title
+Reads.boink:23:6  hole  {#each} outer reads: data.filter, data  reads data.filter data
+Reads.boink:23:6  keys  {#each data.rows as r (r.id)}  reads data.rows
+Reads.boink:23:40  hole  text  reads data.filter
+Reads.boink:23:73  handler  click, item  writes data
+Reads.boink:25:6  hole  {#each} outer reads: more, data.rows  reads data.rows more
+Reads.boink:25:6  keys  {#each more as m (m.id)}  reads more
+Reads.boink:25:34  hole  {#each} outer reads: more, more.title  reads more more.title
+Reads.boink:25:34  keys  {#each m.tags as tag (tag.tid)}  reads more more.tags
+Reads.boink:25:69  hole  text  reads more.title
+Reads.boink:25:98  handler  click, item  writes more
+Reads.boink:25:161  keys  {#each data.rows as d ("k")}  reads data.rows more
+Reads.boink:27:6  keys  {#each todos as k (Str.inspect((k.id, todos.len())))}  reads todos
+Reads.boink:27:64  hole  text  reads todos.title
+Reads.boink:27:93  handler  click, item  writes todos
+Reads.boink:27:138  handler  click|full  writes todos
+Reads.boink:28:6  hole  text  reads other

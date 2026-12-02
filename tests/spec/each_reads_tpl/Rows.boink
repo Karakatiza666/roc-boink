@@ -1,0 +1,11 @@
+<script lang="roc" component>
+# A component of tests/spec/each_reads_tpl/Reads.boink: its items read the prop `label`, which
+# the use computes from the list of its state. In a component, such an each watches all.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { rows : List(Todo), filter : Str }
+
+Props : { label : U64 }
+</script>
+
+<ul>{#each rows as r (r.id)}<li><i class="rp">{label}</i><button class="r1" onclick={|_| r.done = !r.done}>1</button><button class="r6" onclick={|_| drop(r)}>6</button></li>{/each}</ul>

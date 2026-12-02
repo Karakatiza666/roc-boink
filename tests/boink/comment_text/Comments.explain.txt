@@ -1,5 +1,5 @@
 Comments.boink:26:2  keys  {#each rows as key_row (Str.concat(key_row.id.to_str(), \\# ${key_row.name} ))}  reads rows
-Comments.boink:28:20  handler  click, item  writes rows[].name
+Comments.boink:28:20  handler  click, item  writes rows.name
 Comments.boink:28:41  hole  text  reads rows.name
 Comments.boink:30:2  keys  {#each rows.keep_if(|r| r.done ) as kept (kept.id)}  reads rows
 Comments.boink:32:26  hole  text  reads rows.name

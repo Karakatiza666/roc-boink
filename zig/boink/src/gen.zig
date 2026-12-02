@@ -517,6 +517,17 @@ const EachInfo = struct {
     win: ?Place = null,
     outer: std.ArrayList([]const u8) = .empty,
     outer_pos: std.ArrayList(u32) = .empty, // the first read of each outer field
+    /// EL1 (docs/TEMPLATES_DESIGN.md 5.5): the places that its items read, or write and that
+    /// overlap its list, and that do not go through its item (`throughItem`): its own list by
+    /// name, an item of an each around it, another path of its root field. No outer field
+    /// covers them. A write of one visits every item (`each_with`). `watch_pos`: the first
+    /// of each. `watch_all`: the first read with no place (a prop, `model` alone), so all.
+    watch: std.ArrayList(Place) = .empty,
+    watch_pos: std.ArrayList(u32) = .empty,
+    watch_all: ?u32 = null,
+    /// EL1: its key reads a place that overlaps its list, not through its item (`xs.len()`):
+    /// a change of the list changes the key of every item, so no stored mark and no drop self.
+    key_list: bool = false,
     used_item: bool = false,
     used_over: bool = false,
     used_drop: bool = false,
@@ -1682,6 +1693,7 @@ pub const Gen = struct {
             if (c.mapped) try g.checkUnbound(u.name, u.start, c.buf, c.toks, false);
             try g.noteUse(c, us, u, usePos(c, u, pos), g.scope.items.len, 0);
         }
+        try g.watchCode(c, pos);
     }
 
     /// `noteName` of the use `u` in `c`, or `noteModel`.
@@ -1747,6 +1759,105 @@ pub const Gen = struct {
         };
     }
 
+    /// EL1: place `p` goes through the item of each `id`: its root is that item, or the item
+    /// of an each whose list is (in turn) in that item.
+    fn throughItem(g: *Gen, p: Place, id: u32) bool {
+        var r = p.root;
+        while (r == .item) {
+            if (r.item == id) return true;
+            r = g.eaches.items[r.item].src.root;
+        }
+        return false;
+    }
+
+    /// Two paths overlap at a dot: they are equal, or one is the other and then `.` and more.
+    fn overlap(x: []const u8, y: []const u8) bool {
+        const n = @min(x.len, y.len);
+        if (!std.mem.eql(u8, x[0..n], y[0..n])) return false;
+        return x.len == y.len or (if (x.len > y.len) x[n] else y[n]) == '.';
+    }
+
+    /// Place `p` overlaps the list of each `id` (a place with no path: yes).
+    fn overlapsList(g: *Gen, p: Place, id: u32) E!bool {
+        const x = (try g.placePath(p)) orelse return true;
+        const y = (try g.placePath(g.eaches.items[id].src)) orelse return true;
+        return overlap(x, y);
+    }
+
+    fn addWatch(g: *Gen, id: u32, p: Place, pos: u32) E!void {
+        const info = &g.eaches.items[id];
+        // An outer field covers every path under it.
+        if (p.root == .field and inList(info.outer.items, p.root.field)) return;
+        // One path once: the items of two eaches over one list are one path (`placePath`).
+        const path = try g.placePath(p);
+        for (info.watch.items) |w| {
+            if (w.eql(p)) return;
+            if (path) |x| if (try g.placePath(w)) |y| if (std.mem.eql(u8, x, y)) return;
+        }
+        try info.watch.append(g.a, p);
+        try info.watch_pos.append(g.a, pos);
+    }
+
+    /// EL1: a read of place `p` (null: no place, so all) in the items of the eaches entered so
+    /// far. Each each that `p` does not go through watches it. A part value is constant.
+    fn watchRead(g: *Gen, p: ?Place, pos: u32) E!void {
+        const pl = p orelse {
+            for (g.each_stack.items) |id| {
+                const info = &g.eaches.items[id];
+                if (info.watch_all == null) info.watch_all = pos;
+            }
+            return;
+        };
+        if (g.placePart(pl) != null) return;
+        for (g.each_stack.items) |id| if (!g.throughItem(pl, id)) try g.addWatch(id, pl, pos);
+    }
+
+    /// EL1: the read places of the code `c` (with the codes of its hole, `g.group`), at the
+    /// paths that the hole's read set has (`bindings`, `boundBits`).
+    fn watchCode(g: *Gen, c: Code, pos: u32) E!void {
+        if (g.each_stack.items.len == 0) return;
+        const in_group = for (g.group) |x| {
+            if (x.buf.ptr == c.buf.ptr and x.start == c.start) break true;
+        } else false;
+        try g.watchBound(try g.bindings(if (in_group) g.group else &.{c}, null), pos);
+    }
+
+    fn watchBound(g: *Gen, bs: []const Bound, pos: u32) E!void {
+        for (bs) |b| {
+            if (b.own) |own| try g.watchBound(own, pos);
+            const paths = if (b.paths.items.len > 0) b.paths.items else &[_][]const []const u8{&.{}};
+            for (paths) |q| switch (b.kind) {
+                .field => |f| try g.watchRead(.{ .root = .{ .field = f }, .path = q }, pos),
+                .item => |k| try g.watchRead(.{ .root = .{ .item = k }, .path = q }, pos),
+                // `model.f...` names a field; `model` alone is all.
+                .model => try g.watchRead(if (q.len > 0 and g.isField(q[0])) .{ .root = .{ .field = q[0] }, .path = q[1..] } else null, pos),
+                .alias => |al| try g.watchRead(try g.placeIn(al.root, try g.concatPath(al.path, q), al.scope_len), pos),
+                .prop => try g.watchRead(null, pos),
+                // `selected` of each `k` in an item of an inner each: the inner eaches watch
+                // the selection (its own items read it through `each_sel`).
+                .selected => |k| {
+                    const st = g.each_stack.items;
+                    if (std.mem.lastIndexOfScalar(u32, st, k)) |at| for (st[at + 1 ..]) |id| try g.addWatch(id, g.eaches.items[k].sel.?, pos);
+                },
+                // An index: the index mark (IX1). A constant's reads are in the list.
+                .index, .const_, .event, .ctx, .part, .barrier => {},
+            };
+        }
+    }
+
+    /// EL1: a write of place `p` in a handler in the items of the eaches entered so far. Its
+    /// origin is the item, so an each whose list it can change, not through its item, watches
+    /// it. Not the list of the innermost each itself: there the origin is the list (mode 1).
+    fn watchWrite(g: *Gen, p: ?Place, pos: u32) E!void {
+        const pl = p orelse return;
+        const st = g.each_stack.items;
+        for (st, 0..) |id, k| {
+            if (g.throughItem(pl, id) or !try g.overlapsList(pl, id)) continue;
+            if (k + 1 == st.len and pl.eql(g.eaches.items[id].src)) continue;
+            try g.addWatch(id, pl, pos);
+        }
+    }
+
     fn noteOuter(g: *Gen, info: *EachInfo, fname: []const u8, pos: u32) E!void {
         if (inList(info.outer.items, fname)) return;
         try info.outer.append(g.a, fname);
@@ -1755,7 +1866,7 @@ pub const Gen = struct {
 
     /// `left(model)` in an item, when each path that the script function `left` reads
     /// starts with a field: each such field is an outer field, as when the item names it,
-    /// also the list of the each: a write in one item then reaches the other items.
+    /// but not the each's own list, which it watches at its paths (EL1, `watchCode`).
     /// false: not such a use.
     fn noteModel(g: *Gen, c: Code, us: []const lex.Use, u: lex.Use, pos: u32, scope_len: usize, each_from: usize) E!bool {
         if (g.each_stack.items.len <= each_from or !g.model_calls) return false;
@@ -1765,7 +1876,12 @@ pub const Gen = struct {
         if (!try g.groupAccounted(c, u.name, scope_len)) return false;
         const r = try g.argReads(c, us, at, at + 1 + 2 * u.path.len, u.path, scope_len) orelse return false;
         for (r.paths) |q| if (q.len == 0 or !g.isField(q[0])) return false;
-        for (g.each_stack.items[each_from..]) |id| for (r.paths) |q| try g.noteOuter(&g.eaches.items[id], q[0], pos);
+        for (g.each_stack.items[each_from..]) |id| for (r.paths) |q| {
+            const info = &g.eaches.items[id];
+            // Its own list, as in `noteName`: the each watches the paths (EL1, `watchCode`).
+            if (info.src.root == .field and std.mem.eql(u8, info.src.root.field, q[0])) continue;
+            try g.noteOuter(info, q[0], pos);
+        };
         return true;
     }
 
@@ -1801,11 +1917,13 @@ pub const Gen = struct {
             .write => |w| {
                 try g.partWrite(try g.place(w.target.root, w.target.path), w.target.pos, "This handler");
                 try g.noteName(w.target.root, w.target.pos, g.scope.items.len, 0);
+                try g.watchWrite(try g.place(w.target.root, w.target.path), w.target.pos);
             },
             .model => if (g.each_stack.items.len > 0) return g.fail(lf.pos, "MODEL IN AN ITEM", "`model = ...` in an `{{#each}}` item: write a field or the item.", .{}),
             .drop => |t| {
                 try g.partWrite(try g.place(t.root, &.{}), t.pos, "`drop`");
                 try g.noteName(t.root, t.pos, g.scope.items.len, 0);
+                try g.watchWrite(try g.place(t.root, &.{}), t.pos);
             },
             .select => |p| {
                 const ok = g.each_stack.items.len > 0 and g.eaches.items[g.each_stack.items[g.each_stack.items.len - 1]].sel != null;
@@ -2116,6 +2234,8 @@ pub const Gen = struct {
                 if (g.eaches.items[id].win) |wp| {
                     if (!inList(g.key_fields.items, wp.root.field)) try g.key_fields.append(g.a, wp.root.field);
                 }
+                // EL1: an each in an item reads its list there.
+                try g.watchRead(g.eaches.items[id].src, ea.src.span.start);
                 const before = try g.pushItemScope(id);
                 {
                     // `model` in a key is not followed: MODEL IN AN ITEM.
@@ -2125,7 +2245,20 @@ pub const Gen = struct {
                         g.group = &.{};
                         g.model_calls = true;
                     }
+                    // EL1: the key is in the keys hole, not in an item: its reads are not in the
+                    // each's own watch. A read that overlaps its list sets `key_list`.
+                    const info = &g.eaches.items[id];
+                    const n_watch = info.watch.items.len;
+                    const had_all = info.watch_all;
                     try g.note(kc, kc.start);
+                    const after = &g.eaches.items[id];
+                    for (after.watch.items[n_watch..]) |w| if (try g.overlapsList(w, id)) {
+                        after.key_list = true;
+                    };
+                    if (after.watch_all != null and had_all == null) after.key_list = true;
+                    after.watch.shrinkRetainingCapacity(n_watch);
+                    after.watch_pos.shrinkRetainingCapacity(n_watch);
+                    after.watch_all = had_all;
                 }
                 try g.keyFields(kc);
                 try g.analyse(ea.body);
@@ -2419,6 +2552,8 @@ pub const Gen = struct {
                 };
                 const pp = try g.asPath(g.src, e.toks) orelse return g.fail(e.span.start, "COMPONENT", "`state` takes a path.", .{});
                 try g.noteName(pp.root, e.span.start, g.scope.items.len, 0);
+                // EL1: its holes read the place, and its handlers write it.
+                if (try g.place(pp.root, pp.path)) |sp| try g.watchRead(sp, e.span.start);
             } else switch (at.value) {
                 .expr => |e| try g.note(g.exprCode(e), e.span.start),
                 .mixed => return g.fail(at.name.start, "COMPONENT", "A prop is `name=\"text\"` or `name={{expr}}`.", .{}),
@@ -3784,8 +3919,17 @@ pub const Gen = struct {
     /// 3.7): `t.f = e` in `{#each xs as t (key)}` writes `xs[].f`, which keeps the list,
     /// when `f` is not a field the key reads; nested, `xs[].ys[].f`. null (the plain path):
     /// a write of the whole item, of a key field, or through a derived list (`keep_if`).
+    /// IL1: also null when a stored each (`isStoredEach`) has a key that reads a path that
+    /// overlaps the written one: its keys are called only for a write of its list's path.
     fn itemLabel(g: *Gen, p: Place) E!?[]const u8 {
         if (p.root != .item or p.path.len == 0) return null;
+        const w = (try g.placePath(p)) orelse return null;
+        for (g.eaches.items) |e| {
+            if (!g.isStoredEach(e)) continue;
+            const list = (try g.placePath(e.src)) orelse continue;
+            if (e.key_whole and overlap(w, list)) return null;
+            for (e.key_item.items) |f| if (overlap(w, try g.joinPath(list, &.{f}))) return null;
+        }
         return g.itemPathOf(p.root.item, p.path);
     }
 
@@ -4724,6 +4868,15 @@ pub const Gen = struct {
         };
     }
 
+    /// The handler is in an item and writes the list of its innermost each (mode 1).
+    fn writesOwnList(g: *Gen, body: *const Body) E!bool {
+        const id = g.innermostEach() orelse return false;
+        var w: Written = .{};
+        try g.written(body.leaves, &w);
+        for (w.places.items) |p| if (p.eql(g.eaches.items[id].src)) return true;
+        return false;
+    }
+
     /// The write mode of a handler (5.6).
     fn inferMode(g: *Gen, body: *const Body, pos: u32) E!ModeInfo {
         var w: Written = .{};
@@ -4821,7 +4974,8 @@ pub const Gen = struct {
             .shape, .full => {
                 mode = switch (modeOf(at.*, g.src)) {
                     .shape => 4,
-                    else => 0,
+                    // In an item, a write of its own list: the origin is the list, as without `|full` (EL1).
+                    else => if (try g.writesOwnList(&body)) 1 else 0,
                 };
                 what = try g.print("{s}|{s}", .{ directive, @tagName(modeOf(at.*, g.src)) });
             },
@@ -4901,6 +5055,42 @@ pub const Gen = struct {
         return .{ .op = op, .args = args.items };
     }
 
+    /// IL1: the host applies an `update` or `set` report with no keys call (it refreshes the
+    /// named items), so the statement reports only when it changes no key of a stored each
+    /// over `field`: `xs.update(i, |t| { ..t, f: e })` with no `f` that such a key reads, and
+    /// no key of the whole item. A `set`, or another function, may change any key.
+    fn keepsKeys(g: *Gen, field: []const u8, ef: EditForm) bool {
+        if (ef.op != .update and ef.op != .set) return true;
+        const fields: ?[]const []const u8 = if (ef.op == .update) g.updatedFields(ef.args[1]) else null;
+        for (g.eaches.items) |e| {
+            if (!g.isStoredEach(e) or !std.mem.eql(u8, e.src.root.field, field)) continue;
+            const fs = fields orelse return false;
+            if (e.key_whole) return false;
+            for (fs) |f| if (inList(e.key_item.items, f)) return false;
+        }
+        return true;
+    }
+
+    /// The fields that the function `|t| { ..t, f: e, g: e }` writes; null for another form.
+    fn updatedFields(g: *Gen, c: Code) ?[]const []const u8 {
+        const t = c.toks;
+        const buf = c.buf;
+        if (t.len < 9 or t[0].kind != .pipe or t[1].kind != .lower or t[2].kind != .pipe or t[3].kind != .lbrace) return null;
+        if ((lex.matching(t, 3) orelse return null) != t.len - 1) return null;
+        const param = buf[t[1].start..t[1].end];
+        if (t[4].kind != .dotdot or t[5].kind != .lower or !std.mem.eql(u8, buf[t[5].start..t[5].end], param) or t[6].kind != .comma) return null;
+        var out: std.ArrayList([]const u8) = .empty;
+        var i: usize = 7;
+        const end = t.len - 1;
+        while (i < end) {
+            const comma = lex.findTop(t[0..end], i, .comma) orelse end;
+            if (comma < i + 3 or t[i].kind != .lower or t[i + 1].kind != .colon) return null;
+            out.append(g.a, buf[t[i].start..t[i].end]) catch return null;
+            i = comma + 1;
+        }
+        return out.items;
+    }
+
     /// The lists a root handler changes only by edits it reports (W5): fields that a stored
     /// each shows, written by at least one edit statement and by no other leaf (wherever it is
     /// in the body). None in an item, a component, or a handler that writes `model`; at most
@@ -4913,7 +5103,8 @@ pub const Gen = struct {
             .write => |w| {
                 const p = try g.place(w.target.root, w.target.path) orelse continue;
                 if (p.root != .field) continue;
-                if (try g.editForm(w) != null) try good.append(g.a, p.root.field) else try bad.append(g.a, p.root.field);
+                const keeps = if (try g.editForm(w)) |ef| g.keepsKeys(p.root.field, ef) else false;
+                if (keeps) try good.append(g.a, p.root.field) else try bad.append(g.a, p.root.field);
             },
             .model => return &.{},
             else => {},
@@ -5019,11 +5210,11 @@ pub const Gen = struct {
     /// Drop self (docs/BOINK_WRITES.md 3.3): every leaf, also under an `if` or a `match`, is
     /// `drop(x)` with `x` the item of the innermost `{#each}`, the body calls no effect, and the
     /// source is a path, not a derived list (5.12): so the item's index is its index in the
-    /// stored list.
+    /// stored list. Not when the key reads the list (`key_list`, EL1): every key changes.
     fn onlyDropsSelf(g: *Gen, body: *const Body) E!bool {
         const id = g.innermostEach() orelse return false;
         const info = g.eaches.items[id];
-        if (info.keep != null or info.win != null or body.effect or body.leaves.len == 0) return false;
+        if (info.keep != null or info.win != null or info.key_list or body.effect or body.leaves.len == 0) return false;
         for (body.leaves) |lf| switch (lf.kind) {
             // A snippet name can be the name of this item and stand for another.
             .drop => |t| {
@@ -5759,7 +5950,13 @@ pub const Gen = struct {
         const info = &g.eaches.items[id];
         var by: @FieldType(@FieldType(VNode, "each"), "by") = null;
         if (info.sel) |sel| {
-            // `each_sel`: the selected key hole; the items may not read outer fields.
+            // `each_sel`: the selected key hole; the items may not read outer fields or places.
+            if (info.watch_all) |pos|
+                return g.fail(pos, "SELECT", "An item of an `{{#each ... select=}}` reads a prop or the model here: the host refreshes only the old and the new selected item. Without `select=`, the items refresh when it changes.", .{});
+            if (info.watch.items.len > 0) {
+                const w = (try g.placePath(info.watch.items[0])) orelse "the model";
+                return g.fail(info.watch_pos.items[0], "SELECT", "An item of an `{{#each ... select=}}` reads or writes `{s}`, a place outside its item: the host refreshes only the old and the new selected item. Without `select=`, the items refresh when `{s}` changes.", .{ w, w });
+            }
             if (info.outer.items.len > 0)
                 return g.fail(info.outer_pos.items[0], "SELECT", "An item of an `{{#each ... select=}}` reads `{s}`, a field outside the item: the host refreshes only the old and the new selected item. Without `select=`, the items refresh when `{s}` changes.", .{ info.outer.items[0], info.outer.items[0] });
             g.table = .texts;
@@ -5767,14 +5964,23 @@ pub const Gen = struct {
             const what = try g.print("{{#each}} select: {s}", .{try collapse(g.a, ea.select.?.span.text(g.src))});
             g.next_deps = if (g.component) ALL_FIELDS else (try g.placeBits(sel)) | (try g.enclosingBits(&.{}));
             by = .{ .kind = 0, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
-        } else if (info.outer.items.len > 0) {
-            // An `each_with` of the outer fields: the host does not call its hole; a write of them refreshes all items (C2).
+        } else if (info.outer.items.len > 0 or info.watch.items.len > 0 or info.watch_all != null) {
+            // An `each_with` of the outer fields and the watched places (EL1): the host does not
+            // call its hole; a write of them refreshes all items (C2). The lists around it only
+            // with outer fields: a watched place has its path.
             g.table = .texts;
             const r = try Buf.of(g.a, "\"\"");
             const o = info.outer.items;
-            const what = try g.print("{{#each}} outer fields: {s}", .{try std.mem.join(g.a, ", ", o)});
-            var od: u64 = try g.enclosingBits(&.{});
+            var names: std.ArrayList([]const u8) = .empty;
+            try names.appendSlice(g.a, o);
+            for (info.watch.items) |w| try names.append(g.a, (try g.placePath(w)) orelse "all");
+            if (info.watch_all != null) try names.append(g.a, "all");
+            const kind = if (info.watch.items.len == 0 and info.watch_all == null) "fields" else "reads";
+            const what = try g.print("{{#each}} outer {s}: {s}", .{ kind, try std.mem.join(g.a, ", ", names.items) });
+            var od: u64 = if (o.len > 0) try g.enclosingBits(&.{}) else 0;
             for (o) |fname| od |= try g.fieldBit(fname);
+            for (info.watch.items) |w| od |= try g.placeBits(w);
+            if (info.watch_all != null) od = ALL_FIELDS;
             g.next_deps = if (g.component) ALL_FIELDS else od;
             by = .{ .kind = 1, .hole = try g.addArm(&g.texts, false, ea.open, what, &.{}, r) };
         }
@@ -5820,7 +6026,7 @@ pub const Gen = struct {
         const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
         // The stored mark (W5): a root field shown index for index, whose keys read only it,
         // so an edit report of another list cannot match this each.
-        const stored = g.isStoredEach(info.*) and g.keys.items[keys].deps == try g.placeBits(info.src);
+        const stored = g.isStoredEach(info.*) and !info.key_list and g.keys.items[keys].deps == try g.placeBits(info.src);
         // Item.
         const before = try g.pushItemScope(id);
         const body = try g.lower(ea.body, pre);
@@ -9661,33 +9867,38 @@ test "keys mask (KM1): the keys of an inner each over a root field read the list
     defer arena.deinit();
     const a = arena.allocator();
     const head = "<script lang=\"roc\">\nRow : { id : U64, n : U64 }\nModel : { rows : List(Row), tags : List(Str) }\n</script>\n";
-    // html (the op list): the outer each over `rows` (b 1) and the each over `tags` at the root
-    // (b 2) get the stored mark `=`. The inner each over `tags` in the items of `rows` is not
+    // html (the op list): the outer each over `rows` (b 2) and the each over `tags` at the root
+    // (b 1) get the stored mark `=`. The inner each over `tags` in the items of `rows` is not
     // stored (`isStoredEach`: depth 0 only), and its keys read `rows tags` (b 3, `enclosingBits`).
+    // The outer each watches `tags`, the list of the inner each, which is not under its item
+    // (EL1): it is `EachBy(1, ...)` (op 9), its keys `2` and its watch `1` (`tags` gets the
+    // first bit, as the watch comes before the keys).
     const web = head ++ "<main><ul>{#each rows as row (row.id)}<li>{#each tags as t (t)}<b>{t}</b>{/each}</li>{/each}</ul><p>{#each tags as t (t)}<i>{t}</i>{/each}</p></main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = web };
     const out = try compile(a, web, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
     for ([_][]const u8{
-        "{ c: 7, n: 1, a: \"=\", b: \"\", i: 0, j: 0 },\n\t{ c: 4, n: 0, a: \"\", b: \"1\", i: 0, j: 0 },\n",
+        "{ c: 7, n: 1, a: \"=\", b: \"\", i: 0, j: 0 },\n\t{ c: 9, n: 1, a: \"\", b: \"2 1\", i: 0, j: 0 },\n",
         "{ c: 1, n: 1, a: \"li\", b: \"\", i: 0, j: 0 },\n\t{ c: 4, n: 0, a: \"\", b: \"3\", i: 1, j: 0 },\n",
-        "{ c: 7, n: 1, a: \"=\", b: \"\", i: 0, j: 0 },\n\t{ c: 4, n: 0, a: \"\", b: \"2\", i: 2, j: 0 },\n",
+        "{ c: 7, n: 1, a: \"=\", b: \"\", i: 0, j: 0 },\n\t{ c: 4, n: 0, a: \"\", b: \"1\", i: 2, j: 0 },\n",
     }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
         return error.TestUnexpectedResult;
     };
     if (std.mem.count(u8, out.roc, "a: \"=\"") != 2) return error.TestUnexpectedResult;
     for ([_][]const u8{
-        "keys  {#each tags as t (t)}  reads rows tags\n",
+        "keys  {#each tags as t (t)}  reads tags rows\n",
         "keys  {#each tags as t (t)}  reads tags\n",
+        "hole  {#each} outer reads: tags  reads tags\n",
     }) |n| if (std.mem.indexOf(u8, out.explain, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.explain });
         return error.TestUnexpectedResult;
     };
-    // DVUI (the view lowering): the inner keys scope is `/rows /tags`, with no stored mark.
+    // DVUI (the view lowering): the inner keys scope is `/tags /rows`, with no stored mark. The
+    // outer each is `EachBy(1, ...)` (EL1): its scope is its keys `/rows` and its watch `/tags`.
     const dv = head ++ "<window><column>{#each rows as row (row.id)}<column>{#each tags as t (t)}<label>{t}</label>{/each}</column>{/each}</column></window>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
     const out2 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
-    const n2 = "boink_scope(\"/rows\", boink_scope(\"=\", Each(boink_k(0), View.node(\"column\", [], [boink_scope(\"/rows /tags\", Each(boink_k(1), ";
+    const n2 = "boink_scope(\"/rows|/tags\", boink_scope(\"=\", EachBy(1, boink_k(0), boink_t(0), View.node(\"column\", [], [boink_scope(\"/tags /rows\", Each(boink_k(1), ";
     if (std.mem.indexOf(u8, out2.roc, n2) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n2, out2.roc });
         return error.TestUnexpectedResult;

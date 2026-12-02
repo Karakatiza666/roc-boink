@@ -1,0 +1,51 @@
+test "each reads: an item reads its own list and other places outside its item"
+ok 1 expect-text css ".cn" @2 "3"
+ok 2 click css ".c2" @0
+ok 3 expect-calls 1
+ok 4 expect-text css ".ct" @0 "t1x"
+ok 5 expect-law
+ok 6 click css ".c1" @0
+ok 7 expect-calls 6
+ok 8 expect-text css ".cn" @2 "2"
+ok 9 expect-law
+ok 10 click css ".k6" @0
+ok 11 expect-count css ".kt" 2
+ok 12 expect-law
+ok 13 click css "#k4"
+ok 14 expect-count css ".kt" 3
+ok 15 expect-law
+ok 16 click css "#s0"
+ok 17 expect-text css ".st" @2 "g"
+ok 18 expect-law
+ok 19 click css ".s1" @0
+ok 20 expect-text css ".st" @1 "gx"
+ok 21 expect-law
+ok 22 click css ".s2" @1
+ok 23 expect-text css ".st" @0 "h"
+ok 24 expect-law
+ok 25 click css ".w2" @0
+ok 26 expect-text css ".wt" @2 "q"
+ok 27 expect-law
+ok 28 click css ".m1" @0
+ok 29 expect-law
+ok 30 click css "#l0"
+ok 31 expect-law
+ok 32 click css ".l1" @0
+ok 33 expect-law
+ok 34 click css ".r1" @0
+ok 35 expect-text css ".rp" @2 "2"
+ok 36 expect-law
+ok 37 click css ".r6" @1
+ok 38 expect-count css ".rp" 2
+ok 39 expect-law
+ok 40 click css "#pf"
+ok 41 expect-law
+ok 42 click css ".p1" @0
+ok 43 expect-count css "#pa u" 6
+ok 44 expect-law
+ok 45 click css ".p2" @1
+ok 46 expect-law
+ok 47 click css "#pf"
+ok 48 expect-count css "#pa u" 9
+ok 49 expect-law
+passed 49 of 49

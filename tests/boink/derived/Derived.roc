@@ -176,7 +176,7 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 			n = left(model)
 			boink_str(n)
 		}
-		# Derived.boink:81:4 {#each} outer fields: todos
+		# Derived.boink:81:4 {#each} outer reads: todos.done
 		12 => ""
 		# Derived.boink:82:9 text
 		13 => {
@@ -188,7 +188,7 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 			all = boink_m
 			boink_str(left(all))
 		}
-		# Derived.boink:90:2 {#each} outer fields: todos, filter
+		# Derived.boink:90:2 {#each} outer reads: filter, todos.done
 		15 => ""
 		# Derived.boink:92:8 text
 		16 => {
@@ -444,14 +444,14 @@ boink_spec_0 = [
 	{ c: 1, n: 1, a: "b", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "2", i: 11, j: 0 },
 	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
-	{ c: 9, n: 1, a: "", b: "4 4", i: 0, j: 12 },
+	{ c: 9, n: 1, a: "", b: "4 2", i: 0, j: 12 },
 	{ c: 1, n: 3, a: "i", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "8", i: 13, j: 0 },
 	{ c: 2, n: 0, a: " of ", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "2", i: 11, j: 0 },
 	{ c: 1, n: 1, a: "u", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "2", i: 14, j: 0 },
-	{ c: 9, n: 1, a: "", b: "20 20", i: 1, j: 15 },
+	{ c: 9, n: 1, a: "", b: "20 18", i: 1, j: 15 },
 	{ c: 1, n: 3, a: "div", b: "", i: 0, j: 0 },
 	{ c: 1, n: 3, a: "b", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "8", i: 16, j: 0 },

@@ -20,38 +20,41 @@ SnippetNames.boink:99:20  hole  text  reads draft
 SnippetNames.boink:100:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
 SnippetNames.boink:100:10  hole  {#await} key (the model names the task reads)  reads draft
 SnippetNames.boink:100:57  hole  text  reads nothing
+SnippetNames.boink:105:20  hole  {#each} outer reads: rows.id  reads rows.id
 SnippetNames.boink:105:20  keys  {#each x.tags as it (it.id.concat(p))}  reads rows rows.id rows.tags
 SnippetNames.boink:105:70  hole  title  reads rows.id rows.tags.id
 SnippetNames.boink:105:83  hole  text  reads rows.tags.on
 SnippetNames.boink:110:37  handler  input, item  writes rows[].name
 SnippetNames.boink:111:37  handler  click, item  writes log
 SnippetNames.boink:112:39  handler  click, item  writes rows[].name
-SnippetNames.boink:117:2  hole  {#each} select: x.name  reads rows rows.name
-SnippetNames.boink:117:2  keys  {#each x.tags as it (it.id) select={x.name}}  reads rows rows.tags
-SnippetNames.boink:117:56  hole  class, SnippetNames.boink:117:71 class:on  reads rows.name rows.tags
-SnippetNames.boink:117:89  hole  title  reads pick rows rows.name rows.tags
-SnippetNames.boink:117:127  handler  click, select  writes rows.name
-SnippetNames.boink:117:136  hole  text  reads rows.tags.id
-SnippetNames.boink:122:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-SnippetNames.boink:122:10  hole  {#await} key (the model names the task reads)  reads nothing
-SnippetNames.boink:122:55  hole  text  reads nothing
-SnippetNames.boink:122:59  hole  text  reads nothing
-SnippetNames.boink:127:36  handler  click, item  writes rows
-SnippetNames.boink:132:18  hole  text  reads draft pick
-SnippetNames.boink:132:22  hole  text  reads draft alt.a sub.a
-SnippetNames.boink:133:34  handler  click, no list  writes log
-SnippetNames.boink:145:3  hole  {#each} outer fields: log  reads log
-SnippetNames.boink:145:3  keys  {#each rows as it, i (it.id)}  reads rows
-SnippetNames.boink:147:25  hole  text  reads rows.name
-SnippetNames.boink:154:3  hole  {#each} select: pick  reads pick
-SnippetNames.boink:154:3  keys  {#each rows as it (it.id) select={pick}}  reads rows
-SnippetNames.boink:159:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-SnippetNames.boink:159:10  hole  {#each} outer fields: log  reads log
-SnippetNames.boink:163:3  keys  {#each rows as o (o.id)}  reads rows
-SnippetNames.boink:163:31  keys  {#each o.tags as it (it.id)}  reads rows rows.tags
-SnippetNames.boink:165:15  hole  text  reads log
-SnippetNames.boink:166:15  hole  text  reads alt.b
-SnippetNames.boink:167:15  hole  text  reads sub.b
-SnippetNames.boink:168:33  handler  click, no list  writes sub.b
-SnippetNames.boink:169:35  handler  click, no list  writes draft
-SnippetNames.boink:170:33  handler  click, no list  writes alt.b
+SnippetNames.boink:118:19  hole  text  reads pick rows
+SnippetNames.boink:118:29  hole  {#each} select: x.name  reads rows rows.name
+SnippetNames.boink:118:29  keys  {#each x.tags as it (it.id) select={x.name}}  reads rows rows.tags
+SnippetNames.boink:118:83  hole  class, SnippetNames.boink:118:98 class:on  reads rows.name rows.tags
+SnippetNames.boink:118:116  hole  title  reads rows.name rows.tags
+SnippetNames.boink:118:146  handler  click, select  writes rows.name
+SnippetNames.boink:118:155  hole  text  reads rows.tags.id
+SnippetNames.boink:123:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+SnippetNames.boink:123:10  hole  {#await} key (the model names the task reads)  reads nothing
+SnippetNames.boink:123:55  hole  text  reads nothing
+SnippetNames.boink:123:59  hole  text  reads nothing
+SnippetNames.boink:128:36  handler  click, item  writes rows
+SnippetNames.boink:133:18  hole  text  reads draft pick
+SnippetNames.boink:133:22  hole  text  reads draft alt.a sub.a
+SnippetNames.boink:134:34  handler  click, no list  writes log
+SnippetNames.boink:146:3  hole  {#each} outer fields: log  reads log
+SnippetNames.boink:146:3  keys  {#each rows as it, i (it.id)}  reads rows
+SnippetNames.boink:148:25  hole  text  reads rows.name
+SnippetNames.boink:155:3  hole  {#each} select: pick  reads pick
+SnippetNames.boink:155:3  keys  {#each rows as it (it.id) select={pick}}  reads rows
+SnippetNames.boink:160:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+SnippetNames.boink:160:10  hole  {#each} outer fields: log  reads log
+SnippetNames.boink:164:3  keys  {#each rows as o (o.id)}  reads rows
+SnippetNames.boink:164:31  hole  {#each} outer reads: rows  reads rows
+SnippetNames.boink:164:31  keys  {#each o.tags as it (it.id)}  reads rows rows.tags
+SnippetNames.boink:166:15  hole  text  reads log
+SnippetNames.boink:167:15  hole  text  reads alt.b
+SnippetNames.boink:168:15  hole  text  reads sub.b
+SnippetNames.boink:169:33  handler  click, no list  writes sub.b
+SnippetNames.boink:170:35  handler  click, no list  writes draft
+SnippetNames.boink:171:33  handler  click, no list  writes alt.b
