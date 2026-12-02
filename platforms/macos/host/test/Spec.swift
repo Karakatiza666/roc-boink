@@ -84,6 +84,16 @@ extension StepRun {
         return (loc, used)
     }
 
+    /// An element's accessible name: its `aria-label`, else its text nodes, else its `title`.
+    /// An empty `aria-label` is none, and a placeholder is not a name (the `nameOf` twin).
+    func accessibleName(_ n: Node) -> String {
+        if let name = Host.accessibleName(n.attrs["aria-label"]) { return name }
+        var out = ""
+        var gap = false
+        textWords(n, &out, &gap)
+        return out.isEmpty ? n.attrs["title"] ?? "" : out
+    }
+
     func specMatch(_ n: Node, _ l: SpecLoc) -> Bool {
         guard n.name != nil, n !== host.root else { return false }
         switch l.by {
@@ -91,9 +101,9 @@ extension StepRun {
             return StepRun.tag(n) == l.arg
         case .role:
             guard let tags = StepRun.roleTags(l.name), tags.contains(StepRun.tag(n)) else { return false }
-            return l.arg.isEmpty || text(n) == l.arg
+            return l.arg.isEmpty || accessibleName(n) == l.arg
         case .label:
-            guard let t = n.attrs["title"] ?? n.attrs["placeholder"] else { return false }
+            guard let t = Host.accessibleName(n.attrs["aria-label"]) ?? n.attrs["title"] else { return false }
             return t == l.arg
         case .text:
             // The innermost element whose text is exactly the string.

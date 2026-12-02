@@ -147,7 +147,7 @@ init! = |_args, _ctx| { mode: "Scope", shown: Bool.True, caption: Bool.False, re
 		{#if shown}
 			<overlay vertical={Bottom} padding={All(8)}>
 				<surface
-					label="Visualizer"
+					aria-label="Visualizer"
 					scene={scene(mode)}
 					space={space(mode)}
 					background={backdrop(mode, test)}

@@ -561,7 +561,7 @@ final class DrawingSurface: NSView {
     override var isFlipped: Bool { true }
 
     /// The attributes a surface reads (all of them paint only).
-    static let attributes = ["scene", "space", "background", "pacing", "trail", "reset", "label", "shader-warp", "shader-composite", "shader-params"]
+    static let attributes = ["scene", "space", "background", "pacing", "trail", "reset", "aria-label", "shader-warp", "shader-composite", "shader-params"]
 
     func apply(_ name: String, _ value: String?) {
         let word = value ?? ""
@@ -607,9 +607,9 @@ final class DrawingSurface: NSView {
             // A new value (not the first) clears the trail.
             if resetWord != nil, resetWord != value { clearHistory() }
             resetWord = value
-        case "label":
+        case "aria-label":
             label = word
-            setAccessibilityLabel(word.isEmpty ? nil : word)
+            setAccessibilityLabel(Host.accessibleName(value))
         case "shader-warp", "shader-composite", "shader-params":
             if name == "shader-warp" { shaders.warp = word }
             if name == "shader-composite" { shaders.composite = word }

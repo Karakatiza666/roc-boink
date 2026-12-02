@@ -38,14 +38,15 @@
         .{ .name = "row", .attrs = .{ "spacing", "padding", "align" }, .doc = "one table row of a list, laid out as a horizontal stack; sends select" },
         .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align" }, .doc = "an NSTextField label of its text" },
         .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit" }, .doc = "an NSButton titled by its text" },
-        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size" }, .doc = "an editable NSTextField" },
-        .{ .name = "text-area", .attrs = .{ "value", "design" }, .doc = "an NSTextView in an NSScrollView" },
+        // `aria-label` (text, AX4) is the accessible name of an element that has no text of its own.
+        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size", "aria-label" }, .doc = "an editable NSTextField" },
+        .{ .name = "text-area", .attrs = .{ "value", "design", "aria-label" }, .doc = "an NSTextView in an NSScrollView" },
         .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled", "title-display", "size" }, .doc = "a checkbox NSButton" },
-        .{ .name = "slider", .attrs = .{ "min", "max", "value", "enabled", "size" }, .doc = "an NSSlider" },
-        .{ .name = "dropdown", .attrs = .{ "choices", "value", "enabled", "size" }, .doc = "an NSPopUpButton" },
-        .{ .name = "segmented", .attrs = .{ "choices", "value", "enabled", "size" }, .doc = "an NSSegmentedControl" },
+        .{ .name = "slider", .attrs = .{ "min", "max", "value", "enabled", "size", "aria-label" }, .doc = "an NSSlider" },
+        .{ .name = "dropdown", .attrs = .{ "choices", "value", "enabled", "size", "aria-label" }, .doc = "an NSPopUpButton" },
+        .{ .name = "segmented", .attrs = .{ "choices", "value", "enabled", "size", "aria-label" }, .doc = "an NSSegmentedControl" },
         .{ .name = "image", .attrs = .{ "symbol", "color", "text-style", "scale" }, .doc = "an NSImageView of an SF Symbol" },
-        .{ .name = "asset-image", .attrs = .{ "asset", "label", "scaling" }, .doc = "an image of the app's assets" },
+        .{ .name = "asset-image", .attrs = .{ "asset", "aria-label", "scaling" }, .doc = "an image of the app's assets" },
         .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "size" }, .doc = "an NSProgressIndicator bar" },
         .{ .name = "shortcut", .attrs = .{"keys"}, .doc = "window shortcuts (C4): keys, onkey; no view" },
         .{ .name = "divider", .doc = "an NSBox separator" },
@@ -55,7 +56,7 @@
         // line, `Mac.scene_word`) with Core Graphics, reading native sources (`synthetic.wave`,
         // `synthetic.level`) at each frame; an overlay holds a background (its first child) and
         // a foreground over it (its second).
-        .{ .name = "surface", .attrs = .{ "label", "scene", "space", "background", "pacing", "trail", "reset", "shader-warp", "shader-composite", "shader-params" }, .doc = "a drawing surface: one view drawing a scene of marks; sends shader" },
+        .{ .name = "surface", .attrs = .{ "aria-label", "scene", "space", "background", "pacing", "trail", "reset", "shader-warp", "shader-composite", "shader-params" }, .doc = "a drawing surface: one view drawing a scene of marks; sends shader" },
         .{ .name = "overlay", .attrs = .{ "horizontal", "vertical", "padding" }, .doc = "its first child fills it, its second goes over it inside padding" },
         // Picked files (step M13, upstream ui-file-button and ui-drop-zone): each sends `files`
         // with the files the user picked or dropped (`Ctx.picked(ev)`: handles for

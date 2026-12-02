@@ -1,0 +1,35 @@
+; AX4: each of the five controls with no text of its own is found by its role and by its
+; `aria-label`. The placeholder is no name, and a name from a hole follows the model; an empty
+; one is no name.
+(test "names"
+  (setup
+    (app "examples/macos/names_tpl/app.roc" macos))
+  (steps
+    (expect-count (role textbox :name "Name") 1)
+    (expect-count (role textbox :name "Note") 1)
+    (expect-value (role slider :name "Left gain") "40")
+    (expect-value (role combobox :name "Fruit") "Apple")
+    (expect-value (role radiogroup :name "Size") "Small")
+    (expect-attr (css "text-field") "placeholder" "Ada Lovelace")
+    (expect-absent (role textbox :name "Ada Lovelace"))
+    (expect-absent (label "Ada Lovelace"))
+    (expect-absent (label "Apple"))
+    (fill (label "Name") "Grace")
+    (expect-value (role textbox :name "Name") "Grace")
+    (fill (label "Note") "Hopper")
+    (expect-value (role textbox :name "Note") "Hopper")
+    (select-option (label "Fruit") "Cherry")
+    (expect-value (role combobox :name "Fruit") "Cherry")
+    (select-option (label "Size") "Large")
+    (expect-value (role radiogroup :name "Size") "Large")
+    (expect-value (label "Left gain") "40")
+    (click (role button :name "Right"))
+    (expect-absent (role slider :name "Left gain"))
+    (expect-value (role slider :name "Right gain") "40")
+    (expect-value (label "Right gain") "40")
+    (click (role button :name "No channel"))
+    (expect-absent (role slider :name "Right gain"))
+    (expect-absent (label "Right gain"))
+    (expect-absent (label ""))
+    (expect-count (role slider :name "") 1)
+    (expect-law)))
