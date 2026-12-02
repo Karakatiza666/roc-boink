@@ -1,0 +1,10 @@
+# The symbols of the macOS test build (scripts/macos-test-symbols.sh): one fixed string a line.
+# Types of platforms/macos/host/test/*.swift, as Swift mangles them (length, name, kind):
+7StepRunC
+10TranscriptC
+9FakeClockC
+9FiredItemC
+14FullScreenEndsC
+7SpecLocV
+# The engine's test entries (boink_engine_test.h):
+boink_engine_test_

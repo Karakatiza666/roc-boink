@@ -1,0 +1,56 @@
+> start
+= TEMPLATE 3 PROTO 62 ATTRDEF 104 HANDLER 8 SLOT 2 CLONE 3 TEXT 4 ATTR 94 PROP 5 | views 46 calls 105 blocks 3
+> choose segmented "Text"
+= TEMPLATE 1 PROTO 8 ATTRDEF 16 HANDLER 1 CLONE 2 TEXT 1 ATTR 15 PROP 2 REMOVE 1 | views 6 calls 20 blocks 3
+> key-window
+window key
+> focus text-area
+> set-pasteboard "Hello\nworld"
+> key cmd+v
+menu paste:
+> value text-area
+value "Hello\nworld" model "Hello\nworld"
+> caret text-area
+caret focused 11
+> key cmd+a
+menu selectAll:
+> caret text-area
+caret focused 0+11
+> key cmd+c
+menu copy:
+> pasteboard
+pasteboard "Hello\nworld"
+> key cmd+x
+menu cut:
+> value text-area
+value "" model ""
+> key cmd+v
+menu paste:
+> key cmd+v
+menu paste:
+> value text-area
+value "Hello\nworldHello\nworld" model "Hello\nworldHello\nworld"
+> key cmd+z
+menu undo:
+> value text-area
+value "Hello\nworld" model "Hello\nworld"
+> key cmd+z
+menu undo:
+> value text-area
+value "" model ""
+> key cmd+z
+menu undo:
+> value text-area
+value "Hello\nworld" model "Hello\nworld"
+> key cmd+z
+menu undo:
+> value text-area
+value "" model ""
+> key shift+cmd+z
+menu redo:
+> value text-area
+value "Hello\nworld" model "Hello\nworld"
+> key shift+cmd+z
+menu redo:
+> value text-area
+value "" model ""
