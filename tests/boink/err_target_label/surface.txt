@@ -1,0 +1,7 @@
+── ● UNKNOWN ATTRIBUTE ── Surface.boink:7:11
+
+7 | 	<surface label="Plot" scene={[]} />
+    	         ^
+
+`label` is not an attribute of `<surface>` in the macos target.
+

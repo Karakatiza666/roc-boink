@@ -465,6 +465,8 @@ Mac :: [].{
 		accepts_edit = |_| {}
 		accepts_field : TextField -> {}
 		accepts_field = |_| {}
+		accepts_name : TextField -> {}
+		accepts_name = |_| {}
 	}
 
 	## The marker of `text-area`.
@@ -473,6 +475,8 @@ Mac :: [].{
 		accepts_edit = |_| {}
 		accepts_design : TextArea -> {}
 		accepts_design = |_| {}
+		accepts_name : TextArea -> {}
+		accepts_name = |_| {}
 	}
 
 	## The marker of `checkbox`.
@@ -495,6 +499,8 @@ Mac :: [].{
 		accepts_size = |_| {}
 		accepts_slide : Slider -> {}
 		accepts_slide = |_| {}
+		accepts_name : Slider -> {}
+		accepts_name = |_| {}
 	}
 
 	## The marker of `dropdown` and `segmented`.
@@ -505,6 +511,8 @@ Mac :: [].{
 		accepts_size = |_| {}
 		accepts_choose : Choice -> {}
 		accepts_choose = |_| {}
+		accepts_name : Choice -> {}
+		accepts_name = |_| {}
 	}
 
 	## The marker of `image`: an SF Symbol.
@@ -519,6 +527,8 @@ Mac :: [].{
 	AssetImage := [].{
 		accepts_picture : AssetImage -> {}
 		accepts_picture = |_| {}
+		accepts_name : AssetImage -> {}
+		accepts_name = |_| {}
 	}
 
 	## The marker of `progress` and `busy`.
@@ -757,6 +767,15 @@ Mac :: [].{
 	placeholder : Str -> Mac.Prop(s, w) where [w.accepts_field : w -> {}]
 	placeholder = |t| Mac.Prop.static("placeholder", t)
 
+	## The accessible name of a control or an asset image, which VoiceOver
+	## speaks. Empty: no name (an asset image is then decorative).
+	aria_label : Str -> Mac.Prop(s, w) where [w.accepts_name : w -> {}]
+	aria_label = |t| Mac.Prop.static("aria-label", t)
+
+	## An accessible name that follows the model. Empty: no name.
+	aria_label_of : (s -> Str) -> Mac.Prop(s, w) where [w.accepts_name : w -> {}]
+	aria_label_of = |f| Mac.Prop.one(Hole(11, "aria-label", View.str_fn(f)))
+
 	## The text of a text field or text area (kind 12, live).
 	value_of : (s -> Str) -> Mac.Prop(s, w) where [w.accepts_edit : w -> {}]
 	value_of = |f| Mac.Prop.one(Hole(12, "value", View.str_fn(f)))
@@ -783,10 +802,6 @@ Mac :: [].{
 
 	scaling : Mac.ImageScaling -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
 	scaling = |x| Mac.Prop.static("scaling", Mac.image_scaling_word(x))
-
-	## Names an asset image to VoiceOver; empty: decorative.
-	label : Str -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
-	label = |t| Mac.Prop.static("label", t)
 
 	# --- Props: events ---
 
@@ -1464,6 +1479,22 @@ expect {
 	View.render(view, { name: "Ada", on: Bool.True, n: 3 }) == "<form><text-field value=\"Ada\" placeholder=\"Name\" bezel=\"rounded\" enabled=\"true\"></text-field><checkbox title=\"Done\" checked=\"true\" title-display=\"hidden\"></checkbox><slider min=\"0\" max=\"10\" value=\"3\" size=\"small\"></slider><button role=\"default\" submit=\"\" icon=\"symbol:plus\">Add</button></form>"
 }
 
+## Accessible names: static and from the model, on each control that takes one.
+expect {
+	view : View({ who : Str })
+	view = Mac.vstack(
+		[],
+		[
+			Mac.text_field([Mac.aria_label_of(|m| m.who), Mac.placeholder("Ada")]),
+			Mac.text_area([Mac.aria_label("Note")]),
+			Mac.slider(0, 10, [Mac.aria_label("Gain")]),
+			Mac.dropdown(["A"], [Mac.aria_label("Letter")]),
+			Mac.segmented(["A"], [Mac.aria_label_of(|_| "")]),
+		],
+	)
+	View.render(view, { who: "Name" }) == "<vstack><text-field aria-label=\"Name\" placeholder=\"Ada\"></text-field><text-area aria-label=\"Note\"></text-area><slider min=\"0\" max=\"10\" aria-label=\"Gain\"></slider><dropdown choices=\"A\" aria-label=\"Letter\"></dropdown><segmented choices=\"A\" aria-label=\"\"></segmented></vstack>"
+}
+
 ## Lists, images, bars and shortcuts.
 expect {
 	view : View({})
@@ -1471,13 +1502,13 @@ expect {
 		[Mac.opening_height(240)],
 		[
 			Mac.list([], [Mac.row([Mac.on_select(|m| m)], [Mac.image("star.fill", [Mac.scale(Large)])])]),
-			Mac.asset_image("logo.png", [Mac.scaling(Fit), Mac.label("Logo")]),
+			Mac.asset_image("logo.png", [Mac.scaling(Fit), Mac.aria_label("Logo")]),
 			Mac.dropdown(["A", "B"], [Mac.selected_of(|_| "B")]),
 			Mac.busy(|_| Bool.True, []),
 			Mac.shortcut([Cmd(K)], |_, m| m),
 		],
 	)
-	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" label=\"Logo\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
+	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" aria-label=\"Logo\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
 }
 
 # --- each_window: the table form (C3) ---

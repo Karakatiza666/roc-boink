@@ -317,8 +317,10 @@ extension Host {
     static func paintOnly(_ name: String) -> Bool {
         switch name {
         case "fill", "border", "radius", "color": return true
+        // A name is not drawn at all.
+        case "aria-label": return true
         // A drawing surface's scene and look redraw it alone (Drawing.swift).
-        case "scene", "background", "pacing", "trail", "reset", "space", "label": return true
+        case "scene", "background", "pacing", "trail", "reset", "space": return true
         default: return false
         }
     }
@@ -390,7 +392,7 @@ extension Host {
             picture.show(value ?? "")
         case (let picture as Picture, "scaling"):
             picture.scaling = Host.imageScaling(value ?? "fit")
-        case (let picture as Picture, "label"):
+        case (let picture as Picture, "aria-label"):
             picture.label(value ?? "")
         // Choices
         case (let popup as NSPopUpButton, "choices"):
@@ -426,6 +428,12 @@ extension Host {
             let size = NSFont.systemFontSize
             (scroll.documentView as? NSTextView)?.font = (value ?? "proportional") == "proportional"
                 ? .systemFont(ofSize: size) : .monospacedSystemFont(ofSize: size, weight: .regular)
+        // The accessible name, set on the view itself, not on its cell; a text area's is its
+        // text view's. Empty or removed: nil, no name of our own.
+        case (let scroll as NSScrollView, "aria-label") where n.name == "ui-text-area":
+            scroll.documentView?.setAccessibilityLabel(Host.accessibleName(value))
+        case (let control as NSControl, "aria-label"):
+            control.setAccessibilityLabel(Host.accessibleName(value))
         // Controls
         case (let field as NSTextField, "value"):
             if field.stringValue != (value ?? "") { appkitCount("stringValue"); field.stringValue = value ?? "" }
@@ -525,6 +533,11 @@ extension Host {
         case let other: fatal("distribution \(other) is not in the grammar")
         }
         markChildren(n)
+    }
+
+    /// An `aria-label` as AppKit takes it: an empty one is no name.
+    static func accessibleName(_ value: String?) -> String? {
+        value?.isEmpty == false ? value : nil
     }
 
     static func choices(_ value: String?) -> [String] {

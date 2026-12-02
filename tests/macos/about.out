@@ -4,7 +4,7 @@
 (window
   (vstack :spacing "14" :align "center" :padding "12 32 12 32" :width "at-least:320"
     (box :fill "adaptive:e8edf6:263246" :radius "18" :padding "20 20 20 20"
-      (asset-image :asset "icon.png" :width "fixed:144" :height "fixed:116" :scaling "fit" :label "The chosen image"))
+      (asset-image :asset "icon.png" :width "fixed:144" :height "fixed:116" :scaling "fit" :aria-label "The chosen image"))
     (text :text-style "title1" :weight "semibold" "About")
     (text :text-style "callout" :color "secondary-label" "Version 1.0")
     (segmented :choices "Bitmap\nVector" :value "Bitmap")
@@ -17,7 +17,7 @@
 (window
   (vstack :spacing "14" :align "center" :padding "12 32 12 32" :width "at-least:320"
     (box :fill "adaptive:e8edf6:263246" :radius "18" :padding "20 20 20 20"
-      (asset-image :asset "mark.pdf" :width "fixed:144" :height "fixed:116" :scaling "fit" :label "The chosen image"))
+      (asset-image :asset "mark.pdf" :width "fixed:144" :height "fixed:116" :scaling "fit" :aria-label "The chosen image"))
     (text :text-style "title1" :weight "semibold" "About")
     (text :text-style "callout" :color "secondary-label" "Version 1.0")
     (segmented :choices "Bitmap\nVector" :value "Vector")
@@ -30,7 +30,7 @@
 (window
   (vstack :spacing "14" :align "center" :padding "12 32 12 32" :width "at-least:320"
     (box :fill "adaptive:e8edf6:263246" :radius "18" :padding "20 20 20 20"
-      (asset-image :asset "icon.png" :width "fixed:144" :height "fixed:116" :scaling "fit" :label "The chosen image"))
+      (asset-image :asset "icon.png" :width "fixed:144" :height "fixed:116" :scaling "fit" :aria-label "The chosen image"))
     (text :text-style "title1" :weight "semibold" "About")
     (text :text-style "callout" :color "secondary-label" "Version 1.0")
     (segmented :choices "Bitmap\nVector" :value "Bitmap")

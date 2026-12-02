@@ -99,7 +99,7 @@ enum Assets {
 /// Its natural size is the image's size in points. With only one side
 /// bound it keeps the image's aspect ratio (a constraint at 760, above the
 /// 750 the view hugs and resists with); `scaling` decides how it fits a
-/// frame of another shape. `label` names it to VoiceOver; without one it is
+/// frame of another shape. `aria-label` names it to VoiceOver; without one it is
 /// decorative and VoiceOver skips it.
 final class Picture: NSView {
     private(set) var name = ""

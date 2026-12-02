@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Ctx
+
+# A form whose controls have no text of their own: `aria-label` names each one for VoiceOver.
+# The text field has a placeholder too, which is a hint and no name. The channel names the
+# slider, so a hole gives its name; with no channel the slider has none.
+Model : { name : Str, note : Str, gain : I64, fruit : Str, size : Str, channel : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { name: "", note: "", gain: 40, fruit: "Apple", size: "Small", channel: "Left gain" }
+</script>
+
+<vstack spacing={12} padding={All(16)} align={Fill} width={AtLeast(320)}>
+	<text-field bind:value={name} placeholder="Ada Lovelace" aria-label="Name" />
+	<text-area bind:value={note} aria-label="Note" height={Between({ min: 80, max: 200 })} />
+	<slider min={-12} max={100} bind:value={gain} aria-label={channel} />
+	<dropdown choices={["Apple", "Cherry"]} bind:value={fruit} aria-label="Fruit" />
+	<segmented choices={["Small", "Large"]} bind:value={size} aria-label="Size" />
+	<hstack spacing={8}>
+		<button onclick={|_| channel = "Right gain"}>Right</button>
+		<button onclick={|_| channel = ""}>No channel</button>
+	</hstack>
+</vstack>

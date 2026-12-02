@@ -1,0 +1,23 @@
+app [Model, init!, ops, view] {
+	core: "../../../packages/core/main.roc",
+	macos: "../../../packages/macos/main.roc",
+	pf: platform "../../../platforms/macos/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Names
+
+# Accessible names (AX4, docs/BOINK_SCHEMA.md 21.4) as a .boink template on the macOS platform.
+Model : Names.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |args, ctx| Names.init!(args, ctx)
+
+view : View(Model)
+view = Names.view
+
+# The view as template ops: the macOS platform takes them (decision D7).
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Names.ops

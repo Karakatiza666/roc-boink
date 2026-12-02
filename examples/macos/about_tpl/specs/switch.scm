@@ -12,7 +12,7 @@
     (expect-count (css "asset-image") 2)
     (expect-attr (css "asset-image" :nth 0) "asset" "icon.png")
     (expect-attr (css "asset-image" :nth 0) "scaling" "fit")
-    (expect-attr (css "asset-image" :nth 0) "label" "The chosen image")
+    (expect-attr (css "asset-image" :nth 0) "aria-label" "The chosen image")
     (expect-attr (css "asset-image" :nth 1) "asset" "mark.pdf")
     (expect-attr (css "text" :nth 0) "text-style" "title1")
     (expect-attr (css "text" :nth 0) "weight" "semibold")

@@ -2,7 +2,7 @@ test "switch"
 ok 1 expect-count css "asset-image" 2
 ok 2 expect-attr css "asset-image" @0 "asset" "icon.png"
 ok 3 expect-attr css "asset-image" @0 "scaling" "fit"
-ok 4 expect-attr css "asset-image" @0 "label" "The chosen image"
+ok 4 expect-attr css "asset-image" @0 "aria-label" "The chosen image"
 ok 5 expect-attr css "asset-image" @1 "asset" "mark.pdf"
 ok 6 expect-attr css "text" @0 "text-style" "title1"
 ok 7 expect-attr css "text" @0 "weight" "semibold"
