@@ -641,8 +641,9 @@ const VNode = union(enum) {
 const reserved = [_][]const u8{ "model", "ctx" };
 /// The name a `bind:` handler binds its event data to (the user writes no body there).
 const bind_event = "boink_bound";
-/// Names that the generated code had before GN1 (the model `m`, ...): read with no binding,
-/// one of them gets boink's own error, which names the right form, not Roc's "not in scope".
+/// Names that the generated code had before GN1 (the model `m`, ...; in a component `scope` and
+/// `props`): read with no binding, one of them is the error RESERVED NAME, which names the right
+/// form. Any other name read with no binding is the error NOT IN SCOPE (UB1).
 const unbound = [_][]const u8{ "m", "env", "d", "ev" };
 const unbound_component = [_][]const u8{ "scope", "props" };
 
@@ -757,6 +758,19 @@ pub fn argNames(a: Allocator, src: []const u8, module: []const u8, scripts: []co
     return .{ .script = script.items, .module_script = module_script.items, .module = try std.fmt.allocPrint(a, "{s}.", .{module}), .exposed = exposed.items };
 }
 
+/// The names a generated module defines for its app (`T.view`), also in scope in the module.
+const module_names = [_][]const u8{ "view", "ops", "init!" };
+
+/// `a` of `import "f" as a : Str` (a file embedded as a value), or null.
+fn embedName(line: []const u8) ?[]const u8 {
+    const t = std.mem.trim(u8, line, " \t");
+    if (!std.mem.startsWith(u8, t, "import \"")) return null;
+    const at = std.mem.indexOf(u8, t, " as ") orelse return null;
+    var rest = std.mem.trimStart(u8, t[at + 4 ..], " ");
+    if (std.mem.indexOfAny(u8, rest, " :")) |e| rest = rest[0..e];
+    return if (rest.len > 0 and std.ascii.isLower(rest[0])) rest else null;
+}
+
 /// The names of `import X exposing [a, b]`, each with `import X`.
 pub fn exposedNames(a: Allocator, line: []const u8, out: *std.ArrayList(Exposed)) !void {
     const key = " exposing [";
@@ -816,6 +830,8 @@ pub const Gen = struct {
     imports: std.ArrayList([]const u8) = .empty,
     names: std.ArrayList(NamePos) = .empty, // template names, checked against script names
     script_names: []const []const u8 = &.{}, // the definitions of the `<script>` sections
+    /// The values the scripts' imports bring into scope: `import X exposing [a]`, `import "f" as a : Str`.
+    imported: []const []const u8 = &.{},
     /// The names a static directive's arg can be (docs/ANIMATION_ENGINES.md 5.1).
     arg_names: ArgNames = .{},
     table: Table = .none,
@@ -946,14 +962,21 @@ pub const Gen = struct {
         return inList(&reserved, n);
     }
 
-    /// A use of `name` that no binder boink can see binds: one of the `unbound` names, not
-    /// a `<script>` name, in code with no Roc binder (no lambda, `=>`, `for`, or a multi-line
-    /// string that hides reads from the lexer), so no binder can be missed. A statement
-    /// `... = e` binds what its left side names: in a hole any `=`; in a handler body, where
-    /// `=` also writes, a left side that names `name`.
+    /// A use of `name` that nothing binds (UB1): not a template name, a `<script>` definition,
+    /// a value of an import (`import X exposing [a]`, `import "f" as a : Str`) or a name the
+    /// generated module defines for the app, in code with no Roc binder (no lambda, `=>`,
+    /// `for`, or a multi-line string that hides reads from the lexer), so no binder can be
+    /// missed. A statement `... = e` binds what its left side names: in a hole any `=`; in a
+    /// handler body, where `=` also writes, a left side that names `name`. Roc has no other
+    /// lower-case names in scope (its builtins are in modules: `Str.concat`). Roc (nightly
+    /// 2026-11-15) crashed on such a name in the generated code (SIGSEGV in boxy_lowering)
+    /// and gave no error.
     fn checkUnbound(g: *Gen, name: []const u8, pos: u32, buf: []const u8, toks: []const lex.Tok, in_handler: bool) E!void {
-        if (!inList(&unbound, name) and !(g.component and inList(&unbound_component, name))) return;
-        if (g.resolve(name) != null or inList(g.script_names, name)) return;
+        if (g.resolve(name) != null or inList(g.script_names, name) or inList(g.imported, name) or inList(&module_names, name)) return;
+        // A handler's own statements (`drop(t)`, `select`), which boink lowers (4.5).
+        if (in_handler and (std.mem.eql(u8, name, "drop") or std.mem.eql(u8, name, "select"))) return;
+        // A label (`start: (busy, error)` of `ctx.at`, 4.8; a record field) names no value.
+        for (toks, 0..) |t, i| if (t.start == pos and i + 1 < toks.len and toks[i + 1].kind == .colon) return;
         for (toks, 0..) |t, i| switch (t.kind) {
             .pipe, .fat_arrow => return,
             .eq => {
@@ -972,16 +995,24 @@ pub const Gen = struct {
         if (toks.len > 0 and std.mem.indexOf(u8, buf[toks[0].start..toks[toks.len - 1].end], "\\\\") != null) return;
         if (std.mem.eql(u8, name, "m")) {
             // `m.count`: name the field.
-            const after = buf[@min(buf.len, pos + 1)..];
-            if (after.len > 1 and after[0] == '.') {
-                var e: usize = 1;
-                while (e < after.len and (std.ascii.isAlphanumeric(after[e]) or after[e] == '_')) e += 1;
-                const f = after[1..e];
-                if (g.isField(f)) return g.fail(pos, "RESERVED NAME", "`m` is not bound here: the model is `model`. Read the field as `{s}` (or `model.{s}`).", .{ f, f });
-            }
+            if (g.fieldAfter(buf, pos + 1)) |f| return g.fail(pos, "RESERVED NAME", "`m` is not bound here: the model is `model`. Read the field as `{s}` (or `model.{s}`).", .{ f, f });
             return g.fail(pos, "RESERVED NAME", "`m` is not bound here: the model is `model`, and a field is read by its name.", .{});
         }
-        return g.fail(pos, "RESERVED NAME", "`{s}` is not bound here: name a field, a `<script>` definition, an item or a `{{@const}}`.", .{name});
+        if (inList(&unbound, name) or (g.component and inList(&unbound_component, name)))
+            return g.fail(pos, "RESERVED NAME", "`{s}` is not bound here: name a field, a `<script>` definition, an item or a `{{@const}}`.", .{name});
+        // `scope.draft` in a root template: name the field.
+        if (g.fieldAfter(buf, pos + @as(u32, @intCast(name.len)))) |f| return g.fail(pos, "NOT IN SCOPE", "Nothing is named `{s}` here. Read the field as `{s}` (or `model.{s}`).", .{ name, f, f });
+        return g.fail(pos, "NOT IN SCOPE", "Nothing is named `{s}` here: name a field, a `<script>` definition, a value of an import, an item or a `{{@const}}`.", .{name});
+    }
+
+    /// The field of the model in `.f` at `buf[at..]`, or null.
+    fn fieldAfter(g: *Gen, buf: []const u8, at: u32) ?[]const u8 {
+        const after = buf[@min(buf.len, at)..];
+        if (after.len < 2 or after[0] != '.') return null;
+        var e: usize = 1;
+        while (e < after.len and (std.ascii.isAlphanumeric(after[e]) or after[e] == '_')) e += 1;
+        const f = after[1..e];
+        return if (g.isField(f)) f else null;
     }
 
     fn addImport(g: *Gen, im: []const u8) !void {
@@ -7522,6 +7553,10 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
         if (std.mem.startsWith(u8, name, "boink_")) return diag.report(n.start, "NAME CLASH", "Names starting with `boink_` are for the generated code.", .{});
     };
     g.arg_names = try argNames(a, src, opts.module, file.scripts, infos.items);
+    var imported: std.ArrayList([]const u8) = .empty;
+    for (g.arg_names.exposed) |x| try imported.append(a, x.name);
+    for (infos.items) |inf| for (inf.imports) |line| if (embedName(line)) |n| try imported.append(a, n);
+    g.imported = imported.items;
     var snippets: std.ArrayList(*const parse.Snippet) = .empty;
     try collectSnippets(a, file.nodes, &snippets);
     for (snippets.items, 0..) |s, i| for (snippets.items[0..i]) |t| {
@@ -8748,7 +8783,7 @@ test "V2: two field writes to one item are one item update (2f), with the field 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const head = "<script lang=\"roc\">\nT : { id : U64, title : Str, draft : Str, editing : Bool }\nModel : { ts : List(T) }\n</script>\n<ul>{#each ts as t (t.id)}<li onkeydown={|e| ";
+    const head = "<script lang=\"roc\">\nT : { id : U64, title : Str, draft : Str, editing : Bool }\nModel : { ts : List(T) }\nf : T -> Str\nf = |x| x.title\n</script>\n<ul>{#each ts as t (t.id)}<li onkeydown={|e| ";
     const tail = "}>{t.title}{t.draft}{t.editing}</li>{/each}</ul>";
     const Case = struct { body: []const u8, want: []const []const u8, not: []const []const u8 };
     const cases = [_]Case{

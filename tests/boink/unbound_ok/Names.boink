@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Ctx
+
+# UB1: the names in scope in a hole with no Roc binder, which boink does not report: a field,
+# `model`, a `<script>` definition (a value and a function), an item.
+Row : { id : Str, n : Str }
+
+Model : { draft : Str, rows : List(Row) }
+
+greeting : Str
+greeting = "hi"
+
+shout : Str -> Str
+shout = |s| s.concat("!")
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { draft: "d", rows: [{ id: "1", n: "a" }] }
+</script>
+
+<main>
+	<p>{shout(draft)} {greeting} {model.draft}</p>
+	<ul>{#each rows as r (r.id)}<li>{shout(r.n)}</li>{/each}</ul>
+</main>

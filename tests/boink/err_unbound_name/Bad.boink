@@ -1,0 +1,6 @@
+<script lang="roc">
+# UB1: a name that nothing binds, in a root template (Roc crashed on it).
+Model : { draft : Str }
+</script>
+
+<p>{xyz.draft}</p>

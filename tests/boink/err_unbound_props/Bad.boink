@@ -1,0 +1,6 @@
+<script lang="roc">
+# UB1: `props` in a root template, where no such name is bound (Roc crashed on it).
+Model : { draft : Str }
+</script>
+
+<p>{props.draft}</p>

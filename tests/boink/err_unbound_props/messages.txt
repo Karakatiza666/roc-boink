@@ -1,0 +1,7 @@
+── ● NOT IN SCOPE ── Bad.boink:6:5
+
+6 | <p>{props.draft}</p>
+        ^
+
+Nothing is named `props` here. Read the field as `draft` (or `model.draft`).
+
