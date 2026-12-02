@@ -1,0 +1,122 @@
+#!/bin/bash
+# boink-macos-bundle --exe EXE --id BUNDLE_ID --version X.Y.Z [--app DIR] [--name NAME]
+#                    [--icon PNG] [--build N] [--out DIR]
+# Put a built Boink macOS app in NAME.app and sign it ad-hoc (scripts/package-macos.sh puts
+# this file in the SDK's bin/).
+#
+#   --exe      the program that `boink build` made (required)
+#   --id       CFBundleIdentifier, for example com.example.myapp (required)
+#   --version  CFBundleShortVersionString (required); CFBundleVersion is --build
+#   --build    CFBundleVersion; default: the --version value
+#   --app      the app directory; its assets/ goes to Contents/Resources/assets/
+#   --name     the bundle and executable name; default: the basename of --exe
+#   --icon     a 1024 px PNG, made into Contents/Resources/AppIcon.icns (sips, iconutil);
+#              without it the bundle has no CFBundleIconFile
+#   --out      the directory for NAME.app; default: the directory of --exe
+#
+# Info.plist also has CFBundlePackageType APPL, LSMinimumSystemVersion 15.0 and
+# NSHighResolutionCapable; plutil -lint checks it. Then `codesign --force --sign -` and
+# `codesign --verify --strict`. Needs macOS (codesign, plutil, sips, iconutil are in the
+# system); Bash 3.2 (the macOS /bin/bash) is enough.
+set -eu
+
+die() { echo "boink-macos-bundle: $*" >&2; exit 1; }
+usage() { sed -n '2,3p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+exe= id= version= build= app= name= icon= out=
+while [ $# -gt 0 ]; do
+	case $1 in
+	--exe | --id | --version | --build | --app | --name | --icon | --out)
+		[ $# -ge 2 ] || die "$1 needs a value"
+		case $1 in
+		--exe) exe=$2 ;;
+		--id) id=$2 ;;
+		--version) version=$2 ;;
+		--build) build=$2 ;;
+		--app) app=$2 ;;
+		--name) name=$2 ;;
+		--icon) icon=$2 ;;
+		--out) out=$2 ;;
+		esac
+		shift 2
+		;;
+	--exe=* | --id=* | --version=* | --build=* | --app=* | --name=* | --icon=* | --out=*)
+		v=${1#*=}
+		case $1 in
+		--exe=*) exe=$v ;;
+		--id=*) id=$v ;;
+		--version=*) version=$v ;;
+		--build=*) build=$v ;;
+		--app=*) app=$v ;;
+		--name=*) name=$v ;;
+		--icon=*) icon=$v ;;
+		--out=*) out=$v ;;
+		esac
+		shift
+		;;
+	-h | --help) usage ;;
+	*) die "unknown argument $1 (--help)" ;;
+	esac
+done
+[ -n "$exe" ] || die "--exe is required"
+[ -n "$id" ] || die "--id is required (CFBundleIdentifier, for example com.example.myapp)"
+[ -n "$version" ] || die "--version is required (CFBundleShortVersionString, for example 1.0.0)"
+[ -f "$exe" ] && [ -x "$exe" ] || die "$exe is not an executable file"
+case $id in *[!A-Za-z0-9.-]* | .* | *. | *..*) die "--id $id: use letters, digits, '-' and '.' (reverse DNS)" ;; esac
+case $version in '' | *[!0-9.]* | .* | *. | *..*) die "--version $version: use numbers and dots, such as 1.0.0" ;; esac
+[ -n "$build" ] || build=$version
+case $build in *[!0-9.]* | .* | *. | *..*) die "--build $build: use numbers and dots" ;; esac
+[ -n "$name" ] || name=${exe##*/}
+case $name in '' | */* | .*) die "--name $name is not a file name" ;; esac
+[ -z "$icon" ] || [ -f "$icon" ] || die "no icon $icon"
+[ -z "$app" ] || [ -d "$app" ] || die "no app directory $app"
+if [ -z "$out" ]; then
+	case $exe in */*) out=${exe%/*} ;; *) out=. ;; esac
+fi
+[ "$(uname -s)" = Darwin ] || die "this needs macOS (codesign, plutil, sips, iconutil)"
+
+mkdir -p "$out"
+dir=$(cd "$out" && pwd -P)/$name.app
+rm -rf "$dir"
+mkdir -p "$dir/Contents/MacOS" "$dir/Contents/Resources"
+cp "$exe" "$dir/Contents/MacOS/$name"
+chmod 755 "$dir/Contents/MacOS/$name"
+if [ -n "$app" ] && [ -d "$app/assets" ]; then
+	cp -R "$app/assets" "$dir/Contents/Resources/assets"
+fi
+icon_key=
+if [ -n "$icon" ]; then
+	# The sizes of an .iconset from the 1024 px PNG, then iconutil (as scripts/macos.sh bundle).
+	work=$(mktemp -d "${TMPDIR:-/tmp}/boink-bundle.XXXXXX")
+	trap 'rm -rf "$work"' EXIT
+	mkdir "$work/AppIcon.iconset"
+	for size in 16 32 128 256 512; do
+		sips -z $size $size "$icon" --out "$work/AppIcon.iconset/icon_${size}x${size}.png" > /dev/null
+		sips -z $((size * 2)) $((size * 2)) "$icon" --out "$work/AppIcon.iconset/icon_${size}x${size}@2x.png" > /dev/null
+	done
+	iconutil -c icns "$work/AppIcon.iconset" -o "$dir/Contents/Resources/AppIcon.icns"
+	icon_key="	<key>CFBundleIconFile</key><string>AppIcon</string>
+"
+fi
+# XML text: the values are checked above, so only the name can hold & < >.
+xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+cat > "$dir/Contents/Info.plist" << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key><string>$(xml "$name")</string>
+	<key>CFBundleIdentifier</key><string>$id</string>
+	<key>CFBundleName</key><string>$(xml "$name")</string>
+${icon_key}	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>$version</string>
+	<key>CFBundleVersion</key><string>$build</string>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+EOF
+plutil -lint "$dir/Contents/Info.plist" > /dev/null || die "Info.plist is not a valid plist"
+codesign --force --sign - "$dir"
+codesign --verify --strict "$dir" || die "codesign --verify --strict failed on $dir"
+echo "boink-macos-bundle: $dir ($id $version, build $build), ad-hoc signed"
+echo "boink-macos-bundle: Gatekeeper: the app is ad-hoc signed, not signed with a Developer ID and not notarized. It runs on this Mac. On another Mac, a copy that came through a browser, mail or AirDrop is quarantined and blocked: there, run 'xattr -dr com.apple.quarantine $name.app', or open it once through System Settings, Privacy & Security, Open Anyway."

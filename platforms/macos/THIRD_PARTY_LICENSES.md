@@ -7,6 +7,26 @@ code is under the [UPL 1.0](../../LICENSE) too, with its own copyright line, and
 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) lists the rest. This file
 lists code copied from elsewhere, the packages fetched, and what its applications link at run time.
 
+## Joy (Apache License 2.0)
+
+https://github.com/niclas-ahden/joy, Copyright 2024 Niclas Åhdén. Two parts of a macOS app hold code adapted from Joy:
+
+| Part | Where |
+|---|---|
+| The shared host library (`hostlib/`, among them the keyed diff) | linked into `targets/arm64mac/libhost.a` through the engine adapter |
+| Modules of the core package (`roc-boink-core`) | compiled into every app; the html package (`roc-boink-html`) has such modules too, and a macOS app does not use it |
+
+The license is [licenses/joy/LICENSE](../../licenses/joy/LICENSE). [licenses/joy/README.md](../../licenses/joy/README.md) is the one list of the files. The macOS SDK has `licenses/joy/` at its root, at the same relative path.
+
+## Zig (MIT), and the code it ports
+
+https://ziglang.org. `licenses/boink/` at the root of the macOS SDK has the texts (in the repository: [zig/boink/licenses/](../../zig/boink/licenses/README.md)).
+
+| Part | It contains | Texts |
+|---|---|---|
+| `targets/arm64mac/libhost.a`, and an app linked with it | the Zig standard library, in the engine adapter. No compiler_rt, no musl, no LLVM code: macOS's libSystem and the Swift runtime supply the rest at run time | `zig-LICENSE` |
+| `bin/boink` | the Zig standard library and compiler_rt, with functions that Zig ported from musl (`roundq`) and from LLVM compiler-rt (128-bit float and integer arithmetic). It is linked with libSystem: the musl C library is not in it | `zig-LICENSE`, `musl-COPYRIGHT`, `llvm-LICENSE.TXT` |
+
 ## Entries removed
 
 Each upstream entry is about a part that is not taken. No upstream entry is left.

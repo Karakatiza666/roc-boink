@@ -1,6 +1,6 @@
 # The licenses of the `boink` command
 
-`boink` is Boink's own code (UPL-1.0, `LICENSE`) with code of the Zig standard library and of Zig's compiler_rt, which has ports of math functions of musl and of LLVM compiler-rt. On Linux it is a static executable with no libc. It has no tree-sitter (the grammar is a separate package), no Joy code and no other third-party code. An archive of `boink` contains these files, each at the path of the second column:
+`boink` is Boink's own code (UPL-1.0, `LICENSE`) with code of the Zig standard library and of Zig's compiler_rt, which has ports of math functions of musl and of LLVM compiler-rt. On Linux it is a static executable with no libc. On macOS it uses the system's libSystem, and the musl C library is not in it, but a port of musl's `round.c` in compiler_rt is. It has no tree-sitter (the grammar is a separate package), no Joy code and no other third-party code. An archive of `boink` contains these files, each at the path of the second column:
 
 | File in the repository | Path in the archive | For |
 |---|---|---|
