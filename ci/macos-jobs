@@ -54,7 +54,7 @@
 #              Calculator, read by another process (scripts/macos-axprobe.swift) and by System Events; a report
 #   keysprobe  undo, redo and Tab as real keys from outside (System Events) on Todos.app and Gallery.app, with
 #              TextEdit as the control; a report
-# This run only (the full list is in ci/macos-jobs.full): 1 Mac runner, then 2, then 3.
+# This run only (the full list is in ci/macos-jobs.full): at most 3 Mac runners at once.
 typecheck
 keys todos_tpl
 keys gallery_tpl
@@ -63,5 +63,7 @@ release stopwatch_tpl
 release http_fetch_tpl
 release about_tpl
 axprobe
+keysprobe
 release-sdk
-outside
+release-sdk-upload
+release-sdk-clt26
