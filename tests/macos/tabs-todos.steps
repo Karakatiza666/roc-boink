@@ -1,0 +1,9 @@
+# The Tab probe (platforms/macos/host/test/TabProbe.swift): Tabs, a row is inserted, Tabs, the row is
+# removed, Tabs. ROUND is put in by scripts/macos.sh keys. A report.
+start
+tabprobe ROUND
+fill text-field "milk"
+submit form
+tabpass row-inserted
+click button "Delete" @0
+tabpass end
