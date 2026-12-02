@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { name : Str, note : Str }
+</script>
+
+{#snippet show(a, a)}
+	<p>{a}</p>
+{/snippet}
+
+<main>{@render show(name, note)}</main>

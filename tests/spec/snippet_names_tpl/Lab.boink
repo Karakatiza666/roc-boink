@@ -1,0 +1,12 @@
+<script lang="roc" component>
+# A component for SnippetNames.boink: a snippet parameter with the name of a prop.
+Model : {}
+
+Props : { label : Str, note : Str }
+</script>
+
+{#snippet tag(label)}
+	<b class="lab" title={note}>{label}</b>
+{/snippet}
+
+<i>{@render tag(label.concat("?"))}</i>

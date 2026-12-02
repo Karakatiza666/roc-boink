@@ -1,0 +1,23 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../../platforms/web/main.roc",
+	core: "../../../packages/core/main.roc",
+	html: "../../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import SnippetNames
+
+# The template app of tests/spec/specs/snippet_names.scm (docs/TEMPLATES_DESIGN.md 4.6,
+# SN1): the names of a snippet and of its caller.
+Model : SnippetNames.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| SnippetNames.init!(flags, ctx)
+
+view : View(Model)
+view = SnippetNames.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = SnippetNames.ops

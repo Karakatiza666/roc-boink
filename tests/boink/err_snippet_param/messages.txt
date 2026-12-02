@@ -1,0 +1,6 @@
+── ● NAME CLASH ── Bad.boink:5:19
+
+5 | {#snippet show(a, a)}
+                      ^
+
+`a` is two parameters of the snippet `show`: rename one.

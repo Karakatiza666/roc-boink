@@ -1,0 +1,171 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import Lab
+
+# The template of tests/spec/specs/snippet_names.scm (docs/TEMPLATES_DESIGN.md 4.6, SN1): a name of
+# a snippet and the same name of its caller are two names, also in one hole.
+Sub : { a : Str, b : Str }
+
+Tag : { id : Str, on : Str }
+
+Row : { id : Str, name : Str, tags : List(Tag) }
+
+Model : { sub : Sub, alt : Sub, draft : Str, pick : Str, rows : List(Row), lab : Lab.Model, log : Str }
+
+echo! : Str, Io({}) => Try(Str, [Canceled])
+echo! = |s, _io| Ok(s)
+
+word : Bool -> Str
+word = |x| if x "y" else "n"
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	sub: { a: "sa", b: "sb" },
+	alt: { a: "aa", b: "ab" },
+	draft: "d",
+	pick: "r1",
+	rows: [
+		{ id: "r1", name: "R1", tags: [{ id: "t1", on: "r1" }, { id: "t2", on: "" }] },
+		{ id: "r2", name: "R2", tags: [{ id: "t3", on: "r1" }] },
+	],
+	lab: {},
+	log: "",
+}
+</script>
+
+<!-- The names of a caller in an argument: `sq` is the caller's, and the snippet's own. -->
+{#snippet text(sp, sq)}
+	<p class="text">{sp.concat(sq.b)}</p>
+{/snippet}
+{#snippet attr(sp, sq)}
+	<p class="attr" title="{sp} {sq.b}">a</p>
+{/snippet}
+{#snippet back(sp, sq)}
+	<p class="back" title="{sq.b} {sp}">a</p>
+{/snippet}
+{#snippet cond(sp, sq)}
+	<p class="cond" class:on={sp == "sb!" and sq.b == "ab"}>{#if sp.concat(sq.b) == "sb!ab"}yes{:else}no{/if}</p>
+{/snippet}
+{#snippet key(sp, sq)}
+	{#key sp.concat(sq.b) as k}<p class="key">{k}</p>{/key}
+{/snippet}
+{#snippet const(sp, sq)}
+	{@const both = sp.concat(sq.b)}
+	<p class="const">{both}</p>
+{/snippet}
+{#snippet prop(sp, sq)}
+	<div class="prop"><Lab state={lab} label={sp.concat(sq.b)} note={sq.b.concat(sp)} /></div>
+{/snippet}
+{#snippet task(sp, sq)}
+	{#await |io| echo!(sp.concat(sq.b), io) then v key={sp.concat(sq.b)}}<p class="task">{v}</p>{/await}
+{/snippet}
+{#snippet write(sp, sq)}
+	<button class="write" onclick={|_| log = sp.concat(sq.b); sq.b = sp.concat("w")}>w</button>
+{/snippet}
+{#snippet line(sp, sq)}
+	<p class="line">{sp.concat(sq.b)}</p>
+{/snippet}
+{#snippet all(sq)}
+	{@render text(sq.b.concat("!"), alt)}
+	{@render attr(sq.b.concat("!"), alt)}
+	{@render back(sq.b.concat("!"), alt)}
+	{@render cond(sq.b.concat("!"), alt)}
+	{@render key(sq.b.concat("!"), alt)}
+	{@render const(sq.b.concat("!"), alt)}
+	{@render prop(sq.b.concat("!"), alt)}
+	{@render task(sq.b.concat("!"), alt)}
+	{@render write(sq.b.concat("!"), alt)}
+	{@render line(Str.concat(
+		\\${sq.b}
+		, "!"), alt)}
+{/snippet}
+
+<!-- One name at three levels, each a value of the one before. -->
+{#snippet deep1(v)}
+	<p class="deep">{v}</p>
+{/snippet}
+{#snippet deep2(v)}
+	{@render deep1(v.concat("2"))}
+{/snippet}
+{#snippet deep3(v)}
+	{@render deep2(v.concat("3"))}
+{/snippet}
+
+<!-- A parameter with the name of a field. -->
+{#snippet field(draft)}
+	<p class="field">{draft}</p>
+	{#await |io| echo!(draft, io) then v}<p class="task2">{v}</p>{/await}
+{/snippet}
+
+<!-- The item of an each of the snippet, and of the caller. -->
+{#snippet items(p, x)}
+	<ul class="items">{#each x.tags as it (it.id.concat(p))}<li title="{p}/{it.id}">{it.on}</li>{/each}</ul>
+{/snippet}
+
+<!-- A handler whose parameter or local is the name of the caller's item. -->
+{#snippet acts(v, x, n)}
+	<input class="param" oninput={|it| x.name = v.concat(it).concat(n)} />
+	<button class="local" onclick={|_| it = "L"; log = v.concat(it)}>l</button>
+	<button class="closure" onclick={|_| it = "C"; x.name = it}>c</button>
+{/snippet}
+
+<!-- `selected` of two eaches. -->
+{#snippet sel(x, outer)}
+	{#each x.tags as it (it.id) select={x.name}}<i class="sel" class:on={selected} title="{outer} {word(selected)}" onclick={|_| select}>{it.id}</i>{/each}
+{/snippet}
+
+<!-- The value of a part, and of the caller's part. -->
+{#snippet part(p)}
+	{#await |io| echo!("in", io) then v}<p class="part">{v} {p}</p>{/await}
+{/snippet}
+
+<!-- `drop` of an item of the caller, with the name of the innermost item. -->
+{#snippet dropper(it)}
+	<button class="drop" onclick={|_| drop(it)}>d</button>
+{/snippet}
+
+<!-- Parameters with the names of the parameters of the generated functions. -->
+{#snippet gen1(m, env)}
+	<p class="gen">{m}/{env}</p>
+	<button class="ev" onclick={|_| log = env.concat(m)}>e</button>
+{/snippet}
+{#snippet gen2(m, env, d, ev)}
+	{@render gen1(m.concat(ev), m.concat(env).concat(d))}
+{/snippet}
+
+<main>
+	{@render all(sub)}
+	{@render deep3(draft.concat("1"))}
+	{@render field(draft.concat("!"))}
+	{@render gen2(draft, alt.a, sub.a.concat("s"), pick)}
+	<ol>
+		{#each rows as it, i (it.id)}
+			<li class="row">
+				<span class="name">{it.name}</span>
+				{@render items(it.id.concat(":"), it)}
+				{@render acts(it.name.concat("+"), it, i.to_str())}
+			</li>
+		{/each}
+	</ol>
+	<ul>
+		{#each rows as it (it.id) select={pick}}
+			{@const was = word(selected)}
+			<li>{@render sel(it, was)}</li>
+		{/each}
+	</ul>
+	{#await |io| echo!("out", io) then v}
+		<div>{@render part(v.concat("!"))}</div>
+	{/await}
+	<ul>
+		{#each rows as o (o.id)}<li>{#each o.tags as it (it.id)}<s>{@render dropper(o)}</s>{/each}</li>{/each}
+	</ul>
+	<p id="log">{log}</p>
+	<p id="alt">{alt.b}</p>
+	<p id="sub">{sub.b}</p>
+	<button id="subw" onclick={|_| sub.b = sub.b.concat("x")}>s</button>
+	<button id="draftw" onclick={|_| draft = draft.concat("x")}>d</button>
+	<button id="altw" onclick={|_| alt.b = alt.b.concat("x")}>a</button>
+</main>

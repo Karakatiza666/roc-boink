@@ -851,6 +851,10 @@ pub const Gen = struct {
     op_settle: bool = false, // the op list has an await (op 17): the ops take the settle
     /// The fresh locals of an act (`boink_r1`, ...: reads hoisted before a leaf, 3.3).
     r_counter: u32 = 0,
+    /// The functions of the constants of this handler (`readOf`).
+    act_consts: std.ArrayList(Buf) = .empty,
+    /// The depth of `prelude` in `prelude` (the names of its blocks).
+    own_depth: u32 = 0,
     /// The handler's parameter, when the act being rendered reads it.
     cur_param: ?[]const u8 = null,
     /// For `boink explain` and the language server: the leaves and runs of handlers.
@@ -1053,14 +1057,20 @@ pub const Gen = struct {
         return if (st.len == 0) null else st[st.len - 1];
     }
 
-    fn resolveIn(g: *Gen, name: []const u8, scope_len: usize) ?BindKind {
+    /// The binding of `name` in the first `scope_len` ones, or null: no template name there.
+    fn bindingAt(g: *Gen, name: []const u8, scope_len: usize) ?usize {
         var k = scope_len;
         while (k > 0) {
             k -= 1;
             const b = g.scope.items[k];
-            if (b.kind == .barrier) break;
-            if (std.mem.eql(u8, b.name, name)) return b.kind;
+            if (b.kind == .barrier) return null;
+            if (std.mem.eql(u8, b.name, name)) return k;
         }
+        return null;
+    }
+
+    fn resolveIn(g: *Gen, name: []const u8, scope_len: usize) ?BindKind {
+        if (g.bindingAt(name, scope_len)) |k| return g.scope.items[k].kind;
         if (std.mem.eql(u8, name, "model")) return .model;
         if (g.isField(name)) return .{ .field = name };
         if (g.isProp(name)) return .{ .prop = name };
@@ -1286,7 +1296,7 @@ pub const Gen = struct {
         }
         if (pe.eq + 1 >= e) return g.fail(pos, "STATEMENT", "Nothing after `=`.", .{});
         const rhs = codeOf(buf, toks[pe.eq + 1 .. e], mapped);
-        if (std.mem.eql(u8, pe.root, "model")) {
+        if (g.resolve(pe.root).? == .model) {
             if (pe.path.len > 0) return g.fail(pos, "STATEMENT", "Write the field itself: `{s} = ...`.", .{pe.path[0]});
             return .{ .kind = .{ .model = rhs }, .end = e, .eq = pe.eq };
         }
@@ -1848,6 +1858,21 @@ pub const Gen = struct {
         return len0;
     }
 
+    /// The parameters of a snippet: not a parameter of the hole functions, and each one once. A
+    /// parameter may have the name of a field or of a name of the caller, which the snippet does
+    /// not see, and `model`, `ctx` or `ev`, which the hole functions do not have.
+    fn snippetParams(g: *Gen, snip: *const parse.Snippet) E!void {
+        for (snip.params, 0..) |param, k| {
+            const name = param.text(g.src);
+            if (std.mem.eql(u8, name, "_")) continue;
+            if (std.mem.startsWith(u8, name, "boink_"))
+                return g.fail(param.start, "NAME CLASH", "Names starting with `boink_` are for the generated code: name the snippet parameter differently.", .{});
+            for (snip.params[0..k]) |q| if (std.mem.eql(u8, q.text(g.src), name))
+                return g.fail(param.start, "NAME CLASH", "`{s}` is two parameters of the snippet `{s}`: rename one.", .{ name, snip.name.text(g.src) });
+            try g.names.append(g.a, .{ .name = name, .pos = param.start });
+        }
+    }
+
     fn popSnippet(g: *Gen, len0: usize) void {
         g.scope.shrinkRetainingCapacity(len0);
         _ = g.snip_stack.pop();
@@ -1942,10 +1967,7 @@ pub const Gen = struct {
                 .snippet => |sn| {
                     for (sn.args) |arg| try g.note(codeOf(g.src, arg, true), arg[0].start);
                     const len0 = try g.pushSnippet(sn.snip, sn.args, r.e.span.start);
-                    for (sn.snip.params) |p| {
-                        if (std.mem.startsWith(u8, p.text(g.src), "boink_")) return g.fail(p.start, "NAME CLASH", "Names starting with `boink_` are for the generated code: name the parameter differently.", .{});
-                        try g.names.append(g.a, .{ .name = p.text(g.src), .pos = p.start });
-                    }
+                    try g.snippetParams(sn.snip);
                     try g.analyse(sn.snip.body);
                     g.popSnippet(len0);
                 },
@@ -2014,7 +2036,7 @@ pub const Gen = struct {
         // so the task binds it at its start too. A handler's names (only in a handler) are not
         // in scope here: `AWAIT TASK` is a guard.
         var item = false;
-        for (bs) |b| switch (b.kind) {
+        for (try g.flatBound(bs)) |b| switch (b.kind) {
             .field, .model, .part, .const_ => {},
             // A path argument has a place (`pushSnippet`).
             .alias => |al| if ((try g.placeIn(al.root, al.path, al.scope_len)).?.root == .item) {
@@ -2043,7 +2065,7 @@ pub const Gen = struct {
             // and it is the await's scope too (AW9.3, SD1), so a write of `rows[].n` does not
             // call the key hole. Each prop it reads too (AW6.3, in a component: `Str.inspect((q, label))`).
             var vals: std.ArrayList([]const u8) = .empty;
-            for (bs) |b| switch (b.kind) {
+            for (try g.flatBound(bs)) |b| switch (b.kind) {
                 .field, .model, .prop => {
                     try keep.append(g.a, .{ .name = b.name, .kind = b.kind });
                     try vals.append(g.a, b.name);
@@ -2097,6 +2119,19 @@ pub const Gen = struct {
             g.parts.items[pid].tree = tree;
         };
         return .{ .await_ = .{ .id = id, .pending = pending } };
+    }
+
+    /// `bs` with the names of its constants' blocks, under names of their own (`boink_k1`).
+    fn flatBound(g: *Gen, bs: []const Bound) E![]const Bound {
+        var out: std.ArrayList(Bound) = .empty;
+        try out.appendSlice(g.a, bs);
+        var i: usize = 0;
+        while (i < out.items.len) : (i += 1) if (out.items[i].own) |own| for (own) |b| {
+            var x = b;
+            x.name = try g.print("boink_k{d}", .{out.items.len});
+            try out.append(g.a, x);
+        };
+        return out.items;
     }
 
     /// `AWAIT TASK`: a guard. Since AW9.3 no template reaches it (see `lowerAwait`); since AW6.3
@@ -2408,7 +2443,8 @@ pub const Gen = struct {
 
     /// A name the code reads, and the paths under it that it reads (W3): one for each use,
     /// `todo.done` gives `done`, `todo` gives the empty path (all of it).
-    const Bound = struct { name: []const u8, kind: BindKind, paths: std.ArrayList([]const []const u8) = .empty };
+    /// `own`: a constant that binds its names in a block of its own (`foreign`): those names.
+    const Bound = struct { name: []const u8, kind: BindKind, paths: std.ArrayList([]const []const u8) = .empty, own: ?[]Bound = null };
 
     /// A code and its free names.
     const UsesOf = struct { c: Code, us: []const lex.Use };
@@ -2439,16 +2475,35 @@ pub const Gen = struct {
         return false;
     }
 
+    /// A name in the code of the constant `k` is another binding (or none) where the first `at`
+    /// bindings are in scope: a snippet argument is read in the snippet, whose names can
+    /// be the names of its caller. A binder in the code counts too: it needs only a block more.
+    fn foreign(g: *Gen, k: @FieldType(BindKind, "const_"), at: usize) bool {
+        const c = k.code;
+        for (c.toks, 0..) |t, i| {
+            if (t.kind != .lower or (i > 0 and c.toks[i - 1].kind == .dot)) continue;
+            if (i + 1 < c.toks.len and c.toks[i + 1].kind == .colon) continue;
+            const name = c.buf[t.start..t.end];
+            if (g.bindingAt(name, k.scope_len) != g.bindingAt(name, at)) return true;
+        }
+        // The lexer does not know the names of a multi-line string.
+        if (!hasMultiLine(c.buf, c.toks)) return false;
+        for (g.scope.items[@min(k.scope_len, at)..at]) |b| if (b.kind == .barrier) return true;
+        return false;
+    }
 
     /// The template names of `c`, each with the paths it reads, appended to `out`,
-    /// and the codes it looked at, to `codes` (`bindings`).
-    fn addBound(g: *Gen, out: *std.ArrayList(Bound), codes: *std.ArrayList(UsesOf), c: Code, scope_len: usize, exclude: ?[]const u8) E!void {
+    /// and the codes it looked at, to `codes` (`boundIn`). The names of a constant go into
+    /// `out` too when they are the same bindings where `out` is bound (`at`); else they are
+    /// in its `own`, since one name cannot be two bindings.
+    fn addBound(g: *Gen, out: *std.ArrayList(Bound), codes: *std.ArrayList(UsesOf), c: Code, scope_len: usize, at: usize, exclude: ?[]const u8) E!void {
         const us = try g.uses(c);
         try codes.append(g.a, .{ .c = c, .us = us });
         for (us) |u| {
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             const b = g.resolveIn(u.name, scope_len) orelse continue;
-            if (b == .const_) try g.addBound(out, codes, b.const_.code, b.const_.scope_len, exclude);
+            const own = b == .const_ and g.foreign(b.const_, at);
+            if (b == .const_ and !own) try g.addBound(out, codes, b.const_.code, b.const_.scope_len, at, exclude);
             const ps = try g.usePaths(c, u, b);
             for (out.items) |*o| {
                 if (std.mem.eql(u8, o.name, u.name)) {
@@ -2457,6 +2512,7 @@ pub const Gen = struct {
                 }
             } else {
                 var bound: Bound = .{ .name = u.name, .kind = b };
+                if (own) bound.own = try g.boundIn(&.{b.const_.code}, b.const_.scope_len, null);
                 try bound.paths.appendSlice(g.a, ps);
                 try out.append(g.a, bound);
             }
@@ -2561,9 +2617,13 @@ pub const Gen = struct {
     }
 
     fn bindings(g: *Gen, codes: []const Code, exclude: ?[]const u8) E![]Bound {
+        return g.boundIn(codes, g.scope.items.len, exclude);
+    }
+
+    fn boundIn(g: *Gen, codes: []const Code, scope_len: usize, exclude: ?[]const u8) E![]Bound {
         var out: std.ArrayList(Bound) = .empty;
         var seen: std.ArrayList(UsesOf) = .empty;
-        for (codes) |c| try g.addBound(&out, &seen, c, g.scope.items.len, exclude);
+        for (codes) |c| try g.addBound(&out, &seen, c, scope_len, scope_len, exclude);
         // A read that the scan of free names does not see has no path: the name is read whole.
         // Another code of the same hole can have it, as their names are bound together.
         for (out.items) |*o| for (seen.items) |x| if (!accounted(x.c, x.us, o.name)) {
@@ -2582,8 +2642,18 @@ pub const Gen = struct {
         return g.print("boink_item_{d}({s}{s}, boink_env, boink_d)", .{ id, g.sargs(), mv });
     }
 
+    /// The lines that bind `bs`. The blocks of the constants with names of their own come first:
+    /// Roc warns about a block that binds a name bound before it.
     fn prelude(g: *Gen, bs: []const Bound, mv: []const u8) E![]Buf {
         var out: std.ArrayList(Buf) = .empty;
+        g.own_depth += 1;
+        defer g.own_depth -= 1;
+        for (bs) |b| if (b.own) |own| {
+            var line: Buf = .{};
+            try line.f(g.a, "boink_c{d}_{s} = ", .{ g.own_depth, b.name });
+            try line.buf(g.a, try g.constText(b.kind.const_.code, own, mv));
+            try out.append(g.a, line);
+        };
         for (bs) |b| {
             var line: Buf = .{};
             try line.f(g.a, "{s} = ", .{b.name});
@@ -2606,7 +2676,7 @@ pub const Gen = struct {
                     g.markEnv();
                     try line.f(g.a, "(boink_props.{s})({s}, boink_env, boink_d)", .{ name, mv });
                 },
-                .const_ => |c| try line.copy(g.a, c.code.buf, c.code.start, c.code.end, c.code.mapped),
+                .const_ => |c| if (b.own != null) try line.f(g.a, "boink_c{d}_{s}", .{ g.own_depth, b.name }) else try line.copy(g.a, c.code.buf, c.code.start, c.code.end, c.code.mapped),
                 .alias => |al| {
                     const p = try g.placeIn(al.root, al.path, al.scope_len) orelse unreachable;
                     try line.s(g.a, try g.readPlace(p, mv));
@@ -2625,6 +2695,13 @@ pub const Gen = struct {
             try out.append(g.a, line);
         }
         return out.toOwnedSlice(g.a);
+    }
+
+    /// The code of a constant, in a block that binds its names `bs`.
+    fn constText(g: *Gen, c: Code, bs: []const Bound, mv: []const u8) E!Buf {
+        var blk: Block = .{ .result = try g.codeBuf(c) };
+        try blk.lines.appendSlice(g.a, try g.prelude(bs, mv));
+        return g.asExpr(blk);
     }
 
     fn codeBuf(g: *Gen, c: Code) !Buf {
@@ -2930,6 +3007,7 @@ pub const Gen = struct {
     fn boundBits(g: *Gen, bs: []const Bound) E!u64 {
         var m: u64 = 0;
         for (bs) |b| {
+            if (b.own) |own| m |= try g.boundBits(own);
             const paths = if (b.paths.items.len > 0) b.paths.items else &[_][]const []const u8{&.{}};
             for (paths) |q| m |= switch (b.kind) {
                 .field => |f| try g.placeBits(.{ .root = .{ .field = f }, .path = q }),
@@ -2940,7 +3018,7 @@ pub const Gen = struct {
                 .index => |id| try g.indexRead(id),
                 .selected => |id| (try g.placeBits(g.eaches.items[id].src)) | (try g.placeBits(g.eaches.items[id].sel.?)),
                 .alias => |al| if (try g.placeIn(al.root, try g.concatPath(al.path, q), al.scope_len)) |pl| try g.placeBits(pl) else ALL_FIELDS,
-                // A constant's own reads are in the list already (`addBound`).
+                // A constant's own reads are in the list, or in its `own` (`addBound`).
                 // A part's value is constant in its table (AW3).
                 .const_, .event, .ctx, .part, .barrier => 0,
             };
@@ -3146,9 +3224,12 @@ pub const Gen = struct {
                 g.eaches.items[id].used_over = true;
                 g.markEnv();
                 var o: Buf = .{};
-                const param = if (p.path.len > 0 or rhs_uses_root) x else "_";
+                // A write through a snippet name: a local or the parameter of the handler can have the
+                // name of the item, which the snippet does not see.
+                const y = if (!rhs_uses_root and usesWord(rhs.text.items, x)) "boink_x" else x;
+                const param = if (p.path.len > 0 or rhs_uses_root) y else "_";
                 try o.f(g.a, "boink_over_{d}({s}{s}, boink_env, boink_d, |{s}| ", .{ id, g.sargs(), mv, param });
-                try o.buf(g.a, try g.pathUpdate(x, p.path, rhs));
+                try o.buf(g.a, try g.pathUpdate(y, p.path, rhs));
                 try o.s(g.a, ")");
                 return o;
             },
@@ -3244,18 +3325,23 @@ pub const Gen = struct {
         if (k == .const_) {
             // Its own names bound in a block: no name outside it is a template name.
             const c = k.const_;
-            var deps: std.ArrayList(Bound) = .empty;
-            var seen: std.ArrayList(UsesOf) = .empty;
-            try g.addBound(&deps, &seen, c.code, c.scope_len, null);
-            const pl = try g.prelude(deps.items, mvar);
-            if (pl.len == 0) {
-                try line.copy(g.a, c.code.buf, c.code.start, c.code.end, c.code.mapped);
-            } else {
-                try line.s(g.a, "{\n");
-                for (pl) |l| try g.indented(&line, l);
-                try g.indented(&line, try g.codeBuf(c.code));
-                try line.s(g.a, "}");
-            }
+            const deps = try g.boundIn(&.{c.code}, c.scope_len, null);
+            var apart = g.foreign(c, g.scope.items.len);
+            for (deps) |b| if (b.kind == .const_) {
+                apart = apart or b.own != null or g.foreign(b.kind.const_, g.scope.items.len);
+            };
+            if (apart and deps.len > 0) {
+                // A local of the handler, or its parameter, can have a name of the block. Roc warns
+                // about a block after such a name, so the block is a function before them.
+                var f: Buf = .{};
+                // Its model parameter is not `boink_m`, the act's own, which Roc would not let it shadow.
+                const text = try g.constText(c.code, deps, "boink_mm");
+                // A constant of an index reads no model.
+                try f.f(g.a, "boink_c_{s} = |{s}boink_mm| ", .{ local, if (usesWord(text.text.items, "boink_mm")) "" else "_" });
+                try f.buf(g.a, text);
+                try g.act_consts.append(g.a, f);
+                try line.f(g.a, "boink_c_{s}({s})", .{ local, mvar });
+            } else try line.buf(g.a, try g.constText(c.code, deps, mvar));
         } else try line.s(g.a, try g.inplaceRead(name, k));
         try h.lines.append(g.a, line);
         try h.names.append(g.a, .{ name, local });
@@ -3582,6 +3668,7 @@ pub const Gen = struct {
     fn renderBody(g: *Gen, body: *const Body, reports: bool, with: bool) E!Block {
         var blk: Block = .{};
         g.cur_param = null;
+        g.act_consts.clearRetainingCapacity();
         try blk.lines.append(g.a, try Buf.of(g.a, try g.print("var {s} = boink_m", .{mvar})));
         // The reports (BOINK_RUN_WRITES 3.2, 15.1): an act with arms reports its mask once, at
         // its end; an act with none (it reports edits) reports the base, `"1"`, first.
@@ -3605,6 +3692,7 @@ pub const Gen = struct {
             const v = if (k.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, k, "{ev}", "boink_ev");
             try blk.lines.insert(g.a, if (reports) 2 else 1, try Buf.of(g.a, try g.print("{s} = {s}", .{ name, v })));
         }
+        try blk.lines.insertSlice(g.a, 0, g.act_consts.items);
         if (reports and arms and with) try blk.lines.append(g.a, try Buf.of(g.a, try g.print("Ctx.edit!(boink_ctx, \"arm\", {s}.to_str())", .{avar})));
         try blk.result.s(g.a, mvar);
         return blk;
@@ -3926,7 +4014,11 @@ pub const Gen = struct {
         for (body.leaves) |lf| {
             if (lf.kind != .write) return .{ .mode = 0, .word = "full" };
             const wr = lf.kind.write;
-            if (wr.target.path.len != 0 or !inList(g.source_fields.items, wr.target.root)) return .{ .mode = 0, .word = "full" };
+            // A snippet name can be the name of another field than the one it stands for.
+            const named = for (w.places.items) |p| {
+                if (p.root == .field and p.path.len == 0 and std.mem.eql(u8, p.root.field, wr.target.root)) break true;
+            } else false;
+            if (!named or wr.target.path.len != 0 or !inList(g.source_fields.items, wr.target.root)) return .{ .mode = 0, .word = "full" };
             const t = wr.rhs.toks;
             const buf = wr.rhs.buf;
             if (t.len < 5 or !isWord(buf, t[0], wr.target.root) or t[1].kind != .dot or t[2].kind != .lower or t[3].kind != .lparen)
@@ -3995,7 +4087,7 @@ pub const Gen = struct {
                 what = try g.print("{s}|{s}", .{ directive, @tagName(modeOf(at.*, g.src)) });
             },
         }
-        const drop_self = modeOf(at.*, g.src) == .none and g.onlyDropsSelf(&body);
+        const drop_self = modeOf(at.*, g.src) == .none and try g.onlyDropsSelf(&body);
         if (drop_self) what = try g.print("{s}, drop self", .{what});
         // The event with its labels: `click =rows next_id seed`.
         var ev = event;
@@ -4189,12 +4281,17 @@ pub const Gen = struct {
     /// `drop(x)` with `x` the item of the innermost `{#each}`, the body calls no effect, and the
     /// source is a path, not a derived list (5.12): so the item's index is its index in the
     /// stored list.
-    fn onlyDropsSelf(g: *Gen, body: *const Body) bool {
+    fn onlyDropsSelf(g: *Gen, body: *const Body) E!bool {
         const id = g.innermostEach() orelse return false;
         const info = g.eaches.items[id];
         if (info.keep != null or info.win != null or body.effect or body.leaves.len == 0) return false;
         for (body.leaves) |lf| switch (lf.kind) {
-            .drop => |t| if (!std.mem.eql(u8, t.root, info.item_name) or t.path.len != 0) return false,
+            // A snippet name can be the name of this item and stand for another.
+            .drop => |t| {
+                if (!std.mem.eql(u8, t.root, info.item_name) or t.path.len != 0) return false;
+                const p = (try g.place(t.root, &.{})) orelse return false;
+                if (p.root != .item or p.root.item != id) return false;
+            },
             else => return false,
         };
         return true;
@@ -7235,7 +7332,7 @@ test "GN1: `m`, `env`, `d`, `ev` (`scope`, `props` in a component) read with no 
         .{ .head = head, .body = "<p>{boink_m.count}</p>", .title = "NAME CLASH", .text = "`boink_m`: names starting with `boink_` are for the generated code", .at = "boink_m" },
         .{ .head = head, .body = "<p>{rows.map(|boink_x| boink_x)}</p>", .title = "NAME CLASH", .text = "`boink_x`: names starting with `boink_`", .at = "boink_x|" },
         .{ .head = head, .body = "<b onclick={|_| s = boink_env}>x</b>", .title = "NAME CLASH", .text = "`boink_env`: names starting with `boink_`", .at = "boink_env" },
-        .{ .head = head, .body = "{#snippet sn(boink_p)}<i>{boink_p}</i>{/snippet}<p>{@render sn(s)}</p>", .title = "NAME CLASH", .text = "Names starting with `boink_` are for the generated code: name the parameter differently.", .at = "boink_p)" },
+        .{ .head = head, .body = "{#snippet sn(boink_p)}<i>{boink_p}</i>{/snippet}<p>{@render sn(s)}</p>", .title = "NAME CLASH", .text = "Names starting with `boink_` are for the generated code: name the snippet parameter differently.", .at = "boink_p)" },
         .{ .head = "<script lang=\"roc\">\nModel : { boink_n : I64 }\n</script>\n", .body = "<p>x</p>", .title = "NAME CLASH", .text = "The field `boink_n` of `Model` is a name of the generated code", .at = "\nModel" },
     };
     for (bad) |c| {
@@ -8721,4 +8818,54 @@ test "index read (IX1): a hole that reads only an item's index reads the index p
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out2.roc });
         return error.TestUnexpectedResult;
     };
+}
+
+test "snippet names (SN1): a name of the snippet and the same name of its caller are two names" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nSub : { a : Str, b : Str }\nRow : { id : Str }\nModel : { sub : Sub, rows : List(Row), other : List(Row), draft : Str }\n</script>\n";
+    const Case = struct { src: []const u8, roc: []const []const u8 = &.{}, not: []const []const u8 = &.{}, fails: []const u8 = "" };
+    const cases = [_]Case{
+        // A multi-line string can read a name that the lexer does not see: a block, in which it is not bound.
+        .{
+            .src = "{#snippet s(p, q)}<p>{p}{q.b}</p>{/snippet}{#snippet t(q)}<b>{q.a}</b>{@render s(Str.concat(draft,\n\\\\# ${q.a}\n), sub)}{/snippet}<main>{@render t(sub)}</main>",
+            .roc = &.{"boink_c1_p = {"},
+        },
+        // The same names where the constant is read: no block.
+        .{ .src = "{#snippet s(p)}<p>{p}</p>{/snippet}<main>{@render s(draft.concat(\"!\"))}</main>", .roc = &.{"draft = boink_m.draft\n\t\t\tp = draft.concat"}, .not = &.{"boink_c1_"} },
+        // A constant of a constant, in a handler: the function is before `e = ev`.
+        .{
+            .src = "{#snippet t(k)}{@const c = k.concat(\"!\")}<input oninput={|e| draft = e.concat(c)} />{/snippet}<main>{#each rows as e (e.id)}<i>{@render t(e.id.concat(\"x\"))}</i>{/each}</main>",
+            .roc = &.{"boink_c_boink_r1 = |boink_mm| {"},
+        },
+        .{
+            .src = "<main>{@const n = rows.map(|e| e.id)}{@const c = Str.join_with(n, \",\")}<input oninput={|e| draft = e.concat(c)} /></main>",
+            .roc = &.{"boink_c_boink_r1 = |boink_mm| {"},
+        },
+        // A parameter with the name of one list, for another: not a write of the first.
+        .{ .src = "{#snippet s(rows)}<button onclick={|_| rows = rows.append({ id: \"\" })}>x</button>{/snippet}<main>{#each rows as r (r.id.concat(other.len().to_str()))}<i>x</i>{/each}{@render s(other)}</main>", .not = &.{"click, shape"} },
+        // A parameter named `model` is the parameter, also in a write.
+        .{ .src = "{#snippet s(model)}<button onclick={|_| model.a = model.b}>{model.b}</button>{/snippet}<main>{@render s(sub)}</main>", .roc = &.{ "model = boink_m.sub", "|sub| { ..sub, a: boink_r1.b }" } },
+        .{ .src = "{#snippet s(a, a)}<p>{a}</p>{/snippet}<main>{@render s(draft, draft)}</main>", .fails = "`a` is two parameters of the snippet `s`" },
+        .{ .src = "{#snippet s(boink_a)}<p>{boink_a}</p>{/snippet}<main>{@render s(draft)}</main>", .fails = "Names starting with `boink_`" },
+        .{ .src = "{#snippet s(_, _)}<p>x</p>{/snippet}<main>{@render s(draft, draft)}</main>" },
+    };
+    for (cases) |cs| {
+        const src = try std.mem.concat(a, u8, &.{ head, cs.src });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = compile(a, src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
+            if (cs.fails.len > 0 and d.items.items.len > 0 and std.mem.indexOf(u8, d.items.items[0].body, cs.fails) != null) continue;
+            return e;
+        };
+        try std.testing.expect(cs.fails.len == 0);
+        for (cs.roc) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+        for (cs.not) |n| if (std.mem.indexOf(u8, out.roc, n) != null) {
+            std.debug.print("unexpected {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    }
 }

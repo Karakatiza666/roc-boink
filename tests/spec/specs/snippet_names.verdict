@@ -1,0 +1,65 @@
+test "snippet names: a name of the snippet and of its caller"
+ok 1 expect-text css ".text" "sb!ab"
+ok 2 expect-attr css ".attr" "title" "sb! ab"
+ok 3 expect-attr css ".back" "title" "ab sb!"
+ok 4 expect-text css ".cond.on" "yes"
+ok 5 expect-text css ".key" "sb!ab"
+ok 6 expect-text css ".const" "sb!ab"
+ok 7 expect-text css ".lab[title='absb!']" "sb!ab?"
+ok 8 expect-text css ".task" "sb!ab"
+ok 9 expect-text css ".line" "sb!ab"
+ok 10 expect-text css ".deep" "d132"
+ok 11 expect-text css ".field" "d!"
+ok 12 expect-text css ".task2" "d!"
+ok 13 expect-text css ".gen" "dr1/daasas"
+ok 14 click css ".ev"
+ok 15 expect-law
+ok 16 expect-text css "#log" "daasasdr1"
+ok 17 expect-text css ".items li[title='r1:/t1']" "r1"
+ok 18 expect-text css ".items li[title='r2:/t3']" "r1"
+ok 19 expect-count css ".sel[title='y n']" 2
+ok 20 expect-count css ".sel[title='n n']" 1
+ok 21 expect-text css ".part" "in out!"
+ok 22 click css "#altw"
+ok 23 expect-law
+ok 24 expect-attr css ".attr" "title" "sb! abx"
+ok 25 expect-text css ".task" "sb!abx"
+ok 26 expect-text css ".lab[title='abxsb!']" "sb!abx?"
+ok 27 click css "#draftw"
+ok 28 expect-law
+ok 29 expect-text css ".field" "dx!"
+ok 30 expect-text css ".task2" "dx!"
+ok 31 expect-text css ".gen" "dxr1/dxaasas"
+ok 32 expect-text css ".deep" "dx132"
+ok 33 click css "#subw"
+ok 34 expect-law
+ok 35 expect-text css ".text" "sbx!abx"
+ok 36 expect-attr css ".back" "title" "abx sbx!"
+ok 37 expect-text css ".key" "sbx!abx"
+ok 38 expect-text css ".task" "sbx!abx"
+ok 39 expect-text css ".line" "sbx!abx"
+ok 40 click css ".write"
+ok 41 expect-law
+ok 42 expect-text css "#log" "sbx!abx"
+ok 43 expect-text css "#alt" "sbx!w"
+ok 44 expect-text css "#sub" "sbx"
+ok 45 expect-attr css ".attr" "title" "sbx! sbx!w"
+ok 46 fill css ".param" @0 "z"
+ok 47 expect-law
+ok 48 expect-text css ".name" @0 "R1+z0"
+ok 49 expect-text css ".name" @1 "R2"
+ok 50 click css ".local" @0
+ok 51 expect-text css "#log" "R1+z0+L"
+ok 52 click css ".closure" @1
+ok 53 expect-law
+ok 54 expect-text css ".name" @1 "C"
+ok 55 click css ".sel" @0
+ok 56 expect-law
+ok 57 expect-text css ".name" @0 "t1"
+ok 58 expect-count css ".sel[title='y y']" 1
+ok 59 expect-count css ".sel[title='y n']" 1
+ok 60 click css ".drop" @0
+ok 61 expect-law
+ok 62 expect-count css ".row" 1
+ok 63 expect-text css ".name" "C"
+passed 63 of 63

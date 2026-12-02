@@ -135,8 +135,11 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 		}
 		# Shop.boink:30:21 text
 		9 => {
-			item = boink_item_0(boink_m, boink_env, boink_d)
-			text = item.name.to_utf8().len()
+			boink_c1_text = {
+				item = boink_item_0(boink_m, boink_env, boink_d)
+				item.name.to_utf8().len()
+			}
+			text = boink_c1_text
 			boink_str(text)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Shop.boink"
