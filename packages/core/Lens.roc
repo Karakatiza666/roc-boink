@@ -14,20 +14,20 @@
 ##   Replies and task writes compose.
 ## - in place: `over` passes `f` a part that is unique when `s` is (never
 ##   get-then-set). Only performance depends on it.
-## - stored or computed lists: `each` takes an item out of its list while an
-##   effectful (`Ctx`) item handler runs, so the item is unique there and its
-##   write is in place. It writes the list one item shorter, then one longer,
-##   through the lens, which a lens to a stored list (a field) keeps as it is.
-##   A list lens whose `get` computes the list (a filter, a sort) must not see
-##   those writes: use `each_computed` (`Lift`, `Html`) for it, which keeps the
-##   list's length and order for every item write (finding F1 of
-##   docs/gpu/improve-A-model.md, 4.1); its `Ctx` item handlers copy the parts
-##   of the item they write.
+## - stored or computed lists: an item write of an `each` (a handler, a task start, a
+##   reply, a task write) writes the item at its index and keeps the list's length and
+##   order, so a list lens whose `get` computes the list (a filter, a sort) may be used
+##   with any `each`, and only the item it wrote changes in the stored list. The
+##   exceptions are edit reports, which are indexes of the list an `each` shows: use
+##   `each_computed` for a computed list. An effectful (`Ctx`) item handler shares its
+##   item with the list while it runs, so its write copies the parts of the item it
+##   changes (a list inside it, for an append); a plain handler, a reply and a task
+##   write are in place (`Lift.each`).
 ## - filtered lenses (a list lens whose `get` keeps some items): get-over holds
 ##   for writes that keep the filter true of the kept items; an item that stops
-##   matching leaves the view, as intended. Through an `each_computed`, a write
-##   keeps the length and the order of the visible list (an item edit), drops
-##   one item (`on_click_remove`), or is the whole new list (`on_list`), so a
+##   matching leaves the view, as intended. Through an `each`, a write keeps
+##   the length and the order of the visible list (an item edit), drops one item
+##   (`on_click_remove`), or is the whole new list (`on_list`), so a
 ##   setter that puts the visible items back by key and drops the visible keys
 ##   that are gone is enough (tests/dvui/apps/lists.roc).
 Lens(s, a) := { get : s -> a, over : s, (a -> a) -> s }.{
@@ -50,9 +50,8 @@ Lens(s, a) := { get : s -> a, over : s, (a -> a) -> s }.{
 	## So edits, removals, additions and reorders through an `each` keep the
 	## hidden items where they were. Keys must be unique (as for `each`).
 	## Show it with `Dvui.each` or `Html.each_computed`: a plain `Html.each`
-	## (`Lift.each`) takes an item out of its list while a `Ctx` item handler
-	## or a task node in the row starts, and the merge cannot always put it
-	## back in its place: hidden items can move (Lens laws, above).
+	## (`Lift.each`) keeps hidden items where they are too, but its edit reports
+	## (handlers labelled `=`) are indexes of the list it shows.
 	## O(n) per write, as any filtered setter.
 	filtered : Lens(s, List(a)), (s, a -> Bool), (a -> Str) -> Lens(s, List(a))
 	filtered = |lens, keep, key| {

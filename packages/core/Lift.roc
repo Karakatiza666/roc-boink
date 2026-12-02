@@ -108,19 +108,28 @@ Lift :: [].{
 			Err(None) => Lift.focus_eq(Lens.new(project, |_, _| crash "Lift.memo: a handler wrote through a memo; a memo is read-only"), child)
 		}
 
-	## A keyed list. Each item reads only its own item. The list behind `lens`
-	## must be stored in the model (a field): an effectful (`Ctx`) item handler
-	## takes its item out of the list while it runs, so the item's writes are in
-	## place. For a list that the lens computes (a filter), use `each_computed`.
+	## A keyed list. Each item reads only its own item. Every item write (a handler, a
+	## task start, a reply, a task write) writes the item at its index and keeps the
+	## list's length and order, so a list that `lens` computes (`Lens.filtered`)
+	## round-trips too: hidden items stay in their places. The each has the stored mark:
+	## edit reports (a handler labelled `=`) are indexes of the list it shows, so for a
+	## list that `lens` computes use `each_computed`, which has no mark.
+	##
+	## Copies: a plain handler, a reply and a task write change the item in place. A
+	## handler with a `Ctx` shares its item with the list while it runs, so its write
+	## copies the parts of the item it changes. A field (a number, a flag) costs no
+	## allocation; an append to a list inside the item copies that list, one
+	## allocation of its size for each write (12 KB at 1,000 `U64`s). To append in
+	## place, use a plain handler, or let the handler's reply or task do the write.
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
-	each = |lens, key, item| stored(each_of(lens, key, item, item_take(lens), item_put(lens), Bool.True))
+	each = |lens, key, item| stored(each_of(lens, key, item, Bool.True))
 
 	## `each` over a list that `lens` computes, such as the visible items of a
-	## filtered list. Every item write keeps the list's length and order, so any
-	## lawful lens round-trips (Lens laws). An effectful (`Ctx`) item handler
-	## reads its item in place: its write copies the parts of the item it writes.
+	## filtered list, with no stored mark: a removal from an item and an edit report
+	## are not read as indexes of the list the model stores. Item writes and their
+	## cost are as for `each`.
 	each_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
-	each_computed = |lens, key, item| each_of(lens, key, item, item_read(lens), item_write(lens), Bool.False)
+	each_computed = |lens, key, item| each_of(lens, key, item, Bool.False)
 
 	## `each` with an equality gate. After a full write (a plain handler, a
 	## reply, a task write) an unchanged list costs one `==` and no keys call,
@@ -136,7 +145,7 @@ Lift :: [].{
 	## then the each: on a host without the gate engine (the gate is its child) it is a
 	## stored `each`, so edit reports apply to it (W6).
 	each_eq : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
-	each_eq = |lens, key, item| gate_list(lens, stored(each_of(lens, key, item, item_take(lens), item_put(lens), Bool.True)))
+	each_eq = |lens, key, item| gate_list(lens, stored(each_of(lens, key, item, Bool.True)))
 
 	## `each_eq` over a list that `lens` computes (`each_computed`).
 	each_eq_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
@@ -153,38 +162,7 @@ Lift :: [].{
 	## selected (`Lift.Sel`). When the selected key changes, only the old and
 	## the new selected item refresh. `Select` in an item writes `sel`.
 	each_sel : Lens(s, List(a)), (a -> Str), Lens(s, Str), View(Lift.Sel(a)) -> View(s)
-	each_sel = |lens, key, sel, item| {
-		wrap = |x, sk| sel_of(x, sk, key)
-		z = {
-			get: |s, env, d| wrap(item_at(lens.read(s), item_at(env, d)), sel.read(s)),
-			over: |s, env, d, f| {
-				sk = sel.read(s)
-				lens.modify(s, |xs| update_at(xs, item_at(env, d), |x| f(wrap(x, sk)).item))
-			},
-			take!: |s, env, d, k!| {
-				sk = sel.read(s)
-				item_take(lens)(s, env, d, |s1, x| k!(s1, wrap(x, sk)))
-			},
-			put: |s, env, d, w| item_put(lens)(s, env, d, w.item),
-			step: 1,
-			# No `on_list` in an item of an `each_sel`: use the selection.
-			list: Err(Pass),
-			drop: Ok(
-				|s, env, d, p| {
-					sk = sel.read(s)
-					lens.modify(s, |xs| drop_if(xs, item_at(env, d), |x| p(wrap(x, sk))))
-				},
-			),
-			select: Ok(
-				|s, env, d| {
-					k = key(item_at(lens.read(s), item_at(env, d)))
-					sel.modify(s, |_| k)
-				},
-			),
-			drop_self: Bool.True,
-		}
-		stored(EachBy(0, |s, env, d| range_of(lens.read(s), env, d).map(key), |s, _, _| sel.read(s), lift(item, z)))
-	}
+	each_sel = |lens, key, sel, item| stored(EachBy(0, |s, env, d| range_of(lens.read(s), env, d).map(key), |s, _, _| sel.read(s), lift(item, sel_zoom(lens, key, sel))))
 
 	## The part of a component with shared state (`Lens.Shared`): `local` and `shared`.
 	Shared(a, b) : Lens.Shared(a, b)
@@ -295,7 +273,7 @@ Lift :: [].{
 			),
 		)
 		unpin = On("focusout", 20, Pure(|s, env, d, _| win.modify(s, |w| Lift.window_unpinned(w, item_at(env, d)))))
-		row_view = with_attrs(lift(item, item_zoom(lens, item_read(lens), item_write(lens), Bool.False)), [pin, unpin])
+		row_view = with_attrs(lift(item, item_zoom(lens, Bool.False)), [pin, unpin])
 		gap_px = |s, env, d| "${Lift.window_gap(env, d, win.read(s)).to_str()}px"
 		place = |_, env, d| if (Lift.window_is_gap(env, d)) "g" else "r"
 		rows = Each(
@@ -562,7 +540,7 @@ with_attrs = |v, extra|
 # `take!` gives the part to an effectful handler, `put` writes it back.
 # `take!` passes the part to a function, not in a tuple: a destructured
 # tuple keeps its fields shared, so a write to the part would copy it.
-# For an `each` item see `item_take` and `item_read`.
+# For an `each` item see `item_read` and `item_write`.
 # `list` writes the list with the index of the item, `drop` removes the item
 # when a test is true, only for `each`. `select` writes the selection of an `each_sel`.
 Zoom(s, a) : Ctx.Zoom(s, a)
@@ -574,17 +552,17 @@ lens_zoom = |lens| {
 	{ get, over, take!: shared_take(get), put: over_put(over), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass), drop_self: Bool.False }
 }
 
-# The zoom of an `each` item, with the take and put of its effectful handlers.
-each_of : Lens(s, List(a)), (a -> Str), View(a), (s, List(U64), U64, (s, a => s) => s), (s, List(U64), U64, a -> s), Bool -> View(s)
-each_of = |lens, key, item, take!, put, is_stored| Each(|s, env, d| range_of(lens.read(s), env, d).map(key), lift(item, item_zoom(lens, take!, put, is_stored)))
+# The zoom of an `each` item.
+each_of : Lens(s, List(a)), (a -> Str), View(a), Bool -> View(s)
+each_of = |lens, key, item, is_stored| Each(|s, env, d| range_of(lens.read(s), env, d).map(key), lift(item, item_zoom(lens, is_stored)))
 
 # The zoom of the item at index `env[d]` of the list behind `lens` (`each`, `each_window`).
-item_zoom : Lens(s, List(a)), (s, List(U64), U64, (s, a => s) => s), (s, List(U64), U64, a -> s), Bool -> Zoom(s, a)
-item_zoom = |lens, take!, put, is_stored| {
+item_zoom : Lens(s, List(a)), Bool -> Zoom(s, a)
+item_zoom = |lens, is_stored| {
 	get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
 	over: |s, env, d, f| lens.modify(s, |xs| update_at(xs, item_at(env, d), f)),
-	take!,
-	put,
+	take!: item_read(lens),
+	put: item_write(lens),
 	step: 1,
 	list: Ok(|s, env, d, f| lens.modify(s, |xs| f(item_at(env, d), xs))),
 	drop: Ok(|s, env, d, p| lens.modify(s, |xs| drop_if(xs, item_at(env, d), p))),
@@ -608,6 +586,38 @@ range_of = |xs, env, d|
 		_ => xs
 	}
 
+# The zoom of an `each_sel` item: its item and the selected key.
+sel_zoom : Lens(s, List(a)), (a -> Str), Lens(s, Str) -> Zoom(s, Lift.Sel(a))
+sel_zoom = |lens, key, sel| {
+	wrap = |x, sk| sel_of(x, sk, key)
+	get = |s, env, d| wrap(item_at(lens.read(s), item_at(env, d)), sel.read(s))
+	{
+		get,
+		over: |s, env, d, f| {
+			sk = sel.read(s)
+			lens.modify(s, |xs| update_at(xs, item_at(env, d), |x| f(wrap(x, sk)).item))
+		},
+		take!: shared_take(get),
+		put: |s, env, d, w| item_write(lens)(s, env, d, w.item),
+		step: 1,
+		# No `on_list` in an item of an `each_sel`: use the selection.
+		list: Err(Pass),
+		drop: Ok(
+			|s, env, d, p| {
+				sk = sel.read(s)
+				lens.modify(s, |xs| drop_if(xs, item_at(env, d), |x| p(wrap(x, sk))))
+			},
+		),
+		select: Ok(
+			|s, env, d| {
+				k = key(item_at(lens.read(s), item_at(env, d)))
+				sel.modify(s, |_| k)
+			},
+		),
+		drop_self: Bool.True,
+	}
+}
+
 # The zoom of an `each_with` item: its item (`local`) and the shared state.
 with_zoom : Lens(s, List(a)), Lens(s, b) -> Zoom(s, Lens.Shared(a, b))
 with_zoom = |lens, sh| {
@@ -618,11 +628,8 @@ with_zoom = |lens, sh| {
 	{
 		get: part,
 		over: |s, env, d, f| write(s, env, d, f(part(s, env, d))),
-		take!: |s, env, d, k!| {
-			shared = sh.read(s)
-			item_take(lens)(s, env, d, |s1, x| k!(s1, { local: x, shared }))
-		},
-		put: |s, env, d, p| sh.modify(item_put(lens)(s, env, d, p.local), |_| p.shared),
+		take!: shared_take(part),
+		put: write,
 		step: 1,
 		# No `on_list` in an item of an `each_with`.
 		list: Err(Pass),
@@ -709,43 +716,13 @@ is_writer = |a|
 gate_list : Lens(s, List(a)), View(s) -> View(s) where [a.is_eq : a, a -> Bool]
 gate_list = |lens, each| Gate(|old, new, _, _, map| diff_lists(lens.read(old), lens.read(new), map), each)
 
-# Take and put of an item for an effectful handler (docs/gpu/DESIGN.md, "Batch 1:
-# size and copy follow-up").
-#
-# `each`, a stored list: the item leaves the list while the handler runs, so it
-# is unique there and its write is in place: swap it to the end, read it, drop
-# it; put appends it and swaps it back. All in place. The lens's `over` sees the
-# list one shorter, then one longer, which a stored list keeps as it is.
-item_take : Lens(s, List(a)) -> (s, List(U64), U64, (s, a => s) => s)
-item_take = |lens|
-	|s, env, d, k!| {
-		i = item_at(env, d)
-		s1 = lens.modify(s, |xs| swap_at(xs, i, xs.len() - 1))
-		part = item_at(lens.read(s1), lens.read(s1).len() - 1)
-		k!(lens.modify(s1, |xs| xs.drop_last(1)), part)
-	}
-
-item_put : Lens(s, List(a)) -> (s, List(U64), U64, a -> s)
-item_put = |lens|
-	|s, env, d, a| {
-		n = lens.read(s).len() + 1
-		s1 = lens.modify(
-			s,
-			|xs| {
-				ys = xs.append(a)
-				swap_at(ys, item_at(env, d), ys.len() - 1)
-			},
-		)
-		# A lens whose `get` computes the list (a filter) can lose the item here.
-		if (lens.read(s1).len() == n) s1 else crash "each: a Ctx item handler's item was lost: the list lens computes its list (a filter), use each_computed"
-	}
-
-# `each_computed`, a computed list (a filter): the item stays in its place, so
-# the list keeps its length and order through the lens, and any lawful lens
-# round-trips (F1 in docs/gpu/improve-A-model.md, 4.1: the take and put above
-# reorder the hidden items of a filtered lens, or lose the item). The item is
-# shared during the handler, so a handler that writes it copies the parts it
-# writes. Handlers that only start a task return the item unchanged.
+# The take and put of an item for an effectful (`Ctx`) handler: the item is read and
+# written at its index, so the list keeps its length and order through the lens, and any
+# lawful lens round-trips, also one that computes its list (a filter): no other item of the
+# stored list changes or moves (RL2, docs/BOINK_CONSOLIDATE.md; F1, docs/gpu/improve-A-model.md
+# 4.1). The item is shared with the list while the handler runs, so a handler that writes it
+# copies the parts it writes (an append to a list inside the item copies that list). A
+# handler that only starts a task gives the item back unchanged.
 item_read : Lens(s, List(a)) -> (s, List(U64), U64, (s, a => s) => s)
 item_read = |lens| |s, env, d, k!| k!(s, item_at(lens.read(s), item_at(env, d)))
 
@@ -797,13 +774,6 @@ item_at : List(a), U64 -> a
 item_at = |xs, i|
 	match xs.get(i) {
 		Ok(x) => x
-		Err(_) => crash "stale each index"
-	}
-
-swap_at : List(a), U64, U64 -> List(a)
-swap_at = |xs, i, j|
-	match xs.swap(i, j) {
-		Ok(ys) => ys
 		Err(_) => crash "stale each index"
 	}
 
@@ -986,11 +956,69 @@ expect {
 	same and ids(edited) == "abzd" and ids(item_write(positional)(m, [0], 0, { id: "x", on: Bool.True })) == "axcd"
 }
 
-# In an `each` the item was taken out (swapped to the end and dropped): `item_put`
-# appends it and swaps it back. Taking item 0 of "abc" left "cb".
+# RL2: the stored model after an item write through a lens that hides items. `put` is what
+# an effectful handler, a task start and every other `With` act write with (`lift_act_with`):
+# an unchanged item gives the same model and a changed one changes its own item only, in
+# every zoom of an item, at depth 0 and in a list in a list (`env[d]` is the item's index in
+# the visible list). The render law compares the view, so it cannot see a hidden item that
+# moved.
 expect {
-	items = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
-	item_put(items)({ xs: ["c", "b"] }, [0], 0, "z") == { xs: ["z", "b", "c"] }
+	m = {
+		xs: [{ id: "a", on: Bool.True, n: 0.U64 }, { id: "b", on: Bool.False, n: 0 }, { id: "c", on: Bool.True, n: 0 }, { id: "d", on: Bool.False, n: 0 }],
+		sel: "",
+		note: 0.U64,
+	}
+	shown = |s| s.xs.keep_if(|x| x.on)
+	filtered = Lens.filtered(Lens.new(|s| s.xs, |s, f| { ..s, xs: f(s.xs) }), |_, x| x.on, |x| x.id)
+	# Written back by position, so a write that makes the visible list longer or shorter (as
+	# taking the item out did) changes the model.
+	by_place = Lens.new(
+		shown,
+		|s, f| {
+			st = s.xs.fold(
+				{ out: [], rest: f(shown(s)) },
+				|acc, x|
+					if x.on {
+						match acc.rest {
+							[next, .. as more] => { out: acc.out.append(next), rest: more }
+							_ => acc
+						}
+					} else {
+						{ out: acc.out.append(x), rest: acc.rest }
+					},
+			)
+			{ ..s, xs: st.out.concat(st.rest) }
+		},
+	)
+	sel = Lens.new(|s| s.sel, |s, f| { ..s, sel: f(s.sel) })
+	note = Lens.new(|s| s.note, |s, f| { ..s, note: f(s.note) })
+	vis = shown(m)
+	counts = |s| Str.join_with(s.xs.map(|x| "${x.id}${x.n.to_str()}"), " ")
+	places = [([0], 0, "a1 b0 c0 d0"), ([1], 0, "a0 b0 c1 d0"), ([1, 0], 1, "a1 b0 c0 d0"), ([0, 1], 1, "a0 b0 c1 d0")]
+	[filtered, by_place].all(
+		|lens| {
+			z = item_zoom(lens, Bool.True)
+			zc = item_zoom(lens, Bool.False)
+			zs = sel_zoom(lens, |x| x.id, sel)
+			zw = with_zoom(lens, note)
+			places.all(
+				|(env, d, want)| {
+					x = item_at(vis, item_at(env, d))
+					y = { ..x, n: 1 }
+					w = |a| sel_of(a, "", |i| i.id)
+					(z.put)(m, env, d, x) == m
+						and (zc.put)(m, env, d, x) == m
+						and (zs.put)(m, env, d, w(x)) == m
+						and (zw.put)(m, env, d, { local: x, shared: 0 }) == m
+						and counts((z.put)(m, env, d, y)) == want
+						and counts((zc.put)(m, env, d, y)) == want
+						and counts((zs.put)(m, env, d, w(y))) == want
+						and counts((zw.put)(m, env, d, { local: y, shared: 5 })) == want
+						and (zw.put)(m, env, d, { local: y, shared: 5 }).note == 5
+				},
+			)
+		},
+	)
 }
 
 # Gates: `diff_lists` is [] for equal lists; with a map, True for new or changed items.

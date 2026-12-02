@@ -2885,7 +2885,8 @@ bullets of "Batch 1: core".
   with arms that only recurse, against no `Gate`), the lowering arm 450 to 700 B, the `lift` arm
   (a closure per part type) about 580 B in TodoMVC, the `gates` field 60 to 75 B; folding `Gate`
   into an existing variant needs a function of two models, which no existing hole type has.
-- **F1: two protocols, chosen by the `each`.** `Lift.each` (and `each_eq`, `each_sel`,
+- **F1: two protocols, chosen by the `each`** (superseded by RL2, docs/BOINK_CONSOLIDATE.md: every `each` reads and
+  writes its item in place, and take and put are gone). `Lift.each` (and `each_eq`, `each_sel`,
   `each_with`, so `Html.each`, `Dvui.each`) takes the item out again while a `Ctx` item handler
   runs (`item_take`, `item_put`: swap to the end, drop; append, swap back): the item is unique and
   its write is in place, as before batch 1. New `Lift.each_computed`, `Lift.each_eq_computed` and
@@ -3331,7 +3332,7 @@ agent was stopped mid-way; its uncommitted work was reviewed, kept where sound a
 - **Follow-up 1:** `Dvui.each_computed` (= `Dvui.each`, both `Lift.each_eq_computed`). `Dvui.each` keeps every item
   write in place: with the gate the model before a write is held anyway, so the take-out protocol of `Lift.each`
   would save no copy; a filtered lens (also `Lens.filtered`) round-trips under plain `Dvui.each`. `Dvui.each_any`
-  stays `Lift.each` (stored lists only).
+  stays `Lift.each` (stored lists only; any list since RL2).
 - **Follow-up 2:** `Remote` derives `is_eq` (`is_eq : _`, an expect).
 - **Follow-up 3:** `Lift.focus_keyed` and `Dvui.focus_keyed` are gone (no app used the `Dvui` one; the gated
   `focus` replaces it). `Html.focus_keyed` stays, deprecated (Html is released), as `Keyed(key, Lift.focus(..))`

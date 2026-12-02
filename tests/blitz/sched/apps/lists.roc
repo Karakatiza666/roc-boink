@@ -49,6 +49,8 @@ view =
 			),
 			el("input", [attr("id", "query"), Html.prop_of("value", |m| m.query), Html.on_input(|v, m| { ..m, query: v })], []),
 			el("div", [attr("id", "list")], [Html.each(visible_lens, |i| i.id, item)]),
+			# The stored list in model order (tests/blitz/sched/lists_hidden.scm).
+			el("label", [attr("id", "model")], [text_of(|m| Str.join_with(m.items.map(|i| i.id), " "))]),
 			Html.switch(|m| m.filter, |f| el("label", [attr("id", "mode")], [text("showing ${f}")])),
 			el("label", [attr("id", "ticks")], [text_of(|m| m.ticks.to_str())]),
 			Html.every(1000, |_, m| { ..m, ticks: m.ticks + 1 }),

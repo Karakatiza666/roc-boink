@@ -10,7 +10,6 @@ The compiler messages below are copied from `roc check` runs on this checkout (`
 - [Run-time problems](#run-time-problems)
   - [Law violations and broken promises](#law-violations-and-broken-promises)
   - [The layout changed](#the-layout-changed)
-  - ["use each_computed"](#use-each_computed)
   - [A task does not run, or its writes do not show](#a-task-does-not-run-or-its-writes-do-not-show)
   - [Errors and crashes in tasks](#errors-and-crashes-in-tasks)
   - [The UI freezes](#the-ui-freezes)
@@ -221,14 +220,6 @@ Since the CSS layout became the default (CONCEPTS.md, "Layout"), a window may lo
 - **Grid cells are as wide as their column.** A label with a background now fills its cell. Use `justify(Center)` or `End` on the grid, or `justify-self: start` in CSS.
 - **A test's `click_at`, `drag` or window input misses near a widget's left or top edge.** A widget's box no longer includes the gap before it (DVUI added the gap as a margin). Move the coordinate by the gap; `expect rects` goldens show the new boxes.
 - **A Tailwind or CSS view.** Its items now stretch as in a browser (`align-items: normal`), and margins, `absolute`, insets, `flex-basis`, grid templates and percentages are laid out, so the check lines about them are gone.
-
-### "use each_computed"
-
-```
-each: a Ctx item handler's item was lost: the list lens computes its list (a filter), use each_computed
-```
-
-The lens of a `Dvui.each_any` (or a `Lift.each`, `Html.each`) filters or sorts, and an effectful item handler ran (`on_click_run`, `on_*_with`, or a task node in the row, which starts through one). **Fix:** use `Dvui.each` (it keeps every item write in place) with `Lens.filtered` ([COOKBOOK.md](COOKBOOK.md#components-with-lenses-focus-each-filtered-lists)); on the web, `Html.each_computed`. `each_any` is only for a list that is stored in a field. A positional setter does not crash there: it silently reorders the hidden items.
 
 ### An image or font does not show
 

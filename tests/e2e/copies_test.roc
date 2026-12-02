@@ -26,11 +26,13 @@ main! = |_args| {
 	assert!(page.find("ul > li:nth-child(2) span").has_text("b=1"))?
 	in_place!(page, Item)?
 
-	# An item handler with a Ctx in an `each`: the item leaves the list while the
-	# handler runs, so it is unique there.
+	# An item handler with a Ctx in an `each`: it reads its item in place, so the item is
+	# shared with the list while it runs, and its write copies the one list of the item it
+	# changes (400 KB), not the item list or the model (RL2: a list the lens computes
+	# round-trips then too).
 	page.find("ul > li:nth-child(2) .ctx").click!()?
 	assert!(page.find("ul > li:nth-child(2) span").has_text("b=2"))?
-	in_place!(page, ItemCtx)?
+	one_copy!(page, ItemCtx)?
 
 	# A reply in an item. The last update is the reply.
 	page.find("ul > li:nth-child(3) .later").click!()?
@@ -48,16 +50,13 @@ main! = |_args| {
 	in_place!(page, SelItem)?
 	page.find("ol > li:nth-child(2) .ctx").click!()?
 	assert!(page.find("ol > li:nth-child(2) span").has_text("q=2"))?
-	in_place!(page, SelItemCtx)?
+	one_copy!(page, SelItemCtx)?
 	page.find("ol > li:nth-child(2) .sel").click!()?
 	assert!(page.find("ol > li:nth-child(2)").has_class("on"))?
 	in_place!(page, Select)?
 
-	# In an `each_computed` (the each of a filtered list) an item handler with a Ctx
-	# reads its item in place, so the item stays shared with the list while it runs
-	# (F1, docs/gpu/improve-A-model.md 4.1: then any lawful lens round-trips), and its
-	# write copies the one list of the item it changes (400 KB), not the item list or
-	# the model. A plain item handler there is in place.
+	# An `each_computed` writes as an `each` does: a Ctx item handler copies the one list of
+	# the item it changes, and a plain item handler is in place.
 	page.find("menu > li:nth-child(2) .ctx").click!()?
 	assert!(page.find("menu > li:nth-child(2) span").has_text("y=1"))?
 	one_copy!(page, ComputedItemCtx)?

@@ -1291,8 +1291,7 @@ Dvui :: [].{
 	## The list may be stored (a field) or computed by the lens (a filter,
 	## `Lens.filtered`): every item write, also from a `Ctx` handler or a task
 	## node in the row, keeps the list's length and order, so any lawful lens
-	## round-trips. (The gate keeps the model from before each write, so the
-	## take-out protocol of `Lift.each` would save no copy here.)
+	## round-trips.
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	each = |lens, key, item| Lift.each_eq_computed(lens, key, item)
 
@@ -1310,9 +1309,7 @@ Dvui :: [].{
 	each_policy = |lens, key, policy, item| Lift.each_policy(lens, key, policy, item)
 
 	## `each` without the gate, for items without `==` (a function inside):
-	## every item refreshes after a write from outside the list. The list must
-	## be stored in a field: a `Ctx` item handler takes its item out of the
-	## list while it runs (`Lift.each`), which a filtering lens cannot undo.
+	## every item refreshes after a write from outside the list (`Lift.each`).
 	each_any : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
 	each_any = |lens, key, item| Lift.each(lens, key, item)
 

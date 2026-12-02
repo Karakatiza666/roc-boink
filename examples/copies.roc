@@ -46,9 +46,9 @@ groups_lens = Lens.new(|m| m.groups, |m, f| { ..m, groups: f(m.groups) })
 picks_lens : Lens(Model, List(Group))
 picks_lens = Lens.new(|m| m.picks, |m, f| { ..m, picks: f(m.picks) })
 
-# An `each_computed` (the each of a filtered list) over a stored list: an item
-# handler with a Ctx reads its item in place there, so its write copies the list
-# of the item it bumps (docs/gpu/DESIGN.md, "Batch 1: size and copy follow-up").
+# An `each_computed` (the each of a filtered list) over a stored list: as in an `each`, an
+# item handler with a Ctx reads its item in place, so its write copies the list of the item
+# it bumps (docs/BOINK_SIGNALS.md 4.7 and 5.1).
 extra_lens : Lens(Model, List(Group))
 extra_lens = Lens.new(|m| m.extra, |m, f| { ..m, extra: f(m.extra) })
 

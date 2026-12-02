@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The macOS spec runner on Linux (docs/BOINK_SPECS.md 6.13, step M3): every spec of
-# examples/macos/*/specs/*.scm goes through tests/spec/emit.roc (`--host macos --driver`: the
+# examples/macos/*/specs/*.scm (and the hidden-item specs of tests/spec/specs, which the web,
+# Blitz and native runners share) goes through tests/spec/emit.roc (`--host macos --driver`: the
 # canonical step lines, or the runner's verdict lines when it runs nothing), its `.boink` app
 # is built for x64glibc with boink and linked with the Linux test host
 # (platforms/macos/engine/linux_host.zig, its spec mode), and the verdict lines must equal the
@@ -24,7 +25,7 @@ mkdir -p "$TMPDIR"
 work=$root/.tmp/spec-macos
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
-specs=(examples/macos/*/specs/*.scm)
+specs=(examples/macos/*/specs/*.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm)
 
 "$roc" build --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
 [ -x "$work/emit" ] || { cat "$work/emit.build" >&2; echo "spec-macos: tests/spec/emit.roc did not build" >&2; exit 1; }

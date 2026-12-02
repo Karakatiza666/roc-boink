@@ -1,0 +1,39 @@
+test "Hidden items: an item handler writes its item in its place"
+ok 1 expect-text css "text" @0 "a0 b0 c0 d0 /0"
+ok 2 click role button "pure" @0
+ok 3 expect-text css "text" @0 "a1 b0 c0 d0 /0"
+ok 4 click role button "ctx" @0
+ok 5 expect-text css "text" @0 "a11 b0 c0 d0 /0"
+ok 6 click role button "ctx" @1
+ok 7 expect-text css "text" @0 "a11 b0 c10 d0 /0"
+ok 8 click role button "run" @0
+ok 9 advance 1
+ok 10 expect-text css "text" @0 "a111 b0 c10 d0 /0"
+ok 11 click role button "spawn" @1
+ok 12 advance 1
+ok 13 expect-text css "text" @0 "a111 b0 c210 d0 /0"
+ok 14 click role button "reply" @0
+ok 15 advance 1
+ok 16 expect-text css "text" @0 "a511 b0 c210 d0 /0"
+ok 17 click role button "eq" @0
+ok 18 expect-text css "text" @0 "a1511 b0 c210 d0 /0"
+ok 19 click role button "sel" @1
+ok 20 expect-text css "text" @0 "a1511 b0 c2210 d0 /0"
+ok 21 click role button "with" @1
+ok 22 expect-text css "text" @0 "a1511 b0 c5210 d0 /1"
+ok 23 click role button "computed" @1
+ok 24 expect-text css "text" @0 "a1511 b0 c9210 d0 /1"
+ok 25 click role button "place" @0
+ok 26 expect-text css "text" @0 "a6511 b0 c9210 d0 /1"
+ok 27 expect-law
+ok 28 click role button "key" @1
+ok 29 expect-text css "text" @0 "a6511 b0 c15210 d0 /1"
+ok 30 expect-text css "text" @1 "a6511"
+ok 31 expect-text css "text" @2 "c15210"
+ok 32 expect-law
+ok 33 click role button "All"
+ok 34 expect-text css "text" @0 "a6511 b0 c15210 d0 /1"
+ok 35 expect-text css "text" @2 "b0"
+ok 36 expect-text css "text" @4 "d0"
+ok 37 expect-law
+passed 37 of 37

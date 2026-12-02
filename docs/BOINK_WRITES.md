@@ -521,7 +521,7 @@ Stay:
 | Form | Why |
 |---|---|
 | `each_with` | The item type differs (`Shared(a, b)`, not `a`), so it cannot be `each` with another lens |
-| `focus_policy` | It is `focus` of a lens whose `over` runs the policy, but that lens is not given to the user: it breaks the lens laws (`packages/core/Lens.roc:7-12`), and in an `each` its policy would see the list with the item taken out. Its scope has no name, so what is under it has the label of the scope around: wide, never wrong |
+| `focus_policy` | It is `focus` of a lens whose `over` runs the policy, but that lens is not given to the user: it breaks the lens laws (`packages/core/Lens.roc:7-12`), Its scope has no name, so what is under it has the label of the scope around: wide, never wrong |
 | `each_policy` | Its zoom is its own: an effectful handler reads its item in place, and the policy gets the key of the writer. Its item handlers have the label of the scope around (the `up_all` of today), and its gate stays: for an opaque `s -> s` over the list a compare is the only way. Left `Html` in C3 (`docs/BOINK_CONSOLIDATE.md`); `Lift.each_policy` and `Dvui.each_policy` stay |
 | `each_eq`, `focus_eq`, `memo` | Left `Html` in C3 (the workaround for root replies is in the `Html.scope` docs). `Lift` keeps them for `Dvui` (`Dvui.each`, `Dvui.focus`, `Dvui.memo`): gates are DVUI only; the desktop engine builds without them by default (`BOINK_ENGINE_GATES`) |
 | `each_sel` | A selection wakes two items, finer than a label of the selection field |

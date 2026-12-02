@@ -1,0 +1,26 @@
+test "Sched lists: task starts while items are hidden"
+ok 1 expect-text css "#model" "c a e b d"
+ok 2 check css "div.item input" @1
+ok 3 click css "#done"
+ok 4 expect-count css "div.item" 1
+ok 5 expect-text css "#model" "c a e b d"
+ok 6 click css "#active"
+ok 7 expect-count css "div.item" 4
+ok 8 host "expect" "running" "0"
+ok 9 expect-text css "#model" "c a e b d"
+ok 10 click css "div.item input" @1
+ok 11 expect-count css "div.item" 3
+ok 12 expect-text css "#model" "c a e b d"
+ok 13 click css "#done"
+ok 14 expect-count css "div.item" 2
+ok 15 expect-text css "#model" "c a e b d"
+ok 16 expect-law
+ok 17 click css "#all"
+ok 18 expect-text css "div.item label" @0 "c"
+ok 19 expect-text css "div.item label" @1 "a"
+ok 20 expect-text css "div.item label" @2 "e"
+ok 21 expect-text css "div.item label" @3 "b"
+ok 22 expect-text css "div.item label" @4 "d"
+ok 23 expect-text css "#model" "c a e b d"
+ok 24 expect-law
+passed 24 of 24

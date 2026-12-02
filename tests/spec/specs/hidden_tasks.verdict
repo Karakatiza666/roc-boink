@@ -1,0 +1,22 @@
+test "Hidden items: a task start leaves the stored list in its order"
+ok 1 expect-text css "text" @0 "a1111 b0 c1111 d0 /0"
+ok 2 advance 1000
+ok 3 expect-text css "text" @0 "a2222 b0 c2222 d0 /0"
+ok 4 expect-law
+ok 5 click role button "All"
+ok 6 expect-text css "text" @0 "a2222 b1111 c2222 d1111 /0"
+ok 7 click role button "Rotate"
+ok 8 expect-text css "text" @0 "b1111 c2222 d1111 a2222 /0"
+ok 9 advance 500
+ok 10 click role button "Only done"
+ok 11 expect-text css "text" @0 "b1111 c2222 d1111 a2222 /0"
+ok 12 click role button "Mark d"
+ok 13 expect-text css "text" @0 "b1111 c2222 d2222 a2222 /0"
+ok 14 advance 1000
+ok 15 expect-text css "text" @0 "b1111 c2222 d3333 a2222 /0"
+ok 16 expect-law
+ok 17 click role button "All"
+ok 18 expect-text css "text" @1 "b2222"
+ok 19 expect-text css "text" @0 "b2222 c2222 d3333 a2222 /0"
+ok 20 expect-law
+passed 20 of 20

@@ -329,16 +329,16 @@ Html :: [].{
 	scope : Str, View(s) -> View(s)
 	scope = |labels, child| Lift.scope(labels, child)
 
-	## A keyed list. Each item reads only its own item.
+	## A keyed list. Each item reads only its own item. Copies: a plain handler, a reply and
+	## a task write change the item in place; a handler with a `Ctx` copies the parts of the
+	## item it changes, so an append to a list inside the item copies that list for each
+	## write (`Lift.each`).
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
 	each = |lens, key, item| Lift.each(lens, key, item)
 
 	## `each` over a list that `lens` computes, such as the visible items of a
-	## filtered list (`Lift.each_computed`). `each` takes an item out of its list
-	## while a handler with a `Ctx` runs (so the item's write is in place), which
-	## a computed list's setter cannot undo; here every item write keeps the
-	## list's length and order, and such a handler copies the parts of the item
-	## it writes.
+	## filtered list (`Lift.each_computed`): `each` without the stored mark. Item writes
+	## and their cost are as for `each`.
 	each_computed : Lens(s, List(a)), (a -> Str), View(a) -> View(s)
 	each_computed = |lens, key, item| Lift.each_computed(lens, key, item)
 

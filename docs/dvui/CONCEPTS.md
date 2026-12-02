@@ -96,7 +96,7 @@ The platform's guarantees (DESIGN.md 5.2), in plain words. The ones you will use
 |---|---|
 | `Dvui.each(lens, key, item)` | a list stored in a field **or** computed by the lens (`Lens.filtered`), items with `==` |
 | `Dvui.each_computed(lens, key, item)` | the same as `Dvui.each`, under the name `Html` and `Lift` use for a computed list |
-| `Dvui.each_any(lens, key, item)` | a stored list whose items have no `==` (a function inside); every item redraws after a write from outside the list |
+| `Dvui.each_any(lens, key, item)` | a list whose items have no `==` (a function inside); every item redraws after a write from outside the list |
 | `Dvui.each_policy(lens, key, policy, item)` | the parent checks or revises every write from an item ([parent policies](#parent-policies)) |
 | `Dvui.focus` / `Dvui.focus_any` | a part with or without `==` |
 | `Dvui.focus_policy(lens, policy, view)` | a part whose writes the parent checks or revises |
@@ -104,7 +104,7 @@ The platform's guarantees (DESIGN.md 5.2), in plain words. The ones you will use
 | `Dvui.each_sel(lens, key, sel_lens, item)` | a list with one selected key: a change of selection redraws exactly two items |
 | `Dvui.each_shared`, `each_with`, `focus_shared`, `focus_with` | items that also read shared state ([COOKBOOK.md](COOKBOOK.md#shared-state)) |
 
-**Filtered lists.** `Dvui.each` keeps every item write in place: an effectful item handler (`on_click_run`, `on_*_with`) and a task node in the row read their item where it is and write it back there. So any lawful lens round-trips, also `Lens.filtered`. (The gate keeps the model from before each write anyway, so taking the item out of the list would save no copy.) `Dvui.each_any` is `Lift.each`: a `Ctx` handler or a task node in its row takes the item out of the list while it starts, so its list must be stored in a field. `Remote` has `==`, so a part that holds one can use the gated forms.
+**Filtered lists.** `Dvui.each` keeps every item write in place: an effectful item handler (`on_click_run`, `on_*_with`) and a task node in the row read their item where it is and write it back there. So any lawful lens round-trips, also `Lens.filtered`. The item is shared with the list while such a handler runs, so its write copies the parts of the item it changes: an append to a list inside the item copies that list (one allocation of its size for each write). `Dvui.each_any` (`Lift.each`) does the same. `Remote` has `==`, so a part that holds one can use the gated forms.
 
 **Signed zero.** `==` says `0.0 == -0.0`, but they print differently. An item that changes only from one to the other keeps its old text. Use `each_any` or `focus_any` where that matters.
 
