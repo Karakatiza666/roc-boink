@@ -1,0 +1,59 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import Card
+
+# The template of tests/spec/specs/await_keys.scm (AK1): the default key of an `{#await}` has
+# each value its task reads through a snippet argument or a `{@const}`, so a write of the field
+# under it starts the task again.
+Sub : { a : Str, b : Str }
+
+Row : { id : Str, name : Str }
+
+Model : { draft : Str, sub : Sub, rows : List(Row), card : Card.Model }
+
+echo! : Str, Io({}) => Try(Str, [Canceled])
+echo! = |s, _io| Ok(s)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	draft: "d",
+	sub: { a: "sa", b: "sb" },
+	rows: [{ id: "r1", name: "n1" }],
+	card: { b: "cb" },
+}
+</script>
+
+{#snippet task(q)}
+	{#await |io| echo!(q, io) then v}<p>{v}</p>{/await}
+{/snippet}
+
+{#snippet outer(q)}
+	{@render task(q)}
+{/snippet}
+
+{#snippet plus(q)}
+	{@const c = q.concat("+")}
+	{#await |io| echo!(c, io) then v}<p>{v}</p>{/await}
+{/snippet}
+
+<main>
+<!-- A snippet argument that is a path: a field, and a field of a record field. -->
+<div class="k1">{@render task(draft)}</div>
+<div class="k2">{@render task(sub.b)}</div>
+<!-- A path argument passed on by another snippet. -->
+<div class="k3">{@render outer(draft)}</div>
+<!-- A `{@const}` of a field. -->
+<div class="k4">{@const c = draft.concat("!")}{#await |io| echo!(c, io) then v}<p>{v}</p>{/await}</div>
+<!-- A snippet argument that is not a path. -->
+<div class="k5">{@render task(draft.concat("?"))}</div>
+<!-- A `{@const}` in the snippet, of its path argument. -->
+<div class="k6">{@render plus(sub.b)}</div>
+<!-- A path argument of an item field. -->
+<ul>{#each rows as r (r.id)}<li class="k7">{@render task(r.name)}<button class="w7" onclick={|_| r.name = "m7"}>w</button></li>{/each}</ul>
+<!-- A snippet of a component, with a state field as its argument. -->
+<Card state={card} />
+<button id="w" onclick={|_| draft = "e"; sub.b = "sc"; card.b = "cc"}>write</button>
+</main>

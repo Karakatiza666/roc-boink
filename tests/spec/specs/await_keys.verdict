@@ -1,0 +1,22 @@
+test "await keys: a write of what the task reads starts it again"
+ok 1 expect-text css ".k1 p" "d"
+ok 2 expect-text css ".k2 p" "sb"
+ok 3 expect-text css ".k3 p" "d"
+ok 4 expect-text css ".k4 p" "d!"
+ok 5 expect-text css ".k5 p" "d?"
+ok 6 expect-text css ".k6 p" "sb+"
+ok 7 expect-text css ".k7 p" "n1"
+ok 8 expect-text css ".k8 p" "cb"
+ok 9 click css "#w"
+ok 10 expect-law
+ok 11 expect-text css ".k1 p" "e"
+ok 12 expect-text css ".k2 p" "sc"
+ok 13 expect-text css ".k3 p" "e"
+ok 14 expect-text css ".k4 p" "e!"
+ok 15 expect-text css ".k5 p" "e?"
+ok 16 expect-text css ".k6 p" "sc+"
+ok 17 expect-text css ".k8 p" "cc"
+ok 18 click css ".w7"
+ok 19 expect-law
+ok 20 expect-text css ".k7 p" "m7"
+passed 20 of 20

@@ -2078,8 +2078,9 @@ pub const Gen = struct {
                     try keep.append(g.a, .{ .name = b.name, .kind = b.kind });
                     try vals.append(g.a, b.name);
                 },
-                .item, .index, .selected, .alias => if (item) {
-                    if (b.kind == .alias and (try g.placeIn(b.kind.alias.root, b.kind.alias.path, b.kind.alias.scope_len)).?.root != .item) continue;
+                // A path argument of a snippet: the paths read under it, wherever its place is
+                // (AK1: before, only a path into an item was in the key).
+                .item, .index, .selected, .alias => if (item or b.kind == .alias) {
                     var kb: Bound = .{ .name = b.name, .kind = b.kind };
                     try kb.paths.appendSlice(g.a, b.paths.items);
                     try keep.append(g.a, kb);

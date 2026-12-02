@@ -1,0 +1,18 @@
+<script lang="roc" component>
+# A component for AwaitKeys.boink: an `{#await}` in a snippet of the component, whose task reads
+# a state field through a snippet argument.
+import core.Io
+
+Model : { b : Str }
+
+Props : {}
+
+echo! : Str, Io({}) => Try(Str, [Canceled])
+echo! = |s, _io| Ok(s)
+</script>
+
+{#snippet task(q)}
+	{#await |io| echo!(q, io) then v}<p>{v}</p>{/await}
+{/snippet}
+
+<div class="k8">{@render task(b)}</div>
