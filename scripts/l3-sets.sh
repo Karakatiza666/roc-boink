@@ -42,7 +42,7 @@ scripts/spec-web.sh "$roc" "$opt" "$port" --serve-dir "build/l3-sets-$opt" examp
 servers=()
 trap 'kill "${servers[@]}" 2>/dev/null || true' EXIT
 serve() {
-  node platforms/web/www/serve.mjs "$1" "$2" >/dev/null 2>&1 &
+  node platforms/web/www/serve.mjs "$1" "$2" >/dev/null 2>&1 9>&- &
   servers+=($!)
   for _ in $(seq 100); do curl -sf -o /dev/null "http://127.0.0.1:$1/todomvc/" && return; sleep 0.1; done
   echo "dev server on port $1 did not start (in use?)" >&2

@@ -54,7 +54,7 @@ for (const a of fs.readdirSync(dir).filter((a) => a.endsWith(".wasm"))) {
 process.exit(bad ? 1 : 0);
 ' "$opt"
 # Its stderr stays: a failed bind prints "port N is already in use".
-node platforms/web/www/serve.mjs "$port" "$opt" >/dev/null &
+node platforms/web/www/serve.mjs "$port" "$opt" >/dev/null 9>&- &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 # Ready when this server holds the port (ss names its pid) and answers: the port can be taken

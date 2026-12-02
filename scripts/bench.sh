@@ -7,7 +7,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 opt=$1 port=$2
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 
-(cd "$root" && exec node platforms/web/www/serve.mjs "$port" "$opt" >/dev/null 2>&1) &
+(cd "$root" && exec node platforms/web/www/serve.mjs "$port" "$opt" >/dev/null 2>&1 9>&-) &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 url="http://127.0.0.1:$port/counter/"

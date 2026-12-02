@@ -19,9 +19,9 @@ for app in todomvc jsbench stress; do
   scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "build/boink-ops-$opt/$app.wasm" release-ops || exit 1
 done
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" BOINK_PLAYWRIGHT="$pw/playwright/index.mjs"
-node platforms/web/www/serve.mjs "$port" "boink-rel-$opt" >/dev/null 2>&1 &
+node platforms/web/www/serve.mjs "$port" "boink-rel-$opt" >/dev/null 2>&1 9>&- &
 s1=$!
-node platforms/web/www/serve.mjs "$((port + 1))" "boink-ops-$opt" >/dev/null 2>&1 &
+node platforms/web/www/serve.mjs "$((port + 1))" "boink-ops-$opt" >/dev/null 2>&1 9>&- &
 s2=$!
 trap 'kill $s1 $s2 2>/dev/null || true' EXIT
 for p in "$port" "$((port + 1))"; do

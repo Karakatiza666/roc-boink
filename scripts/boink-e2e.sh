@@ -103,7 +103,7 @@ if [ "$part" != 2 ]; then
     fail=$((fail + 1)); echo "FAIL examples/todomvc/specs (spec-web --serve-dir $out)"
   fi
 fi
-node platforms/web/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 &
+node platforms/web/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 9>&- &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 for _ in $(seq 100); do
