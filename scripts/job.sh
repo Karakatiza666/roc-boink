@@ -4,6 +4,7 @@
 # run beside them. The slot counts are HEAVY_SLOTS and MEDIUM_SLOTS below (one line each).
 #
 #   scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND [ARG...]
+#   scripts/job.sh --slots heavy=N[,medium=M] [--mem SIZE] [--timeout N] [--peak] -- COMMAND...
 #
 #   tier    slots                              MemoryMax  swap  timeout
 #   heavy   3  .tmp/heavy.lock, heavy2.lock,    16G        0     600 s at most
@@ -33,6 +34,15 @@
 # command's: 124 after the timeout, 137 when it was killed (the wrapper says whether the
 # memory cap killed it, from the scope's memory.events). --peak prints the scope's
 # memory.peak at the end, read inside the scope from /sys/fs/cgroup/<cgroup>/memory.peak.
+#
+# Several slots (--slots): a job that needs more than 16G, such as a zig build of the Roc
+# compiler, takes N heavy and M medium slots, and its MemoryMax is their sum (16G each heavy,
+# 6G each medium) or a smaller --mem (whole gigabytes, `38G`). Such jobs gather their slots one
+# at a time under .tmp/multi.lock: each takes the free slots it needs and keeps them while it
+# waits for the rest, so it is not starved by one-slot jobs, and only one gathers at a time, so
+# two of them cannot deadlock. One-slot jobs never wait while holding a slot, so they cannot
+# deadlock with it. Any other script that holds one lock while waiting for another (a private
+# `flock heavy.lock flock heavy2.lock ...`) can deadlock with it: use --slots instead.
 #
 # Nesting: a job.sh inside a job of the same tier (JOB_SLOT_TIER is set) takes no second slot
 # (it would wait on itself); it still runs in its own capped scope (a systemd-run scope is not
@@ -69,17 +79,48 @@ if [ "${1:-}" = --inner ]; then
 	exit $rc
 fi
 
-usage() { echo "usage: scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND [ARG...]" >&2; exit 2; }
+usage() {
+	echo "usage: scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND [ARG...]" >&2
+	echo "       scripts/job.sh --slots heavy=N[,medium=M] [--mem SIZE] [--timeout N] [--peak] -- COMMAND..." >&2
+	exit 2
+}
+die() { echo "job.sh: $*" >&2; exit 2; }
+heavy_slots="heavy.lock" && for ((i = 2; i <= HEAVY_SLOTS; i++)); do heavy_slots="$heavy_slots heavy$i.lock"; done
+medium_slots="medium1.lock" && for ((i = 2; i <= MEDIUM_SLOTS; i++)); do medium_slots="$medium_slots medium$i.lock"; done
 tier=${1:-}
 case $tier in
-heavy) mem=16G n=$HEAVY_SLOTS slots="heavy.lock" && for ((i = 2; i <= n; i++)); do slots="$slots heavy$i.lock"; done ;;
-medium) mem=6G n=$MEDIUM_SLOTS slots="medium1.lock" && for ((i = 2; i <= n; i++)); do slots="$slots medium$i.lock"; done ;;
+heavy) mem=16G n=$HEAVY_SLOTS slots=$heavy_slots ;;
+medium) mem=6G n=$MEDIUM_SLOTS slots=$medium_slots ;;
+--slots)
+	nh=0 nm=0
+	IFS=, read -ra parts <<<"${2:-}"
+	for x in "${parts[@]}"; do
+		case $x in
+		heavy=[0-9]) nh=${x#heavy=} ;;
+		medium=[0-9]) nm=${x#medium=} ;;
+		*) die "--slots takes heavy=N[,medium=M], not '${2:-}'" ;;
+		esac
+	done
+	[ "$nh" -le "$HEAVY_SLOTS" ] || die "--slots heavy=$nh: there are $HEAVY_SLOTS heavy slots"
+	[ "$nm" -le "$MEDIUM_SLOTS" ] || die "--slots medium=$nm: there are $MEDIUM_SLOTS medium slots"
+	[ $((nh + nm)) -ge 1 ] || die "--slots needs at least one slot"
+	[ -z "${JOB_SLOT_TIER:-}" ] || die "--slots inside another job would wait for its own slot"
+	sum=$((nh * 16 + nm * 6)) mem=$((nh * 16 + nm * 6))G
+	shift ;;
 *) usage ;;
 esac
 shift
 tmo=600 peak=0
 while [ $# -gt 0 ]; do
 	case $1 in
+	--mem)
+		[ "$tier" = --slots ] || die "--mem goes with --slots; heavy and medium have fixed caps"
+		case ${2:-} in [1-9]*G) ;; *) die "--mem takes whole gigabytes, such as 38G" ;; esac
+		g=${2%G}
+		case $g in *[!0-9]*) die "--mem takes whole gigabytes, such as 38G" ;; esac
+		[ "$g" -le "$sum" ] || die "--mem $2 is over the ${sum}G of the slots asked for"
+		mem=$2
+		shift 2 ;;
 	--timeout)
 		tmo=${2:-}
 		case $tmo in '' | *[!0-9]*) echo "job.sh: --timeout needs a number of seconds" >&2; exit 2 ;; esac
@@ -99,7 +140,47 @@ mkdir -p "$lockdir"
 case ${TMPDIR:-/tmp} in /tmp | /tmp/*) export TMPDIR=$wt/.tmp/tmp ;; esac
 mkdir -p "$TMPDIR"
 
-if [ "${JOB_SLOT_TIER:-}" != "$tier" ]; then
+# gather CLASS NEED SLOTS...: takes NEED of SLOTS on new fds and keeps them; waits in the kernel
+# up to 1 s on each missing slot in turn. Sets `held` (lock names) and `fds`.
+gather() {
+	local class=$1 need=$2 count=0 s fd w
+	shift 2
+	[ "$need" -gt 0 ] || return 0
+	for w in -n "-w 1"; do
+		while [ "$count" -lt "$need" ]; do
+			for s in "$@"; do
+				case " $held " in *" $s "*) continue ;; esac
+				exec {fd}>"$lockdir/$s"
+				# shellcheck disable=SC2086
+				if flock $w "$fd"; then
+					held="$held $s" fds="$fds $fd" count=$((count + 1))
+					[ "$count" -lt "$need" ] || break
+				else
+					exec {fd}>&-
+				fi
+			done
+			[ "$w" = -n ] && break
+		done
+		[ "$count" -lt "$need" ] && [ "$w" = -n ] && echo "[job] waiting for $((need - count)) more $class slot(s) (holding:${held:- none})" >&2
+	done
+	return 0
+}
+
+if [ "$tier" = --slots ]; then
+	held="" fds=""
+	exec {gate}>"$lockdir/multi.lock"
+	flock -n "$gate" || { echo "[job] waiting for another job that is gathering slots (multi.lock)" >&2; flock "$gate"; }
+	gather heavy "$nh" $heavy_slots
+	gather medium "$nm" $medium_slots
+	exec {gate}>&-
+	echo "[job] slots${held} taken at $(date +%T), MemoryMax=$mem" >&2
+	t=""
+	[ "$nh" -gt 0 ] && t=heavy
+	[ "$nm" -gt 0 ] && t="$t medium"
+	JOB_SLOT=""
+	for s in $held; do JOB_SLOT="$JOB_SLOT $lockdir/$s"; done
+	export JOB_SLOT_TIER=$t JOB_SLOT=${JOB_SLOT# }
+elif [[ " ${JOB_SLOT_TIER:-} " != *" $tier "* ]]; then
 	got=""
 	for s in $slots; do
 		exec 9>"$lockdir/$s"

@@ -84,7 +84,7 @@ On a machine that many sessions share, run each build or test through `scripts/j
 | heavy | 3: `heavy.lock` (the lock that `flock .tmp/heavy.lock` users take), `heavy2.lock`, `heavy3.lock` | 16G | 0 | 600 s at most |
 | medium | 2: `medium1.lock`, `medium2.lock` | 6G | 0 | 600 s at most |
 
-A job runs as medium when its measured peak is about 4 GB or less, so it has headroom under 6G. A build of the Roc compiler is always heavy. A zig build of the Roc compiler itself (40G) holds all three heavy slots. Peaks measured with `--peak` (worktree with a cold Zig cache, `-Droc=tools/roc/roc`):
+A job runs as medium when its measured peak is about 4 GB or less, so it has headroom under 6G. A build of the Roc compiler is always heavy. A job that needs more than 16G, such as a zig build of the Roc compiler itself, takes several slots with `scripts/job.sh --slots heavy=N[,medium=M] [--mem SIZE] -- <command>`: its MemoryMax is the sum of its slots (16G each heavy, 6G each medium) or a smaller `--mem`. It keeps the slots it gets while it waits for the rest, and only one such job gathers at a time (`.tmp/multi.lock`), so it is not starved and cannot deadlock. Do not hold one lock while waiting for another in a script of your own; use `--slots`. Peaks measured with `--peak` (worktree with a cold Zig cache, `-Droc=tools/roc/roc`):
 
 | Job | Peak | Tier |
 |---|---|---|
