@@ -46,13 +46,13 @@ MacAnim :: { spec : Str }.{
 	## (`opacity:0;transform:translate(0,20) scale(0.5,0.5)`). The own state is "".
 	frame_wire : Frame -> Str
 	frame_wire = |f| {
-		translate = if f.dx == 0 and f.dy == 0 [] else ["translate(${num(f.dx)},${num(f.dy)})"]
-		shift = if f.mx == 0 and f.my == 0 [] else ["shift(${num(f.mx)},${num(f.my)})"]
-		scaled = if f.sx == 1 and f.sy == 1 [] else ["scale(${num(f.sx)},${num(f.sy)})"]
-		rotate = if f.rotate == 0 [] else ["rotate(${num(f.rotate)})"]
+		translate = if (f.dx == 0 and f.dy == 0) [] else ["translate(${num(f.dx)},${num(f.dy)})"]
+		shift = if (f.mx == 0 and f.my == 0) [] else ["shift(${num(f.mx)},${num(f.my)})"]
+		scaled = if (f.sx == 1 and f.sy == 1) [] else ["scale(${num(f.sx)},${num(f.sy)})"]
+		rotate = if (f.rotate == 0) [] else ["rotate(${num(f.rotate)})"]
 		transform = translate.concat(shift).concat(scaled).concat(rotate)
-		opacity = if f.opacity == 1 [] else ["opacity:${num(f.opacity)}"]
-		Str.join_with(opacity.concat(if transform.len() == 0 [] else ["transform:${Str.join_with(transform, " ")}"]), ";")
+		opacity = if (f.opacity == 1) [] else ["opacity:${num(f.opacity)}"]
+		Str.join_with(opacity.concat(if (transform.len() == 0) [] else ["transform:${Str.join_with(transform, " ")}"]), ";")
 	}
 
 	## The options of `keyframes`: `frames` as (t, frame), `t` 0 to 1.
@@ -71,7 +71,7 @@ MacAnim :: { spec : Str }.{
 	between : Between -> MacAnim
 	between = |o| {
 		open = frame_wire(o.open)
-		body = [(0, frame_wire(o.closed))].concat(if open == "" [] else [(1, open)])
+		body = [(0, frame_wire(o.closed))].concat(if (open == "") [] else [(1, open)])
 		{ spec: wire(o.duration, o.delay, o.easing, body) }
 	}
 
