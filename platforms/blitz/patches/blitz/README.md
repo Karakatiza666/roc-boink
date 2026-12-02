@@ -150,6 +150,10 @@ with the 8 new tests of `implicit_submission` (7 fail without 0058, and each of 
 its code fails one, measured 2026-12-02); `cargo test -p blitz-dom --no-default-features
 --features svg,woff,accessibility --lib` 153 passed and the same 1 failed; `cargo check` of
 `blitz-dom` (with `writing-mode,resolve-stats`) with no code warnings.
+0059 (BOINK_CONSOLIDATE PS1, IM1, `docs/gpu/blitz-design.md` 12 "PS1, IM1"), the same way: `cargo
+test -p blitz-tests --test all` 542 passed and the same 2 failed (`inline_svg_restyle`), with the
+5 new tests of `text_paste` (all 5 fail without 0059, measured 2026-12-02); `cargo test -p
+blitz-dom --lib node::` 38 passed, with the 3 new tests in `node::text`.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -206,7 +210,9 @@ after 0053's. 0056 and 0057 have 0055's lines in `keyboard.rs` and `all.rs` as c
 0058 replaces 0001's `implicit_form_submission` (`events/keyboard.rs`) and edits 0001's
 `request_form_submit` (`form.rs`) and the submit-button arm of `handle_click`; its hook is a
 line after 0009's `handle_activation_key` call in `handle_dom_event`, and its line in
-`tests/blitz-tests/tests/all.rs` is after 0056's.
+`tests/blitz-tests/tests/all.rs` is after 0056's. 0059
+edits 0056's `edit` and `edit_by_ime` and 0057's `edit_by_key` in `node/text.rs`, adds tests
+after 0056's in that file, and adds a line to `tests/blitz-tests/tests/all.rs` before 0056's.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -262,6 +268,7 @@ line after 0009's `handle_activation_key` call in `handle_dom_event`, and its li
 | 0056 | undo and redo in text inputs | UR1 | blitz-dom `text_history`, blitz-tests `text_undo`; `m3/undo` (measured); host build | medium |
 | 0057 | copy, cut and paste under caps lock and in other scripts; Ctrl+Shift+V pastes | UR1 | blitz-dom `copy_cut_and_paste_in_every_layout`; `m3/undo` | low |
 | 0058 | implicit submission as HTML says; `required` blocks a submit | KB2, KB9 | blitz-tests `implicit_submission` (measured); `parity/submit_enter`, `parity/submit_required` (measured), `m3/signup` | medium |
+| 0059 | a paste as the field takes it (line breaks, a number), scrolled into view; a canceled composition over a selection is an `input` | PS1, IM1 | blitz-dom `user_text_as_chromium_takes_it` and 2 more, blitz-tests `text_paste` (measured); `m3/paste` (measured) | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2216,6 +2223,41 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   a `select` or a file input; the invalid control is not scrolled into view. With a disabled
   first submit button, Enter in a checkbox submits nothing (Chromium clicks the next enabled
   one; the spec says nothing). `docs/RECIPES.md` recipe 5.
+
+### 0059 Paste as a field takes it; a canceled composition is an input
+
+- **File:** `0059-Paste-as-a-field-takes-it-a-canceled-composition-is-.patch` (+320 −7, 6 files).
+- **Milestone:** PS1, IM1. **Patch rule:** bug (HTML: the value of a text, search, password,
+  email, tel or url field has no line break, a number field's is a number; Input Events: a
+  composition that changes the text sends `input`).
+- **What / why:** a paste (`UiEvent::Paste`) went to the field as an IME commit and nothing
+  more: a one-line field kept the line breaks, a number field took any text, the caret was not
+  scrolled into view and the accessibility node was not marked. `BaseDocument::paste_text`
+  (`events/ime.rs`) inserts it, then scrolls and marks as for a key. `user_text` (`node/text.rs`)
+  is what a field takes of typed, pasted or committed text, measured in Chromium 156: a one-line
+  field drops the line breaks at the end and makes each other one (CR LF, CR or LF) a space; a
+  textarea makes CR LF and CR an LF; a number field (`TextInputData::is_number`, set in
+  `create_text_editor`) keeps 0 to 9, `.`, `e`, `E`, `+` and `-`. Text with nothing the field
+  takes deletes the selection and inserts nothing; at a caret it changes nothing. A composition
+  over a selection that ends with no commit (an empty preedit, the IME disabled) left the text
+  without the selection and sent no `input`; `edit` sends one when a composition ends and the
+  text differs from the text before its first preedit.
+- **Without it:** `"a\nb"` pasted into a one-line field and its model, `"12abc"` in a number
+  field; the caret out of view after a long paste; a stale accessible value; after a canceled
+  composition over a selection the model keeps the old text.
+- **Touches:** `node/text.rs` (`TextInputData::is_number`, `edit`, `edit_by_key`,
+  `edit_by_ime`, `user_text`, tests), `events/ime.rs` (`paste_text`), `events/driver.rs`
+  (`UiEvent::Paste`), `layout/construct.rs` (`create_text_editor`),
+  `tests/blitz-tests/tests/text_paste.rs` (new), `all.rs`.
+- **Covered by:** blitz-dom `node::text` (3 tests), blitz-tests `text_paste` (5 tests, each
+  fails without 0059); the host's `m3/paste` (measured).
+- **Rebase risk:** low. **Drop when:** upstream filters inserted text by the field's type and
+  sends `input` at a canceled composition.
+- **Look for:** `UiEvent::Paste` in `driver.rs`; `clear_compose` in `text.rs`.
+- **Limits:** the value is the text shown (no value sanitization: Chromium gives `3` for `+3`
+  and an empty value for `..` in a number field, and trims an email field's value). The
+  `type` attribute is read when the field's box is built. macOS `insertLineBreak:` still inserts a
+  line break in a one-line field.
 
 ## Not patched
 

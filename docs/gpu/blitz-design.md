@@ -4488,6 +4488,45 @@ hosts).
   `implicit_submission`, Blitz mutants of 0058 (each fails `implicit_submission`) and five app
   mutants in `scripts/spec-driver.sh`.
 
+### PS1, IM1: a paste and a canceled composition (2026-12-02)
+
+A paste reached the field as an IME commit (`UiEvent::Paste` in the event driver), past what a
+key does around an edit: a one-line field kept the line breaks of the pasted text, a number
+field took any text, the caret stayed where the field was scrolled (scroll 0 against 3674 px
+after typing the same text), and the accessibility node was not marked, so the incremental
+AccessKit update kept the old value. Blitz patch 0059:
+
+- **What a field takes.** `user_text` (`node/text.rs`) is the one rule for text the user
+  inserts: typing, a paste, an IME commit. Measured in Chromium 156 (a paste by Ctrl+V and
+  `Input.insertText` alike): a one-line field (text, search, password, email, tel, url, number,
+  an untyped input) drops the line breaks at the end and makes each other line break, CR LF,
+  CR or LF, one space (`"a\r\nb"` gives `"a b"`, `"\n a \n"` gives `"  a "`); a tab stays.
+  A textarea makes CR LF and CR an LF. A number field keeps only 0 to 9, `.`, `e`, `E`, `+` and
+  `-` (`"12abc"` gives `"12"`, `"1,5"` gives `"15"`); text with nothing it takes only deletes the
+  selection, with an `input` event, and changes nothing at a caret, with none. The field knows
+  it is a number field from `TextInputData::is_number`, set where its editor is made.
+- **The paste.** `BaseDocument::paste_text` (`events/ime.rs`): the commit, then the caret
+  scrolled into view and the accessibility node marked, as `handle_dom_event` does for a key.
+- **A canceled composition.** A preedit over a selection deletes the selection (parley's
+  `set_compose`). When the composition ends with no commit, an empty preedit (the X11 and the
+  Windows cancel) or the IME disabled, the text is without the selection. Chromium sends
+  `input` then (`insertCompositionText` with no data); Blitz sent none, so the model kept the
+  old text. `TextInputData::edit` now makes the end of a composition an `input` when the text
+  differs from the text before its first preedit; with no selection it does not, and no event
+  is sent. Chromium also sends `input` for each preedit; Blitz sends none while it composes
+  (the preedit is not in the value), and the model gets the text at the commit or the cancel.
+  In winit's order, an empty preedit before the commit, a composition over a selection now
+  sends two `input` events, the second with the commit's text; the undo step stays one.
+- **Tests.** blitz-dom `user_text_as_chromium_takes_it`,
+  `a_composition_canceled_over_a_selection_is_an_input`,
+  `a_commit_of_nothing_a_number_takes_only_deletes_the_selection`; blitz-tests `text_paste`
+  (5 tests, each fails without 0059); the spec `tests/blitz/m3/paste.scm` (LF, CR and CR LF
+  into each one-line type and a textarea, a number field, the model after each; an empty
+  preedit and a disable over a selection; no selection).
+- **Not covered.** A real input method; the value sanitization of a number or email field
+  (the value is the text shown; RECIPES recipe 5); a macOS `insertLineBreak:` command, which
+  inserts a line break also in a one-line field.
+
 ## 13. Risks
 
 | Risk | Mitigation |

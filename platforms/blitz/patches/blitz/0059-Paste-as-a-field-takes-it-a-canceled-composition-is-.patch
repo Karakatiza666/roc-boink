@@ -1,0 +1,485 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Wed, 2 Dec 2026 21:20:00 +0200
+Subject: [PATCH] Paste as a field takes it; a canceled composition is an input
+
+A paste went into the focused field as an IME commit with no more:
+a one-line field kept its line breaks, a number field took any text,
+the caret was not scrolled into view and the accessibility node was
+not marked. BaseDocument::paste_text inserts it now, scrolls the caret
+into view and marks the node. What a field takes of text the user
+inserts (typing, a paste, an IME commit) is as in Chromium (user_text):
+a one-line field drops the line breaks at the end and makes each other
+one (CR LF, CR or LF) a space; a textarea makes CR LF and CR an LF; a
+number field (TextInputData::is_number, set at construction) keeps
+only 0 to 9, '.', 'e', 'E', '+' and '-'. Text with nothing it takes
+only deletes the selection, as in Chromium.
+
+A composition over a selection that ended with no commit (an empty
+preedit: the X11 and Windows cancel; the IME disabled) left the field
+without the selection and sent no input event. It sends one now, as
+Chromium does; with no selection the text is as before and no event
+is sent.
+---
+ packages/blitz-dom/src/events/driver.rs    |   5 +-
+ packages/blitz-dom/src/events/ime.rs       |  18 +++
+ packages/blitz-dom/src/layout/construct.rs |   2 +
+ packages/blitz-dom/src/node/text.rs        | 158 ++++++++++++++++++++-
+ tests/blitz-tests/tests/all.rs             |   1 +
+ tests/blitz-tests/tests/text_paste.rs      | 143 +++++++++++++++++++
+ 6 files changed, 320 insertions(+), 7 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/text_paste.rs
+
+diff --git a/packages/blitz-dom/src/events/driver.rs b/packages/blitz-dom/src/events/driver.rs
+index 5f9a7896..f5cfe4a4 100644
+--- a/packages/blitz-dom/src/events/driver.rs
++++ b/packages/blitz-dom/src/events/driver.rs
+@@ -278,10 +278,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
+                 EventDispatchSource::Input,
+             )),
+             UiEvent::Paste(text) => {
+-                super::ime::handle_ime_event(
+-                    &mut self.doc.inner_mut(),
+-                    blitz_traits::events::BlitzImeEvent::Commit(text),
+-                );
++                self.doc.inner_mut().paste_text(text);
+                 self.flush_pending_events();
+             }
+             UiEvent::AppleStandardKeybinding(data) => {
+diff --git a/packages/blitz-dom/src/events/ime.rs b/packages/blitz-dom/src/events/ime.rs
+index a5b11458..e6fc3427 100644
+--- a/packages/blitz-dom/src/events/ime.rs
++++ b/packages/blitz-dom/src/events/ime.rs
+@@ -25,3 +25,21 @@ pub(crate) fn handle_ime_event(doc: &mut BaseDocument, event: BlitzImeEvent) {
+         }
+     }
+ }
++
++impl BaseDocument {
++    /// A paste of `text` into the focused text input (`UiEvent::Paste`: the shell's clipboard
++    /// text after Ctrl+V): the text as the field takes it (`user_text`), inserted as an IME
++    /// commit is, then the caret scrolled into view and the accessibility node marked, as for
++    /// a key. Nothing when no text input has the focus.
++    pub(crate) fn paste_text(&mut self, text: String) {
++        let Some(focus) = self.focus_node_id else {
++            return;
++        };
++        if self.nodes[focus].element_data().and_then(|el| el.text_input_data()).is_none() {
++            return;
++        }
++        handle_ime_event(self, BlitzImeEvent::Commit(text));
++        self.clamp_text_input_scroll(focus);
++        self.mark_accessibility_node(focus);
++    }
++}
+diff --git a/packages/blitz-dom/src/layout/construct.rs b/packages/blitz-dom/src/layout/construct.rs
+index 29826273..ff33efca 100644
+--- a/packages/blitz-dom/src/layout/construct.rs
++++ b/packages/blitz-dom/src/layout/construct.rs
+@@ -924,6 +924,7 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
+             Box::new(layout)
+         });
+     let is_focussed = node.is_focussed();
++    let is_number = !is_multiline && node.attr(local_name!("type")) == Some("number");
+     let element = &mut node.data.downcast_element_mut().unwrap();
+     if !matches!(element.special_data, SpecialElementData::TextInput(_)) {
+         let mut text_input_data = TextInputData::new(is_multiline);
+@@ -943,6 +944,7 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
+     };
+ 
+     text_input_data.placeholder = placeholder;
++    text_input_data.is_number = is_number;
+     let editor = &mut text_input_data.editor;
+     editor.set_scale(doc.viewport.scale_f64() as f32);
+     editor.set_width(None);
+diff --git a/packages/blitz-dom/src/node/text.rs b/packages/blitz-dom/src/node/text.rs
+index c0bf7ab7..b147c319 100644
+--- a/packages/blitz-dom/src/node/text.rs
++++ b/packages/blitz-dom/src/node/text.rs
+@@ -95,6 +95,8 @@ pub struct TextInputData {
+     pub editor: Box<parley::PlainEditor<TextBrush>>,
+     /// Whether the input is a singleline or multiline input
+     pub is_multiline: bool,
++    /// Whether the input is `type=number`: it takes only number characters ([`user_text`])
++    pub is_number: bool,
+     /// The scroll offset of the text content within the input, in CSS (unscaled) pixels.
+     ///
+     /// For single-line inputs this is a horizontal offset; for multi-line inputs it is a
+@@ -115,7 +117,9 @@ pub struct TextInputData {
+ // FIXME: Implement Clone for PlainEditor
+ impl Clone for TextInputData {
+     fn clone(&self) -> Self {
+-        TextInputData::new(self.is_multiline)
++        let mut data = TextInputData::new(self.is_multiline);
++        data.is_number = self.is_number;
++        data
+     }
+ }
+ 
+@@ -125,6 +129,7 @@ impl TextInputData {
+         Self {
+             editor,
+             is_multiline,
++            is_number: false,
+             scroll_offset: 0.0,
+             content_box_subpixel_offset: taffy::Point::ZERO,
+             placeholder: None,
+@@ -218,7 +223,19 @@ impl TextInputData {
+             text: self.editor.raw_text().to_string(),
+             sel: self.selection(),
+         });
+-        let event = edit(self);
++        let was_composing = self.editor.is_composing();
++        let mut event = edit(self);
++        // A composition that ended with no commit (an empty preedit, the IME disabled) leaves
++        // the field without the selection that it replaced: that is an edit, with its `input`
++        // event (as in Chromium). The text is as before the composition when nothing was
++        // selected: no event then.
++        if was_composing
++            && !self.editor.is_composing()
++            && matches!(event, Some(GeneratedTextInputEvent::PreEditChange))
++            && before.text != self.editor.raw_text()
++        {
++            event = Some(GeneratedTextInputEvent::Input);
++        }
+         if self.editor.is_composing() || ime == Some(true) {
+             self.history.get_or_insert_default().composition = Some(before);
+             return event;
+@@ -388,6 +405,7 @@ impl TextInputData {
+ 
+         let letter = shortcut_letter(&event).filter(|_| action_mod);
+         let is_multiline = self.is_multiline;
++        let is_number = self.is_number;
+         let editor = &mut self.editor;
+         let mut driver = editor.driver(font_ctx, layout_ctx);
+         match event.key {
+@@ -535,6 +553,12 @@ impl TextInputData {
+             Key::Character(s)
+                 if !mods.contains(Modifiers::CONTROL) && !mods.contains(Modifiers::META) =>
+             {
++                // A key with no character the field takes (a letter in a number field) only
++                // deletes the selection, as in Chromium
++                let s = user_text(&s, is_multiline, is_number);
++                if s.is_empty() && driver.editor.raw_selection().is_collapsed() {
++                    return None;
++                }
+                 driver.insert_or_replace_selection(&s);
+                 return Some(GeneratedTextInputEvent::Input);
+             }
+@@ -969,6 +993,7 @@ impl TextInputData {
+         layout_ctx: &mut LayoutContext<TextBrush>,
+         event: BlitzImeEvent,
+     ) -> Option<GeneratedTextInputEvent> {
++        let (is_multiline, is_number) = (self.is_multiline, self.is_number);
+         let editor = &mut self.editor;
+         let mut driver = editor.driver(font_ctx, layout_ctx);
+ 
+@@ -983,7 +1008,15 @@ impl TextInputData {
+             }
+             BlitzImeEvent::Commit(text) => {
+                 driver.clear_compose();
+-                driver.insert_or_replace_selection(&text);
++                // A commit or a paste of text with no character the field takes (letters in
++                // a number field) only deletes the selection, as in Chromium; with none it
++                // changes nothing but the composition's end (`edit` makes that an `input`
++                // when the text changed)
++                let taken = user_text(&text, is_multiline, is_number);
++                if taken.is_empty() && !text.is_empty() && driver.editor.raw_selection().is_collapsed() {
++                    return Some(GeneratedTextInputEvent::PreEditChange);
++                }
++                driver.insert_or_replace_selection(&taken);
+                 Some(GeneratedTextInputEvent::Input)
+             }
+             BlitzImeEvent::Preedit(text, cursor) => {
+@@ -1007,6 +1040,31 @@ impl TextInputData {
+     }
+ }
+ 
++/// What a text field takes of `text` that the user inserts (typing, a paste, an IME commit), as
++/// Chromium does: a one-line field (`multiline` false) drops the line breaks at the end and turns
++/// each other line break (CR LF, CR or LF) into a space; a textarea turns CR LF and CR into LF
++/// (HTML's newline normalization); a number
++/// field (`number`) keeps only the characters of a number, 0 to 9, `.`, `e`, `E`, `+` and `-`
++/// (Chromium's set for an English locale), so a line break or a space goes too.
++pub(crate) fn user_text(text: &str, multiline: bool, number: bool) -> std::borrow::Cow<'_, str> {
++    use std::borrow::Cow;
++    if number {
++        let taken = |c: char| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-');
++        return match text.chars().all(taken) {
++            true => Cow::Borrowed(text),
++            false => Cow::Owned(text.chars().filter(|&c| taken(c)).collect()),
++        };
++    }
++    if !text.contains(['\r', '\n']) || (multiline && !text.contains('\r')) {
++        return Cow::Borrowed(text);
++    }
++    let (text, line_break) = match multiline {
++        true => (text, "\n"),
++        false => (text.trim_end_matches(['\r', '\n']), " "),
++    };
++    Cow::Owned(text.replace("\r\n", line_break).replace(['\r', '\n'], line_break))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -1035,6 +1093,100 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn user_text_as_chromium_takes_it() {
++        // The text, then what a one-line field, a textarea and a number field take of it
++        // (Chromium 156, a paste and an IME commit alike)
++        for (text, one_line, textarea, number) in [
++            ("a\nb", "a b", "a\nb", ""),
++            ("a\rb", "a b", "a\nb", ""),
++            ("a\r\nb", "a b", "a\nb", ""),
++            ("a\n\nb", "a  b", "a\n\nb", ""),
++            ("a\r\n\r\nb", "a  b", "a\n\nb", ""),
++            ("\n a \n", "  a ", "\n a \n", ""),
++            ("a\tb", "a\tb", "a\tb", ""),
++            ("12abc", "12abc", "12abc", "12"),
++            ("1 2", "1 2", "1 2", "12"),
++            ("1,5", "1,5", "1,5", "15"),
++            ("-1.5e3", "-1.5e3", "-1.5e3", "-1.5e3"),
++            ("+3E", "+3E", "+3E", "+3E"),
++            ("1\n2", "1 2", "1\n2", "12"),
++            ("a\r\n", "a", "a\n", ""),
++            ("\n\r", "", "\n\n", ""),
++            ("\na\n\nb\r\r", " a  b", "\na\n\nb\n\n", ""),
++            ("٣", "٣", "٣", ""),
++        ] {
++            assert_eq!(user_text(text, false, false), one_line, "{text:?}");
++            assert_eq!(user_text(text, true, false), textarea, "{text:?}");
++            assert_eq!(user_text(text, false, true), number, "{text:?}");
++        }
++    }
++
++    /// A field with "abc", the first two characters selected (`select`) or the caret at the
++    /// end, then a preedit of 日 and `end`: the text after it and the event of `end`
++    fn compose_and_end(multiline: bool, select: bool, end: BlitzImeEvent) -> (String, &'static str) {
++        let mut input = TextInputData::new(multiline);
++        let mut font_ctx = FontContext::new();
++        let mut layout_ctx = LayoutContext::new();
++        input.editor.set_text("abc");
++        let (anchor, focus) = if select { (0, 2) } else { (3, 3) };
++        input.editor.driver(&mut font_ctx, &mut layout_ctx).select_byte_range(anchor, focus);
++        let preedit = BlitzImeEvent::Preedit("日".into(), Some((3, 3)));
++        let event = input.apply_ime_event(&mut font_ctx, &mut layout_ctx, preedit);
++        assert!(matches!(event, Some(GeneratedTextInputEvent::PreEditChange)));
++        let event = match input.apply_ime_event(&mut font_ctx, &mut layout_ctx, end) {
++            Some(GeneratedTextInputEvent::Input) => "input",
++            Some(GeneratedTextInputEvent::PreEditChange) => "preedit",
++            Some(_) => "other",
++            None => "none",
++        };
++        (input.editor.raw_text().to_string(), event)
++    }
++
++    #[test]
++    fn a_composition_canceled_over_a_selection_is_an_input() {
++        // The X11 and Windows cancel (an empty preedit, with or without a cursor), and the
++        // IME disabled
++        for multiline in [false, true] {
++            for end in [
++                BlitzImeEvent::Preedit(String::new(), None),
++                BlitzImeEvent::Preedit(String::new(), Some((0, 0))),
++                BlitzImeEvent::Disabled,
++            ] {
++                let got = compose_and_end(multiline, true, end.clone());
++                assert_eq!(got, ("c".into(), "input"), "{end:?}");
++                // No selection: the text is as before, no `input`
++                let got = compose_and_end(multiline, false, end.clone());
++                assert_eq!(got, ("abc".into(), "preedit"), "{end:?}");
++            }
++            // A commit is an input as before
++            let got = compose_and_end(multiline, true, BlitzImeEvent::Commit("日".into()));
++            assert_eq!(got, ("日c".into(), "input"));
++        }
++    }
++
++    #[test]
++    fn a_commit_of_nothing_a_number_takes_only_deletes_the_selection() {
++        let mut font_ctx = FontContext::new();
++        let mut layout_ctx = LayoutContext::new();
++        let mut input = TextInputData::new(false);
++        input.is_number = true;
++        input.editor.set_text("123");
++        // At the caret: nothing
++        input.editor.driver(&mut font_ctx, &mut layout_ctx).select_byte_range(3, 3);
++        let event = input.apply_ime_event(&mut font_ctx, &mut layout_ctx, BlitzImeEvent::Commit("abc".into()));
++        assert!(!matches!(event, Some(GeneratedTextInputEvent::Input)));
++        assert_eq!(input.editor.raw_text(), "123");
++        let event = input.apply_ime_event(&mut font_ctx, &mut layout_ctx, BlitzImeEvent::Commit("x4\n".into()));
++        assert!(matches!(event, Some(GeneratedTextInputEvent::Input)));
++        assert_eq!(input.editor.raw_text(), "1234");
++        // Over a selection: the selection deleted, an `input` (Chromium)
++        input.editor.driver(&mut font_ctx, &mut layout_ctx).select_byte_range(0, 4);
++        let event = input.apply_ime_event(&mut font_ctx, &mut layout_ctx, BlitzImeEvent::Commit("abc".into()));
++        assert!(matches!(event, Some(GeneratedTextInputEvent::Input)));
++        assert_eq!(input.editor.raw_text(), "");
++    }
++
+     #[test]
+     fn ime_commit_without_preedit() {
+         let mut input = TextInputData::new(false);
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 0b8dd522..93818eb4 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -133,4 +133,5 @@ mod clip_path_hit;
+ mod focus_rendered_inert;
+ mod viewport_scrollbars;
+ mod button_fit_content;
++mod text_paste;
+ mod text_undo;
+diff --git a/tests/blitz-tests/tests/text_paste.rs b/tests/blitz-tests/tests/text_paste.rs
+new file mode 100644
+index 00000000..7e10fcfa
+--- /dev/null
++++ b/tests/blitz-tests/tests/text_paste.rs
+@@ -0,0 +1,143 @@
++//! A paste into a text field (`UiEvent::Paste`): the line breaks and characters each type of
++//! field takes, as in Chromium; the caret scrolled into view; the accessibility tree updated.
++//! And a composition canceled over a selection, which is an `input` as in Chromium.
++
++use blitz_dom::NodeId;
++use blitz_test_harness::Harness;
++use blitz_traits::events::{BlitzImeEvent, UiEvent};
++
++const TYPES: [&str; 7] = ["text", "search", "password", "email", "tel", "url", "number"];
++
++fn html() -> String {
++    let fields: String = TYPES
++        .iter()
++        .map(|t| format!(r#"<input id="{t}" type="{t}" style="display:block; width:200px">"#))
++        .collect();
++    format!(
++        r#"<html><body style="margin:0">{fields}<input id="untyped" style="display:block; width:200px"><textarea id="ta" style="display:block; width:200px"></textarea></body></html>"#
++    )
++}
++
++fn focus(harness: &mut Harness, selector: &str) -> NodeId {
++    let node = harness.node(selector);
++    harness.base_mut().set_focus_to(node);
++    node
++}
++
++fn text(harness: &Harness, node: NodeId) -> String {
++    let doc = harness.base();
++    let input = doc.get_node(node).unwrap().element_data().unwrap();
++    input.text_input_data().unwrap().editor.raw_text().to_string()
++}
++
++/// Paste `pasted` into the empty field `selector`: its DOM events and its text after.
++fn paste(harness: &mut Harness, selector: &str, pasted: &str) -> (Vec<String>, String) {
++    let node = focus(harness, selector);
++    let events = harness.dispatch_recorded([UiEvent::Paste(pasted.into())]);
++    (events, text(harness, node))
++}
++
++#[test]
++fn a_one_line_field_takes_a_line_break_as_a_space() {
++    for (pasted, one_line, textarea) in [
++        ("a\nb", "a b", "a\nb"),
++        ("a\rb", "a b", "a\nb"),
++        ("a\r\nb", "a b", "a\nb"),
++        ("\n a \n", "  a ", "\n a \n"),
++        ("a\r\n", "a", "a\n"),
++    ] {
++        for t in TYPES.iter().filter(|t| **t != "number").chain(&["untyped"]) {
++            let mut harness = Harness::from_html(&html());
++            let got = paste(&mut harness, &format!("#{t}"), pasted);
++            assert_eq!(got, (vec!["input".to_string()], one_line.to_string()), "{t} {pasted:?}");
++        }
++        let mut harness = Harness::from_html(&html());
++        let got = paste(&mut harness, "#ta", pasted);
++        assert_eq!(got, (vec!["input".to_string()], textarea.to_string()), "textarea {pasted:?}");
++    }
++}
++
++#[test]
++fn a_number_field_takes_only_the_characters_of_a_number() {
++    for (pasted, value) in [("12abc", "12"), ("1 2", "12"), ("-1.5e3", "-1.5e3"), ("1,5", "15"), ("1\r\n2", "12")] {
++        let mut harness = Harness::from_html(&html());
++        let got = paste(&mut harness, "#number", pasted);
++        assert_eq!(got, (vec!["input".to_string()], value.to_string()), "{pasted:?}");
++    }
++    // Nothing it takes: no edit, no `input`; over a selection the selection deleted (Chromium)
++    for pasted in ["abc", "\n"] {
++        let mut harness = Harness::from_html(&html());
++        let got = paste(&mut harness, "#number", pasted);
++        assert_eq!(got, (vec![], String::new()), "{pasted:?}");
++        let node = harness.node("#number");
++        harness.dispatch(UiEvent::Paste("123".into()));
++        harness.base_mut().with_text_input(node, |mut driver| driver.select_byte_range(0, 2));
++        let events = harness.dispatch_recorded([UiEvent::Paste(pasted.into())]);
++        assert_eq!((events, text(&harness, node)), (vec!["input".to_string()], "3".to_string()), "{pasted:?}");
++    }
++    // Typing too
++    let mut harness = Harness::from_html(&html());
++    let node = focus(&mut harness, "#number");
++    harness.type_text("1a 2");
++    assert_eq!(text(&harness, node), "12");
++}
++
++#[test]
++fn a_long_paste_scrolls_the_caret_into_view() {
++    let mut harness = Harness::from_html(&html());
++    let node = focus(&mut harness, "#text");
++    harness.dispatch(UiEvent::Paste("x".repeat(400)));
++    harness.pump();
++    let doc = harness.base();
++    let n = doc.get_node(node).unwrap();
++    let (width, height) = (n.final_layout().content_box_width(), n.final_layout().content_box_height());
++    let input = n.element_data().unwrap().text_input_data().unwrap();
++    let max = input.max_scroll_offset(width, height);
++    // The caret is at the end of the text: the field is scrolled about as far as it goes (the
++    // caret's width short of the end)
++    assert!(max > 1000.0, "the text is wider than the field: {max}");
++    assert!((max - input.scroll_offset).abs() < 2.0, "scrolled {} of {max}", input.scroll_offset);
++}
++
++#[test]
++fn a_paste_updates_the_accessible_value() {
++    let mut harness = Harness::from_html(&html());
++    let node = focus(&mut harness, "#text");
++    let _ = harness.base_mut().accessibility_update();
++    harness.dispatch(UiEvent::Paste("a\nb".into()));
++    let update = harness.base_mut().accessibility_update().expect("an update after the paste");
++    let field = update.nodes.iter().find(|(id, _)| id.0 == node.as_u64()).map(|(_, n)| n.clone());
++    let field = field.expect("the field is in the update");
++    assert_eq!(field.value(), Some("a b"));
++}
++
++/// Over the selection of "ab" in "abc", a preedit of 日 and then `end`: the DOM events of the
++/// end and the text after it.
++fn cancel(harness: &mut Harness, selector: &str, select: bool, end: BlitzImeEvent) -> (Vec<String>, String) {
++    let node = focus(harness, selector);
++    harness.dispatch(UiEvent::Paste("abc".into()));
++    harness.base_mut().with_text_input(node, |mut driver| {
++        if select {
++            driver.select_byte_range(0, 2)
++        } else {
++            driver.select_byte_range(3, 3)
++        }
++    });
++    harness.dispatch(UiEvent::Ime(BlitzImeEvent::Preedit("日".into(), Some((3, 3)))));
++    let events = harness.dispatch_recorded([UiEvent::Ime(end)]);
++    (events.into_iter().filter(|e| e == "input").collect(), text(harness, node))
++}
++
++#[test]
++fn a_composition_canceled_over_a_selection_sends_input() {
++    for selector in ["#text", "#ta"] {
++        for end in [BlitzImeEvent::Preedit(String::new(), None), BlitzImeEvent::Disabled] {
++            let mut harness = Harness::from_html(&html());
++            let got = cancel(&mut harness, selector, true, end.clone());
++            assert_eq!(got, (vec!["input".to_string()], "c".to_string()), "{selector} {end:?}");
++            let mut harness = Harness::from_html(&html());
++            let got = cancel(&mut harness, selector, false, end.clone());
++            assert_eq!(got, (vec![], "abc".to_string()), "{selector} {end:?}");
++        }
++    }
++}

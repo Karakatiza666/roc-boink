@@ -314,6 +314,7 @@ A Blitz window does not do everything a browser does with keys. These do not wor
 - Of the constraints of a form, Blitz checks only `required` on a text field, a `textarea`, a checkbox and a radio button: not `pattern`, `min`, `max`, `step`, `minlength`, `maxlength`, the format of an `email` or `url` field, nor `required` on a `select` or a file input.
 - A positive `tabindex` does not change the Tab order: Tab follows the document.
 - The Menu key does nothing.
+- A number field takes only the characters of a number (0 to 9, `.`, `e`, `E`, `+`, `-`), but its value is the text it shows: a browser gives `3` for `+3` and an empty value for `..`.
 - Escape does not clear a search field, and Shift+Insert (paste), Ctrl+Delete, PageUp and PageDown in a `textarea` and the arrow keys in a number field do nothing. There is no paste by the middle mouse button or from a context menu.
 - `details` sends no `toggle` event.
 

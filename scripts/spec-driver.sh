@@ -542,6 +542,11 @@ if [ $mutant = 1 ]; then
 		kill_mutant tests/parity/specs/submit_required.scm 'field("req-name", [attr("required", "")])' 'field("req-name", [])' "a field that is not required" '^fail 3 expect-focused css "#req-name" ' "at the focus of the empty required field" || exit 1
 		kill_mutant tests/parity/specs/submit_required.scm 'form("nov", [attr("novalidate", "")]' 'form("nov", []' "a form without novalidate" '^fail 31 expect-text css "#log" ' "at novalidate" || exit 1
 		kill_mutant tests/parity/specs/submit_required.scm 'button("fnv-skip", [attr("formnovalidate", "")])' 'button("fnv-skip", [])' "a button without formnovalidate" '^fail 38 expect-text css "#log" ' "at formnovalidate" || exit 1
+		# PS1: what a field takes of a paste follows its type (Blitz patch 0059). The number
+		# field without its type (a text field: a line break is a space) and the textarea made an
+		# input of no text type each fail the spec where that field is.
+		kill_mutant tests/blitz/m3/paste.scm 'typed = if tag == "input" [attr("type", id)] else []' 'typed = if tag == "input" and id != "number" [attr("type", id)] else []' "a number field without its type" '^fail 73 expect-value css "#number" "12" ' "at the first paste into the number field" || exit 1
+		kill_mutant tests/blitz/m3/paste.scm 'field("textarea", "ta",' 'field("input", "ta",' "an input in place of the textarea" '^fail 63 expect-value css "#ta" ' "at the first paste into the textarea" || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`
