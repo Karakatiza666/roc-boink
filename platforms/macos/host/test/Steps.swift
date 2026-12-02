@@ -145,7 +145,7 @@ final class StepRun {
     static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue"]
     static let maxFires = 10_000
     /// The Mac-only steps, which print their own lines and no `=` line.
-    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(["undoprobe", "tabprobe", "tabpass"])
+    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
 
     let host: Host
     let out = Transcript()

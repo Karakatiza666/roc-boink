@@ -22,6 +22,9 @@
 #              recorded when there is none (scripts/macos.sh ax); APP `all`: every example
 #   shot APP   (apps job, reported) screenshots, light and dark, in the shots-OS artifact; APP `all` (the same line also feeds the releases job, below)
 #   window APP (apps job) resize and close, gated; the key view loop and full screen, reported
+#   tab APP    (apps job) the Tab order from launch, after a change of the page, plain and with full keyboard
+#              access: tests/macos/tab-<APP less _tpl>.steps against .out (scripts/macos.sh tab); todos_tpl, gallery_tpl
+#   tab-mutant APP  (apps job) the host without its key view loop: the Tab order must fail
 #   keys APP   (apps job, reported) probes of undo and of the key view loop: tests/macos/keys-<APP less _tpl>.steps
 #              (scripts/macos.sh keys APP); todos_tpl, gallery_tpl
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl

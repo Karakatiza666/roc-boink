@@ -83,6 +83,10 @@
 #                                      after the start and after tests/macos/keyloop-NAME.steps when
 #                                      there is one, with Full Keyboard Access off and on
 #                                      (-AppleKeyboardUIMode 0 and 2), then `fullscreen`
+#   scripts/macos.sh tab APP           the Tab order (gated): tests/macos/tab-NAME.steps, its `taborder` lines
+#                                      against tests/macos/tab-NAME.out, and in a GitHub job with full
+#                                      keyboard access (AppleKeyboardUIMode 3) against tab-NAME-keyboard.out
+#   scripts/macos.sh tab-mutant APP    the mutant of `tab`: the host without its key view loop lines must fail it
 #   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
 #                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out, then
 #                                      tests/macos/tabs-NAME.steps (`tabprobe`, test/TabProbe.swift) in two
@@ -471,32 +475,32 @@ edit() { # app
 }
 
 # The mutant of `edit`: the test host without the Edit menu must fail the edit steps.
-edit_mutant() { # app
-	local app=$1 name=${1%_tpl} m=$ROOT/$OUT/mutant lib=$ROOT/$TARGET/libhost.a exe=$ROOT/$OUT/$1.no-edit-menu
-	local line='menu.addItem(editMenuItem())' f dup code=0
-	[ -f "tests/macos/edit-$name.steps" ] || { echo "macos: no tests/macos/edit-$name.steps" >&2; return 1; }
+# mutant_exe APP FILE TEXT COUNT EXE: APP linked into EXE with the test host whose host/FILE has its
+# COUNT lines that hold TEXT taken out (a mutant of a gated check); libhost.a is put back.
+mutant_exe() {
+	local app=$1 file=$2 line=$3 count=$4 exe=$5 m=$ROOT/$OUT/mutant lib=$ROOT/$TARGET/libhost.a f dup code=0
 	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
-	[ "$(grep -cF "$line" "$PF/host/App.swift")" = 1 ] || { echo "macos: FAIL edit-mutant: App.swift has no one line '$line' to take out"; return 1; }
+	[ "$(grep -cF "$line" "$PF/host/$file")" = "$count" ] || { echo "macos: FAIL mutant: $file has not $count lines '$line' to take out"; return 1; }
 	rm -rf "${m:?}"
 	mkdir -p "$m/src/test" "$m/obj" "$m/members"
 	cp "$PF"/host/*.swift "$m/src/"
 	cp "$PF"/host/test/*.swift "$m/src/test/"
-	grep -vF "$line" "$PF/host/App.swift" > "$m/src/App.swift"
-	echo "macos: edit-mutant: swiftc of the test host without the Edit menu"
+	grep -vF "$line" "$PF/host/$file" > "$m/src/$file"
+	echo "macos: mutant: swiftc of the test host without the lines '$line' of $file"
 	(cd "$m/obj" && swiftc -c -O "${SWIFT_FLAGS[@]}" -D BOINK_TEST "$m"/src/*.swift "$m"/src/test/*.swift)
 	# The members of libhost.a (the host's objects and the engine's), the host's replaced.
 	dup=$(ar -t "$lib" | sort | uniq -d)
-	[ -z "$dup" ] || { echo "macos: FAIL edit-mutant: libhost.a has members of one name: $dup"; return 1; }
+	[ -z "$dup" ] || { echo "macos: FAIL mutant: libhost.a has members of one name: $dup"; return 1; }
 	(cd "$m/members" && ar -x "$lib")
 	rm -f "${m:?}"/members/__.SYMDEF*
 	# The Zig archive's members carry no file mode: ar extracts them with no permission at all.
 	chmod u+rw "$m"/members/*
 	for f in "$m"/obj/*.o; do
-		[ -f "$m/members/$(basename "$f")" ] || { echo "macos: FAIL edit-mutant: $(basename "$f") is not a member of libhost.a"; return 1; }
+		[ -f "$m/members/$(basename "$f")" ] || { echo "macos: FAIL mutant: $(basename "$f") is not a member of libhost.a"; return 1; }
 		cp "$f" "$m/members/"
 	done
 	libtool -static -o "$m/libhost.a" "$m"/members/*
-	echo "macos: edit-mutant: $m/libhost.a ($(ls "$m"/members | wc -l | tr -d ' ') members)"
+	echo "macos: mutant: $m/libhost.a ($(ls "$m"/members | wc -l | tr -d ' ') members)"
 	# APP linked with the mutant: libhost.a is swapped for the build and put back (also on an exit).
 	cp "$lib" "$m/libhost.orig.a"
 	trap 'cp "'"$m"'/libhost.orig.a" "'"$lib"'"' EXIT
@@ -505,8 +509,14 @@ edit_mutant() { # app
 	ROC=$ROC zig-out/bin/boink build --no-cache --output="$exe" "examples/macos/$app/app.roc" || code=$?
 	cp "$m/libhost.orig.a" "$lib"
 	trap - EXIT
-	cmp -s "$lib" "$m/libhost.orig.a" || { echo "macos: FAIL edit-mutant: libhost.a was not put back"; return 1; }
-	[ "$code" -eq 0 ] && [ -x "$exe" ] || { echo "macos: FAIL edit-mutant: the mutant did not build (exit $code)"; return 1; }
+	cmp -s "$lib" "$m/libhost.orig.a" || { echo "macos: FAIL mutant: libhost.a was not put back"; return 1; }
+	[ "$code" -eq 0 ] && [ -x "$exe" ] || { echo "macos: FAIL mutant: the mutant did not build (exit $code)"; return 1; }
+}
+
+edit_mutant() { # app
+	local app=$1 name=${1%_tpl} exe=$ROOT/$OUT/$1.no-edit-menu code=0
+	[ -f "tests/macos/edit-$name.steps" ] || { echo "macos: no tests/macos/edit-$name.steps" >&2; return 1; }
+	mutant_exe "$app" App.swift 'menu.addItem(editMenuItem())' 1 "$exe" || return 1
 	code=0
 	BOINK_EXE=$exe run_steps "$app" "$ROOT/tests/macos/edit-$name.steps" "$OUT/$app.mutant.out" || code=$?
 	show_err "$OUT/$app.mutant.err" "edit-mutant $app"
@@ -659,6 +669,55 @@ probe_run() { # app what steps args...
 }
 
 # AppleKeyboardUIMode of the user as it was (empty: not set), read back.
+# Tab order (gated): tests/macos/tab-NAME.steps, its `taborder` lines against tests/macos/tab-NAME.out,
+# then in a GitHub job with the user's AppleKeyboardUIMode 3 against tab-NAME-keyboard.out (read
+# back in the lines, put back after). EXE: a mutant's program instead of the app's.
+tab() { # app [exe]
+	local app=$1 name=${1%_tpl} exe=${2:-} mode out golden code had= now= bad=0
+	[ -f "tests/macos/tab-$name.steps" ] || { echo "macos: FAIL tab $app: no tests/macos/tab-$name.steps"; return 1; }
+	for mode in plain keyboard; do
+		golden=tests/macos/tab-$name.out
+		if [ $mode = keyboard ]; then
+			[ "${GITHUB_ACTIONS:-}" = true ] || { echo "macos: tab $app: no job: the user's AppleKeyboardUIMode is left alone, the keyboard round is not run"; break; }
+			golden=tests/macos/tab-$name-keyboard.out
+			had=$(defaults read -g AppleKeyboardUIMode 2> /dev/null) || had=
+			# shellcheck disable=SC2064
+			trap "keyboard_back '$had'" EXIT
+			defaults write -g AppleKeyboardUIMode -int 3 || bad=1
+			now=set
+		fi
+		code=0
+		out=$OUT/$app.tab-$mode.out
+		BOINK_EXE=${exe:-${BOINK_EXE:-$ROOT/$OUT/$app}} STEPS_LIMIT=60 run_steps "$app" "$ROOT/tests/macos/tab-$name.steps" "$out" || code=$?
+		show_err "${out%.out}.err" "tab $app $mode"
+		grep '^taborder' "$out" > "${out%.out}.order.out" || true
+		if [ "$code" -eq 0 ] && diff -u "$golden" "${out%.out}.order.out"; then
+			echo "macos: tab $app $mode: pass (the Tab order equals $golden)"
+		else
+			echo "macos: FAIL tab $app $mode: exit $code, or the Tab order differs from $golden"
+			bad=1
+		fi
+	done
+	if [ -n "$now" ]; then
+		trap - EXIT
+		keyboard_back "$had" || bad=1
+	fi
+	return $bad
+}
+
+# The mutant of `tab`: the test host without the key view loop's two lines of Host.swift must fail it.
+tab_mutant() { # app
+	local app=$1 exe=$ROOT/$OUT/$1.no-key-view-loop
+	mutant_exe "$app" Host.swift '// key view loop (tab-mutant)' 2 "$exe" || return 1
+	if tab "$app" "$exe" > "$OUT/$app.tab-mutant.log" 2>&1; then
+		sed 's/^/  /' "$OUT/$app.tab-mutant.log" | tail -20
+		echo "macos: FAIL tab-mutant $app: the Tab order passed without the key view loop"
+		return 1
+	fi
+	grep -q '^macos: FAIL tab .* differs' "$OUT/$app.tab-mutant.log" || { sed 's/^/  /' "$OUT/$app.tab-mutant.log" | tail -20; echo "macos: FAIL tab-mutant $app: it failed, but not at the Tab order"; return 1; }
+	echo "macos: tab-mutant $app: killed ($(grep -m1 '^macos: FAIL tab' "$OUT/$app.tab-mutant.log"))"
+}
+
 keyboard_back() { # value
 	local now
 	if [ -n "$1" ]; then defaults write -g AppleKeyboardUIMode -int "$1"; else defaults delete -g AppleKeyboardUIMode; fi
@@ -720,11 +779,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax | gated/window) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/ax | gated/window | gated/tab | gated/tab-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/tab | report/tab-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -857,6 +916,8 @@ edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; 
 edit-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit-mutant APP" >&2; exit 2; }; edit_mutant "$2" ;;
 ax) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax APP" >&2; exit 2; }; ax "$2" ;;
 shot) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh shot APP" >&2; exit 2; }; shot "$2" ;;
+tab) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab APP" >&2; exit 2; }; tab "$2" ;;
+tab-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab-mutant APP" >&2; exit 2; }; tab_mutant "$2" ;;
 keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
 window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;
