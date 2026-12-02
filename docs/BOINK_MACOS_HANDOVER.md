@@ -103,7 +103,7 @@ The workflow `.github/workflows/macos.yml` runs on a push to `macos-ci` or `maco
 | `host` | `host` | `libhost.a` (cached on the hash of its inputs), `counter_tpl` linked, the symbol check |
 | `apps` | `app NAME` | the test host, the app built and run on `tests/macos/NAME.steps`, the transcript diffed with `NAME.out` |
 | `specs` | `spec APP NAME` | the app built, `APP/specs/NAME.scm` run in the spec mode, the verdict diffed with `NAME.verdict` |
-| `bundles` | `bundle APP` | `NAME.app` made and file-checked, its specs run on the bundle's executable |
+| `specs` (its bundles step) | `bundle APP` | `NAME.app` made and file-checked, its specs run on the bundle's executable |
 | `lives` | `live APP` | real HTTP to a `python3 -m http.server` on 127.0.0.1 (never the internet) |
 | `timings` | `timings` | timed launches of the bench apps, and their specs three times, on the release and the test host |
 
