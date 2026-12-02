@@ -4051,6 +4051,8 @@ pub const Gen = struct {
             const k = g.resolve(u.name) orelse continue;
             const rep = try g.readOf(u.name, k, hoist, h);
             try b.copy(g.a, c.buf, last, u.start, c.mapped);
+            // A record pun `{ zz: 1, q }` names the field too: `{ zz: 1, q: <read> }` (PN1).
+            if (isPun(c, u.start)) try b.f(g.a, "{s}: ", .{u.name});
             // The read maps to the name it stands for.
             if (c.mapped) try b.runs.append(g.a, .{ .at = @intCast(b.text.items.len), .src = u.start, .len = @intCast(@min(rep.len, u.name.len)) });
             try b.s(g.a, rep);
@@ -4058,6 +4060,34 @@ pub const Gen = struct {
         }
         try b.copy(g.a, c.buf, last, c.end, c.mapped);
         return b;
+    }
+
+    /// The name at `at` is a record pun: a field of a record literal (`{` or `,` before it,
+    /// `}` or `,` after it, and `{` the bracket around it), which names a field and its value.
+    /// `{ q }` with no comma is a block that gives `q`, not a pun.
+    fn isPun(c: Code, at: u32) bool {
+        const i = for (c.toks, 0..) |t, k| {
+            if (t.start == at) break k;
+        } else return false;
+        if (i == 0 or i + 1 >= c.toks.len) return false;
+        const before = c.toks[i - 1].kind;
+        const after = c.toks[i + 1].kind;
+        if (!(before == .lbrace or before == .comma) or !(after == .rbrace or after == .comma)) return false;
+        if (before == .lbrace and after == .rbrace) return false;
+        var depth: usize = 0;
+        var k = i;
+        while (k > 0) {
+            k -= 1;
+            switch (c.toks[k].kind) {
+                .rparen, .rbrack, .rbrace => depth += 1,
+                .lparen, .lbrack, .lbrace => {
+                    if (depth == 0) return c.toks[k].kind == .lbrace;
+                    depth -= 1;
+                },
+                else => {},
+            }
+        }
+        return false;
     }
 
     fn usesIn(luses: []const lex.Use, c: Code, name: []const u8) bool {

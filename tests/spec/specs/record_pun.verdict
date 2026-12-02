@@ -1,0 +1,12 @@
+test "record pun: a pun in a handler write names the field and its value"
+ok 1 expect-text css ".t1" "d"
+ok 2 click css ".w1"
+ok 3 expect-law
+ok 4 expect-text css ".t1" "d?"
+ok 5 click css ".w2"
+ok 6 expect-law
+ok 7 expect-text css ".t2" "sbsa"
+ok 8 click css ".w3"
+ok 9 expect-law
+ok 10 expect-text css ".t3" "n1d?d?"
+passed 10 of 10

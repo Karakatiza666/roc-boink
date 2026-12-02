@@ -1,0 +1,33 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/record_pun.scm (PN1): a record pun of a template name on the
+# right side of a handler write names the field and its value (`{ zz: 1.U64, q }` is
+# `{ zz: 1.U64, q: q }`), for a snippet parameter, a field and an item.
+Sub : { a : Str, b : Str }
+
+Row : { id : Str, name : Str }
+
+Model : { draft : Str, sub : Sub, rows : List(Row), log : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { draft: "d", sub: { a: "sa", b: "sb" }, rows: [{ id: "r1", name: "n1" }], log: "" }
+</script>
+
+{#snippet edit(q)}
+	<button class="w1" onclick={|_| q = ({ zz: 1.U64, q }).q.concat("?")}>w</button>
+{/snippet}
+
+<main>
+	<!-- A snippet parameter that is a path, in a pun on the right side of its own write. -->
+	{@render edit(draft)}
+	<p class="t1">{draft}</p>
+	<!-- Fields in puns, the second one first in its record. -->
+	<button class="w2" onclick={|_| log = ({ draft, sub }).sub.b.concat(({ sub, zz: 2.U64 }).sub.a)}>w</button>
+	<p class="t2">{log}</p>
+	<!-- An item in a pun, on the right side of a write of the item; a one-field pun (`{ draft, }`)
+	     and a block (`{ draft }`, no comma), which gives the value. -->
+	<ul>{#each rows as r (r.id)}<li><button class="w3" onclick={|_| r.name = ({ zz: 3.U64, r }).r.name.concat(({ draft, }).draft).concat({ draft })}>w</button><b class="t3">{r.name}</b></li>{/each}</ul>
+</main>
