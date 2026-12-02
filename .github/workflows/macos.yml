@@ -1,13 +1,16 @@
 # macOS work on GitHub runners (docs/BOINK_MACOS_HANDOVER.md 1.3a). Runs only on a push to
 # macos-ci or macos-ci-* (one branch per step), never on master, tags or pull requests. ci/macos-jobs lists the jobs.
 # A commit message with [skip mac] skips the run; a docs-only push does not start it.
-# At most 5 macOS runners at once (GitHub's macOS arm64 capacity), in waves chained by needs:
-#   wave 1: host, engine, typecheck, check, lives (lives caches the test host for wave 2)
-#   wave 2: apps, specs (with the bundles), timings, releases, safari
-#   wave 3: outside, probe, release-sdk, axprobe, keysprobe
-#   wave 4: release-sdk-clt26 (macos-26, the archive of release-sdk)
-# A job whose needs are all skipped starts at once, so a list of wave 3 jobs alone has no waves.
-# A `os macos-26` line adds one runner to each of apps, specs and releases in wave 2 (peak 8).
+# At most 3 macOS runners at once, in waves chained by needs (each job of a wave needs the wave
+# before it, and runs even when a job there failed):
+#   wave 1: host, engine, typecheck
+#   wave 2: check, lives, safari (lives caches the test host for wave 3)
+#   wave 3: apps, specs (with the bundles), timings
+#   wave 4: releases, outside, axprobe
+#   wave 5: keysprobe, release-sdk, probe
+#   wave 6: release-sdk-clt26 (macos-26, the archive of release-sdk)
+# A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
+# A `os macos-26` line adds one runner to each of apps and specs in wave 3 (5) and to releases in wave 4 (4).
 name: macos
 on:
   push:
@@ -118,8 +121,8 @@ jobs:
           retention-days: 7
 
   check:
-    needs: select
-    if: needs.select.outputs.check == 'true'
+    needs: [select, host, engine, typecheck]
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.check == 'true' }}
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -209,7 +212,7 @@ jobs:
   # tests/macos/<name less _tpl>.steps, its transcript diffed against the Linux test host's
   # golden. The transcripts and one screenshot per app are artifacts (not compared).
   apps:
-    needs: [select, host, engine, typecheck, check, lives]
+    needs: [select, host, engine, typecheck, check, lives, safari]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.apps != '[]' || needs.select.outputs.checks != '[]') }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -294,7 +297,7 @@ jobs:
   # lines by the Roc emitter (tests/spec/emit.roc, host macos) and run in the spec mode of the
   # test host; its verdict lines must equal the .verdict golden of the Linux test host.
   specs:
-    needs: [select, host, engine, typecheck, check, lives]
+    needs: [select, host, engine, typecheck, check, lives, safari]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.specs != '[]' || needs.select.outputs.bundles != '[]') }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -375,7 +378,7 @@ jobs:
   # then the two bench specs three times each on the test build (the counters on, the
   # convention check's time apart). Times are noted, not judged; one job, so they compare.
   timings:
-    needs: [select, host, engine, typecheck, check, lives]
+    needs: [select, host, engine, typecheck, check, lives, safari]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.timings == 'true') }}
     runs-on: macos-15
     timeout-minutes: 15
@@ -428,8 +431,8 @@ jobs:
   # on the runner's 127.0.0.1 (never the internet): scripts/macos.sh live. The dumps of the tree
   # are checked for the status badge, the size line, the body, the ping and a refused connection.
   lives:
-    needs: select
-    if: needs.select.outputs.lives != '[]'
+    needs: [select, host, engine, typecheck]
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.lives != '[]' }}
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -482,7 +485,7 @@ jobs:
   # and the last steps read their outcomes (scripts/macos-outcomes.sh; a timeout is a failure). What they saw is
   # in the job summary. The artifact holds logs and screenshots only.
   releases:
-    needs: [select, host, engine, typecheck, check, lives]
+    needs: [select, apps, specs, timings]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.releases != '[]' || needs.select.outputs.shots != '[]') }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -631,7 +634,7 @@ jobs:
   # sizes, hashes and manifest-macos.json are uploaded; the archive only with the line
   # `release-sdk-upload` (artifact `release-macos`).
   release-sdk:
-    needs: [select, apps, specs, timings, releases, safari]
+    needs: [select, releases, outside, axprobe]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_sdk == 'true') }}
     runs-on: macos-15
     timeout-minutes: 15
@@ -748,7 +751,7 @@ jobs:
   # The accessibility tree of a release app as another process sees it, with Calculator as the control
   # (scripts/macos-release.sh axprobe). The build gates; what the probe saw is a report.
   axprobe:
-    needs: [select, apps, specs, timings, releases, safari]
+    needs: [select, apps, specs, timings]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.axprobe == 'true') }}
     runs-on: macos-15
     timeout-minutes: 30
@@ -800,7 +803,7 @@ jobs:
   # (scripts/macos-release.sh keysprobe). The build, undo and redo gate (the only check of undo and redo:
   # the in-process edit steps cannot show them); the Tabs are a report.
   keysprobe:
-    needs: [select, apps, specs, timings, releases, safari]
+    needs: [select, releases, outside, axprobe]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.keysprobe == 'true') }}
     runs-on: macos-15
     timeout-minutes: 30
@@ -849,7 +852,7 @@ jobs:
   # T4f (plan M5): the fiber probe. platforms/dvui/host/fiber.zig (aarch64 switch) under a
   # running NSApplication: an NSTimer's callbacks resume one task at a time, 100 tasks.
   probe:
-    needs: [select, apps, specs, timings, releases, safari]
+    needs: [select, releases, outside, axprobe]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.probe == 'true') }}
     runs-on: macos-15
     timeout-minutes: 10
@@ -884,7 +887,7 @@ jobs:
   # only and never shipped. `stage` copies a stand-in of the SDK from the checkout, not the archive of
   # scripts/package-macos.sh (release-sdk builds from that); the differences are listed in the summary.
   outside:
-    needs: [select, apps, specs, timings, releases, safari]
+    needs: [select, apps, specs, timings]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.outside == 'true') }}
     runs-on: macos-15
     timeout-minutes: 15
@@ -1000,7 +1003,7 @@ jobs:
   # (WebAssembly.Suspending and WebAssembly.promising) is on with no flag. The driver's start and both
   # verdicts gate the job; JSPI off or absent is printed (the fallback path's verdicts gate).
   safari:
-    needs: [select, host, engine, typecheck, check, lives]
+    needs: [select, host, engine, typecheck]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.safari == 'true') }}
     runs-on: macos-15
     timeout-minutes: 15
