@@ -1,0 +1,30 @@
+test "names"
+ok 1 expect-count role textbox "Name" 1
+ok 2 expect-count role textbox "Note" 1
+ok 3 expect-value role slider "Left gain" "40"
+ok 4 expect-value role combobox "Fruit" "Apple"
+ok 5 expect-value role radiogroup "Size" "Small"
+ok 6 expect-attr css "text-field" "placeholder" "Ada Lovelace"
+ok 7 expect-absent role textbox "Ada Lovelace"
+ok 8 expect-absent label "Ada Lovelace"
+ok 9 expect-absent label "Apple"
+ok 10 fill label "Name" "Grace"
+ok 11 expect-value role textbox "Name" "Grace"
+ok 12 fill label "Note" "Hopper"
+ok 13 expect-value role textbox "Note" "Hopper"
+ok 14 select-option label "Fruit" "Cherry"
+ok 15 expect-value role combobox "Fruit" "Cherry"
+ok 16 select-option label "Size" "Large"
+ok 17 expect-value role radiogroup "Size" "Large"
+ok 18 expect-value label "Left gain" "40"
+ok 19 click role button "Right"
+ok 20 expect-absent role slider "Left gain"
+ok 21 expect-value role slider "Right gain" "40"
+ok 22 expect-value label "Right gain" "40"
+ok 23 click role button "No channel"
+ok 24 expect-absent role slider "Right gain"
+ok 25 expect-absent label "Right gain"
+ok 26 expect-absent label ""
+ok 27 expect-count role slider "" 1
+ok 28 expect-law
+passed 28 of 28

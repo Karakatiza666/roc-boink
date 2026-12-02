@@ -26,7 +26,7 @@ marks = |level| [
 <vstack>
 	<overlay horizontal={Center} vertical={Top} padding={All(8)}>
 		<surface
-			label="Plot"
+			aria-label="Plot"
 			scene={marks(level)}
 			space={if fit Fit({ width: 100, height: 40 }) else Points}
 			background={Adaptive({ light: 0xffffff, dark: 0x000000 })}
@@ -41,6 +41,6 @@ marks = |level| [
 		/>
 		<text>{heard}</text>
 	</overlay>
-	<surface label="Static" scene={[]} pacing="on-demand" space="points" trail="none" />
+	<surface aria-label="Static" scene={[]} pacing="on-demand" space="points" trail="none" />
 	<button onclick={|_| resets = resets + 1}>clear</button>
 </vstack>

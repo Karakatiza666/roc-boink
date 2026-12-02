@@ -1,0 +1,9 @@
+<script lang="roc">
+# AX4: the accessible name of a surface is `aria-label`; `label` is a boink error.
+Model : { count : I64 }
+</script>
+
+<vstack>
+	<surface label="Plot" scene={[]} />
+	<text>{count}</text>
+</vstack>

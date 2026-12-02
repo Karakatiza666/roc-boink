@@ -1,0 +1,9 @@
+<script lang="roc">
+# AX4: the accessible name of an asset image is `aria-label`; `label` is a boink error.
+Model : { count : I64 }
+</script>
+
+<vstack>
+	<asset-image asset="logo.png" label="Logo" />
+	<text>{count}</text>
+</vstack>

@@ -1018,6 +1018,23 @@ const Sink = struct {
         return attrOf(n, "title") orelse attrOf(n, "placeholder") orelse "";
     }
 
+    /// The `aria-label` of `n`; an empty one is none (Views.swift `accessibleName`).
+    fn ariaLabel(n: *const Node) ?[]const u8 {
+        const name = attrOf(n, "aria-label") orelse return null;
+        return if (name.len > 0) name else null;
+    }
+
+    /// The accessible name: the `aria-label`, else the text nodes, else the `title`. A
+    /// placeholder is not a name (Spec.swift `accessibleName`).
+    fn nameOf(s: *Sink, h: u32) []const u8 {
+        const n = s.node(h);
+        if (ariaLabel(n)) |name| return name;
+        var out: std.ArrayList(u8) = .empty;
+        s.textInto(h, &out);
+        if (out.items.len > 0) return out.items;
+        return attrOf(n, "title") orelse "";
+    }
+
     fn findAll(s: *Sink, h: u32, tag: []const u8, text: ?[]const u8, out: *std.ArrayList(u32)) void {
         const n = s.node(h);
         if (n.kind == ops.PROTO_ELEMENT and h != 0 and std.mem.eql(u8, n.name, tag) and
@@ -1537,11 +1554,11 @@ fn specMatch(s: *Sink, h: u32, l: Loc) bool {
         .css => return std.mem.eql(u8, n.name, l.arg),
         .role => {
             const tags = roleTags(l.name) orelse return false;
-            for (tags) |t| if (std.mem.eql(u8, n.name, t)) return l.arg.len == 0 or std.mem.eql(u8, s.textOf(h), l.arg);
+            for (tags) |t| if (std.mem.eql(u8, n.name, t)) return l.arg.len == 0 or std.mem.eql(u8, s.nameOf(h), l.arg);
             return false;
         },
         .label => {
-            const t = Sink.attrOf(n, "title") orelse Sink.attrOf(n, "placeholder") orelse return false;
+            const t = Sink.ariaLabel(n) orelse Sink.attrOf(n, "title") orelse return false;
             return std.mem.eql(u8, t, l.arg);
         },
         // The innermost element whose text is exactly the string.
