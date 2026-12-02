@@ -47,11 +47,15 @@ spec stopwatch_tpl reload
 spec host_calls_tpl host_calls
 spec file_inspector_tpl inspect
 spec effects_tpl effects
+spec names_tpl names
 timings
 edit todos_tpl
 edit-mutant todos_tpl
 ax all
 window todos_tpl
+tab todos_tpl
+tab gallery_tpl
+tab-mutant todos_tpl
 shot counter_tpl
 shot todos_tpl
 shot gallery_tpl
@@ -63,3 +67,6 @@ release about_tpl
 outside
 safari
 release-sdk
+release-sdk-upload
+release-sdk-clt26
+keysprobe
