@@ -4,12 +4,13 @@
 //! values. No IO thread ever touches Roc memory, and there is no async runtime.
 //!
 //! - `pool`: worker threads for one-shot jobs (HTTP requests, file operations, `run`,
-//!   open and notify, file dialogs), started on demand and joined at the end.
+//!   file dialogs), started on demand and joined at the end.
 //! - `http`: kind 1 over ureq + rustls; `ws`: kinds 20 to 28 over tungstenite, one
 //!   thread per connection; `files`, `procs`, `watch`: kinds 30 to 38 and 50 to 56;
 //!   `stdio`: kinds 10 and 11 (a stdin reader thread, a stdout and stderr writer
 //!   thread); `desktop`: the clipboard (kinds 40 and 41, and Blitz's copy and paste),
-//!   the file chooser (35), open and notify (45, 46).
+//!   the file chooser (35), open and notify (45, 46), whose tools are children on their own
+//!   (`detached`).
 //! - `Cancel`: the handle of one operation in flight. The task that waits for it cancels
 //!   it when its wait is canceled (or the task ends): the flag is set and the hook runs
 //!   (shut a socket down, kill a child's process group), so a blocked thread returns.
@@ -19,6 +20,9 @@
 //! connection threads to finish their closing handshakes and joins every thread.
 
 pub mod desktop;
+// The spec host starts no tool (`desktop.rs`).
+#[cfg(not(feature = "spec"))]
+pub mod detached;
 pub mod files;
 pub mod http;
 #[cfg(test)]

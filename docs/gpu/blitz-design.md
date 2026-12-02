@@ -932,7 +932,7 @@ real-host scripts on the sched apps, `search-ui.txt`, `run.sh`), `tests/blitz/ne
   Mozilla set, plus `BOINK_CA_FILE`), 10 and 11 (stdin reader, stdout/stderr writer thread in
   `--boink-run` and the window, R16), 16 (digests), 20 to 28 (tungstenite 0.30, one thread per
   connection, non-blocking after the handshake, `poll` on the socket and an eventfd), 30 to 38
-  (files, atomic write, watch), 35 (chooser), 40/41 (clipboard), 45/46 (xdg-open, notify-send),
+  (files, atomic write, watch), 35 (chooser), 40/41 (clipboard), 45/46 (xdg-open, notify-send: children on their own, OP3),
   50 to 56 (processes in their own group, SIGTERM then SIGKILL after 2 s, a pidfd to reap at
   once). Status 0 "milestone M4" answers are gone. R6/R7: a canceled wait cancels its operation;
   a task that ends in a wait (abandoned) cancels it too. R17: `tasks::shutdown` cancels the tasks,

@@ -9,15 +9,15 @@
 //!   `dismiss`), headless or not; else, in a window, rfd's dialog (the xdg desktop portal,
 //!   zenity as rfd's fallback) on a thread of its own, so the main thread never blocks in
 //!   a modal call. Headless without `BOINK_CHOOSER`: status 6.
-//! - **Open and notify** (45, 46): `xdg-open TARGET` and `notify-send -- TITLE BODY` as
-//!   children (`procs::run`: a cancel kills them); the answer has the exit code. No shell: each
-//!   text is one argument. And no text is an option (OP2): notify-send takes `--` (GOption);
-//!   xdg-open takes none, so a target with a leading `-` starts nothing (status 6). The target's
-//!   scheme is not checked: the app's code chose it.
-//! - **Links** (`open_link`): the URL of a clicked link that `links.rs` lets through, with
-//!   xdg-open, only in a window. The child is on its own: xdg-open may become the browser and
-//!   run on (xdg-open(1), "Exit Codes"), so it keeps no pipe, holds no pool thread and outlives
-//!   the app.
+//! - **Open and notify** (45, 46): `xdg-open TARGET` and `notify-send -- TITLE BODY`, each a
+//!   child on its own (`detached.rs`): no cancel, leave or quit ends it, it holds no pool thread
+//!   and its output is not read. The answer has the exit code. An opener that still runs after
+//!   `OPEN_LIMIT` has handed the target over: 200 with code 0; a notification's answer is its
+//!   tool's end. No shell: each text is one argument. And no text is an option (OP2): notify-send
+//!   takes `--` (GOption); xdg-open takes none, so a target with a leading `-` starts nothing
+//!   (status 6). The target's scheme is not checked: the app's code chose it.
+//! - **Links** (`open_link`): the URL of a clicked link that `links.rs` lets through, opened the
+//!   same way, only in a window.
 //!
 //! The unit tests and the spec host start none of these tools: they record the arguments
 //! (`links::testing::STARTED`).
@@ -25,6 +25,19 @@
 use super::{Cancel, post, status};
 use crate::completion::Waiter;
 use std::sync::{Arc, Mutex};
+#[cfg(not(any(test, feature = "spec")))]
+use super::detached::{Detached, End};
+
+/// How long `Desktop.open!` waits for the opener's exit code. xdg-open ends once it handed the
+/// target over, or with an error, also when a cold disk or a desktop service that has to start
+/// takes it seconds; one that is still there then became the browser and runs until the user
+/// closes it. A shorter limit calls a slow error a success; a longer one only keeps the app's
+/// task waiting.
+#[cfg(not(any(test, feature = "spec")))]
+const OPEN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[cfg(not(any(test, feature = "spec")))]
+static TOOLS: Detached = Detached::new();
 
 enum Clip {
     Memory(String),
@@ -73,8 +86,11 @@ pub fn set_clipboard_text(text: &str) {
     }
 }
 
-/// Drop the system clipboard (arboard hands its contents to a clipboard manager).
+/// Drop the system clipboard (arboard hands its contents to a clipboard manager), and stop
+/// waiting for the tools (they run on).
 pub fn stop() {
+    #[cfg(not(any(test, feature = "spec")))]
+    TOOLS.stop();
     let mut g = CLIP.lock().unwrap_or_else(|e| e.into_inner());
     if matches!(g.as_ref(), Some(Clip::System(_))) {
         *g = None;
@@ -154,7 +170,7 @@ pub fn argv(notify: bool, text: &str) -> Result<Vec<String>, &'static str> {
 }
 
 /// Kinds 45 and 46: 200 with the exit code in `num`; 6 with the reason when the text would
-/// be an option.
+/// be an option. A cancel only drops the answer (it is stale then): the tool is on its own.
 pub fn launch(w: Waiter, notify: bool, text: &str) -> Arc<Cancel> {
     let c = Cancel::new();
     let q = super::queue();
@@ -167,10 +183,17 @@ pub fn launch(w: Waiter, notify: bool, text: &str) -> Arc<Cancel> {
         }
         #[cfg(not(any(test, feature = "spec")))]
         Ok(argv) => {
-            let cc = c.clone();
-            super::submit(move || {
-                let (st, num, t, _) = if cc.is_canceled() { (status::CANCELED, 0, Vec::new(), Vec::new()) } else { super::procs::run("", &argv, Vec::new(), 1 << 20, &cc) };
-                post(&q, w, st, num & 0xFFFF_FFFF, t, Vec::new());
+            let tool = argv[0].clone();
+            TOOLS.start(argv, (!notify).then_some(OPEN_LIMIT), move |end| {
+                let (st, code, why) = match end {
+                    End::Exit(st) => (status::OK, super::procs::exit_code(st) as u32, Vec::new()),
+                    End::Running => (status::OK, 0, Vec::new()),
+                    End::Failed(e) => {
+                        let (st, _, why, _) = super::procs::spawn_err(&tool, &e);
+                        (st, 0, why)
+                    }
+                };
+                post(&q, w, st, code as u64, why, Vec::new());
             });
         }
     }
@@ -188,29 +211,15 @@ pub fn open_link(url: &str) {
         #[cfg(not(any(test, feature = "spec")))]
         Ok(argv) => {
             if super::in_window() {
-                detached(argv);
+                TOOLS.start(argv.clone(), Some(OPEN_LIMIT), move |end| match end {
+                    End::Exit(st) if !st.success() => crate::links::report(format!("link not opened: {} ({}: {st})", argv[1], argv[0])),
+                    End::Failed(e) => crate::links::report(format!("link not opened: {} ({}: {})", argv[1], argv[0], super::kind_name(&e))),
+                    End::Exit(_) | End::Running => {}
+                });
             } else {
                 crate::links::report(format!("link not opened: {url} (no window)"));
             }
         }
-    }
-}
-
-/// Start `argv` on its own (see above); a thread, never joined, waits for its end.
-#[cfg(not(any(test, feature = "spec")))]
-fn detached(argv: Vec<String>) {
-    use std::process::{Command, Stdio};
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let t = std::thread::Builder::new().name("boink-open".into()).stack_size(256 << 10).spawn(move || match cmd.status() {
-        Ok(st) if st.success() => {}
-        Ok(st) => crate::links::report(format!("link not opened: {} ({}: {st})", argv[1], argv[0])),
-        Err(e) => crate::links::report(format!("link not opened: {} ({}: {})", argv[1], argv[0], super::kind_name(&e))),
-    });
-    if t.is_err() {
-        crate::links::report("link not opened: cannot start a thread".into());
     }
 }
 

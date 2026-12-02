@@ -62,7 +62,7 @@ pub fn command(text: &str) -> Result<(String, Vec<String>), Answer> {
     Ok((f[0].clone(), f[1..].to_vec()))
 }
 
-fn spawn_err(program: &str, e: &std::io::Error) -> Answer {
+pub(super) fn spawn_err(program: &str, e: &std::io::Error) -> Answer {
     match e.kind() {
         ErrorKind::NotFound => (status::NOT_FOUND, 0, program.as_bytes().to_vec(), Vec::new()),
         ErrorKind::PermissionDenied => (status::DENIED, 0, program.as_bytes().to_vec(), Vec::new()),
@@ -72,18 +72,18 @@ fn spawn_err(program: &str, e: &std::io::Error) -> Answer {
 
 /// A pollable fd that becomes readable when process `pid` exits (Linux 5.3+).
 #[cfg(target_os = "linux")]
-fn pidfd_of(pid: u32) -> Option<OwnedFd> {
+pub(super) fn pidfd_of(pid: u32) -> Option<OwnedFd> {
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::c_int, 0) } as RawFd;
     if fd >= 0 { Some(unsafe { OwnedFd::from_raw_fd(fd) }) } else { None }
 }
 
 /// No pidfd outside Linux: the callers poll `try_wait`.
 #[cfg(not(target_os = "linux"))]
-fn pidfd_of(_pid: u32) -> Option<OwnedFd> {
+pub(super) fn pidfd_of(_pid: u32) -> Option<OwnedFd> {
     None
 }
 
-fn exit_code(st: std::process::ExitStatus) -> i32 {
+pub(super) fn exit_code(st: std::process::ExitStatus) -> i32 {
     st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0))
 }
 

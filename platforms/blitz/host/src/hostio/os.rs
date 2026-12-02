@@ -219,21 +219,29 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    /// No poke times out; two pokes before a wait are one wake; another thread's poke wakes
+    /// a waiter, each of 200 times (the two threads wake each other in turn, so most waits
+    /// block first).
     #[test]
     fn wake_wakes_a_waiter_and_times_out_without_a_poke() {
         let w = std::sync::Arc::new(Wake::new());
         let t0 = Instant::now();
         assert!(!w.wait(30));
         assert!(t0.elapsed() >= Duration::from_millis(25));
-        let w2 = w.clone();
-        let t = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            w2.poke();
-            w2.poke();
-        });
+        w.poke();
+        w.poke();
         assert!(w.wait(5000));
-        t.join().unwrap();
         // Both pokes were taken by the one wait.
         assert!(!w.wait(0));
+        let back = std::sync::Arc::new(Wake::new());
+        let (w2, back2) = (w.clone(), back.clone());
+        let t = std::thread::spawn(move || (0..200).all(|_| w2.wait(5000) && { back2.poke(); true }));
+        for _ in 0..200 {
+            w.poke();
+            assert!(back.wait(5000));
+        }
+        assert!(t.join().unwrap());
+        assert!(!w.wait(0));
+        assert!(!back.wait(0));
     }
 }

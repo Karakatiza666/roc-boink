@@ -6,8 +6,8 @@
 # and ws_routes.json. No external network.
 #
 #   run.sh BINDIR    BINDIR holds the linked apps: stdio lines tool fsprobe wsprobe storeprobe openprobe
-#                    (the html ports in tests/blitz/real/apps), links (tests/blitz/links) and
-#                    dashboard search uploads checks signup chat ticker (tests/blitz/sched/apps)
+#                    (the html ports in tests/blitz/real/apps), links (tests/blitz/links),
+#                    opener (tests/blitz/opener) and dashboard search uploads checks signup chat ticker (tests/blitz/sched/apps)
 #
 # - stdio and lines as CLI programs (`--boink-run`, no window): stdin from a file, stdout
 #   compared with the DVUI golden (base URLs replaced by @BASE@/@SBASE@), exit code 0, and
@@ -23,6 +23,8 @@
 # - openprobe: what reaches `xdg-open` and `notify-send` (fake programs on PATH that write
 #   their arguments down), for texts with a leading `-` and with a shell's characters (OP2).
 # - links (tests/blitz/links): a link clicked with no window opens nothing (DF5).
+# - opener (tests/blitz/opener): what open and notify start is never killed and does not hold
+#   the app up (OP3).
 # - storeprobe: local storage in <data dir>/boink-storage.json across two starts, the session
 #   area in memory, a save through the save chooser, a bad file kept as `.bad` (ST1c).
 # - dashboard, search, uploads, checks, signup: task scripts (`--script`, the text DOM) with
@@ -292,6 +294,15 @@ elif [ -e "$DIR/opened.txt" ] || [ "$(grep 'link not opened' "$DIR/links.err")" 
 	bad "links --boink-ui: a link with no window: $(cat "$DIR/opened.txt" "$DIR/links.err" 2>/dev/null)"
 else
 	good "links --boink-ui: no window, nothing opened, one log line a click"
+fi
+
+# What open and notify start is on its own (OP3, tests/blitz/opener): the answers, a view left,
+# the next of on_click_latest, a quit, 64 at once. Only the fakes are on the app's PATH.
+if python3 -I -B "$HERE/../opener/check.py" real "$BIN/opener" > "$DIR/opener.out" 2>&1; then
+	good "$(sed 's/^\[opener\] /opener: /' "$DIR/opener.out")"
+else
+	bad "opener:"
+	head -40 "$DIR/opener.out"
 fi
 
 # The store (ST1c): a first start writes the local area to <data dir>/boink-storage.json

@@ -27,13 +27,16 @@ Desktop :: [].{
 	}
 
 	## Open `target` (a URL, or a file path) in its default app (`xdg-open`).
-	## Waits until the opener has handed it over. Any scheme: the choice is the app's (a click
-	## on an `<a href>` opens only http, https and mailto). A target with a leading `-` is
+	## Waits until the opener has handed it over: `Ok` when it ended with exit code 0, or still
+	## runs after 5 s (it became the program that shows the target). What it started is on its
+	## own: a cancel or the app's end drops only the wait. Any scheme: the choice is the app's (a
+	## click on an `<a href>` opens only http, https and mailto). A target with a leading `-` is
 	## `OpenFailed`, as `xdg-open` would read it as an option: write `./-name` for such a file.
 	open! : Io(s), Str => Try({}, [OpenFailed(Str), Canceled])
 	open! = |io, target| launched(io.op!(45, 0, target, []))
 
 	## Show a desktop notification (`notify-send`). The title and the body are never options.
+	## Waits until `notify-send` ended; a cancel or the app's end drops only the wait.
 	notify! : Io(s), Str, Str => Try({}, [OpenFailed(Str), Canceled])
 	notify! = |io, title, body| launched(io.op!(46, 0, "${title}\u(0)${body}", []))
 
