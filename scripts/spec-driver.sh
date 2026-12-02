@@ -532,6 +532,16 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/blitz/m3/undo.scm undo-keydown-answers "a keydown handler's write that answers the edit" '^fail 275 expect-value css "#in" "EXT" ' "at the undo after a write from elsewhere" || exit 1
 		kill_host_mutant tests/blitz/m3/undo.scm undo-no-end "an answer that does not end" '^fail 275 expect-value css "#in" "EXT" ' "at the undo after a write from elsewhere" || exit 1
 		kill_host_mutant tests/blitz/m3/undo.scm undo-no-begin "no answer" '^fail 246 expect-value css "#up" "" ' "at the undo of an upper-cased edit" || exit 1
+		# KB2, KB9: implicit submission and `required` (Blitz patch 0058; the same verdict on the
+		# web). The app with a default button that is not disabled, a button of type button made
+		# a submit button (the default one), a field that is not required, a form without
+		# novalidate, a button without formnovalidate: each fails the spec where that rule is (the
+		# field that is not required: the checkbox after it blocks the submit and takes the focus).
+		kill_mutant tests/parity/specs/submit_enter.scm 'button("dis-go", [attr("disabled", "")])' 'button("dis-go", [])' "a default button that is not disabled" '^fail 4 expect-text css "#log" ' "at the disabled default button" || exit 1
+		kill_mutant tests/parity/specs/submit_enter.scm 'button("first-x", [attr("type", "button")])' 'button("first-x", [])' "a first button that is a submit button" '^fail 20 expect-text css "#log" ' "at the first submit button" || exit 1
+		kill_mutant tests/parity/specs/submit_required.scm 'field("req-name", [attr("required", "")])' 'field("req-name", [])' "a field that is not required" '^fail 3 expect-focused css "#req-name" ' "at the focus of the empty required field" || exit 1
+		kill_mutant tests/parity/specs/submit_required.scm 'form("nov", [attr("novalidate", "")]' 'form("nov", []' "a form without novalidate" '^fail 31 expect-text css "#log" ' "at novalidate" || exit 1
+		kill_mutant tests/parity/specs/submit_required.scm 'button("fnv-skip", [attr("formnovalidate", "")])' 'button("fnv-skip", [])' "a button without formnovalidate" '^fail 38 expect-text css "#log" ' "at formnovalidate" || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`

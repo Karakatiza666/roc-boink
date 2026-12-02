@@ -19,7 +19,11 @@ ok 17 host "toggle" "#agree"
 ok 18 expect-attr css "#send" "disabled" ""
 ok 19 host "focus" "#email"
 ok 20 press focused "Enter"
-ok 21 expect-text css "#status" "sending"
-ok 22 until 2000 expect-text css "#status" "sent to ann@x.org (green)"
-ok 23 expect-law
-passed 23 of 23
+ok 21 expect-text css "#status" "sent to ann@x.org (green)"
+ok 22 host "toggle" "#agree"
+ok 23 host "focus" "#email"
+ok 24 press focused "Enter"
+ok 25 expect-text css "#status" "sending"
+ok 26 until 2000 expect-text css "#status" "sent to ann@x.org (green)"
+ok 27 expect-law
+passed 27 of 27

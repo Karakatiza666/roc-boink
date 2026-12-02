@@ -4446,6 +4446,48 @@ and after; every write of the value goes through `set_text`.
   Cmd+Z as the `undo:` selector before the key reaches the editor, and no selector is handled);
   edits through `with_text_input` (AT-SPI set-value) are writes and end the history (KT7b).
 
+### KB2, KB9: implicit submission and `required` (2026-12-02)
+
+Blitz patch 0058. Enter in a form control is HTML's implicit submission, with Chromium as the
+reference where the spec leaves room (measured on the web runner: the same verdict lines on both
+hosts).
+
+| Case (Enter in a field) | Chromium | Blitz before | Blitz with 0058 |
+|---|---|---|---|
+| default button disabled | nothing | submit | nothing |
+| one field, no type, no button | submit | submit | submit |
+| two fields, no type, no button | nothing | submit | nothing |
+| login form (text, password, submit button) | click, submit | nothing | click, submit |
+| first submit button after a `type=button` one | that button's click, submit | submit, no click | that button's click, submit |
+| button outside the form (`form` attribute) | click, submit | submit, no click | click, submit |
+| checkbox, radio, range, date with a submit button | click, submit | nothing | click, submit |
+| checkbox, no submit button | nothing | nothing | nothing |
+| `required` field empty (Enter or click) | click, no submit, focus to the field | Enter: submit with no click; click: click, submit | click, no submit, focus to the field |
+| `required` filled, checkbox checked, radio group checked | click, submit | click, submit | click, submit |
+| `novalidate` on the form, `formnovalidate` on the button | click, submit | click, submit | click, submit |
+
+- **Default button.** `BaseDocument::default_button`: the first submit button in tree order whose
+  form owner is the form (a whole-document walk, on Enter only). Enter queues a synthetic click
+  at it; its activation behaviour (`handle_click`) submits the form, so the app's `on_click` runs
+  first. A disabled one submits nothing. With no submit button, the form is submitted only from
+  its one field that blocks implicit submission.
+- **Which control.** A text editor's Enter (as before) and, new, Enter on an `input` with no
+  editor: checkbox, radio, range, date and the other date and time types. Not a button (Enter
+  clicks it, 0009), file or color (their chooser), nor with Ctrl, Alt or Meta.
+- **Type state.** `input_type_state`: the keyword in ASCII lower case; missing or unknown is Text.
+- **Validation.** `request_form_submit` (the click of a submit button and implicit submission
+  both come here) checks `required` before it queues `submit`, unless `novalidate` or
+  `formnovalidate`; the first control that is missing a value takes the focus. No `invalid`
+  event, no message (Chromium shows a bubble), no scroll into view, and no other constraint: the
+  limits are in `docs/RECIPES.md` recipe 5 and the patches README, 0058.
+- **Host.** Nothing new: the router dispatches the `submit` and `click` Blitz sends (`router.rs`).
+  `m3/signup` expected the old submit past a disabled button; it now expects nothing, then a
+  submit once the button is enabled.
+- **Tests.** Specs `tests/parity/specs/submit_enter.scm` and `submit_required.scm` on
+  `tests/parity/submit/app.roc` (web and Blitz, the same verdict), blitz-tests
+  `implicit_submission`, Blitz mutants of 0058 (each fails `implicit_submission`) and five app
+  mutants in `scripts/spec-driver.sh`.
+
 ## 13. Risks
 
 | Risk | Mitigation |

@@ -12,9 +12,11 @@
 //! `blur` come before a button's `click` and `submit`, as in browsers; no `click` reaches a
 //! disabled form control or what is inside it with 0022):
 //!
-//! - `submit` (at a form, from a submit button or Enter in its only text field) gets the
-//!   value of the form's first text field (`runtime.js` `submitData`), and its default
-//!   action (a navigation) is always prevented: a desktop app never loads a page.
+//! - `submit` (at a form, from a submit button, or from Enter in a field: HTML's implicit
+//!   submission, which clicks the form's default button, patch 0058) gets the value of the
+//!   form's first text field (`runtime.js` `submitData`), and its default action (a
+//!   navigation) is always prevented: a desktop app never loads a page. An empty `required`
+//!   field blocks it in Blitz (0058).
 //! - `change` gets the checked state of a checkbox or radio, the value of a text field.
 //!
 //! What the router still adds:

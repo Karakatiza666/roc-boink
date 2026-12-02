@@ -309,13 +309,15 @@ A Blitz window does not do everything a browser does with keys. These do not wor
 - `readonly` and `maxlength`: a user can edit a read-only field and type past the length.
 - Tab does not leave an `<iframe srcdoc>` once focus is in it.
 - A click on the `<label>` of a `select`, `textarea` or `button` does not focus or click it, and a click on the label of a file input opens no chooser.
-- `<input type="reset">` does nothing, and `<input type="image">` does not submit its form.
+- `<input type="reset">` does nothing.
+- An empty `required` field blocks a submit and takes the focus, but Blitz shows no message there and sends no `invalid` event.
+- Of the constraints of a form, Blitz checks only `required` on a text field, a `textarea`, a checkbox and a radio button: not `pattern`, `min`, `max`, `step`, `minlength`, `maxlength`, the format of an `email` or `url` field, nor `required` on a `select` or a file input.
 - A positive `tabindex` does not change the Tab order: Tab follows the document.
 - The Menu key does nothing.
 - Escape does not clear a search field, and Shift+Insert (paste), Ctrl+Delete, PageUp and PageDown in a `textarea` and the arrow keys in a number field do nothing. There is no paste by the middle mouse button or from a context menu.
 - `details` sends no `toggle` event.
 
-Not available: `<input>` of type `date`, `time`, `datetime-local` and `color` has no editor or picker (typing and Enter change nothing), `contenteditable` cannot be edited, `popover` and `popovertarget` show nothing, and an unknown `type` is not a text field. Use text fields or controls of the app's own.
+Not available: `<input>` of type `date`, `time`, `datetime-local` and `color` has no editor or picker (typing changes nothing), `contenteditable` cannot be edited, `popover` and `popovertarget` show nothing, and an unknown `type` is not a text field. Use text fields or controls of the app's own.
 
 ## 6. Desktop on DVUI
 

@@ -1,0 +1,652 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Wed, 2 Dec 2026 18:08:43 +0200
+Subject: [PATCH] Submit a form implicitly as HTML says, and block a submit on
+ a missing required value
+
+Enter in a form control is HTML's implicit submission: the form's default button (its
+first submit button in tree order, also one outside it by its `form` attribute) gets a
+click, whose activation behaviour submits the form; a disabled default button submits
+nothing. With no submit button, the form is submitted only from its one field that
+blocks implicit submission; an input with no type, or a type in another case or an
+unknown one, is a text field. Enter in a checkbox, a radio button, a range or a date
+clicks the default button too (Chromium). Before, Blitz submitted with no click, also
+past a disabled button, and counted no untyped field.
+
+A click on an image button submits its form, as one on any submit button.
+
+Before the `submit` event, unless the form has `novalidate` or the submitter
+`formnovalidate`, a control that is suffering from being missing (`required` on a text
+field, a textarea, a checkbox, a radio group) blocks the submit, and the first such
+control takes the focus. No other constraint is checked, and no `invalid` event or
+message is shown.
+---
+ packages/blitz-dom/src/events/keyboard.rs     |  61 ++---
+ packages/blitz-dom/src/events/mod.rs          |   6 +-
+ packages/blitz-dom/src/events/pointer.rs      |   6 +-
+ packages/blitz-dom/src/form.rs                | 212 +++++++++++++++-
+ tests/blitz-tests/tests/all.rs                |   1 +
+ .../blitz-tests/tests/implicit_submission.rs  | 231 ++++++++++++++++++
+ 6 files changed, 477 insertions(+), 40 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/implicit_submission.rs
+
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index 270d060a..d1f15a6f 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -1,5 +1,6 @@
+ use crate::{
+     BaseDocument,
++    form::input_type_state,
+     node::{GeneratedTextInputEvent, undo_key},
+     util::{ACTION_MOD, shortcut_letter},
+ };
+@@ -217,48 +218,40 @@ impl BaseDocument {
+             GeneratedTextInputEvent::Submit => {
+                 // Enter commits the value (`change`) before the form is submitted
+                 self.commit_text_input_value(node_id);
+-                implicit_form_submission(self, node_id);
++                self.submit_implicitly(node_id);
+             }
+         }
+     }
+ }
+ 
+-/// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#field-that-blocks-implicit-submission
+-fn implicit_form_submission(doc: &mut BaseDocument, text_target: NodeId) {
+-    let Some(&form_owner_id) = doc.controls_to_form.get(&text_target) else {
+-        return;
+-    };
+-    if doc
+-        .controls_to_form
+-        .iter()
+-        .filter(|(_control_id, form_id)| **form_id == form_owner_id)
+-        .filter_map(|(control_id, _)| doc.nodes[*control_id].element_data())
+-        .filter(|element_data| {
+-            element_data.attr(local_name!("type")).is_some_and(|t| {
+-                matches!(
+-                    t,
+-                    "text"
+-                        | "search"
+-                        | "email"
+-                        | "url"
+-                        | "tel"
+-                        | "password"
+-                        | "date"
+-                        | "month"
+-                        | "week"
+-                        | "time"
+-                        | "datetime-local"
+-                        | "number"
+-                )
+-            })
+-        })
+-        .count()
+-        > 1
++/// Enter on a focused `input` that has no text editor (a checkbox, a radio button, a range,
++/// a date) submits its form implicitly, as Enter in a text field does
++/// ([`BaseDocument::submit_implicitly`]). Not a button (Enter clicks it), a file or color
++/// input (Enter opens their chooser), nor with Ctrl, Alt or Meta.
++pub(crate) fn handle_enter_in_form_control(
++    doc: &mut BaseDocument,
++    target: NodeId,
++    event: &BlitzKeyEvent,
++) {
++    if event.key != Key::Named(NamedKey::Enter)
++        || doc.focus_node_id != Some(target)
++        || event.modifiers.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META)
++        || doc.is_in_disabled_form_control(target)
+     {
+         return;
+     }
+-
+-    doc.request_form_submit(form_owner_id, form_owner_id);
++    let Some(element) = doc.nodes[target].element_data() else {
++        return;
++    };
++    let submits = element.name.local == local_name!("input")
++        && element.text_input_data().is_none()
++        && !matches!(
++            input_type_state(element),
++            "hidden" | "file" | "color" | "submit" | "image" | "reset" | "button"
++        );
++    if submits {
++        doc.submit_implicitly(target);
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/packages/blitz-dom/src/events/mod.rs b/packages/blitz-dom/src/events/mod.rs
+index 8c69ac1a..8095eb0a 100644
+--- a/packages/blitz-dom/src/events/mod.rs
++++ b/packages/blitz-dom/src/events/mod.rs
+@@ -8,7 +8,10 @@ use crate::util::Point;
+ use blitz_traits::events::{DomEvent, DomEventData, PointerCoords, UiEvent};
+ pub use driver::{EventDriver, EventHandler, NoopEventHandler};
+ pub(crate) use ime::handle_ime_event;
+-use keyboard::{KeyboardOrTextInputEvent, handle_activation_key, handle_key_or_input_event};
++use keyboard::{
++    KeyboardOrTextInputEvent, handle_activation_key, handle_enter_in_form_control,
++    handle_key_or_input_event,
++};
+ pub(crate) use pointer::DragMode;
+ use pointer::{
+     handle_click, handle_pointerdown, handle_pointermove, handle_pointerup, record_pointerdown,
+@@ -257,6 +260,7 @@ pub(crate) fn handle_dom_event(
+         }
+         DomEventData::KeyDown(event) => {
+             handle_activation_key(doc, target_node_id, event, false);
++            handle_enter_in_form_control(doc, target_node_id, event);
+             handle_key_or_input_event(
+                 doc,
+                 target_node_id,
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index e41d3a77..8b188910 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -19,6 +19,7 @@ use taffy::AbsoluteAxis;
+ 
+ use crate::{
+     BaseDocument,
++    form::is_submit_button,
+     node::{ScrollbarRef, SpecialElementData},
+     scrolling::{FlingState, ScrollAnimationState},
+ };
+@@ -780,9 +781,8 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                         tracing::info!("Clicked link without href: {:?}", el.attrs());
+                     }
+                 }
+-                local_name!("input") | local_name!("button")
+-                    if el.is_submit_button() || el.attr(local_name!("type")) == Some("submit") =>
+-                {
++                // A submit button (an image button too) submits its form
++                local_name!("input") | local_name!("button") if is_submit_button(el) => {
+                     if let Some(&form_owner) = doc.controls_to_form.get(&node_id) {
+                         doc.request_form_submit(form_owner, node_id);
+                     }
+diff --git a/packages/blitz-dom/src/form.rs b/packages/blitz-dom/src/form.rs
+index d86c74a0..abc57ce4 100644
+--- a/packages/blitz-dom/src/form.rs
++++ b/packages/blitz-dom/src/form.rs
+@@ -223,11 +223,22 @@ impl BaseDocument {
+ 
+     /// Requests the submission of a form: dispatches a `submit` event at the form, whose
+     /// default action (unless a handler prevents it) submits the form with
+-    /// [`submit_form`](Self::submit_form)
++    /// [`submit_form`](Self::submit_form). First, unless the form has `novalidate` or the
++    /// submitter `formnovalidate`, the form's constraints are validated: when a control is
++    /// suffering from being missing (`required`, the one constraint checked), the first such
++    /// control in tree order takes the focus and the form is not submitted (no `invalid`
++    /// event and no message is shown).
+     ///
+     /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm>
+-    /// (step 6.3: fire `submit`, cancelable, at the form)
++    /// (step 6.2: interactively validate the constraints; step 6.3: fire `submit`,
++    /// cancelable, at the form)
+     pub fn request_form_submit(&mut self, form_id: NodeId, submitter_id: NodeId) {
++        if !self.no_validate(form_id, submitter_id) {
++            if let Some(missing) = self.first_missing_control(form_id) {
++                self.set_focus_to(missing);
++                return;
++            }
++        }
+         self.queue_ua_event(
+             form_id,
+             DomEventData::Submit(BlitzSubmitEvent {
+@@ -236,6 +247,136 @@ impl BaseDocument {
+         );
+     }
+ 
++    /// Implicit submission: Enter in `field`, a control of a form. The form's default button
++    /// (its first submit button in tree order, which may be outside it with a `form`
++    /// attribute) gets a click, whose activation behaviour submits the form; when it is
++    /// disabled, nothing happens. A form with no submit button is submitted when `field` is a
++    /// field that blocks implicit submission and the form has no other one. As in Chromium,
++    /// Enter in a control that is no such field (a checkbox, a radio button, a range) clicks
++    /// the default button but submits no form without one.
++    ///
++    /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#implicit-submission>
++    pub(crate) fn submit_implicitly(&mut self, field: NodeId) {
++        let Some(&form_id) = self.controls_to_form.get(&field) else {
++            return;
++        };
++        match self.default_button(form_id) {
++            Some(button) => {
++                if !self.is_in_disabled_form_control(button) {
++                    let click = self.nodes[button].synthetic_click_event_data(Default::default());
++                    self.queue_ua_event(button, DomEventData::Click(click));
++                }
++            }
++            None => {
++                let blocks = |el: &ElementData| {
++                    el.name.local == local_name!("input")
++                        && BLOCKS_IMPLICIT_SUBMISSION.contains(&input_type_state(el))
++                };
++                let field_blocks = self.nodes[field].element_data().is_some_and(blocks);
++                let fields = self
++                    .controls_of(form_id)
++                    .filter(|&id| self.nodes[id].element_data().is_some_and(blocks))
++                    .count();
++                if field_blocks && fields == 1 {
++                    self.request_form_submit(form_id, form_id);
++                }
++            }
++        }
++    }
++
++    /// The controls whose form owner is `form_id` and that are in the document.
++    fn controls_of(&self, form_id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
++        self.controls_to_form
++            .iter()
++            .filter(move |&(&id, &form)| {
++                form == form_id && self.get_node(id).is_some_and(|n| n.flags.is_in_document())
++            })
++            .map(|(&id, _)| id)
++    }
++
++    /// The first control in tree order whose form owner is `form_id` and that matches.
++    fn first_control_of(
++        &self,
++        form_id: NodeId,
++        matches: impl Fn(NodeId, &ElementData) -> bool,
++    ) -> Option<NodeId> {
++        TreeTraverser::new(self).find(|&id| {
++            self.controls_to_form.get(&id) == Some(&form_id)
++                && self.nodes[id].element_data().is_some_and(|el| matches(id, el))
++        })
++    }
++
++    /// The default button of a form: its first submit button in tree order.
++    ///
++    /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#default-button>
++    pub fn default_button(&self, form_id: NodeId) -> Option<NodeId> {
++        self.first_control_of(form_id, |_, el| is_submit_button(el))
++    }
++
++    /// Whether a submission of `form_id` by `submitter_id` skips constraint validation: the
++    /// form's `novalidate`, or the submit button's `formnovalidate`.
++    fn no_validate(&self, form_id: NodeId, submitter_id: NodeId) -> bool {
++        let has = |id: NodeId, name: LocalName| {
++            self.nodes[id].element_data().is_some_and(|el| el.has_attr(name))
++        };
++        has(form_id, local_name!("novalidate"))
++            || (submitter_id != form_id && has(submitter_id, local_name!("formnovalidate")))
++    }
++
++    /// The first control of `form_id` in tree order that is suffering from being missing.
++    pub fn first_missing_control(&self, form_id: NodeId) -> Option<NodeId> {
++        self.first_control_of(form_id, |id, el| self.is_value_missing(id, el))
++    }
++
++    /// Whether a control is a candidate for constraint validation (not disabled, not
++    /// `readonly` where that applies) and suffering from being missing: a `required` text
++    /// field or `textarea` that is empty, a `required` checkbox that is not checked, a radio
++    /// button whose group has a `required` button and no checked one. Blitz checks no other
++    /// constraint, and not a `select` or a file input.
++    ///
++    /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#suffering-from-being-missing>
++    fn is_value_missing(&self, id: NodeId, el: &ElementData) -> bool {
++        if el.is_actually_disabled() {
++            return false;
++        }
++        let required = el.has_attr(local_name!("required"));
++        let empty_text = |el: &ElementData| {
++            !el.has_attr(local_name!("readonly"))
++                && match el.text_input_data() {
++                    Some(input) => input.editor.raw_text().is_empty(),
++                    None => el.attr(local_name!("value")).unwrap_or_default().is_empty(),
++                }
++        };
++        match el.name.local {
++            local_name!("textarea") => required && empty_text(el),
++            local_name!("input") => match input_type_state(el) {
++                "checkbox" => required && !is_checked(el),
++                "radio" => {
++                    // The radio button group: the radio buttons of the form with the same
++                    // non-empty name, or this one alone
++                    let name = el.attr(local_name!("name")).filter(|name| !name.is_empty());
++                    let group: Vec<&ElementData> = match (name, self.controls_to_form.get(&id)) {
++                        (Some(name), Some(&form_id)) => self
++                            .controls_of(form_id)
++                            .filter_map(|other| self.nodes[other].element_data())
++                            .filter(|other| {
++                                other.name.local == local_name!("input")
++                                    && input_type_state(other) == "radio"
++                                    && other.attr(local_name!("name")) == Some(name)
++                            })
++                            .collect(),
++                        _ => vec![el],
++                    };
++                    group.iter().any(|other| other.has_attr(local_name!("required")))
++                        && !group.iter().any(|other| is_checked(other))
++                }
++                state if BLOCKS_IMPLICIT_SUBMISSION.contains(&state) => required && empty_text(el),
++                _ => false,
++            },
++            _ => false,
++        }
++    }
++
+     /// Submits a form with the given form node ID and submitter node ID
+     ///
+     /// # Arguments
+@@ -347,6 +488,73 @@ impl BaseDocument {
+     }
+ }
+ 
++/// The `type` states of `input` that make it a field that blocks implicit submission.
++///
++/// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#field-that-blocks-implicit-submission>
++const BLOCKS_IMPLICIT_SUBMISSION: &[&str] = &[
++    "text",
++    "search",
++    "url",
++    "tel",
++    "email",
++    "password",
++    "date",
++    "month",
++    "week",
++    "time",
++    "datetime-local",
++    "number",
++];
++
++/// The state of an `input`'s `type` attribute, by its keyword in lower case: an ASCII
++/// case-insensitive match of a keyword, else (missing or invalid) the Text state.
++///
++/// <https://html.spec.whatwg.org/multipage/input.html#attr-input-type>
++pub(crate) fn input_type_state(el: &ElementData) -> &'static str {
++    const STATES: &[&str] = &[
++        "hidden",
++        "text",
++        "search",
++        "tel",
++        "url",
++        "email",
++        "password",
++        "date",
++        "month",
++        "week",
++        "time",
++        "datetime-local",
++        "number",
++        "range",
++        "color",
++        "checkbox",
++        "radio",
++        "file",
++        "submit",
++        "image",
++        "reset",
++        "button",
++    ];
++    el.attr(local_name!("type"))
++        .and_then(|t| STATES.iter().copied().find(|s| s.eq_ignore_ascii_case(t)))
++        .unwrap_or("text")
++}
++
++/// A submit button: a `button` in the Submit Button state, an `input` of type `submit` or
++/// `image`.
++pub(crate) fn is_submit_button(el: &ElementData) -> bool {
++    el.is_submit_button()
++        || (el.name.local == local_name!("input")
++            && matches!(input_type_state(el), "submit" | "image"))
++}
++
++/// The checkedness of a checkbox or radio button (its `checked` attribute before its first
++/// layout).
++fn is_checked(el: &ElementData) -> bool {
++    el.checkbox_input_checked()
++        .unwrap_or_else(|| el.has_attr(local_name!("checked")))
++}
++
+ /// Constructs a list of form entries from form controls
+ ///
+ /// # Arguments
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 0b8dd522..1b674f11 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -134,3 +134,4 @@ mod focus_rendered_inert;
+ mod viewport_scrollbars;
+ mod button_fit_content;
+ mod text_undo;
++mod implicit_submission;
+diff --git a/tests/blitz-tests/tests/implicit_submission.rs b/tests/blitz-tests/tests/implicit_submission.rs
+new file mode 100644
+index 00000000..dfe4a067
+--- /dev/null
++++ b/tests/blitz-tests/tests/implicit_submission.rs
+@@ -0,0 +1,231 @@
++//! Enter in a form control submits the form as HTML's implicit submission says (the default
++//! button gets a click), and a `required` control that is suffering from being missing blocks
++//! a submit and takes the focus, with Chromium as the reference.
++
++use std::sync::Arc;
++
++use blitz_dom::{Document, DocumentConfig, EventDriver, EventHandler};
++use blitz_html::{HtmlDocument, HtmlProvider};
++use blitz_test_harness::{Harness, key_event};
++use blitz_traits::events::{DomEvent, EventState, KeyState, UiEvent};
++use blitz_traits::node_id::NodeId;
++use blitz_traits::shell::{ColorScheme, Viewport};
++use keyboard_types::{Key, Modifiers, NamedKey};
++
++const PAGE: &str = r##"<html><body style="margin:0">
++    <form id="login"><input id="user" type="text"><input id="pass" type="password"><button id="login-go">go</button></form>
++    <form id="dis"><input id="dis-t"><button id="dis-go" disabled>go</button><button id="dis-next">next</button></form>
++    <form id="one"><input id="one-t"></form>
++    <form id="two"><input id="two-a"><input id="two-b" type="TEXT"></form>
++    <form id="case"><input id="case-t"><input id="case-c" type="CheckBox"></form>
++    <form id="mixed"><input id="mixed-t"><input id="mixed-c" type="checkbox"><input id="mixed-s" type="search"></form>
++    <form id="first"><input id="first-t"><button id="first-x" type="button">x</button><button id="first-a">a</button><button id="first-b">b</button></form>
++    <form id="outer"><input id="outer-t"></form><button id="outer-go" form="outer">go</button>
++    <form id="img"><input id="img-t"><input id="img-go" type="image" alt="go"></form>
++    <form id="keys"><input id="keys-c" type="checkbox"><input id="keys-r" type="radio" name="r"><input id="keys-g" type="range"><input id="keys-d" type="date"><input id="keys-color" type="color"><button id="keys-go">go</button></form>
++    <form id="nobtn"><input id="nobtn-t"><input id="nobtn-c" type="checkbox"></form>
++    <form id="req"><input id="req-t" required><input id="req-c" type="checkbox" required><input id="req-r1" type="radio" name="g" required><input id="req-r2" type="radio" name="g"><textarea id="req-a" required></textarea><button id="req-go">go</button></form>
++    <form id="ok"><input id="ok-t" required value="x"><input id="ok-c" type="checkbox" required checked><input id="ok-r1" type="radio" name="g" required><input id="ok-r2" type="radio" name="g" checked><textarea id="ok-a" required>x</textarea><input id="ok-ro" required readonly><input id="ok-dis" required disabled><input id="ok-g" type="range" required><button id="ok-go">go</button></form>
++    <form id="nov" novalidate><input id="nov-t" required><button id="nov-go">go</button></form>
++    <form id="fnv"><input id="fnv-t" required><button id="fnv-go">go</button><button id="fnv-skip" formnovalidate>skip</button></form>
++</body></html>"##;
++
++/// Records `click#ID` and `submit#ID` and prevents a submit's navigation.
++struct Handler {
++    events: Vec<String>,
++}
++
++impl EventHandler for &mut Handler {
++    fn handle_event(
++        &mut self,
++        _chain: &[NodeId],
++        event: &mut DomEvent,
++        doc: &mut dyn Document,
++        event_state: &mut EventState,
++    ) {
++        let name = event.name();
++        if name == "click" || name == "submit" {
++            let id = doc
++                .inner()
++                .get_node(event.target)
++                .and_then(|n| n.element_data())
++                .and_then(|el| el.id.as_ref().map(|id| id.to_string()))
++                .unwrap_or_default();
++            self.events.push(format!("{name}#{id}"));
++        }
++        if name == "submit" {
++            event_state.prevent_default();
++        }
++    }
++}
++
++struct Page {
++    harness: Harness,
++}
++
++impl Page {
++    fn new() -> Self {
++        let doc = HtmlDocument::from_html(
++            PAGE,
++            DocumentConfig {
++                viewport: Some(Viewport::new(800, 600, 1.0, ColorScheme::Light)),
++                html_parser_provider: Some(Arc::new(HtmlProvider) as _),
++                ..Default::default()
++            },
++        );
++        let mut harness = Harness::wrap(doc);
++        harness.pump();
++        Self { harness }
++    }
++
++    /// The clicks and submits of `events`, with the focus on `selector` first (when given).
++    fn run(&mut self, selector: Option<&str>, events: Vec<UiEvent>) -> String {
++        if let Some(selector) = selector {
++            let node = self.harness.node(selector);
++            self.harness.base_mut().set_focus_to(node);
++            assert_eq!(self.harness.focused(), Some(node), "{selector} has the focus");
++        }
++        let mut handler = Handler { events: Vec::new() };
++        let mut driver = EventDriver::new(&mut self.harness.doc, &mut handler);
++        for event in events {
++            driver.handle_ui_event(event);
++        }
++        self.harness.pump();
++        handler.events.join(" ")
++    }
++
++    fn enter(&mut self, selector: &str) -> String {
++        self.run(Some(selector), enter(Modifiers::empty()))
++    }
++
++    /// A pointer click at the centre of `selector`.
++    fn click(&mut self, selector: &str) -> String {
++        let (x, y) = self.harness.center_of(selector);
++        let event = blitz_test_harness::mouse_pointer_event(x, y);
++        self.run(
++            None,
++            vec![UiEvent::PointerDown(event.clone()), UiEvent::PointerUp(event)],
++        )
++    }
++
++    fn focused(&self) -> String {
++        let node = self.harness.focused().expect("a focused node");
++        let doc = self.harness.base();
++        let el = doc.get_node(node).unwrap().element_data().unwrap();
++        el.id.as_ref().map(|id| id.to_string()).unwrap_or_default()
++    }
++
++    fn checked(&self, selector: &str) -> Option<bool> {
++        let node = self.harness.node(selector);
++        let doc = self.harness.base();
++        let el = doc.get_node(node).unwrap().element_data().unwrap();
++        el.checkbox_input_checked()
++    }
++}
++
++fn enter(modifiers: Modifiers) -> Vec<UiEvent> {
++    let key = Key::Named(NamedKey::Enter);
++    vec![
++        UiEvent::KeyDown(key_event(key.clone(), KeyState::Pressed, modifiers)),
++        UiEvent::KeyUp(key_event(key, KeyState::Released, modifiers)),
++    ]
++}
++
++#[test]
++fn enter_clicks_the_default_button() {
++    let mut page = Page::new();
++    assert_eq!(page.enter("#user"), "click#login-go submit#login");
++    assert_eq!(page.enter("#pass"), "click#login-go submit#login");
++    assert_eq!(page.focused(), "pass");
++}
++
++#[test]
++fn a_disabled_default_button_submits_nothing() {
++    let mut page = Page::new();
++    // Not the next submit button either
++    assert_eq!(page.enter("#dis-t"), "");
++}
++
++#[test]
++fn with_no_submit_button_only_the_one_blocking_field_submits() {
++    let mut page = Page::new();
++    // An input with no type, or a type in another case, is a text field
++    assert_eq!(page.enter("#one-t"), "submit#one");
++    assert_eq!(page.enter("#two-a"), "");
++    assert_eq!(page.enter("#two-b"), "");
++    // A type keyword in another case is that type: a checkbox, which does not block
++    assert_eq!(page.enter("#case-t"), "submit#case");
++    // A checkbox is no such field: two text fields remain
++    assert_eq!(page.enter("#mixed-t"), "");
++    // Enter in a checkbox of a form with no submit button submits nothing
++    assert_eq!(page.enter("#nobtn-c"), "");
++    assert_eq!(page.enter("#nobtn-t"), "submit#nobtn");
++}
++
++#[test]
++fn the_default_button_is_the_first_submit_button_in_tree_order() {
++    let mut page = Page::new();
++    assert_eq!(page.enter("#first-t"), "click#first-a submit#first");
++    // Outside the form, by its form attribute
++    assert_eq!(page.enter("#outer-t"), "click#outer-go submit#outer");
++    // An image button, whose click submits too
++    assert_eq!(page.enter("#img-t"), "click#img-go submit#img");
++    assert_eq!(page.click("#img-go"), "click#img-go submit#img");
++}
++
++#[test]
++fn enter_in_a_checkbox_radio_range_or_date_clicks_the_default_button() {
++    let mut page = Page::new();
++    for selector in ["#keys-c", "#keys-r", "#keys-g", "#keys-d"] {
++        assert_eq!(page.enter(selector), "click#keys-go submit#keys", "{selector}");
++    }
++    assert_eq!(page.checked("#keys-c"), Some(false));
++    assert_eq!(page.checked("#keys-r"), Some(false));
++    // Not with Ctrl, Alt or Meta; with Shift
++    for modifiers in [Modifiers::CONTROL, Modifiers::ALT, Modifiers::META] {
++        assert_eq!(page.run(Some("#keys-c"), enter(modifiers)), "", "{modifiers:?}");
++    }
++    assert_eq!(page.run(Some("#keys-c"), enter(Modifiers::SHIFT)), "click#keys-go submit#keys");
++    // A color input opens its chooser instead
++    assert_eq!(page.enter("#keys-color"), "");
++}
++
++#[test]
++fn a_missing_value_blocks_the_submit_and_takes_the_focus() {
++    let mut page = Page::new();
++    // By Enter: the default button's click, and no submit
++    assert_eq!(page.enter("#req-t"), "click#req-go");
++    assert_eq!(page.focused(), "req-t");
++    // By a click: the first control that is missing a value takes the focus
++    assert_eq!(page.click("#req-go"), "click#req-go");
++    assert_eq!(page.focused(), "req-t");
++    page.harness.type_text("x");
++    assert_eq!(page.click("#req-go"), "click#req-go");
++    assert_eq!(page.focused(), "req-c");
++    page.click("#req-c");
++    assert_eq!(page.click("#req-go"), "click#req-go");
++    assert_eq!(page.focused(), "req-r1");
++    // Another button of the group is checked
++    page.click("#req-r2");
++    assert_eq!(page.click("#req-go"), "click#req-go");
++    assert_eq!(page.focused(), "req-a");
++    page.harness.type_text("y");
++    assert_eq!(page.click("#req-go"), "click#req-go submit#req");
++}
++
++#[test]
++fn what_is_not_missing_a_value() {
++    let mut page = Page::new();
++    // Filled, checked, a group with a checked button; readonly and disabled fields are barred
++    // from the check; `required` does not apply to a range
++    assert_eq!(page.click("#ok-go"), "click#ok-go submit#ok");
++}
++
++#[test]
++fn novalidate_and_formnovalidate_skip_the_check() {
++    let mut page = Page::new();
++    assert_eq!(page.enter("#nov-t"), "click#nov-go submit#nov");
++    assert_eq!(page.click("#fnv-go"), "click#fnv-go");
++    assert_eq!(page.focused(), "fnv-t");
++    assert_eq!(page.click("#fnv-skip"), "click#fnv-skip submit#fnv");
++}

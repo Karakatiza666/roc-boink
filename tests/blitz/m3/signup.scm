@@ -26,10 +26,15 @@
     (click (css "#send"))
     (expect-text (css "#status") "sending")
     (until 2000 (expect-text (css "#status") "sent to ann@x.org (green)"))
-    ; Unticking disables the button again; Enter in the email field still submits (the form
-    ; has one text field, so Enter submits it implicitly).
+    ; Unticking disables the button again, and Enter in the email field submits nothing: a
+    ; disabled default button blocks implicit submission (KB2, as in Chromium). Ticked again,
+    ; Enter clicks the button, which submits the form.
     (only blitz (host toggle "#agree"))
     (expect-attr (css "#send") "disabled" "")
+    (only blitz (host focus "#email"))
+    (press "Enter")
+    (expect-text (css "#status") "sent to ann@x.org (green)")
+    (only blitz (host toggle "#agree"))
     (only blitz (host focus "#email"))
     (press "Enter")
     (expect-text (css "#status") "sending")

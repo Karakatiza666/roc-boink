@@ -144,6 +144,12 @@ without the label change, run one by one; measured 2026-12-02, on the series to 
 with 0056 and 0057 on top, 554 passed and the same 2 failed);
 `cargo test -p blitz-dom --no-default-features --features svg,woff,accessibility` 131 passed
 and the same 1 failed.
+0058 (BOINK_CONSOLIDATE KB2, KB9, `docs/gpu/blitz-design.md` 12 "KB2, KB9"), the same way:
+`cargo test -p blitz-tests --test all` 545 passed and the same 2 failed (`inline_svg_restyle`),
+with the 8 new tests of `implicit_submission` (7 fail without 0058, and each of 21 mutants of
+its code fails one, measured 2026-12-02); `cargo test -p blitz-dom --no-default-features
+--features svg,woff,accessibility --lib` 153 passed and the same 1 failed; `cargo check` of
+`blitz-dom` (with `writing-mode,resolve-stats`) with no code warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -197,6 +203,10 @@ and a class of `PAGE` to 0037's `animation_events.rs`. 0055 edits 0009's `handle
 0056 → 0057: 0057 uses 0056's `shortcut_letter`, edits `edit_by_key` next to 0056's lines and
 adds a test to its `text_history.rs`; 0056 adds a line to `tests/blitz-tests/tests/all.rs`
 after 0053's. 0056 and 0057 have 0055's lines in `keyboard.rs` and `all.rs` as context.
+0058 replaces 0001's `implicit_form_submission` (`events/keyboard.rs`) and edits 0001's
+`request_form_submit` (`form.rs`) and the submit-button arm of `handle_click`; its hook is a
+line after 0009's `handle_activation_key` call in `handle_dom_event`, and its line in
+`tests/blitz-tests/tests/all.rs` is after 0056's.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -251,6 +261,7 @@ after 0053's. 0056 and 0057 have 0055's lines in `keyboard.rs` and `all.rs` as c
 | 0055 | Enter follows a focused link; Enter and Space press a file input and a details' summary; a label does not click its control again | LK1, KB1, LB1 | blitz-tests `link_keyboard`, `file_input_keyboard`, `label_control_click`, `summary_keyboard` (measured); `links/enter` (measured), `parity/file_keys`, `parity/details`; host `links::tests::enter_is_a_click`; the link check of `scripts/blitz.sh window` (measured) and the files check of `scripts/blitz.sh a11y` | low |
 | 0056 | undo and redo in text inputs | UR1 | blitz-dom `text_history`, blitz-tests `text_undo`; `m3/undo` (measured); host build | medium |
 | 0057 | copy, cut and paste under caps lock and in other scripts; Ctrl+Shift+V pastes | UR1 | blitz-dom `copy_cut_and_paste_in_every_layout`; `m3/undo` | low |
+| 0058 | implicit submission as HTML says; `required` blocks a submit | KB2, KB9 | blitz-tests `implicit_submission` (measured); `parity/submit_enter`, `parity/submit_required` (measured), `m3/signup` | medium |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2156,6 +2167,55 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   has no test.
 - **Rebase risk:** low. **Drop when:** upstream matches the letters without regard to case.
 - **Look for:** `"c" | "x" | "v"` in `text.rs`.
+
+### 0058 Submit a form implicitly as HTML says, and block a submit on a missing required value
+
+- **File:** `0058-Submit-a-form-implicitly-as-HTML-says-and-block-a-su.patch` (+477 −40, 6 files;
+  the code +246 −40).
+- **Milestone:** BOINK_CONSOLIDATE KB2 and KB9. **Patch rule:** bug (implicit submission) and
+  missing feature (constraint validation of `required`).
+- **What / why:** Enter in a form control is HTML's implicit submission
+  (`BaseDocument::submit_implicitly`). The form's default button, its first submit button in
+  tree order (one outside the form by its `form` attribute too), gets a synthetic click, whose
+  activation behaviour submits the form; a disabled default button submits nothing. A form with
+  no submit button is submitted only from its one field that blocks implicit submission. An
+  `input` with no `type`, an unknown one or one in another case is in the Text state
+  (`input_type_state`). Enter in an `input` with no text editor (a checkbox, a radio button, a
+  range, a date) does the same (`handle_enter_in_form_control`), not with Ctrl, Alt or Meta, and
+  not in a button, file or color input; as in Chromium, it submits no form that has no submit
+  button. Before, Blitz submitted at once with no click, also past a disabled button, counted no
+  untyped field (two of them submitted), and Enter in a checkbox, radio, range or date did
+  nothing. A click on an `input type=image` submits its form now, as on any submit button
+  (`is_submit_button`, shared by the click and the default button).
+  `request_form_submit` validates first, unless the form has `novalidate` or the submitter
+  `formnovalidate`: a control that is suffering from being missing (`required` on an empty text
+  field or `textarea`, on an unchecked checkbox, on a radio group with no checked button; a
+  disabled or `readonly` control is barred) blocks the submit, and the first such control in
+  tree order takes the focus. All cases measured against the web runner's Chromium (`tests/parity/specs`,
+  the same verdict lines on the web).
+- **Without it:** the cases above as before; an empty `required` field does not block a submit.
+- **Touches:** `blitz-dom/src/form.rs` (`request_form_submit`; new `submit_implicitly`,
+  `controls_of`, `first_control_of`, `default_button`, `no_validate`, `first_missing_control`,
+  `is_value_missing`, `input_type_state`, `is_submit_button`, `is_checked`).
+  `blitz-dom/src/events/keyboard.rs` (`implicit_form_submission` replaced by
+  `handle_enter_in_form_control`; the `Submit` arm of `apply_generated_text_input_event`).
+  `blitz-dom/src/events/mod.rs` (`handle_dom_event`, the `KeyDown` arm).
+  `blitz-dom/src/events/pointer.rs` (`handle_click`, the submit-button arm).
+  `tests/blitz-tests/tests/implicit_submission.rs` (new), `all.rs`.
+- **Covered by:** blitz-tests `implicit_submission` (8 tests; all fail without it but
+  `what_is_not_missing_a_value`, which checks that it does not block too much). The host's
+  `tests/parity/specs/submit_enter.scm` and `submit_required.scm` (fail without it), and
+  `m3/signup` (Enter with a disabled submit button).
+- **Rebase risk:** medium. It edits 0001's lines; upstream may change `form.rs`.
+  **Drop when:** upstream submits implicitly through the default button and validates
+  `required`.
+- **Look for:** a default button or `requestSubmit` validation in `form.rs`. If upstream has
+  them and this patch stays, a default button gets two clicks or a submit is checked twice.
+- **Limits:** no `invalid` event and no message; only `required` (not `pattern`, `min`, `max`,
+  `step`, `minlength`, `maxlength`, the `email` and `url` formats, a custom validity), and not on
+  a `select` or a file input; the invalid control is not scrolled into view. With a disabled
+  first submit button, Enter in a checkbox submits nothing (Chromium clicks the next enabled
+  one; the spec says nothing). `docs/RECIPES.md` recipe 5.
 
 ## Not patched
 
