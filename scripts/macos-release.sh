@@ -605,16 +605,21 @@ APPLESCRIPT
 }
 
 # What undo and redo must give after "milk" was typed: Cmd-A, C, X, V, V, Z, Z, Z, then Shift-Cmd-Z
-# three times (a value after each; the first is after the typing).
+# three times (a value after each; the first is after the typing), and the Edit menu's Undo and Redo
+# items, enabled (T) or not (F), after each. Run 46784672366 gave these, from outside, in Todos and
+# Gallery; TextEdit's Edit menu was the same.
 KEYS_WANT='[milk][milk][milk][][milk][milkmilk][milk][][milk][][milk][milkmilk]'
+KEYS_MENU='TF TF TF TF TF TF TT TT TT TT TT TF '
 
-# The keys and the Tabs of one app, at most 180 s after its launch; its values go into `values`.
+# The keys and the Tabs of one app, at most 180 s after its launch; its values go into `values`,
+# its Edit menu's states into `menus`. The Tabs are a report: their rows fail nothing.
 keys_app() { # name role
 	local name=$1 role=$2 end=$((SECONDS + 180)) row key script k got
 	values=
-	row() { # label applescript
-		if [ $SECONDS -ge $end ]; then wrong "$name: $1: the limit of 180 s"; return 1; fi
-		got=$(key_read "$name" "$2") || { wrong "$name: $1: not read"; return 1; }
+	menus=
+	row() { # label applescript [report]
+		if [ $SECONDS -ge $end ]; then [ -n "${3:-}" ] && note "- $name, $1: the limit of 180 s" || wrong "$name: $1: the limit of 180 s"; return 1; fi
+		got=$(key_read "$name" "$2") || { [ -n "${3:-}" ] && note "- $name, $1: not read" || wrong "$name: $1: not read"; return 1; }
 		note "- $name, $1: \`$got\`"
 	}
 	if [ "$role" = AXTextArea ] && [ "$name" = Gallery ]; then
@@ -628,6 +633,7 @@ keys_app() { # name role
 	[ "$got" = "done" ] || { wrong "$name: no focus"; return 1; }
 	for k in m i l k; do row "type $k" "keystroke \"$k\"" || return 1; done
 	while :; do
+		menus=$menus$(printf '%s\n' "$got" | sed -n 's/.*item 1 "[^"]*" enabled \([a-z]*\); item 2 "[^"]*" enabled \([a-z]*\).*/\1\2/p' | sed 's/true/T/g; s/false/F/g')' '
 		got=${got#value=}
 		values=$values${got%%]*}]
 		key=$(printf '%s\n' a c x v v z z z Z Z Z | sed -n "$(($(printf %s "$values" | tr -cd ']' | wc -c)))p")
@@ -638,30 +644,40 @@ keys_app() { # name role
 		esac
 	done
 	key_focus "$name" "$role" focus "" > /dev/null
-	for k in 1 2 3 4 5 6 7 8; do row "Tab $k" 'key code 48' || return 0; done
+	for k in 1 2 3 4 5 6 7 8; do row "Tab $k" 'key code 48' report || return 0; done
 }
 
-# What the values say: "ours" only when the control is right and the app is not.
-keys_verdict() { # name values control-values
-	if [ -z "$2" ] || [ -z "$3" ] || [ "$(printf %s "$2$3" | tr -cd ']' | wc -c | tr -d ' ')" != 24 ] || [[ $2$3 == *"<unread>"* ]]; then
-		note "- **$1: no statement (an incomplete sequence)**"
-	elif [ "$2" = "$KEYS_WANT" ]; then
-		note "- **$1: undo and redo behave**"
-	elif [ "$3" = "$KEYS_WANT" ]; then
-		note "- **$1: OURS: TextEdit behaves and $1 does not: \`$2\`, wanted \`$KEYS_WANT\`**"
-	elif [ "$2" = "$3" ]; then
-		note "- **$1: harness: TextEdit gives the same wrong values: \`$2\`**"
+# Whether VALUES and MENUS are a right undo and redo whatever was typed (the control's test: TextEdit
+# may correct the text): three undos step back, three redos step forward to where they began, and
+# the Edit menu's items are enabled as KEYS_MENU says.
+keys_law() { # values menus
+	local v=() x
+	while IFS= read -r x; do v+=("${x#[}"); done < <(printf '%s\n' "${1#[}" | tr ']' '\n' | sed '$d')
+	[ ${#v[@]} = 12 ] && [ "$2" = "$KEYS_MENU" ] && [ "${v[6]}" != "${v[5]}" ] && [ "${v[7]}" != "${v[6]}" ] &&
+		[ "${v[9]}" = "${v[7]}" ] && [ "${v[10]}" = "${v[6]}" ] && [ "${v[11]}" = "${v[5]}" ]
+}
+
+# What the rows say, gated: undo and redo of NAME are right only when its values are KEYS_WANT and its
+# Edit menu KEYS_MENU, and the control is right by keys_law. A wrong control is "harness", wrong; a
+# right control and a wrong app is "ours", wrong.
+keys_verdict() { # name values menus control-values control-menus
+	if [ -z "$2" ] || [ -z "$4" ] || [ "$(printf %s "$2$4" | tr -cd ']' | wc -c | tr -d ' ')" != 24 ] || [[ $2$4 == *"<unread>"* ]]; then
+		wrong "$1: no statement (an incomplete sequence)"
+	elif ! keys_law "$4" "$5"; then
+		wrong "$1: harness: TextEdit's undo and redo are not right: \`$4\`, menus \`$5\`; no statement about $1"
+	elif [ "$2" = "$KEYS_WANT" ] && [ "$3" = "$KEYS_MENU" ]; then
+		note "- **$1: undo and redo behave (TextEdit, the control, too)**"
 	else
-		note "- **$1: no statement: TextEdit is wrong in another way: \`$3\`, $1 \`$2\`**"
+		wrong "$1: OURS: TextEdit behaves and $1 does not: \`$2\`, menus \`$3\`; wanted \`$KEYS_WANT\`, \`$KEYS_MENU\`"
 	fi
 }
 
-# Undo, redo and Tab as a user's keys (a report), on the release bundles and, as the control,
-# TextEdit (an empty plain text file, its process ended without a save). At most 300 s an app: open
-# 20, process and window 45, keys 180 and the last 12, focus 40. Tab has no control: TextEdit's text
-# takes it, so the Tabs are printed and have no verdict.
+# Undo, redo and Tab as a user's keys, on the release bundles and, as the control, TextEdit (an empty
+# plain text file, its process ended without a save). Undo and redo gate (keys_verdict); the Tabs are
+# a report. At most 300 s an app: open 20, process and window 45, keys 180 and the last 12, focus 40.
+# Tab has no control: TextEdit's text takes it.
 keysprobe() {
-	local name role bundle text=$ROOT/$REL/keysprobe.txt values todos= gallery= control= pid
+	local name role bundle text=$ROOT/$REL/keysprobe.txt values menus todos= gallery= control= tm= gm= cm= pid
 	note "### Keys from outside: undo, redo, Tab (Todos, Gallery, control: TextEdit)"
 	: > "$text"
 	for name in Todos Gallery TextEdit; do
@@ -669,6 +685,7 @@ keysprobe() {
 		[ $name != Todos ] || role=AXTextField
 		bundle=$ROOT/$OUT/$name.app
 		values=
+		menus=
 		if [ $name = TextEdit ]; then
 			lim 20 open -a TextEdit "$text" || { wrong "$name: open failed"; continue; }
 		else
@@ -676,12 +693,12 @@ keysprobe() {
 			lim 20 open "$bundle" || { wrong "$name: open failed"; continue; }
 		fi
 		if opened $name $name; then keys_app $name $role || true; fi
-		case $name in Todos) todos=$values ;; Gallery) gallery=$values ;; *) control=$values ;; esac
+		case $name in Todos) todos=$values tm=$menus ;; Gallery) gallery=$values gm=$menus ;; *) control=$values cm=$menus ;; esac
 		# Ended, not quit: TextEdit would ask for, or write, a save.
 		for pid in $(pgrep -x $name); do kill -9 "$pid"; done
 	done
-	keys_verdict Todos "$todos" "$control"
-	keys_verdict Gallery "$gallery" "$control"
+	keys_verdict Todos "$todos" "$tm" "$control" "$cm"
+	keys_verdict Gallery "$gallery" "$gm" "$control" "$cm"
 	return $bad
 }
 

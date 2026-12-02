@@ -18,18 +18,6 @@ key cmd+v
 key cmd+v
 value text-field
 caret text-field
-# Undo and redo after the engine wrote each value back (an echo write must not clear the stack).
-key cmd+z
-value text-field
-key cmd+z
-value text-field
-key cmd+z
-value text-field
-key shift+cmd+z
-value text-field
-key shift+cmd+z
-value text-field
-# Typing after redo, at the end: the field and the model follow.
-select text-field 4
-type text-field "!"
-value text-field
+# Undo and redo are checked from outside, with real keys (keysprobe, scripts/macos-release.sh):
+# inside a step run the undo manager's groups do not close as between real events, so the steps
+# here would show a fault that no user sees (run 46784672366).

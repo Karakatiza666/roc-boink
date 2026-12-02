@@ -26,28 +26,3 @@ menu paste:
 value "milkmilk" model "milkmilk"
 > caret text-field
 caret focused 8
-> key cmd+z
-menu undo:
-> value text-field
-value "milk" model "milk"
-> key cmd+z
-menu undo:
-> value text-field
-value "" model ""
-> key cmd+z
-menu undo:
-> value text-field
-value "milk" model "milk"
-> key shift+cmd+z
-menu redo:
-> value text-field
-value "" model ""
-> key shift+cmd+z
-menu redo:
-> value text-field
-value "milk" model "milk"
-> select text-field 4
-> type text-field "!"
-= PROP 1 | views 0 calls 1 blocks 1
-> value text-field
-value "milk!" model "milk!"

@@ -797,7 +797,8 @@ jobs:
           retention-days: 7
 
   # Undo, redo and Tab as real keys on the release bundles, with TextEdit as the control
-  # (scripts/macos-release.sh keysprobe). The build gates; what the probe saw is a report.
+  # (scripts/macos-release.sh keysprobe). The build, undo and redo gate (the only check of undo and redo:
+  # the in-process edit steps cannot show them); the Tabs are a report.
   keysprobe:
     needs: [select, apps, specs, timings, releases, safari]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.keysprobe == 'true') }}
@@ -825,17 +826,15 @@ jobs:
           for app in todos_tpl gallery_tpl; do scripts/macos-release.sh prep "$app" < /dev/null; done 2>&1 | tee prep.log
       - name: the keys from outside
         id: keys
-        continue-on-error: true
         # At most 300 s for each of three apps.
         timeout-minutes: 16
         shell: bash
         run: scripts/macos-release.sh keysprobe < /dev/null 2>&1 | tee keysprobe.log
-      - name: warning of the report
+      - name: summary
         if: always()
         shell: bash
         run: |
           if [ -f .tmp/release/summary.md ]; then cat .tmp/release/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
-          scripts/macos-outcomes.sh warn "keys from outside=${{ steps.keys.outcome }}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
