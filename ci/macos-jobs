@@ -59,14 +59,13 @@
 #              TextEdit as the control; undo and redo gate (TextEdit wrong: "harness", red), the Tabs are a report
 # This run only (the full list is in ci/macos-jobs.full): at most 3 Mac runners at once.
 typecheck
-keys todos_tpl
-keys gallery_tpl
-release counter_tpl
-release stopwatch_tpl
-release http_fetch_tpl
-release about_tpl
-axprobe
+edit todos_tpl
+edit-mutant todos_tpl
+tab todos_tpl
+tab gallery_tpl
+tab-mutant todos_tpl
+spec http_fetch_tpl answer
+spec contacts_tpl search-select
+spec gallery_tpl shortcuts
 keysprobe
 release-sdk
-release-sdk-upload
-release-sdk-clt26
