@@ -91,7 +91,7 @@ mkdir -p "$(dirname "$out")"
 rm -f "$out"
 # The stack size must match STACK_SIZE in hostlib/canary.zig.
 output=$("${build[@]}" --opt="$opt" --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 \
-  --no-cache "${extra[@]}" --output="$out" "$src" 2>&1)
+  --no-cache ${extra[@]+"${extra[@]}"} --output="$out" "$src" 2>&1)
 summary=$(printf '%s\n' "$output" | grep -E '[0-9]+ errors? and [0-9]+ warnings?' | tail -1)
 errors=$(printf '%s\n' "$summary" | grep -oE '^[^0-9]*[0-9]+' | grep -oE '[0-9]+$')
 warnings=$(printf '%s\n' "$summary" | grep -oE '[0-9]+ warnings?' | grep -oE '^[0-9]+')

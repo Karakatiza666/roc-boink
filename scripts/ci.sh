@@ -27,6 +27,8 @@
 #   boink-lsp           zig build boink-lsp-test  (`boink lsp`: tests/lsp/, goldens through the server)
 #   macos-upstream     scripts/macos-upstream-check.sh (the roc-native-macos import: UPSTREAM.md,
 #                      licence files, header lines, no roc-signals name; TEMPLATE_TARGETS T10)
+#   macos-artifacts    scripts/macos-artifacts-check.py: no upload path of .github/workflows/macos.yml can
+#                      match a program, a bundle or a library (PyYAML; without it the step fails)
 #   macos-engine       zig build macos-engine-test (the macOS engine adapter, TEMPLATE_TARGETS T13:
 #                      the T4 replay on the adapter, C2, C5, timers; the aarch64-macos
 #                      libboink_engine.a and its undefined symbols)
@@ -260,7 +262,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps.
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
 ONLY=${ONLY/,blitz-cross,/,$CROSS_STEPS,}
@@ -483,6 +485,7 @@ capped test-node "${Z[@]}" test-node
 capped e2e-native "${Z[@]}" e2e-native
 capped boink-lsp "${Z[@]}" boink-lsp-test
 capped macos-upstream scripts/macos-upstream-check.sh
+capped macos-artifacts python3 -I scripts/macos-artifacts-check.py
 capped macos-engine "${Z[@]}" macos-engine-test
 if [ -x .tmp/tools/bin/tree-sitter ] || command -v tree-sitter >/dev/null; then
 	capped grammar editors/tree-sitter-boink/test/run.sh
