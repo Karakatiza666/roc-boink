@@ -71,6 +71,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
                     for (sc.directives) |d| try names.append(a, d.prefix);
                     return diag.report(at.name.start, "UNKNOWN DIRECTIVE", "`{s}`: there is no directive `{s}:`. The directives are {s}.{s}", .{ at.name.text(src), at.prefix, try schemam.listText(a, names.items, "", ":"), try noEngineHint(sc, a, at.prefix) });
                 }
+                if (kindOf(sc, at) == .hole) try checkHoleName(sc.directive(at.prefix).?, src, at, diag);
                 if (kindOf(sc, at) == .static and sc.directive(at.prefix).?.place == .each_item_root and root != k)
                     return diag.report(at.name.start, "PLACE", "`{s}` goes only on the root element of a keyed `{{#each}}` item: the one element of the item's body, in an each with a key (`{{#each xs as x (x.id)}}`).", .{at.name.text(src)});
             }
@@ -201,6 +202,21 @@ fn checkEvents(sc: *const Schema, a: Allocator, src: []const u8, el: *const pars
 /// `on` and an ASCII letter, in any case: the name of an event handler in HTML.
 fn isEventName(name: []const u8) bool {
     return name.len > 2 and std.ascii.toLower(name[0]) == 'o' and std.ascii.toLower(name[1]) == 'n' and std.ascii.isAlphabetic(name[2]);
+}
+
+/// XS1: the arg of a hole directive with a name rule. `style:` takes one CSS property name, so
+/// `style:={v}`, `style:{n}={v}` and `style:color;background={v}` are errors: the name is the
+/// author's text, and the value scanner sets only that one property.
+fn checkHoleName(d: *const schemam.Directive, src: []const u8, at: parse.Attr, diag: *Diag) E!void {
+    switch (d.names) {
+        .any => {},
+        .css_property => {
+            const arg = at.arg.text(src);
+            if (schemam.isCssProperty(arg)) return;
+            if (arg.len == 0) return diag.report(at.name.start, "STYLE", "`{s}:` names no CSS property: write the property after `{s}:`, `{s}:color={{v}}`.", .{ at.prefix, at.prefix, at.prefix });
+            return diag.report(at.arg.start, "STYLE", "`{s}:{s}`: `{s}` is not a CSS property name. A `{s}:` name is one property, in letters, digits and `-` (`{s}:background-color={{v}}`), or a custom property (`{s}:--gap={{v}}`).", .{ at.prefix, arg, arg, at.prefix, at.prefix, at.prefix });
+        },
+    }
 }
 
 /// The name of a plain attribute for its schema entries: the arg of a pass prefix (`bg` of
@@ -8420,6 +8436,52 @@ test "XS1: a name that is `on` and a letter, in any case, is a handler; its even
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "\"pointerdown\"") != null);
+}
+
+test "XS1: an attribute name in the HTML grammar; a `style:` name is one CSS property" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : Str, v : Str }\n</script>\n";
+    const Case = struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    const cases = [_]Case{
+        .{ .body = "<main><p {v}>x</p></main>", .title = "ATTRIBUTE NAME", .text = "`{v}`: an attribute name is text, not an expression in braces.", .at = "{v}>" },
+        .{ .body = "<main><p {...v}>x</p></main>", .title = "ATTRIBUTE NAME", .text = "`{...v}`: an attribute name is text", .at = "{...v}" },
+        .{ .body = "<main><p {n}={v}>x</p></main>", .title = "ATTRIBUTE NAME", .text = "`{n}`: an attribute name is text", .at = "{n}=" },
+        .{ .body = "<main><p {@attach v}>x</p></main>", .title = "ATTRIBUTE NAME", .text = "`{@attach`: an attribute name is text", .at = "{@attach" },
+        .{ .body = "<main><p a\"b={v}>x</p></main>", .title = "ATTRIBUTE NAME", .text = "`a\"b`: an attribute name has no `\"`.", .at = "\"b=" },
+        .{ .body = "<main><p a'b={v}>x</p></main>", .title = "ATTRIBUTE NAME", .text = "`a'b`: an attribute name has no `'`.", .at = "'b=" },
+        .{ .body = "<main><p a<b={v}>x</p></main>", .title = "ATTRIBUTE NAME", .text = "`a<b`: an attribute name has no `<`.", .at = "<b=" },
+        .{ .body = "<main><p a/onclick={v}>x</p></main>", .title = "ATTRIBUTE NAME", .text = "`a/onclick`: an attribute name has no `/`.", .at = "/onclick" },
+        .{ .body = "<main><img/src={v} /></main>", .title = "ATTRIBUTE NAME", .text = "`/src`: an attribute name has no `/`.", .at = "/src" },
+        .{ .body = "<main><p a\x01b={v}>x</p></main>", .title = "ATTRIBUTE NAME", .text = "`a\x01b`: an attribute name has no U+0001.", .at = "\x01" },
+        .{ .body = "<main><p class:a{n}={v == \"\"}>x</p></main>", .title = "ATTRIBUTE NAME", .text = "`class:a{n}`: an attribute name has no `{`.", .at = "{n}" },
+        .{ .body = "<main><p style:={v}>x</p></main>", .title = "STYLE", .text = "`style:` names no CSS property: write the property after `style:`, `style:color={v}`.", .at = "style:" },
+        .{ .body = "<main><p style:color;background={v}>x</p></main>", .title = "STYLE", .text = "`style:color;background`: `color;background` is not a CSS property name. A `style:` name is one property, in letters, digits and `-` (`style:background-color={v}`), or a custom property (`style:--gap={v}`).", .at = "color;" },
+        .{ .body = "<main><p style:color:red={v}>x</p></main>", .title = "STYLE", .text = "`style:color:red`: `color:red` is not a CSS property name.", .at = "color:red" },
+        .{ .body = "<main><p style:-={v}>x</p></main>", .title = "STYLE", .text = "`style:-`: `-` is not a CSS property name.", .at = "-=" },
+        .{ .body = "<main><p style:--={v}>x</p></main>", .title = "STYLE", .text = "`style:--`: `--` is not a CSS property name.", .at = "--=" },
+        .{ .body = "<main><p style:1x={v}>x</p></main>", .title = "STYLE", .text = "`style:1x`: `1x` is not a CSS property name.", .at = "1x=" },
+        .{ .body = "<main><p style:café={v}>x</p></main>", .title = "STYLE", .text = "`style:café`: `café` is not a CSS property name.", .at = "café=" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M" }, &d));
+        const m = d.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or !std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}: {s}\n", .{ m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // The valid neighbours: a property, a vendor property, custom properties (one with non-ASCII
+    // characters, as CSS allows), names with `-`, `_`, `:` and `.`.
+    const ok = "<main><p style:color={v} style:-webkit-mask={v} style:--gap_1={v} style:--café={v} data-x_y.z=\"1\" xlink:href=\"#a\">x</p></main>";
+    const src = try std.mem.concat(a, u8, &.{ head, ok });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    _ = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    try std.testing.expect(schemam.isCssProperty("background-color") and schemam.isCssProperty("--x") and schemam.isCssProperty("--café") and !schemam.isCssProperty("café") and !schemam.isCssProperty("-1") and !schemam.isCssProperty("a b"));
 }
 
 test "targets (T6): a closed vocabulary; an unknown element, attribute or event is an error at its place" {

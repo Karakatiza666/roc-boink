@@ -68,7 +68,7 @@
     .directives = .{
         .{ .prefix = "bind", .form = .bind },
         .{ .prefix = "class", .form = .hole, .hole = 11, .name = "class", .value = "if ({value}) \"{arg}\" else \"\"", .join = true, .doc = "class:name={cond}" },
-        .{ .prefix = "style", .form = .hole, .hole = 14, .doc = "style:property={expr}" },
+        .{ .prefix = "style", .form = .hole, .hole = 14, .names = .css_property, .doc = "style:property={expr}" },
         // Animation directives (docs/ANIMATION_DESIGN.md 3.2, docs/BOINK_SCHEMA.md 12): each is
         // a static attribute from a call of the engine. `in:css|global={v}` lowers to
         // `Anim.intro(Anim.css(v).global())`, no value to `Anim.css({})`; `in:spin` with a

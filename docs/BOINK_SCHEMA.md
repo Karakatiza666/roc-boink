@@ -605,6 +605,7 @@ Rule (replaces the rule of section 3): for each directive, take the cleaner impl
 | `name` | `hole` | `{arg}` | the attribute name of the hole |
 | `value` | `hole` | `boink_str({value})` | the Roc expression of the hole (one `{value}`; checked at comptime) |
 | `join` | `hole` | false | the parts of this attribute name on one element, with the plain attribute of that name, are one hole: `boink_join([...])` (spaces, empty parts dropped) |
+| `names` | `hole` | `.any` | the rule of the arg (XS1): `.css_property` takes one CSS property name (`color`, `-webkit-mask`, `--gap`), else the error STYLE |
 | `Bind.tag` | `bind` | `""` (any element) | the element of the entry |
 | `Bind.value` | `bind` | `boink_str({value})` | the hole's Roc expression of the bound path |
 | `Bind.decode` | `bind` | `""` (the event text) | the written value, a Roc expression of the event text `{ev}` |

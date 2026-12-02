@@ -337,6 +337,7 @@ pub const Parser = struct {
         while (ps.p < src.len and !std.ascii.isWhitespace(src[ps.p]) and src[ps.p] != '=' and src[ps.p] != '>' and !ps.startsWith("/>")) ps.p += 1;
         const name: Span = .{ .start = @intCast(start), .end = @intCast(ps.p) };
         if (name.start == name.end) return ps.fail(start, "ATTRIBUTE", "Expected an attribute name here.", .{});
+        try ps.checkAttrName(name);
         var value: Value = .none;
         if (ps.p < src.len and src[ps.p] == '=') {
             ps.p += 1;
@@ -388,6 +389,21 @@ pub const Parser = struct {
             }
         }
         return .{ .name = name, .form = n.form, .prefix = n.prefix, .arg = n.arg, .mods = try n.mods(ps.gpa, src), .value = value, .param = param };
+    }
+
+    /// XS1: an attribute name is text in the HTML attribute-name grammar: no white space, no
+    /// control character, none of `"`, `'`, `<`, `>`, `/`, `=` (the name rule agreed with the
+    /// engine, XS1 (f)), and no `{` or `}`: boink has no spread, shorthand or computed name, so
+    /// `<p {v}>`, `<p {...v}>` and `{n}={v}` are errors, not a literal name.
+    fn checkAttrName(ps: *Parser, name: Span) !void {
+        const text = name.text(ps.src);
+        if (text[0] == '{') return ps.fail(name.start, "ATTRIBUTE NAME", "`{s}`: an attribute name is text, not an expression in braces. boink has no spread (`{{...v}}`), shorthand (`{{v}}`) or computed name (`{{n}}={{v}}`): write the name and the value, `title={{v}}`.", .{text});
+        for (text, 0..) |c, k| {
+            const bad = c < 0x20 or c == 0x7f or c == '"' or c == '\'' or c == '<' or c == '/' or c == '{' or c == '}';
+            if (!bad) continue;
+            const shown = if (c < 0x20 or c == 0x7f) try std.fmt.allocPrint(ps.gpa, "U+{X:0>4}", .{c}) else try std.fmt.allocPrint(ps.gpa, "`{c}`", .{c});
+            return ps.fail(name.start + k, "ATTRIBUTE NAME", "`{s}`: an attribute name has no {s}. HTML attribute names have no white space, control characters, `\"`, `'`, `<`, `>`, `/` or `=`, and boink names no `{{` or `}}`: write the name in letters, digits, `-`, `_`, `:` and `.`.", .{ text, shown });
+        }
     }
 
     /// `prefix:arg|mod|mod` or `on<ev>|mod` or `name|mod`: grammar only, no name is known.

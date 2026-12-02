@@ -1,0 +1,7 @@
+<script lang="roc">
+Model : { c : Str, gap : Str }
+</script>
+
+<main>
+	<p style:color={c} style:background-color={c} style:-webkit-text-stroke={c} style:--gap={gap} style:--café={gap}>a</p>
+</main>

@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { v : Str }
+</script>
+
+<main>
+	<p title={v}>{v}</p>
+	<p a"b={v}>{v}</p>
+</main>

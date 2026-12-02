@@ -96,6 +96,10 @@ pub const Directive = struct {
     value: []const u8 = "boink_str({value})",
     /// hole form: join with the other parts of the same attribute name (`class`).
     join: bool = false,
+    /// hole form: the rule of the arg (XS1). `css_property`: one CSS property name, letters,
+    /// digits and `-` that start with a letter or one `-` and a letter (`background-color`,
+    /// `-webkit-mask`), or a custom property `--` and letters, digits, `-`, `_` and non-ASCII bytes.
+    names: Names = .any,
     /// static form: the Roc function `T -> Attr(s)` (`Anim.intro`); it must give `Static`.
     call: []const u8 = "",
     /// static form: the Roc expression of `T`, `{arg}` the arg of the attribute name
@@ -118,6 +122,25 @@ pub const Directive = struct {
         return null;
     }
 };
+
+/// The rule of a hole directive's arg (`Directive.names`).
+pub const Names = enum { any, css_property };
+
+/// A CSS property name (`Names.css_property`): `color`, `-webkit-mask`, `--gap`, `--café`. A
+/// custom property also takes non-ASCII bytes (CSS Syntax 3 ident code points), as the engine's
+/// style rule does; a standard property is ASCII. The style value scanner of XS1 (e) sets this
+/// one property; a `;`, `:` or space would start another.
+pub fn isCssProperty(name: []const u8) bool {
+    if (std.mem.startsWith(u8, name, "--")) {
+        if (name.len == 2) return false;
+        for (name[2..]) |c| if (!(std.ascii.isAlphanumeric(c) or c == '-' or c == '_' or c >= 0x80)) return false;
+        return true;
+    }
+    const body = if (std.mem.startsWith(u8, name, "-")) name[1..] else name;
+    if (body.len == 0 or !std.ascii.isAlphabetic(body[0])) return false;
+    for (body) |c| if (!(std.ascii.isAlphanumeric(c) or c == '-')) return false;
+    return true;
+}
 
 /// The kinds of the holes of plain attributes with an expression.
 pub const Holes = struct {

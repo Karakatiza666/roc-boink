@@ -1,0 +1,6 @@
+── ● STYLE ── Bad.boink:7:11
+
+7 | 	<p style:color;background={c}>b</p>
+    	         ^
+
+`style:color;background`: `color;background` is not a CSS property name. A `style:` name is one property, in letters, digits and `-` (`style:background-color={v}`), or a custom property (`style:--gap={v}`).

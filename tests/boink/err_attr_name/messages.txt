@@ -1,0 +1,6 @@
+── ● ATTRIBUTE NAME ── Bad.boink:7:6
+
+7 | 	<p a"b={v}>{v}</p>
+    	    ^
+
+`a"b`: an attribute name has no `"`. HTML attribute names have no white space, control characters, `"`, `'`, `<`, `>`, `/` or `=`, and boink names no `{` or `}`: write the name in letters, digits, `-`, `_`, `:` and `.`.

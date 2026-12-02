@@ -3588,7 +3588,7 @@ The other possible fix was to always write `boink_tb`. It was not used, because:
 | `zig build e2e-templates-2` | passed 11, failed 0 |
 | `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |
 
-## XS1 boink result: `on` and a letter, in any case, is an event handler
+## XS1 boink result: `on` and a letter, in any case, is an event handler; attribute and style names
 
 Base: `002661b`. Row XS1 of docs/BOINK_CONSOLIDATE.md, the template half of part (a), done (2026-11-30). The probe is 4a's (`.tmp/design/xs1.md` section 1 case 1, `.tmp/xs1/tpl.txt`). Evidence is in `.tmp/xs1b/` (files with the prefix `on-`).
 
@@ -3634,3 +3634,34 @@ HTML reads attribute names in any case. Before this change, `parse.zig` `splitNa
 | `zig build e2e-templates-2` (port from `free-port.sh 1 auto`) | passed 11, failed 0 |
 
 No host code changed and the generated code of every golden is the same, so no wasm size changes; sizes were not measured.
+
+### XS1.5 Attribute names and `style:` names
+
+The template halves of XS1 (f) and (e), on `b08dec60` (after the engine halves, 6bcc6582: there a bad attribute name is dropped and a bad `style:` name is left out at run time; here both are compile errors). Evidence in `.tmp/xs1c/`.
+
+| Rule | Decision |
+|---|---|
+| Attribute name | The HTML attribute-name grammar and the name rule agreed with 4f for the engine (XS1 (f)): no white space, no control character (below U+0020, and U+007F), none of `"`, `'`, `<`, `>`, `/`, `=`. boink adds `{` and `}`: it has no spread, shorthand or computed name. The parser already ends a name at white space, `=`, `>` and `/>`, so the check (`parse.zig` `checkAttrName`) looks for the others in every attribute name, also a directive's (`class:a{n}`) |
+| Name in braces | `<p {v}>`, `<p {...v}>`, `{n}={v}`, `{@attach v}`: the error ATTRIBUTE NAME at the brace: "`{v}`: an attribute name is text, not an expression in braces. boink has no spread (`{...v}`), shorthand (`{v}`) or computed name (`{n}={v}`): write the name and the value, `title={v}`." Before, each compiled silently to a literal attribute name |
+| Another bad character | `a"b`, `a'b`, `a<b`, `a/onclick`, `<img/src={v}>` (the name `/src`), a control character: ATTRIBUTE NAME at that character: "`a"b`: an attribute name has no `"`. HTML attribute names have no white space, control characters, ... and boink names no `{` or `}`: write the name in letters, digits, `-`, `_`, `:` and `.`." A control character is named as `U+0001` |
+| `style:` name | One CSS property name: an ASCII letter, or `-` and a letter (a vendor prefix), then letters, digits and `-`; or a custom property, `--` and one or more letters, digits, `-`, `_` and non-ASCII characters (`--café`: a valid custom property is no compile error; the engine's style rule takes these bytes too) (`schema.zig` `isCssProperty`). Else the error STYLE at the name: "`style:color;background`: `color;background` is not a CSS property name. A `style:` name is one property ..."; with no name, "`style:` names no CSS property". `style:{n}={v}` is ATTRIBUTE NAME (the parser sees the brace first) |
+| Where the style rule is | Schema data: the `style:` entry of `packages/html/boink.zon` has `names = .css_property` (new `Directive.names`, default `.any`); `gen.zig` `checkHoleName` runs from `checkMods` for every hole directive. This agrees with XS1 (e) (one value scanner, 97c1dbf): the name is fixed and checked at compile time, and the scanner sets only that one property from the value |
+
+| Test | What |
+|---|---|
+| `err_attr_name` | Refused: `a"b={v}` beside a valid `title={v}` |
+| `err_attr_spread` | Refused: `<p {v}>` |
+| `err_style_name` | Refused: `style:color;background={c}` beside a valid `style:color` |
+| `style_names` | Accepted: `style:color`, `style:background-color`, `style:-webkit-text-stroke`, `style:--gap`, `style:--café`; `.roc` and `.roc.map` goldens |
+| gen.zig unit test "XS1: an attribute name in the HTML grammar ..." | Every form above with its place (`{v}`, `{...v}`, `{n}={v}`, `{@attach v}`, `a"b`, `a'b`, `a<b`, `a/onclick`, `/src`, U+0001, `class:a{n}`, `style:`, `style:color;background`, `style:café`, `style:color:red`, `style:-`, `style:--`, `style:1x`); the valid neighbours compile |
+
+| Step | Result |
+|---|---|
+| Every golden made again with the new boink (`regen.res`, `regen-gold.diff`) | 122 modules (`.roc`, `.roc.map`, explain files) and 85 `messages.txt` goldens: 0 diff, except the new `style_names` module |
+| The new goldens on the base `b08dec60` (`base.res`) | `err_attr_name`, `err_attr_spread`, `err_style_name` fail (exit 0, no error); `style_names` passes there too (it is the accepted case) |
+| Mutant names: `checkAttrName` returns at once (`mut.res`) | Killed: `err_attr_name`, `err_attr_spread` exit 0; the unit test fails |
+| Mutant style: `checkHoleName` returns at once (`mut.res`) | Killed: `err_style_name` exits 0; the unit test fails |
+
+The land gates ran on the commit, each capped (`.tmp/xs1c/res/<gate>.res`): `zig build boink-test` (also `boink check` of every example), and the ci steps boink-lsp, dvui-tpl, spec-web, test-node, spec-dvui, spec-blitz-1 and -2, e2e-templates-1 and -2, sizes, l3-sets, e2e-web-1 to -7.
+
+No host code and no Roc code changed (only boink and the `style:` entry of the schema it reads), so no app size changes (the ci step `sizes` compares every size with the record).

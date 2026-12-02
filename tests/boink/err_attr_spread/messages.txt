@@ -1,0 +1,6 @@
+── ● ATTRIBUTE NAME ── Bad.boink:6:5
+
+6 | 	<p {v}>{v}</p>
+    	   ^
+
+`{v}`: an attribute name is text, not an expression in braces. boink has no spread (`{...v}`), shorthand (`{v}`) or computed name (`{n}={v}`): write the name and the value, `title={v}`.

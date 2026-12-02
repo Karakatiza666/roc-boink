@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { c : Str }
+</script>
+
+<main>
+	<p style:color={c}>a</p>
+	<p style:color;background={c}>b</p>
+</main>
