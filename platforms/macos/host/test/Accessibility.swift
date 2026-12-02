@@ -83,6 +83,15 @@ extension StepRun {
         return nil
     }
 
+    /// An element's name as the tree prints it: its label (AXDescription), else its title, else a
+    /// static text's value. Nil: none. The spec locators read names with it too (Spec.swift).
+    static func axName(_ e: NSAccessibilityProtocol, _ role: String) -> String? {
+        if let s = e.accessibilityLabel(), !s.isEmpty { return s }
+        if let s = e.accessibilityTitle(), !s.isEmpty { return s }
+        if role == "statictext", let s = axText(e.accessibilityValue()), !s.isEmpty { return s }
+        return nil
+    }
+
     /// The accessibility elements among `list`: an element that is not one gives its own
     /// children (at most 8 levels down). `others` counts the objects of no NSAccessibility
     /// protocol, by class.
@@ -123,14 +132,7 @@ extension StepRun {
         axElements(e.accessibilityChildren(), 0, &kids, &others)
         let role = StepRun.axWord(e.accessibilityRole()?.rawValue) ?? "none"
         let subrole = StepRun.axWord(e.accessibilitySubrole()?.rawValue)
-        var name: String?
-        if let s = e.accessibilityLabel(), !s.isEmpty {
-            name = s
-        } else if let s = e.accessibilityTitle(), !s.isEmpty {
-            name = s
-        } else if role == "statictext", let s = StepRun.axText(e.accessibilityValue()), !s.isEmpty {
-            name = s
-        }
+        let name = StepRun.axName(e, role)
         if role == "group", subrole == nil, name == nil, kids.count == 1, others.isEmpty {
             axLines(kids[0], depth, &budget, &unnamed)
             return

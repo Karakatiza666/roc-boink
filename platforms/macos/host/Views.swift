@@ -428,12 +428,19 @@ extension Host {
             let size = NSFont.systemFontSize
             (scroll.documentView as? NSTextView)?.font = (value ?? "proportional") == "proportional"
                 ? .systemFont(ofSize: size) : .monospacedSystemFont(ofSize: size, weight: .regular)
-        // The accessible name, set on the view itself, not on its cell; a text area's is its
-        // text view's. Empty or removed: nil, no name of our own.
+        // The accessible name (AXDescription: `accessibilityLabel`, NSAccessibilityProtocols.h).
+        // A single-celled control is no element of its own ("NSControls are ignored when they
+        // are single-celled", NSAccessibility.h `accessibilityIsIgnored`): its cell, which
+        // conforms to NSAccessibility (NSCell.h), is the element the AX tree shows, so the name
+        // goes on the cell too. A text field, slider, pop-up button and segmented control (its
+        // radio group) answer through their cell. A text area's name is its text view's. Empty
+        // or removed: nil, no name of our own. The host makes a node's view once (`makeView`)
+        // and never replaces a control's cell, so nothing drops the name later.
         case (let scroll as NSScrollView, "aria-label") where n.name == "ui-text-area":
             scroll.documentView?.setAccessibilityLabel(Host.accessibleName(value))
         case (let control as NSControl, "aria-label"):
             control.setAccessibilityLabel(Host.accessibleName(value))
+            control.cell?.setAccessibilityLabel(Host.accessibleName(value))  // the cell's name (ax-mutant)
         // Controls
         case (let field as NSTextField, "value"):
             if field.stringValue != (value ?? "") { appkitCount("stringValue"); field.stringValue = value ?? "" }

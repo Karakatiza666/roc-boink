@@ -84,8 +84,61 @@ extension StepRun {
         return (loc, used)
     }
 
-    /// An element's accessible name: its `aria-label`, else its text nodes, else its `title`.
-    /// An empty `aria-label` is none, and a placeholder is not a name (the `nameOf` twin).
+    /// The tags whose spec checks read the accessibility element, as VoiceOver does: the
+    /// controls a person names and operates. Their name and role (the `role` and `label`
+    /// locators), value (text field, text area, slider, pop-up, segmented), checked state
+    /// (checkbox) and enabled state (not the text area: its NSTextView answers AXEnabled false
+    /// while it takes text) come from the element. The node's attributes are only the Linux
+    /// test host's model of them. The other tags are read from the node.
+    static let axTags: Set<String> = ["button", "file-button", "checkbox", "text-field", "text-area", "slider", "dropdown", "segmented"]
+    static let axValueTags: Set<String> = ["text-field", "text-area", "slider", "dropdown", "segmented"]
+
+    /// The AX roles (as the `ax` tree prints them) of a spec role, for the tags of `axTags`.
+    static func axRoles(_ role: String) -> Set<String> {
+        switch role {
+        case "button": return ["button"]
+        case "checkbox": return ["checkbox"]
+        case "textbox": return ["textfield", "textarea"]
+        case "slider": return ["slider"]
+        case "combobox", "listbox": return ["popupbutton", "combobox"]
+        case "radiogroup", "tablist": return ["radiogroup", "tabgroup"]
+        default: return []
+        }
+    }
+
+    /// The accessibility element of node `n`: the object the `ax` tree prints for it. The view
+    /// when it is an element, else the first element among its accessibility children, as the
+    /// tree descends (a single-celled control's cell); a text area's is its text view's. Nil:
+    /// a tag not in `axTags`, or no element.
+    func axElement(_ n: Node) -> NSAccessibilityProtocol? {
+        guard StepRun.axTags.contains(StepRun.tag(n)), var view = n.view else { return nil }
+        if StepRun.tag(n) == "text-area", let text = (view as? NSScrollView)?.documentView { view = text }
+        if view.isAccessibilityElement() { return view }
+        var found: [NSAccessibilityProtocol] = []
+        var others: [String] = []
+        axElements(view.accessibilityChildren(), 0, &found, &others)
+        return found.first
+    }
+
+    static func axRole(_ e: NSAccessibilityProtocol) -> String {
+        axWord(e.accessibilityRole()?.rawValue) ?? "none"
+    }
+
+    /// The value VoiceOver reads of an element of `axValueTags`: its AX value as text; a radio
+    /// group's (a segmented control's) is the name of its selected segment.
+    func axValue(_ e: NSAccessibilityProtocol) -> String {
+        let role = StepRun.axRole(e)
+        guard role == "radiogroup" || role == "tabgroup" else { return StepRun.axText(e.accessibilityValue()) ?? "" }
+        var kids: [NSAccessibilityProtocol] = []
+        var others: [String] = []
+        axElements(e.accessibilityChildren(), 0, &kids, &others)
+        guard let on = kids.first(where: { $0.isAccessibilitySelected() || StepRun.axText($0.accessibilityValue()) == "1" }) else { return "" }
+        return StepRun.axName(on, StepRun.axRole(on)) ?? ""
+    }
+
+    /// The Linux test host's model of an element's accessible name: its `aria-label`, else its
+    /// text nodes, else its `title`. An empty `aria-label` is none, and a placeholder is not a
+    /// name (the `nameOf` twin). For a tag of `axTags` the spec reads the element instead.
     func accessibleName(_ n: Node) -> String {
         if let name = Host.accessibleName(n.attrs["aria-label"]) { return name }
         var out = ""
@@ -101,8 +154,19 @@ extension StepRun {
             return StepRun.tag(n) == l.arg
         case .role:
             guard let tags = StepRun.roleTags(l.name), tags.contains(StepRun.tag(n)) else { return false }
+            if StepRun.axTags.contains(StepRun.tag(n)) {
+                // The element's AX role and name, not the node's.
+                guard let e = axElement(n) else { return false }
+                let role = StepRun.axRole(e)
+                guard StepRun.axRoles(l.name).contains(role) else { return false }
+                return l.arg.isEmpty || (StepRun.axName(e, role) ?? "") == l.arg
+            }
             return l.arg.isEmpty || accessibleName(n) == l.arg
         case .label:
+            if StepRun.axTags.contains(StepRun.tag(n)) {
+                guard let e = axElement(n), let name = StepRun.axName(e, StepRun.axRole(e)) else { return false }
+                return name == l.arg
+            }
             guard let t = Host.accessibleName(n.attrs["aria-label"]) ?? n.attrs["title"] else { return false }
             return t == l.arg
         case .text:
@@ -443,6 +507,11 @@ extension StepRun {
             return
         case "expect-value":
             guard args.count == 1 else { throw Stop.bad }
+            if StepRun.axValueTags.contains(StepRun.tag(n)) {
+                guard let e = axElement(n) else { throw fail("\(StepRun.tag(n)) has no accessibility element") }
+                try expectStr(axValue(e), try text1(args, 0))
+                return
+            }
             try expectStr(n.attrs["value"] ?? text(n), try text1(args, 0))
             return
         case "expect-attr":
@@ -487,7 +556,13 @@ extension StepRun {
         case "expect-checked", "expect-disabled":
             guard args.count == 1, args[0] == "true" || args[0] == "false" else { throw Stop.bad }
             let want = args[0] == "true"
-            let got = verb == "expect-checked" ? checked(n) : n.attrs["enabled"] == "false"
+            let tag = StepRun.tag(n)
+            var got = verb == "expect-checked" ? checked(n) : n.attrs["enabled"] == "false"
+            // A checkbox's AX value is 1 when it is on; a control's AXEnabled (not a text area's).
+            if StepRun.axTags.contains(tag), verb == "expect-checked" ? tag == "checkbox" : tag != "text-area" {
+                guard let e = axElement(n) else { throw fail("\(tag) has no accessibility element") }
+                got = verb == "expect-checked" ? StepRun.axText(e.accessibilityValue()) == "1" : !e.isAccessibilityEnabled()
+            }
             if got != want { throw fail("got \(got ? "true" : "false")") }
             return
         default:
