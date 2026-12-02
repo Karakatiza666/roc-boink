@@ -1,0 +1,23 @@
+# examples/macos/todos_tpl: the Edit menu on a text field, through its field editor (runner QA
+# item 1; scripts/macos.sh edit). Mac only: the Linux test host has no menu. The window is made
+# key, so the menu's nil-target actions reach the focused field; each key goes through the main
+# menu's key equivalents, then the run loop runs once (one undo group per key, as per event).
+# After each edit: the field's text, the value the engine wrote back (the model), the
+# pasteboard, the caret.
+start
+key-window
+type text-field "milk"
+key cmd+a
+caret text-field
+key cmd+c
+pasteboard
+key cmd+x
+value text-field
+pasteboard
+key cmd+v
+key cmd+v
+value text-field
+caret text-field
+# Undo and redo are checked from outside, with real keys (keysprobe, scripts/macos-release.sh):
+# inside a step run the undo manager's groups do not close as between real events, so the steps
+# here would show a fault that no user sees (run 46784672366).

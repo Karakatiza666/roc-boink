@@ -26,8 +26,11 @@
 #   scripts/macos.sh build APP         boink build of examples/macos/APP/app.roc against that
 #                                      host, into .tmp/macos/APP
 #   scripts/macos.sh nm EXE            the symbol check of a linked app: no undefined symbol
-#                                      without a library, and each library it loads opens
-#   scripts/macos.sh app APP           the app built by `build APP` on the test host, in its
+#                                      without a library, and each library it loads opens; then the
+#                                      test code check of targets/arm64mac/libhost.a (`test_symbols`):
+#                                      a release host has no symbol of host/test/*.swift and no
+#                                      engine test entry, a test host has them
+#   scripts/macos.sh app APP          the app built by `build APP` on the test host, in its
 #                                      step mode: tests/macos/NAME.steps (NAME: APP less
 #                                      `_tpl`), the transcript into .tmp/macos/APP.out, diffed
 #                                      against tests/macos/NAME.out (the Linux test host's
@@ -52,6 +55,48 @@
 #                                      or test), launched with FLAGS and BOINK_TIMING=1, so it
 #                                      quits after its first turn (the mount); its `boink-timing:`
 #                                      line (engine, apply and layout µs, records). At most 60 s
+#   scripts/macos.sh edit APP          the Edit menu (runner QA item 1): the app built by `build APP`
+#                                      on the test host, on tests/macos/edit-NAME.steps (the window made
+#                                      key, keys through the main menu's key equivalents, the
+#                                      pasteboard, the control's value and the model's), the transcript
+#                                      into .tmp/macos/APP.edit.out, diffed against tests/macos/
+#                                      edit-NAME.out (a Mac-only golden: the Linux test host has no menu)
+#   scripts/macos.sh edit-mutant APP   the mutant of `edit`: the test host's Swift compiled again
+#                                      without the Edit menu (App.swift less its `menu.addItem(
+#                                      editMenuItem())` line), put in a copy of libhost.a, APP linked
+#                                      with it into .tmp/macos/APP.no-edit-menu (libhost.a is put back),
+#                                      and its edit steps run there: they must fail at a key
+#   scripts/macos.sh ax APP            the accessibility tree (item 3): `start`, then the `ax` step
+#                                      (test/Accessibility.swift) into .tmp/macos/ax/APP.ax, diffed
+#                                      against tests/macos/ax/APP.ax when there is one; with none (or
+#                                      with BOINK_AX_RECORD=1) the tree is recorded only, for a person
+#                                      to read and copy there. The role locators of the app's specs
+#                                      with no element of that role and name in the tree are reported
+#   scripts/macos.sh shot APP          screenshots (item 5): `start` and `render` with BOINK_SHOT, in the
+#                                      light and the dark appearance, into .tmp/macos/shots/
+#                                      APP-light.png and APP-dark.png, for a person; not compared
+#   scripts/macos.sh window APP        the window (item 2), checked: `start`, `resize 800 600`,
+#                                      `resize 640 480` (the content and the page take the size), then
+#                                      `close` (performClose: the app must end, exit 0, after the line
+#                                      `close: the app terminates`); .tmp/macos/APP.window.out
+#   scripts/macos.sh window-report APP the window, reported (the job warns, it does not fail): the key view loop (`keyloop`)
+#                                      after the start and after tests/macos/keyloop-NAME.steps when
+#                                      there is one, with Full Keyboard Access off and on
+#                                      (-AppleKeyboardUIMode 0 and 2), then `fullscreen`
+#   scripts/macos.sh tab APP           the Tab order (gated): tests/macos/tab-NAME.steps, its `taborder` lines
+#                                      against tests/macos/tab-NAME.out, and in a GitHub job with full
+#                                      keyboard access (AppleKeyboardUIMode 3) against tab-NAME-keyboard.out
+#   scripts/macos.sh tab-mutant APP    the mutant of `tab`: the host without its key view loop lines must fail it
+#   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
+#                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out, then
+#                                      tests/macos/tabs-NAME.steps (`tabprobe`, test/TabProbe.swift) in two
+#                                      rounds, each an app of its own, and in a GitHub job the same with
+#                                      the user's AppleKeyboardUIMode 3; APP.tabs-*.out
+#   scripts/macos.sh checks gated|report LIST   the lines `KIND APP` of LIST (the check lines of
+#                                      ci/macos-jobs; APP `all` is every example) as the workflow's apps
+#                                      job runs them, each app built once: `gated` the checked kinds,
+#                                      `report` the reported ones (`checks`). A log per line,
+#                                      check-KIND-APP.log
 #   scripts/macos.sh bundle APP        .tmp/macos/NAME.app of the built app (NAME: APP less _tpl,
 #                                      capitalized): Contents/MacOS/NAME, Info.plist,
 #                                      Resources/AppIcon.icns (made from assets/icon.png) and
@@ -103,8 +148,10 @@ sdk_path() {
 }
 
 versions() {
+	local v
 	xcodebuild -version 2> /dev/null | tr '\n' ' ' && echo
-	swiftc --version 2>&1 | head -1
+	v=$(swiftc --version 2>&1) || { echo "macos: swiftc --version failed: $v" >&2; return 1; }
+	echo "${v%%$'\n'*}"
 	echo "SDK $(xcrun --sdk macosx --show-sdk-version) at $(sdk_path)"
 }
 
@@ -199,11 +246,12 @@ build() { # app
 }
 
 nm_check() { # exe
-	local exe=$1 bad=0 lib
+	local exe=$1 bad=0 lib libs
 	[ -f "$exe" ] || { echo "macos: no $exe" >&2; return 1; }
 	# `nm -m` names the library of each undefined symbol `(from libX)`; one without it
 	# (`dynamically looked up`, or none) is missing.
-	nm -m "$exe" | grep '(undefined)' > "$OUT/imports.txt" || true
+	nm -m "$exe" > "$OUT/nm-m.txt" || { echo "macos: FAIL nm: nm -m $exe failed"; return 1; }
+	grep '(undefined)' "$OUT/nm-m.txt" > "$OUT/imports.txt" || { echo "macos: FAIL nm: nm -m $exe lists no undefined symbol (every app has some)"; return 1; }
 	echo "macos: nm: $(wc -l < "$OUT/imports.txt" | tr -d ' ') undefined symbols, by library:"
 	sed -n 's/.*(from \([^)]*\)).*/\1/p' "$OUT/imports.txt" | sort | uniq -c | sed 's/^/  /'
 	if grep -v '(from ' "$OUT/imports.txt" > "$OUT/missing.txt"; then
@@ -211,6 +259,9 @@ nm_check() { # exe
 		sed 's/^/  /' "$OUT/missing.txt"
 		bad=1
 	fi
+	otool -L "$exe" > "$OUT/otool-L.txt" || { echo "macos: FAIL nm: otool -L $exe failed"; return 1; }
+	libs=$(awk 'NR > 1 { print $1 }' "$OUT/otool-L.txt")
+	[ -n "$libs" ] || { echo "macos: FAIL nm: otool -L $exe lists no library"; return 1; }
 	# Each library the app loads is on this Mac (in the dyld shared cache: dlopen, not a file test).
 	while read -r lib; do
 		if python3 -I -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$lib" 2> /dev/null; then
@@ -219,9 +270,23 @@ nm_check() { # exe
 			echo "macos: FAIL nm: $lib does not open"
 			bad=1
 		fi
-	done < <(otool -L "$exe" | tail -n +2 | awk '{print $1}')
+	done <<< "$libs"
+	test_symbols || bad=1
 	[ $bad -eq 0 ] && echo "macos: nm: pass"
 	return $bad
+}
+
+# The test build's code in the host library (test hooks add 0 B to a release build): a release
+# libhost.a has no symbol of scripts/macos-test-symbols.txt, and a test one has each of them, or
+# the list is stale and the release check proves nothing (scripts/macos-test-symbols.sh).
+test_symbols() {
+	local lib=$TARGET/libhost.a variant
+	variant=$(cat "$TARGET/variant" 2> /dev/null || echo none)
+	case $variant in
+	release) TMPDIR=${TMPDIR:-$ROOT/$OUT} scripts/macos-test-symbols.sh release "$lib" ;;
+	test) TMPDIR=${TMPDIR:-$ROOT/$OUT} scripts/macos-test-symbols.sh control "$lib" ;;
+	*) echo "macos: FAIL test code: $lib is the $variant build, not release or test" >&2; return 1 ;;
+	esac
 }
 
 # The ROC_ASSETS word for a program: the app's assets/ in the example folder; nothing for a
@@ -248,7 +313,7 @@ app() { # app
 	echo "macos: app $app: exit $code, transcript $OUT/$app.out ($(wc -l < "$OUT/$app.out" | tr -d ' ') lines)"
 	if [ -s "$OUT/$app.err" ]; then
 		echo "macos: app $app: stderr:"
-		sed 's/^/  /' "$OUT/$app.err" | head -100
+		sed -n '1,100s/^/  /p' "$OUT/$app.err"
 	fi
 	[ -f "$OUT/$app.png" ] && echo "macos: app $app: screenshot $OUT/$app.png ($(du -k "$OUT/$app.png" | cut -f1) KB)"
 	# The stack probes of the app's code (M9): a frame over a page calls ___chkstk_darwin.
@@ -271,7 +336,7 @@ timing() { # app flags
 		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 60 "$exe" $flags > "$OUT/$app.timing.out" 2> "$OUT/$app.timing.err" || code=$?
 	echo "macos: timing $app ($(cat "$TARGET/variant") build, flags '$flags'): exit $code"
 	if ! grep '^boink-timing:' "$OUT/$app.timing.err"; then
-		sed 's/^/  /' "$OUT/$app.timing.err" | head -40
+		sed -n '1,40s/^/  /p' "$OUT/$app.timing.err"
 		echo "macos: FAIL timing $app: no boink-timing line"
 		return 1
 	fi
@@ -315,8 +380,8 @@ live() { # app
 	env -u ROC_ASSETS BOINK_STEPS="$steps" perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 90 "$exe" > "$out" 2> "$ROOT/$OUT/$app.live.err" || code=$?
 	kill "$server" 2> /dev/null || true
 	echo "macos: live $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines), server log:"
-	sed 's/^/  /' "$ROOT/$OUT/live-server.log" | head -10
-	[ -s "$ROOT/$OUT/$app.live.err" ] && { echo "macos: live $app: stderr:"; sed 's/^/  /' "$ROOT/$OUT/$app.live.err" | head -60; }
+	sed -n '1,10s/^/  /p' "$ROOT/$OUT/live-server.log"
+	[ -s "$ROOT/$OUT/$app.live.err" ] && { echo "macos: live $app: stderr:"; sed -n '1,60s/^/  /p' "$ROOT/$OUT/$app.live.err"; }
 	# The first fetch: the badge, the size and the URL, the preview; then the ping; then a refused connection.
 	for want in '"200"' "\"#1: 13 bytes from $url\"" '"Hello, world."' '"Ping: 200, 13 bytes"' '"NETWORK"'; do
 		if grep -qF -- "$want" "$out"; then echo "  ok   the dumps have $want"; else echo "  FAIL the dumps lack $want"; bad=1; fi
@@ -350,7 +415,7 @@ spec() { # app spec
 			perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 120 "$exe" > "$verdict" 2> "$err" || code=$?
 		if [ "$code" -gt 1 ]; then
 			cat "$verdict"
-			sed 's/^/  /' "$err" | head -100
+			sed -n '1,100s/^/  /p' "$err"
 			echo "macos: FAIL spec $app $name: the runner exited $code"
 			return 1
 		fi
@@ -358,19 +423,390 @@ spec() { # app spec
 	echo "macos: spec $app $name: exit $code, $(tail -1 "$verdict")"
 	# AppKit reports a table operation made inside another as "reentrant" (step M4, M6).
 	if grep -qi 'reentrant' "$err"; then
-		grep -i 'reentrant' "$err" | head -5
+		grep -i -m 5 'reentrant' "$err"
 		echo "macos: FAIL spec $app $name: AppKit reported a reentrant table operation"
 		return 1
 	fi
 	if [ -s "$err" ]; then
 		echo "macos: spec $app $name: stderr (dumps and log):"
-		sed 's/^/  /' "$err" | head -100
+		sed -n '1,100s/^/  /p' "$err"
 	fi
 	if ! scripts/spec-verdict.sh macos "$scm" "$verdict"; then
 		echo "macos: FAIL spec $app $name: the verdict lines differ from the golden"
 		return 1
 	fi
 	echo "macos: spec $app $name: pass (the verdict lines equal ${scm%.scm}.verdict)"
+}
+
+# A step list on the test host: the app built by `build APP` (or BOINK_EXE), STEPS (a file),
+# the transcript into OUT and stderr beside it (.err for .out); extra words are the program's
+# arguments (AppKit reads `-AppleKeyboardUIMode 2` as a default). At most 120 s.
+run_steps() { # app steps out [args...]
+	local app=$1 steps=$2 out=$3 exe=${BOINK_EXE:-$ROOT/$OUT/$1}
+	shift 3
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 2; }
+	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 2; }
+	rm -f "${out:?}" "${out%.out}.err"
+	env -u ROC_ASSETS $(assets_of "$app" "$exe") BOINK_STEPS="$steps" \
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "${STEPS_LIMIT:-120}" "$exe" "$@" > "$out" 2> "${out%.out}.err"
+}
+
+# The stderr of a run, into the log.
+show_err() { # file what
+	[ -s "$1" ] || return 0
+	echo "macos: $2: stderr:"
+	sed -n '1,100s/^/  /p' "$1"
+}
+
+# The Edit menu (item 1): a Mac-only golden.
+edit() { # app
+	local app=$1 name=${1%_tpl} code=0
+	local steps=tests/macos/edit-$name.steps golden=tests/macos/edit-$name.out out=$OUT/$1.edit.out
+	[ -f "$steps" ] && [ -f "$golden" ] || { echo "macos: no $steps or $golden" >&2; return 1; }
+	run_steps "$app" "$ROOT/$steps" "$out" || code=$?
+	echo "macos: edit $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines)"
+	show_err "$OUT/$app.edit.err" "edit $app"
+	if ! diff -u "$golden" "$out"; then
+		echo "macos: FAIL edit $app: the transcript differs from $golden"
+		return 1
+	fi
+	[ "$code" -eq 0 ] || { echo "macos: FAIL edit $app: exit $code"; return 1; }
+	echo "macos: edit $app: pass (the transcript equals $golden)"
+}
+
+# The mutant of `edit`: the test host without the Edit menu must fail the edit steps.
+# mutant_exe APP FILE TEXT COUNT EXE: APP linked into EXE with the test host whose host/FILE has its
+# COUNT lines that hold TEXT taken out (a mutant of a gated check); libhost.a is put back.
+mutant_exe() {
+	local app=$1 file=$2 line=$3 count=$4 exe=$5 m=$ROOT/$OUT/mutant lib=$ROOT/$TARGET/libhost.a f dup code=0
+	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
+	[ "$(grep -cF "$line" "$PF/host/$file")" = "$count" ] || { echo "macos: FAIL mutant: $file has not $count lines '$line' to take out"; return 1; }
+	rm -rf "${m:?}"
+	mkdir -p "$m/src/test" "$m/obj" "$m/members"
+	cp "$PF"/host/*.swift "$m/src/"
+	cp "$PF"/host/test/*.swift "$m/src/test/"
+	grep -vF "$line" "$PF/host/$file" > "$m/src/$file"
+	echo "macos: mutant: swiftc of the test host without the lines '$line' of $file"
+	(cd "$m/obj" && swiftc -c -O "${SWIFT_FLAGS[@]}" -D BOINK_TEST "$m"/src/*.swift "$m"/src/test/*.swift)
+	# The members of libhost.a (the host's objects and the engine's), the host's replaced.
+	dup=$(ar -t "$lib" | sort | uniq -d)
+	[ -z "$dup" ] || { echo "macos: FAIL mutant: libhost.a has members of one name: $dup"; return 1; }
+	(cd "$m/members" && ar -x "$lib")
+	rm -f "${m:?}"/members/__.SYMDEF*
+	# The Zig archive's members carry no file mode: ar extracts them with no permission at all.
+	chmod u+rw "$m"/members/*
+	for f in "$m"/obj/*.o; do
+		[ -f "$m/members/$(basename "$f")" ] || { echo "macos: FAIL mutant: $(basename "$f") is not a member of libhost.a"; return 1; }
+		cp "$f" "$m/members/"
+	done
+	libtool -static -o "$m/libhost.a" "$m"/members/*
+	echo "macos: mutant: $m/libhost.a ($(ls "$m"/members | wc -l | tr -d ' ') members)"
+	# APP linked with the mutant: libhost.a is swapped for the build and put back (also on an exit).
+	cp "$lib" "$m/libhost.orig.a"
+	trap 'cp "'"$m"'/libhost.orig.a" "'"$lib"'"' EXIT
+	cp "$m/libhost.a" "$lib"
+	rm -f "${exe:?}"
+	ROC=$ROC zig-out/bin/boink build --no-cache --output="$exe" "examples/macos/$app/app.roc" || code=$?
+	cp "$m/libhost.orig.a" "$lib"
+	trap - EXIT
+	cmp -s "$lib" "$m/libhost.orig.a" || { echo "macos: FAIL mutant: libhost.a was not put back"; return 1; }
+	[ "$code" -eq 0 ] && [ -x "$exe" ] || { echo "macos: FAIL mutant: the mutant did not build (exit $code)"; return 1; }
+}
+
+edit_mutant() { # app
+	local app=$1 name=${1%_tpl} exe=$ROOT/$OUT/$1.no-edit-menu code=0
+	[ -f "tests/macos/edit-$name.steps" ] || { echo "macos: no tests/macos/edit-$name.steps" >&2; return 1; }
+	mutant_exe "$app" App.swift 'menu.addItem(editMenuItem())' 1 "$exe" || return 1
+	code=0
+	BOINK_EXE=$exe run_steps "$app" "$ROOT/tests/macos/edit-$name.steps" "$OUT/$app.mutant.out" || code=$?
+	show_err "$OUT/$app.mutant.err" "edit-mutant $app"
+	if [ "$code" -ne 0 ] && grep -q '^FAIL: key .*: no enabled menu item took it$' "$OUT/$app.mutant.out"; then
+		echo "macos: edit-mutant $app: killed (exit $code: $(grep -m1 '^FAIL:' "$OUT/$app.mutant.out"))"
+		return 0
+	fi
+	echo "macos: FAIL edit-mutant $app: the edit steps did not fail at a key without the Edit menu (exit $code):"
+	sed 's/^/  /' "$OUT/$app.mutant.out" | tail -20
+	return 1
+}
+
+# The role locators of the app's specs with no element of that role and name in an ax tree
+# (a report: a locator may name an element that only a later step makes).
+spec_roles() { # app ax
+	local scms=()
+	shopt -s nullglob
+	scms=("examples/macos/$1/specs/"*.scm)
+	shopt -u nullglob
+	[ ${#scms[@]} -gt 0 ] || return 0
+	python3 -I - "$2" "${scms[@]}" << 'EOF'
+import re, sys
+roles = {"button": ["button"], "checkbox": ["checkbox"], "textbox": ["textfield", "textarea"],
+         "slider": ["slider"], "combobox": ["popupbutton", "combobox"], "listbox": ["popupbutton", "combobox", "list"],
+         "radiogroup": ["radiogroup", "tabgroup"], "tablist": ["radiogroup", "tabgroup"],
+         "progressbar": ["progressindicator"], "img": ["image"], "separator": ["splitter"],
+         "list": ["table", "list", "outline"], "listitem": ["row"]}
+have = set()
+for line in open(sys.argv[1], encoding="utf-8"):
+    if line.lstrip().startswith("#"):
+        continue
+    m = re.match(r'\s*([a-z]+)(?:\.[a-z]+)?(?: ("(?:[^"\\]|\\.)*"))?', line)
+    if m:
+        have.add((m.group(1), m.group(2)))
+        have.add((m.group(1), None))
+seen = set()
+for scm in sys.argv[2:]:
+    for m in re.finditer(r'\(role ([a-z]+) :name ("(?:[^"\\]|\\.)*")', open(scm, encoding="utf-8").read()):
+        role, name = m.group(1), m.group(2)
+        if (role, name) in seen:
+            continue
+        seen.add((role, name))
+        want = None if name == '""' else name
+        if not any((r, want) in have for r in roles.get(role, [])):
+            print(f"  note: no element of role {'|'.join(roles.get(role, ['?']))} named {name} after the start (spec locator role {role})")
+EOF
+}
+
+# The accessibility tree (item 3).
+ax() { # app
+	local app=$1 code=0
+	local golden=tests/macos/ax/$1.ax out=$OUT/ax/$1.ax steps=$ROOT/$OUT/ax.steps
+	mkdir -p "$OUT/ax"
+	printf 'start\nax\n' > "$steps"
+	run_steps "$app" "$steps" "$OUT/$app.ax.out" || code=$?
+	show_err "$OUT/$app.ax.err" "ax $app"
+	if [ "$code" -ne 0 ] || ! grep -qx '> ax' "$OUT/$app.ax.out"; then
+		sed 's/^/  /' "$OUT/$app.ax.out" | tail -20
+		echo "macos: FAIL ax $app: the run failed (exit $code)"
+		return 1
+	fi
+	sed '1,/^> ax$/d' "$OUT/$app.ax.out" > "$out"
+	echo "macos: ax $app: $(wc -l < "$out" | tr -d ' ') lines, $(grep -c ' unnamed$' "$out" || true) unnamed controls, the tree:"
+	sed 's/^/  /' "$out"
+	spec_roles "$app" "$out"
+	if [ -f "$golden" ] && [ -z "${BOINK_AX_RECORD:-}" ]; then
+		if ! diff -u "$golden" "$out"; then
+			echo "macos: FAIL ax $app: the tree differs from $golden"
+			return 1
+		fi
+		echo "macos: ax $app: pass (the tree equals $golden)"
+	else
+		echo "macos: ax $app: recorded, not compared (no $golden): read $out in the artifact, then copy it there"
+	fi
+}
+
+# Screenshots (item 5), for a person.
+shot() { # app
+	local app=$1 steps=$ROOT/$OUT/shot.steps look png code bad=0
+	mkdir -p "$OUT/shots"
+	printf 'start\nrender\n' > "$steps"
+	for look in light dark; do
+		code=0
+		png=$OUT/shots/$app-$look.png
+		rm -f "${png:?}"
+		BOINK_APPEARANCE=$look BOINK_SHOT=$ROOT/$png run_steps "$app" "$steps" "$OUT/$app.shot-$look.out" || code=$?
+		show_err "$OUT/$app.shot-$look.err" "shot $app $look"
+		if [ -f "$png" ]; then
+			echo "macos: shot $app $look: $png ($(du -k "$png" | cut -f1) KB), exit $code"
+		else
+			sed 's/^/  /' "$OUT/$app.shot-$look.out" | tail -10
+			echo "macos: FAIL shot $app $look: no screenshot (exit $code)"
+			bad=1
+		fi
+	done
+	return $bad
+}
+
+# The window (item 2), checked: two resizes, then close.
+window() { # app
+	local app=$1 out=$OUT/$1.window.out steps=$ROOT/$OUT/window.steps code=0
+	printf 'start\nresize 800 600\nresize 640 480\nclose\n' > "$steps"
+	run_steps "$app" "$steps" "$out" || code=$?
+	echo "macos: window $app: exit $code, transcript:"
+	sed 's/^/  /' "$out"
+	show_err "$OUT/$app.window.err" "window $app"
+	if grep -q '^FAIL' "$out"; then echo "macos: FAIL window $app: a step failed"; return 1; fi
+	[ "$(tail -1 "$out")" = "close: the app terminates" ] || { echo "macos: FAIL window $app: the last line is not 'close: the app terminates'"; return 1; }
+	[ "$code" -eq 0 ] || { echo "macos: FAIL window $app: exit $code after close"; return 1; }
+	echo "macos: window $app: pass (both sizes taken; the app ended with exit 0 when its window closed)"
+}
+
+# The window, reported: the key view loop with Full Keyboard Access off and on, and full screen.
+window_report() { # app
+	local app=$1 name=${1%_tpl} steps=$ROOT/$OUT/keyloop.steps mode code bad=0
+	{
+		echo start
+		echo keyloop
+		if [ -f "tests/macos/keyloop-$name.steps" ]; then
+			grep -v -e '^start$' -e '^#' -e '^$' "tests/macos/keyloop-$name.steps"
+		fi
+		echo fullscreen
+	} > "$steps"
+	for mode in 0 2; do
+		code=0
+		run_steps "$app" "$steps" "$OUT/$app.keyloop-$mode.out" -AppleKeyboardUIMode "$mode" || code=$?
+		echo "macos: window-report $app, AppleKeyboardUIMode $mode: exit $code"
+		grep -e '^keyloop' -e '^fullscreen' -e '^FAIL' "$OUT/$app.keyloop-$mode.out" | sed 's/^/  /' || true
+		grep -e 'keyloop:' -e 'fullscreen:' -e 'key window' -e 'activation:' -e 'after 5 s:' "$OUT/$app.keyloop-$mode.err" | sed 's/^/  /' || true
+		if [ "$code" -ne 0 ] || grep -q -e '^FAIL' -e '^keyloop empty' "$OUT/$app.keyloop-$mode.out" || ! grep -q '^fullscreen off' "$OUT/$app.keyloop-$mode.out"; then
+			echo "macos: FAIL window-report $app, AppleKeyboardUIMode $mode: a failed step, an empty key loop, or full screen not left"
+			bad=1
+		fi
+	done
+	return $bad
+}
+
+# The probes of the keys: each must come to its end. What they say is for a person.
+probe_run() { # app what steps args...
+	local app=$1 what=$2 steps=$3 out=$OUT/$1.$2.out code=0
+	shift 3
+	run_steps "$app" "$steps" "$out" "$@" || code=$?
+	echo "macos: $what $app: exit $code, what it printed:"
+	sed 's/^/  /' "$out"
+	show_err "$OUT/$app.$what.err" "$what $app"
+	if [ "$code" -ne 0 ] || ! grep -q 'probe: end$' "$out"; then
+		echo "macos: FAIL $what $app: the probe did not come to its end"
+		return 1
+	fi
+}
+
+# AppleKeyboardUIMode of the user as it was (empty: not set), read back.
+# Tab order (gated): tests/macos/tab-NAME.steps, its `taborder` lines against tests/macos/tab-NAME.out,
+# then in a GitHub job with the user's AppleKeyboardUIMode 3 against tab-NAME-keyboard.out (read
+# back in the lines, put back after). EXE: a mutant's program instead of the app's.
+tab() { # app [exe]
+	local app=$1 name=${1%_tpl} exe=${2:-} mode out golden code had= now= bad=0
+	[ -f "tests/macos/tab-$name.steps" ] || { echo "macos: FAIL tab $app: no tests/macos/tab-$name.steps"; return 1; }
+	for mode in plain keyboard; do
+		golden=tests/macos/tab-$name.out
+		if [ $mode = keyboard ]; then
+			[ "${GITHUB_ACTIONS:-}" = true ] || { echo "macos: tab $app: no job: the user's AppleKeyboardUIMode is left alone, the keyboard round is not run"; break; }
+			golden=tests/macos/tab-$name-keyboard.out
+			had=$(defaults read -g AppleKeyboardUIMode 2> /dev/null) || had=
+			# shellcheck disable=SC2064
+			trap "keyboard_back '$had'" EXIT
+			defaults write -g AppleKeyboardUIMode -int 3 || bad=1
+			now=set
+		fi
+		code=0
+		out=$OUT/$app.tab-$mode.out
+		BOINK_EXE=${exe:-${BOINK_EXE:-$ROOT/$OUT/$app}} STEPS_LIMIT=60 run_steps "$app" "$ROOT/tests/macos/tab-$name.steps" "$out" || code=$?
+		show_err "${out%.out}.err" "tab $app $mode"
+		grep '^taborder' "$out" > "${out%.out}.order.out" || true
+		if [ "$code" -eq 0 ] && diff -u "$golden" "${out%.out}.order.out"; then
+			echo "macos: tab $app $mode: pass (the Tab order equals $golden)"
+		else
+			echo "macos: FAIL tab $app $mode: exit $code, or the Tab order differs from $golden"
+			bad=1
+		fi
+	done
+	if [ -n "$now" ]; then
+		trap - EXIT
+		keyboard_back "$had" || bad=1
+	fi
+	return $bad
+}
+
+# The mutant of `tab`: the test host without the key view loop's two lines of Host.swift must fail it.
+tab_mutant() { # app
+	local app=$1 exe=$ROOT/$OUT/$1.no-key-view-loop
+	mutant_exe "$app" Host.swift '// key view loop (tab-mutant)' 2 "$exe" || return 1
+	if tab "$app" "$exe" > "$OUT/$app.tab-mutant.log" 2>&1; then
+		sed 's/^/  /' "$OUT/$app.tab-mutant.log" | tail -20
+		echo "macos: FAIL tab-mutant $app: the Tab order passed without the key view loop"
+		return 1
+	fi
+	grep -q '^macos: FAIL tab .* differs' "$OUT/$app.tab-mutant.log" || { sed 's/^/  /' "$OUT/$app.tab-mutant.log" | tail -20; echo "macos: FAIL tab-mutant $app: it failed, but not at the Tab order"; return 1; }
+	echo "macos: tab-mutant $app: killed ($(grep -m1 '^macos: FAIL tab' "$OUT/$app.tab-mutant.log"))"
+}
+
+keyboard_back() { # value
+	local now
+	if [ -n "$1" ]; then defaults write -g AppleKeyboardUIMode -int "$1"; else defaults delete -g AppleKeyboardUIMode; fi
+	now=$(defaults read -g AppleKeyboardUIMode 2> /dev/null) || now=
+	echo "macos: AppleKeyboardUIMode put back: ${now:-not set}"
+	[ "$now" = "$1" ] || { echo "macos: FAIL AppleKeyboardUIMode is '$now', it was '$1'"; return 1; }
+}
+
+keys() { # app
+	local app=$1 steps=tests/macos/keys-${1%_tpl}.steps tabs=tests/macos/tabs-${1%_tpl}.steps round mode had now bad=0
+	[ -f "$steps" ] || { echo "macos: FAIL keys $app: no $steps" >&2; return 1; }
+	probe_run "$app" keys "$ROOT/$steps" || bad=1
+	[ -f "$tabs" ] || { echo "macos: FAIL keys $app: no $tabs" >&2; return 1; }
+	# Each round is an app of its own, at most 30 s. `keyboard` is the round with AppleKeyboardUIMode 3
+	# of the user (the argument -AppleKeyboardUIMode 2 of a process left full keyboard access false),
+	# in a GitHub job only; it is read back, and put back as it was.
+	for mode in plain keyboard; do
+		if [ $mode = keyboard ]; then
+			[ "${GITHUB_ACTIONS:-}" = true ] || { echo "macos: keys $app: no job: the user's AppleKeyboardUIMode is left alone"; break; }
+			had=$(defaults read -g AppleKeyboardUIMode 2> /dev/null) || had=
+			# shellcheck disable=SC2064
+			trap "keyboard_back '$had'" EXIT
+			defaults write -g AppleKeyboardUIMode -int 3 || bad=1
+			now=$(defaults read -g AppleKeyboardUIMode 2>&1) || true
+			echo "macos: keys $app: AppleKeyboardUIMode was ${had:-not set}, 3 written, read back: $now"
+		fi
+		for round in recalculated automatic; do
+			sed "s/ROUND/$round/" "$tabs" > "$OUT/tabs.steps"
+			STEPS_LIMIT=30 probe_run "$app" "tabs-$mode-$round" "$ROOT/$OUT/tabs.steps" || bad=1
+			if [ $mode = keyboard ] && ! grep -q 'full keyboard access true' "$OUT/$app.tabs-$mode-$round.out"; then
+				echo "macos: keys $app: the setting did NOT take: the app reports full keyboard access false, so $round says nothing about it"
+			fi
+		done
+	done
+	if [ -n "${now:-}" ]; then
+		trap - EXIT
+		keyboard_back "$had" || bad=1
+	fi
+	return $bad
+}
+
+# The examples of a word: APP, or every example for `all`.
+apps_of() { # word
+	local f
+	if [ "$1" = all ]; then
+		for f in examples/macos/*_tpl/app.roc; do basename "$(dirname "$f")"; done
+	else
+		echo "$1"
+	fi
+}
+
+# The lines of a check list (the workflow's apps job), gated or report: each app built once
+# (`gated` starts the list of built apps in .tmp/macos/checks-built, `report` goes on with it).
+checks() { # gated|report list
+	local tier=$1 list=$2 kind word app item fails=0 built todo=()
+	[ "$tier" = report ] || : > "$OUT/checks-built"
+	built=" $(tr '\n' ' ' < "$OUT/checks-built" 2> /dev/null || true)"
+	while read -r kind word; do
+		[ -n "$kind" ] || continue
+		for app in $(apps_of "$word"); do
+			case $tier/$kind in
+			gated/edit | gated/edit-mutant | gated/ax | gated/window | gated/tab | gated/tab-mutant) todo+=("$kind $app") ;;
+			report/shot) todo+=("shot $app") ;;
+			report/window) todo+=("window-report $app") ;;
+			report/keys) todo+=("keys $app") ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/tab | report/tab-mutant) ;;
+			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
+			esac
+		done
+	done < "$list"
+	# The names the release host's check looks for are those of this test host.
+	[ "$tier" = report ] || test_symbols || fails=$((fails + 1))
+	for item in ${todo[@]+"${todo[@]}"}; do
+		set -- $item
+		echo "== $1 $2"
+		case $built in *" $2 "*) ;; *)
+			if ! build "$2" < /dev/null > "check-build-$2.log" 2>&1; then
+				cat "check-build-$2.log"
+				echo "macos: FAIL checks: $2 did not build"
+				fails=$((fails + 1))
+				continue
+			fi
+			built="$built$2 "
+			echo "$2" >> "$OUT/checks-built"
+		esac
+		"$ROOT/scripts/macos.sh" "$1" "$2" < /dev/null 2>&1 | tee "check-$1-$2.log" || fails=$((fails + 1))
+	done
+	echo "macos: checks $tier: ${#todo[@]} run, $fails failed"
+	[ $fails -eq 0 ]
 }
 
 # The bundle name of an app: about_tpl is About.
@@ -418,12 +854,28 @@ bundle() { # app
 EOF
 	codesign --force --sign - "$dir"
 	echo "macos: $dir"
+	bundle_log "$dir"
 	bundle_check "$app"
+}
+
+# What a reader needs of a bundle, in the log (the bundle itself is not an artifact): its
+# files (bytes, sha256), Info.plist and the signature.
+bundle_log() { # dir
+	local f files
+	files=$(cd "$1" && find . -type f | sed 's|^\./||' | sort) && [ -n "$files" ] || { echo "macos: FAIL bundle: no file list of $1"; return 1; }
+	echo "macos: files of $(basename "$1") (bytes, sha256):"
+	while read -r f; do
+		echo "  $f $(wc -c < "$1/$f" | tr -d ' ') $(shasum -a 256 < "$1/$f" | cut -d' ' -f1)"
+	done <<< "$files"
+	echo "macos: Info.plist of $(basename "$1"):"
+	sed 's/^/  /' "$1/Contents/Info.plist"
+	echo "macos: codesign -dv of $(basename "$1"):"
+	codesign -dv "$1" 2>&1 | sed 's/^/  /'
 }
 
 # A file check of the bundle (no launch, no Finder).
 bundle_check() { # app
-	local app=$1 name dir src=examples/macos/$1/assets bad=0 f
+	local app=$1 name dir src=examples/macos/$1/assets bad=0 f min files
 	name=$(bundle_name "$app")
 	dir=$ROOT/$OUT/$name.app
 	need() { # what command...
@@ -435,14 +887,18 @@ bundle_check() { # app
 	echo "macos: bundle-check $name.app"
 	need "Contents/MacOS/$name is executable" test -x "$dir/Contents/MacOS/$name"
 	need "Info.plist is a valid plist" plutil -lint "$dir/Contents/Info.plist"
+	min=$(plutil -extract LSMinimumSystemVersion raw "$dir/Contents/Info.plist" 2> /dev/null)
+	echo "macos: bundle-check $name.app: LSMinimumSystemVersion ${min:-missing}"
+	need "LSMinimumSystemVersion is 15.0" test "$min" = 15.0
 	need "CFBundleExecutable is $name" test "$(plutil -extract CFBundleExecutable raw "$dir/Contents/Info.plist")" = "$name"
 	need "CFBundleIconFile is AppIcon" test "$(plutil -extract CFBundleIconFile raw "$dir/Contents/Info.plist")" = AppIcon
 	need "Resources/AppIcon.icns is an icns" test "$(head -c 4 "$dir/Contents/Resources/AppIcon.icns")" = icns
 	rm -rf "${OUT:?}/check.iconset"
 	need "Resources/AppIcon.icns holds the 1024 px icon" sh -c "iconutil -c iconset '$dir/Contents/Resources/AppIcon.icns' -o '$OUT/check.iconset' && test -f '$OUT/check.iconset/icon_512x512@2x.png'"
+	files=$(cd "$src" && find . -type f | sed 's|^\./||' | sort) && [ -n "$files" ] || { echo "macos: FAIL bundle-check $name.app: no file list of $src"; return 1; }
 	while read -r f; do
 		need "Resources/assets/$f is $src/$f" cmp "$src/$f" "$dir/Contents/Resources/assets/$f"
-	done < <(cd "$src" && find . -type f | sed 's|^\./||' | sort)
+	done <<< "$files"
 	need "the ad-hoc signature holds" codesign --verify --strict "$dir"
 	[ $bad -eq 0 ] || { echo "macos: FAIL bundle-check $name.app"; return 1; }
 	echo "macos: bundle-check $name.app: pass"
@@ -456,6 +912,16 @@ app) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh app APP" >&2; exit 2; }; ap
 live) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh live APP" >&2; exit 2; }; live "$2" ;;
 timing) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh timing APP FLAGS" >&2; exit 2; }; timing "$2" "$3" ;;
 spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2; }; spec "$2" "$3" ;;
+edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; edit "$2" ;;
+edit-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit-mutant APP" >&2; exit 2; }; edit_mutant "$2" ;;
+ax) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax APP" >&2; exit 2; }; ax "$2" ;;
+shot) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh shot APP" >&2; exit 2; }; shot "$2" ;;
+tab) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab APP" >&2; exit 2; }; tab "$2" ;;
+tab-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab-mutant APP" >&2; exit 2; }; tab_mutant "$2" ;;
+keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
+window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
+window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;
+checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "usage: scripts/macos.sh checks gated|report LIST" >&2; exit 2; }; checks "$2" "$3" ;;
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
 sysroot) sysroot ;;

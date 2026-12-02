@@ -1,0 +1,7 @@
+# The Tab probe (platforms/macos/host/test/TabProbe.swift) on a page with a text area. ROUND is put
+# in by scripts/macos.sh keys. A report.
+start
+choose segmented "Text"
+tabprobe ROUND
+choose segmented "Controls"
+tabpass end

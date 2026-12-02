@@ -144,6 +144,8 @@ final class StepRun {
     /// The AppKit counters `expect-appkit` reads beside `ops` and `handler` (`Step.appkit_counters`).
     static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue"]
     static let maxFires = 10_000
+    /// The Mac-only steps, which print their own lines and no `=` line.
+    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
 
     let host: Host
     let out = Transcript()
@@ -221,7 +223,7 @@ final class StepRun {
                 // table makes the views of the rows in sight then (`realize`).
                 host.window.display()
                 lists()
-                if !["dump", "render", "select", "caret"].contains(w[0]) { summary() }
+                if !["dump", "render", "select", "caret"].contains(w[0]), !StepRun.quietVerbs.contains(w[0]) { summary() }
             } catch Stop.bad {
                 out.line("bad step at line \(lineNo)")
                 return 2
@@ -516,8 +518,15 @@ final class StepRun {
             if 2 + used + 1 != w.count { throw Stop.bad }
             try send(n, w[1], StepRun.unquoted(w[w.count - 1]))
         default:
-            // type, select, caret: the field editor (Editing.swift).
+            // type, select, caret, and the Edit menu: the field editor (Editing.swift).
             if try editStep(w) { return }
+            // The window (Window.swift) and its accessibility tree (Accessibility.swift).
+            if try windowStep(w) { return }
+            if try axStep(w) { return }
+            // What a driver and a control do to the undo groups (UndoProbe.swift).
+            if try undoProbeStep(w) { return }
+            // Real Tab keys and the key view loop (TabProbe.swift).
+            if try tabProbeStep(w) { return }
             // click, submit, toggle: LOC; fill, choose: LOC "TEXT".
             let verbs: [String: (event: String, data: Bool)] = [
                 "click": ("click", false), "submit": ("submit", false), "toggle": ("change", false),
