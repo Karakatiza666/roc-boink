@@ -51,7 +51,7 @@ The test build has the step mode (`BOINK_STEPS=FILE`), the spec mode, and counte
 
 ## Build an app from the SDK
 
-The release SDK `roc-boink-macos-VERSION-arm64-macos.tar.gz` holds the platform with a prebuilt `libhost.a` (the release build), `bin/boink`, `bin/boink-macos-stubs`, `bin/boink-macos-bundle` and `examples/counter_tpl`. You need an Apple silicon Mac with macOS 15 or newer, the Command Line Tools (`xcode-select --install`; Xcode is not needed) and `roc` `nightly-2026-11-15-f25da45` on PATH. The host is built with Swift 6.1.2 (Xcode 16.4). The release check links, launches and bundles an app with the stubs of the Command Line Tools 16.4 (SDK 15.5, the oldest checked) and of the SDK 26.2 of Xcode 26.3 (not of the Command Line Tools 26).
+The release SDK `roc-boink-macos-VERSION-arm64-macos.tar.gz` holds the platform with a prebuilt `libhost.a` (the release build), `bin/boink`, `bin/boink-macos-stubs`, `bin/boink-macos-bundle` and `examples/counter_tpl`. You need an Apple silicon Mac with macOS 15 or newer, the Command Line Tools (`xcode-select --install`; Xcode is not needed) and `roc` `nightly-2026-11-15-f25da45` on PATH. The host is built with Swift 6.1.2 (Xcode 16.4). The release check links, launches and bundles an app with the Command Line Tools 16.4 (SDK 15.5, the oldest checked) and 26 (SDK 26.5), and with the SDK 26.2 of Xcode 26.3.
 
 ```sh
 curl -LO https://github.com/Karakatiza666/roc-boink/releases/download/0.0.1/roc-boink-macos-0.0.1-arm64-macos.tar.gz   # curl sets no quarantine flag
@@ -108,7 +108,7 @@ Each command returns 1 when its result is wrong or missing (an app that was neve
 
 The `outside` job builds the release host in the checkout with Xcode, copies only what a user would get (the platform with its `libhost.a`, `packages/`, two examples, the `boink` and `roc` binaries, the sysroot script; no `.git`, tests, `.tmp` or docs) into a directory outside the checkout, selects the Command Line Tools with `xcode-select`, and builds `counter_tpl` and `stopwatch_tpl` there (`scripts/macos-outside.sh`). Variant (a) makes the `.tbd` stubs and the sysroot in that directory from the CLT SDK. Variant (b) uses no Apple tools (a clean environment, `DEVELOPER_DIR` pointing nowhere) and takes the stubs from the checkout's build: it is measured only, since a release that ships stubs of one SDK is a decision for the release. It also runs `scripts/macos.sh typecheck` with the CLT's Swift, which shows whether the host compiles with the older compiler. Variant (a) gates the job; variant (b) and the typecheck give a `::warning`.
 
-This job measures what a checkout's own files give. The `release-sdk` job makes the same build from the SDK archive alone, with the stubs of the Command Line Tools 16.4 and of the SDK of Xcode 26.3 (`scripts/package-macos.sh user-build`). A `boink` or `roc` binary downloaded with a browser is quarantined and not notarized, so Gatekeeper blocks it in Terminal.
+This job measures what a checkout's own files give. The `release-sdk` job makes the same build from the SDK archive alone, with the Command Line Tools 16.4 and 26 and with the SDK of Xcode 26.3 (`scripts/package-macos.sh user-build`). A `boink` or `roc` binary downloaded with a browser is quarantined and not notarized, so Gatekeeper blocks it in Terminal.
 
 ## Runner check of Safari (the web examples)
 

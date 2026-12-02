@@ -329,8 +329,8 @@ the Zig engine adapter). You need:
 - an Apple silicon Mac with macOS 15 or newer;
 - the Command Line Tools (\`xcode-select --install\`); Xcode is not needed. The host is built with
   Swift 6.1.2 (Xcode 16.4). The release check links, launches and bundles an app with the
-  stubs of the Command Line Tools 16.4 (SDK $PROMISED_SDK, the oldest checked) and of the
-  SDK 26.2 of Xcode 26.3 (not of the Command Line Tools 26);
+  Command Line Tools 16.4 (SDK $PROMISED_SDK, the oldest checked) and 26 (SDK 26.5), and with
+  the SDK 26.2 of Xcode 26.3;
 - \`roc\` $nightly on PATH.
 
 ## Once: the link stubs
