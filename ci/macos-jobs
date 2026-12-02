@@ -15,6 +15,8 @@
 #   spec APP NAME   the specs job (step M3): the test host, APP built, then
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
+#              (an APP with no examples/macos folder: tests/spec/APP.roc and tests/spec/specs/NAME.scm,
+#              the hidden-item specs that the web, Blitz and native runners share)
 #   edit APP   (apps job) the Edit menu on the test host: tests/macos/edit-<APP less _tpl>.steps,
 #              keys through the main menu, its transcript against edit-<NAME>.out (scripts/macos.sh edit)
 #   edit-mutant APP  (apps job) the test host without its Edit menu: the edit steps must fail
@@ -107,6 +109,8 @@ spec host_calls_tpl host_calls
 spec file_inspector_tpl inspect
 spec effects_tpl effects
 spec names_tpl names
+spec hidden_acts_macos hidden_acts
+spec hidden_tasks_macos hidden_tasks
 timings
 edit todos_tpl
 edit-mutant todos_tpl

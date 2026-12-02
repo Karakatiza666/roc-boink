@@ -36,7 +36,8 @@
 #                                      against tests/macos/NAME.out (the Linux test host's
 #                                      golden), and a screenshot .tmp/macos/APP.png
 #   scripts/macos.sh spec APP SPEC    a spec on the test host (step M3): examples/macos/APP/specs/
-#                                      SPEC.scm through tests/spec/emit.roc (`--host macos
+#                                      SPEC.scm (an APP with no example folder: tests/spec/APP.roc
+#                                      and tests/spec/specs/SPEC.scm) through tests/spec/emit.roc (`--host macos
 #                                      --driver`), the app built by `build APP` run on its canonical
 #                                      step lines (BOINK_STEPS: the spec mode of test/Spec.swift),
 #                                      the verdict lines into .tmp/macos/APP.SPEC.verdict, diffed
@@ -232,15 +233,21 @@ sysroot() {
 	python3 -I scripts/macos-sysroot.py "$sdk" "$PF/targets/macos-sysroot" $roots
 }
 
+# app_src APP: examples/macos/APP/app.roc, or tests/spec/APP.roc for an app of the shared specs.
+app_src() {
+	if [ -d "examples/macos/$1" ]; then echo "examples/macos/$1/app.roc"; else echo "tests/spec/$1.roc"; fi
+}
+
 build() { # app
-	local app=$1 exe=$ROOT/$OUT/$1
-	[ -f "examples/macos/$app/app.roc" ] || { echo "macos: no examples/macos/$app/app.roc" >&2; return 1; }
+	local app=$1 exe=$ROOT/$OUT/$1 src
+	src=$(app_src "$app")
+	[ -f "$src" ] || { echo "macos: no $src" >&2; return 1; }
 	[ -f "$TARGET/libhost.a" ] || { echo "macos: no $TARGET/libhost.a (scripts/macos.sh host)" >&2; return 1; }
 	[ -x zig-out/bin/boink ] || "$ZIG" build boink
 	[ -e "$PF/targets/macos-sysroot" ] || sysroot
 	mkdir -p "$OUT"
 	rm -f "$exe"
-	ROC=$ROC zig-out/bin/boink build --output="$exe" "examples/macos/$app/app.roc"
+	ROC=$ROC zig-out/bin/boink build --output="$exe" "$src"
 	[ -f "$exe" ] || { echo "macos: boink build made no $exe" >&2; return 1; }
 	echo "macos: $exe ($(du -k "$exe" | cut -f1) KB): $(file -b "$exe")"
 }
@@ -395,6 +402,7 @@ live() { # app
 spec() { # app spec
 	local app=$1 name=$2 exe=${BOINK_EXE:-$ROOT/$OUT/$1} code=0
 	local scm=examples/macos/$app/specs/$name.scm work=$OUT/spec-$app-$name
+	[ -d "examples/macos/$app" ] || scm=tests/spec/specs/$name.scm
 	local verdict=$OUT/$app.$name.verdict err=$OUT/$app.$name.err
 	[ -f "$scm" ] || { echo "macos: no $scm" >&2; return 1; }
 	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
