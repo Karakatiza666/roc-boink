@@ -8,61 +8,64 @@
 #   app NAME   the apps job: the test host (scripts/macos.sh host test), then examples/macos/NAME
 #              built and run on tests/macos/<NAME less _tpl>.steps (scripts/macos.sh app NAME);
 #              one line per app
-#   bundle APP  the bundles job (step M8): the test host, APP built and put in NAME.app
+#   bundle APP  the specs job, after the specs (step M8): the test host, APP built and put in NAME.app
 #              (scripts/macos.sh bundle APP), file-checked, its specs run on the bundle's program
 #   live APP   the lives job (step M12): the test host, APP built and run in the step mode with
 #              real HTTP requests to a python3 http.server on 127.0.0.1 (scripts/macos.sh live)
 #   spec APP NAME   the specs job (step M3): the test host, APP built, then
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
+#   edit APP   (apps job) the Edit menu on the test host: tests/macos/edit-<APP less _tpl>.steps,
+#              keys through the main menu, its transcript against edit-<NAME>.out (scripts/macos.sh edit)
+#   edit-mutant APP  (apps job) the test host without its Edit menu: the edit steps must fail
+#   ax APP     (apps job) the accessibility tree after the start, against tests/macos/ax/APP.ax, or
+#              recorded when there is none (scripts/macos.sh ax); APP `all`: every example
+#   shot APP   (apps job, reported) screenshots, light and dark, in the shots-OS artifact; APP `all` (the same line also feeds the releases job, below)
+#   window APP (apps job) resize and close, gated; the key view loop and full screen, reported
+#   tab APP    (apps job) the Tab order from launch, after a change of the page, plain and with full keyboard
+#              access: tests/macos/tab-<APP less _tpl>.steps against .out (scripts/macos.sh tab); todos_tpl, gallery_tpl
+#   tab-mutant APP  (apps job) the host without its key view loop: the Tab order must fail
+#   keys APP   (apps job, reported) probes of undo and of the key view loop: tests/macos/keys-<APP less _tpl>.steps
+#              (scripts/macos.sh keys APP); todos_tpl, gallery_tpl
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
 #              launched with BOINK_TIMING on the release host and the test host, three times
 #              each, then their bench specs three times on the test host
-engine
-check
+#   release APP  the releases job (QA item 4): the RELEASE host (no test hooks), APP built, bundled (an icon
+#              stand-in when it has none) and opened with BOINK_TIMING=1, which quits after turn 1. The job also
+#              runs the Stopwatch's UserDefaults across two launches, App Transport
+#              Security of http_fetch_tpl, a quarantine flag on About.app (spctl, open). So list stopwatch_tpl,
+#              http_fetch_tpl and about_tpl for those. Results are in the job summary; the build, the launch
+#              smoke, the UserDefaults check and the quarantine check gate (an app not listed is missing), the rest warns
+#   shot APP   the same job: APP bundled, opened, its window captured, quit (a PNG in the artifact, 7 days)
+#   outside    the outside-user job (QA item 6): the release host built with Xcode, then only what a user would
+#              get copied outside the checkout, counter_tpl and stopwatch_tpl built there with the Command Line
+#              Tools selected, with stubs made from the CLT SDK (a) and with no Apple tools (b, measured only)
+#   safari     the hydrate and await examples in real Safari through SafariDriver (QA item 7, row BR1): the web host
+#              and the two apps built on the runner, the specs run by scripts/safari-spec.py, the verdict lines
+#              compared with the goldens; the summary shows the Safari version and the JSPI check (no flag)
+#   os macos-26 a second runner version: the apps, specs (with the bundles) and releases jobs run on macos-15 and on
+#              this one (a matrix; macos-15 is always in). Each costs the jobs' minutes again, so add it
+#              only for a run that checks the version (macos-26: arm64, Xcode 26.3 present)
+#   release-sdk  the macOS release SDK (scripts/package-macos.sh sdk 0.0.1) from a fresh release
+#              host and its test code check, then a user's build of counter_tpl from the
+#              unpacked archive (stubs, build, BOINK_TIMING launch, bundle, codesign --verify),
+#              with the Command Line Tools 16.4 and with the SDK of Xcode 26.3; no archive upload
+#   release-sdk-upload  with release-sdk: upload the archive too (artifact release-macos)
+#   release-sdk-clt26  with release-sdk and release-sdk-upload: a user's build from that archive on macos-26
+#              with the Command Line Tools 26; it gates, and is red when the image has no such tools
+#   axprobe    the accessibility trees of Counter, Stopwatch, Http_fetch and Gallery and, as the control, of
+#              Calculator, read by another process (scripts/macos-axprobe.swift) and by System Events; a report
+#   keysprobe  undo, redo and Tab as real keys from outside (System Events) on Todos.app and Gallery.app, with
+#              TextEdit as the control; undo and redo gate (TextEdit wrong: "harness", red), the Tabs are a report
+# This run only (the full list is in ci/macos-jobs.full): at most 3 Mac runners at once.
 typecheck
-host
-app counter_tpl
-app todos_tpl
-app tasks_tpl
-app about_tpl
-app search_tpl
-spec contacts_tpl search-select
-spec bulk_tpl bulk
-spec counter_tpl counter
-spec counter_tpl increment
-spec counter_tpl reset
-spec ticker_tpl ticker
-spec fade_tpl fade
-spec about_tpl switch
-spec search_tpl search
-bundle about_tpl
-spec gallery_tpl controls
-spec gallery_tpl ranges
-spec gallery_tpl styles-text
-spec gallery_tpl hover
-spec gallery_tpl shortcuts
+edit todos_tpl
+edit-mutant todos_tpl
+tab todos_tpl
+tab gallery_tpl
+tab-mutant todos_tpl
 spec http_fetch_tpl answer
-spec http_fetch_tpl timeout-cancel
-spec http_fetch_tpl closed-port
-spec http_fetch_tpl superseded
-live http_fetch_tpl
-spec bench_rows_tpl rows
-spec bench_grid_tpl grid
-spec visualizer_tpl scope
-spec visualizer_tpl echo
-spec visualizer_tpl bands
-spec visualizer_tpl shaders
-spec appearance_tpl appearance
-spec workers_tpl cancel
-spec workers_tpl policies
-spec workers_tpl crash
-spec workers_tpl draw
-spec workers_tpl quit
-spec worker_limits_tpl spin
-spec stopwatch_tpl initial
-spec stopwatch_tpl start-stop-reset
-spec stopwatch_tpl reload
-spec host_calls_tpl host_calls
-spec file_inspector_tpl inspect
-spec effects_tpl effects
+spec contacts_tpl search-select
+spec gallery_tpl shortcuts
+keysprobe
+release-sdk

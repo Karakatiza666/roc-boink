@@ -7,8 +7,10 @@ runs:
       id: pins
       shell: bash
       run: |
-        echo "zig=$(sed -n 's/^ZIG_VERSION=//p' scripts/fetch-tools.sh)" >> "$GITHUB_OUTPUT"
-        echo "roc=$(cat .roc-version)" >> "$GITHUB_OUTPUT"
+        zig=$(sed -n 's/^ZIG_VERSION=//p' scripts/fetch-tools.sh)
+        roc=$(cat .roc-version)
+        [ -n "$zig" ] && [ -n "$roc" ] || { echo "::error::no Zig or Roc pin"; exit 1; }
+        printf 'zig=%s\nroc=%s\n' "$zig" "$roc" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@v6
       id: tools
       with:
