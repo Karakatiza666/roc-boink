@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- PM1: a component prop named `model` or `ctx` (or that starts with `boink_`) is boink error NAME CLASH at the prop (BOINK_CONSOLIDATE PM1, done; docs/TEMPLATES_DESIGN.md 4.4). Before, a hole that read `model` read the state, not the prop, and Roc gave type errors in the generated code.
 - PN1: a record pun of a template name on the right side of a handler write names the field and its value (BOINK_CONSOLIDATE PN1, done). `q = ({ zz: 1.U64, q }).q.concat("?")` in a snippet with the path parameter `q` became `{ zz: 1.U64, $boink_m.draft }`, which Roc rejects; the same for a field. It is now `{ zz: 1.U64, q: ... }`.
 - UB1: a name that nothing binds, read in a hole or handler with no Roc binder (`{xyz.draft}`, `{scope.draft}` in a root template), is boink error NOT IN SCOPE at the name, which names the field (BOINK_CONSOLIDATE UB1, done; docs/TEMPLATES_DESIGN.md 4.4). Before, the Roc compiler crashed on the generated code (SIGSEGV) and gave no error.
 - SE1: an item write refreshes a sibling `{#each}` over the same list (BOINK_CONSOLIDATE SE1, done; docs/BOINK_SIGNALS.md 4.6). The engine found the origin item by key, not by block: a second each with other keys (`{#each todos as t (t.id.to_str().concat("z"))}`) showed the old title after a write in an item of the first, and an item handler that wrote another list refreshed only the item of that list with the writer's key. The origin step keeps the handle of its block; a sibling each refreshes as for a write from outside its items. TestHost has the same rule.

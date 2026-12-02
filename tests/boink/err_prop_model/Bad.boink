@@ -1,0 +1,9 @@
+<script lang="roc" component>
+# PM1: a prop named `model`. In a component `model` is a name of the generated code, so the
+# hole read the state, not the prop, and Roc gave type errors in the generated code.
+Model : {}
+
+Props : { model : Str }
+</script>
+
+<p>{model}</p>

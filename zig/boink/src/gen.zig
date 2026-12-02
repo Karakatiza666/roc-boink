@@ -7570,6 +7570,11 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     if (g.component) for (pinfo.aliases) |al| if (std.mem.eql(u8, al.name, "Props")) {
         g.props = (try parse.recordFields(a, al.body)) orelse return diag.report(file.scripts[pk].body.start, "PROPS", "`Props` is not a record type.", .{});
         for (g.props) |p| if (g.isField(p.name)) return diag.report(file.scripts[pk].body.start, "NAME CLASH", "`{s}` is a field of `{s}` and of `Props`: rename one.", .{ p.name, g.model });
+        // A prop is a local of the generated code too (PM1: `model` read the state, not the prop).
+        for (g.props) |p| {
+            if (g.isReserved(p.name)) return diag.report(g.fieldPos(p.name), "NAME CLASH", "The prop `{s}` is a name of the generated code ({s}): rename the prop, for example `{s}_value`.", .{ p.name, Gen.reservedRole(p.name), p.name });
+            if (std.mem.startsWith(u8, p.name, "boink_")) return diag.report(g.fieldPos(p.name), "NAME CLASH", "Names starting with `boink_` are for the generated code: rename the prop.", .{});
+        }
     };
     // Name clashes (4.4).
     var script_names: std.ArrayList([]const u8) = .empty;
