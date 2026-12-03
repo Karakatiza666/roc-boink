@@ -317,6 +317,8 @@ Environment variables can hide a working driver: `VK_DRIVER_FILES` and `VK_ICD_F
 
 An app in a directory with `.boink` templates is built by `boink` (the `ops` flavor when the app exposes `ops`). `boink dev` runs on Blitz too (`--host=blitz`), and `scripts/package-blitz.sh` makes the SDK archive `roc-boink-blitz-VERSION-x86_64-linux.tar.gz` with a prebuilt host, for app authors who have only `roc`. Design: [docs/gpu/blitz-design.md](gpu/blitz-design.md).
 
+An `<input type="range">` is a track and a thumb in the accent color (`accent-color`, else the text color), 129 x 16 px unless the app sizes it. Its value is the middle of `min` (default 0) and `max` (default 100) when it has none, and is clamped to them and moved to a step of `step` (default 1; `any` for no step). ArrowRight and ArrowUp add the step (a hundredth of the range with `step="any"`), ArrowLeft and ArrowDown take it away (Left and Right swap with `direction: rtl`), Page Up and Page Down move a tenth of the range, and Home and End go to the ends. A press on the track moves the thumb there, a press on the thumb takes it where it is, and the thumb then follows the pointer until the release, also outside the range. Each change sends `input` with the new value, so `bind:value` and `Html.on_input` follow; a key and the end of a drag send `change` when the value changed. A disabled range takes no key, no press and no focus. Assistive technologies see a slider with its value, minimum, maximum and step, and can set the value. What a browser does that Blitz does not: a vertical range (`writing-mode`), the tick marks of a `list`, and pointer capture (the `pointerup` and `click` at the end of a drag outside the range go to the element under the pointer).
+
 An `<input type="file">` is a "Choose file" button and the chosen file's name, or the number of files. It takes the app's font, color, width and outline; the button has no selector of its own. A click opens the system's file chooser, and so do Enter and Space when the input has the focus; a drop on the input picks the dropped file. A disabled input does none of these.
 
 ### Keyboard
@@ -338,7 +340,7 @@ A Blitz window does not do everything a browser does with keys. These do not wor
 - `details` sends no `toggle` event.
 - The keys scroll the page or a box at once; Chrome animates the scroll by default.
 - When the caret moves in a text field that is scrolled out of view (by typing or by an arrow key), the page does not scroll back to the field.
-- On a focused `select` or range, the arrow keys, Page Up, Page Down, Home and End do nothing: they do not change the value, and they do not scroll the page.
+- On a focused `select`, the arrow keys, Page Up, Page Down, Home and End do nothing: they do not change the value, and they do not scroll the page.
 - When an element in a box with `scroll-behavior: smooth` takes the focus, the box scrolls to it at once (the page follows its own `scroll-behavior`).
 
 Not available: `<input>` of type `date`, `time`, `datetime-local` and `color` has no editor or picker (typing changes nothing), `contenteditable` cannot be edited, `popover` and `popovertarget` show nothing, and an unknown `type` is not a text field. Use text fields or controls of the app's own.

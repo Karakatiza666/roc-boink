@@ -60,3 +60,4 @@
 0060-Let-the-embedder-end-a-text-input-s-undo-history.patch
 0061-Scroll-by-keys-scroll-the-focus-into-view-scrollers-.patch
 0062-Move-through-a-radio-group-with-the-arrow-keys-and-T.patch
+0063-Give-input-type-range-its-value-keys-pointer-paint-a.patch

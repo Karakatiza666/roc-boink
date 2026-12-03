@@ -89,7 +89,8 @@ pub fn enter_spec_mode() {
 /// preedit, before the commit), `no-refused-edit-goes` (no field shows the model's value after
 /// its answered edit), `wrapper-answers` (a handler around the field answers its edit);
 /// `details-open-compared` (the render law compares a `details`' `open`, KB1); `file-value-kept`
-/// (a file input keeps its files after `value=""`).
+/// (a file input keeps its files after `value=""`); `range-raw-value` (`router::value_of` gives a
+/// range's raw `value` attribute, DF3).
 #[cfg(feature = "spec")]
 pub fn mutant(name: &str) -> bool {
     static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();

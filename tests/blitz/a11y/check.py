@@ -471,8 +471,10 @@ def file_keys(a, acc):
 def check_keys(bin_dir, tmp):
     """KB10: the first of two fields with `autofocus` has the focus when the window opens, and the
     first key (real, XTEST) goes to it. KB8: ArrowDown on a focused radio button focuses and
-    checks the next one of its group. (AccessKit reports the focused state while the window has
-    the input focus: focus_window first.)"""
+    checks the next one of its group. DF3: an `<input type=range>` is a slider with the Value
+    interface (its value, minimum, maximum and step); SetCurrentValue moves it to a step, and
+    Right on the focused one adds a step; the model follows both. (AccessKit reports the focused
+    state while the window has the input focus: focus_window first.)"""
     a = App(os.path.join(bin_dir, "keys"), [], os.path.join(tmp, "keys.log"))
     try:
         if a.app is None:
@@ -481,6 +483,7 @@ def check_keys(bin_dir, tmp):
         if SHOW:
             A.dump(nodes)
         COUNTS["keys"] = len(nodes)
+        range_value(a, nodes)
         try:
             keys = A.Keys()
         except (OSError, AttributeError) as e:
@@ -514,10 +517,42 @@ def check_keys(bin_dir, tmp):
             if not ok:
                 medium = find(nodes, "radio button", "Medium")
                 fail(f"keys: Down on Small: document text {doc_text(nodes)!r}, Medium {sorted(A.states(medium)) if medium else None}; want 'size Medium', Medium checked and focused")
+            volume = find(nodes_of(a.app), "slider", "Volume")
+            if volume is None:
+                return fail("keys: no slider Volume")
+            try:
+                Atspi.Component.grab_focus(volume)
+            except Exception as e:  # noqa: BLE001
+                return fail(f"keys: Volume: grab_focus ({e})")
+            _, ok = until(a.app, lambda ns: has_state(find(ns, "slider", "Volume"), "focused"))
+            if not ok:
+                return fail("keys: Volume has no focus after grab_focus")
+            keys.press("Right")
+            nodes, ok = until(a.app, lambda ns: "volume 10" in doc_text(ns) and A.value_of(find(ns, "slider", "Volume")) == 10)
+            if not ok:
+                fail(f"keys: Right on Volume: document text {doc_text(nodes)!r}, value {A.value_of(find(nodes, 'slider', 'Volume'))}; want 'volume 10' and 10")
         finally:
             keys.close()
     finally:
         a.close()
+
+
+def range_value(a, nodes):
+    """DF3: the range Volume (0 to 10, step 2, the model's 4) over AT-SPI's Value interface."""
+    volume = need(nodes, "slider", "Volume", "keys: ")
+    if volume is None:
+        return
+    try:
+        got = (Atspi.Value.get_current_value(volume), Atspi.Value.get_minimum_value(volume), Atspi.Value.get_maximum_value(volume), Atspi.Value.get_minimum_increment(volume))
+        if got != (4, 0, 10, 2):
+            fail(f"keys: slider Volume: value, minimum, maximum, step {got}, want (4, 0, 10, 2)")
+        # 7 is off the step: the value is the nearest step, the greater of two
+        Atspi.Value.set_current_value(volume, 7)
+    except Exception as e:  # noqa: BLE001
+        return fail(f"keys: slider Volume: Value interface ({e})")
+    nodes, ok = until(a.app, lambda ns: A.value_of(find(ns, "slider", "Volume")) == 8 and "volume 8" in doc_text(ns))
+    if not ok:
+        fail(f"keys: SetCurrentValue 7 on Volume: value {A.value_of(find(nodes, 'slider', 'Volume'))}, document text {doc_text(nodes)!r}; want 8 and 'volume 8'")
 
 
 def check_windows(bin_dir, tmp):

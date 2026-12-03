@@ -26,9 +26,11 @@
 //!   its default action runs too (a checkbox toggles, a submit button submits);
 //! - Focus: the focus moves to the node (focus and blur events, as a click would);
 //! - Increment and Decrement (sliders): the node takes the focus, then ArrowRight or
-//!   ArrowLeft, the keys the `packages/ui` slider and spin buttons handle; SetValue with
-//!   a number (AT-SPI Value `SetCurrentValue`) presses them until `aria-valuenow` is
-//!   the value;
+//!   ArrowLeft, the keys the `packages/ui` slider and spin buttons handle (and Blitz's
+//!   `<input type=range>`, patch 0063); SetValue with a number (AT-SPI Value
+//!   `SetCurrentValue`) presses them until `aria-valuenow` is the value; on an
+//!   `<input type=range>` with no `aria-valuenow` it is the range's value (clamped, on a
+//!   step), then `input` and `change`, as Chromium sets it;
 //! - SetValue with a text (AT-SPI EditableText `SetTextContents`) on a text field: the
 //!   field's value, then an `input` event with it, as typing would end.
 //!
@@ -262,6 +264,11 @@ pub fn run_action(win: usize, req: &ActionRequest, log: &mut Vec<String>) {
 /// value or stops moving (at most 1000 keys; the widget's own step and bounds apply).
 fn set_number(win: usize, n: NodeId, want: f64, log: &mut Vec<String>) {
     let now = |n: NodeId| -> Option<f64> { ui::win(win)?.attr(n, "aria-valuenow")?.trim().parse::<f64>().ok() };
+    if now(n).is_none() && ui::win(win).is_some_and(|v| v.doc.range_input(n).is_some()) {
+        let p = set_range(win, n, want);
+        ui::run(win, p, log);
+        return;
+    }
     if ui::win(win).and_then(|v| v.doc.get_node(n)).is_none() || now(n).is_none() {
         return;
     }
@@ -285,6 +292,21 @@ fn set_number(win: usize, n: NodeId, want: f64, log: &mut Vec<String>) {
         ui::run(win, p, log);
         crate::view::flush();
     }
+}
+
+/// SetValue with a number on an `<input type=range>` (no `aria-valuenow`): the range's value,
+/// sanitized as Blitz reads it (Blitz patch 0063, `set_range_value`), then `input` and
+/// `change`; nothing on a disabled range or when the value stays.
+fn set_range(win: usize, n: NodeId, want: f64) -> Vec<Pending> {
+    let Some(view) = ui::win(win) else { return Vec::new() };
+    let disabled = view.doc.get_node(n).and_then(|d| d.element_data()).is_some_and(|e| e.is_actually_disabled());
+    let text = if disabled { None } else { view.doc.set_range_value(n, want) };
+    let Some(text) = text else { return Vec::new() };
+    let input = DomEventData::Input(blitz_traits::events::BlitzInputEvent { value: text.clone() });
+    let mut p = ui::deliver_dom(win, DomEvent::new(n, input, EventDispatchSource::UserAgent));
+    let change = DomEventData::Change(blitz_traits::events::BlitzInputEvent { value: text });
+    p.extend(ui::deliver_dom(win, DomEvent::new(n, change, EventDispatchSource::UserAgent)));
+    p
 }
 
 /// The events of an action, recorded by the router.

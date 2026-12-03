@@ -537,6 +537,9 @@ if [ $mutant = 1 ]; then
 		# from the text in it (`textarea_editor`): empty at its first layout.
 		kill_host_mutant tests/blitz/specs/file_input.scm files-unshown "a file input that does not show its files" '^fail 11 host "expect" "pixels" ' "at the golden after the picks" || exit 1
 		kill_host_mutant tests/parity/specs/textarea_mount.scm textarea-from-content "a textarea's editor made from its content" '^fail 2 expect-value ' "at the first value" || exit 1
+		# DF3: router.rs `value_of` giving a range's raw `value` attribute (Blitz patch 0063
+		# sanitizes it): a range with no value is "", not the middle of its bounds.
+		kill_host_mutant tests/parity/specs/range.scm range-raw-value "a range's raw value attribute" '^fail 2 expect-value css "#cs" ' "at the value of a range with none" || exit 1
 		# XS1d: the Blitz prototypes parsed by html5ever again (host/src/blitzview.rs
 		# `parser_prototype`): the misplaced-markup spec's first mount moves nodes, and the
 		# checked ref walk ends the app with the fatal error that names the template.

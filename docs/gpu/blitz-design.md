@@ -574,7 +574,7 @@ Present in Blitz [source: `DomEventData`]: pointer*, mouse*, touch*, `click`, `d
 
 ### 8.2 Controls, focus, scrolling
 
-`input` (text, password, checkbox, radio, file), `textarea`, `button`, `label`, `details`, forms;
+`input` (text, password, checkbox, radio, file, range), `textarea`, `button`, `label`, `details`, forms;
 focus with Tab (`focus_next_node`); `overflow: auto/scroll` scrolling with wheel, drag and the
 keys (arrows, Page Up and Down, Space, Home and End: KB4, Blitz patch 0061); the element that Tab
 or `focus()` focuses scrolled into view, and a scrolling box with no focusable element in it a
@@ -590,7 +590,10 @@ which toggles its `open`; the render law leaves that `open` out (`opdom.rs` `law
 Tab stops once per radio button group, at its checked radio button or else its first one, and the arrow
 keys move through the group and check the radio button they reach (KB8, Blitz patch 0062); the first
 element with `autofocus` takes the focus when it is inserted (KB10: blitz-dom's feature `autofocus`, with
-HTML's candidates in 0062). See 12, "KB8, KB10".
+HTML's candidates in 0062). See 12, "KB8, KB10". A range draws Chromium's track and thumb, takes the keys
+(arrows, Page Up and Down, Home, End) and the pointer (a press moves the thumb there, a drag
+follows), with `input` per change and `change` at the end; the user's value is kept apart from
+the `value` attribute, which the engine writes (DF3, Blitz patch 0063; see 12, "DF3").
 
 ### 8.3 Components we write (Roc + CSS, in a `packages/html` companion `packages/ui`)
 
@@ -4728,3 +4731,66 @@ the same verdict lines on the web runner).
 | IME on Wayland compositors varies | manual checklist per release; Blitz's IME tests headless |
 | Accessibility tree quality of Blitz | AT-SPI checks in M6; fixes upstream |
 
+
+### DF3: `<input type=range>` (2026-12-03)
+
+Blitz patch 0063 (`blitz-dom/src/range.rs`, the keys in `events/keyboard.rs`, the pointer in
+`events/pointer.rs`, `draw_range` in `blitz-paint`), and two host changes: `router.rs`
+`value_of` gives a range's sanitized value, and `a11y.rs` sets a range's value for AT-SPI
+`SetCurrentValue`. HTML gives the value's rules; Chromium (156, measured on 197 cases in the
+sandbox, `.tmp/probe` of the work tree) is the reference for the keys, the pointer and the size.
+The design (`.tmp/design/dfc.md` section 2) differed from Chromium where the table says so.
+
+| Rule | Chromium | Blitz before | Blitz with 0063 |
+|---|---|---|---|
+| no `value` | the middle on a step: `50`; 2 to 8 step 3 `5`; 0 to 10 step 3 `6` (of two steps the greater); 0 to 9 `5` | `""`, an empty box | the same as Chromium |
+| `value` out of the bounds, no number, `+3` | clamped (`200` is `100`); the middle | the attribute as it is | the same as Chromium |
+| `value` off a step | the nearest step from the step base, `min`, else the `value` attribute (`3.4` with no `min` stays `3.4`; with `min=0` it is `3`) | the attribute | the same as Chromium |
+| `max` under `min` | the maximum is the minimum | | the same |
+| `min`, `max`, `step` set one by one after the type, no `value` (a view's attributes) | the value is kept at each change and sanitized again (`SetNonDirtyValue`): type, then 2, 8 and step 3 give 8 (from 50), where HTML recomputes the default, 5 | | 5, as HTML says (the order never matters; `tests/parity/range/app.roc` writes the bounds before the type, so both give 5) |
+| ArrowRight, ArrowUp / ArrowLeft, ArrowDown | + / - the step; with any modifier; `input` then `change`; nothing at an end | nothing | the same as Chromium |
+| `direction: rtl` | ArrowLeft and ArrowRight swap; ArrowUp still adds | nothing | the same (the design: no rtl flip) |
+| Page Up, Page Down | a tenth of the range, at least the step, then on a step (step 7 of 0 to 100: 49 to 56) | nothing (KB4: no scroll) | the same as Chromium (the design: the same) |
+| Home, End | the minimum, the last step under the maximum (0 to 10 step 3: 9) | nothing | the same as Chromium |
+| `step=any` | the arrows a hundredth of the range (0 to 1: 0.5 to 0.51), the page keys a tenth | nothing | the same |
+| a held key | `input` and `change` at each repeat | nothing | the same |
+| a prevented `keydown` | nothing | nothing | nothing |
+| a press on the track | the thumb's centre at the pointer: half of the 16 px thumb from each end of the content box is an end (129 px box: x 2 is 0, x 64.5 the middle, x 121 the maximum); `input`, then the focus | the focus only | the same as Chromium |
+| a press on the thumb (16 px across its centre) | no change; the moves after it put the thumb's centre at the pointer (no grab offset) | the focus only | the same as Chromium |
+| a drag | an `input` per change, also outside the range (below it, past its ends); `change` at the release when the value is not the one before the press; then `click` | nothing | the same as Chromium; the `click` goes to the element under the pointer (no capture) |
+| the secondary button | the focus, no change | the focus | the focus, no change |
+| a prevented `pointerdown` | no change, no focus | | the same |
+| disabled | no focus, no key, no press, no `click` | no `click` (0022) | the same as Chromium |
+| `readonly` | does not apply: the keys move it | | the same |
+| size | 129 x 16 px, margin 2 px, no border or padding | an empty inline box with the input border | the same as Chromium |
+| paint | an 8 px track with round ends 2 px in from each end, the accent (`#0075ff`) up to the thumb, `#efefef` with a `#b2b2b2` edge after it; a 16 px thumb in the accent; disabled `#cbcbcb` | nothing | the same shapes; the accent is 0033's (`accent-color`, else `color`), so a range with no `accent-color` is in the text color |
+| accessibility | slider, value, min, max (the `max` attribute, not the last step); `aria-valuenow` takes the value's place | slider, no value | the same; the step, and the SetValue action |
+
+- **Value.** `RangeInput::of` reads the attributes on every read, so the order in which the
+  engine writes `value`, `min`, `max` and `step` does not matter (the JF1 case). The user's
+  value is in the element (`SpecialElementData::RangeValue`), not in the attribute: the render
+  law compares the attributes with the static render, and a value the user gave a range that
+  the model does not hold must not fail it (as a browser's dirty value flag). A write of the
+  `value` attribute (the engine's `Op::Prop`) takes the user's value's place, as a write of a
+  text field's value does in Blitz. The design said "the `value` attribute on every read"; the
+  law made this change. Numbers are rounded to 15 significant digits after each step, as
+  Chromium's decimal arithmetic gives `0.61` for `0.51 + 0.1`.
+- **Keys.** `handle_range_key`, a default action of `keydown`, after the radio arrows. KB4's
+  `takes_scroll_key` already keeps every scroll key but Space on a range, so no key both moves
+  the value and scrolls.
+- **Pointer.** `DragMode::Range` holds the range, its content box's page x and the value
+  before the press. The release sends `change`, then the click (a range's drag is the one
+  drag that ends with a click, as in Chromium).
+- **Host.** `bind:value` listens to `input` (its data is the new value); `value_of` (the
+  `expect-value` step, `blur` data) gives the sanitized value. AT-SPI `SetCurrentValue` on a
+  range with no `aria-valuenow` sets its value (Blitz's `set_range_value`) and sends `input` and
+  `change`; Increment and Decrement press ArrowRight and ArrowLeft as before. A value the app
+  refuses (an `input` handler that keeps the model) stays shown, as in a browser; JF1d's
+  write-back after a refused edit is for text fields.
+- **Limits.** No vertical range (`writing-mode`), no `list` tick marks, no pointer capture, the
+  focus ring also after a click (as every Blitz input: `:focus-visible` never matches).
+
+Tests: `tests/parity/specs/range.scm` on `tests/parity/range/app.roc` (web and Blitz, the same
+verdict); blitz-tests `range_input` and blitz-dom `range::tests`; the range of the `keys` check
+of blitz-a11y (AT-SPI slider, Value interface, `SetCurrentValue`); Blitz mutants of 0063 and app
+mutants in `scripts/spec-parity-mutants.txt`.

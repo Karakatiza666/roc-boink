@@ -168,6 +168,13 @@ which fail on the series to 0061 too), with the 18 new tests of `radio_group_key
 --no-default-features --features svg,woff,accessibility --lib` 156 passed and the same 1 failed;
 `cargo check` of `blitz-dom` with default features and with `autofocus,writing-mode,resolve-stats`
 with no code warnings.
+0063 (BOINK_CONSOLIDATE DF3, `docs/gpu/blitz-design.md` 12 "DF3"), the same way: `cargo test -p
+blitz-tests --test all` 612 passed and the same 2 failed (`inline_svg_restyle`), with the 15 new
+tests of `range_input` (14 fail without 0063, on the series to 0062; each of 36 mutants of its
+code fails one, measured 2026-12-03); `cargo test -p blitz-dom --no-default-features --features
+svg,woff,accessibility --lib` 158 passed (with the 2 of `range::tests`) and the same 1 failed;
+`cargo check` of `blitz-dom` with default features and with `autofocus,writing-mode,resolve-stats`,
+and of `blitz-paint`, with no code warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -235,6 +242,8 @@ label and summary focus in `handle_click`, puts its keydown line after 0058's an
 `node_to_autofocus`, edits 0061's `is_sequentially_focusable` (its first operand) and
 `takes_scroll_key`, puts its keydown line after 0061's and its lines in `all.rs` after 0061's,
 and adds two tests to 0061's `keyboard_scroll.rs`.
+0063 puts its keydown line after 0062's, its line in `tests/blitz-tests/tests/all.rs` after
+0062's, and moves 0033's accent lines in `draw_input` into a method of their own.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -294,6 +303,7 @@ and adds two tests to 0061's `keyboard_scroll.rs`.
 | 0060 | the embedder ends a text input's undo history | JF1d | blitz-tests `text_undo` `end_history_forgets_the_steps`; `edits/u9` (measured); host build | low |
 | 0061 | the keys scroll the page and a box; the focused element scrolled into view; a scroller with no focusable child a Tab stop | KB4 | blitz-tests `keyboard_scroll` (measured); `parity/key_scroll` (measured) | medium |
 | 0062 | the arrows move through a radio group (and scroll only on a radio button alone in it); one Tab stop per group; a group is its name and form owner; `autofocus` as HTML's candidates | KB8, KB10 | blitz-tests `radio_group_keys`, `autofocus_candidates`, two of `keyboard_scroll` (measured); `parity/radio_keys`, `parity/autofocus` (measured); `blitz-a11y` keys | medium |
+| 0063 | `<input type=range>`: HTML's value, Chromium's keys, pointer, look and size; the accessible value | DF3 | blitz-tests `range_input` (measured), blitz-dom `range::tests`; `parity/range` (measured); `blitz-a11y` keys | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2421,6 +2431,72 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   without unchecking the other). `autofocus="false"` is ignored, Blitz's choice for Dioxus (HTML and
   Chromium focus it). No `dialog` focusing steps (Blitz has no `showModal`). Each Tab and
   arrow key walks the document once per radio button it meets.
+
+### 0063 Give input type=range its value, keys, pointer, paint and accessible value
+
+- **File:** `0063-Give-input-type-range-its-value-keys-pointer-paint-a.patch` (+916 −23, 13
+  files; the code +500 −23).
+- **Milestone:** BOINK_CONSOLIDATE DF3. **Patch rule:** missing feature (HTML's Range state:
+  the value's sanitization, the step base, the default value; the keys, the pointer and the
+  look, which HTML leaves to the user agent: Chromium's, measured in Chromium 156 on 197 cases).
+- **What / why:** a range was an empty inline box (the input's border, no size of its own)
+  with the Slider role and nothing else: no value, no key, no pointer. `blitz-dom/src/range.rs`
+  (new): `RangeInput::of` reads the bounds, the step and the value on every read: the user's
+  value (`SpecialElementData::RangeValue`) since the `value` attribute was last written, else
+  the attribute, sanitized as HTML says (the middle when it is no number; clamped to `min`,
+  default 0, and `max`, default 100 and at least the minimum; on a step of `step`, default 1,
+  none with `any`, from the step base: `min`, else the `value` attribute; of two steps the
+  greater; a step over the maximum goes one back), rounded to 15 significant digits (Chromium's
+  decimal arithmetic). A write of the `value` attribute takes the user's value's place
+  (`ElementData::forget_range_value`, from the mutator's `set_attribute` and
+  `clear_attribute`), as a write of a text field's value does; the user's changes do not write
+  the attribute, so an embedder's render law sees the attribute it wrote.
+  `BaseDocument::set_range_value` (public: an embedder's accessibility action uses it) and
+  `input_range_value` (with `input`), `commit_range_value` (`change` when the value is not the
+  one before). Keys (`handle_range_key`, in `handle_dom_event`'s `KeyDown` arm after the radio
+  arrows): ArrowUp and ArrowRight add the step (a hundredth of the range with `any`), ArrowDown
+  and ArrowLeft take it away (Left and Right swap under `direction: rtl`), Page Up and Page
+  Down a tenth of the range, at least the step, Home and End the ends; any modifier; `input`
+  then `change`; nothing when the value stays or the range is disabled. 0061's
+  `takes_scroll_key` already keeps those keys on a range. Pointer (`pointer.rs`): a main-button
+  press on a range off its 16 px thumb puts the thumb's centre at the pointer (half a thumb from
+  each end of the content box is an end; from the right under rtl) with `input`, then the focus
+  moves; `DragMode::Range` makes the thumb follow the pointer, also outside the range, an
+  `input` per change; the release sends `change` when the value is not the one before the
+  press, then the click (the one drag that ends with a click). Another button only focuses.
+  Paint (`blitz-paint`, `draw_range` from `draw_input`): Chromium's 8 px track with round ends
+  2 px in from each end of the content box, the accent up to the thumb and `#efefef` with a
+  `#b2b2b2` edge after it, and a 16 px thumb in the accent; gray when disabled. The accent is
+  0033's rule, now `ElementCx::accent_color` (`accent-color`, else `color`). UA sheet:
+  `input[type="range" i]` 129 x 16 px, a 2 px margin, no border, padding or background.
+  Accessibility: the numeric value, minimum, maximum and step (before `aria-valuenow` and its
+  friends, which take their place, as in Chromium), and the SetValue action when not disabled.
+- **Without it:** a range shows nothing, takes no key and no pointer, and has no value for an
+  embedder or an assistive technology.
+- **Touches:** `blitz-dom/src/range.rs` (new), `lib.rs` (the module, `RangeInput`,
+  `format_range_value`, `RANGE_THUMB_SIZE`), `node/element.rs` (`SpecialElementData::RangeValue`
+  and its `Clone`, `Debug`), `mutator.rs` (`set_attribute`, `clear_attribute`, the drop
+  match), `document.rs` (`drag_references_node`), `events/keyboard.rs` (new
+  `handle_range_key`), `events/mod.rs` (its call), `events/pointer.rs` (`RangeDragState`,
+  `DragMode::Range`, `handle_pointerdown`'s `ClickTarget::Range`, `handle_pointermove`,
+  `handle_pointerup`, new `range_geometry`, `move_range_thumb`), `accessibility.rs`,
+  `assets/default.css`; `blitz-paint/src/render/form_controls.rs` (`draw_input`, new
+  `accent_color` from its lines, new `draw_range`). `tests/blitz-tests/tests/range_input.rs`
+  (new), `all.rs`.
+- **Covered by:** blitz-tests `range_input` (15 tests; 14 fail without it, measured on the
+  series to 0062: `a_disabled_range_takes_no_key_and_no_pointer` checks that nothing happens),
+  blitz-dom `range::tests` (2), each of 36 mutants of the code killed by one of them. The
+  host's `tests/parity/specs/range.scm` (the same verdict on the web runner's Chromium) and the
+  `keys` check of `blitz-a11y` (the AT-SPI Value interface, `SetCurrentValue`, a real key).
+- **Rebase risk:** low. New code, and one arm or line in `handle_dom_event`,
+  `handle_pointerdown`, `handle_pointermove`, `handle_pointerup`, `set_attribute`,
+  `clear_attribute` and `draw_input`. **Drop when:** upstream has a range control with
+  HTML's value; compare the keys, the pointer and the events with the tests.
+- **Look for:** `type=range` or `Slider` in `layout/construct.rs`, `events/`, `blitz-paint`. If
+  upstream has the keys and this patch stays, a key moves the value twice.
+- **Limits:** no vertical range (`writing-mode`), no `list` tick marks, no pointer capture (the
+  `pointerup` and `click` of a drag released outside the range go to the element under the
+  pointer; Chromium's go to the range), the thumb 16 px for any box height.
 
 ## Not patched
 

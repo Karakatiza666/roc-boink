@@ -10,11 +10,12 @@ import core.Ctx
 
 # KB10 and KB8 in a real window, with real keys (check.py check_keys). The first of two fields
 # with `autofocus` has the focus when the window opens, so the first key goes to it. The arrow
-# keys move through the radio group and check the radio button they reach.
-Model : { name : Str, size : Str }
+# keys move through the radio group and check the radio button they reach. DF3: the range is a
+# slider with AT-SPI's Value interface; setting its value and a key move it, and the model follows.
+Model : { name : Str, size : Str, volume : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { name: "", size: "none" }
+init! = |_args, _ctx| { name: "", size: "none", volume: "4" }
 
 size = |label| el("input", [attr("type", "radio"), attr("name", "size"), attr("aria-label", label), Html.on("change", |_, m| { ..m, size: label })], [])
 
@@ -29,6 +30,19 @@ view =
 			size("Small"),
 			size("Medium"),
 			size("Large"),
-			el("p", [], [text_of(|m| "name ${m.name} size ${m.size}")]),
+			el(
+				"input",
+				[
+					attr("type", "range"),
+					attr("aria-label", "Volume"),
+					attr("min", "0"),
+					attr("max", "10"),
+					attr("step", "2"),
+					Html.prop_of("value", |m| m.volume),
+					Html.on_input(|v, m| { ..m, volume: v }),
+				],
+				[],
+			),
+			el("p", [], [text_of(|m| "name ${m.name} size ${m.size} volume ${m.volume}")]),
 		],
 	)

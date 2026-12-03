@@ -91,12 +91,17 @@ fn is_check(d: &BaseDocument, n: NodeId) -> bool {
 }
 
 /// The value of a field: the editor's text for a text input (without an IME preedit in
-/// progress: the composition is not the value until it is committed), else its `value`
-/// attribute.
+/// progress: the composition is not the value until it is committed), a range's value as
+/// HTML sanitizes its `value` attribute (Blitz patch 0063: clamped, on a step, the middle
+/// with none), else its `value` attribute.
 pub fn value_of(d: &BaseDocument, n: NodeId) -> String {
     let Some(e) = d.get_node(n).unwrap().element_data() else { return String::new() };
     if let Some(t) = e.text_input_data() {
         return t.editor.text().to_string();
+    }
+    // The spec gate's mutant: a range's raw `value` attribute.
+    if let Some(range) = e.range_input().filter(|_| !crate::store::mutant("range-raw-value")) {
+        return blitz_dom::format_range_value(range.value);
     }
     e.attr(local_name!("value")).unwrap_or("").to_string()
 }

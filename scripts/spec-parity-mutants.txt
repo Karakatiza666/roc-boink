@@ -1,7 +1,8 @@
 # The app mutants of the typed parity checks (docs/BOINK_SPECS.md 6.5, SP3e), one per family,
 # KB1's key subscription that does not prevent Enter and Space (file_keys.scm), and KB4's box
 # with a tabindex of -1, key subscription that does not prevent and checkbox in place of the
-# one-line field (key_scroll.scm):
+# one-line field (key_scroll.scm), and DF3's ranges with another step, max or no `disabled`
+# (range.scm):
 # SPEC|OLD|NEW|CHECK|WHAT. OLD becomes NEW (once) in the spec's html app; the spec must then fail
 # first at a CHECK step, on the Blitz host (scripts/spec-driver.sh) and the web
 # (scripts/spec-web.sh) runners.
@@ -14,3 +15,7 @@ tests/parity/specs/file_keys.scm|Html.keyboard("keydown", ["Enter", " "], Bool.T
 tests/parity/specs/key_scroll.scm|attr("id", "box"), attr("style"|attr("id", "box"), attr("tabindex", "-1"), attr("style"|expect-focused|a scrolling box with a tabindex of -1 (no Tab stop)
 tests/parity/specs/key_scroll.scm|Html.keyboard("keydown", ["ArrowDown", "PageDown"], Bool.True,|Html.keyboard("keydown", ["ArrowDown", "PageDown"], Bool.False,|expect-scroll|a key subscription that does not prevent ArrowDown and PageDown
 tests/parity/specs/key_scroll.scm|el("input", [attr("id", "field")|el("input", [attr("type", "checkbox"), attr("id", "field")|expect-scroll|a checkbox in place of the one-line field (the arrows and End scroll)
+tests/parity/specs/range.scm|attr("step", "3")|attr("step", "2")|expect-value|a range of 2 to 8 with step 2 (no value: 6, not 5)
+tests/parity/specs/range.scm|attr("step", "any")|attr("step", "2")|expect-value|a range with step 2 in place of step=any (ArrowRight adds 2)
+tests/parity/specs/range.scm|attr("value", "3"), attr("disabled", "")|attr("value", "3")|expect-focused|a range that is not disabled (Tab stops at it)
+tests/parity/specs/range.scm|logged("dr", [attr("min", "0"), attr("max", "10")|logged("dr", [attr("min", "0"), attr("max", "20")|expect-value|a dragged range of 0 to 20 (the drag ends at 19)

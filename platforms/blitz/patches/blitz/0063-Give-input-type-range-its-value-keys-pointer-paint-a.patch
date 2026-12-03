@@ -1,0 +1,1240 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Thu, 3 Dec 2026 08:27:26 +0200
+Subject: [PATCH] Give input type=range its value, keys, pointer, paint and
+ accessible value
+
+HTML's Range state, with Chromium as the reference where HTML leaves the user agent a
+choice. Before, a range was an empty inline box that took no key and no pointer, with only
+the Slider role.
+
+- Value: the user's value (SpecialElementData::RangeValue) since the `value` attribute was
+  last written, else the attribute, read on every read and sanitized as HTML says: the
+  default (halfway) when it is no number, clamped to `min` (default 0) and `max` (default
+  100, at least the minimum), on a step of `step` (default 1; none with `any`) from the step
+  base (`min`, else the `value` attribute), the greater of two nearest steps. HTML's dirty
+  value flag, but a write of the attribute takes the user's value's place, as a write of a
+  text field's value does; the user's changes do not write the attribute. Numbers are rounded
+  to 15 significant digits (Chromium's decimal arithmetic: 0.51 + 0.1 is 0.61).
+- Keys (focused, not disabled, any modifier): ArrowUp and ArrowRight add the step (a
+  hundredth of the range with `step=any`), ArrowDown and ArrowLeft take it away (Left and
+  Right swap with `direction: rtl`), Page Up and Page Down a tenth of the range (at least
+  the step), Home and End the ends; each change an `input`, then a `change`.
+- Pointer (the main button): a press off the thumb moves the thumb's centre there (half a
+  16 px thumb from each end of the content box is an end); a press on the thumb keeps the
+  value; the thumb then follows the pointer, also outside the range (DragMode::Range), each
+  change an `input`; the release a `change` when the value is not the one before the press,
+  then the click. The focus moves after the press's `input`. Another button only focuses.
+- Paint: Chromium's track (8 px, round ends, 2 px in from each end; the accent color up to
+  the thumb, light gray after it) and thumb (a 16 px circle in the accent color), from the
+  right with rtl, gray when disabled; the accent is 0033's (`accent-color`, else `color`).
+  UA style: 129 x 16 px, a 2 px margin, no border, padding or background.
+- Accessibility: the numeric value, minimum, maximum and step (aria-valuenow and its friends
+  take their place), and the SetValue action when not disabled.
+
+Tests: blitz-tests range_input (15), blitz-dom range::tests (2).
+---
+ packages/blitz-dom/assets/default.css         |  10 +
+ packages/blitz-dom/src/accessibility.rs       |  13 +
+ packages/blitz-dom/src/document.rs            |   1 +
+ packages/blitz-dom/src/events/keyboard.rs     |  38 ++
+ packages/blitz-dom/src/events/mod.rs          |   3 +-
+ packages/blitz-dom/src/events/pointer.rs      |  76 +++-
+ packages/blitz-dom/src/lib.rs                 |   3 +
+ packages/blitz-dom/src/mutator.rs             |   3 +
+ packages/blitz-dom/src/node/element.rs        |   4 +
+ packages/blitz-dom/src/range.rs               | 287 ++++++++++++
+ .../blitz-paint/src/render/form_controls.rs   |  85 +++-
+ tests/blitz-tests/tests/all.rs                |   1 +
+ tests/blitz-tests/tests/range_input.rs        | 415 ++++++++++++++++++
+ 13 files changed, 916 insertions(+), 23 deletions(-)
+ create mode 100644 packages/blitz-dom/src/range.rs
+ create mode 100644 tests/blitz-tests/tests/range_input.rs
+
+diff --git a/packages/blitz-dom/assets/default.css b/packages/blitz-dom/assets/default.css
+index 38da3b31..c1a2ba4a 100644
+--- a/packages/blitz-dom/assets/default.css
++++ b/packages/blitz-dom/assets/default.css
+@@ -86,6 +86,16 @@ textarea {
+     background-color: white;
+ }
+ 
++/* A range draws its own track and thumb (blitz-paint's draw_range), at Chromium's size */
++input[type="range" i] {
++    width: 129px;
++    height: 16px;
++    margin: 2px;
++    border: none;
++    padding: 0;
++    background-color: transparent;
++}
++
+ input,
+ select,
+ button {
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index d76dc08f..90d1bf4c 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -394,6 +394,16 @@ impl BaseDocument {
+             if let Some(input) = element_data.text_input_data() {
+                 builder.set_value(input.editor.text().to_string());
+             }
++            // A range's value and bounds, and its step when it has one (`aria-valuenow` and
++            // its friends below take their place, as in Chromium)
++            if let Some(range) = element_data.range_input() {
++                builder.set_numeric_value(range.value);
++                builder.set_min_numeric_value(range.min);
++                builder.set_max_numeric_value(range.max);
++                if let Some(step) = range.step {
++                    builder.set_numeric_value_step(step);
++                }
++            }
+             // Actually disabled (a disabled fieldset around a control disables it too)
+             if element_data.is_actually_disabled()
+                 || (name.as_str() == "option" && element_data.has_attr(local_name!("disabled")))
+@@ -412,6 +422,9 @@ impl BaseDocument {
+                 builder.add_action(Action::Increment);
+                 builder.add_action(Action::Decrement);
+             }
++            if element_data.range_input().is_some() && !builder.is_disabled() {
++                builder.add_action(Action::SetValue);
++            }
+ 
+             // https://www.w3.org/TR/wai-aria-1.2/#tree_exclusion
+             if element_data.attr(local_name!("aria-hidden")) == Some("true") {
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 5622ad4b..34b61b8a 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -1125,6 +1125,7 @@ impl BaseDocument {
+         let drag_references_node = match &self.drag_mode {
+             DragMode::Panning(state) => state.target == node_id,
+             DragMode::ScrollbarDrag(state) => state.scrollbar.node_id == node_id,
++            DragMode::Range(state) => state.node == node_id,
+             DragMode::Selecting | DragMode::None => false,
+         };
+         if drag_references_node {
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index cbcd2361..a89f4be5 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -299,6 +299,44 @@ fn radio_arrow_target(doc: &mut BaseDocument, target: NodeId, event: &BlitzKeyEv
+     }
+ }
+ 
++/// The keys on a focused range input, as Chromium's (`RangeInputType::HandleKeydownEvent`):
++/// ArrowUp and ArrowRight add the key step ([`RangeInput::key_step`](crate::RangeInput::key_step)), ArrowDown and ArrowLeft
++/// take it away (ArrowLeft and ArrowRight swap with `direction: rtl`), Page Up and Page Down
++/// the page step, Home and End go to the minimum and the maximum, each to a step inside the
++/// bounds, with any modifier. A change of the value gives `input`, then `change`. Not on a
++/// disabled range. HTML leaves the keys to the user agent.
++pub(crate) fn handle_range_key(doc: &mut BaseDocument, target: NodeId, event: &BlitzKeyEvent) {
++    if !event.state.is_pressed()
++        || doc.focus_node_id != Some(target)
++        || doc.is_in_disabled_form_control(target)
++    {
++        return;
++    }
++    let Some(range) = doc.range_input(target) else {
++        return;
++    };
++    let rtl = doc.nodes[target].primary_styles().is_some_and(|style| {
++        style.clone_direction() == style::computed_values::direction::T::Rtl
++    });
++    let (step, page, value) = (range.key_step(), range.page_step(), range.value);
++    let to = match event.key {
++        Key::Named(NamedKey::ArrowUp) => value + step,
++        Key::Named(NamedKey::ArrowDown) => value - step,
++        Key::Named(NamedKey::ArrowRight) if rtl => value - step,
++        Key::Named(NamedKey::ArrowRight) => value + step,
++        Key::Named(NamedKey::ArrowLeft) if rtl => value + step,
++        Key::Named(NamedKey::ArrowLeft) => value - step,
++        Key::Named(NamedKey::PageUp) => value + page,
++        Key::Named(NamedKey::PageDown) => value - page,
++        Key::Named(NamedKey::Home) => range.min,
++        Key::Named(NamedKey::End) => range.max,
++        _ => return,
++    };
++    if doc.input_range_value(target, to) {
++        doc.commit_range_value(target, value);
++    }
++}
++
+ /// Enter on a focused `input` that has no text editor (a checkbox, a radio button, a range,
+ /// a date) submits its form implicitly, as Enter in a text field does
+ /// ([`BaseDocument::submit_implicitly`]). Not a button (Enter clicks it), a file or color
+diff --git a/packages/blitz-dom/src/events/mod.rs b/packages/blitz-dom/src/events/mod.rs
+index 35c64d35..7fa18ca2 100644
+--- a/packages/blitz-dom/src/events/mod.rs
++++ b/packages/blitz-dom/src/events/mod.rs
+@@ -10,7 +10,7 @@ pub use driver::{EventDriver, EventHandler, NoopEventHandler};
+ pub(crate) use ime::handle_ime_event;
+ use keyboard::{
+     KeyboardOrTextInputEvent, handle_activation_key, handle_enter_in_form_control,
+-    handle_key_or_input_event, handle_radio_arrow_key, handle_scroll_key,
++    handle_key_or_input_event, handle_radio_arrow_key, handle_range_key, handle_scroll_key,
+ };
+ pub(crate) use pointer::DragMode;
+ use pointer::{
+@@ -263,6 +263,7 @@ pub(crate) fn handle_dom_event(
+             handle_enter_in_form_control(doc, target_node_id, event);
+             handle_scroll_key(doc, target_node_id, event);
+             handle_radio_arrow_key(doc, target_node_id, event);
++            handle_range_key(doc, target_node_id, event);
+             handle_key_or_input_event(
+                 doc,
+                 target_node_id,
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 1a18d175..3d0230b2 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -51,6 +51,17 @@ pub(crate) struct ScrollbarDragState {
+     pub(crate) last_pos: f32,
+ }
+ 
++/// The drag of a range input's thumb, from the press on it to the release.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub(crate) struct RangeDragState {
++    /// The range input
++    pub(crate) node: NodeId,
++    /// The left edge of its content box, in page coordinates
++    pub(crate) left: f32,
++    /// Its value before the press (the drag ends with `change` when the value is another)
++    pub(crate) before: f64,
++}
++
+ #[derive(Debug, Clone, PartialEq)]
+ pub(crate) enum DragMode {
+     /// We are not currently dragging
+@@ -61,6 +72,8 @@ pub(crate) enum DragMode {
+     Panning(PanState),
+     /// We are currently dragging a scrollbar thumb
+     ScrollbarDrag(ScrollbarDragState),
++    /// We are currently dragging a range input's thumb
++    Range(RangeDragState),
+ }
+ 
+ impl DragMode {
+@@ -298,6 +311,11 @@ pub(crate) fn handle_pointermove(
+         return has_changed;
+     }
+ 
++    // A range's thumb follows the pointer, also outside the range
++    if let DragMode::Range(state) = doc.drag_mode {
++        return move_range_thumb(doc, state.node, x - state.left) || changed;
++    }
++
+     let Some(hit) = doc.hit(x, y) else {
+         return changed;
+     };
+@@ -450,6 +468,8 @@ pub(crate) fn handle_pointerdown(
+         },
+         Disabled,
+         SelectableText,
++        /// A range input; `x` from its content box's left edge
++        Range { x: f32 },
+     }
+ 
+     let click_target = {
+@@ -458,6 +478,10 @@ pub(crate) fn handle_pointerdown(
+             // An actually disabled control (its own attribute or a disabled fieldset):
+             // no focus, no caret, no selection
+             Some(el) if el.can_be_disabled() && el.is_actually_disabled() => ClickTarget::Disabled,
++            Some(el) if el.range_input().is_some() => {
++                let layout = node.final_layout();
++                ClickTarget::Range { x: hit.x - layout.padding.left - layout.border.left }
++            }
+             Some(el) => {
+                 if let SpecialElementData::TextInput(ref text_input_data) = el.special_data {
+                     let mut content_box_offset = taffy::Point {
+@@ -500,6 +524,27 @@ pub(crate) fn handle_pointerdown(
+ 
+     match click_target {
+         ClickTarget::Disabled => (),
++        ClickTarget::Range { x: local_x } => {
++            // As Chromium: a press of the main button off the thumb moves the thumb there
++            // (`input`), then the focus moves; the thumb follows the pointer until the release
++            if button == MouseEventButton::Main {
++                let before = doc.range_input(actual_target).map(|r| r.value).unwrap_or_default();
++                let (rtl, width) = range_geometry(doc, actual_target);
++                let on_thumb = doc
++                    .range_input(actual_target)
++                    .is_some_and(|r| r.on_thumb(local_x as f64, width, rtl));
++                if !on_thumb {
++                    move_range_thumb(doc, actual_target, local_x);
++                }
++                doc.drag_mode = DragMode::Range(RangeDragState {
++                    node: actual_target,
++                    left: x - local_x,
++                    before,
++                });
++            }
++            focus_on_pointerdown(doc, actual_target);
++            doc.clear_text_selection();
++        }
+         ClickTarget::SelectableText => {
+             // The focus moves on pointerdown, as browsers move it on mousedown: to the
+             // nearest focusable element at or above the target, or away when there is none.
+@@ -555,6 +600,26 @@ pub(crate) fn handle_pointerdown(
+     }
+ }
+ 
++/// Whether the range input `node` is right to left, and the width of its content box (CSS px).
++fn range_geometry(doc: &BaseDocument, node: NodeId) -> (bool, f64) {
++    let node = &doc.nodes[node];
++    let rtl = node.primary_styles().is_some_and(|style| {
++        style.clone_direction() == style::computed_values::direction::T::Rtl
++    });
++    (rtl, node.final_layout().content_box_width() as f64)
++}
++
++/// Move the thumb of the range input `node` to `x` CSS px from its content box's left edge
++/// ([`RangeInput::value_at`](crate::RangeInput::value_at)): its value, with `input` when it
++/// changes (then true).
++fn move_range_thumb(doc: &mut BaseDocument, node: NodeId, x: f32) -> bool {
++    let (rtl, width) = range_geometry(doc, node);
++    let Some(value) = doc.range_input(node).map(|r| r.value_at(x as f64, width, rtl)) else {
++        return false;
++    };
++    doc.input_range_value(node, value)
++}
++
+ /// Focus the nearest focusable element at or above `target`, or clear the focus when there
+ /// is none (<https://html.spec.whatwg.org/multipage/interaction.html#focus-processing-model>:
+ /// a click on a non-focusable area runs the unfocusing steps).
+@@ -599,8 +664,15 @@ pub(crate) fn handle_pointerup(
+ 
+     // Don't dispatch click if we were doing a text selection drag or panning
+     // the document with a touch. Nor for a prevented touch or pen: that may be a
+-    // prevented `touchend`, which does suppress the click.
+-    let do_click = drag_mode == DragMode::None && (!default_prevented || event.is_mouse());
++    // prevented `touchend`, which does suppress the click. A range's drag ends with a
++    // click, as in Chromium.
++    let do_click = matches!(drag_mode, DragMode::None | DragMode::Range(_))
++        && (!default_prevented || event.is_mouse());
++
++    // The end of a range's drag: `change` when its value is not the one before the press
++    if let DragMode::Range(state) = drag_mode {
++        doc.commit_range_value(state.node, state.before);
++    }
+ 
+     // Repaint so a dragged scrollbar thumb drops its active styling, and
+     // restart its fade-out delay now that the drag no longer holds it shown
+diff --git a/packages/blitz-dom/src/lib.rs b/packages/blitz-dom/src/lib.rs
+index 30fcf30e..7e3bcdd3 100644
+--- a/packages/blitz-dom/src/lib.rs
++++ b/packages/blitz-dom/src/lib.rs
+@@ -55,6 +55,8 @@ mod iframe;
+ mod layout;
+ mod mutator;
+ mod query_selector;
++/// `<input type=range>`: its value, keys and pointer.
++mod range;
+ mod resolve;
+ /// Computation of resolved CSS property values (`getComputedStyle()`)
+ mod resolved_style;
+@@ -111,6 +113,7 @@ pub use animations::{AnimationInfo, AnimationKind, AnimationPlayState};
+ pub use mutator::DocumentMutator;
+ pub use node::{Attribute, DocumentData, ElementData, Node, NodeData, TextNodeData};
+ pub use parley::FontContext;
++pub use range::{RANGE_THUMB_SIZE, RangeInput, format_range_value};
+ pub use scrolling::{ScrollBehavior, ScrollLogicalPosition};
+ pub use stylo::UserAgentStylesheet;
+ #[cfg(feature = "resolve-stats")]
+diff --git a/packages/blitz-dom/src/mutator.rs b/packages/blitz-dom/src/mutator.rs
+index a7f903f7..d123ad60 100644
+--- a/packages/blitz-dom/src/mutator.rs
++++ b/packages/blitz-dom/src/mutator.rs
+@@ -380,6 +380,7 @@ impl DocumentMutator<'_> {
+ 
+         element.attrs.set(name.clone(), value);
+         element.presentational_hints.take();
++        element.forget_range_value(&name.local);
+         if node_is_in_document {
+             devtools!(
+                 self,
+@@ -515,6 +516,7 @@ impl DocumentMutator<'_> {
+         };
+ 
+         let removed_attr = element.attrs.remove(&name);
++        element.forget_range_value(&name.local);
+         let had_attr = removed_attr.is_some();
+         if !had_attr {
+             return;
+@@ -1424,6 +1426,7 @@ impl<'doc> DocumentMutator<'doc> {
+                 SpecialElementData::TableRoot(_) => {}
+                 SpecialElementData::TextInput(_) => {}
+                 SpecialElementData::CheckboxInput(_) => {}
++                SpecialElementData::RangeValue(_) => {}
+                 #[cfg(feature = "file-input")]
+                 SpecialElementData::FileInput(_) => {}
+                 SpecialElementData::None => {}
+diff --git a/packages/blitz-dom/src/node/element.rs b/packages/blitz-dom/src/node/element.rs
+index 73d97423..051acf4e 100644
+--- a/packages/blitz-dom/src/node/element.rs
++++ b/packages/blitz-dom/src/node/element.rs
+@@ -407,6 +407,8 @@ pub enum SpecialElementData {
+     TextInput(TextInputData),
+     /// Checkbox checked state
+     CheckboxInput(bool),
++    /// The value a user gave a range input since its `value` attribute was last written
++    RangeValue(String),
+     /// Selected files
+     #[cfg(feature = "file-input")]
+     FileInput(FileData),
+@@ -427,6 +429,7 @@ impl Clone for SpecialElementData {
+             Self::TableRoot(data) => Self::TableRoot(data.clone()),
+             Self::TextInput(data) => Self::TextInput(data.clone()),
+             Self::CheckboxInput(data) => Self::CheckboxInput(*data),
++            Self::RangeValue(data) => Self::RangeValue(data.clone()),
+             #[cfg(feature = "file-input")]
+             Self::FileInput(data) => Self::FileInput(data.clone()),
+             Self::None => Self::None,
+@@ -1015,6 +1018,7 @@ impl std::fmt::Debug for SpecialElementData {
+             SpecialElementData::TableRoot(_) => f.write_str("NodeSpecificData::TableRoot"),
+             SpecialElementData::TextInput(_) => f.write_str("NodeSpecificData::TextInput"),
+             SpecialElementData::CheckboxInput(_) => f.write_str("NodeSpecificData::CheckboxInput"),
++            SpecialElementData::RangeValue(_) => f.write_str("NodeSpecificData::RangeValue"),
+             #[cfg(feature = "file-input")]
+             SpecialElementData::FileInput(_) => f.write_str("NodeSpecificData::FileInput"),
+             SpecialElementData::None => f.write_str("NodeSpecificData::None"),
+diff --git a/packages/blitz-dom/src/range.rs b/packages/blitz-dom/src/range.rs
+new file mode 100644
+index 00000000..6e306656
+--- /dev/null
++++ b/packages/blitz-dom/src/range.rs
+@@ -0,0 +1,287 @@
++//! `<input type=range>`: HTML's Range state
++//! (<https://html.spec.whatwg.org/multipage/input.html#range-state-(type=range)>), with
++//! Chromium as the reference where HTML leaves the user agent a choice (the keys, the pointer,
++//! the size).
++//!
++//! The value is the one the user gave since the `value` attribute was last written, else the
++//! `value` attribute, sanitized on every read as HTML says (the default when it is no number,
++//! clamped to the bounds, on a step), so the order in which an embedder writes the value and
++//! the bounds does not matter. HTML's dirty value flag, but a write of the attribute takes
++//! the user's value's place, as a write of a text field's value does in Blitz: an embedder
++//! that keeps the value in a model writes the attribute, and the attribute stays what the
++//! embedder wrote (the user's changes do not write it).
++
++use crate::node::SpecialElementData;
++
++use blitz_traits::events::{BlitzInputEvent, DomEventData};
++use blitz_traits::node_id::NodeId;
++use markup5ever::local_name;
++
++use crate::{BaseDocument, ElementData, form::input_type_state};
++
++/// The width of the thumb in CSS px, as Chromium's: the track's ends are half of it in from
++/// the content box's ends, so the thumb stays inside the box.
++pub const RANGE_THUMB_SIZE: f64 = 16.0;
++
++/// A range input's bounds, step and value, as its attributes give them.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct RangeInput {
++    /// The `min` attribute, else 0.
++    pub min: f64,
++    /// The `max` attribute, else 100; the minimum when it is less than the minimum.
++    pub max: f64,
++    /// The `step` attribute when it is a number over 0, 1 when it is missing or invalid, and
++    /// None for `any`.
++    pub step: Option<f64>,
++    /// The step base: the `min` attribute, else the `value` attribute, else 0.
++    base: f64,
++    /// The value: the user's ([`SpecialElementData::RangeValue`]), else the `value`
++    /// attribute, else the default (halfway from the minimum to the maximum), clamped to the
++    /// bounds and on a step.
++    pub value: f64,
++}
++
++impl RangeInput {
++    /// The state of `el`, None when it is not an `input` in the Range state.
++    pub fn of(el: &ElementData) -> Option<RangeInput> {
++        if el.name.local != local_name!("input") || input_type_state(el) != "range" {
++            return None;
++        }
++        let number = |name| el.attr(name).and_then(parse_number);
++        let min = number(local_name!("min")).unwrap_or(0.0);
++        let max = number(local_name!("max")).unwrap_or(100.0).max(min);
++        let step = match el.attr(local_name!("step")) {
++            Some(step) if step.eq_ignore_ascii_case("any") => None,
++            step => Some(step.and_then(parse_number).filter(|&s| s > 0.0).unwrap_or(1.0)),
++        };
++        let attribute = number(local_name!("value"));
++        let base = number(local_name!("min")).or(attribute).unwrap_or(0.0);
++        let given = match &el.special_data {
++            SpecialElementData::RangeValue(value) => parse_number(value),
++            _ => attribute,
++        };
++        let mut range = RangeInput { min, max, step, base, value: 0.0 };
++        range.value = range.sanitize(given.unwrap_or(min + (max - min) / 2.0));
++        Some(range)
++    }
++
++    /// `value` clamped to the bounds and moved to the nearest step (of two, the greater),
++    /// and to a step inside the bounds when that one is outside.
++    pub fn sanitize(&self, value: f64) -> f64 {
++        let value = value.clamp(self.min, self.max);
++        let Some(step) = self.step else {
++            return tidy(value);
++        };
++        let steps = (tidy((value - self.base) / step) + 0.5).floor();
++        let mut on_step = tidy(self.base + steps * step);
++        if on_step > self.max {
++            on_step = tidy(on_step - step);
++        }
++        if on_step < self.min {
++            on_step = tidy(on_step + step);
++        }
++        on_step
++    }
++
++    /// The step of an arrow key: the step, or a hundredth of the range for `step=any`.
++    pub fn key_step(&self) -> f64 {
++        self.step.unwrap_or((self.max - self.min) / 100.0)
++    }
++
++    /// The step of Page Up and Page Down: a tenth of the range, at least the key step.
++    pub fn page_step(&self) -> f64 {
++        self.key_step().max((self.max - self.min) / 10.0)
++    }
++
++    /// Where the value is from the minimum (0) to the maximum (1).
++    pub fn ratio(&self) -> f64 {
++        if self.max > self.min { (self.value - self.min) / (self.max - self.min) } else { 0.0 }
++    }
++
++    /// The value at `ratio` (0 the minimum, 1 the maximum), sanitized.
++    pub fn value_at_ratio(&self, ratio: f64) -> f64 {
++        self.sanitize(self.min + ratio.clamp(0.0, 1.0) * (self.max - self.min))
++    }
++
++    /// The thumb's centre from the content box's start edge, in CSS px, for a content box
++    /// `width` wide (`rtl`: from its right edge).
++    pub fn thumb_centre(&self, width: f64) -> f64 {
++        RANGE_THUMB_SIZE / 2.0 + self.ratio() * (width - RANGE_THUMB_SIZE).max(0.0)
++    }
++
++    /// The value at `x` CSS px from the content box's left edge of a range `width` wide, as
++    /// Chromium puts the thumb's centre at the pointer: half a thumb from each end the value
++    /// is the minimum or the maximum (swapped with `rtl`).
++    pub fn value_at(&self, x: f64, width: f64, rtl: bool) -> f64 {
++        let track = width - RANGE_THUMB_SIZE;
++        let ratio = if track > 0.0 { (x - RANGE_THUMB_SIZE / 2.0) / track } else { 0.0 };
++        self.value_at_ratio(if rtl { 1.0 - ratio.clamp(0.0, 1.0) } else { ratio })
++    }
++
++    /// Whether `x` CSS px from the content box's left edge is on the thumb of a range `width`
++    /// wide: a press there takes the thumb where it is, with no change.
++    pub fn on_thumb(&self, x: f64, width: f64, rtl: bool) -> bool {
++        let centre = self.thumb_centre(width);
++        let centre = if rtl { width - centre } else { centre };
++        x >= centre - RANGE_THUMB_SIZE / 2.0 && x < centre + RANGE_THUMB_SIZE / 2.0
++    }
++}
++
++/// A number in HTML's form (a valid floating-point number: an optional `-`, digits with an
++/// optional fraction, an optional exponent; no `+`, no space), None for anything else.
++fn parse_number(text: &str) -> Option<f64> {
++    let digits = text.strip_prefix('-').unwrap_or(text);
++    let valid = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.')
++        && digits.ends_with(|c: char| c.is_ascii_digit())
++        && digits.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '-' | '+'));
++    text.parse::<f64>().ok().filter(|v| valid && v.is_finite())
++}
++
++/// `value` to 15 significant digits, which drops the error of binary arithmetic (`0.51 +
++/// 0.1` is `0.61`, as in Chromium's decimal arithmetic), with no negative zero.
++fn tidy(value: f64) -> f64 {
++    let value = format!("{value:.14e}").parse::<f64>().unwrap_or(value);
++    if value == 0.0 { 0.0 } else { value }
++}
++
++/// A range value as text, as HTML serializes a number: the shortest form, no exponent for a
++/// whole number.
++pub fn format_range_value(value: f64) -> String {
++    format!("{}", tidy(value))
++}
++
++impl ElementData {
++    /// This element's range state, None when it is not an `input` in the Range state.
++    pub fn range_input(&self) -> Option<RangeInput> {
++        RangeInput::of(self)
++    }
++
++    /// A write of the attribute `name`: the `value` attribute takes the place of a value the
++    /// user gave.
++    pub(crate) fn forget_range_value(&mut self, name: &markup5ever::LocalName) {
++        if *name == local_name!("value") && matches!(self.special_data, SpecialElementData::RangeValue(_)) {
++            self.special_data = SpecialElementData::None;
++        }
++    }
++}
++
++impl BaseDocument {
++    /// The range state of `node_id`, None when it is not a range input.
++    pub fn range_input(&self, node_id: NodeId) -> Option<RangeInput> {
++        self.get_node(node_id)?.element_data()?.range_input()
++    }
++
++    /// The user gives the range input `node_id` the value `value` (sanitized), as a key, the
++    /// pointer or an assistive technology does, with no event (the caller fires `input` and
++    /// `change`): the value's text, None when the value stays or the node is no range.
++    pub fn set_range_value(&mut self, node_id: NodeId, value: f64) -> Option<String> {
++        let range = self.range_input(node_id)?;
++        let value = range.sanitize(value);
++        if value == range.value {
++            return None;
++        }
++        let text = format_range_value(value);
++        let element = self.nodes[node_id].element_data_mut()?;
++        element.special_data = SpecialElementData::RangeValue(text.clone());
++        self.mark_accessibility_node(node_id);
++        self.shell_provider.request_redraw();
++        Some(text)
++    }
++
++    /// The user moves the range input `node_id` to `value` ([`set_range_value`]), then an
++    /// `input` event. False when the value stays.
++    ///
++    /// [`set_range_value`]: Self::set_range_value
++    pub(crate) fn input_range_value(&mut self, node_id: NodeId, value: f64) -> bool {
++        let Some(text) = self.set_range_value(node_id, value) else {
++            return false;
++        };
++        self.queue_ua_event(node_id, DomEventData::Input(BlitzInputEvent { value: text }));
++        true
++    }
++
++    /// The user's change of the range input `node_id` ends: a `change` event when its value
++    /// is not `before`.
++    pub(crate) fn commit_range_value(&mut self, node_id: NodeId, before: f64) {
++        let Some(range) = self.range_input(node_id) else {
++            return;
++        };
++        if range.value != before {
++            let value = format_range_value(range.value);
++            self.queue_ua_event(node_id, DomEventData::Change(BlitzInputEvent { value }));
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::qual_name;
++
++    fn range(attrs: &[(&str, &str)]) -> RangeInput {
++        let mut all = vec![("type", "range")];
++        all.extend_from_slice(attrs);
++        let attrs = all
++            .iter()
++            .map(|(k, v)| crate::node::Attribute {
++                name: markup5ever::QualName::new(None, markup5ever::ns!(), (*k).into()),
++                value: (*v).into(),
++            })
++            .collect();
++        let el = ElementData::new(qual_name!("input"), attrs);
++        RangeInput::of(&el).unwrap()
++    }
++
++    /// Each case measured in Chromium 156 (`HTMLInputElement.value`).
++    #[test]
++    fn the_value_as_chromium_sanitizes_it() {
++        let cases: &[(&[(&str, &str)], &str)] = &[
++            (&[], "50"),
++            (&[("min", "0"), ("max", "10")], "5"),
++            (&[("min", "2"), ("max", "8"), ("step", "3")], "5"),
++            (&[("min", "0"), ("max", "10"), ("step", "3")], "6"),
++            (&[("min", "0"), ("max", "10"), ("step", "4")], "4"),
++            (&[("min", "0"), ("max", "9"), ("step", "2")], "4"),
++            (&[("min", "0"), ("max", "9")], "5"),
++            (&[("value", "200")], "100"),
++            (&[("value", "-5")], "0"),
++            (&[("value", "abc")], "50"),
++            (&[("value", "+3")], "50"),
++            (&[("value", " 3")], "50"),
++            (&[("value", "3.4")], "3.4"),
++            (&[("min", "0"), ("max", "10"), ("value", "3.4")], "3"),
++            (&[("min", "2"), ("max", "8"), ("step", "3"), ("value", "4")], "5"),
++            (&[("min", "0"), ("max", "10"), ("step", "3"), ("value", "10")], "9"),
++            (&[("min", "0"), ("max", "10"), ("step", "3"), ("value", "7.5")], "9"),
++            (&[("min", "10"), ("max", "0")], "10"),
++            (&[("min", "10"), ("max", "0"), ("value", "4")], "10"),
++            (&[("step", "any"), ("value", "3.7")], "3.7"),
++            (&[("step", "ANY")], "50"),
++            (&[("step", "0"), ("value", "3.7")], "3.7"),
++            (&[("step", "-1"), ("value", "3.7")], "3.7"),
++            (&[("min", "0"), ("max", "1"), ("step", "0.1"), ("value", "0.35")], "0.4"),
++            (&[("min", "abc"), ("max", "xyz")], "50"),
++            (&[("min", "0.5"), ("max", "10"), ("step", "2"), ("value", "1")], "0.5"),
++        ];
++        for (attrs, want) in cases {
++            assert_eq!(format_range_value(range(attrs).value), *want, "{attrs:?}");
++        }
++    }
++
++    /// The pointer as Chromium maps it (a 129 px box, its 16 px thumb).
++    #[test]
++    fn the_value_at_a_point_as_chromium_gives_it() {
++        let r = range(&[("min", "0"), ("max", "100"), ("step", "any"), ("value", "3")]);
++        let at = |x| format_range_value(r.value_at(x, 129.0, false));
++        assert_eq!(at(2.0), "0");
++        assert_eq!(at(20.0), "10.6194690265487");
++        assert_eq!(at(64.5), "50");
++        assert_eq!(at(121.0), "100");
++        assert_eq!(at(300.0), "100");
++        assert!(r.on_thumb(4.0, 129.0, false) && !r.on_thumb(2.0, 129.0, false));
++        let r = range(&[("min", "0"), ("max", "10"), ("value", "5")]);
++        assert!(r.on_thumb(64.5 + 7.9, 129.0, false) && !r.on_thumb(72.5, 129.0, false));
++        assert_eq!(r.value_at(32.0, 129.0, false), 2.0);
++        assert_eq!(r.value_at(32.0, 129.0, true), 8.0);
++    }
++}
+diff --git a/packages/blitz-paint/src/render/form_controls.rs b/packages/blitz-paint/src/render/form_controls.rs
+index 96a004b5..5f09bea2 100644
+--- a/packages/blitz-paint/src/render/form_controls.rs
++++ b/packages/blitz-paint/src/render/form_controls.rs
+@@ -2,8 +2,8 @@ use super::ElementCx;
+ use crate::color::{Color, ToColorColor as _};
+ use anyrender::{AntiAliasing, PaintScene};
+ use blitz_dom::CopyStyleGetters;
+-use blitz_dom::local_name;
+-use kurbo::{Affine, BezPath, Cap, Circle, Join, Point, RoundedRect, Stroke, Vec2};
++use blitz_dom::{RANGE_THUMB_SIZE, RangeInput, local_name};
++use kurbo::{Affine, BezPath, Cap, Circle, Join, Point, Rect, RoundedRect, Stroke, Vec2};
+ use peniko::Fill;
+ use style::values::computed::ColorOrAuto;
+ use style::values::specified::color::ColorSchemeFlags;
+@@ -13,30 +13,17 @@ impl ElementCx<'_, '_> {
+         if self.element.name.local != local_name!("input") {
+             return;
+         }
++        if let Some(range) = self.element.range_input() {
++            self.draw_range(scene, &range);
++            return;
++        }
+         let Some(checked) = self.element.checkbox_input_checked() else {
+             return;
+         };
+ 
+         let type_attr = self.node.attr(local_name!("type"));
+         let disabled = self.node.attr(local_name!("disabled")).is_some();
+-
+-        // The accent color is `accent-color` (CSS UI 4 7.1); for `auto`, the UA's choice,
+-        // the element's `color`.
+-        let accent_color = if disabled {
+-            Color::from_rgba8(209, 209, 209, 255)
+-        } else {
+-            let color = self.style.clone_color();
+-            match &self.style.get_inherited_ui().accent_color {
+-                ColorOrAuto::Auto => color.as_srgb_color(),
+-                // CSS UI 4 7.1: "If the color supplied is partially or fully transparent,
+-                // the user agent must first pre-compose it over the Canvas system color
+-                // and use the resulting (now opaque) color as the accent color."
+-                ColorOrAuto::Color(accent) => over_canvas(
+-                    accent.resolve_to_absolute(&color).as_srgb_color(),
+-                    self.canvas_color(),
+-                ),
+-            }
+-        };
++        let accent_color = self.accent_color(disabled, Color::from_rgba8(209, 209, 209, 255));
+         // What is drawn over the accent (the tick, the radio button's gap) keeps its
+         // contrast with it (CSS UI 4 7.1: "The UA must maintain contrast for legibility of
+         // the control"). A disabled control keeps its gray and white.
+@@ -63,6 +50,64 @@ impl ElementCx<'_, '_> {
+ }
+ 
+ impl ElementCx<'_, '_> {
++    /// The accent color (CSS UI 4 7.1) is `accent-color`; for `auto`, the UA's choice, the
++    /// element's `color`. `disabled`: the gray `gray`.
++    fn accent_color(&self, disabled: bool, gray: Color) -> Color {
++        if disabled {
++            return gray;
++        }
++        let color = self.style.clone_color();
++        match &self.style.get_inherited_ui().accent_color {
++            ColorOrAuto::Auto => color.as_srgb_color(),
++            // CSS UI 4 7.1: "If the color supplied is partially or fully transparent,
++            // the user agent must first pre-compose it over the Canvas system color
++            // and use the resulting (now opaque) color as the accent color."
++            ColorOrAuto::Color(accent) => over_canvas(
++                accent.resolve_to_absolute(&color).as_srgb_color(),
++                self.canvas_color(),
++            ),
++        }
++    }
++
++    /// A range input, as Chromium draws it in its content box: a track 8 px high with round
++    /// ends, 2 px in from each end, in the accent color up to the thumb's centre and light
++    /// gray after it; the thumb a circle of the accent color 16 px across, its centre half a
++    /// thumb in from each end ([`RangeInput::thumb_centre`]). From the right with
++    /// `direction: rtl`. A disabled range is gray.
++    fn draw_range(&self, scene: &mut impl PaintScene, range: &RangeInput) {
++        let disabled = self.element.is_actually_disabled();
++        let accent = self.accent_color(disabled, Color::from_rgb8(203, 203, 203));
++        let (rest, rest_border) = if disabled {
++            (Color::from_rgb8(250, 250, 250), Color::from_rgb8(210, 210, 210))
++        } else {
++            (Color::from_rgb8(239, 239, 239), Color::from_rgb8(178, 178, 178))
++        };
++        let rtl = self.style.clone_direction() == style::computed_values::direction::T::Rtl;
++        let s = self.scale;
++        let content = self.frame.content_box();
++        let mid = content.center().y;
++        let centre = range.thumb_centre(content.width() / s) * s;
++        let thumb_x = if rtl { content.x1 - centre } else { content.x0 + centre };
++        let track = Rect::new(content.x0 + 2.0 * s, mid - 4.0 * s, content.x1 - 2.0 * s, mid + 4.0 * s);
++        if track.width() > 0.0 {
++            let shape = track.to_rounded_rect(4.0 * s);
++            scene.fill(Fill::NonZero, self.transform, rest, None, &shape, AntiAliasing::Enabled);
++            let border = Stroke::new(s);
++            let inner = track.inset(-0.5 * s).to_rounded_rect(3.5 * s);
++            scene.stroke(&border, self.transform, rest_border, None, &inner, AntiAliasing::Enabled);
++            let filled = if rtl {
++                Rect::new(thumb_x, track.y0, track.x1, track.y1)
++            } else {
++                Rect::new(track.x0, track.y0, thumb_x, track.y1)
++            };
++            scene.push_clip_layer(Fill::NonZero, self.transform, &filled);
++            scene.fill(Fill::NonZero, self.transform, accent, None, &shape, AntiAliasing::Enabled);
++            scene.pop_layer();
++        }
++        let thumb = Circle::new((thumb_x, mid), RANGE_THUMB_SIZE / 2.0 * s);
++        scene.fill(Fill::NonZero, self.transform, accent, None, &thumb, AntiAliasing::Enabled);
++    }
++
+     /// The Canvas system color for this element (CSS Color 4 6.2): Stylo's values for its
+     /// used color scheme, as Stylo's `Device::system_color` and `is_dark_color_scheme`
+     /// compute it (both private to Stylo): dark when `color-scheme` allows dark only, light
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index a51dfb4f..0055aa1c 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -142,3 +142,4 @@ mod implicit_submission;
+ mod keyboard_scroll;
+ mod radio_group_keys;
+ mod autofocus_candidates;
++mod range_input;
+diff --git a/tests/blitz-tests/tests/range_input.rs b/tests/blitz-tests/tests/range_input.rs
+new file mode 100644
+index 00000000..24fdc9b4
+--- /dev/null
++++ b/tests/blitz-tests/tests/range_input.rs
+@@ -0,0 +1,415 @@
++//! `<input type=range>`, with Chromium 156 as the reference for each rule (measured): the
++//! value is the user's, else the `value` attribute, sanitized (clamped, on a step); the keys step it (arrows
++//! the step, Page Up and Down a tenth of the range, Home and End the ends), a press on the
++//! track moves the thumb there and a drag moves it with the pointer, each change an `input`
++//! and the end of the gesture a `change`; a disabled range takes neither. Before, a range
++//! was an empty box that took no key and no pointer.
++
++use accesskit::NodeId as AkId;
++use blitz_dom::{Document, EventDriver, EventHandler, NoopEventHandler};
++use blitz_test_harness::{Harness, HarnessOptions, key_event, mouse_pointer_event, pointer_event};
++use blitz_traits::events::{
++    BlitzPointerId, DomEvent, DomEventData, EventState, KeyState, MouseEventButton,
++    MouseEventButtons, UiEvent,
++};
++use blitz_traits::node_id::NodeId;
++use keyboard_types::{Key, Modifiers, NamedKey};
++
++/// Records `ID.focus`, `ID.click`, `ID.input(VALUE)` and `ID.change(VALUE)` of the elements
++/// with an id.
++struct Handler {
++    events: Vec<String>,
++}
++
++impl EventHandler for &mut Handler {
++    fn handle_event(
++        &mut self,
++        _chain: &[NodeId],
++        event: &mut DomEvent,
++        doc: &mut dyn Document,
++        _event_state: &mut EventState,
++    ) {
++        let Some(id) = doc
++            .inner()
++            .get_node(event.target)
++            .and_then(|n| n.element_data())
++            .and_then(|el| el.id.as_ref().map(|id| id.to_string()))
++        else {
++            return;
++        };
++        let entry = match &event.data {
++            DomEventData::Focus(_) => format!("{id}.focus"),
++            DomEventData::Click(_) => format!("{id}.click"),
++            DomEventData::Input(e) => format!("{id}.input({})", e.value),
++            DomEventData::Change(e) => format!("{id}.change({})", e.value),
++            _ => return,
++        };
++        self.events.push(entry);
++    }
++}
++
++struct Page {
++    harness: Harness,
++}
++
++impl Page {
++    /// A page with `<input type=range id=r ATTRS>` at (10, 10) (Chromium's 2 px margin in
++    /// the body's 8 px).
++    fn new(attrs: &str) -> Self {
++        let html = format!(
++            r#"<!DOCTYPE html><html><body style="margin:8px"><input type="range" id="r" {attrs}><div style="height:3000px"></div></body></html>"#
++        );
++        let mut harness = Harness::from_html_with(
++            &html,
++            HarnessOptions { width: 800, height: 600, ..Default::default() },
++        );
++        EventDriver::new(&mut harness.doc, NoopEventHandler).flush_pending_events();
++        Self { harness }
++    }
++
++    /// Run `events`, recording the DOM events.
++    fn run(&mut self, events: Vec<UiEvent>) -> String {
++        let mut handler = Handler { events: Vec::new() };
++        for event in events {
++            let mut driver = EventDriver::new(&mut self.harness.doc, &mut handler);
++            driver.handle_ui_event(event);
++            drop(driver);
++            self.harness.pump();
++        }
++        handler.events.join(" ")
++    }
++
++    /// Focus the range (as `focus()`), recording nothing.
++    fn focus(&mut self) {
++        let id = self.harness.node("#r");
++        assert!(self.harness.base_mut().set_focus_to(id), "the range takes no focus");
++        EventDriver::new(&mut self.harness.doc, NoopEventHandler).flush_pending_events();
++    }
++
++    /// Press each key (`Control+ArrowRight`: a modifier and the key).
++    fn keys(&mut self, keys: &str) -> String {
++        let mut events = Vec::new();
++        for chord in keys.split(' ') {
++            let (modifiers, name) = match chord.split_once('+') {
++                Some(("Shift", k)) => (Modifiers::SHIFT, k),
++                Some(("Control", k)) => (Modifiers::CONTROL, k),
++                Some(("Alt", k)) => (Modifiers::ALT, k),
++                Some(("Meta", k)) => (Modifiers::META, k),
++                _ => (Modifiers::empty(), chord),
++            };
++            let key = match name {
++                "ArrowDown" => Key::Named(NamedKey::ArrowDown),
++                "ArrowUp" => Key::Named(NamedKey::ArrowUp),
++                "ArrowLeft" => Key::Named(NamedKey::ArrowLeft),
++                "ArrowRight" => Key::Named(NamedKey::ArrowRight),
++                "PageUp" => Key::Named(NamedKey::PageUp),
++                "PageDown" => Key::Named(NamedKey::PageDown),
++                "Home" => Key::Named(NamedKey::Home),
++                "End" => Key::Named(NamedKey::End),
++                "Space" => Key::Character(" ".into()),
++                _ => panic!("no key {name}"),
++            };
++            events.push(UiEvent::KeyDown(key_event(key.clone(), KeyState::Pressed, modifiers)));
++            events.push(UiEvent::KeyUp(key_event(key, KeyState::Released, modifiers)));
++        }
++        self.run(events)
++    }
++
++    /// A press of the main button at `x` px from the range's left edge, its middle height.
++    fn down(x: f32) -> UiEvent {
++        UiEvent::PointerDown(mouse_pointer_event(10.0 + x, 18.0))
++    }
++
++    /// A move with the main button held, at `x` px from the range's left edge, `dy` px below
++    /// its middle.
++    fn moved(x: f32, dy: f32) -> UiEvent {
++        UiEvent::PointerMove(mouse_pointer_event(10.0 + x, 18.0 + dy))
++    }
++
++    /// The release of the main button.
++    fn up(x: f32, dy: f32) -> UiEvent {
++        let mut event = mouse_pointer_event(10.0 + x, 18.0 + dy);
++        event.buttons = MouseEventButtons::empty();
++        UiEvent::PointerUp(event)
++    }
++
++    /// A click at `x` px from the range's left edge.
++    fn click(&mut self, x: f32) -> String {
++        self.run(vec![Self::down(x), Self::up(x, 0.0)])
++    }
++
++    /// The value (sanitized).
++    fn value(&self) -> String {
++        let id = self.harness.node("#r");
++        let range = self.harness.base().range_input(id).expect("no range");
++        blitz_dom::format_range_value(range.value)
++    }
++
++    fn focused(&self) -> bool {
++        self.harness.focused() == Some(self.harness.node("#r"))
++    }
++
++    /// The range's accessible value, bounds and step.
++    fn accessible(&mut self) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>, bool) {
++        let id = AkId(self.harness.node("#r").as_u64());
++        let tree = self.harness.base_mut().build_accessibility_tree();
++        let (_, node) = tree.nodes.iter().find(|(n, _)| *n == id).expect("no accessible range");
++        (
++            node.numeric_value(),
++            node.min_numeric_value(),
++            node.max_numeric_value(),
++            node.numeric_value_step(),
++            node.supports_action(accesskit::Action::SetValue),
++        )
++    }
++}
++
++#[test]
++fn the_box_is_chromiums() {
++    let page = Page::new("");
++    let rect = page.harness.layout_rect("#r");
++    assert_eq!((rect.x, rect.y, rect.width, rect.height), (10.0, 10.0, 129.0, 16.0));
++}
++
++#[test]
++fn the_arrows_step_the_value_with_input_then_change() {
++    let mut page = Page::new(r#"min="0" max="10" value="3""#);
++    page.focus();
++    assert_eq!(page.keys("ArrowRight"), "r.input(4) r.change(4)");
++    assert_eq!(page.value(), "4");
++    assert_eq!(page.keys("ArrowUp"), "r.input(5) r.change(5)");
++    assert_eq!(page.keys("ArrowLeft"), "r.input(4) r.change(4)");
++    assert_eq!(page.keys("ArrowDown"), "r.input(3) r.change(3)");
++    // Any modifier
++    assert_eq!(
++        page.keys("Control+ArrowRight Shift+ArrowRight Alt+ArrowRight Meta+ArrowRight"),
++        "r.input(4) r.change(4) r.input(5) r.change(5) r.input(6) r.change(6) r.input(7) r.change(7)"
++    );
++}
++
++#[test]
++fn home_end_and_the_page_keys() {
++    let mut page = Page::new(r#"min="0" max="10" value="3""#);
++    page.focus();
++    // A tenth of the range, at least the step
++    assert_eq!(page.keys("PageUp PageDown"), "r.input(4) r.change(4) r.input(3) r.change(3)");
++    assert_eq!(page.keys("Home"), "r.input(0) r.change(0)");
++    assert_eq!(page.keys("End"), "r.input(10) r.change(10)");
++    // At the end nothing changes, and no event
++    assert_eq!(page.keys("End ArrowRight PageUp"), "");
++    let mut page = Page::new(r#"min="0" max="100" value="50""#);
++    page.focus();
++    assert_eq!(page.keys("PageUp PageDown PageDown"), "r.input(60) r.change(60) r.input(50) r.change(50) r.input(40) r.change(40)");
++    let mut page = Page::new(r#"min="0" max="100" step="20" value="40""#);
++    page.focus();
++    assert_eq!(page.keys("PageUp"), "r.input(60) r.change(60)");
++    let mut page = Page::new(r#"min="0" max="100" step="7" value="49""#);
++    page.focus();
++    assert_eq!(page.keys("PageUp"), "r.input(56) r.change(56)");
++    // The step when it is more than a tenth
++    let mut page = Page::new(r#"min="0" max="10" step="3" value="3""#);
++    page.focus();
++    assert_eq!(page.keys("PageUp PageDown"), "r.input(6) r.change(6) r.input(3) r.change(3)");
++}
++
++#[test]
++fn the_keys_clamp_and_snap_to_the_step() {
++    let mut page = Page::new(r#"min="2" max="8" step="3""#);
++    page.focus();
++    assert_eq!(page.keys("End"), "r.input(8) r.change(8)");
++    assert_eq!(page.keys("Home ArrowRight"), "r.input(2) r.change(2) r.input(5) r.change(5)");
++    // The maximum off the step: End goes to the last step under it
++    let mut page = Page::new(r#"min="0" max="10" step="3" value="3""#);
++    page.focus();
++    assert_eq!(page.keys("End"), "r.input(9) r.change(9)");
++    let mut page = Page::new(r#"min="0.5" max="10" step="2" value="1""#);
++    page.focus();
++    assert_eq!(page.keys("ArrowRight End"), "r.input(2.5) r.change(2.5) r.input(8.5) r.change(8.5)");
++}
++
++#[test]
++fn step_any_steps_by_a_hundredth_of_the_range() {
++    let mut page = Page::new(r#"step="any" value="3.7""#);
++    page.focus();
++    assert_eq!(page.keys("ArrowRight PageUp"), "r.input(4.7) r.change(4.7) r.input(14.7) r.change(14.7)");
++    let mut page = Page::new(r#"min="0" max="1" step="any" value="0.5""#);
++    page.focus();
++    assert_eq!(page.keys("ArrowRight PageUp"), "r.input(0.51) r.change(0.51) r.input(0.61) r.change(0.61)");
++}
++
++#[test]
++fn rtl_swaps_left_and_right() {
++    let mut page = Page::new(r#"min="0" max="10" value="3" style="direction:rtl""#);
++    page.focus();
++    assert_eq!(page.keys("ArrowRight ArrowLeft ArrowUp"), "r.input(2) r.change(2) r.input(3) r.change(3) r.input(4) r.change(4)");
++    // The thumb is from the right: a click near the left end is near the maximum
++    let mut page = Page::new(r#"min="0" max="10" value="3" style="direction:rtl""#);
++    assert_eq!(page.click(12.0), "r.input(10) r.focus r.change(10) r.click");
++}
++
++#[test]
++fn a_press_on_the_track_moves_the_thumb_there() {
++    // The centre of 0 to 10 is 5 (the JFP range_click spec)
++    let mut page = Page::new(r#"min="0" max="10" value="3""#);
++    assert_eq!(page.click(64.5), "r.input(5) r.focus r.change(5) r.click");
++    assert_eq!(page.value(), "5");
++    assert!(page.focused());
++    // Half a thumb in from each end is an end; a point between is its share of the track
++    for (x, want) in [(2.0, "0"), (16.0, "1"), (32.0, "2"), (50.0, "4"), (121.0, "10"), (128.0, "10")] {
++        let mut page = Page::new(r#"min="0" max="10" value="3""#);
++        page.click(x);
++        assert_eq!(page.value(), want, "a click at {x}");
++    }
++    // Snapped to the step
++    let mut page = Page::new(r#"min="2" max="8" step="3" value="2""#);
++    page.click(50.0);
++    assert_eq!(page.value(), "5");
++}
++
++#[test]
++fn a_press_on_the_thumb_does_not_move_it() {
++    // The thumb of 5 in 0 to 10 is 16 px across its centre, 64.5 px in
++    let mut page = Page::new(r#"min="0" max="10" value="5""#);
++    assert_eq!(page.click(64.5 + 6.0), "r.focus r.click");
++    assert_eq!(page.value(), "5");
++    // Its right edge is off it
++    let mut page = Page::new(r#"min="0" max="10" value="5""#);
++    assert_eq!(page.click(64.5 + 8.0), "r.input(6) r.focus r.change(6) r.click");
++    // A press on the thumb, then a move: the thumb's centre at the pointer
++    let mut page = Page::new(r#"min="0" max="10" value="5""#);
++    let events = page.run(vec![Page::down(70.5), Page::moved(83.5, 0.0), Page::up(83.5, 0.0)]);
++    assert_eq!(events, "r.focus r.input(7) r.change(7) r.click");
++}
++
++#[test]
++fn a_drag_gives_an_input_per_change_and_one_change() {
++    let mut page = Page::new(r#"min="0" max="10" value="3""#);
++    let mut events = vec![Page::down(50.0)];
++    // Below the range: the thumb follows the pointer
++    for x in [20.0, 40.0, 60.0, 80.0, 100.0] {
++        events.push(Page::moved(x, 30.0));
++    }
++    events.push(Page::up(100.0, 30.0));
++    assert_eq!(
++        page.run(events),
++        "r.input(4) r.focus r.input(1) r.input(3) r.input(5) r.input(6) r.input(8) r.change(8)"
++    );
++    assert_eq!(page.value(), "8");
++    // Moves that keep the value give no input; past the ends, the ends
++    let mut page = Page::new(r#"min="0" max="10" value="3""#);
++    let events = vec![Page::down(50.0), Page::moved(50.5, 30.0), Page::moved(200.0, 30.0), Page::moved(300.0, 30.0), Page::moved(-50.0, 30.0), Page::up(-50.0, 30.0)];
++    assert_eq!(page.run(events), "r.input(4) r.focus r.input(10) r.input(0) r.change(0)");
++}
++
++#[test]
++fn a_drag_back_to_the_value_before_the_press_gives_no_change() {
++    let mut page = Page::new(r#"min="0" max="10" value="5""#);
++    let events = vec![Page::down(64.5), Page::moved(100.0, 0.0), Page::moved(64.5, 0.0), Page::up(64.5, 0.0)];
++    assert_eq!(page.run(events), "r.focus r.input(8) r.input(5) r.click");
++    // The press moved the thumb, the drag took it back: the value before the press counts
++    let mut page = Page::new(r#"min="0" max="10" value="3""#);
++    let events = vec![Page::down(50.0), Page::moved(41.9, 0.0), Page::up(41.9, 0.0)];
++    assert_eq!(page.run(events), "r.input(4) r.focus r.input(3) r.click");
++}
++
++#[test]
++fn a_disabled_range_takes_no_key_and_no_pointer() {
++    let mut page = Page::new(r#"min="0" max="10" value="3" disabled"#);
++    assert_eq!(page.click(64.5), "");
++    let events = vec![Page::down(50.0), Page::moved(100.0, 0.0), Page::up(100.0, 0.0)];
++    assert_eq!(page.run(events), "");
++    assert_eq!(page.value(), "3");
++    assert!(!page.focused());
++    let id = page.harness.node("#r");
++    assert!(!page.harness.base_mut().set_focus_to(id));
++    assert_eq!(page.keys("ArrowRight End"), "");
++    assert_eq!(page.value(), "3");
++}
++
++#[test]
++fn the_secondary_button_only_focuses() {
++    let mut page = Page::new(r#"min="0" max="10" value="3""#);
++    let press = |down: bool| {
++        let buttons = if down { MouseEventButtons::from(MouseEventButton::Secondary) } else { MouseEventButtons::empty() };
++        let event = pointer_event(BlitzPointerId::Mouse, 120.0, 18.0, MouseEventButton::Secondary, buttons, Modifiers::empty());
++        if down { UiEvent::PointerDown(event) } else { UiEvent::PointerUp(event) }
++    };
++    let events = vec![press(true), press(false)];
++    assert_eq!(page.run(events), "r.focus");
++    assert_eq!(page.value(), "3");
++}
++
++#[test]
++fn a_write_of_the_value_attribute_takes_the_users_values_place() {
++    let mut page = Page::new(r#"min="0" max="10" value="3""#);
++    page.focus();
++    page.keys("ArrowRight");
++    // The user's value does not write the attribute
++    assert_eq!(page.value(), "4");
++    assert_eq!(page.harness.attr("#r", "value").as_deref(), Some("3"));
++    // An embedder's write of the attribute is the value, as is a write before the bounds
++    let id = page.harness.node("#r");
++    page.harness.base_mut().mutate().set_attribute(id, blitz_dom::qual_name!("value"), "8");
++    assert_eq!(page.keys("ArrowRight"), "r.input(9) r.change(9)");
++    page.harness.base_mut().mutate().set_attribute(id, blitz_dom::qual_name!("value"), "40");
++    assert_eq!(page.keys("ArrowLeft"), "r.input(9) r.change(9)");
++    page.harness.base_mut().mutate().set_attribute(id, blitz_dom::qual_name!("value"), "40");
++    page.harness.base_mut().mutate().set_attribute(id, blitz_dom::qual_name!("max"), "50");
++    assert_eq!(page.keys("ArrowRight"), "r.input(41) r.change(41)");
++}
++
++#[test]
++fn the_accessible_value_bounds_and_step() {
++    let mut page = Page::new(r#"min="0" max="10" value="3""#);
++    assert_eq!(page.accessible(), (Some(3.0), Some(0.0), Some(10.0), Some(1.0), true));
++    page.focus();
++    page.keys("ArrowRight");
++    assert_eq!(page.accessible().0, Some(4.0));
++    let mut page = Page::new(r#"min="2" max="8" step="3""#);
++    assert_eq!(page.accessible(), (Some(5.0), Some(2.0), Some(8.0), Some(3.0), true));
++    let mut page = Page::new(r#"step="any" value="3.7""#);
++    assert_eq!(page.accessible(), (Some(3.7), Some(0.0), Some(100.0), None, true));
++    // aria-valuenow takes the native value's place, as in Chromium
++    let mut page = Page::new(r#"min="0" max="10" value="3" aria-valuenow="7""#);
++    assert_eq!(page.accessible().0, Some(7.0));
++    let mut page = Page::new(r#"value="3" disabled"#);
++    assert!(!page.accessible().4);
++}
++
++/// The pixel at (x, y) of a 200x60 page with a range at (10, 10), `attrs` and the accent red.
++fn pixel(attrs: &str, x: usize, y: usize) -> [u8; 3] {
++    use anyrender::render_to_buffer;
++    use anyrender_vello_cpu::VelloCpuImageRenderer;
++    let html = format!(
++        r#"<html style="background:#ffffff"><body style="margin:8px; accent-color:#ff0000"><input type="range" {attrs}></body></html>"#
++    );
++    let mut harness = Harness::from_html_with(&html, HarnessOptions { width: 200, height: 60, ..Default::default() });
++    let mut doc = harness.base_mut();
++    let buffer = render_to_buffer::<VelloCpuImageRenderer, _>(
++        |scene| blitz_paint::paint_scene(scene, &mut doc, 1.0, 200, 60, 0, 0),
++        200,
++        60,
++    );
++    let idx = (y * 200 + x) * 4;
++    [buffer[idx], buffer[idx + 1], buffer[idx + 2]]
++}
++
++#[test]
++fn the_track_and_the_thumb_are_painted() {
++    const RED: [u8; 3] = [255, 0, 0];
++    // The thumb of 3 in 0 to 10: its centre 8 + 0.3 * 113 px in, the box's middle height
++    assert_eq!(pixel(r#"min="0" max="10" value="3""#, 52, 18), RED);
++    // The track: the accent before the thumb, light gray after it
++    assert_eq!(pixel(r#"min="0" max="10" value="3""#, 25, 18), RED);
++    assert_eq!(pixel(r#"min="0" max="10" value="3""#, 100, 18), [239, 239, 239]);
++    // Above the track, beside the thumb: the page
++    assert_eq!(pixel(r#"min="0" max="10" value="3""#, 100, 11), [255, 255, 255]);
++    // From the right with rtl
++    assert_eq!(pixel(r#"min="0" max="10" value="3" style="direction:rtl""#, 97, 18), RED);
++    assert_eq!(pixel(r#"min="0" max="10" value="3" style="direction:rtl""#, 25, 18), [239, 239, 239]);
++    // The thumb above the track: from the right with rtl
++    assert_eq!(pixel(r#"min="0" max="10" value="3" style="direction:rtl""#, 97, 11), RED);
++    assert_eq!(pixel(r#"min="0" max="10" value="3" style="direction:rtl""#, 52, 11), [255, 255, 255]);
++    // Disabled: gray
++    assert_eq!(pixel(r#"min="0" max="10" value="3" disabled"#, 52, 18), [203, 203, 203]);
++}
