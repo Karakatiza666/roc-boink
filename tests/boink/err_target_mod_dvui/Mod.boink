@@ -1,0 +1,11 @@
+<script lang="roc">
+# JF4: the DVUI host sends an event to one widget and has no default action, so the dvui
+# target refuses `|prevent` and `|stop`.
+Model : { n : I64 }
+</script>
+
+<window title="Mod">
+	<column pad="16">
+		<button onclick|prevent={|_| n = n + 1}>+</button>
+	</column>
+</window>

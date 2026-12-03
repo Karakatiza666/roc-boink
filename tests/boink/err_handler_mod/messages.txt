@@ -1,0 +1,7 @@
+── ● MODIFIER ── Bad.boink:7:23
+
+7 | 	<button onclick|shape|full={|_| n = n + 1}>+</button>
+    	                     ^
+
+`onclick|shape|full`: a handler takes one mode modifier, `|shape` or `|full`.
+

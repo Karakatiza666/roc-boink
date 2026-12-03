@@ -339,6 +339,20 @@ pub const Schema = struct {
     /// The windowed list (docs/BOINK_SCHEMA.md 22); null: `window=` is an error. It is the
     /// schema's own: an included schema cannot set it.
     window: ?Window = null,
+    /// The handler modifiers that the target's hosts honor (`prevent`, `stop`; JF4,
+    /// docs/BOINK_SCHEMA.md 23). An `on<ev>|prevent` or `on<ev>|stop` not in this list is
+    /// a MODIFIER error. It is the frontend's own: an included schema cannot set it.
+    handler_mods: []const []const u8 = &.{},
+    /// Why the target refuses a handler modifier that `handler_mods` does not list: the
+    /// `doc` of its entry (no period) is the reason in the MODIFIER message. A modifier
+    /// with no entry gets a generic reason. The frontend's own, as `handler_mods`.
+    handler_mods_doc: []const Mod = &.{},
+
+    /// The reason of the MODIFIER error for the handler modifier `word`.
+    pub fn handlerModDoc(s: *const Schema, word: []const u8) []const u8 {
+        for (s.handler_mods_doc) |m| if (eql(m.name, word)) return m.doc;
+        return "its host has no prevent or stop";
+    }
 
     pub fn isVoid(s: *const Schema, tag: []const u8) bool {
         return has(s.void_elements, tag);
@@ -522,6 +536,7 @@ pub fn resolve(comptime s: Schema) Schema {
         if (f.lowering != .ops) @compileError("boink schema `" ++ inc ++ "`: `lowering` is for a frontend; an included schema cannot set it");
         if (!f.awaits) @compileError("boink schema `" ++ inc ++ "`: `awaits` is for a frontend; an included schema cannot set it");
         if (f.window != null) @compileError("boink schema `" ++ inc ++ "`: `window` is for a frontend; an included schema cannot set it");
+        if (f.handler_mods.len > 0 or f.handler_mods_doc.len > 0) @compileError("boink schema `" ++ inc ++ "`: `handler_mods` is for a frontend; an included schema cannot set it");
     }
     // A static directive with no `module` imports the engine.
     var dirs: [r.directives.len]Directive = r.directives[0..r.directives.len].*;

@@ -1,0 +1,7 @@
+── ● MODIFIER ── Mod.boink:9:18
+
+9 | 		<button onclick|prevent={|_| n = n + 1}>+</button>
+    		               ^
+
+`onclick|prevent`: the dvui target cannot honor `|prevent`: its host sends an event to one handler and has no default action to prevent. Remove `|prevent`.
+

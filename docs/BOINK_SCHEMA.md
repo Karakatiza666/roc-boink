@@ -1313,3 +1313,56 @@ The dvui entry is read since step LW5 (mode `host`). gen reads `mode`, `parents`
 | `boink explain` | `window  win: mode host, the dvui host culls the rows in <scroll>; nothing writes win  reads nothing` |
 | Language server | the hover of `window=` says that the host culls the rows and that nothing writes the field |
 | Tests | gen unit test "windowed list (LW5)"; goldens `target_dvui_window` (equal to the plain each, `boink check`, `roc test`) and `err_window_dvui_place`; `zig build dvui-tpl` runs examples/dvui_tpl/window |
+
+## 23. Handler modifiers: schema fields `handler_mods` and `handler_mods_doc` (JF4, 2026-12-03)
+
+`onclick|prevent={...}` and `onclick|stop={...}` (user decision 2026-11-30). A handler takes at most one mode word (`|shape` or `|full`) and each of `|prevent` and `|stop` once, in any order.
+
+### 23.1 The bits
+
+| Layer | prevent | stop | Writer |
+|---|---|---|---|
+| `On(Str, U8, h)` mode | bit 32 | bit 64 | gen.zig `hrefEvent` |
+| Op `n` of codes 20 to 27 | bit 4 | bit 8 | gen.zig `handlerSpec`; `Template.lower_attr` (mode / 8) |
+| Component | the use's `scope.modes` masks the write modes only: a handler with a modifier gets `U8.bitwise_or(U8.bitwise_and(MODE, boink_sc.modes), FLAGS)` in place of `boink_on(...)` | same | gen.zig `hrefEvent` |
+
+A handler with no modifier gives the same Roc as before. Bit 128 of the mode (`n` 16) stays free.
+
+### 23.2 Schema fields
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `handler_mods` | list of words | empty | the handler modifiers that the target's hosts honor (`prevent`, `stop`) |
+| `handler_mods_doc` | list of `{ name, doc }` | empty | the reason in the MODIFIER message when the target refuses that modifier (no period). A modifier with no entry gets "its host has no prevent or stop" |
+
+Both are the frontend's own: an included schema cannot set them (a compile error in `resolve`, as `window`, 22.1).
+
+| Target | `handler_mods` | `handler_mods_doc` |
+|---|---|---|
+| html (web and Blitz) | empty until the hosts honor the modifiers (engine, runtime.js, router.rs) | none |
+| dvui | empty, for good | `prevent`: its host sends an event to one handler and has no default action to prevent; `stop`: its host sends an event to one handler only |
+| macos | empty, for good | `prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent; `stop`: its host sends an event to the nearest handler only |
+
+### 23.3 MODIFIER messages
+
+All are `MODIFIER` (gen.zig `checkMod`). The word checks come before the subscription and target checks, so `onclick|prevnt` on dvui is "Unknown modifier".
+
+| Case | Position | Message |
+|---|---|---|
+| Unknown word on a handler (`onclick\|prevnt`) | its bar | Unknown modifier `\|prevnt`: the modifiers of a handler are `\|shape`, `\|full`, `\|prevent` and `\|stop`. Did you mean `\|prevent`? |
+| Two mode words (`onclick\|shape\|full`) | the second bar | `onclick\|shape\|full`: a handler takes one mode modifier, `\|shape` or `\|full`. |
+| A word twice (`onclick\|stop\|stop`) | the second bar | `onclick\|stop\|stop`: `\|stop` is written twice. |
+| `\|prevent` or `\|stop` not on a handler (`class:x\|prevent`) | the name | Only a handler (`on...`) takes `\|prevent`. |
+| `\|shape` or `\|full` not on a handler | the name | Only a handler (`on...`) takes a mode modifier. |
+| The `on` of a subscription (`<boink:window ... on\|prevent=...>`) | the bar | `on\|prevent`: the handler of a subscription takes no `\|prevent` or `\|stop`. For a key, `Html.keyboard` has its own `prevent`. |
+| The target refuses (`onclick\|prevent` on dvui) | the bar | `onclick\|prevent`: the dvui target cannot honor `\|prevent`: its host sends an event to one handler and has no default action to prevent. Remove `\|prevent`. |
+| `\|quiet` | its bar | QUIET IS GONE (unchanged) |
+
+### 23.4 Tests
+
+| Test | Kind |
+|---|---|
+| gen.zig "handler modifiers (JF4)" | the messages above on html, dvui and macos; accepted with a copy of the html schema whose `handler_mods` is set: `boink_on("click", 32, ...)`, `n: 4`, `n: 8`, `n: 12`, the explain text, and a component with an await part |
+| gen.zig "modifier checks moved from the parser (D1)" | the new "Unknown modifier" text |
+| tests/boink/err_handler_mod | messages.txt, html: two mode words |
+| tests/boink/err_target_mod_dvui, err_target_mod_macos | run.sh: the dvui and macos refusals |

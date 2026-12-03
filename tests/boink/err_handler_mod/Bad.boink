@@ -1,0 +1,8 @@
+<script lang="roc">
+# JF4: a handler takes one mode modifier. The word checks come before the target check.
+Model : { n : I64 }
+</script>
+
+<main>
+	<button onclick|shape|full={|_| n = n + 1}>+</button>
+</main>

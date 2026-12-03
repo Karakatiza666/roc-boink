@@ -17,6 +17,13 @@
     // `{#await}` (AW6.1a): the view lowering writes `Await` with its key scope and the part
     // views with their labels; the DVUI host settles them (`lower_await_checked`).
     .awaits = true,
+    // The handler modifiers `|prevent` and `|stop` (JF4): the DVUI host sends an event to the
+    // one widget that DVUI reports, with no bubbling, and its immediate-mode widgets have no
+    // default action to cancel. It refuses both, for good; `handler_mods` stays empty.
+    .handler_mods_doc = .{
+        .{ .name = "prevent", .doc = "its host sends an event to one handler and has no default action to prevent" },
+        .{ .name = "stop", .doc = "its host sends an event to one handler only" },
+    },
     // The windowed list (docs/BOINK_SCHEMA.md 22): `host`, a plain keyed each that the host
     // culls (cull.zig). boink checks and types the window path; nothing writes it.
     .window = .{

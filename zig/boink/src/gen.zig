@@ -46,14 +46,28 @@ fn upper(a: Allocator, s: []const u8) ![]const u8 {
     return std.ascii.upperString(o, s);
 }
 
-/// The mode of a handler; `checkMods` has accepted the modifiers.
+/// The mode of a handler: its mode word (`|shape` or `|full`) in any place; `checkMods`
+/// has accepted the modifiers.
 fn modeOf(at: parse.Attr, src: []const u8) Mode {
-    if (at.mods.len == 0) return .none;
-    return if (std.mem.eql(u8, at.mods[0].text(src), "shape")) .shape else .full;
+    for (at.mods) |m| {
+        if (std.mem.eql(u8, m.text(src), "shape")) return .shape;
+        if (std.mem.eql(u8, m.text(src), "full")) return .full;
+    }
+    return .none;
 }
 
-/// The modifier checks of every attribute, in source order: one mode word, `|shape` or
-/// `|full`, on a handler only. Runs first, as the parser did before D1. Then the prefix of
+/// True when the handler has the modifier `|word` (`prevent`, `stop`; JF4).
+fn hasMod(at: parse.Attr, src: []const u8, word: []const u8) bool {
+    for (at.mods) |m| if (std.mem.eql(u8, m.text(src), word)) return true;
+    return false;
+}
+
+/// The words a handler takes after a bar (JF4): one mode word and the handler modifiers.
+const handler_words = [_][]const u8{ "shape", "full", "prevent", "stop" };
+
+/// The modifier checks of every attribute, in source order: on a handler only, at most one
+/// mode word (`|shape` or `|full`), and `|prevent` and `|stop` each once, if the target
+/// honors them (JF4). Runs first, as the parser did before D1. Then the prefix of
 /// a directive: the schema must know it (a directive or a pass prefix). Then its place
 /// (D5): a `static` directive with `place = each_item_root` only on the root element of a
 /// keyed `{#each}` item. `items`: the nodes are the body of a keyed each.
@@ -64,7 +78,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
             try checkEvents(sc, a, src, &el, diag);
             try checkVocab(sc, a, src, &el, diag);
             for (el.attrs) |at| {
-                try checkMod(sc, a, src, at, diag);
+                try checkMod(sc, a, src, el.tag.text(src), at, diag);
                 try checkWord(sc, a, src, &el, at, diag);
                 if (at.form == .directive and sc.directive(at.prefix) == null and !sc.isPass(at.prefix)) {
                     var names: std.ArrayList([]const u8) = .empty;
@@ -306,7 +320,7 @@ pub fn itemRoot(src: []const u8, nodes: []const parse.Node) ?usize {
     return root;
 }
 
-fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, at: parse.Attr, diag: *Diag) E!void {
+fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, tag: []const u8, at: parse.Attr, diag: *Diag) E!void {
     if (at.mods.len == 0) return;
     // A `static` directive: each modifier is one of its entry's (`|global`).
     if (kindOf(sc, at) == .static) {
@@ -318,12 +332,38 @@ fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, at: parse.Attr, di
         };
         return;
     }
-    const bar = at.mods[0].start - 1;
-    const m = src[bar + 1 .. at.name.end];
-    // `|quiet` warned in boink 0.13.0 and is an error since 0.14.0 (W7).
-    if (std.mem.eql(u8, m, "quiet")) return diag.report(bar, "QUIET IS GONE", "`|quiet` is gone (boink 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/BOINK_WRITES.md 3.7).", .{});
-    if (!std.mem.eql(u8, m, "shape") and !std.mem.eql(u8, m, "full")) return diag.report(bar, "MODIFIER", "Unknown modifier `|{s}`: use `|shape` or `|full`.", .{m});
-    if (kindOf(sc, at) != .on) return diag.report(at.name.start, "MODIFIER", "Only a handler (`on...`) takes a mode modifier.", .{});
+    const name = at.name.text(src);
+    // The words: each is known, one mode word, each handler modifier once.
+    var mode_seen = false;
+    for (at.mods, 0..) |m, k| {
+        const w = m.text(src);
+        const bar = m.start - 1;
+        // `|quiet` warned in boink 0.13.0 and is an error since 0.14.0 (W7).
+        if (std.mem.eql(u8, w, "quiet")) return diag.report(bar, "QUIET IS GONE", "`|quiet` is gone (boink 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/BOINK_WRITES.md 3.7).", .{});
+        if (!has(&handler_words, w)) return diag.report(bar, "MODIFIER", "Unknown modifier `|{s}`: the modifiers of a handler are `|shape`, `|full`, `|prevent` and `|stop`.{s}", .{ w, try didYouMean(a, &handler_words, w, "|", "") });
+        if (std.mem.eql(u8, w, "shape") or std.mem.eql(u8, w, "full")) {
+            if (mode_seen) return diag.report(bar, "MODIFIER", "`{s}`: a handler takes one mode modifier, `|shape` or `|full`.", .{name});
+            mode_seen = true;
+        } else for (at.mods[0..k]) |p| if (std.mem.eql(u8, p.text(src), w))
+            return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` is written twice.", .{ name, w });
+    }
+    if (kindOf(sc, at) != .on) {
+        const first = at.mods[0].text(src);
+        if (std.mem.eql(u8, first, "shape") or std.mem.eql(u8, first, "full")) return diag.report(at.name.start, "MODIFIER", "Only a handler (`on...`) takes a mode modifier.", .{});
+        return diag.report(at.name.start, "MODIFIER", "Only a handler (`on...`) takes `|{s}`.", .{first});
+    }
+    // The handler modifiers (JF4): not on a subscription, and only those the target honors.
+    for (at.mods) |m| {
+        const w = m.text(src);
+        if (std.mem.eql(u8, w, "shape") or std.mem.eql(u8, w, "full")) continue;
+        const bar = m.start - 1;
+        if (at.arg.start == at.arg.end) {
+            // `on` alone on an element that is not a subscription: its error is the lowering's.
+            if (!std.mem.startsWith(u8, tag, "boink:")) return;
+            return diag.report(bar, "MODIFIER", "`{s}`: the handler of a subscription takes no `|prevent` or `|stop`. For a key, `Html.keyboard` has its own `prevent`.", .{name});
+        }
+        if (!has(sc.handler_mods, w)) return diag.report(bar, "MODIFIER", "`{s}`: the {s} target cannot honor `|{s}`: {s}. Remove `|{s}`.", .{ name, sc.name, w, sc.handlerModDoc(w), w });
+    }
 }
 
 // ---- text with a line map ----
@@ -631,7 +671,9 @@ const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper
 /// `window`: a window move (the scroll and pin handlers of a windowed each): the op has
 /// `n` 2 (the view, mode bit 16), and the rows its refresh mounts or unmounts play no
 /// animation (docs/ANIMATION_DESIGN.md 4.7).
-const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "", writers: []const u8 = "", window: bool = false };
+/// `prevent`, `stop`: the handler modifiers `|prevent` and `|stop` (JF4): mode bits 32 and
+/// 64 of the `On`, op `n` bits 4 and 8.
+const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "", writers: []const u8 = "", window: bool = false, prevent: bool = false, stop: bool = false };
 
 /// A read or write set with every field (also: more than 64 fields, or unknown).
 const ALL_FIELDS: u64 = 0xFFFF_FFFF_FFFF_FFFF;
@@ -4988,6 +5030,11 @@ pub const Gen = struct {
         }
         const drop_self = modeOf(at.*, g.src) == .none and try g.onlyDropsSelf(&body);
         if (drop_self) what = try g.print("{s}, drop self", .{what});
+        // The handler modifiers (JF4); `checkMods` refused them where the target cannot honor them.
+        const prevent = hasMod(at.*, g.src, "prevent");
+        const stop = hasMod(at.*, g.src, "stop");
+        if (prevent) what = try g.print("{s}, prevent", .{what});
+        if (stop) what = try g.print("{s}, stop", .{what});
         // The event with its labels: `click =rows next_id seed`.
         var ev = event;
         if (edits.len > 0) {
@@ -5020,14 +5067,14 @@ pub const Gen = struct {
         if (with) {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-            return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .writers = ats.tokens };
+            return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .writers = ats.tokens, .prevent = prevent, .stop = stop };
         }
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
         if (arms != null) {
             g.acts.items[idx].mask = true;
             g.acts_mask = true;
         }
-        return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self, .arms = arms orelse "" };
+        return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .prevent = prevent, .stop = stop };
     }
 
     /// `xs = xs.op(args)` with `xs` a model field and `op` an edit, or `xs = []`; null for
@@ -5306,18 +5353,25 @@ pub const Gen = struct {
 
     fn hrefEvent(g: *Gen, h: HRef, event: []const u8) ![]const u8 {
         const mode = h.mode | @as(u8, if (h.drop_self) 8 else 0) | @as(u8, if (h.window) 16 else 0);
+        // The handler modifiers (JF4): mode bits 32 (prevent) and 64 (stop).
+        const flags = @as(u8, if (h.prevent) 32 else 0) | @as(u8, if (h.stop) 64 else 0);
+        // In a component (AW6.3) the mode is masked by `scope.modes`, as in `boink_on`. The
+        // modifiers are not write modes: they go past the mask.
+        const masked = if (!g.component) try g.print("{d}", .{mode | flags}) else if (flags == 0) try g.print("U8.bitwise_and({d}, boink_sc.modes)", .{mode}) else try g.print("U8.bitwise_or(U8.bitwise_and({d}, boink_sc.modes), {d})", .{ mode, flags });
         // A handler in an await part: its table takes the part values (AW3).
         const part = if (h.with) g.acts_with.items[h.idx].part else g.acts.items[h.idx].part;
         if (part) |p| {
             const vs = try g.print("{s}{s}", .{ g.partSp(), try g.partArgs(try g.partChain(p)) });
-            // In a component (AW6.3) the mode is masked by `scope.modes`, as in `boink_on`.
-            const ms = if (g.component) try g.print("U8.bitwise_and({d}, boink_sc.modes)", .{mode}) else try g.print("{d}", .{mode});
-            if (h.with) return g.print("On(\"{s}\", {s}, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with_p{d}!({d}, {s}, boink_m, boink_env, boink_d, boink_ev, ctx)))", .{ event, ms, p, h.idx, vs });
-            return g.print("On(\"{s}\", {s}, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p{d}({d}, {s}, boink_m, boink_env, boink_d, boink_ev){s}))", .{ event, ms, p, h.idx, vs, if (g.acts_mask) ".0" else "" });
+            if (h.with) return g.print("On(\"{s}\", {s}, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with_p{d}!({d}, {s}, boink_m, boink_env, boink_d, boink_ev, ctx)))", .{ event, masked, p, h.idx, vs });
+            return g.print("On(\"{s}\", {s}, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p{d}({d}, {s}, boink_m, boink_env, boink_d, boink_ev){s}))", .{ event, masked, p, h.idx, vs, if (g.acts_mask) ".0" else "" });
         }
-        if (h.with) return g.print("boink_on_with(\"{s}\", {d}, {d})", .{ event, mode, h.idx });
-        if (g.component) return g.print("boink_on(boink_sc, boink_props, \"{s}\", {d}, {d})", .{ event, mode, h.idx });
-        return g.print("boink_on(\"{s}\", {d}, {d})", .{ event, mode, h.idx });
+        if (h.with) return g.print("boink_on_with(\"{s}\", {d}, {d})", .{ event, mode | flags, h.idx });
+        if (g.component) {
+            if (flags == 0) return g.print("boink_on(boink_sc, boink_props, \"{s}\", {d}, {d})", .{ event, mode, h.idx });
+            // `boink_on` masks the whole mode: with a modifier, its `On` in place.
+            return g.print("On(\"{s}\", {s}, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts({d}, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))", .{ event, masked, h.idx });
+        }
+        return g.print("boink_on(\"{s}\", {d}, {d})", .{ event, mode | flags, h.idx });
     }
 
     /// The event of handler `h` with its write labels in the view lowering (step DL,
@@ -7192,7 +7246,9 @@ pub const Gen = struct {
 
     fn handlerSpec(g: *Gen, h: HRef, c: u32, a: []const u8, b: []const u8) ![]const u8 {
         if (h.with) g.op_cx = true;
-        return g.spec(c, @as(u64, if (h.drop_self) 1 else 0) | @as(u64, if (h.window) 2 else 0), a, b, h.idx, if (h.with) 1 else 0);
+        // `n`: 1 drop self, 2 window move, 4 prevent, 8 stop (JF4); the mode bits above 7 over 8.
+        const n = @as(u64, if (h.drop_self) 1 else 0) | @as(u64, if (h.window) 2 else 0) | @as(u64, if (h.prevent) 4 else 0) | @as(u64, if (h.stop) 8 else 0);
+        return g.spec(c, n, a, b, h.idx, if (h.with) 1 else 0);
     }
 
     /// The `b` of a hole or handler op: its read or write sets as decimal numbers split
@@ -8097,11 +8153,11 @@ test "modifier checks moved from the parser (D1): the same titles, texts and pla
     const Case = struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
     const cases = [_]Case{
         .{ .body = "<main><b onclick|quiet={|_| n = 1}>x</b></main>", .title = "QUIET IS GONE", .text = "`|quiet` is gone", .at = "|quiet" },
-        .{ .body = "<main><b onclick|a|b={|_| n = 1}>x</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|a|b`: use `|shape` or `|full`.", .at = "|a|b" },
+        .{ .body = "<main><b onclick|a|b={|_| n = 1}>x</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|a`: the modifiers of a handler are `|shape`, `|full`, `|prevent` and `|stop`.", .at = "|a|b" },
         .{ .body = "<main><b class:x|shape={c}>x</b></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "class:x" },
         .{ .body = "<main><b on:click|full=\"y\">x</b></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "on:click" },
         // The first in source order, inside a block, before the checks of the model.
-        .{ .body = "<main>{#if c}<b onclick|x={|_| n = 1}>x</b>{/if}<b onclick|y={|_| n = 1}>y</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|x`", .at = "|x" },
+        .{ .body = "<main>{#if c}<b onclick|x={|_| n = 1}>x</b>{/if}<b onclick|y={|_| n = 1}>y</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|x`: the modifiers of a handler are `|shape`, `|full`, `|prevent` and `|stop`.", .at = "|x" },
     };
     for (cases) |c| {
         const src = try std.mem.concat(a, u8, &.{ head, c.body });
@@ -8120,6 +8176,93 @@ test "modifier checks moved from the parser (D1): the same titles, texts and pla
     try std.testing.expect(std.mem.indexOf(u8, out.explain, "click|shape") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.explain, "click|full") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "xlink:href") != null);
+}
+
+test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64, op `n` 4 and 8" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : I64, c : Bool, s : Str }\n</script>\n";
+    // A schema whose hosts honor both modifiers (html sets the list with the hosts' half).
+    const honors: Schema = comptime blk: {
+        var t = schemam.html;
+        t.handler_mods = &.{ "prevent", "stop" };
+        break :blk t;
+    };
+    const Case = struct { sc: *const Schema = &honors, body: []const u8, text: []const u8, at: []const u8 };
+    const cases = [_]Case{
+        // The words come before the target check: the same texts on html, which refuses both.
+        .{ .body = "<main><b onclick|shape|full={|_| n = 1}>x</b></main>", .text = "`onclick|shape|full`: a handler takes one mode modifier, `|shape` or `|full`.", .at = "|full" },
+        .{ .sc = &schemam.html, .body = "<main><b onclick|full|prevent|shape={|_| n = 1}>x</b></main>", .text = "`onclick|full|prevent|shape`: a handler takes one mode modifier, `|shape` or `|full`.", .at = "|shape" },
+        .{ .body = "<main><b onclick|stop|stop={|_| n = 1}>x</b></main>", .text = "`onclick|stop|stop`: `|stop` is written twice.", .at = "|stop={" },
+        .{ .sc = &schemam.html, .body = "<main><b onclick|prevent|shape|prevent={|_| n = 1}>x</b></main>", .text = "`onclick|prevent|shape|prevent`: `|prevent` is written twice.", .at = "|prevent={" },
+        .{ .body = "<main><b onclick|prevnt={|_| n = 1}>x</b></main>", .text = "Unknown modifier `|prevnt`: the modifiers of a handler are `|shape`, `|full`, `|prevent` and `|stop`. Did you mean `|prevent`?", .at = "|prevnt" },
+        .{ .sc = &schemam.dvui, .body = "<window><button onclick|prevnt={|_| n = 1}>x</button></window>", .text = "Unknown modifier `|prevnt`", .at = "|prevnt" },
+        .{ .body = "<main><b class:x|prevent={c}>x</b></main>", .text = "Only a handler (`on...`) takes `|prevent`.", .at = "class:x" },
+        .{ .body = "<main><input bind:value|stop={s} /></main>", .text = "Only a handler (`on...`) takes `|stop`.", .at = "bind:value" },
+        .{ .body = "<main><b class:x|shape={c}>x</b></main>", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "class:x" },
+        .{ .body = "<main><boink:window event=\"keydown\" on|prevent={|e| s = e} /></main>", .text = "`on|prevent`: the handler of a subscription takes no `|prevent` or `|stop`. For a key, `Html.keyboard` has its own `prevent`.", .at = "|prevent" },
+        .{ .body = "<main><boink:every ms=\"10\" on|shape|stop={|_| n = n + 1} /></main>", .text = "`on|shape|stop`: the handler of a subscription takes no `|prevent` or `|stop`.", .at = "|stop" },
+        // The target check: html until its hosts honor the modifiers, dvui and macos for good.
+        .{ .sc = &schemam.html, .body = "<main><b onclick|prevent={|_| n = 1}>x</b></main>", .text = "`onclick|prevent`: the html target cannot honor `|prevent`: its host has no prevent or stop. Remove `|prevent`.", .at = "|prevent" },
+        .{ .sc = &schemam.html, .body = "<main><b onclick|shape|stop={|_| n = 1}>x</b></main>", .text = "`onclick|shape|stop`: the html target cannot honor `|stop`: its host has no prevent or stop. Remove `|stop`.", .at = "|stop" },
+        .{ .sc = &schemam.dvui, .body = "<window><button onclick|prevent={|_| n = 1}>x</button></window>", .text = "`onclick|prevent`: the dvui target cannot honor `|prevent`: its host sends an event to one handler and has no default action to prevent. Remove `|prevent`.", .at = "|prevent" },
+        .{ .sc = &schemam.dvui, .body = "<window><button onclick|stop={|_| n = 1}>x</button></window>", .text = "`onclick|stop`: the dvui target cannot honor `|stop`: its host sends an event to one handler only. Remove `|stop`.", .at = "|stop" },
+        .{ .sc = &schemam.macos, .body = "<vstack><button onclick|stop={|_| n = 1}>x</button></vstack>", .text = "`onclick|stop`: the macos target cannot honor `|stop`: its host sends an event to the nearest handler only. Remove `|stop`.", .at = "|stop" },
+        .{ .sc = &schemam.macos, .body = "<vstack><button onclick|prevent={|_| n = 1}>x</button></vstack>", .text = "`onclick|prevent`: the macos target cannot honor `|prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Remove `|prevent`.", .at = "|prevent" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = c.sc }, &d));
+        const m = d.items.items[0];
+        if (!std.mem.eql(u8, "MODIFIER", m.title) or !std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("{s}: got {s}: {s}\n", .{ c.body, m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // Accepted where the target honors them: mode bits 32 and 64 in the view, op `n` 4 and 8;
+    // in any order with a mode word; the explain text names them.
+    const ok = head ++ "<main><b onclick|prevent={|_| n = 1}>a</b><i onclick|stop={|_| n = 2}>b</i><s onclick|shape|prevent|stop={|_| n = 3}>c</s><u onclick|stop|full|prevent={|_| n = 4}>d</u><em onclick={|_| n = 5}>e</em></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
+    const out = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &honors, .explain = .text }, &d);
+    for ([_][]const u8{
+        "boink_on(\"click\", 32, 0)",
+        "boink_on(\"click\", 64, 1)",
+        "boink_on(\"click\", 100, 2)",
+        "boink_on(\"click\", 96, 3)",
+        "boink_on(\"click\", 0, 4)",
+        "{ c: 20, n: 4, a: \"click\", b: \"1\", i: 0, j: 0 }",
+        "{ c: 20, n: 8, a: \"click\", b: \"1\", i: 1, j: 0 }",
+        "{ c: 24, n: 12, a: \"click\", b: \"1\", i: 2, j: 0 }",
+        "{ c: 20, n: 12, a: \"click\", b: \"1\", i: 3, j: 0 }",
+        "{ c: 20, n: 0, a: \"click\", b: \"1\", i: 4, j: 0 }",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    for ([_][]const u8{ "click, no list, prevent", "click, no list, stop", "click|shape, prevent, stop", "click|full, prevent, stop" }) |n|
+        if (std.mem.indexOf(u8, out.explain, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.explain });
+            return error.TestUnexpectedResult;
+        };
+    // In a component the use's `scope.modes` masks the write modes, not the modifiers: a
+    // handler with one gets its `On` in place, the others keep `boink_on`. In an await part too.
+    const comp = "<script lang=\"roc\" component>\nimport core.Io\nModel : { n : I64, q : Str }\n\nlook! : Str, Io({}) => Try(Str, [Canceled])\nlook! = |q, _io| Ok(q)\n</script>\n<div><b onclick|prevent={|_| n = 1}>a</b><i onclick|shape|stop={|_| n = 2}>b</i><em onclick={|_| n = 3}>c</em>{#await |io| look!(q, io) then got}<p onclick|prevent|stop={|_| q = got}>{got}</p>{/await}</div>";
+    var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
+    const co = try compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &honors }, &dc);
+    for ([_][]const u8{
+        "On(\"click n\", U8.bitwise_or(U8.bitwise_and(0, boink_sc.modes), 32), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(0, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))",
+        "On(\"click n\", U8.bitwise_or(U8.bitwise_and(4, boink_sc.modes), 64), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(1, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))",
+        "boink_on(boink_sc, boink_props, \"click n\", 0, 2)",
+        "On(\"click q\", U8.bitwise_or(U8.bitwise_and(0, boink_sc.modes), 96), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(",
+        "{ c: 20, n: 4, a: \"click n\", b: \"\", i: 0, j: 0 }",
+        "{ c: 24, n: 8, a: \"click n\", b: \"\", i: 1, j: 0 }",
+    }) |n| if (std.mem.indexOf(u8, co.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, co.roc });
+        return error.TestUnexpectedResult;
+    };
 }
 
 test "directives from the schema (D2): an unknown prefix is an error at its place" {
