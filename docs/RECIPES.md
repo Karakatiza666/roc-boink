@@ -334,6 +334,10 @@ A Blitz window does not do everything a browser does with keys. These do not wor
 - A number field takes only the characters of a number (0 to 9, `.`, `e`, `E`, `+`, `-`), but its value is the text it shows: a browser gives `3` for `+3` and an empty value for `..`.
 - Escape does not clear a search field, and Shift+Insert (paste), Ctrl+Delete, PageUp and PageDown in a `textarea` and the arrow keys in a number field do nothing. There is no paste by the middle mouse button or from a context menu.
 - `details` sends no `toggle` event.
+- The keys scroll the page or a box at once; Chrome animates the scroll by default.
+- When the caret moves in a text field that is scrolled out of view (by typing or by an arrow key), the page does not scroll back to the field.
+- On a focused `select` or range, the arrow keys, Page Up, Page Down, Home and End do nothing: they do not change the value, and they do not scroll the page.
+- When an element in a box with `scroll-behavior: smooth` takes the focus, the box scrolls to it at once (the page follows its own `scroll-behavior`).
 
 Not available: `<input>` of type `date`, `time`, `datetime-local` and `color` has no editor or picker (typing changes nothing), `contenteditable` cannot be edited, `popover` and `popovertarget` show nothing, and an unknown `type` is not a text field. Use text fields or controls of the app's own.
 

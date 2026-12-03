@@ -1,0 +1,65 @@
+test "KB4 keys scroll the page and a box; the focus is scrolled into view"
+ok 1 size 800 600 1
+ok 2 press css "#a" "Tab"
+ok 3 expect-focused css "#box"
+ok 4 press focused "ArrowDown"
+ok 5 expect-text css "#box-top" "box 40"
+ok 6 press focused "PageDown"
+ok 7 expect-text css "#box-top" "box 127"
+ok 8 press focused "End"
+ok 9 expect-text css "#box-top" "box 700"
+ok 10 press focused "Home"
+ok 11 expect-text css "#box-top" "box 0"
+ok 12 press focused "Space"
+ok 13 expect-text css "#box-top" "box 87"
+ok 14 press focused "Shift+Space"
+ok 15 expect-text css "#box-top" "box 0"
+ok 16 expect-scroll 0 0
+ok 17 press focused "Tab"
+ok 18 expect-focused css "#in1"
+ok 19 press focused "ArrowDown"
+ok 20 expect-text css "#buttons-top" "buttons 40"
+ok 21 press focused "Tab"
+ok 22 expect-focused css "#in2"
+ok 23 expect-text css "#buttons-top" "buttons 740"
+ok 24 press focused "Tab"
+ok 25 expect-focused css "#field"
+ok 26 press focused "ArrowDown"
+ok 27 press focused "End"
+ok 28 press focused "Space"
+ok 29 expect-scroll 0 0
+ok 30 press focused "PageDown"
+ok 31 expect-scroll 0 525
+ok 32 press focused "Tab"
+ok 33 expect-focused css "#guard"
+ok 34 expect-scroll 0 0
+ok 35 press focused "Tab"
+ok 36 expect-focused css "#far"
+ok 37 expect-scroll 0 1723
+ok 38 press focused "Home"
+ok 39 expect-scroll 0 0
+ok 40 press focused "End"
+ok 41 expect-scroll 0 3416
+ok 42 press focused "PageUp"
+ok 43 expect-scroll 0 2891
+ok 44 press focused "ArrowUp"
+ok 45 expect-scroll 0 2851
+ok 46 press focused "Space"
+ok 47 expect-scroll 0 2851
+ok 48 press focused "Home"
+ok 49 expect-scroll 0 0
+ok 50 click css "#guard"
+ok 51 expect-text css "#guard" "keys are prevented"
+ok 52 press focused "ArrowDown"
+ok 53 press focused "PageDown"
+ok 54 expect-scroll 0 0
+ok 55 press focused "End"
+ok 56 expect-scroll 0 3416
+ok 57 press focused "Home"
+ok 58 expect-scroll 0 0
+ok 59 click css "#guard"
+ok 60 expect-text css "#guard" "keys are not prevented"
+ok 61 press focused "ArrowDown"
+ok 62 expect-scroll 0 40
+ok 63 expect-law
+passed 63 of 63

@@ -58,3 +58,4 @@
 0058-Submit-a-form-implicitly-as-HTML-says-and-block-a-su.patch
 0059-Paste-as-a-field-takes-it-a-canceled-composition-is-.patch
 0060-Let-the-embedder-end-a-text-input-s-undo-history.patch
+0061-Scroll-by-keys-scroll-the-focus-into-view-scrollers-.patch

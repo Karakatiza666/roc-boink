@@ -1,0 +1,1036 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Thu, 3 Dec 2026 01:21:59 +0200
+Subject: [PATCH] Scroll by keys, scroll the focus into view, scrollers are Tab
+ stops
+
+No key scrolled the page or a scrolling box, the element that Tab or
+focus() focused stayed where it was (below the fold, out of view), and
+a scrolling box with no focusable element in it could not be reached
+from the keyboard. Each rule is Chromium's, measured with Chromium 156.
+
+Keys (handle_scroll_key, BaseDocument::scroll_by_key): an arrow scrolls
+40 px, Page Up and Page Down, Space and Shift+Space 7/8 of the
+scrollport in whole pixels, Home and End (also with Ctrl) to the start
+and the end; none with Alt, Meta, Shift (but Shift+Space) or Ctrl (but
+Home and End). From the focused element, else the element of the last
+pointer press, the first box up its ancestors that can still move that
+way takes the whole step, else the viewport. A textarea and a select
+keep every scroll key, a one-line text field all but Page Up and Page
+Down, a range all but Space; a button, checkbox, radio, file or color
+input and a summary keep Space, which presses them.
+
+Focus: focus(), Tab and the focus of a blocked required submit scroll
+the element into view after the next layout (scroll_focus_into_view):
+each scrolling box on its containing block chain, then the viewport, as
+Chromium's CenterIfNeeded (centred when out of view, the nearest edge
+when partly in view). A click's focus scrolls nothing (focus_to with
+reveal false). The viewport follows the root's scroll-behavior.
+
+Tab stop (is_focusable_scroller, through is_sequentially_focusable): a
+scroll container with no tabindex whose content overflows on an auto or
+scroll axis and that has no keyboard-focusable descendant. focus()
+focuses it (the focus fixup keeps it while it overflows); a click does
+not focus it, but the keys then scroll it as the box of the last press.
+---
+ packages/blitz-dom/src/document.rs         |  38 +-
+ packages/blitz-dom/src/events/keyboard.rs  |  75 ++++
+ packages/blitz-dom/src/events/mod.rs       |   6 +-
+ packages/blitz-dom/src/events/pointer.rs   |  12 +-
+ packages/blitz-dom/src/resolve.rs          |   1 +
+ packages/blitz-dom/src/scrolling.rs        | 232 ++++++++++++
+ tests/blitz-tests/tests/all.rs             |   1 +
+ tests/blitz-tests/tests/keyboard_scroll.rs | 413 +++++++++++++++++++++
+ 8 files changed, 765 insertions(+), 13 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/keyboard_scroll.rs
+
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 627cec13..be427577 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -302,6 +302,9 @@ pub struct BaseDocument {
+     pub(crate) focus_node_id: Option<NodeId>,
+     /// The control a Space keydown started to activate: its keyup clicks it (if still focused)
+     pub(crate) space_activation: Option<NodeId>,
++    /// The element the keyboard or `focus()` focused, to scroll into view after the next
++    /// layout ([`BaseDocument::scroll_focus_into_view`])
++    pub(crate) focus_reveal: Option<NodeId>,
+     /// The focussed text input and its value when it was focussed or last committed: a
+     /// `change` event fires when it is committed (blur, Enter) with another value
+     pub(crate) committed_text_input_value: Option<(NodeId, String)>,
+@@ -545,6 +548,7 @@ impl BaseDocument {
+             last_client_pointer_position: None,
+             focus_node_id: None,
+             space_activation: None,
++            focus_reveal: None,
+             committed_text_input_value: None,
+             active_node_id: None,
+             mousedown_node_id: None,
+@@ -1891,7 +1895,7 @@ impl BaseDocument {
+         let focussed_node_id = self.get_focussed_node_id()?;
+         let current = self.update_styles_for_focus();
+         let id = self.next_node(&self.nodes[focussed_node_id], |node| {
+-            node.is_focussable() && node.can_take_focus(current)
++            self.is_sequentially_focusable(node, current)
+         })?;
+         self.set_focus_to(id);
+         Some(id)
+@@ -1902,12 +1906,28 @@ impl BaseDocument {
+         let focussed_node_id = self.get_focussed_node_id()?;
+         let current = self.update_styles_for_focus();
+         let id = self.prev_node(&self.nodes[focussed_node_id], |node| {
+-            node.is_focussable() && node.can_take_focus(current)
++            self.is_sequentially_focusable(node, current)
+         })?;
+         self.set_focus_to(id);
+         Some(id)
+     }
+ 
++    /// Whether `node` is in the Tab order now: sequentially focusable and able to take the
++    /// focus ([`Node::can_take_focus`]), or a scroller the keyboard can focus
++    /// ([`BaseDocument::is_focusable_scroller`]).
++    pub(crate) fn is_sequentially_focusable(&self, node: &Node, current: bool) -> bool {
++        (node.is_focussable() && node.can_take_focus(current))
++            || self.is_focusable_scroller(node, current)
++    }
++
++    /// Whether `node` is a focusable area that can take the focus now: one by its element
++    /// ([`Node::is_focusable_area`], [`Node::can_take_focus`]), or a scroller the keyboard
++    /// can focus.
++    fn can_focus_now(&self, node: &Node, current: bool) -> bool {
++        (node.is_focusable_area() && node.can_take_focus(current))
++            || self.is_focusable_scroller(node, current)
++    }
++
+     /// The value of a text input (without an IME preedit in progress)
+     fn text_input_value(&self, node_id: NodeId) -> Option<String> {
+         self.get_node(node_id)?
+@@ -1979,7 +1999,7 @@ impl BaseDocument {
+         if self
+             .nodes
+             .get(id)
+-            .is_some_and(|node| node.is_focusable_area() && node.can_take_focus(current))
++            .is_some_and(|node| self.can_focus_now(node, current))
+         {
+             return false;
+         }
+@@ -1999,7 +2019,15 @@ impl BaseDocument {
+     /// `tabindex` that is not focusable by default), or one that cannot take the focus now
+     /// ([`Node::can_take_focus`]: inert, not rendered), does not take the focus, and nothing
+     /// changes; this is what `focus()` and an assistive technology's focus request do.
++    ///
++    /// The element is then scrolled into view after the next layout, as `focus()` and the
++    /// Tab key do ([`BaseDocument::scroll_focus_into_view`]); a click's focus is not.
+     pub fn set_focus_to(&mut self, focus_node_id: NodeId) -> bool {
++        self.focus_to(focus_node_id, true)
++    }
++
++    /// [`BaseDocument::set_focus_to`], scrolling the element into view or not (`reveal`).
++    pub(crate) fn focus_to(&mut self, focus_node_id: NodeId, reveal: bool) -> bool {
+         let Some(focus_node_id) = self.nearest_non_anonymous_ancestor(focus_node_id) else {
+             return false;
+         };
+@@ -2011,8 +2039,7 @@ impl BaseDocument {
+             return false;
+         }
+         let current = self.update_styles_for_focus();
+-        let node = &self.nodes[focus_node_id];
+-        if !node.is_focusable_area() || !node.can_take_focus(current) {
++        if !self.can_focus_now(&self.nodes[focus_node_id], current) {
+             return false;
+         }
+ 
+@@ -2062,6 +2089,7 @@ impl BaseDocument {
+         }
+ 
+         self.focus_node_id = Some(focus_node_id);
++        self.focus_reveal = reveal.then_some(focus_node_id);
+         self.has_changes = true;
+ 
+         // The focus is styled (:focus, :focus-visible, :focus-within), so
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index c567ef86..1f4b99f1 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -1,6 +1,7 @@
+ use crate::{
+     BaseDocument,
+     form::input_type_state,
++    scrolling::KeyScrollStep,
+     node::{GeneratedTextInputEvent, undo_key},
+     util::{ACTION_MOD, shortcut_letter},
+ };
+@@ -268,6 +269,80 @@ pub(crate) fn handle_enter_in_form_control(
+     }
+ }
+ 
++/// The keys that scroll, as in Chromium (`KeyboardEventManager`'s arrow and space default
++/// handlers, `MapKeyCodeForScroll`): an arrow a line, Page Up and Page Down a page, Space a
++/// page down and Shift+Space a page up, Home and End (also with Ctrl) to the start and the
++/// end. None with Alt or Meta, nor with Shift but Shift+Space, nor with Ctrl but Home and
++/// End; none when the focused element takes the key ([`takes_scroll_key`]). From the focused
++/// element, else the element of the last pointer press ([`BaseDocument::scroll_by_key`]).
++pub(crate) fn handle_scroll_key(doc: &mut BaseDocument, target: NodeId, event: &BlitzKeyEvent) {
++    if !event.state.is_pressed() || event.is_composing {
++        return;
++    }
++    let mods = event.modifiers;
++    let (vertical, forward, step) = if event.key == Key::Character(" ".into()) {
++        if mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META) {
++            return;
++        }
++        (true, !mods.contains(Modifiers::SHIFT), KeyScrollStep::Page)
++    } else {
++        if mods.intersects(Modifiers::SHIFT | Modifiers::ALT | Modifiers::META) {
++            return;
++        }
++        let Key::Named(key) = &event.key else {
++            return;
++        };
++        let ctrl = mods.contains(Modifiers::CONTROL);
++        match (key, ctrl) {
++            (NamedKey::ArrowDown, false) => (true, true, KeyScrollStep::Line),
++            (NamedKey::ArrowUp, false) => (true, false, KeyScrollStep::Line),
++            (NamedKey::ArrowRight, false) => (false, true, KeyScrollStep::Line),
++            (NamedKey::ArrowLeft, false) => (false, false, KeyScrollStep::Line),
++            (NamedKey::PageDown, false) => (true, true, KeyScrollStep::Page),
++            (NamedKey::PageUp, false) => (true, false, KeyScrollStep::Page),
++            (NamedKey::End, _) => (true, true, KeyScrollStep::Document),
++            (NamedKey::Home, _) => (true, false, KeyScrollStep::Document),
++            _ => return,
++        }
++    };
++    let start = match doc.focus_node_id {
++        Some(focus) if focus != target => return,
++        Some(focus) if takes_scroll_key(&doc.nodes[focus], &event.key) => return,
++        Some(focus) => Some(focus),
++        None => doc.mousedown_node_id,
++    };
++    doc.scroll_by_key(start, vertical, forward, step);
++}
++
++/// Whether the focused element `node` takes the scroll key `key` itself, as in Chromium: a
++/// `textarea` or a `select` takes them all; a one-line text field all but Page Up and Page
++/// Down; a range all but Space; a button, a checkbox, a radio button, a file or color input
++/// or a `summary` takes Space (it presses them, [`handle_activation_key`]).
++fn takes_scroll_key(node: &crate::Node, key: &Key) -> bool {
++    let Some(element) = node.element_data() else {
++        return false;
++    };
++    let page = matches!(key, Key::Named(NamedKey::PageUp | NamedKey::PageDown));
++    if let Some(field) = element.text_input_data() {
++        return field.is_multiline || !page;
++    }
++    if element.name.local == local_name!("select") {
++        return true;
++    }
++    let space = *key == Key::Character(" ".into());
++    if element.name.local == local_name!("button") || element.name.local == local_name!("summary") {
++        return space;
++    }
++    if element.name.local != local_name!("input") {
++        return false;
++    }
++    match input_type_state(element) {
++        "range" => !space,
++        "checkbox" | "radio" | "button" | "submit" | "reset" | "image" | "file" | "color" => space,
++        _ => false,
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/packages/blitz-dom/src/events/mod.rs b/packages/blitz-dom/src/events/mod.rs
+index 8095eb0a..6cfd96f2 100644
+--- a/packages/blitz-dom/src/events/mod.rs
++++ b/packages/blitz-dom/src/events/mod.rs
+@@ -10,6 +10,7 @@ pub use driver::{EventDriver, EventHandler, NoopEventHandler};
+ pub(crate) use ime::handle_ime_event;
+ use keyboard::{
+     KeyboardOrTextInputEvent, handle_activation_key, handle_enter_in_form_control,
++    handle_scroll_key,
+     handle_key_or_input_event,
+ };
+ pub(crate) use pointer::DragMode;
+@@ -192,7 +193,7 @@ pub(crate) fn handle_dom_event(
+         }
+ 
+         if set_focus {
+-            doc.set_focus_to(target_node_id);
++            doc.focus_to(target_node_id, false);
+         }
+ 
+         return;
+@@ -216,7 +217,7 @@ pub(crate) fn handle_dom_event(
+         }
+ 
+         if set_focus {
+-            doc.set_focus_to(target_node_id);
++            doc.focus_to(target_node_id, false);
+         }
+ 
+         return;
+@@ -261,6 +262,7 @@ pub(crate) fn handle_dom_event(
+         DomEventData::KeyDown(event) => {
+             handle_activation_key(doc, target_node_id, event, false);
+             handle_enter_in_form_control(doc, target_node_id, event);
++            handle_scroll_key(doc, target_node_id, event);
+             handle_key_or_input_event(
+                 doc,
+                 target_node_id,
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index cd3282f6..7976a9b6 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -550,7 +550,7 @@ pub(crate) fn handle_pointerdown(
+                 drop(font_ctx);
+             }
+ 
+-            doc.set_focus_to(hit.node_id);
++            doc.focus_to(hit.node_id, false);
+         }
+     }
+ }
+@@ -564,7 +564,7 @@ fn focus_on_pointerdown(doc: &mut BaseDocument, target: NodeId) {
+     while let Some(id) = at {
+         let node = &doc.nodes[id];
+         if node.is_focussable() && node.can_take_focus(current) {
+-            doc.set_focus_to(id);
++            doc.focus_to(id, false);
+             return;
+         }
+         at = node.parent;
+@@ -682,7 +682,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                         }),
+                     );
+                     doc.queue_ua_event(node_id, DomEventData::Change(BlitzInputEvent { value }));
+-                    doc.set_focus_to(node_id);
++                    doc.focus_to(node_id, false);
+                     break 'matched true;
+                 }
+                 local_name!("input") if el.attr(local_name!("type")) == Some("radio") => {
+@@ -714,7 +714,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                         );
+                     }
+ 
+-                    doc.set_focus_to(node_id);
++                    doc.focus_to(node_id, false);
+ 
+                     break 'matched true;
+                 }
+@@ -734,7 +734,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+ 
+                         if is_first_summary {
+                             doc.toggle_details_open(parent_id);
+-                            doc.set_focus_to(node_id);
++                            doc.focus_to(node_id, false);
+                             break 'matched true;
+                         }
+                     }
+@@ -758,7 +758,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                         handle_click(doc, target_node_id, &syn_event);
+                         // The label's control takes the focus (a text field too)
+                         if doc.nodes[target_node_id].is_focussable() {
+-                            doc.set_focus_to(target_node_id);
++                            doc.focus_to(target_node_id, false);
+                         }
+                         break 'matched true;
+                     }
+diff --git a/packages/blitz-dom/src/resolve.rs b/packages/blitz-dom/src/resolve.rs
+index 54083b5b..e7e52996 100644
+--- a/packages/blitz-dom/src/resolve.rs
++++ b/packages/blitz-dom/src/resolve.rs
+@@ -131,6 +131,7 @@ impl BaseDocument {
+         self.resolve_layout();
+         self.clamp_viewport_scroll();
+         self.clamp_scroll_animation();
++        self.scroll_focus_into_view();
+         timer.record_time("layout");
+         #[cfg(feature = "resolve-stats")]
+         phase_end(&mut self.resolve_stats);
+diff --git a/packages/blitz-dom/src/scrolling.rs b/packages/blitz-dom/src/scrolling.rs
+index 9e884e80..752c004b 100644
+--- a/packages/blitz-dom/src/scrolling.rs
++++ b/packages/blitz-dom/src/scrolling.rs
+@@ -8,6 +8,7 @@ use stylo_taffy::CopyStyleGetters;
+ use web_time::{SystemTime, UNIX_EPOCH};
+ 
+ use crate::util::Point;
++use crate::node::NodeData;
+ use crate::{BaseDocument, Node};
+ 
+ fn node_scroll_range(node: &Node, include_hidden: bool) -> (Point<f64>, Point<f64>) {
+@@ -49,6 +50,51 @@ pub enum ScrollLogicalPosition {
+     Nearest,
+ }
+ 
++/// How far a scroll key moves ([`BaseDocument::scroll_by_key`]): a line (the arrows), a page
++/// (Page Up, Page Down, Space) or to the end (Home, End).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum KeyScrollStep {
++    Line,
++    Page,
++    Document,
++}
++
++/// The document position of `node`'s border box, with the scroll offsets of its ancestors
++/// as they are now.
++fn border_box_origin(node: &Node) -> Point<f64> {
++    let offset = node.scroll_offset();
++    let at = node.absolute_position(offset.x as f32, offset.y as f32);
++    Point { x: at.x as f64, y: at.y as f64 }
++}
++
++/// The part of the span from `start` of `size` inside the span from `port` of `length` (the
++/// span itself when they do not meet).
++fn clip(start: f64, size: f64, port: f64, length: f64) -> (f64, f64) {
++    let from = start.max(port);
++    let to = (start + size).min(port + length);
++    if to > from { (from, to - from) } else { (start, size) }
++}
++
++/// How far to scroll one axis of a scrollport of `length` so that a box at `start` (from the
++/// scrollport's start) of `size` is in view, as Chromium's `ScrollAlignment::CenterIfNeeded`
++/// (`GetScrollOffsetToExpose`): not at all when the box is in view, or covers the whole
++/// scrollport; to its nearest edge when it is partly in view; centred when it is out of view.
++fn reveal_delta(start: f64, size: f64, length: f64) -> f64 {
++    let end = start + size;
++    let visible = (end.min(length) - start.max(0.0)).max(0.0);
++    if visible >= size || visible >= length {
++        0.0
++    } else if visible > 0.0 {
++        if (end > length && size < length) || (end < length && size > length) {
++            end - length
++        } else {
++            start
++        }
++    } else {
++        start + (size - length) / 2.0
++    }
++}
++
+ /// What a scroll applies to.
+ ///
+ /// Per the CSS overflow propagation rules the root element has no scrolling mechanism of its
+@@ -828,6 +874,192 @@ impl BaseDocument {
+         self.scroll_to_fragment_with_behavior(fragment, ScrollBehavior::Smooth)
+     }
+ 
++    /// Scroll the element that took the focus into view, as Chromium does when `focus()` or
++    /// the Tab key moves the focus (HTML's focusing steps; not a click): each scrolling box
++    /// on its containing block chain, innermost first, then the viewport (unless the element
++    /// is fixed to it), each axis aligned as `ScrollAlignment::CenterIfNeeded` says (see
++    /// [`reveal_delta`]). The boxes move at once; the viewport smoothly under the root's
++    /// `scroll-behavior: smooth`, as in Chromium. Runs in [`BaseDocument::resolve`] after
++    /// layout, so the boxes are where the new focus finds them.
++    pub(crate) fn scroll_focus_into_view(&mut self) {
++        let Some(node_id) = self.focus_reveal.take() else {
++            return;
++        };
++        if self.focus_node_id != Some(node_id) || self.nodes.get(node_id).is_none() {
++            return;
++        }
++        let root = self.try_root_element().map(|root| root.id);
++        let size = self.nodes[node_id].final_layout().size;
++        // The rect to bring into view, in document coordinates: the element's border box,
++        // then the part of it that each box it was scrolled in shows (as Chromium's
++        // `ScrollRectToVisible` passes it on)
++        let mut start = border_box_origin(&self.nodes[node_id]);
++        let mut size = Point { x: size.width as f64, y: size.height as f64 };
++        let mut fixed = self.nodes[node_id].taffy_position() == taffy::Position::Fixed;
++        let mut at = self.nodes[node_id].containing_block();
++        while let Some(id) = at {
++            let node = &self.nodes[id];
++            if Some(id) == root || matches!(node.data, NodeData::Document(_)) {
++                break;
++            }
++            fixed |= node.taffy_position() == taffy::Position::Fixed;
++            at = node.containing_block();
++            // An anonymous box scrolls nothing
++            if !node.is_element() || !node.is_scroll_container() {
++                continue;
++            }
++            let border = node.final_layout().border;
++            let origin = border_box_origin(node);
++            let port = Point { x: origin.x + border.left as f64, y: origin.y + border.top as f64 };
++            let length = Point { x: node.client_width() as f64, y: node.client_height() as f64 };
++            let (current, min, max) = self.scroll_state(ScrollTarget::Node(id), true);
++            let to = Point {
++                x: (current.x + reveal_delta(start.x - port.x, size.x, length.x)).clamp(min.x, max.x),
++                y: (current.y + reveal_delta(start.y - port.y, size.y, length.y)).clamp(min.y, max.y),
++            };
++            self.write_scroll_offset(ScrollTarget::Node(id), to);
++            start = Point { x: start.x - (to.x - current.x), y: start.y - (to.y - current.y) };
++            (start.x, size.x) = clip(start.x, size.x, port.x, length.x);
++            (start.y, size.y) = clip(start.y, size.y, port.y, length.y);
++        }
++        if fixed {
++            return;
++        }
++        let scale = self.viewport.scale() as f64;
++        let length = Point {
++            x: self.viewport.window_size.0 as f64 / scale,
++            y: self.viewport.window_size.1 as f64 / scale,
++        };
++        let (current, min, max) = self.scroll_state(ScrollTarget::Viewport, true);
++        let to = Point {
++            x: (current.x + reveal_delta(start.x - current.x, size.x, length.x)).clamp(min.x, max.x),
++            y: (current.y + reveal_delta(start.y - current.y, size.y, length.y)).clamp(min.y, max.y),
++        };
++        // The viewport follows the root's `scroll-behavior`, as Chromium's
++        self.scroll(ScrollRequest {
++            target: ScrollTarget::Viewport,
++            amount: ScrollAmount::To(to),
++            overflow: ScrollOverflow::Clamp,
++            source: ScrollSource::Programmatic,
++            behavior: ScrollBehavior::Auto,
++            interrupt_animation: true,
++        });
++    }
++
++    /// Whether `node` is a scroller that the keyboard can focus, as in Chromium (since 130,
++    /// "keyboard-focusable scrollers"): an element with no `tabindex` whose content overflows
++    /// it on an axis the user can scroll (`overflow: auto` or `scroll`), and with no
++    /// descendant in the Tab order (a nested scroller of the same kind counts as one). It is
++    /// a Tab stop and `focus()` focuses it, so that the scroll keys reach it; a click does not
++    /// focus it (the keys then scroll it as the box of the last press).
++    pub(crate) fn is_focusable_scroller(&self, node: &Node, styles_current: bool) -> bool {
++        self.overflows_for_keys(node)
++            && node.can_take_focus(styles_current)
++            && !self.has_keyboard_focusable_descendant(node, styles_current)
++    }
++
++    /// An element, not the root, with no `tabindex`, whose content overflows it on an axis
++    /// the user can scroll.
++    fn overflows_for_keys(&self, node: &Node) -> bool {
++        let Some(element) = node.element_data() else {
++            return false;
++        };
++        if element.attr(markup5ever::local_name!("tabindex")).is_some()
++            || self.try_root_element().is_some_and(|root| root.id == node.id)
++            || !node.is_scroll_container()
++        {
++            return false;
++        }
++        let (min, max) = node_scroll_range(node, false);
++        min != max
++    }
++
++    fn has_keyboard_focusable_descendant(&self, node: &Node, styles_current: bool) -> bool {
++        node.children.iter().any(|&id| {
++            let child = &self.nodes[id];
++            // A scroller of the same kind is a Tab stop itself or holds one
++            ((child.is_focussable() || self.overflows_for_keys(child))
++                && child.can_take_focus(styles_current))
++                || self.has_keyboard_focusable_descendant(child, styles_current)
++        })
++    }
++
++    /// Scroll by a key, as Chromium does: from `start` (the focused element, else the element
++    /// of the last pointer press) up its ancestors, the first scrolling box that the user can
++    /// scroll that way on that axis moves by `step`; when none can, the viewport. The box
++    /// that moves takes the whole step (it is not passed on at its end). Instant, as
++    /// Chromium's keyboard scrolls without its smooth scrolling setting. Returns whether
++    /// something moved.
++    pub(crate) fn scroll_by_key(
++        &mut self,
++        start: Option<NodeId>,
++        vertical: bool,
++        forward: bool,
++        step: KeyScrollStep,
++    ) -> bool {
++        let axis = |p: Point<f64>| if vertical { p.y } else { p.x };
++        let root = self.try_root_element().map(|root| root.id);
++        let mut target = ScrollTarget::Viewport;
++        let mut at = start;
++        while let Some(id) = at {
++            let Some(node) = self.nodes.get(id) else {
++                break;
++            };
++            if Some(id) == root {
++                break;
++            }
++            if node.is_scroll_container() {
++                let (current, min, max) = self.scroll_state(ScrollTarget::Node(id), false);
++                let can_move = if forward {
++                    axis(current) < axis(max)
++                } else {
++                    axis(current) > axis(min)
++                };
++                if can_move {
++                    target = ScrollTarget::Node(id);
++                    break;
++                }
++            }
++            at = node.parent;
++        }
++        let page = match target {
++            ScrollTarget::Node(id) => {
++                let node = &self.nodes[id];
++                (if vertical { node.client_height() } else { node.client_width() }) as f64
++            }
++            ScrollTarget::Viewport => {
++                let size = self.viewport.window_size;
++                (if vertical { size.1 } else { size.0 }) as f64 / self.viewport.scale() as f64
++            }
++        };
++        let distance = match step {
++            KeyScrollStep::Line => Self::KEY_LINE_STEP,
++            // Chromium's `ScrollableArea::PageStep`: 7/8 of the scrollport, in whole pixels
++            KeyScrollStep::Page => (page.round() * 0.875).floor().max(1.0),
++            KeyScrollStep::Document => f64::INFINITY,
++        };
++        let (current, min, max) = self.scroll_state(target, false);
++        let moved = |c: f64, lo: f64, hi: f64| {
++            if forward { (c + distance).min(hi) } else { (c - distance).max(lo) }
++        };
++        let to = if vertical {
++            Point { x: current.x, y: moved(current.y, min.y, max.y) }
++        } else {
++            Point { x: moved(current.x, min.x, max.x), y: current.y }
++        };
++        self.scroll(ScrollRequest {
++            target,
++            amount: ScrollAmount::To(to),
++            overflow: ScrollOverflow::Clamp,
++            source: ScrollSource::User,
++            behavior: ScrollBehavior::Instant,
++            interrupt_animation: true,
++        })
++    }
++
++    /// How far an arrow key scrolls: Chromium's `kPixelsPerLineStep`.
++    const KEY_LINE_STEP: f64 = 40.0;
++
+     pub fn resolve_scroll_animation(&mut self) {
+         match &mut self.scroll_animation {
+             ScrollAnimationState::Fling(fling_state) => {
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 478d2798..d69152b6 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -139,3 +139,4 @@ mod button_fit_content;
+ mod text_paste;
+ mod text_undo;
+ mod implicit_submission;
++mod keyboard_scroll;
+diff --git a/tests/blitz-tests/tests/keyboard_scroll.rs b/tests/blitz-tests/tests/keyboard_scroll.rs
+new file mode 100644
+index 00000000..10c36622
+--- /dev/null
++++ b/tests/blitz-tests/tests/keyboard_scroll.rs
+@@ -0,0 +1,413 @@
++//! Keyboard scrolling and focus scrolling, as in Chromium (measured with Chromium 156 in
++//! an 800 x 600 viewport): the scroll keys move the focused element's nearest scrolling box
++//! that can move that way, else the page; the element that `focus()` or Tab focuses is
++//! scrolled into view; a scrolling box with no focusable child is a Tab stop.
++
++use blitz_dom::{Document, EventDriver, EventHandler};
++use blitz_test_harness::{Harness, key_event};
++use blitz_traits::events::{DomEvent, EventState, KeyState, UiEvent};
++use blitz_traits::node_id::NodeId;
++use keyboard_types::{Key, Modifiers, NamedKey};
++
++/// A page 3000 px tall and 2000 px wide (the page scrolls to 2416 down and 1216 across).
++const TALL: &str = r#"<div id="filler" style="height:3000px;width:2000px"></div>"#;
++
++fn lines(n: usize) -> String {
++    (0..n).map(|i| format!(r#"<p style="margin:0;height:20px;line-height:20px">p{i}</p>"#)).collect()
++}
++
++/// A box 100 px tall whose content is 800 px tall (it scrolls to 700), around `inner`.
++fn boxed(attrs: &str, inner: &str) -> String {
++    format!(r#"<div id="sc" style="height:100px;width:200px;overflow:auto" {attrs}>{inner}</div>"#)
++}
++
++fn page(body: &str) -> Harness {
++    Harness::from_html(&format!(r#"<html><body style="margin:8px">{body}</body></html>"#))
++}
++
++fn named(key: NamedKey) -> Key {
++    Key::Named(key)
++}
++
++fn space() -> Key {
++    Key::Character(" ".into())
++}
++
++fn page_y(harness: &Harness) -> f64 {
++    harness.base().viewport_scroll().y
++}
++
++fn page_x(harness: &Harness) -> f64 {
++    harness.base().viewport_scroll().x
++}
++
++fn top(harness: &Harness, selector: &str) -> f64 {
++    let node = harness.node(selector);
++    harness.base().get_node(node).unwrap().scroll_offset().y
++}
++
++/// The offset at the end of the box `selector`.
++fn end_of(harness: &Harness, selector: &str) -> f64 {
++    let node = harness.node(selector);
++    let doc = harness.base();
++    let node = doc.get_node(node).unwrap();
++    (node.scroll_height() - node.client_height()) as f64
++}
++
++fn focus(harness: &mut Harness, selector: &str) {
++    let node = harness.node(selector);
++    assert!(harness.base_mut().set_focus_to(node), "{selector} takes the focus");
++    harness.pump();
++}
++
++fn scroll_page_to(harness: &mut Harness, y: f64) {
++    let root = harness.base().root_element().id;
++    harness.base_mut().scroll_to(root, 0.0, y, Default::default());
++    harness.pump();
++}
++
++/// No element has the focus (the document's focused node is then its root element).
++fn nothing_focused(harness: &Harness) -> bool {
++    harness.focused() == Some(harness.base().root_element().id)
++}
++
++fn id_of_focus(harness: &Harness) -> String {
++    let Some(node) = harness.focused() else {
++        return "none".into();
++    };
++    let doc = harness.base();
++    let element = doc.get_node(node).unwrap().element_data().unwrap();
++    element.attr(blitz_dom::local_name!("id")).unwrap_or("?").to_string()
++}
++
++#[test]
++fn keys_scroll_the_page() {
++    let shift = Modifiers::SHIFT;
++    let ctrl = Modifiers::CONTROL;
++    let none = Modifiers::empty();
++    // From 400 px down: the key, its modifiers, the page's offset after
++    for (key, mods, y) in [
++        (named(NamedKey::ArrowDown), none, 440.0),
++        (named(NamedKey::ArrowUp), none, 360.0),
++        (named(NamedKey::PageDown), none, 925.0),
++        (named(NamedKey::PageUp), none, 0.0),
++        (space(), none, 925.0),
++        (space(), shift, 0.0),
++        (named(NamedKey::End), none, 2416.0),
++        (named(NamedKey::Home), none, 0.0),
++        (named(NamedKey::End), ctrl, 2416.0),
++        (named(NamedKey::Home), ctrl, 0.0),
++        // Not with Shift (but Space), Alt or Meta, nor Ctrl (but Home and End)
++        (named(NamedKey::ArrowDown), shift, 400.0),
++        (named(NamedKey::ArrowDown), Modifiers::ALT, 400.0),
++        (named(NamedKey::ArrowDown), ctrl, 400.0),
++        (named(NamedKey::ArrowDown), Modifiers::META, 400.0),
++        (named(NamedKey::PageDown), shift, 400.0),
++        (named(NamedKey::PageDown), ctrl, 400.0),
++        (named(NamedKey::End), shift, 400.0),
++        (space(), ctrl, 400.0),
++    ] {
++        let mut harness = page(TALL);
++        scroll_page_to(&mut harness, 400.0);
++        harness.press_with(key.clone(), mods);
++        assert_eq!(page_y(&harness), y, "{key:?} {mods:?}");
++    }
++    let mut harness = page(TALL);
++    for y in [40.0, 80.0, 120.0] {
++        harness.press(named(NamedKey::ArrowDown));
++        assert_eq!(page_y(&harness), y);
++    }
++    harness.press(named(NamedKey::ArrowRight));
++    harness.press(named(NamedKey::ArrowRight));
++    assert_eq!(page_x(&harness), 80.0);
++    harness.press(named(NamedKey::ArrowLeft));
++    assert_eq!(page_x(&harness), 40.0);
++}
++
++/// The focused control takes some keys itself: those do not scroll the page.
++#[test]
++fn a_focused_control_keeps_its_keys() {
++    let html = format!(
++        r#"<button id="b">b</button><a id="lk" href="x">lk</a><input id="cb" type="checkbox"><input id="t" value="hello"><textarea id="ta">l1</textarea><select id="sel"><option>o1</option><option>o2</option></select><input id="rg" type="range"><input id="num" type="number" value="5"><input id="r1" type="radio" name="g"><details><summary id="sum">s</summary>d</details><div id="ti" tabindex="0">ti</div><input id="file" type="file">{TALL}"#
++    );
++    let keys = [
++        named(NamedKey::ArrowDown),
++        named(NamedKey::PageDown),
++        space(),
++        named(NamedKey::End),
++        named(NamedKey::Home),
++        named(NamedKey::ArrowRight),
++    ];
++    // Each element and the keys that scroll the page with it focused (1), or not (0)
++    for (id, scrolls) in [
++        ("b", [1, 1, 0, 1, 1, 1]),
++        ("lk", [1, 1, 1, 1, 1, 1]),
++        ("cb", [1, 1, 0, 1, 1, 1]),
++        ("t", [0, 1, 0, 0, 0, 0]),
++        ("ta", [0, 0, 0, 0, 0, 0]),
++        ("sel", [0, 0, 0, 0, 0, 0]),
++        ("rg", [0, 0, 1, 0, 0, 0]),
++        ("num", [0, 1, 0, 0, 0, 0]),
++        // A radio button with no other in its group: the arrows scroll
++        ("r1", [1, 1, 0, 1, 1, 1]),
++        ("sum", [1, 1, 0, 1, 1, 1]),
++        ("ti", [1, 1, 1, 1, 1, 1]),
++        ("file", [1, 1, 0, 1, 1, 1]),
++    ] {
++        for (key, scrolls) in keys.iter().zip(scrolls) {
++            let mut harness = page(&html);
++            focus(&mut harness, &format!("#{id}"));
++            scroll_page_to(&mut harness, 400.0);
++            harness.press(key.clone());
++            let moved = page_y(&harness) != 400.0 || page_x(&harness) != 0.0;
++            assert_eq!(moved, scrolls == 1, "#{id} {key:?}");
++        }
++    }
++}
++
++/// A keydown whose default is prevented scrolls nothing.
++#[test]
++fn a_prevented_key_does_not_scroll() {
++    struct Prevent;
++    impl EventHandler for Prevent {
++        fn handle_event(&mut self, _: &[NodeId], event: &mut DomEvent, _: &mut dyn Document, state: &mut EventState) {
++            if event.name() == "keydown" {
++                state.prevent_default();
++            }
++        }
++    }
++    let mut harness = page(TALL);
++    let mut driver = EventDriver::new(&mut harness.doc, Prevent);
++    let down = named(NamedKey::PageDown);
++    driver.handle_ui_event(UiEvent::KeyDown(key_event(down.clone(), KeyState::Pressed, Modifiers::empty())));
++    driver.handle_ui_event(UiEvent::KeyUp(key_event(down, KeyState::Released, Modifiers::empty())));
++    drop(driver);
++    harness.pump();
++    assert_eq!(page_y(&harness), 0.0);
++}
++
++/// The focused box moves by a line (40 px), a page (7/8 of its 100 px, in whole pixels) or
++/// to its end; the page does not.
++#[test]
++fn keys_scroll_the_focused_box() {
++    let html = format!(r#"<button id="a">a</button>{}<button id="z">z</button>{TALL}"#, boxed("", &lines(40)));
++    // From 50 px down in the box
++    for (key, mods, box_top) in [
++        (named(NamedKey::ArrowDown), Modifiers::empty(), 90.0),
++        (named(NamedKey::ArrowUp), Modifiers::empty(), 10.0),
++        (named(NamedKey::PageDown), Modifiers::empty(), 137.0),
++        (space(), Modifiers::empty(), 137.0),
++        (space(), Modifiers::SHIFT, 0.0),
++        (named(NamedKey::End), Modifiers::empty(), -1.0),
++        (named(NamedKey::Home), Modifiers::empty(), 0.0),
++        (named(NamedKey::End), Modifiers::CONTROL, -1.0),
++    ] {
++        let mut harness = page(&html);
++        focus(&mut harness, "#a");
++        harness.press(named(NamedKey::Tab));
++        assert_eq!(id_of_focus(&harness), "sc");
++        let sc = harness.node("#sc");
++        harness.base_mut().scroll_to(sc, 0.0, 50.0, Default::default());
++        harness.pump();
++        harness.press_with(key.clone(), mods);
++        // -1: the end of the box
++        let box_top = if box_top < 0.0 { end_of(&harness, "#sc") } else { box_top };
++        assert_eq!((top(&harness, "#sc"), page_y(&harness)), (box_top, 0.0), "{key:?} {mods:?}");
++    }
++}
++
++/// At its end the box cannot move: the next scroller that can (here the page) takes the key.
++#[test]
++fn a_box_at_its_end_passes_the_key_on() {
++    let html = format!(r#"<button id="a">a</button>{}{TALL}"#, boxed("", &lines(40)));
++    let mut harness = page(&html);
++    focus(&mut harness, "#sc");
++    let end = end_of(&harness, "#sc");
++    assert!(end > 600.0);
++    harness.press(named(NamedKey::End));
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (end, 0.0));
++    harness.press(named(NamedKey::ArrowDown));
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (end, 40.0));
++    harness.press(named(NamedKey::PageDown));
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (end, 565.0));
++    harness.press(named(NamedKey::ArrowUp));
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (end - 40.0, 565.0));
++}
++
++/// The keys on a focused button scroll the box around it; after a click on a box with no
++/// focusable element there, the box (the element of the last press).
++#[test]
++fn keys_scroll_the_box_around_the_focus_or_the_last_press() {
++    let html = format!(
++        r#"<button id="a">a</button>{}<button id="z">z</button>{TALL}"#,
++        boxed("", &format!(r#"<button id="in1">in1</button>{}<button id="in2">in2</button>"#, lines(40)))
++    );
++    let mut harness = page(&html);
++    focus(&mut harness, "#a");
++    harness.press(named(NamedKey::Tab));
++    assert_eq!(id_of_focus(&harness), "in1", "the box with a focusable child is no Tab stop");
++    harness.press(named(NamedKey::ArrowDown));
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (40.0, 0.0));
++    harness.press(named(NamedKey::PageDown));
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (127.0, 0.0));
++    // Space presses the button
++    harness.press(space());
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (127.0, 0.0));
++
++    let mut harness = page(&html);
++    let (x, y) = harness.center_of("#sc");
++    harness.click_at(x + 60.0, y);
++    assert!(nothing_focused(&harness));
++    harness.press(named(NamedKey::ArrowDown));
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (40.0, 0.0));
++    harness.press(space());
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (127.0, 0.0));
++    // A click outside the box: the page
++    harness.click_at(600.0, 400.0);
++    harness.press(named(NamedKey::ArrowDown));
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (127.0, 40.0));
++}
++
++/// Which scrolling boxes are Tab stops: one whose content overflows on an axis the user can
++/// scroll, with no `tabindex` and no element in the Tab order inside.
++#[test]
++fn a_scrolling_box_with_no_focusable_child_is_a_tab_stop() {
++    let p = lines(40);
++    for (inner, after_two_tabs, stop) in [
++        (boxed("", &p), "sc", true),
++        (boxed("", &format!(r#"<button id="in1">in1</button>{p}"#)), "in1", false),
++        (boxed("", &format!(r#"<button id="in1" tabindex="-1">in1</button>{p}"#)), "sc", true),
++        (boxed("", &format!(r#"<button id="in1" disabled>in1</button>{p}"#)), "sc", true),
++        (boxed("", &format!(r#"<button id="in1" style="display:none">in1</button>{p}"#)), "sc", true),
++        (boxed("", "short"), "z", false),
++        (boxed("tabindex=\"-1\"", &p), "z", false),
++        (format!(r#"<div id="sc" style="height:100px;width:200px;overflow:hidden">{p}</div>"#), "z", false),
++        (r#"<div id="sc" style="height:100px;width:200px;overflow:scroll">short</div>"#.to_string(), "z", false),
++        (r#"<div id="sc" style="height:100px;width:200px;overflow-x:auto;overflow-y:hidden"><div style="width:900px">wide</div></div>"#.to_string(), "sc", true),
++        // Nested: the inner box is the stop, not the outer one
++        (format!(r#"<div id="out" style="height:200px;width:300px;overflow:auto"><div id="sc2" style="height:100px;width:200px;overflow:auto">{p}</div>{p}</div>"#), "sc2", true),
++    ] {
++        let mut harness = page(&format!(r#"<button id="a">a</button>{inner}<button id="z">z</button>"#));
++        focus(&mut harness, "#a");
++        harness.press(named(NamedKey::Tab));
++        assert_eq!(id_of_focus(&harness), after_two_tabs, "{inner}");
++        // Shift+Tab from the button after it comes back to it
++        if stop {
++            focus(&mut harness, "#z");
++            harness.press_with(named(NamedKey::Tab), Modifiers::SHIFT);
++            assert_eq!(id_of_focus(&harness), after_two_tabs, "back: {inner}");
++        }
++    }
++}
++
++/// A click on the scroller does not focus it, as in Chromium, but the keys then scroll it
++/// (the box of the last press); `focus()` focuses it; it loses the focus when its content no
++/// longer overflows.
++#[test]
++fn a_click_does_not_focus_the_scroller() {
++    let mut harness = page(&format!(r#"<button id="a">a</button>{}"#, boxed("", &lines(40))));
++    let (x, y) = harness.center_of("#sc");
++    harness.click_at(x, y);
++    assert!(nothing_focused(&harness));
++    harness.press(named(NamedKey::ArrowDown));
++    assert_eq!(top(&harness, "#sc"), 40.0);
++    focus(&mut harness, "#sc");
++    assert_eq!(id_of_focus(&harness), "sc");
++    let sc = harness.node("#sc");
++    harness.base_mut().mutate().set_inner_html(sc, "short");
++    harness.pump();
++    harness.pump();
++    assert!(nothing_focused(&harness));
++}
++
++/// The element that Tab or `focus()` focuses is scrolled into view (Chromium's alignment:
++/// not when it is in view, the nearest edge when it is partly in view, centred when it is
++/// out of view); a click's focus is not.
++#[test]
++fn the_focused_element_is_scrolled_into_view() {
++    let html = format!(
++        r#"<button id="a">a</button><button id="b1" style="position:absolute;box-sizing:border-box;left:10px;top:800px;height:30px">b1</button><button id="b2" style="position:absolute;box-sizing:border-box;left:10px;top:1500px;height:30px">b2</button><button id="b3" style="position:absolute;box-sizing:border-box;left:10px;top:590px;height:30px">b3</button><button id="b4" style="position:absolute;box-sizing:border-box;left:1500px;top:40px;width:40px;height:30px">b4</button><input id="t3" tabindex="-1" style="position:absolute;box-sizing:border-box;left:300px;top:590px;width:100px;height:30px">{TALL}"#
++    );
++    let mut harness = page(&html);
++    focus(&mut harness, "#a");
++    harness.press(named(NamedKey::Tab));
++    // b1 (800 to 830) out of view: centred
++    assert_eq!((id_of_focus(&harness).as_str(), page_y(&harness)), ("b1", 515.0));
++    harness.press(named(NamedKey::Tab));
++    assert_eq!((id_of_focus(&harness).as_str(), page_y(&harness)), ("b2", 1215.0));
++    harness.press_with(named(NamedKey::Tab), Modifiers::SHIFT);
++    assert_eq!((id_of_focus(&harness).as_str(), page_y(&harness)), ("b1", 515.0));
++    harness.press(named(NamedKey::Tab));
++    harness.press(named(NamedKey::Tab));
++    // b3 (590 to 620) out of view from 1215: centred
++    assert_eq!((id_of_focus(&harness).as_str(), page_y(&harness)), ("b3", 305.0));
++    harness.press(named(NamedKey::Tab));
++    assert_eq!((id_of_focus(&harness).as_str(), page_x(&harness), page_y(&harness)), ("b4", 1120.0, 0.0));
++    // b3 (590 to 620) partly in view: its bottom edge at the viewport's
++    let mut harness = page(&html);
++    focus(&mut harness, "#b3");
++    assert_eq!(page_y(&harness), 20.0);
++    // Across: b4 at 1500
++    let mut harness = page(&html);
++    focus(&mut harness, "#b4");
++    assert_eq!((page_x(&harness), page_y(&harness)), (1120.0, 0.0));
++    // In view: nothing moves
++    let mut harness = page(&html);
++    scroll_page_to(&mut harness, 700.0);
++    focus(&mut harness, "#b1");
++    assert_eq!(page_y(&harness), 700.0);
++    // A click on the part of b3 in view focuses it and scrolls nothing
++    let mut harness = page(&html);
++    harness.click_at(30.0, 598.0);
++    assert_eq!((id_of_focus(&harness).as_str(), page_y(&harness)), ("b3", 0.0));
++    // A click on a text field partly in view: the same
++    harness.click_at(330.0, 598.0);
++    assert_eq!((id_of_focus(&harness).as_str(), page_y(&harness)), ("t3", 0.0));
++}
++
++/// In a box below the fold: the box scrolls to the element, then the page to it.
++#[test]
++fn the_focused_element_in_a_box_is_scrolled_into_view() {
++    let html = format!(
++        r#"<button id="a">a</button><div id="sc" style="position:absolute;top:1500px;left:10px;height:100px;width:200px;overflow:auto">{}<button id="in1" style="height:20px;box-sizing:border-box">in1</button>{}</div>{TALL}"#,
++        lines(30),
++        lines(30)
++    );
++    let mut harness = page(&html);
++    focus(&mut harness, "#a");
++    harness.press(named(NamedKey::Tab));
++    assert_eq!(id_of_focus(&harness), "in1");
++    // in1 at 600 to 620 in the box: centred, 560; the box at 1500 to 1600: centred, 1250
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (560.0, 1250.0));
++}
++
++/// A submit blocked by an empty `required` field gives the field the focus and scrolls it into
++/// view, as in Chromium.
++#[test]
++fn the_required_field_that_blocks_a_submit_is_scrolled_into_view() {
++    let mut harness = page(&format!(
++        r#"<form><input id="name" required><button id="go" style="position:absolute;box-sizing:border-box;left:10px;top:1500px;height:30px">go</button></form>{TALL}"#
++    ));
++    focus(&mut harness, "#go");
++    assert_eq!(page_y(&harness), 1215.0);
++    harness.press(named(NamedKey::Enter));
++    assert_eq!((id_of_focus(&harness).as_str(), page_y(&harness)), ("name", 0.0));
++}
++
++
++/// The page brings into view only the part of the element that its box shows, as Chromium's
++/// `ScrollRectToVisible` passes it on: here that part is in view, so the page stays.
++#[test]
++fn the_page_brings_into_view_the_part_the_box_shows() {
++    let html = format!(
++        r#"<div id="sc" style="position:absolute;top:1500px;left:10px;height:100px;width:200px;overflow:auto">{}<div id="tall" tabindex="0" style="height:300px">tall</div>{}</div>{TALL}"#,
++        lines(30),
++        lines(30)
++    );
++    let mut harness = page(&html);
++    scroll_page_to(&mut harness, 1000.0);
++    focus(&mut harness, "#tall");
++    // In the box: out of view, centred (600 + (300 - 100) / 2); the box shows 100 px of it,
++    // all in the page's view (1000 to 1600)
++    assert_eq!((top(&harness, "#sc"), page_y(&harness)), (700.0, 1000.0));
++}

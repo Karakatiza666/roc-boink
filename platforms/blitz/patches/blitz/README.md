@@ -156,6 +156,10 @@ test -p blitz-tests --test all` 542 passed and the same 2 failed (`inline_svg_re
 blitz-dom --lib node::` 38 passed, with the 3 new tests in `node::text`.
 0060 (BOINK_CONSOLIDATE JF1d), the same way: `cargo test -j6 -p blitz-tests --test all text_undo`
 6 passed, with the new `end_history_forgets_the_steps` (2026-12-02).
+0061 (BOINK_CONSOLIDATE KB4, `docs/gpu/blitz-design.md` 12 "KB4"), the same way: `cargo test -p
+blitz-tests --test all` 579 passed and the same 2 failed (`inline_svg_restyle`), with the 12 new
+tests of `keyboard_scroll` (11 fail without 0061, on the series to 0059; each of 30 mutants of
+its code fails one, measured 2026-12-03).
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -216,6 +220,10 @@ line after 0009's `handle_activation_key` call in `handle_dom_event`, and its li
 edits 0056's `edit` and `edit_by_ime` and 0057's `edit_by_key` in `node/text.rs`, adds tests
 after 0056's in that file, and adds a line to `tests/blitz-tests/tests/all.rs` before 0056's.
 0060 adds a function after 0056's `end_answer` and a test at the end of 0056's `text_undo.rs`.
+after 0056's in that file, and adds a line to `tests/blitz-tests/tests/all.rs` before 0056's. 0061
+edits 0031's and 0050's `set_focus_to`, `run_focus_fixup` and `focus_on_pointerdown`, 0055's
+label and summary focus in `handle_click`, puts its keydown line after 0058's and its line in
+`tests/blitz-tests/tests/all.rs` after 0058's.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -273,6 +281,7 @@ after 0056's in that file, and adds a line to `tests/blitz-tests/tests/all.rs` b
 | 0058 | implicit submission as HTML says; `required` blocks a submit | KB2, KB9 | blitz-tests `implicit_submission` (measured); `parity/submit_enter`, `parity/submit_required` (measured), `m3/signup` | medium |
 | 0059 | a paste as the field takes it (line breaks, a number), scrolled into view; a canceled composition over a selection is an `input` | PS1, IM1 | blitz-dom `user_text_as_chromium_takes_it` and 2 more, blitz-tests `text_paste` (measured); `m3/paste` (measured) | low |
 | 0060 | the embedder ends a text input's undo history | JF1d | blitz-tests `text_undo` `end_history_forgets_the_steps`; `edits/u9` (measured); host build | low |
+| 0061 | the keys scroll the page and a box; the focused element scrolled into view; a scroller with no focusable child a Tab stop | KB4 | blitz-tests `keyboard_scroll` (measured); `parity/key_scroll` (measured) | medium |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2224,7 +2233,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   them and this patch stays, a default button gets two clicks or a submit is checked twice.
 - **Limits:** no `invalid` event and no message; only `required` (not `pattern`, `min`, `max`,
   `step`, `minlength`, `maxlength`, the `email` and `url` formats, a custom validity), and not on
-  a `select` or a file input; the invalid control is not scrolled into view. With a disabled
+  a `select` or a file input (0061 scrolls the invalid control into view). With a disabled
   first submit button, Enter in a checkbox submits nothing (Chromium clicks the next enabled
   one; the spec says nothing). `docs/RECIPES.md` recipe 5.
 
@@ -2278,6 +2287,59 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `tests/blitz/edits/u9-write-then-commit-ends.scm`.
 - **Rebase risk:** low. **Drop when:** upstream has a way to end a field's history.
 - **Look for:** `end_history` in `text.rs`.
+
+### 0061 Scroll by keys, scroll the focus into view, scrollers are Tab stops
+
+- **File:** `0061-Scroll-by-keys-scroll-the-focus-into-view-scrollers-.patch` (+765 −13, 8 files).
+- **Milestone:** KB4. **Patch rule:** missing features (HTML: the focusing steps of `focus()`
+  scroll the element into view; the user agent scrolls by keys; CSS Overflow: a scroll container
+  is scrollable by the keyboard) and a bug (Tab left the focused element out of view). Each rule
+  is Chromium 156's, measured (`docs/gpu/blitz-design.md` 12 "KB4").
+- **What / why:** no key scrolled the page or a box, the element that Tab or `focus()` focused
+  stayed out of view, and a box with no focusable child could not be reached by the keyboard.
+  Keys: `handle_scroll_key` (`events/keyboard.rs`, the keydown's default action) and
+  `BaseDocument::scroll_by_key` (`scrolling.rs`): an arrow 40 px, Page Up and Down, Space and
+  Shift+Space `floor(0.875 * scrollport)`, Home and End (also with Ctrl) to the start and the
+  end; none with Alt, Meta, Shift (but Shift+Space) or Ctrl (but Home and End); from the focused
+  element, else `mousedown_node_id`, the first box up its DOM parents that can still move that
+  way, else the viewport; at once. The focused element keeps the keys it takes
+  (`takes_scroll_key`). Focus: `set_focus_to` keeps the element in `focus_reveal`, and `resolve`
+  scrolls it into view after layout (`scroll_focus_into_view`, Chromium's `CenterIfNeeded`:
+  each scroll container on the containing block chain, then the viewport, with the rect each box
+  shows passed on). A focus that a pointer gives does not (`focus_to(.., false)` in
+  `pointer.rs` and `events/mod.rs`). Tab stop: `is_focusable_scroller`, asked by the Tab walk
+  (`is_sequentially_focusable`), `set_focus_to` and the focus fixup (`can_focus_now`), not by the
+  pointer's focus.
+- **Without it:** no key scrolls; Tab to an element below the fold leaves the page where it
+  was; Tab passes over a scrolling box of text.
+- **Touches:** `scrolling.rs` (`KeyScrollStep`, `border_box_origin`, `clip`, `reveal_delta`,
+  `scroll_focus_into_view`, `is_focusable_scroller`, `overflows_for_keys`,
+  `has_keyboard_focusable_descendant`, `scroll_by_key`, `KEY_LINE_STEP`), `document.rs`
+  (`focus_reveal`, `is_sequentially_focusable`, `can_focus_now`, `focus_to`; the filters of
+  `focus_next_node` and `focus_prev_node`, `set_focus_to`, `run_focus_fixup`),
+  `events/keyboard.rs` (`handle_scroll_key`, `takes_scroll_key`), `events/mod.rs` (the keydown
+  arm; the sub-document and custom widget focus), `events/pointer.rs` (each pointer focus),
+  `resolve.rs` (after `clamp_scroll_animation`), `tests/blitz-tests/tests/keyboard_scroll.rs`
+  (new), `all.rs`.
+- **Covered by:** blitz-tests `keyboard_scroll` (12 tests, 11 fail without 0061; the 12th,
+  `a_prevented_key_does_not_scroll`, checks that nothing scrolls), 30 mutants of its code each
+  killed by them; the host's `tests/parity/specs/key_scroll.scm` (web and Blitz, the same verdict;
+  fails without 0061) and its app mutants in `scripts/spec-parity-mutants.txt`.
+- **Rebase risk:** medium. It edits 0031's and 0050's `set_focus_to`, `run_focus_fixup` and
+  `focus_on_pointerdown`, 0055's label and summary focus in `handle_click`, and 0058's keydown
+  arm. 0060 (KB8) adds `is_sequentially_focusable` with its radio rule: on it, 0061 adds only the
+  scroller clause to that method. **Drop when:** upstream scrolls by keys, scrolls the focus into
+  view and makes scrollers keyboard-focusable.
+- **Look for:** a keydown arm for arrows or Page Down in `events/mod.rs` or `keyboard.rs`; a
+  scroll into view in `set_focus_to`; a scroller test in `flush_is_focussable` or the Tab walk.
+  If upstream has them and this patch stays, a key scrolls twice or a box is two Tab stops.
+- **Limits:** the keys scroll at once (Chrome animates them by default); no caret reveal when a
+  key moves the caret of a text field that is out of view; a `select` and a range keep their keys
+  and do nothing with them; a `textarea` keeps Page Up and Page Down also with the caret on its
+  first or last line, where Chromium scrolls the page; a box with `scroll-behavior: smooth`
+  moves at once for the focus;
+  a radio button with others in its group lets the arrows scroll until KB8's arrows take them.
+  `docs/RECIPES.md` recipe 5.
 
 ## Not patched
 

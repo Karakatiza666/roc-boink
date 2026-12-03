@@ -575,8 +575,10 @@ Present in Blitz [source: `DomEventData`]: pointer*, mouse*, touch*, `click`, `d
 ### 8.2 Controls, focus, scrolling
 
 `input` (text, password, checkbox, radio, file), `textarea`, `button`, `label`, `details`, forms;
-focus with Tab (`focus_next_node`); `overflow: auto/scroll` scrolling with wheel and drag; overlay
-scrollbars behind `blitz-paint/scrollbars`. Props (`Html.prop_of("value")`, `checked`) map to
+focus with Tab (`focus_next_node`); `overflow: auto/scroll` scrolling with wheel, drag and the
+keys (arrows, Page Up and Down, Space, Home and End: KB4, Blitz patch 0061); the element that Tab
+or `focus()` focuses scrolled into view, and a scrolling box with no focusable element in it a
+Tab stop (KB4); overlay scrollbars behind `blitz-paint/scrollbars`. Props (`Html.prop_of("value")`, `checked`) map to
 `set_attribute` plus the text-input value update Blitz does for `value` [source: `mutator.rs`, "Update text input value"];
 the `value` of a `textarea` with no editor yet makes its editor (`blitzview.rs` `textarea_editor`), as
 Blitz would make it from the element's text. A file input is a button "Choose file" and the chosen
@@ -4477,8 +4479,9 @@ hosts).
 - **Type state.** `input_type_state`: the keyword in ASCII lower case; missing or unknown is Text.
 - **Validation.** `request_form_submit` (the click of a submit button and implicit submission
   both come here) checks `required` before it queues `submit`, unless `novalidate` or
-  `formnovalidate`; the first control that is missing a value takes the focus. No `invalid`
-  event, no message (Chromium shows a bubble), no scroll into view, and no other constraint: the
+  `formnovalidate`; the first control that is missing a value takes the focus (and, with 0061,
+  is scrolled into view). No `invalid` event, no message (Chromium shows a bubble), and no other
+  constraint: the
   limits are in `docs/RECIPES.md` recipe 5 and the patches README, 0058.
 - **Host.** Nothing new: the router dispatches the `submit` and `click` Blitz sends (`router.rs`).
   `m3/signup` expected the old submit past a disabled button; it now expects nothing, then a
@@ -4564,6 +4567,84 @@ model's value itself, under rule B: only an edit that a handler of the field its
 - **Not covered.** A window delivers several keys of one pass before their batches run: each
   batch but the last finds the text changed and leaves it, and the last one answers them all.
   `select` has no user edit on Blitz yet (DF1).
+### KB4: keys scroll, the focus is scrolled into view, scrollers are Tab stops (2026-12-03)
+
+Blitz patch 0061. Before, no key scrolled the page or a box, Tab moved the focus to an element
+below the fold and left it there, and a scrolling box with no focusable element in it could not
+be reached from the keyboard. Each rule is Chromium 156's, measured in the sandbox (167 cases:
+`scripts/hidden-display.sh` with no X server, Playwright's real key presses, an 800 x 600
+viewport).
+
+| Case | Chromium | Blitz before | Blitz with 0061 |
+|---|---|---|---|
+| ArrowDown, ArrowUp, ArrowRight on the page (from 400) | 440, 360, x 40 | 400 | 440, 360, x 40 |
+| Page Down, Space, Page Up, Shift+Space (from 400; viewport 600) | 925, 925, 0, 0 | 400 | the same |
+| End, Home, Ctrl+End, Ctrl+Home | the end, 0 | 400 | the same |
+| Shift, Ctrl, Meta with an arrow; Shift or Ctrl with Page Down; Shift+End | nothing | nothing | nothing |
+| Alt+ArrowDown | a page (Playwright sends no system key flag; on Linux Alt+key is a system key and does not scroll) | nothing | nothing |
+| a focused box (100 px), from 50: ArrowDown, Page Down, End | 90, 137, its end; the page stays | 50 | the same |
+| the box at its end: ArrowDown, Page Down | the page 40, 525 | nothing | the same |
+| a click on a box, then ArrowDown | the box 40, nothing focused | nothing | the same |
+| a button in a box: ArrowDown, Page Down, Space | the box 40, 87; Space presses | nothing | the same |
+| focused text field: arrows, End, Space; Page Down | no key scroll (the caret is revealed); the page | nothing | no key scroll; the page |
+| `textarea` | kept; Page Down with the caret on the last line (an empty one too) scrolls the page | nothing | every key kept |
+| `select` | every key kept | nothing | the same (the `select` does nothing with them) |
+| range: arrows, Page Down, End; Space | kept; the page | nothing | the same (the range does nothing with them) |
+| button, checkbox, radio, file input, summary: Space; other keys | kept; the page | nothing | the same |
+| link, `tabindex=0` div | every key scrolls | nothing | the same |
+| a prevented keydown | nothing | nothing | nothing |
+| Tab to b1 (800 to 830), b2 (1500), back to b1, b3 (590 to 620) from 1215 | 515, 1215, 515, 305 | 0 | the same |
+| `focus()` on b3 from 0 (partly in view) | 20 | 0 | 20 |
+| a click on b3 where it shows | 0 | 0 | 0 |
+| a button at 600 in a box at 1500 | the box 561, the page 1250 | 0, 0 | 560, 1250 (the button 20 px, not 21) |
+| box with no focusable child, Tab from the button before it | the box | the button after it | the box |
+| its child `tabindex=-1`, disabled or `display: none` | the box | the button after | the box |
+| a box that does not overflow; `overflow: hidden`; `overflow: scroll` with no overflow; `tabindex=-1` | not a stop | not a stop | not a stop |
+| `overflow-x: auto` overflowing across | a stop | not | a stop |
+| nested boxes with text | the inner box | not | the inner box |
+| a click on such a box | not focused | not focused | not focused |
+| keys, smooth or not | animated (about 700 ms for End); the focus scroll follows `scroll-behavior` | - | at once; the focus scroll of the viewport follows the root's `scroll-behavior` |
+
+- **Keys.** `handle_scroll_key` (`events/keyboard.rs`), after the activation keys and implicit
+  submission in the keydown's default action, maps the key to an axis, a direction and a step
+  (`KeyScrollStep`: a line, a page, the document), unless the focused element takes it
+  (`takes_scroll_key`). `BaseDocument::scroll_by_key` (`scrolling.rs`) walks from the focused
+  element, else `mousedown_node_id`, up the DOM parents to the first scroll container that can
+  still move that way (a user scroll: `overflow: auto` or `scroll`) and moves it by 40 px, by
+  `floor(0.875 * round(clientHeight))` (Chromium's `ScrollableArea::PageStep`) or to its end; the
+  whole step goes to that box (Chromium latches the keyboard scroll to one scroller). With none,
+  the viewport. Instant (`ScrollBehavior::Instant`), through the one scroll primitive `scroll`,
+  so the `scroll` event follows.
+- **Focus.** `set_focus_to` (Tab, `focus()`, an accessibility focus, the focus of a blocked
+  `required` submit, autofocus) keeps the element in `focus_reveal`; `resolve` scrolls it into
+  view after layout (`scroll_focus_into_view`): each scroll container on the containing block
+  chain, innermost first, then the viewport (not for a fixed box). Each axis as Chromium's
+  `ScrollAlignment::CenterIfNeeded` (`GetScrollOffsetToExpose`, `reveal_delta`), and the rect
+  passed on is the part of the element each box shows. Every focus that a pointer gives
+  (`focus_to(.., false)`: pointerdown, a click on a text field, a checkbox, a summary, a label's
+  control, a sub-document) scrolls nothing, as Chromium's mouse focus.
+- **Tab stop.** `is_focusable_scroller`: an element with no `tabindex`, not the root, a scroll
+  container whose user scroll range is not empty on an axis, rendered and not inert, with no
+  descendant that is sequentially focusable (or is such a box itself). The Tab walk asks
+  `is_sequentially_focusable` (its focusable test or this), `set_focus_to` and the focus fixup
+  `can_focus_now`, so `focus()` focuses the box and it loses the focus when its content no longer
+  overflows. The pointer's focus walk does not ask it: a click does not focus the box, and the
+  keys then scroll it as the box of the last press. The test walks the box's descendants on each
+  Tab past it; no cache.
+- **Host.** Nothing new: the router sends a box's `scroll` event to the app ("TOP HEIGHT") as for
+  a wheel, and `Ctx.focus!` and the spec host's `focus` and `press LOC` call `set_focus_to`, as
+  the web's `focus()`.
+- **Limits** (`docs/RECIPES.md` recipe 5): the keys scroll at once; no caret reveal (a text field
+  scrolled out of view stays out of view as the caret moves); a `select` and a range keep their
+  keys and do nothing with them (DF1, DF3); a box with `scroll-behavior: smooth` moves at once
+  for the focus (one scroll animation at a time in Blitz); a `textarea` keeps Page Up and Page
+  Down also where Chromium passes them on, with the caret on its first or last line (Blitz's
+  editor does not say whether a key moved the caret). A radio button with others in its
+  group takes the arrows in Chromium (they move the selection, KB8); 0061 lets them scroll, as for
+  a lone radio button, until KB8's arrows stop them.
+- **Tests.** Spec `tests/parity/specs/key_scroll.scm` on `tests/parity/keyscroll/app.roc` (web
+  and Blitz, the same verdict), blitz-tests `keyboard_scroll` (12), 30 Blitz mutants of 0061 (each
+  fails `keyboard_scroll`) and app mutants in `scripts/spec-parity-mutants.txt`.
 
 ## 13. Risks
 
