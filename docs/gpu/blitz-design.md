@@ -4556,6 +4556,11 @@ model's value itself, under rule B: only an edit that a handler of the field its
   a harness step's events) ends what ended in the pass: a cleared preedit with no commit shows
   the held value (caret at its end; outside any answer, so the history ends), a commit drops it
   and ends the history (Blitz patch 0060, `TextInputData::end_history`).
+- **Origin.** The caret rule after a transformed edit (a caret at the edit's distance from the
+  end; RECIPES recipe 5) is the same rule as the caret shift of `writeValue` in Joy's
+  `runtime.js`, and deciding a cleared preedit only after the current pass is the same approach
+  as Joy's `compositionend` handling. Joy is under the Apache License 2.0: see
+  `THIRD_PARTY_NOTICES.md` and `licenses/joy/README.md`.
 - **Not covered.** A window delivers several keys of one pass before their batches run: each
   batch but the last finds the text changed and leaves it, and the last one answers them all.
   `select` has no user edit on Blitz yet (DF1).
