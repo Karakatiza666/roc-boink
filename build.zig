@@ -18,6 +18,7 @@
 //!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build spec-web, spec-web-mutants-1 to -7  the specs on the web runner and its mutants (scripts/spec-web.sh)
+//!   zig build spec-web-build  what they open: the spec apps, hydrate and the web runner (.tmp/spec-web-build)
 //!   zig build spec-web-apps  the example specs of serve.mjs pages that spec-web does not list, on the apps of web-apps
 //!   zig build spec-blitz, spec-dvui    the specs on the Blitz and DVUI spec drivers (scripts/spec-driver.sh)
 //!   zig build spec-blitz-1 to -3    spec-blitz's specs in three parts, one CI step each
@@ -30,6 +31,7 @@
 //!   zig build macos-linux-spec  the specs of examples/macos/*/specs on it (scripts/spec-macos.sh)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dprebuilt-apps (the e2e-web-N parts skip the apps build: ci.sh's step apps ran),
+//! -Dprebuilt-spec-web (spec-web and the spec-web-mutants parts skip spec-web-build: ci.sh's step ran),
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
 //! -De2e-web-port=<port>, -Dversion=<v>, -Drelease-url=<url> and -Drelease-out=<dir> (zig build release),
 //! -Dtarget=<triple>, -Dmacos-optimize=<mode> and -Dmacos-test-entries (zig build macos-engine; default
@@ -46,6 +48,9 @@ pub fn build(b: *std.Build) void {
     // ci.sh builds the apps in its step `apps` once; its later steps pass this, as a rebuild
     // of the up-to-date apps takes about 190 s (every roc build runs again; CI4, CI5).
     const prebuilt_apps = b.option(bool, "prebuilt-apps", "The e2e-web-N parts do not build the apps first (zig build web-apps ran)") orelse false;
+    // ci.sh builds what the web specs open in its step spec-web-build, a job of its own; its
+    // spec-web steps pass this and only run (SPW1).
+    const prebuilt_spec_web = b.option(bool, "prebuilt-spec-web", "spec-web and spec-web-mutants-N do not run spec-web-build first (it ran; they fail when its build is missing or stale)") orelse false;
     const boink_release = b.option(bool, "boink-release", "Build the Boink examples without the render law check (no static render)") orelse false;
     const boink_flavor: []const u8 = if (boink_release) "release" else "";
 
@@ -335,17 +340,28 @@ pub fn build(b: *std.Build) void {
         // 48 since SP5g, 54 since JF2, 75 since XS1, 82 with TC4 and SA1, 96 with XS1's form fields), spec-web-mutants-1 to -7 every seventh
         // one (`--mutants 1/7` to `7/7`; five parts took 212 to 402 s on a busy machine, over the
         // 250 s a part may take; docs/BOINK_SPECS.md 6.12).
+        // spec-web-build (scripts/spec-web.sh --build) builds what they open, the apps of the
+        // specs and of the mutants' specs, hydrate and the runner, into .tmp/spec-web-build; they
+        // only run on it (SPW1: spec-web, which built its apps in its own job, reached the 600 s
+        // cap under load). They run it first unless -Dprebuilt-spec-web (ci.sh's step
+        // spec-web-build ran), and fail when its build is missing or stale.
+        const build_run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--build" });
+        build_run.has_side_effects = true;
+        build_run.step.dependOn(host_step);
+        // The template apps (tests/parity/specs/todos_flip_tpl.scm, SP4a) build with boink.
+        if (boink_step) |s| build_run.step.dependOn(s);
+        b.step("spec-web-build", "Build what the web specs and their mutants open (scripts/spec-web.sh --build): the spec apps, hydrate and the web runner").dependOn(&build_run.step);
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });
         run.has_side_effects = true;
-        run.step.dependOn(host_step);
-        // The template TodoMVC of tests/parity/specs/todos_flip_tpl.scm builds with boink (SP4a).
-        if (boink_step) |s| run.step.dependOn(s);
+        if (!prebuilt_spec_web) run.step.dependOn(&build_run.step);
         b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
         for ([_][]const u8{ "", "1", "2", "3", "4", "5", "6", "7" }) |part| {
             const mutants = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--mutants" });
             if (part.len > 0) mutants.addArg(b.fmt("{s}/7", .{part}));
             mutants.has_side_effects = true;
+            // A mutant of an app or a package builds that app on the host in the part.
             mutants.step.dependOn(host_step);
+            if (!prebuilt_spec_web) mutants.step.dependOn(&build_run.step);
             if (part.len == 0) {
                 b.step("spec-web-mutants", "Run the web spec runner's mutants (scripts/spec-web.sh --mutants): each must fail its spec's golden").dependOn(&mutants.step);
             } else {

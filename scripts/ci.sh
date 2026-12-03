@@ -43,10 +43,20 @@
 #                      the 600 s cap under load at about 20 s a test, CI5; each takes a free
 #                      port from 8788; headless Chromium; no Playwright: skip;
 #                      `roc FILE.roc` runs through a build-then-exec shim, no inotify needed)
+#   spec-web-build     zig build spec-web-build (scripts/spec-web.sh --build: what spec-web and
+#                      the spec-web-mutants parts open, built into .tmp/spec-web-build: the apps of
+#                      their specs, hydrate and the web runner; then they run with
+#                      -Dprebuilt-spec-web and build none of it). It also runs when one of them
+#                      is wanted without it (--only spec-web runs spec-web-build, then
+#                      spec-web), so the build is a job of its own and never part of a run's
+#                      600 s (SPW1: spec-web reached its cap under load before a spec ran); when
+#                      it fails, they fail without a run. Only --skip spec-web-build leaves the
+#                      build to each step. No Playwright: skip
 #   spec-web           zig build spec-web       (the .scm specs on the web runner, tests/spec/web.roc;
 #                      verdict lines equal the specs' .verdict goldens, the animation parity
 #                      specs of tests/parity/specs among them, which parity-web ran as .txt
-#                      scripts until SP4a; no Playwright: skip)
+#                      scripts until SP4a; it fails when the build of spec-web-build is missing
+#                      or stale; no Playwright: skip)
 #   spec-web-mutants-1 zig build spec-web-mutants-1 to -7 (the web runner's mutants,
 #   spec-web-mutants-2 scripts/spec-web.sh --mutants 1/7 to 7/7: each must fail its spec's golden;
 #   spec-web-mutants-3 split from spec-web, which with them came near the 600 s cap, DP0, then
@@ -283,7 +293,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps.
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
 ONLY=${ONLY/,blitz-cross,/,$CROSS_STEPS,}
@@ -585,7 +595,35 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do
 		wanted "$s" && capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "${APPS_BUILT[@]}" "$s"
 	done
-	for s in spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2; do
+	# What the web specs open, first, a job of its own: spec-web built its apps in its own job
+	# and reached the 600 s cap under load before a spec ran (SPW1). So a run of spec-web or a
+	# spec-web-mutants part without the step spec-web-build (`--only spec-web`) runs it too, and
+	# after a failed build they fail without a run. Only `--skip spec-web-build` leaves the build
+	# to each step.
+	SPEC_WEB_STEPS="spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7"
+	spec_web_build_needed() {
+		wanted spec-web-build && return 0
+		[ -z "$SKIP" ] || [ "${SKIP#*,spec-web-build,}" = "$SKIP" ] || return 1
+		for s in $SPEC_WEB_STEPS; do
+			wanted "$s" && return 0
+		done
+		return 1
+	}
+	SPEC_WEB_BUILT=()
+	SPEC_WEB_FAILED=0
+	if spec_web_build_needed; then
+		run_capped spec-web-build "$ZIG" build -Droc="$SHIM" spec-web-build
+		if [ "$code" -eq 0 ]; then SPEC_WEB_BUILT=(-Dprebuilt-spec-web); else SPEC_WEB_FAILED=1; fi
+	fi
+	for s in $SPEC_WEB_STEPS; do
+		wanted "$s" || continue
+		if [ $SPEC_WEB_FAILED -ne 0 ]; then
+			record "$s" fail 0 "not run: spec-web-build failed (log .tmp/ci/spec-web-build.log)"
+			continue
+		fi
+		capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "${SPEC_WEB_BUILT[@]}" "$s"
+	done
+	for s in spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2; do
 		wanted "$s" && capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "$s"
 	done
 	wanted l3-sets && capped l3-sets "${ported[@]}" 3 auto "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@
@@ -593,6 +631,7 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	wanted dev-web && capped dev-web "${ported[@]}" 2 auto "$FP" sh -c '"$1" build host boink && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
 else
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do skip "$s" "no Playwright (scripts/fetch-tools.sh installs it)"; done
+	skip spec-web-build "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip spec-web "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip spec-web-mutants-1 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip spec-web-mutants-2 "no Playwright (scripts/fetch-tools.sh installs it)"

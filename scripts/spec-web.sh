@@ -20,7 +20,7 @@
 # run on the same server through `web --base URL`, and three runner mutants of their checks
 # (the header value, the server nodes' identity, "lacks") are each killed by a failing spec.
 # The store steps (BOINK_SPECS 6.14, SP5j) have six runner mutants and three app mutants, each
-# killed by a spec of examples/stopwatch/specs (its app built into the site when a part needs it).
+# killed by a spec of examples/stopwatch/specs (its app in the site of --build, as every mutant spec's).
 # The ports, task failures and timeouts (BOINK_SPECS 6.15, SP5e) have a runner mutant, five
 # served mutants of the page scripts (test-ports.js, test-clock.js, runtime.js) and three app
 # mutants (examples/ports.roc, examples/search.roc). The picked files, saves, `pointer-up` and
@@ -35,9 +35,20 @@
 # guard updates the app while the numbers are on), and `expect-law` without the quiet-wait,
 # killed by tests/spec/specs/quiet.scm.
 #
-# Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant | --mutants [K/N] |
+# Usage: scripts/spec-web.sh <roc> <opt> <port> [--build | --no-mutant | --mutants [K/N] |
 #        --serve-dir DIR SPEC... | --apps SPEC...].
-# Run from the repo root after `zig build host`. --no-mutant runs the specs only (zig build
+# Run from the repo root. --build (zig build spec-web-build, ci step spec-web-build; after
+# `zig build host boink`) builds what the runs of the two lists below open, into
+# .tmp/spec-web-build/: the app of each spec of the lists and of each mutant's spec (the check
+# flavor, in its site's build/OPT), the hydrate app with its static render, and the web runner
+# (web.bin); then it writes `stamp`, the roc version, OPT and a hash of the build's inputs (the
+# files of the apps, the web host, boink, the runner and this script). The runs of the two
+# lists (no flag, --no-mutant, --mutants) build none of it: they serve that site and run that
+# runner, and fail at once when the build is missing, did not finish, or its stamp is not that
+# of the tree now (stale), so a ci job of the specs only runs specs (SPW1: spec-web, which built
+# its apps in its own job, reached the 600 s cap under load before a spec ran). A mutant still
+# builds what it changes: its runner, or its app or package (`served_mutant`), in its part.
+# --no-mutant runs the specs only (zig build
 # spec-web, ci step spec-web); --mutants runs the mutants only, on a runner checked on the
 # counter spec first (zig build spec-web-mutants); with K/N only the mutants whose number is K
 # modulo N (zig build spec-web-mutants-1 to -7, ci steps of the same names: `1/7` to `7/7`), so
@@ -55,14 +66,17 @@
 # 300`, and prints its elapsed seconds. The server takes the first free port from <port>
 # where its own process listens (a run beside this one may probe the same port). Work files:
 # .tmp/spec-web/ (.tmp/spec-web-mutants/ with --mutants, .tmp/spec-web-mutants-KofN/ with
-# K/N, each with the site it serves and its apps, so two parts can run at the same time;
-# .tmp/spec-web-NAME/ with --serve-dir, .tmp/spec-web-apps/ with --apps).
+# K/N, so two parts can run at the same time on one build: none writes a file another reads;
+# .tmp/spec-web-NAME/ with --serve-dir, .tmp/spec-web-apps/ with --apps, each of which builds
+# its own runner; .tmp/spec-web-build/ with --build, one at a time in a tree).
 # BLESS=1 writes the goldens from the web lines (scripts/spec-verdict.sh), with no mutant.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-opt=$2 port=$3 mutant=1 only_mutants=0 serve="" apps=0 part=""
+opt=$2 port=$3 mutant=1 only_mutants=0 serve="" apps=0 part="" build=0
 [ "${4:-}" = --no-mutant ] && mutant=0
+# --build goes through the mutants too, for the apps of their specs (prep=collect below).
+[ "${4:-}" = --build ] && build=1
 if [ "${4:-}" = --mutants ]; then
 	only_mutants=1
 	part=${5:-}
@@ -98,16 +112,19 @@ specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/sp
 # external one: the runner gets its URL only through --base, and the app's page holds the
 # static render (scripts/prerender.mjs, as zig build web-apps makes it).
 served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.scm examples/hydrate/specs/hydrate_header.scm examples/hydrate/specs/hydrate_lacks.scm)
-[ -n "${BLESS:-}" ] && mutant=0 only_mutants=0
+[ -n "${BLESS:-}" ] && [ $build = 0 ] && mutant=0 only_mutants=0
 work=$root/.tmp/spec-web
-# The tree serve.mjs serves: this one, but with --mutants a site of the mutant run's own under
-# its work files (the www files and examples linked, the apps built into its build/OPT), and
-# each part its own work files, so the parts (1/7 to 7/7) can run at the same time in one tree:
-# none writes a wasm or a work file another reads.
-site=$root
+# The build of --build. Its site is the tree serve.mjs serves for the runs of the two lists (the
+# www files and examples linked, the apps in its build/OPT), and its runner runs their specs.
+# Each run has its own work files, so the mutant parts (1/7 to 7/7) can run at the same time on
+# one build: none writes a file another reads. --serve-dir and --apps serve this tree and build
+# their runner into their work files.
+prebuilt=$root/.tmp/spec-web-build
+site=$prebuilt/site
+runner=$prebuilt/web.bin
+[ $build = 1 ] && work=$prebuilt
 if [ $only_mutants = 1 ]; then
 	work=$root/.tmp/spec-web-mutants${part:+-${part%/*}of${part#*/}}
-	site=$work/site
 fi
 
 # The app of a spec: its `(setup (app "PATH"))` of the html vocabulary (not a `dvui` one).
@@ -118,8 +135,11 @@ example_of() { basename "$(dirname "$(dirname "$1")")"; }
 
 # The runner's arguments before the specs (--apps: the base URL of the page specs).
 base=()
-# The apps this run built into its site's build/OPT, ` NAME ` each (need_app).
+# --build: the apps it builds (need_app), ` NAME=SOURCE ` each, and their sources and outputs
+# in order.
 built=" "
+build_srcs=()
+build_outs=()
 # --apps: the example specs of serve.mjs pages that spec-web does not run (SPEC... if given),
 # on the apps zig build web-apps put in build/OPT. A spec of examples/NAME is of a serve.mjs
 # page when its app is an html one, or its page is `/NAME/...` (serve.mjs serves NAME there,
@@ -128,6 +148,7 @@ built=" "
 # runner: `--base` is the server's URL, which an app spec opens `/NAME/` on too.
 if [ $apps = 1 ]; then
 	work=$root/.tmp/spec-web-apps
+	site=$root runner=$work/out/web.bin
 	if [ $# -gt 0 ]; then
 		specs=("$@")
 	else
@@ -153,49 +174,123 @@ if [ -n "$serve" ]; then
 	served=()
 	opt=${serve#build/}
 	work=$root/.tmp/spec-web-${opt//\//-}
+	site=$root runner=$work/out/web.bin
 fi
 rm -rf "$work"
 mkdir -p "$work/out"
-if [ "$site" != "$root" ]; then
+if [ $build = 1 ]; then
 	mkdir -p "$site/platforms/web/www" "$site/build/$opt"
 	ln -s "$root/examples" "$site/examples"
 	for f in platforms/web/www/*; do ln -s "$root/$f" "$site/$f"; done
+else
+	pw="$root/tools/playwright/node_modules/.bin"
+	[ -x "$pw/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
+	export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 fi
-pw="$root/tools/playwright/node_modules/.bin"
-[ -x "$pw/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
-export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 
-# The apps on the check host, and the dev server.
-# A spec the web runner refuses (a NAME.web.verdict) opens no page, so its app is not built.
-# With --serve-dir the apps are the other build's, which must have them; with --apps they are
-# zig build web-apps's in build/OPT, a page spec's too (build/OPT/NAME.wasm).
+# stamp: what the build of --build is made from: the roc version, OPT, and one hash of the
+# content of the files that its apps, the web host, boink and the runner are built from, and of
+# this script and the parity mutants' list, which say what it builds (git's list of the tree:
+# tracked and new files, not ignored ones; the .boink copies of the template apps are outputs).
+stamp() {
+	local inputs=(build.zig examples hostlib packages platforms/web tests/parity tests/spec zig/boink scripts/spec-web.sh scripts/spec-parity-mutants.txt scripts/roc-build-app.sh scripts/prerender.mjs)
+	echo "roc $("$roc" version 2>&1 | head -1)"
+	echo "opt $opt"
+	{
+		if [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$root" ]; then
+			git ls-files -co --exclude-standard -z -- "${inputs[@]}"
+		else
+			# A copy of the tree with no git of its own (scripts/nightly-compat.sh): every file but build outputs.
+			find "${inputs[@]}" \( -name .boink -o -name targets -o -name node_modules \) -prune -o -type f -print0
+		fi
+	} | grep -zv '/\.boink/' | sort -z | xargs -0 -r sha1sum 2>/dev/null | sha1sum | sed 's/ .*//; s/^/inputs /'
+}
+
+# need_build: the build of --build is there, finished (its stamp is written last) and made from
+# this tree as it is now; else the run fails here. It never builds: a ci job of the specs runs
+# specs only (spec-web-build is its own job before them).
+need_build() {
+	local now f
+	[ -f "$prebuilt/stamp" ] ||
+		{ echo "spec-web: no build in .tmp/spec-web-build, or it did not finish: zig build spec-web-build (zig build spec-web and spec-web-mutants-N build it first without -Dprebuilt-spec-web)" >&2; exit 1; }
+	now=$(stamp)
+	if [ "$now" != "$(cat "$prebuilt/stamp")" ]; then
+		echo "spec-web: the build in .tmp/spec-web-build is stale: the tree changed since it was built (zig build spec-web-build)" >&2
+		sed 's/^/spec-web:   built from: /' "$prebuilt/stamp" >&2
+		sed 's/^/spec-web:   the tree:   /' <<<"$now" >&2
+		exit 1
+	fi
+	for f in web.bin apps "site/build/$opt/hydrate.wasm" "site/build/$opt/hydrate.html"; do
+		[ -s "$prebuilt/$f" ] || { echo "spec-web: the build in .tmp/spec-web-build has no $f: zig build spec-web-build" >&2; exit 1; }
+	done
+}
+
+# need_app SPEC [other]: the html app of SPEC in the site's build/OPT (app_wasm, app_name).
+# --build takes it into its list (it builds the list at its end); a run fails when the build lacks
+# it. serve.mjs serves an app at /NAME/, NAME its file's name (examples/modal.roc, or
+# examples/modal/app.roc), so two apps of one name cannot both be on the site: the first in the
+# list is, the next is built beside it (other/SOURCE.wasm), which only `other` takes (a served
+# mutant, whose server serves it in its place).
+need_app() {
+	local src app on
+	app_wasm="" app_name=""
+	# A spec the web runner refuses opens no page.
+	[ -f "${1%.scm}.web.verdict" ] && return 0
+	src=$(app_of "$1")
+	[ -n "$src" ] || return 0
+	app=$(basename "${src%/app.roc}" .roc)
+	if [ $build = 1 ]; then
+		case $built in *" $app=$src "*) return 0 ;; esac
+		case $built in
+			*" $app="*) build_outs+=("$prebuilt/other/$src.wasm") ;;
+			*) build_outs+=("$site/build/$opt/$app.wasm") ;;
+		esac
+		built+=" $app=$src "
+		build_srcs+=("$src")
+		return 0
+	fi
+	app_name=$app app_wasm=$site/build/$opt/$app.wasm
+	grep -qxF "$app $src" "$prebuilt/apps" && [ -f "$app_wasm" ] && return 0
+	app_wasm=$prebuilt/other/$src.wasm
+	[ "${2:-}" = other ] && [ -f "$app_wasm" ] && return 0
+	on=$(grep "^$app " "$prebuilt/apps" | cut -d' ' -f2-)
+	if [ -n "$on" ] && [ "$on" != "$src" ]; then
+		echo "spec-web: $1 opens $src, but the site's $app.wasm is $on's: serve.mjs serves both at /$app/, so only a served mutant can serve it" >&2
+	else
+		echo "spec-web: the build in .tmp/spec-web-build has no $app.wasm (the app of $1): zig build spec-web-build" >&2
+	fi
+	return 1
+}
+
+# The apps on the check host. A spec the web runner refuses (a NAME.web.verdict) opens no page,
+# so it needs no app. With --serve-dir the apps are the other build's, which must have them; with
+# --apps they are zig build web-apps's in build/OPT, a page spec's too (build/OPT/NAME.wasm). The
+# runs of the two lists take them from the build of --build.
 if [ $apps = 1 ]; then
 	for s in "${specs[@]}"; do
 		[ -f "${s%.scm}.web.verdict" ] || [ -n "$(app_of "$s")" ] || [ -f "build/$opt/$(example_of "$s").wasm" ] ||
 			{ echo "spec-web: build/$opt has no $(example_of "$s").wasm (for $s; zig build web-apps makes it)" >&2; exit 1; }
 	done
 fi
-# With --mutants only the counter's app: each mutant builds its spec's app when its part runs it
-# (need_app), so a part builds only the apps of its own mutants.
-upfront=("${specs[@]}")
-[ $only_mutants = 1 ] && upfront=("${specs[0]}")
-for src in $(for s in "${upfront[@]}"; do [ -f "${s%.scm}.web.verdict" ] || app_of "$s"; done | sort -u); do
-	app=$(basename "${src%/app.roc}" .roc)
-	if [ -n "$serve" ]; then
-		[ -f "build/$opt/$app.wasm" ] || { echo "spec-web: $serve has no $app.wasm (for $src)" >&2; exit 1; }
-		continue
-	fi
-	if [ $apps = 1 ]; then
-		[ -f "build/$opt/$app.wasm" ] || { echo "spec-web: build/$opt has no $app.wasm (for $src; zig build web-apps makes it)" >&2; exit 1; }
-		continue
-	fi
-	# The check flavor, built here, so the gate needs only the host (zig build host).
-	scripts/roc-build-app.sh "$roc" "$opt" "$src" "$site/build/$opt/$app.wasm" || exit 1
-	built+=" $app "
-done
-if [ -z "$serve" ] && [ $apps = 0 ]; then
-	scripts/roc-build-app.sh "$roc" "$opt" examples/hydrate/app.roc "$site/build/$opt/hydrate.wasm" || exit 1
-	node scripts/prerender.mjs "$site/build/$opt/hydrate.wasm" "$site/build/$opt/hydrate.html" || exit 1
+if [ -n "$serve" ] || [ $apps = 1 ]; then
+	for src in $(for s in "${specs[@]}"; do [ -f "${s%.scm}.web.verdict" ] || app_of "$s"; done | sort -u); do
+		app=$(basename "${src%/app.roc}" .roc)
+		[ -f "build/$opt/$app.wasm" ] && continue
+		if [ -n "$serve" ]; then
+			echo "spec-web: $serve has no $app.wasm (for $src)" >&2
+		else
+			echo "spec-web: build/$opt has no $app.wasm (for $src; zig build web-apps makes it)" >&2
+		fi
+		exit 1
+	done
+else
+	# --build: the stamp of the tree before it builds (a file changed during the build makes the
+	# build stale).
+	if [ $build = 1 ]; then built_from=$(stamp); else need_build; fi
+	# With --mutants only the counter's app here: each mutant's when its part runs it.
+	upfront=("${specs[@]}")
+	[ $only_mutants = 1 ] && upfront=("${specs[0]}")
+	for s in "${upfront[@]}"; do need_app "$s" || exit 1; done
 fi
 
 # serve_on DIR FROM LOG: serve.mjs in DIR on the first free port from FROM (free-port.sh), kept
@@ -219,12 +314,6 @@ serve_on() {
 	done
 	return 1
 }
-command -v ss >/dev/null || { echo "spec-web: no ss (iproute2), which tells whose server holds a port" >&2; exit 1; }
-serve_on "$site" "$port" "$work/out/serve.log" || { echo "spec-web: the dev server did not start on a port from $port" >&2; exit 1; }
-server=$srv
-trap 'kill $server 2>/dev/null || true' EXIT
-export JOY_E2E_URL=http://127.0.0.1:$srv_port
-[ $apps = 0 ] || base=(--base "$JOY_E2E_URL")
 
 # Build a web runner from tests/spec/ (or a copy of it at the same depth) into OUT.bin.
 web_build() {
@@ -241,61 +330,72 @@ part() { awk -v h="$1" '$0 == h { on = 1 } on { print } on && /^(passed |failed 
 # The `test` line of a spec: `test "NAME"` from its `(test "NAME"` (a name with no escapes).
 head_of() { grep -m1 -o '(test "[^"]*"' "$1" | sed 's/^(//'; }
 
-# With --mutants, only the counter spec: the runner the served mutants use, and the counter's
-# lines for the mutant golden.
-if [ $only_mutants = 1 ]; then
-	specs=("${specs[0]}")
-	served=()
-fi
-# The specs on one runner, CHUNK at most to a call (each `timeout 300`), the lines of the calls
-# one after the other in out/web.
-web_build tests/spec "$work/out/web" || { echo "spec-web: the web runner did not build" >&2; exit 1; }
-: >"$work/out/web"
-: >"$work/out/web.err"
-for ((i = 0; i < ${#specs[@]}; i += chunk)); do
-	timeout 300 "$work/out/web.bin" "${base[@]}" "${specs[@]:i:chunk}" >>"$work/out/web" 2>>"$work/out/web.err"
+# The runs: the dev server on the site, then the specs. --build runs nothing.
+if [ $build = 0 ]; then
+	command -v ss >/dev/null || { echo "spec-web: no ss (iproute2), which tells whose server holds a port" >&2; exit 1; }
+	serve_on "$site" "$port" "$work/out/serve.log" || { echo "spec-web: the dev server did not start on a port from $port" >&2; exit 1; }
+	server=$srv
+	trap 'kill $server 2>/dev/null || true' EXIT
+	export JOY_E2E_URL=http://127.0.0.1:$srv_port
+	[ $apps = 0 ] || base=(--base "$JOY_E2E_URL")
+
+	# With --mutants, only the counter spec: the runner the served mutants use, and the counter's
+	# lines for the mutant golden.
+	if [ $only_mutants = 1 ]; then
+		specs=("${specs[0]}")
+		served=()
+	fi
+	# The specs on one runner, CHUNK at most to a call (each `timeout 300`), the lines of the calls
+	# one after the other in out/web.
+	# --serve-dir and --apps: their own runner (the runs of the two lists take the build's).
+	[ "$runner" = "$prebuilt/web.bin" ] || web_build tests/spec "$work/out/web" || { echo "spec-web: the web runner did not build" >&2; exit 1; }
+	: >"$work/out/web"
+	: >"$work/out/web.err"
+	for ((i = 0; i < ${#specs[@]}; i += chunk)); do
+		timeout 300 "$runner" "${base[@]}" "${specs[@]:i:chunk}" >>"$work/out/web" 2>>"$work/out/web.err"
+		rc=$?
+		[ $rc -le 1 ] || { cat "$work/out/web.err" "$work/out/web" >&2 2>/dev/null; echo "spec-web: the web runner did not run specs $((i + 1)) to $((i + chunk)) (exit $rc)" >&2; exit 1; }
+	done
+	bad=0
+	for s in "${specs[@]}"; do
+		name=$(basename "$s" .scm)
+		# The web runner prints the specs one after the other; each starts with its `test` line.
+		part "$(head_of "$s")" "$work/out/web" >"$work/out/$name.web"
+		# A spec that does not parse prints its `error` line with no `test` line (SP4a: a blessed
+		# golden came out empty): no lines is a failure here, never a golden.
+		if [ ! -s "$work/out/$name.web" ]; then
+			echo "spec-web: $s: no lines of its own from the web runner (does it parse? see $work/out/web)" >&2
+			bad=1
+		elif scripts/spec-verdict.sh web "$s" "$work/out/$name.web"; then
+			echo "spec-web: $s ok ($(tail -1 "$work/out/$name.web"))"
+		else
+			bad=1
+		fi
+	done
+	# The served specs, on the same runner, with the base URL as an argument only (the
+	# environment's points nowhere): each spec's lines against its golden.
+	[ ${#served[@]} = 0 ] || JOY_E2E_URL=http://127.0.0.1:9 timeout 120 "$runner" --base "$JOY_E2E_URL" "${served[@]}" >"$work/out/served" 2>"$work/out/served.err"
 	rc=$?
-	[ $rc -le 1 ] || { cat "$work/out/web.err" "$work/out/web" >&2 2>/dev/null; echo "spec-web: the web runner did not run specs $((i + 1)) to $((i + chunk)) (exit $rc)" >&2; exit 1; }
-done
-bad=0
-for s in "${specs[@]}"; do
-	name=$(basename "$s" .scm)
-	# The web runner prints the specs one after the other; each starts with its `test` line.
-	part "$(head_of "$s")" "$work/out/web" >"$work/out/$name.web"
-	# A spec that does not parse prints its `error` line with no `test` line (SP4a: a blessed
-	# golden came out empty): no lines is a failure here, never a golden.
-	if [ ! -s "$work/out/$name.web" ]; then
-		echo "spec-web: $s: no lines of its own from the web runner (does it parse? see $work/out/web)" >&2
-		bad=1
-	elif scripts/spec-verdict.sh web "$s" "$work/out/$name.web"; then
-		echo "spec-web: $s ok ($(tail -1 "$work/out/$name.web"))"
-	else
-		bad=1
-	fi
-done
-# The served specs, on the runner built above, with the base URL as an argument only (the
-# environment's points nowhere): each spec's lines against its golden.
-[ ${#served[@]} = 0 ] || JOY_E2E_URL=http://127.0.0.1:9 timeout 120 "$work/out/web.bin" --base "$JOY_E2E_URL" "${served[@]}" >"$work/out/served" 2>"$work/out/served.err"
-rc=$?
-[ $rc -le 1 ] || { cat "$work/out/served.err" "$work/out/served" >&2; echo "spec-web: the web runner did not run the served specs (exit $rc)" >&2; exit 1; }
-for s in "${served[@]}"; do
-	name=$(basename "$s" .scm)
-	part "$(head_of "$s")" "$work/out/served" >"$work/out/$name.web"
-	if scripts/spec-verdict.sh web "$s" "$work/out/$name.web"; then
-		echo "spec-web: $s ok ($(tail -1 "$work/out/$name.web"))"
-	else
+	[ $rc -le 1 ] || { cat "$work/out/served.err" "$work/out/served" >&2; echo "spec-web: the web runner did not run the served specs (exit $rc)" >&2; exit 1; }
+	for s in "${served[@]}"; do
+		name=$(basename "$s" .scm)
+		part "$(head_of "$s")" "$work/out/served" >"$work/out/$name.web"
+		if scripts/spec-verdict.sh web "$s" "$work/out/$name.web"; then
+			echo "spec-web: $s ok ($(tail -1 "$work/out/$name.web"))"
+		else
+			bad=1
+		fi
+	done
+	# The counts of the checkpoints (BOINK_SPECS 17.5): the react lines of the specs this run ran
+	# against their records. Not with --serve-dir, whose apps are another build's (the records hold
+	# the check host's counts), nor with --mutants (it runs only the counter spec).
+	if [ -z "$serve" ] && [ $only_mutants = 0 ] && ! scripts/react.sh check --runner web --out "$work" "${specs[@]}" "${served[@]}"; then
+		echo "spec-web: the counts differ from the records (scripts/react.sh check)" >&2
 		bad=1
 	fi
-done
-# The counts of the checkpoints (BOINK_SPECS 17.5): the react lines of the specs this run ran
-# against their records. Not with --serve-dir, whose apps are another build's (the records hold
-# the check host's counts), nor with --mutants (it runs only the counter spec).
-if [ -z "$serve" ] && [ $only_mutants = 0 ] && ! scripts/react.sh check --runner web --out "$work" "${specs[@]}" "${served[@]}"; then
-	echo "spec-web: the counts differ from the records (scripts/react.sh check)" >&2
-	bad=1
+	# Exit 1 is a failed or refused spec, which its golden may expect.
+	[ $bad = 0 ] || { echo "spec-web: FAIL ($SECONDS s)" >&2; exit 1; }
 fi
-# Exit 1 is a failed or refused spec, which its golden may expect.
-[ $bad = 0 ] || { echo "spec-web: FAIL ($SECONDS s)" >&2; exit 1; }
 
 # --mutants K/N: the mutants below are numbered from 1 in their order, and this run takes those
 # whose number is K modulo N (all of them without K/N). pick: the next number, and whether this
@@ -307,34 +407,22 @@ pick() {
 	ran=$((ran + 1))
 }
 
-# need_app SPEC: the html app of SPEC in the site's build/OPT, built once in this run when the
-# loop above did not build it (with --mutants, or a spec outside the two lists, such as
-# examples/stopwatch's, whose wasm spec-web-apps takes from zig build web-apps).
-need_app() {
-	local src app
-	# A spec the web runner refuses opens no page.
-	[ -f "${1%.scm}.web.verdict" ] && return 0
-	src=$(app_of "$1")
-	[ -n "$src" ] || return 0
-	app=$(basename "${src%/app.roc}" .roc)
-	case $built in *" $app "*) return 0 ;; esac
-	scripts/roc-build-app.sh "$roc" "$opt" "$src" "$site/build/$opt/$app.wasm" >"$work/out/app-$app.build" 2>&1 ||
-		{ cat "$work/out/app-$app.build" >&2; echo "spec-web: the app $src did not build" >&2; return 1; }
-	built+=" $app "
-}
-
 # The mutants: a copy of the web runner (tests/spec/ and packages/spec/) with one change must
 # fail the compare of one spec. mutant NAME FILE OLD NEW SPEC KEY: NAME for the messages, OLD to
 # NEW in FILE (once; tests/spec/web.roc or packages/spec/Step.roc), KEY names the work files.
 # The runner mutants run in two passes (runner_mutants below): with prep=1 each mutant's copy
 # is made and its runner built in the background, BUILDS (default 3) at a time, as a runner
 # build (about 30 s, one roc build) is most of a mutant's time; with prep=0 each runs its spec.
+# With prep=collect (--build) a mutant and a served mutant only take their spec's app into the
+# build's list: what a mutant changes (its runner, its app, its package) is built in the part
+# that runs it.
 builds=${BUILDS:-3}
 [[ $builds =~ ^[1-9][0-9]*$ ]] || { echo "spec-web: BUILDS takes a number of builds, got '$builds'" >&2; exit 2; }
 prep=0
 builders=()
 mutant() {
 	local what=$1 file=$2 old=$3 new=$4 spec=$5 key=$6 name m=$work/mutant-$6 out=$work/out/mutant-$6
+	[ $prep != collect ] || { need_app "$spec"; return; }
 	pick || return 0
 	if [ $prep = 0 ]; then
 		run_mutant "$what" "$spec" "$key"
@@ -492,16 +580,21 @@ EOF
 		# the claimed each-keys line.
 		mutant 'the checkpoint reads the claimed lines' tests/spec/web.roc 'const c = window.__specClaim ?? { promises: 0, law: false }; return (' 'const c = { promises: 0, law: false }; return (' examples/promises/specs/keys.scm react-claims
 	}
-	# The runners of this run's runner mutants, built at the same time, then each mutant's run.
-	prep=1
-	runner_mutants
-	[ ${#builders[@]} = 0 ] || wait "${builders[@]}"
-	prep=0 taken=0 ran=0
-	runner_mutants
+	if [ $build = 1 ]; then
+		prep=collect
+		runner_mutants
+	else
+		# The runners of this run's runner mutants, built at the same time, then each mutant's run.
+		prep=1
+		runner_mutants
+		[ ${#builders[@]} = 0 ] || wait "${builders[@]}"
+		prep=0 taken=0 ran=0
+		runner_mutants
+	fi
 	# The runner mutants come first, then the mutants that build no runner, so the parts (every
 	# Nth mutant) get the runner builds alike.
 	# A changed golden line: the counter's web lines against its golden with line 2 changed.
-	if pick; then
+	if [ $build = 0 ] && pick; then
 		sed '2s/$/ (mutant)/' "${specs[0]%.scm}.verdict" >"$work/out/mutant.verdict"
 		if scripts/spec-verdict.sh web "${specs[0]}" "$work/out/counter.web" "$work/out/mutant.verdict" 2>/dev/null; then
 			echo "spec-web: the mutant (a changed golden line) was not killed" >&2
@@ -510,13 +603,14 @@ EOF
 		echo "spec-web: mutant (a changed golden line of ${specs[0]}) killed"
 	fi
 
-	# served_mutant WHAT SPEC CHECK FILE OLD NEW: the runner built above, on a second server
+	# served_mutant WHAT SPEC CHECK FILE OLD NEW: the runner of the specs, on a second server
 	# whose tree links the real one's files but FILE with OLD made NEW (once): a file of
 	# platforms/web/www (test-clock.js, test-ports.js, runtime.js), or the spec's app (built to
 	# its wasm), must fail SPEC first at a CHECK step, or with CHECK `error:TEXT` with an
 	# `error` line that has TEXT (a spec the runner refuses before its steps).
 	served_mutant() {
-		local what=$1 spec=$2 check=$3 file=$4 old=$5 new=$6 name m port2 srv srv_port rc
+		local what=$1 spec=$2 check=$3 file=$4 old=$5 new=$6 name m port2 srv srv_port rc own="" own_name=""
+		[ $prep != collect ] || { need_app "$spec"; return; }
 		pick || return 0
 		name=$(basename "$spec" .scm)
 		m=$work/served-$name
@@ -529,7 +623,8 @@ EOF
 		case $file in
 			platforms/web/www/*)
 				dst=$m/$file
-				need_app "$spec" || exit 1
+				need_app "$spec" other || exit 1
+				own=$app_wasm own_name=$app_name
 				;;
 			packages/*)
 				# The spec's app (one file) with the mutant package: copies, as roc follows a link to the real tree.
@@ -550,6 +645,8 @@ EOF
 				;;
 		esac
 		for f in "$site/build/$opt"/*; do ln -s "$f" "$m/build/$opt/${f##*/}"; done
+		# The spec's own app where another of its name is on the site (need_app).
+		[ -z "$own" ] || ln -sfn "$own" "$m/build/$opt/$own_name.wasm"
 		rm -f "$dst"
 		python3 -I - "$file" "$dst" "$old" "$new" <<-'PY' || exit 1
 			import sys
@@ -573,7 +670,7 @@ EOF
 		fi
 		serve_on "$m" $((${JOY_E2E_URL##*:} + 1)) "$work/out/served-$name.log" || { echo "spec-web: the mutant server ($what) did not start" >&2; exit 1; }
 		port2=$srv_port
-		JOY_E2E_URL="http://127.0.0.1:$port2" timeout 120 "$work/out/web.bin" "$spec" >"$work/out/$name.served" 2>"$work/out/$name.served.err"
+		JOY_E2E_URL="http://127.0.0.1:$port2" timeout 120 "$runner" "$spec" >"$work/out/$name.served" 2>"$work/out/$name.served.err"
 		rc=$?
 		kill $srv 2>/dev/null
 		wait $srv 2>/dev/null
@@ -705,6 +802,49 @@ EOF
 	# TC4: close_modal! that closes only a dialog that still has `open`: the update removed it
 	# first, so the dialog stays modal, the page inert, and the second click on #open times out.
 	served_mutant 'close_modal! keeps the open guard' examples/modal/specs/modal.scm 'click css "#open"' platforms/web/www/runtime.js "d.open ||= d.matches(':modal')" 'd.open'
+fi
+
+# --build: the apps of the list (the specs' apps, then those of the mutants' specs), the hydrate
+# app with its static render and the web runner, BUILDS at a time (one roc build each: most of
+# the job), each with its log in the build's out/; then the stamp, last, so a build that did not
+# finish has none.
+if [ $build = 1 ]; then
+	# one NAME CMD...: CMD in the background, at most BUILDS at a time (wait -n: the next one ends);
+	# out/NAME.ok when it passed.
+	running=0
+	one() {
+		local name=$1
+		shift
+		[ $running -lt "$builds" ] || { wait -n; running=$((running - 1)); }
+		{ "$@" >"$work/out/$name.build" 2>&1 && : >"$work/out/$name.ok"; } &
+		running=$((running + 1))
+	}
+	names=(runner hydrate)
+	one runner web_build tests/spec "$work/web"
+	one hydrate sh -c 'scripts/roc-build-app.sh "$1" "$2" examples/hydrate/app.roc "$3/hydrate.wasm" && node scripts/prerender.mjs "$3/hydrate.wasm" "$3/hydrate.html"' hydrate "$roc" "$opt" "$site/build/$opt"
+	for i in "${!build_srcs[@]}"; do
+		src=${build_srcs[i]} out=${build_outs[i]}
+		names+=("app-${src//\//_}")
+		mkdir -p "$(dirname "$out")"
+		one "app-${src//\//_}" scripts/roc-build-app.sh "$roc" "$opt" "$src" "$out"
+	done
+	wait
+	bad=0
+	for f in "${names[@]}"; do
+		[ -f "$work/out/$f.ok" ] && continue
+		cat "$work/out/$f.build" >&2
+		echo "spec-web: $f did not build (log .tmp/spec-web-build/out/$f.build)" >&2
+		bad=1
+	done
+	[ $bad = 0 ] || { echo "spec-web: the build FAILED ($SECONDS s)" >&2; exit 1; }
+	# The apps on the site, `NAME SOURCE` each (need_app).
+	for i in "${!build_srcs[@]}"; do
+		out=${build_outs[i]}
+		[ "${out#"$site"/}" = "$out" ] || echo "$(basename "$out" .wasm) ${build_srcs[i]}"
+	done >"$work/apps"
+	printf '%s\n' "$built_from" >"$work/stamp"
+	echo "spec-web: built ${#build_srcs[@]} apps, hydrate and the web runner into .tmp/spec-web-build ($SECONDS s)"
+	exit 0
 fi
 [ $mutant = 1 ] && echo "spec-web: $ran of the $taken mutants run${part:+ (part $part)}, each killed"
 echo "spec-web: ok ($SECONDS s)"
