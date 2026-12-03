@@ -120,7 +120,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | ci step `blitz-dev-window` (76 to 115 s; the peak with a rebuild of a host flavor, 1.2 to 1.7 GiB warm) | 2.0 GiB | medium |
 | ci step `blitz-a11y` (52 to 71 s) | 1.2 GiB | medium |
 | ci step `blitz-wayland` (33 to 38 s) | 570 to 583 MiB | medium |
-| ci step `blitz-window-wayland` (76 to 108 s) | 666 to 812 MiB | medium |
+| ci step `blitz-window-wayland` (108 to 109 s) | 666 to 815 MiB | medium |
 | ci step `blitz-windows-wayland` (8 s) | 495 to 903 MiB | medium |
 | ci step `blitz-dev-window-wayland` (74 s) | 1.3 GiB | medium |
 | `zig build dvui-test-engine` | 4.5 GiB | heavy |
