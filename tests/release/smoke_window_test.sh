@@ -54,13 +54,11 @@ bad() { say "FAIL: $*"; fails=$((fails + 1)); }
 
 # 1. On the hidden display.
 code=0
-timeout 120 env "${fake[@]}" scripts/package-blitz.sh window-check "$wrap" > "$work/pass.out" 2>&1 || code=$?
+timeout 120 env -u HIDDEN_DISPLAY -u RELEASE_GATE "${fake[@]}" scripts/package-blitz.sh window-check "$wrap" > "$work/pass.out" 2>&1 || code=$?
 sed 's/^/[smoke-window-test]   /' "$work/pass.out" | grep -F '[release-smoke]'
 line=$(grep -m1 '^\[release-smoke\] windows: three OS windows opened, idle, closed on a hidden display (Xvfb :[0-9]*' "$work/pass.out")
-if [ $code -ne 0 ] || [ -z "$line" ]; then
-	bad "the window check did not pass on the hidden display (exit $code; log $work/pass.out)"
-	tail -n 12 "$work/pass.out"
-elif [ ! -f "$work/windows.env" ]; then
+hidden=
+if [ ! -f "$work/windows.env" ]; then
 	bad "the windows example did not run"
 else
 	hidden=$(grep -zo '^DISPLAY=.*' "$work/windows.env" | tr -d '\0')
@@ -69,8 +67,12 @@ else
 	done
 	if grep -zq '^WAYLAND_DISPLAY=' "$work/windows.env"; then bad "the windows example got a WAYLAND_DISPLAY on an X display"; fi
 	case $hidden in DISPLAY=:[0-9]*) ;; *) bad "the windows example had no hidden display (${hidden:-no DISPLAY})" ;; esac
-	[ $fails -ne 0 ] || say "ok: the window check passed on the hidden display ($hidden), with none of the caller's DISPLAY, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, XAUTHORITY"
 fi
+if [ $code -ne 0 ] || [ -z "$line" ]; then
+	bad "the window check did not pass on the hidden display (exit $code; log $work/pass.out)"
+	tail -n 12 "$work/pass.out"
+fi
+[ $fails -ne 0 ] || say "ok: the window check passed on the hidden display ($hidden), with none of the caller's DISPLAY, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, XAUTHORITY"
 
 # 2. and 3. No hidden display: a stand-in for scripts/hidden-display.sh that skips as it does.
 stand_in=$work/no-hidden-display
