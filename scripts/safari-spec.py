@@ -68,16 +68,13 @@ QUIET_MS = 10_000
 MOUNT_MS = 30_000
 # The WebDriver script timeout (ms): above MOUNT_MS, so the page's own limit is the one that ends a wait.
 SCRIPT_TIMEOUT_MS = MOUNT_MS + 15_000
-# tests/spec/web.roc `open!`: the wait for the mount, with what is pending named. The same script.
-MOUNT_JS = (
-    "const q = window.testQuiet; if (!q) return 'the page has no quiet hook (tests/spec/quiet.js)'; "
-    "const t0 = performance.now(); for (;;) { const loaded = document.readyState === 'complete'; "
-    "if (loaded && window.app?.stats) return ''; "
-    "const left = Object.entries(q.pending()).filter(([, v]) => v > 0).map(([k, v]) => k + ' ' + v); "
-    "if (!loaded) left.unshift('the document ' + document.readyState); "
-    "if (left.length === 0) return 'the app did not mount: the page loaded, and nothing is pending'; "
-    "if (performance.now() - t0 >= %d) return 'the app did not mount in ' + (%d / 1000) + ' s; pending: ' + left.join(', '); "
-    "await q.pause(10) }" % (MOUNT_MS, MOUNT_MS)
+# tests/spec/web.roc `open!`: the wait for the mount, with what is pending named. The loop is in
+# Python (MOUNT_POLL_S), the read a sync script: an async script leaves the driver's own timer
+# (its script timeout) behind in the page, and testQuiet counts it (see QUIET_READ_JS).
+MOUNT_POLL_S = 0.02
+MOUNT_READ_JS = (
+    "const q = window.testQuiet; if (!q) return null; "
+    "return JSON.stringify({state: document.readyState, mounted: !!window.app?.stats, pending: q.pending()})"
 )
 # The quiet-wait of tests/spec/web.roc `quiet!`, read from Python: SafariDriver runs an async
 # script with a timer of the page (its script timeout), which testQuiet counts ("timers 1"), so
@@ -186,7 +183,11 @@ class Runner:
         self.errors = 0
 
     def sync(self):
-        self.d.async_js("return window.testClock ? (testClock.sync(), await testClock.settle(), '') : ''")
+        # The settle is an async script, which leaves the driver's timer in the page (not counted
+        # on a test-clock page: the clock holds timeouts above 0 ms). So only a page with the
+        # clock gets one; a sync script asks.
+        if self.d.sync_js("return !!window.testClock"):
+            self.d.async_js("testClock.sync(); await testClock.settle(); return ''")
 
     def quiet(self):
         """testQuiet.wait, with the loop in Python: '' once all but intervals and frames are 0,
@@ -311,6 +312,29 @@ class Runner:
             raise Fail("not implemented in safari-spec.py: %s" % verb)
 
 
+def mount_wait(d):
+    """tests/spec/web.roc `open!`: '' once the document is loaded and the app has stats; at once
+    'the app did not mount: ...' when it loaded with nothing pending; at MOUNT_MS of real time
+    'the app did not mount in N s; pending: ...'."""
+    t0 = time.monotonic()
+    while True:
+        raw = d.sync_js(MOUNT_READ_JS)
+        if not raw:
+            return "the page has no quiet hook (tests/spec/quiet.js)"
+        r = json.loads(raw)
+        loaded = r["state"] == "complete"
+        if loaded and r["mounted"]:
+            return ""
+        left = ["%s %d" % kv for kv in r["pending"].items() if kv[1] > 0]
+        if not loaded:
+            left.insert(0, "the document " + r["state"])
+        if not left:
+            return "the app did not mount: the page loaded, and nothing is pending"
+        if time.monotonic() - t0 >= MOUNT_MS / 1000.0:
+            return "the app did not mount in %g s; pending: %s" % (MOUNT_MS / 1000.0, ", ".join(left))
+        time.sleep(MOUNT_POLL_S)
+
+
 def run_spec(d, base, lines_file, page, out):
     lines = [l.rstrip("\n") for l in open(lines_file, encoding="utf-8") if l.strip()]
     # The emitter writes the setup (app, page, hosts) between the test line and the steps.
@@ -321,7 +345,7 @@ def run_spec(d, base, lines_file, page, out):
     failed = 0
     try:
         d.s("POST", "/url", {"url": base + page + ("&" if "?" in page else "?") + "quiet"})
-        why = d.async_js(MOUNT_JS)
+        why = mount_wait(d)
         if why:
             raise Fail(why)
     except Fail as e:
