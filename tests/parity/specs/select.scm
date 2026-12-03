@@ -2,14 +2,13 @@
 ; and Blitz runners with the same lines (Blitz patch 0065 and the host's list, select.rs).
 ; `select-option` chooses by value or by label (Blitz: through the list, a click on the box,
 ; then on the row; the web: the step's script, which moves no focus). The closed select's keys
-; move past disabled options and group labels (Page Up and Down three rows), letters search the
-; labels; Space, Alt+ArrowDown and Alt+ArrowUp open the list (F4 too: blitz-tests
-; `select_element`; the web runner has no F4), whose arrows move the active row and Enter
-; chooses it.
-; Escape and a press outside close it with no change when the keys moved nothing; after a move
-; they choose the row the keys moved to, as Chromium does. Each change an `input`, then a
-; `change`. A value no option has selects nothing (the value is ""). Each opening of the list
-; is followed by a closed-select key whose change shows the list closed.
+; move past disabled options and group labels (Page Up and Down three rows), a letter goes to
+; the next option whose label starts with it; Space, Alt+ArrowDown and Alt+ArrowUp open the
+; list (F4 too: blitz-tests `select_element`; the web runner has no F4), whose arrows move the
+; active row and Enter chooses it. Escape and a press outside close it with no change when the
+; keys moved nothing; after a move they choose the row the keys moved to, as Chromium does. Each
+; change an `input`, then a `change`. A value no option has selects nothing (the value is "").
+; Each opening of the list is followed by a closed-select key whose change shows the list closed.
 (test "DF1 select elements"
   (setup
     (app "tests/parity/select/app.roc")
@@ -40,11 +39,16 @@
     (expect-text (css "#fruitm") "cr")
     (press "ArrowUp")
     (expect-text (css "#fruitm") "c")
-    ; Typeahead: a word.
+    ; Typeahead, one letter: the next option that starts with it, and again the one after
+    ; (the same whether the second key comes within a second, as the same letter again, or
+    ; later, as a new search: no step depends on the time between two keys). A word ("cr")
+    ; needs its letters within a second: blitz-tests `select_element`, on its own clock.
     (press "Home")
     (press "c")
-    (press "r")
+    (expect-text (css "#fruitm") "c")
+    (press "c")
     (expect-text (css "#fruitm") "cr")
+    ; A second after the last letter the search ends, so Space opens the list.
     (wait 1100)
     ; The list by keys: Space opens it, the arrows move, Enter chooses.
     (press "Space")
