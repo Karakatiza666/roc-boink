@@ -1,0 +1,7 @@
+test "a2-refused-end"
+ok 1 host "type" "#no" "ab"
+ok 2 host "type" "#no" "x"
+ok 3 expect-value css "#no" "ab"
+ok 4 expect-text css "#m" "ab||||||||||"
+ok 5 expect-law
+passed 5 of 5

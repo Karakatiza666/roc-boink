@@ -1,0 +1,9 @@
+test "c5-caret-refused-selection-middle"
+ok 1 host "type" "#no" "abcd"
+ok 2 press focused "Home"
+ok 3 press focused "Shift+ArrowRight"
+ok 4 press focused "Shift+ArrowRight"
+ok 5 host "type" "#no" "x"
+ok 6 expect-value css "#no" "abcd"
+ok 7 host "expect" "selection" "#no" "0" "2"
+passed 7 of 7

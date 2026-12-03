@@ -1,0 +1,6 @@
+test "k5-accepted-click-own-handler"
+ok 1 click css "#b2"
+ok 2 expect-checked css "#b2" true
+ok 3 host "expect" "model-has" "b2: True"
+ok 4 expect-law
+passed 4 of 4

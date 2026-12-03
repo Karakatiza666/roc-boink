@@ -1,0 +1,12 @@
+test "i9-write-while-composing-canceled-over-a-selection"
+ok 1 host "type" "#no" "ab"
+ok 2 press focused "Shift+ArrowLeft"
+ok 3 ime preedit "日" 3
+ok 4 press focused "F2"
+ok 5 ime preedit "" 0
+ok 6 expect-value css "#no" "a"
+ok 7 host "expect" "selection" "#no" "1" "1"
+ok 8 press focused "Control+z"
+ok 9 expect-value css "#no" "ab"
+ok 10 host "expect" "selection" "#no" "1" "2"
+passed 10 of 10

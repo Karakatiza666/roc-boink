@@ -1,0 +1,9 @@
+test "a7-transformed"
+ok 1 host "type" "#up" "abc"
+ok 2 expect-value css "#up" "ABC"
+ok 3 press focused "ArrowLeft"
+ok 4 host "type" "#up" "x"
+ok 5 expect-value css "#up" "ABXC"
+ok 6 host "expect" "selection" "#up" "3" "3"
+ok 7 expect-law
+passed 7 of 7

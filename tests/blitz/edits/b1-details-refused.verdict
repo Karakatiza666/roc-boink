@@ -1,0 +1,6 @@
+test "b1-details-refused"
+ok 1 focus css "#no"
+ok 2 click css "#sum"
+ok 3 expect-no-attr css "#det" "open"
+ok 4 expect-law
+passed 4 of 4

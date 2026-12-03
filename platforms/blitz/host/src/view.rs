@@ -148,6 +148,10 @@ pub fn flush() {
     }
     APPLY_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     for op in &ops {
+        // A HOLE writes nothing: not an op of the dumps or the step lines' counts.
+        if matches!(op, Op::Hole { .. }) {
+            continue;
+        }
         if v.print_ops {
             v.op_lines.push(format!("  {op}"));
         }

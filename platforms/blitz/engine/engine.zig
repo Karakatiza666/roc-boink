@@ -257,6 +257,11 @@ const Native = struct {
             else => emit(ops.BOOL, .{ node, @intFromBool(flag), 0, 0 }, bstr(h.name.asSlice()), .{}),
         }
     }
+    /// A mount skipped the write of a false boolean hole (`mount_writes_false`): a HOLE op,
+    /// which writes nothing.
+    pub fn falseHole(node: u32, h: *const E.Hole) void {
+        emit(ops.HOLE, .{ node, 0, 0, 0 }, bstr(h.name.asSlice()), .{});
+    }
     pub fn writeStyle(i: u32, ref: u32, value: *const std.ArrayList(u8)) void {
         emit(ops.ATTR, .{ E.blk(i).base + ref, 0, 0, 0 }, bstr("style"), bstr(value.items));
     }

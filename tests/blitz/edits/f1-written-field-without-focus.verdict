@@ -1,0 +1,8 @@
+test "f1-written-field-without-focus"
+ok 1 host "type" "#a" "q"
+ok 2 host "type" "#pair" "x"
+ok 3 expect-value css "#pair" ""
+ok 4 expect-value css "#a" "PAIR"
+ok 5 expect-focused css "#pair"
+ok 6 expect-law
+passed 6 of 6

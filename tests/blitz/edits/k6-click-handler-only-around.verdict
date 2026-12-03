@@ -1,0 +1,6 @@
+test "k6-click-handler-only-around"
+ok 1 click css "#b3"
+ok 2 expect-checked css "#b3" true
+ok 3 host "expect" "model-has" "b3: False"
+ok 4 expect-text css "#n" "r1|1"
+passed 4 of 4

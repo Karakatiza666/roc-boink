@@ -1,0 +1,8 @@
+test "a9-refused-again"
+ok 1 host "type" "#no" "ab"
+ok 2 host "type" "#no" "xx"
+ok 3 expect-value css "#no" "ab"
+ok 4 host "type" "#no" "c"
+ok 5 expect-value css "#no" "abc"
+ok 6 expect-law
+passed 6 of 6

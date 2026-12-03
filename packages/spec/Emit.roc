@@ -223,6 +223,7 @@ Emit := [].{
 							At(k) => ["preedit", q(text), k.to_str()]
 						}
 					Commit(t) => ["commit", q(t)]
+					ClearCommit(t) => ["clear-commit", q(t)]
 				}
 			Wheel(l, dy) => [Emit.loc(l), dy.to_str()]
 			Slide(l, v) => [Emit.loc(l), Emit.dec(v)]

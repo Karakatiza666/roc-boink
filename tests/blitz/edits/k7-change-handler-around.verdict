@@ -1,0 +1,7 @@
+test "k7-change-handler-around"
+ok 1 focus css "#no"
+ok 2 press focused "F8"
+ok 3 click css "#b4"
+ok 4 expect-checked css "#b4" true
+ok 5 expect-law
+passed 5 of 5

@@ -22,7 +22,9 @@
 //! - Options: `output` (compile.Output), `gates` (the gate engine; false compiles a gate
 //!   as its child), `debug` (the debug check is compiled in), `check_default` (`CHECK`
 //!   at start), `style_groups` (the style holes of an element are one `style` write),
-//!   `mount_writes_false` (a mount writes a false boolean hole), `empty_str` (`.tree`
+//!   `mount_writes_false` (a mount writes a false boolean hole; a host without it may have
+//!   `falseHole(node, hole)`, called instead of that write: the Blitz host learns that the
+//!   element has the hole, whose model value is false), `empty_str` (`.tree`
 //!   only: a stub string), `hint_shape`, `hint_gate` (the words of the broken-promise
 //!   lines).
 //! - Output, by block index `i` (a block's nodes are `blk(i).base + ref`; the host reads
@@ -1104,6 +1106,8 @@ pub fn Engine(comptime H: type) type {
                 if (v != cell.flag or (force and (H.mount_writes_false or v))) {
                     cell.flag = v;
                     writeHole(i, h, "", v);
+                } else if (@hasDecl(H, "falseHole") and force) {
+                    H.falseHole(blk(i).base + h.ref, h);
                 }
                 return;
             }

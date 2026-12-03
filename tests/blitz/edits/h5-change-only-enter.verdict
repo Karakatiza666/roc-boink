@@ -1,0 +1,6 @@
+test "h5-change-only-enter"
+ok 1 host "type" "#late" "ax"
+ok 2 press focused "Enter"
+ok 3 expect-value css "#late" ""
+ok 4 expect-law
+passed 4 of 4

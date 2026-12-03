@@ -81,8 +81,14 @@ pub fn enter_spec_mode() {
 /// `save-unrecorded` (82 records nothing), `digest-sha1` (81's SHA-256 is SHA-1),
 /// `files-unshown` (a file input does not show its files), `textarea-from-content` (a bound
 /// textarea's editor is made from the text in it); the answer mark of `ui::run` (UR1):
-/// `undo-keydown-answers`, `undo-no-end`, `undo-no-begin`; `details-open-compared` (the render law
-/// compares a `details`' `open`, KB1).
+/// `undo-keydown-answers`, `undo-no-end`, `undo-no-begin`; what a field shows after an
+/// edit (JF1d, `fields.rs`): `bool-hole-no-ref` (the engine's HOLE ops are dropped),
+/// `refused-caret-at-offset` (a refused edit leaves the caret at its offset in the edited
+/// text), `refused-delete-selection-lost` (no selection from before the key after a forward
+/// delete or a replaced selection), `held-shows-at-clear` (a held value shows at a cleared
+/// preedit, before the commit), `no-refused-edit-goes` (no field shows the model's value after
+/// its answered edit), `wrapper-answers` (a handler around the field answers its edit);
+/// `details-open-compared` (the render law compares a `details`' `open`, KB1).
 #[cfg(feature = "spec")]
 pub fn mutant(name: &str) -> bool {
     static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();

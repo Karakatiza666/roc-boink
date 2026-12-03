@@ -1,0 +1,6 @@
+test "u11-transformed-to-the-same-no-step"
+ok 1 host "type" "#strip" "ab"
+ok 2 host "type" "#strip" "x"
+ok 3 press focused "Control+z"
+ok 4 expect-value css "#strip" ""
+passed 4 of 4

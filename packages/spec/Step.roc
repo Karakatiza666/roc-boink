@@ -89,7 +89,7 @@ Step := [
 	Size({ width : U64, height : U64, scale : Dec }),
 	Scheme([Light, Dark]),
 	Motion([Reduce, NoPreference]),
-	Ime([Enable, Disable, Preedit({ text : Str, cursor : [AtEnd, At(U64)] }), Commit(Str)]),
+	Ime([Enable, Disable, Preedit({ text : Str, cursor : [AtEnd, At(U64)] }), Commit(Str), ClearCommit(Str)]),
 	Wheel(Loc, I64),
 	Drag({ target : Loc, from_x : Dec, from_y : Dec, to_x : Dec, to_y : Dec }),
 	ExpectRect({ target : Loc, x : Dec, y : Dec, width : Dec, height : Dec }),
@@ -1661,10 +1661,12 @@ Step := [
 		Ok((Size({ width, height, scale }), c3))
 	}
 
-	## `(ime enable)`, `(ime disable)`, `(ime preedit "TEXT" [CURSOR])`, `(ime commit "TEXT")`.
+	## `(ime enable)`, `(ime disable)`, `(ime preedit "TEXT" [CURSOR])`, `(ime commit "TEXT")`,
+	## `(ime clear-commit "TEXT")`: a cleared preedit and the commit of TEXT in one pass of the
+	## host's event loop, as Linux input methods send them.
 	ime : Cur -> Try((Step, Cur), Scm.Problem)
 	ime = |c| {
-		(what, c1) = Step.choice(c, "ime action", [("enable", 0.U8), ("disable", 1), ("preedit", 2), ("commit", 3)])?
+		(what, c1) = Step.choice(c, "ime action", [("enable", 0.U8), ("disable", 1), ("preedit", 2), ("commit", 3), ("clear-commit", 4)])?
 		match what {
 			0 => Ok((Ime(Enable), c1))
 			1 => Ok((Ime(Disable), c1))
@@ -1678,9 +1680,13 @@ Step := [
 				}
 				Ok((Ime(Preedit({ text: t, cursor })), c3))
 			}
-			_ => {
+			3 => {
 				(t, c2) = Step.text(c1, "the committed text")?
 				Ok((Ime(Commit(t)), c2))
+			}
+			_ => {
+				(t, c2) = Step.text(c1, "the committed text")?
+				Ok((Ime(ClearCommit(t)), c2))
 			}
 		}
 	}
@@ -2566,6 +2572,7 @@ expect steps_of("(test \"s\" (steps (stub-http \"u\" :url \"/api\" :status 200 :
 expect steps_of("(test \"s\" (steps (stub-http-reject \"r\" :kind timeout :detail \"\")))") == [StubHttpReject({ label: "r", kind: Timeout, detail: "" })]
 expect steps_of("(test \"s\" (steps (press \"Control+Shift+a\")))") == [Press({ target: Focused, chord: { ctrl: Bool.True, alt: Bool.False, shift: Bool.True, meta: Bool.False, key: "a" } })]
 expect steps_of("(test \"s\" (steps (only blitz (ime preedit \"ka\"))))") == [Ime(Preedit({ text: "ka", cursor: AtEnd }))]
+expect steps_of("(test \"s\" (steps (only blitz (ime clear-commit \"ka\"))))") == [Ime(ClearCommit("ka"))]
 expect steps_of("(test \"s\" (steps (only web (answer-port 1 too-large))))") == [AnswerPort({ occurrence: 1, answer: TooLarge })]
 
 ## for_host: the core steps and the host's own; a step native cannot run.

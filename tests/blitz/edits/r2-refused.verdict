@@ -1,0 +1,9 @@
+test "r2-refused"
+ok 1 focus css "#no"
+ok 2 press focused "F8"
+ok 3 click css "#r2"
+ok 4 expect-checked css "#r2" false
+ok 5 expect-checked css "#r1" true
+ok 6 expect-checked css "#r3" false
+ok 7 expect-law
+passed 7 of 7

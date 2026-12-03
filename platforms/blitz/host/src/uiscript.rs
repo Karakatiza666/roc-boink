@@ -36,6 +36,8 @@
 //!                            subscriptions get it as a window does (`sub media "dark"`)
 //! paste "text"               a paste into the focused field (Blitz's `UiEvent::Paste`)
 //! ime enable | disable | preedit "text" [CURSOR] | commit "text"
+//! ime clear-commit "text"    a cleared preedit and the commit of "text" in one pass of the
+//!                            loop, as Linux input methods send them (behavior I5)
 //! wheel SEL DY | scroll SEL DY   a wheel event over the element (px; DY > 0 scrolls down)
 //! wait MS                    run the real loop for MS of wall time (timers, `every`, tasks),
 //!                            then move the animation clock by MS as `advance` does
@@ -381,6 +383,8 @@ impl Run {
             let pending: Vec<Pending> = ui::deliver(k, ev);
             ui::run(k, pending, &mut self.log);
         }
+        // The events of a step are one pass of the loop (a cleared preedit and a commit, I5).
+        ui::end_pass();
         self.settle();
     }
 
@@ -809,6 +813,9 @@ impl Run {
                 Some((key, code, mods)) => self.key(key, code, mods),
                 None => self.fail(&format!("not a key: {}", w[1])),
             },
+            ("ime", 3) if w[1] == "clear-commit" => {
+                self.send(vec![UiEvent::Ime(BlitzImeEvent::Preedit(String::new(), None)), UiEvent::Ime(BlitzImeEvent::Commit(w[2].clone()))]);
+            }
             ("ime", _) => {
                 let ev = match (w.get(1).map(String::as_str), w.len()) {
                     (Some("enable"), 2) => BlitzImeEvent::Enabled,
@@ -818,7 +825,7 @@ impl Run {
                         let c = w.get(3).and_then(|c| c.parse::<usize>().ok()).unwrap_or(w[2].len());
                         BlitzImeEvent::Preedit(w[2].clone(), Some((c, c)))
                     }
-                    _ => return self.fail("usage: ime enable | disable | preedit \"text\" [CURSOR] | commit \"text\""),
+                    _ => return self.fail("usage: ime enable | disable | preedit \"text\" [CURSOR] | commit \"text\" | clear-commit \"text\""),
                 };
                 self.send(vec![UiEvent::Ime(ev)]);
             }

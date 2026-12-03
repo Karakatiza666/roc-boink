@@ -1,0 +1,7 @@
+test "i2-accepted-commit"
+ok 1 host "type" "#no" "ab"
+ok 2 ime preedit "日" 3
+ok 3 ime commit "日"
+ok 4 expect-value css "#no" "ab日"
+ok 5 expect-law
+passed 5 of 5

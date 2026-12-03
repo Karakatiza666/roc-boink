@@ -1,0 +1,5 @@
+test "k9-no-handler"
+ok 1 click css "#b6"
+ok 2 expect-checked css "#b6" true
+ok 3 host "expect" "model-has" "b6: False"
+passed 3 of 3

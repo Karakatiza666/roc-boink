@@ -57,6 +57,8 @@ pub mod blitzview;
 pub mod completion;
 pub mod dev;
 pub mod engine;
+/// What a form field shows after the user edits it (JF1d).
+pub mod fields;
 /// What `<input type=file>` shows (DF7).
 pub mod fileinput;
 pub mod fonts;

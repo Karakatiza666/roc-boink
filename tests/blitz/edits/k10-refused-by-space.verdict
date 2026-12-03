@@ -1,0 +1,8 @@
+test "k10-refused-by-space"
+ok 1 focus css "#no"
+ok 2 press focused "F8"
+ok 3 focus css "#b1"
+ok 4 press focused "Space"
+ok 5 expect-checked css "#b1" false
+ok 6 expect-law
+passed 6 of 6

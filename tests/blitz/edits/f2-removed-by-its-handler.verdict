@@ -1,0 +1,6 @@
+test "f2-removed-by-its-handler"
+ok 1 host "type" "#gone" "ab"
+ok 2 host "type" "#gone" "x"
+ok 3 expect-text css "#m" "||||||||ab||"
+ok 4 expect-law
+passed 4 of 4

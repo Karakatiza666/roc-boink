@@ -1,0 +1,7 @@
+test "i6-write-then-empty-preedit-then-commit"
+ok 1 host "type" "#no" "ab"
+ok 2 ime preedit "日" 3
+ok 3 press focused "F2"
+ok 4 ime clear-commit "日"
+ok 5 expect-value css "#no" "ab日"
+passed 5 of 5

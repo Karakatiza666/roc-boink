@@ -1,0 +1,6 @@
+test "a3-refused-first"
+ok 1 host "type" "#no" "x"
+ok 2 expect-value css "#no" ""
+ok 3 host "expect" "selection" "#no" "0" "0"
+ok 4 expect-law
+passed 4 of 4

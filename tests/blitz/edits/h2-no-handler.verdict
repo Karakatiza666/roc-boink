@@ -1,0 +1,5 @@
+test "h2-no-handler"
+ok 1 host "type" "#mute" "ab"
+ok 2 expect-value css "#mute" "ab"
+ok 3 host "expect" "model-has" "mute: \"\""
+passed 3 of 3

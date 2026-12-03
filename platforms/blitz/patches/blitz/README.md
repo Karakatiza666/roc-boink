@@ -154,6 +154,8 @@ its code fails one, measured 2026-12-02); `cargo test -p blitz-dom --no-default-
 test -p blitz-tests --test all` 542 passed and the same 2 failed (`inline_svg_restyle`), with the
 5 new tests of `text_paste` (all 5 fail without 0059, measured 2026-12-02); `cargo test -p
 blitz-dom --lib node::` 38 passed, with the 3 new tests in `node::text`.
+0060 (BOINK_CONSOLIDATE JF1d), the same way: `cargo test -j6 -p blitz-tests --test all text_undo`
+6 passed, with the new `end_history_forgets_the_steps` (2026-12-02).
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -213,6 +215,7 @@ line after 0009's `handle_activation_key` call in `handle_dom_event`, and its li
 `tests/blitz-tests/tests/all.rs` is after 0056's. 0059
 edits 0056's `edit` and `edit_by_ime` and 0057's `edit_by_key` in `node/text.rs`, adds tests
 after 0056's in that file, and adds a line to `tests/blitz-tests/tests/all.rs` before 0056's.
+0060 adds a function after 0056's `end_answer` and a test at the end of 0056's `text_undo.rs`.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -269,6 +272,7 @@ after 0056's in that file, and adds a line to `tests/blitz-tests/tests/all.rs` b
 | 0057 | copy, cut and paste under caps lock and in other scripts; Ctrl+Shift+V pastes | UR1 | blitz-dom `copy_cut_and_paste_in_every_layout`; `m3/undo` | low |
 | 0058 | implicit submission as HTML says; `required` blocks a submit | KB2, KB9 | blitz-tests `implicit_submission` (measured); `parity/submit_enter`, `parity/submit_required` (measured), `m3/signup` | medium |
 | 0059 | a paste as the field takes it (line breaks, a number), scrolled into view; a canceled composition over a selection is an `input` | PS1, IM1 | blitz-dom `user_text_as_chromium_takes_it` and 2 more, blitz-tests `text_paste` (measured); `m3/paste` (measured) | low |
+| 0060 | the embedder ends a text input's undo history | JF1d | blitz-tests `text_undo` `end_history_forgets_the_steps`; `edits/u9` (measured); host build | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2258,6 +2262,22 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   and an empty value for `..` in a number field, and trims an email field's value). The
   `type` attribute is read when the field's box is built. macOS `insertLineBreak:` still inserts a
   line break in a one-line field.
+
+### 0060 Let the embedder end a text input's undo history
+
+- **File:** `0060-Let-the-embedder-end-a-text-input-s-undo-history.patch` (+28, 2 files).
+- **Milestone:** JF1d. **Patch rule:** feature for the host.
+- **What / why:** `TextInputData::end_history` forgets the undo and redo steps, as a write of
+  the value outside an answer does. The host holds the app's value back while an input method
+  composes (behavior I1) and drops it at the commit, so the text stays the composed one; that
+  write answers nothing, so no undo may go back behind it (behavior section 7, point 3).
+- **Without it:** after a commit over a held write, Ctrl+Z undoes the commit (the host does not
+  build: it calls `end_history`).
+- **Touches:** `node/text.rs` (next to 0056's `end_answer`), a test in `text_undo.rs`.
+- **Covered by:** blitz-tests `end_history_forgets_the_steps`; the spec
+  `tests/blitz/edits/u9-write-then-commit-ends.scm`.
+- **Rebase risk:** low. **Drop when:** upstream has a way to end a field's history.
+- **Look for:** `end_history` in `text.rs`.
 
 ## Not patched
 

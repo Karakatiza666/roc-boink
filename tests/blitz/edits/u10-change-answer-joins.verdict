@@ -1,0 +1,8 @@
+test "u10-change-answer-joins"
+ok 1 host "type" "#late" "ab"
+ok 2 host "type" "#late" "x"
+ok 3 press focused "Enter"
+ok 4 expect-value css "#late" ""
+ok 5 press focused "Control+z"
+ok 6 expect-value css "#late" ""
+passed 6 of 6

@@ -1,0 +1,8 @@
+test "a4-refused-textarea"
+ok 1 host "type" "#ta" "ab"
+ok 2 press focused "Enter"
+ok 3 host "type" "#ta" "cx"
+ok 4 host "expect" "selection" "#ta" "4" "4"
+ok 5 host "expect" "model-has" "ta: \"ab"
+ok 6 expect-law
+passed 6 of 6

@@ -281,7 +281,7 @@ impl Dom {
                     self.leaving.remove(&n);
                 }
             }
-            Op::Intro { .. } | Op::Flip { .. } => {}
+            Op::Intro { .. } | Op::Flip { .. } | Op::Hole { .. } => {}
             Op::Leave { first, last, base, .. } => {
                 for n in self.range(*first, *last) {
                     self.leaving.entry(n).or_default().push(*base);

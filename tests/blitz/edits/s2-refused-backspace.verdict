@@ -1,0 +1,8 @@
+test "s2-refused-backspace"
+ok 1 focus css "#fix"
+ok 2 press focused "Home"
+ok 3 press focused "ArrowRight"
+ok 4 press focused "Backspace"
+ok 5 expect-value css "#fix" "abc"
+ok 6 host "expect" "selection" "#fix" "1" "1"
+passed 6 of 6

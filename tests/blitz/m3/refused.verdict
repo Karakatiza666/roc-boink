@@ -1,0 +1,80 @@
+test "Blitz m3/refused"
+ok 1 host "type" "#no" "ab"
+ok 2 expect-value css "#no" "ab"
+ok 3 host "type" "#no" "x"
+ok 4 expect-value css "#no" "ab"
+ok 5 expect-text css "#model" "|||ab||3"
+ok 6 host "expect" "selection" "#no" "2" "2"
+ok 7 press focused "ArrowLeft"
+ok 8 host "expect" "selection" "#no" "1" "1"
+ok 9 host "type" "#no" "x"
+ok 10 host "expect" "selection" "#no" "1" "1"
+ok 11 host "type" "#no" "y"
+ok 12 host "expect" "selection" "#no" "2" "2"
+ok 13 expect-value css "#no" "ayb"
+ok 14 host "clipboard" "PxQ"
+ok 15 press focused "Control+v"
+ok 16 expect-value css "#no" "ayb"
+ok 17 host "expect" "selection" "#no" "2" "2"
+ok 18 host "type" "#keep" "q"
+ok 19 expect-value css "#keep" "q"
+ok 20 host "type" "#keep" "x"
+ok 21 expect-value css "#keep" "qx"
+ok 22 press focused "Backspace"
+ok 23 expect-value css "#keep" "q"
+ok 24 expect-text css "#model" "|||ayb|q|6"
+ok 25 host "type" "#late" "ax"
+ok 26 expect-value css "#late" "ax"
+ok 27 press focused "Enter"
+ok 28 expect-value css "#late" ""
+ok 29 host "type" "#late" "ab"
+ok 30 press focused "Enter"
+ok 31 expect-value css "#late" "ab"
+ok 32 expect-text css "#rest" "ab||r1"
+ok 33 host "type" "#free" "free"
+ok 34 expect-value css "#free" "free"
+ok 35 focus css "#no"
+ok 36 ime preedit "x" 1
+ok 37 host "expect" "selection" "#no" "3" "3"
+ok 38 ime commit "x"
+ok 39 expect-value css "#no" "ayb"
+ok 40 host "type" "#in" "ab"
+ok 41 ime preedit "日" 3
+ok 42 press focused "F2"
+ok 43 host "expect" "selection" "#in" "3" "3"
+ok 44 ime preedit "" 0
+ok 45 expect-value css "#in" "EXT"
+ok 46 expect-text css "#model" "EXT|EXT||ayb|q|7"
+ok 47 ime preedit "日" 3
+ok 48 press focused "F3"
+ok 49 host "expect" "selection" "#in" "4" "4"
+ok 50 ime commit "日"
+ok 51 expect-value css "#in" "EXT日"
+ok 52 expect-text css "#model" "EXT日|EXT||ayb|q|7"
+ok 53 expect-law
+ok 54 click css "#box"
+ok 55 click css "#box2"
+ok 56 click css "#r2"
+ok 57 expect-checked css "#box" true
+ok 58 expect-checked css "#box2" true
+ok 59 expect-checked css "#r1" false
+ok 60 expect-checked css "#r2" true
+ok 61 press focused "F8"
+ok 62 host "expect" "model-has" "locked: True"
+ok 63 click css "#box"
+ok 64 expect-checked css "#box" true
+ok 65 click css "#box2"
+ok 66 expect-checked css "#box2" true
+ok 67 click css "#r3"
+ok 68 expect-checked css "#r3" false
+ok 69 expect-checked css "#r2" true
+ok 70 press focused "Space"
+ok 71 expect-checked css "#r3" false
+ok 72 expect-checked css "#r2" true
+ok 73 click css "#box3"
+ok 74 expect-checked css "#box3" true
+ok 75 host "expect" "model-has" "box: True"
+ok 76 host "expect" "model-has" "box2: True"
+ok 77 host "expect" "model-has" "pick: \"r2\""
+ok 78 expect-law
+passed 78 of 78

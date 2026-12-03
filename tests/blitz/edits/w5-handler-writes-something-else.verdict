@@ -1,0 +1,4 @@
+test "w5-handler-writes-something-else"
+ok 1 host "type" "#count" "ab"
+ok 2 expect-value css "#count" ""
+passed 2 of 2

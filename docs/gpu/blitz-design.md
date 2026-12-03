@@ -4527,6 +4527,39 @@ AccessKit update kept the old value. Blitz patch 0059:
   (the value is the text shown; RECIPES recipe 5); a macOS `insertLineBreak:` command, which
   inserts a line break also in a one-line field.
 
+### JF1d: what a field shows after an edit (2026-12-02)
+
+The render law for fields (BOINK_CONSOLIDATE JF1d, RECIPES recipe 5; `host/src/fields.rs`). The
+engine writes a hole only when its value changes, so after a refused edit (the handler gives the
+model back) nothing is written and the field kept the user's text. The host now shows the
+model's value itself, under rule B: only an edit that a handler of the field itself answered.
+
+- **The model's values.** The applier keeps, per element, the last PROP or BOOL of each hole
+  (`Fields::holes`). A mount skips the write of a false boolean hole, so the engine sends a HOLE
+  op for it (`falseHole` in the shared engine, called only for a host that has it; no DOM write,
+  not counted as an op, not in `--boink-ops`).
+- **The batch.** The router adds `Pending::Edited` for each `input` and `change` target and for
+  a `details` whose first `summary` was clicked, and each `Pending::Dispatch` names the element
+  whose listener it is (`at`). `ui::run` collects them; after the batch, each edited field with a
+  live handler of its own for `input`, `change`, `click` or a key event runs `fields::show`. The
+  undo answer of a text field opens at its first answering dispatch (or at the show) and ends
+  after the show, so the batch's writes and the show join the edit's step.
+- **The show.** A text field whose text differs from the model's gets the model's text through
+  `set_text` (nothing while it composes, nothing when a later edit of the same pass changed it,
+  that is, the text is neither the model's nor the edit's), then its selection: the one from
+  before the key (`Fields::before`, taken in `ui::deliver` for a key, IME or paste event, kept
+  through a composition) when the model's text is the text from before, else a caret at the
+  edit's distance from the end, on a character boundary. Boxes get the model's `checked` (a
+  radio its whole group: `name`, form owner, tree), any other element its boolean holes (`open`).
+- **Composition.** A PROP `value` while the field composes, or after a cleared preedit in the
+  same pass, sets only the attribute and is held. `ui::end_pass` (after the window's turn, after
+  a harness step's events) ends what ended in the pass: a cleared preedit with no commit shows
+  the held value (caret at its end; outside any answer, so the history ends), a commit drops it
+  and ends the history (Blitz patch 0060, `TextInputData::end_history`).
+- **Not covered.** A window delivers several keys of one pass before their batches run: each
+  batch but the last finds the text changed and leaves it, and the last one answers them all.
+  `select` has no user edit on Blitz yet (DF1).
+
 ## 13. Risks
 
 | Risk | Mitigation |

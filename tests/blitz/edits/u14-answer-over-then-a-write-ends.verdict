@@ -1,0 +1,8 @@
+test "u14-answer-over-then-a-write-ends"
+ok 1 host "type" "#up" "ab"
+ok 2 press focused "F7"
+ok 3 press focused "Control+z"
+ok 4 expect-value css "#up" "EXT"
+ok 5 press focused "Control+Shift+Z"
+ok 6 expect-value css "#up" "EXT"
+passed 6 of 6

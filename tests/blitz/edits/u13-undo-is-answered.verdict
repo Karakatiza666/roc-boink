@@ -1,0 +1,13 @@
+test "u13-undo-is-answered"
+ok 1 host "type" "#up" "ab"
+ok 2 press focused "ArrowLeft"
+ok 3 host "type" "#up" "c"
+ok 4 press focused "Control+z"
+ok 5 expect-value css "#up" "AB"
+ok 6 press focused "Control+z"
+ok 7 expect-value css "#up" ""
+ok 8 press focused "Control+Shift+Z"
+ok 9 expect-value css "#up" "AB"
+ok 10 press focused "Control+Shift+Z"
+ok 11 expect-value css "#up" "ACB"
+passed 11 of 11

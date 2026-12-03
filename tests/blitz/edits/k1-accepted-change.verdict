@@ -1,0 +1,8 @@
+test "k1-accepted-change"
+ok 1 click css "#b1"
+ok 2 expect-checked css "#b1" true
+ok 3 host "expect" "model-has" "b1: True"
+ok 4 click css "#b1"
+ok 5 expect-checked css "#b1" false
+ok 6 expect-law
+passed 6 of 6

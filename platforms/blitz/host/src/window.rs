@@ -683,6 +683,8 @@ impl App {
         for (k, p) in std::mem::take(&mut self.pending) {
             ui::run(k, p, &mut self.log);
         }
+        // The compositions that ended in this pass (a cleared preedit and a commit, I5).
+        ui::end_pass();
         // Transition and animation events the last frames' resolves queued (Q8).
         ui::run_queued_events(&mut self.log);
         // The leaving blocks whose outro ended at the last frames (A4). The idle check

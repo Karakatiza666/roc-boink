@@ -1,0 +1,5 @@
+test "h1-no-hole"
+ok 1 host "type" "#free" "ax"
+ok 2 expect-value css "#free" "ax"
+ok 3 host "expect" "model-has" "free: \"a\""
+passed 3 of 3

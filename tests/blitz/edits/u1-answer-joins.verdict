@@ -1,0 +1,7 @@
+test "u1-answer-joins"
+ok 1 host "type" "#up" "abc"
+ok 2 press focused "Control+z"
+ok 3 expect-value css "#up" ""
+ok 4 press focused "Control+Shift+Z"
+ok 5 expect-value css "#up" "ABC"
+passed 5 of 5

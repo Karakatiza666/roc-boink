@@ -44,6 +44,7 @@ use keyboard_types::{Key, Modifiers, NamedKey};
 use std::collections::HashMap;
 
 use crate::blitzview::{LEAVING, Listener};
+use crate::fields::Edit;
 
 /// The file inputs (`<input type=file>`) a `click` reached while the driver ran: `ui::deliver`
 /// opens their file chooser after it returned (`store::pick`). Blitz's own file input (its
@@ -60,12 +61,18 @@ pub fn is_file_input(d: &BaseDocument, n: NodeId) -> bool {
     d.get_node(n).and_then(|x| x.element_data()).is_some_and(|e| &*e.name.local == "input" && e.attr(local_name!("type")).is_some_and(|t| t.eq_ignore_ascii_case("file")))
 }
 
-/// A recorded event: a handler to dispatch or a subscription to fire. `answers`: the text
-/// field (window, node) whose edit an `input` or `change` handler answers (`ui::run`).
+/// A recorded event: a handler to dispatch, a subscription to fire, or an edit of a field.
+/// `answers`: the field (window, node) whose edit an `input` or `change` handler answers for
+/// its undo history (`ui::run`); `at`: the element whose listener the handler is (rule B: a
+/// handler of the field itself answers its edit, `fields.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
-    Dispatch { event: String, block: u32, handler: u32, data: String, answers: Option<(usize, NodeId)> },
+    Dispatch { event: String, block: u32, handler: u32, data: String, answers: Option<(usize, NodeId)>, at: Option<NodeId> },
     Fire { kind: String, block: u32, sub: u32, data: String },
+    /// The user edited a field of the batch's window (an `input` or `change` event, the toggle
+    /// of a `details`): nothing to dispatch; `ui::run` shows the model's value in it after the
+    /// batch when a handler of the field ran.
+    Edited(Edit),
 }
 
 pub struct Router<'a> {
@@ -92,6 +99,24 @@ pub fn value_of(d: &BaseDocument, n: NodeId) -> String {
         return t.editor.text().to_string();
     }
     e.attr(local_name!("value")).unwrap_or("").to_string()
+}
+
+/// The edit of field `n` that an `input` or `change` event with `data` reports, with the
+/// selection it left in a text field.
+fn edit(d: &BaseDocument, n: NodeId, data: &str) -> Edit {
+    let sel = d.get_node(n).and_then(|x| x.element_data()).and_then(|e| e.text_input_data()).map(crate::fields::selection);
+    Edit { node: n, data: data.to_string(), sel }
+}
+
+/// The `details` whose first `summary` is on a click's chain (Blitz toggles its `open` as the
+/// click's default action), if any.
+fn toggled_details(d: &BaseDocument, chain: &[NodeId]) -> Option<NodeId> {
+    let is = |n: NodeId, tag: &str| d.get_node(n).and_then(|x| x.element_data()).is_some_and(|e| &*e.name.local == tag);
+    chain.windows(2).find_map(|w| {
+        let (s, det) = (w[0], w[1]);
+        let first = d.get_node(det)?.children.iter().copied().find(|&c| is(c, "summary"));
+        (is(s, "summary") && is(det, "details") && first == Some(s)).then_some(det)
+    })
 }
 
 /// The data of a non-key event at `target` (`runtime.js`): checked state, field value, or "".
@@ -177,7 +202,7 @@ impl Router<'_> {
             if let Some(ls) = self.listeners.get(n) {
                 for (e, b, h) in ls {
                     if e == event {
-                        self.out.push(Pending::Dispatch { event: event.to_string(), block: *b, handler: *h, data: data.to_string(), answers });
+                        self.out.push(Pending::Dispatch { event: event.to_string(), block: *b, handler: *h, data: data.to_string(), answers, at: Some(*n) });
                     }
                 }
             }
@@ -263,11 +288,13 @@ impl EventHandler for Router<'_> {
             }
             DomEventData::Input(i) => {
                 let data = if is_check(d, target) { target_data(d, target) } else { i.value.clone() };
+                self.out.push(Pending::Edited(edit(d, target, &data)));
                 self.answer(chain, "input", &data, target);
                 self.fire_window(name, "");
             }
             DomEventData::Change(c) => {
                 let data = if is_check(d, target) { target_data(d, target) } else { c.value.clone() };
+                self.out.push(Pending::Edited(edit(d, target, &data)));
                 self.answer(chain, "change", &data, target);
                 self.fire_window(name, "");
             }
@@ -319,6 +346,13 @@ impl EventHandler for Router<'_> {
                 // A click on a file input opens the file chooser (its default action).
                 if name == "click" && !st.is_cancelled() && is_file_input(d, target) {
                     FILE_CLICKS.lock().unwrap_or_else(|e| e.into_inner()).push(target);
+                }
+                // A click on the first `summary` of a `details` toggles its `open` (HTML 4.11.1):
+                // an edit of the `details`.
+                if name == "click" && !st.is_cancelled() {
+                    if let Some(det) = toggled_details(d, chain) {
+                        self.out.push(Pending::Edited(Edit { node: det, data: String::new(), sel: None }));
+                    }
                 }
             }
         }

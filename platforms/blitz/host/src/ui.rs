@@ -14,7 +14,7 @@ use crate::engine;
 use crate::router::{self, Pending, Router};
 use crate::view;
 use blitz_dom::EventDriver;
-use blitz_traits::events::UiEvent;
+use blitz_traits::events::{BlitzImeEvent, UiEvent};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -62,7 +62,20 @@ pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
     let v = view::v();
     let subs = own.as_ref().unwrap_or(&v.dom.subs);
     let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return Vec::new() };
-    let BlitzView { doc, listeners, shell, .. } = b;
+    let BlitzView { doc, listeners, shell, fields, .. } = b;
+    // The focused field's text and selection before a key, a paste or a composition: what a
+    // refused edit goes back to (`fields::show`).
+    if matches!(ev, UiEvent::KeyDown(_) | UiEvent::Ime(_) | UiEvent::Paste(_)) {
+        crate::fields::note_before(doc, fields);
+    }
+    // The focused field of an IME event, and whether it composed before it.
+    let ime = match &ev {
+        UiEvent::Ime(e) => doc.get_focussed_node_id().map(|f| {
+            let composing = doc.get_node(f).and_then(|n| n.element_data()).and_then(|e| e.text_input_data()).is_some_and(|t| fields.composing(f, t));
+            (f, e.clone(), composing)
+        }),
+        _ => None,
+    };
     let mut out = Vec::new();
     {
         let r = Router { win: k, listeners, subs, out: &mut out };
@@ -74,8 +87,45 @@ pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
         let r = Router { win: k, listeners, subs, out: &mut out };
         EventDriver::new(doc, r).handle_ui_event(UiEvent::Paste(text));
     }
+    // Where a composition ends (I5): a cleared preedit is a cancel only when no commit comes
+    // in the same pass of the loop (`end_pass`).
+    if let Some((f, e, composing)) = ime {
+        match e {
+            BlitzImeEvent::Preedit(t, _) if t.is_empty() && composing => {
+                // The spec gate's host mutant: the held value shows at the clear, before the commit.
+                if crate::store::mutant("held-shows-at-clear") {
+                    crate::fields::end_pass(doc, fields);
+                } else {
+                    fields.cleared.insert(f);
+                }
+            }
+            BlitzImeEvent::Preedit(..) => {
+                fields.cleared.remove(&f);
+            }
+            BlitzImeEvent::Commit(_) => {
+                fields.cleared.remove(&f);
+                fields.committed.insert(f);
+            }
+            _ => {}
+        }
+    }
     open_choosers(k);
     out
+}
+
+/// The end of a pass of the event loop (the window's turn, a harness step), after its
+/// batches ran: the compositions that ended in it (`fields::end_pass`).
+pub fn end_pass() {
+    view::flush();
+    let Some(all) = view::v().blitz.as_mut() else { return };
+    for k in all.open() {
+        if let Some(v) = all.win(k) {
+            let BlitzView { doc, fields, .. } = &mut *v;
+            if crate::fields::end_pass(doc, fields) {
+                v.mark_dirty();
+            }
+        }
+    }
 }
 
 /// The file chooser of each file input a click reached (`store::pick`).
@@ -139,7 +189,7 @@ pub fn element_event(k: usize, n: blitz_dom::NodeId, event: &str, data: &str) ->
         for x in &chain {
             for (e, block, handler) in b.listeners.get(x).map(|l| l.as_slice()).unwrap_or(&[]) {
                 if e == event {
-                    out.push(Pending::Dispatch { event: event.to_string(), block: *block, handler: *handler, data: data.to_string(), answers: None });
+                    out.push(Pending::Dispatch { event: event.to_string(), block: *block, handler: *handler, data: data.to_string(), answers: None, at: Some(*x) });
                 }
             }
         }
@@ -207,25 +257,40 @@ pub static ENGINE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 /// The window whose event runs now (`Ctx.focus!` looks there first).
 static ACTING: AtomicUsize = AtomicUsize::new(0);
 
+/// The events whose handlers, on the field itself, answer the user's edit of it (rule B).
+const EDIT_EVENTS: [&str; 6] = ["input", "change", "click", "keydown", "keypress", "keyup"];
+
 /// Run recorded events of window `k` through the engine in order, applying the ops after
-/// each; a line per event in `log` (event, data, ops applied).
+/// each; a line per event in `log` (event, data, ops applied). One batch: the events of one
+/// user event and all they cause. After it, each field the user edited in it that a handler
+/// of its own answered shows the model's value (`fields::show`, rule B).
 pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
     ACTING.store(k, Ordering::Relaxed);
     let mut queue: std::collections::VecDeque<Pending> = pending.into();
     // A focus move a handler asked for (`Ctx.focus!`) dispatches focus events; a bound
     // keeps two handlers that focus each other from running forever.
     let mut moves = 0;
+    // The fields edited in the batch, the elements whose own handlers of an edit event ran,
+    // the text fields whose undo answer is open.
+    let mut edits: Vec<crate::fields::Edit> = Vec::new();
+    let mut own: Vec<blitz_dom::NodeId> = Vec::new();
+    let mut open: Vec<(usize, blitz_dom::NodeId)> = Vec::new();
     while let Some(p) = queue.pop_front() {
-        // The writes of an `input` or `change` handler, and of the tasks it starts that run at
-        // once, answer the user's edit of the field: they join its undo step (Blitz patch 0056).
-        let answers = match &p {
-            Pending::Dispatch { answers, .. } => *answers,
-            Pending::Fire { .. } => None,
-        };
-        if let Some((w, n)) = answers {
-            view::flush();
-            if !crate::store::mutant("undo-no-begin") {
-                answer(w, n, true);
+        if let Pending::Edited(e) = p {
+            edits.retain(|x| x.node != e.node);
+            edits.push(e);
+            continue;
+        }
+        // The writes of an `input` or `change` handler, of the tasks it starts that run at
+        // once, and the showing of the model's value after the batch answer the user's edit
+        // of the field: they join its undo step (Blitz patch 0056).
+        if let Pending::Dispatch { answers: Some((w, n)), .. } = &p {
+            if !open.contains(&(*w, *n)) {
+                view::flush();
+                if !crate::store::mutant("undo-no-begin") {
+                    answer(*w, *n, true);
+                }
+                open.push((*w, *n));
             }
         }
         let ops0 = view::v().applied;
@@ -235,13 +300,20 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
             // The time an `every` gets is not golden.
             Pending::Fire { kind, block, sub, data } if kind == "every" => ("sub every (time)".to_string(), engine::fire(*block, *sub, data)),
             Pending::Fire { kind, block, sub, data } => (format!("sub {kind} {data:?}"), engine::fire(*block, *sub, data)),
+            Pending::Edited(_) => unreachable!(),
         };
         ENGINE_NS.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
         view::flush();
         crate::tasks::after_dispatch();
         view::flush();
-        if let Some((w, n)) = answers.filter(|_| !crate::store::mutant("undo-no-end")) {
-            answer(w, n, false);
+        if let Pending::Dispatch { event, at: Some(at), answers, .. } = &p {
+            if live && EDIT_EVENTS.contains(&event.as_str()) {
+                own.push(*at);
+                // The spec gate's host mutant: a handler around the field answers its edit (rule A).
+                if let Some((_, n)) = answers.filter(|_| crate::store::mutant("wrapper-answers")) {
+                    own.push(n);
+                }
+            }
         }
         let ops = view::v().applied - ops0;
         if live {
@@ -260,6 +332,27 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
             let mut late = Vec::new();
             flush_queued_events(&mut late);
             queue.extend(late);
+        }
+    }
+    // The answered edits show the model's value, inside their undo answer (UR1's point 4).
+    for e in edits.iter().filter(|e| own.contains(&e.node) && !crate::store::mutant("no-refused-edit-goes")) {
+        view::flush();
+        let Some(v) = win(k) else { break };
+        if v.doc.get_node(e.node).is_none() {
+            continue;
+        }
+        if !open.contains(&(k, e.node)) && v.text_input(e.node).is_some() {
+            answer(k, e.node, true);
+            open.push((k, e.node));
+        }
+        let BlitzView { doc, fields, .. } = &mut *v;
+        if crate::fields::show(doc, fields, e) {
+            v.mark_dirty();
+        }
+    }
+    if !crate::store::mutant("undo-no-end") {
+        for (w, n) in open {
+            answer(w, n, false);
         }
     }
     // A focus asked for outside an event (a task's write).
@@ -301,7 +394,7 @@ pub fn close_request(k: usize) -> Close {
     let handlers: Vec<Pending> = all
         .win(d)
         .and_then(|v| v.listeners.get(&n))
-        .map(|ls| ls.iter().filter(|(e, _, _)| e == "close").map(|(e, b, h)| Pending::Dispatch { event: e.clone(), block: *b, handler: *h, data: String::new(), answers: None }).collect())
+        .map(|ls| ls.iter().filter(|(e, _, _)| e == "close").map(|(e, b, h)| Pending::Dispatch { event: e.clone(), block: *b, handler: *h, data: String::new(), answers: None, at: Some(n) }).collect())
         .unwrap_or_default();
     if !handlers.is_empty() {
         Close::Handler(handlers)

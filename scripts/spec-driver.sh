@@ -388,13 +388,13 @@ kill_mutant() {
 # host with BOINK_SPEC_MUTANT=MUTANT (a host mutant of store.rs, spec mode only) must fail the
 # spec at FIRST (an extended regular expression; AT names it).
 kill_host_mutant() {
-	local s=$1 mutant=$2 what=$3 first=$4 at=$5 name lines app exe out
+	local s=$1 mutant=$2 what=$3 first=$4 at=$5 lines app exe out
 	pick || return 0
-	name=$(basename "$s" .scm)
 	lines=$work/lines/$(key "$s").txt
 	app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1)
 	set -- $(opts_of "$s")
-	exe=$work/bin/host-mutant-$name
+	# One build of an app for all its host mutants (the mutant is an environment variable).
+	exe=$work/bin/host-mutant-$(echo "$app" | tr / _ | sed 's/\.roc$//').$1
 	[ -x "$exe" ] || build_app "$root" "$app" "$exe" "$1" || return 1
 	out=$work/out/$(key "$s").host-mutant-$mutant
 	run_lines "$exe" "$s" "$lines" "$out" BOINK_SPEC_MUTANT="$mutant" || return 1
@@ -409,13 +409,13 @@ kill_host_mutant() {
 # with BOINK_SPEC_MUTANT=MUTANT must end in the host's fatal error (exit 3) whose `[host] FATAL:`
 # line matches MSG (an extended regular expression), not pass, fail a check or panic.
 kill_fatal_host_mutant() {
-	local s=$1 mutant=$2 what=$3 msg=$4 name lines app exe out rc
+	local s=$1 mutant=$2 what=$3 msg=$4 lines app exe out rc
 	pick || return 0
-	name=$(basename "$s" .scm)
 	lines=$work/lines/$(key "$s").txt
 	app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1)
 	set -- $(opts_of "$s")
-	exe=$work/bin/host-mutant-$name
+	# One build of an app for all its host mutants (the mutant is an environment variable).
+	exe=$work/bin/host-mutant-$(echo "$app" | tr / _ | sed 's/\.roc$//').$1
 	[ -x "$exe" ] || build_app "$root" "$app" "$exe" "$1" || return 1
 	out=$work/out/$(key "$s").host-mutant-$mutant
 	env BOINK_SPEC_SOURCE="$s" BOINK_SPEC_MUTANT="$mutant" timeout $limit "$exe" --boink-spec "$lines" --boink-check >"$out" 2>"$out.err"
@@ -547,6 +547,17 @@ if [ $mutant = 1 ]; then
 		# input of no text type each fail the spec where that field is.
 		kill_mutant tests/blitz/m3/paste.scm 'typed = if tag == "input" [attr("type", id)] else []' 'typed = if tag == "input" and id != "number" [attr("type", id)] else []' "a number field without its type" '^fail 73 expect-value css "#number" "12" ' "at the first paste into the number field" || exit 1
 		kill_mutant tests/blitz/m3/paste.scm 'field("textarea", "ta",' 'field("input", "ta",' "an input in place of the textarea" '^fail 63 expect-value css "#ta" ' "at the first paste into the textarea" || exit 1
+		# JF1d: what a field shows after an edit (host/src/fields.rs, ui.rs, engine.rs): no HOLE
+		# for a false boolean hole, the caret of a refused edit at its offset in the edited text,
+		# no selection from before the key after a deleted selection, a held value shown at a
+		# cleared preedit, no refused edit that goes away, a handler around the field that answers.
+		kill_host_mutant tests/blitz/edits/k2-refused-change-never-checked.scm bool-hole-no-ref "no HOLE for a false boolean hole" '^fail 4 expect-checked css "#b1" false ' "at the refused box" || exit 1
+		kill_host_mutant tests/blitz/edits/c2-caret-refused-middle.scm refused-caret-at-offset "the caret of a refused edit at its offset in the edited text" '^fail 5 host "expect" "selection" "#no" "1" "1" ' "at the caret after the refused key" || exit 1
+		kill_host_mutant tests/blitz/edits/s3-refused-delete-of-a-selection.scm refused-delete-selection-lost "no selection from before a refused delete of a selection" '^fail 7 host "expect" "selection" "#fix" "0" "2" ' "at the selection after the refused Delete" || exit 1
+		kill_host_mutant tests/blitz/edits/s7-refused-delete-focused-end-of-selection-kept.scm refused-delete-selection-lost "no selection from before a refused forward delete" '^fail 6 host "expect" "selection" "#fix" "2" "3" ' "at the selection after the refused Delete" || exit 1
+		kill_host_mutant tests/blitz/edits/i6-write-then-empty-preedit-then-commit.scm held-shows-at-clear "a held value shown at the cleared preedit" '^fail 5 expect-value css "#no" "ab日" ' "at the value after the commit" || exit 1
+		kill_host_mutant tests/blitz/edits/a2-refused-end.scm no-refused-edit-goes "a refused edit that stays" '^fail 3 expect-value css "#no" "ab" ' "at the value after the refused key" || exit 1
+		kill_host_mutant tests/blitz/edits/h3-wrapper-handler.scm wrapper-answers "a handler around the field that answers its edit (rule A)" '^fail 3 expect-value css "#wrap" "abx" ' "at the kept text" || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`

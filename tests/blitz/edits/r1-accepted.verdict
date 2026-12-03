@@ -1,0 +1,7 @@
+test "r1-accepted"
+ok 1 click css "#r2"
+ok 2 expect-checked css "#r1" false
+ok 3 expect-checked css "#r2" true
+ok 4 host "expect" "model-has" "pick: \"r2\""
+ok 5 expect-law
+passed 5 of 5

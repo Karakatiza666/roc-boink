@@ -1,0 +1,7 @@
+test "u7-refused-edit-drops-redo"
+ok 1 host "type" "#no" "ab"
+ok 2 press focused "Control+z"
+ok 3 host "type" "#no" "x"
+ok 4 press focused "Control+Shift+Z"
+ok 5 expect-value css "#no" ""
+passed 5 of 5

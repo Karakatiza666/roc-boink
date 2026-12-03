@@ -1,0 +1,6 @@
+test "u16-task-write-ends"
+ok 1 host "type" "#slow" "a"
+ok 2 wait 400
+ok 3 press focused "Control+z"
+ok 4 expect-value css "#slow" "a"
+passed 4 of 4

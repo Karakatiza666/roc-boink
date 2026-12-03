@@ -1,0 +1,7 @@
+test "u3-refused-caret-keeps-the-group"
+ok 1 host "type" "#no" "ab"
+ok 2 host "type" "#no" "x"
+ok 3 host "type" "#no" "c"
+ok 4 press focused "Control+z"
+ok 5 expect-value css "#no" ""
+passed 5 of 5

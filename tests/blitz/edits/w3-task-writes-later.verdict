@@ -1,0 +1,6 @@
+test "w3-task-writes-later"
+ok 1 host "type" "#slow" "a"
+ok 2 expect-value css "#slow" ""
+ok 3 wait 400
+ok 4 expect-value css "#slow" "a"
+passed 4 of 4

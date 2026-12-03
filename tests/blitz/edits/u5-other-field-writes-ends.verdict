@@ -1,0 +1,7 @@
+test "u5-other-field-writes-ends"
+ok 1 host "type" "#a" "ab"
+ok 2 host "type" "#pair" "x"
+ok 3 focus css "#a"
+ok 4 press focused "Control+z"
+ok 5 expect-value css "#a" "PAIR"
+passed 5 of 5

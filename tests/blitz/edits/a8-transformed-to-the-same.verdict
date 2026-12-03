@@ -1,0 +1,6 @@
+test "a8-transformed-to-the-same"
+ok 1 host "type" "#strip" "ab"
+ok 2 host "type" "#strip" "x"
+ok 3 expect-value css "#strip" "ab"
+ok 4 expect-law
+passed 4 of 4

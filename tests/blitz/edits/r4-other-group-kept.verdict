@@ -1,0 +1,10 @@
+test "r4-other-group-kept"
+ok 1 click css "#s2"
+ok 2 expect-checked css "#s2" true
+ok 3 expect-checked css "#s1" false
+ok 4 press focused "F8"
+ok 5 click css "#r2"
+ok 6 expect-checked css "#r1" true
+ok 7 expect-checked css "#s2" true
+ok 8 expect-checked css "#s1" false
+passed 8 of 8

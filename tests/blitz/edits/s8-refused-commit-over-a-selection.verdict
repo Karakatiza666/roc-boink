@@ -1,0 +1,8 @@
+test "s8-refused-commit-over-a-selection"
+ok 1 focus css "#fix"
+ok 2 press focused "Control+a"
+ok 3 ime preedit "x" 1
+ok 4 ime commit "x"
+ok 5 expect-value css "#fix" "abc"
+ok 6 host "expect" "selection" "#fix" "0" "3"
+passed 6 of 6

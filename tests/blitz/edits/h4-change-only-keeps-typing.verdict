@@ -1,0 +1,4 @@
+test "h4-change-only-keeps-typing"
+ok 1 host "type" "#late" "ax"
+ok 2 expect-value css "#late" "ax"
+passed 2 of 2

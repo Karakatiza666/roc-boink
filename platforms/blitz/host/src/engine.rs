@@ -80,6 +80,7 @@ pub const INTRO: u32 = 12;
 pub const LEAVE: u32 = 13;
 pub const REVIVE: u32 = 14;
 pub const FLIP: u32 = 15;
+pub const HOLE: u32 = 16;
 
 /// `before` for "the end of the root".
 pub const NONE: u32 = 0xFFFF_FFFF;
@@ -110,6 +111,9 @@ pub enum Op {
     /// records the places of the marked elements before `anchor`, and plays their moves after
     /// the batch.
     Flip { anchor: u32 },
+    /// A mount skipped the write of a false boolean hole: no DOM write; the element has the
+    /// hole `name`, and the model's value is false (the field shows it after a refused edit).
+    Hole { h: u32, name: String },
 }
 
 fn before_text(b: u32) -> String {
@@ -138,6 +142,7 @@ impl fmt::Display for Op {
             Op::Leave { block, first, last, base } => write!(f, "LEAVE block={block} #{first}..#{last} base=#{base}"),
             Op::Revive { first, last, base } => write!(f, "REVIVE #{first}..#{last} base=#{base}"),
             Op::Flip { anchor } => write!(f, "FLIP #{anchor}"),
+            Op::Hole { h, name } => write!(f, "HOLE #{h} {name}"),
         }
     }
 }
@@ -175,6 +180,7 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
         LEAVE => Op::Leave { block: o.a, first: o.b, last: o.c, base: o.d },
         REVIVE => Op::Revive { first: o.a, last: o.b, base: o.c },
         FLIP => Op::Flip { anchor: o.a },
+        HOLE => Op::Hole { h: o.a, name: s1() },
         c => roc::fatal(&format!("engine: unknown op code {c}")),
     }
 }
@@ -334,7 +340,9 @@ pub fn take_ops() -> Vec<Op> {
         let a = boink_engine_arena(&mut alen);
         let ops: &[RawOp] = if n == 0 { &[] } else { std::slice::from_raw_parts(p, n) };
         let arena: &[u8] = if alen == 0 { &[] } else { std::slice::from_raw_parts(a, alen) };
-        ops.iter().map(|o| decode(o, arena)).collect()
+        // The spec gate's host mutant: the engine sends no HOLE for a false boolean hole.
+        let no_ref = crate::store::mutant("bool-hole-no-ref");
+        ops.iter().filter(|o| !(no_ref && o.code == HOLE)).map(|o| decode(o, arena)).collect()
     };
     unsafe { boink_engine_ops_clear() };
     out

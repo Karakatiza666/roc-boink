@@ -1,0 +1,10 @@
+test "i4-write-while-composing-commit"
+ok 1 host "type" "#no" "ab"
+ok 2 ime preedit "日" 3
+ok 3 press focused "F2"
+ok 4 host "expect" "selection" "#no" "3" "3"
+ok 5 ime commit "日"
+ok 6 expect-value css "#no" "ab日"
+ok 7 host "expect" "model-has" "no: \"ab日\""
+ok 8 expect-law
+passed 8 of 8

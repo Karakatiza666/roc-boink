@@ -43,6 +43,10 @@
 //!   a textarea's editor at its first layout, from the text in it, which a bound textarea has
 //!   not (the engine writes the `value` attribute; the DOM's `value` is not a child).
 //! - BOOL `checked` also sets the checkbox state (Blitz parses only "true"/"false").
+//! - PROP and BOOL also note the model's value of the hole, and HOLE (a false boolean hole
+//!   whose mount write was skipped) notes false, for `fields.rs` (what a field shows after an
+//!   answered edit). A PROP `value` on a field that composes sets the attribute only: the
+//!   value is held until the composition ends (I1).
 //! - REMOVE drops the nodes (the engine never reinserts a removed block: its handles go
 //!   back to the template's free list) and forgets their listeners.
 //! - `<style>` and `<script>`: the engine writes their text raw (no escapes), and the reader
@@ -110,6 +114,7 @@
 //! and the four phase attributes are not part of it.
 
 use crate::engine::{NONE, Op};
+use crate::fields::{Fields, Model};
 use crate::fonts::Fonts;
 use crate::motion::{Side, Spec};
 use crate::shell::{AssetNet, BASE_URL, HostShell};
@@ -597,6 +602,8 @@ pub struct BlitzView {
     pub listeners: HashMap<NodeId, Vec<Listener>>,
     /// The file inputs with chosen files -> the text they show (`fileinput.rs`).
     files: HashMap<NodeId, String>,
+    /// The model's values of the fields' holes, and their compositions (`fields.rs`).
+    pub fields: Fields,
     /// (Template id, namespace) -> the prototype built in this document (detached).
     protos: HashMap<(u32, Ns), Proto>,
     /// This window's `boink-window` element: (the window whose document holds it, node).
@@ -688,6 +695,7 @@ impl BlitzView {
             body,
             listeners: HashMap::new(),
             files: HashMap::new(),
+            fields: Fields::default(),
             protos: HashMap::new(),
             el: None,
             attrs: WinAttrs { resizable: true, ..Default::default() },
@@ -930,7 +938,7 @@ fn target(handles: &[Option<(usize, NodeId)>], op: &Op) -> Option<usize> {
     match op {
         Op::Template { .. } | Op::Sub { .. } | Op::Unsub { .. } => None,
         Op::Clone { before, .. } | Op::Move { before, .. } => Some(if *before == NONE { 0 } else { doc(*before) }),
-        Op::Text { h, .. } | Op::Attr { h, .. } | Op::Prop { h, .. } | Op::Bool { h, .. } | Op::On { h, .. } => Some(doc(*h)),
+        Op::Text { h, .. } | Op::Attr { h, .. } | Op::Prop { h, .. } | Op::Bool { h, .. } | Op::On { h, .. } | Op::Hole { h, .. } => Some(doc(*h)),
         Op::Remove { first, .. } | Op::Intro { first, .. } | Op::Leave { first, .. } | Op::Revive { first, .. } => Some(doc(*first)),
         Op::Flip { anchor } => Some(doc(*anchor)),
     }
@@ -1386,7 +1394,7 @@ impl Blitz {
             crate::roc::fatal(&format!("blitz applier: an op for window {k}, which is closed"));
         };
         view.dirty = true;
-        let BlitzView { doc, body, listeners, files, protos, .. } = view;
+        let BlitzView { doc, body, listeners, files, fields, protos, .. } = view;
         let body = *body;
         let mut m = doc.mutate();
         let mut found: Vec<Found> = Vec::new();
@@ -1499,13 +1507,22 @@ impl Blitz {
                 Op::Prop { h, name, value } => {
                     let n = node(handles, *h);
                     let q = op_attr(m.element_name(n), name);
-                    if q.ns == ns!() && &*q.local == "value" {
+                    let is_value = q.ns == ns!() && &*q.local == "value";
+                    if is_value {
                         textarea_editor(&mut m, n, value);
                     }
-                    let keep_editor = q.ns == ns!()
-                        && &*q.local == "value"
-                        && m.doc.get_node(n).unwrap().element_data().and_then(|e| e.text_input_data()).is_some_and(|t| t.editor.text() == value.as_str());
-                    if keep_editor {
+                    if q.ns == ns!() {
+                        fields.set(n, q.local.clone(), Model::Text(value.clone()));
+                    }
+                    let input = if is_value { m.doc.get_node(n).unwrap().element_data().and_then(|e| e.text_input_data()) } else { None };
+                    let keep_editor = input.is_some_and(|t| t.editor.text() == value.as_str());
+                    // I1: nothing is written to a field that composes; the value is held until
+                    // its composition ends (`fields::end_pass`).
+                    let hold = !keep_editor && input.is_some_and(|t| fields.composing(n, t));
+                    if hold {
+                        fields.held.insert(n);
+                    }
+                    if keep_editor || hold {
                         if let Some(el) = m.doc.get_node_mut(n).unwrap().element_data_mut() {
                             el.attrs.set(q, value);
                         }
@@ -1513,9 +1530,19 @@ impl Blitz {
                         m.set_attribute(n, q, value);
                     }
                 }
+                Op::Hole { h, name } => {
+                    let n = node(handles, *h);
+                    let q = op_attr(m.element_name(n), name);
+                    if q.ns == ns!() {
+                        fields.set(n, q.local, Model::Flag(false));
+                    }
+                }
                 Op::Bool { h, name, on } => {
                     let n = node(handles, *h);
                     let q = op_attr(m.element_name(n), name);
+                    if q.ns == ns!() {
+                        fields.set(n, q.local.clone(), Model::Flag(*on));
+                    }
                     let checked = q.ns == ns!() && &*q.local == "checked";
                     let style = q.ns == ns!() && &*q.local == "style";
                     if *on {
@@ -1561,7 +1588,7 @@ impl Blitz {
                         anim.forget(m.doc, k, &list);
                     }
                     for n in list {
-                        remove(&mut m, n, k, listeners, files, win_of_el, &mut gone);
+                        remove(&mut m, n, k, listeners, files, fields, win_of_el, &mut gone);
                     }
                 }
                 Op::Intro { first, last, base } => {
@@ -1859,10 +1886,12 @@ impl Blitz {
 }
 
 /// Remove `n` from window `k`'s document; note the windows whose element goes with it.
-fn remove(m: &mut DocumentMutator, n: NodeId, k: usize, listeners: &mut HashMap<NodeId, Vec<Listener>>, files: &mut HashMap<NodeId, String>, win_of_el: &HashMap<(usize, NodeId), usize>, gone: &mut Vec<usize>) {
+#[allow(clippy::too_many_arguments)]
+fn remove(m: &mut DocumentMutator, n: NodeId, k: usize, listeners: &mut HashMap<NodeId, Vec<Listener>>, files: &mut HashMap<NodeId, String>, fields: &mut Fields, win_of_el: &HashMap<(usize, NodeId), usize>, gone: &mut Vec<usize>) {
     m.remove_and_drop_node_with(n, &mut |d| {
         listeners.remove(&d);
         files.remove(&d);
+        fields.forget(d);
         if let Some(&w) = win_of_el.get(&(k, d)) {
             gone.push(w);
         }
