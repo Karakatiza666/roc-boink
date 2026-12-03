@@ -675,6 +675,10 @@ of the options.
 - **Accessibility**: `tests/dvui/a11y/atspi.py` reused against the real window over AT-SPI (needs a
   session bus and `at-spi2-registryd`), checking roles and names from Blitz's AccessKit tree.
   **M6:** `tests/blitz/a11y` (its helpers imported from `atspi.py`), in a private D-Bus session.
+- **X11 and Wayland** (WL1): the window steps run on Xvfb and on weston's headless backend
+  (`scripts/hidden-display.sh`, `--wayland`), each in a sandbox with no other display. The host's
+  `opened` line names each window's windowing system, and a step fails on a window that is not
+  on its own.
 - **IME**: manual check list (fcitx5, ibus) per release.
 
 ### 9.3 Porting the existing intents
@@ -5002,3 +5006,56 @@ until 4a's JF1 web half); blitz-tests `select_element` (15) and blitz-dom `selec
 select of the `keys` check of blitz-a11y; the host's `select::tests` (placement); host mutants
 and Blitz mutants of 0065. The release host library grows by 115,176 B (dist, no debug info:
 55,093,792 to 55,208,968 B).
+
+### WL1: the window steps on Wayland (2026-12-03)
+
+`blitz-window`, `blitz-windows` and `blitz-dev-window` ran on X11 only (Xvfb). Three ci steps
+run the same checks on Wayland: `blitz-window-wayland`, `blitz-windows-wayland` and
+`blitz-dev-window-wayland` (`scripts/ci.sh` window_step, `scripts/hidden-display.sh --wayland`).
+That covers the todos window, the theme, links, opener, GPU failure, animation, frame and guard
+windows; three OS windows with their titles and sizes; and the dev loop, level 3 and level 2
+in real windows. The sandbox has weston and no X server, with no DISPLAY and no
+`/tmp/.X11-unix` socket. Its network namespace is private, so no abstract X socket can be
+reached either.
+
+- **The windowing system.** The host's line `[host] window K: opened "T" WxH (logical WxH) on
+  wayland` names it from the window's raw handle (`wayland`, `x11`, `appkit`, `win32`). Each
+  window subcommand of `scripts/blitz.sh` (window, windows, dev --window, wayland) ends with a
+  tally of the `opened` lines that its logs keep (`blitz: windows opened: 18 on wayland`). With
+  `BLITZ_WINDOW_SYSTEM`, which ci sets to `x11` or `wayland` per step, a window on another
+  system fails the step, and so does a step that left no `opened` line. A window that cannot
+  reach the compositor therefore cannot pass by falling back to X11. In the sandbox there is no
+  X server to fall back to, and if there were one, the tally would fail the step.
+- **The control.** With `HIDDEN_DISPLAY_NO_SOCKET=1` (test-only), `hidden-display.sh` takes
+  weston's socket away once weston is ready, so WAYLAND_DISPLAY names no socket. Each Wayland
+  step then fails, at its first window ("no event loop").
+- **The compositor.** weston now runs desktop-shell instead of kiosk-shell. kiosk-shell made
+  every toplevel fullscreen (1920x1080), so the size checks of `windows` and the dev state could
+  not pass. desktop-shell runs with no panel, no lock and no animations, and each window gets
+  the size it asks for, as on a desktop.
+- **The title.** On Wayland `windows` also runs with `WAYLAND_DEBUG=1` and checks that the
+  compositor got each of the three titles (`xdg_toplevel.set_title`).
+- **The GPU failure line.** `tests/blitz/gpu/fail_layer.c` now also hooks
+  `vkCreateWaylandSurfaceKHR`. Its `swapchain:N` now fails the swapchains of the surfaces made
+  after the first N, where it used to fail the calls after the first N. On Wayland a window
+  makes its swapchain a second time at its first configure, so counting calls hit the first
+  window's resize instead of a later window. The line comes for the first and for a later
+  window on both systems.
+- **Limits on Wayland.** Two checks cannot run in weston's headless backend. The step says so in
+  a `limit on Wayland` line, and its pass note lists them:
+  - Enter on a link (LK1): that backend has no keyboard, and Wayland lets no client send keys
+    to another client's window (X11 has XTEST).
+  - A window closed while openers run (OP3): only the compositor sends a window its close
+    (`xdg_toplevel.close`), and that backend has no pointer to press a close button with.
+
+  Both run on X11 in `blitz-window`. They are limits of the test environment, not skips. A
+  skip, a part that did not run here for want of a tool, is named in a window step's pass note
+  as `skipped (not passed): ...`, and with `RELEASE_GATE=1` it fails the step (HD2).
+  `blitz-a11y` on Wayland comes after 0.0.1.
+- **Finding.** A swapchain that fails when a window is resized panics in wgpu's
+  `Surface::configure` (exit 134), where it should end with the "no usable GPU" line.
+  anyrender's `set_size` has no error path; patch 0003 covers only the resume. It showed up
+  on Wayland when the layer still counted calls (`FAIL=swapchain:1`): the first window's
+  second swapchain, made at its first configure, failed, and the app panicked. That was under
+  both kiosk-shell and desktop-shell. It can happen on either system when a resize meets a lost
+  surface. It is not fixed here.

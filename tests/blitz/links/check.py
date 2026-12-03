@@ -13,8 +13,10 @@ the app (xdg-open may become the browser and run on).
 
 Then Enter (LK1), as keys of the X display (XTEST) at a link that AT-SPI gave the focus: one
 call of the opener for one press, one log line for a refused scheme, nothing for Space, and
-one call for an Enter held while the X server repeats it. Not on Wayland or on a display that
-is not the hidden one (scripts/hidden-display.sh): that part is then skipped, with the reason.
+one call for an Enter held while the X server repeats it. Not on a display that is not the
+hidden one (scripts/hidden-display.sh): that part is then skipped, with the reason. Not on
+Wayland (WL1): weston's headless backend has no keyboard, and no client can send keys to
+another's window; the check says so in a `limit on Wayland` line.
 
 Exit 0 pass, 1 fail, 77 skip (no AT-SPI).
 """
@@ -78,6 +80,9 @@ def until(test, limit=8.0):
 
 def enter(app, pid, links, opened, log, want, fails):
     """The Enter part. Returns None, or the reason it did not run."""
+    if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+        print("[links] limit on Wayland: Enter on a link: weston's headless backend has no keyboard, and Wayland lets no client send keys to another's window (X11: XTEST); checked on X11")
+        return None
     try:
         keys = A.Keys()
     except (OSError, AttributeError) as e:

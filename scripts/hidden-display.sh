@@ -44,7 +44,8 @@
 #   up), -displayfd (the number is read when the server is ready, no polling), -nolisten tcp;
 #   stopped by its PID (the timeout's, which relays the signal) on every exit path.
 # - With --wayland, weston in Xvfb's place: --backend=headless (no input devices), its own
-#   configuration file and HOME in RUN (the user's weston.ini is not read), no Xwayland, the
+#   configuration file and HOME in RUN (the user's weston.ini is not read), desktop-shell (each
+#   window at the size it asks for; no panel, lock or animations), no Xwayland, the
 #   pixman renderer, its socket `hidden-wayland` in the private runtime directory; the same time
 #   limit, stopped by its PID in the same way. It is ready when its systemd-notify module says so
 #   on a notify socket in the private runtime directory (no polling). Its log is RUN/weston.log.
@@ -76,7 +77,9 @@
 # Xvfb or weston does not start. RUN/tmp and RUN/runtime are removed at the end (HIDDEN_DISPLAY_KEEP=1
 # keeps them); RUN/xvfb.log and RUN/stub-calls.log stay, and RUN directories older than 7
 # days are removed. Test-only: HIDDEN_DISPLAY_NO_X=1 runs everything but Xvfb or weston (no display),
-# to probe the sandbox itself.
+# to probe the sandbox itself; with --wayland, HIDDEN_DISPLAY_NO_SOCKET=1 takes weston's socket away
+# once it is ready (WAYLAND_DISPLAY still names it), the control of the Wayland window steps (WL1):
+# a window that cannot reach the compositor must fail, with no X server to fall back to.
 set -u
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 say() { echo "hidden-display: $*" >&2; }
@@ -176,6 +179,10 @@ print("ready")' "$XDG_RUNTIME_DIR/weston-notify" 2> /dev/null)
 		export WAYLAND_DISPLAY=hidden-wayland
 		xvfb=$(tr -dc '0-9' < "/proc/$xpid/task/$xpid/children" 2> /dev/null)
 		say "weston $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ready (its notify socket; weston pid ${xvfb:-?} under timeout pid $xpid, in the sandbox)"
+		if [ "${HIDDEN_DISPLAY_NO_SOCKET:-}" = 1 ]; then
+			mv "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY.away" || exit 1
+			say "HIDDEN_DISPLAY_NO_SOCKET=1: weston's socket taken away (test-only): WAYLAND_DISPLAY names no socket, and there is no X server"
+		fi
 	else
 		# -displayfd 1: Xvfb writes the display number to its stdout (this pipe) once it
 		# accepts connections; EOF if it dies first. timeout relays our TERM to Xvfb.
@@ -251,7 +258,9 @@ chmod 1777 "$run/tmp" "$run/tmp/.X11-unix"
 chmod 700 "$run/runtime"
 if [ $wayland = 1 ]; then
 	mkdir -p "$run/weston"
-	printf '[core]\nmodules=systemd-notify.so\nshell=kiosk-shell.so\nxwayland=false\n' > "$run/weston/weston.ini"
+	# desktop-shell, as a desktop: a window has the size it asks for (kiosk-shell would make every
+	# one fullscreen, so no size check could pass, WL1); no panel, lock or animations.
+	printf '[core]\nmodules=systemd-notify.so\nshell=desktop-shell.so\nxwayland=false\n[shell]\npanel-position=none\nlocking=false\nanimation=none\nclose-animation=none\nstartup-animation=none\nfocus-animation=none\nbackground-color=0xff202020\n' > "$run/weston/weston.ini"
 fi
 : > "$run/xauthority"
 : > "$run/stub-calls.log"

@@ -270,6 +270,19 @@ fn logical(p: (f64, f64)) -> Size {
     LogicalSize::new(p.0, p.1).into()
 }
 
+/// The windowing system an OS window is on, from its raw handle (the `opened` line names it, so
+/// a log shows that a window on Wayland did not fall back to X11, WL1).
+fn window_system(window: &dyn Window) -> &'static str {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle as R};
+    match window.window_handle().map(|h| h.as_raw()) {
+        Ok(R::Wayland(_)) => "wayland",
+        Ok(R::Xlib(_) | R::Xcb(_)) => "x11",
+        Ok(R::AppKit(_)) => "appkit",
+        Ok(R::Win32(_)) => "win32",
+        _ => "other",
+    }
+}
+
 impl App {
     fn coords(&self, k: usize, p: PhysicalPosition<f64>) -> PointerCoords {
         let s = self.wins.get(&k).map_or(1.0, |w| w.window.scale_factor());
@@ -410,7 +423,7 @@ impl App {
         }
         self.ids.insert(window.id(), k);
         window.request_redraw();
-        eprintln!("[host] window {k}: opened {:?} {}x{} (logical {}x{})", v.shell.state().title.unwrap_or_default(), surface.width, surface.height, size.0, size.1);
+        eprintln!("[host] window {k}: opened {:?} {}x{} (logical {}x{}) on {}", v.shell.state().title.unwrap_or_default(), surface.width, surface.height, size.0, size.1, window_system(window.as_ref()));
         self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied, a11y, a11y_stale: true, frames: 0, asked: true, animating: false });
     }
 

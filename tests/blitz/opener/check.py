@@ -240,7 +240,13 @@ def window(work, exe):
     os.environ["AT_SPI_BUS_ADDRESS"] = r.stdout.strip().strip("(),").strip("'")
     A.Atspi.init()
     modes = ["quiet", "stubborn", "bg", "big"]
-    for how in ("close", "SIGTERM"):
+    # WL1: on Wayland only the compositor sends a window its close (xdg_toplevel.close), and
+    # weston's headless backend has no pointer to press a close button with; no client can
+    # close another's window, as WM_DELETE_WINDOW does on X11. The close is checked on X11.
+    wayland = bool(os.environ.get("WAYLAND_DISPLAY")) and not os.environ.get("DISPLAY")
+    if wayland:
+        print("[opener] limit on Wayland: the window closed while openers run: only the compositor closes a window, and weston's headless backend has no pointer for its close button (checked on X11)")
+    for how in ("SIGTERM",) if wayland else ("close", "SIGTERM"):
         c = Case(work, exe, how, modes)
         # Self-closing: at most 40 s after the first frame, whatever happens here.
         c.start(["--boink-exit-after", "40000"])
@@ -272,7 +278,7 @@ def window(work, exe):
         if c.ended - t > QUIT_LIMIT:
             c.fail(f"the app's end took {c.ended - t:.2f} s, want at most {QUIT_LIMIT} s")
         c.alone()
-    return "a closed window and a SIGTERM while four openers run: none got a signal, each outlived the app"
+    return f"{'a SIGTERM' if wayland else 'a closed window and a SIGTERM'} while four openers run: none got a signal, each outlived the app"
 
 
 def main():

@@ -205,7 +205,12 @@
 # Environment: ROC (default tools/roc/roc), CARGO (default cargo on PATH, else
 # ~/.cargo/bin/cargo), CARGO_TARGET_DIR (default .tmp/blitz/target), TMPDIR (.tmp/tmp).
 # Runs under bash 3.2 and BSD tools (macOS) as under Linux (M7); Windows runs bundles
-# made here (windows-bundle). Environment for timing: BOINK_LOG_TIMING=1 logs each window's
+# made here (windows-bundle). window, windows, dev --window and wayland end with the windowing
+# system of each window they opened ("blitz: windows opened: 18 on wayland", from the host's
+# `opened` lines); with BLITZ_WINDOW_SYSTEM=x11 or wayland (scripts/ci.sh's window steps) a window
+# on another one, or none at all, fails them (WL1). They run on X11 or on Wayland, as the display
+# is; on Wayland, windows also checks the titles the compositor got, and window says which two
+# checks cannot run there ("limit on Wayland"). Environment for timing: BOINK_LOG_TIMING=1 logs each window's
 # creation, renderer and first frame; BOINK_SHARED_GPU=0 gives each window its own device.
 # Heavy steps are meant to run inside a memory-capped scope (scripts/ci.sh steps
 # blitz-test-1 and blitz-test-2 do that, each part of test under its own 600 s cap):
@@ -1785,15 +1790,24 @@ run_app() { # src args...
 # `prefs` and `bare` arguments): each opens with its title and size, the app idles, and
 # closes itself (nothing injected).
 windows_check() {
-	local exe log=$OUT/windows.log code=0
+	local exe log=$OUT/windows.log code=0 wl= t
 	exe=$(build_app examples/blitz/windows.roc) || return 1
-	timeout 60 "$exe" prefs bare --boink-check --boink-exit-after 1500 > "$log" 2>&1 || code=$?
-	cat "$log"
+	# WL1: on Wayland, the titles as the compositor got them too: the requests in the Wayland
+	# library's WAYLAND_DEBUG log (kept out of the output below).
+	if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then wl=1; fi
+	${wl:+env WAYLAND_DEBUG=1} timeout 60 "$exe" prefs bare --boink-check --boink-exit-after 1500 > "$log" 2>&1 || code=$?
+	grep -vE '^\[ *[0-9]+\.[0-9]+\]' "$log" || true
 	[ $code -eq 0 ] || { echo "blitz: FAIL windows (exit $code)"; return 1; }
 	local want
 	for want in 'window 0: "Windows (prefs open)" 420x320' 'window 1: "Preferences" 300x200' 'window 2: "Bare" 240x120'; do
 		grep -qF "$want" "$log" || { echo "blitz: FAIL windows: no line with $want"; return 1; }
 	done
+	if [ -n "$wl" ]; then
+		for t in 'Windows (prefs open)' Preferences Bare; do
+			grep -qF ".set_title(\"$t\")" "$log" || { echo "blitz: FAIL windows: the compositor got no title \"$t\" (no xdg_toplevel.set_title request with it)"; return 1; }
+		done
+		echo "blitz: windows: the compositor got the three titles (xdg_toplevel.set_title)"
+	fi
 	# One GPU device and one vello renderer for the three windows (anyrender patch 0001,
 	# counted by 0002); with BOINK_SHARED_GPU=0 one of each per window.
 	grep -qF 'gpu: 1 devices, 1 vello renderers for 3 windows (shared)' "$log" || { echo "blitz: FAIL windows: the three windows do not share one device: $(grep -o 'gpu: .*' "$log" || echo 'no gpu line')"; return 1; }
@@ -1940,6 +1954,31 @@ wayland_check() {
 	return $code
 }
 
+# WL1: the windowing system of every window a window check opened, from the host's `opened`
+# lines ("[host] window K: opened ... on wayland") in the logs it left under $OUT and TMPDIR (the
+# build directories aside; a log a later case wrote over counts once). With
+# BLITZ_WINDOW_SYSTEM (x11 or wayland; scripts/ci.sh sets it for its window steps), a window
+# on another system fails, and so does a check that left no `opened` line.
+windowed() { # COMMAND...: COMMAND, then the tally of its windows
+	local stamp=$OUT/windowed.stamp code=0 tally other
+	: > "$stamp"
+	"$@" || code=$?
+	tally=$(find "$OUT" "$TMPDIR" \( -path "$CARGO_TARGET_DIR" -o -path "$OUT/target" -o -path "$OUT/zig-cache" -o -path "$OUT/zig-global-cache" \) -prune -o \
+		-type f ! -perm -u+x -newer "$stamp" -size -64M -print0 2> /dev/null |
+		xargs -0 -r grep -ahoE '^\[host\] window [0-9]+: opened .* on [a-z0-9]+$' 2> /dev/null | sed 's/.* on //' | sort | uniq -c | awk '{printf "%s%s on %s", sep, $1, $2; sep = ", "}' || true)
+	echo "blitz: windows opened: ${tally:-none found in the logs}"
+	[ -n "${BLITZ_WINDOW_SYSTEM:-}" ] || return $code
+	other=$(echo "$tally" | tr ',' '\n' | sed 's/^ *//' | grep -v " on $BLITZ_WINDOW_SYSTEM\$" | paste -sd ',' - | sed 's/,/, /g' || true)
+	if [ -z "$tally" ]; then
+		echo "blitz: FAIL: no window's \`opened\` line in the logs (want windows on $BLITZ_WINDOW_SYSTEM)"
+		code=1
+	elif [ -n "$other" ]; then
+		echo "blitz: FAIL: windows not on $BLITZ_WINDOW_SYSTEM: $other"
+		code=1
+	fi
+	return $code
+}
+
 # Desktop work queue Q6a: the system colour scheme from a fake XDG desktop portal in a
 # private D-Bus session (tests/blitz/theme/run.sh): the todos window is dark, light or
 # follows a change as the portal says; Q6b M2: examples/blitz/scheme.roc, the values Roc
@@ -1998,6 +2037,17 @@ gpu_check() {
 	esac
 }
 
+# The window step (blitz-window): APP, or todos and then the checks of the other windows.
+window_all() {
+	window_check "$@" || return 1
+	[ $# -gt 0 ] || { theme_check && link_check && gpu_check && anim_window_check && frame_window_check && guard_window_check; }
+}
+
+# The dev window step (blitz-dev-window): the dev loop, level 3 and level 2 in real windows.
+dev_window() {
+	bash tests/blitz/dev/run.sh --selftest --window && keep_window && specs_window
+}
+
 bless() {
 	host
 	for entry in "${APPS[@]}"; do
@@ -2038,11 +2088,11 @@ edits) host > /dev/null; edits ;;
 allocs) host > /dev/null; allocs ;;
 ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
 flavors) flavors ;;
-dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/blitz/dev/run.sh --selftest --window && keep_window && specs_window; else dev_test; fi ;;
-window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && link_check && gpu_check && anim_window_check && frame_window_check && guard_window_check; }; } ;;
+dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then windowed dev_window; else dev_test; fi ;;
+window) shift; host > /dev/null; windowed window_all "$@" ;;
 gpu) host > /dev/null; gpu_check ;;
-windows) host > /dev/null; windows_check ;;
-wayland) host > /dev/null; wayland_check ;;
+windows) host > /dev/null; windowed windows_check ;;
+wayland) host > /dev/null; windowed wayland_check ;;
 a11y) host > /dev/null; a11y ;;
 cross) shift; cross "$@" ;;
 windows-bundle) windows_bundle ;;

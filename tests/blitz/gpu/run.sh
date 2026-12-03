@@ -1,7 +1,7 @@
 #!/bin/bash
 # No usable GPU (GP1; platforms/blitz/host/src/gpu.rs): an app whose window cannot be drawn ends
 # with status 1 and one line that says what is missing and how to check it, never with a panic
-# or a blank window. later.roc in real windows on this display: with no Vulkan driver, with one
+# or a blank window. later.roc in real windows on this display (X11 or Wayland): with no Vulkan driver, with one
 # that goes away between two windows, with a WGPU_ADAPTER_NAME that names none, and with a
 # Vulkan layer (fail_layer.c) that makes one call of the driver fail, for the first window and
 # for a later one.
@@ -11,7 +11,7 @@
 # Exit 0 pass, 1 fail, 77 skip (no display, or no lavapipe for the cases that need a driver).
 set -u
 bin=${1:?usage: run.sh LATER_BIN FAIL_LAYER_SO} so=${2:?usage: run.sh LATER_BIN FAIL_LAYER_SO}
-[ -n "${DISPLAY:-}" ] || { echo "[gpu] skip: no DISPLAY"; exit 77; }
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || { echo "[gpu] skip: no DISPLAY or WAYLAND_DISPLAY"; exit 77; }
 lvp=/usr/share/vulkan/icd.d/lvp_icd.json
 [ -f $lvp ] || { echo "[gpu] skip: no lavapipe ($lvp)"; exit 77; }
 tmp=${TMPDIR:?run.sh needs TMPDIR (scripts/blitz.sh sets it)}/blitz-gpu

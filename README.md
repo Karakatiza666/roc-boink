@@ -43,7 +43,7 @@ Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, S
 
 ## Setup
 
-Requirements: Linux (x86_64 or arm64), `curl`, `python3` with PyYAML (`sudo apt install python3-yaml`), Node 22 or later. `npm` for the browser suite only. `xvfb`, `weston`, `bubblewrap`, `dbus-daemon` and `mesa-vulkan-drivers` (`sudo apt install xvfb weston bubblewrap dbus-daemon mesa-vulkan-drivers`) for the Blitz platform's window checks (`blitz-window`, `blitz-windows`, `blitz-dev-window`, `blitz-a11y`, `blitz-wayland`, and the window check of `blitz-release-smoke`): they run on a hidden display (`scripts/hidden-display.sh`: a bubblewrap sandbox with software Vulkan and Xvfb, or for `blitz-wayland` weston, a Wayland compositor that runs without a screen), so no window opens on yours; without one of these the steps are skipped (without `weston`, only `blitz-wayland`; without `xvfb`, the other four, and the window check of `blitz-release-smoke`, whose output and pass note then say `skipped (not passed)` and why). `blitz-a11y` and `blitz-wayland` also need `at-spi2-core` and `gir1.2-atspi-2.0`.
+Requirements: Linux (x86_64 or arm64), `curl`, `python3` with PyYAML (`sudo apt install python3-yaml`), Node 22 or later. `npm` for the browser suite only. `xvfb`, `weston`, `bubblewrap`, `dbus-daemon` and `mesa-vulkan-drivers` (`sudo apt install xvfb weston bubblewrap dbus-daemon mesa-vulkan-drivers`) for the Blitz platform's window checks (`blitz-window`, `blitz-windows`, `blitz-dev-window`, `blitz-a11y`, `blitz-wayland`, `blitz-window-wayland`, `blitz-windows-wayland`, `blitz-dev-window-wayland`, and the window check of `blitz-release-smoke`): they run on a hidden display (`scripts/hidden-display.sh`: a bubblewrap sandbox with software Vulkan and Xvfb, or for `blitz-wayland` and the steps that end in `-wayland` weston, a Wayland compositor that runs without a screen, with no X server in the sandbox), so no window opens on yours; without one of these the steps are skipped (without `weston`, the four Wayland steps; without `xvfb`, the other four, and the window check of `blitz-release-smoke`, whose output and pass note then say `skipped (not passed)` and why). `blitz-a11y` and the Wayland steps also need `at-spi2-core` and `gir1.2-atspi-2.0`. Each window step names the windowing system of every window it opened, and fails when one is not on its own (X11 or Wayland). On Wayland two checks cannot run, and the pass note of `blitz-window-wayland` names them: Enter on a link (weston's headless backend has no keyboard) and a window closed while openers run (only the compositor closes a window); both run on X11.
 
 ```sh
 scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .roc-version), Playwright 1.64.0 and Chromium into tools/
@@ -119,7 +119,10 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | ci step `blitz-windows` (9 to 16 s) | 1.3 GiB | medium |
 | ci step `blitz-dev-window` (76 to 115 s; the peak with a rebuild of a host flavor, 1.2 to 1.7 GiB warm) | 2.0 GiB | medium |
 | ci step `blitz-a11y` (52 to 71 s) | 1.2 GiB | medium |
-| ci step `blitz-wayland` (33 to 35 s) | 570 MiB | medium |
+| ci step `blitz-wayland` (33 to 38 s) | 570 to 583 MiB | medium |
+| ci step `blitz-window-wayland` (76 to 108 s) | 666 to 812 MiB | medium |
+| ci step `blitz-windows-wayland` (8 s) | 495 to 903 MiB | medium |
+| ci step `blitz-dev-window-wayland` (74 s) | 1.3 GiB | medium |
 | `zig build dvui-test-engine` | 4.5 GiB | heavy |
 | `scripts/blitz.sh host` (cargo build of the Blitz host; ci step `blitz-host`, always in a heavy slot; 165 s in a new worktree, SB1) | 5.0 to 5.3 GiB | heavy |
 

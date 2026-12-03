@@ -217,6 +217,18 @@
 #                      the same sandbox (scripts/hidden-display.sh --wayland), no X server;
 #                      each opens, draws, takes an action over AT-SPI (that backend has no
 #                      input devices) and closes; skipped without weston, and as blitz-a11y
+#   blitz-window-wayland       blitz-window, blitz-windows and blitz-dev-window on Wayland (WL1):
+#   blitz-windows-wayland      the same checks in weston's headless backend
+#   blitz-dev-window-wayland   (scripts/hidden-display.sh --wayland: no X server and no DISPLAY in
+#                      the sandbox), with the titles as the compositor got them (blitz-windows) and
+#                      the GPU failure line on a Wayland surface. Two checks cannot run there,
+#                      and the pass note names them ("limits on Wayland"): Enter on a link (no
+#                      keyboard in that backend; no client sends keys to another's window) and the
+#                      window closed while openers run (only the compositor closes a window).
+#                      Every window step ends with the windowing system of each window it opened
+#                      (the host's `opened` lines): one not on the step's system (x11 or wayland)
+#                      fails it. A part a window step skipped is named in its pass note
+#                      ("skipped (not passed): ..."); with RELEASE_GATE=1 that fails
 #   blitz-cross-windows      scripts/blitz.sh cross TRIPLE: the host cross-built from Linux with Zig
 #   blitz-cross-macos-arm64  as C compiler and linker (M7), one target a step (a cold build of all
 #   blitz-cross-macos-x64    four does not fit one 600 s job): x86_64-pc-windows-gnullvm,
@@ -296,7 +308,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps.
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
 ONLY=${ONLY/,blitz-cross,/,$CROSS_STEPS,}
@@ -436,15 +448,20 @@ skip() { # name why
 # its cache, since the sandbox has no network. Exit 77 is a skip with the reason the log
 # gives: the wrapper's (no Xvfb, bwrap, dbus-run-session or lavapipe) or the step's own
 # (blitz-a11y: no AT-SPI bus launcher or python3-gi Atspi). blitz-a11y's pass note is its
-# AT-SPI line, and names the checks it skipped ("[a11y] skip: ..."), which are not passes.
+# AT-SPI line. A pass note names the first part the step skipped ("[a11y] skip: ...",
+# "blitz: theme skipped ..."), as "skipped (not passed): ...", and with RELEASE_GATE=1 such a
+# skip fails the step (HD2); it also names the checks that cannot run on Wayland
+# ("limit on Wayland: ..."). blitz-wayland and the steps NAME-wayland run on weston
+# (hidden-display.sh --wayland), the others on Xvfb; BLITZ_WINDOW_SYSTEM tells scripts/blitz.sh
+# which, and a window it opened on another system fails the step (WL1).
 window_step() {
 	name=$1
 	shift
 	if ! wanted "$name"; then return 0; fi
 	t0=$(now)
 	h=$OUT/$name.home
-	server=()
-	[ "$name" != blitz-wayland ] || server=(--wayland)
+	server=() ws=x11
+	case $name in *-wayland) server=(--wayland) ws=wayland ;; esac
 	mkdir -p "$h/.config" "$h/.local/share" "$h/.local/state" "$h/.cache/roc"
 	ro=()
 	pk=${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages
@@ -462,16 +479,23 @@ window_step() {
 		env HOME="$h" XDG_CONFIG_HOME="$h/.config" XDG_DATA_HOME="$h/.local/share" \
 		XDG_STATE_HOME="$h/.local/state" XDG_CACHE_HOME="$h/.cache" \
 		CARGO_HOME="$cargo_home" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
-		BOINK_USER_DCONF="${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user" \
+		BOINK_USER_DCONF="${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user" BLITZ_WINDOW_SYSTEM="$ws" \
 		ROC="$ROC" scripts/blitz.sh "$@" >> "$OUT/$name.log" 2>&1
 	code=$?
 	if [ $code -eq 77 ]; then
 		record "$name" skip $(($(now) - t0)) "$(grep -o 'skip: .*' "$OUT/$name.log" | head -1)"
-	elif [ $code -eq 0 ] && [ "$name" = blitz-a11y ]; then
-		note=$(grep -o 'AT-SPI: [a-z]* [0-9]* nodes.*windows [0-9]* nodes' "$OUT/$name.log" | head -1)
-		n=$(grep -c '^\[a11y\] skip: ' "$OUT/$name.log")
-		[ "$n" -eq 0 ] || note="$note; skipped (not passed): $(grep '^\[a11y\] skip: ' "$OUT/$name.log" | sed 's/^\[a11y\] skip: //' | head -1)"
-		record "$name" pass $(($(now) - t0)) "$note"
+	elif [ $code -eq 0 ]; then
+		note=
+		[ "$name" != blitz-a11y ] || note=$(grep -o 'AT-SPI: [a-z]* [0-9]* nodes.*windows [0-9]* nodes' "$OUT/$name.log" | head -1)
+		limits=$(grep -o 'limit on Wayland: [^:]*' "$OUT/$name.log" | sed 's/^limit on Wayland: //' | sort -u | paste -sd ';' - | sed 's/;/; /g')
+		[ -z "$limits" ] || note="${note:+$note; }limits on Wayland: $limits"
+		skipped=$(grep -E '^\[[a-z0-9-]+\] skip: |^blitz: [a-z0-9 ]+ skipped' "$OUT/$name.log" | head -1 | sed -E 's/^\[[a-z0-9-]+\] skip: //; s/^blitz: //')
+		if [ -n "$skipped" ] && [ "${RELEASE_GATE:-}" = 1 ]; then
+			record "$name" fail $(($(now) - t0)) "skipped (not passed): $skipped (RELEASE_GATE=1); log .tmp/ci/$name.log"
+		else
+			[ -z "$skipped" ] || note="${note:+$note; }skipped (not passed): $skipped"
+			record "$name" pass $(($(now) - t0)) "$note"
+		fi
 	else
 		finish "$name" $code
 	fi
@@ -700,7 +724,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	# to its 600 s cap under load (SB1). So a run of those steps without the step blitz-host
 	# (`--only spec-blitz-2`) runs it too, and after a failed host build they fail without a
 	# run. Only `--skip blitz-host` leaves the build to each step.
-	HOST_STEPS="blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland"
+	HOST_STEPS="blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland"
 	host_needed() {
 		wanted blitz-host && return 0
 		[ -z "$SKIP" ] || [ "${SKIP#*,blitz-host,}" = "$SKIP" ] || return 1
@@ -732,6 +756,9 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	host_ok blitz-dev-window && window_step blitz-dev-window dev --window
 	host_ok blitz-a11y && window_step blitz-a11y a11y
 	host_ok blitz-wayland && window_step blitz-wayland wayland
+	host_ok blitz-window-wayland && window_step blitz-window-wayland window
+	host_ok blitz-windows-wayland && window_step blitz-windows-wayland windows
+	host_ok blitz-dev-window-wayland && window_step blitz-dev-window-wayland dev --window
 	cross_step blitz-cross-windows x86_64-pc-windows-gnullvm
 	cross_step blitz-cross-macos-arm64 aarch64-apple-darwin
 	cross_step blitz-cross-macos-x64 x86_64-apple-darwin
@@ -759,6 +786,9 @@ else
 	skip blitz-dev-window "no cargo (rustup installs it)"
 	skip blitz-a11y "no cargo (rustup installs it)"
 	skip blitz-wayland "no cargo (rustup installs it)"
+	skip blitz-window-wayland "no cargo (rustup installs it)"
+	skip blitz-windows-wayland "no cargo (rustup installs it)"
+	skip blitz-dev-window-wayland "no cargo (rustup installs it)"
 	for s in ${CROSS_STEPS//,/ }; do skip "$s" "no cargo (rustup installs it)"; done
 	skip blitz-release-smoke "no cargo (rustup installs it)"
 fi

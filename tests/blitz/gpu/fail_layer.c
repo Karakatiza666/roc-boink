@@ -1,7 +1,8 @@
 // A Vulkan layer that makes one call fail (tests/blitz/gpu/run.sh, GP1): the GPU failures that
 // lavapipe alone cannot give. FAIL=WHAT[:N] fails the calls of WHAT after the first N (0), so
-// N = 1 spares the first window. WHAT: device, swapchain, or present: no
-// GPU can present to the surfaces made after the first N.
+// N = 1 spares the first window. WHAT: device (the calls after the first N), swapchain (those
+// of the surfaces made after the first N), or present: no GPU can present to the surfaces made
+// after the first N.
 // Declares the few Vulkan and loader types it uses, so no Vulkan headers are needed.
 #include <stdint.h>
 #include <stdlib.h>
@@ -77,6 +78,7 @@ static Result create_surface(const char *name, void *in, const void *info, const
 }
 static Result create_xlib_surface(void *in, const void *info, const void *alloc, uint64_t *out) { return create_surface("vkCreateXlibSurfaceKHR", in, info, alloc, out); }
 static Result create_xcb_surface(void *in, const void *info, const void *alloc, uint64_t *out) { return create_surface("vkCreateXcbSurfaceKHR", in, info, alloc, out); }
+static Result create_wayland_surface(void *in, const void *info, const void *alloc, uint64_t *out) { return create_surface("vkCreateWaylandSurfaceKHR", in, info, alloc, out); }
 
 static Result surface_support(void *gpu, uint32_t family, uint64_t surface, uint32_t *out) {
 	int n = spared("present");
@@ -88,8 +90,15 @@ static Result surface_support(void *gpu, uint32_t family, uint64_t surface, uint
 	return ((Result (*)(void *, uint32_t, uint64_t, uint32_t *))next_gipa(instance, "vkGetPhysicalDeviceSurfaceSupportKHR"))(gpu, family, surface, out);
 }
 
+// The swapchains of the surfaces made after the first N fail, however often a surface makes one:
+// on Wayland a window's first configure makes its swapchain again (WL1), so a count of the
+// calls would fail the first window's second one, not a later window's.
 static Result create_swapchain(void *dev, const void *info, const void *alloc, uint64_t *out) {
-	if (fails("swapchain")) return SURFACE_LOST;
+	int n = spared("swapchain");
+	// VkSwapchainCreateInfoKHR: sType, pNext, flags, then the surface (a 64-bit handle).
+	uint64_t surface = *(const uint64_t *)((const char *)info + 24);
+	for (int i = 0; n >= 0 && i < made; i++)
+		if (surfaces[i] == surface && i >= n) return SURFACE_LOST;
 	return ((Result (*)(void *, const void *, const void *, uint64_t *))next_gdpa(dev, "vkCreateSwapchainKHR"))(dev, info, alloc, out);
 }
 
@@ -108,6 +117,7 @@ static Fn gipa(void *in, const char *name) {
 	Fn real = next_gipa(in, name);
 	if (real && !strcmp(name, "vkCreateXlibSurfaceKHR")) return (Fn)create_xlib_surface;
 	if (real && !strcmp(name, "vkCreateXcbSurfaceKHR")) return (Fn)create_xcb_surface;
+	if (real && !strcmp(name, "vkCreateWaylandSurfaceKHR")) return (Fn)create_wayland_surface;
 	if (real && !strcmp(name, "vkGetPhysicalDeviceSurfaceSupportKHR")) return (Fn)surface_support;
 	if (real && !strcmp(name, "vkCreateSwapchainKHR")) return (Fn)create_swapchain;
 	return real;
