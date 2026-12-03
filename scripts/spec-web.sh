@@ -42,7 +42,7 @@
 # counter spec first (zig build spec-web-mutants); with K/N only the mutants whose number is K
 # modulo N (zig build spec-web-mutants-1 to -7, ci steps of the same names: `1/7` to `7/7`), so
 # each step stays well under the 600 s cap of a ci job (all 19 mutants took 421 s after SP5a,
-# SP5j and SP5d made them 29, SP5e 38, SP5f 43, RT1b 45, SP5g 48, JF2 54, TC4 55, XS1 76, SA1 82, 96 with the form fields of XS1, 98 with LW1; BOINK_SPECS 6.12). With no flag, the specs
+# SP5j and SP5d made them 29, SP5e 38, SP5f 43, RT1b 45, SP5g 48, JF2 54, TC4 55, XS1 76, SA1 82, 96 with the form fields of XS1, 110 with LW1's two; BOINK_SPECS 6.12). With no flag, the specs
 # and every mutant.
 # --serve-dir DIR runs SPEC...
 # (default: the spec list below) against the apps another build put in DIR (build/NAME:
