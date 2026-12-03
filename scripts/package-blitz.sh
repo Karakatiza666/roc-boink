@@ -11,7 +11,17 @@
 #
 #   scripts/package-blitz.sh sdk [VERSION] [OUT_DIR]
 #       dist/blitz-VERSION/roc-boink-blitz-VERSION-x86_64-linux.tar.gz, laid out as
-#       the repository, so the examples' headers work unchanged:
+#       the repository (platforms/blitz and examples/ at their places, so an example names
+#       the platform by the same relative path). It holds no Roc package: core, html and
+#       ui (roc-boink-core, roc-boink-html, roc-boink-html-widgets) are the release's URL
+#       bundles, and every header of the SDK (the platform and its flavors, the examples)
+#       names each package it uses by its release URL, the one spelling of core in a
+#       release (one-core rule, scripts/release.sh). The URLs come from the manifest.json
+#       of scripts/release.sh in RELEASE_DIR (default dist/VERSION, release.sh's out_dir):
+#       no manifest, a manifest of another version, a bundle missing from it or from
+#       RELEASE_DIR, or one whose bytes are not the manifest's fails the packing, and so does
+#       a header of the stage with a path to a package. The first build of an SDK app
+#       downloads the bundles (the network); then Roc's cache serves them by hash.
 #         platforms/blitz/       the platform: its Roc modules (the tracked platforms/blitz/*.roc),
 #                                its flavors (every row of `boink flavor --list
 #                                --platform=blitz` but test-only ones (axis nosets), made
@@ -27,8 +37,7 @@
 #                                the app exposes; `keep` or `ops_keep` only with
 #                                BOINK_DEV_KEEP=1
 #                                (platforms/blitz/sdk/boink-build)
-#         packages/core, packages/html, packages/ui   the Roc packages (with their CSS)
-#         examples/blitz/        counter, todos (Tailwind), windows, todomvc_tpl (TodoMVC
+#         examples/blitz/      counter, todos (Tailwind), windows, todomvc_tpl (TodoMVC
 #                                from a template); examples/widgets
 #         LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ (made by
 #                                scripts/blitz-licenses.py), README.md
@@ -44,10 +53,18 @@
 #   scripts/package-blitz.sh steps
 #       the build steps, in order, one a line.
 #   scripts/package-blitz.sh smoke [VERSION]
-#       sdk, then the release smoke test in a fresh directory with roc alone on PATH (PATH
-#       is a directory holding roc only: no cargo, rustc, zig, cc or ld): unpack the archive, `roc build` counter, todos and windows
-#       against it, run the counter's M0 script (tests/blitz/m0) and a harness script of
-#       todos on Blitz against the expected output; bin/boink-build of todomvc_tpl (boink and the
+#       sdk (RELEASE_DIR default .tmp/blitz-release/web, which `tools/zig/zig build release
+#       -Drelease-out=.tmp/blitz-release/web` makes; VERSION default: its manifest's), then the
+#       release smoke test in a fresh directory with roc alone on PATH (PATH is a directory
+#       holding roc only: no cargo, rustc, zig, cc or ld) and a fresh home and Roc cache. The
+#       bundles the SDK names go into that cache from a server of RELEASE_DIR on 127.0.0.1,
+#       as a download of their release URLs would (scripts/release-lib.sh; the URLs are not
+#       uploaded yet), so the bytes built against are the release's; only roc-websocket (the
+#       platform's `ws`, not Boink's) is copied from the user's cache when it is there
+#       (release-lib.sh new_home). Then: unpack the archive, `roc build` counter, todos, windows
+#       and widgets against it, run the counter's M0 script (tests/blitz/m0), a harness script of
+#       todos on Blitz against the expected output, and one that opens the widgets' dialog
+#       (roc-boink-html-widgets); bin/boink-build of todomvc_tpl (boink and the
 #       `ops` flavor) and of its plain flavor (BOINK_FLAVOR=view), both run with the sets
 #       script (tests/blitz/sets/todomvc.txt) under the debug check: the ops flavor calls
 #       fewer holes; bin/boink-build of todos with BOINK_DEV_KEEP=1 (the `keep` flavor) and dev
@@ -83,6 +100,10 @@ export TMPDIR=$ROOT/.tmp/tmp
 mkdir -p "$TMPDIR"
 ROC=${ROC:-$ROOT/tools/roc/roc}
 case $ROC in /*) ;; *) ROC=$ROOT/$ROC ;; esac
+# The local server, the fresh home and the priming of the smoke (release.sh's functions).
+roc=$ROC
+# shellcheck source=scripts/release-lib.sh
+. scripts/release-lib.sh
 CARGO=${CARGO:-$(command -v cargo || echo "$HOME/.cargo/bin/cargo")}
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/.tmp/blitz/target}
 PF=platforms/blitz
@@ -175,16 +196,109 @@ PY
 	rm -rf "$work"
 }
 
+# release_urls RELEASE_DIR VERSION: `ALIAS URL` of each package the SDK names (core, html, ui),
+# from RELEASE_DIR/manifest.json (scripts/release.sh). Fails, saying why, when the manifest is
+# missing, not JSON, of another version, or lacks one of them, or when a bundle's file is not
+# in RELEASE_DIR, its URL is not base_url/file, or its bytes are not the manifest's.
+release_urls() {
+	python3 -I - "$1" "$2" << 'PY'
+import hashlib, json, os, re, sys
+rel, version = sys.argv[1:]
+path = os.path.join(rel, "manifest.json")
+def die(why):
+    sys.exit(f"package-blitz: {path}: {why}")
+try:
+    with open(path) as f:
+        m = json.load(f)
+except FileNotFoundError:
+    sys.exit(f"package-blitz: no release manifest {path}: the SDK names the release's packages by URL; run scripts/release.sh {version} (zig build release) and give its out_dir as RELEASE_DIR")
+except ValueError as e:
+    die(f"not JSON ({e})")
+if not isinstance(m, dict) or not isinstance(m.get("files"), list):
+    die("not a manifest of scripts/release.sh (no files list)")
+if m.get("version") != version:
+    die(f"the release {m.get('version')!r}, not {version!r}")
+base = str(m.get("base_url", "")).rstrip("/")
+if not re.fullmatch(r'https?://[^\s"]+', base):
+    die(f"base_url {base!r} is not an http(s) URL")
+files = {f.get("name"): f for f in m["files"] if isinstance(f, dict)}
+for name, alias in (("roc-boink-core", "core"), ("roc-boink-html", "html"), ("roc-boink-html-widgets", "ui")):
+    f = files.get(name)
+    if f is None:
+        die(f"names no {name}")
+    file, h, url = f.get("file", ""), f.get("hash", ""), f.get("url", "")
+    if not re.fullmatch(r"[A-Za-z0-9]+", h) or file != f"{name}-{h}.tar.zst":
+        die(f"{name}: the file {file!r} is not {name}-<hash>.tar.zst with the hash {h!r}")
+    if url != f"{base}/{file}":
+        die(f"{name}: the URL {url!r} is not {base}/{file}")
+    try:
+        with open(os.path.join(rel, file), "rb") as b:
+            data = b.read()
+    except OSError as e:
+        die(f"{name}: {file} is not in {rel} ({e.strerror})")
+    if hashlib.sha256(data).hexdigest() != f.get("sha256") or len(data) != f.get("bytes"):
+        die(f"{name}: {file} is not the manifest's (sha256 or bytes differ)")
+    print(alias, url, file)
+PY
+}
+
+# url_headers DIR ALIAS URL...: in every app or platform header under DIR, a package named by
+# a relative path into packages/ (`core: "../../packages/core/main.roc"`) is named by its URL.
+url_headers() {
+	python3 -I - "$@" << 'PY'
+import os, re, sys
+top, pairs = sys.argv[1], sys.argv[2:]
+urls = dict(zip(pairs[::2], pairs[1::2]))
+for d, _, names in os.walk(top):
+    for n in names:
+        if not n.endswith(".roc"):
+            continue
+        p = os.path.join(d, n)
+        s = open(p).read()
+        def url(m):
+            if m.group(2) not in urls:
+                sys.exit(f"package-blitz: {p}: no release URL for the package {m.group(2)}")
+            return f'{m.group(1)}"{urls[m.group(2)]}"'
+        t = re.sub(r'^(\s*[a-z_]+: )"(?:\.\./)+packages/([a-z]+)/main\.roc"', url, s, flags=re.M)
+        if t != s:
+            open(p, "w").write(t)
+PY
+}
+
+# check_headers DIR CORE_URL: the one-core rule in the stage. No header names a package by a
+# path (only the platform, `pf: platform "..."`, is a path: the SDK is a directory), and every
+# app or platform header names core by CORE_URL.
+check_headers() {
+	local top=$1 core_url=$2 f bad=0
+	while IFS= read -r f; do
+		if grep -nE '^[^#]*: "\.{1,2}/' "$f" >&2; then
+			echo "package-blitz: $f names a package by a path (the SDK has no packages; a second core)" >&2
+			bad=1
+		fi
+		if grep -qE '^(app \[|platform ")' "$f" && ! grep -qF "core: \"$core_url\"," "$f"; then
+			echo "package-blitz: $f does not name core by $core_url" >&2
+			bad=1
+		fi
+	done < <(find "$top" -name '*.roc' | LC_ALL=C sort)
+	[ $bad -eq 0 ]
+}
+
 sdk() {
 	local version=${1:-0.0.1} out=${2:-dist/blitz-${1:-0.0.1}}
 	local name="roc-boink-blitz-$version-x86_64-linux"
 	local stage="$REL/$name"
+	local release=${RELEASE_DIR:-dist/$version} urls core_url html_url ui_url
+	# The URLs first: a missing or wrong manifest fails before any build.
+	urls=$(release_urls "$release" "$version") || exit 1
+	core_url=$(awk '$1 == "core" { print $2 }' <<< "$urls")
+	html_url=$(awk '$1 == "html" { print $2 }' <<< "$urls")
+	ui_url=$(awk '$1 == "ui" { print $2 }' <<< "$urls")
 	[ -n "${SKIP_BUILD:-}" ] || build || exit 1
 	[ -f "$REL/host/libhost.a" ] || { echo "package-blitz: no dist build of the host ($REL/host/libhost.a)" >&2; exit 1; }
 	[ -f "$REL/dev-host/libhost.a" ] || { echo "package-blitz: no dist build of the dev host ($REL/dev-host/libhost.a)" >&2; exit 1; }
 	[ -x "$REL/boink/bin/boink" ] || boink_dist || exit 1
 	rm -rf "$stage"
-	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/$PF/targets/dev/x64glibc" "$stage/packages" "$stage/examples/blitz/todomvc_tpl" "$stage/examples/widgets" "$stage/bin"
+	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/$PF/targets/dev/x64glibc" "$stage/examples/blitz/todomvc_tpl" "$stage/examples/widgets" "$stage/bin"
 	# The platform's .roc files, exactly: its tracked modules and the release flavors
 	# (gitignored; made from main.roc by `boink flavor`, the SDK's boink). The flavors are
 	# the rows of `boink flavor --list --platform=blitz` with axes but no test-only axis
@@ -218,24 +332,28 @@ sdk() {
 		cp "$PF/targets/x64glibc/$f" "$stage/$PF/targets/x64glibc/"
 		cp "$PF/targets/x64glibc/$f" "$stage/$PF/targets/dev/x64glibc/"
 	done
-	for p in core html ui; do
-		mkdir -p "$stage/packages/$p"
-		cp packages/$p/*.roc "$stage/packages/$p/"
-		cp packages/$p/*.css "$stage/packages/$p/" 2> /dev/null || true
-	done
-	# TestHost and test-only modules stay: the packages' own expects use them.
 	cp examples/blitz/counter.roc examples/blitz/todos.roc examples/blitz/todos.css examples/blitz/tw.css examples/blitz/windows.roc "$stage/examples/blitz/"
 	cp examples/blitz/todomvc_tpl/app.roc examples/blitz/todomvc_tpl/TodoMvc.boink "$stage/examples/blitz/todomvc_tpl/"
 	cp examples/widgets/Widgets.roc examples/widgets/blitz.roc "$stage/examples/widgets/"
+	# The packages by their release URLs (one-core rule): the platform, its flavors and the
+	# examples. The platform stays a path: the SDK is a directory platform.
+	url_headers "$stage" core "$core_url" html "$html_url" ui "$ui_url" || exit 1
+	check_headers "$stage" "$core_url" || exit 1
+	[ ! -e "$stage/packages" ] || { echo "package-blitz: the stage has packages/ (the packages are the release's URL bundles)" >&2; exit 1; }
 	# LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md and licenses/.
 	CARGO=$CARGO python3 -I scripts/blitz-licenses.py "$stage" || { echo "package-blitz: the license files are not complete" >&2; exit 1; }
 	cat > "$stage/README.md" <<EOF
 # Boink Blitz $version (x86_64 Linux, glibc 2.31 or newer)
 
-Roc apps with \`packages/html\` views, rendered by Blitz (Stylo, Taffy, Parley, Vello on
+Roc apps with \`roc-boink-html\` views, rendered by Blitz (Stylo, Taffy, Parley, Vello on
 wgpu), several windows, accessibility over AT-SPI, and IO on threads (HTTP(S),
 WebSockets, files, processes). You need \`roc\` only
 ($(grep -o 'nightly-[0-9a-z-]*' $PF/main.roc | head -1)); the host is prebuilt.
+
+The SDK holds the platform, not the packages: \`core\`, \`html\` and \`ui\` are the Boink
+$version release's bundles, named by their URLs. The first build of an app needs the
+network: \`roc\` downloads the bundles (and the platform's \`roc-websocket\`) into its
+cache, which serves them from then on.
 
     cd examples/blitz
     roc build counter.roc && ./counter
@@ -257,13 +375,20 @@ after \`init!\` in the next build. Without it the plain platform ignores \`keep\
 on them takes new markup from a \`dev-specs\` file with no build (dev mode level 2). An app without
 templates, \`ops\` or \`keep\` is built by \`roc build\` as usual.
 
-An app's header (paths relative to the app):
+An app's header (the platform by its path in this SDK, relative to the app):
 
     app [Model, init!, view] {
-        core: "<sdk>/packages/core/main.roc",
-        html: "<sdk>/packages/html/main.roc",
+        core: "$core_url",
+        html: "$html_url",
         pf: platform "<sdk>/platforms/blitz/main.roc",
     }
+
+With the components (\`roc-boink-html-widgets\`), add
+
+        ui: "$ui_url",
+
+Name core by exactly this URL: the platform names it so, and two spellings of core are two
+packages.
 
 Executables need libc, libm, libpthread, libdl and librt at run time; Wayland or X11,
 Vulkan or OpenGL, fontconfig and AT-SPI are used when present. \`roc build\` keeps
@@ -281,13 +406,22 @@ EOF
 }
 
 smoke() {
-	local version=${1:-0.0.0-smoke}
-	local archive
-	archive=$(sdk "$version" "$REL/dist")
+	local release=${RELEASE_DIR:-$REL/web}
+	local version=${1:-}
+	if [ -z "$version" ]; then
+		version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$release/manifest.json") \
+			|| { echo "package-blitz: smoke: no version from $release/manifest.json (tools/zig/zig build release -Drelease-out=$release makes the release)" >&2; exit 1; }
+	fi
+	local archive urls
+	urls=$(release_urls "$release" "$version") || exit 1
+	archive=$(RELEASE_DIR=$release sdk "$version" "$REL/dist")
 	local dir=$REL/smoke.$$
 	rm -rf "$dir"
 	mkdir -p "$dir/bin"
-	[ -n "${KEEP:-}" ] || trap 'rm -rf "$dir"' RETURN
+	serve_pid=
+	# The server is stopped on every way out (a failed build exits under set -e).
+	# shellcheck disable=SC2064
+	trap "[ -z \"\$serve_pid\" ] || { kill \"\$serve_pid\" && wait \"\$serve_pid\"; } 2> /dev/null || true$([ -n "${KEEP:-}" ] || echo "; rm -rf '$dir'")" EXIT
 	tar -C "$dir" -xzf "$archive"
 	local top="$dir/roc-boink-blitz-$version-x86_64-linux"
 	local fails=0
@@ -295,10 +429,20 @@ smoke() {
 	# roc alone: PATH has roc and nothing else (no cargo, rustc, zig, cc or ld).
 	ln -s "$ROC" "$dir/bin/roc"
 	local path="$dir/bin"
+	# A fresh home and Roc cache, and in it the bundles the SDK names, from a server of the
+	# release on 127.0.0.1: a download of their release URLs (not uploaded yet) gives these
+	# bytes, which Roc checks against the hash in the URL. Nothing of Boink comes from elsewhere.
+	local home=$dir/home f
+	new_home "$home"
+	serve_dir "$(cd "$release" && pwd)" "$dir"
+	for f in $(awk '{ print $3 }' <<< "$urls"); do
+		fetch "$home" "$dir" "$f" package || { echo "package-blitz: smoke: cannot prime $f" >&2; exit 1; }
+	done
+	echo "[release-smoke] a fresh Roc cache ($home/.cache/roc/packages) with $(awk '{ printf "%s%s", sep, $3; sep = ", " }' <<< "$urls") from 127.0.0.1:$serve_port"
 	local app exe
-	for app in examples/blitz/counter examples/blitz/todos examples/blitz/windows; do
+	for app in examples/blitz/counter examples/blitz/todos examples/blitz/windows examples/widgets/blitz; do
 		exe=$top/$app
-		if (cd "$(dirname "$exe")" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" roc build --opt=speed "$(basename "$app").roc" > "$dir/$(basename "$app").build" 2>&1) && [ -x "$exe" ]; then
+		if (cd "$(dirname "$exe")" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" roc build --opt=speed "$(basename "$app").roc" > "$dir/$(basename "$app").build" 2>&1) && [ -x "$exe" ]; then
 			echo "[release-smoke] roc build $app.roc: $(du -h "$exe" | cut -f1) ($(strip -o "$exe.stripped" "$exe" && du -h "$exe.stripped" | cut -f1) stripped)"
 		else
 			bad "roc build $app.roc"
@@ -343,11 +487,24 @@ smoke() {
 			tail -5 "$got.err"
 		fi
 	fi
+	# The components (roc-boink-html-widgets by its URL): the dialog opens.
+	exe=$top/examples/widgets/blitz
+	if [ -x "$exe" ]; then
+		local got=$dir/widgets.out
+		printf '%s\n' 'size 640 720' 'expect count "#dlg" 0' 'click #open-dialog' 'expect count "#dlg" 1' 'expect text #dlg-title "Rename"' > "$dir/widgets.txt"
+		if (cd "$ROOT" && timeout 120 "$exe" --boink-check --boink-ui "$dir/widgets.txt" > "$got" 2> "$got.err"); then
+			echo "[release-smoke] widgets: the dialog of examples/widgets/blitz.roc opens on Blitz"
+		else
+			bad "widgets: $dir/widgets.txt"
+			grep -A3 FAIL "$got" | head -12
+			tail -5 "$got.err"
+		fi
+	fi
 	# Dev mode level 3 with the SDK: bin/boink-build with BOINK_DEV_KEEP=1 gives todos (it
 	# exposes `keep`) the keep flavor; its model goes through roc_keep_save to a model file and
 	# back through roc_keep_load in the next run (the harness scripts of scripts/blitz.sh dev).
 	exe=$top/examples/blitz/todos-keep
-	if (cd "$top/examples/blitz" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" BOINK_DEV_KEEP=1 "$top/bin/boink-build" todos.roc --output="$exe" > "$dir/todos-keep.build" 2>&1) && [ -x "$exe" ]; then
+	if (cd "$top/examples/blitz" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" BOINK_DEV_KEEP=1 "$top/bin/boink-build" todos.roc --output="$exe" > "$dir/todos-keep.build" 2>&1) && [ -x "$exe" ]; then
 		local st=$dir/keep/dev-state code=0
 		(cd "$ROOT" && BOINK_DEV_STATE="$st" timeout 60 "$exe" --boink-check --boink-ui "$ROOT/tests/blitz/dev/keep-save.txt" > "$dir/keep-save.out" 2> "$dir/keep-save.err") || code=$?
 		[ $code -eq 0 ] && (cd "$ROOT" && BOINK_DEV_STATE="$st" timeout 60 "$exe" --boink-check --boink-ui "$ROOT/tests/blitz/dev/keep-load.txt" > "$dir/keep-load.out" 2> "$dir/keep-load.err") || code=$?
@@ -364,7 +521,7 @@ smoke() {
 	fi
 	# Without BOINK_DEV_KEEP the same todos builds on the plain platform (S7): no model file.
 	exe=$top/examples/blitz/todos-plain
-	if (cd "$top/examples/blitz" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" "$top/bin/boink-build" todos.roc --output="$exe" > "$dir/todos-plain.build" 2>&1) && [ -x "$exe" ]; then
+	if (cd "$top/examples/blitz" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" "$top/bin/boink-build" todos.roc --output="$exe" > "$dir/todos-plain.build" 2>&1) && [ -x "$exe" ]; then
 		local stp=$dir/plain/dev-state code=0
 		(cd "$ROOT" && BOINK_DEV_STATE="$stp" timeout 60 "$exe" --boink-check --boink-ui "$ROOT/tests/blitz/dev/keep-save.txt" > "$dir/plain-save.out" 2> "$dir/plain-save.err") || code=$?
 		if grep -q '^\[host\] dev: model not saved: no keep$' "$dir/plain-save.err" && [ ! -e "$stp.model" ]; then
@@ -383,7 +540,7 @@ smoke() {
 	local tdir=$top/examples/blitz/todomvc_tpl f calls_ops= calls_view=
 	for f in ops view; do
 		exe=$tdir/app-$f
-		if (cd "$tdir" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" BOINK_FLAVOR=$f "$top/bin/boink-build" app.roc --output="$exe" > "$dir/todomvc_tpl-$f.build" 2>&1) && [ -x "$exe" ]; then
+		if (cd "$tdir" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" BOINK_FLAVOR=$f "$top/bin/boink-build" app.roc --output="$exe" > "$dir/todomvc_tpl-$f.build" 2>&1) && [ -x "$exe" ]; then
 			echo "[release-smoke] bin/boink-build examples/blitz/todomvc_tpl/app.roc ($f flavor): $(du -h "$exe" | cut -f1)"
 		else
 			bad "bin/boink-build todomvc_tpl ($f flavor)"
@@ -412,7 +569,7 @@ smoke() {
 	# dev host in targets/dev/); a dev-specs file there at the start (the h1 text "my todos",
 	# made by tests/blitz/dev/specs.zig with boink's encoder) is swapped in with no build.
 	exe=$tdir/app-dev
-	if (cd "$tdir" && cap env -i PATH="$path" HOME="$HOME" TMPDIR="$TMPDIR" "$top/bin/boink" build --roc=roc --replace-dep "$top/$PF/main.roc" "$top/$PF/ops_dev.roc" --output="$exe" app.roc > "$dir/todomvc_tpl-dev.build" 2>&1) && [ -x "$exe" ]; then
+	if (cd "$tdir" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" "$top/bin/boink" build --roc=roc --replace-dep "$top/$PF/main.roc" "$top/$PF/ops_dev.roc" --output="$exe" app.roc > "$dir/todomvc_tpl-dev.build" 2>&1) && [ -x "$exe" ]; then
 		local sd=$dir/dev-specs tool=$REL/specs-tool
 		mkdir -p "$sd/state"
 		sed 's#<h1>todos</h1>#<h1>my todos</h1>#' "$tdir/TodoMvc.boink" > "$sd/TodoMvc.boink"

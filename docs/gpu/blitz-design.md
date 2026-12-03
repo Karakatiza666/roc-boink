@@ -1151,14 +1151,23 @@ SEL "t"`, `expect winsize SEL W H`, `examples/blitz/windows.roc` with
   (opt-level "s", fat LTO, one codegen unit, opt-level 3 for fearless_simd, vello, vello_cpu,
   taffy, harfrust, skrifa, parley, boink-sched; source paths remapped), strips the archive's debug
   info, and lays the SDK out as the repository (`platforms/blitz` with `targets/x64glibc`,
-  `packages/core|html|ui`, `examples/blitz`, `examples/widgets`), so headers need no
-  rewriting. The C runtime is now hermetic for development and release alike: Zig's `Scrt1.o`
-  and glibc 2.31 stubs (`libc.so.6`, `libm.so.6`, `libpthread.so.0`, `libdl.so.2`, `librt.so.1`,
+  `examples/blitz`, `examples/widgets`), so an example names the platform by the same
+  relative path. The SDK holds no Roc package (one-core rule, PK3): core, html and ui are the
+  release's URL bundles (`roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`), and
+  the platform, its flavors and the examples name them by the URLs of `scripts/release.sh`'s
+  `manifest.json` (`RELEASE_DIR`, default `dist/VERSION`). A missing manifest, one of another
+  version, one without those bundles, a bundle that is not in the release directory or not
+  the manifest's bytes, and a staged header with a path to a package each fail the packing.
+  An SDK user's first build downloads the bundles; then Roc's cache serves them. The smoke
+  builds from a fresh Roc cache, primed with the bundles from a server of the release on
+  127.0.0.1 as `release.sh` does (ci step `blitz-release-smoke` makes that release with `zig
+  build release`), so the bytes it tests are the bytes shipped. The C runtime is now hermetic
+  for development and release alike: Zig's `Scrt1.o` and glibc 2.31 stubs (`libc.so.6`, `libm.so.6`, `libpthread.so.0`, `libdl.so.2`, `librt.so.1`,
   `libld.so.2`, `libc_nonshared.a`) and LLVM's `libunwind.a` (no `libgcc_s`, no crti/crtn, no
   file from the build machine's C library). Executables need libc, libm, libpthread, libdl,
   librt only; the newest glibc symbol they use is 2.30. `smoke` unpacks the archive and builds
-  counter, todos and windows with `PATH` holding `roc` only, runs the counter's M0 script and
-  todos' harness script against their expected output, checks NEEDED, debug info and
+  counter, todos, windows and widgets with `PATH` holding `roc` only, runs the counter's M0
+  script and todos' harness script against their expected output, opens the widgets' dialog, checks NEEDED, debug info and
   build-machine paths, and opens the windows example with a display.
 - **Sizes** (x86_64, Blitz 6636442 with 14 patches):
 

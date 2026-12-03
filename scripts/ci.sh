@@ -231,11 +231,14 @@
 #                      examples with roc alone on PATH (M6), the TodoMVC template with the
 #                      SDK's boink and the `ops` flavor too; each build of the SDK
 #                      (package-blitz.sh build STEP) is a job of its own, as a cold build
-#                      of all of them took 724 s (PK2), then the test of the smoke's window
-#                      check (tests/release/smoke_window_test.sh), then the smoke with
-#                      SKIP_BUILD=1. Its window check (the windows example) runs on a hidden
-#                      display (scripts/hidden-display.sh), never the caller's; without one
-#                      it is skipped, and the pass note says "skipped (not passed): ..."
+#                      of all of them took 724 s (PK2), then the release whose bundles the
+#                      SDK names by URL (zig build release into .tmp/blitz-release/web), the
+#                      test of the smoke's window check (tests/release/smoke_window_test.sh),
+#                      then the smoke with SKIP_BUILD=1, from a fresh Roc cache primed with
+#                      those bundles from 127.0.0.1. Its window check (the windows example)
+#                      runs on a hidden display (scripts/hidden-display.sh), never the
+#                      caller's; without one it is skipped, and the pass note says "skipped
+#                      (not passed): ..."
 #
 # Environment: JOB_TIER (unset by default): heavy or medium runs each step through
 # scripts/job.sh in a slot of that tier (heavy: .tmp/heavy.lock, 16G; medium: one of two
@@ -733,10 +736,12 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	cross_step blitz-cross-macos-arm64 aarch64-apple-darwin
 	cross_step blitz-cross-macos-x64 x86_64-apple-darwin
 	cross_step blitz-cross-linux-arm64 aarch64-unknown-linux-gnu
-	# The SDK's builds, one job each (a cold build of all of them takes about 720 s, PK2),
-	# then the mutants of the license checks, the test of the smoke's window check and the smoke.
+	# The SDK's builds, one job each (a cold build of all of them takes about 720 s, PK2), the
+	# release whose URLs the SDK names (PK3), then the mutants of the license checks, the test
+	# of the smoke's window check and the smoke.
 	pk_jobs=()
 	for s in $(scripts/package-blitz.sh steps); do pk_jobs+=("scripts/package-blitz.sh build $s"); done
+	pk_jobs+=("${Z[*]} release -Drelease-out=.tmp/blitz-release/web")
 	pk_jobs+=("python3 -I tests/release/licenses_test.py --crates" "env ROC=$ROC tests/release/smoke_window_test.sh")
 	capped_jobs blitz-release-smoke "${pk_jobs[@]}" "env ROC=$ROC SKIP_BUILD=1 scripts/package-blitz.sh smoke"
 else
