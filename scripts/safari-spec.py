@@ -61,6 +61,26 @@ IMPLEMENTED = {
 }
 # The longest `wait` a spec may ask (ms): the whole Safari run has 240 s (scripts/safari-spec.sh).
 WAIT_MAX_MS = 60_000
+# The limits of tests/spec/web.roc `quiet_ms` and `mount_ms` (ms). A spec's page waits for the
+# mount at most MOUNT_MS and each `expect-law` for quiet at most QUIET_MS; with the 60 s of one
+# `wait` they leave the run's 240 s room (two specs, one law check each).
+QUIET_MS = 10_000
+MOUNT_MS = 30_000
+# The WebDriver script timeout (ms): above MOUNT_MS, so the page's own limit is the one that ends a wait.
+SCRIPT_TIMEOUT_MS = MOUNT_MS + 15_000
+# tests/spec/web.roc `open!`: the wait for the mount, with what is pending named. The same script.
+MOUNT_JS = (
+    "const q = window.testQuiet; if (!q) return 'the page has no quiet hook (tests/spec/quiet.js)'; "
+    "const t0 = performance.now(); for (;;) { const loaded = document.readyState === 'complete'; "
+    "if (loaded && window.app?.stats) return ''; "
+    "const left = Object.entries(q.pending()).filter(([, v]) => v > 0).map(([k, v]) => k + ' ' + v); "
+    "if (!loaded) left.unshift('the document ' + document.readyState); "
+    "if (left.length === 0) return 'the app did not mount: the page loaded, and nothing is pending'; "
+    "if (performance.now() - t0 >= %d) return 'the app did not mount in ' + (%d / 1000) + ' s; pending: ' + left.join(', '); "
+    "await q.pause(10) }" % (MOUNT_MS, MOUNT_MS)
+)
+# tests/spec/web.roc `quiet!`: '' once nothing can reply to the app, else what was pending.
+QUIET_JS = "return window.testQuiet ? testQuiet.wait(%d) : 'the page has no quiet hook (tests/spec/quiet.js)'" % QUIET_MS
 
 
 def tokens(line):
@@ -81,6 +101,8 @@ class WebDriver:
         r = self.call("POST", "/session", caps)
         self.sid = r["sessionId"]
         self.caps = r.get("capabilities", {})
+        # An async script is the mount wait and the quiet-wait: the page's limit ends them first.
+        self.s("POST", "/timeouts", {"script": SCRIPT_TIMEOUT_MS})
 
     def call(self, method, path, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -188,6 +210,12 @@ class Runner:
             if why:
                 raise Fail(why)
         elif verb == "expect-law":
+            # As web.roc: wait until nothing can reply to the app, so a reply on its way cannot
+            # come after the read. The other checks do not wait (a spec reads a state while a
+            # request is in flight on purpose).
+            why = d.async_js(QUIET_JS)
+            if why:
+                raise Fail(why)
             why = d.sync_js(LAW_JS)
             if why:
                 raise Fail("the render law: %s" % why)
@@ -273,11 +301,8 @@ def run_spec(d, base, lines_file, page, out):
     verdict = [head]
     failed = 0
     try:
-        d.s("POST", "/url", {"url": base + page})
-        why = d.async_js(
-            "for (let i = 0; i < 500 && !window.app?.stats; i++) await new Promise((r) => (window.testClock?.realTimeout ?? setTimeout)(r, 10)); "
-            "return window.app?.stats ? '' : 'the app did not mount'"
-        )
+        d.s("POST", "/url", {"url": base + page + ("&" if "?" in page else "?") + "quiet"})
+        why = d.async_js(MOUNT_JS)
         if why:
             raise Fail(why)
     except Fail as e:
