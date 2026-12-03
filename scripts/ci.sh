@@ -16,7 +16,10 @@
 #                      its main.roc
 #   apps               zig build web-apps: every app to wasm; when it passes, the e2e-web
 #                      parts run with -Dprebuilt-apps and do not build them again (each
-#                      rebuild of the up-to-date apps took about 190 s of a part's time)
+#                      rebuild of the up-to-date apps took about 190 s of a part's time).
+#                      It also runs when a part is wanted without it (--only e2e-web-2 runs
+#                      apps, then e2e-web-2), so the build is a job of its own; only
+#                      --skip apps leaves the build to each part
 #   test-roc           zig build test-roc, test-native, test-node: three parts of zig build
 #   test-native        test (CI4: all of it went past the 600 s cap under load): roc expects;
 #   test-node          spec-native, scripted, the Zig unit tests, the allocator driver; keep-test (a
@@ -306,9 +309,14 @@ scope() {
 
 # capped NAME CMD...: CMD in its own scope (MemoryMax, no swap, a time limit); log in $OUT/NAME.log.
 capped() {
+	if ! wanted "$1"; then return 0; fi
+	run_capped "$@"
+}
+
+# run_capped NAME CMD...: capped, also when NAME is not wanted (a step that a wanted step needs).
+run_capped() {
 	name=$1
 	shift
-	if ! wanted "$name"; then return 0; fi
 	t0=$(now)
 	echo "[ci] $name: $*" > "$OUT/$name.log"
 	scope "$TIMEOUT" "$@" >> "$OUT/$name.log" 2>&1
@@ -476,10 +484,22 @@ Z=("$ZIG" build -Droc="$ROC")
 
 capped glue env ROC="$ROC" scripts/glue.sh --check
 # The apps once (a rebuild of up-to-date apps takes about 190 s); when this run built them,
-# the e2e-web parts skip that build (-Dprebuilt-apps).
+# the e2e-web parts skip that build (-Dprebuilt-apps). A wanted part needs them, so a run of
+# parts without the step apps (`--only e2e-web-2`) runs it too, a job of its own before them:
+# a part that built the apps in its own job reached the 600 s cap under load (ET1). Only
+# `--skip apps` leaves the build to each part.
+apps_needed() {
+	wanted apps && return 0
+	[ -x tools/playwright/node_modules/.bin/playwright ] || return 1
+	[ -z "$SKIP" ] || [ "${SKIP#*,apps,}" = "$SKIP" ] || return 1
+	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do
+		wanted "$s" && return 0
+	done
+	return 1
+}
 APPS_BUILT=()
-if wanted apps; then
-	capped apps "${Z[@]}" web-apps
+if apps_needed; then
+	run_capped apps "${Z[@]}" web-apps
 	[ "$code" -eq 0 ] && APPS_BUILT=(-Dprebuilt-apps)
 fi
 capped test-roc "${Z[@]}" test-roc

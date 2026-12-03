@@ -99,7 +99,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build spec-web` | 798 MiB | medium |
 | `zig build spec-web-mutants-1` to `spec-web-mutants-7` (150 to 195 s each with 38 mutants in three parts, SP5e; 220 to 237 s with 43, SP5f; 266 to 279 s with 48, SP5g, then four parts; 314 to 353 s in four parts with 54, JF2, on a busy machine, so five parts since; 212 to 402 s in five parts with 81, XS1 and SA1, on a busy machine, so seven parts since; three mutant runners built at once) | 2.7 to 2.8 GiB | medium |
 | `zig build e2e-web-1` to `e2e-web-7 -Dprebuilt-apps` (98 to 157 s each; `e2e-web-6` and `e2e-web-7` 122 and 119 s alone) | 1.1 to 1.7 GiB (`e2e-web-1` 1.7 GiB) | medium |
-| `zig build web-apps` (ci step `apps`) | 569 MiB | medium |
+| `zig build web-apps` (ci step `apps`; 200 to 283 s warm, 260 to 318 s in a new worktree, which also builds the web hosts and boink, at a load average of 6 to 16) | 569 to 649 MiB warm; 2.0 to 2.3 GiB in a new worktree | medium |
 | `zig build test-roc` (23 to 35 s; 1 s with roc's cache) | 408 MiB | medium |
 | `zig build test-native` (64 to 78 s) | 1.1 GiB | medium |
 | `zig build test-node -Dprebuilt-apps` (22 s; 228 to 335 s when it builds the apps) | 1.2 GiB | medium |
@@ -121,7 +121,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build dvui-test-engine` | 4.5 GiB | heavy |
 | `scripts/blitz.sh host` (cargo build of the Blitz host) | 5.0 GiB | heavy |
 
-`zig build test` is the four parts `test-roc`, `test-native`, `test-node` (CI4) and `e2e-native` (the TestHost programs of `tests/native`, SP5h), the browser suite is the parts `e2e-web-1` to `e2e-web-7` (CI5), and the Blitz specs `zig build spec-blitz` are the parts `spec-blitz-1` and `spec-blitz-2` (every other spec each, SP5k): `scripts/ci.sh` runs each as its own step, after the step `apps` (with `-Dprebuilt-apps`, so a part does not build the apps again). `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot, so a part's own run time is the `[job] ran` line of its log. A step that builds the Blitz host when it is stale (`spec-blitz` and its parts, the `blitz-test-*` parts) is heavy unless `scripts/blitz.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
+`zig build test` is the four parts `test-roc`, `test-native`, `test-node` (CI4) and `e2e-native` (the TestHost programs of `tests/native`, SP5h), the browser suite is the parts `e2e-web-1` to `e2e-web-7` (CI5), and the Blitz specs `zig build spec-blitz` are the parts `spec-blitz-1` and `spec-blitz-2` (every other spec each, SP5k): `scripts/ci.sh` runs each as its own step, after the step `apps` (with `-Dprebuilt-apps`, so a part does not build the apps again). A run of e2e-web parts without `apps` (`--only e2e-web-2`) runs `apps` too, as a job of its own before them: a part that built the apps in its own job reached the 600 s cap under load (ET1). Only `--skip apps` leaves the build to each part. `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot, so a part's own run time is the `[job] ran` line of its log. A step that builds the Blitz host when it is stale (`spec-blitz` and its parts, the `blitz-test-*` parts) is heavy unless `scripts/blitz.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
 
 ## Boink block platform
 
