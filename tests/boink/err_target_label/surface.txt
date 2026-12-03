@@ -3,5 +3,5 @@
 7 | 	<surface label="Plot" scene={[]} />
     	         ^
 
-`label` is not an attribute of `<surface>` in the macos target.
+`label` is not an attribute of `<surface>` in the macos target. Did you mean `aria-label`?
 

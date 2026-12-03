@@ -3,5 +3,5 @@
 7 | 	<asset-image asset="logo.png" label="Logo" />
     	                              ^
 
-`label` is not an attribute of `<asset-image>` in the macos target.
+`label` is not an attribute of `<asset-image>` in the macos target. Did you mean `aria-label`?
 

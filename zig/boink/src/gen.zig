@@ -165,7 +165,13 @@ fn checkVocab(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse
         var names: std.ArrayList([]const u8) = .empty;
         try names.appendSlice(a, sc.attributes);
         try names.appendSlice(a, e.attrs);
-        return diag.report(at.name.start, "UNKNOWN ATTRIBUTE", "`{s}` is not an attribute of `<{s}>` in the {s} target.{s}", .{ at.name.text(src), tag, sc.name, try didYouMean(a, names.items, name, "", "") });
+        // AX4: where the element takes `aria-<name>` (`label` on a macos `<surface>`), that is
+        // the suggestion; the edit distance is too far for `didYouMean`.
+        const aria = try std.fmt.allocPrint(a, "aria-{s}", .{name});
+        const hint = for (names.items) |n| {
+            if (std.mem.eql(u8, n, aria)) break try std.fmt.allocPrint(a, " Did you mean `{s}`?", .{aria});
+        } else try didYouMean(a, names.items, name, "", "");
+        return diag.report(at.name.start, "UNKNOWN ATTRIBUTE", "`{s}` is not an attribute of `<{s}>` in the {s} target.{s}", .{ at.name.text(src), tag, sc.name, hint });
     }
 }
 
@@ -8724,6 +8730,16 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
             var dh: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
             _ = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &dh);
         }
+    }
+    // AX4: `label` on an element that takes `aria-label` suggests it (macos).
+    for ([_][2][]const u8{ .{ "asset-image", "<vstack><asset-image asset=\"a.png\" label=\"A\" /></vstack>" }, .{ "surface", "<vstack><surface label=\"Plot\" scene={[]} /></vstack>" } }) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c[1] });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d));
+        const m = d.items.items[0];
+        try std.testing.expectEqualStrings("UNKNOWN ATTRIBUTE", m.title);
+        try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "`label` is not an attribute of `<{s}>` in the macos target. Did you mean `aria-label`?", .{c[0]}), m.body);
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, "label=").?, m.pos);
     }
     // Known names pass: state props, a component, a subscription, `class:` (`in:` since E8:
     // test "the dvui target lowers `in:`").

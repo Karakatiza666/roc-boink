@@ -721,11 +721,12 @@ Messages of a closed vocabulary (golden `tests/boink/err_target_prop`, gen unit 
 |---|---|---|
 | `<colum>` | `UNKNOWN ELEMENT` | `` `<colum>`: the dvui target has no element `colum`. Did you mean `<column>`? `` |
 | `font_siz="24"` on `label` | `UNKNOWN ATTRIBUTE` | `` `font_siz` is not an attribute of `<label>` in the dvui target. Did you mean `font_size`? `` |
+| `label="Plot"` on `surface` (macos) | `UNKNOWN ATTRIBUTE` | `` `label` is not an attribute of `<surface>` in the macos target. Did you mean `aria-label`? `` |
 | `hover:bgg` | `UNKNOWN ATTRIBUTE` | the arg of a pass prefix must be an attribute: `` Did you mean `bg`? `` |
 | `onkeyup` | `UNKNOWN EVENT` | `` `onkeyup`: the dvui target sends no event `keyup`. The events are `onclick`, ... `` |
 | `style:color` | `UNKNOWN DIRECTIVE` | as before (DVUI has no `style:` entry) |
 
-The hint names the nearest known name, at most 2 edits away and fewer than half the letters of the word.
+The hint names the nearest known name, at most 2 edits away and fewer than half the letters of the word. For an attribute `x`, when the element takes `aria-x`, the hint names `aria-x` (AX4, golden `tests/boink/err_target_label`).
 
 ### 17.4 The DVUI schema
 
