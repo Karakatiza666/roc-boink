@@ -18,23 +18,29 @@
 // moves that clock, so on such a page a task can wait on it, and `app.tasks()` is not counted
 // there: the sources that reply by themselves (real timeouts, fetches, digests) are.
 //
-//   testQuiet.pending()  the counts, by kind
+//   testQuiet.pending(opt)  the counts, by kind. Test only, for a runner whose driver arms a timer
+//                        of its own in the page (SafariDriver, scripts/safari-spec.py): with
+//                        `opt.driverDelay` (ms), one pending timer of that delay is left out
+//                        (a second one of it still counts). Without `opt`, nothing is left out.
 //   testQuiet.wait(ms)   resolves '' once all but intervals and frames are 0, else at ms of
 //                        real time (at most) 'not quiet after N s: KIND COUNT, ...'
 //   testQuiet.pause(ms)  a real wait that is not counted, for the runner's own waits
 (() => {
   if (window.testQuiet) return;
   const n = { timers: new Set(), intervals: new Set(), frames: new Set(), fetches: 0, digests: 0, wasm: 0 };
+  const delays = new Map();
   const [st, ct, si, ci, raf, caf, fetch0, digest0] = [setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, fetch, SubtleCrypto.prototype.digest];
   window.setTimeout = (f, ms, ...a) => {
     const id = st((...b) => {
       n.timers.delete(id);
+      delays.delete(id);
       if (typeof f === 'function') f(...b);
     }, ms, ...a);
     n.timers.add(id);
+    delays.set(id, ms);
     return id;
   };
-  window.clearTimeout = (id) => (n.timers.delete(id), ct(id));
+  window.clearTimeout = (id) => (n.timers.delete(id), delays.delete(id), ct(id));
   window.setInterval = (...a) => {
     const id = si(...a);
     n.intervals.add(id);
@@ -81,8 +87,8 @@
       return f.apply(WebAssembly, a).finally(() => n.wasm--);
     };
   }
-  const pending = () => ({
-    timers: n.timers.size,
+  const pending = (opt) => ({
+    timers: n.timers.size - (opt?.driverDelay !== undefined && [...delays.values()].includes(opt.driverDelay) ? 1 : 0),
     intervals: n.intervals.size,
     frames: n.frames.size,
     fetches: n.fetches,
