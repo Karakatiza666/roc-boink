@@ -6,7 +6,10 @@
 // `manual-time` (the web spec runner) also gets the test clock, test-clock.js, as the
 // page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it. With `bare` (a
 // spec with `(setup (bare))`, 6.11), the page comes without its stylesheets (6.5, 6.7). With `resub`, the page also gets the web host
-// line's hook, test-resub.js (6.7). With `ports`, the port hooks, test-ports.js (6.15).
+// line's hook, test-resub.js (6.7). With `ports`, the port hooks, test-ports.js (6.15). With
+// `quiet` (scripts/safari-spec.py: Safari's WebDriver has no init script), the count of what
+// can still reply to the app, tests/spec/quiet.js, as the page's very first script, before the
+// test clock, as the web runner's `addInitScript` (6.1).
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -30,6 +33,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/test-resub.js'], type: 'text/javascript' };
     case '/test-ports.js':
       return { files: ['platforms/web/www/test-ports.js'], type: 'text/javascript' };
+    case '/test-quiet.js':
+      return { files: ['tests/spec/quiet.js'], type: 'text/javascript' };
     case '/app.wasm':
       return { files: [`build/${opt}/${app}.wasm`], type: 'application/wasm' };
     default:
@@ -251,6 +256,12 @@ http
         // The port hooks (`emit-port`, `answer-port`, `expect-port-sent`), before runtime.js mounts.
         if (route.type === 'text/html' && url.searchParams.has('ports')) {
           body = body.toString().replace('<script', '<script src="test-ports.js"></script>\n  <script');
+        }
+        // The count of pending replies (`quiet`), first of all: each replace above puts its
+        // script before the page's first one, so this last one comes before the test clock,
+        // which wraps quiet.js's wrappers (the header of tests/spec/quiet.js).
+        if (route.type === 'text/html' && url.searchParams.has('quiet')) {
+          body = body.toString().replace('<script', '<script src="test-quiet.js"></script>\n  <script');
         }
         res.writeHead(200, headers(route.type));
         return res.end(body);
