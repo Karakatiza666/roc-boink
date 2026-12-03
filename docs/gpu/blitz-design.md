@@ -4979,6 +4979,13 @@ differed from Chromium where the table says so; Chromium won.
   highlight), not the system's; `required` is not checked on a select; the AT-SPI adapter of
   AccessKit 0.21 does not give a combo box's text value to AT-SPI (the value is in the AccessKit
   tree; over AT-SPI the open list shows it).
+- **Origin.** One rule here is not Chromium's: a select's `value` (the engine's write) selects
+  the option it names when that option comes after it, and again at each change of the options;
+  and, as for the other fields, a handler that refuses a choice gets the model's option shown
+  again. These are the rules of Joy's `runtime.js` (`restoreControl` and `pinOptions`, run after
+  a build or a paint that changes a select's options, and after an event), which JF1 took from
+  the Joy comparison (`docs/BOINK_COMPARISONS.md`); the code here is new. Joy is under the
+  Apache License 2.0: see `THIRD_PARTY_NOTICES.md` and `licenses/joy/README.md`.
 
 Tests: `tests/parity/specs/select.scm` on `tests/parity/select/app.roc` (web and Blitz, the same
 verdict), `tests/blitz/select/mount.scm` (the mount orders, the JFP probe's select; Blitz only
