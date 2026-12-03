@@ -1,6 +1,6 @@
 ; The render law leaves out the `open` of a `details` only (details.scm): a dialog's `open` is
 ; still compared. The dialog's `<form method="dialog">` closes it in the browser, which removes
-; `open`, and the view still has it, so the law fails. Web only: Blitz has no dialog form.
+; `open`, and the view still has it, so the law fails. Web only: `expect-law-fail` is a web step.
 (test "details: the law still compares a dialog's open"
   (setup
     (app "tests/parity/details/app.roc")

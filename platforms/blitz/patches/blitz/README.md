@@ -175,6 +175,13 @@ code fails one, measured 2026-12-03); `cargo test -p blitz-dom --no-default-feat
 svg,woff,accessibility --lib` 158 passed (with the 2 of `range::tests`) and the same 1 failed;
 `cargo check` of `blitz-dom` with default features and with `autofocus,writing-mode,resolve-stats`,
 and of `blitz-paint`, with no code warnings.
+0064 (BOINK_CONSOLIDATE DF6, `docs/gpu/blitz-design.md` 12 "DF6"), the same way: `cargo test -p
+blitz-tests --test all` 624 passed and the same 2 failed (`inline_svg_restyle`), with the 26 new
+tests of `modal_dialog` (none builds on the series to 0062, which has no `show_modal`; each of
+21 mutants of its code fails one, measured 2026-12-03); `cargo test -p blitz-dom
+--no-default-features --features svg,woff,accessibility --lib` 156 passed and the same 1 failed;
+`cargo check` of `blitz-dom` (default features and `autofocus,writing-mode,resolve-stats`),
+`blitz-paint`, `blitz-shell` and `dioxus-native-dom` with no code warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -244,6 +251,11 @@ label and summary focus in `handle_click`, puts its keydown line after 0058's an
 and adds two tests to 0061's `keyboard_scroll.rs`.
 0063 puts its keydown line after 0062's, its line in `tests/blitz-tests/tests/all.rs` after
 0062's, and moves 0033's accent lines in `draw_input` into a method of their own.
+0064 edits 0050's `is_inert` and 0058's `Submit` arm, calls
+`keyboard::handle_escape_key` first in the `KeyDown` arm (it leaves the arm's other lines and
+the `use keyboard` list as they are), puts that function before 0062's
+`handle_radio_arrow_key` in `keyboard.rs`, and its line in `all.rs` after
+`focus_rendered_inert`.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -304,6 +316,7 @@ and adds two tests to 0061's `keyboard_scroll.rs`.
 | 0061 | the keys scroll the page and a box; the focused element scrolled into view; a scroller with no focusable child a Tab stop | KB4 | blitz-tests `keyboard_scroll` (measured); `parity/key_scroll` (measured) | medium |
 | 0062 | the arrows move through a radio group (and scroll only on a radio button alone in it); one Tab stop per group; a group is its name and form owner; `autofocus` as HTML's candidates | KB8, KB10 | blitz-tests `radio_group_keys`, `autofocus_candidates`, two of `keyboard_scroll` (measured); `parity/radio_keys`, `parity/autofocus` (measured); `blitz-a11y` keys | medium |
 | 0063 | `<input type=range>`: HTML's value, Chromium's keys, pointer, look and size; the accessible value | DF3 | blitz-tests `range_input` (measured), blitz-dom `range::tests`; `parity/range` (measured); `blitz-a11y` keys | low |
+| 0064 | modal dialogs: `showModal` and `close`, a top layer painted and hit-tested above the document, the page inert, Escape's `cancel`, the dialog form, `:modal`, `::backdrop`'s colour | DF6 | blitz-tests `modal_dialog` (measured); `parity/modal_dialog`, `parity/modal_jfp`, `modal` (measured); `blitz-a11y` dialog | medium |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2497,6 +2510,86 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Limits:** no vertical range (`writing-mode`), no `list` tick marks, no pointer capture (the
   `pointerup` and `click` of a drag released outside the range go to the element under the
   pointer; Chromium's go to the range), the thumb 16 px for any box height.
+
+### 0064 Modal dialogs: showModal and close, the top layer, inertness, Escape
+
+- **File:** `0064-Modal-dialogs-showModal-and-close-the-top-layer-iner.patch` (+1107 −21, 19 files; the code +498 −21; 64,755 B).
+- **Milestone:** BOINK_CONSOLIDATE DF6. **Patch rule:** missing feature (HTML's `showModal()`,
+  `close()`, the top layer, the inertness of a document blocked by a modal dialog, the close
+  request of Escape with `cancel` and `close`, the `dialog` form method, `:modal` and
+  `::backdrop`), with Chromium 156 as the reference where HTML leaves a choice (60 cases
+  measured in the sandbox; `docs/gpu/blitz-design.md` 12 "DF6" has the table); and a crash
+  (`Node::absolute_position` unwrapped a containing block that was gone).
+- **What / why:** `BaseDocument::show_modal` adds `open`, pushes the dialog on the top layer
+  (`NodeTree::top_layer`) with the `MODAL` element state, which `:modal` now matches (it never
+  did, so the UA sheet's `dialog:modal` rules never applied), and runs the dialog focusing
+  steps (`dialog_focus_delegate`: the first descendant with `autofocus` that can take the
+  focus, else the first that can, else the dialog; `set_focus_to`, so it is scrolled into
+  view). A modal dialog that is modal already is left as it is; an open one that is not modal
+  is refused (`ShowModalError::OpenNotModal`). `close_dialog` removes `open`, takes it out
+  of the top layer, gives the focus back to the element that had it before (`focus_to`, not
+  scrolled; refused when that one is inert) and queues `close`. Escape (a keydown nothing
+  canceled; `handle_escape_key`) queues a cancelable `cancel` at the topmost modal dialog with
+  `open`; its default action closes it. A `<form method="dialog">` (or `formmethod`) closes
+  its dialog as its submission (`is_dialog_submission`, `submit_to_dialog`). While the top
+  layer has a modal dialog, `Node::is_inert` (0050) is true for every node outside the
+  topmost one, so the hit test, `can_focus_now` (focus by code, the focus fixup, `autofocus`),
+  0061's Tab walk and scroller stop, 0062's radio arrows, a click's focus and the AccessKit
+  Focus action pass over the page; a modal dialog is a focusable area and gets the modal state
+  in the accessibility tree, which is built again when the top layer changes. `paint_scene`
+  paints the top layer after the document, each dialog over a viewport rectangle of its
+  `::backdrop`'s `background-color` (`resolve_backdrops`, computed lazily after the style
+  pass), placed as the root element places a box it hoists and clipped to the viewport only;
+  `hit_with_scrollbar` asks the top layer first (`hit_top_layer`): the topmost dialog with a
+  box answers with its content, or with itself for its backdrop. A flush of the mutator drops
+  a dialog that left the document (`prune_top_layer`, no `close`). `DomEventData::Cancel` and
+  `Close` are new events (neither bubbles; `cancel` is cancelable). `Node::absolute_position`
+  stops at a containing block that is no longer in the tree, as `hoisted_child_position`
+  does: a dialog's content keeps the layout of its last open (its anonymous blocks are gone
+  after the close), and the focus events of the next `show_modal` asked for its position
+  before the next layout.
+- **Without it:** `:modal` never matches; no top layer, no inert page, Escape does nothing
+  to a dialog, a dialog form submits as a `get` form; `dioxus-native` and the host have no way
+  to show a modal dialog.
+- **Touches:** `blitz-dom/src/dialog.rs` (new: `show_modal`, `close_dialog`, `is_modal`,
+  `request_dialog_close`, `prune_top_layer`, `set_modal`, `dialog_focus_delegate`,
+  `backdrop_color`, `hit_top_layer`, `has_box`). `blitz-dom/src/tree.rs` (`top_layer`,
+  `modal_blocker`). `blitz-dom/src/node/node.rs` (`is_modal`, `is_inert`,
+  `is_focusable_area`, `absolute_position`; `to_hit_coordinates` pub(crate)).
+  `blitz-dom/src/document.rs` (fields `dialog_return_focus`, `backdrops`; `can_focus_now`
+  pub(crate); `hit_with_scrollbar`). `blitz-dom/src/stylo/dom.rs` (`NonTSPseudoClass::Modal`).
+  `blitz-dom/src/stylo/traversal.rs` (new `resolve_backdrops`), `resolve.rs` (its call after
+  the focus fixup's restyle). `blitz-dom/src/mutator.rs` (`flush`: `prune_top_layer` before the
+  focus fixup). `blitz-dom/src/events/keyboard.rs` (new `handle_escape_key`, before 0062's
+  `handle_radio_arrow_key`), `events/mod.rs` (the first line of the `KeyDown` arm; the
+  `Submit`, `Cancel` and `Close` arms), `events/pointer.rs` (`focus_on_pointerdown`: a modal
+  dialog takes a click's focus). `blitz-dom/src/form.rs` (new `is_dialog_submission`,
+  `submit_to_dialog`). `blitz-dom/src/accessibility.rs` (`set_modal` for a modal dialog).
+  `blitz-dom/src/animations.rs` (`is_inclusive_descendant` pub(crate)). `blitz-dom/src/lib.rs`
+  (`mod dialog`, `ShowModalError`). `blitz-paint/src/render.rs` (`paint_scene`, the top-layer
+  pass; `render_element` skips a modal dialog outside it). `blitz-traits/src/events.rs`
+  (`DomEventKind` and `DomEventData` `Cancel`, `Close`). `dioxus-native-dom/src/dioxus_document.rs`
+  (no Dioxus event for them). `tests/blitz-tests/tests/modal_dialog.rs` (new), `all.rs`.
+- **Covered by:** blitz-tests `modal_dialog` (26 tests; none builds on the series to 0062,
+  which has no `show_modal`), each of 21 mutants of the code killed by one of them. The
+  host's `tests/parity/specs/modal_dialog.scm`, `modal_jfp.scm` and
+  `examples/modal/specs/modal.scm` (the same verdict on the web runner's Chromium), and the
+  `dialog` check of `blitz-a11y` (the dialog role and modal state over AT-SPI, the page's
+  button not focusable while the dialog is open).
+- **Rebase risk:** medium. It edits 0050's `is_inert`, 0061's and 0062's keydown arm and
+  0058's `Submit` arm, and adds a pass to `paint_scene` and `hit_with_scrollbar`; upstream may
+  add a top layer of its own (popover, fullscreen).
+  **Drop when:** upstream has `showModal`, a top layer that paints and hit-tests above the
+  document, and inertness for a blocked document.
+- **Look for:** `top_layer` in `tree.rs`, `NonTSPseudoClass::Modal` not `false` in
+  `stylo/dom.rs`; `PseudoElement::Backdrop` computed in blitz-dom; a `Cancel` event in
+  `blitz-traits`. If upstream has a top layer and this patch stays, a dialog paints twice.
+- **Limits:** `::backdrop` paints only its `background-color` (no gradient, image, border or
+  filter). A transformed or filtered ancestor stays the dialog's containing block, and its
+  transform is not applied in the top layer. Chromium's anti-abuse rule (a third canceled
+  `cancel` in a row without a user activation closes the dialog) is not taken. `returnValue`
+  is not kept, and `requestClose()` and `closedby` are not there. A held Escape's repeats are
+  each a close request. The top layer holds modal dialogs only (no popover, no fullscreen).
 
 ## Not patched
 

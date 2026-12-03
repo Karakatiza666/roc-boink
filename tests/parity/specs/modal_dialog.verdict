@@ -1,0 +1,59 @@
+test "DF6 modal dialogs"
+ok 1 size 800 600 1
+ok 2 expect-count css "dialog:modal" 0
+ok 3 expect-visible css "#flag"
+ok 4 click css "#open"
+ok 5 expect-count css "#d:modal" 1
+ok 6 expect-absent css "#flag"
+ok 7 expect-focused css "#closed"
+ok 8 click css "#page"
+ok 9 expect-focused css "#d"
+ok 10 expect-text css "#under" "under 0"
+ok 11 press focused "Escape"
+ok 12 expect-text css "#log" "open cancel close"
+ok 13 expect-count css "dialog:modal" 0
+ok 14 expect-visible css "#flag"
+ok 15 expect-focused css "#open"
+ok 16 expect-law
+ok 17 click css "#under"
+ok 18 expect-text css "#under" "under 1"
+ok 19 click css "#open"
+ok 20 expect-count css "#d:modal" 1
+ok 21 click css "#closed"
+ok 22 expect-count css "dialog:modal" 0
+ok 23 expect-focused css "#open"
+ok 24 expect-text css "#log" "open cancel close open close"
+ok 25 expect-law
+ok 26 click css "#under"
+ok 27 expect-text css "#under" "under 2"
+ok 28 click css "#open"
+ok 29 click css "#open2"
+ok 30 expect-count css "dialog:modal" 2
+ok 31 expect-focused css "#y2"
+ok 32 press focused "Escape"
+ok 33 expect-count css "dialog:modal" 1
+ok 34 expect-count css "#d:modal" 1
+ok 35 expect-focused css "#open2"
+ok 36 click css "#keep"
+ok 37 expect-count css "dialog:modal" 0
+ok 38 expect-focused css "#open"
+ok 39 expect-text css "#log" "open cancel close open close open close"
+ok 40 expect-law
+ok 41 click css "#opent"
+ok 42 expect-focused css "#ti"
+ok 43 press focused "Tab"
+ok 44 press focused "Tab"
+ok 45 expect-focused css "#ti"
+ok 46 expect-text css "#pagefocus" "after focus 0"
+ok 47 press focused "Escape"
+ok 48 expect-count css "dialog:modal" 0
+ok 49 expect-focused css "#opent"
+ok 50 click css "#hold"
+ok 51 click css "#open"
+ok 52 press focused "Escape"
+ok 53 expect-count css "#d:modal" 1
+ok 54 expect-text css "#log" "open cancel close open close open close open held"
+ok 55 click css "#closed"
+ok 56 expect-count css "dialog:modal" 0
+ok 57 expect-law
+passed 57 of 57

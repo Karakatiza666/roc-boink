@@ -405,9 +405,18 @@ impl Spec {
         out
     }
 
-    /// Whether `n` has a non-empty box.
+    /// Whether `n` has a non-empty box. An element in a `display: none` subtree has none:
+    /// Blitz keeps its last layout, so its rect is the one it had when it was shown (a closed
+    /// dialog's content, DF6).
     fn has_box(v: &mut BlitzView, n: NodeId) -> bool {
         v.resolve();
+        let mut at = v.doc.get_node(n);
+        while let Some(node) = at {
+            if node.primary_styles().is_some_and(|s| s.get_box().display.is_none()) {
+                return false;
+            }
+            at = node.parent.and_then(|p| v.doc.get_node(p));
+        }
         v.doc.get_client_bounding_rect(n).is_some_and(|r| r.width > 0.0 && r.height > 0.0)
     }
 

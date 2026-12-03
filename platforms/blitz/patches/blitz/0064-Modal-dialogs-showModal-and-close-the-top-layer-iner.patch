@@ -1,0 +1,1562 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Thu, 3 Dec 2026 10:25:12 +0200
+Subject: [PATCH] Modal dialogs: showModal and close, the top layer, inertness,
+ Escape
+
+HTML's modal dialogs, with Chromium 156 as the reference where HTML leaves a choice
+(measured in an 800 x 600 viewport). Before, Blitz had no top layer: `:modal` never
+matched, the UA sheet's `dialog:modal` rules never applied and nothing was inert.
+
+`BaseDocument::show_modal` (HTML's `showModal()`) adds the `open` attribute, puts the
+dialog on top of the top layer (`NodeTree::top_layer`, a stack) with the `MODAL` element
+state, which `:modal` matches, and runs the dialog focusing steps: the first descendant
+with `autofocus` that can take the focus, else the first descendant that can take it
+(`tabindex="-1"` included), else the dialog; the element is scrolled into view
+(`set_focus_to`). Nothing changes for a dialog that is modal already; one that is open but
+not modal is refused (`ShowModalError::OpenNotModal`, HTML's `InvalidStateError`).
+
+`BaseDocument::close_dialog` (HTML's `close()`, nothing for a dialog without `open`)
+removes `open`, takes the dialog out of the top layer, gives the focus back to the element
+that had it before `show_modal` (HTML's focusing steps, which refuse it while it is inert:
+the focus stays in a second modal dialog over this one, as in Chromium; without scrolling)
+and queues a `close` event (`DomEventData::Close`, after the focus
+events). A `<form method="dialog">` closes its dialog as its submission.
+
+Escape (a keydown nothing canceled) is a close request: a cancelable `cancel`
+(`DomEventData::Cancel`) at the topmost modal dialog when it has `open`; its default action
+closes the dialog.
+
+While the top layer has a modal dialog, every node that is not the topmost one or in it is
+inert (`Node::is_inert`, the check of patch 0050): it is not hit, it does not take the
+focus (by code, Tab, a click or the focus fixup's test) and it offers no Focus action in the
+accessibility tree, which is built again when the top layer changes. A modal dialog is a
+focusable area and gets the modal state in the accessibility tree. As in Chromium, a click
+on the backdrop or on the dialog's content outside a control focuses the dialog.
+
+The top layer is painted after the document, bottom first, each dialog over a
+viewport-sized rectangle of its `::backdrop`'s `background-color` (computed lazily after
+the style pass), placed as the root element places a box it hoists, with none of its
+ancestors' clips or effects; it is hit-tested before the document, and a point outside the
+topmost dialog hits its backdrop, which is the dialog. A dialog removed from the document
+leaves the top layer (no `close` event). Removing only its `open` attribute hides it and
+leaves it there, the document still blocked, until it is closed, as in Chromium.
+
+`Node::absolute_position` stops at a containing block that is no longer in the tree, as
+`hoisted_child_position` does: a closed dialog's content keeps the layout of its last open,
+whose anonymous blocks are gone, and the focus events of the next `show_modal` asked for its
+position before the next layout (a panic).
+
+Limits: `::backdrop` paints its `background-color` only; a transformed ancestor's transform
+is not applied to a dialog in the top layer (its containing block stays that ancestor);
+Chromium's limit on canceling repeated `cancel` events is not taken; `returnValue` is not
+kept.
+---
+ packages/blitz-dom/src/accessibility.rs       |   3 +-
+ packages/blitz-dom/src/dialog.rs              | 243 +++++++
+ packages/blitz-dom/src/document.rs            |  29 +-
+ packages/blitz-dom/src/events/keyboard.rs     |   8 +
+ packages/blitz-dom/src/events/mod.rs          |  15 +-
+ packages/blitz-dom/src/events/pointer.rs      |   4 +-
+ packages/blitz-dom/src/form.rs                |  28 +
+ packages/blitz-dom/src/lib.rs                 |   3 +
+ packages/blitz-dom/src/mutator.rs             |   3 +
+ packages/blitz-dom/src/node/node.rs           |  31 +-
+ packages/blitz-dom/src/resolve.rs             |   1 +
+ packages/blitz-dom/src/stylo/dom.rs           |   3 +-
+ packages/blitz-dom/src/stylo/traversal.rs     |  41 ++
+ packages/blitz-dom/src/tree.rs                |  15 +
+ packages/blitz-paint/src/render.rs            |  64 +-
+ packages/blitz-traits/src/events.rs           |  25 +
+ .../dioxus-native-dom/src/dioxus_document.rs  |   3 +
+ tests/blitz-tests/tests/all.rs                |   1 +
+ tests/blitz-tests/tests/modal_dialog.rs       | 608 ++++++++++++++++++
+ 19 files changed, 1107 insertions(+), 21 deletions(-)
+ create mode 100644 packages/blitz-dom/src/dialog.rs
+ create mode 100644 tests/blitz-tests/tests/modal_dialog.rs
+
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index d76dc08f..b675b456 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -474,7 +474,8 @@ impl BaseDocument {
+             }
+ 
+             // https://www.w3.org/TR/wai-aria-1.2/#aria-modal
+-            if element_data.attr(local_name!("aria-modal")) == Some("true") {
++            // and a dialog in the top layer (HTML-AAM: `dialog` shown with `showModal()`)
++            if element_data.attr(local_name!("aria-modal")) == Some("true") || node.is_modal() {
+                 builder.set_modal();
+             }
+ 
+diff --git a/packages/blitz-dom/src/dialog.rs b/packages/blitz-dom/src/dialog.rs
+new file mode 100644
+index 00000000..e1163df0
+--- /dev/null
++++ b/packages/blitz-dom/src/dialog.rs
+@@ -0,0 +1,243 @@
++//! HTML's modal dialogs: `showModal()`, `close()`, the top layer and the `cancel` that
++//! Escape asks for. Where HTML leaves a choice, Chromium 156 is the reference.
++//!
++//! - [`BaseDocument::show_modal`] adds the `open` attribute, puts the dialog on top of the
++//!   top layer (the [`NodeTree::top_layer`](crate::NodeTree::top_layer) stack) with the
++//!   `MODAL` element state (`:modal`, which gives it the UA sheet's `position: fixed`), and
++//!   runs the dialog focusing steps: the first descendant with `autofocus` that can take the
++//!   focus, else the first one that can take the focus, else the dialog itself.
++//! - While a modal dialog is in the top layer, everything that is not the topmost one or in
++//!   it is inert ([`Node::is_inert`](crate::Node::is_inert)): no hit, no focus, not
++//!   focusable in the accessibility tree. The top layer is painted after the document, each
++//!   dialog over its `::backdrop` (a viewport-sized rectangle of the backdrop's
++//!   `background-color`), and is hit-tested first: a point outside the topmost dialog hits
++//!   its backdrop, which is the dialog.
++//! - [`BaseDocument::close_dialog`] removes `open`, takes the dialog out of the top layer,
++//!   gives the focus back to the element that had it before `show_modal` (unless it is
++//!   inert; without scrolling it into view) and queues `close`.
++//! - Escape queues a cancelable `cancel` at the topmost modal dialog; its default action
++//!   closes the dialog. A canceled keydown asks nothing.
++//! - A dialog removed from the document leaves the top layer, with no `close` event.
++//!   Removing only its `open` attribute leaves it there, hidden, and the document stays
++//!   blocked until it is closed, as in Chromium.
++
++use crate::BaseDocument;
++use blitz_traits::events::DomEventData;
++use blitz_traits::node_id::NodeId;
++use markup5ever::{QualName, local_name, ns};
++use style::color::AbsoluteColor;
++use style_dom::ElementState;
++
++/// Why [`BaseDocument::show_modal`] did nothing.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum ShowModalError {
++    /// The node is not a `dialog` element in the document
++    NotADialog,
++    /// The dialog is open, but not as a modal (HTML: an `InvalidStateError`)
++    OpenNotModal,
++}
++
++fn open_attr() -> QualName {
++    QualName::new(None, ns!(), local_name!("open"))
++}
++
++impl BaseDocument {
++    /// Whether `id` is a dialog in the top layer (it matches `:modal`).
++    pub fn is_modal(&self, id: NodeId) -> bool {
++        self.get_node(id).is_some_and(|node| node.is_modal())
++    }
++
++    /// HTML's `dialog.showModal()`. Nothing changes for a dialog that is modal already.
++    pub fn show_modal(&mut self, id: NodeId) -> Result<(), ShowModalError> {
++        let Some(node) = self.get_node(id) else {
++            return Err(ShowModalError::NotADialog);
++        };
++        if !node.data.is_element_with_tag_name(&local_name!("dialog"))
++            || !node.flags.is_in_document()
++        {
++            return Err(ShowModalError::NotADialog);
++        }
++        let open = node.attr(local_name!("open")).is_some();
++        if node.is_modal() {
++            // In the top layer with its `open` removed: open again, where it is
++            if !open {
++                self.mutate().set_attribute(id, open_attr(), "");
++            }
++            return Ok(());
++        }
++        if open {
++            return Err(ShowModalError::OpenNotModal);
++        }
++        self.mutate().set_attribute(id, open_attr(), "");
++        self.set_modal(id, true);
++        self.dialog_return_focus.retain(|&(dialog, _)| dialog != id);
++        if let Some(previous) = self.focus_node_id {
++            self.dialog_return_focus.push((id, previous));
++        }
++        let target = self.dialog_focus_delegate(id);
++        self.set_focus_to(target);
++        Ok(())
++    }
++
++    /// HTML's `dialog.close()`: nothing for a dialog without `open`.
++    pub fn close_dialog(&mut self, id: NodeId) {
++        let Some(node) = self.get_node(id) else {
++            return;
++        };
++        if !node.data.is_element_with_tag_name(&local_name!("dialog"))
++            || node.attr(local_name!("open")).is_none()
++        {
++            return;
++        }
++        if node.is_modal() {
++            self.set_modal(id, false);
++        }
++        self.mutate().clear_attribute(id, open_attr());
++        let previous = self
++            .dialog_return_focus
++            .iter()
++            .position(|&(dialog, _)| dialog == id)
++            .map(|i| self.dialog_return_focus.remove(i).1);
++        if let Some(previous) = previous {
++            // HTML runs the focusing steps for it after a modal dialog; they refuse an inert
++            // element, so the focus stays in a second modal dialog over this one (Chromium).
++            self.focus_to(previous, false);
++        }
++        self.queue_ua_event(id, DomEventData::Close);
++    }
++
++    /// A close request (Escape): a cancelable `cancel` at the topmost modal dialog, if it
++    /// is open. Its default action ([`Self::close_dialog`]) runs when nothing cancels it.
++    pub(crate) fn request_dialog_close(&mut self) {
++        if let Some(id) = self.nodes.modal_blocker()
++            && self
++                .get_node(id)
++                .is_some_and(|node| node.attr(local_name!("open")).is_some())
++        {
++            self.queue_ua_event(id, DomEventData::Cancel);
++        }
++    }
++
++    /// A dialog that left the document leaves the top layer (HTML's removing steps), with
++    /// no `close` event. Runs when a mutator is flushed.
++    pub(crate) fn prune_top_layer(&mut self) {
++        let gone: Vec<NodeId> = self
++            .nodes
++            .top_layer
++            .iter()
++            .copied()
++            .filter(|&id| !self.nodes.get(id).is_some_and(|node| node.flags.is_in_document()))
++            .collect();
++        for id in gone {
++            self.set_modal(id, false);
++            self.dialog_return_focus.retain(|&(dialog, _)| dialog != id);
++        }
++    }
++
++    /// Put `id` on top of the top layer (`modal`) or take it out, with its `MODAL` state.
++    /// What is inert changes for the whole document: the accessibility tree is built again.
++    fn set_modal(&mut self, id: NodeId, modal: bool) {
++        self.nodes.top_layer.retain(|&dialog| dialog != id);
++        if modal {
++            self.nodes.top_layer.push(id);
++        }
++        if let Some(node) = self.nodes.get(id) {
++            let in_document = node.flags.is_in_document();
++            let set = |node: &mut crate::Node| {
++                if let Some(el) = node.element_data_mut() {
++                    el.element_state.set(ElementState::MODAL, modal);
++                }
++            };
++            if in_document {
++                self.snapshot_node_and(id, ElementState::MODAL, set);
++            } else {
++                set(&mut self.nodes[id]);
++            }
++        }
++        self.invalidate_accessibility_tree();
++        self.has_changes = true;
++        self.shell_provider.request_redraw();
++    }
++
++    /// The dialog focusing steps: the first descendant with `autofocus` that can take the
++    /// focus, else the first descendant that can take it, else the dialog. As in Chromium,
++    /// the dialog's own `autofocus` does not make it the choice.
++    fn dialog_focus_delegate(&mut self, id: NodeId) -> NodeId {
++        let current = self.update_styles_for_focus();
++        let mut first = None;
++        let mut stack: Vec<NodeId> = self.nodes[id].children.iter().rev().copied().collect();
++        while let Some(n) = stack.pop() {
++            let node = &self.nodes[n];
++            if self.can_focus_now(node, current) {
++                if node
++                    .element_data()
++                    .is_some_and(|el| el.has_attr(local_name!("autofocus")))
++                {
++                    return n;
++                }
++                first.get_or_insert(n);
++            }
++            stack.extend(node.children.iter().rev().copied());
++        }
++        first.unwrap_or(id)
++    }
++
++    /// The `background-color` of the `::backdrop` of `id`, a dialog in the top layer (as
++    /// the last `resolve` computed it).
++    pub fn backdrop_color(&self, id: NodeId) -> Option<AbsoluteColor> {
++        self.backdrops
++            .iter()
++            .find(|(dialog, _)| *dialog == id)
++            .map(|(_, color)| *color)
++    }
++}
++
++impl BaseDocument {
++    /// Hit-test the top layer at viewport point (x, y), topmost dialog first. `None` when
++    /// no dialog of it has a box; else the hit in the topmost one that has, or its
++    /// backdrop (the dialog itself): the document under it is not reached.
++    pub(crate) fn hit_top_layer(
++        &self,
++        x: f32,
++        y: f32,
++        scrollbar: &mut Option<crate::node::ScrollbarRef>,
++    ) -> Option<blitz_traits::events::HitResult> {
++        let scale = self.viewport().scale_f64();
++        let root = self.root_element();
++        for &id in self.nodes.top_layer.iter().rev() {
++            let Some(dialog) = self.nodes.get(id) else {
++                continue;
++            };
++            if !has_box(dialog) {
++                continue;
++            }
++            // As the root element hit-tests a box it paints (`hoisted_child_position`: a
++            // fixed box stays in the viewport)
++            let (rx, ry) = root.to_hit_coordinates(x, y, scale);
++            let pos = crate::hoisted_child_position(&self.nodes, root.id, id);
++            let (px, py) = (rx - pos.x, ry - pos.y);
++            let mut clips = crate::node::HitClips::new(root.id, x, y);
++            if let Some(hit) = dialog.hit_inner(px, py, scale, scrollbar, &mut clips, false) {
++                return Some(hit);
++            }
++            let (dx, dy) = dialog.to_hit_coordinates(px, py, scale);
++            return Some(blitz_traits::events::HitResult {
++                node_id: id,
++                x: dx,
++                y: dy,
++                is_text: false,
++            });
++        }
++        None
++    }
++}
++
++/// Whether a dialog of the top layer has a box (it and its backdrop are painted): it has
++/// styles and is not `display: none` (its `open` attribute removed, or the author's style).
++pub(crate) fn has_box(dialog: &crate::Node) -> bool {
++    use style::values::computed::Display;
++    use stylo_taffy::CopyStyleGetters;
++    dialog
++        .primary_styles()
++        .is_some_and(|style| style.clone_display() != Display::None)
++}
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 5622ad4b..556f56e2 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -312,6 +312,11 @@ pub struct BaseDocument {
+     /// The focussed text input and its value when it was focussed or last committed: a
+     /// `change` event fires when it is committed (blur, Enter) with another value
+     pub(crate) committed_text_input_value: Option<(NodeId, String)>,
++    /// Each modal dialog and the element that had the focus when it was shown: it gets the
++    /// focus back when the dialog closes (`crate::dialog`)
++    pub(crate) dialog_return_focus: Vec<(NodeId, NodeId)>,
++    /// The `::backdrop` colour of each dialog in the top layer, from the last `resolve`
++    pub(crate) backdrops: Vec<(NodeId, style::color::AbsoluteColor)>,
+     /// The node which is currently active (if any)
+     pub(crate) active_node_id: Option<NodeId>,
+     /// The node which recieved a mousedown event (if any)
+@@ -556,6 +561,8 @@ impl BaseDocument {
+             #[cfg(feature = "autofocus")]
+             autofocus_processed: false,
+             committed_text_input_value: None,
++            dialog_return_focus: Vec::new(),
++            backdrops: Vec::new(),
+             active_node_id: None,
+             mousedown_node_id: None,
+             has_active_animations: false,
+@@ -1908,7 +1915,7 @@ impl BaseDocument {
+     /// Whether `node` is a focusable area that can take the focus now: one by its element
+     /// ([`Node::is_focusable_area`], [`Node::can_take_focus`]), or a scroller the keyboard
+     /// can focus.
+-    fn can_focus_now(&self, node: &Node, current: bool) -> bool {
++    pub(crate) fn can_focus_now(&self, node: &Node, current: bool) -> bool {
+         (node.is_focusable_area() && node.can_take_focus(current))
+             || self.is_focusable_scroller(node, current)
+     }
+@@ -2199,14 +2206,18 @@ impl BaseDocument {
+         }
+         let mut scrollbar = None;
+         let root = self.root_element();
+-        let hit = root.hit_inner(
+-            x,
+-            y,
+-            self.viewport().scale_f64(),
+-            &mut scrollbar,
+-            &mut crate::node::HitClips::new(root.id, x, y),
+-            false,
+-        );
++        // The top layer first (`crate::dialog`): a modal dialog and its backdrop cover the
++        // document.
++        let hit = self.hit_top_layer(x, y, &mut scrollbar).or_else(|| {
++            root.hit_inner(
++                x,
++                y,
++                self.viewport().scale_f64(),
++                &mut scrollbar,
++                &mut crate::node::HitClips::new(root.id, x, y),
++                false,
++            )
++        });
+         // The viewport's thumbs are painted over everything.
+         let scroll = self.viewport_scroll();
+         if let Some(thumb) = self.viewport_scrollbar_at(x as f64 - scroll.x, y as f64 - scroll.y) {
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index cbcd2361..3b1838b6 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -240,6 +240,14 @@ impl BaseDocument {
+     }
+ }
+ 
++/// Escape is a close request (HTML): the topmost modal dialog gets a `cancel` event, whose
++/// default action closes it (`crate::dialog`). A canceled keydown does not get here.
++pub(crate) fn handle_escape_key(doc: &mut BaseDocument, event: &BlitzKeyEvent) {
++    if event.key == Key::Named(NamedKey::Escape) && event.state.is_pressed() {
++        doc.request_dialog_close();
++    }
++}
++
+ /// The arrow keys on a focused radio button in a group: the focus moves to the next radio
+ /// button of the group in tree order (ArrowDown, ArrowRight) or the previous one (ArrowUp,
+ /// ArrowLeft; with `direction: rtl` on the radio button, ArrowLeft and ArrowRight swap),
+diff --git a/packages/blitz-dom/src/events/mod.rs b/packages/blitz-dom/src/events/mod.rs
+index 35c64d35..0559469c 100644
+--- a/packages/blitz-dom/src/events/mod.rs
++++ b/packages/blitz-dom/src/events/mod.rs
+@@ -113,6 +113,7 @@ fn map_dom_event_to_ui_event(
+         | DomEventData::AnimationEnd(_)
+         | DomEventData::AnimationIteration(_)
+         | DomEventData::AnimationCancel(_) => None,
++        DomEventData::Cancel | DomEventData::Close => None,
+     }
+ }
+ 
+@@ -259,6 +260,7 @@ pub(crate) fn handle_dom_event(
+             handle_click(doc, target_node_id, event);
+         }
+         DomEventData::KeyDown(event) => {
++            keyboard::handle_escape_key(doc, event);
+             handle_activation_key(doc, target_node_id, event, false);
+             handle_enter_in_form_control(doc, target_node_id, event);
+             handle_scroll_key(doc, target_node_id, event);
+@@ -290,7 +292,18 @@ pub(crate) fn handle_dom_event(
+             // Do nothing (no default action)
+         }
+         DomEventData::Submit(event) => {
+-            doc.submit_form(target_node_id, event.submitter);
++            if doc.is_dialog_submission(target_node_id, event.submitter) {
++                doc.submit_to_dialog(target_node_id);
++            } else {
++                doc.submit_form(target_node_id, event.submitter);
++            }
++        }
++        // A close request nothing canceled closes the dialog (`crate::dialog`)
++        DomEventData::Cancel => {
++            doc.close_dialog(target_node_id);
++        }
++        DomEventData::Close => {
++            // Do nothing (no default action)
+         }
+         DomEventData::ContextMenu(_) => {
+             // TODO: Open context menu
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 1a18d175..ad1527d9 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -563,7 +563,9 @@ fn focus_on_pointerdown(doc: &mut BaseDocument, target: NodeId) {
+     let current = doc.update_styles_for_focus();
+     while let Some(id) = at {
+         let node = &doc.nodes[id];
+-        if node.is_focussable() && node.can_take_focus(current) {
++        // A modal dialog takes the focus of a click on its backdrop or on its content
++        // outside a control, as in Chromium
++        if (node.is_focussable() || node.is_modal()) && node.can_take_focus(current) {
+             doc.focus_to(id, false);
+             return;
+         }
+diff --git a/packages/blitz-dom/src/form.rs b/packages/blitz-dom/src/form.rs
+index 7277838e..38cf904b 100644
+--- a/packages/blitz-dom/src/form.rs
++++ b/packages/blitz-dom/src/form.rs
+@@ -494,6 +494,34 @@ impl BaseDocument {
+     /// The name of the radio button group of `id`: its `name` when it is a radio button in
+     /// the document with a non-empty name; `None` for any other node (a radio button with no
+     /// name is in no group).
++    /// Whether a submission of `form_id` by `submitter_id` uses the `dialog` method (the
++    /// submitter's `formmethod`, else the form's `method`).
++    pub fn is_dialog_submission(&self, form_id: NodeId, submitter_id: NodeId) -> bool {
++        self.get_node(form_id)
++            .and_then(|node| node.element_data())
++            .and_then(|form| {
++                get_form_attr(self, form, local_name!("method"), submitter_id, local_name!("formmethod"))
++            })
++            .and_then(|method| method.parse::<FormMethod>().ok())
++            == Some(FormMethod::Dialog)
++    }
++
++    /// The form submission algorithm with the `dialog` method: the form's nearest `dialog`
++    /// ancestor closes; nothing happens without one.
++    ///
++    /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#submit-dialog>
++    pub(crate) fn submit_to_dialog(&mut self, form_id: NodeId) {
++        let mut at = self.get_node(form_id).and_then(|node| node.parent);
++        while let Some(id) = at {
++            let node = &self.nodes[id];
++            if node.data.is_element_with_tag_name(&local_name!("dialog")) {
++                self.close_dialog(id);
++                return;
++            }
++            at = node.parent;
++        }
++    }
++
+     fn radio_group_name(&self, id: NodeId) -> Option<&str> {
+         let node = self.get_node(id)?;
+         let el = node.element_data()?;
+diff --git a/packages/blitz-dom/src/lib.rs b/packages/blitz-dom/src/lib.rs
+index 30fcf30e..080f9ef4 100644
+--- a/packages/blitz-dom/src/lib.rs
++++ b/packages/blitz-dom/src/lib.rs
+@@ -45,6 +45,8 @@ mod config;
+ mod clip_path;
+ mod cssom;
+ mod debug;
++/// HTML's modal dialogs and the top layer.
++mod dialog;
+ mod events;
+ mod font_metrics;
+ mod form;
+@@ -73,6 +75,7 @@ mod tree;
+ mod url;
+ 
+ pub use clip_path::clip_path_shape;
++pub use dialog::ShowModalError;
+ pub use cssom::{CssRuleInfo, CssomError};
+ pub use resolved_style::{
+     css_property_is_supported, parse_transform_matrix, resolved_style_property_names,
+diff --git a/packages/blitz-dom/src/mutator.rs b/packages/blitz-dom/src/mutator.rs
+index a7f903f7..d7f9688c 100644
+--- a/packages/blitz-dom/src/mutator.rs
++++ b/packages/blitz-dom/src/mutator.rs
+@@ -1212,6 +1212,9 @@ impl<'doc> DocumentMutator<'doc> {
+         #[cfg(feature = "autofocus")]
+         self.flush_autofocus_candidates();
+ 
++        // A modal dialog removed from the document leaves the top layer
++        self.doc.prune_top_layer();
++
+         // The focused element may have stopped being a focusable area (HTML's focus fixup)
+         self.doc.run_focus_fixup();
+ 
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index a6dd1d96..27dbab49 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -612,17 +612,29 @@ impl Node {
+     }
+ 
+     /// Whether the node is a focusable area (HTML): it can take the focus by any means,
+-    /// `tabindex="-1"` included; not when it is actually disabled.
++    /// `tabindex="-1"` included; not when it is actually disabled. A modal `dialog` is one
++    /// too, as in Chromium: the dialog focusing steps focus it when nothing in it can take
++    /// the focus, and a click on its backdrop or on its content outside a control focuses it.
+     pub fn is_focusable_area(&self) -> bool {
+         self.data
+             .downcast_element()
+             .map(|el| el.is_focusable_area)
+             .unwrap_or(false)
++            || self.is_modal()
+     }
+ 
+-    /// Whether the node is inert (HTML, the `inert` attribute): it or an ancestor has
+-    /// the attribute.
++    /// Whether the node is a `dialog` in the top layer (HTML: its "is modal" flag; it
++    /// matches `:modal`).
++    pub fn is_modal(&self) -> bool {
++        self.element_data()
++            .is_some_and(|el| el.element_state.contains(ElementState::MODAL))
++    }
++
++    /// Whether the node is inert (HTML): it or an ancestor has the `inert` attribute, or a
++    /// modal dialog blocks the document and the node is not that dialog or in it.
+     pub fn is_inert(&self) -> bool {
++        let blocker = self.tree().modal_blocker();
++        let mut in_blocker = blocker.is_none();
+         let mut node = Some(self);
+         while let Some(n) = node {
+             if n
+@@ -631,9 +643,10 @@ impl Node {
+             {
+                 return true;
+             }
++            in_blocker |= Some(n.id) == blocker;
+             node = n.parent.and_then(|id| self.tree().get(id));
+         }
+-        false
++        !in_blocker
+     }
+ 
+     /// Whether the element is being rendered (HTML: it has a box, or delegates its
+@@ -1842,7 +1855,7 @@ impl Node {
+ 
+     /// The coordinates hit testing works in for this node (its unscrolled
+     /// content space), from those of the box it is laid out in.
+-    fn to_hit_coordinates(&self, x: f32, y: f32, scale: f64) -> (f32, f32) {
++    pub(crate) fn to_hit_coordinates(&self, x: f32, y: f32, scale: f64) -> (f32, f32) {
+         let mut x = x - self.final_layout().location.x + self.scroll_offset().x as f32;
+         let mut y = y - self.final_layout().location.y + self.scroll_offset().y as f32;
+ 
+@@ -1964,9 +1977,13 @@ impl Node {
+         let x = x + self.final_layout().location.x - self.scroll_offset().x as f32;
+         let y = y + self.final_layout().location.y - self.scroll_offset().y as f32;
+ 
+-        // Recurse up the positioning hierarchy
++        // Recurse up the positioning hierarchy. A box keeps its containing block until its
++        // next layout, which may be gone: an anonymous block of a subtree that a `display:
++        // none` ancestor took out of the layout (a closed dialog's content, focused when
++        // the dialog opens again, before the layout).
+         self.containing_block()
+-            .map(|i| self.with(i).absolute_position(x, y))
++            .and_then(|i| self.tree().get(i))
++            .map(|cb| cb.absolute_position(x, y))
+             .unwrap_or(crate::util::Point { x, y })
+     }
+ 
+diff --git a/packages/blitz-dom/src/resolve.rs b/packages/blitz-dom/src/resolve.rs
+index e7e52996..670cd4ab 100644
+--- a/packages/blitz-dom/src/resolve.rs
++++ b/packages/blitz-dom/src/resolve.rs
+@@ -94,6 +94,7 @@ impl BaseDocument {
+         if self.run_focus_fixup() {
+             self.resolve_stylist(current_time_for_animations);
+         }
++        self.resolve_backdrops();
+         timer.record_time("style");
+         #[cfg(feature = "resolve-stats")]
+         phase_end(&mut self.resolve_stats);
+diff --git a/packages/blitz-dom/src/stylo/dom.rs b/packages/blitz-dom/src/stylo/dom.rs
+index 6ddb6bfc..652a1908 100644
+--- a/packages/blitz-dom/src/stylo/dom.rs
++++ b/packages/blitz-dom/src/stylo/dom.rs
+@@ -329,7 +329,8 @@ impl selectors::Element for BlitzNode<'_> {
+             NonTSPseudoClass::Default => false,
+ 
+             NonTSPseudoClass::InRange => false,
+-            NonTSPseudoClass::Modal => false,
++            // A dialog in the top layer (`crate::dialog`)
++            NonTSPseudoClass::Modal => self.element_state().contains(ElementState::MODAL),
+             NonTSPseudoClass::MozTopmostModal => false,
+             NonTSPseudoClass::MozInert => self.element_state().contains(ElementState::INERT),
+             NonTSPseudoClass::Open => self.element_state().contains(ElementState::OPEN),
+diff --git a/packages/blitz-dom/src/stylo/traversal.rs b/packages/blitz-dom/src/stylo/traversal.rs
+index aa457fc4..ca88dc2b 100644
+--- a/packages/blitz-dom/src/stylo/traversal.rs
++++ b/packages/blitz-dom/src/stylo/traversal.rs
+@@ -264,6 +264,47 @@ impl crate::document::BaseDocument {
+ 
+         Some(styles.primary().clone())
+     }
++
++    /// The `::backdrop` colour of each dialog in the top layer (`crate::dialog`): the
++    /// pseudo-element's style computed lazily from its dialog's, as browsers do.
++    pub(crate) fn resolve_backdrops(&mut self) {
++        use crate::CopyStyleGetters;
++        use style::selector_parser::PseudoElement;
++        self.backdrops.clear();
++        if self.nodes.top_layer().is_empty() {
++            return;
++        }
++        style::thread_state::enter(ThreadState::LAYOUT);
++        let guard = &self.guard;
++        let guards = StylesheetGuards {
++            author: &guard.read(),
++            ua_or_user: &guard.read(),
++        };
++        for &id in self.nodes.top_layer() {
++            let Some(node) = self.nodes.get(id) else {
++                continue;
++            };
++            let Some(style) = node.primary_styles() else {
++                continue;
++            };
++            let backdrop = self.stylist.lazily_compute_pseudo_element_style(
++                &guards,
++                BlitzNode(node),
++                &PseudoElement::Backdrop,
++                RuleInclusion::All,
++                &style,
++                false,
++                None,
++            );
++            if let Some(backdrop) = backdrop {
++                let color = backdrop
++                    .get_background_color()
++                    .resolve_to_absolute(&backdrop.clone_color());
++                self.backdrops.push((id, color));
++            }
++        }
++        style::thread_state::exit(ThreadState::LAYOUT);
++    }
+ }
+ 
+ /// Handle custom painters like images for layouting
+diff --git a/packages/blitz-dom/src/tree.rs b/packages/blitz-dom/src/tree.rs
+index d92a84a6..f969158d 100644
+--- a/packages/blitz-dom/src/tree.rs
++++ b/packages/blitz-dom/src/tree.rs
+@@ -41,6 +41,9 @@ pub struct NodeTree {
+     /// Scroll offset of the viewport (the root element scrolls the viewport,
+     /// so its offset lives here rather than on the node).
+     viewport_scroll: crate::Point<f64>,
++    /// HTML's top layer: the modal `dialog` elements, bottom first (see `crate::dialog`).
++    /// Here, where every node can read it: what is outside the topmost one is inert.
++    pub(crate) top_layer: Vec<NodeId>,
+ }
+ 
+ impl NodeTree {
+@@ -49,6 +52,7 @@ impl NodeTree {
+             map: SlotMap::with_key(),
+             geometry_generation: AtomicU64::new(1),
+             viewport_scroll: crate::Point::ZERO,
++            top_layer: Vec::new(),
+         }
+     }
+ 
+@@ -63,6 +67,17 @@ impl NodeTree {
+         self.bump_geometry_generation();
+     }
+ 
++    /// HTML's top layer: the modal dialogs, bottom first.
++    pub fn top_layer(&self) -> &[NodeId] {
++        &self.top_layer
++    }
++
++    /// The topmost modal dialog, which blocks the rest of the document: everything that is
++    /// not it or in it is inert (HTML, "blocked by a modal dialog").
++    pub fn modal_blocker(&self) -> Option<NodeId> {
++        self.top_layer.last().copied()
++    }
++
+     /// See the `geometry_generation` field.
+     pub fn geometry_generation(&self) -> u64 {
+         self.geometry_generation.load(Ordering::Relaxed)
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index 4c424b35..1aef855c 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -6,7 +6,7 @@ mod form_controls;
+ mod mask;
+ 
+ use blitz_dom::CopyStyleGetters;
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
+ use std::collections::HashMap;
+ use std::sync::Arc;
+ 
+@@ -136,6 +136,10 @@ pub struct BlitzDomPainter<'dom, 'a> {
+ 
+     // Pre-computed `Scene`s for each CustomWidget
+     pub(crate) custom_widget_scenes: &'a CustomWidgetSceneMap,
++    /// The dialog of the top layer being painted, or `None` for the document: each dialog
++    /// in the top layer is painted on its own, after the document, and skipped everywhere
++    /// else (`blitz_dom`'s `dialog` module)
++    pub(crate) top_layer: Cell<Option<NodeId>>,
+ }
+ 
+ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+@@ -193,6 +197,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+             draw_text_context: RefCell::new(DrawTextContext::default()),
+             selection_ranges,
+             custom_widget_scenes,
++            top_layer: Cell::new(None),
+         }
+     }
+ 
+@@ -265,6 +270,58 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         );
+         self.clips.clear(scene, &self.layer_manager);
+ 
++        // The top layer, bottom first: each modal dialog over its backdrop, above the document
++        // and above the dialogs below it, with none of its ancestors' clips or effects.
++        let viewport_rect = Rect::from_origin_size(
++            (self.initial_x, self.initial_y),
++            (self.width as f64, self.height as f64),
++        );
++        let root_transform = self.scrolled_transform(
++            root_element,
++            self.node_transform(
++                root_element,
++                Affine::translate(Vec2 {
++                    x: self.initial_x - (viewport_scroll.x * self.scale),
++                    y: self.initial_y - (viewport_scroll.y * self.scale),
++                }),
++            ),
++        );
++        for &dialog_id in self.dom.as_ref().tree().top_layer() {
++            let Some(dialog) = self.dom.get_node(dialog_id) else {
++                continue;
++            };
++            if matches!(dialog.taffy_display(), taffy::Display::None) {
++                continue;
++            }
++            if let Some(color) = self.dom.as_ref().backdrop_color(dialog_id) {
++                scene.fill(
++                    Fill::NonZero,
++                    Affine::IDENTITY,
++                    color.as_srgb_color(),
++                    None,
++                    &viewport_rect,
++                    AntiAliasing::Enabled,
++                );
++            }
++            // Where the root element paints a box it hoists (a fixed box stays in the viewport)
++            let position = blitz_dom::hoisted_child_position(self.dom.as_ref().tree(), root_id, dialog_id);
++            self.top_layer.set(Some(dialog_id));
++            self.render_element(
++                scene,
++                dialog_id,
++                root_transform.pre_translate(Vec2 {
++                    x: position.x as f64 * self.scale,
++                    y: position.y as f64 * self.scale,
++                }),
++                ClipRef {
++                    id: None,
++                    rect: viewport_clip_rect,
++                },
++            );
++            self.top_layer.set(None);
++            self.clips.clear(scene, &self.layer_manager);
++        }
++
+         // The viewport's overlay scrollbars, unscrolled, over the document.
+         #[cfg(feature = "scrollbars")]
+         {
+@@ -779,6 +836,11 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         let node = &self.dom.as_ref().tree()[node_id];
+         let clip_rect = clip.rect;
+ 
++        // A dialog of the top layer is painted in its own pass, after the document
++        if node.is_modal() && self.top_layer.get() != Some(node_id) {
++            return;
++        }
++
+         // Early return if the element is hidden
+         if matches!(node.taffy_display(), taffy::Display::None) {
+             return;
+diff --git a/packages/blitz-traits/src/events.rs b/packages/blitz-traits/src/events.rs
+index fbc78294..77f55292 100644
+--- a/packages/blitz-traits/src/events.rs
++++ b/packages/blitz-traits/src/events.rs
+@@ -195,6 +195,9 @@ pub enum DomEventKind {
+     AnimationEnd,
+     AnimationIteration,
+     AnimationCancel,
++
++    Cancel,
++    Close,
+ }
+ impl DomEventKind {
+     pub fn discriminant(self) -> u8 {
+@@ -255,6 +258,9 @@ impl FromStr for DomEventKind {
+             "animationend" => Ok(Self::AnimationEnd),
+             "animationiteration" => Ok(Self::AnimationIteration),
+             "animationcancel" => Ok(Self::AnimationCancel),
++
++            "cancel" => Ok(Self::Cancel),
++            "close" => Ok(Self::Close),
+             _ => Err(()),
+         }
+     }
+@@ -325,6 +331,12 @@ pub enum DomEventData {
+     AnimationIteration(BlitzAnimationEvent),
+     /// CSS Animations: an animation stopped without finishing
+     AnimationCancel(BlitzAnimationEvent),
++
++    /// HTML: a close request (Escape) for the topmost modal `dialog`; canceling it keeps the
++    /// dialog open
++    Cancel,
++    /// HTML: a `dialog` was closed
++    Close,
+ }
+ impl DomEventData {
+     pub fn discriminant(&self) -> u8 {
+@@ -391,6 +403,9 @@ impl DomEventData {
+             Self::AnimationEnd { .. } => "animationend",
+             Self::AnimationIteration { .. } => "animationiteration",
+             Self::AnimationCancel { .. } => "animationcancel",
++
++            Self::Cancel => "cancel",
++            Self::Close => "close",
+         }
+     }
+ 
+@@ -448,6 +463,9 @@ impl DomEventData {
+             Self::AnimationEnd { .. } => DomEventKind::AnimationEnd,
+             Self::AnimationIteration { .. } => DomEventKind::AnimationIteration,
+             Self::AnimationCancel { .. } => DomEventKind::AnimationCancel,
++
++            Self::Cancel => DomEventKind::Cancel,
++            Self::Close => DomEventKind::Close,
+         }
+     }
+ 
+@@ -506,6 +524,10 @@ impl DomEventData {
+             | Self::AnimationEnd { .. }
+             | Self::AnimationIteration { .. }
+             | Self::AnimationCancel { .. } => false,
++
++            // HTML: `cancel` is cancelable, `close` is not.
++            Self::Cancel => true,
++            Self::Close => false,
+         }
+     }
+ 
+@@ -564,6 +586,9 @@ impl DomEventData {
+             | Self::AnimationEnd { .. }
+             | Self::AnimationIteration { .. }
+             | Self::AnimationCancel { .. } => true,
++
++            // HTML: neither bubbles.
++            Self::Cancel | Self::Close => false,
+         }
+     }
+ }
+diff --git a/packages/dioxus-native-dom/src/dioxus_document.rs b/packages/dioxus-native-dom/src/dioxus_document.rs
+index 56381ae3..25ba63cb 100644
+--- a/packages/dioxus-native-dom/src/dioxus_document.rs
++++ b/packages/dioxus-native-dom/src/dioxus_document.rs
+@@ -378,6 +378,9 @@ impl EventHandler for DioxusEventHandler<'_> {
+             | DomEventData::AnimationEnd(_)
+             | DomEventData::AnimationIteration(_)
+             | DomEventData::AnimationCancel(_) => None,
++
++            // Nor for a dialog's `cancel` and `close`
++            DomEventData::Cancel | DomEventData::Close => None,
+         };
+ 
+         let Some(event_data) = event_data else {
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index a51dfb4f..0f00ffc1 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -134,6 +134,7 @@ mod inline_rects_dropped_nodes;
+ mod outset_ink;
+ mod clip_path_hit;
+ mod focus_rendered_inert;
++mod modal_dialog;
+ mod viewport_scrollbars;
+ mod button_fit_content;
+ mod text_paste;
+diff --git a/tests/blitz-tests/tests/modal_dialog.rs b/tests/blitz-tests/tests/modal_dialog.rs
+new file mode 100644
+index 00000000..c73b945f
+--- /dev/null
++++ b/tests/blitz-tests/tests/modal_dialog.rs
+@@ -0,0 +1,608 @@
++//! Modal dialogs, with Chromium 156 as the reference (measured in an 800 x 600 viewport):
++//! `show_modal` puts a `dialog` in the top layer (`:modal`), moves the focus into it (the
++//! first `autofocus` descendant that can take it, else the first descendant that can, else
++//! the dialog) and makes the rest of the document inert; it is painted over the document on
++//! its `::backdrop` and hit-tested first. `close_dialog` takes it out, gives the focus back
++//! and fires `close`; Escape fires a cancelable `cancel` whose default closes it. Before,
++//! Blitz had no top layer: `:modal` never matched and nothing was inert.
++
++use anyrender::render_to_buffer;
++use anyrender_vello_cpu::VelloCpuImageRenderer;
++use blitz_dom::{Document, EventDriver, EventHandler, NoopEventHandler, QualName, local_name, ns};
++use blitz_paint::paint_scene;
++use blitz_test_harness::{Harness, HarnessOptions, key_event, mouse_pointer_event};
++use blitz_traits::events::{DomEvent, DomEventData, EventState, KeyState, UiEvent};
++use blitz_traits::node_id::NodeId;
++use keyboard_types::{Key, Modifiers, NamedKey};
++
++/// Records `ID.focus`, `ID.blur`, `ID.click`, `ID.cancel` and `ID.close` (a node with no id
++/// by its tag); cancels `cancel` (`cancel_cancel`) or an Escape keydown (`cancel_escape`).
++#[derive(Default)]
++struct Handler {
++    events: Vec<String>,
++    cancel_cancel: bool,
++    cancel_escape: bool,
++}
++
++impl EventHandler for &mut Handler {
++    fn handle_event(
++        &mut self,
++        _chain: &[NodeId],
++        event: &mut DomEvent,
++        doc: &mut dyn Document,
++        event_state: &mut EventState,
++    ) {
++        let id = doc
++            .inner()
++            .get_node(event.target)
++            .and_then(|n| n.element_data())
++            .map(|el| match &el.id {
++                Some(id) => id.to_string(),
++                None => el.name.local.to_string(),
++            })
++            .unwrap_or_default();
++        let name = match &event.data {
++            DomEventData::Focus(_) => "focus",
++            DomEventData::Blur(_) => "blur",
++            DomEventData::Click(_) => "click",
++            DomEventData::Close => "close",
++            DomEventData::Cancel => {
++                if self.cancel_cancel {
++                    event_state.prevent_default();
++                }
++                "cancel"
++            }
++            DomEventData::KeyDown(k) if k.key == Key::Named(NamedKey::Escape) => {
++                if self.cancel_escape {
++                    event_state.prevent_default();
++                }
++                return;
++            }
++            _ => return,
++        };
++        self.events.push(format!("{id}.{name}"));
++    }
++}
++
++const OPEN: &str = r#"<button id="open">open</button><button id="after">after</button>"#;
++
++struct Page {
++    harness: Harness,
++    handler: Handler,
++}
++
++impl Page {
++    fn new(body: &str) -> Self {
++        Self::sized(body, 800, 600)
++    }
++
++    fn sized(body: &str, width: u32, height: u32) -> Self {
++        let html = format!(r#"<!DOCTYPE html><html style="background:#ffffff"><body style="margin:8px">{OPEN}{body}</body></html>"#);
++        let mut harness = Harness::from_html_with(
++            &html,
++            HarnessOptions {
++                width,
++                height,
++                ..Default::default()
++            },
++        );
++        EventDriver::new(&mut harness.doc, NoopEventHandler).flush_pending_events();
++        Self {
++            harness,
++            handler: Handler::default(),
++        }
++    }
++
++    fn id(&self, id: &str) -> NodeId {
++        self.harness.node(&format!("#{id}"))
++    }
++
++    /// Dispatch the events the document queued, recording them; then resolve.
++    fn flush(&mut self) -> String {
++        let mut driver = EventDriver::new(&mut self.harness.doc, &mut self.handler);
++        driver.flush_pending_events();
++        drop(driver);
++        self.harness.pump();
++        std::mem::take(&mut self.handler.events).join(" ")
++    }
++
++    fn focus(&mut self, id: &str) -> String {
++        let n = self.id(id);
++        self.harness.base_mut().set_focus_to(n);
++        self.flush()
++    }
++
++    fn show(&mut self, id: &str) -> String {
++        let n = self.id(id);
++        self.harness.base_mut().show_modal(n).unwrap();
++        self.flush()
++    }
++
++    fn close(&mut self, id: &str) -> String {
++        let n = self.id(id);
++        self.harness.base_mut().close_dialog(n);
++        self.flush()
++    }
++
++    fn key(&mut self, name: NamedKey, modifiers: Modifiers) -> String {
++        let key = Key::Named(name);
++        let mut driver = EventDriver::new(&mut self.harness.doc, &mut self.handler);
++        driver.handle_ui_event(UiEvent::KeyDown(key_event(key.clone(), KeyState::Pressed, modifiers)));
++        driver.handle_ui_event(UiEvent::KeyUp(key_event(key, KeyState::Released, modifiers)));
++        drop(driver);
++        self.harness.pump();
++        std::mem::take(&mut self.handler.events).join(" ")
++    }
++
++    fn escape(&mut self) -> String {
++        self.key(NamedKey::Escape, Modifiers::empty())
++    }
++
++    fn tab(&mut self) -> String {
++        self.key(NamedKey::Tab, Modifiers::empty())
++    }
++
++    fn click_at(&mut self, x: f32, y: f32) -> String {
++        let mut driver = EventDriver::new(&mut self.harness.doc, &mut self.handler);
++        driver.handle_ui_event(UiEvent::PointerDown(mouse_pointer_event(x, y)));
++        driver.handle_ui_event(UiEvent::PointerUp(mouse_pointer_event(x, y)));
++        drop(driver);
++        self.harness.pump();
++        std::mem::take(&mut self.handler.events).join(" ")
++    }
++
++    fn click(&mut self, id: &str) -> String {
++        let (x, y) = self.harness.center_of(&format!("#{id}"));
++        self.click_at(x, y)
++    }
++
++    fn focused(&self) -> String {
++        let Some(node) = self.harness.focused() else {
++            return "none".to_string();
++        };
++        let doc = self.harness.base();
++        let el = doc.get_node(node).unwrap().element_data().unwrap();
++        el.id.as_ref().map(|id| id.to_string()).unwrap_or_default()
++    }
++
++    fn modal(&self) -> String {
++        let mut ids: Vec<String> = self
++            .harness
++            .query_all(":modal")
++            .into_iter()
++            .map(|n| {
++                let doc = self.harness.base();
++                let el = doc.get_node(n).unwrap().element_data().unwrap();
++                el.id.as_ref().map(|id| id.to_string()).unwrap_or_default()
++            })
++            .collect();
++        ids.sort();
++        ids.join(",")
++    }
++
++    fn is_open(&self, id: &str) -> bool {
++        self.harness.attr(&format!("#{id}"), "open").is_some()
++    }
++
++    fn inert(&self, id: &str) -> bool {
++        let n = self.id(id);
++        self.harness.base().get_node(n).unwrap().is_inert()
++    }
++
++    /// The id of the element a hit at (x, y) finds (its nearest element with an id).
++    fn hit(&self, x: f32, y: f32) -> String {
++        let doc = self.harness.base();
++        let Some(mut at) = doc.hit(x, y).map(|h| h.node_id) else {
++            return "none".to_string();
++        };
++        loop {
++            let node = doc.get_node(at).unwrap();
++            if let Some(id) = node.element_data().and_then(|el| el.id.as_ref()) {
++                return id.to_string();
++            }
++            match node.parent {
++                Some(p) => at = p,
++                None => return "none".to_string(),
++            }
++        }
++    }
++
++    fn set_attr(&mut self, id: &str, name: blitz_dom::LocalName, value: Option<&str>) {
++        let n = self.id(id);
++        let mut doc = self.harness.base_mut();
++        let mut m = doc.mutate();
++        let name = QualName::new(None, ns!(), name);
++        match value {
++            Some(v) => m.set_attribute(n, name, v),
++            None => m.clear_attribute(n, name),
++        }
++        drop(m);
++        drop(doc);
++        self.harness.pump();
++    }
++
++    fn pixel(&mut self, x: usize, y: usize) -> [u8; 3] {
++        let (w, h) = (200, 200);
++        let mut doc = self.harness.base_mut();
++        let buffer = render_to_buffer::<VelloCpuImageRenderer, _>(
++            |scene| paint_scene(scene, &mut doc, 1.0, w, h, 0, 0),
++            w,
++            h,
++        );
++        let i = (y * w as usize + x) * 4;
++        [buffer[i], buffer[i + 1], buffer[i + 2]]
++    }
++}
++
++fn dialog(inner: &str) -> String {
++    format!(r#"<dialog id="d">{inner}</dialog>"#)
++}
++
++const CLOSE: &str = r#"<button id="x">x</button>"#;
++
++#[test]
++fn show_modal_opens_the_dialog_as_a_modal() {
++    let mut page = Page::new(&dialog(CLOSE));
++    assert_eq!(page.modal(), "");
++    page.show("d");
++    assert!(page.is_open("d"));
++    assert_eq!(page.modal(), "d");
++    let doc = page.harness.base();
++    assert_eq!(doc.get_node(page.id("d")).unwrap().final_layout().size.width > 0.0, true);
++}
++
++#[test]
++fn the_focus_goes_to_the_first_autofocus_that_can_take_it() {
++    // a1, q14 (a hidden autofocus is passed over), a10 (nested)
++    let mut page = Page::new(&dialog(r#"<button id="b1">1</button><button id="h" autofocus style="display:none">h</button><div><input id="i" autofocus></div><button id="b2" autofocus>2</button>"#));
++    assert_eq!(page.focus("open"), "open.focus");
++    assert_eq!(page.show("d"), "open.blur i.focus");
++    assert_eq!(page.focused(), "i");
++}
++
++#[test]
++fn the_focus_goes_to_the_first_that_can_take_it() {
++    // a2, a5 (disabled), a9 (hidden), a6 (tabindex=-1), q15 (a disabled autofocus), q16
++    // (autofocus on an element that cannot take the focus)
++    let mut page = Page::new(&dialog(r#"<p id="p" autofocus>p</p><button id="b0" disabled autofocus>0</button><button id="h" style="visibility:hidden">h</button><div id="t" tabindex="-1">t</div><button id="b1">1</button>"#));
++    page.show("d");
++    assert_eq!(page.focused(), "t");
++}
++
++#[test]
++fn the_focus_goes_to_the_dialog_when_nothing_in_it_can_take_it() {
++    // a3; a4: the dialog's own autofocus does not make it the choice
++    let mut page = Page::new(&dialog("<p>text only</p>"));
++    page.show("d");
++    assert_eq!(page.focused(), "d");
++    let mut page = Page::new(r#"<dialog id="d" autofocus><button id="b1">1</button></dialog>"#);
++    page.show("d");
++    assert_eq!(page.focused(), "b1");
++}
++
++#[test]
++fn the_focus_is_scrolled_into_view_in_the_dialog() {
++    // a8: the dialog scrolls to the first button (Chromium 471 px)
++    let mut page = Page::new(&dialog(r#"<div style="height:600px">tall</div><button id="b1">1</button>"#).replace(
++        r#"<dialog id="d">"#,
++        r#"<dialog id="d" style="height:150px;overflow:auto">"#,
++    ));
++    page.show("d");
++    assert_eq!(page.focused(), "b1");
++    let d = page.id("d");
++    assert!(page.harness.base().get_node(d).unwrap().scroll_offset().y > 400.0);
++}
++
++#[test]
++fn close_gives_the_focus_back_and_fires_close_after_it() {
++    // b1: the focus moves before `close`
++    let mut page = Page::new(&dialog(CLOSE));
++    page.focus("open");
++    page.show("d");
++    assert_eq!(page.close("d"), "x.blur open.focus d.close");
++    assert!(!page.is_open("d"));
++    assert_eq!(page.modal(), "");
++    assert_eq!(page.focused(), "open");
++    // A dialog that is closed: nothing (k1, k2)
++    assert_eq!(page.close("d"), "");
++}
++
++#[test]
++fn close_gives_the_focus_back_without_scrolling() {
++    // b2: the page stays where it was scrolled
++    let mut page = Page::new(&format!(r#"{}<div style="height:3000px"></div>"#, dialog(CLOSE)));
++    page.focus("open");
++    page.show("d");
++    page.harness.base_mut().set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 1500.0 });
++    page.harness.pump();
++    page.close("d");
++    assert_eq!(page.focused(), "open");
++    assert_eq!(page.harness.base().viewport_scroll().y, 1500.0);
++}
++
++#[test]
++fn close_gives_the_focus_back_when_it_is_nowhere() {
++    // q8 (Tab out of the dialog), b6 (no focus before: none after)
++    let mut page = Page::new(&dialog(CLOSE));
++    page.focus("open");
++    page.show("d");
++    page.harness.base_mut().clear_focus();
++    page.flush();
++    page.close("d");
++    assert_eq!(page.focused(), "open");
++    let mut page = Page::new(&dialog(CLOSE));
++    page.show("d");
++    page.close("d");
++    // No element has the focus: the document's root element answers
++    assert_eq!(page.focused(), "");
++}
++
++#[test]
++fn escape_fires_cancel_then_closes() {
++    // c1, c8, q11
++    let mut page = Page::new(&dialog(r#"<input id="i">"#));
++    page.focus("open");
++    page.show("d");
++    assert_eq!(page.escape(), "d.cancel i.blur open.focus d.close");
++    assert!(!page.is_open("d"));
++    // c7: a second Escape does nothing
++    assert_eq!(page.escape(), "");
++}
++
++#[test]
++fn a_canceled_cancel_keeps_the_dialog_open() {
++    // c2, c4 (Chromium's limit on repeated cancels is not taken)
++    let mut page = Page::new(&dialog(CLOSE));
++    page.show("d");
++    page.handler.cancel_cancel = true;
++    assert_eq!(page.escape(), "d.cancel");
++    assert_eq!(page.escape(), "d.cancel");
++    assert!(page.is_open("d"));
++    assert_eq!(page.modal(), "d");
++}
++
++#[test]
++fn a_canceled_escape_keydown_asks_nothing() {
++    // c3
++    let mut page = Page::new(&dialog(CLOSE));
++    page.show("d");
++    page.handler.cancel_escape = true;
++    assert_eq!(page.escape(), "");
++    assert!(page.is_open("d"));
++}
++
++#[test]
++fn escape_on_a_dialog_that_is_not_modal_does_nothing() {
++    // c6
++    let mut page = Page::new(r#"<dialog id="d" open><button id="x">x</button></dialog>"#);
++    page.focus("x");
++    assert_eq!(page.escape(), "");
++    assert!(page.is_open("d"));
++}
++
++#[test]
++fn the_document_outside_the_modal_is_inert() {
++    let mut page = Page::new(&dialog(CLOSE));
++    assert!(!page.inert("open"));
++    page.show("d");
++    assert!(page.inert("open"));
++    assert!(page.inert("after"));
++    assert!(!page.inert("d"));
++    assert!(!page.inert("x"));
++    // i3: focus() of an inert element does nothing
++    assert_eq!(page.focus("after"), "");
++    assert_eq!(page.focused(), "x");
++    page.close("d");
++    assert!(!page.inert("open"));
++}
++
++#[test]
++fn tab_stays_in_the_modal() {
++    // h1 (Chromium also stops once in its browser UI, which Blitz has not)
++    let mut page = Page::new(&dialog(r#"<button id="b1">1</button><button id="b2">2</button>"#));
++    page.show("d");
++    page.tab();
++    assert_eq!(page.focused(), "b2");
++    page.tab();
++    assert_eq!(page.focused(), "b1");
++    page.key(NamedKey::Tab, Modifiers::SHIFT);
++    assert_eq!(page.focused(), "b2");
++}
++
++#[test]
++fn the_radio_arrows_and_the_tab_walk_pass_over_the_inert_page() {
++    // KB8's arrows and KB4's Tab walk (its scroller stop too) take no inert element: the
++    // group's radio button outside the dialog, the scroller and the buttons of the page
++    let mut page = Page::new(
++        r#"<div id="sc" style="overflow:auto;height:20px"><div style="height:100px"></div></div><input type="radio" name="g" id="r0"><dialog id="d"><input type="radio" name="g" id="r1"><input type="radio" name="g" id="r2"></dialog>"#,
++    );
++    page.show("d");
++    assert_eq!(page.focused(), "r1");
++    page.key(NamedKey::ArrowDown, Modifiers::empty());
++    assert_eq!(page.focused(), "r2");
++    page.key(NamedKey::ArrowDown, Modifiers::empty());
++    assert_eq!(page.focused(), "r1");
++    page.tab();
++    assert_eq!(page.focused(), "r1");
++    page.key(NamedKey::Tab, Modifiers::SHIFT);
++    assert_eq!(page.focused(), "r1");
++}
++
++#[test]
++fn a_click_on_the_backdrop_reaches_the_dialog() {
++    // i1, i2: a point outside the dialog hits it (its backdrop), which takes the focus
++    let mut page = Page::new(&dialog(CLOSE));
++    page.show("d");
++    assert_eq!(page.hit(20.0, 20.0), "d");
++    let (ox, oy) = page.harness.center_of("#open");
++    assert_eq!(page.hit(ox, oy), "d");
++    let (xx, xy) = page.harness.center_of("#x");
++    assert_eq!(page.hit(xx, xy), "x");
++    assert_eq!(page.click("open"), "x.blur d.focus d.click");
++    assert_eq!(page.focused(), "d");
++    assert_eq!(page.click("x"), "d.blur x.focus x.click");
++}
++
++#[test]
++fn the_dialog_is_centred_in_the_viewport() {
++    // g1: Chromium 365,246 70x109 for this content; the box is centred
++    let mut page = Page::new(&dialog(r#"<p>hello</p><button id="x">x</button>"#));
++    page.show("d");
++    let r = page.harness.layout_rect("#d");
++    let doc = page.harness.base();
++    let rect = doc.get_client_bounding_rect(page.id("d")).unwrap();
++    drop(doc);
++    assert!((rect.x + rect.width / 2.0 - 400.0).abs() < 1.0, "{rect:?} {r:?}");
++    assert!((rect.y + rect.height / 2.0 - 300.0).abs() < 1.0, "{rect:?}");
++}
++
++#[test]
++fn nested_modals() {
++    // d1: only the topmost is not inert; Escape closes it and the focus goes back into the one
++    // under it
++    let mut page = Page::new(
++        r#"<dialog id="d"><button id="open2">2</button><button id="x">x</button></dialog><dialog id="e"><button id="y">y</button></dialog>"#,
++    );
++    page.focus("open");
++    page.show("d");
++    assert_eq!(page.focused(), "open2");
++    page.show("e");
++    assert_eq!(page.modal(), "d,e");
++    assert_eq!(page.focused(), "y");
++    assert!(page.inert("open2"));
++    assert!(!page.inert("y"));
++    assert_eq!(page.escape(), "e.cancel y.blur open2.focus e.close");
++    assert_eq!(page.modal(), "d");
++    assert!(!page.inert("open2"));
++    assert_eq!(page.escape(), "d.cancel open2.blur open.focus d.close");
++    assert_eq!(page.modal(), "");
++}
++
++#[test]
++fn closing_the_lower_dialog_leaves_the_focus() {
++    // d2
++    let mut page = Page::new(
++        r#"<dialog id="d"><button id="open2">2</button></dialog><dialog id="e"><button id="y">y</button></dialog>"#,
++    );
++    page.focus("open");
++    page.show("d");
++    page.show("e");
++    assert_eq!(page.close("d"), "d.close");
++    assert_eq!(page.focused(), "y");
++    assert_eq!(page.modal(), "e");
++}
++
++#[test]
++fn a_dialog_opens_again_after_its_content_was_laid_out() {
++    // The button sits in an anonymous block beside the paragraph; the close drops that block
++    // with the layout of the dialog, and the focus event of the second open is dispatched
++    // before the next layout (as the host does): no panic on the containing block that went
++    // The dialog sits among inline boxes of the body; `#flag`, hidden while it is modal,
++    // makes the body's anonymous blocks built again at each open and close.
++    let mut page = Page::new(&format!(
++        r#"<style>#d:modal ~ #flag {{ display: none }}</style>{}<p id="flag">flag</p>"#,
++        dialog(r#"<p>text</p><button id="x">x</button>"#)
++    ));
++    page.focus("open");
++    page.show("d");
++    page.close("d");
++    assert_eq!(page.show("d"), "open.blur x.focus");
++    assert_eq!(page.focused(), "x");
++    page.close("d");
++    assert_eq!(page.focused(), "open");
++}
++
++#[test]
++fn show_modal_on_an_open_dialog() {
++    // e1, e4: nothing for a modal one; e2: refused for one open but not modal
++    let mut page = Page::new(&format!(r#"{}<dialog id="e"><button id="y">y</button></dialog>"#, dialog(CLOSE)));
++    page.show("d");
++    page.show("e");
++    assert_eq!(page.show("d"), "");
++    assert_eq!(page.modal(), "d,e");
++    assert_eq!(page.focused(), "y");
++    let mut page = Page::new(r#"<dialog id="d" open><button id="x">x</button></dialog>"#);
++    let d = page.id("d");
++    assert_eq!(
++        page.harness.base_mut().show_modal(d),
++        Err(blitz_dom::ShowModalError::OpenNotModal)
++    );
++}
++
++#[test]
++fn a_dialog_removed_from_the_document_leaves_the_top_layer() {
++    // f1, f3: no close event, the page is not inert
++    let mut page = Page::new(&format!(r#"<div id="wrap">{}</div>"#, dialog(CLOSE)));
++    page.show("d");
++    let wrap = page.id("wrap");
++    page.harness.base_mut().mutate().remove_node(wrap);
++    page.harness.pump();
++    assert!(!page.flush().contains("close"));
++    assert_eq!(page.modal(), "");
++    assert!(!page.inert("open"));
++    let (x, y) = page.harness.center_of("#after");
++    assert_eq!(page.hit(x, y), "after");
++}
++
++#[test]
++fn removing_open_keeps_the_dialog_in_the_top_layer() {
++    // f2: hidden, still modal, the page still inert; a close afterwards (with `open` set
++    // again, as the host does) closes it
++    let mut page = Page::new(&dialog(CLOSE));
++    page.focus("open");
++    page.show("d");
++    page.set_attr("d", local_name!("open"), None);
++    // The focused button is hidden with the dialog: the focus fixup clears the focus
++    assert_eq!(page.flush(), "x.blur");
++    assert_eq!(page.modal(), "d");
++    assert!(page.inert("after"));
++    let (x, y) = page.harness.center_of("#after");
++    assert_ne!(page.hit(x, y), "after");
++    // q10: Escape asks nothing of a dialog without `open`
++    assert_eq!(page.escape(), "");
++    page.set_attr("d", local_name!("open"), Some(""));
++    assert!(page.close("d").ends_with("open.focus d.close"));
++    assert!(!page.inert("after"));
++}
++
++#[test]
++fn a_form_with_the_dialog_method_closes_its_dialog() {
++    // l1
++    let mut page = Page::new(&dialog(r#"<form method="dialog"><button id="k">k</button></form>"#));
++    page.focus("open");
++    page.show("d");
++    page.click("k");
++    assert!(!page.is_open("d"));
++    assert_eq!(page.focused(), "open");
++}
++
++#[test]
++fn the_top_layer_is_painted_over_everything_on_its_backdrop() {
++    // g1, g2: the backdrop is rgba(0,0,0,0.1) (229 over white); the dialog is painted above a
++    // fixed box with the largest z-index, without the opacity and clip of its ancestor
++    let body = r#"<div style="position:fixed;left:0;top:0;width:200px;height:20px;background:#ffffff;z-index:2147483647"></div>
++        <div style="opacity:0.5;overflow:hidden;width:10px;height:10px;position:relative;z-index:1"><dialog id="d" style="padding:0;border:0;width:60px;height:60px;background:#0000ff"></dialog></div>"#;
++    let mut page = Page::sized(body, 200, 200);
++    assert_eq!(page.pixel(100, 100), [255, 255, 255]);
++    page.show("d");
++    assert_eq!(page.pixel(100, 100), [0, 0, 255]);
++    assert_eq!(page.pixel(5, 190), [229, 229, 229]);
++    assert_eq!(page.pixel(5, 5), [229, 229, 229]);
++    page.close("d");
++    assert_eq!(page.pixel(5, 190), [255, 255, 255]);
++}
++
++#[test]
++fn the_backdrop_takes_its_background_color() {
++    // g2: rgba(255,0,0,0.5) over white is 255,127,127
++    let body = r#"<style>#d::backdrop { background-color: rgba(255, 0, 0, 0.5) }</style><dialog id="d" style="padding:0;border:0;width:20px;height:20px;background:rgba(0,0,255,0.5)"></dialog>"#;
++    let mut page = Page::sized(body, 200, 200);
++    page.show("d");
++    let [r, g, b] = page.pixel(5, 190);
++    assert_eq!(r, 255);
++    assert!((126..=128).contains(&g) && (126..=128).contains(&b), "{g} {b}");
++    // The half-transparent dialog is painted once, over its backdrop (127,63,191; painted in
++    // the document too, it would be 95,31,191)
++    let [r, g, b] = page.pixel(100, 100);
++    assert!((126..=129).contains(&r) && (62..=65).contains(&g) && (189..=192).contains(&b), "{r} {g} {b}");
++}

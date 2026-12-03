@@ -1,8 +1,9 @@
 # The app mutants of the typed parity checks (docs/BOINK_SPECS.md 6.5, SP3e), one per family,
-# KB1's key subscription that does not prevent Enter and Space (file_keys.scm), and KB4's box
+# KB1's key subscription that does not prevent Enter and Space (file_keys.scm), KB4's box
 # with a tabindex of -1, key subscription that does not prevent and checkbox in place of the
 # one-line field (key_scroll.scm), and DF3's ranges with another step, max or no `disabled`
-# (range.scm):
+# (range.scm), and DF6's nested dialog without its autofocus, key
+# subscription that does not prevent Escape and dialog form made a div (modal_dialog.scm):
 # SPEC|OLD|NEW|CHECK|WHAT. OLD becomes NEW (once) in the spec's html app; the spec must then fail
 # first at a CHECK step, on the Blitz host (scripts/spec-driver.sh) and the web
 # (scripts/spec-web.sh) runners.
@@ -19,3 +20,6 @@ tests/parity/specs/range.scm|attr("step", "3")|attr("step", "2")|expect-value|a 
 tests/parity/specs/range.scm|attr("step", "any")|attr("step", "2")|expect-value|a range with step 2 in place of step=any (ArrowRight adds 2)
 tests/parity/specs/range.scm|attr("value", "3"), attr("disabled", "")|attr("value", "3")|expect-focused|a range that is not disabled (Tab stops at it)
 tests/parity/specs/range.scm|logged("dr", [attr("min", "0"), attr("max", "10")|logged("dr", [attr("min", "0"), attr("max", "20")|expect-value|a dragged range of 0 to 20 (the drag ends at 19)
+tests/parity/specs/modal_dialog.scm|button("y2", "y2", [attr("autofocus", "")])|button("y2", "y2", [])|expect-focused|a nested dialog without its autofocus (the focus on its first button)
+tests/parity/specs/modal_dialog.scm|Html.keyboard("keydown", ["Escape"], Bool.True,|Html.keyboard("keydown", ["Escape"], Bool.False,|expect-count|a key subscription that does not prevent Escape (the dialog closes)
+tests/parity/specs/modal_dialog.scm|el("form", [attr("method", "dialog")],|el("div", [attr("method", "dialog")],|expect-count|a div in place of the dialog form (its button closes nothing)

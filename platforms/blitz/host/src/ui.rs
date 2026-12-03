@@ -322,7 +322,7 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
             log.push(format!("  {line} (the block is gone)"));
         }
         if moves < 16 {
-            let more = apply_focus(log);
+            let more = apply_after(log);
             moves += 1;
             for (i, m) in more.into_iter().enumerate() {
                 queue.insert(i, m);
@@ -357,7 +357,7 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
     }
     // A focus asked for outside an event (a task's write).
     if moves == 0 {
-        let mut more = apply_focus(log);
+        let mut more = apply_after(log);
         flush_queued_events(&mut more);
         if !more.is_empty() {
             let w = ACTING.load(Ordering::Relaxed);
@@ -415,15 +415,57 @@ pub fn quit_request() -> Close {
     close_request(0)
 }
 
-// ---------------------------------------------------------------- focus (`Ctx.focus!`)
+// ------------------------------- focus and modals (`Ctx.focus!`, `show_modal!`, `close_modal!`)
 
-static FOCUS: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+/// What a handler asked the host to do once its update is applied (`run`), in the order
+/// it asked: move the focus, or show or close a modal dialog.
+enum After {
+    /// `Ctx.focus!` (false) or `focus_last!` (true)
+    Focus(String, bool),
+    /// `Ctx.show_modal!` (true) or `close_modal!` (false)
+    Modal(String, bool),
+}
+
+static AFTER: std::sync::Mutex<Vec<After>> = std::sync::Mutex::new(Vec::new());
 static RAISE: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
 /// `Ctx.focus!` / `focus_last!` (`Host.call!` kind 49): move the focus to the first
 /// (last) element matching `sel` once the update that asked is applied (`run`).
 pub fn request_focus(sel: String, last: bool) {
-    FOCUS.lock().unwrap().push((sel, last));
+    AFTER.lock().unwrap().push(After::Focus(sel, last));
+}
+
+/// `Ctx.show_modal!` / `close_modal!` (`Host.call!` kind 59, DF6): show the first `dialog`
+/// matching `sel` as a modal, or close it, once the update that asked is applied (`run`).
+pub fn request_modal(sel: String, show: bool) {
+    AFTER.lock().unwrap().push(After::Modal(sel, show));
+}
+
+/// The modal dialog steps of `runtime.js` (TC4), on Blitz's dialog (Blitz patch 0064): a
+/// show on a dialog that is not modal removes an `open` the view set (no `close` event) and
+/// shows it; a close on a dialog that is open or modal sets `open` again when the view
+/// removed it, then closes it, so the close always runs.
+fn modal_step(doc: &mut blitz_dom::BaseDocument, n: blitz_dom::NodeId, show: bool) {
+    use blitz_dom::{QualName, local_name, ns};
+    let Some(node) = doc.get_node(n) else { return };
+    if !node.data.is_element_with_tag_name(&local_name!("dialog")) {
+        return;
+    }
+    let open = node.attr(local_name!("open")).is_some();
+    let name = QualName::new(None, ns!(), local_name!("open"));
+    if show {
+        if !doc.is_modal(n) {
+            if open {
+                doc.mutate().clear_attribute(n, name);
+            }
+            let _ = doc.show_modal(n);
+        }
+    } else if open || doc.is_modal(n) {
+        if !open && !crate::store::mutant("modal-close-guard") {
+            doc.mutate().set_attribute(n, name, "");
+        }
+        doc.close_dialog(n);
+    }
 }
 
 /// `Window.focus!` (`Host.call!` kind 57): raise the window that shows the first element
@@ -462,13 +504,18 @@ pub fn focus_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
     out
 }
 
-/// Move the focus as asked and record the focus events it dispatches (Blitz queues
-/// blur, focusout, focus, focusin on the document; the driver hands them to the router).
-fn apply_focus(log: &mut Vec<String>) -> Vec<Pending> {
-    let reqs: Vec<(String, bool)> = std::mem::take(&mut *FOCUS.lock().unwrap());
+/// Move the focus and show or close the modal dialogs as asked, and record the events it
+/// dispatches (Blitz queues blur, focusout, focus, focusin and a dialog's close on the
+/// document; the driver hands them to the router).
+fn apply_after(log: &mut Vec<String>) -> Vec<Pending> {
+    let reqs: Vec<After> = std::mem::take(&mut *AFTER.lock().unwrap());
     let mut out = Vec::new();
     let acting = ACTING.load(Ordering::Relaxed);
-    for (sel, last) in reqs {
+    for req in reqs {
+        let (sel, last, modal) = match req {
+            After::Focus(sel, last) => (sel, last, None),
+            After::Modal(sel, show) => (sel, false, Some(show)),
+        };
         view::flush();
         let Some(all) = view::v().blitz.as_ref() else { continue };
         let found = match all.query_all(&sel) {
@@ -479,7 +526,7 @@ fn apply_focus(log: &mut Vec<String>) -> Vec<Pending> {
                 if last { pool.last().copied() } else { pool.first().copied() }
             }
             Err(e) => {
-                log.push(format!("  focus {sel:?}: {e}"));
+                log.push(format!("  {} {sel:?}: {e}", if modal.is_some() { "modal" } else { "focus" }));
                 None
             }
         };
@@ -491,6 +538,13 @@ fn apply_focus(log: &mut Vec<String>) -> Vec<Pending> {
         let v = view::v();
         let subs = own.as_ref().unwrap_or(&v.dom.subs);
         let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { continue };
+        if let Some(show) = modal {
+            modal_step(&mut b.doc, n, show);
+            let BlitzView { doc, listeners, .. } = b;
+            let r = Router { win: k, listeners, subs, out: &mut out };
+            EventDriver::new(doc, r).flush_pending_events();
+            continue;
+        }
         if b.doc.get_focussed_node_id() == Some(n) {
             continue;
         }

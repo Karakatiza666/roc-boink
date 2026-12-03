@@ -6,7 +6,7 @@ docs/gpu/blitz-design.md 9.2). Reuses the helpers of tests/dvui/a11y/atspi.py.
 
 BIN_DIR holds the apps, built against the Blitz platform: counter
 (examples/blitz/counter.roc), todos (examples/blitz/todos.roc), widgets
-(examples/widgets/blitz.roc), titles, files and keys (titles.roc, files.roc, keys.roc, here) and windows
+(examples/widgets/blitz.roc), titles, files, keys and dialog (titles.roc, files.roc, keys.roc, dialog.roc, here) and windows
 (examples/blitz/windows.roc). Each app runs in a real window on this display
 (self-closing: `--boink-exit-after`, and killed at the end of its check), and the script reads its accessible tree from the AT-SPI bus:
 roles, names, states, values and text, then acts through AT-SPI (Action `click`,
@@ -553,6 +553,44 @@ def range_value(a, nodes):
     nodes, ok = until(a.app, lambda ns: A.value_of(find(ns, "slider", "Volume")) == 8 and "volume 8" in doc_text(ns))
     if not ok:
         fail(f"keys: SetCurrentValue 7 on Volume: value {A.value_of(find(nodes, 'slider', 'Volume'))}, document text {doc_text(nodes)!r}; want 8 and 'volume 8'")
+def check_dialog(bin_dir, tmp):
+    """DF6: `show_modal!` (Delete, pressed over AT-SPI) shows a dialog with the dialog role and
+    the modal state, and the page outside it is inert: Delete is no longer focusable. `close_modal!`
+    (Yes) closes it, and Delete is focusable again."""
+    a = App(os.path.join(bin_dir, "dialog"), [], os.path.join(tmp, "dialog.log"))
+    try:
+        if a.app is None:
+            return fail("dialog: not on the AT-SPI bus in 15 s")
+        nodes, _ = until(a.app, lambda ns: find(ns, "push button", "Delete") is not None)
+        COUNTS["dialog"] = len(nodes)
+        delete = need(nodes, "push button", "Delete", "dialog: ")
+        if delete is None:
+            return
+        if find(nodes, "dialog") is not None:
+            fail("dialog: a dialog before Delete")
+        if not has_state(delete, "focusable"):
+            return fail(f"dialog: Delete {sorted(A.states(delete))}, want focusable before the dialog opens")
+        A.press(delete, FAILS, "Delete")
+        nodes, ok = until(a.app, lambda ns: has_state(find(ns, "dialog"), "modal") and not has_state(find(ns, "push button", "Delete"), "focusable"))
+        if SHOW:
+            A.dump(nodes)
+        dlg = find(nodes, "dialog")
+        if not ok:
+            delete = find(nodes, "push button", "Delete")
+            return fail(f"dialog: after Delete: dialog {sorted(A.states(dlg)) if dlg else None}, Delete {sorted(A.states(delete)) if delete else None}; want a modal dialog and Delete not focusable (inert)")
+        if dlg.get_name() != "Really delete?":
+            fail(f"dialog: the dialog is named {dlg.get_name()!r}, want 'Really delete?'")
+        yes = need(nodes, "push button", "Yes", "dialog: ")
+        if yes is None:
+            return
+        if not has_state(yes, "focusable"):
+            fail(f"dialog: Yes {sorted(A.states(yes))}, want focusable (in the dialog)")
+        A.press(yes, FAILS, "Yes")
+        _, ok = until(a.app, lambda ns: find(ns, "dialog") is None and has_state(find(ns, "push button", "Delete"), "focusable"))
+        if not ok:
+            fail("dialog: Yes over AT-SPI did not close the dialog (or Delete stayed inert)")
+    finally:
+        a.close()
 
 
 def check_windows(bin_dir, tmp):
@@ -613,7 +651,7 @@ def main():
     Atspi.init()
     tmp = os.path.join(os.environ.get("TMPDIR", "/nonexistent"), "a11y-blitz")
     os.makedirs(tmp, exist_ok=True)
-    for check in (check_counter, check_todos, check_widgets, check_titles, check_files, check_keys, check_windows):
+    for check in (check_counter, check_todos, check_widgets, check_titles, check_files, check_keys, check_dialog, check_windows):
         check(bin_dir, tmp)
     if FAILS:
         print(f"[a11y] {len(FAILS)} failure(s); app logs in {tmp}")
@@ -624,7 +662,7 @@ def main():
         + "; roles, names, states (focusable, checkable/checked, selectable/selected, modal, editable, expandable/expanded),"
         " no unknown objects, sort attributes, the active descendant (focused, active-descendant-changed), values (slider, separator),"
         " text; click on buttons, check box, column header, combobox, option; SetTextContents on an entry;"
-        " SetCurrentValue on a slider; window names that follow their titles; file inputs named, described by their file, pressed (BOINK_CHOOSER) and opened with Enter and Space; the autofocus field focused at the start and the first real key in it, ArrowDown checking the next radio button; three windows as frames, one closed and the app quit over AT-SPI"
+        " SetCurrentValue on a slider; window names that follow their titles; file inputs named, described by their file, pressed (BOINK_CHOOSER) and opened with Enter and Space; the autofocus field focused at the start and the first real key in it, ArrowDown checking the next radio button; a dialog shown by show_modal! with the modal state, the page out of the focus chain until close_modal!; three windows as frames, one closed and the app quit over AT-SPI"
         + "".join(f"; skipped (not passed): {m}" for m in SKIPS)
     )
     return 0

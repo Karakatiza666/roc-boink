@@ -1,0 +1,11 @@
+test "DF6 JFP fx_modal"
+ok 1 click css "#openj"
+ok 2 expect-attr css "#j" "open" ""
+ok 3 expect-count css "#j:modal" 1
+ok 4 expect-focused css "#closej"
+ok 5 press focused "Escape"
+ok 6 expect-no-attr css "#j" "open"
+ok 7 expect-count css "dialog:modal" 0
+ok 8 expect-focused css "#openj"
+ok 9 expect-law
+passed 9 of 9

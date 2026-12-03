@@ -4,11 +4,12 @@
 ; is not inert after it (a click reaches #open), #open has the focus again, and the dialog
 ; opens again. Escape and a <form method="dialog"> close it with no handler of their own; the
 ; model follows the close event. `closed` counts the close events: one for each close, none for
-; an open. Web only: :modal and the dialog's top layer are the browser's.
+; an open. On the web and Blitz runners with the same lines (DF6: Blitz patch 0064 gives Blitz
+; the top layer, `:modal` and the dialog's form).
 (test "modal: show_modal! opens a modal dialog, close_modal! closes it"
   (setup
     (app "examples/modal.roc")
-    (hosts web))
+    (hosts web blitz))
   (steps
     (expect-absent (css "#prompt"))
     (click (css "#open"))

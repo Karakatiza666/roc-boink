@@ -90,7 +90,9 @@ pub fn enter_spec_mode() {
 /// its answered edit), `wrapper-answers` (a handler around the field answers its edit);
 /// `details-open-compared` (the render law compares a `details`' `open`, KB1); `file-value-kept`
 /// (a file input keeps its files after `value=""`); `range-raw-value` (`router::value_of` gives a
-/// range's raw `value` attribute, DF3).
+/// range's raw `value` attribute, DF3); the modal dialogs (DF6, `ui::modal_step`):
+/// `modal-ignored` (`show_modal!` and `close_modal!` do nothing, as before DF6),
+/// `modal-close-guard` (`close_modal!` closes only a dialog that still has `open`).
 #[cfg(feature = "spec")]
 pub fn mutant(name: &str) -> bool {
     static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();

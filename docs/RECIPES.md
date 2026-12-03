@@ -321,6 +321,35 @@ An `<input type="range">` is a track and a thumb in the accent color (`accent-co
 
 An `<input type="file">` is a "Choose file" button and the chosen file's name, or the number of files. It takes the app's font, color, width and outline; the button has no selector of its own. A click opens the system's file chooser, and so do Enter and Space when the input has the focus; a drop on the input picks the dropped file. A disabled input does none of these.
 
+### Modal dialogs
+
+`ctx.show_modal!(selector)` opens the `<dialog>` at `selector` as a modal, and `ctx.close_modal!(selector)` closes it, on the web and on Blitz, after the update that called them. Keep the dialog's `open` in the model, and set it to false in the dialog's `close` handler, so the view has the same `open` as the window (the render law):
+
+```roc
+el("button", [Html.on_click_with(|m, ctx| { ctx.show_modal!("#confirm"); { ..m, open: True } })], [text("Delete")])
+el(
+	"dialog",
+	[attr("id", "confirm"), Html.bool_of("open", |m| m.open), Html.on("close", |_, m| { ..m, open: False })],
+	[
+		el("p", [], [text("Really delete?")]),
+		el("button", [Html.on_click_with(|m, ctx| { ctx.close_modal!("#confirm"); { ..m, open: False } })], [text("Yes")]),
+		el("form", [attr("method", "dialog")], [el("button", [], [text("No")])]),
+	],
+)
+```
+
+While the dialog is open:
+
+- The focus is in it: on its first element with `autofocus` that can take the focus, else on its first element that can, else on the dialog. That element is scrolled into view.
+- The rest of the page is inert: a click there, or on the backdrop, focuses the dialog and reaches no handler of the page; Tab and Shift+Tab go round the dialog's elements only; the page's elements are not focusable for a screen reader.
+- The dialog is in the top layer: it is painted over everything, also over a `position: fixed` box with any `z-index`, on its `::backdrop`, and it matches `:modal`.
+- Escape sends `cancel` to the dialog, then closes it. A `cancel` handler cannot keep it open (the engine gives no event handler `preventDefault`), but a `keyboard` subscription that prevents Escape does: then no `cancel` comes.
+- A second `show_modal!` of another dialog opens it over the first. Escape closes the top one.
+
+When the dialog closes (`close_modal!`, Escape, a button of its `<form method="dialog">`), the focus goes back to the element that had it before the dialog opened, without scrolling, and the dialog gets `close`. `show_modal!` on a dialog that is open as a modal does nothing; `close_modal!` on a closed dialog does nothing. A dialog that the view removes closes with no `close` event.
+
+On Blitz (Blitz patch 0064) these limits hold: `::backdrop` paints only its `background-color` (a gradient or an image is not painted); a transform on an element around the dialog is not applied to the dialog; `returnValue` is not kept; a dialog that the app shows with `open` only (no `show_modal!`) is not modal, as on the web.
+
 ### Keyboard
 
 A Blitz window does not do everything a browser does with keys. These do not work:
@@ -342,6 +371,8 @@ A Blitz window does not do everything a browser does with keys. These do not wor
 - When the caret moves in a text field that is scrolled out of view (by typing or by an arrow key), the page does not scroll back to the field.
 - On a focused `select`, the arrow keys, Page Up, Page Down, Home and End do nothing: they do not change the value, and they do not scroll the page.
 - When an element in a box with `scroll-behavior: smooth` takes the focus, the box scrolls to it at once (the page follows its own `scroll-behavior`).
+
+Escape closes the top modal dialog, as in a browser ("Modal dialogs", above): the dialog gets `cancel`, then `close`, and the focus goes back. A `keyboard` subscription that prevents Escape keeps the dialog open. Escape does nothing on a dialog that the view opened with `open` only.
 
 Not available: `<input>` of type `date`, `time`, `datetime-local` and `color` has no editor or picker (typing changes nothing), `contenteditable` cannot be edited, `popover` and `popovertarget` show nothing, and an unknown `type` is not a text field. Use text fields or controls of the app's own.
 

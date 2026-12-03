@@ -1975,6 +1975,14 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         crate::ui::request_focus(a.text(), num == 1);
         return answer(200, 0, b"", b"");
     }
+    // `Ctx.show_modal!` (`num` 0) and `close_modal!` (1) (DF6): applied after the update, as
+    // the focus (`ui::run`).
+    if kind == 59 {
+        if !crate::store::mutant("modal-ignored") {
+            crate::ui::request_modal(a.text(), num == 0);
+        }
+        return answer(200, 0, b"", b"");
+    }
     // `Window.focus!` (M6): raise the window showing the first match of a selector.
     if kind == 57 {
         let ok = crate::ui::request_raise(&a.text());

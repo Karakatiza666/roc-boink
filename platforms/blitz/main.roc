@@ -215,7 +215,12 @@ ctx_for = |block| {
 				_ = Host.call!(58, kind.to_u64(), "", [])
 				{}
 			}
-			# Modals have no Blitz meaning.
+			# `Ctx.show_modal!` and `close_modal!` (DF6): the host shows or closes the dialog
+			# after the update, as it moves the focus.
+			7 | 8 => {
+				_ = Host.call!(59, if (kind == 7) 0 else 1, a, [])
+				{}
+			}
 			_ => {}
 		},
 	# Mode 0 now, 1 at the end of the scope, 2 a read only; the bits from 8 up

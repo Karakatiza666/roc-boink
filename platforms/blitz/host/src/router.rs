@@ -16,7 +16,9 @@
 //!   submission, which clicks the form's default button, patch 0058) gets the value of the
 //!   form's first text field (`runtime.js` `submitData`), and its default action (a
 //!   navigation) is always prevented: a desktop app never loads a page. An empty `required`
-//!   field blocks it in Blitz (0058).
+//!   field blocks it in Blitz (0058). The `dialog` method's default action closes the form's
+//!   dialog (Blitz patch 0064): it is prevented only when a handler takes the `submit`, as
+//!   `runtime.js` does for every form.
 //! - `change` gets the checked state of a checkbox or radio, the value of a text field.
 //!
 //! What the router still adds:
@@ -303,11 +305,15 @@ impl EventHandler for Router<'_> {
                 self.answer(chain, "change", &data, target);
                 self.fire_window(name, "");
             }
-            DomEventData::Submit(_) => {
+            DomEventData::Submit(s) => {
                 let data = submit_data(d, target);
+                let n = self.out.len();
                 self.dispatch(chain, "submit", &data);
+                let handled = self.out.len() > n;
                 self.fire_window(name, "");
-                st.prevent_default();
+                if !d.is_dialog_submission(target, s.submitter) || handled {
+                    st.prevent_default();
+                }
             }
             // `scroll` does not bubble; its data is "TOP HEIGHT" of the box (px), as `runtime.js`
             // (`Html.each_window`).

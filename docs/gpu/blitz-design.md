@@ -4718,6 +4718,104 @@ the same verdict lines on the web runner).
   use `Ctx.focus!`). Arrows among radio buttons with no name (Chromium's behaviour leaves two
   checked). A Tab or arrow key walks the document once per radio button it meets.
 
+### DF6: modal dialogs, the top layer and inertness (2026-12-03)
+
+Blitz patch 0064 and the host's `Host.call!` kind 59. `Ctx.show_modal!` and `close_modal!`
+(say! kinds 7 and 8) fell to `_ => {}` in `platforms/blitz/main.roc`: no modal, no error (the
+JFP probe's `fx_modal`). HTML defines `showModal()`, `close()`, the top layer, the "blocked by a
+modal dialog" inertness and the close request of Escape; Chromium 156 is the reference where
+HTML leaves a choice or Chromium differs from it (measured in the sandbox in an 800 x 600
+viewport, `.tmp/probe/chrome.mjs` and `chrome2.mjs` of the work tree, 60 cases).
+
+| Case | Chromium | Blitz before | Blitz with 0064 |
+|---|---|---|---|
+| `show_modal!` | `open` set, `:modal`, the dialog centred (`position: fixed`, 365,246 70x109 for a short text), the page inert | nothing | the same as Chromium |
+| the focus at the open | the first descendant with `autofocus` that can take the focus (nested too), else the first one that can take it (`tabindex="-1"` too; disabled and hidden ones passed over), else the dialog | nothing | the same |
+| `autofocus` on the dialog itself | ignored (HTML says the dialog) | nothing | ignored, as Chromium |
+| an `autofocus` in a closed dialog inside | passed over | nothing | passed over |
+| the element focused at the open, out of view in the dialog | scrolled into view in the dialog | nothing | the same |
+| a click on the page or the backdrop | `pointerdown` and `click` at the dialog, which takes the focus; nothing on the page | the page's handler | the same as Chromium |
+| `focus()` on a page element | refused | it takes the focus | refused |
+| Tab, Shift+Tab | round the dialog's elements, with one stop in the browser's UI (`body`) | round the page | round the dialog's elements (no browser UI) |
+| no focusable element in the dialog | the dialog, then the browser UI | nothing | the dialog |
+| Escape | `keydown`, `cancel` (cancelable) at the dialog, then the focus back to the opener (`blur`, `focus`), then `close` | nothing | the same order |
+| a canceled `cancel` | the dialog stays open; a third Escape in a row without a user activation closes it (an anti-abuse rule) | nothing | the dialog stays open, every time |
+| a canceled Escape `keydown` | no `cancel` | nothing | no `cancel` |
+| Escape on an `open` dialog that is not modal, or after `open` was removed | nothing | nothing | nothing |
+| `close_modal!` | focus back to the opener, not scrolled into view (the page stays at 1500), then `close` | nothing | the same |
+| the opener removed meanwhile | the focus on `body`, then `close` | nothing | no focus, then `close` |
+| the focus in a second modal when the lower one closes | it stays there | nothing | it stays (the opener is inert) |
+| a second modal from the first | over it; Escape closes the top one, the focus goes back into the first | nothing | the same |
+| `show_modal!` on a modal dialog | nothing (no focus change) | nothing | nothing |
+| `showModal()` on an `open` dialog that is not modal | `InvalidStateError` | nothing | refused (`ShowModalError::OpenNotModal`); the host removes `open` first, as `runtime.js` does |
+| `open` removed by the view | hidden, still `:modal`, the page still inert | nothing | the same; `close_modal!` then closes it (TC4) |
+| the dialog removed from the page | out of the top layer, no `close`, the page live, the focus on `body` | nothing | the same, no focus |
+| `display: none` from the author | still modal, the page inert | nothing | the same |
+| `<form method="dialog">` | closes the dialog; the focus goes back | the form submitted (the host prevented it) | the same as Chromium |
+| `::backdrop` | `rgba(0, 0, 0, 0.1)` over the viewport (229 over white); the author's colour; a gradient | nothing | its `background-color` (229; the author's colour); no gradient |
+| a `position: fixed` box with `z-index: 2147483647`, an ancestor with `opacity` or `overflow: hidden` | under the dialog; the ancestor's effects not applied | nothing | the same as Chromium |
+
+- **Top layer.** `NodeTree::top_layer`, a stack of dialogs. `show_modal` pushes the dialog
+  and sets its `MODAL` element state, which `:modal` matches (`stylo/dom.rs`), so the UA
+  sheet's `dialog:modal` rules (`position: fixed`, the inset and size) apply. `close_dialog`
+  takes it off. A flush of the mutator drops a dialog that left the document
+  (`prune_top_layer`).
+- **Inertness.** `Node::is_inert` (patch 0050's check) is true for a node outside the
+  topmost modal dialog (`NodeTree::modal_blocker`). Every path that asks it follows: the hit
+  test, `can_focus_now` (focus by code, the focus fixup, `autofocus`), KB4's Tab walk and its
+  scroller stop, KB8's radio arrows, a click's focus and the AccessKit Focus action. The
+  accessibility tree is built again when the top layer changes, and a modal dialog gets the
+  modal state (`set_modal`, patch 0010). Tests: blitz-tests `modal_dialog`
+  (`the_document_outside_the_modal_is_inert`, `tab_stays_in_the_modal`,
+  `the_radio_arrows_and_the_tab_walk_pass_over_the_inert_page`,
+  `a_click_on_the_backdrop_reaches_the_dialog`) and the `dialog` check of `blitz-a11y`.
+- **Paint and hit order.** `paint_scene` paints the document without the top layer's dialogs
+  (`render_element` skips a modal node), then each dialog, bottom first: a viewport-sized
+  rectangle of its backdrop's `background-color`, then the dialog where the root element
+  places a box it hoists (`hoisted_child_position`), clipped to the viewport only. The hit
+  test asks the top layer first (`hit_top_layer`): the topmost dialog with a box answers
+  with its content or with itself (the backdrop). The backdrop's style is computed lazily
+  after the style pass (`resolve_backdrops`; Stylo's `::backdrop` is a lazy pseudo-element).
+- **Focus.** The dialog focusing steps pick the element (`dialog_focus_delegate`), which
+  takes the focus by `set_focus_to`, so it is scrolled into view. The focus goes back by
+  `focus_to(previous, false)`, not scrolled, as Chromium does; HTML runs the focusing steps
+  for it after a modal, which an inert opener refuses.
+- **Escape.** `handle_escape_key`, the first of the `keydown` default actions (a canceled
+  keydown does not get there) queues `cancel` at the topmost modal dialog when it
+  has `open`; the default action of `cancel` closes it. Both events go to the app (`on("cancel")`,
+  `on("close")`), neither bubbles.
+- **Host.** `main.roc` sends kinds 7 and 8 as `Host.call!` kind 59 (0 show, 1 close).
+  `ui::apply_after` runs it after the update is applied, as `Ctx.focus!`, with the steps of
+  `runtime.js` (TC4): a show on a dialog that is not modal removes an `open` the view set,
+  then shows it; a close on a dialog that is open or modal sets `open` again when the view
+  removed it, then closes it. The events it queues (focus, blur, close) go to the app at
+  once. A `submit` with the dialog method is not prevented unless a handler takes it, so the
+  form closes its dialog.
+- **Tests.** Specs `tests/parity/specs/modal_dialog.scm` (the open, the backdrop click,
+  Escape, TC4's second open, nested modals, the dialog form, Tab, a prevented Escape,
+  `:modal` styling) and `modal_jfp.scm` (the JFP probe's `fx_modal`), on the app
+  `tests/parity/modal/app.roc`, and `examples/modal/specs/modal.scm` (was web only), web and
+  Blitz with one verdict; blitz-tests `modal_dialog` (26 tests; 21 mutants of 0064's code, each killed by one); host mutants
+  `modal-ignored` and `modal-close-guard` in `scripts/spec-driver.sh`, and three app mutants
+  in `scripts/spec-parity-mutants.txt` (both runners); the release host library grows by
+  78,192 B (dist, no debug info: 55,015,600 to 55,093,792 B); the
+  `dialog` check of `blitz-a11y` (`tests/blitz/a11y/dialog.roc`: the dialog role and the modal
+  state, the page's button not focusable until the dialog closes).
+- **Limits.** `::backdrop` paints its `background-color` only, not a gradient, an image or a
+  border. A transformed or filtered ancestor stays the dialog's containing block, and its
+  transform is not applied to the dialog in the top layer. Chromium's limit on repeated
+  canceled `cancel` events is not taken: a `cancel` handler that prevents keeps the dialog
+  open every time. `returnValue` is not kept. Tab has no stop outside the dialog (Chromium
+  stops once in its own UI). A held Escape's repeats are each a close request.
+- **Crash fixed.** `Node::absolute_position` unwrapped the containing block a box kept from
+  its last layout: a closed dialog's content keeps it, and its anonymous blocks are gone, so
+  the focus events of a second `show_modal`, dispatched before the next layout, panicked
+  (the spec's second open). It stops at a containing block that is no longer in the tree, as
+  `hoisted_child_position` does (blitz-tests `a_dialog_opens_again_after_its_content_was_laid_out`).
+- **Found.** Blitz's `get_client_bounding_rect` gives an element in a `display: none` subtree
+  the rect it had when it was shown (its last layout); the spec runner's visibility now checks
+  the ancestors' `display` (`specsteps.rs` `has_box`), and Blitz is not patched for it.
+
 ## 13. Risks
 
 | Risk | Mitigation |
