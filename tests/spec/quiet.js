@@ -21,20 +21,24 @@
 //   testQuiet.pending()  the counts, by kind
 //   testQuiet.wait(ms)   resolves '' once all but intervals and frames are 0, else at ms of
 //                        real time (at most) 'not quiet after N s: KIND COUNT, ...'
+//   testQuiet.delays()  the delay in ms of each pending timer, for a diagnostic of a runner
 //   testQuiet.pause(ms)  a real wait that is not counted, for the runner's own waits
 (() => {
   if (window.testQuiet) return;
   const n = { timers: new Set(), intervals: new Set(), frames: new Set(), fetches: 0, digests: 0, wasm: 0 };
+  const delays = new Map();
   const [st, ct, si, ci, raf, caf, fetch0, digest0] = [setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, fetch, SubtleCrypto.prototype.digest];
   window.setTimeout = (f, ms, ...a) => {
     const id = st((...b) => {
       n.timers.delete(id);
+      delays.delete(id);
       if (typeof f === 'function') f(...b);
     }, ms, ...a);
     n.timers.add(id);
+    delays.set(id, ms);
     return id;
   };
-  window.clearTimeout = (id) => (n.timers.delete(id), ct(id));
+  window.clearTimeout = (id) => (n.timers.delete(id), delays.delete(id), ct(id));
   window.setInterval = (...a) => {
     const id = si(...a);
     n.intervals.add(id);
@@ -94,6 +98,7 @@
   window.testQuiet = {
     pending,
     pause,
+    delays: () => [...delays.values()],
     async wait(ms) {
       const t0 = performance.now();
       for (;;) {

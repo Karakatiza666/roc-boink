@@ -83,6 +83,8 @@ MOUNT_JS = (
 # script with a timer of the page (its script timeout), which testQuiet counts ("timers 1"), so
 # the wait does not run inside the page. A sync script is read every QUIET_POLL_S, up to QUIET_MS.
 QUIET_READ_JS = "return window.testQuiet ? JSON.stringify(testQuiet.pending()) : ''"
+QUIET_ASYNC_JS = "return window.testQuiet ? JSON.stringify(testQuiet.pending()) : ''"
+QUIET_DELAYS_JS = "return window.testQuiet ? JSON.stringify(testQuiet.delays()) : ''"
 QUIET_POLL_S = 0.02
 
 
@@ -192,6 +194,12 @@ class Runner:
         """testQuiet.wait, with the loop in Python: '' once all but intervals and frames are 0,
         else (at QUIET_MS of real time) 'not quiet after N s: KIND COUNT, ...'."""
         d = self.d
+        # The diagnostic (stderr): what is pending as a sync script, as an async one (the
+        # driver's own timer shows there), and the delays of the timers.
+        for name, read in (("sync", d.sync_js), ("async", d.async_js)):
+            js = QUIET_READ_JS if name == "sync" else QUIET_ASYNC_JS
+            print("quiet: pending (%s script): %s" % (name, read(js)), file=sys.stderr)
+        print("quiet: timer delays (ms): %s" % d.sync_js(QUIET_DELAYS_JS), file=sys.stderr)
         t0 = time.monotonic()
         while True:
             raw = d.sync_js(QUIET_READ_JS)
@@ -201,6 +209,7 @@ class Runner:
             if not left:
                 return ""
             if time.monotonic() - t0 >= QUIET_MS / 1000.0:
+                print("quiet: timer delays at the limit (ms): %s" % d.sync_js(QUIET_DELAYS_JS), file=sys.stderr)
                 return "not quiet after %g s: %s" % (QUIET_MS / 1000.0, ", ".join("%s %d" % kv for kv in left))
             time.sleep(QUIET_POLL_S)
 
