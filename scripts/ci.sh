@@ -211,7 +211,11 @@
 #                      examples with roc alone on PATH (M6), the TodoMVC template with the
 #                      SDK's boink and the `ops` flavor too; each build of the SDK
 #                      (package-blitz.sh build STEP) is a job of its own, as a cold build
-#                      of all of them took 724 s (PK2), then the smoke with SKIP_BUILD=1
+#                      of all of them took 724 s (PK2), then the test of the smoke's window
+#                      check (tests/release/smoke_window_test.sh), then the smoke with
+#                      SKIP_BUILD=1. Its window check (the windows example) runs on a hidden
+#                      display (scripts/hidden-display.sh), never the caller's; without one
+#                      it is skipped, and the pass note says "skipped (not passed): ..."
 #
 # Environment: JOB_TIER (unset by default): heavy or medium runs each step through
 # scripts/job.sh in a slot of that tier (heavy: .tmp/heavy.lock, 16G; medium: one of two
@@ -343,13 +347,15 @@ capped_jobs() {
 	finish "$name" $code
 }
 
-# finish NAME CODE: the results line of step NAME, begun at t0, that exited CODE.
+# finish NAME CODE: the results line of step NAME, begun at t0, that exited CODE. A pass
+# whose log names a part that did not run ("skipped (not passed): ...", as the last line of
+# package-blitz.sh smoke without a hidden display) carries it in its note.
 finish() {
 	name=$1
 	code=$2
 	secs=$(($(now) - t0))
 	if [ $code -eq 0 ]; then
-		record "$name" pass "$secs" ""
+		record "$name" pass "$secs" "$(grep -m1 -o 'skipped (not passed): .*' "$OUT/$name.log")"
 	else
 		note="exit $code"
 		[ $code -eq 124 ] && note="timed out after ${TIMEOUT}s"
@@ -639,10 +645,10 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	cross_step blitz-cross-macos-x64 x86_64-apple-darwin
 	cross_step blitz-cross-linux-arm64 aarch64-unknown-linux-gnu
 	# The SDK's builds, one job each (a cold build of all of them takes about 720 s, PK2),
-	# then the mutants of the license checks and the smoke.
+	# then the mutants of the license checks, the test of the smoke's window check and the smoke.
 	pk_jobs=()
 	for s in $(scripts/package-blitz.sh steps); do pk_jobs+=("scripts/package-blitz.sh build $s"); done
-	pk_jobs+=("python3 -I tests/release/licenses_test.py --crates")
+	pk_jobs+=("python3 -I tests/release/licenses_test.py --crates" "env ROC=$ROC tests/release/smoke_window_test.sh")
 	capped_jobs blitz-release-smoke "${pk_jobs[@]}" "env ROC=$ROC SKIP_BUILD=1 scripts/package-blitz.sh smoke"
 else
 	skip blitz-host "no cargo (rustup installs it)"

@@ -55,15 +55,27 @@
 #       plain platform: "model not saved: no keep"); bin/boink of todomvc_tpl on the
 #       `ops_dev` flavor (the dev host) swaps in new markup from a dev-specs file; check what the executables need at run
 #       time (NEEDED: libc, libm, libpthread, libdl, librt only), that they carry no debug
-#       info and no build-machine path; with a display, the windows example opens its three
-#       OS windows and closes itself. Prints the sizes.
+#       info and no build-machine path; the windows example opens its three OS windows and
+#       closes itself, on a hidden display (window-check). Prints the sizes. When no hidden
+#       display can start, the window check is skipped, and a `[release-smoke] skip:` line and
+#       the last line ("skipped (not passed): ...") say so and why; with RELEASE_GATE=1 that fails.
+#   scripts/package-blitz.sh window-check EXE
+#       the smoke's window check alone, on EXE (a build of examples/blitz/windows.roc):
+#       scripts/hidden-display.sh runs it (Xvfb in a bwrap sandbox), with the caller's
+#       DISPLAY, WAYLAND_DISPLAY and DBUS_SESSION_BUS_ADDRESS unset, so it never opens a window
+#       on the caller's display. Exit 0 passed, 1 failed, 77 skipped (no hidden display: no
+#       Xvfb, bwrap, dbus-run-session or lavapipe). Test: tests/release/smoke_window_test.sh.
 #   scripts/package-blitz.sh sizes
 #       the size of libhost.a (release and dist profiles) and of the counter linked with
 #       each, unstripped and stripped (the numbers in blitz-design.md 12, M6).
 #
 # Needs: the repo's tools/zig/zig and tools/roc/roc, cargo (~/.cargo/bin), python3, tar,
-# binutils (strip, readelf). Every build runs in a capped scope (systemd-run, MemoryMax=16G,
-# no swap, at most 600 s: CAP_TIMEOUT, which may only be lower); TMPDIR is .tmp/tmp.
+# binutils (strip, readelf); for the window check, what scripts/hidden-display.sh needs (Xvfb,
+# bwrap, dbus-run-session, lavapipe). Test-only: HIDDEN_DISPLAY=PATH runs the window check
+# through PATH in place of scripts/hidden-display.sh (tests/release/smoke_window_test.sh gives
+# a stand-in that exits 77, as the wrapper does without Xvfb). Every build runs in a capped
+# scope (systemd-run, MemoryMax=16G, no swap, at most 600 s: CAP_TIMEOUT, which may only be
+# lower); TMPDIR is .tmp/tmp.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -76,6 +88,7 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/.tmp/blitz/target}
 PF=platforms/blitz
 REL=$ROOT/.tmp/blitz-release
 CAP_TIMEOUT=${CAP_TIMEOUT:-600}
+HIDDEN_DISPLAY=${HIDDEN_DISPLAY:-$ROOT/scripts/hidden-display.sh}
 case $CAP_TIMEOUT in '' | *[!0-9]*) echo "package-blitz: CAP_TIMEOUT=$CAP_TIMEOUT is not a number of seconds" >&2; exit 2 ;; esac
 [ "$CAP_TIMEOUT" -le 600 ] || { echo "package-blitz: CAP_TIMEOUT=$CAP_TIMEOUT is over the 600 s one job may take; split the job (scripts/package-blitz.sh build STEP)" >&2; exit 2; }
 cap() { systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout "$CAP_TIMEOUT" "$@"; }
@@ -424,21 +437,54 @@ smoke() {
 		tail -15 "$dir/todomvc_tpl-dev.build"
 	fi
 	if grep -aq "$ROOT" "$top/bin/boink"; then bad "bin/boink contains the build machine's path $ROOT"; fi
+	local skipped= window_skip=
 	exe=$top/examples/blitz/windows
-	if [ -x "$exe" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
-		local log=$dir/windows.log
-		if (cd / && timeout 60 "$exe" prefs bare --boink-check --boink-exit-after 1000 > "$log" 2>&1) && grep -q 'window 2: "Bare"' "$log"; then
-			echo "[release-smoke] windows: three OS windows opened, idle, closed ($(grep -o 'first frame at [0-9]* ms' "$log"))"
-		else
-			bad "windows in a window"
-			tail -8 "$log"
-		fi
+	if [ -x "$exe" ]; then
+		code=0
+		window_check "$exe" "$dir" || code=$?
+		case $code in
+		0) ;;
+		77) skipped="windows in a window: $window_skip" ;;
+		*) fails=$((fails + 1)) ;;
+		esac
 	fi
 	if [ $fails -ne 0 ]; then
 		echo "[release-smoke] $fails failure(s)"
 		return 1
 	fi
-	echo "[release-smoke] all passed: $(basename "$archive") ($(du -h "$archive" | cut -f1)) builds and runs its examples with roc alone"
+	echo "[release-smoke] all passed: $(basename "$archive") ($(du -h "$archive" | cut -f1)) builds and runs its examples with roc alone${skipped:+; skipped (not passed): $skipped}"
+}
+
+# The windows example's three OS windows (`window-check`, and the last part of `smoke`), on a
+# hidden display, never on the caller's: scripts/hidden-display.sh (Xvfb in a bwrap sandbox with
+# a private /tmp, runtime directory, network and D-Bus session), with the caller's DISPLAY,
+# WAYLAND_DISPLAY and DBUS_SESSION_BUS_ADDRESS unset and HOME and XDG_* private (DIR/windows.home).
+# Without a hidden display (the wrapper's exit 77: no Xvfb, bwrap, dbus-run-session or
+# lavapipe) the check does not run, and says so: a `[release-smoke] skip:` line with the
+# wrapper's reason (also in the caller's window_skip); with RELEASE_GATE=1 that is a failure.
+window_check() { # exe dir -> 0 passed, 1 failed, 77 skipped
+	local exe=$1 dir=$2 log=$2/windows.log h=$2/windows.home code=0 why
+	mkdir -p "$h/.config" "$h/.local/share" "$h/.local/state" "$h/.cache"
+	(cd / && env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS "$HIDDEN_DISPLAY" --timeout 60 -- \
+		env HOME="$h" XDG_CONFIG_HOME="$h/.config" XDG_DATA_HOME="$h/.local/share" XDG_STATE_HOME="$h/.local/state" XDG_CACHE_HOME="$h/.cache" \
+		"$exe" prefs bare --boink-check --boink-exit-after 1000 > "$log" 2>&1) || code=$?
+	if [ $code -eq 77 ] && why=$(grep -m1 -o 'hidden-display: skip: .*' "$log"); then
+		why="no hidden display (${why#hidden-display: skip: })"
+		if [ "${RELEASE_GATE:-}" = 1 ]; then
+			echo "[release-smoke] FAIL: windows in a window: $why (RELEASE_GATE=1)"
+			return 1
+		fi
+		window_skip=$why
+		echo "[release-smoke] skip: windows in a window: $why"
+		return 77
+	fi
+	if [ $code -eq 0 ] && grep -q 'window 2: "Bare"' "$log"; then
+		echo "[release-smoke] windows: three OS windows opened, idle, closed on a hidden display ($(grep -o 'Xvfb :[0-9]*' "$log" | head -1); $(grep -o 'first frame at [0-9]* ms' "$log"))"
+		return 0
+	fi
+	echo "[release-smoke] FAIL: windows in a window (exit $code)"
+	tail -8 "$log"
+	return 1
 }
 
 sizes() {
@@ -464,6 +510,13 @@ sdk) sdk "$@" ;;
 build) build "$@" ;;
 steps) printf '%s\n' $BUILD_STEPS ;;
 smoke) smoke "$@" ;;
+window-check)
+	[ $# -eq 1 ] && [ -x "$1" ] || { echo "package-blitz: window-check EXE: EXE is a build of examples/blitz/windows.roc" >&2; exit 2; }
+	exe=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+	rm -rf "$REL/window-check"
+	mkdir -p "$REL/window-check"
+	window_check "$exe" "$REL/window-check"
+	;;
 sizes) sizes ;;
 *)
 	sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
