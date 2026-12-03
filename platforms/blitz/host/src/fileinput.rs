@@ -32,14 +32,26 @@ input[type="file"]:disabled { color: #767676; }
 input[type="file"]:disabled::before { border-color: #c4c4c4 !important; color: #767676; }
 "#;
 
-/// The text for the files of the `change` lines `lines` (`store.rs`: `ID\tSIZE\tMIME\tNAME`):
-/// the name of one file, the number of several, None when there is none.
-pub fn chosen(lines: &[String]) -> Option<String> {
-    match lines {
-        [] => None,
-        [one] => one.splitn(4, '\t').nth(3).map(str::to_string),
-        many => Some(format!("{} files", many.len())),
-    }
+/// The files a file input holds: the text it shows after its button, and the first file's name.
+#[derive(Debug, PartialEq)]
+pub struct Chosen {
+    pub shown: String,
+    pub first: String,
+}
+
+/// The files of the `change` lines `lines` (`store.rs`: `ID\tSIZE\tMIME\tNAME`): the text is
+/// the name of one file or the number of several; None when there is none.
+pub fn chosen(lines: &[String]) -> Option<Chosen> {
+    let name = |l: &String| l.splitn(4, '\t').nth(3).map(str::to_string);
+    let first = name(lines.first()?)?;
+    let shown = if lines.len() == 1 { first.clone() } else { format!("{} files", lines.len()) };
+    Some(Chosen { shown, first })
+}
+
+/// The input's `value` (HTML 4.10.5.4, the "filename" mode): "C:\fakepath\" followed by the
+/// name of the first file, or the empty string with none.
+pub fn value(files: Option<&Chosen>) -> String {
+    files.map_or(String::new(), |c| format!("C:\\fakepath\\{}", c.first))
 }
 
 /// `text` as a CSS string: any character a file name can have (a quote, a newline) is in it.
@@ -88,11 +100,14 @@ mod tests {
     #[test]
     fn chosen_names_one_and_counts_several() {
         let l = |n: &str| format!("1\t5\ttext/plain\t{n}");
+        let shown = |lines: &[String]| chosen(lines).map(|c| c.shown);
         assert_eq!(chosen(&[]), None);
-        assert_eq!(chosen(&[l("a.txt")]).as_deref(), Some("a.txt"));
-        assert_eq!(chosen(&[l("a\tb\nc")]).as_deref(), Some("a\tb\nc"), "the name is the rest of the line");
-        assert_eq!(chosen(&["1\t5\t\tx".to_string()]).as_deref(), Some("x"), "no MIME");
-        assert_eq!(chosen(&[l("a"), l("b"), l("c")]).as_deref(), Some("3 files"));
+        assert_eq!(shown(&[l("a.txt")]).as_deref(), Some("a.txt"));
+        assert_eq!(shown(&[l("a\tb\nc")]).as_deref(), Some("a\tb\nc"), "the name is the rest of the line");
+        assert_eq!(shown(&["1\t5\t\tx".to_string()]).as_deref(), Some("x"), "no MIME");
+        assert_eq!(chosen(&[l("a"), l("b"), l("c")]), Some(Chosen { shown: "3 files".into(), first: "a".into() }));
+        assert_eq!(value(chosen(&[l("a"), l("b")]).as_ref()), "C:\\fakepath\\a");
+        assert_eq!(value(None), "");
     }
 
     #[test]

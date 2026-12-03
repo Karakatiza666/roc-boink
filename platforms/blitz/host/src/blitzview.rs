@@ -600,8 +600,8 @@ pub struct BlitzView {
     pub shell: Arc<HostShell>,
     pub body: NodeId,
     pub listeners: HashMap<NodeId, Vec<Listener>>,
-    /// The file inputs with chosen files -> the text they show (`fileinput.rs`).
-    files: HashMap<NodeId, String>,
+    /// The file inputs with chosen files -> those files (`fileinput.rs`).
+    files: HashMap<NodeId, crate::fileinput::Chosen>,
     /// The model's values of the fields' holes, and their compositions (`fields.rs`).
     pub fields: Fields,
     /// (Template id, namespace) -> the prototype built in this document (detached).
@@ -815,13 +815,13 @@ impl BlitzView {
         if crate::store::mutant("files-unshown") {
             return;
         }
-        let text = crate::fileinput::chosen(lines);
+        let chosen = crate::fileinput::chosen(lines);
         let mut m = self.doc.mutate();
-        crate::fileinput::show(&mut m, n, text.as_deref());
+        crate::fileinput::show(&mut m, n, chosen.as_ref().map(|c| c.shown.as_str()));
         m.doc.mark_accessibility_node(n);
         drop(m);
-        match text {
-            Some(t) => self.files.insert(n, t),
+        match chosen {
+            Some(c) => self.files.insert(n, c),
             None => self.files.remove(&n),
         };
         self.dirty = true;
@@ -829,7 +829,12 @@ impl BlitzView {
 
     /// The text the file input `n` shows after its button.
     pub fn files_text(&self, n: NodeId) -> &str {
-        self.files.get(&n).map_or(crate::fileinput::NONE, String::as_str)
+        self.files.get(&n).map_or(crate::fileinput::NONE, |c| c.shown.as_str())
+    }
+
+    /// The `value` of the file input `n` (`fileinput::value`).
+    pub fn file_value(&self, n: NodeId) -> String {
+        crate::fileinput::value(self.files.get(&n))
     }
 
     pub fn base(&self) -> &BaseDocument {
@@ -1529,6 +1534,13 @@ impl Blitz {
                     } else {
                         m.set_attribute(n, q, value);
                     }
+                    // A file input's `value` set to the empty string empties its list of selected
+                    // files (HTML 4.10.5.4, the "filename" mode); another value only sets the
+                    // attribute, where a browser throws.
+                    if is_value && value.is_empty() && crate::router::is_file_input(m.doc, n) && !crate::store::mutant("file-value-kept") && files.remove(&n).is_some() {
+                        crate::fileinput::show(&mut m, n, None);
+                        m.doc.mark_accessibility_node(n);
+                    }
                 }
                 Op::Hole { h, name } => {
                     let n = node(handles, *h);
@@ -1887,7 +1899,7 @@ impl Blitz {
 
 /// Remove `n` from window `k`'s document; note the windows whose element goes with it.
 #[allow(clippy::too_many_arguments)]
-fn remove(m: &mut DocumentMutator, n: NodeId, k: usize, listeners: &mut HashMap<NodeId, Vec<Listener>>, files: &mut HashMap<NodeId, String>, fields: &mut Fields, win_of_el: &HashMap<(usize, NodeId), usize>, gone: &mut Vec<usize>) {
+fn remove(m: &mut DocumentMutator, n: NodeId, k: usize, listeners: &mut HashMap<NodeId, Vec<Listener>>, files: &mut HashMap<NodeId, crate::fileinput::Chosen>, fields: &mut Fields, win_of_el: &HashMap<(usize, NodeId), usize>, gone: &mut Vec<usize>) {
     m.remove_and_drop_node_with(n, &mut |d| {
         listeners.remove(&d);
         files.remove(&d);
@@ -1900,9 +1912,9 @@ fn remove(m: &mut DocumentMutator, n: NodeId, k: usize, listeners: &mut HashMap<
 
 /// The `style` attribute of `n` was written, which replaced its inline style: a file input with
 /// chosen files shows them again.
-fn keep_files(m: &mut DocumentMutator, files: &HashMap<NodeId, String>, n: NodeId) {
-    if let Some(t) = files.get(&n) {
-        crate::fileinput::show(m, n, Some(t));
+fn keep_files(m: &mut DocumentMutator, files: &HashMap<NodeId, crate::fileinput::Chosen>, n: NodeId) {
+    if let Some(c) = files.get(&n) {
+        crate::fileinput::show(m, n, Some(&c.shown));
     }
 }
 
@@ -2005,6 +2017,11 @@ mod tests {
         assert_eq!(shown(&mut b, 0), button("2 files"), "the style attribute went");
         show(&mut b, &[]);
         assert_eq!(shown(&mut b, 0), button("No file chosen"));
+        show(&mut b, &[line("hello.txt")]);
+        b.apply_all(&[Op::Prop { h: 0, name: "value".into(), value: "C:\\fakepath\\hello.txt".into() }]);
+        assert_eq!((shown(&mut b, 0), b.main().file_value(n)), (button("hello.txt"), "C:\\fakepath\\hello.txt".into()), "a value that is not empty keeps the files");
+        b.apply_all(&[Op::Prop { h: 0, name: "value".into(), value: String::new() }]);
+        assert_eq!((shown(&mut b, 0), b.main().file_value(n)), (button("No file chosen"), String::new()), "value=\"\" empties the files");
         show(&mut b, &[line("hello.txt")]);
         b.apply_all(&[Op::Remove { first: 0, last: 0 }]);
         assert!(b.main().files.is_empty(), "a removed input is forgotten");

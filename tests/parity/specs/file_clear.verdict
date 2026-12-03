@@ -1,0 +1,10 @@
+test "A model write of an empty value empties the files of a file input"
+ok 1 expect-value css "#pick" ""
+ok 2 files css "#pick" "hello.txt"
+ok 3 expect-text css "#name" "hello.txt"
+ok 4 expect-value css "#pick" "C:\\fakepath\\hello.txt"
+ok 5 click css "#clear"
+ok 6 expect-value css "#pick" ""
+ok 7 expect-text css "#name" "hello.txt"
+ok 8 expect-law
+passed 8 of 8

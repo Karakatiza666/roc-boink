@@ -88,7 +88,8 @@ pub fn enter_spec_mode() {
 /// delete or a replaced selection), `held-shows-at-clear` (a held value shows at a cleared
 /// preedit, before the commit), `no-refused-edit-goes` (no field shows the model's value after
 /// its answered edit), `wrapper-answers` (a handler around the field answers its edit);
-/// `details-open-compared` (the render law compares a `details`' `open`, KB1).
+/// `details-open-compared` (the render law compares a `details`' `open`, KB1); `file-value-kept`
+/// (a file input keeps its files after `value=""`).
 #[cfg(feature = "spec")]
 pub fn mutant(name: &str) -> bool {
     static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();

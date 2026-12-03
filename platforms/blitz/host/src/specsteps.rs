@@ -697,7 +697,8 @@ impl Spec {
                         return Err(format!("got {got:?}"));
                     }
                 } else {
-                    let got = crate::router::value_of(b().base(), n);
+                    // A file input's value is its files' (HTML 4.10.5.4, the "filename" mode).
+                    let got = if crate::router::is_file_input(b().base(), n) { b().file_value(n) } else { crate::router::value_of(b().base(), n) };
                     if got != *want {
                         return Err(format!("got {got:?}"));
                     }

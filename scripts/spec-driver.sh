@@ -557,6 +557,7 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/blitz/edits/s7-refused-delete-focused-end-of-selection-kept.scm refused-delete-selection-lost "no selection from before a refused forward delete" '^fail 6 host "expect" "selection" "#fix" "2" "3" ' "at the selection after the refused Delete" || exit 1
 		kill_host_mutant tests/blitz/edits/i6-write-then-empty-preedit-then-commit.scm held-shows-at-clear "a held value shown at the cleared preedit" '^fail 5 expect-value css "#no" "ab日" ' "at the value after the commit" || exit 1
 		kill_host_mutant tests/blitz/edits/a2-refused-end.scm no-refused-edit-goes "a refused edit that stays" '^fail 3 expect-value css "#no" "ab" ' "at the value after the refused key" || exit 1
+		kill_host_mutant tests/parity/specs/file_clear.scm file-value-kept "a file input that keeps its files after value=\"\"" '^fail 6 expect-value css "#pick" "" ' "at the value after Clear" || exit 1
 		kill_host_mutant tests/blitz/edits/h3-wrapper-handler.scm wrapper-answers "a handler around the field that answers its edit (rule A)" '^fail 3 expect-value css "#wrap" "abx" ' "at the kept text" || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
