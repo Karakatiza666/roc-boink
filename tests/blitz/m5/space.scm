@@ -34,10 +34,12 @@
     ; A button inside a clickable card: Space clicks it, the click bubbles.
     (press "Space")
     (expect-text (css "#clicks") "row 1 inner 1")
-    ; Radio buttons: Space checks the focused one; Ctrl+Space does not.
+    ; Radio buttons: Space checks the focused one; Ctrl+Space does not. (Tab leaves a group at
+    ; once and the arrows check what they reach, patch 0062: the focus moves to the unchecked one
+    ; as the a11y Focus action moves it.)
     (click (css "#red"))
     (expect-checked (css "#red") true)
-    (press "Tab")
+    (focus (css "#green"))
     (expect-focused (css "#green"))
     (press "Control+Space")
     (expect-checked (css "#green") false)

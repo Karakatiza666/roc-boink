@@ -1,0 +1,911 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Thu, 3 Dec 2026 01:25:47 +0200
+Subject: [PATCH] Move through a radio group with the arrow keys and Tab to it
+ once; autofocus as HTML says
+
+A radio button group (HTML: the radio buttons with the same non-empty name and the same
+form owner, the name compared case-sensitively) is what a check unchecks, what the arrow
+keys move through and what Tab stops at once. Before, a check unchecked every radio button
+of that name in the document (and a checkbox of that name), the arrow keys did nothing, and
+Tab stopped at every radio button.
+
+The arrow keys on a focused radio button in a group (HTML leaves them to the user agent;
+Chromium's rules, measured in Chromium 156): ArrowDown and ArrowRight move the focus to the
+next radio button of the group in tree order, ArrowUp and ArrowLeft to the previous one
+(ArrowLeft and ArrowRight swap under `direction: rtl`), past the end to the other end,
+skipping those that cannot take the focus; the one that takes the focus gets a synthetic
+click, which checks it with `input` and `change`, and is scrolled into view, as the element
+Tab focuses is. Not with Ctrl, Alt or Meta. The radio button keeps an arrow only when it
+moves the selection (`takes_scroll_key`): alone in its group, or when no other radio
+button of the group can take the focus, the arrow scrolls the page, as in Chromium.
+
+Tab: a group has one Tab stop, its checked radio button when that one is sequentially
+focusable, else its first sequentially focusable one in tree order, in both directions (as
+in Chromium; the rule is in `BaseDocument::is_sequentially_focusable`, the Tab walk's
+test, beside its scroller clause).
+
+`autofocus` (feature `autofocus`) follows HTML's autofocus candidates: the first element
+with the attribute inserted that can take the focus takes it, not the last one; once one
+took it, or when the focus was already on an element, later ones are ignored. Any focusable
+area can take it, not only a sequentially focusable one. The element is scrolled into view
+(`set_focus_to`), as in Chromium.
+---
+ packages/blitz-dom/src/document.rs            |  37 +--
+ packages/blitz-dom/src/events/keyboard.rs     |  79 +++++-
+ packages/blitz-dom/src/events/mod.rs          |   4 +-
+ packages/blitz-dom/src/events/pointer.rs      |  14 +-
+ packages/blitz-dom/src/form.rs                |  82 ++++++
+ packages/blitz-dom/src/mutator.rs             |  50 +++-
+ tests/blitz-tests/tests/all.rs                |   2 +
+ .../blitz-tests/tests/autofocus_candidates.rs | 102 +++++++
+ tests/blitz-tests/tests/keyboard_scroll.rs    |  35 +++
+ tests/blitz-tests/tests/radio_group_keys.rs   | 264 ++++++++++++++++++
+ 10 files changed, 613 insertions(+), 56 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/autofocus_candidates.rs
+ create mode 100644 tests/blitz-tests/tests/radio_group_keys.rs
+
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index be427577..5622ad4b 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -305,6 +305,10 @@ pub struct BaseDocument {
+     /// The element the keyboard or `focus()` focused, to scroll into view after the next
+     /// layout ([`BaseDocument::scroll_focus_into_view`])
+     pub(crate) focus_reveal: Option<NodeId>,
++    /// HTML's autofocus processed flag: an `autofocus` element took the focus, or the focus
++    /// was elsewhere when the candidates were flushed; later candidates are ignored
++    #[cfg(feature = "autofocus")]
++    pub(crate) autofocus_processed: bool,
+     /// The focussed text input and its value when it was focussed or last committed: a
+     /// `change` event fires when it is committed (blur, Enter) with another value
+     pub(crate) committed_text_input_value: Option<(NodeId, String)>,
+@@ -549,6 +553,8 @@ impl BaseDocument {
+             focus_node_id: None,
+             space_activation: None,
+             focus_reveal: None,
++            #[cfg(feature = "autofocus")]
++            autofocus_processed: false,
+             committed_text_input_value: None,
+             active_node_id: None,
+             mousedown_node_id: None,
+@@ -870,30 +876,6 @@ impl BaseDocument {
+         checked
+     }
+ 
+-    pub fn toggle_radio(&mut self, radio_set_name: String, target_radio_id: NodeId) {
+-        let radio_ids: Vec<NodeId> = self
+-            .nodes
+-            .iter()
+-            .filter_map(|(i, node)| {
+-                let el = node.data.downcast_element()?;
+-                (el.attr(local_name!("name")) == Some(&radio_set_name)
+-                    && el.checkbox_input_checked().is_some())
+-                .then_some(i)
+-            })
+-            .collect();
+-
+-        for i in radio_ids {
+-            let checked = i == target_radio_id;
+-            self.mark_accessibility_node(i);
+-            self.snapshot_node_and(i, ElementState::CHECKED, |node| {
+-                if let Some(el) = node.element_data_mut() {
+-                    el.set_checkbox_input_checked(checked);
+-                }
+-                node.mark_ancestors_dirty();
+-            });
+-        }
+-    }
+-
+     /// Toggle the `open` attribute of a `<details>` element, expanding or
+     /// collapsing it. This is the default action triggered when the element's
+     /// first `<summary>` child is activated.
+@@ -1913,10 +1895,13 @@ impl BaseDocument {
+     }
+ 
+     /// Whether `node` is in the Tab order now: sequentially focusable and able to take the
+-    /// focus ([`Node::can_take_focus`]), or a scroller the keyboard can focus
++    /// focus ([`Node::can_take_focus`]) and, for a radio button, the Tab stop of its group
++    /// ([`is_radio_tab_stop`](Self::is_radio_tab_stop)); or a scroller the keyboard can focus
+     /// ([`BaseDocument::is_focusable_scroller`]).
+     pub(crate) fn is_sequentially_focusable(&self, node: &Node, current: bool) -> bool {
+-        (node.is_focussable() && node.can_take_focus(current))
++        (node.is_focussable()
++            && node.can_take_focus(current)
++            && self.is_radio_tab_stop(node.id, current))
+             || self.is_focusable_scroller(node, current)
+     }
+ 
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index 1f4b99f1..cbcd2361 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -15,6 +15,7 @@ use blitz_traits::{
+ };
+ use keyboard_types::{Key, Modifiers, NamedKey};
+ use markup5ever::local_name;
++use stylo_taffy::CopyStyleGetters;
+ 
+ pub(super) enum KeyboardOrTextInputEvent {
+     KeyPress(BlitzKeyEvent),
+@@ -239,6 +240,65 @@ impl BaseDocument {
+     }
+ }
+ 
++/// The arrow keys on a focused radio button in a group: the focus moves to the next radio
++/// button of the group in tree order (ArrowDown, ArrowRight) or the previous one (ArrowUp,
++/// ArrowLeft; with `direction: rtl` on the radio button, ArrowLeft and ArrowRight swap),
++/// past the end to the first one and before the first one to the last, skipping those that
++/// cannot take the focus (disabled, not rendered, inert); the radio button that takes the
++/// focus gets a synthetic click, which checks it (with `input` and `change`), as in
++/// Chromium. Not with Ctrl, Alt or Meta (Shift does not matter). HTML leaves the keys to the
++/// user agent.
++pub(crate) fn handle_radio_arrow_key(doc: &mut BaseDocument, target: NodeId, event: &BlitzKeyEvent) {
++    if !event.state.is_pressed() || doc.focus_node_id != Some(target) {
++        return;
++    }
++    let Some(next) = radio_arrow_target(doc, target, event) else {
++        return;
++    };
++    if !doc.set_focus_to(next) {
++        return;
++    }
++    let click = doc.nodes[next].synthetic_click_event_data(event.modifiers);
++    doc.queue_ua_event(next, DomEventData::Click(click));
++}
++
++/// The radio button the arrow key `event` on the radio button `target` moves to
++/// ([`handle_radio_arrow_key`]): none for another key, with Ctrl, Alt or Meta, or when no
++/// other radio button of the group can take the focus (the arrow scrolls then, as in
++/// Chromium).
++fn radio_arrow_target(doc: &mut BaseDocument, target: NodeId, event: &BlitzKeyEvent) -> Option<NodeId> {
++    let forward = match event.key {
++        Key::Named(NamedKey::ArrowDown | NamedKey::ArrowRight) => true,
++        Key::Named(NamedKey::ArrowUp | NamedKey::ArrowLeft) => false,
++        _ => return None,
++    };
++    if event.modifiers.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META) {
++        return None;
++    }
++    let group = doc.radio_group(target);
++    if group.len() < 2 {
++        return None;
++    }
++    let rtl = doc.nodes[target].primary_styles().is_some_and(|style| {
++        style.clone_direction() == style::computed_values::direction::T::Rtl
++    });
++    let horizontal = matches!(event.key, Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight));
++    let forward = forward != (rtl && horizontal);
++    let current = doc.update_styles_for_focus();
++    let can_focus = |id: NodeId| {
++        let node = &doc.nodes[id];
++        node.is_focusable_area() && node.can_take_focus(current)
++    };
++    let at = group.iter().position(|&id| id == target).unwrap_or(0);
++    let (before, after) = (&group[..at], &group[at + 1..]);
++    // The next one in the direction, else the farthest one the other way (the wrap)
++    if forward {
++        after.iter().chain(before).copied().find(|&id| can_focus(id))
++    } else {
++        before.iter().rev().chain(after.iter().rev()).copied().find(|&id| can_focus(id))
++    }
++}
++
+ /// Enter on a focused `input` that has no text editor (a checkbox, a radio button, a range,
+ /// a date) submits its form implicitly, as Enter in a text field does
+ /// ([`BaseDocument::submit_implicitly`]). Not a button (Enter clicks it), a file or color
+@@ -305,23 +365,27 @@ pub(crate) fn handle_scroll_key(doc: &mut BaseDocument, target: NodeId, event: &
+             _ => return,
+         }
+     };
+-    let start = match doc.focus_node_id {
++    let focus = doc.focus_node_id;
++    let start = match focus {
+         Some(focus) if focus != target => return,
+-        Some(focus) if takes_scroll_key(&doc.nodes[focus], &event.key) => return,
++        Some(focus) if takes_scroll_key(doc, focus, event) => return,
+         Some(focus) => Some(focus),
+         None => doc.mousedown_node_id,
+     };
+     doc.scroll_by_key(start, vertical, forward, step);
+ }
+ 
+-/// Whether the focused element `node` takes the scroll key `key` itself, as in Chromium: a
++/// Whether the focused element `focus` takes the scroll key `event` itself, as in Chromium: a
+ /// `textarea` or a `select` takes them all; a one-line text field all but Page Up and Page
+ /// Down; a range all but Space; a button, a checkbox, a radio button, a file or color input
+-/// or a `summary` takes Space (it presses them, [`handle_activation_key`]).
+-fn takes_scroll_key(node: &crate::Node, key: &Key) -> bool {
+-    let Some(element) = node.element_data() else {
++/// or a `summary` takes Space (it presses them, [`handle_activation_key`]); a radio button
++/// takes an arrow too when it moves to another radio button of the group
++/// ([`radio_arrow_target`]), so a radio button alone in its group scrolls on the arrows.
++fn takes_scroll_key(doc: &mut BaseDocument, focus: NodeId, event: &BlitzKeyEvent) -> bool {
++    let Some(element) = doc.nodes[focus].element_data() else {
+         return false;
+     };
++    let key = &event.key;
+     let page = matches!(key, Key::Named(NamedKey::PageUp | NamedKey::PageDown));
+     if let Some(field) = element.text_input_data() {
+         return field.is_multiline || !page;
+@@ -338,7 +402,8 @@ fn takes_scroll_key(node: &crate::Node, key: &Key) -> bool {
+     }
+     match input_type_state(element) {
+         "range" => !space,
+-        "checkbox" | "radio" | "button" | "submit" | "reset" | "image" | "file" | "color" => space,
++        "radio" => space || radio_arrow_target(doc, focus, event).is_some(),
++        "checkbox" | "button" | "submit" | "reset" | "image" | "file" | "color" => space,
+         _ => false,
+     }
+ }
+diff --git a/packages/blitz-dom/src/events/mod.rs b/packages/blitz-dom/src/events/mod.rs
+index 6cfd96f2..35c64d35 100644
+--- a/packages/blitz-dom/src/events/mod.rs
++++ b/packages/blitz-dom/src/events/mod.rs
+@@ -10,8 +10,7 @@ pub use driver::{EventDriver, EventHandler, NoopEventHandler};
+ pub(crate) use ime::handle_ime_event;
+ use keyboard::{
+     KeyboardOrTextInputEvent, handle_activation_key, handle_enter_in_form_control,
+-    handle_scroll_key,
+-    handle_key_or_input_event,
++    handle_key_or_input_event, handle_radio_arrow_key, handle_scroll_key,
+ };
+ pub(crate) use pointer::DragMode;
+ use pointer::{
+@@ -263,6 +262,7 @@ pub(crate) fn handle_dom_event(
+             handle_activation_key(doc, target_node_id, event, false);
+             handle_enter_in_form_control(doc, target_node_id, event);
+             handle_scroll_key(doc, target_node_id, event);
++            handle_radio_arrow_key(doc, target_node_id, event);
+             handle_key_or_input_event(
+                 doc,
+                 target_node_id,
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 7976a9b6..1a18d175 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -687,17 +687,9 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                 }
+                 local_name!("input") if el.attr(local_name!("type")) == Some("radio") => {
+                     let was_checked = el.checkbox_input_checked() == Some(true);
+-                    if let Some(radio_set) = el.attr(local_name!("name")).map(str::to_string) {
+-                        BaseDocument::toggle_radio(doc, radio_set, node_id);
+-                    } else if el.checkbox_input_checked().is_some() {
+-                        doc.snapshot_node_and(node_id, ElementState::CHECKED, |node| {
+-                            if let Some(el) = node.element_data_mut() {
+-                                el.set_checkbox_input_checked(true);
+-                            }
+-                            node.mark_ancestors_dirty();
+-                        });
+-                        doc.mark_accessibility_node(node_id);
+-                    }
++                    // Checked, and the others of its group (HTML: the same name and form
++                    // owner) unchecked
++                    doc.check_radio(node_id);
+ 
+                     // TODO: make input event conditional on value actually changing
+                     let value = String::from("true");
+diff --git a/packages/blitz-dom/src/form.rs b/packages/blitz-dom/src/form.rs
+index abc57ce4..7277838e 100644
+--- a/packages/blitz-dom/src/form.rs
++++ b/packages/blitz-dom/src/form.rs
+@@ -488,6 +488,88 @@ impl BaseDocument {
+     }
+ }
+ 
++/// Radio button groups (HTML): which radio buttons a check unchecks, arrow keys move
++/// between and Tab stops at once.
++impl BaseDocument {
++    /// The name of the radio button group of `id`: its `name` when it is a radio button in
++    /// the document with a non-empty name; `None` for any other node (a radio button with no
++    /// name is in no group).
++    fn radio_group_name(&self, id: NodeId) -> Option<&str> {
++        let node = self.get_node(id)?;
++        let el = node.element_data()?;
++        let is_radio = el.name.local == local_name!("input") && input_type_state(el) == "radio";
++        if !is_radio || !node.flags.is_in_document() {
++            return None;
++        }
++        el.attr(local_name!("name")).filter(|name| !name.is_empty())
++    }
++
++    /// Whether `a` and `b` are in the same radio button group: both radio buttons in the
++    /// document with the same form owner (or none) and the same non-empty name, compared
++    /// case-sensitively.
++    ///
++    /// <https://html.spec.whatwg.org/multipage/input.html#radio-button-group>
++    pub(crate) fn in_same_radio_group(&self, a: NodeId, b: NodeId) -> bool {
++        match (self.radio_group_name(a), self.radio_group_name(b)) {
++            (Some(x), Some(y)) => {
++                x == y && self.controls_to_form.get(&a) == self.controls_to_form.get(&b)
++            }
++            _ => false,
++        }
++    }
++
++    /// The radio buttons of the group of `id` in tree order, `id` among them; `id` alone when
++    /// it is a radio button in no group.
++    pub(crate) fn radio_group(&self, id: NodeId) -> Vec<NodeId> {
++        if self.radio_group_name(id).is_none() {
++            return vec![id];
++        }
++        TreeTraverser::new(self)
++            .filter(|&other| other == id || self.in_same_radio_group(id, other))
++            .collect()
++    }
++
++    /// Whether a radio button is the Tab stop of its group (any other node is a Tab stop as
++    /// far as this goes). HTML leaves the Tab order of a group to the user agent; this is
++    /// Chromium's rule (measured in Chromium 156): a group has one Tab stop, its checked
++    /// radio button when that one is sequentially focusable, else its first sequentially
++    /// focusable radio button in tree order, in both directions (Shift+Tab enters a group
++    /// with none checked at its first one too). A radio button in no group is a stop of its
++    /// own. `current` says whether the styles are current ([`crate::Node::can_take_focus`]).
++    pub(crate) fn is_radio_tab_stop(&self, id: NodeId, current: bool) -> bool {
++        if self.radio_group_name(id).is_none() {
++            return true;
++        }
++        let sequential = |other: NodeId| {
++            let node = &self.nodes[other];
++            node.is_focussable() && node.can_take_focus(current)
++        };
++        let group = self.radio_group(id);
++        let checked = group
++            .iter()
++            .copied()
++            .find(|&other| self.nodes[other].element_data().is_some_and(is_checked))
++            .filter(|&checked| sequential(checked));
++        let stop = checked.or_else(|| group.iter().copied().find(|&other| sequential(other)));
++        stop == Some(id)
++    }
++
++    /// Check the radio button `id` and uncheck the others of its group, as its activation
++    /// does (the `checked` state of each, its accessibility node and its style).
++    pub(crate) fn check_radio(&mut self, id: NodeId) {
++        for other in self.radio_group(id) {
++            let checked = other == id;
++            self.mark_accessibility_node(other);
++            self.snapshot_node_and(other, ElementState::CHECKED, |node| {
++                if let Some(el) = node.element_data_mut() {
++                    el.set_checkbox_input_checked(checked);
++                }
++                node.mark_ancestors_dirty();
++            });
++        }
++    }
++}
++
+ /// The `type` states of `input` that make it a field that blocks implicit submission.
+ ///
+ /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#field-that-blocks-implicit-submission>
+diff --git a/packages/blitz-dom/src/mutator.rs b/packages/blitz-dom/src/mutator.rs
+index b54ca908..a7f903f7 100644
+--- a/packages/blitz-dom/src/mutator.rs
++++ b/packages/blitz-dom/src/mutator.rs
+@@ -80,9 +80,10 @@ pub struct DocumentMutator<'doc> {
+     /// Whether any mutation that affects rendered output has been performed
+     mutations_occurred: bool,
+ 
+-    /// The (latest) node which has been mounted in and had autofocus=true, if any
++    /// HTML's autofocus candidates: the elements with an `autofocus` attribute inserted
++    /// into the document, in insertion order
+     #[cfg(feature = "autofocus")]
+-    node_to_autofocus: Option<NodeId>,
++    autofocus_candidates: Vec<NodeId>,
+ 
+     /// Mutations to report to the document's devtools provider on flush
+     #[cfg(feature = "devtools")]
+@@ -110,7 +111,7 @@ impl DocumentMutator<'_> {
+             recompute_is_animating: false,
+             mutations_occurred: false,
+             #[cfg(feature = "autofocus")]
+-            node_to_autofocus: None,
++            autofocus_candidates: Vec::new(),
+             #[cfg(feature = "devtools")]
+             devtools_records: Vec::new(),
+         }
+@@ -1209,11 +1210,7 @@ impl<'doc> DocumentMutator<'doc> {
+         }
+ 
+         #[cfg(feature = "autofocus")]
+-        if let Some(node_id) = self.node_to_autofocus.take() {
+-            if self.doc.get_node(node_id).is_some() {
+-                self.doc.set_focus_to(node_id);
+-            }
+-        }
++        self.flush_autofocus_candidates();
+ 
+         // The focused element may have stopped being a focusable area (HTML's focus fixup)
+         self.doc.run_focus_fixup();
+@@ -1235,6 +1232,37 @@ impl<'doc> DocumentMutator<'doc> {
+             .parse_inner_html(self, node_id, html);
+     }
+ 
++    /// HTML's "flush autofocus candidates": unless an autofocus element already took the
++    /// focus, the first candidate in insertion order that can take the focus (a focusable
++    /// area that is rendered and not inert, still in the document) takes it, and later
++    /// candidates are ignored. When the focus is already on an element (the user or the app
++    /// moved it), no candidate takes it and later ones are ignored too. A candidate that
++    /// cannot take the focus is dropped; while none could, a later inserted one still can.
++    ///
++    /// <https://html.spec.whatwg.org/multipage/interaction.html#flush-autofocus-candidates>
++    #[cfg(feature = "autofocus")]
++    fn flush_autofocus_candidates(&mut self) {
++        // Empty once one took the focus: no element is a candidate then
++        let candidates = mem::take(&mut self.autofocus_candidates);
++        if candidates.is_empty() {
++            return;
++        }
++        if self.doc.focus_node_id.is_some() {
++            self.doc.autofocus_processed = true;
++            return;
++        }
++        for node_id in candidates {
++            let in_document = self
++                .doc
++                .get_node(node_id)
++                .is_some_and(|node| node.flags.is_in_document());
++            if in_document && self.doc.set_focus_to(node_id) {
++                self.doc.autofocus_processed = true;
++                return;
++            }
++        }
++    }
++
+     fn flush_eager_ops(&mut self) {
+         let mut ops = mem::take(&mut self.eager_op_queue);
+         for op in ops.drain(0..) {
+@@ -1307,15 +1335,17 @@ impl<'doc> DocumentMutator<'doc> {
+                 _ => {}
+             }
+ 
++            // An element with `autofocus` inserted into the document is a candidate until
++            // one took the focus (HTML: the autofocus processed flag)
+             #[cfg(feature = "autofocus")]
+-            if node.is_focussable() {
++            if !doc.autofocus_processed {
+                 if let NodeData::Element(ref element) = node.data {
+                     // `autofocus` is a boolean attribute, so presence alone enables it
+                     // (`<input autofocus>`). "false" is still ignored, because Dioxus
+                     // writes `autofocus: false` as the string "false".
+                     if let Some(value) = element.attr(local_name!("autofocus")) {
+                         if value != "false" {
+-                            self.node_to_autofocus = Some(node_id);
++                            self.autofocus_candidates.push(node_id);
+                         }
+                     }
+                 }
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index d69152b6..a51dfb4f 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -140,3 +140,5 @@ mod text_paste;
+ mod text_undo;
+ mod implicit_submission;
+ mod keyboard_scroll;
++mod radio_group_keys;
++mod autofocus_candidates;
+diff --git a/tests/blitz-tests/tests/autofocus_candidates.rs b/tests/blitz-tests/tests/autofocus_candidates.rs
+new file mode 100644
+index 00000000..c65f0fda
+--- /dev/null
++++ b/tests/blitz-tests/tests/autofocus_candidates.rs
+@@ -0,0 +1,102 @@
++//! `autofocus` as HTML's autofocus candidates (feature `autofocus`), with Chromium as the
++//! reference: the first element with `autofocus` inserted takes the focus, not the last; one
++//! that cannot take the focus is passed over; once one took it, or when the focus is already
++//! on an element, later ones are ignored; any focusable area can take it.
++
++use blitz_test_harness::Harness;
++use markup5ever::local_name;
++
++fn page(body: &str) -> Harness {
++    Harness::from_html(&format!(
++        r#"<!DOCTYPE html><html><body>{body}<div id="host"></div></body></html>"#
++    ))
++}
++
++fn focused(harness: &Harness) -> String {
++    // The root element when nothing has the focus
++    let node = harness.focused().unwrap();
++    let doc = harness.base();
++    let el = doc.get_node(node).unwrap().element_data().unwrap();
++    el.attr(local_name!("id")).unwrap_or_default().to_string()
++}
++
++/// Insert `html` into `#host`, as an app's later update does.
++fn insert(harness: &mut Harness, html: &str) {
++    let host = harness.node("#host");
++    harness.base_mut().mutate().set_inner_html(host, html);
++    harness.pump();
++}
++
++#[test]
++fn the_first_autofocus_element_takes_the_focus() {
++    let harness = page(r#"<input id="t1" autofocus><input id="t2" autofocus>"#);
++    assert_eq!(focused(&harness), "t1");
++    let harness = page(r#"<div><div><input id="t1" autofocus></div></div><input id="t2" autofocus>"#);
++    assert_eq!(focused(&harness), "t1");
++}
++
++#[test]
++fn one_that_cannot_take_the_focus_is_passed_over() {
++    let harness = page(r#"<input id="t1" autofocus disabled><input id="t2" autofocus>"#);
++    assert_eq!(focused(&harness), "t2");
++    let harness = page(r#"<input id="t1" autofocus style="display:none"><input id="t2" autofocus>"#);
++    assert_eq!(focused(&harness), "t2");
++    let harness = page(r#"<div id="d" autofocus>d</div><input id="t2" autofocus>"#);
++    assert_eq!(focused(&harness), "t2");
++}
++
++#[test]
++fn any_focusable_area_takes_it() {
++    let harness = page(r#"<div id="d" tabindex="-1" autofocus>d</div><input id="t2">"#);
++    assert_eq!(focused(&harness), "d");
++}
++
++#[test]
++fn later_ones_are_ignored_once_one_took_the_focus() {
++    let mut harness = page(r#"<input id="t" autofocus>"#);
++    assert_eq!(focused(&harness), "t");
++    insert(&mut harness, r#"<input id="late" autofocus>"#);
++    assert_eq!(focused(&harness), "t");
++    // Also when the focus left it for nothing
++    harness.base_mut().clear_focus();
++    insert(&mut harness, r#"<input id="later" autofocus>"#);
++    assert_eq!(focused(&harness), "");
++}
++
++#[test]
++fn a_later_one_takes_the_focus_while_none_did() {
++    let mut harness = page(r#"<button id="a">a</button>"#);
++    assert_eq!(focused(&harness), "");
++    insert(&mut harness, r#"<input id="late" autofocus>"#);
++    assert_eq!(focused(&harness), "late");
++    // The same after a candidate that could not take the focus
++    let mut harness = page(r#"<input id="t" autofocus disabled>"#);
++    assert_eq!(focused(&harness), "");
++    insert(&mut harness, r#"<input id="late" autofocus>"#);
++    assert_eq!(focused(&harness), "late");
++}
++
++#[test]
++fn none_takes_the_focus_from_an_element() {
++    let mut harness = page(r#"<button id="a">a</button>"#);
++    let a = harness.node("#a");
++    harness.base_mut().set_focus_to(a);
++    insert(&mut harness, r#"<input id="late" autofocus>"#);
++    assert_eq!(focused(&harness), "a");
++    // Nor afterwards
++    harness.base_mut().clear_focus();
++    insert(&mut harness, r#"<input id="later" autofocus>"#);
++    assert_eq!(focused(&harness), "");
++}
++
++/// The element that takes the focus is scrolled into view, at load and when inserted later, as
++/// in Chromium (centred, as the element Tab focuses).
++#[test]
++fn the_autofocus_element_is_scrolled_into_view() {
++    let far = r#"<input id="t" autofocus style="position:absolute;box-sizing:border-box;margin:0;left:10px;top:2008px;height:30px"><div style="height:3000px"></div>"#;
++    let harness = page(far);
++    assert_eq!((focused(&harness).as_str(), harness.base().viewport_scroll().y), ("t", 1723.0));
++    let mut harness = page(r#"<div style="height:3000px"></div>"#);
++    insert(&mut harness, far);
++    assert_eq!((focused(&harness).as_str(), harness.base().viewport_scroll().y), ("t", 1723.0));
++}
+diff --git a/tests/blitz-tests/tests/keyboard_scroll.rs b/tests/blitz-tests/tests/keyboard_scroll.rs
+index 10c36622..cebb9c37 100644
+--- a/tests/blitz-tests/tests/keyboard_scroll.rs
++++ b/tests/blitz-tests/tests/keyboard_scroll.rs
+@@ -165,6 +165,41 @@ fn a_focused_control_keeps_its_keys() {
+     }
+ }
+ 
++/// A radio button keeps the arrows when they move to another radio button of its group (which
++/// they check); alone in its group, or when no other can take the focus, the arrows scroll, as
++/// in Chromium.
++#[test]
++fn a_radio_button_keeps_the_arrows_only_in_a_group() {
++    let html = format!(
++        r#"<div style="height:450px"></div><input id="r1" type="radio" name="g"><input id="r2" type="radio" name="g"><input id="s1" type="radio" name="s"><input id="d1" type="radio" name="d"><input id="d2" type="radio" name="d" disabled>{TALL}"#
++    );
++    let keys = [named(NamedKey::ArrowDown), named(NamedKey::ArrowUp), named(NamedKey::ArrowRight)];
++    for (id, scrolls) in [("r1", false), ("r2", false), ("s1", true), ("d1", true)] {
++        for key in &keys {
++            let mut harness = page(&html);
++            focus(&mut harness, &format!("#{id}"));
++            scroll_page_to(&mut harness, 400.0);
++            harness.press(key.clone());
++            let moved = page_y(&harness) != 400.0 || page_x(&harness) != 0.0;
++            assert_eq!(moved, scrolls, "#{id} {key:?}");
++            assert_eq!(id_of_focus(&harness) != id, !scrolls, "#{id} {key:?}");
++        }
++    }
++}
++
++/// The radio button an arrow moves to is scrolled into view, as the element Tab focuses is
++/// (Chromium centres it too).
++#[test]
++fn the_radio_button_an_arrow_reaches_is_scrolled_into_view() {
++    let html = format!(
++        r#"<input id="r1" type="radio" name="g"><input id="r2" type="radio" name="g" style="position:absolute;box-sizing:border-box;margin:0;left:10px;top:2008px;height:30px">{TALL}"#
++    );
++    let mut harness = page(&html);
++    focus(&mut harness, "#r1");
++    harness.press(named(NamedKey::ArrowDown));
++    assert_eq!((id_of_focus(&harness).as_str(), page_y(&harness)), ("r2", 1723.0));
++}
++
+ /// A keydown whose default is prevented scrolls nothing.
+ #[test]
+ fn a_prevented_key_does_not_scroll() {
+diff --git a/tests/blitz-tests/tests/radio_group_keys.rs b/tests/blitz-tests/tests/radio_group_keys.rs
+new file mode 100644
+index 00000000..69333d32
+--- /dev/null
++++ b/tests/blitz-tests/tests/radio_group_keys.rs
+@@ -0,0 +1,264 @@
++//! Radio button groups by the keyboard, with Chromium as the reference: the arrow keys move
++//! the focus to the next or previous radio button of the group and check it (with `click`,
++//! `input` and `change`), wrapping at the ends and skipping those that cannot take the focus;
++//! Tab stops once per group (at its checked radio button, else at its first one in the Tab
++//! direction). A group is the radio buttons with the same non-empty name and form owner.
++
++use blitz_dom::{Document, EventDriver, EventHandler, NoopEventHandler};
++use blitz_test_harness::{Harness, key_event};
++use blitz_traits::events::{DomEvent, DomEventData, EventState, KeyState, UiEvent};
++use blitz_traits::node_id::NodeId;
++use keyboard_types::{Key, Modifiers, NamedKey};
++
++/// Records `ID.focus`, `ID.click`, `ID.input(VALUE)` and `ID.change(VALUE)`.
++struct Handler {
++    events: Vec<String>,
++}
++
++impl EventHandler for &mut Handler {
++    fn handle_event(
++        &mut self,
++        _chain: &[NodeId],
++        event: &mut DomEvent,
++        doc: &mut dyn Document,
++        _event_state: &mut EventState,
++    ) {
++        let id = doc
++            .inner()
++            .get_node(event.target)
++            .and_then(|n| n.element_data())
++            .and_then(|el| el.id.as_ref().map(|id| id.to_string()))
++            .unwrap_or_default();
++        let entry = match &event.data {
++            DomEventData::Focus(_) => format!("{id}.focus"),
++            DomEventData::Click(_) => format!("{id}.click"),
++            DomEventData::Input(e) => format!("{id}.input({})", e.value),
++            DomEventData::Change(e) => format!("{id}.change({})", e.value),
++            _ => return,
++        };
++        self.events.push(entry);
++    }
++}
++
++struct Page {
++    harness: Harness,
++}
++
++impl Page {
++    fn new(body: &str) -> Self {
++        let html = format!(
++            r#"<!DOCTYPE html><html><body style="margin:8px"><button id="a">a</button>{body}<button id="z">z</button></body></html>"#
++        );
++        let mut harness = Harness::from_html(&html);
++        // Events of the load (none here) are not recorded
++        EventDriver::new(&mut harness.doc, NoopEventHandler).flush_pending_events();
++        Self { harness }
++    }
++
++    /// Press each key (`Shift+Tab`, `Control+ArrowDown`: a modifier and the key), recording
++    /// the events.
++    fn keys(&mut self, keys: &str) -> String {
++        let mut handler = Handler { events: Vec::new() };
++        for chord in keys.split(' ') {
++            let (modifiers, name) = match chord.split_once('+') {
++                Some(("Shift", k)) => (Modifiers::SHIFT, k),
++                Some(("Control", k)) => (Modifiers::CONTROL, k),
++                Some(("Alt", k)) => (Modifiers::ALT, k),
++                Some(("Meta", k)) => (Modifiers::META, k),
++                _ => (Modifiers::empty(), chord),
++            };
++            let key = match name {
++                "Tab" => Key::Named(NamedKey::Tab),
++                "ArrowDown" => Key::Named(NamedKey::ArrowDown),
++                "ArrowUp" => Key::Named(NamedKey::ArrowUp),
++                "ArrowLeft" => Key::Named(NamedKey::ArrowLeft),
++                "ArrowRight" => Key::Named(NamedKey::ArrowRight),
++                "Space" => Key::Character(" ".into()),
++                _ => panic!("no key {name}"),
++            };
++            let mut driver = EventDriver::new(&mut self.harness.doc, &mut handler);
++            driver.handle_ui_event(UiEvent::KeyDown(key_event(key.clone(), KeyState::Pressed, modifiers)));
++            driver.handle_ui_event(UiEvent::KeyUp(key_event(key, KeyState::Released, modifiers)));
++            drop(driver);
++            self.harness.pump();
++        }
++        handler.events.join(" ")
++    }
++
++    fn focused(&self) -> String {
++        let Some(node) = self.harness.focused() else {
++            return String::new();
++        };
++        let doc = self.harness.base();
++        let el = doc.get_node(node).unwrap().element_data().unwrap();
++        el.id.as_ref().map(|id| id.to_string()).unwrap_or_default()
++    }
++
++    /// The checked radio buttons, by id
++    fn checked(&self) -> String {
++        let doc = self.harness.base();
++        let mut ids = Vec::new();
++        for node in self.harness.query_all("input") {
++            let el = doc.get_node(node).unwrap().element_data().unwrap();
++            if el.checkbox_input_checked() == Some(true) {
++                ids.push(el.id.as_ref().map(|id| id.to_string()).unwrap_or_default());
++            }
++        }
++        ids.join(" ")
++    }
++}
++
++fn radio(id: &str, name: &str, more: &str) -> String {
++    format!(r#"<input type="radio" id="{id}" name="{name}" {more}>"#)
++}
++
++fn group(more: [&str; 3]) -> String {
++    (0..3).map(|i| radio(&format!("r{}", i + 1), "g", more[i])).collect()
++}
++
++#[test]
++fn arrows_move_to_the_next_and_previous_radio_and_check_it() {
++    let mut page = Page::new(&group(["", "", ""]));
++    assert_eq!(page.keys("Tab Tab"), "a.focus r1.focus");
++    assert_eq!(page.keys("ArrowDown"), "r2.focus r2.click r2.input(true) r2.change(true)");
++    assert_eq!(page.checked(), "r2");
++    assert_eq!(page.keys("ArrowRight"), "r3.focus r3.click r3.input(true) r3.change(true)");
++    assert_eq!(page.keys("ArrowUp"), "r2.focus r2.click r2.input(true) r2.change(true)");
++    assert_eq!(page.keys("ArrowLeft"), "r1.focus r1.click r1.input(true) r1.change(true)");
++    assert_eq!(page.checked(), "r1");
++    // Shift does not matter
++    assert_eq!(page.keys("Shift+ArrowDown"), "r2.focus r2.click r2.input(true) r2.change(true)");
++}
++
++#[test]
++fn arrows_wrap_at_the_ends() {
++    let mut page = Page::new(&group(["", "", ""]));
++    page.keys("Tab Tab");
++    assert_eq!(page.keys("ArrowUp"), "r3.focus r3.click r3.input(true) r3.change(true)");
++    assert_eq!(page.keys("ArrowDown"), "r1.focus r1.click r1.input(true) r1.change(true)");
++    assert_eq!(page.focused(), "r1");
++    assert_eq!(page.checked(), "r1");
++}
++
++#[test]
++fn arrows_with_control_alt_or_meta_do_nothing() {
++    let mut page = Page::new(&group(["", "", ""]));
++    page.keys("Tab Tab");
++    for keys in ["Control+ArrowDown", "Alt+ArrowDown", "Meta+ArrowDown"] {
++        assert_eq!(page.keys(keys), "", "{keys}");
++    }
++    assert_eq!(page.focused(), "r1");
++    assert_eq!(page.checked(), "");
++}
++
++#[test]
++fn arrows_skip_radios_that_cannot_take_the_focus() {
++    let mut page = Page::new(&group(["", "disabled", ""]));
++    page.keys("Tab Tab");
++    assert_eq!(page.keys("ArrowDown"), "r3.focus r3.click r3.input(true) r3.change(true)");
++    assert_eq!(page.keys("ArrowUp"), "r1.focus r1.click r1.input(true) r1.change(true)");
++    let mut page = Page::new(&group(["", r#"style="display:none""#, ""]));
++    page.keys("Tab Tab");
++    assert_eq!(page.keys("ArrowDown"), "r3.focus r3.click r3.input(true) r3.change(true)");
++    // With no other radio that can take the focus, nothing
++    let mut page = Page::new(&group(["", "disabled", "disabled"]));
++    page.keys("Tab Tab");
++    assert_eq!(page.keys("ArrowDown"), "");
++    assert_eq!(page.focused(), "r1");
++}
++
++#[test]
++fn arrows_swap_left_and_right_in_rtl() {
++    let mut page = Page::new(&format!(r#"<div dir="rtl">{}</div>"#, group(["", "", ""])));
++    page.keys("Tab Tab");
++    assert_eq!(page.keys("ArrowLeft"), "r2.focus r2.click r2.input(true) r2.change(true)");
++    assert_eq!(page.keys("ArrowRight"), "r1.focus r1.click r1.input(true) r1.change(true)");
++    // Up and down keep their meaning
++    assert_eq!(page.keys("ArrowDown"), "r2.focus r2.click r2.input(true) r2.change(true)");
++}
++
++#[test]
++fn tab_stops_once_per_group() {
++    // None checked: the first, then out of the group; Shift+Tab enters it at the first too
++    let mut page = Page::new(&group(["", "", ""]));
++    assert_eq!(page.keys("Tab Tab Tab"), "a.focus r1.focus z.focus");
++    assert_eq!(page.keys("Shift+Tab"), "r1.focus");
++    assert_eq!(page.keys("Shift+Tab"), "a.focus");
++    // After an arrow: the checked one
++    assert_eq!(page.keys("Tab ArrowDown Shift+Tab"), "r1.focus r2.focus r2.click r2.input(true) r2.change(true) a.focus");
++    assert_eq!(page.keys("Tab Tab"), "r2.focus z.focus");
++    assert_eq!(page.keys("Shift+Tab"), "r2.focus");
++    // A checked one: only it
++    let mut page = Page::new(&group(["", "checked", ""]));
++    assert_eq!(page.keys("Tab Tab Tab"), "a.focus r2.focus z.focus");
++    assert_eq!(page.keys("Shift+Tab Shift+Tab"), "r2.focus a.focus");
++}
++
++#[test]
++fn a_group_is_its_name_and_form_owner() {
++    // Two groups side by side: a stop each
++    let body = format!("{}{}", group(["", "", ""]), radio("q1", "h", "") + &radio("q2", "h", ""));
++    let mut page = Page::new(&body);
++    assert_eq!(page.keys("Tab Tab Tab Tab"), "a.focus r1.focus q1.focus z.focus");
++    // The same name in two forms: two groups
++    let body = format!(
++        r#"<form>{}{}</form><form>{}{}</form>"#,
++        radio("r1", "g", ""),
++        radio("r2", "g", ""),
++        radio("s1", "g", ""),
++        radio("s2", "g", "")
++    );
++    let mut page = Page::new(&body);
++    assert_eq!(page.keys("Tab Tab Tab"), "a.focus r1.focus s1.focus");
++    assert_eq!(page.keys("ArrowDown"), "s2.focus s2.click s2.input(true) s2.change(true)");
++    // Back into the first form's group, none checked there: at its first
++    assert_eq!(page.keys("Shift+Tab"), "r1.focus");
++    assert_eq!(page.keys("ArrowDown ArrowDown"), "r2.focus r2.click r2.input(true) r2.change(true) r1.focus r1.click r1.input(true) r1.change(true)");
++    // A check unchecks only its own group
++    assert_eq!(page.checked(), "r1 s2");
++    // Radio buttons with no name or an empty one: each its own stop, and arrows do nothing
++    // (HTML: in no group; Chromium moves among them, and checks one without unchecking the
++    // other)
++    let body = r#"<input type="radio" id="u1" name=""><input type="radio" id="u2" name=""><input type="radio" id="u3">"#;
++    let mut page = Page::new(body);
++    assert_eq!(page.keys("Tab Tab Tab Tab Tab"), "a.focus u1.focus u2.focus u3.focus z.focus");
++    assert_eq!(page.keys("Shift+Tab Shift+Tab Shift+Tab ArrowDown"), "u3.focus u2.focus u1.focus");
++    // The name is compared case-sensitively
++    let body = format!("{}{}", radio("r1", "g", ""), radio("r2", "G", ""));
++    let mut page = Page::new(&body);
++    assert_eq!(page.keys("Tab Tab Tab"), "a.focus r1.focus r2.focus");
++}
++
++#[test]
++fn a_click_unchecks_only_its_own_group() {
++    let body = format!(
++        r#"<form>{}{}</form><form>{}</form>"#,
++        radio("r1", "g", "checked"),
++        radio("r2", "g", ""),
++        radio("s1", "g", "checked")
++    );
++    let mut page = Page::new(&body);
++    page.harness.click("#r2");
++    assert_eq!(page.checked(), "r2 s1");
++}
++
++#[test]
++fn the_tab_stop_is_one_that_is_sequentially_focusable() {
++    // A checked one that is disabled, hidden or out of the Tab order: the first one
++    for more in ["checked disabled", r#"checked style="display:none""#, r#"checked tabindex="-1""#] {
++        let mut page = Page::new(&group(["", more, ""]));
++        assert_eq!(page.keys("Tab Tab Tab"), "a.focus r1.focus z.focus", "{more}");
++        assert_eq!(page.keys("Shift+Tab"), "r1.focus", "{more}");
++    }
++    // None checked and the first one disabled, hidden or out of the Tab order: the second
++    for more in ["disabled", r#"style="display:none""#, r#"tabindex="-1""#] {
++        let mut page = Page::new(&group([more, "", ""]));
++        assert_eq!(page.keys("Tab Tab Tab"), "a.focus r2.focus z.focus", "{more}");
++        assert_eq!(page.keys("Shift+Tab"), "r2.focus", "{more}");
++    }
++    // The other radio buttons are no stops, also with other elements between them
++    let body = format!(r#"{}<button id="m">m</button>{}"#, radio("r1", "g", ""), radio("r2", "g", ""));
++    let mut page = Page::new(&body);
++    assert_eq!(page.keys("Tab Tab Tab Tab"), "a.focus r1.focus m.focus z.focus");
++    assert_eq!(page.keys("Shift+Tab Shift+Tab"), "m.focus r1.focus");
++}

@@ -1,0 +1,13 @@
+test "KB10 autofocus"
+ok 1 expect-focused css "#t1"
+ok 2 expect-text css "#seen" "focus 1"
+ok 3 press focused "x"
+ok 4 expect-value css "#t1" "x"
+ok 5 expect-value css "#t2" ""
+ok 6 click css "#more"
+ok 7 expect-count css "#late" 1
+ok 8 expect-focused css "#more"
+ok 9 press focused "y"
+ok 10 expect-value css "#late" ""
+ok 11 expect-law
+passed 11 of 11

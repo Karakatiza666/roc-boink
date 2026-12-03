@@ -6,7 +6,7 @@ docs/gpu/blitz-design.md 9.2). Reuses the helpers of tests/dvui/a11y/atspi.py.
 
 BIN_DIR holds the apps, built against the Blitz platform: counter
 (examples/blitz/counter.roc), todos (examples/blitz/todos.roc), widgets
-(examples/widgets/blitz.roc), titles and files (titles.roc, files.roc, here) and windows
+(examples/widgets/blitz.roc), titles, files and keys (titles.roc, files.roc, keys.roc, here) and windows
 (examples/blitz/windows.roc). Each app runs in a real window on this display
 (self-closing: `--boink-exit-after`, and killed at the end of its check), and the script reads its accessible tree from the AT-SPI bus:
 roles, names, states, values and text, then acts through AT-SPI (Action `click`,
@@ -468,6 +468,58 @@ def file_keys(a, acc):
         keys.close()
 
 
+def check_keys(bin_dir, tmp):
+    """KB10: the first of two fields with `autofocus` has the focus when the window opens, and the
+    first key (real, XTEST) goes to it. KB8: ArrowDown on a focused radio button focuses and
+    checks the next one of its group. (AccessKit reports the focused state while the window has
+    the input focus: focus_window first.)"""
+    a = App(os.path.join(bin_dir, "keys"), [], os.path.join(tmp, "keys.log"))
+    try:
+        if a.app is None:
+            return fail("keys: not on the AT-SPI bus in 15 s")
+        nodes, _ = until(a.app, lambda ns: find(ns, "entry", "Name") is not None)
+        if SHOW:
+            A.dump(nodes)
+        COUNTS["keys"] = len(nodes)
+        try:
+            keys = A.Keys()
+        except (OSError, AttributeError) as e:
+            return skip(f"keys: real keys: {e}")
+        try:
+            why = A.focus_window(a.proc.pid)
+            if why is not None:
+                return skip(f"keys: real keys: {why}")
+            nodes, ok = until(a.app, lambda ns: has_state(find(ns, "entry", "Name"), "focused"))
+            if not ok:
+                name = find(nodes, "entry", "Name")
+                return fail(f"keys: Name has no focus when the window opens (autofocus): {sorted(A.states(name)) if name else 'no entry Name'}")
+            if has_state(find(nodes, "entry", "Other"), "focused"):
+                fail("keys: the second autofocus field has the focus")
+            keys.press("x")
+            nodes, ok = until(a.app, lambda ns: "name x size" in doc_text(ns))
+            if not ok:
+                return fail(f"keys: the first key: document text {doc_text(nodes)!r}, want 'name x size none'")
+            small = need(nodes, "radio button", "Small", "keys: ")
+            if small is None:
+                return
+            try:
+                Atspi.Component.grab_focus(small)
+            except Exception as e:  # noqa: BLE001
+                return fail(f"keys: Small: grab_focus ({e})")
+            _, ok = until(a.app, lambda ns: has_state(find(ns, "radio button", "Small"), "focused"))
+            if not ok:
+                return fail("keys: Small has no focus after grab_focus")
+            keys.press("Down")
+            nodes, ok = until(a.app, lambda ns: "size Medium" in doc_text(ns) and has_state(find(ns, "radio button", "Medium"), "checked") and has_state(find(ns, "radio button", "Medium"), "focused"))
+            if not ok:
+                medium = find(nodes, "radio button", "Medium")
+                fail(f"keys: Down on Small: document text {doc_text(nodes)!r}, Medium {sorted(A.states(medium)) if medium else None}; want 'size Medium', Medium checked and focused")
+        finally:
+            keys.close()
+    finally:
+        a.close()
+
+
 def check_windows(bin_dir, tmp):
     a = App(os.path.join(bin_dir, "windows"), ["prefs", "bare"], os.path.join(tmp, "windows.log"))
     try:
@@ -526,7 +578,7 @@ def main():
     Atspi.init()
     tmp = os.path.join(os.environ.get("TMPDIR", "/nonexistent"), "a11y-blitz")
     os.makedirs(tmp, exist_ok=True)
-    for check in (check_counter, check_todos, check_widgets, check_titles, check_files, check_windows):
+    for check in (check_counter, check_todos, check_widgets, check_titles, check_files, check_keys, check_windows):
         check(bin_dir, tmp)
     if FAILS:
         print(f"[a11y] {len(FAILS)} failure(s); app logs in {tmp}")
@@ -537,7 +589,7 @@ def main():
         + "; roles, names, states (focusable, checkable/checked, selectable/selected, modal, editable, expandable/expanded),"
         " no unknown objects, sort attributes, the active descendant (focused, active-descendant-changed), values (slider, separator),"
         " text; click on buttons, check box, column header, combobox, option; SetTextContents on an entry;"
-        " SetCurrentValue on a slider; window names that follow their titles; file inputs named, described by their file, pressed (BOINK_CHOOSER) and opened with Enter and Space; three windows as frames, one closed and the app quit over AT-SPI"
+        " SetCurrentValue on a slider; window names that follow their titles; file inputs named, described by their file, pressed (BOINK_CHOOSER) and opened with Enter and Space; the autofocus field focused at the start and the first real key in it, ArrowDown checking the next radio button; three windows as frames, one closed and the app quit over AT-SPI"
         + "".join(f"; skipped (not passed): {m}" for m in SKIPS)
     )
     return 0

@@ -22,7 +22,7 @@ ok 20 press focused "Space"
 ok 21 expect-text css "#clicks" "row 1 inner 1"
 ok 22 click css "#red"
 ok 23 expect-checked css "#red" true
-ok 24 press focused "Tab"
+ok 24 focus css "#green"
 ok 25 expect-focused css "#green"
 ok 26 press focused "Control+Space"
 ok 27 expect-checked css "#green" false

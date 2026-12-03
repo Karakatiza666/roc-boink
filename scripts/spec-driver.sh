@@ -559,6 +559,19 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/blitz/edits/a2-refused-end.scm no-refused-edit-goes "a refused edit that stays" '^fail 3 expect-value css "#no" "ab" ' "at the value after the refused key" || exit 1
 		kill_host_mutant tests/parity/specs/file_clear.scm file-value-kept "a file input that keeps its files after value=\"\"" '^fail 6 expect-value css "#pick" "" ' "at the value after Clear" || exit 1
 		kill_host_mutant tests/blitz/edits/h3-wrapper-handler.scm wrapper-answers "a handler around the field that answers its edit (rule A)" '^fail 3 expect-value css "#wrap" "abx" ' "at the kept text" || exit 1
+		# KB8, KB10: radio groups by the keyboard and `autofocus` (Blitz patch 0062; the same
+		# verdict on the web). The app with the disabled radio button enabled (the arrow stops at
+		# it), the form's group out of its form (one group with the first: the arrow wraps to it), the
+		# checked radio button unchecked (Tab stops at the first of its group), the unnamed radio
+		# buttons given one name (one stop for both), the radio button alone in its group put in
+		# the group `k` (the arrow moves to k1, not the page), the first autofocus field without the
+		# attribute (the second takes the focus): each fails the spec where that rule is.
+		kill_mutant tests/parity/specs/radio_keys.scm 'radio("k2", [attr("name", "k"), attr("disabled", "")])' 'radio("k2", [attr("name", "k")])' "a radio button that is not disabled" '^fail 55 expect-focused css "#k3"' "at the arrow past the disabled one" || exit 1
+		kill_mutant tests/parity/specs/radio_keys.scm 'el("form", [attr("id", "f")],' 'el("div", [attr("id", "f")],' "a group out of its form" '^fail 16 expect-focused css "#r1"' "at the wrap of the first group, which the form's radio buttons joined" || exit 1
+		kill_mutant tests/parity/specs/radio_keys.scm 'radio("h2", [attr("name", "h"), Html.bool_of("checked", |_| Bool.True)])' 'radio("h2", [attr("name", "h")])' "a group with none checked" '^fail 36 expect-focused css "#h2"' "at the checked Tab stop" || exit 1
+		kill_mutant tests/parity/specs/radio_keys.scm $'radio("u1", []),\n\t\t\tradio("u2", []),' $'radio("u1", [attr("name", "u")]),\n\t\t\tradio("u2", [attr("name", "u")]),' "the unnamed radio buttons in one group" '^fail 43 expect-focused css "#u2"' "at the second unnamed radio button" || exit 1
+		kill_mutant tests/parity/specs/radio_keys.scm 'radio("solo", [attr("name", "solo")])' 'radio("solo", [attr("name", "k")])' "a radio button alone in its group put in another" '^fail 67 expect-focused css "#solo"' "at the arrow on the radio button alone in its group" || exit 1
+		kill_mutant tests/parity/specs/autofocus.scm 'attr("id", "t1"), attr("autofocus", "")' 'attr("id", "t1")' "a first field without autofocus" '^fail 1 expect-focused css "#t1"' "at the first focus" || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`

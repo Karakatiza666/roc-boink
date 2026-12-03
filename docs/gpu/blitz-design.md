@@ -587,6 +587,10 @@ file's name or the number of files, as generated content of the host's UA sheet
 Enter and Space on a focused one are a click (KB1, Blitz patch 0055), and the router opens the chooser at
 an uncancelled click (`router.rs` `FILE_CLICKS`). Enter and Space on a details' first summary are a click too,
 which toggles its `open`; the render law leaves that `open` out (`opdom.rs` `law_attr`, both canons).
+Tab stops once per radio button group, at its checked radio button or else its first one, and the arrow
+keys move through the group and check the radio button they reach (KB8, Blitz patch 0062); the first
+element with `autofocus` takes the focus when it is inserted (KB10: blitz-dom's feature `autofocus`, with
+HTML's candidates in 0062). See 12, "KB8, KB10".
 
 ### 8.3 Components we write (Roc + CSS, in a `packages/html` companion `packages/ui`)
 
@@ -4640,11 +4644,76 @@ viewport).
   for the focus (one scroll animation at a time in Blitz); a `textarea` keeps Page Up and Page
   Down also where Chromium passes them on, with the caret on its first or last line (Blitz's
   editor does not say whether a key moved the caret). A radio button with others in its
-  group takes the arrows in Chromium (they move the selection, KB8); 0061 lets them scroll, as for
-  a lone radio button, until KB8's arrows stop them.
+  group keeps the arrows (they move the selection, KB8, 0062).
 - **Tests.** Spec `tests/parity/specs/key_scroll.scm` on `tests/parity/keyscroll/app.roc` (web
   and Blitz, the same verdict), blitz-tests `keyboard_scroll` (12), 30 Blitz mutants of 0061 (each
   fails `keyboard_scroll`) and app mutants in `scripts/spec-parity-mutants.txt`.
+
+### KB8, KB10: radio groups by the keyboard, and `autofocus` (2026-12-03)
+
+Blitz patch 0062 and the host's blitz-dom feature `autofocus`. HTML leaves the keys of a radio
+group and its Tab stop to the user agent; Chromium is the reference (156, measured on 102 radio
+cases, 15 autofocus cases and 53 cases of the arrows' scroll and the scroll into view in the
+sandbox, `.tmp/probe` of the work tree; the specs below give
+the same verdict lines on the web runner).
+
+| Case | Chromium | Blitz before | Blitz with 0062 |
+|---|---|---|---|
+| Tab into a group, none checked | its first radio button, then out of the group | every radio button | its first, then out |
+| Shift+Tab into a group, none checked | its first radio button | its last, then each one | its first |
+| Tab into a group with a checked one | the checked one only | every radio button | the checked one only |
+| the checked one disabled, hidden or `tabindex="-1"` | the first sequentially focusable one | every focusable radio button | the same as Chromium |
+| ArrowDown, ArrowRight / ArrowUp, ArrowLeft | the next / previous radio button of the group focused and checked: `click`, `input`, `change` | nothing | the same as Chromium |
+| an arrow past the last / first one | the first / last one | nothing | the same |
+| a disabled, hidden or inert radio button | passed over | nothing | passed over |
+| `dir="rtl"` | ArrowLeft and ArrowRight swap | nothing | they swap |
+| Ctrl, Alt, Meta with an arrow; Shift | nothing; Shift as without it | nothing | the same as Chromium |
+| the same name in another form | another group | one group (a click unchecked the other form's) | another group |
+| a name in another case | another group | another group | another group |
+| radio buttons with no name | each a Tab stop; the arrows move among them and check one without unchecking the other | each a Tab stop; nothing | each a Tab stop; the arrows scroll the page (HTML: in no group) |
+| an arrow on a radio button of a group (page scrolled to 400) | the selection moves; the page stays | the page scrolls 40 (0061) | the selection moves; the page stays |
+| an arrow on one alone in its group, or whose others are disabled or hidden | the page scrolls 40 | the same | the same |
+| an arrow to a radio button out of view | it is centred (1738 for one at 2008) | nothing | it is centred |
+| two `autofocus` fields | the first takes the focus | nothing (the feature is off) | the first |
+| the first disabled, hidden or not focusable | the next one | nothing | the next one |
+| a `tabindex="-1"` element with `autofocus` | it takes the focus | nothing | it takes the focus |
+| one inserted later, after one took the focus (also after it lost it) | nothing | nothing | nothing |
+| one inserted later, while none did and nothing has the focus | it takes the focus | nothing | it takes the focus |
+| one inserted later, the focus on an element | nothing | nothing | nothing |
+| the field out of view, at load or inserted later | it is centred (1719 for one at 2008) | nothing | it is centred |
+| `autofocus="false"` | it takes the focus | nothing | nothing (Blitz's choice for Dioxus) |
+
+- **Group.** `in_same_radio_group` (`form.rs`): both radio buttons in the document, the same
+  form owner (the `controls_to_form` map, so a `form` attribute counts) and the same non-empty
+  name. A click checks through `check_radio`, which unchecks only the group (before,
+  `toggle_radio` unchecked every element of that name in the document).
+- **Arrows.** `handle_radio_arrow_key` (`events/keyboard.rs`), a default action of `keydown`:
+  a handler that prevents the key stops it. The radio button reached gets the focus
+  (`set_focus_to`, scrolled into view), then a synthetic click, so the app's `on_click` runs
+  before `input` and `change`, as in Chromium. `radio_arrow_target` finds it; KB4's
+  `takes_scroll_key` asks it too, so the radio button keeps the arrow only when there is one to
+  move to, and the page scrolls otherwise, as Chromium's `RadioInputType::HandleKeydownEvent`
+  leaves the event unhandled when no other radio button of the group can take the focus.
+- **Tab.** The Tab walk's test is KB4's `BaseDocument::is_sequentially_focusable`;
+  `is_radio_tab_stop`, in its first operand (the scroller clause stays as it is), keeps one stop
+  per group.
+- **Autofocus.** The candidates are the elements with the attribute inserted into the document,
+  in insertion order, while no candidate took the focus. When a mutation is flushed, the first
+  that can take the focus (a focusable area, rendered, not inert) takes it, unless the focus is
+  already on an element; then later ones are ignored. It takes the focus by `set_focus_to`, so
+  it is scrolled into view as Chromium does. The `focus` event of the first render
+  reaches the app's handler in the next loop turn or harness step (`ui::run_queued_events`), as
+  the animation events do.
+- **Tests.** Specs `tests/parity/specs/radio_keys.scm` (`tests/parity/radio/app.roc`) and
+  `autofocus.scm` (`tests/parity/autofocus/app.roc`), web and Blitz, one verdict; blitz-tests
+  `radio_group_keys` (9), `autofocus_candidates` (7) and two of `keyboard_scroll`, 14 of them
+  failing without 0062 (on the series to 0061), and 22 mutants of 0062 each killed by one; app mutants of the specs in `scripts/spec-driver.sh`; the
+  `keys` check of `blitz-a11y` (`tests/blitz/a11y/keys.roc`: in a real window, the autofocus
+  field has the focus at the start, the first real key goes to it, ArrowDown checks the next
+  radio button).
+- **Not covered.** A `dialog`'s focusing steps (Blitz has no `showModal`; `packages/ui` dialogs
+  use `Ctx.focus!`). Arrows among radio buttons with no name (Chromium's behaviour leaves two
+  checked). A Tab or arrow key walks the document once per radio button it meets.
 
 ## 13. Risks
 

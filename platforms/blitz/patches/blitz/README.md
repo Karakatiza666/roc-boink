@@ -160,6 +160,14 @@ blitz-dom --lib node::` 38 passed, with the 3 new tests in `node::text`.
 blitz-tests --test all` 579 passed and the same 2 failed (`inline_svg_restyle`), with the 12 new
 tests of `keyboard_scroll` (11 fail without 0061, on the series to 0059; each of 30 mutants of
 its code fails one, measured 2026-12-03).
+0062 (BOINK_CONSOLIDATE KB8, KB10, `docs/gpu/blitz-design.md` 12 "KB8, KB10"), the same way:
+`cargo test -p blitz-tests --test all` 595 passed and the same 2 failed (`inline_svg_restyle`,
+which fail on the series to 0061 too), with the 18 new tests of `radio_group_keys` (9),
+`autofocus_candidates` (7) and `keyboard_scroll` (2) (14 fail without 0062, on the series to
+0061; each of 22 mutants of its code fails one, measured 2026-12-03); `cargo test -p blitz-dom
+--no-default-features --features svg,woff,accessibility --lib` 156 passed and the same 1 failed;
+`cargo check` of `blitz-dom` with default features and with `autofocus,writing-mode,resolve-stats`
+with no code warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -223,7 +231,10 @@ after 0056's in that file, and adds a line to `tests/blitz-tests/tests/all.rs` b
 after 0056's in that file, and adds a line to `tests/blitz-tests/tests/all.rs` before 0056's. 0061
 edits 0031's and 0050's `set_focus_to`, `run_focus_fixup` and `focus_on_pointerdown`, 0055's
 label and summary focus in `handle_click`, puts its keydown line after 0058's and its line in
-`tests/blitz-tests/tests/all.rs` after 0058's.
+`tests/blitz-tests/tests/all.rs` after 0058's. 0062 replaces upstream's `toggle_radio` and
+`node_to_autofocus`, edits 0061's `is_sequentially_focusable` (its first operand) and
+`takes_scroll_key`, puts its keydown line after 0061's and its lines in `all.rs` after 0061's,
+and adds two tests to 0061's `keyboard_scroll.rs`.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -282,6 +293,7 @@ label and summary focus in `handle_click`, puts its keydown line after 0058's an
 | 0059 | a paste as the field takes it (line breaks, a number), scrolled into view; a canceled composition over a selection is an `input` | PS1, IM1 | blitz-dom `user_text_as_chromium_takes_it` and 2 more, blitz-tests `text_paste` (measured); `m3/paste` (measured) | low |
 | 0060 | the embedder ends a text input's undo history | JF1d | blitz-tests `text_undo` `end_history_forgets_the_steps`; `edits/u9` (measured); host build | low |
 | 0061 | the keys scroll the page and a box; the focused element scrolled into view; a scroller with no focusable child a Tab stop | KB4 | blitz-tests `keyboard_scroll` (measured); `parity/key_scroll` (measured) | medium |
+| 0062 | the arrows move through a radio group (and scroll only on a radio button alone in it); one Tab stop per group; a group is its name and form owner; `autofocus` as HTML's candidates | KB8, KB10 | blitz-tests `radio_group_keys`, `autofocus_candidates`, two of `keyboard_scroll` (measured); `parity/radio_keys`, `parity/autofocus` (measured); `blitz-a11y` keys | medium |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -1269,7 +1281,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Drop when:** upstream separates the two notions and checks in its focusing path.
 - **Look for:** a second focusability flag in `ElementData`; a check in `set_focus_to`.
 - **Limits:** "being rendered" and "inert" are not checked (fixed by 0050). `autofocus` still
-  needs a sequentially focusable element.
+  needs a sequentially focusable element (fixed by 0062).
 
 ### 0032 Move the focus away from an element that stops being focusable
 
@@ -2327,8 +2339,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   fails without 0061) and its app mutants in `scripts/spec-parity-mutants.txt`.
 - **Rebase risk:** medium. It edits 0031's and 0050's `set_focus_to`, `run_focus_fixup` and
   `focus_on_pointerdown`, 0055's label and summary focus in `handle_click`, and 0058's keydown
-  arm. 0060 (KB8) adds `is_sequentially_focusable` with its radio rule: on it, 0061 adds only the
-  scroller clause to that method. **Drop when:** upstream scrolls by keys, scrolls the focus into
+  arm. 0062 (KB8) adds its radio rule to the first operand of `is_sequentially_focusable` and
+  the arrows of a radio button in a group to `takes_scroll_key`. **Drop when:** upstream scrolls by keys, scrolls the focus into
   view and makes scrollers keyboard-focusable.
 - **Look for:** a keydown arm for arrows or Page Down in `events/mod.rs` or `keyboard.rs`; a
   scroll into view in `set_focus_to`; a scroller test in `flush_is_focussable` or the Tab walk.
@@ -2337,9 +2349,78 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   key moves the caret of a text field that is out of view; a `select` and a range keep their keys
   and do nothing with them; a `textarea` keeps Page Up and Page Down also with the caret on its
   first or last line, where Chromium scrolls the page; a box with `scroll-behavior: smooth`
-  moves at once for the focus;
-  a radio button with others in its group lets the arrows scroll until KB8's arrows take them.
-  `docs/RECIPES.md` recipe 5.
+  moves at once for the focus (a radio button with others in its group keeps the arrows since
+  0062). `docs/RECIPES.md` recipe 5.
+
+### 0062 Move through a radio group with the arrow keys and Tab to it once; autofocus as HTML says
+
+- **File:** `0062-Move-through-a-radio-group-with-the-arrow-keys-and-T.patch` (+613 −56, 10
+  files; the code +210 −56).
+- **Milestone:** BOINK_CONSOLIDATE KB8 and KB10. **Patch rule:** bug (a radio button group is
+  its name and form owner; `autofocus` takes the first candidate, once) and missing feature
+  (the arrow keys and the Tab stop of a group, which HTML leaves to the user agent: Chromium's
+  rules, measured in Chromium 156: 102 radio cases, 15 autofocus cases, 53 cases of the
+  arrows' scroll and the scroll into view).
+- **What / why:** a radio button group (HTML: the same non-empty name, compared
+  case-sensitively, and the same form owner; `BaseDocument::in_same_radio_group`,
+  `radio_group`) is what a check unchecks (`check_radio`, from `handle_click`; before,
+  `toggle_radio` unchecked every element of that name in the document, in other forms and
+  checkboxes too). The arrow keys on a focused radio button of a group
+  (`handle_radio_arrow_key`, in `handle_dom_event`'s `KeyDown` arm): ArrowDown and ArrowRight
+  move the focus to the next radio button of the group in tree order, ArrowUp and ArrowLeft to
+  the previous one (Left and Right swap under `direction: rtl`), past the end to the other end,
+  skipping one that cannot take the focus (disabled, not rendered, inert); the one reached gets
+  a synthetic click, which checks it with `input` and `change`, and is scrolled into view
+  (`set_focus_to`, 0061), as in Chromium. Not with Ctrl, Alt or Meta. A radio button keeps an
+  arrow only when the arrow moves the selection (`radio_arrow_target`, asked by 0061's
+  `takes_scroll_key`): alone in its group, or when no other radio button of the group can take
+  the focus, the arrow scrolls the page, as in Chromium (measured: a disabled or hidden partner
+  too). Tab: the rule is in the first operand of 0061's `BaseDocument::is_sequentially_focusable`,
+  the Tab walk's test, beside its scroller clause; a group has one Tab stop
+  (`is_radio_tab_stop`): its checked radio button when that one is sequentially focusable, else
+  its first sequentially focusable one in tree order, in both directions. Before, the arrows
+  did nothing and Tab stopped at every radio button. `autofocus` (feature `autofocus`, off in
+  Blitz's defaults; the host turns it on): HTML's autofocus candidates
+  (`DocumentMutator::flush_autofocus_candidates`, `BaseDocument::autofocus_processed`): the first
+  inserted element with the attribute that can take the focus takes it, any focusable area;
+  once one took it, or when the focus was already on an element at the flush, later ones are
+  ignored; it is scrolled into view (`set_focus_to`), as in Chromium. Before, the last one inserted in a mutation took it, only a sequentially focusable
+  one, and every later insertion of one took the focus again.
+- **Without it:** the cases above as before; in the host, `autofocus` does nothing (the
+  feature is off).
+- **Touches:** `blitz-dom/src/form.rs` (new `radio_group_name`, `in_same_radio_group`,
+  `radio_group`, `is_radio_tab_stop`, `check_radio`). `blitz-dom/src/document.rs`
+  (`is_sequentially_focusable`, its first operand; `toggle_radio` removed; the field
+  `autofocus_processed`). `blitz-dom/src/events/keyboard.rs` (new `handle_radio_arrow_key`,
+  `radio_arrow_target`; `handle_scroll_key`, `takes_scroll_key`: it takes the document and the
+  focused node's id). `blitz-dom/src/events/mod.rs` (`handle_dom_event`, the `KeyDown`
+  arm, after `handle_scroll_key`). `blitz-dom/src/events/pointer.rs` (`handle_click`, the radio arm).
+  `blitz-dom/src/mutator.rs` (`autofocus_candidates` in place of `node_to_autofocus`;
+  `flush`, `process_added_subtree`, new `flush_autofocus_candidates`).
+  `tests/blitz-tests/tests/radio_group_keys.rs`, `autofocus_candidates.rs` (new), `all.rs`,
+  `keyboard_scroll.rs` (two tests).
+- **Covered by:** blitz-tests `radio_group_keys` (9 tests; all fail without it but
+  `arrows_with_control_alt_or_meta_do_nothing`, which checks that it does not do too much),
+  `autofocus_candidates` (7 tests; 4 fail without it; `the_autofocus_element_is_scrolled_into_view`
+  passes with the old autofocus code too) and `keyboard_scroll`'s
+  `a_radio_button_keeps_the_arrows_only_in_a_group` and
+  `the_radio_button_an_arrow_reaches_is_scrolled_into_view` (both fail without it), each of 22
+  mutants of the code killed by one of them. `tests/blitz/m5/space.scm` reached the second radio button of a group by Tab; it
+  moves the focus there with the spec step `focus` now. The host's `tests/parity/specs/radio_keys.scm` and `autofocus.scm` (the same
+  verdict on the web runner's Chromium), and the `keys` check of `blitz-a11y` (real keys in a
+  window: the first key in the autofocus field, ArrowDown on a radio button).
+- **Rebase risk:** medium. It edits 0061's `is_sequentially_focusable`, `takes_scroll_key` and
+  keydown arm; upstream may change `focus_next_node` or the `autofocus` code.
+  **Drop when:** upstream groups radio buttons by form owner, moves through a group with the
+  arrows, stops once per group, and keeps HTML's autofocus candidates.
+- **Look for:** an arrow-key arm for radio buttons in `keyboard.rs`; a group test in the Tab
+  walk; `node_to_autofocus` replaced upstream. If upstream has the arrows and this patch stays,
+  an arrow moves two radio buttons.
+- **Limits:** radio buttons with no name (or an empty one) are in no group, as HTML says: the
+  arrows scroll the page on them (Chromium moves among those of the same form and checks one
+  without unchecking the other). `autofocus="false"` is ignored, Blitz's choice for Dioxus (HTML and
+  Chromium focus it). No `dialog` focusing steps (Blitz has no `showModal`). Each Tab and
+  arrow key walks the document once per radio button it meets.
 
 ## Not patched
 
