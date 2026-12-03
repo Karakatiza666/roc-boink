@@ -66,20 +66,27 @@ WAIT_MAX_MS = 60_000
 # `wait` they leave the run's 240 s room (two specs, one law check each).
 QUIET_MS = 10_000
 MOUNT_MS = 30_000
-# The WebDriver script timeout (ms): above MOUNT_MS, so the page's own limit is the one that ends a wait.
-SCRIPT_TIMEOUT_MS = MOUNT_MS + 15_000
+# The WebDriver script timeout (ms). SafariDriver arms a setTimeout of exactly this delay in the page
+# for each script it runs (sync ones too), and testQuiet counts it. No app uses a delay of 45013 ms, so
+# the reads leave out one timer of it (`testQuiet.pending({driverDelay})`). It has to match what the
+# driver really arms: the diagnostic of a run prints the delays of the pending timers, check it there.
+# It is above MOUNT_MS and QUIET_MS: the Python loops end the waits, never the driver's timeout.
+DRIVER_TIMER_MS = 45_013
+SCRIPT_TIMEOUT_MS = DRIVER_TIMER_MS
 # tests/spec/web.roc `open!`: the wait for the mount, with what is pending named. The loop is in
 # Python (MOUNT_POLL_S), the read a sync script: an async script leaves the driver's own timer
 # (its script timeout) behind in the page, and testQuiet counts it (see QUIET_READ_JS).
 MOUNT_POLL_S = 0.02
 MOUNT_READ_JS = (
     "const q = window.testQuiet; if (!q) return null; "
-    "return JSON.stringify({state: document.readyState, mounted: !!window.app?.stats, pending: q.pending()})"
+    "return JSON.stringify({state: document.readyState, mounted: !!window.app?.stats, pending: q.pending({driverDelay: %d})})" % DRIVER_TIMER_MS
 )
 # The quiet-wait of tests/spec/web.roc `quiet!`, read from Python: SafariDriver runs an async
 # script with a timer of the page (its script timeout), which testQuiet counts ("timers 1"), so
 # the wait does not run inside the page. A sync script is read every QUIET_POLL_S, up to QUIET_MS.
-QUIET_READ_JS = "return window.testQuiet ? JSON.stringify(testQuiet.pending()) : ''"
+QUIET_READ_JS = (
+    "return window.testQuiet ? JSON.stringify({all: testQuiet.pending(), kept: testQuiet.pending({driverDelay: %d})}) : ''" % DRIVER_TIMER_MS
+)
 QUIET_ASYNC_JS = "return window.testQuiet ? JSON.stringify(testQuiet.pending()) : ''"
 QUIET_DELAYS_JS = "return window.testQuiet ? JSON.stringify(testQuiet.delays()) : ''"
 QUIET_POLL_S = 0.02
@@ -204,14 +211,16 @@ class Runner:
             raw = d.sync_js(QUIET_READ_JS)
             if not raw:
                 return "the page has no quiet hook (tests/spec/quiet.js)"
-            left = [(k, v) for k, v in json.loads(raw).items() if v > 0 and k not in ("intervals", "frames")]
+            both = json.loads(raw)
+            left = [(k, v) for k, v in both["kept"].items() if v > 0 and k not in ("intervals", "frames")]
             if not left:
                 # An async read leaves a timer, so it comes after the wait.
                 print("quiet: pending (async script, after the wait): %s" % d.async_js(QUIET_ASYNC_JS), file=sys.stderr)
                 return ""
             if time.monotonic() - t0 >= QUIET_MS / 1000.0:
                 print("quiet: timer delays at the limit (ms): %s" % d.sync_js(QUIET_DELAYS_JS), file=sys.stderr)
-                return "not quiet after %g s: %s" % (QUIET_MS / 1000.0, ", ".join("%s %d" % kv for kv in left))
+                out = " (left out: the driver's timer of %d ms)" % DRIVER_TIMER_MS if both["all"]["timers"] != both["kept"]["timers"] else ""
+                return "not quiet after %g s: %s%s" % (QUIET_MS / 1000.0, ", ".join("%s %d" % kv for kv in left), out)
             time.sleep(QUIET_POLL_S)
 
     def step(self, toks):

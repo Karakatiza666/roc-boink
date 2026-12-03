@@ -18,7 +18,10 @@
 // moves that clock, so on such a page a task can wait on it, and `app.tasks()` is not counted
 // there: the sources that reply by themselves (real timeouts, fetches, digests) are.
 //
-//   testQuiet.pending()  the counts, by kind
+//   testQuiet.pending(opt)  the counts, by kind. Test only, for a runner whose driver arms a timer
+//                        of its own in the page (SafariDriver, scripts/safari-spec.py): with
+//                        `opt.driverDelay` (ms), one pending timer of that delay is left out
+//                        (a second one of it still counts). Without `opt`, nothing is left out.
 //   testQuiet.wait(ms)   resolves '' once all but intervals and frames are 0, else at ms of
 //                        real time (at most) 'not quiet after N s: KIND COUNT, ...'
 //   testQuiet.delays()  the delay in ms of each pending timer, for a diagnostic of a runner
@@ -85,8 +88,8 @@
       return f.apply(WebAssembly, a).finally(() => n.wasm--);
     };
   }
-  const pending = () => ({
-    timers: n.timers.size,
+  const pending = (opt) => ({
+    timers: n.timers.size - (opt?.driverDelay !== undefined && [...delays.values()].includes(opt.driverDelay) ? 1 : 0),
     intervals: n.intervals.size,
     frames: n.frames.size,
     fetches: n.fetches,
