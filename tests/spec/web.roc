@@ -55,6 +55,7 @@ import spec.React
 import spec.Scm
 import spec.Step
 import Missing
+import "quiet.js" as quiet_js : Str
 
 ## The environment of the Playwright driver, and so of the browser it starts: this program's,
 ## without DISPLAY, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, XAUTHORITY and SSH_AUTH_SOCK
@@ -78,6 +79,13 @@ main! = |raw_args| {
 		{ new: |program| Cmd.new(program).clear_envs().envs(driver_env), os_str: OsStr.from_str, spawn!: Cmd.Command.spawn_leashed!, millis: Duration.millis },
 		{ timeout: TimeoutMilliseconds(5000) },
 	)?
+	match setup!(page) {
+		Ok({}) => {}
+		Err(why) => {
+			Stderr.line!("web: ${why}") ?? {}
+			return Err(Exit(1))
+		}
+	}
 	var $failed = Bool.False
 	var $env = Bool.False
 	var $k = 0.U64
@@ -109,6 +117,47 @@ main! = |raw_args| {
 	browser.close!()?
 	if ($failed) Err(Exit(1)) else Ok({})
 }
+
+## The runner's init scripts, in every document the page loads from now on: the count of
+## what can still reply to the app (tests/spec/quiet.js, `quiet!`) and the marks guard
+## (`marks_js`). Then one protocol call of `Missing.on!` on the blank page, so a driver
+## without it fails the run at once (`Missing.check_calls!`).
+setup! = |page| {
+	Missing.init_script!(page, quiet_js)?
+	Missing.init_script!(page, marks_js)?
+	Missing.check_calls!(page)
+}
+
+## The marks guard: an init script that answers a runner mark in the DOM (an attribute
+## `data-spec-...` under `#app`, which only a runner that writes into the page makes) with an
+## app update at once, a click on the first button under `#app`, while the mark is there. A
+## runner that wrote marks between two round trips (BOINK_CONSOLIDATE LW1: an app update
+## that came then put them in the render law's live DOM) then fails `expect-law` on every
+## run, not only when an update happens to come at that time (tests/spec/specs/marks.scm).
+## `Missing.on!` writes nothing, so the guard never acts.
+marks_js : Str
+marks_js = "new MutationObserver((rs) => { if (rs.some((r) => r.attributeName?.startsWith('data-spec') && r.target.hasAttribute(r.attributeName) && r.target.closest?.('#app'))) document.querySelector('#app button')?.click() }).observe(document, { subtree: true, attributes: true })"
+
+## Wait until nothing can reply to the app (`testQuiet.wait`, tests/spec/quiet.js), at most
+## `quiet_ms`; then fail with what was pending. The checks that read what all the updates
+## so far left (the render law, the debug check's lines) run after it, so a reply on its
+## way cannot come after them. The other checks do not wait: a spec reads a state while a
+## real request is in flight on purpose (examples/search/specs/search.scm: "searching...",
+## `(host expect running 2)`), and their claims wait for the state they name.
+quiet! = |page| {
+	why = page.evaluate!("window.testQuiet ? testQuiet.wait(${quiet_ms.to_str()}) : 'the page has no quiet hook (tests/spec/quiet.js)'").map_err(Str.inspect)?
+	if (why.is_empty()) Ok({}) else Err(why)
+}
+
+## The limit of `quiet!`, in ms: the replies of a test page take at most seconds (real
+## timeouts of 0 ms, digests, fetches of serve.mjs: /slow takes 2 s); 10 s is OD1's.
+quiet_ms : U64
+quiet_ms = 10000
+
+## The limit of the mount wait (`open!`), in ms: 6 times the 5 s that a page under load
+## overran (LW1). A page that loaded with nothing pending fails at once.
+mount_ms : U64
+mount_ms = 30000
 
 ## Run one spec on a fresh page: its verdict lines, whether every step passed, and
 ## whether it changed the viewport or the media preferences (`env`). `k` numbers the
@@ -323,6 +372,7 @@ counters_js = |at| {
 ## `expect-promise` and `expect-law-fail` claimed (`window.__specClaim`).
 checkpoint! = |page, counted, cp| {
 	base = counted.map_err(|why| "the counters before the last action step: ${why}")?
+	quiet!(page)?
 	now = react_counts!(page, Read)?
 	got = page.evaluate!("(() => { const c = window.__specClaim ?? { promises: 0, law: false }; return (app.law.fails === 0 || c.law ? '' : JSON.stringify(app.law.first)) + '\\n' + app.promises.slice(c.promises).join(' | ') })()").map_err(Str.inspect)?
 	(law, promises) = match got.split_on("\n") {
@@ -385,18 +435,23 @@ app_of = |setup| {
 	}
 }
 
-## Load the app's page and wait for the mount. Until the
-## mount ends, `window.app` is the `<div id="app">` (a named element), so the
-## wait looks for `app.stats`. Then set the location the spec starts at (no
-## `popstate`: the native runner fires no `url` subscription at the start either),
+## Load the app's page and wait for the mount. The navigation ends when the page's
+## document is there (Playwright's `commit`, within the page timeout); then the page
+## waits for the state the steps need: the document loaded (`load`) and the app mounted.
+## Until the mount ends, `window.app` is the `<div id="app">` (a named element), so the
+## wait looks for `app.stats`. A page still loading (the document, the wasm's fetch and
+## compile, a timer: `testQuiet.pending`) is waited for up to `mount_ms`; one that loaded
+## with nothing pending and no app fails at once. Then set the location the spec starts at
+## (no `popstate`: the native runner fires no `url` subscription at the start either),
 ## unless it is `Err(Keep)` (a served page keeps the URL it was opened at).
 open! = |page, url, location| {
-	page.navigate!(url).map_err(Str.inspect)?
+	page.navigate_with!({ url, wait_until: Commit }).map_err(Str.inspect)?
 	replace = match location {
 		Ok(l) => "history.replaceState(null, '', ${js_str(l)}); "
 		Err(Keep) => ""
 	}
-	js = "(async () => { for (let i = 0; i < 500 && !window.app?.stats; i++) await new Promise((r) => (window.testClock?.realTimeout ?? setTimeout)(r, 10)); if (!window.app?.stats) return 'the app did not mount'; ${replace}return '' })()"
+	limit = mount_ms.to_str()
+	js = "(async () => { const q = window.testQuiet; if (!q) return 'the page has no quiet hook (tests/spec/quiet.js)'; const t0 = performance.now(); for (;;) { const loaded = document.readyState === 'complete'; if (loaded && window.app?.stats) break; const left = Object.entries(q.pending()).filter(([, v]) => v > 0).map(([k, v]) => k + ' ' + v); if (!loaded) left.unshift('the document ' + document.readyState); if (left.length === 0) return 'the app did not mount: the page loaded, and nothing is pending'; if (performance.now() - t0 >= ${limit}) return 'the app did not mount in ' + (${limit} / 1000) + ' s; pending: ' + left.join(', '); await q.pause(10) } ${replace}return '' })()"
 	why = page.evaluate!(js).map_err(Str.inspect)?
 	if (why.is_empty()) Ok({}) else Err(why)
 }
@@ -412,7 +467,7 @@ of_store = |step|
 	}
 
 ## Seed the page's store for spec `k` before its first load: a Playwright init script
-## (`Missing.call!` of `addInitScript`: roc-playwright 0.15.1 has no `add_init_script!`).
+## (`Missing.init_script!`: roc-playwright 0.15.1 has no `add_init_script!`).
 ## The script runs at each load of a page whose URL has `spec-store=K`; at the first it
 ## clears both stores, sets the setup's entries under the app's key prefix (`prefix_js`)
 ## and marks the session store, so a `reload` keeps what the app wrote. The scripts of
@@ -422,7 +477,7 @@ seed! = |page, url, items, k| {
 	n = k.to_str()
 	sets = items.map(|i| "${if (i.area == Local) "localStorage" else "sessionStorage"}.setItem(p + ${js_str(i.key)}, ${js_str(i.value)}); ")
 	source = "(() => { if (new URLSearchParams(location.search).get('spec-store') !== '${n}' || sessionStorage.getItem('spec-store') === '${n}') return; const p = ${prefix_js("location.href")}; localStorage.clear(); sessionStorage.clear(); ${Str.join_with(sets, "")}sessionStorage.setItem('spec-store', '${n}') })()"
-	Missing.call!(page, "addInitScript", "{\"source\":${js_str(source)}}")?
+	Missing.init_script!(page, source)?
 	Ok("${url}${if (url.contains("?")) "&" else "?"}spec-store=${n}")
 }
 
@@ -622,16 +677,19 @@ step! = |page, st, s|
 		# The lines and the law failure that `expect-promise` and `expect-law-fail` claimed
 		# (`window.__specClaim`, in the page, so a `reload` starts it again) are not read again.
 		ExpectLaw => {
+			quiet!(page)?
 			got = page.evaluate!("(() => { const c = window.__specClaim ?? { promises: 0, law: false }; const fresh = app.promises.slice(c.promises); return fresh.length > 0 ? 'promises: ' + fresh.join(' | ') : app.law.fails === 0 || c.law ? '' : JSON.stringify(app.law.first) })()").map_err(Str.inspect)?
 			if (got.is_empty()) Ok(st) else Err("the render law: ${got}")
 		}
 		ExpectPromise(want) => {
+			quiet!(page)?
 			got = page.evaluate!("(() => { const c = (window.__specClaim ??= { promises: 0, law: false }); const fresh = app.promises.slice(c.promises); if (fresh.length === 1 && fresh[0] === ${js_str(want)}) { c.promises = app.promises.length; return '' } return fresh.length === 0 ? 'the debug check told no new line' : fresh.length === 1 ? 'the line is ' + JSON.stringify(fresh[0]) : fresh.length + ' new lines: ' + fresh.join(' | ') })()").map_err(Str.inspect)?
 			if (got.is_empty()) Ok(st) else Err(got)
 		}
 		# The canonical HTML of the static render (`want`) and of the live DOM (`got`) at the
 		# law's first failure, cut to where they differ, widened to whole tags and text runs.
 		ExpectLawFail(want) => {
+			quiet!(page)?
 			got = page.evaluate!("(() => { const c = (window.__specClaim ??= { promises: 0, law: false }); if (app.law.fails === 0) return 'the render law holds (' + app.law.checks + ' checks)'; const w = app.law.first.want, g = app.law.first.got; let i = 0; while (i < w.length && i < g.length && w[i] === g[i]) i++; while (i > 0 && w[i - 1] !== '>') i--; let j = 0; while (j < w.length - i && j < g.length - i && w[w.length - 1 - j] === g[g.length - 1 - j]) j++; while (j > 0 && w[w.length - j] !== '<') j--; const t = 'render ' + w.slice(i, w.length - j) + ', live DOM ' + g.slice(i, g.length - j); if (t === ${js_str(want)}) { c.law = true; return '' } return 'the first failure is ' + JSON.stringify(t) })()").map_err(Str.inspect)?
 			if (got.is_empty()) Ok(st) else Err(got)
 		}

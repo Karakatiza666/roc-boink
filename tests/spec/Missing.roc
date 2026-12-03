@@ -8,35 +8,44 @@ import playwright.Playwright
 ##
 ## roc-playwright has no call that runs JavaScript on the element a selector
 ## names (Playwright's `locator.evaluate`), and page JavaScript cannot use
-## Playwright's selector engines (`role=`, `internal:label=`). So `on!` finds
-## the element with Playwright and gives it to JavaScript: it numbers every
-## element under `#app` (`data-spec-at`), reads the number of the one the
-## selector names with `attribute!` (strict: one match), takes the numbers
-## away, and runs the script on that element. The numbers are on the page
-## only between two updates, so the render law never sees them.
+## Playwright's selector engines (`role=`, `internal:label=`). So `on!` sends
+## the protocol call `evalOnSelectorAll` itself (`request!`): Playwright finds
+## the elements with its engines in the page's main world and runs the script
+## on them in the same call. Nothing is written to the page, so the render law
+## sees only what the app wrote (BOINK_CONSOLIDATE LW1: the runner's old
+## numbers on the elements were in the DOM when an app update came between
+## two round trips, and the law recorded them).
 Missing :: [].{
 
 	## Run `script`, a JavaScript function of the element that returns a
 	## string, on the one element `selector` names. Stands in for
 	## `Element.evaluate!` (Playwright `locator.evaluate`).
+	##
+	## First it waits, as Playwright's `locator.evaluate` does, until the selector
+	## matches (`wait_for!`, strict: one match, up to the page timeout, with
+	## Playwright's error text). Then `evalOnSelectorAll` runs the script, and its
+	## count check decides: when an update took the element away or added a match
+	## after the wait, `on!` fails with the count and the selector, with no retry.
+	## A script that throws gives its message.
 	on! = |page, selector, script| {
-		_ = page.evaluate!("(() => { window.__specAll = [...document.querySelectorAll('#app *')]; window.__specAll.forEach((e, i) => e.setAttribute('data-spec-at', String(i))); return '' })()")
-		at = page.find(selector).attribute!("data-spec-at")
-		untag = "window.__specAll.forEach((e) => e.removeAttribute('data-spec-at'))"
-		match at {
-			Ok(i) => page.evaluate!("(() => { const el = window.__specAll[${i}]; ${untag}; window.__specAll = null; return String((${script})(el)) })()").map_err(Str.inspect)
-			Err(e) => {
-				_ = page.evaluate!("(() => { ${untag}; window.__specAll = null; return '' })()")
-				Err(Str.inspect(e))
-			}
+		page.find(selector).wait_for!(Attached).map_err(Str.inspect)?
+		sel = json(selector)
+		run = "(els) => { if (els.length !== 1) return 'E' + els.length + ' elements match ' + ${sel} + ' (one did when the wait ended)'; try { return 'V' + String((${script})(els[0])) } catch (e) { return 'E' + (e instanceof Error ? e.message : String(e)) } }"
+		got = Missing.request!(page, page.frame_guid, "evalOnSelectorAll", "{\"selector\":${sel},\"expression\":${json(run)},\"isFunction\":true,\"arg\":{\"value\":{\"v\":\"undefined\"},\"handles\":[]}}")?
+		if got.starts_with("V") {
+			Ok(got.drop_prefix("V"))
+		} else if got.starts_with("E") {
+			Err(got.drop_prefix("E"))
+		} else {
+			Err("the Playwright call evalOnSelectorAll (the protocol of Playwright 1.64) gave no string")
 		}
 	}
 
 	## `on!` for a CSS locator: page JavaScript finds the element itself
 	## (`querySelectorAll` under `#app`, as Playwright's `#app >> css=`; one
-	## match, or the match `nth`), so the page gets no numbers. The typed
-	## checks use it: they run while animation events update the app, and
-	## numbers on the page during an update would break its render law.
+	## match, or the match `nth`), in one call of the page, with no wait for
+	## the element. The typed checks use it, as the Blitz harness's checks: the
+	## element is there or the check fails.
 	on_css! = |page, css, nth, script| {
 		k = match nth {
 			Unique => "-1"
@@ -203,6 +212,17 @@ Missing :: [].{
 
 	# ------------------------------------------------ calls of the Playwright protocol
 
+	## The raw calls of the Playwright protocol below are those of the driver
+	## roc-playwright 0.15.1 speaks, Playwright 1.64 (tools/playwright): Page
+	## `setViewportSize`, `emulateMedia`, `mouseWheel` and `mouseClick`
+	## (`call!`), and Page `addInitScript` (`init_script!`) and Frame
+	## `evalOnSelectorAll` (`on!`), whose answers `request!` reads. A driver
+	## that does not know a call, or a call whose shape changed, gives an error
+	## answer: `request!` fails with it at once, naming the call and the
+	## Playwright version, and the callers of `call!` wait in the page for the
+	## call's effect (`until!`). There is no fallback: a runner that wrote
+	## into the page would break the render law (BOINK_CONSOLIDATE LW1).
+
 	## Send one call of the Playwright protocol on the page's channel, on the
 	## driver pipe the page value carries, without reading its answer. Stands
 	## in for the Page calls roc-playwright 0.15.1 has no function for:
@@ -211,15 +231,67 @@ Missing :: [].{
 	## carries the id `call_id`, not the one roc-playwright gives its own calls,
 	## so its next read passes over it, as over an event; the caller then waits
 	## in the page for the call's effect (`until!`), which also reports a call
-	## the driver refused. The frame is roc-playwright's: a 32-bit
-	## little-endian length, then the JSON.
+	## the driver refused.
 	call! : Playwright.Page(e), Str, Str => Try({}, Str)
-	call! = |page, method, params| {
-		message = "{\"id\":${call_id.to_str()},\"guid\":${json(page.page_guid)},\"method\":${json(method)},\"params\":${params},\"metadata\":{}}".to_utf8()
+	call! = |page, method, params| Missing.send!(page, call_id, page.page_guid, method, params)
+
+	## One `evalOnSelectorAll` on the page's `html` element, which every
+	## document has: a driver without the call `on!` needs fails here, at the
+	## start of a run, naming the call.
+	check_calls! : Playwright.Page(e) => Try({}, Str)
+	check_calls! = |page| {
+		got = Missing.request!(page, page.frame_guid, "evalOnSelectorAll", "{\"selector\":\"html\",\"expression\":\"(els) => String(els.length)\",\"isFunction\":true,\"arg\":{\"value\":{\"v\":\"undefined\"},\"handles\":[]}}")?
+		if (got == "1") Ok({}) else Err("the Playwright call evalOnSelectorAll found ${got} html elements, not 1")
+	}
+
+	## Add `source` to the init scripts of the page: it runs in each document the
+	## page loads from now on, before the document's own scripts. Stands in for
+	## Playwright `page.addInitScript`; its answer is read, so the script is in
+	## place before the next navigation.
+	init_script! : Playwright.Page(e), Str => Try({}, Str)
+	init_script! = |page, source| Missing.request!(page, page.page_guid, "addInitScript", "{\"source\":${json(source)}}").map_ok(|_| {})
+
+	## Send one call to the protocol object `guid` (the page's or its main
+	## frame's) with the id `id`. The frame is roc-playwright's: a 32-bit
+	## little-endian length, then the JSON.
+	send! : Playwright.Page(e), U64, Str, Str, Str => Try({}, Str)
+	send! = |page, id, guid, method, params| {
+		message = "{\"id\":${id.to_str()},\"guid\":${json(guid)},\"method\":${json(method)},\"params\":${params},\"metadata\":{}}".to_utf8()
 		n = message.len()
 		frame = [n, n // 256, n // 65536, n // 16777216].map(|b| (b % 256).to_u8_wrap()).concat(message)
 		write! = page.context.browser.write_stdin!
 		write!(frame).map_err(Str.inspect)
+	}
+
+	## Send one call of the Playwright protocol to the object `guid` and read its
+	## answer, as roc-playwright reads its own: the messages before it (events,
+	## the answers of `call!`) are passed over, and after it the pipe is read on
+	## to the end of the message its bytes stop in, so the next read starts at a
+	## message. The answer is the string the call gave (`result.value.s`), or ""
+	## for a call that gives nothing; an error answer, or one that does not
+	## parse, fails naming the call and the Playwright version. The spec runner
+	## holds no routes (`with_routes!`), so no message passed over needs an
+	## answer.
+	request! : Playwright.Page(e), Str, Str, Str => Try(Str, Str)
+	request! = |page, guid, method, params| {
+		Missing.send!(page, request_id, guid, method, params)?
+		read_chunk! = page.context.browser.read_chunk!
+		read! = |{}| read_chunk!({}).map_err(Str.inspect)
+		var $pending = []
+		var $left = 100000.U64
+		while $left > 0 {
+			$left = $left - 1
+			{ message, rest } = message!(read!, $pending)?
+			$pending = rest
+			if id_of(message) == Ok(request_id) {
+				# Read on to a message boundary, as roc-playwright's `settle!`.
+				while !$pending.is_empty() {
+					$pending = message!(read!, $pending)?.rest
+				}
+				return answer(method, message)
+			}
+		}
+		Err("the Playwright call ${method}: no answer in 100000 messages")
 	}
 
 	## Wait, up to 2 s of real time, until the JavaScript condition `cond`
@@ -280,6 +352,58 @@ Missing :: [].{
 ## The id of the calls `Missing.call!` sends: not roc-playwright's (1000).
 call_id : U64
 call_id = 7001
+
+## The id of the calls `Missing.request!` sends, whose answers it reads: not
+## `call_id`, whose answers nobody reads.
+request_id : U64
+request_id = 7002
+
+## One message of the driver pipe: a 32-bit little-endian length, then the JSON;
+## `rest` is what was read past it.
+message! : ({} => Try(List(U8), Str)), List(U8) => Try({ message : List(U8), rest : List(U8) }, Str)
+message! = |read!, pending| {
+	var $bytes = pending
+	while $bytes.len() < 4 {
+		$bytes = $bytes.concat(read!({})?)
+	}
+	at = |i| ($bytes.get(i) ?? 0).to_u64()
+	length = at(0) + at(1) * 256 + at(2) * 65536 + at(3) * 16777216
+	while $bytes.len() < 4 + length {
+		$bytes = $bytes.concat(read!({})?)
+	}
+	Ok({ message: $bytes.take_first(4 + length).drop_first(4), rest: $bytes.drop_first(4 + length) })
+}
+
+## The id of a driver message: an answer has one, an event none.
+id_of : List(U8) -> Try(U64, [Missing])
+id_of = |message| {
+	parsed : Try({ id : Try(U64, [Missing]) }, _)
+	parsed = Json.parse(Str.from_utf8_lossy(message))
+	match parsed {
+		Ok(m) => m.id
+		Err(_) => Err(Missing)
+	}
+}
+
+## An answer of the driver: its string, or why not (`request!`).
+Answer : {
+	result : Try({ value : Try({ s : Str }, [Missing]) }, [Missing]),
+	error : Try({ error : { message : Str } }, [Missing]),
+}
+
+answer : Str, List(U8) -> Try(Str, Str)
+answer = |method, message| {
+	call = "the Playwright call ${method} (the protocol of Playwright 1.64, which roc-playwright 0.15.1 speaks)"
+	text = Str.from_utf8_lossy(message)
+	parsed : Try(Answer, _)
+	parsed = Json.parse(text)
+	match parsed {
+		Ok({ error: Ok(e), .. }) => Err("${call} failed: ${e.error.message}")
+		Ok({ result: Ok({ value: Ok(v) }), .. }) => Ok(v.s)
+		Ok(_) => Ok("")
+		Err(_) => Err("${call} gave an answer that does not parse: ${text}")
+	}
+}
 
 ## A JavaScript string literal.
 json : Str -> Str

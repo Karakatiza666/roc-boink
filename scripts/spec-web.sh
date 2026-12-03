@@ -30,6 +30,10 @@
 # server: the report never read, the law never failing) and a runner mutant (the `expect-react`
 # checkpoint that does not read past what they claimed), each killed by a spec of
 # examples/promises/specs.
+# The runner's waits and its element calls (BOINK_SPECS 6.1, LW1) have two runner mutants: `on!`
+# as it was, numbering the elements under #app, killed by tests/spec/specs/marks.scm (the marks
+# guard updates the app while the numbers are on), and `expect-law` without the quiet-wait,
+# killed by tests/spec/specs/quiet.scm.
 #
 # Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant | --mutants [K/N] |
 #        --serve-dir DIR SPEC... | --apps SPEC...].
@@ -38,7 +42,7 @@
 # counter spec first (zig build spec-web-mutants); with K/N only the mutants whose number is K
 # modulo N (zig build spec-web-mutants-1 to -7, ci steps of the same names: `1/7` to `7/7`), so
 # each step stays well under the 600 s cap of a ci job (all 19 mutants took 421 s after SP5a,
-# SP5j and SP5d made them 29, SP5e 38, SP5f 43, RT1b 45, SP5g 48, JF2 54, TC4 55, XS1 76, SA1 82, 96 with the form fields of XS1; BOINK_SPECS 6.12). With no flag, the specs
+# SP5j and SP5d made them 29, SP5e 38, SP5f 43, RT1b 45, SP5g 48, JF2 54, TC4 55, XS1 76, SA1 82, 96 with the form fields of XS1, 98 with LW1; BOINK_SPECS 6.12). With no flag, the specs
 # and every mutant.
 # --serve-dir DIR runs SPEC...
 # (default: the spec list below) against the apps another build put in DIR (build/NAME:
@@ -88,7 +92,7 @@ mkdir -p "$TMPDIR"
 # The specs of one runner call at most; each call has `timeout 300`.
 chunk=${CHUNK:-25}
 [[ $chunk =~ ^[1-9][0-9]*$ ]] || { echo "spec-web: CHUNK takes a number of specs, got '$chunk'" >&2; exit 2; }
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/parity/specs/*.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
@@ -340,7 +344,7 @@ mutant() {
 	for d in packages/*/; do ln -s "$root/$d" "$m/packages/$(basename "$d")"; done
 	rm "$m/packages/spec"
 	cp -r packages/spec "$m/packages/spec"
-	cp tests/spec/web.roc tests/spec/Missing.roc "$m/tests/spec/"
+	cp tests/spec/web.roc tests/spec/Missing.roc tests/spec/quiet.js "$m/tests/spec/"
 	python3 -I - "$m/$file" "$old" "$new" <<-'PY' || exit 1
 		import sys
 		p, old, new = sys.argv[1:]
@@ -387,6 +391,38 @@ run_mutant() {
 	echo "spec-web: mutant ($what) killed: $({ grep -m1 -E '^(fail|error) ' "$work/out/$name.mutant-$key" || tail -1 "$work/out/$name.mutant-$key"; } | sed 's/ # .*//')"
 }
 if [ $mutant = 1 ]; then
+	# LW1: Missing.on! now (one protocol call, nothing written into the page), and as it was.
+	on_now=$(cat <<'EOF'
+	on! = |page, selector, script| {
+		page.find(selector).wait_for!(Attached).map_err(Str.inspect)?
+		sel = json(selector)
+		run = "(els) => { if (els.length !== 1) return 'E' + els.length + ' elements match ' + ${sel} + ' (one did when the wait ended)'; try { return 'V' + String((${script})(els[0])) } catch (e) { return 'E' + (e instanceof Error ? e.message : String(e)) } }"
+		got = Missing.request!(page, page.frame_guid, "evalOnSelectorAll", "{\"selector\":${sel},\"expression\":${json(run)},\"isFunction\":true,\"arg\":{\"value\":{\"v\":\"undefined\"},\"handles\":[]}}")?
+		if got.starts_with("V") {
+			Ok(got.drop_prefix("V"))
+		} else if got.starts_with("E") {
+			Err(got.drop_prefix("E"))
+		} else {
+			Err("the Playwright call evalOnSelectorAll (the protocol of Playwright 1.64) gave no string")
+		}
+	}
+EOF
+)
+	on_was=$(cat <<'EOF'
+	on! = |page, selector, script| {
+		_ = page.evaluate!("(() => { window.__specAll = [...document.querySelectorAll('#app *')]; window.__specAll.forEach((e, i) => e.setAttribute('data-spec-at', String(i))); return '' })()")
+		at = page.find(selector).attribute!("data-spec-at")
+		untag = "window.__specAll.forEach((e) => e.removeAttribute('data-spec-at'))"
+		match at {
+			Ok(i) => page.evaluate!("(() => { const el = window.__specAll[${i}]; ${untag}; window.__specAll = null; return String((${script})(el)) })()").map_err(Str.inspect)
+			Err(e) => {
+				_ = page.evaluate!("(() => { ${untag}; window.__specAll = null; return '' })()")
+				Err(Str.inspect(e))
+			}
+		}
+	}
+EOF
+)
 	runner_mutants() {
 		# No `#app` scope in the locators: the counter's `css "div"` also matches `<div id="app">`.
 		mutant 'no #app scope' tests/spec/web.roc 'Css(s) => "#app >> css=${s}"' 'Css(s) => "css=${s}"' "${specs[0]}" scope
@@ -401,9 +437,17 @@ if [ $mutant = 1 ]; then
 		# The web refusal of HTTP stubs gone from Step.refusal: the fetch spec is no longer refused
 		# as its golden says (the runner opens its page, which this gate does not build or serve).
 		mutant 'no web refusal of HTTP stubs' packages/spec/Step.roc '(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")' '' examples/fetch/specs/fetch.scm refusal
-		# SP3e: the Playwright calls that roc-playwright has no function for send nothing, so the
-		# viewport stays and the `size` step's wait fails.
-		mutant 'the Playwright calls of Missing.roc send nothing' tests/spec/Missing.roc 'write!(frame).map_err(Str.inspect)' 'Ok({})' tests/parity/specs/frame_tween.scm calls
+		# SP3e: the Playwright calls that roc-playwright has no function for, and whose answers
+		# nobody reads (`call!`), send nothing, so the viewport stays and the `size` step's wait
+		# fails.
+		mutant 'the Playwright calls of Missing.roc send nothing' tests/spec/Missing.roc 'call! = |page, method, params| Missing.send!(page, call_id, page.page_guid, method, params)' 'call! = |_page, _method, _params| Ok({})' tests/parity/specs/frame_tween.scm calls
+		# LW1: `on!` as it was, numbering every element under #app (`data-spec-at`) for a second
+		# round trip: the marks guard (web.roc `marks_js`) clicks "+" while the numbers are on,
+		# as an app update between two round trips, and marks.scm's `expect-law` fails.
+		mutant 'on! numbers the elements' tests/spec/Missing.roc "$on_now" "$on_was" tests/spec/specs/marks.scm on-numbers
+		# LW1: `expect-law` without the quiet-wait reads the law while #slow's request is out:
+		# quiet.scm's next step sees its task still running.
+		mutant 'expect-law does not wait for quiet' tests/spec/web.roc $'ExpectLaw => {\n\t\t\tquiet!(page)?\n' $'ExpectLaw => {\n' tests/spec/specs/quiet.scm law-no-quiet
 		# DP0: the served-page checks, each killed by the failing spec kept for it: the header step
 		# that ignores the value, the hydration step that reads only app.hydration (not the server
 		# nodes), the lacks step that passes whatever the body holds.

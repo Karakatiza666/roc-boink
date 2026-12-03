@@ -5,6 +5,7 @@
 // may only fall: release-ops has the read and write sets of the template (5.11), so it
 // skips holes that read no written field. Prints the hole calls of both, summed.
 // Usage: node boink-ops-diff.mjs <release url> <release-ops url>. Prints one line per app.
+import { fileURLToPath } from 'node:url';
 import { browserEnv } from './browser-env.mjs';
 
 // ES modules ignore NODE_PATH: the script gets the Playwright module path from the environment.
@@ -30,54 +31,13 @@ const snap = (page) => page.evaluate(() => {
 });
 const calls = (page) => page.evaluate(() => app.stats.calls);
 
-// What can still reply to the app (test only: an init script of this page, never in
-// runtime.js). runtime.js starts its replies with setTimeout (timers, debounces, `Await`
-// sleeps), fetch (HTTP; the reply comes after the body, read with `arrayBuffer`),
-// crypto.subtle.digest, setInterval (`every`) and requestAnimationFrame (`on_frame`); a task
-// that waits on none of these (a join, a WebSocket) is in `app.tasks()`. A reply applies in
-// the task or the microtasks where its source settles, so once all are 0 none is to come.
-const pending = () => {
-  const n = { timers: new Set(), intervals: new Set(), frames: new Set(), fetches: 0, digests: 0 };
-  const [st, ct, si, ci, raf, caf, fetch0, digest0] = [setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, fetch, SubtleCrypto.prototype.digest];
-  window.setTimeout = (f, ms, ...a) => {
-    const id = st((...b) => { n.timers.delete(id); if (typeof f === 'function') f(...b); }, ms, ...a);
-    n.timers.add(id);
-    return id;
-  };
-  window.clearTimeout = (id) => (n.timers.delete(id), ct(id));
-  window.setInterval = (...a) => { const id = si(...a); n.intervals.add(id); return id; };
-  window.clearInterval = (id) => (n.intervals.delete(id), ci(id));
-  window.requestAnimationFrame = (f) => {
-    const id = raf((t) => { n.frames.delete(id); f(t); });
-    n.frames.add(id);
-    return id;
-  };
-  window.cancelAnimationFrame = (id) => (n.frames.delete(id), caf(id));
-  window.fetch = (...a) => {
-    n.fetches++;
-    return fetch0(...a).then((r) => {
-      const body = r.arrayBuffer;
-      r.arrayBuffer = () => body.call(r).finally(() => n.fetches--);
-      return r;
-    }, (e) => { n.fetches--; throw e; });
-  };
-  SubtleCrypto.prototype.digest = function (...a) {
-    n.digests++;
-    return digest0.apply(this, a).finally(() => n.digests--);
-  };
-  window.__pending = () => ({
-    timers: n.timers.size, intervals: n.intervals.size, frames: n.frames.size, fetches: n.fetches, digests: n.digests,
-    tasks: typeof app === 'undefined' ? 0 : app.tasks(),
-  });
-};
-// Wait until nothing can reply (`pending`), at most 10 s; then throw with what was pending.
+// What can still reply to the app, and the wait until nothing can: tests/spec/quiet.js, an
+// init script of the test page (test only, never in runtime.js), as in the web spec runner.
+const quietJs = fileURLToPath(new URL('../tests/spec/quiet.js', import.meta.url));
+// Wait until nothing can reply (`testQuiet.wait`), at most 10 s; then throw with what was pending.
 const quiet = async (page) => {
-  try {
-    await page.waitForFunction(() => Object.values(window.__pending()).every((v) => v === 0), null, { timeout: 10000, polling: 5 });
-  } catch {
-    const left = Object.entries(await page.evaluate(() => window.__pending())).filter(([, v]) => v > 0);
-    throw new Error(`not quiet after 10 s: ${left.map(([k, v]) => `${k} ${v}`).join(', ')}`);
-  }
+  const why = await page.evaluate(() => testQuiet.wait(10000));
+  if (why) throw new Error(why);
 };
 
 // Each step is a function of a page; it runs on both pages, then they are compared.
@@ -135,7 +95,7 @@ for (const [name, [ready, steps]] of Object.entries(apps).filter(([n]) => only.l
   const pages = [];
   for (const base of [relUrl, opsUrl]) {
     const page = await browser.newPage();
-    await page.addInitScript(pending);
+    await page.addInitScript({ path: quietJs });
     page.on('pageerror', (e) => console.log(`${name}: page error: ${e.message}`));
     await page.goto(`${base}/${name}/`);
     await page.waitForSelector(ready);

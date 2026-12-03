@@ -1,0 +1,6 @@
+test "LW1 marks: the runner writes nothing into the page"
+ok 1 focus role button "-"
+ok 2 expect-focused role button "-"
+ok 3 expect-law
+ok 4 expect-text css "div" "+0-"
+passed 4 of 4

@@ -1,0 +1,7 @@
+test "LW1 quiet: expect-law waits for the replies on their way"
+ok 1 click css "#slow"
+ok 2 expect-law
+ok 3 host "expect" "running" "0"
+ok 4 expect-text css "#status" "done"
+ok 5 expect-text css "#quote" "[\"late\"]"
+passed 5 of 5
