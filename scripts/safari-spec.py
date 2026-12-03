@@ -197,9 +197,7 @@ class Runner:
         d = self.d
         # The diagnostic (stderr): what is pending as a sync script, as an async one (the
         # driver's own timer shows there), and the delays of the timers.
-        for name, read in (("sync", d.sync_js), ("async", d.async_js)):
-            js = QUIET_READ_JS if name == "sync" else QUIET_ASYNC_JS
-            print("quiet: pending (%s script): %s" % (name, read(js)), file=sys.stderr)
+        print("quiet: pending (sync script): %s" % d.sync_js(QUIET_READ_JS), file=sys.stderr)
         print("quiet: timer delays (ms): %s" % d.sync_js(QUIET_DELAYS_JS), file=sys.stderr)
         t0 = time.monotonic()
         while True:
@@ -208,6 +206,8 @@ class Runner:
                 return "the page has no quiet hook (tests/spec/quiet.js)"
             left = [(k, v) for k, v in json.loads(raw).items() if v > 0 and k not in ("intervals", "frames")]
             if not left:
+                # An async read leaves a timer, so it comes after the wait.
+                print("quiet: pending (async script, after the wait): %s" % d.async_js(QUIET_ASYNC_JS), file=sys.stderr)
                 return ""
             if time.monotonic() - t0 >= QUIET_MS / 1000.0:
                 print("quiet: timer delays at the limit (ms): %s" % d.sync_js(QUIET_DELAYS_JS), file=sys.stderr)
