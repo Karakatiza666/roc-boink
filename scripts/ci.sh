@@ -124,7 +124,13 @@
 #                      (its window checks only with DISPLAY)
 #   blitz-host         scripts/blitz.sh host: the patched Blitz sources and the cargo build
 #                      of the Rust host (with the Zig engine), so the test parts start warm (a
-#                      cold host build takes about 2 min 12 s; CI2)
+#                      cold host build takes about 2 min 12 s, CI2, and 188 s with a 5.4 GiB
+#                      peak, ET1). It also runs when a step that uses the host is wanted without
+#                      it (blitz-test-*, spec-blitz-*, spec-blitz-mutants-*, the window steps:
+#                      --only spec-blitz-2 runs blitz-host, then spec-blitz-2), so the build is a
+#                      job of its own and never part of the step's 600 s (SB1); when it fails,
+#                      those steps fail without a run. Always a heavy slot, also with
+#                      JOB_TIER=medium. Only --skip blitz-host leaves the build to each step
 #   blitz-test-1       scripts/blitz.sh test in three parts (one step took 514 s, and up to
 #   blitz-test-2       680 s with a host rebuild, against the 600 s cap of a job; CI1, CI2):
 #   blitz-test-3       part 1 runs the sub-commands unit fiberpf scripted net real,
@@ -146,9 +152,10 @@
 #                      with --boink-run, task scripts in real mode) against the local servers of
 #                      tests/dvui/net/servers.py, plain and TLS, no external network (needs
 #                      python3 and openssl; skipped without cargo)
-#   spec-blitz-1       zig build spec-blitz-1 and -2, the two parts of zig build spec-blitz
-#   spec-blitz-2       (scripts/spec-driver.sh blitz --no-mutant 1/2, 2/2: every other spec
-#                      each; the specs in one step took 466 s at load 8 to 9, SP5k): the .scm
+#   spec-blitz-1       zig build spec-blitz-1 to -3, the three parts of zig build spec-blitz
+#   spec-blitz-2       (scripts/spec-driver.sh blitz --no-mutant 1/3 to 3/3: the specs of
+#   spec-blitz-3       every third app each; the specs in one step took 466 s at load 8 to 9,
+#                      SP5k, and one of two parts 576 s at load 14 to 16, SB1): the .scm
 #                      specs on the Blitz spec driver (the
 #                      Blitz harness on the spec host, cargo feature `spec`; scripts/spec-driver.sh,
 #                      docs/BOINK_SPECS.md 6.2): verdict lines equal the goldens. Since SP4c
@@ -223,7 +230,8 @@
 # Environment: JOB_TIER (unset by default): heavy or medium runs each step through
 # scripts/job.sh in a slot of that tier (heavy: .tmp/heavy.lock, 16G; medium: one of two
 # slots, 6G), so the caller takes no lock around ci.sh (it would wait on itself); the tier
-# sets the memory cap and CI_MEM is ignored. Use medium only for steps measured as medium
+# sets the memory cap and CI_MEM is ignored. A step of HEAVY_STEPS (blitz-host) takes a heavy
+# slot (16G) also with JOB_TIER=medium. Use medium only for steps measured as medium
 # (scripts/job.sh, its table); CI_PEAK=1 adds --peak, so each step's log ends with its
 # memory.peak. CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 600, the most
 # one job may take on this machine: a larger value is clamped to 600 with a note; a step
@@ -275,7 +283,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps.
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
 ONLY=${ONLY/,blitz-cross,/,$CROSS_STEPS,}
@@ -320,8 +328,19 @@ capped() {
 	run_capped "$@"
 }
 
+# HEAVY_STEPS: the steps whose peak is over the 4 GB of a medium job (blitz-host: a cold cargo
+# build of the Blitz host, 5.4 GiB). With JOB_TIER=medium they take a heavy slot; every other
+# step keeps the tier of the run.
+HEAVY_STEPS=" blitz-host "
+
 # run_capped NAME CMD...: capped, also when NAME is not wanted (a step that a wanted step needs).
+# A step of HEAVY_STEPS runs in a heavy slot (16G) when the run has a JOB_TIER (the assignments
+# before a function call hold for that call only); without JOB_TIER, as every other step.
 run_capped() {
+	if [ -n "$TIER" ] && [ "$TIER" != heavy ] && [ "${HEAVY_STEPS#* $1 }" != "$HEAVY_STEPS" ]; then
+		TIER=heavy MEM=16G run_capped "$@"
+		return
+	fi
 	name=$1
 	shift
 	t0=$(now)
@@ -634,21 +653,43 @@ fi
 capped dvui-release-smoke "${Z[@]}" dvui-release-smoke -Ddvui
 # The Blitz platform's host is Rust: cargo on PATH or in ~/.cargo/bin (rustup's default).
 if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
-	# The host first, in its own step: every sub-command below builds it when it is stale,
-	# and a cold build (about 2 min 12 s) would eat a test part's 600 s.
-	capped blitz-host env ROC="$ROC" scripts/blitz.sh host
-	blitz_part blitz-test-1 unit fiberpf scripted net real
-	blitz_part blitz-test-2 ui sets
-	blitz_part blitz-test-3 dev
-	capped spec-blitz-1 "${Z[@]}" spec-blitz-1
-	capped spec-blitz-2 "${Z[@]}" spec-blitz-2
-	capped spec-blitz-mutants-1 "${Z[@]}" spec-blitz-mutants-1
-	capped spec-blitz-mutants-2 "${Z[@]}" spec-blitz-mutants-2
-	window_step blitz-window window
-	window_step blitz-windows windows
-	window_step blitz-dev-window dev --window
-	window_step blitz-a11y a11y
-	window_step blitz-wayland wayland
+	# The host first, a job of its own (heavy, HEAVY_STEPS): every step of HOST_STEPS builds it
+	# when it is stale, and a cold build (188 s, 5.4 GiB) inside a part's job took the part
+	# to its 600 s cap under load (SB1). So a run of those steps without the step blitz-host
+	# (`--only spec-blitz-2`) runs it too, and after a failed host build they fail without a
+	# run. Only `--skip blitz-host` leaves the build to each step.
+	HOST_STEPS="blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland"
+	host_needed() {
+		wanted blitz-host && return 0
+		[ -z "$SKIP" ] || [ "${SKIP#*,blitz-host,}" = "$SKIP" ] || return 1
+		for s in $HOST_STEPS; do
+			wanted "$s" && return 0
+		done
+		return 1
+	}
+	HOST_FAILED=0
+	if host_needed; then
+		run_capped blitz-host env ROC="$ROC" scripts/blitz.sh host
+		[ "$code" -eq 0 ] || HOST_FAILED=1
+	fi
+	# host_ok NAME: false after a failed blitz-host, with a fail line for NAME when it is wanted
+	# (its run would build the host in its own job).
+	host_ok() {
+		[ $HOST_FAILED -eq 0 ] && return 0
+		wanted "$1" && record "$1" fail 0 "not run: blitz-host failed (log .tmp/ci/blitz-host.log)"
+		return 1
+	}
+	host_ok blitz-test-1 && blitz_part blitz-test-1 unit fiberpf scripted net real
+	host_ok blitz-test-2 && blitz_part blitz-test-2 ui sets
+	host_ok blitz-test-3 && blitz_part blitz-test-3 dev
+	for s in spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2; do
+		host_ok "$s" && capped "$s" "${Z[@]}" "$s"
+	done
+	host_ok blitz-window && window_step blitz-window window
+	host_ok blitz-windows && window_step blitz-windows windows
+	host_ok blitz-dev-window && window_step blitz-dev-window dev --window
+	host_ok blitz-a11y && window_step blitz-a11y a11y
+	host_ok blitz-wayland && window_step blitz-wayland wayland
 	cross_step blitz-cross-windows x86_64-pc-windows-gnullvm
 	cross_step blitz-cross-macos-arm64 aarch64-apple-darwin
 	cross_step blitz-cross-macos-x64 x86_64-apple-darwin
@@ -666,6 +707,7 @@ else
 	skip blitz-test-3 "no cargo (rustup installs it)"
 	skip spec-blitz-1 "no cargo (rustup installs it)"
 	skip spec-blitz-2 "no cargo (rustup installs it)"
+	skip spec-blitz-3 "no cargo (rustup installs it)"
 	skip spec-blitz-mutants-1 "no cargo (rustup installs it)"
 	skip spec-blitz-mutants-2 "no cargo (rustup installs it)"
 	skip blitz-window "no cargo (rustup installs it)"

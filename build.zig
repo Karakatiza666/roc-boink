@@ -20,7 +20,7 @@
 //!   zig build spec-web, spec-web-mutants-1 to -7  the specs on the web runner and its mutants (scripts/spec-web.sh)
 //!   zig build spec-web-apps  the example specs of serve.mjs pages that spec-web does not list, on the apps of web-apps
 //!   zig build spec-blitz, spec-dvui    the specs on the Blitz and DVUI spec drivers (scripts/spec-driver.sh)
-//!   zig build spec-blitz-1, -2    spec-blitz's specs in two parts, one CI step each
+//!   zig build spec-blitz-1 to -3    spec-blitz's specs in three parts, one CI step each
 //!   zig build spec-blitz-mutants-1, -2    the Blitz spec driver's mutants, in two parts
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
@@ -377,16 +377,17 @@ pub fn build(b: *std.Build) void {
         // verdict lines equal each spec's golden, and a counter without +1 fails. The mutants
         // are their own steps, as spec-web's (the whole run took 530 to 544 s under load after
         // SP5a): spec-blitz-mutants runs them all, spec-blitz-mutants-1 and -2 every other one.
-        // The specs in two parts too (466 s alone at load 8 to 9 after SP5b, SP5k): spec-blitz
-        // runs them all, spec-blitz-1 and -2 every other spec (`--no-mutant 1/2`, `2/2`).
-        for ([_][]const u8{ "", "1", "2" }) |part| {
+        // The specs in parts too: spec-blitz runs them all, spec-blitz-1 to -3 the specs of every third app
+        // (`--no-mutant 1/3` to `3/3`). Two parts since SP5k (466 s in one job at load 8 to 9),
+        // three since SB1 (one of the two took 576 s at load 14 to 16).
+        for ([_][]const u8{ "", "1", "2", "3" }) |part| {
             const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "blitz", roc, b.graph.zig_exe, "--no-mutant" });
-            if (part.len > 0) run.addArg(b.fmt("{s}/2", .{part}));
+            if (part.len > 0) run.addArg(b.fmt("{s}/3", .{part}));
             run.has_side_effects = true;
             if (part.len == 0) {
                 b.step("spec-blitz", "Run the specs on the Blitz spec driver (the Blitz harness) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
             } else {
-                b.step(b.fmt("spec-blitz-{s}", .{part}), b.fmt("Run part {s} of the specs on the Blitz spec driver (scripts/spec-driver.sh blitz --no-mutant {s}/2)", .{ part, part })).dependOn(&run.step);
+                b.step(b.fmt("spec-blitz-{s}", .{part}), b.fmt("Run part {s} of the specs on the Blitz spec driver (scripts/spec-driver.sh blitz --no-mutant {s}/3)", .{ part, part })).dependOn(&run.step);
             }
         }
         for ([_][]const u8{ "", "1", "2" }) |part| {

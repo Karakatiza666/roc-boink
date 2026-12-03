@@ -36,11 +36,12 @@
 # Usage: scripts/spec-driver.sh blitz ROC ZIG [--no-mutant [K/N] | --mutants [K/N]]
 #        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant [K/N] | --mutants [K/N]]
 # --no-mutant runs the specs only; --mutants runs the mutants only (on the step lines of the
-# specs, no spec run). With K/N (a part), only the specs or mutants whose number is K modulo N
-# (numbered from 1 in their order: the specs in the order of `specs` below, the mutants in the
-# order they are killed): zig build spec-blitz runs the specs, spec-blitz-1 and -2 every
-# other spec (`--no-mutant 1/2`, `2/2`; the specs alone took 466 s at load 8 to 9 after SP5b,
-# SP5k), spec-blitz-mutants-1 and -2 every other mutant (`--mutants 1/2`, `2/2`; with the
+# specs, no spec run). With K/N (a part), only the specs of the apps, or the mutants, whose
+# number is K modulo N (numbered from 1 in their order: the apps in the order the specs below
+# name them, the mutants in the order they are killed): zig build spec-blitz runs the specs,
+# spec-blitz-1 to -3 the specs of every third app (`--no-mutant 1/3` to `3/3`; the specs
+# alone took 466 s at load 8 to 9 after SP5b, SP5k, and one of two parts 576 s at load 14 to
+# 16, SB1), spec-blitz-mutants-1 and -2 every other mutant (`--mutants 1/2`, `2/2`; with the
 # specs 530 to 544 s under load after SP5a), so each ci step stays well under the 600 s cap of
 # a job (docs/BOINK_SPECS.md 6.12). With neither flag, both (the DVUI drivers).
 # blitz: the spec host comes from `scripts/blitz.sh spec-host` (cargo feature `spec`).
@@ -89,7 +90,7 @@ in_part() { [ -z "$part" ] || [ $((($1 - 1) % ${part#*/})) = $((${part%/*} - 1))
 cd "$root" || exit 2
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
-# Each part its own work files (parts 1/2 and 2/2 may run at the same time in one tree).
+# Each part its own work files (the parts of one N may run at the same time in one tree).
 work=$root/.tmp/spec-$host
 [ $only_mutants = 1 ] && work=$work-mutants
 work=$work${part:+-${part%/*}of${part#*/}}
@@ -101,13 +102,27 @@ if [ -n "${SPECS:-}" ]; then
 	read -r -a specs <<<"$SPECS"
 	mutant=0 only_mutants=0
 fi
-# --no-mutant K/N: the specs whose number is K modulo N. Every other spec, not halves of the
-# list: the costly ones (the tests/dvui/sched seed sweeps, the tests/blitz specs built at
-# --opt speed) are in runs of one directory, so each part gets about half of them.
+# --no-mutant K/N: the specs of every Nth app. The apps are numbered from 1 in the order the
+# specs name them first (a spec's first `(app "PATH")` with no host word; a spec without one
+# counts as an app of its own), and a part takes the specs whose app's number is K modulo N.
+# So the specs of one app run in one part, which builds that app once: with every Nth spec,
+# an app of many specs (the parity apps, tests/blitz/m3/forms.roc) was built in every part,
+# and three parts built 112 apps where two built 95 (SB1). Not halves of the list: the
+# costly ones (the tests/dvui/sched seed sweeps, the tests/blitz specs built at --opt speed)
+# are in runs of one directory, one app each, so each part gets about 1/N of them. The
+# number only splits the work: a spec whose app the driver takes from another form still runs
+# in exactly one part.
 nspecs=${#specs[@]}
 if [ -n "$part" ] && [ $only_mutants = 0 ]; then
 	picked=()
-	for i in "${!specs[@]}"; do in_part $((i + 1)) && picked+=("${specs[$i]}"); done
+	declare -A app_no=()
+	napps=0
+	for s in "${specs[@]}"; do
+		k=$(grep -o -m1 '(app "[^"]*")' "$s" | head -1)
+		k=${k:-$s}
+		[ -n "${app_no[$k]:-}" ] || { napps=$((napps + 1)); app_no[$k]=$napps; }
+		in_part "${app_no[$k]}" && picked+=("$s")
+	done
 	specs=("${picked[@]}")
 fi
 

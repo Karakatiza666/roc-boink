@@ -55,7 +55,7 @@ SPEC_GLOBS = {
 GATE_DIRS = {
     "native": ["build/spec-native"],
     "web": [".tmp/spec-web", ".tmp/spec-web-apps"],
-    "blitz": [".tmp/spec-blitz", ".tmp/spec-blitz-1of2", ".tmp/spec-blitz-2of2"],
+    "blitz": [".tmp/spec-blitz", ".tmp/spec-blitz-1of3", ".tmp/spec-blitz-2of3", ".tmp/spec-blitz-3of3"],
     "dvui": [".tmp/spec-dvui"],
     "dvui-walk": [".tmp/spec-dvui-walk"],
 }
@@ -746,9 +746,9 @@ def cmd_run(argv):
         else:
             want = [s for s in specs if s in all_specs([runner])] if specs else all_specs([runner])
             step = {"blitz": ["spec-blitz"], "dvui": ["spec-dvui"], "dvui-walk": ["spec-dvui-walk", "-Ddvui"]}[runner]
-            # SPECS also leaves the mutants out. The Blitz host's whole list in two jobs (a job
-            # has 600 s at most; spec-blitz-1 and -2 split it the same way).
-            parts = [want[0::2], want[1::2]] if runner == "blitz" and len(want) > 20 else [want]
+            # SPECS also leaves the mutants out. The Blitz host's whole list in three jobs (a job
+            # has 600 s at most; spec-blitz-1 to -3 split it the same way).
+            parts = [want[0::3], want[1::3], want[2::3]] if runner == "blitz" and len(want) > 20 else [want]
             rc = 0
             n = 0
             for part in parts:
