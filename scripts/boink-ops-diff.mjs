@@ -11,13 +11,11 @@ import { browserEnv } from './browser-env.mjs';
 const { chromium } = await import(process.env.BOINK_PLAYWRIGHT);
 
 const [relUrl, opsUrl] = process.argv.slice(2);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Each pass sets `app.stats.ops` and `app.stats.write` to its own counts (runtime.js `apply`).
 // A step can run several passes (the replies of its effects), and their order is a race: in
-// stress, `slow` replies after 30 ms from its click and `fx`'s debounce and `nap` after 20 ms
-// from theirs, so a page that takes over 10 ms between the clicks gets them in another order.
-// So the counters are the step's totals: `count` adds each pass to `__step`, `snap` reads and
-// clears it. The DOM after the step does not depend on the order.
+// stress, `slow` replies 30 ms after its click, `fx`'s HTTP and digest when they are done and
+// its debounce after 20 ms. So the counters are the step's totals: `count` adds each pass to
+// `__step`, `snap` reads and clears it. The DOM after the step does not depend on that order.
 const count = (page) => page.evaluate(() => {
   window.__step = { ops: app.stats.ops, write: app.stats.write };
   for (const k of ['ops', 'write']) {
@@ -31,6 +29,56 @@ const snap = (page) => page.evaluate(() => {
   return JSON.stringify([document.body.innerHTML, s.ops, s.write]);
 });
 const calls = (page) => page.evaluate(() => app.stats.calls);
+
+// What can still reply to the app (test only: an init script of this page, never in
+// runtime.js). runtime.js starts its replies with setTimeout (timers, debounces, `Await`
+// sleeps), fetch (HTTP; the reply comes after the body, read with `arrayBuffer`),
+// crypto.subtle.digest, setInterval (`every`) and requestAnimationFrame (`on_frame`); a task
+// that waits on none of these (a join, a WebSocket) is in `app.tasks()`. A reply applies in
+// the task or the microtasks where its source settles, so once all are 0 none is to come.
+const pending = () => {
+  const n = { timers: new Set(), intervals: new Set(), frames: new Set(), fetches: 0, digests: 0 };
+  const [st, ct, si, ci, raf, caf, fetch0, digest0] = [setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, fetch, SubtleCrypto.prototype.digest];
+  window.setTimeout = (f, ms, ...a) => {
+    const id = st((...b) => { n.timers.delete(id); if (typeof f === 'function') f(...b); }, ms, ...a);
+    n.timers.add(id);
+    return id;
+  };
+  window.clearTimeout = (id) => (n.timers.delete(id), ct(id));
+  window.setInterval = (...a) => { const id = si(...a); n.intervals.add(id); return id; };
+  window.clearInterval = (id) => (n.intervals.delete(id), ci(id));
+  window.requestAnimationFrame = (f) => {
+    const id = raf((t) => { n.frames.delete(id); f(t); });
+    n.frames.add(id);
+    return id;
+  };
+  window.cancelAnimationFrame = (id) => (n.frames.delete(id), caf(id));
+  window.fetch = (...a) => {
+    n.fetches++;
+    return fetch0(...a).then((r) => {
+      const body = r.arrayBuffer;
+      r.arrayBuffer = () => body.call(r).finally(() => n.fetches--);
+      return r;
+    }, (e) => { n.fetches--; throw e; });
+  };
+  SubtleCrypto.prototype.digest = function (...a) {
+    n.digests++;
+    return digest0.apply(this, a).finally(() => n.digests--);
+  };
+  window.__pending = () => ({
+    timers: n.timers.size, intervals: n.intervals.size, frames: n.frames.size, fetches: n.fetches, digests: n.digests,
+    tasks: typeof app === 'undefined' ? 0 : app.tasks(),
+  });
+};
+// Wait until nothing can reply (`pending`), at most 10 s; then throw with what was pending.
+const quiet = async (page) => {
+  try {
+    await page.waitForFunction(() => Object.values(window.__pending()).every((v) => v === 0), null, { timeout: 10000, polling: 5 });
+  } catch {
+    const left = Object.entries(await page.evaluate(() => window.__pending())).filter(([, v]) => v > 0);
+    throw new Error(`not quiet after 10 s: ${left.map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  }
+};
 
 // Each step is a function of a page; it runs on both pages, then they are compared.
 const click = (sel, k = 0) => (p) => p.evaluate(([s, k]) => document.querySelectorAll(s)[k].click(), [sel, k]);
@@ -67,8 +115,12 @@ const apps = {
   stress: ['#add', [
     ...fuzz(300),
     // Effects and a task, then all their replies, in one step: a snapshot between the
-    // clicks could see a reply on one page and not yet on the other.
-    async (p) => { for (const c of ['slow', 'fx', 'nap']) await click(`li .${c}`, 0)(p); await sleep(400); },
+    // clicks could see a reply on one page and not yet on the other. The clicks are in one
+    // JS task, so no reply comes between them: `fx`'s debounce (+7) makes n odd, the item's
+    // `switch` swaps its branch and cancels the `nap` task of the old branch (R6). A page that
+    // took over 20 ms between the `fx` and `nap` clicks (BOINK_CONSOLIDATE OD1) clicked `nap`
+    // in the new branch, whose +3 applied: another n, and one more pass.
+    (p) => p.evaluate(() => { for (const c of ['slow', 'fx', 'nap']) document.querySelector(`li .${c}`).click(); }),
     click('#clear'),
   ]],
 };
@@ -83,6 +135,7 @@ for (const [name, [ready, steps]] of Object.entries(apps).filter(([n]) => only.l
   const pages = [];
   for (const base of [relUrl, opsUrl]) {
     const page = await browser.newPage();
+    await page.addInitScript(pending);
     page.on('pageerror', (e) => console.log(`${name}: page error: ${e.message}`));
     await page.goto(`${base}/${name}/`);
     await page.waitForSelector(ready);
@@ -92,7 +145,16 @@ for (const [name, [ready, steps]] of Object.entries(apps).filter(([n]) => only.l
   let fail = (await snap(pages[0])) !== (await snap(pages[1])) ? 'at load' : null;
   const sum = [0, 0];
   for (let k = 0; k < steps.length && !fail; k++) {
-    for (const p of pages) await steps[k](p);
+    // After its actions, each page waits until none of the step's replies is to come.
+    try {
+      for (const [i, p] of pages.entries()) {
+        await steps[k](p);
+        await quiet(p).catch((e) => { throw new Error(`${['release', 'release-ops'][i]} ${e.message}`); });
+      }
+    } catch (e) {
+      fail = `after step ${k + 1}: ${e.message}`;
+      break;
+    }
     const [a, b] = [await snap(pages[0]), await snap(pages[1])];
     const [ca, cb] = [await calls(pages[0]), await calls(pages[1])];
     sum[0] += ca;
