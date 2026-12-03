@@ -18,8 +18,9 @@
 #   apps               zig build web-apps: every app to wasm; when it passes, the e2e-web
 #                      parts run with -Dprebuilt-apps and do not build them again (each
 #                      rebuild of the up-to-date apps took about 190 s of a part's time).
-#                      It also runs when a part is wanted without it (--only e2e-web-2 runs
-#                      apps, then e2e-web-2), so the build is a job of its own; only
+#                      It also runs when a part or spec-web-apps is wanted without it (--only
+#                      e2e-web-2 runs apps, then e2e-web-2), so the build is a job of its own;
+#                      after a failed build spec-web-apps fails without a run (SPW2); only
 #                      --skip apps leaves the build to each part
 #   test-roc           zig build test-roc, test-native, test-node: three parts of zig build
 #   test-native        test (CI4: all of it went past the 600 s cap under load): roc expects;
@@ -67,8 +68,10 @@
 #                      machine); no Playwright: skip)
 #   spec-web-apps      zig build spec-web-apps (scripts/spec-web.sh --apps: every
 #                      examples/*/specs/*.scm of a serve.mjs page that spec-web does not list,
-#                      on the apps of zig build web-apps, at most 25 specs to a runner call;
-#                      no Playwright: skip)
+#                      on the apps of zig build web-apps and the runner of spec-web-build, at
+#                      most 25 specs to a runner call; it builds neither: the steps apps and
+#                      spec-web-build run first, and it fails at once when one is missing or
+#                      stale, SPW2; no Playwright: skip)
 #   e2e-deploy         zig build e2e-deploy     (scripts/e2e-deploy.sh: scripts/ssr.sh and spa.sh check,
 #                      then examples/ssr and examples/spa built and served per flavor by their
 #                      basic-webserver servers and
@@ -556,21 +559,23 @@ capped glue env ROC="$ROC" scripts/glue.sh --check
 # The apps once (a rebuild of up-to-date apps takes about 190 s); when this run built them,
 # the e2e-web parts skip that build (-Dprebuilt-apps). A wanted part needs them, so a run of
 # parts without the step apps (`--only e2e-web-2`) runs it too, a job of its own before them:
-# a part that built the apps in its own job reached the 600 s cap under load (ET1). Only
-# `--skip apps` leaves the build to each part.
+# a part that built the apps in its own job reached the 600 s cap under load (ET1). spec-web-apps
+# runs on them too, and fails without a run after a failed build (SPW2). Only `--skip apps`
+# leaves the build to each step.
 apps_needed() {
 	wanted apps && return 0
 	[ -x tools/playwright/node_modules/.bin/playwright ] || return 1
 	[ -z "$SKIP" ] || [ "${SKIP#*,apps,}" = "$SKIP" ] || return 1
-	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do
+	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-apps; do
 		wanted "$s" && return 0
 	done
 	return 1
 }
 APPS_BUILT=()
+APPS_FAILED=0
 if apps_needed; then
 	run_capped apps "${Z[@]}" web-apps
-	[ "$code" -eq 0 ] && APPS_BUILT=(-Dprebuilt-apps)
+	if [ "$code" -eq 0 ]; then APPS_BUILT=(-Dprebuilt-apps); else APPS_FAILED=1; fi
 fi
 capped test-roc "${Z[@]}" test-roc
 capped test-native "${Z[@]}" test-native
@@ -625,13 +630,13 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	# What the web specs open, first, a job of its own: spec-web built its apps in its own job
 	# and reached the 600 s cap under load before a spec ran (SPW1). So a run of spec-web or a
 	# spec-web-mutants part without the step spec-web-build (`--only spec-web`) runs it too, and
-	# after a failed build they fail without a run. Only `--skip spec-web-build` leaves the build
-	# to each step.
+	# after a failed build they fail without a run. spec-web-apps takes its runner (SPW2). Only
+	# `--skip spec-web-build` leaves the build to each step.
 	SPEC_WEB_STEPS="spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7"
 	spec_web_build_needed() {
 		wanted spec-web-build && return 0
 		[ -z "$SKIP" ] || [ "${SKIP#*,spec-web-build,}" = "$SKIP" ] || return 1
-		for s in $SPEC_WEB_STEPS; do
+		for s in $SPEC_WEB_STEPS spec-web-apps; do
 			wanted "$s" && return 0
 		done
 		return 1
@@ -650,7 +655,17 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 		fi
 		capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "${SPEC_WEB_BUILT[@]}" "$s"
 	done
-	for s in spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2; do
+	# spec-web-apps: the apps of the step apps and the runner of spec-web-build (SPW2).
+	if ! wanted spec-web-apps; then
+		:
+	elif [ $APPS_FAILED -ne 0 ]; then
+		record spec-web-apps fail 0 "not run: apps failed (log .tmp/ci/apps.log)"
+	elif [ $SPEC_WEB_FAILED -ne 0 ]; then
+		record spec-web-apps fail 0 "not run: spec-web-build failed (log .tmp/ci/spec-web-build.log)"
+	else
+		capped spec-web-apps "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "${APPS_BUILT[@]}" "${SPEC_WEB_BUILT[@]}" spec-web-apps
+	fi
+	for s in e2e-deploy e2e-templates-1 e2e-templates-2; do
 		wanted "$s" && capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "$s"
 	done
 	wanted l3-sets && capped l3-sets "${ported[@]}" 3 auto "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@

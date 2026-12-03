@@ -30,7 +30,7 @@
 //!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; the macOS template apps on it (tests/macos/)
 //!   zig build macos-linux-spec  the specs of examples/macos/*/specs on it (scripts/spec-macos.sh)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
-//! -Dprebuilt-apps (the e2e-web-N parts skip the apps build: ci.sh's step apps ran),
+//! -Dprebuilt-apps (the e2e-web-N parts and spec-web-apps skip the apps build: ci.sh's step apps ran),
 //! -Dprebuilt-spec-web (spec-web and the spec-web-mutants parts skip spec-web-build: ci.sh's step ran),
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
 //! -De2e-web-port=<port>, -Dversion=<v>, -Drelease-url=<url> and -Drelease-out=<dir> (zig build release),
@@ -47,10 +47,10 @@ pub fn build(b: *std.Build) void {
     const e2e_web_port = b.option([]const u8, "e2e-web-port", "Port of the Boink dev server for the browser tests and zig build bench") orelse "8788";
     // ci.sh builds the apps in its step `apps` once; its later steps pass this, as a rebuild
     // of the up-to-date apps takes about 190 s (every roc build runs again; CI4, CI5).
-    const prebuilt_apps = b.option(bool, "prebuilt-apps", "The e2e-web-N parts do not build the apps first (zig build web-apps ran)") orelse false;
+    const prebuilt_apps = b.option(bool, "prebuilt-apps", "The e2e-web-N parts and spec-web-apps do not build the apps first (zig build web-apps ran)") orelse false;
     // ci.sh builds what the web specs open in its step spec-web-build, a job of its own; its
     // spec-web steps pass this and only run (SPW1).
-    const prebuilt_spec_web = b.option(bool, "prebuilt-spec-web", "spec-web and spec-web-mutants-N do not run spec-web-build first (it ran; they fail when its build is missing or stale)") orelse false;
+    const prebuilt_spec_web = b.option(bool, "prebuilt-spec-web", "spec-web, spec-web-mutants-N and spec-web-apps do not run spec-web-build first (it ran; they fail when its build is missing or stale)") orelse false;
     const boink_release = b.option(bool, "boink-release", "Build the Boink examples without the render law check (no static render)") orelse false;
     const boink_flavor: []const u8 = if (boink_release) "release" else "";
 
@@ -181,20 +181,30 @@ pub fn build(b: *std.Build) void {
     // Boink examples: examples/*.roc and examples/<name>/app.roc.
     const web_apps_step = b.step("web-apps", "Build the Boink examples to wasm (build/<opt>/)");
     const boink_out = b.fmt("build/{s}", .{opt});
+    // The stamp of the apps (scripts/build-stamp.sh and the flavor), so that a run on them can
+    // tell they are the tree's (spec-web-apps, SPW2): taken and its old file removed before the
+    // first app is built, and put in place (build/<opt>/web-apps.stamp) after the last.
+    const stamp_begin = b.addSystemCommand(&.{ "sh", "-c", "rm -f \"$1/web-apps.stamp\" && mkdir -p \"$1\" && { scripts/build-stamp.sh \"$2\" \"$3\" && echo \"flavor $4\"; } > \"$1/web-apps.stamp.new\"", "stamp", boink_out, roc, opt, if (boink_release) "release" else "check" });
+    stamp_begin.has_side_effects = true;
+    const stamp_end = b.addSystemCommand(&.{ "mv", b.fmt("{s}/web-apps.stamp.new", .{boink_out}), b.fmt("{s}/web-apps.stamp", .{boink_out}) });
+    stamp_end.has_side_effects = true;
+    web_apps_step.dependOn(&stamp_end.step);
     for (rocFiles(b, "examples")) |name| {
         const stem = name[0 .. name.len - ".roc".len];
-        _ = addApp(b, web_apps_step, host_step, roc, opt, b.fmt("examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ boink_out, stem }), boink_flavor);
+        const build_app = addApp(b, &stamp_end.step, host_step, roc, opt, b.fmt("examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ boink_out, stem }), boink_flavor);
+        build_app.step.dependOn(&stamp_begin.step);
     }
     for (subDirs(b, "examples")) |app| {
         const wasm_out = b.fmt("{s}/{s}.wasm", .{ boink_out, app });
-        const build_app = addApp(b, web_apps_step, host_step, roc, opt, b.fmt("examples/{s}/app.roc", .{app}), wasm_out, boink_flavor);
+        const build_app = addApp(b, &stamp_end.step, host_step, roc, opt, b.fmt("examples/{s}/app.roc", .{app}), wasm_out, boink_flavor);
+        build_app.step.dependOn(&stamp_begin.step);
         // A page with the marker <!--ssr--> gets the static render of its app (hydration, docs 11.7).
         const page = b.root.root_dir.handle.readFileAlloc(b.graph.io, b.fmt("examples/{s}/www/index.html", .{app}), b.allocator, .limited(1 << 20)) catch continue;
         if (std.mem.indexOf(u8, page, "<!--ssr-->") == null) continue;
         const prerender = b.addSystemCommand(&.{ "node", "scripts/prerender.mjs", wasm_out, b.fmt("{s}/{s}.html", .{ boink_out, app }) });
         prerender.has_side_effects = true;
         prerender.step.dependOn(&build_app.step);
-        web_apps_step.dependOn(&prerender.step);
+        stamp_end.step.dependOn(&prerender.step);
     }
 
     // Tests: roc expects of the platforms and packages, native runs, the node harness of keep.
@@ -369,11 +379,14 @@ pub fn build(b: *std.Build) void {
             }
         }
         // The example specs of serve.mjs pages that spec-web does not list (scripts/spec-web.sh
-        // --apps, docs/BOINK_SPECS.md 6.12), on the apps of web-apps in build/<opt>: the script
-        // builds no app.
+        // --apps, docs/BOINK_SPECS.md 6.12), on the apps of web-apps in build/<opt> and the runner
+        // of spec-web-build: the script builds neither, and fails when one is missing or stale.
+        // Both first unless -Dprebuilt-apps and -Dprebuilt-spec-web (ci.sh's steps apps and
+        // spec-web-build ran; SPW2).
         const apps = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--apps" });
         apps.has_side_effects = true;
-        apps.step.dependOn(web_apps_step);
+        if (!prebuilt_apps) apps.step.dependOn(web_apps_step);
+        if (!prebuilt_spec_web) apps.step.dependOn(&build_run.step);
         b.step("spec-web-apps", "Run the example specs of serve.mjs pages that spec-web does not list on the web runner, on the apps of web-apps").dependOn(&apps.step);
     }
     {

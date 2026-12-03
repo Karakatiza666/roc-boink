@@ -53,22 +53,25 @@
 # counter spec first (zig build spec-web-mutants); with K/N only the mutants whose number is K
 # modulo N (zig build spec-web-mutants-1 to -7, ci steps of the same names: `1/7` to `7/7`), so
 # each step stays well under the 600 s cap of a ci job (all 19 mutants took 421 s after SP5a,
-# SP5j and SP5d made them 29, SP5e 38, SP5f 43, RT1b 45, SP5g 48, JF2 54, TC4 55, XS1 76, SA1 82, 96 with the form fields of XS1, 110 with LW1's two; BOINK_SPECS 6.12). With no flag, the specs
-# and every mutant.
+# SP5j and SP5d made them 29, and they grew with each row since; the total today is the last
+# line of a run, `spec-web: R of the T mutants run (part K/N)`; BOINK_SPECS 6.12). With no flag,
+# the specs and every mutant.
 # --serve-dir DIR runs SPEC...
 # (default: the spec list below) against the apps another build put in DIR (build/NAME:
 # build/boink-OPT, build/l3-sets-OPT), served by serve.mjs as they are: no app is built here,
 # and no mutant or served-page spec runs; the goldens are the same (BOINK_SPECS 6.11). --apps
 # runs SPEC... (default: every examples/*/specs/*.scm of a serve.mjs page that the two lists
-# below do not hold) against the apps of `zig build web-apps` in build/OPT, which it does not
-# rebuild (zig build spec-web-apps, ci step spec-web-apps; BOINK_SPECS 6.12); no mutant.
+# below do not hold) against the apps of `zig build web-apps` in build/OPT, on the runner of
+# --build (zig build spec-web-apps, ci step spec-web-apps; BOINK_SPECS 6.12); no mutant. It
+# builds neither: it fails at once when web-apps's stamp (build/OPT/web-apps.stamp) or the
+# build's is missing or not the tree's (SPW2).
 # Every mode runs its specs at most CHUNK (default 25) to a runner call, each call `timeout
 # 300`, and prints its elapsed seconds. The server takes the first free port from <port>
 # where its own process listens (a run beside this one may probe the same port). Work files:
 # .tmp/spec-web/ (.tmp/spec-web-mutants/ with --mutants, .tmp/spec-web-mutants-KofN/ with
 # K/N, so two parts can run at the same time on one build: none writes a file another reads;
-# .tmp/spec-web-NAME/ with --serve-dir, .tmp/spec-web-apps/ with --apps, each of which builds
-# its own runner; .tmp/spec-web-build/ with --build, one at a time in a tree).
+# .tmp/spec-web-NAME/ with --serve-dir, which builds its own runner, .tmp/spec-web-apps/ with
+# --apps; .tmp/spec-web-build/ with --build, one at a time in a tree).
 # BLESS=1 writes the goldens from the web lines (scripts/spec-verdict.sh), with no mutant.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -148,7 +151,7 @@ build_outs=()
 # runner: `--base` is the server's URL, which an app spec opens `/NAME/` on too.
 if [ $apps = 1 ]; then
 	work=$root/.tmp/spec-web-apps
-	site=$root runner=$work/out/web.bin
+	site=$root
 	if [ $# -gt 0 ]; then
 		specs=("$@")
 	else
@@ -188,38 +191,29 @@ else
 	export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 fi
 
-# stamp: what the build of --build is made from: the roc version, OPT, and one hash of the
-# content of the files that its apps, the web host, boink and the runner are built from, and of
-# this script and the parity mutants' list, which say what it builds (git's list of the tree:
-# tracked and new files, not ignored ones; the .boink copies of the template apps are outputs).
-stamp() {
-	local inputs=(build.zig examples hostlib packages platforms/web tests/parity tests/spec zig/boink scripts/spec-web.sh scripts/spec-parity-mutants.txt scripts/roc-build-app.sh scripts/prerender.mjs)
-	echo "roc $("$roc" version 2>&1 | head -1)"
-	echo "opt $opt"
-	{
-		if [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$root" ]; then
-			git ls-files -co --exclude-standard -z -- "${inputs[@]}"
-		else
-			# A copy of the tree with no git of its own (scripts/nightly-compat.sh): every file but build outputs.
-			find "${inputs[@]}" \( -name .boink -o -name targets -o -name node_modules \) -prune -o -type f -print0
-		fi
-	} | grep -zv '/\.boink/' | sort -z | xargs -0 -r sha1sum 2>/dev/null | sha1sum | sed 's/ .*//; s/^/inputs /'
+# stamp: what the build of --build is made from (scripts/build-stamp.sh: the roc version, OPT and
+# one hash of the files of the apps, the web host and boink), with the runner's and the specs'
+# files, this script and the parity mutants' list, which say what it builds.
+stamp() { scripts/build-stamp.sh "$roc" "$opt" tests/parity tests/spec scripts/spec-web.sh scripts/spec-parity-mutants.txt; }
+
+# check_stamp FILE WHAT NOW HOW: the stamp FILE of the build WHAT is NOW, the stamp of the tree;
+# else the run fails here, with HOW to build it. It never builds.
+check_stamp() {
+	[ -f "$1" ] || { echo "spec-web: no $2, or it did not finish: $4" >&2; exit 1; }
+	if [ "$3" != "$(cat "$1")" ]; then
+		echo "spec-web: the $2 is stale: the tree changed since it was built ($4)" >&2
+		sed 's/^/spec-web:   built from: /' "$1" >&2
+		sed 's/^/spec-web:   the tree:   /' <<<"$3" >&2
+		exit 1
+	fi
 }
 
 # need_build: the build of --build is there, finished (its stamp is written last) and made from
 # this tree as it is now; else the run fails here. It never builds: a ci job of the specs runs
 # specs only (spec-web-build is its own job before them).
 need_build() {
-	local now f
-	[ -f "$prebuilt/stamp" ] ||
-		{ echo "spec-web: no build in .tmp/spec-web-build, or it did not finish: zig build spec-web-build (zig build spec-web and spec-web-mutants-N build it first without -Dprebuilt-spec-web)" >&2; exit 1; }
-	now=$(stamp)
-	if [ "$now" != "$(cat "$prebuilt/stamp")" ]; then
-		echo "spec-web: the build in .tmp/spec-web-build is stale: the tree changed since it was built (zig build spec-web-build)" >&2
-		sed 's/^/spec-web:   built from: /' "$prebuilt/stamp" >&2
-		sed 's/^/spec-web:   the tree:   /' <<<"$now" >&2
-		exit 1
-	fi
+	local f
+	check_stamp "$prebuilt/stamp" "build in .tmp/spec-web-build" "$(stamp)" "zig build spec-web-build; zig build spec-web, spec-web-mutants-N and spec-web-apps build it first without -Dprebuilt-spec-web"
 	for f in web.bin apps "site/build/$opt/hydrate.wasm" "site/build/$opt/hydrate.html"; do
 		[ -s "$prebuilt/$f" ] || { echo "spec-web: the build in .tmp/spec-web-build has no $f: zig build spec-web-build" >&2; exit 1; }
 	done
@@ -266,7 +260,12 @@ need_app() {
 # so it needs no app. With --serve-dir the apps are the other build's, which must have them; with
 # --apps they are zig build web-apps's in build/OPT, a page spec's too (build/OPT/NAME.wasm). The
 # runs of the two lists take them from the build of --build.
+# --apps builds nothing either (SPW2): the apps are zig build web-apps's, whose stamp
+# (build/OPT/web-apps.stamp, scripts/build-stamp.sh, written last) must be the tree's, and the
+# runner is the one of --build.
 if [ $apps = 1 ]; then
+	check_stamp "build/$opt/web-apps.stamp" "web-apps build in build/$opt" "$(scripts/build-stamp.sh "$roc" "$opt"; echo "flavor check")" "zig build web-apps, ci step apps; zig build spec-web-apps builds it first without -Dprebuilt-apps"
+	need_build
 	for s in "${specs[@]}"; do
 		[ -f "${s%.scm}.web.verdict" ] || [ -n "$(app_of "$s")" ] || [ -f "build/$opt/$(example_of "$s").wasm" ] ||
 			{ echo "spec-web: build/$opt has no $(example_of "$s").wasm (for $s; zig build web-apps makes it)" >&2; exit 1; }
@@ -347,7 +346,7 @@ if [ $build = 0 ]; then
 	fi
 	# The specs on one runner, CHUNK at most to a call (each `timeout 300`), the lines of the calls
 	# one after the other in out/web.
-	# --serve-dir and --apps: their own runner (the runs of the two lists take the build's).
+	# --serve-dir: its own runner (the other runs take the build's).
 	[ "$runner" = "$prebuilt/web.bin" ] || web_build tests/spec "$work/out/web" || { echo "spec-web: the web runner did not build" >&2; exit 1; }
 	: >"$work/out/web"
 	: >"$work/out/web.err"
