@@ -4984,4 +4984,5 @@ Tests: `tests/parity/specs/select.scm` on `tests/parity/select/app.roc` (web and
 verdict), `tests/blitz/select/mount.scm` (the mount orders, the JFP probe's select; Blitz only
 until 4a's JF1 web half); blitz-tests `select_element` (15) and blitz-dom `select::tests`; the
 select of the `keys` check of blitz-a11y; the host's `select::tests` (placement); host mutants
-and Blitz mutants of 0065.
+and Blitz mutants of 0065. The release host library grows by 115,176 B (dist, no debug info:
+55,093,792 to 55,208,968 B).
