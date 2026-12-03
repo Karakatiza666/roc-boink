@@ -234,6 +234,42 @@ fn acts(w: &[String]) -> bool {
     !check && !matches!(cmd, "mark-node" | "mark" | "delta" | "labels" | "screenshot" | "dump" | "stub-http" | "stub-http-reject" | "answer-port")
 }
 
+/// The `:NAME` options of a step line after its positional words, in any order, each at most
+/// once: a name in `valued` takes the next word as its value, a name in `flags` stands alone
+/// (`press`'s `:code "CODE"`, `:composing`, `:altgraph`; row KE0). For any step with options.
+struct Opts(Vec<(String, Option<String>)>);
+
+impl Opts {
+    fn parse(words: &[String], valued: &[&str], flags: &[&str]) -> Result<Opts, String> {
+        let mut out: Vec<(String, Option<String>)> = Vec::new();
+        let mut it = words.iter();
+        while let Some(name) = it.next() {
+            if out.iter().any(|(n, _)| n == name) {
+                return Err(format!("{name} is given twice"));
+            }
+            if valued.contains(&name.as_str()) {
+                let v = it.next().filter(|v| !v.starts_with(':')).ok_or_else(|| format!("{name} needs a value"))?;
+                out.push((name.clone(), Some(v.clone())));
+            } else if flags.contains(&name.as_str()) {
+                out.push((name.clone(), None));
+            } else {
+                return Err(format!("unknown option {name}"));
+            }
+        }
+        Ok(Opts(out))
+    }
+
+    /// The value of a valued option that was given.
+    fn value(&self, name: &str) -> Option<&str> {
+        self.0.iter().find(|(n, _)| n == name).and_then(|(_, v)| v.as_deref())
+    }
+
+    /// A flag option was given.
+    fn flag(&self, name: &str) -> bool {
+        self.0.iter().any(|(n, _)| n == name)
+    }
+}
+
 /// A quoted string token (`Emit.quote`).
 fn quote(s: &str) -> String {
     let e = s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t").replace('\r', "\\r");
@@ -661,18 +697,27 @@ impl Spec {
                 ui::run(k, vec![Pending::Dispatch { event: event.clone(), block, handler, data: data.clone(), answers: None, at: None }], &mut self.r.log);
                 self.r.settle();
             }
+            // `press LOC|focused "CHORD" [:code "CODE"] [:composing] [:altgraph]` (row KE0): the key
+            // text as written, `:code` the physical key, `is_composing` and `ALT_GRAPH`.
             "press" => {
-                let chord = if w.get(1).map(String::as_str) == Some("focused") {
-                    w.get(2).cloned()
+                let (chord, more) = if w.get(1).map(String::as_str) == Some("focused") {
+                    (w.get(2).cloned(), w.get(3..).unwrap_or_default())
                 } else {
                     let (l, rest) = loc(1)?;
                     let n = self.actionable(&l)?;
                     self.focus(n)?;
-                    rest.first().cloned()
+                    (rest.first().cloned(), rest.get(1..).unwrap_or_default())
                 };
-                let chord = chord.ok_or("usage: press LOC|focused \"KEY\"")?;
-                let (key, code, mods) = parse_key(&chord).ok_or_else(|| format!("not a key: {chord}"))?;
-                self.r.key(key, code, mods);
+                let chord = chord.ok_or("usage: press LOC|focused \"KEY\" [:code \"CODE\"] [:composing] [:altgraph]")?;
+                let opts = Opts::parse(more, &[":code"], &[":composing", ":altgraph"])?;
+                let (key, mut code, mut mods) = parse_key(&chord).ok_or_else(|| format!("not a key: {chord}"))?;
+                if let Some(c) = opts.value(":code") {
+                    code = Code::from_str(c).map_err(|_| format!("not a key code: {c}"))?;
+                }
+                if opts.flag(":altgraph") {
+                    mods |= Modifiers::ALT_GRAPH;
+                }
+                self.r.key_of(key, code, mods, opts.flag(":composing"));
             }
             "focus" => {
                 let (l, _) = loc(1)?;

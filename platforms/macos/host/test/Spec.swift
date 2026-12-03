@@ -658,7 +658,8 @@ extension StepRun {
     static func chordWord(_ chord: String) -> String? {
         var rest = Substring(chord)
         var held: Set<String> = []
-        let prefixes = [("Control+", "ctrl"), ("Alt+", "option"), ("Shift+", "shift"), ("Meta+", "cmd")]
+        // `Primary+` is the platform's shortcut key (row KE0): Command, as `Meta+`.
+        let prefixes = [("Control+", "ctrl"), ("Alt+", "option"), ("Shift+", "shift"), ("Meta+", "cmd"), ("Primary+", "cmd")]
         scan: while true {
             for (prefix, word) in prefixes where rest.hasPrefix(prefix) && rest.count > prefix.count {
                 held.insert(word)

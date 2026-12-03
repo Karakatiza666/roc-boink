@@ -28,4 +28,13 @@
     (check (role checkbox :name "Agree"))
     (expect-checked (role checkbox :name "Agree") true)
     (expect-text (test-id "agree-clicks") "clicks 1")
+    ; Row KE0: `Primary+` is Control on these runners off Apple; `:code` is the physical key
+    ; (`z` on the AZERTY place of US `w`), with the key text as written (`S` with no Shift,
+    ; as under Caps Lock; on the web a synthetic event, Primary as Control).
+    (press (role button :name "Add") "Primary+k")
+    (expect-text (test-id "keys") "k KeyK ctrl")
+    (press (role button :name "Add") "z" :code "KeyW")
+    (expect-text (test-id "keys") "z KeyW")
+    (press (role button :name "Add") "Primary+S" :code "KeyS")
+    (expect-text (test-id "keys") "S KeyS ctrl")
     (expect-law)))

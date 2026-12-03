@@ -19,6 +19,7 @@
     (select-option (label "Colour") "red")
     (press "Enter")
     (press (text "Hi" :nth 0) "Control+Alt+Shift+Meta+ArrowLeft")
+    (press "Primary+S" :code "KeyS" :composing :altgraph)
     (focus (label "Name"))
     (blur (label "Name"))
     (submit (role form :name "Sign up"))

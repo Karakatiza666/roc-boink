@@ -83,6 +83,26 @@ Missing :: [].{
 	## A `pointerup` at the middle of the element, as `pointer_down!`.
 	pointer_up! = |page, selector| Missing.ok!(page, selector, "(el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); return '' }")
 
+	## A key press with the options of row KE0 (`:code`, `:composing`, `:altgraph`): a
+	## synthetic `keydown`, then a `keyup`, with the key text exactly as written (no Shift
+	## for an upper-case letter), at the element (it takes the focus first, as Playwright's
+	## `locator.press`) or, with no selector, at the focused element. `init` is the
+	## JavaScript `KeyboardEventInit` without the modifiers; `mods` holds `primary`,
+	## `ctrl`, `alt`, `shift`, `meta` as booleans. `primary` is `metaKey` on an Apple
+	## platform (`navigator.platform`, MDN's test for the shortcut key), else `ctrlKey`.
+	## A synthetic key event has no default action. Stands in for Playwright's
+	## `locator.dispatchEvent('keydown', init)`, which roc-playwright 0.15.1 has not.
+	key! = |page, selector, init, mods| {
+		fire = "(el) => { const m = ${mods}; const apple = /^(Mac|iPhone|iPad|iPod)/i.test(navigator.platform); const at = { ...${init}, ctrlKey: m.ctrl || (m.primary && !apple), metaKey: m.meta || (m.primary && apple), shiftKey: m.shift, altKey: m.alt, bubbles: true, cancelable: true, composed: true }; el.dispatchEvent(new KeyboardEvent('keydown', at)); el.dispatchEvent(new KeyboardEvent('keyup', at)); return '' }"
+		match selector {
+			Ok(sel) => Missing.ok!(page, sel, "(el) => { el.focus(); return (${fire})(el) }")
+			Err(Focused) => {
+				why = page.evaluate!("(() => (${fire})(document.activeElement ?? document.body))()").map_err(Str.inspect)?
+				if (why.is_empty()) Ok({}) else Err(why)
+			}
+		}
+	}
+
 	## A drop of files on the element (the `drop` step): `files` is a JavaScript array of
 	## `[name, type, text]`. The element gets `dragenter`, `dragover` and `drop` at its
 	## middle, each a `DragEvent` whose `DataTransfer` holds the files as `File`s. A

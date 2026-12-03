@@ -22,11 +22,12 @@ import "specs/fields.scm" as fields_spec : Str
 # the native runner (the expect below) and on the web runner (scripts/spec-web.sh),
 # with equal verdict lines. specs/fields.scm: the steps of the Blitz spec driver (6.2),
 # on the Blitz runner too (scripts/spec-driver.sh); its checkbox counts its `click`
-# events, so a `check` that only sets `checked` fails it.
-Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : Str, sent : Str, downs : U64, ups : U64, taps : U64, doubles : U64, agrees : U64, picked : Str, drops : U64 }
+# events, so a `check` that only sets `checked` fails it, and `keys` shows the last
+# keydown of the document (`Primary+` and `:code` of `press`, row KE0).
+Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : Str, sent : Str, downs : U64, ups : U64, taps : U64, doubles : U64, agrees : U64, picked : Str, drops : U64, keys : Str }
 
 start : Model
-start = { clicks: 0, name: "", ticks: 0, at: 0, path: "", size: "", sent: "", downs: 0, ups: 0, taps: 0, doubles: 0, agrees: 0, picked: "", drops: 0 }
+start = { clicks: 0, name: "", ticks: 0, at: 0, path: "", size: "", sent: "", downs: 0, ups: 0, taps: 0, doubles: 0, agrees: 0, picked: "", drops: 0, keys: "" }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| start
@@ -65,13 +66,22 @@ view =
 			el("div", [attr("data-testid", "agree-clicks")], [text_of(|m| "clicks ${m.agrees.to_str()}")]),
 			el("input", [attr("type", "file"), attr("aria-label", "Pick"), on_file(|info, m| { ..m, picked: info.name }), on("drop", |_, m| { ..m, drops: m.drops + 1 })], []),
 			el("div", [attr("data-testid", "picked")], [text_of(|m| "picked ${m.picked}, drops ${m.drops.to_str()}")]),
+			el("div", [attr("data-testid", "keys")], [text_of(|m| m.keys)]),
 			el("span", [attr("id", "tick-label")], [text("Ticks")]),
 			el("output", [attr("aria-labelledby", "tick-label")], [text_of(|m| "${m.ticks.to_str()} at ${m.at.to_str()}")]),
 			el("p", [attr("class", "path")], [text_of(|m| "at ${m.path}")]),
 			every(100, |t, m| { ..m, ticks: m.ticks + 1, at: t }),
 			on_url_change(|u, m| { ..m, path: u }),
+			Html.on_key_down(|e, m| { ..m, keys: key_text(e) }),
 		],
 	)
+
+# The last keydown of the document: "KEY CODE", then each modifier that is down.
+key_text : Html.KeyEvent -> Str
+key_text = |e| {
+	mods = [(e.ctrl, " ctrl"), (e.shift, " shift"), (e.alt, " alt"), (e.meta, " meta")].keep_if(|(held, _)| held).map(|(_, w)| w)
+	"${e.key} ${e.code}${Str.join_with(mods, "")}"
+}
 
 # The specs on the test host: `roc test tests/spec/spec_page.roc`. A failing spec
 # prints its verdict lines.

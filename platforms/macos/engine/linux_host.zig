@@ -1191,7 +1191,7 @@ fn send(s: *Sink, h: u32, event: []const u8, data: []const u8) Bad!void {
 }
 
 /// The wire word of a spec chord (`Control+Alt+Shift+Meta+KEY`, the canonical key syntax of
-/// packages/spec): the modifiers `ctrl`, `option`, `shift`, `cmd` in that order, each with a
+/// packages/spec; `Primary+` is Command, as `Meta+`): the modifiers `ctrl`, `option`, `shift`, `cmd` in that order, each with a
 /// `+`, then the key of `Mac.Key` (docs/BOINK_SCHEMA.md 21.2). Null: not a key of `Mac.Key`.
 fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
     const eq = std.mem.eql;
@@ -1213,6 +1213,10 @@ fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
         } else if (std.mem.startsWith(u8, rest, "Meta+") and rest.len > 5) {
             meta = true;
             rest = rest[5..];
+        } else if (std.mem.startsWith(u8, rest, "Primary+") and rest.len > 8) {
+            // The platform's shortcut key (row KE0): Command on macOS.
+            meta = true;
+            rest = rest[8..];
         } else break;
     }
     const names = [_][2][]const u8{

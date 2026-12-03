@@ -24,7 +24,10 @@ Step := [
 	Check(Loc),
 	Uncheck(Loc),
 	SelectOption(Loc, Str),
-	Press({ target : [Focused, At(Loc)], chord : Chord }),
+	## A key press. `code` is the physical key (`:code`; "" derives it from the key);
+	## `composing` and `altgraph` mark a key of an IME composition and a held AltGraph
+	## (row KE0; docs/BOINK_SPECS.md 3.1).
+	Press({ target : [Focused, At(Loc)], chord : Chord, code : Str, composing : Bool, altgraph : Bool }),
 	Focus(Loc),
 	Blur(Loc),
 	Submit(Loc),
@@ -149,8 +152,10 @@ Step := [
 	## selector of the app's vocabulary.
 	By : [Role({ role : Str, name : Str }), Label(Str), Text(Str), TestId(Str), Css(Str)]
 
-	## A key with its modifiers, from `"Control+Shift+a"`.
-	Chord : { ctrl : Bool, alt : Bool, shift : Bool, meta : Bool, key : Str }
+	## A key with its modifiers, from `"Control+Shift+a"`. `primary` is `Primary+`, the
+	## platform's shortcut key: Control on the native, web and Blitz runners off Apple, Command
+	## on the macOS runner; `ctrl` and `meta` are the physical Control and Meta keys.
+	Chord : { ctrl : Bool, alt : Bool, shift : Bool, meta : Bool, primary : Bool, key : Str }
 
 	## The runners (docs/BOINK_SPECS.md 1). `Dvui` is the DVUI spec driver on the
 	## engine, `DvuiWalk` the same driver on the DVUI walk (DVUI's testing
@@ -576,6 +581,8 @@ Step := [
 			(Dvui, s) | (DvuiWalk, s) if Step.css_check(s) => Ok("DVUI has no CSS animations or computed style; the walk's animation checks are host lines (expect tween, expect transitions)")
 			(Blitz, s) if !Step.blitz_runs(s) => Ok(Step.not_yet(s, "Blitz"))
 			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
+			(Macos, Press({ code, composing, altgraph, .. })) if code != "" or composing or altgraph => Ok("the macOS runner presses a chord at the shortcuts (a declared <shortcut>); :code, :composing and :altgraph are options of the key events of the web, Blitz and spec runners")
+			(Dvui, Press({ chord: k, code, composing, altgraph, .. })) | (DvuiWalk, Press({ chord: k, code, composing, altgraph, .. })) if k.primary or code != "" or composing or altgraph => Ok("the DVUI drivers read a key name only, with no Primary+ and no key option")
 			(Macos, ExpectReact(_)) => Ok("the macOS runner reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk)")
 			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
 			(DvuiWalk, s) if !Step.dvui_walk_runs(s) => Ok(Step.not_yet(s, "DVUI walk"))
@@ -1242,7 +1249,7 @@ Step := [
 		}
 	}
 
-	## A key chord: `Control+`, `Alt+`, `Shift+`, `Meta+` (each once), a key.
+	## A key chord: `Primary+`, `Control+`, `Alt+`, `Shift+`, `Meta+` (each once), a key.
 	chord : Str, Scm.Pos -> Try(Chord, Scm.Problem)
 	chord = |text0, pos| {
 		var $rest = text0
@@ -1250,7 +1257,7 @@ Step := [
 		var $guard = 0.U64
 		while $guard < 8 {
 			$guard = $guard + 1
-			match ["Control", "Alt", "Shift", "Meta"].find_first(|m| $rest.starts_with("${m}+") and $rest != "${m}+") {
+			match ["Primary", "Control", "Alt", "Shift", "Meta"].find_first(|m| $rest.starts_with("${m}+") and $rest != "${m}+") {
 				Err(_) => break
 				Ok(modifier) => {
 					if $mods.contains(modifier) {
@@ -1264,16 +1271,32 @@ Step := [
 		if $rest == "" {
 			return Err({ pos, message: "press needs a key, got \"${text0}\"" })
 		}
-		Ok({ ctrl: $mods.contains("Control"), alt: $mods.contains("Alt"), shift: $mods.contains("Shift"), meta: $mods.contains("Meta"), key: $rest })
+		Ok({ ctrl: $mods.contains("Control"), alt: $mods.contains("Alt"), shift: $mods.contains("Shift"), meta: $mods.contains("Meta"), primary: $mods.contains("Primary"), key: $rest })
 	}
 
-	## The text of a chord: modifiers in the order Control, Alt, Shift, Meta.
+	## The text of a chord: modifiers in the order Primary, Control, Alt, Shift, Meta.
 	chord_text : Chord -> Str
 	chord_text = |k| {
-		mods = [(k.ctrl, "Control+"), (k.alt, "Alt+"), (k.shift, "Shift+"), (k.meta, "Meta+")]
+		mods = [(k.primary, "Primary+"), (k.ctrl, "Control+"), (k.alt, "Alt+"), (k.shift, "Shift+"), (k.meta, "Meta+")]
 		prefix = mods.keep_if(|(held, _)| held).map(|(_, s)| s)
 		"${Str.join_with(prefix, "")}${k.key}"
 	}
+
+	## The key value of a chord's key: `Space` is " " (`KeyboardEvent.key`).
+	key_value : Str -> Str
+	key_value = |k| if (k == "Space") " " else k
+
+	## The physical key (`KeyboardEvent.code`) a runner gives a key value when the step has
+	## no `:code`: the US place of a letter or digit, `Space`, else the key value itself.
+	key_code : Str -> Str
+	key_code = |k|
+		match k.to_utf8() {
+			[b] if b >= 'a' and b <= 'z' => "Key${Str.from_utf8_lossy([b - 32])}"
+			[b] if b >= 'A' and b <= 'Z' => "Key${k}"
+			[b] if b >= '0' and b <= '9' => "Digit${k}"
+			[' '] => "Space"
+			_ => k
+		}
 
 	# ------------------------------------------------------------ the table
 
@@ -1604,16 +1627,19 @@ Step := [
 	}
 
 	## `(press "CHORD")` at the focus or `(press LOC "CHORD")`; on a line
-	## `press focused "CHORD"` or `press LOC "CHORD"`.
+	## `press focused "CHORD"` or `press LOC "CHORD"`. Then the key options (row KE0), in
+	## any order, each once: `:code "CODE"` (the physical key; the key text is then sent
+	## exactly as written), `:composing` and `:altgraph`.
 	press : Cur -> Try((Step, Cur), Scm.Problem)
 	press = |c| {
 		(target, c1) = match c.src {
 			Forms(xs) =>
-				if xs.len() == 1 {
-					(Focused, c)
-				} else {
-					(l, ca) = Step.loc(c)?
-					(At(l), ca)
+				match xs.first() {
+					Ok(Str(_, _)) => (Focused, c)
+					_ => {
+						(l, ca) = Step.loc(c)?
+						(At(l), ca)
+					}
 				}
 			Toks(ts) =>
 				match ts.get(c.at) {
@@ -1630,7 +1656,47 @@ Step := [
 			T(t) => t.text
 		}
 		k = Step.chord(text0, Scm.pos_of(Step.sx_of(i)))?
-		Ok((Press({ target, chord: k }), c2))
+		var $c = c2
+		var $code = ""
+		var $composing = Bool.False
+		var $altgraph = Bool.False
+		var $seen = []
+		while Step.has_more($c) {
+			(o, co) = Step.item($c, "an option")?
+			at = Step.sx_of(o)
+			opt = match o {
+				F(sx) => Scm.symbol(sx, "an option")?
+				T(t) => t.text
+			}
+			if $seen.contains(opt) {
+				return Err(Scm.bad(at, "${opt} is given twice"))
+			}
+			$seen = $seen.append(opt)
+			$c = co
+			match opt {
+				":code" => {
+					needs = Scm.bad(at, "press :code needs a code, such as \"KeyS\"")
+					(v, cv) = Step.item($c, ":code") ? |_| needs
+					given = match v {
+						F(sx) => Scm.string(sx, ":code") ? |_| needs
+						T(t) => t.text
+					}
+					if given == "" or given.starts_with(":") {
+						return Err(Scm.bad(if (given == "") Step.sx_of(v) else at, "press :code needs a code, such as \"KeyS\""))
+					}
+					$code = given
+					$c = cv
+				}
+				":composing" => {
+					$composing = Bool.True
+				}
+				":altgraph" => {
+					$altgraph = Bool.True
+				}
+				_ => return Err(Scm.bad(at, "press takes :code CODE, :composing and :altgraph, got ${opt}"))
+			}
+		}
+		Ok((Press({ target, chord: k, code: $code, composing: $composing, altgraph: $altgraph }), $c))
 	}
 
 	## `(until MS CHECK)`: the check is an `expect-` step.
@@ -1830,7 +1896,7 @@ Step := [
 		{ name: "check", arity: Exactly(1), parse: Step.on(|l| Check(l)) },
 		{ name: "uncheck", arity: Exactly(1), parse: Step.on(|l| Uncheck(l)) },
 		{ name: "select-option", arity: Exactly(2), parse: Step.on_text(|l, t| SelectOption(l, t), "the option") },
-		{ name: "press", arity: Between(1, 2), parse: Step.press },
+		{ name: "press", arity: Between(1, 6), parse: Step.press },
 		{ name: "focus", arity: Exactly(1), parse: Step.on(|l| Focus(l)) },
 		{ name: "blur", arity: Exactly(1), parse: Step.on(|l| Blur(l)) },
 		{ name: "submit", arity: Exactly(1), parse: Step.on(|l| Submit(l)) },
@@ -2570,7 +2636,14 @@ expect {
 }
 expect steps_of("(test \"s\" (steps (stub-http \"u\" :url \"/api\" :status 200 :body \"{}\" :headers ((\"a\" \"b\")))))") == [StubHttp({ label: "u", url: "/api", status: 200, body: "{}", headers: [{ name: "a", value: "b" }] })]
 expect steps_of("(test \"s\" (steps (stub-http-reject \"r\" :kind timeout :detail \"\")))") == [StubHttpReject({ label: "r", kind: Timeout, detail: "" })]
-expect steps_of("(test \"s\" (steps (press \"Control+Shift+a\")))") == [Press({ target: Focused, chord: { ctrl: Bool.True, alt: Bool.False, shift: Bool.True, meta: Bool.False, key: "a" } })]
+expect steps_of("(test \"s\" (steps (press \"Control+Shift+a\")))") == [Press({ target: Focused, chord: { ctrl: Bool.True, alt: Bool.False, shift: Bool.True, meta: Bool.False, primary: Bool.False, key: "a" }, code: "", composing: Bool.False, altgraph: Bool.False })]
+## KE0: `Primary+` (Control on the spec, web and Blitz runners off Apple, Command on macOS)
+## and the key options `:code`, `:composing` and `:altgraph`, in any order, after the chord.
+expect steps_of("(test \"s\" (steps (press \"Primary+Shift+s\")))") == [Press({ target: Focused, chord: { ctrl: Bool.False, alt: Bool.False, shift: Bool.True, meta: Bool.False, primary: Bool.True, key: "s" }, code: "", composing: Bool.False, altgraph: Bool.False })]
+expect steps_of("(test \"s\" (steps (press \"S\" :code \"KeyS\")))") == [Press({ target: Focused, chord: { ctrl: Bool.False, alt: Bool.False, shift: Bool.False, meta: Bool.False, primary: Bool.False, key: "S" }, code: "KeyS", composing: Bool.False, altgraph: Bool.False })]
+expect steps_of("(test \"s\" (steps (press \"Enter\" :composing)))") == [Press({ target: Focused, chord: { ctrl: Bool.False, alt: Bool.False, shift: Bool.False, meta: Bool.False, primary: Bool.False, key: "Enter" }, code: "", composing: Bool.True, altgraph: Bool.False })]
+expect steps_of("(test \"s\" (steps (press (label \"a\") \"Control+Alt+@\" :altgraph :code \"KeyQ\")))") == [Press({ target: At({ by: Label("a"), nth: Unique }), chord: { ctrl: Bool.True, alt: Bool.True, shift: Bool.False, meta: Bool.False, primary: Bool.False, key: "@" }, code: "KeyQ", composing: Bool.False, altgraph: Bool.True })]
+expect Step.chord_text({ ctrl: Bool.False, alt: Bool.True, shift: Bool.True, meta: Bool.False, primary: Bool.True, key: "s" }) == "Primary+Alt+Shift+s"
 expect steps_of("(test \"s\" (steps (only blitz (ime preedit \"ka\"))))") == [Ime(Preedit({ text: "ka", cursor: AtEnd }))]
 expect steps_of("(test \"s\" (steps (only blitz (ime clear-commit \"ka\"))))") == [Ime(ClearCommit("ka"))]
 expect steps_of("(test \"s\" (steps (only web (answer-port 1 too-large))))") == [AnswerPort({ occurrence: 1, answer: TooLarge })]
@@ -2668,6 +2741,28 @@ expect problem_of("(test \"t\" (setup (args \"a\") (args \"b\")) (steps (expect-
 expect problem_of("(test \"t\" (steps (expect-checked (label \"a\") yes)))") == "1:46: the expected value must be true or false, got yes"
 expect problem_of("(test \"t\" (steps (run-effect 0)))") == "1:30: the effect occurrence is one-based"
 expect problem_of("(test \"t\" (steps (press \"Shift+Shift+a\")))") == "1:25: press repeats Shift"
+expect problem_of("(test \"t\" (steps (press \"Primary+Primary+a\")))") == "1:25: press repeats Primary"
+expect problem_of("(test \"t\" (steps (press \"a\" :code)))") == "1:29: press :code needs a code, such as \"KeyS\""
+expect problem_of("(test \"t\" (steps (press \"a\" :code :composing)))") == "1:29: press :code needs a code, such as \"KeyS\""
+expect problem_of("(test \"t\" (steps (press \"a\" :code \"\")))") == "1:35: press :code needs a code, such as \"KeyS\""
+expect problem_of("(test \"t\" (steps (press \"a\" :shift)))") == "1:29: press takes :code CODE, :composing and :altgraph, got :shift"
+expect problem_of("(test \"t\" (steps (press \"a\" :composing :composing)))") == "1:40: :composing is given twice"
+## KE0: the macOS runner reads `Primary+` (Command) and refuses the key options; the DVUI
+## drivers refuse both (their press reads a key name only).
+expect {
+	spec = |step| Step.parse("(test \"m\" (steps ${step}))") ?? { name: "", setup: [], steps: [] }
+	primary = spec("(press \"Primary+k\")")
+	code = spec("(press \"k\" :code \"KeyK\")")
+	composing = spec("(press \"Enter\" :composing)")
+	altgraph = spec("(press \"@\" :altgraph)")
+	[Native, Web, Blitz, Macos].all(|h| Step.for_host(primary, h).is_ok())
+		and [Native, Web, Blitz].all(|h| [code, composing, altgraph].all(|s| Step.for_host(s, h).is_ok()))
+		and Step.for_host(code, Macos).map_err(Scm.describe) == Err("1:18: press does not run on macos: the macOS runner presses a chord at the shortcuts (a declared <shortcut>); :code, :composing and :altgraph are options of the key events of the web, Blitz and spec runners; put it in (only ...) for the other hosts")
+		and [composing, altgraph].all(|s| Step.for_host(s, Macos).is_err())
+		and Step.for_host(primary, Dvui).map_err(Scm.describe) == Err("1:18: press does not run on dvui: the DVUI drivers read a key name only, with no Primary+ and no key option; put it in (only ...) for the other hosts")
+		and [code, composing, altgraph].all(|s| Step.for_host(s, DvuiWalk).is_err())
+		and Step.for_host(spec("(press \"Control+a\")"), DvuiWalk).is_ok()
+}
 expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
 expect problem_of("(test \"t\" (steps (only blitz (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
 expect problem_of("(test \"t\" (steps (until 100 (host expect running 0))))") == "1:18: until is a host step; put it in (only HOST ...)"

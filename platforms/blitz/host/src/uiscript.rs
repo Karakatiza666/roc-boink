@@ -282,7 +282,13 @@ fn pointer(b: &BlitzView, x: f32, y: f32, buttons: MouseEventButtons) -> BlitzPo
     }
 }
 
-/// A key spec: `Enter`, `a`, `shift+Tab`, `ctrl+a`.
+/// The modifier `primary` names (a spec chord's `Primary+`, row KE0): Command (`META`) on
+/// macOS, Control elsewhere, as the platform's shortcut key.
+fn primary() -> Modifiers {
+    if cfg!(target_os = "macos") { Modifiers::META } else { Modifiers::CONTROL }
+}
+
+/// A key spec: `Enter`, `a`, `shift+Tab`, `ctrl+a`, `primary+s`.
 fn parse_key(spec: &str) -> Option<(Key, Code, Modifiers)> {
     let mut mods = Modifiers::empty();
     let parts: Vec<&str> = spec.split('+').collect();
@@ -293,6 +299,7 @@ fn parse_key(spec: &str) -> Option<(Key, Code, Modifiers)> {
             "shift" => Modifiers::SHIFT,
             "alt" => Modifiers::ALT,
             "meta" | "super" => Modifiers::META,
+            "primary" => primary(),
             _ => return None,
         };
     }
@@ -322,11 +329,16 @@ fn parse_key(spec: &str) -> Option<(Key, Code, Modifiers)> {
 }
 
 fn key_event(key: Key, code: Code, mods: Modifiers, state: KeyState) -> BlitzKeyEvent {
+    key_event_of(key, code, mods, false, state)
+}
+
+/// A key event; `composing`: a key of an IME composition (`is_composing`), which types no text.
+fn key_event_of(key: Key, code: Code, mods: Modifiers, composing: bool, state: KeyState) -> BlitzKeyEvent {
     let text = match (&key, state) {
-        (Key::Character(t), KeyState::Pressed) if !mods.intersects(Modifiers::CONTROL | Modifiers::META | Modifiers::ALT) => Some(smol_str::SmolStr::new(t)),
+        (Key::Character(t), KeyState::Pressed) if !composing && !mods.intersects(Modifiers::CONTROL | Modifiers::META | Modifiers::ALT) => Some(smol_str::SmolStr::new(t)),
         _ => None,
     };
-    BlitzKeyEvent { key, code, modifiers: mods, location: Location::Standard, is_auto_repeating: false, is_composing: false, state, text }
+    BlitzKeyEvent { key, code, modifiers: mods, location: Location::Standard, is_auto_repeating: false, is_composing: composing, state, text }
 }
 
 impl Run {
@@ -646,7 +658,12 @@ impl Run {
     }
 
     fn key(&mut self, key: Key, code: Code, mods: Modifiers) {
-        let evs = vec![UiEvent::KeyDown(key_event(key.clone(), code, mods, KeyState::Pressed)), UiEvent::KeyUp(key_event(key, code, mods, KeyState::Released))];
+        self.key_of(key, code, mods, false);
+    }
+
+    /// A keydown and a keyup; `composing` as `key_event_of`.
+    fn key_of(&mut self, key: Key, code: Code, mods: Modifiers, composing: bool) {
+        let evs = vec![UiEvent::KeyDown(key_event_of(key.clone(), code, mods, composing, KeyState::Pressed)), UiEvent::KeyUp(key_event_of(key, code, mods, composing, KeyState::Released))];
         self.send(evs);
     }
 

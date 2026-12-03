@@ -695,58 +695,49 @@ set_check = |st, loc, want| {
 	}
 }
 
-# A key with its modifiers, as `keydown` handlers and key subscriptions get it.
+# A key with its modifiers, as `keydown` handlers and key subscriptions get it. `Primary+`
+# is Control (the spec runner is not Apple; row KE0); `:code` is the physical key, else
+# the US place of the key (`Step.key_code`). `:composing` and `:altgraph` have no place in
+# this data: KE1's key rule gives them their effect.
 key_name : Str -> Str
-key_name = |k| if (k == "Space") " " else k
+key_name = Step.key_value
 
-key_code : Str -> Str
-key_code = |k| {
-	bytes = k.to_utf8()
-	match bytes {
-		[b] if b >= 'a' and b <= 'z' => "Key${Str.from_utf8_lossy([b - 32])}"
-		[b] if b >= 'A' and b <= 'Z' => "Key${k}"
-		[b] if b >= '0' and b <= '9' => "Digit${k}"
-		[' '] => "Space"
-		_ => k
-	}
-}
-
-key_data : Step.Chord -> Str
-key_data = |c| {
-	flags = (if (c.ctrl) 1.U64 else 0) + (if (c.shift) 2 else 0) + (if (c.alt) 4 else 0) + (if (c.meta) 8 else 0)
+key_data : Step.Chord, Str -> Str
+key_data = |c, code| {
+	flags = (if (c.ctrl or c.primary) 1.U64 else 0) + (if (c.shift) 2 else 0) + (if (c.alt) 4 else 0) + (if (c.meta) 8 else 0)
 	key = key_name(c.key)
-	"${key}\t${key_code(key)}\t${flags.to_str()}"
+	"${key}\t${if (code == "") Step.key_code(key) else code}\t${flags.to_str()}"
 }
 
 # The document key subscriptions of `event`: argument "event\nprevent\nkeys...".
-key_subs : State(s), Str, Step.Chord -> Try(State(s), Stop(s))
-key_subs = |st, event, chord| {
+key_subs : State(s), Str, Step.Chord, Str -> Try(State(s), Stop(s))
+key_subs = |st, event, chord, code| {
 	key = key_name(chord.key)
 	want = |arg|
 		match arg.split_on("\n") {
 			[ev, _, .. as keys] => ev == event and (keys.is_empty() or keys.contains(key))
 			_ => Bool.False
 		}
-	(st1, _) = subs(st, "key", want, "key", key_data(chord))?
+	(st1, _) = subs(st, "key", want, "key", key_data(chord, code))?
 	Ok(st1)
 }
 
 # One key event at the focus (or the window alone when nothing has the focus).
-key_event : State(s), Str, Step.Chord -> Try(State(s), Stop(s))
-key_event = |st, event, chord| {
+key_event : State(s), Str, Step.Chord, Str -> Try(State(s), Stop(s))
+key_event = |st, event, chord, code| {
 	key = key_name(chord.key)
 	st1 = match st.focus {
 		Ok(n) => event_with(st, n, event, key)?
 		Err(_) => window(st, event, key)?
 	}
-	key_subs(st1, event, chord)
+	key_subs(st1, event, chord, code)
 }
 
 # What a key does at the focused element after its `keydown`.
 key_default : State(s), Step.Chord -> Try(State(s), Stop(s))
 key_default = |st, chord| {
 	key = key_name(chord.key)
-	plain = !chord.ctrl and !chord.meta and !chord.alt
+	plain = !chord.ctrl and !chord.meta and !chord.alt and !chord.primary
 	match st.focus {
 		Err(_) => Ok(st)
 		Ok(n) =>
@@ -774,8 +765,8 @@ key_default = |st, chord| {
 	}
 }
 
-press : State(s), [Focused, At(Step.Loc)], Step.Chord -> Try(State(s), Stop(s))
-press = |st, at, chord| {
+press : State(s), [Focused, At(Step.Loc)], Step.Chord, Str -> Try(State(s), Stop(s))
+press = |st, at, chord, code| {
 	st1 = match at {
 		At(loc) => {
 			(_, e) = actionable(st, loc)?
@@ -783,9 +774,9 @@ press = |st, at, chord| {
 		}
 		Focused => st
 	}
-	st2 = key_event(st1, "keydown", chord)?
+	st2 = key_event(st1, "keydown", chord, code)?
 	st3 = key_default(st2, chord)?
-	key_event(st3, "keyup", chord)
+	key_event(st3, "keyup", chord, code)
 }
 
 # Fire the url subscriptions with the new location.
@@ -1276,7 +1267,7 @@ step = |st, s|
 				Err(_) => Err(Fail("no option \"${want}\""))
 			}
 		}
-		Press({ target: at, chord }) => press(st, at, chord)
+		Press({ target: at, chord, code, .. }) => press(st, at, chord, code)
 		Focus(loc) => {
 			(d, e) = read(st, loc)?
 			if (Dom.focusable(d, e)) move_focus(st, Ok(e.node)) else Ok(st)

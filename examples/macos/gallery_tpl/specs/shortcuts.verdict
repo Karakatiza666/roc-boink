@@ -12,9 +12,11 @@ ok 10 press focused "Meta+k"
 ok 11 expect-visible text "0"
 ok 12 press focused "Meta+n"
 ok 13 expect-visible text "1"
-ok 14 expect-count css "shortcut" 2
-ok 15 expect-attr css "shortcut" @0 "keys" "cmd+n"
-ok 16 expect-attr css "shortcut" @1 "keys" "cmd+k"
-ok 17 screenshot "gallery_tpl-shortcuts.png"
-ok 18 expect-law
-passed 18 of 18
+ok 14 press focused "Primary+k"
+ok 15 expect-visible text "0"
+ok 16 expect-count css "shortcut" 2
+ok 17 expect-attr css "shortcut" @0 "keys" "cmd+n"
+ok 18 expect-attr css "shortcut" @1 "keys" "cmd+k"
+ok 19 screenshot "gallery_tpl-shortcuts.png"
+ok 20 expect-law
+passed 20 of 20

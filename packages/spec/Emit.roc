@@ -175,11 +175,14 @@ Emit := [].{
 		args = match s {
 			Click(l) | DblClick(l) | Check(l) | Uncheck(l) | Focus(l) | Blur(l) | Submit(l) | PointerMove(l) | PointerDown(l) | PointerUp(l) | ExpectVisible(l) | ExpectAbsent(l) | ExpectFocused(l) => [Emit.loc(l)]
 			Fill(l, t) | SelectOption(l, t) | ExpectText(l, t) | ExpectValue(l, t) | MarkNode(l, t) | ExpectSameNode(l, t) | ExpectAnim(l, t) => [Emit.loc(l), q(t)]
-			Press({ target, chord }) =>
-				match target {
-					Focused => ["focused", q(Step.chord_text(chord))]
-					At(l) => [Emit.loc(l), q(Step.chord_text(chord))]
+			Press({ target, chord, code, composing, altgraph }) => {
+				at = match target {
+					Focused => "focused"
+					At(l) => Emit.loc(l)
 				}
+				opts = [(code != "", ":code ${q(code)}"), (composing, ":composing"), (altgraph, ":altgraph")].keep_if(|(given, _)| given).map(|(_, o)| o)
+				[at, q(Step.chord_text(chord))].concat(opts)
+			}
 			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) | ExpectTaskError(t) => [q(t)]
 			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted | ExpectNoTaskErrors => []
 			Files({ target, names }) | Drop({ target, names }) => [Emit.loc(target)].concat(names.map(q))
@@ -430,7 +433,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 107 and spec.setup.len() == 9
+		Ok(spec) => spec.steps.len() == 108 and spec.setup.len() == 9
 		Err(_) => Bool.False
 	}
 }
@@ -447,6 +450,20 @@ expect {
 expect {
 	match Step.parse(every) {
 		Ok(spec) => Emit.read(Emit.lines(spec)).map_ok(Emit.lines) == Ok(Emit.lines(spec))
+		Err(_) => Bool.False
+	}
+}
+
+## KE0: the line of a press with `Primary+` and the key options, and the line read back.
+expect {
+	text = "(test \"k\" (steps (press \"Primary+S\" :code \"KeyS\" :composing :altgraph) (press (test-id \"t\") \"z\" :altgraph :code \"KeyW\")))"
+	want =
+		\\test "k"
+		\\press focused "Primary+S" :code "KeyS" :composing :altgraph
+		\\press test-id "t" "z" :code "KeyW" :altgraph
+		\\
+	match Step.parse(text) {
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(want).map_ok(Step.shape) == Ok(Step.shape(spec))
 		Err(_) => Bool.False
 	}
 }

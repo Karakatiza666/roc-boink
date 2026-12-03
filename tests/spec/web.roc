@@ -473,6 +473,10 @@ all_of = |by|
 		Css(s) => "#app >> css=${s}"
 	}
 
+## A boolean of a script.
+bool_js : Bool -> Str
+bool_js = |b| if (b) "true" else "false"
+
 ## A quoted string for a selector or a script.
 js_str : Str -> Str
 js_str = |s| {
@@ -492,14 +496,26 @@ step! = |page, st, s|
 		Check(loc) => Missing.set_checked!(page, selector(loc), Bool.True).map_ok(|_| st)
 		Uncheck(loc) => Missing.set_checked!(page, selector(loc), Bool.False).map_ok(|_| st)
 		SelectOption(loc, want) => Missing.select_option!(page, selector(loc), want).map_ok(|_| st)
-		Press({ target, chord }) => {
-			(key, mods) = key_of(chord)?
-			done = match target {
-				Focused => Playwright.key_press_targetless!(page, key, mods)
-				At(loc) => Playwright.key_press!(page, selector(loc), key, mods)
+		# A press with a key option (row KE0) is a synthetic KeyboardEvent (Missing.key!);
+		# any other press is Playwright's, with `Primary` as its `ControlOrMeta`.
+		Press({ target, chord, code, composing, altgraph }) =>
+			if code != "" or composing or altgraph {
+				at = match target {
+					Focused => Err(Focused)
+					At(loc) => Ok(selector(loc))
+				}
+				key = Step.key_value(chord.key)
+				init = "{ key: ${js_str(key)}, code: ${js_str(if (code == "") Step.key_code(key) else code)}, isComposing: ${bool_js(composing)}, modifierAltGraph: ${bool_js(altgraph)} }"
+				mods = "{ primary: ${bool_js(chord.primary)}, ctrl: ${bool_js(chord.ctrl)}, alt: ${bool_js(chord.alt)}, shift: ${bool_js(chord.shift)}, meta: ${bool_js(chord.meta)} }"
+				Missing.key!(page, at, init, mods).map_ok(|_| st)
+			} else {
+				(key, mods) = key_of(chord)?
+				done = match target {
+					Focused => Playwright.key_press_targetless!(page, key, mods)
+					At(loc) => Playwright.key_press!(page, selector(loc), key, mods)
+				}
+				done.map_err(Str.inspect).map_ok(|_| st)
 			}
-			done.map_err(Str.inspect).map_ok(|_| st)
-		}
 		Focus(loc) => Missing.focus!(page, selector(loc)).map_ok(|_| st)
 		Blur(loc) => Missing.blur!(page, selector(loc)).map_ok(|_| st)
 		Submit(loc) => Missing.submit!(page, selector(loc)).map_ok(|_| st)
@@ -863,7 +879,8 @@ stat! = |page, st, js, want| {
 ## a closed union (no key by its name), so a key outside it is an error.
 key_of : Step.Chord -> Try((Playwright.Key, List(Playwright.Modifier)), Str)
 key_of = |c| {
-	mods = [(c.ctrl, Control), (c.alt, Alt), (c.shift, Shift), (c.meta, Meta)].keep_if(|(held, _)| held).map(|(_, m)| m)
+	# `Primary` is Playwright's `ControlOrMeta`: Meta on macOS, Control elsewhere (row KE0).
+	mods = [(c.primary, ControlOrMeta), (c.ctrl, Control), (c.alt, Alt), (c.shift, Shift), (c.meta, Meta)].keep_if(|(held, _)| held).map(|(_, m)| m)
 	letter_keys = [KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ]
 	digit_keys = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9]
 	named = [
