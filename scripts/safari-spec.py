@@ -79,8 +79,11 @@ MOUNT_JS = (
     "if (performance.now() - t0 >= %d) return 'the app did not mount in ' + (%d / 1000) + ' s; pending: ' + left.join(', '); "
     "await q.pause(10) }" % (MOUNT_MS, MOUNT_MS)
 )
-# tests/spec/web.roc `quiet!`: '' once nothing can reply to the app, else what was pending.
-QUIET_JS = "return window.testQuiet ? testQuiet.wait(%d) : 'the page has no quiet hook (tests/spec/quiet.js)'" % QUIET_MS
+# The quiet-wait of tests/spec/web.roc `quiet!`, read from Python: SafariDriver runs an async
+# script with a timer of the page (its script timeout), which testQuiet counts ("timers 1"), so
+# the wait does not run inside the page. A sync script is read every QUIET_POLL_S, up to QUIET_MS.
+QUIET_READ_JS = "return window.testQuiet ? JSON.stringify(testQuiet.pending()) : ''"
+QUIET_POLL_S = 0.02
 
 
 def tokens(line):
@@ -185,6 +188,22 @@ class Runner:
     def sync(self):
         self.d.async_js("return window.testClock ? (testClock.sync(), await testClock.settle(), '') : ''")
 
+    def quiet(self):
+        """testQuiet.wait, with the loop in Python: '' once all but intervals and frames are 0,
+        else (at QUIET_MS of real time) 'not quiet after N s: KIND COUNT, ...'."""
+        d = self.d
+        t0 = time.monotonic()
+        while True:
+            raw = d.sync_js(QUIET_READ_JS)
+            if not raw:
+                return "the page has no quiet hook (tests/spec/quiet.js)"
+            left = [(k, v) for k, v in json.loads(raw).items() if v > 0 and k not in ("intervals", "frames")]
+            if not left:
+                return ""
+            if time.monotonic() - t0 >= QUIET_MS / 1000.0:
+                return "not quiet after %g s: %s" % (QUIET_MS / 1000.0, ", ".join("%s %d" % kv for kv in left))
+            time.sleep(QUIET_POLL_S)
+
     def step(self, toks):
         d = self.d
         verb = toks[0][1]
@@ -213,7 +232,7 @@ class Runner:
             # As web.roc: wait until nothing can reply to the app, so a reply on its way cannot
             # come after the read. The other checks do not wait (a spec reads a state while a
             # request is in flight on purpose).
-            why = d.async_js(QUIET_JS)
+            why = self.quiet()
             if why:
                 raise Fail(why)
             why = d.sync_js(LAW_JS)
