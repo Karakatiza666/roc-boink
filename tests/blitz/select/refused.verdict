@@ -1,0 +1,18 @@
+test "DF1 a refused select choice"
+ok 1 select-option css "#keep" "b"
+ok 2 expect-text css "#log" "keep b"
+ok 3 expect-value css "#keep" "a"
+ok 4 expect-text css "#keepm" "a"
+ok 5 press css "#keep" "End"
+ok 6 expect-text css "#log" "keep c"
+ok 7 expect-value css "#keep" "a"
+ok 8 select-option css "#fix" "banana"
+ok 9 expect-value css "#fix" "c"
+ok 10 expect-text css "#fixm" "c"
+ok 11 select-option css "#free" "b"
+ok 12 expect-value css "#free" "b"
+ok 13 select-option css "#wrap" "b"
+ok 14 expect-text css "#log" "wrap b"
+ok 15 expect-value css "#wrap" "b"
+ok 16 expect-law
+passed 16 of 16

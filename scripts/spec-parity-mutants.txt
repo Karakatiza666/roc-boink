@@ -3,7 +3,9 @@
 # with a tabindex of -1, key subscription that does not prevent and checkbox in place of the
 # one-line field (key_scroll.scm), and DF3's ranges with another step, max or no `disabled`
 # (range.scm), and DF6's nested dialog without its autofocus, key
-# subscription that does not prevent Escape and dialog form made a div (modal_dialog.scm):
+# subscription that does not prevent Escape and dialog form made a div (modal_dialog.scm), and
+# DF1's select with banana not disabled, the group Old not disabled and `#none`'s value one
+# that an option has (select.scm):
 # SPEC|OLD|NEW|CHECK|WHAT. OLD becomes NEW (once) in the spec's html app; the spec must then fail
 # first at a CHECK step, on the Blitz host (scripts/spec-driver.sh) and the web
 # (scripts/spec-web.sh) runners.
@@ -23,3 +25,6 @@ tests/parity/specs/range.scm|logged("dr", [attr("min", "0"), attr("max", "10")|l
 tests/parity/specs/modal_dialog.scm|button("y2", "y2", [attr("autofocus", "")])|button("y2", "y2", [])|expect-focused|a nested dialog without its autofocus (the focus on its first button)
 tests/parity/specs/modal_dialog.scm|Html.keyboard("keydown", ["Escape"], Bool.True,|Html.keyboard("keydown", ["Escape"], Bool.False,|expect-count|a key subscription that does not prevent Escape (the dialog closes)
 tests/parity/specs/modal_dialog.scm|el("form", [attr("method", "dialog")],|el("div", [attr("method", "dialog")],|expect-count|a div in place of the dialog form (its button closes nothing)
+tests/parity/specs/select.scm|option("b", "banana", [attr("disabled", "")])|option("b", "banana", [])|expect-text|a select whose banana is not disabled (ArrowDown from apple gives banana)
+tests/parity/specs/select.scm|[attr("label", "Old"), attr("disabled", "")]|[attr("label", "Old")]|expect-text|a select whose group Old is not disabled (ArrowDown from red currant gives quince)
+tests/parity/specs/select.scm|{ fruit: "a", none: "zz", log: "" }|{ fruit: "a", none: "y", log: "" }|expect-value|a select whose value names an option (yankee, not "")

@@ -693,6 +693,29 @@ impl Spec {
                 let (l, _) = loc(1)?;
                 self.set_check(&l, cmd == "check")?;
             }
+            // `select-option LOC "VALUE"` (DF1): through the window's own list, as a user: a click
+            // on the box opens it, a click on the row whose option has the value VALUE (else the
+            // label) chooses it. Two clicks at most; the step fails when the list does not open,
+            // has no such row, or is still open after the second click.
+            "select-option" => {
+                let (l, rest) = loc(1)?;
+                let [want] = rest else { return Err("usage: select-option LOC \"value\"".into()) };
+                let n = self.actionable(&l)?;
+                if b().tag(n).as_deref() != Some("select") {
+                    return Err(format!("select-option needs a select, got {}", describe(b(), n)));
+                }
+                let k = cur();
+                if !crate::select::is_open(k) {
+                    let (x, y) = self.centre(n)?;
+                    self.r.click_at(x, y);
+                }
+                let row = crate::select::row_to_click(k, want)?;
+                let (x, y) = self.centre(row)?;
+                self.r.click_at(x, y);
+                if crate::select::is_open(k) {
+                    return Err("the select's list did not close".into());
+                }
+            }
             // `dispatch LOC EVENT "DATA"` (SP4e): the element's own handler for EVENT runs with
             // DATA, with no input through Blitz (the old task scripts' `fire` and `type` of the
             // text-DOM driver; the DVUI driver's too, so their task traces agree).

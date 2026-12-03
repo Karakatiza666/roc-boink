@@ -12,7 +12,7 @@
 //! the locks only make the types `Sync`.
 
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
-use blitz_traits::shell::{ClipboardError, ShellProvider};
+use blitz_traits::shell::{ClipboardError, SelectRequest, ShellProvider};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -51,6 +51,8 @@ pub struct HostShell {
     /// Clipboard text Blitz asked for (a paste), delivered as `UiEvent::Paste` right after
     /// the event that asked (`ui::deliver`).
     pastes: Mutex<Vec<String>>,
+    /// The lists of selects Blitz asked to open (`select.rs`), opened right after the event.
+    selects: Mutex<Vec<SelectRequest>>,
 }
 
 impl HostShell {
@@ -88,6 +90,11 @@ impl HostShell {
     /// The pastes Blitz asked for since the last call.
     pub fn take_pastes(&self) -> Vec<String> {
         std::mem::take(&mut *self.pastes.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The select lists Blitz asked for since the last call.
+    pub fn take_select_requests(&self) -> Vec<SelectRequest> {
+        std::mem::take(&mut *self.selects.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// A redraw was requested since the last call.
@@ -163,6 +170,11 @@ impl ShellProvider for HostShell {
             }
             None => Err(ClipboardError),
         }
+    }
+
+    /// A select's list (DF1): drawn by `select.rs` right after the event.
+    fn open_select(&self, request: SelectRequest) {
+        self.selects.lock().unwrap_or_else(|e| e.into_inner()).push(request);
     }
 
     /// Ctrl+C and Ctrl+X in a text field.

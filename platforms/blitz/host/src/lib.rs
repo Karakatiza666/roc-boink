@@ -75,6 +75,8 @@ pub mod ignored;
 pub mod links;
 pub mod motion;
 pub mod opdom;
+/// The list of a `<select>` (DF1).
+pub mod select;
 /// The Blitz host's colour scheme from the XDG desktop portal (desktop work queue Q6a).
 #[cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
 pub mod portal;

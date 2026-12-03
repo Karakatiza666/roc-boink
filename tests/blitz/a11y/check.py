@@ -531,10 +531,50 @@ def check_keys(bin_dir, tmp):
             nodes, ok = until(a.app, lambda ns: "volume 10" in doc_text(ns) and A.value_of(find(ns, "slider", "Volume")) == 10)
             if not ok:
                 fail(f"keys: Right on Volume: document text {doc_text(nodes)!r}, value {A.value_of(find(nodes, 'slider', 'Volume'))}; want 'volume 10' and 10")
+            select_list(a, keys)
         finally:
             keys.close()
     finally:
         a.close()
+
+
+def select_list(a, keys):
+    """DF1: the select Fruit is a combo box, expandable and not expanded, with no list box. Space
+    opens its list: the combo box is expanded, and the list box has a list item for each option,
+    the chosen one (cherry) selected. Down selects date, Return chooses it and closes the list."""
+
+    def item(ns, name):
+        return find(ns, "list item", name)
+
+    nodes = nodes_of(a.app)
+    combo = need(nodes, "combo box", "Fruit", "keys: ")
+    if combo is None:
+        return
+    if not has_state(combo, "expandable") or has_state(combo, "expanded") or find(nodes, "list box") is not None:
+        return fail(f"keys: combo box Fruit {sorted(A.states(combo))}, list box {find(nodes, 'list box') is not None}; want expandable, not expanded, no list box")
+    try:
+        Atspi.Component.grab_focus(combo)
+    except Exception as e:  # noqa: BLE001
+        return fail(f"keys: Fruit: grab_focus ({e})")
+    _, ok = until(a.app, lambda ns: has_state(find(ns, "combo box", "Fruit"), "focused"))
+    if not ok:
+        return fail("keys: Fruit has no focus after grab_focus")
+    keys.press("space")
+    nodes, ok = until(a.app, lambda ns: has_state(find(ns, "combo box", "Fruit"), "expanded") and find(ns, "list box") is not None and has_state(item(ns, "cherry"), "selected") and not has_state(item(ns, "apple"), "selected"))
+    if SHOW:
+        A.dump(nodes)
+    if not ok:
+        items = [(n, sorted(A.states(acc))) for _, acc, r, n in nodes if r == "list item"]
+        return fail(f"keys: Space on Fruit: combo box {sorted(A.states(find(nodes, 'combo box', 'Fruit')))}, list box {find(nodes, 'list box') is not None}, items {items}; want expanded, a list box, cherry selected")
+    keys.press("Down")
+    nodes, ok = until(a.app, lambda ns: has_state(item(ns, "date"), "selected") and not has_state(item(ns, "cherry"), "selected"))
+    if not ok:
+        items = [(n, sorted(A.states(acc))) for _, acc, r, n in nodes if r == "list item"]
+        return fail(f"keys: Down in the list of Fruit: items {items}; want date selected")
+    keys.press("Return")
+    nodes, ok = until(a.app, lambda ns: "fruit date" in doc_text(ns) and find(ns, "list box") is None and not has_state(find(ns, "combo box", "Fruit"), "expanded"))
+    if not ok:
+        fail(f"keys: Return in the list of Fruit: document text {doc_text(nodes)!r}, list box {find(nodes, 'list box') is not None}; want 'fruit date' and the list closed")
 
 
 def range_value(a, nodes):
@@ -662,7 +702,7 @@ def main():
         + "; roles, names, states (focusable, checkable/checked, selectable/selected, modal, editable, expandable/expanded),"
         " no unknown objects, sort attributes, the active descendant (focused, active-descendant-changed), values (slider, separator),"
         " text; click on buttons, check box, column header, combobox, option; SetTextContents on an entry;"
-        " SetCurrentValue on a slider; window names that follow their titles; file inputs named, described by their file, pressed (BOINK_CHOOSER) and opened with Enter and Space; the autofocus field focused at the start and the first real key in it, ArrowDown checking the next radio button; a dialog shown by show_modal! with the modal state, the page out of the focus chain until close_modal!; three windows as frames, one closed and the app quit over AT-SPI"
+        " SetCurrentValue on a slider; window names that follow their titles; file inputs named, described by their file, pressed (BOINK_CHOOSER) and opened with Enter and Space; the autofocus field focused at the start and the first real key in it, ArrowDown checking the next radio button; a select as a combo box whose list (a list box, the chosen list item selected) Space opens and Return closes; a dialog shown by show_modal! with the modal state, the page out of the focus chain until close_modal!; three windows as frames, one closed and the app quit over AT-SPI"
         + "".join(f"; skipped (not passed): {m}" for m in SKIPS)
     )
     return 0

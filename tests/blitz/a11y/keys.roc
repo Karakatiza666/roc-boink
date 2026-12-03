@@ -4,7 +4,7 @@ app [Model, init!, view] {
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
-import html.Html exposing [attr, el, text_of]
+import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
 
@@ -12,10 +12,14 @@ import core.Ctx
 # with `autofocus` has the focus when the window opens, so the first key goes to it. The arrow
 # keys move through the radio group and check the radio button they reach. DF3: the range is a
 # slider with AT-SPI's Value interface; setting its value and a key move it, and the model follows.
-Model : { name : Str, size : Str, volume : Str }
+# DF1: the select is a combo box; Space opens its list (a list box of list items, the chosen one
+# selected), Down moves the selection, Return chooses it, and the model follows.
+Model : { name : Str, size : Str, volume : Str, fruit : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { name: "", size: "none", volume: "4" }
+init! = |_args, _ctx| { name: "", size: "none", volume: "4", fruit: "cherry" }
+
+fruit = |label| el("option", [attr("value", label)], [text(label)])
 
 size = |label| el("input", [attr("type", "radio"), attr("name", "size"), attr("aria-label", label), Html.on("change", |_, m| { ..m, size: label })], [])
 
@@ -43,6 +47,11 @@ view =
 				],
 				[],
 			),
-			el("p", [], [text_of(|m| "name ${m.name} size ${m.size} volume ${m.volume}")]),
+			el(
+				"select",
+				[attr("aria-label", "Fruit"), Html.prop_of("value", |m| m.fruit), Html.on("change", |v, m| { ..m, fruit: v })],
+				[fruit("apple"), fruit("cherry"), fruit("date")],
+			),
+			el("p", [], [text_of(|m| "name ${m.name} size ${m.size} volume ${m.volume} fruit ${m.fruit}")]),
 		],
 	)

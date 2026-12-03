@@ -344,7 +344,7 @@ serve embedded assets), `blitz` (the umbrella), Dioxus crates.
 | `getBoundingClientRect` of a scrolled box | moved by its own scroll offset [measured, M3] | **M3: patch 0006** |
 | `disabled=""` still focusable | `disabled` parsed as a bool [measured, M3] | **M3: patch 0007** |
 | Clicks on disabled controls | dispatched (only the default action is skipped) [measured, M3] | patch 0022 (Q2): no click on a disabled control or inside one; the router's workaround is gone |
-| `<select>` | not in `main` (a PR was opened 2026-10-28) | our `Select` component (8.3) until upstream lands; then drop |
+| `<select>` | not in `main` (a PR was opened 2026-10-28) | DF1: Blitz patch 0065 (selectedness, the box, the keys, the accessible combo box) and the host's list (`platforms/blitz/host/src/select.rs`, 8.3); see 12, "DF1". `packages/ui`'s `Select` stays for an app that wants its own look |
 | IME | preedit, commit, delete-surrounding, cursor area, preedit underline: **present** | M2: headless test (`tests/blitz/m2/ime.scm`) and the manual check `tests/blitz/manual/ime.sh` (fcitx5/ibus) |
 | blitz-shell's IME enable | `set_ime_enabled` enables with **no** capabilities, so winit (Wayland `text_input`) discards every later cursor-area update ("without capability enabled") | our shell enables with the cursor-area capability and an initial area; **M3: patch 0005** for blitz-shell (not used by our host) |
 | Focus on click | a button takes the focus in the **click's** default action (browsers: on mousedown), so a submit button's `submit` comes before the field's `blur` | **M3: patch 0003** (focus on pointerdown) |
@@ -593,7 +593,11 @@ element with `autofocus` takes the focus when it is inserted (KB10: blitz-dom's 
 HTML's candidates in 0062). See 12, "KB8, KB10". A range draws Chromium's track and thumb, takes the keys
 (arrows, Page Up and Down, Home, End) and the pointer (a press moves the thumb there, a drag
 follows), with `input` per change and `change` at the end; the user's value is kept apart from
-the `value` attribute, which the engine writes (DF3, Blitz patch 0063; see 12, "DF3").
+the `value` attribute, which the engine writes (DF3, Blitz patch 0063; see 12, "DF3"). A `select`
+shows its selected option's label and an arrow, takes Chromium's keys (arrows, Page Up and Down,
+Home, End, typeahead) and opens its list on a press, Space, Enter, Alt+arrow and F4; its selected
+option is read from the `value` attribute (the engine's write) and the user's choice, kept apart
+(DF1, Blitz patch 0065; see 12, "DF1").
 
 ### 8.3 Components we write (Roc + CSS, in a `packages/html` companion `packages/ui`)
 
@@ -604,6 +608,23 @@ dialog/modal (fixed overlay, focus trap; the web's `show_modal` maps to it on de
 combobox (until Blitz's `<select>` lands), tooltip, tabs, table with sticky header, tree view,
 colour picker (gradients + pointer events), toast. They work on the web too. Popups beyond the
 window's bounds (OS-level popup windows) are out of scope for v1.
+
+Popups in the window (DF1). The list of a `<select>` is the host's, not Blitz's: Blitz asks for
+it (`ShellProvider::open_select`, with the select's rect, rows and selected row, as it asks for a
+file dialog), and the host draws it as its own element after `<body>` (`#boink-select-list`,
+role `listbox`, a row of role `option` per option and group label), on Blitz's top layer
+(`show_popover`, 0065 on 0064's top layer), so it is painted and hit-tested over the page and
+over a modal dialog, and the page under it is not inert. It is placed below the box, or above it
+when there is less room below and more above, clamped to the window's height, at least as wide
+as the box and moved left to end in the window (`select::place`); it cannot go past the window.
+The render law reads `<body>` only, so the list is not part of the canon. The host takes the keys
+and the pointer while it is open (`select::intercept`, before Blitz): the arrows, Page Up and
+Down (a page of rows), Home, End and typeahead move the highlight; Enter, Tab and a click on a
+row choose; Escape, Alt+arrow, a press or a wheel outside, a resize, the window losing the focus
+and the focus leaving the select close it (choosing the row the keys moved to, as Chromium); a
+press outside also reaches the page. The list follows its select at the end of each pass
+(`select::refresh`): it closes when the select is gone or disabled, and its rows follow a change
+of the options.
 
 ### 8.4 Large lists: culling in the engine
 
@@ -4642,12 +4663,12 @@ viewport).
   a wheel, and `Ctx.focus!` and the spec host's `focus` and `press LOC` call `set_focus_to`, as
   the web's `focus()`.
 - **Limits** (`docs/RECIPES.md` recipe 5): the keys scroll at once; no caret reveal (a text field
-  scrolled out of view stays out of view as the caret moves); a `select` and a range keep their
-  keys and do nothing with them (DF1, DF3); a box with `scroll-behavior: smooth` moves at once
+  scrolled out of view stays out of view as the caret moves); a box with `scroll-behavior: smooth` moves at once
   for the focus (one scroll animation at a time in Blitz); a `textarea` keeps Page Up and Page
   Down also where Chromium passes them on, with the caret on its first or last line (Blitz's
   editor does not say whether a key moved the caret). A radio button with others in its
-  group keeps the arrows (they move the selection, KB8, 0062).
+  group keeps the arrows (they move the selection, KB8, 0062); a range and a `select` keep
+  their keys and use them (DF3, 0063; DF1, 0065).
 - **Tests.** Spec `tests/parity/specs/key_scroll.scm` on `tests/parity/keyscroll/app.roc` (web
   and Blitz, the same verdict), blitz-tests `keyboard_scroll` (12), 30 Blitz mutants of 0061 (each
   fails `keyboard_scroll`) and app mutants in `scripts/spec-parity-mutants.txt`.
@@ -4892,3 +4913,75 @@ Tests: `tests/parity/specs/range.scm` on `tests/parity/range/app.roc` (web and B
 verdict); blitz-tests `range_input` and blitz-dom `range::tests`; the range of the `keys` check
 of blitz-a11y (AT-SPI slider, Value interface, `SetCurrentValue`); Blitz mutants of 0063 and app
 mutants in `scripts/spec-parity-mutants.txt`.
+
+### DF1: `<select>` (2026-12-03)
+
+Blitz patch 0065 (`blitz-dom/src/select.rs`; the box in `layout/construct.rs` and
+`layout/inline/build.rs`; the keys in `events/mod.rs`, the press in `events/pointer.rs`;
+`draw_select` in `blitz-paint`; `ShellProvider::open_select` in `blitz-traits`), and the host's
+list (`platforms/blitz/host/src/select.rs`: placement, keys, pointer, typeahead, the AT-SPI
+Expand and Collapse actions, the `select-option` spec step). HTML gives the selectedness rules;
+Chromium 156 on Linux (measured in the sandbox, `.tmp/probe` of the work tree) is the reference
+for the keys, the events, the list and the size. The design (`.tmp/design/dfc.md` section 3)
+differed from Chromium where the table says so; Chromium won.
+
+| Rule | Chromium | Blitz before | Blitz with 0065 and the host's list |
+|---|---|---|---|
+| no option `selected` | the first option that is not disabled | no box, no value | the same as Chromium |
+| two `selected` | the last | | the same |
+| `value` set, no option has it | `selectedIndex` -1, value `""`, an empty box | | the same |
+| `value` set before the options come | the first option (the value is lost) | | the option the `value` attribute names, when it comes: the model's value is the `value` attribute (the engine's `Op::Prop`), read again at each change of the options (JF1, 4a's Q5) |
+| the option of the value removed, then back | the first option, then it stays | | `""` while it is gone, then the option again (the `value` attribute still names it) |
+| an option's value | its `value`, else its text stripped and collapsed (`" b  x "` is `b x`) | | the same |
+| an option's label | its `label` when not empty, else its text | | the same |
+| disabled options, a disabled `optgroup` | not chosen by keys or the list; a `value` that names one selects it | | the same |
+| the box | 13.333 px Arial, 1 px `#767676` border, 3 px radius, white, inline-block; as wide as the widest option and the arrow (an option of one `a`: 30 px; a group's label does not count); empty 22 x 19 px; disabled grey | nothing painted, no box | the same rules (the font is the app's, so the widths follow it) |
+| ArrowDown, ArrowRight / ArrowUp, ArrowLeft (closed) | the next / previous option that is not disabled; nothing at an end; `input`, then `change` | nothing (KB4 kept the keys) | the same as Chromium |
+| Page Down, Page Up (closed) | three rows on (`NextValidIndex`, skip 3) | nothing | the same |
+| Home, End (closed) | the first, the last option that is not disabled | nothing | the same |
+| with Ctrl, Shift or Meta | nothing | | the same |
+| no option selected | ArrowDown the first, ArrowUp nothing | | the same |
+| letters (closed) | typeahead: the next option whose label starts with them; the same letter again goes on through those options; a word typed within 1 s; case-insensitive; Space in a word is a letter | nothing | the same |
+| Space, Enter, Alt+ArrowDown, Alt+ArrowUp, F4 (closed) | open the list (the design: no Enter; Chromium on Linux opens) | nothing | the same as Chromium |
+| a press (main button) | the focus, then the list | the focus | the same |
+| a disabled select | no focus, no key, no list | | the same |
+| keys in the open list | arrows, Page Up and Down (a page), Home, End, letters move the highlight; Space and F4 do nothing; no key reaches the page | | the same |
+| Enter in the list | chooses the highlighted row (`input`, `change`; then a `click` at the select) | | the same, with no `click` |
+| Tab in the list | chooses the highlighted row; the focus stays on the select (the design: Tab moves on) | | the same as Chromium |
+| Escape, Alt+arrow, a press or wheel outside, a resize, the focus moved by code | close; after a key moved the highlight, they choose that row (the design: no change) | | the same as Chromium |
+| the pointer over a row | highlights it; a close does not choose a row only the pointer highlighted (headless Chromium cannot show it: assumed) | | highlights it; not chosen at a close |
+| a press outside | closes, and the page gets it (`mousedown`, the focus, `click`) | | the same |
+| the options change while open | the list stays open with the new rows | | the same |
+| the select removed while open | the list closes | | the same |
+| the list near the window's edge | (headless Chromium draws no list) | | below the box, else above it with more room there, clamped to the window, moved left to end in it |
+| accessibility | combo box, value, expanded; open: a list box of options, the highlighted one selected | nothing | combo box with its value and expanded state, Expand and Collapse; open: the host's list box and options (`aria-selected`) |
+
+- **Value.** As 0063's range, the user's choice is in the element
+  (`SpecialElementData::SelectChoice`), not in an attribute: the render law compares the
+  attributes with the static render, and a write of the `value` attribute (the engine's
+  `Op::Prop`) or of an option's `selected` takes the choice's place. The mutator syncs a select
+  at its flush when its value, its options or their attributes change, so `:checked` matches the
+  selected option.
+- **Box.** A select is an inline root whose text is its selected option's label (its options
+  have no box); `TextLayout::control_width` keeps the width of its widest option and the arrow
+  (`SELECT_ARROW_SPACE`, 16 px). `draw_select` paints the chevron.
+- **Top layer.** 0064's top layer held modal dialogs; 0065 adds popovers to it
+  (`show_popover`, `hide_popover`): `modal_blocker` is the topmost modal entry, a popover above
+  it is not inert (`is_above_modal_blocker`), and the hit test and the paint pass take it with no
+  backdrop. These are the four small edits to 0064's functions.
+- **Host.** `router.rs` `value_of` gives the selected option's value (`expect-value`, `blur`
+  data). `select.rs` opens the list after the event that asked for it (`open_requested`, at the
+  end of `ui::deliver`), takes events before Blitz (`intercept`), and follows the select after
+  each pass (`refresh`). `<select multiple>` and `size` over 1 get the same list, and the first
+  one of a run is one line on standard error.
+- **Limits.** `multiple` and `size` over 1 are drawn as a drop-down list of one choice; no
+  `click` after a choice; the list has its own look (the select's font, black on white, a blue
+  highlight), not the system's; `required` is not checked on a select; the AT-SPI adapter of
+  AccessKit 0.21 does not give a combo box's text value to AT-SPI (the value is in the AccessKit
+  tree; over AT-SPI the open list shows it).
+
+Tests: `tests/parity/specs/select.scm` on `tests/parity/select/app.roc` (web and Blitz, the same
+verdict), `tests/blitz/select/mount.scm` (the mount orders, the JFP probe's select; Blitz only
+until 4a's JF1 web half); blitz-tests `select_element` (15) and blitz-dom `select::tests`; the
+select of the `keys` check of blitz-a11y; the host's `select::tests` (placement); host mutants
+and Blitz mutants of 0065.

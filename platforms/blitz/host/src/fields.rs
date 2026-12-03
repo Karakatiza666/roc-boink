@@ -12,7 +12,9 @@
 //! answers it, and a field with no handler keeps what the user did. `show` writes the model's
 //! value where the field shows another: the text of a text input or textarea, the checked
 //! state of a checkbox or of a radio and the rest of its group (HTML 4.10.5.1.16: the same
-//! `name`, form owner and tree), and every other boolean hole (`open` of `details`). It writes
+//! `name`, form owner and tree), the option of a select (its `value` attribute written again,
+//! which takes the place of the user's choice: Blitz patch 0065; DF1), and every other boolean
+//! hole (`open` of `details`). It writes
 //! nothing when the field already shows the model's value, nor while the field composes,
 //! nor when later edits of the same pass changed the field since the edit (their batches
 //! answer them).
@@ -193,7 +195,8 @@ fn form_owner(doc: &BaseDocument, n: NodeId) -> Option<NodeId> {
     None
 }
 
-/// Write `text` as the value of text field `n` (the editor gets it; an open answer joins it).
+/// Write `text` as the value of text field or select `n` (the editor gets it; an open answer
+/// joins it; a select forgets the user's choice).
 fn write_text(doc: &mut BaseDocument, n: NodeId, text: &str) {
     doc.mutate().set_attribute(n, QualName::new(None, ns!(), local_name!("value")), text);
 }
@@ -254,6 +257,16 @@ pub fn show(doc: &mut BaseDocument, fields: &mut Fields, e: &Edit) -> bool {
             }
         };
         return changed | moved;
+    }
+    // A select shows the model's option (DF1): its `value` attribute written again. Nothing when
+    // it shows that option, or a later edit of this pass changed it.
+    if let Some(now) = doc.select_value(n) {
+        let Some(model) = fields.value(n).map(str::to_string) else { return false };
+        if now == model || now != e.data || crate::store::mutant("select-no-write-back") {
+            return false;
+        }
+        write_text(doc, n, &model);
+        return true;
     }
     // A box shows the state its event had, unless a later edit of this pass changed it.
     if let Some(c) = el.checkbox_input_checked() {

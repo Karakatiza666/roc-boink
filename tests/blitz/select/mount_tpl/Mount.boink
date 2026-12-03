@@ -1,0 +1,32 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/blitz/select/mount.scm (DF1): `bind:value` over `{#each}` options whose
+# value names another option than the first. `#sel` is the JFP probe's select (the value and
+# the options mount together); `#late` has its value from the start and its options only after
+# `#load` (the value mounts first); `#gone` loses the option its value names, then gets it back.
+Opt : { id : Str }
+
+Model : { sel : Str, opts : List(Opt), late : Str, late_opts : List(Opt), gone : Str, gone_opts : List(Opt) }
+
+abc : List(Opt)
+abc = [{ id: "a" }, { id: "b" }, { id: "c" }]
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { sel: "b", opts: abc, late: "c", late_opts: [], gone: "b", gone_opts: abc }
+
+</script>
+
+<main>
+	<div><select id="sel" bind:value={sel}>{#each opts as o (o.id)}<option id={"o-${o.id}"} value={o.id}>{o.id}</option>{/each}</select></div>
+	<p id="selm">{sel}</p>
+	<div><select id="late" bind:value={late}>{#each late_opts as o (o.id)}<option value={o.id}>{o.id}</option>{/each}</select></div>
+	<p id="latem">{late}</p>
+	<button id="load" onclick={|_| late_opts = abc}>load</button>
+	<div><select id="gone" bind:value={gone}>{#each gone_opts as o (o.id)}<option value={o.id}>{o.id}</option>{/each}</select></div>
+	<p id="gonem">{gone}</p>
+	<button id="drop" onclick={|_| gone_opts = [{ id: "a" }, { id: "c" }]}>drop</button>
+	<button id="back" onclick={|_| gone_opts = abc}>back</button>
+</main>

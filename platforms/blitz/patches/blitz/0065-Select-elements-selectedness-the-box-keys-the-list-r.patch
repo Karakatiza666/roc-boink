@@ -1,0 +1,1794 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Thu, 3 Dec 2026 15:05:44 +0200
+Subject: [PATCH] Select elements: selectedness, the box, keys, the list
+ request and the popover top layer
+
+---
+ packages/blitz-dom/assets/default.css         |  25 +
+ packages/blitz-dom/src/accessibility.rs       |  10 +
+ packages/blitz-dom/src/dialog.rs              |  32 +
+ packages/blitz-dom/src/document.rs            |   6 +
+ packages/blitz-dom/src/events/mod.rs          |   1 +
+ packages/blitz-dom/src/events/pointer.rs      |  11 +
+ packages/blitz-dom/src/layout/construct.rs    |  18 +
+ packages/blitz-dom/src/layout/inline/build.rs |  17 +
+ .../blitz-dom/src/layout/inline/layout.rs     |   5 +-
+ packages/blitz-dom/src/lib.rs                 |   3 +
+ packages/blitz-dom/src/mutator.rs             |  50 +-
+ packages/blitz-dom/src/node/element.rs        |   4 +
+ packages/blitz-dom/src/node/node.rs           |   2 +-
+ packages/blitz-dom/src/node/text.rs           |   3 +
+ packages/blitz-dom/src/select.rs              | 493 ++++++++++++++
+ packages/blitz-dom/src/tree.rs                |  22 +-
+ packages/blitz-paint/src/render.rs            |  10 +-
+ .../blitz-paint/src/render/form_controls.rs   |  28 +-
+ packages/blitz-traits/src/shell.rs            |  39 ++
+ tests/blitz-tests/tests/all.rs                |   1 +
+ tests/blitz-tests/tests/select_element.rs     | 630 ++++++++++++++++++
+ 21 files changed, 1400 insertions(+), 10 deletions(-)
+ create mode 100644 packages/blitz-dom/src/select.rs
+ create mode 100644 tests/blitz-tests/tests/select_element.rs
+
+diff --git a/packages/blitz-dom/assets/default.css b/packages/blitz-dom/assets/default.css
+index c1a2ba4a..98ab0b33 100644
+--- a/packages/blitz-dom/assets/default.css
++++ b/packages/blitz-dom/assets/default.css
+@@ -132,6 +132,31 @@ select {
+     line-height: initial;
+ }
+ 
++/* A select's box shows its selected option's label and an arrow (blitz-paint's draw_select),
++   with Chromium's border and padding */
++select {
++    display: inline-block;
++    box-sizing: border-box;
++    border: 1px solid #767676;
++    border-radius: 3px;
++    padding: 0 0 0 4px;
++    background-color: white;
++    color: black;
++    white-space: pre;
++    overflow: clip;
++    user-select: none;
++    cursor: default;
++}
++
++select:focus {
++    outline: 2px solid #4D90FE;
++}
++
++select:disabled {
++    color: rgb(109, 109, 109);
++    border-color: rgba(118, 118, 118, 0.3);
++}
++
+ input:focus,
+ textarea:focus {
+     outline: 2px solid #4D90FE;
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index eda3c9b2..d054d7d1 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -425,6 +425,16 @@ impl BaseDocument {
+             if element_data.range_input().is_some() && !builder.is_disabled() {
+                 builder.add_action(Action::SetValue);
+             }
++            // A select: the label of its selected option, whether its list is open
++            // (`crate::select`), and the Expand or Collapse action
++            if let Some(label) = self.select_label(node.id) {
++                builder.set_value(label);
++                let open = self.is_select_open(node.id);
++                builder.set_expanded(open);
++                if !builder.is_disabled() {
++                    builder.add_action(if open { Action::Collapse } else { Action::Expand });
++                }
++            }
+ 
+             // https://www.w3.org/TR/wai-aria-1.2/#tree_exclusion
+             if element_data.attr(local_name!("aria-hidden")) == Some("true") {
+diff --git a/packages/blitz-dom/src/dialog.rs b/packages/blitz-dom/src/dialog.rs
+index e1163df0..8bdf70cc 100644
+--- a/packages/blitz-dom/src/dialog.rs
++++ b/packages/blitz-dom/src/dialog.rs
+@@ -159,6 +159,34 @@ impl BaseDocument {
+         self.shell_provider.request_redraw();
+     }
+ 
++    /// Put the element `id` on top of the top layer as a popover (the top layer part of
++    /// HTML's `showPopover()`, with no light dismiss): it is painted above the document and
++    /// the modal dialogs, it is hit-tested first (a point outside it reaches what is under
++    /// it), it blocks nothing, and it is not inert over a modal dialog. An embedder shows its
++    /// own popups so, such as a select's list. Nothing for a modal dialog or an element that
++    /// is not in the document.
++    pub fn show_popover(&mut self, id: NodeId) {
++        if !self.get_node(id).is_some_and(|node| node.flags.is_in_document() && !node.is_modal()) {
++            return;
++        }
++        self.nodes.top_layer.retain(|&top| top != id);
++        self.nodes.top_layer.push(id);
++        self.invalidate_accessibility_tree();
++        self.has_changes = true;
++        self.shell_provider.request_redraw();
++    }
++
++    /// Take the popover `id` out of the top layer ([`Self::show_popover`]).
++    pub fn hide_popover(&mut self, id: NodeId) {
++        if self.is_modal(id) || !self.nodes.top_layer.contains(&id) {
++            return;
++        }
++        self.nodes.top_layer.retain(|&top| top != id);
++        self.invalidate_accessibility_tree();
++        self.has_changes = true;
++        self.shell_provider.request_redraw();
++    }
++
+     /// The dialog focusing steps: the first descendant with `autofocus` that can take the
+     /// focus, else the first descendant that can take it, else the dialog. As in Chromium,
+     /// the dialog's own `autofocus` does not make it the choice.
+@@ -220,6 +248,10 @@ impl BaseDocument {
+             if let Some(hit) = dialog.hit_inner(px, py, scale, scrollbar, &mut clips, false) {
+                 return Some(hit);
+             }
++            // A popover has no backdrop: what is under it is hit
++            if !dialog.is_modal() {
++                continue;
++            }
+             let (dx, dy) = dialog.to_hit_coordinates(px, py, scale);
+             return Some(blitz_traits::events::HitResult {
+                 node_id: id,
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 8a74c3fa..87f16734 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -317,6 +317,10 @@ pub struct BaseDocument {
+     pub(crate) dialog_return_focus: Vec<(NodeId, NodeId)>,
+     /// The `::backdrop` colour of each dialog in the top layer, from the last `resolve`
+     pub(crate) backdrops: Vec<(NodeId, style::color::AbsoluteColor)>,
++    /// The select whose list the embedder shows (`crate::select`)
++    pub(crate) open_select: Option<NodeId>,
++    /// The typeahead search on a closed select (`crate::select`)
++    pub(crate) select_typeahead: Option<(NodeId, crate::select::Typeahead)>,
+     /// The node which is currently active (if any)
+     pub(crate) active_node_id: Option<NodeId>,
+     /// The node which recieved a mousedown event (if any)
+@@ -563,6 +567,8 @@ impl BaseDocument {
+             committed_text_input_value: None,
+             dialog_return_focus: Vec::new(),
+             backdrops: Vec::new(),
++            open_select: None,
++            select_typeahead: None,
+             active_node_id: None,
+             mousedown_node_id: None,
+             has_active_animations: false,
+diff --git a/packages/blitz-dom/src/events/mod.rs b/packages/blitz-dom/src/events/mod.rs
+index 955e9803..e1e2030a 100644
+--- a/packages/blitz-dom/src/events/mod.rs
++++ b/packages/blitz-dom/src/events/mod.rs
+@@ -266,6 +266,7 @@ pub(crate) fn handle_dom_event(
+             handle_scroll_key(doc, target_node_id, event);
+             handle_radio_arrow_key(doc, target_node_id, event);
+             handle_range_key(doc, target_node_id, event);
++            crate::select::handle_select_key(doc, target_node_id, event);
+             handle_key_or_input_event(
+                 doc,
+                 target_node_id,
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 6934e60b..5e3aae6d 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -470,6 +470,8 @@ pub(crate) fn handle_pointerdown(
+         SelectableText,
+         /// A range input; `x` from its content box's left edge
+         Range { x: f32 },
++        /// A select: the press opens its list (`crate::select`)
++        Select,
+     }
+ 
+     let click_target = {
+@@ -482,6 +484,7 @@ pub(crate) fn handle_pointerdown(
+                 let layout = node.final_layout();
+                 ClickTarget::Range { x: hit.x - layout.padding.left - layout.border.left }
+             }
++            Some(el) if el.name.local == local_name!("select") => ClickTarget::Select,
+             Some(el) => {
+                 if let SpecialElementData::TextInput(ref text_input_data) = el.special_data {
+                     let mut content_box_offset = taffy::Point {
+@@ -545,6 +548,14 @@ pub(crate) fn handle_pointerdown(
+             focus_on_pointerdown(doc, actual_target);
+             doc.clear_text_selection();
+         }
++        ClickTarget::Select => {
++            // As Chromium: the focus moves, then a press of the main button opens the list
++            focus_on_pointerdown(doc, actual_target);
++            doc.clear_text_selection();
++            if button == MouseEventButton::Main {
++                doc.show_picker(actual_target);
++            }
++        }
+         ClickTarget::SelectableText => {
+             // The focus moves on pointerdown, as browsers move it on mousedown: to the
+             // nearest focusable element at or above the target, or away when there is none.
+diff --git a/packages/blitz-dom/src/layout/construct.rs b/packages/blitz-dom/src/layout/construct.rs
+index ff33efca..afdb8b99 100644
+--- a/packages/blitz-dom/src/layout/construct.rs
++++ b/packages/blitz-dom/src/layout/construct.rs
+@@ -451,6 +451,24 @@ fn collect_layout_children_with_wrap(
+             }
+         }
+ 
++        // A select's box shows its selected option's label (`crate::select`): an inline root
++        // whose text is that label, with no layout children (its options have no box)
++        if tag_name == "select" {
++            doc.iter_subtree_mut(container_node_id, |id: NodeId, doc: &mut BaseDocument| {
++                if id != container_node_id {
++                    doc.nodes[id].remove_damage(CONSTRUCT_BOX | CONSTRUCT_DESCENDENT | CONSTRUCT_FC);
++                }
++            });
++            doc.deferred_construction_nodes.push(ConstructionTask {
++                node_id: container_node_id,
++                data: ConstructionTaskData::InlineLayout(Box::new(TextLayout::new())),
++            });
++            doc.nodes[container_node_id]
++                .flags
++                .insert(NodeFlags::IS_INLINE_ROOT);
++            return;
++        }
++
+         #[cfg(feature = "svg")]
+         if matches!(tag_name, "svg") {
+             let outer_html = doc.get_node(container_node_id).unwrap().svg_source();
+diff --git a/packages/blitz-dom/src/layout/inline/build.rs b/packages/blitz-dom/src/layout/inline/build.rs
+index 6cea4817..2c2e0d80 100644
+--- a/packages/blitz-dom/src/layout/inline/build.rs
++++ b/packages/blitz-dom/src/layout/inline/build.rs
+@@ -87,6 +87,23 @@ pub(crate) fn build_inline_layout_into(
+     let mut text_transformer = TextTransformer::default();
+     text_transformer.word_break(&builder);
+ 
++    // A select shows its selected option's label, and keeps the width of its widest option
++    // and its arrow (`crate::select`); its options have no box.
++    if let Some((shown, labels)) = crate::select::box_labels(nodes, inline_context_root_node_id) {
++        // An empty box keeps the height of a line (a zero width space), as in Chromium
++        builder.push_text(if shown.is_empty() { "\u{200B}" } else { &shown });
++        text_layout.text = builder.build_into(&mut text_layout.layout);
++        let mut widest: f32 = 0.0;
++        for label in &labels {
++            let mut builder = layout_ctx.tree_builder(font_ctx, scale, true, &parley_style);
++            builder.push_text(label);
++            let layout = builder.build().0;
++            widest = widest.max(layout.calculate_content_widths().max);
++        }
++        text_layout.control_width = widest + crate::select::SELECT_ARROW_SPACE * scale;
++        return;
++    }
++
+     if let Some(before_id) = root_node.before() {
+         build_inline_layout_recursive(
+             &mut builder,
+diff --git a/packages/blitz-dom/src/layout/inline/layout.rs b/packages/blitz-dom/src/layout/inline/layout.rs
+index 92fa9724..4fe2f094 100644
+--- a/packages/blitz-dom/src/layout/inline/layout.rs
++++ b/packages/blitz-dom/src/layout/inline/layout.rs
+@@ -625,8 +625,9 @@ impl LayoutPassState<'_> {
+                 // and a min-content or max-content constraint. So if we want to compute both widths in one pass then
+                 // we need to store both a min-content and max-content size on each box.
+                 let content_sizes = inline_layout.layout.calculate_content_widths();
+-                let min_content_width = content_sizes.min;
+-                let max_content_width = content_sizes.max;
++                // A select is as wide as its widest option and its arrow (`crate::select`)
++                let min_content_width = content_sizes.min.max(inline_layout.control_width);
++                let max_content_width = content_sizes.max.max(inline_layout.control_width);
+ 
+                 #[cfg(feature = "floats")]
+                 let float_width = match available_space.width {
+diff --git a/packages/blitz-dom/src/lib.rs b/packages/blitz-dom/src/lib.rs
+index 6ba15a74..e8b5541a 100644
+--- a/packages/blitz-dom/src/lib.rs
++++ b/packages/blitz-dom/src/lib.rs
+@@ -60,6 +60,8 @@ mod query_selector;
+ /// `<input type=range>`: its value, keys and pointer.
+ mod range;
+ mod resolve;
++/// `<select>`: its selectedness, keys and list.
++mod select;
+ /// Computation of resolved CSS property values (`getComputedStyle()`)
+ mod resolved_style;
+ /// Scrolling of nodes and the viewport, and scroll animations.
+@@ -117,6 +119,7 @@ pub use mutator::DocumentMutator;
+ pub use node::{Attribute, DocumentData, ElementData, Node, NodeData, TextNodeData};
+ pub use parley::FontContext;
+ pub use range::{RANGE_THUMB_SIZE, RangeInput, format_range_value};
++pub use select::{SELECT_ARROW_SPACE, Typeahead, is_list_box_select, select_next_index};
+ pub use scrolling::{ScrollBehavior, ScrollLogicalPosition};
+ pub use stylo::UserAgentStylesheet;
+ #[cfg(feature = "resolve-stats")]
+diff --git a/packages/blitz-dom/src/mutator.rs b/packages/blitz-dom/src/mutator.rs
+index 850b8730..8ac3dc50 100644
+--- a/packages/blitz-dom/src/mutator.rs
++++ b/packages/blitz-dom/src/mutator.rs
+@@ -73,6 +73,8 @@ pub struct DocumentMutator<'doc> {
+     title_node: Option<NodeId>,
+     style_nodes: HashSet<NodeId>,
+     form_nodes: HashSet<NodeId>,
++    /// The selects whose value or options changed (`crate::select`)
++    select_nodes: HashSet<NodeId>,
+ 
+     /// Whether an element/attribute that affect animation status has been seen
+     recompute_is_animating: bool,
+@@ -108,6 +110,7 @@ impl DocumentMutator<'_> {
+             title_node: None,
+             style_nodes: HashSet::new(),
+             form_nodes: HashSet::new(),
++            select_nodes: HashSet::new(),
+             recompute_is_animating: false,
+             mutations_occurred: false,
+             #[cfg(feature = "autofocus")]
+@@ -330,6 +333,7 @@ impl DocumentMutator<'_> {
+     }
+ 
+     pub fn set_attribute(&mut self, node_id: NodeId, name: QualName, value: &str) {
++        self.note_select_attribute(node_id, &name.local);
+         let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
+         if node_is_in_document {
+             self.doc.snapshot_node(node_id, &name.local);
+@@ -486,6 +490,7 @@ impl DocumentMutator<'_> {
+     }
+ 
+     pub fn clear_attribute(&mut self, node_id: NodeId, name: QualName) {
++        self.note_select_attribute(node_id, &name.local);
+         let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
+         if node_is_in_document {
+             self.doc.snapshot_node(node_id, &name.local);
+@@ -1214,6 +1219,11 @@ impl<'doc> DocumentMutator<'doc> {
+         #[cfg(feature = "autofocus")]
+         self.flush_autofocus_candidates();
+ 
++        // The selects whose value or options changed: their selected option
++        for id in self.select_nodes.drain() {
++            self.doc.sync_select(id);
++        }
++
+         // A modal dialog removed from the document leaves the top layer
+         self.doc.prune_top_layer();
+ 
+@@ -1317,6 +1327,9 @@ impl<'doc> DocumentMutator<'doc> {
+ 
+             // Custom post-processing by element tag name
+             let tag = element.name.local.as_ref();
++            if tag == "select" {
++                self.select_nodes.insert(node_id);
++            }
+             match tag {
+                 "title" => self.title_node = Some(node_id),
+                 "style" => {
+@@ -1429,7 +1442,7 @@ impl<'doc> DocumentMutator<'doc> {
+                 SpecialElementData::TableRoot(_) => {}
+                 SpecialElementData::TextInput(_) => {}
+                 SpecialElementData::CheckboxInput(_) => {}
+-                SpecialElementData::RangeValue(_) => {}
++                SpecialElementData::RangeValue(_) | SpecialElementData::SelectChoice(_) => {}
+                 #[cfg(feature = "file-input")]
+                 SpecialElementData::FileInput(_) => {}
+                 SpecialElementData::None => {}
+@@ -1439,6 +1452,35 @@ impl<'doc> DocumentMutator<'doc> {
+         self.flush_eager_ops();
+     }
+ 
++    /// A write of the attribute `name` of `node_id` that can change the selected option of a
++    /// select (`crate::select`): the select is synced at the flush. A write of the select's
++    /// `value`, or of an option's `selected`, takes the place of the option the user chose.
++    fn note_select_attribute(&mut self, node_id: NodeId, name: &LocalName) {
++        let Some(tag) = self.doc.nodes[node_id].element_data().map(|el| el.name.local.clone()) else {
++            return;
++        };
++        let affects = match &*tag {
++            "select" => matches!(&**name, "value" | "multiple" | "size"),
++            "option" => matches!(&**name, "value" | "label" | "selected" | "disabled"),
++            "optgroup" => matches!(&**name, "label" | "disabled"),
++            _ => false,
++        };
++        if !affects {
++            return;
++        }
++        let Some(select) = self.doc.select_of(node_id) else {
++            return;
++        };
++        let forget = matches!((&*tag, &**name), ("select", "value") | ("option", "selected"));
++        if let Some(el) = self.doc.nodes[select].element_data_mut()
++            && forget
++            && matches!(el.special_data, SpecialElementData::SelectChoice(_))
++        {
++            el.special_data = SpecialElementData::None;
++        }
++        self.select_nodes.insert(select);
++    }
++
+     fn maybe_record_node(&mut self, node_id: impl Into<Option<NodeId>>) {
+         let Some(node_id) = node_id.into() else {
+             return;
+@@ -1457,6 +1499,12 @@ impl<'doc> DocumentMutator<'doc> {
+             "style" => {
+                 self.style_nodes.insert(node_id);
+             }
++            // A change of a select's options: its selected option (`crate::select`)
++            "select" | "optgroup" | "option" => {
++                if let Some(select) = self.doc.select_of(node_id) {
++                    self.select_nodes.insert(select);
++                }
++            }
+             _ => {}
+         }
+     }
+diff --git a/packages/blitz-dom/src/node/element.rs b/packages/blitz-dom/src/node/element.rs
+index 051acf4e..0afa408f 100644
+--- a/packages/blitz-dom/src/node/element.rs
++++ b/packages/blitz-dom/src/node/element.rs
+@@ -409,6 +409,8 @@ pub enum SpecialElementData {
+     CheckboxInput(bool),
+     /// The value a user gave a range input since its `value` attribute was last written
+     RangeValue(String),
++    /// The option a user chose in a select since its `value` attribute was last written
++    SelectChoice(NodeId),
+     /// Selected files
+     #[cfg(feature = "file-input")]
+     FileInput(FileData),
+@@ -430,6 +432,7 @@ impl Clone for SpecialElementData {
+             Self::TextInput(data) => Self::TextInput(data.clone()),
+             Self::CheckboxInput(data) => Self::CheckboxInput(*data),
+             Self::RangeValue(data) => Self::RangeValue(data.clone()),
++            Self::SelectChoice(option) => Self::SelectChoice(*option),
+             #[cfg(feature = "file-input")]
+             Self::FileInput(data) => Self::FileInput(data.clone()),
+             Self::None => Self::None,
+@@ -1019,6 +1022,7 @@ impl std::fmt::Debug for SpecialElementData {
+             SpecialElementData::TextInput(_) => f.write_str("NodeSpecificData::TextInput"),
+             SpecialElementData::CheckboxInput(_) => f.write_str("NodeSpecificData::CheckboxInput"),
+             SpecialElementData::RangeValue(_) => f.write_str("NodeSpecificData::RangeValue"),
++            SpecialElementData::SelectChoice(_) => f.write_str("NodeSpecificData::SelectChoice"),
+             #[cfg(feature = "file-input")]
+             SpecialElementData::FileInput(_) => f.write_str("NodeSpecificData::FileInput"),
+             SpecialElementData::None => f.write_str("NodeSpecificData::None"),
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index 27dbab49..56936a6a 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -643,7 +643,7 @@ impl Node {
+             {
+                 return true;
+             }
+-            in_blocker |= Some(n.id) == blocker;
++            in_blocker |= Some(n.id) == blocker || self.tree().is_above_modal_blocker(n.id);
+             node = n.parent.and_then(|id| self.tree().get(id));
+         }
+         !in_blocker
+diff --git a/packages/blitz-dom/src/node/text.rs b/packages/blitz-dom/src/node/text.rs
+index eca61615..df19fffa 100644
+--- a/packages/blitz-dom/src/node/text.rs
++++ b/packages/blitz-dom/src/node/text.rs
+@@ -38,6 +38,9 @@ pub struct TextLayout {
+     /// `final_layout`. Paint draws text from the unrounded origin so that it keeps its sub-pixel
+     /// position while box edges stay snapped. Set by the `writing-mode` layout pass; zero otherwise.
+     pub content_box_subpixel_offset: taffy::Point<f32>,
++    /// The inline size (layout px) the content keeps whatever text it shows: a select's
++    /// widest option and its arrow (`crate::select`); 0 for other inline roots.
++    pub control_width: f32,
+ }
+ 
+ impl TextLayout {
+diff --git a/packages/blitz-dom/src/select.rs b/packages/blitz-dom/src/select.rs
+new file mode 100644
+index 00000000..73e3ff53
+--- /dev/null
++++ b/packages/blitz-dom/src/select.rs
+@@ -0,0 +1,493 @@
++//! `<select>`: HTML's selectedness, the closed box's keys and the opening of its list
++//! (<https://html.spec.whatwg.org/multipage/form-elements.html#the-select-element>), with
++//! Chromium 156 on Linux as the reference where HTML leaves the user agent a choice.
++//!
++//! - The selected option is the one the user chose since the `value` attribute was last
++//!   written ([`SpecialElementData::SelectChoice`]); else, with a `value` attribute, the first
++//!   option whose value equals it, and no option when none does (an empty box, as
++//!   `selectedIndex = -1`); else the last option with a `selected` attribute; else the first
++//!   option that is not disabled. It is read again on every read, so the order in which an
++//!   embedder writes the value and the options does not matter: an embedder that keeps the
++//!   value in a model writes the `value` attribute, as a write of a text field's value, and
++//!   the user's choices do not write it. The selected option matches `:checked`.
++//! - The box (an inline root) shows the selected option's label, and is as wide as its widest
++//!   option plus the arrow (`layout`'s inline sizing reads [`SELECT_ARROW_SPACE`]).
++//! - Keys on the focused, closed select (Chromium's): ArrowDown and ArrowRight select the next
++//!   option that is not disabled, ArrowUp and ArrowLeft the previous one, Home and End the
++//!   first and the last, Page Down and Page Up go three rows on (the last option that is not
++//!   disabled on the way); letters search the labels (typeahead); each change gives `input`,
++//!   then `change`. Space (outside a typeahead search), Enter, Alt+ArrowDown, Alt+ArrowUp and
++//!   F4 open the list, as a press of the main button does.
++//! - The list itself is the embedder's
++//!   ([`ShellProvider::open_select`](blitz_traits::shell::ShellProvider::open_select)): it
++//!   calls [`BaseDocument::choose_select_option`] when the user chooses a row.
++
++use crate::layout::damage::ALL_DAMAGE;
++use crate::node::SpecialElementData;
++use crate::{BaseDocument, Node, NodeTree};
++use blitz_traits::events::{BlitzInputEvent, BlitzKeyEvent, DomEventData};
++use blitz_traits::node_id::NodeId;
++use blitz_traits::shell::{SelectItem, SelectRequest};
++use keyboard_types::{Key, NamedKey};
++use markup5ever::local_name;
++use web_time::{Duration, Instant};
++use style_dom::ElementState;
++
++/// The inline space (CSS px) at the end of a select's content box that its arrow takes.
++pub const SELECT_ARROW_SPACE: f32 = 16.0;
++
++/// A typeahead search ends this long after its last key (Chromium's `kTypeAheadTimeout`).
++const TYPEAHEAD_TIMEOUT: Duration = Duration::from_secs(1);
++
++/// The rows Page Down and Page Up go on a closed select (Chromium's skip of 3).
++const PAGE_ROWS: usize = 3;
++
++/// A typeahead search over a select's rows (Chromium's `TypeAhead`, with its "cycle first
++/// character" and "match prefix" modes): the letters typed, the letter typed again and again
++/// (the search then goes through the options that start with it), and the time of the last
++/// one. The closed box keeps one; an embedder's list can keep its own.
++#[derive(Debug, Clone, Default)]
++pub struct Typeahead {
++    buffer: String,
++    repeating: Option<char>,
++    at: Option<Instant>,
++}
++
++impl Typeahead {
++    /// Whether a search is going on: a letter came less than a second ago (Space is a
++    /// letter of it then).
++    pub fn is_active(&self) -> bool {
++        self.at.is_some_and(|at| at.elapsed() <= TYPEAHEAD_TIMEOUT)
++    }
++
++    /// The letter `c`: the index in `items` of the option to select (`current` is the
++    /// selected one), `None` when no option matches. The options are searched from the one
++    /// after `current` (from `current` itself after the second letter of a word), round to
++    /// the start; a disabled option matches nothing.
++    pub fn search(&mut self, items: &[SelectItem], current: Option<usize>, c: char) -> Option<usize> {
++        if !self.is_active() {
++            self.buffer.clear();
++        }
++        self.at = Some(Instant::now());
++        let c = c.to_lowercase().next().unwrap_or(c);
++        self.buffer.push(c);
++        let (prefix, offset) = if self.repeating == Some(c) {
++            (c.to_string(), 1)
++        } else if self.buffer.chars().count() > 1 {
++            self.repeating = None;
++            (self.buffer.clone(), 0)
++        } else {
++            self.repeating = Some(c);
++            (self.buffer.clone(), 1)
++        };
++        // The options only, as Chromium counts them
++        let options: Vec<usize> = (0..items.len()).filter(|&i| !items[i].is_group).collect();
++        if options.is_empty() {
++            return None;
++        }
++        let selected = current.and_then(|i| options.iter().position(|&o| o == i)).unwrap_or(0);
++        (0..options.len())
++            .map(|k| options[(selected + offset + k) % options.len()])
++            .find(|&i| !items[i].disabled && items[i].label.trim_start().to_lowercase().starts_with(&prefix))
++    }
++}
++
++fn is_element(node: &Node, name: markup5ever::LocalName) -> bool {
++    node.data.is_element_with_tag_name(&name)
++}
++
++/// HTML's "strip and collapse ASCII whitespace".
++fn strip_and_collapse(text: &str) -> String {
++    text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
++}
++
++/// An option's value: its `value` attribute, else its text.
++fn option_value(node: &Node) -> String {
++    match node.attr(local_name!("value")) {
++        Some(value) => value.to_string(),
++        None => strip_and_collapse(&node.text_content()),
++    }
++}
++
++/// An option's label: its `label` attribute when it is not empty, else its text.
++fn option_label(node: &Node) -> String {
++    match node.attr(local_name!("label")) {
++        Some(label) if !label.is_empty() => label.to_string(),
++        _ => strip_and_collapse(&node.text_content()),
++    }
++}
++
++/// Whether the select's list is a list box (`multiple`, or a `size` over 1): drawn here as
++/// a drop-down box all the same.
++pub fn is_list_box_select(node: &Node) -> bool {
++    node.attr(local_name!("multiple")).is_some()
++        || node
++            .attr(local_name!("size"))
++            .and_then(|size| size.trim().parse::<u32>().ok())
++            .is_some_and(|size| size > 1)
++}
++
++/// The rows of the select `select`'s list, in tree order: its `option` children, and each
++/// `optgroup` child's label row followed by its `option` children (HTML's list of options,
++/// with the groups). Empty when `select` is not a select.
++pub(crate) fn items_of(nodes: &NodeTree, select: NodeId) -> Vec<SelectItem> {
++    let mut items = Vec::new();
++    let Some(node) = nodes.get(select) else {
++        return items;
++    };
++    if !is_element(node, local_name!("select")) {
++        return items;
++    }
++    let option = |id: NodeId, in_group: bool, group_disabled: bool| {
++        let node = &nodes[id];
++        SelectItem {
++            node: id,
++            label: option_label(node),
++            value: option_value(node),
++            is_group: false,
++            in_group,
++            disabled: group_disabled || node.attr(local_name!("disabled")).is_some(),
++        }
++    };
++    for &child in &node.children {
++        let child_node = &nodes[child];
++        if is_element(child_node, local_name!("option")) {
++            items.push(option(child, false, false));
++        } else if is_element(child_node, local_name!("optgroup")) {
++            let disabled = child_node.attr(local_name!("disabled")).is_some();
++            items.push(SelectItem {
++                node: child,
++                label: child_node.attr(local_name!("label")).unwrap_or("").to_string(),
++                value: String::new(),
++                is_group: true,
++                in_group: false,
++                disabled,
++            });
++            for &grandchild in &child_node.children {
++                if is_element(&nodes[grandchild], local_name!("option")) {
++                    items.push(option(grandchild, true, disabled));
++                }
++            }
++        }
++    }
++    items
++}
++
++/// The selected option of the select `select` among its rows `items` (see the module's
++/// notes), `None` when no option is selected.
++fn selected_in(nodes: &NodeTree, select: NodeId, items: &[SelectItem]) -> Option<NodeId> {
++    let el = nodes.get(select)?.element_data()?;
++    let options = || items.iter().filter(|item| !item.is_group);
++    if let SpecialElementData::SelectChoice(choice) = el.special_data
++        && options().any(|item| item.node == choice)
++    {
++        return Some(choice);
++    }
++    if let Some(value) = el.attr(local_name!("value")) {
++        return options().find(|item| item.value == value).map(|item| item.node);
++    }
++    let selected = |item: &&SelectItem| nodes[item.node].attr(local_name!("selected")).is_some();
++    let marked = if is_list_box_select(&nodes[select]) {
++        options().find(selected)
++    } else {
++        options().filter(selected).last()
++    };
++    marked.or_else(|| options().find(|item| !item.disabled)).map(|item| item.node)
++}
++
++/// What the box of the select `select` shows (its selected option's label, empty when none
++/// is selected) and the labels of all its options, which the box is as wide as; `None` when
++/// `select` is not a select.
++pub(crate) fn box_labels(nodes: &NodeTree, select: NodeId) -> Option<(String, Vec<String>)> {
++    if !is_element(nodes.get(select)?, local_name!("select")) {
++        return None;
++    }
++    let items = items_of(nodes, select);
++    let selected = selected_in(nodes, select, &items);
++    let shown = items.iter().find(|item| Some(item.node) == selected).map(|item| item.label.clone());
++    let labels = items.into_iter().filter(|item| !item.is_group).map(|item| item.label).collect();
++    Some((shown.unwrap_or_default(), labels))
++}
++
++impl BaseDocument {
++    /// The rows of the select `select`'s list, in tree order: its `option` children, and each
++    /// `optgroup` child's label row followed by its `option` children (HTML's list of
++    /// options, with the groups). Empty when `select` is not a select.
++    pub fn select_items(&self, select: NodeId) -> Vec<SelectItem> {
++        items_of(&self.nodes, select)
++    }
++
++    /// The selected option of the select `select` (see the module's notes), `None` when no
++    /// option is selected or `select` is not a select.
++    pub fn selected_option(&self, select: NodeId) -> Option<NodeId> {
++        selected_in(&self.nodes, select, &self.select_items(select))
++    }
++
++    /// The value of the select `select`: its selected option's value, the empty string when
++    /// no option is selected; `None` when `select` is not a select.
++    pub fn select_value(&self, select: NodeId) -> Option<String> {
++        if !is_element(self.get_node(select)?, local_name!("select")) {
++            return None;
++        }
++        Some(self.selected_option(select).map(|id| option_value(&self.nodes[id])).unwrap_or_default())
++    }
++
++    /// The text the box of the select `select` shows: its selected option's label (empty when
++    /// no option is selected); `None` when `select` is not a select.
++    pub fn select_label(&self, select: NodeId) -> Option<String> {
++        if !is_element(self.get_node(select)?, local_name!("select")) {
++            return None;
++        }
++        Some(self.selected_option(select).map(|id| option_label(&self.nodes[id])).unwrap_or_default())
++    }
++
++    /// The user chooses `option` (an option of the select `select` that is not disabled), as
++    /// a key or the list does, with no event (the caller fires `input` and `change`): the
++    /// select's new value, `None` when the selected option stays or the choice is refused.
++    pub fn choose_select_option(&mut self, select: NodeId, option: NodeId) -> Option<String> {
++        let item = self
++            .select_items(select)
++            .into_iter()
++            .find(|item| item.node == option && !item.is_group && !item.disabled)?;
++        let before = self.selected_option(select);
++        self.nodes[select].element_data_mut()?.special_data = SpecialElementData::SelectChoice(option);
++        self.sync_select(select);
++        (before != Some(option)).then_some(item.value)
++    }
++
++    /// Whether the list of the select `select` is open (the embedder says so with
++    /// [`Self::set_select_open`]).
++    pub fn is_select_open(&self, select: NodeId) -> bool {
++        self.open_select == Some(select)
++    }
++
++    /// The embedder opened (`open`) or closed the list of the select `select`: its expanded
++    /// state in the accessibility tree.
++    pub fn set_select_open(&mut self, select: NodeId, open: bool) {
++        let before = self.open_select;
++        if open {
++            self.open_select = Some(select);
++        } else if self.open_select == Some(select) {
++            self.open_select = None;
++        }
++        if before != self.open_select {
++            for id in [before, self.open_select].into_iter().flatten() {
++                if self.get_node(id).is_some() {
++                    self.mark_accessibility_node(id);
++                }
++            }
++            self.shell_provider.request_redraw();
++        }
++    }
++
++    /// HTML's `showPicker()` of the select `select`: ask the embedder to open its list
++    /// ([`ShellProvider::open_select`](blitz_traits::shell::ShellProvider::open_select)).
++    /// Nothing for a disabled select.
++    pub fn show_picker(&mut self, select: NodeId) {
++        if self.is_in_disabled_form_control(select) {
++            return;
++        }
++        let Some(rect) = self.get_client_bounding_rect(select) else {
++            return;
++        };
++        let items = self.select_items(select);
++        let chosen = self.selected_option(select);
++        let selected = items.iter().position(|item| Some(item.node) == chosen);
++        self.select_typeahead = None;
++        self.shell_provider.open_select(SelectRequest {
++            node: select,
++            rect: (rect.x, rect.y, rect.width, rect.height),
++            items,
++            selected,
++        });
++    }
++
++    /// The select whose selectedness a change at `node` (an option, an optgroup, the select,
++    /// or a text in an option) can change.
++    pub(crate) fn select_of(&self, node: NodeId) -> Option<NodeId> {
++        let mut at = Some(node);
++        for _ in 0..4 {
++            let n = self.get_node(at?)?;
++            if is_element(n, local_name!("select")) {
++                return Some(n.id);
++            }
++            at = n.parent;
++        }
++        None
++    }
++
++    /// After a change of the select `select`, its value or its options: the selected option
++    /// matches `:checked` (and no other), and the box and its accessible value follow.
++    pub(crate) fn sync_select(&mut self, select: NodeId) {
++        let Some(node) = self.get_node(select) else {
++            return;
++        };
++        if !is_element(node, local_name!("select")) {
++            return;
++        }
++        let selected = self.selected_option(select);
++        for item in self.select_items(select) {
++            if item.is_group {
++                continue;
++            }
++            let checked = Some(item.node) == selected;
++            let has = self.nodes[item.node]
++                .element_data()
++                .is_some_and(|el| el.element_state.contains(ElementState::CHECKED));
++            if has != checked {
++                self.snapshot_node_and(item.node, ElementState::CHECKED, |node| {
++                    if let Some(el) = node.element_data_mut() {
++                        el.element_state.set(ElementState::CHECKED, checked);
++                    }
++                });
++            }
++        }
++        let node = &mut self.nodes[select];
++        node.insert_damage(ALL_DAMAGE);
++        node.mark_ancestors_dirty();
++        self.mark_accessibility_node(select);
++        self.shell_provider.request_redraw();
++    }
++}
++
++/// Chromium's `NextValidIndex`: from row `from` of a select's rows (`-1` and `len` are before
++/// the first and after the last), `skip` rows on in the direction `step` (+1 or -1), the last
++/// option on the way that is not disabled; `from` when there is none.
++pub fn select_next_index(items: &[SelectItem], from: isize, step: isize, skip: usize) -> isize {
++    let mut last_good = from;
++    let mut skip = skip as isize;
++    let mut i = from + step;
++    while i >= 0 && (i as usize) < items.len() {
++        skip -= 1;
++        let item = &items[i as usize];
++        if !item.is_group && !item.disabled {
++            last_good = i;
++            if skip <= 0 {
++                break;
++            }
++        }
++        i += step;
++    }
++    last_good
++}
++
++/// The keys on a focused, closed select (see the module's notes). Not while its list is open
++/// (the embedder's list takes the keys then). A disabled select has no focus (the focus fixup
++/// takes it away when the select is disabled), so it takes no key.
++pub(crate) fn handle_select_key(doc: &mut BaseDocument, target: NodeId, event: &BlitzKeyEvent) {
++    if !event.state.is_pressed()
++        || doc.focus_node_id != Some(target)
++        || !doc.get_node(target).is_some_and(|node| is_element(node, local_name!("select")))
++        || doc.is_select_open(target)
++    {
++        return;
++    }
++    let mods = event.modifiers;
++    let (alt, other) = (mods.alt(), mods.ctrl() || mods.meta() || mods.shift());
++    let open = match &event.key {
++        Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => alt,
++        Key::Named(NamedKey::F4 | NamedKey::Enter) => true,
++        Key::Character(c) if c.as_str() == " " => {
++            !doc.select_typeahead.as_ref().is_some_and(|(select, t)| *select == target && t.is_active())
++        }
++        _ => false,
++    };
++    if open {
++        doc.show_picker(target);
++        return;
++    }
++    let items = doc.select_items(target);
++    let chosen = doc.selected_option(target);
++    let current = items.iter().position(|item| Some(item.node) == chosen);
++    let from = current.map_or(-1, |i| i as isize);
++    let len = items.len() as isize;
++    let to = match &event.key {
++        Key::Named(_) if alt || other => return,
++        Key::Named(NamedKey::ArrowDown | NamedKey::ArrowRight) => select_next_index(&items, from, 1, 1),
++        Key::Named(NamedKey::ArrowUp | NamedKey::ArrowLeft) => select_next_index(&items, from, -1, 1),
++        Key::Named(NamedKey::Home) => select_next_index(&items, -1, 1, 1),
++        Key::Named(NamedKey::End) => select_next_index(&items, len, -1, 1),
++        Key::Named(NamedKey::PageDown) => select_next_index(&items, from, 1, PAGE_ROWS),
++        Key::Named(NamedKey::PageUp) => select_next_index(&items, from, -1, PAGE_ROWS),
++        Key::Character(text) if !alt && !mods.ctrl() && !mods.meta() => {
++            let mut chars = text.chars();
++            let (Some(c), None) = (chars.next(), chars.next()) else {
++                return;
++            };
++            let mut typeahead = match doc.select_typeahead.take() {
++                Some((select, typeahead)) if select == target => typeahead,
++                _ => Typeahead::default(),
++            };
++            let found = typeahead.search(&items, current, c);
++            doc.select_typeahead = Some((target, typeahead));
++            match found {
++                Some(i) => i as isize,
++                None => return,
++            }
++        }
++        _ => return,
++    };
++    if to < 0 || to >= len || Some(to as usize) == current {
++        return;
++    }
++    let option = items[to as usize].node;
++    if let Some(value) = doc.choose_select_option(target, option) {
++        doc.queue_ua_event(target, DomEventData::Input(BlitzInputEvent { value: value.clone() }));
++        doc.queue_ua_event(target, DomEventData::Change(BlitzInputEvent { value }));
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn item(label: &str, group: bool, disabled: bool) -> SelectItem {
++        SelectItem {
++            node: NodeId::default(),
++            label: label.to_string(),
++            value: label.to_string(),
++            is_group: group,
++            in_group: false,
++            disabled,
++        }
++    }
++
++    /// Chromium's `NextValidIndex`: groups and disabled options are passed over, the skip
++    /// counts every row.
++    #[test]
++    fn next_valid_index_as_chromium() {
++        let items = [
++            item("apple", false, false),
++            item("banana", false, true),
++            item("cherry", false, false),
++            item("cranberry", false, false),
++            item("date", false, false),
++        ];
++        assert_eq!(select_next_index(&items, 0, 1, 1), 2);
++        assert_eq!(select_next_index(&items, 2, -1, 1), 0);
++        assert_eq!(select_next_index(&items, 0, -1, 1), 0);
++        assert_eq!(select_next_index(&items, 4, 1, 1), 4);
++        assert_eq!(select_next_index(&items, 0, 1, 3), 3);
++        assert_eq!(select_next_index(&items, 3, -1, 3), 0);
++        assert_eq!(select_next_index(&items, -1, 1, 1), 0);
++        assert_eq!(select_next_index(&items, -1, -1, 1), -1);
++        assert_eq!(select_next_index(&items, 5, -1, 1), 4);
++        let groups = [
++            item("G1", true, false),
++            item("a", false, false),
++            item("b", false, false),
++            item("G2", true, true),
++            item("c", false, true),
++            item("d", false, false),
++        ];
++        assert_eq!(select_next_index(&groups, 1, 1, 1), 2);
++        assert_eq!(select_next_index(&groups, 2, 1, 1), 5);
++        assert_eq!(select_next_index(&groups, 5, 1, 1), 5);
++    }
++
++    #[test]
++    fn whitespace_is_stripped_and_collapsed() {
++        assert_eq!(strip_and_collapse("  b   x \n"), "b x");
++        assert_eq!(strip_and_collapse(""), "");
++    }
++}
+diff --git a/packages/blitz-dom/src/tree.rs b/packages/blitz-dom/src/tree.rs
+index f969158d..7d18a1b4 100644
+--- a/packages/blitz-dom/src/tree.rs
++++ b/packages/blitz-dom/src/tree.rs
+@@ -73,9 +73,27 @@ impl NodeTree {
+     }
+ 
+     /// The topmost modal dialog, which blocks the rest of the document: everything that is
+-    /// not it or in it is inert (HTML, "blocked by a modal dialog").
++    /// not it or in it is inert (HTML, "blocked by a modal dialog"). A popover in the top
++    /// layer (`BaseDocument::show_popover`) blocks nothing.
+     pub fn modal_blocker(&self) -> Option<NodeId> {
+-        self.top_layer.last().copied()
++        self.top_layer
++            .iter()
++            .rev()
++            .copied()
++            .find(|&id| self.get(id).is_some_and(|node| node.is_modal()))
++    }
++
++    /// Whether `id` is a popover in the top layer above its topmost modal dialog: it and
++    /// what is in it are not inert.
++    pub fn is_above_modal_blocker(&self, id: NodeId) -> bool {
++        let Some(blocker) = self.modal_blocker() else {
++            return false;
++        };
++        self.top_layer
++            .iter()
++            .rev()
++            .take_while(|&&top| top != blocker)
++            .any(|&top| top == id)
+     }
+ 
+     /// See the `geometry_generation` field.
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index 1aef855c..3d8567eb 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -293,7 +293,9 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+             if matches!(dialog.taffy_display(), taffy::Display::None) {
+                 continue;
+             }
+-            if let Some(color) = self.dom.as_ref().backdrop_color(dialog_id) {
++            if let Some(color) = self.dom.as_ref().backdrop_color(dialog_id)
++                && dialog.is_modal()
++            {
+                 scene.fill(
+                     Fill::NonZero,
+                     Affine::IDENTITY,
+@@ -836,8 +838,10 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         let node = &self.dom.as_ref().tree()[node_id];
+         let clip_rect = clip.rect;
+ 
+-        // A dialog of the top layer is painted in its own pass, after the document
+-        if node.is_modal() && self.top_layer.get() != Some(node_id) {
++        // An element of the top layer is painted in its own pass, after the document
++        if self.top_layer.get() != Some(node_id)
++            && self.dom.as_ref().tree().top_layer().contains(&node_id)
++        {
+             return;
+         }
+ 
+diff --git a/packages/blitz-paint/src/render/form_controls.rs b/packages/blitz-paint/src/render/form_controls.rs
+index 5f09bea2..b71d8531 100644
+--- a/packages/blitz-paint/src/render/form_controls.rs
++++ b/packages/blitz-paint/src/render/form_controls.rs
+@@ -2,7 +2,7 @@ use super::ElementCx;
+ use crate::color::{Color, ToColorColor as _};
+ use anyrender::{AntiAliasing, PaintScene};
+ use blitz_dom::CopyStyleGetters;
+-use blitz_dom::{RANGE_THUMB_SIZE, RangeInput, local_name};
++use blitz_dom::{RANGE_THUMB_SIZE, RangeInput, SELECT_ARROW_SPACE, local_name};
+ use kurbo::{Affine, BezPath, Cap, Circle, Join, Point, Rect, RoundedRect, Stroke, Vec2};
+ use peniko::Fill;
+ use style::values::computed::ColorOrAuto;
+@@ -10,6 +10,10 @@ use style::values::specified::color::ColorSchemeFlags;
+ 
+ impl ElementCx<'_, '_> {
+     pub(super) fn draw_input(&self, scene: &mut impl PaintScene) {
++        if self.element.name.local == local_name!("select") {
++            self.draw_select(scene);
++            return;
++        }
+         if self.element.name.local != local_name!("input") {
+             return;
+         }
+@@ -108,6 +112,28 @@ impl ElementCx<'_, '_> {
+         scene.fill(Fill::NonZero, self.transform, accent, None, &thumb, AntiAliasing::Enabled);
+     }
+ 
++    /// A select's arrow, as Chromium draws it on Linux: a chevron pointing down, 8 px wide
++    /// and 4 px high with a 2 px stroke in the text color, centred in the last
++    /// [`SELECT_ARROW_SPACE`] px of the content box (its start with `direction: rtl`).
++    fn draw_select(&self, scene: &mut impl PaintScene) {
++        let s = self.scale;
++        let content = self.frame.content_box();
++        let space = SELECT_ARROW_SPACE as f64 * s;
++        if content.width() < space || content.height() <= 0.0 {
++            return;
++        }
++        let rtl = self.style.clone_direction() == style::computed_values::direction::T::Rtl;
++        let cx = if rtl { content.x0 + space / 2.0 } else { content.x1 - space / 2.0 };
++        let cy = content.center().y;
++        let mut chevron = BezPath::new();
++        chevron.move_to((cx - 4.0 * s, cy - 2.0 * s));
++        chevron.line_to((cx, cy + 2.0 * s));
++        chevron.line_to((cx + 4.0 * s, cy - 2.0 * s));
++        let stroke = Stroke::new(2.0 * s).with_caps(Cap::Butt).with_join(Join::Miter);
++        let color = self.style.clone_color().as_srgb_color();
++        scene.stroke(&stroke, self.transform, color, None, &chevron, AntiAliasing::Enabled);
++    }
++
+     /// The Canvas system color for this element (CSS Color 4 6.2): Stylo's values for its
+     /// used color scheme, as Stylo's `Device::system_color` and `is_dark_color_scheme`
+     /// compute it (both private to Stylo): dark when `color-scheme` allows dark only, light
+diff --git a/packages/blitz-traits/src/shell.rs b/packages/blitz-traits/src/shell.rs
+index a5b00054..c04a4924 100644
+--- a/packages/blitz-traits/src/shell.rs
++++ b/packages/blitz-traits/src/shell.rs
+@@ -6,6 +6,36 @@ use cursor_icon::CursorIcon;
+ // TODO: fill out with meaningful errors
+ pub struct ClipboardError;
+ 
++/// A row of a `<select>`'s list: an `<option>`, or the label of an `<optgroup>`
++#[derive(Debug, Clone, PartialEq)]
++pub struct SelectItem {
++    /// The `option` or `optgroup` element
++    pub node: crate::node_id::NodeId,
++    /// The text the row shows: an option's label, a group's `label` attribute
++    pub label: String,
++    /// An option's value (empty for a group)
++    pub value: String,
++    /// A group's label row, which no one can choose
++    pub is_group: bool,
++    /// An option inside an `<optgroup>` (shown indented)
++    pub in_group: bool,
++    /// A disabled option, or an option in a disabled group, or a disabled group
++    pub disabled: bool,
++}
++
++/// What [`ShellProvider::open_select`] gets: a `<select>` whose list the user opened
++#[derive(Debug, Clone, PartialEq)]
++pub struct SelectRequest {
++    /// The `select` element
++    pub node: crate::node_id::NodeId,
++    /// Its border box in viewport coordinates (CSS px): x, y, width, height
++    pub rect: (f64, f64, f64, f64),
++    /// Its rows, in tree order
++    pub items: Vec<SelectItem>,
++    /// The index in `items` of the selected option, `None` when no option is selected
++    pub selected: Option<usize>,
++}
++
+ /// Abstraction over windowing / operating system ("shell") functionality that allows a Blitz document
+ /// to access that functionality without depending on a specific shell environment.
+ pub trait ShellProvider: Send + Sync + 'static {
+@@ -44,6 +74,15 @@ pub trait ShellProvider: Send + Sync + 'static {
+         vec![]
+     }
+ 
++    /// The user opened the list of a `<select>` (a press on it, Space, Enter, Alt+Down, Alt+Up
++    /// or F4): the embedder shows it as a popup. When the user chooses an option, the
++    /// embedder calls `BaseDocument::choose_select_option` and dispatches `input` and
++    /// `change` at the select; it calls `BaseDocument::set_select_open` when the list opens
++    /// and closes. The default shows nothing.
++    fn open_select(&self, request: SelectRequest) {
++        let _ = request;
++    }
++
+     // Window chrome controls, for documents that draw their own titlebar
+     // (e.g. a frameless window with an HTML titlebar).
+     fn request_window_close(&self) {}
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 6985f989..2bb62daa 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -144,3 +144,4 @@ mod keyboard_scroll;
+ mod radio_group_keys;
+ mod autofocus_candidates;
+ mod range_input;
++mod select_element;
+diff --git a/tests/blitz-tests/tests/select_element.rs b/tests/blitz-tests/tests/select_element.rs
+new file mode 100644
+index 00000000..84cf67a6
+--- /dev/null
++++ b/tests/blitz-tests/tests/select_element.rs
+@@ -0,0 +1,630 @@
++//! `<select>`, with Chromium 156 on Linux as the reference for each rule (measured): the
++//! selected option is the user's choice, else the one the `value` attribute names (none when
++//! no option has that value), else the last `selected` option, else the first that is not
++//! disabled; it matches `:checked`; the box shows its label and is as wide as the widest
++//! option and the arrow; the keys of the closed select move the choice (arrows, Home, End,
++//! Page Up and Down three rows, typeahead), each with `input` then `change`; Space, Enter,
++//! Alt+ArrowDown, Alt+ArrowUp, F4 and a press of the main button ask the shell to open the
++//! list; the accessible combo box has the label as its value and its expanded state. A
++//! popover in the top layer is hit-tested over a modal dialog and is not inert. Before, a
++//! select was an empty box that took no key and no press.
++
++use accesskit::NodeId as AkId;
++use blitz_dom::{Document, EventDriver, EventHandler, NoopEventHandler, QualName, local_name, ns};
++use blitz_test_harness::{Harness, HarnessOptions, key_event, mouse_pointer_event};
++use blitz_traits::events::{
++    DomEvent, DomEventData, EventState, KeyState, MouseEventButton, MouseEventButtons, UiEvent,
++};
++use blitz_traits::node_id::NodeId;
++use blitz_traits::shell::{SelectRequest, ShellProvider};
++use keyboard_types::{Key, Modifiers, NamedKey};
++use std::sync::{Arc, Mutex};
++
++/// Records `ID.focus`, `ID.input(VALUE)` and `ID.change(VALUE)`; prevents each keydown
++/// (`prevent_keys`).
++#[derive(Default)]
++struct Handler {
++    events: Vec<String>,
++    prevent_keys: bool,
++}
++
++impl EventHandler for &mut Handler {
++    fn handle_event(
++        &mut self,
++        _chain: &[NodeId],
++        event: &mut DomEvent,
++        doc: &mut dyn Document,
++        event_state: &mut EventState,
++    ) {
++        let Some(id) = doc
++            .inner()
++            .get_node(event.target)
++            .and_then(|n| n.element_data())
++            .and_then(|el| el.id.as_ref().map(|id| id.to_string()))
++        else {
++            return;
++        };
++        let entry = match &event.data {
++            DomEventData::Focus(_) => format!("{id}.focus"),
++            DomEventData::Input(e) => format!("{id}.input({})", e.value),
++            DomEventData::Change(e) => format!("{id}.change({})", e.value),
++            DomEventData::KeyDown(_) => {
++                if self.prevent_keys {
++                    event_state.prevent_default();
++                }
++                return;
++            }
++            _ => return,
++        };
++        self.events.push(entry);
++    }
++}
++
++/// A shell that records the lists the document asks it to open.
++#[derive(Default)]
++struct Shell {
++    opened: Mutex<Vec<SelectRequest>>,
++}
++
++impl ShellProvider for Shell {
++    fn open_select(&self, request: SelectRequest) {
++        self.opened.lock().unwrap().push(request);
++    }
++}
++
++const FRUIT: &str = "<option>apple</option><option disabled>banana</option><option>cherry</option><option>cranberry</option><option>date</option>";
++
++struct Page {
++    harness: Harness,
++    shell: Arc<Shell>,
++}
++
++impl Page {
++    /// A page with `<select id=s ATTRS>INNER</select>` at (8, 8).
++    fn new(attrs: &str, inner: &str) -> Self {
++        let html = format!(
++            r#"<!DOCTYPE html><html><body style="margin:8px"><select id="s" {attrs}>{inner}</select><button id="b">b</button></body></html>"#
++        );
++        let mut harness = Harness::from_html_with(
++            &html,
++            HarnessOptions { width: 800, height: 600, ..Default::default() },
++        );
++        let shell = Arc::new(Shell::default());
++        harness.base_mut().set_shell_provider(shell.clone());
++        EventDriver::new(&mut harness.doc, NoopEventHandler).flush_pending_events();
++        Self { harness, shell }
++    }
++
++    fn select(&self) -> NodeId {
++        self.harness.node("#s")
++    }
++
++    /// Run `events`, recording the DOM events.
++    fn run_with(&mut self, handler: &mut Handler, events: Vec<UiEvent>) -> String {
++        for event in events {
++            let mut driver = EventDriver::new(&mut self.harness.doc, &mut *handler);
++            driver.handle_ui_event(event);
++            drop(driver);
++            self.harness.pump();
++        }
++        std::mem::take(&mut handler.events).join(" ")
++    }
++
++    fn run(&mut self, events: Vec<UiEvent>) -> String {
++        self.run_with(&mut Handler::default(), events)
++    }
++
++    /// Focus the select (as `focus()`), recording nothing.
++    fn focus(&mut self) {
++        let id = self.select();
++        assert!(self.harness.base_mut().set_focus_to(id), "the select takes no focus");
++        EventDriver::new(&mut self.harness.doc, NoopEventHandler).flush_pending_events();
++    }
++
++    /// The key events of each chord (`Alt+ArrowDown`, `Space`, a letter).
++    fn key_events(keys: &str) -> Vec<UiEvent> {
++        let mut events = Vec::new();
++        for chord in keys.split(' ') {
++            let (modifiers, name) = match chord.split_once('+') {
++                Some(("Shift", k)) => (Modifiers::SHIFT, k),
++                Some(("Control", k)) => (Modifiers::CONTROL, k),
++                Some(("Alt", k)) => (Modifiers::ALT, k),
++                Some(("Meta", k)) => (Modifiers::META, k),
++                _ => (Modifiers::empty(), chord),
++            };
++            let key = match name {
++                "ArrowDown" => Key::Named(NamedKey::ArrowDown),
++                "ArrowUp" => Key::Named(NamedKey::ArrowUp),
++                "ArrowLeft" => Key::Named(NamedKey::ArrowLeft),
++                "ArrowRight" => Key::Named(NamedKey::ArrowRight),
++                "PageUp" => Key::Named(NamedKey::PageUp),
++                "PageDown" => Key::Named(NamedKey::PageDown),
++                "Home" => Key::Named(NamedKey::Home),
++                "End" => Key::Named(NamedKey::End),
++                "Enter" => Key::Named(NamedKey::Enter),
++                "F4" => Key::Named(NamedKey::F4),
++                "Space" => Key::Character(" ".into()),
++                letter if letter.chars().count() == 1 => Key::Character(letter.into()),
++                _ => panic!("no key {name}"),
++            };
++            events.push(UiEvent::KeyDown(key_event(key.clone(), KeyState::Pressed, modifiers)));
++            events.push(UiEvent::KeyUp(key_event(key, KeyState::Released, modifiers)));
++        }
++        events
++    }
++
++    fn keys(&mut self, keys: &str) -> String {
++        self.run(Self::key_events(keys))
++    }
++
++    /// A press and a release of `button` over the select.
++    fn press(&mut self, button: MouseEventButton) -> String {
++        let rect = self.harness.layout_rect("#s");
++        let (x, y) = (rect.x + 4.0, rect.y + rect.height / 2.0);
++        let mut down = mouse_pointer_event(x, y);
++        down.button = button;
++        down.buttons = MouseEventButtons::from(button);
++        let mut up = down.clone();
++        up.buttons = MouseEventButtons::empty();
++        self.run(vec![UiEvent::PointerDown(down), UiEvent::PointerUp(up)])
++    }
++
++    /// The selected option's id (or its text), "-" when none is.
++    fn selected(&self) -> String {
++        let doc = self.harness.base();
++        match doc.selected_option(self.select()) {
++            Some(id) => {
++                let node = doc.get_node(id).unwrap();
++                match node.element_data().and_then(|el| el.id.as_ref()) {
++                    Some(id) => id.to_string(),
++                    None => node.text_content(),
++                }
++            }
++            None => "-".to_string(),
++        }
++    }
++
++    fn value(&self) -> String {
++        self.harness.base().select_value(self.select()).unwrap()
++    }
++
++    /// The text the box shows (its inline layout's text).
++    fn shown(&self) -> String {
++        let doc = self.harness.base();
++        let node = doc.get_node(self.select()).unwrap();
++        let text = &node.element_data().unwrap().inline_layout_data.as_ref().expect("no inline layout").text;
++        text.trim_end_matches('\u{200B}').to_string()
++    }
++
++    /// The lists the shell was asked to open since the last call: each one's selected label
++    /// and its rows (`-label` for a disabled row, `[label]` for a group).
++    fn opened(&self) -> Vec<String> {
++        let mut opened = self.shell.opened.lock().unwrap();
++        let out = opened
++            .iter()
++            .map(|r| {
++                assert_eq!(r.node, self.select());
++                let rows: Vec<String> = r
++                    .items
++                    .iter()
++                    .map(|i| {
++                        let label = if i.is_group { format!("[{}]", i.label) } else { i.label.clone() };
++                        let label = if i.in_group { format!(">{label}") } else { label };
++                        if i.disabled { format!("-{label}") } else { label }
++                    })
++                    .collect();
++                let selected = r.selected.map_or("-".to_string(), |i| r.items[i].label.clone());
++                format!("{selected}: {}", rows.join(","))
++            })
++            .collect();
++        opened.clear();
++        out
++    }
++
++    fn set_attr(&mut self, node: NodeId, name: &str, value: Option<&str>) {
++        let qual = QualName::new(None, ns!(), name.into());
++        {
++            let mut doc = self.harness.base_mut();
++            let mut m = doc.mutate();
++            match value {
++                Some(v) => m.set_attribute(node, qual, v),
++                None => m.clear_attribute(node, qual),
++            }
++        }
++        self.harness.pump();
++    }
++}
++
++#[test]
++fn the_selected_option_as_html_says() {
++    let cases: &[(&str, &str, &str)] = &[
++        ("", "<option>a</option><option>b</option><option>c</option>", "a"),
++        ("", "<option>a</option><option selected>b</option><option selected>c</option>", "c"),
++        ("", "<option disabled>a</option><option>b</option>", "b"),
++        ("", "<option disabled>a</option><option disabled>b</option>", "-"),
++        ("", "<optgroup label=G disabled><option>a</option></optgroup><option>b</option>", "b"),
++        ("", "<option>a</option><option disabled selected>b</option>", "b"),
++        ("", "<option hidden>a</option><option>b</option>", "a"),
++        ("", "", "-"),
++        // The value attribute names the option (the model's value)
++        (r#"value="c""#, "<option>a</option><option>b</option><option>c</option>", "c"),
++        (r#"value="b""#, "<option>a</option><option disabled>b</option>", "b"),
++        (r#"value="zz""#, "<option>a</option><option>b</option>", "-"),
++        (r#"value="v""#, r#"<option id="one" value="v">1</option><option id="two" value="v">2</option>"#, "one"),
++        (r#"value="b x""#, "<option>a</option><option id=bx>  b   x </option>", "bx"),
++        (r#"value="""#, r#"<option>a</option><option id=e value="">e</option>"#, "e"),
++    ];
++    for (attrs, inner, want) in cases {
++        let page = Page::new(attrs, inner);
++        assert_eq!(page.selected(), *want, "{attrs} {inner}");
++    }
++    // The value: the option's value attribute, else its text stripped and collapsed
++    let page = Page::new("", "<option>  b   x </option>");
++    assert_eq!(page.value(), "b x");
++    let page = Page::new(r#"value="zz""#, "<option>a</option>");
++    assert_eq!(page.value(), "");
++    // The label attribute is what the box shows, not the value
++    let page = Page::new("", r#"<option label="Lab">text</option>"#);
++    assert_eq!((page.value().as_str(), page.shown().as_str()), ("text", "Lab"));
++}
++
++#[test]
++fn the_value_written_before_its_options_selects_them() {
++    // `bind:value` over `{#each}` options: the value first, the options after
++    let mut page = Page::new(r#"value="c""#, "");
++    assert_eq!((page.selected().as_str(), page.shown().as_str()), ("-", ""));
++    let select = page.select();
++    {
++        let mut doc = page.harness.base_mut();
++        let mut m = doc.mutate();
++        for text in ["a", "b", "c"] {
++            let option = m.create_element(QualName::new(None, ns!(html), local_name!("option")), vec![]);
++            let t = m.create_text_node(text);
++            m.append_children(option, &[t]);
++            m.append_children(select, &[option]);
++        }
++    }
++    page.harness.pump();
++    assert_eq!((page.selected().as_str(), page.shown().as_str()), ("c", "c"));
++    // A value no option has: nothing is selected, the box is empty, also after more options
++    page.set_attr(select, "value", Some("zz"));
++    assert_eq!((page.selected().as_str(), page.shown().as_str(), page.value().as_str()), ("-", "", ""));
++    // The option's text changes to the value: it is selected
++    let c = page.harness.query_all("option")[2];
++    let text = page.harness.base().get_node(c).unwrap().children[0];
++    {
++        let mut doc = page.harness.base_mut();
++        doc.mutate().set_node_text(text, "zz");
++    }
++    page.harness.pump();
++    assert_eq!((page.selected().as_str(), page.shown().as_str()), ("zz", "zz"));
++}
++
++#[test]
++fn the_users_choice_until_the_value_is_written_again() {
++    let mut page = Page::new(r#"value="a""#, "<option>a</option><option>b</option><option>c</option>");
++    page.focus();
++    assert_eq!(page.keys("ArrowDown"), "s.input(b) s.change(b)");
++    assert_eq!((page.selected().as_str(), page.shown().as_str()), ("b", "b"));
++    // The model refused the choice and writes its value again: its option is shown
++    let select = page.select();
++    page.set_attr(select, "value", Some("a"));
++    assert_eq!((page.selected().as_str(), page.shown().as_str()), ("a", "a"));
++    // An option's `selected` written takes the choice's place too (no value attribute)
++    let mut page = Page::new("", "<option>a</option><option>b</option><option>c</option>");
++    page.focus();
++    page.keys("End");
++    assert_eq!(page.selected(), "c");
++    let b = page.harness.query_all("option")[1];
++    page.set_attr(b, "selected", Some(""));
++    assert_eq!(page.selected(), "b");
++    // The chosen option leaves: the rules apply again
++    page.keys("End");
++    let c = page.harness.query_all("option")[2];
++    {
++        let mut doc = page.harness.base_mut();
++        doc.mutate().remove_and_drop_node(c);
++    }
++    page.harness.pump();
++    assert_eq!(page.selected(), "b");
++}
++
++#[test]
++fn an_option_added_with_selected_is_selected() {
++    let mut page = Page::new("", "<option id=a>a</option><option id=b>b</option>");
++    assert_eq!(page.shown(), "a");
++    let select = page.select();
++    {
++        let mut doc = page.harness.base_mut();
++        let mut m = doc.mutate();
++        let qual = |name: &str| QualName::new(None, ns!(), name.into());
++        let option = m.create_element(
++            QualName::new(None, ns!(html), local_name!("option")),
++            vec![blitz_dom::Attribute { name: qual("id"), value: "c".into() }, blitz_dom::Attribute { name: qual("selected"), value: String::new() }],
++        );
++        let t = m.create_text_node("c");
++        m.append_children(option, &[t]);
++        m.append_children(select, &[option]);
++    }
++    page.harness.pump();
++    assert_eq!(page.harness.query_all("option:checked"), vec![page.harness.node("#c")]);
++    assert_eq!((page.selected().as_str(), page.shown().as_str()), ("c", "c"));
++}
++
++#[test]
++fn the_selected_option_matches_checked() {
++    let mut page = Page::new("", "<option id=a>a</option><option id=b>b</option>");
++    assert_eq!(page.harness.query_all("option:checked"), vec![page.harness.node("#a")]);
++    page.focus();
++    page.keys("ArrowDown");
++    assert_eq!(page.harness.query_all("option:checked"), vec![page.harness.node("#b")]);
++    let select = page.select();
++    page.set_attr(select, "value", Some("zz"));
++    assert!(page.harness.query_all("option:checked").is_empty());
++}
++
++#[test]
++fn the_box_is_as_wide_as_the_widest_option_and_the_arrow() {
++    let wide = Page::new("", "<option>a</option><option>wwwwwwwwww</option>");
++    let wide_first = Page::new("", "<option>wwwwwwwwww</option><option>a</option>");
++    let only_wide = Page::new("", "<option>wwwwwwwwww</option>");
++    let narrow = Page::new("", "<option>a</option>");
++    let empty = Page::new("", "");
++    let (w, ow, n, e) = (
++        wide.harness.layout_rect("#s"),
++        only_wide.harness.layout_rect("#s"),
++        narrow.harness.layout_rect("#s"),
++        empty.harness.layout_rect("#s"),
++    );
++    assert_eq!(w.width, ow.width);
++    assert_eq!(wide_first.harness.layout_rect("#s").width, w.width);
++    assert!(n.width < w.width);
++    // Chromium's empty select: 1 px borders, 4 px of padding and the 16 px of the arrow
++    assert_eq!(e.width, 22.0);
++    // A choice changes the text, not the width
++    let mut wide = wide;
++    wide.focus();
++    wide.keys("ArrowDown");
++    assert_eq!(wide.shown(), "wwwwwwwwww");
++    assert_eq!(wide.harness.layout_rect("#s").width, w.width);
++    // An author's width wins
++    let fixed = Page::new(r#"style="width: 50px""#, "<option>wwwwwwwwww</option>");
++    assert_eq!(fixed.harness.layout_rect("#s").width, 50.0);
++}
++
++#[test]
++fn the_arrows_move_the_choice_past_disabled_options() {
++    let mut page = Page::new("", FRUIT);
++    page.focus();
++    assert_eq!(page.keys("ArrowDown"), "s.input(cherry) s.change(cherry)");
++    assert_eq!(page.keys("ArrowRight"), "s.input(cranberry) s.change(cranberry)");
++    assert_eq!(page.keys("ArrowUp"), "s.input(cherry) s.change(cherry)");
++    assert_eq!(page.keys("ArrowLeft"), "s.input(apple) s.change(apple)");
++    // At the first option nothing changes, and no event
++    assert_eq!(page.keys("ArrowUp ArrowLeft"), "");
++    // With Control, Shift or Meta nothing changes
++    assert_eq!(page.keys("Control+ArrowDown Shift+ArrowDown Meta+ArrowDown"), "");
++    assert_eq!(page.selected(), "apple");
++    // Groups: their labels and a disabled group's options are passed over
++    let mut page = Page::new(
++        "",
++        "<optgroup label=G1><option>a</option><option>b</option></optgroup><optgroup label=G2 disabled><option>c</option></optgroup><option>d</option>",
++    );
++    page.focus();
++    assert_eq!(page.keys("ArrowDown ArrowDown ArrowDown"), "s.input(b) s.change(b) s.input(d) s.change(d)");
++}
++
++#[test]
++fn home_end_and_the_page_keys() {
++    let mut page = Page::new("", FRUIT);
++    page.focus();
++    assert_eq!(page.keys("End"), "s.input(date) s.change(date)");
++    assert_eq!(page.keys("End"), "");
++    assert_eq!(page.keys("Home"), "s.input(apple) s.change(apple)");
++    // Three rows on, the disabled one counted
++    assert_eq!(page.keys("PageDown"), "s.input(cranberry) s.change(cranberry)");
++    assert_eq!(page.keys("PageUp"), "s.input(apple) s.change(apple)");
++}
++
++#[test]
++fn no_option_selected() {
++    // ArrowDown selects the first option, ArrowUp nothing
++    let mut page = Page::new(r#"value="zz""#, FRUIT);
++    page.focus();
++    assert_eq!(page.keys("ArrowUp"), "");
++    assert_eq!(page.keys("ArrowDown"), "s.input(apple) s.change(apple)");
++    let mut page = Page::new(r#"value="zz""#, FRUIT);
++    page.focus();
++    assert_eq!(page.keys("End"), "s.input(date) s.change(date)");
++}
++
++#[test]
++fn a_prevented_key_does_nothing() {
++    let mut page = Page::new("", FRUIT);
++    page.focus();
++    let mut handler = Handler { prevent_keys: true, ..Default::default() };
++    assert_eq!(page.run_with(&mut handler, Page::key_events("ArrowDown Space")), "");
++    assert_eq!(page.selected(), "apple");
++    assert!(page.opened().is_empty());
++}
++
++#[test]
++fn typeahead_searches_the_labels() {
++    let mut page = Page::new("", FRUIT);
++    page.focus();
++    // The same letter again: the next option that starts with it
++    assert_eq!(page.keys("c"), "s.input(cherry) s.change(cherry)");
++    assert_eq!(page.keys("c"), "s.input(cranberry) s.change(cranberry)");
++    assert_eq!(page.keys("c"), "s.input(cherry) s.change(cherry)");
++    // Case does not matter; a disabled option matches nothing
++    assert_eq!(page.keys("D"), "");
++    assert_eq!(page.keys("b"), "");
++    let mut page = Page::new("", FRUIT);
++    page.focus();
++    assert_eq!(page.keys("D"), "s.input(date) s.change(date)");
++    // A word: each letter, from the selected option on
++    let mut page = Page::new("", FRUIT);
++    page.focus();
++    assert_eq!(page.keys("c r"), "s.input(cherry) s.change(cherry) s.input(cranberry) s.change(cranberry)");
++    // Space is a letter in a search, and opens the list after it
++    assert_eq!(page.keys("Space"), "");
++    assert!(page.opened().is_empty());
++    std::thread::sleep(std::time::Duration::from_millis(1100));
++    page.keys("Space");
++    assert_eq!(page.opened().len(), 1);
++    // A second after the last letter a new search starts
++    let mut page = Page::new("", FRUIT);
++    page.focus();
++    assert_eq!(page.keys("c r"), "s.input(cherry) s.change(cherry) s.input(cranberry) s.change(cranberry)");
++    std::thread::sleep(std::time::Duration::from_millis(1100));
++    assert_eq!(page.keys("a"), "s.input(apple) s.change(apple)");
++    // The second letter of a word searches from the selected option itself; upper-case
++    // labels match; a disabled option is passed over, not taken
++    let mut page = Page::new(
++        "",
++        "<option>apple</option><option>Cherry</option><option>cherokee</option><option disabled>banana</option><option>blueberry</option>",
++    );
++    page.focus();
++    assert_eq!(page.keys("c h"), "s.input(Cherry) s.change(Cherry)");
++    assert_eq!(page.keys("e"), "");
++    std::thread::sleep(std::time::Duration::from_millis(1100));
++    assert_eq!(page.keys("b"), "s.input(blueberry) s.change(blueberry)");
++}
++
++#[test]
++fn keys_and_a_press_open_the_list() {
++    for keys in ["Space", "Enter", "Alt+ArrowDown", "Alt+ArrowUp", "F4"] {
++        let mut page = Page::new("", FRUIT);
++        page.focus();
++        assert_eq!(page.keys(keys), "", "{keys}");
++        assert_eq!(
++            page.opened(),
++            vec!["apple: apple,-banana,cherry,cranberry,date".to_string()],
++            "{keys}"
++        );
++        assert_eq!(page.selected(), "apple", "{keys}");
++    }
++    // The press of the main button: the focus moves, then the list opens
++    let mut page = Page::new(r#"value="cherry""#, FRUIT);
++    assert_eq!(page.press(MouseEventButton::Main), "s.focus");
++    assert_eq!(page.opened(), vec!["cherry: apple,-banana,cherry,cranberry,date".to_string()]);
++    // Another button only focuses
++    let mut page = Page::new("", FRUIT);
++    assert_eq!(page.press(MouseEventButton::Secondary), "s.focus");
++    assert!(page.opened().is_empty());
++    // The request has the box and the groups
++    let mut page = Page::new(
++        r#"value="zz""#,
++        "<optgroup label=G><option>a</option></optgroup><optgroup label=H disabled><option>b</option></optgroup>",
++    );
++    page.focus();
++    page.keys("F4");
++    assert_eq!(page.opened(), vec!["-: [G],>a,-[H],->b".to_string()]);
++    let rect = page.harness.layout_rect("#s");
++    page.keys("F4");
++    let request = page.shell.opened.lock().unwrap()[0].clone();
++    let (x, y, width, height) = request.rect;
++    let near = |a: f64, b: f32| (a - b as f64).abs() < 0.5;
++    assert!(near(x, rect.x) && near(y, rect.y) && near(width, rect.width) && near(height, rect.height), "{:?} {rect:?}", request.rect);
++    // No option selected: the box keeps the height of a line
++    assert!(rect.height > 10.0, "{rect:?}");
++}
++
++#[test]
++fn an_open_list_or_a_disabled_select_takes_no_key() {
++    let mut page = Page::new("", FRUIT);
++    page.focus();
++    let select = page.select();
++    page.harness.base_mut().set_select_open(select, true);
++    assert_eq!(page.keys("ArrowDown c Space"), "");
++    assert!(page.opened().is_empty());
++    page.harness.base_mut().set_select_open(select, false);
++    assert_eq!(page.keys("ArrowDown"), "s.input(cherry) s.change(cherry)");
++    // Disabled: no focus, no list
++    let mut page = Page::new("disabled", FRUIT);
++    assert_eq!(page.press(MouseEventButton::Main), "");
++    assert!(page.opened().is_empty());
++    assert_ne!(page.harness.focused(), Some(page.select()));
++    // `showPicker()` on a disabled select asks for no list
++    let select = page.select();
++    page.harness.base_mut().show_picker(select);
++    assert!(page.opened().is_empty());
++    // Disabled while it has the focus: no key moves it, none opens it
++    let mut page = Page::new("", FRUIT);
++    page.focus();
++    let select = page.select();
++    page.set_attr(select, "disabled", Some(""));
++    assert_eq!(page.keys("ArrowDown c F4"), "");
++    assert_eq!(page.selected(), "apple");
++    assert!(page.opened().is_empty());
++}
++
++#[test]
++fn the_user_chooses_an_option() {
++    let mut page = Page::new("", FRUIT);
++    let select = page.select();
++    let options = page.harness.query_all("option");
++    // The value of a new choice; nothing for the same option or a disabled one
++    assert_eq!(page.harness.base_mut().choose_select_option(select, options[2]), Some("cherry".into()));
++    assert_eq!(page.harness.base_mut().choose_select_option(select, options[2]), None);
++    assert_eq!(page.harness.base_mut().choose_select_option(select, options[1]), None);
++    page.harness.pump();
++    assert_eq!((page.selected().as_str(), page.shown().as_str()), ("cherry", "cherry"));
++}
++
++#[test]
++fn the_accessible_combo_box() {
++    let mut page = Page::new("", FRUIT);
++    let select = page.select();
++    let node = |page: &mut Page| {
++        let id = AkId(select.as_u64());
++        let tree = page.harness.base_mut().build_accessibility_tree();
++        tree.nodes.into_iter().find(|(n, _)| *n == id).expect("no accessible select").1
++    };
++    let n = node(&mut page);
++    assert_eq!(n.role(), accesskit::Role::ComboBox);
++    assert_eq!(n.value(), Some("apple"));
++    assert_eq!(n.is_expanded(), Some(false));
++    assert!(n.supports_action(accesskit::Action::Expand));
++    page.harness.base_mut().set_select_open(select, true);
++    page.focus();
++    page.keys("End");
++    let n = node(&mut page);
++    assert_eq!((n.value(), n.is_expanded()), (Some("apple"), Some(true)));
++    assert!(n.supports_action(accesskit::Action::Collapse));
++    page.harness.base_mut().set_select_open(select, false);
++    page.keys("End");
++    assert_eq!(node(&mut page).value(), Some("date"));
++    let mut page = Page::new("disabled", FRUIT);
++    let n = node(&mut page);
++    assert!(!n.supports_action(accesskit::Action::Expand));
++}
++
++#[test]
++fn a_popover_is_over_a_modal_dialog_and_not_inert() {
++    let html = r#"<!DOCTYPE html><html><body style="margin:0">
++        <button id="under" style="width:100px;height:40px">under</button>
++        <dialog id="d" style="margin:0;top:200px;left:0"><button id="in">in</button></dialog>
++        <div id="pop" style="position:fixed;left:0;top:0;width:60px;height:20px;background:white"><span id="row">row</span></div>
++        </body></html>"#;
++    let mut harness = Harness::from_html_with(html, HarnessOptions { width: 800, height: 600, ..Default::default() });
++    let (d, pop, under, row) = (harness.node("#d"), harness.node("#pop"), harness.node("#under"), harness.node("#row"));
++    harness.base_mut().show_modal(d).unwrap();
++    harness.base_mut().show_popover(pop);
++    harness.pump();
++    let doc = harness.base();
++    // The popover is hit over the modal's backdrop; outside it, the backdrop (the dialog)
++    let hit = |x: f32, y: f32| doc.hit(x, y).map(|h| h.node_id);
++    assert!(matches!(hit(10.0, 10.0), Some(id) if id == row || id == pop));
++    assert_eq!(hit(80.0, 30.0), Some(d));
++    // The page under the modal is inert, the popover is not
++    assert!(doc.get_node(under).unwrap().is_inert());
++    assert!(!doc.get_node(row).unwrap().is_inert());
++    assert_eq!(doc.tree().modal_blocker(), Some(d));
++    drop(doc);
++    harness.base_mut().hide_popover(pop);
++    harness.pump();
++    assert_eq!(harness.base().hit(10.0, 10.0).map(|h| h.node_id), Some(d));
++    assert!(harness.base().get_node(row).unwrap().is_inert());
++    assert_eq!(harness.base().tree().top_layer(), &[d]);
++}

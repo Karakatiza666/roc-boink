@@ -335,6 +335,17 @@ fn action(win: usize, req: &ActionRequest) -> Vec<Pending> {
             ui::deliver_dom(win, DomEvent::new(n, DomEventData::Click(click), EventDispatchSource::UserAgent))
         }
         Action::Focus => ui::focus_node(win, n),
+        // A select's list (DF1): the select takes the focus, then its list opens; Collapse
+        // closes it as Escape does.
+        Action::Expand => {
+            let out = ui::focus_node(win, n);
+            if let Some(v) = ui::win(win) {
+                v.doc.show_picker(n);
+            }
+            crate::select::open_requested(win, None);
+            out
+        }
+        Action::Collapse => crate::select::dismiss(win),
         Action::Increment | Action::Decrement => {
             let mut out = ui::focus_node(win, n);
             let (k, c) = if req.action == Action::Increment { (NamedKey::ArrowRight, Code::ArrowRight) } else { (NamedKey::ArrowLeft, Code::ArrowLeft) };

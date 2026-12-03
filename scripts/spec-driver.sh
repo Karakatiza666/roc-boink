@@ -540,6 +540,14 @@ if [ $mutant = 1 ]; then
 		# DF3: router.rs `value_of` giving a range's raw `value` attribute (Blitz patch 0063
 		# sanitizes it): a range with no value is "", not the middle of its bounds.
 		kill_host_mutant tests/parity/specs/range.scm range-raw-value "a range's raw value attribute" '^fail 2 expect-value css "#cs" ' "at the value of a range with none" || exit 1
+		# DF1: the select's host side (host/src/select.rs, router.rs, fields.rs): `value_of` giving
+		# a select's `value` attribute (none on `#ev`: ""), a close by Escape that does not choose
+		# the row the keys moved to, a press outside the list that the page does not get, and no
+		# write-back after a choice the select's own handler refused (JF1d's rule B).
+		kill_host_mutant tests/parity/specs/select.scm select-value-attribute "a select's value attribute as its value" '^fail 61 expect-value css "#ev" "r1" ' "at the value of a select with no value attribute" || exit 1
+		kill_host_mutant tests/parity/specs/select.scm select-dismiss-unchosen "a close that does not choose the row the keys moved to" '^fail 45 expect-text css "#fruitm" "d" ' "at Escape after ArrowDown" || exit 1
+		kill_host_mutant tests/parity/specs/select.scm select-press-kept "a press outside the list that the page does not get" '^fail 51 expect-focused css "#out" ' "at the focus of the button pressed outside" || exit 1
+		kill_host_mutant tests/blitz/select/refused.scm select-no-write-back "no write-back of a refused select choice" '^fail 3 expect-value css "#keep" "a" ' "at the refused choice" || exit 1
 		# XS1d: the Blitz prototypes parsed by html5ever again (host/src/blitzview.rs
 		# `parser_prototype`): the misplaced-markup spec's first mount moves nodes, and the
 		# checked ref walk ends the app with the fatal error that names the template.

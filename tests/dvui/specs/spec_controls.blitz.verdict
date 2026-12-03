@@ -1,2 +1,2 @@
 test "Controls: fill, check, select and marks on DVUI"
-error 15:5: select-option does not run on blitz: the Blitz driver does not read it yet; put it in (only ...) for the other hosts
+error 17:5: mark-node does not run on blitz: the Blitz driver does not read it yet; put it in (only ...) for the other hosts

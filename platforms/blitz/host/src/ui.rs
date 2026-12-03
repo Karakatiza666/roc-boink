@@ -61,7 +61,15 @@ pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
     let own = subs_of(k);
     let v = view::v();
     let subs = own.as_ref().unwrap_or(&v.dom.subs);
-    let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return Vec::new() };
+    // An open select list takes the keys, and the pointer over it (`select.rs`); a press
+    // outside closes it and reaches the page
+    let mut closed_by_press = None;
+    let (before, pass) = crate::select::intercept(k, &ev, &mut closed_by_press);
+    if !pass {
+        return before;
+    }
+    let v = view::v();
+    let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return before };
     let BlitzView { doc, listeners, shell, fields, .. } = b;
     // The focused field's text and selection before a key, a paste or a composition: what a
     // refused edit goes back to (`fields::show`).
@@ -76,7 +84,7 @@ pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
         }),
         _ => None,
     };
-    let mut out = Vec::new();
+    let mut out = before;
     {
         let r = Router { win: k, listeners, subs, out: &mut out };
         let mut driver = EventDriver::new(doc, r);
@@ -110,6 +118,7 @@ pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
         }
     }
     open_choosers(k);
+    crate::select::open_requested(k, closed_by_press);
     out
 }
 
@@ -117,6 +126,14 @@ pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
 /// batches ran: the compositions that ended in it (`fields::end_pass`).
 pub fn end_pass() {
     view::flush();
+    let Some(all) = view::v().blitz.as_mut() else { return };
+    // An open select list follows its select (`select.rs`)
+    for k in all.open() {
+        let p = crate::select::refresh(k);
+        if !p.is_empty() {
+            run(k, p, &mut Vec::new());
+        }
+    }
     let Some(all) = view::v().blitz.as_mut() else { return };
     for k in all.open() {
         if let Some(v) = all.win(k) {
@@ -148,6 +165,7 @@ pub fn deliver_dom(k: usize, ev: blitz_traits::events::DomEvent) -> Vec<Pending>
     let r = Router { win: k, listeners, subs, out: &mut out };
     EventDriver::new(doc, r).handle_dom_event(ev);
     open_choosers(k);
+    crate::select::open_requested(k, None);
     out
 }
 

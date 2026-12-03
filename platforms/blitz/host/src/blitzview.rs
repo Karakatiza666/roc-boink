@@ -616,6 +616,8 @@ pub struct BlitzView {
     dirty: bool,
     /// The dev mode's error overlay (`set_overlay`): an element after `<body>`.
     overlay: Option<NodeId>,
+    /// The open list of a select (`select.rs`): an element after `<body>`.
+    pub list: Option<crate::select::List>,
     /// The dev mode's notice (`set_notice`): an element after `<body>`.
     notice: Option<NodeId>,
     /// The text node of the host `<style>` element of the frames specs' `@keyframes` (8.5) and
@@ -702,6 +704,7 @@ impl BlitzView {
             window_size: None,
             dirty: true,
             overlay: None,
+            list: None,
             notice: None,
             keyframes: None,
         }
@@ -1441,6 +1444,9 @@ impl Blitz {
                     let key = (*tmpl, ns);
                     if !protos.contains_key(&key) {
                         let kids = prototype(&mut m, html, ns);
+                        if html.contains("<select") {
+                            crate::select::note_list_boxes(m.doc, &kids);
+                        }
                         protos.insert(key, Proto { kids });
                     }
                     let clones: Vec<NodeId> = protos[&key].kids.iter().map(|&c| m.deep_clone_node(c)).collect();
@@ -1497,7 +1503,11 @@ impl Blitz {
                     let n = node(handles, *h);
                     let q = op_attr(m.element_name(n), name);
                     let style = q.ns == ns!() && &*q.local == "style";
+                    let list_box = matches!(&*q.local, "multiple" | "size");
                     m.set_attribute(n, q, value);
+                    if list_box {
+                        crate::select::note_list_box(m.doc, n);
+                    }
                     // A write of the style attribute replaces a fix (8.6): a REVIVE keeps it.
                     if style && !anim.fixed.is_empty() {
                         anim.fixed.remove(&(k, n));
@@ -1557,10 +1567,14 @@ impl Blitz {
                     }
                     let checked = q.ns == ns!() && &*q.local == "checked";
                     let style = q.ns == ns!() && &*q.local == "style";
+                    let list_box = *on && &*q.local == "multiple";
                     if *on {
                         m.set_attribute(n, q, "");
                     } else {
                         m.clear_attribute(n, q);
+                    }
+                    if list_box {
+                        crate::select::note_list_box(m.doc, n);
                     }
                     if style {
                         keep_files(&mut m, files, n);

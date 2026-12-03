@@ -182,6 +182,14 @@ tests of `modal_dialog` (none builds on the series to 0062, which has no `show_m
 --no-default-features --features svg,woff,accessibility --lib` 156 passed and the same 1 failed;
 `cargo check` of `blitz-dom` (default features and `autofocus,writing-mode,resolve-stats`),
 `blitz-paint`, `blitz-shell` and `dioxus-native-dom` with no code warnings.
+0065 (BOINK_CONSOLIDATE DF1, `docs/gpu/blitz-design.md` 12 "DF1"), the same way: `cargo test -p
+blitz-tests --test all` 655 passed and the same 2 failed (`inline_svg_restyle`), with the 16 new
+tests of `select_element` (none builds on the series to 0064, which has no select API; each of
+35 mutants of its code fails one, measured 2026-12-03); `cargo test -p blitz-dom
+--no-default-features --features svg,woff,accessibility --lib` 160 passed (with the 2 of
+`select::tests`) and the same 1 failed; `cargo check` of `blitz-dom` (default features and
+`autofocus,writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell` and `dioxus-native-dom`
+with no code warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -256,6 +264,11 @@ and adds two tests to 0061's `keyboard_scroll.rs`.
 the `use keyboard` list as they are), puts that function before 0062's
 `handle_radio_arrow_key` in `keyboard.rs`, and its line in `all.rs` after
 `focus_rendered_inert`.
+0065 puts its keydown line after 0063's, its line in `all.rs` at the end, and edits 0064's
+`modal_blocker` (the topmost modal entry, not the topmost entry), `is_inert` (one operand:
+a node above the blocker in a popover), `hit_top_layer` (no backdrop for an entry that is not
+modal) and the top-layer skip in `render_element` (an entry of the top layer, not a modal
+dialog).
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -317,6 +330,7 @@ the `use keyboard` list as they are), puts that function before 0062's
 | 0062 | the arrows move through a radio group (and scroll only on a radio button alone in it); one Tab stop per group; a group is its name and form owner; `autofocus` as HTML's candidates | KB8, KB10 | blitz-tests `radio_group_keys`, `autofocus_candidates`, two of `keyboard_scroll` (measured); `parity/radio_keys`, `parity/autofocus` (measured); `blitz-a11y` keys | medium |
 | 0063 | `<input type=range>`: HTML's value, Chromium's keys, pointer, look and size; the accessible value | DF3 | blitz-tests `range_input` (measured), blitz-dom `range::tests`; `parity/range` (measured); `blitz-a11y` keys | low |
 | 0064 | modal dialogs: `showModal` and `close`, a top layer painted and hit-tested above the document, the page inert, Escape's `cancel`, the dialog form, `:modal`, `::backdrop`'s colour | DF6 | blitz-tests `modal_dialog` (measured); `parity/modal_dialog`, `parity/modal_jfp`, `modal` (measured); `blitz-a11y` dialog | medium |
+| 0065 | `<select>`: HTML's selectedness, the box with its label and arrow, Chromium's keys and typeahead, the list asked of the embedder, the accessible combo box; popovers in the top layer | DF1 | blitz-tests `select_element` (measured), blitz-dom `select::tests`; `parity/select`, `blitz/select/mount`, `blitz/select/refused` (measured); `blitz-a11y` keys | medium |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2369,11 +2383,10 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   scroll into view in `set_focus_to`; a scroller test in `flush_is_focussable` or the Tab walk.
   If upstream has them and this patch stays, a key scrolls twice or a box is two Tab stops.
 - **Limits:** the keys scroll at once (Chrome animates them by default); no caret reveal when a
-  key moves the caret of a text field that is out of view; a `select` and a range keep their keys
-  and do nothing with them; a `textarea` keeps Page Up and Page Down also with the caret on its
+  key moves the caret of a text field that is out of view; a `textarea` keeps Page Up and Page Down also with the caret on its
   first or last line, where Chromium scrolls the page; a box with `scroll-behavior: smooth`
   moves at once for the focus (a radio button with others in its group keeps the arrows since
-  0062). `docs/RECIPES.md` recipe 5.
+  0062; a range uses its keys since 0063, a `select` since 0065). `docs/RECIPES.md` recipe 5.
 
 ### 0062 Move through a radio group with the arrow keys and Tab to it once; autofocus as HTML says
 
@@ -2590,6 +2603,80 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `cancel` in a row without a user activation closes the dialog) is not taken. `returnValue`
   is not kept, and `requestClose()` and `closedby` are not there. A held Escape's repeats are
   each a close request. The top layer holds modal dialogs only (no popover, no fullscreen).
+
+### 0065 Select elements: selectedness, the box, keys, the list request and the popover top layer
+
+- **File:** `0065-Select-elements-selectedness-the-box-keys-the-list-r.patch` (+1400 −10, 21 files; the code +769 −10; 81,226 B).
+- **Milestone:** BOINK_CONSOLIDATE DF1. **Patch rule:** missing feature (HTML's `select`
+  element: its selectedness, value and `:checked` options, its box, its keys and its picker;
+  the accessible combo box), with Chromium 156 on Linux as the reference where HTML leaves a
+  choice (measured in the sandbox; `docs/gpu/blitz-design.md` 12 "DF1" has the table).
+- **What / why:** `blitz-dom/src/select.rs` (new). The selected option is read on every read
+  (`selected_in`): the user's choice since the `value` attribute was last written
+  (`SpecialElementData::SelectChoice`), else the first option whose value is the `value`
+  attribute (none when no option has it: value `""`, an empty box), else the last option with
+  `selected` (the first for a list box), else the first that is not disabled. An embedder that
+  keeps the value in a model writes the `value` attribute, so the order of the value and the
+  options does not matter. The mutator syncs a select at its flush when its value, `multiple`,
+  `size`, its options or their `value`, `label`, `selected` or `disabled` change, or options
+  come or go (`note_select_attribute`, `maybe_record_node`): the selected option gets the
+  `CHECKED` state (`:checked`), and the box and its accessible node are damaged. A write of the
+  select's `value` or of an option's `selected` forgets the choice. The box: `construct.rs` makes
+  a select an inline root with no layout children; `build.rs` gives it the selected option's
+  label (a zero width space when none, for the line's height) and measures every option's
+  label, so `TextLayout::control_width` (new) keeps it as wide as the widest option and the
+  arrow (`SELECT_ARROW_SPACE`, 16 px); the UA sheet gives Chromium's border, radius, padding,
+  background and the disabled colours; `draw_select` in `blitz-paint` paints the chevron. Keys
+  (`handle_select_key`, after 0063's range keys): on the focused, closed select, the arrows,
+  Home, End, Page Up and Down (Chromium's `NextValidIndex` with a skip of 3) and typeahead
+  (`Typeahead`: Chromium's cycle and prefix modes, 1 s) choose an option past disabled ones and
+  group labels, and queue `input`, then `change`; Space (outside a typeahead word), Enter,
+  Alt+ArrowDown, Alt+ArrowUp and F4 open the list, as a press of the main button does
+  (`ClickTarget::Select` in `pointer.rs`). Opening is `show_picker`: it asks the embedder
+  (`ShellProvider::open_select`, new in `blitz-traits`, with the select's rect, its rows as
+  `SelectItem`s and the selected row); the embedder draws the list, calls
+  `choose_select_option` and fires the events, and says whether the list is open
+  (`set_select_open`: the expanded state, Expand or Collapse). Accessibility: the combo box's
+  value is the selected option's label. Popovers: `show_popover` and `hide_popover` put an
+  element on 0064's top layer; `modal_blocker` is the topmost modal entry, a node in a popover
+  above it is not inert (`is_above_modal_blocker`), `hit_top_layer` takes a popover with no
+  backdrop, and `render.rs` paints each top-layer entry in the top-layer pass (the backdrop for
+  a modal dialog only), so an embedder's list is over the page and over a modal dialog.
+- **Without it:** a select is an empty inline box (its options are not shown or laid out), it
+  takes no key and no press, `:checked` never matches an option, and an embedder has no way to
+  show its list.
+- **Touches:** `blitz-dom/src/select.rs` (new). `blitz-dom/src/node/element.rs`
+  (`SpecialElementData::SelectChoice`). `blitz-dom/src/mutator.rs` (`select_nodes`,
+  `note_select_attribute`, the flush, `maybe_record_node`, `process_added_subtree`).
+  `blitz-dom/src/document.rs` (fields `open_select`, `select_typeahead`).
+  `blitz-dom/src/layout/construct.rs`, `layout/inline/build.rs`, `layout/inline/layout.rs`,
+  `node/text.rs` (`control_width`). `blitz-dom/src/events/mod.rs` (the keydown line after
+  0063's), `events/pointer.rs` (`ClickTarget::Select`). `blitz-dom/src/accessibility.rs`.
+  `blitz-dom/src/dialog.rs` (`show_popover`, `hide_popover`; `hit_top_layer` skips the backdrop
+  of an entry that is not modal), `tree.rs` (`modal_blocker`, `is_above_modal_blocker`),
+  `node/node.rs` (`is_inert`: one operand). `blitz-dom/src/lib.rs` (`mod select`, its exports).
+  `blitz-dom/assets/default.css`. `blitz-paint/src/render.rs` (the top-layer skip and pass),
+  `render/form_controls.rs` (`draw_select`). `blitz-traits/src/shell.rs` (`SelectItem`,
+  `SelectRequest`, `open_select`). `tests/blitz-tests/tests/select_element.rs` (new), `all.rs`.
+- **Covered by:** blitz-tests `select_element` (16 tests; none builds on the series to 0064,
+  which has no select API), each of 35 mutants of the code killed by one of them (a 36th, the
+  disabled check in `handle_select_key`, lived: the focus fixup takes the focus from a select
+  that is disabled, so the check was dropped); blitz-dom `select::tests` (2). The host's
+  `tests/parity/specs/select.scm` (the same verdict on the web runner's Chromium),
+  `tests/blitz/select/mount.scm` and `refused.scm`, and the select of the `keys` check of
+  `blitz-a11y`.
+- **Rebase risk:** medium. It edits four of 0064's functions (`modal_blocker`, `is_inert`,
+  `hit_top_layer`, the paint skip), adds a keydown line after 0063's, and adds a branch to box
+  construction and inline building; upstream's select PR (opened 2026-10-28) would replace most
+  of it.
+  **Drop when:** upstream has a select with a box, keys and a picker an embedder can draw.
+- **Look for:** a `select` branch in `construct.rs`; `open_select` or a picker in
+  `blitz-traits`; a popover in the top layer. If upstream has them and this patch stays, a select
+  has two boxes or opens two lists.
+- **Limits:** `multiple` and `size` over 1 are not list boxes (the embedder shows the same
+  drop-down list; `is_list_box_select` tells it); the list is the embedder's; Chromium's `click`
+  after a choice is not sent; `required` is not checked on a select; option styles (colour,
+  background) do not reach the list.
 
 ## Not patched
 

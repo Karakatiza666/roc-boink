@@ -892,6 +892,9 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => self.close_requested(el, k),
             WindowEvent::RedrawRequested => self.redraw(k),
             WindowEvent::SurfaceResized(_) => {
+                // A select's list closes (DF1)
+                let p = crate::select::dismiss(k);
+                self.push(k, p);
                 self.set_viewport(k);
                 let p = ui::window_event(k, "resize", "");
                 self.push(k, p);
@@ -904,6 +907,10 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Focused(on) => {
+                if !on {
+                    let p = crate::select::dismiss(k);
+                    self.push(k, p);
+                }
                 let p = ui::window_event(k, if on { "focus" } else { "blur" }, "");
                 self.push(k, p);
             }

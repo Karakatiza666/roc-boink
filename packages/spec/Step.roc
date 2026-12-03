@@ -595,7 +595,7 @@ Step := [
 	blitz_runs : Step -> Bool
 	blitz_runs = |step|
 		match step {
-			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | Press(_) | Focus(_) | PointerMove(_) => Bool.True
+			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Press(_) | Focus(_) | PointerMove(_) => Bool.True
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Wait(_) => Bool.True
