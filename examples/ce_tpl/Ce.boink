@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { log : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { log: "" }
+</script>
+
+<main>
+	<h1 id="title">Custom element events</h1>
+	<div id="wrap" onsl-change={|e| log = "${log}wrap:${e};"}>
+		<x-ce id="a" onsl-change={|e| log = "${log}a:${e};"} ondone={|e| log = "${log}done:${e};"}></x-ce>
+		<x-ce id="b"></x-ce>
+		<x-ce id="c" onsl-change|stop={|e| log = "${log}c:${e};"}></x-ce>
+	</div>
+	<x-shadow id="s" onsl-change={|e| log = "${log}s:${e};"}></x-shadow>
+	<p id="log">{log}</p>
+</main>

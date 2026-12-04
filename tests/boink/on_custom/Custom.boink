@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { name : Str, picked : I64 }
+</script>
+
+<main>
+	<div onsl-change={|v| name = v}>
+		<sl-input onsl-input={|v| name = v}></sl-input>
+		<my-list onpicked={|_| picked = picked + 1}></my-list>
+	</div>
+	<p>{name} {picked}</p>
+</main>

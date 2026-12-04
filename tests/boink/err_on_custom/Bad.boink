@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { s : Str }
+</script>
+
+<main>
+	<sl-input onsl-change={|v| s = v}></sl-input>
+	<div onmychange={|v| s = v}>{s}</div>
+</main>

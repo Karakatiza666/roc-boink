@@ -433,6 +433,10 @@ pub const Schema = struct {
     /// A closed vocabulary: an element, an attribute or an `on<event>` that the schema does
     /// not list is a boink error. Open (HTML): any name passes, as in HTML.
     closed: bool = false,
+    /// Custom element events (CE1, docs/BOINK_SCHEMA.md 11.2): a lower-case `on<name>` handler for
+    /// an event that is not in `events` compiles when the tag or the name has a hyphen. For a
+    /// DOM runtime that listens to any event type (html), not for an open vocabulary.
+    custom_events: bool = false,
     elements: []const Element = &.{},
     /// The attributes of every element (closed vocabulary).
     attributes: []const []const u8 = &.{},
@@ -1130,6 +1134,7 @@ test "schema: target selection from the platform line (D6)" {
 test "schema: dvui is closed; its live values, flags, binds and builder" {
     const s = &dvui;
     try std.testing.expect(s.closed and !html.closed);
+    try std.testing.expect(html.custom_events and !s.custom_events and !macos.custom_events);
     try std.testing.expectEqualStrings("View.node", s.builder.call);
     try std.testing.expect(s.builder.rows == null);
     try std.testing.expectEqualStrings("View.el", html.builder.call);

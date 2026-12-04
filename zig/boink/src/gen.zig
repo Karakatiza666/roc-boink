@@ -339,6 +339,11 @@ fn checkVocab(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse
 /// would run its text as script. Such a name is never a plain attribute: in lower case it is
 /// a handler (`onclick={|_| ...}`), in another case it is an error that names the lower-case
 /// spelling, and its event (lower-cased) must be in the schema's `events` (every target).
+/// CE1: on a schema with `custom_events` (html), a lower-case handler for an event that is
+/// not in `events` is a custom element event when the tag or the event name has a hyphen
+/// (`isCustomEvent`). A text value or no value on such a name that is not a known event is
+/// ON ATTRIBUTE: browsers run the text of handler attributes that are not in `events`
+/// (Chromium: `onwebkitanimationend`, `onsearch`), so only the name's shape is a safe rule.
 /// Not on a component or a `<boink:*>` node, whose attribute names are their own.
 fn checkEvents(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.Element, diag: *Diag) E!void {
     const tag = el.tag.text(src);
@@ -353,15 +358,37 @@ fn checkEvents(sc: *const Schema, a: Allocator, src: []const u8, el: *const pars
         if (!isEventName(head)) continue;
         const lower = try std.ascii.allocLowerString(a, head);
         const ev = lower[2..];
-        if (!sc.isEvent(ev)) {
+        const known = sc.isEvent(ev);
+        if (!known and at.value != .expr) {
+            const why = if (sc.custom_events) " Browsers run the text of handler attributes that are not in the `events` list (Chromium: `onwebkitanimationend`, `onsearch`), and they add new ones." else "";
+            const fix = if (sc.custom_events) try std.fmt.allocPrint(a, " For a custom element event, write a handler: `{s}={{|e| ...}}`.", .{lower}) else "";
+            return diag.report(at.name.start, "ON ATTRIBUTE", "`{s}` starts with `on` and a letter: a template reads such a name as an event handler, never as a plain attribute.{s} Use another name (`data-{s}`).{s}", .{ head, why, lower, fix });
+        }
+        const custom = !known and sc.custom_events and isCustomEvent(tag, ev);
+        if (!known and !custom) {
             const tail = if (sc.events.len <= 16)
                 try std.fmt.allocPrint(a, " The events are {s}.", .{try schemam.listText(a, sc.events, "on", "")})
             else
                 try std.fmt.allocPrint(a, "{s} The events are the `events` list of the {s} schema.", .{ try didYouMean(a, sc.events, ev, "on", ""), sc.name });
-            return diag.report(at.name.start, "UNKNOWN EVENT", "`{s}`: the {s} target sends no event `{s}`.{s} A name that starts with `on` and a letter, in any case, is an event handler, never a plain attribute.", .{ head, sc.name, ev, tail });
+            const ce = if (sc.custom_events) " A custom element event goes on an element whose tag has a hyphen (`<sl-input>`), or has a hyphen in its name (`onsl-change`); its name is lower-case letters, digits and `-`." else "";
+            return diag.report(at.name.start, "UNKNOWN EVENT", "`{s}`: the {s} target sends no event `{s}`.{s}{s} A name that starts with `on` and a letter, in any case, is an event handler, never a plain attribute.", .{ head, sc.name, ev, tail, ce });
         }
-        if (at.form == .plain) return diag.report(at.name.start, "EVENT CASE", "`{s}`: an event handler is written in lower case: `{s}={{|_| ...}}`. HTML reads attribute names in any case, so `{s}` would be the `{s}` attribute, and its text would run as script.", .{ head, lower, head, lower });
+        // The whole name, not only the form: `onkeyDown` is the form `on`, and it would listen
+        // to `keyDown`, which no browser sends (CE1, F1).
+        if (!std.mem.eql(u8, head, lower)) {
+            const limit = if (custom) " A custom event name with upper-case letters cannot be written in a template: listen to it with `Html.on` in a plain view." else "";
+            return diag.report(at.name.start, "EVENT CASE", "`{s}`: an event handler is written in lower case: `{s}={{|_| ...}}`. HTML reads attribute names in any case, so `{s}` would be the `{s}` attribute, and its text would run as script.{s}", .{ head, lower, head, lower, limit });
+        }
     }
+}
+
+/// CE1: a custom element event: lower-case letters, digits and `-` (safe in the generated
+/// Roc string and in `addEventListener`), and the tag or the event name has a hyphen. No
+/// DOM event has a hyphen, so `onsl-change` is never a typo of one; `<div onmychange>`
+/// stays UNKNOWN EVENT.
+fn isCustomEvent(tag: []const u8, ev: []const u8) bool {
+    for (ev) |c| if (!(std.ascii.isLower(c) or std.ascii.isDigit(c) or c == '-')) return false;
+    return std.mem.indexOfScalar(u8, tag, '-') != null or std.mem.indexOfScalar(u8, ev, '-') != null;
 }
 
 /// `on` and an ASCII letter, in any case: the name of an event handler in HTML.
@@ -9254,8 +9281,8 @@ test "XS1: a name that is `on` and a letter, in any case, is a handler; its even
         .{ .sc = &schemam.html, .body = "<main><img oNerror={s} /></main>", .title = "EVENT CASE", .text = "`oNerror`: an event handler is written in lower case: `onerror={|_| ...}`.", .at = "oNerror" },
         .{ .sc = &schemam.html, .body = "<main><b ONCLICK|shape={|_| n = 1}>x</b></main>", .title = "EVENT CASE", .text = "`ONCLICK`: an event handler", .at = "ONCLICK" },
         .{ .sc = &schemam.html, .body = "<main><svg><g onClick=\"go()\"></g></svg></main>", .title = "EVENT CASE", .text = "`onClick`: an event handler", .at = "onClick" },
-        .{ .sc = &schemam.html, .body = "<main><b onclck={|_| n = 1}>x</b></main>", .title = "UNKNOWN EVENT", .text = "`onclck`: the html target sends no event `clck`. Did you mean `onclick`? The events are the `events` list of the html schema. A name that starts with `on` and a letter, in any case, is an event handler, never a plain attribute.", .at = "onclck" },
-        .{ .sc = &schemam.html, .body = "<main><b onFoo=\"x\">x</b></main>", .title = "UNKNOWN EVENT", .text = "`onFoo`: the html target sends no event `foo`.", .at = "onFoo" },
+        .{ .sc = &schemam.html, .body = "<main><b onclck={|_| n = 1}>x</b></main>", .title = "UNKNOWN EVENT", .text = "`onclck`: the html target sends no event `clck`. Did you mean `onclick`? The events are the `events` list of the html schema. A custom element event goes on an element whose tag has a hyphen (`<sl-input>`), or has a hyphen in its name (`onsl-change`); its name is lower-case letters, digits and `-`. A name that starts with `on` and a letter, in any case, is an event handler, never a plain attribute.", .at = "onclck" },
+        .{ .sc = &schemam.html, .body = "<main><b onFoo={|_| n = 1}>x</b></main>", .title = "UNKNOWN EVENT", .text = "`onFoo`: the html target sends no event `foo`.", .at = "onFoo" },
         .{ .sc = &schemam.dvui, .body = "<window><button onClick={|_| n = 1}>x</button></window>", .title = "EVENT CASE", .text = "`onClick`: an event handler is written in lower case: `onclick={|_| ...}`.", .at = "onClick" },
         .{ .sc = &schemam.dvui, .body = "<window><button onKeyup={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onKeyup`: the dvui target sends no event `keyup`. The events are `onclick`", .at = "onKeyup" },
         .{ .sc = &schemam.macos, .body = "<vstack><button onClick={|_| n = 1}>x</button></vstack>", .title = "EVENT CASE", .text = "`onClick`: an event handler is written in lower case: `onclick={|_| ...}`.", .at = "onClick" },
@@ -9279,6 +9306,64 @@ test "XS1: a name that is `on` and a letter, in any case, is a handler; its even
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "\"pointerdown\"") != null);
+}
+
+test "CE1: custom element events on html; the case of the whole name; ON ATTRIBUTE" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : I64, s : Str }\n</script>\n";
+    const Case = struct { sc: *const Schema = &schemam.html, body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    const cases = [_]Case{
+        // No hyphen in the tag or the name: the typo check stays.
+        .{ .body = "<main><div onmychange={|_| n = 1}></div></main>", .title = "UNKNOWN EVENT", .text = "`onmychange`: the html target sends no event `mychange`. Did you mean `onchange`? The events are the `events` list of the html schema. A custom element event goes on an element whose tag has a hyphen (`<sl-input>`), or has a hyphen in its name (`onsl-change`); its name is lower-case letters, digits and `-`.", .at = "onmychange" },
+        .{ .body = "<main><div onclck={|_| n = 1}></div></main>", .title = "UNKNOWN EVENT", .text = "`onclck`: the html target sends no event `clck`. Did you mean `onclick`?", .at = "onclck" },
+        // The name's characters: lower-case letters, digits and `-` only.
+        .{ .body = "<main><x-ce onmy_change={|_| n = 1}></x-ce></main>", .title = "UNKNOWN EVENT", .text = "`onmy_change`: the html target sends no event `my_change`.", .at = "onmy_change" },
+        .{ .body = "<main><x-ce onx$y={|_| n = 1}></x-ce></main>", .title = "UNKNOWN EVENT", .text = "`onx$y`: the html target sends no event `x$y`.", .at = "onx$y" },
+        .{ .body = "<main><div onsl-change.x={|_| n = 1}></div></main>", .title = "UNKNOWN EVENT", .text = "`onsl-change.x`: the html target sends no event", .at = "onsl-change.x" },
+        // The case of the whole name (F1): `onkeyDown` would listen to `keyDown`.
+        .{ .body = "<main><b onkeyDown={|_| n = 1}>x</b></main>", .title = "EVENT CASE", .text = "`onkeyDown`: an event handler is written in lower case: `onkeydown={|_| ...}`. HTML reads attribute names in any case, so `onkeyDown` would be the `onkeydown` attribute, and its text would run as script.", .at = "onkeyDown" },
+        .{ .body = "<main><x-ce onmyChange={|_| n = 1}></x-ce></main>", .title = "EVENT CASE", .text = "`onmyChange`: an event handler is written in lower case: `onmychange={|_| ...}`. HTML reads attribute names in any case, so `onmyChange` would be the `onmychange` attribute, and its text would run as script. A custom event name with upper-case letters cannot be written in a template: listen to it with `Html.on` in a plain view.", .at = "onmyChange" },
+        .{ .body = "<main><x-ce onSl-change={|_| n = 1}></x-ce></main>", .title = "EVENT CASE", .text = "`onSl-change`: an event handler is written in lower case: `onsl-change={|_| ...}`.", .at = "onSl-change" },
+        // A text value or no value on a name that is not a known event, in any case.
+        .{ .body = "<main><x-ce onsl-change=\"go()\"></x-ce></main>", .title = "ON ATTRIBUTE", .text = "`onsl-change` starts with `on` and a letter: a template reads such a name as an event handler, never as a plain attribute. Browsers run the text of handler attributes that are not in the `events` list (Chromium: `onwebkitanimationend`, `onsearch`), and they add new ones. Use another name (`data-onsl-change`). For a custom element event, write a handler: `onsl-change={|e| ...}`.", .at = "onsl-change" },
+        .{ .body = "<main><x-ce ONSL-CHANGE=\"go()\"></x-ce></main>", .title = "ON ATTRIBUTE", .text = "`ONSL-CHANGE` starts with `on` and a letter", .at = "ONSL-CHANGE" },
+        .{ .body = "<main><p one=\"x\">x</p></main>", .title = "ON ATTRIBUTE", .text = "`one` starts with `on` and a letter", .at = "one" },
+        .{ .body = "<main><p onboarding>x</p></main>", .title = "ON ATTRIBUTE", .text = "`onboarding` starts with `on` and a letter", .at = "onboarding" },
+        .{ .body = "<main><p onwebkitanimationend=\"go()\">x</p></main>", .title = "ON ATTRIBUTE", .text = "`onwebkitanimationend` starts with `on` and a letter", .at = "onwebkitanimationend" },
+        .{ .body = "<main><p one=\"a{s}\">x</p></main>", .title = "ON ATTRIBUTE", .text = "`one` starts with `on` and a letter", .at = "one" },
+        // A custom handler is a handler: its value needs a parameter.
+        .{ .body = "<main><x-ce onsl-change={s}></x-ce></main>", .title = "HANDLER PARAMETER", .text = "`onsl-change` needs a parameter before its statements", .at = "onsl-change" },
+        // A known event keeps today's titles for a text value.
+        .{ .body = "<main><b onclick=\"go()\">x</b></main>", .title = "HANDLER", .text = "`onclick` needs statements in braces", .at = "onclick" },
+        // Closed schemas have no custom events: a hyphen does not help.
+        .{ .sc = &schemam.dvui, .body = "<window><button onmy-x={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onmy-x`: the dvui target sends no event `my-x`. The events are `onclick`", .at = "onmy-x" },
+        .{ .sc = &schemam.dvui, .body = "<window><button one=\"x\">x</button></window>", .title = "ON ATTRIBUTE", .text = "`one` starts with `on` and a letter: a template reads such a name as an event handler, never as a plain attribute. Use another name (`data-one`).", .at = "one" },
+        .{ .sc = &schemam.macos, .body = "<vstack><button onmy-x={|_| n = 1}>x</button></vstack>", .title = "UNKNOWN EVENT", .text = "`onmy-x`: the macos target sends no event `my-x`.", .at = "onmy-x" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = c.sc }, &d));
+        const m = d.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or !std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("{s}\ngot: {s}: {s}\n", .{ c.body, m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // Accepted: a hyphen in the tag (any name), a hyphen in the name (any tag, the wrapper),
+    // digits, modifiers. The name goes to the handler as written.
+    const ok = "<main><div onsl-change={|e| s = e}><sl-input onsl-input|stop={|e| s = e} onpicked={|_| n = 1} onx2={|_| n = 2}></sl-input></div></main>";
+    const src = try std.mem.concat(a, u8, &.{ head, ok });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    for ([_][]const u8{ "\"sl-change\"", "\"sl-input", "\"picked\"", "\"x2\"" }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
 }
 
 test "XS1: an attribute name in the HTML grammar; a `style:` name is one CSS property" {

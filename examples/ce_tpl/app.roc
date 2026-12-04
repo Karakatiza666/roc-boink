@@ -1,0 +1,24 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../platforms/web/main.roc",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Ce
+
+# Custom element events in a template (CE1, docs/TEMPLATES_DESIGN.md): `onsl-change` on a
+# custom element and on a wrapper `div`, `ondone` (no hyphen) on a custom element, a
+# handler modifier, and an element with a shadow root. Run with tests/e2e/ce_tpl_test.roc.
+Model : Ce.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Ce.init!(flags, ctx)
+
+view : View(Model)
+view = Ce.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Ce.ops

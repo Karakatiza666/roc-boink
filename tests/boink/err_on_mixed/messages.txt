@@ -1,0 +1,6 @@
+── ● EVENT CASE ── Bad.boink:7:9
+
+7 | 	<input onkeyDown={|_| s = ""} />
+    	       ^
+
+`onkeyDown`: an event handler is written in lower case: `onkeydown={|_| ...}`. HTML reads attribute names in any case, so `onkeyDown` would be the `onkeydown` attribute, and its text would run as script.

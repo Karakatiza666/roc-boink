@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { s : Str }
+</script>
+
+<main>
+	<input oninput={|v| s = v} />
+	<input onkeyDown={|_| s = ""} />
+</main>

@@ -75,6 +75,29 @@ Origin: these rules are the same as Joy's `runtime.js`, and are not HTML's or Ch
 
 When an event runs several handlers, a modifier of any of them applies: `onclick|prevent` on a `div` keeps a checkbox in it from toggling. A subscription's handler takes neither (`Html.keyboard` has its own `prevent`). DVUI refuses both at compile time, and macOS refuses `|prevent` (its controls act before the handler runs) and honors `|stop`.
 
+### Custom elements
+
+A template listens to the events of a custom element (a web component, such as Shoelace or Web Awesome) with a handler, as for a DOM event:
+
+```html
+<sl-input value={name} onsl-change={|v| name = v}></sl-input>
+<my-list onpicked={|_| picked = picked + 1}></my-list>
+<div onsl-change={|v| last = v}>
+	<sl-input></sl-input>
+	<sl-input></sl-input>
+</div>
+```
+
+| Rule | Detail |
+|---|---|
+| Where | On an element whose tag has a hyphen (`<sl-input>`, `<my-list>`), with any event name. On another element (a wrapper `div`) only when the event name has a hyphen (`onsl-change`). `<div onmychange={...}>` is the error UNKNOWN EVENT: it can be a typo of `onchange` |
+| Name | Lower-case letters, digits and `-`. An event name with upper-case letters (`myChange`) cannot be written in a template: use `Html.on("myChange", ...)` in a plain view, placed with `{@render V.view at f}` |
+| Value | A handler in braces with its parameter. A text value (`onsl-change="go()"`) is the error ON ATTRIBUTE: the browser can run such text as script |
+| The parameter | The custom element's `value` property as a `Str`, else "". The event's `detail` is not read |
+| Delivery | As for a DOM event: a bubbling event reaches the element's handler, then the handlers around it; a non-bubbling event reaches only the element's own handler. `\|stop` and `\|prevent` work. An event from inside a shadow root reaches the host's handler when it is `composed` |
+
+Blitz runs no JavaScript, so a custom element there has no script that sends its events. DVUI and macOS have no custom elements.
+
 ### Traps and restarts
 
 A trap (a Roc `crash`, an overflow, a stack overflow) outside a task ends the app's wasm instance: in an update, a handler, the view, a subscription, a timer, a reply or the first mount. The runtime then starts a fresh instance of the same module on the same page:

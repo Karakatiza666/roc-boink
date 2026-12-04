@@ -19,6 +19,10 @@
     // `preventDefault`, Blitz cancels the default action (a checkbox toggle, a link, a submit).
     // `|stop`: the handler is the last on the event's path (`stopPropagation`).
     .handler_mods = .{ "prevent", "stop" },
+    // Custom element events (CE1): `<sl-input onsl-change={|v| ...}>` compiles though
+    // `sl-change` is not in `events`: the tag or the event name has a hyphen. The runtime
+    // listens to any event type.
+    .custom_events = true,
     .void_elements = .{ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" },
     // The text of these elements keeps its white space.
     .raw_text = .{ "pre", "textarea" },

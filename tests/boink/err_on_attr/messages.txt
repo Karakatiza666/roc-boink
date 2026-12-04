@@ -1,0 +1,6 @@
+── ● ON ATTRIBUTE ── Bad.boink:6:5
+
+6 | 	<p one="x">{s}</p>
+    	   ^
+
+`one` starts with `on` and a letter: a template reads such a name as an event handler, never as a plain attribute. Browsers run the text of handler attributes that are not in the `events` list (Chromium: `onwebkitanimationend`, `onsearch`), and they add new ones. Use another name (`data-one`). For a custom element event, write a handler: `one={|e| ...}`.

@@ -1,0 +1,6 @@
+── ● UNKNOWN EVENT ── Bad.boink:7:7
+
+7 | 	<div onmychange={|v| s = v}>{s}</div>
+    	     ^
+
+`onmychange`: the html target sends no event `mychange`. Did you mean `onchange`? The events are the `events` list of the html schema. A custom element event goes on an element whose tag has a hyphen (`<sl-input>`), or has a hyphen in its name (`onsl-change`); its name is lower-case letters, digits and `-`. A name that starts with `on` and a letter, in any case, is an event handler, never a plain attribute.
