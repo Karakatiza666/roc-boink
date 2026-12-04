@@ -5,6 +5,11 @@ This number is being used where a non-number type is needed.
 <column width={320} gap={8}>
                ^^^
 
+The type was determined to be non-numeric here:
+
+0 => Style.size_wire(320)
+     ^^^^^^^^^^^^^^^
+
 Other code expects this to have the type:
 
     [Fill, Fit, Pct(U8), Px(U32)]

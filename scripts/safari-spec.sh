@@ -11,6 +11,7 @@
 # specs' .verdict goldens. It logs the Safari version and the JSPI feature check (no flag is set;
 # the check only reads WebAssembly.Suspending and WebAssembly.promising). Output: .tmp/safari/.
 # Environment: ROC (default tools/roc/roc), ZIG (default tools/zig/zig), OPT (default speed).
+. "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 2
@@ -37,7 +38,7 @@ echo "== build"
 scripts/roc-build-app.sh "$ROC" "$opt" examples/await.roc "build/$opt/await.wasm" || exit 1
 scripts/roc-build-app.sh "$ROC" "$opt" examples/hydrate/app.roc "build/$opt/hydrate.wasm" || exit 1
 node scripts/prerender.mjs "build/$opt/hydrate.wasm" "build/$opt/hydrate.html" || exit 1
-"$ROC" build --output="$out/emit" tests/spec/emit.roc > "$out/emit.build" 2>&1
+"$ROC" build $ROC_LOWER --output="$out/emit" tests/spec/emit.roc > "$out/emit.build" 2>&1
 [ -x "$out/emit" ] || { cat "$out/emit.build"; echo "safari-spec: tests/spec/emit.roc did not build"; exit 1; }
 "$out/emit" --host web --out "$out/lines" "${specs[@]}" || { echo "safari-spec: emit failed"; exit 1; }
 

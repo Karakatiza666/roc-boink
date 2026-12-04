@@ -37,6 +37,7 @@
 # one at a time. So do not run the script itself in one scope with a time limit: the whole
 # run takes longer than one job may. Work files: .tmp/perf/ (TMPDIR=.tmp/tmp). ROC: the compiler (default tools/roc/roc).
 # The other kinds of BOINK_BENCHMARKS (web, jfb, blitz, dvui) come with BM2 and BM5.
+. "$(dirname "$0")/roc-env.sh"
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
@@ -215,7 +216,7 @@ if [ $UPDATE -eq 1 ]; then
 		echo "# machine: $cpu, $(nproc) threads, $ram, kernel $(uname -r), governor $gov, load $load"
 		echo "# browser: - (no browser: sizes only)"
 		echo "# driver: -"
-		echo "# flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib"
+		echo "# flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with $ROC_LOWER --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib"
 		echo "# tools: roc $(tr -d '\n' < .roc-version), zig $("$ZIG" version), node $(node --version), boink $(sed -n 's/^pub const version = "\(.*\)";/\1/p' zig/boink/src/gen.zig)"
 		if [ -n "$HOSTS_LINE" ]; then echo "$HOSTS_LINE"; elif [ -f "$RECORD" ]; then grep '^# hosts:' "$RECORD"; fi
 		while IFS=$'\t' read -r key bytes; do

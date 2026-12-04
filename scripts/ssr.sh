@@ -17,6 +17,7 @@
 # nodes); the release flavor is `release-ops` with boot.js and runtime.js without its comments
 # (scripts/strip-js-comments.mjs; the check flavor's runtime.js is the source). `build` needs zig (it runs
 # `zig build host boink`, which also makes the web platform flavors). ROC overrides tools/roc/roc.
+. "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 2
@@ -47,13 +48,13 @@ check() {
   gen
   local f o fail=0
   for f in "$ex/lib/main.roc" "$ex/client/app.roc" "$ex/server/main.roc"; do
-    o=$("$roc" check "$f" 2>&1)
+    o=$("$roc" check $ROC_LOWER "$f" 2>&1)
     if printf '%s\n' "$o" | grep -q '^No errors found' || { printf '%s\n' "$o" | grep -qE '^── 0 errors? and' && ours_clean "$o"; }; then
       echo "ok   roc check $f"
     else
       printf '%s\n' "$o" >&2; echo "FAIL roc check $f" >&2; fail=1
     fi
-    o=$("$roc" test "$f" 2>&1)
+    o=$("$roc" test $ROC_LOWER "$f" 2>&1)
     if printf '%s\n' "$o" | grep -qE '^All \([0-9]+\) tests passed' && ours_clean "$o"; then
       echo "ok   roc test $f: $(printf '%s\n' "$o" | grep -oE '^All \([0-9]+\) tests passed')"
     else
@@ -88,7 +89,7 @@ build() {
   # One server binary for both flavors: it serves whichever www/ BOINK_WWW names.
   local o
   rm -f "$out/server"
-  o=$("$roc" build --opt=speed --output="$out/server" "$ex/server/main.roc" 2>&1)
+  o=$("$roc" build $ROC_LOWER --opt=speed --output="$out/server" "$ex/server/main.roc" 2>&1)
   if [ ! -x "$out/server" ] || ! ours_clean "$o"; then
     printf '%s\n' "$o" >&2; die "server build failed"
   fi

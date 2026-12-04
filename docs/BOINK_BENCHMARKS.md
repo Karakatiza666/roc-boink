@@ -61,7 +61,7 @@ The gate:
 | measured != recorded, under budget | FAIL "stale record: run `scripts/perf-record.sh sizes --update`, say why in the commit" |
 | A key with no line, or a line with no app | FAIL |
 
-Exact equality (tolerance 0): a release build with one compiler and one tree is byte-identical, which `scripts/media-size.sh` already depends on [source: `scripts/media-size.sh:1-10`]. The compiler is pinned (`.roc-version`: `nightly-2026-11-15-f25da45`). A nightly change updates the record in its own commit, as for `alloc_limits.txt`. Budget at creation: recorded + 1 % rounded up to 64 B (Q2). A step with its own budget in its CONSOLIDATE row sets the line's budget to recorded + that budget in the same commit.
+Exact equality (tolerance 0): a release build with one compiler and one tree is byte-identical, which `scripts/media-size.sh` already depends on [source: `scripts/media-size.sh:1-10`]. The compiler is pinned (`.roc-version`: `nightly-2026-11-30-67e986d`). A nightly change updates the record in its own commit, as for `alloc_limits.txt`. Budget at creation: recorded + 1 % rounded up to 64 B (Q2). A step with its own budget in its CONSOLIDATE row sets the line's budget to recorded + that budget in the same commit.
 
 ## 4. Conditions header
 

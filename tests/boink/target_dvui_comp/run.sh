@@ -9,6 +9,7 @@
 #   3. `roc check` and `roc test` of app.roc (the writes and the law).
 # The scripted DVUI run is comp.txt (zig build dvui-tpl): the hole calls of each click and
 # the render law after each.
+. "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 boink=$1 roc=$2 work=$3
 case=$(cd "$(dirname "$0")" && pwd)
@@ -25,7 +26,7 @@ for b in Tally Board; do
   if ! (cd "$work" && timeout 20 "$boink" explain $b.boink) | diff -u "$case/$b.explain.txt" - | head -40; then :; fi
   (cd "$work" && timeout 20 "$boink" explain $b.boink) | cmp -s "$case/$b.explain.txt" - || { echo "explain of $b differs (or the scope check failed)"; fail=1; }
 done
-out=$(timeout 300 "$roc" check "$case/app.roc" 2>&1)
+out=$(timeout 300 "$roc" check $ROC_LOWER "$case/app.roc" 2>&1)
 if printf '%s\n' "$out" | grep -q '^No errors found'; then echo "PASS roc check $case/app.roc"; else echo "FAIL roc check"; printf '%s\n' "$out" | head -40; fail=1; fi
-if out=$(timeout 300 "$roc" test "$case/app.roc" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then echo "PASS roc test $case/app.roc"; else echo "FAIL roc test"; printf '%s\n' "$out" | tail -40; fail=1; fi
+if out=$(timeout 300 "$roc" test $ROC_LOWER "$case/app.roc" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then echo "PASS roc test $case/app.roc"; else echo "FAIL roc test"; printf '%s\n' "$out" | tail -40; fail=1; fi
 exit $fail

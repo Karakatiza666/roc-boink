@@ -7,6 +7,7 @@
 # part of its golden. Built with --opt=dev: about 1 s each, where --opt=speed takes 75 s
 # for await_swap and gives the same output. Usage: run.sh <roc> <out-dir>, from the repo
 # root. Each program gets 60 s.
+. "$(dirname "$0")/../../scripts/roc-env.sh"
 set -u
 roc=$1 out=$2
 mkdir -p "$out"
@@ -17,7 +18,7 @@ for src in tests/native/*.roc; do
   exe="$out/$name"
   n=$((n + 1))
   rm -f "$exe"
-  log=$("$roc" build --no-cache --opt=dev --output="$exe" "$src" 2>&1)
+  log=$("$roc" build $ROC_LOWER --no-cache --opt=dev --output="$exe" "$src" 2>&1)
   if [ ! -x "$exe" ]; then
     printf '%s\n' "$log" >&2
     echo "e2e-native: $name did not build" >&2

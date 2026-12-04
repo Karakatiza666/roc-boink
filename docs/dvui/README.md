@@ -65,7 +65,7 @@ You need Linux (x86_64 or arm64), `curl` and `python3`. The window build loads X
 scripts/fetch-tools.sh    # Zig 0.17.0 and the pinned Roc nightly (.roc-version) into tools/
 ```
 
-The platform is built and tested with one Roc nightly, `nightly-2026-11-15-f25da45` (`.roc-version`, and the `roc:` line of every package header). Use `tools/roc/roc` and not some other `roc` on your `PATH`.
+The platform is built and tested with one Roc nightly, `nightly-2026-11-30-67e986d` (`.roc-version`, and the `roc:` line of every package header). Use `tools/roc/roc` and not some other `roc` on your `PATH`.
 
 The first `-Ddvui` build fetches DVUI and SDL3 into Zig's cache (`~/.cache/zig/p`). On a machine without network, run `tools/zig/zig build --fetch=all -Ddvui` once while you are online.
 

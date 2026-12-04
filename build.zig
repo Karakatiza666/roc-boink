@@ -42,6 +42,12 @@
 const std = @import("std");
 const flavor_gen = @import("zig/boink/src/flavor.zig");
 
+/// The Roc lowering of every `roc test` and `roc build` of this file: lambda-set
+/// specialization, the --opt=speed default, also at --opt=dev and for tests. The
+/// scripts take the same flag from scripts/roc-env.sh (`ROC_LOWER`), boink from
+/// zig/boink/src/main.zig (`rocArgv`); scripts/roc-env.sh says why.
+const roc_lower = "--specialize=yes";
+
 pub fn build(b: *std.Build) void {
     const opt = b.option([]const u8, "opt", "Roc optimization level for apps: speed, size or dev") orelse "speed";
     const small_buffers = b.option(bool, "small-buffers", "Tiny initial host buffers, so every render tests buffer growth") orelse false;
@@ -233,27 +239,27 @@ pub fn build(b: *std.Build) void {
     for ([_]*std.Build.Step{ test_roc, test_native, test_node }) |s| test_step.dependOn(s);
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
-    const roc_test_layers = b.addSystemCommand(&.{ roc, "test", "tests/unit/main.roc" });
+    const roc_test_layers = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/unit/main.roc" });
     roc_test_layers.has_side_effects = true;
     test_roc.dependOn(&roc_test_layers.step);
-    const roc_test_boink = b.addSystemCommand(&.{ roc, "test", "platforms/web/main.roc" });
+    const roc_test_boink = b.addSystemCommand(&.{ roc, "test", roc_lower, "platforms/web/main.roc" });
     roc_test_boink.has_side_effects = true;
     test_roc.dependOn(&roc_test_boink.step);
     // All core expects (the ones above run only through the modules each imports).
-    const roc_test_core = b.addSystemCommand(&.{ roc, "test", "packages/core/main.roc" });
+    const roc_test_core = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
     // The components package (packages/ui, the Blitz platform's milestone M5; web too).
-    const roc_test_ui = b.addSystemCommand(&.{ roc, "test", "packages/ui/main.roc" });
+    const roc_test_ui = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
     test_roc.dependOn(&roc_test_ui.step);
     // The counter spec (examples/counter/specs/counter.scm) on the native spec runner:
     // an `expect` in the app runs `Native.check` (docs/BOINK_SPECS.md 5).
-    const roc_test_counter_spec = b.addSystemCommand(&.{ roc, "test", "examples/counter.roc" });
+    const roc_test_counter_spec = b.addSystemCommand(&.{ roc, "test", roc_lower, "examples/counter.roc" });
     roc_test_counter_spec.has_side_effects = true;
     test_roc.dependOn(&roc_test_counter_spec.step);
     // The test page of the spec runners (tests/spec/spec_page.roc): its specs on the native runner.
-    const roc_test_spec_page = b.addSystemCommand(&.{ roc, "test", "tests/spec/spec_page.roc" });
+    const roc_test_spec_page = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/spec/spec_page.roc" });
     roc_test_spec_page.has_side_effects = true;
     test_roc.dependOn(&roc_test_spec_page.step);
     // The specs (examples/*/specs, tests/spec/specs) natively with effects: each app built on
@@ -765,7 +771,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     const smoke_step = b.step("dvui-smoke", "Link examples/dvui/counter.roc with the desktop host; compare its op list with tests/dvui/smoke/counter.ops");
     var smoke_last: *std.Build.Step = smoke_step;
     for ([_][]const u8{ "speed", "dev", "size" }) |opt| {
-        const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("smoke-counter-{s}.a", .{opt}));
         build_app.addFileArg(b.path("examples/dvui/counter.roc"));
         for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
@@ -845,7 +851,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     _ = stage.addCopyDirectory(b.path("tests/dvui/fiberpf/pf"), "pf", .{});
     _ = stage.addCopyFile(big, "Big.roc");
     for ([_][]const u8{ "speed", "dev" }) |opt| {
-        const build_app = b.addSystemCommand(&.{ roc, "build", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
         build_app.addFileArg(stage.getDirectory().path(b, "app.roc"));
         build_app.addFileInput(b.path("tests/dvui/fiberpf/pf/main.roc"));
@@ -1221,7 +1227,7 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "match", .dir = "tests/boink/target_dvui_match", .module = "Lists" },
     };
     for (targets) |app| {
-        const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("tpl-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app.dir})));
         build_app.addFileInput(b.path(b.fmt("{s}/{s}.roc", .{ app.dir, app.module })));
@@ -1286,7 +1292,7 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
     const run = b.addSystemCommand(&.{ "sh", "tests/dvui/real/run.sh", roc });
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
-        const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("real-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(app.src));
         for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
@@ -1332,7 +1338,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
     // JSON report, a routed real-mode test, failing scripts.
     var last: *std.Build.Step = &unit.step;
     {
-        const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", "sched-search-speed.a");
         build_app.addFileArg(b.path("examples/dvui/search.roc"));
         for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
@@ -1361,7 +1367,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         same.addFileInput(b.path("examples/dvui/lookup.test.txt"));
         same.has_side_effects = true;
         same.step.dependOn(last);
-        const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", "sched-lookup-speed.a");
         build_app.addFileArg(b.path("examples/dvui/lookup.roc"));
         for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
@@ -1498,7 +1504,7 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         }) });
         addTls(b, host_obj.root_module);
         const name = std.fs.path.stem(app_opt);
-        const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("test-{s}.a", .{name}));
         build_app.addFileArg(b.path(app_opt));
         for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
@@ -1550,7 +1556,7 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
     const App = struct { name: []const u8, src: []const u8 };
     const link = struct {
         fn app(bb: *std.Build, r: []const u8, tag: []const u8, a: App, lib: *std.Build.Step.Compile, s: *std.Build.Step.Compile, ft: ?*std.Build.Step.Compile, ak: ?std.Build.LazyPath, after: ?*std.Build.Step) struct { exe: std.Build.LazyPath, build: *std.Build.Step } {
-            const build_app = bb.addSystemCommand(&.{ r, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
+            const build_app = bb.addSystemCommand(&.{ r, "build", roc_lower, "--no-cache", "--target=x64glibc", "--opt=speed" });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", bb.fmt("{s}-{s}.a", .{ tag, a.name }));
             build_app.addFileArg(bb.path(a.src));
             for (dvui_platform_files) |f| build_app.addFileInput(bb.path(bb.fmt("platforms/dvui/{s}", .{f})));

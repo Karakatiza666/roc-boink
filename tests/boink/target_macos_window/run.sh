@@ -10,6 +10,7 @@
 #      values of the `Mac.each_window` expects, and the parity with `Mac.each_window`.
 # The adapter test (platforms/macos/engine/adapter_test.zig, zig build macos-engine-test)
 # replays the op lists of Rows.roc and Keep.roc.
+. "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 boink=$1 roc=$2 work=$3
 case=$(cd "$(dirname "$0")" && pwd)
@@ -37,6 +38,6 @@ out=$(cd "$work" && timeout 300 "$boink" check --roc="$roc" app.roc 2>&1)
 if printf '%s\n' "$out" | grep -q '^No errors found'; then echo "PASS boink check"; else echo "FAIL boink check"; printf '%s\n' "$out" | tail -30; fail=1; fi
 (cd "$work" && timeout 20 "$boink" gen --target=macos Rows.boink Keep.boink) || { echo "boink gen (work) failed"; exit 1; }
 # roc test exits 0 when an expect fails: read its summary.
-out=$(timeout 300 "$roc" test "$work/app.roc" 2>&1)
+out=$(timeout 300 "$roc" test $ROC_LOWER "$work/app.roc" 2>&1)
 if printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then echo "PASS roc test app.roc"; else echo "FAIL roc test"; printf '%s\n' "$out" | tail -40; fail=1; fi
 exit $fail

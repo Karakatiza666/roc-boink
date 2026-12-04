@@ -16,10 +16,11 @@
 # ROC and BOINK override tools/roc/roc and zig-out/bin/boink. RELEASE_NO_SEED=1 downloads the
 # packages of other projects too, in place of a copy from the user's Roc cache.
 #
-# A basic-webserver release is built for one Roc nightly. When .roc-version is another one, the
-# ssr app is skipped with a warning; with RELEASE_GATE=1 that fails. The release and its nightly
-# are the pin lines of scripts/e2e-deploy.sh. RELEASE_APPS_ROC_VERSION stands in for
+# A basic-webserver release runs on the Roc nightlies it was built for or checked on. When
+# .roc-version is another one, the ssr app is skipped with a warning; with RELEASE_GATE=1 that
+# fails. The release and its nightlies are the pin lines of scripts/e2e-deploy.sh. RELEASE_APPS_ROC_VERSION stands in for
 # .roc-version (the test of that path).
+. "$(dirname "$0")/roc-env.sh"
 set -u
 cd "$(dirname "$0")/.." || exit 2
 root=$(pwd)
@@ -39,17 +40,18 @@ pw=$root/tools/playwright/node_modules/.bin
 [ -x "$boink" ] || die "no $boink: run tools/zig/zig build boink"
 node=$(command -v node) || die "no node"
 webserver=$(sed -n 's/^webserver=//p' scripts/e2e-deploy.sh)
-webserver_nightly=$(sed -n 's/^webserver_nightly=//p' scripts/e2e-deploy.sh)
+webserver_nightlies=$(sed -n 's/^webserver_nightlies="\(.*\)"$/\1/p' scripts/e2e-deploy.sh)
 http=$(grep -o 'https://github.com/roc-lang/http/[^"]*' examples/ssr/server/main.roc)
-[ -n "$webserver" ] && [ -n "$webserver_nightly" ] && [ -n "$http" ] || die "no basic-webserver pin in scripts/e2e-deploy.sh or http URL in examples/ssr/server/main.roc"
+[ -n "$webserver" ] && [ -n "$webserver_nightlies" ] && [ -n "$http" ] || die "no basic-webserver pin in scripts/e2e-deploy.sh or http URL in examples/ssr/server/main.roc"
 ours=${RELEASE_APPS_ROC_VERSION:-$(tr -d ' \n' <.roc-version)}
 ssr=1
-if [ "$ours" != "$webserver_nightly" ]; then
-  msg="the ssr app did not run: .roc-version is $ours, but basic-webserver ($webserver) is built for $webserver_nightly"
+if [[ " $webserver_nightlies " != *" $ours "* ]]; then
+  msg="the ssr app did not run: .roc-version is $ours, but basic-webserver ($webserver) runs on $webserver_nightlies only"
   [ "${RELEASE_GATE:-}" != 1 ] || die "$msg (RELEASE_GATE=1)"
   echo "release-apps: WARNING: $msg" >&2
   ssr=0
 fi
+[ $ssr = 0 ] || echo "release-apps: the ssr server on basic-webserver $webserver, apps by $("$roc" version)"
 
 (cd "$dist" && sha256sum --quiet -c SHA256SUMS) || die "SHA256SUMS of $dist does not match"
 work=$(mktemp -d "$root/.tmp/release-apps/run.XXXXXX")
@@ -87,7 +89,7 @@ header() {
 # expects FILE: `roc test`.
 expects() {
   local log
-  log=$(run roc test "$1" 2>&1)
+  log=$(run roc test $ROC_LOWER "$1" 2>&1)
   if printf '%s\n' "$log" | grep -qE '^All \([0-9]+\) tests passed' && clean "$log"; then
     echo "ok   roc test $1: $(printf '%s\n' "$log" | grep -oE '^All \([0-9]+\) tests passed')"
   else
@@ -101,14 +103,14 @@ build() {
   local out=$1 log
   shift
   mkdir -p "$(dirname "$out")"
-  log=$(run roc build "--output=$out" "$@" 2>&1)
+  log=$(run roc build $ROC_LOWER "--output=$out" "$@" 2>&1)
   if [ ! -f "$out" ] || ! clean "$log"; then
     printf '%s\n' "$log" >&2
     die "roc build $* failed"
   fi
   echo "ok   roc build $*: $(wc -c <"$out") B"
 }
-wasm="--opt=size --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576"
+wasm="--opt=size --target=wasm32 --wasm-stack-size=1048576"
 
 # web APP NAME: APP on the platform NAME into www/NAME/ (the page checks on a -check one).
 web() {
@@ -142,7 +144,7 @@ if [ $ssr = 1 ]; then
 fi
 
 # The browser test is a tool of this repository: it builds with the user's Roc cache.
-log=$("$roc" build --output="$work/apps_test" tests/release/apps_test.roc 2>&1)
+log=$("$roc" build $ROC_LOWER --output="$work/apps_test" tests/release/apps_test.roc 2>&1)
 [ -x "$work/apps_test" ] || { printf '%s\n' "$log" >&2; die "tests/release/apps_test.roc did not build"; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 

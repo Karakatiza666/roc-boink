@@ -82,6 +82,7 @@
 # SPEC_WEB_RUNTIME=stripped serves runtime.js as a release ships it, without its comments, to
 # the specs and the mutants (SJ1; the served mutants of runtime.js are stripped after their
 # change); the default serves platforms/web/www/runtime.js as it is.
+. "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -343,7 +344,7 @@ web_build() {
 	local dir=$1 out=$2
 	rm -f "$out.bin"
 	# roc exits 2 on a warning (roc-playwright 0.15.1 has one), so the binary decides.
-	"$roc" build --output="$out.bin" "$dir/web.roc" >"$out.build" 2>&1
+	"$roc" build $ROC_LOWER --output="$out.bin" "$dir/web.roc" >"$out.build" 2>&1
 	[ -x "$out.bin" ] || { cat "$out.build" >&2; return 2; }
 }
 

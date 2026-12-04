@@ -11,23 +11,26 @@
 # | examples/todomvc                        | check, plain      | "no keep" both ways             |
 # | the todomvc copy, no flavor word        | check, plain      | "no keep" both ways             |
 # | both copies                             | release           | no keep exports; it starts      |
+# | both copies without `keep`              | release           | (byte-identical to the above)   |
 #
 # Only the `keep` word of scripts/roc-build-app.sh chooses the keep flavors (plain builds
 # do not, docs/BUILD_FLAVORS.md S7), so an app that exposes `keep` builds plain without it.
 # A release build ignores `keep`: each copy's release wasm must be byte-identical to
-# the release wasm of its example.
+# the release wasm of the same copy without `keep` (`NAME-plain/`, at the same depth: Roc
+# lays out the wasm by the import paths too, so the example itself is not compared).
 set -u
 roc=$1 opt=$2 out=${3:-build/keep}
 export BOINK=${BOINK:-zig-out/bin/boink}
-mkdir -p "$out/todomvc" "$out/todomvc_tpl"
+mkdir -p "$out/todomvc" "$out/todomvc_tpl" "$out/todomvc-plain" "$out/todomvc_tpl-plain"
 keep_lines='
 keep : Ctx.Keep(Model)
 keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }'
 # A copy of examples/<name>/app.roc one directory deeper (out is two levels below the
-# root), with `keep` exposed and defined.
+# root), with `keep` exposed and defined; and the same copy without it in <name>-plain/.
 copy() { # name header
 	local name=$1 header=$2
-	sed -e 's#"\.\./\.\./#"../../../#g' -e "s/^app \[$header\]/app [$header, keep]/" "examples/$name/app.roc" > "$out/$name/app.roc"
+	sed -e 's#"\.\./\.\./#"../../../#g' "examples/$name/app.roc" > "$out/$name-plain/app.roc"
+	sed -e "s/^app \[$header\]/app [$header, keep]/" "$out/$name-plain/app.roc" > "$out/$name/app.roc"
 	printf '%s\n' "$keep_lines" >> "$out/$name/app.roc"
 	grep -q "^app \[$header, keep\]" "$out/$name/app.roc" || { echo "keep: FAIL the $name copy has no keep (examples/$name/app.roc changed)"; exit 1; }
 }
@@ -35,6 +38,7 @@ copy() { # name header
 copy todomvc 'Model, init!, view'
 copy todomvc_tpl 'Model, init!, view, ops'
 cp examples/todomvc_tpl/*.boink "$out/todomvc_tpl/"
+cp examples/todomvc_tpl/*.boink "$out/todomvc_tpl-plain/"
 fails=0
 build() { # src out flavor
 	scripts/roc-build-app.sh "$roc" "$opt" "$1" "$2" "${3:-}" || { echo "keep: FAIL build $1 ${3:-check}"; fails=$((fails + 1)); }
@@ -45,8 +49,8 @@ build examples/todomvc/app.roc "$out/todomvc.wasm"
 build "$out/todomvc/app.roc" "$out/todomvc-keep-plain.wasm"
 build "$out/todomvc/app.roc" "$out/todomvc-keep-release.wasm" release
 build "$out/todomvc_tpl/app.roc" "$out/todomvc_tpl-keep-release.wasm" release
-build examples/todomvc/app.roc "$out/todomvc-release.wasm" release
-build examples/todomvc_tpl/app.roc "$out/todomvc_tpl-release.wasm" release
+build "$out/todomvc-plain/app.roc" "$out/todomvc-release.wasm" release
+build "$out/todomvc_tpl-plain/app.roc" "$out/todomvc_tpl-release.wasm" release
 [ $fails -eq 0 ] || exit 1
 for n in todomvc todomvc_tpl; do
 	cmp -s "$out/$n-keep-release.wasm" "$out/$n-release.wasm" || { echo "keep: FAIL the release wasm of $n with keep differs from the one without"; fails=$((fails + 1)); }

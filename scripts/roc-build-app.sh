@@ -25,6 +25,7 @@
 # roc exits 1 on an error but still writes the output, and 2 when it only warns. So the
 # summary line decides, not the output. Allowed warnings: `dbg` in an optimized build, and warnings
 # in downloaded releases.
+. "$(dirname "$0")/roc-env.sh"
 set -u
 roc=$1 opt=$2 src=$3 out=$4 flavor=${5:-}
 extra=()
@@ -78,7 +79,7 @@ fi
 # built by boink, which compiles the templates into a copy of the app
 # (<app dir>/.boink/<app>/), runs roc build there and maps roc's errors back to the
 # .boink and .roc files (docs/TEMPLATES_DESIGN.md 6). zig build sets BOINK.
-build=("$roc" build)
+build=("$roc" build $ROC_LOWER)
 if [ $template = 1 ]; then
   boink=${BOINK:-zig-out/bin/boink}
   if [ ! -x "$boink" ]; then
@@ -89,8 +90,9 @@ if [ $template = 1 ]; then
 fi
 mkdir -p "$(dirname "$out")"
 rm -f "$out"
-# The stack size must match STACK_SIZE in hostlib/canary.zig.
-output=$("${build[@]}" --opt="$opt" --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 \
+# The stack size must match STACK_SIZE in hostlib/canary.zig. No --wasm-memory: Roc sizes the
+# initial memory from the data segments and the stack (zig/boink/src/dev.zig passes the same flags).
+output=$("${build[@]}" --opt="$opt" --target=wasm32 --wasm-stack-size=1048576 \
   --no-cache ${extra[@]+"${extra[@]}"} --output="$out" "$src" 2>&1)
 summary=$(printf '%s\n' "$output" | grep -E '[0-9]+ errors? and [0-9]+ warnings?' | tail -1)
 errors=$(printf '%s\n' "$summary" | grep -oE '^[^0-9]*[0-9]+' | grep -oE '[0-9]+$')

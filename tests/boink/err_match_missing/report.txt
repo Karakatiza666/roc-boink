@@ -9,7 +9,7 @@ The value being matched on has type:
         State
 
 Missing patterns:
-        Loaded _ _
+        Loaded(_, _)
 
 Hint: Add branches to handle these cases, or use _ to match anything.
 

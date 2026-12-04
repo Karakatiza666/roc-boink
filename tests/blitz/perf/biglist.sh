@@ -4,6 +4,7 @@
 # `plain`), each script RUNS times (default 3); prints the `[bench]` lines (median, p90, max
 # in ms of the event, resolve and paint of each wheel step). Needs the host built
 # (scripts/blitz.sh host); `scripts/blitz.sh perf` builds it and runs this and run.sh.
+. "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -13,7 +14,7 @@ ROC=${ROC:-tools/roc/roc}
 RUNS=${RUNS:-3}
 exe=.tmp/blitz/bin/biglist-perf
 rm -f "$exe"
-"$ROC" build --output="$exe" examples/biglist/blitz.roc > .tmp/blitz/build-biglist-perf.log 2>&1 || { cat .tmp/blitz/build-biglist-perf.log; exit 1; }
+"$ROC" build $ROC_LOWER --output="$exe" examples/biglist/blitz.roc > .tmp/blitz/build-biglist-perf.log 2>&1 || { cat .tmp/blitz/build-biglist-perf.log; exit 1; }
 for s in biglist-bench biglist-plain-10k biglist-plain-1k; do
 	for i in $(seq 1 "$RUNS"); do
 		timeout 300 "$exe" --boink-ui "tests/blitz/perf/$s.txt" 2>&1 > /dev/null | grep '^\[bench\]' | sed "s/^/$s: /"

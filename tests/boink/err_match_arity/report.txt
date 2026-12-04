@@ -1,13 +1,14 @@
-── ✗ type mismatch ────────────────────────────────────────────── Bad.boink:15:5
+── ✗ type mismatch ────────────────────────────────────────────── Bad.boink:18:9
 
-{#match quote}
-   ^
+{:case Loaded(title)}
+       ^
 
 The second branch of this match does not match the previous ones.
 
 match boink_s {
     Loading(_) => "0"
     Loaded(_) => "1"
+    ^^^^^^^^^
     Idle => "2"
 }
 
