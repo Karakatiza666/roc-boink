@@ -9,10 +9,12 @@ import core.View
 import core.Ctx
 
 # KB8: radio button groups by the keyboard (tests/parity/specs/radio_keys.scm), one app on the
-# web and Blitz hosts. Each radio button logs its `click`, `input` and `change` with the event
-# data; `#clear` empties the log. Groups: `g` (none checked), `h` (`h2` checked), two radio
+# web and Blitz hosts. Each radio button, and the checkbox, logs its `click`, `input` and
+# `change` with the event data; `#clear` empties the log. Groups: `g` (none checked), `h` (`h2` checked), two radio
 # buttons with no name, `g` again in a form (another group), `k` with a disabled radio button,
-# `solo` alone in its group, and a tall block after it so the page scrolls.
+# `solo` alone in its group, the checkbox `cb`, and a tall block after it so the page scrolls.
+# RC1 (tests/parity/specs/radio_checked_click.scm) clicks `h2` (checked from the start), `r1`
+# and `cb`.
 Model : { log : Str }
 
 init! : Str, Ctx(Model) => Model
@@ -20,11 +22,11 @@ init! = |_args, _ctx| { log: "" }
 
 add = |m, entry| { log: if (m.log == "") entry else "${m.log} ${entry}" }
 
-radio = |id, attrs|
+control = |kind, id, attrs|
 	el(
 		"input",
 		[
-			attr("type", "radio"),
+			attr("type", kind),
 			attr("id", id),
 			Html.on_click(|m| add(m, "${id}.click")),
 			Html.on("input", |v, m| add(m, "${id}.input(${v})")),
@@ -32,6 +34,8 @@ radio = |id, attrs|
 		].concat(attrs),
 		[],
 	)
+
+radio = |id, attrs| control("radio", id, attrs)
 
 button = |id| el("button", [attr("id", id)], [text(id)])
 
@@ -59,6 +63,7 @@ view =
 			radio("k3", [attr("name", "k")]),
 			button("z"),
 			radio("solo", [attr("name", "solo")]),
+			control("checkbox", "cb", []),
 			el("div", [attr("style", "height: 2000px")], []),
 		],
 	)

@@ -269,6 +269,9 @@ the `use keyboard` list as they are), puts that function before 0062's
 a node above the blocker in a popover), `hit_top_layer` (no backdrop for an entry that is not
 modal) and the top-layer skip in `render_element` (an entry of the top layer, not a modal
 dialog).
+0066 edits 0002's `input` and `change` lines in the radio arm of `handle_click` (0062's
+`check_radio` call as context) and 0009's `handle_activation_key` (one flag and the keyup arm),
+and adds a test and a `click` helper to 0062's `radio_group_keys.rs`.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -331,6 +334,7 @@ dialog).
 | 0063 | `<input type=range>`: HTML's value, Chromium's keys, pointer, look and size; the accessible value | DF3 | blitz-tests `range_input` (measured), blitz-dom `range::tests`; `parity/range` (measured); `blitz-a11y` keys | low |
 | 0064 | modal dialogs: `showModal` and `close`, a top layer painted and hit-tested above the document, the page inert, Escape's `cancel`, the dialog form, `:modal`, `::backdrop`'s colour | DF6 | blitz-tests `modal_dialog` (measured); `parity/modal_dialog`, `parity/modal_jfp`, `modal` (measured); `blitz-a11y` dialog | medium |
 | 0065 | `<select>`: HTML's selectedness, the box with its label and arrow, Chromium's keys and typeahead, the list asked of the embedder, the accessible combo box; popovers in the top layer | DF1 | blitz-tests `select_element` (measured), blitz-dom `select::tests`; `parity/select`, `blitz/select/mount`, `blitz/select/refused` (measured); `blitz-a11y` keys | medium |
+| 0066 | a radio button fires `input` and `change` only when it becomes checked; Space on a checked one does nothing | RC1 | blitz-tests `radio_group_keys` `input_and_change_only_when_the_checkedness_changes` (measured); `parity/radio_checked_click` (measured) | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2677,6 +2681,33 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   drop-down list; `is_list_box_select` tells it); the list is the embedder's; Chromium's `click`
   after a choice is not sent; `required` is not checked on a select; option styles (colour,
   background) do not reach the list.
+
+### 0066 Fire input and change on a radio button only when it becomes checked
+
+- **File:** `0066-Fire-input-and-change-on-a-radio-button-only-when-it.patch` (+52 −12, 3 files;
+  the code +16 −10).
+- **Milestone:** BOINK_CONSOLIDATE RC1. **Patch rule:** bug (HTML 4.10.5.1.16, the radio
+  button's activation behavior: `input` and `change` fire only when the checkedness changed),
+  with Chromium 156 as the reference for Space, which HTML leaves to the user agent.
+- **What / why:** a click on a radio button that is already checked queued `input` (upstream's
+  TODO "make input event conditional on value actually changing"; 0002 had made `change`
+  conditional only). The radio arm of `handle_click` now queues `input` and `change` only when
+  the radio button was not checked before. Space on a focused checked radio button no longer
+  clicks it (`handle_activation_key`: the keyup ends the activation with no click), as
+  Chromium's `RadioInputType::HandleKeyupEvent` does; on an unchecked one it still clicks and
+  checks it. The arrows always reach another radio button (0062), so they are unchanged.
+- **Without it:** a click or Space on the checked radio button gives the app `click` and
+  `input(true)`; Chromium gives `click` alone for the click and nothing for Space.
+- **Touches:** `blitz-dom/src/events/pointer.rs` (`handle_click`, the radio arm; the TODO
+  removed). `blitz-dom/src/events/keyboard.rs` (`handle_activation_key`, `is_checked_radio`).
+  `tests/blitz-tests/tests/radio_group_keys.rs` (a test, `Page::click`).
+- **Covered by:** blitz-tests `input_and_change_only_when_the_checkedness_changes` (fails
+  without it); the host's `tests/parity/specs/radio_checked_click.scm` (the same verdict on the
+  web runner's Chromium; Blitz failed it at step 4 without it).
+- **Rebase risk:** low. **Drop when:** upstream fires the radio button's events only on a change
+  and leaves a checked one alone on Space.
+- **Look for:** the TODO gone from the radio arm of `handle_click`. If upstream fixed it and this
+  patch stays, nothing doubles: the patch only drops events.
 
 ## Not patched
 

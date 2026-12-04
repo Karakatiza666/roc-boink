@@ -1,0 +1,28 @@
+test "RC1 a checked radio button clicked again fires no input or change"
+ok 1 expect-text css "#log" "none"
+ok 2 expect-checked css "#h2" true
+ok 3 click css "#h2"
+ok 4 expect-text css "#log" "h2.click"
+ok 5 expect-checked css "#h2" true
+ok 6 click css "#r1"
+ok 7 expect-text css "#log" "h2.click r1.click r1.input(true) r1.change(true)"
+ok 8 expect-checked css "#r1" true
+ok 9 click css "#r1"
+ok 10 expect-text css "#log" "h2.click r1.click r1.input(true) r1.change(true) r1.click"
+ok 11 expect-checked css "#r1" true
+ok 12 click css "#clear"
+ok 13 press css "#r1" "Space"
+ok 14 expect-focused css "#r1"
+ok 15 expect-checked css "#r1" true
+ok 16 press css "#r2" "Space"
+ok 17 expect-checked css "#r2" true
+ok 18 expect-checked css "#r1" false
+ok 19 expect-text css "#log" "r2.click r2.input(true) r2.change(true)"
+ok 20 click css "#clear"
+ok 21 click css "#cb"
+ok 22 expect-checked css "#cb" true
+ok 23 click css "#cb"
+ok 24 expect-checked css "#cb" false
+ok 25 expect-text css "#log" "cb.click cb.input(true) cb.change(true) cb.click cb.input(false) cb.change(false)"
+ok 26 expect-law
+passed 26 of 26

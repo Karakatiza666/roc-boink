@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Fri, 4 Dec 2026 04:00:40 +0200
+Subject: [PATCH] Fire input and change on a radio button only when it becomes
+ checked
+
+A click on a radio button that is already checked fired `input` (the
+upstream TODO "make input event conditional on value actually
+changing"); HTML's activation behavior fires `input` and `change` only
+when the checkedness changed. Space on a checked radio button no longer
+clicks it, as in Chromium (`RadioInputType::HandleKeyupEvent`).
+---
+ packages/blitz-dom/src/events/keyboard.rs   | 11 +++++--
+ packages/blitz-dom/src/events/pointer.rs    | 17 +++++-----
+ tests/blitz-tests/tests/radio_group_keys.rs | 36 ++++++++++++++++++++-
+ 3 files changed, 52 insertions(+), 12 deletions(-)
+
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index 58826428..d1f08727 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -111,8 +111,10 @@ pub(crate) fn handle_key_or_input_event(
+ /// clicks a button (`button`, `input type=button|submit|reset|image|file`, the first `summary`
+ /// of a `details`); Space on keyup clicks a button, a checkbox or a radio button whose Space
+ /// keydown started the activation (a keyup alone, after the focus moved to the control, does
+-/// nothing, as in browsers). Enter on keydown also clicks a link (an `a` with an `href`), with
+-/// any modifier, but not again while the key is held. The click is a synthetic one, so the
++/// nothing, as in browsers), but not a checked radio button (as in Chromium,
++/// `RadioInputType::HandleKeyupEvent`: Space leaves it as it is, with no `click`). Enter on
++/// keydown also clicks a link (an `a` with an `href`), with any modifier, but not again while
++/// the key is held. The click is a synthetic one, so the
+ /// click's own default action (submit, toggle, follow) follows as for a pointer click.
+ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, event: &BlitzKeyEvent, keyup: bool) {
+     if doc.focus_node_id != Some(target) {
+@@ -144,6 +146,9 @@ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, even
+         || is_summary;
+     let is_check = element.name.local == local_name!("input")
+         && matches!(input_type, Some("checkbox" | "radio"));
++    let is_checked_radio = element.name.local == local_name!("input")
++        && input_type == Some("radio")
++        && element.checkbox_input_checked() == Some(true);
+     let is_link =
+         element.name.local == local_name!("a") && element.attr(local_name!("href")).is_some();
+     let space = event.key == Key::Character(" ".into());
+@@ -162,7 +167,7 @@ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, even
+             }
+             follows_link || (enter && is_button)
+         }
+-        true => space && doc.space_activation.take() == Some(target),
++        true => space && doc.space_activation.take() == Some(target) && !is_checked_radio,
+     };
+     if !activate {
+         return;
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 5e3aae6d..64f4c713 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -776,15 +776,16 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                     // owner) unchecked
+                     doc.check_radio(node_id);
+ 
+-                    // TODO: make input event conditional on value actually changing
+-                    let value = String::from("true");
+-                    doc.queue_ua_event(
+-                        node_id,
+-                        DomEventData::Input(BlitzInputEvent {
+-                            value: value.clone(),
+-                        }),
+-                    );
++                    // `input` and `change` only when the checkedness changed (HTML: the
++                    // radio button's activation behavior)
+                     if !was_checked {
++                        let value = String::from("true");
++                        doc.queue_ua_event(
++                            node_id,
++                            DomEventData::Input(BlitzInputEvent {
++                                value: value.clone(),
++                            }),
++                        );
+                         doc.queue_ua_event(
+                             node_id,
+                             DomEventData::Change(BlitzInputEvent { value }),
+diff --git a/tests/blitz-tests/tests/radio_group_keys.rs b/tests/blitz-tests/tests/radio_group_keys.rs
+index 69333d32..d62203e8 100644
+--- a/tests/blitz-tests/tests/radio_group_keys.rs
++++ b/tests/blitz-tests/tests/radio_group_keys.rs
+@@ -3,9 +3,10 @@
+ //! `input` and `change`), wrapping at the ends and skipping those that cannot take the focus;
+ //! Tab stops once per group (at its checked radio button, else at its first one in the Tab
+ //! direction). A group is the radio buttons with the same non-empty name and form owner.
++//! A click on the checked radio button fires no `input` or `change`, and Space on it nothing.
+ 
+ use blitz_dom::{Document, EventDriver, EventHandler, NoopEventHandler};
+-use blitz_test_harness::{Harness, key_event};
++use blitz_test_harness::{Harness, key_event, mouse_pointer_event};
+ use blitz_traits::events::{DomEvent, DomEventData, EventState, KeyState, UiEvent};
+ use blitz_traits::node_id::NodeId;
+ use keyboard_types::{Key, Modifiers, NamedKey};
+@@ -85,6 +86,19 @@ impl Page {
+         handler.events.join(" ")
+     }
+ 
++    /// Click the element `#ID` with the mouse, recording the events.
++    fn click(&mut self, id: &str) -> String {
++        let (x, y) = self.harness.center_of(&format!("#{id}"));
++        let event = mouse_pointer_event(x, y);
++        let mut handler = Handler { events: Vec::new() };
++        let mut driver = EventDriver::new(&mut self.harness.doc, &mut handler);
++        driver.handle_ui_event(UiEvent::PointerDown(event.clone()));
++        driver.handle_ui_event(UiEvent::PointerUp(event));
++        drop(driver);
++        self.harness.pump();
++        handler.events.join(" ")
++    }
++
+     fn focused(&self) -> String {
+         let Some(node) = self.harness.focused() else {
+             return String::new();
+@@ -262,3 +276,23 @@ fn the_tab_stop_is_one_that_is_sequentially_focusable() {
+     assert_eq!(page.keys("Tab Tab Tab Tab"), "a.focus r1.focus m.focus z.focus");
+     assert_eq!(page.keys("Shift+Tab Shift+Tab"), "m.focus r1.focus");
+ }
++
++#[test]
++fn input_and_change_only_when_the_checkedness_changes() {
++    // HTML (the radio button's activation behavior): a click on the checked one is a `click`
++    // alone; on another one it checks it, with `input` and `change`
++    let mut page = Page::new(&group(["", "checked", ""]));
++    assert_eq!(page.click("r2"), "r2.focus r2.click");
++    assert_eq!(page.checked(), "r2");
++    assert_eq!(page.click("r1"), "r1.focus r1.click r1.input(true) r1.change(true)");
++    assert_eq!(page.click("r1"), "r1.click");
++    assert_eq!(page.checked(), "r1");
++    // Space on the checked one does nothing (Chromium: no `click` either); on an unchecked
++    // focused one it checks it
++    assert_eq!(page.keys("Space"), "");
++    assert_eq!(page.checked(), "r1");
++    let mut page = Page::new(&group(["", "", ""]));
++    assert_eq!(page.keys("Tab Tab Space"), "a.focus r1.focus r1.click r1.input(true) r1.change(true)");
++    assert_eq!(page.keys("Space"), "");
++    assert_eq!(page.checked(), "r1");
++}
