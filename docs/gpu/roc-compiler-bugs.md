@@ -69,7 +69,7 @@ default).
 | 7 | `roc test` SIGTRAP on an `expect` in the desktop platform's `main.roc` | | Does not reproduce any more |
 | 8 | `roc check` SIGSEGV in `boxy_lowering`: an alias and a nominal type with the same name | compile-time evaluation | Found by improve-A (F4). App code must not reuse a type name. [roc#13285](https://github.com/roc-lang/roc/issues/13285) |
 | 9 | `roc test` panic in `monotype` ("guarded list invalidated"): a top-level expect compares a nominal record constant with `{}` (field defaults) | `roc test`, `--specialize=yes` | f25da45 only; fixed in a520eed, 890d6c8 and `main`. `packages/dvui/Style.roc` compares two built styles instead. Not filed |
-| 10 | `lambda_solve` does not finish: closures that capture a record of closures (a zoom) in a recursive view type with effectful handlers | `--specialize=yes`, nightly-2026-11-20 and later | Worked around in `Ctx.zoom` (it captures the zoom fields it calls, not the zoom). [roc#13686](https://github.com/roc-lang/roc/issues/13686) |
+| 10 | `lambda_solve` does not finish: closures that capture a record of closures (a zoom) in a recursive view type with effectful handlers; also a `switch` branch that returns a `focus`, built at run time (repro 14) | `--specialize=yes`, nightly-2026-11-20 and later | Worked around in `Ctx.zoom` (it captures the zoom fields it calls, not the zoom) and in `View.switch_on` (it builds its branches with the switch); `switch` with a `focus` branch still hangs. [roc#13686](https://github.com/roc-lang/roc/issues/13686) |
 | 11 | Static data panic "an image's type holds a function" (ReleaseFast: SIGTRAP, no output) | `--specialize=no`, nightly-2026-11-27 and later | Avoided: the repo passes `--specialize=yes` to every roc command (`scripts/roc-env.sh`). [roc#13687](https://github.com/roc-lang/roc/issues/13687) |
 | 12 | Boxy panic "a completed function's type table depends on runtime inputs" (ReleaseSafe builds) | `--specialize=no`, nightly-2026-11-27 and later | Avoided the same way. [A repro on roc#13611](https://github.com/roc-lang/roc/issues/13611#issuecomment-7405585175) |
 | 13 | Boxy panic "an edge's 0 literal arguments do not cover its callee's 1 literal requirements" (ReleaseFast: SIGSEGV in `boxy_lowering`) | `--specialize=no`, nightly-2026-11-27 and later | Avoided the same way. [roc#13688](https://github.com/roc-lang/roc/issues/13688) |
@@ -647,6 +647,19 @@ turns the hang into a build of under 1 s, and all the probe apps build on 67e986
 after f25da45" above). `Lift.lift_act_with` and the `Await` lift still capture the zoom to call
 `Ctx.zoom`: making them capture fields too (through a `Ctx.zoom` that takes the fields) took stress
 from 32 s to 11 s and todomvc from 46 s to 33 s, but is not in.
+
+**A second shape (RN1, 67e986d):** a view built inside a closure that the view calls at run time,
+with a lifted part in it: a `switch` branch that returns a `focus` (or `focus_try`). Without an
+effectful handler and with RN1b's change, `lambda_solve` still does not finish (examples/dvui/pages
+at `--opt=speed`: no end after 600 s; `--opt=dev` with `--specialize=yes` builds in 1 s). The same
+view built outside the closure builds in about 5 s. Repro:
+`tests/dvui/compiler-repros/14-lambda-solve-switch-branch-focus/` (`run.sh ROC [seconds]`, the
+repo's packages and the DVUI platform, x64glibc object, no host). The standalone platform of repro
+10 does not show it, with or without an attribute and an `each` in the branch. **In this repo:**
+`View.switch_on` (and so `Html.switch_on`, `Dvui.switch_on`) builds every branch when the switch
+is built, not in its closure, so a top-level view's branches are built when the app is compiled;
+examples/dvui/pages builds in 5 s. `switch` (by a key string) cannot know its branches before
+they show: a `switch` branch that returns a `focus` still hangs at `--opt=speed`.
 
 ## 11. Static data panic "an image's type holds a function": a recursive tag union value nested directly in a function-holding constant
 
