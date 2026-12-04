@@ -70,6 +70,43 @@ default).
 | 8 | `roc check` SIGSEGV in `boxy_lowering`: an alias and a nominal type with the same name | compile-time evaluation | Found by improve-A (F4). App code must not reuse a type name. [roc#13285](https://github.com/roc-lang/roc/issues/13285) |
 | 9 | `roc test` panic in `monotype` ("guarded list invalidated"): a top-level expect compares a nominal record constant with `{}` (field defaults) | `roc test`, `--specialize=yes` | f25da45 (the pin) only; fixed in a520eed and `main`. `packages/dvui/Style.roc` compares two built styles instead. Not filed |
 
+**Nightlies after f25da45 (RN1 probe, 2026-12-04).** f25da45, the pin, builds every app of the repo.
+Besides bugs 6 and 8, it crashes on one more input: a top-level constant that reaches, through a function, a call with a
+`where` clause whose argument names an unbound name (SIGSEGV in `boxy_lowering`, no error;
+[roc#13005](https://github.com/roc-lang/roc/issues/13005), fixed by PR #13086 on 2026-11-16).
+boink reports such a name in a template before Roc sees it (BOINK_CONSOLIDATE UB1); plain Roc code
+still hits the crash on f25da45. Each newer nightly, on Linux x86_64:
+
+- UB1 fixed: the repro `.tmp/rows3/roc-crash/upstream/run.sh` prints "Nothing is named xyz in this
+  scope" and exits 1 in place of the SIGSEGV.
+- Probe: `examples/reduced.roc` (the reduced app of `scripts/roc-nightly-probe.sh`),
+  `examples/counter.roc`, `tables.roc`, `stress.roc` and `todomvc/app.roc` at `--opt=speed`
+  (wasm32, `-j1`, `--no-cache`), each its own capped job with a 180 s limit.
+- A hang is a build that is still in the compiler after 180 s, at about 110 to 200 MiB (it does not
+  grow). The same apps build at `--opt=size` and `--opt=dev`, and in 1 to 4 s on f25da45 and
+  54c51c9.
+
+| nightly | UB1 fixed | hang at `--opt=speed` | segfault | macOS asset |
+|---|---|---|---|---|
+| 2026-11-15-f25da45 (the pin) | no: SIGSEGV in `boxy_lowering` | no | no | yes |
+| 2026-11-18-a520eed | yes | no | `lir_gen`, all five probe apps | yes |
+| 2026-11-19-54c51c9 | yes | no | `lambda_solve` on `examples/tasks.roc` (bug 3); `lir_gen` on the bug 1 repro | yes |
+| 2026-11-20-3b29392 | yes | reduced, tables, stress, todomvc | no | yes |
+| 2026-11-21-09f4dc3 | yes | reduced, tables, stress, todomvc | no | yes |
+| 2026-11-22-3350b1c | yes | reduced, tables, stress, todomvc | no | yes |
+| 2026-11-23-b5c77fc | yes | reduced, tables, stress, todomvc | no | yes |
+| 2026-11-24-ff5e544 | yes | reduced, tables, stress, todomvc | no | yes |
+| 2026-11-25-d5a4f1e | yes | reduced, tables, stress, todomvc | no | yes |
+| 2026-11-26-890d6c8 | yes | reduced, tables, stress, todomvc | no | yes |
+| 2026-11-27-f79ae91 | yes | reduced, tables, stress, todomvc | no | yes |
+| 2026-11-30-67e986d | yes | reduced, tables, stress, todomvc | no | yes |
+
+The hang starts between 54c51c9 (11-19) and 3b29392 (11-20). On 67e986d, annotating `view : View(Model)`
+lets the reduced app build, but tables, stress and todomvc have their annotations and still
+hang, so no annotation is a general workaround. On 67e986d, bugs 1, 2 and 3 build and run correctly;
+bug 4's platform header (`requires { [Model : model] for main! : Model => Model }`) is a type
+error there, as on `main` since 2026-11-19 (see the upstream status above).
+
 ---
 
 ## 1. SIGSEGV in `lir_gen`: a list of closures, spawned through a hosted `Box` of a closure, from closures made by `List.map`

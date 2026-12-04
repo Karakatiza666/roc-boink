@@ -4,12 +4,13 @@
 #
 #   scripts/roc-nightly-probe.sh COMPILER     COMPILER: the path of a `roc` binary
 #
-# Roc from nightly-2026-11-25-d5a4f1e to nightly-2026-11-30-67e986d and 0.1.0 does not end
+# Roc from nightly-2026-11-20-3b29392 to nightly-2026-11-30-67e986d and 0.1.0 does not end
 # in post-check `lambda_solve` (`--specialize=yes`, the `--opt=speed` default) on:
 #   1. the reduced app below (f25da45 builds it in 3 s);
 #   2. examples/tables.roc, examples/stress.roc and examples/todomvc/app.roc.
-# The cause is not known: with the types of `rows_lens` and `view` annotated the reduced app
-# builds, and the three examples have those annotations. Both are checked for that reason.
+# The cause is not known: with the type of `view` annotated the reduced app builds, and the
+# three examples have that annotation. Both are checked for that reason. Per nightly results:
+# docs/gpu/roc-compiler-bugs.md, "Nightlies after f25da45".
 #
 # It copies the tracked packages/, platforms/ and examples/ to .tmp/roc-nightly-probe/, moves
 # the `roc:` pins there to the compiler's version, and builds each app at --opt=speed with a
