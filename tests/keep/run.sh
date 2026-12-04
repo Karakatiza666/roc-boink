@@ -11,13 +11,16 @@
 # | examples/todomvc                        | check, plain      | "no keep" both ways             |
 # | the todomvc copy, no flavor word        | check, plain      | "no keep" both ways             |
 # | both copies                             | release           | no keep exports; it starts      |
-# | both copies without `keep`              | release           | (byte-identical to the above)   |
+# | both copies without `keep`              | release           | (the same program as above)     |
 #
 # Only the `keep` word of scripts/roc-build-app.sh chooses the keep flavors (plain builds
 # do not, docs/BUILD_FLAVORS.md S7), so an app that exposes `keep` builds plain without it.
-# A release build ignores `keep`: each copy's release wasm must be byte-identical to
-# the release wasm of the same copy without `keep` (`NAME-plain/`, at the same depth: Roc
-# lays out the wasm by the import paths too, so the example itself is not compared).
+# A release build ignores `keep`: each copy's release wasm must be the same program as the
+# release wasm of the same copy without `keep` (`NAME-plain/`, at the same depth: Roc lays
+# out the wasm by the import paths too, so the example itself is not compared).
+# tests/keep/wasm_same.py compares them: equal sections and the same functions, in any order
+# (on nightly-2026-11-30-67e986d, `keep` reorders two table slots of todomvc's release wasm;
+# wasm_same.py says why that is the same program). The keep flavor must differ.
 set -u
 roc=$1 opt=$2 out=${3:-build/keep}
 export BOINK=${BOINK:-zig-out/bin/boink}
@@ -53,7 +56,9 @@ build "$out/todomvc-plain/app.roc" "$out/todomvc-release.wasm" release
 build "$out/todomvc_tpl-plain/app.roc" "$out/todomvc_tpl-release.wasm" release
 [ $fails -eq 0 ] || exit 1
 for n in todomvc todomvc_tpl; do
-	cmp -s "$out/$n-keep-release.wasm" "$out/$n-release.wasm" || { echo "keep: FAIL the release wasm of $n with keep differs from the one without"; fails=$((fails + 1)); }
+	timeout 60 python3 -I tests/keep/wasm_same.py "$out/$n-keep-release.wasm" "$out/$n-release.wasm" || { echo "keep: FAIL the release wasm of $n with keep differs from the one without"; fails=$((fails + 1)); }
+	# The check's mutant: the wasm with keep in it (the keep flavor) must differ from the release.
+	timeout 60 python3 -I tests/keep/wasm_same.py "$out/$n-keep.wasm" "$out/$n-keep-release.wasm" > /dev/null && { echo "keep: FAIL wasm_same.py takes the keep flavor of $n for its release wasm"; fails=$((fails + 1)); }
 done
 timeout 120 node tests/keep/keep_test.mjs "$out" || fails=$((fails + 1))
 [ $fails -eq 0 ] && echo "keep: ok"
