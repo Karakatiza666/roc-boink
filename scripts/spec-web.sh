@@ -109,7 +109,7 @@ mkdir -p "$TMPDIR"
 # The specs of one runner call at most; each call has `timeout 300`.
 chunk=${CHUNK:-25}
 [[ $chunk =~ ^[1-9][0-9]*$ ]] || { echo "spec-web: CHUNK takes a number of specs, got '$chunk'" >&2; exit 2; }
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/parity/specs/*.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/task_trap.scm tests/spec/specs/task_trap_window.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
@@ -613,7 +613,8 @@ EOF
 	# served_mutant WHAT SPEC CHECK FILE OLD NEW: the runner of the specs, on a second server
 	# whose tree links the real one's files but FILE with OLD made NEW (once): a file of
 	# platforms/web/www (test-clock.js, test-ports.js, runtime.js), or the spec's app (built to
-	# its wasm), must fail SPEC first at a CHECK step, or with CHECK `error:TEXT` with an
+	# its wasm), or a package, or the web host's Zig (platforms/web/host/*.zig: the check host
+	# built from the copy, `web_host`, and the spec's app on it), must fail SPEC first at a CHECK step, or with CHECK `error:TEXT` with an
 	# `error` line that has TEXT (a spec the runner refuses before its steps).
 	served_mutant() {
 		local what=$1 spec=$2 check=$3 file=$4 old=$5 new=$6 name m port2 srv srv_port rc own="" own_name=""
@@ -633,8 +634,8 @@ EOF
 				need_app "$spec" other || exit 1
 				own=$app_wasm own_name=$app_name
 				;;
-			packages/*)
-				# The spec's app (one file) with the mutant package: copies, as roc follows a link to the real tree.
+			packages/* | platforms/web/host/*)
+				# The spec's app (one file) with the mutant package or host: copies, as roc follows a link to the real tree.
 				rm "$m/src/packages" "$m/src/platforms"
 				mkdir "$m/src/platforms"
 				cp -r packages "$m/src/packages"
@@ -665,6 +666,12 @@ EOF
 		if [ "$dst" != "$m/$file" ]; then
 			local app src=$dst
 			case $file in
+				platforms/web/host/*)
+					web_host "$m/src/platforms/web" "$m/host" >"$work/out/served-$name.host" 2>&1 ||
+						{ cat "$work/out/served-$name.host" >&2; echo "spec-web: the mutant host ($what) did not build" >&2; exit 1; }
+					file=$(app_of "$spec")
+					src=$m/src/$file
+					;;
 				packages/*)
 					file=$(app_of "$spec")
 					src=$m/src/$file
@@ -695,6 +702,28 @@ EOF
 			{ echo "spec-web: the mutant ($what) was not killed at $check: $first" >&2; exit 1; }
 		echo "spec-web: mutant ($what) killed: $(sed 's/ # .*//' <<<"$first")"
 	}
+	# web_host WEB WORK: the check host (zig build's targets/wasm32/host.wasm: debug, sets, the
+	# live hostlib) from WEB/host/host.zig into WEB/targets/wasm32/host.wasm, by zig build-obj with
+	# the flags of build.zig (the same bytes from the same source), its cache in WORK.
+	web_host() {
+		local web=$1 w=$2 t=(-target wasm32-freestanding -mcpu baseline+simd128 -OReleaseSmall -fPIC)
+		mkdir -p "$w"
+		printf 'pub const small_buffers: bool = false;\npub const track_live: bool = true;\npub const block_header: bool = true;\n' >"$w/build_options.zig"
+		printf 'pub const debug: bool = true;\npub const gates: bool = false;\npub const sets: bool = true;\n' >"$w/boink_options.zig"
+		rm -f "$web/targets/wasm32/host.wasm"
+		timeout 300 "${ZIG:-$root/tools/zig/zig}" build-obj --cache-dir "$w/cache" -ffunction-sections -fdata-sections -fcompiler-rt \
+			"${t[@]}" --dep hostlib --dep boink_options -Mroot="$web/host/host.zig" \
+			"${t[@]}" --dep build_options -Mhostlib="$root/hostlib/root.zig" \
+			"${t[@]}" -Mbuild_options="$w/build_options.zig" \
+			"${t[@]}" -Mboink_options="$w/boink_options.zig" \
+			--name host -femit-bin="$web/targets/wasm32/host.wasm"
+	}
+	# TW1: the host that gives the stack back only in `task_abort`. A task that resumes before
+	# the abort of a task that trapped fails the check in `waitEnd` (task_trap.scm); a task that
+	# starts before it leaves the stack pointer low, so an older task traps at its resume
+	# (task_trap_window.scm).
+	served_mutant 'a resume before the abort keeps the trapped stack' tests/spec/specs/task_trap.scm expect-task-error platforms/web/host/host.zig $'    idleStack();\n    // A resume inside another call' '    // A resume inside another call'
+	served_mutant 'a start before the abort runs on the trapped stack' tests/spec/specs/task_trap_window.scm expect-task-error platforms/web/host/host.zig $'    if (DEBUG and IN_IO) nestedTask();\n    idleStack();' '    if (DEBUG and IN_IO) nestedTask();'
 	clock=platforms/web/www/test-clock.js
 	served_mutant 'the test clock without its seek' tests/parity/specs/anim_clock.scm expect-css $clock 'else a.currentTime = t;' ';'
 	served_mutant 'the test clock without its frame count' tests/parity/specs/frame_tween.scm expect-frames $clock '      frames++;' ''

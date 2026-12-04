@@ -381,7 +381,8 @@ runEffects -> runTask(id): WebAssembly.promising(run_task)(id)      TOP := stack
     js_wait (Suspending) ... the wasm stack of the task waits
       other events, replies, subscriptions and other tasks run on the stack below TOP
     JS: result via js_alloc, [ptr, len] into the heap record of the wait, status
-    waitEnd: stack pointer = TOP? (else trap), copy the bytes back to [sp, TOP)
+    waitEnd: (a task trapped and is not aborted yet: stack pointer := TOP)
+             stack pointer = TOP? (else trap), copy the bytes back to [sp, TOP)
   task gives |s| ... -> kept under id
 then finish_task(id) -> the reply with the model and env of that time -> refresh from the root
 ```
@@ -426,6 +427,7 @@ Many tasks can wait at the same time. JSPI keeps the wasm stack of a waiting tas
 | The result of a wait goes to a heap record, not to the stack | JS writes it while the task waits, when other calls use the stack |
 | JS reads the arguments of a wait before its first `await` | They can be on the stack of the task |
 | `task_abort(id)` after a trap in a task | It sets the stack pointer back to TOP (no frame of its own), writes the canary again and drops the task. The allocations of the task stay (a leak). `app.taskErrors` keeps the error |
+| `run_task` and `waitEnd` give the stack back first when TASK_TOP is set (`idleStack`, TW1) | JS calls `task_abort` in a later promise job. Until then TASK_TOP is still set and the stack pointer is the trapped task's, below TOP. A task that resumes in between (two tasks woken by one update, the first traps) failed the check in `waitEnd`, and a task that started in between ran below TOP and left the stack pointer there, so every older waiting task trapped at its resume. Tasks do not nest (the one import that runs JS under a running task's frames is `js_io`, which starts no task; `js_wait` runs after `waitBegin`; a resume runs from the job queue), so TASK_TOP set there means a trap, and it is the idle stack pointer. The check host traps with "a task started inside an Io call of a running task" if a task ever starts under `js_io` (`IN_IO`). Specs: `tests/spec/specs/task_trap.scm`, `task_trap_window.scm` |
 | `finish_task` is a second, sync call | Ops of the task are not lost when another call runs between the resume and the promise callback |
 | Same reply table and block handle as other replies | A task of a removed block is dropped. A task in an item writes that item, also after a move |
 | A `Ctx` field, not a new `Attr` variant | A field costs about 0.9 KB of app wasm, an `Attr` variant about 2.5 KB |

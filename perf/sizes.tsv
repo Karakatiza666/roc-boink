@@ -1,24 +1,24 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
-# commit: a3e7fc90
-# date: 2026-12-04T13:07:53Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 6.72 7.46 7.83
+# commit: c1c3d6ab
+# date: 2026-12-04T18:48:27Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 11.35 9.48 10.28
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576; runtime.js.br: Brotli quality 11, Node zlib
 # tools: roc nightly-2026-11-15-f25da45, zig 0.17.0, node v26.7.0, boink 0.17.0
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter.wasm	79213	79252
-web/size/jsbench.wasm	101390	101621
-web/size/todomvc.wasm	125797	126121
-web/size/stress.wasm	151129	151573
-web/size/shared.wasm	103053	104144
-web/size/outer_tpl.wasm	78012	78036
-web/size/widgets.wasm	329636	330704
-web/size/jsbench_tpl.wasm	90212	90272
-web/size/todomvc_tpl.wasm	107812	108144
-web/speed/jsbench_tpl.wasm	109630	109815
-web/size/parts_tpl.wasm	116577	-
+web/size/counter.wasm	79230	79252
+web/size/jsbench.wasm	101407	101621
+web/size/todomvc.wasm	125814	126121
+web/size/stress.wasm	151163	151573
+web/size/shared.wasm	103070	104144
+web/size/outer_tpl.wasm	78029	78036
+web/size/widgets.wasm	329653	330704
+web/size/jsbench_tpl.wasm	90229	90272
+web/size/todomvc_tpl.wasm	107829	108144
+web/speed/jsbench_tpl.wasm	109650	109815
+web/size/parts_tpl.wasm	116594	-
 web/runtime.js.raw	98146	98183
 web/runtime.js.br	27723	27736
 dvui/headless/libhost.a	3645828	-

@@ -1,0 +1,19 @@
+test "Task trap: a crash at a task's start leaves the task started after it and the older ones"
+ok 1 click css "#never"
+ok 2 click css "#older"
+ok 3 host "expect" "running" "2"
+ok 4 click css "#burst"
+ok 5 expect-task-error "task: a2 crashed"
+ok 6 host "expect" "running" "3"
+ok 7 click css "#go2"
+ok 8 expect-text css "#log" "b2 woke,older woke"
+ok 9 advance 10
+ok 10 expect-text css "#log" "b2 woke,older woke,b2 joined 7,older joined 7"
+ok 11 host "expect" "running" "1"
+ok 12 click css "#later"
+ok 13 advance 10
+ok 14 expect-text css "#log" "b2 woke,older woke,b2 joined 7,older joined 7,later joined 7"
+ok 15 host "expect" "running" "1"
+ok 16 expect-no-task-errors
+ok 17 expect-law
+passed 17 of 17

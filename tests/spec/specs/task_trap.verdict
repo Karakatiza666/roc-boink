@@ -1,0 +1,12 @@
+test "Task trap: a crash in a woken task leaves the task woken after it"
+ok 1 click css "#park"
+ok 2 host "expect" "running" "2"
+ok 3 click css "#go"
+ok 4 expect-task-error "task: a crashed"
+ok 5 expect-text css "#log" "b woke"
+ok 6 advance 10
+ok 7 expect-text css "#log" "b woke,b joined 7"
+ok 8 host "expect" "running" "0"
+ok 9 expect-no-task-errors
+ok 10 expect-law
+passed 10 of 10

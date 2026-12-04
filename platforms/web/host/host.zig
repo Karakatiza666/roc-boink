@@ -690,6 +690,18 @@ inline fn setSP(v: usize) void {
         : .{ .memory = true });
 }
 
+/// After a trap in a task (a wasm trap, a Roc crash), TASK_TOP is still set and the stack
+/// pointer is still where the task stopped, below TOP, until JS calls `task_abort` in a later
+/// promise job (TW1). Tasks do not nest: no import calls `run_task`, and a resume runs from
+/// the job queue with no wasm frame under it. So TASK_TOP set when a task starts or resumes
+/// means that a task trapped, and it is the idle stack pointer: give the stack back here.
+/// Else a task that resumes before the abort fails the check in `waitEnd`, and one that
+/// starts before it runs below TOP and keeps the stack pointer there after the abort, so
+/// every task that waited from before traps at its resume.
+inline fn idleStack() void {
+    if (TASK_TOP != 0) setSP(TASK_TOP);
+}
+
 /// Start a wait: copy the stack of the task to the heap, give the stack to
 /// other calls. Inline: the stack pointer must stay at TOP until the JS call.
 inline fn waitBegin() *Wait {
@@ -710,6 +722,7 @@ inline fn waitBegin() *Wait {
 /// End a wait: the stack is idle (at TOP), so put the task back on it.
 /// Returns what JS wrote at `out`.
 inline fn waitEnd(w: *Wait) [2]u32 {
+    idleStack();
     // A resume inside another call would put the task on its frames.
     if (getSP() != w.top) trap();
     setSP(w.low);
@@ -894,7 +907,9 @@ export fn roc_wait(kind: u32, num: u64, a: RocStr, b: RocStr, c: abi.RocListWith
     const task = CUR_TASK;
     if (noWait(kind)) {
         var out = [2]u32{ 0, 0 };
+        if (DEBUG) IN_IO = true;
         const status = js_io(kind, @floatFromInt(num), @intFromPtr(as.ptr), as.len, @intFromPtr(cs.ptr), cs.len, @intFromPtr(&out), task);
+        if (DEBUG) IN_IO = false;
         a.decref(ROC_HOST);
         b.decref(ROC_HOST);
         c.decref(ROC_HOST);
@@ -916,10 +931,25 @@ export fn roc_wait(kind: u32, num: u64, a: RocStr, b: RocStr, c: abi.RocListWith
 /// Returns 0 when the block of the task is gone: then the task is dropped.
 /// No frame of its own: TOP is the stack pointer of the JS call.
 export fn run_task(id: u32) u32 {
+    if (DEBUG and IN_IO) nestedTask();
+    idleStack();
     TASK_TOP = getSP();
     const ok = @call(.never_inline, runTask, .{id});
     TASK_TOP = 0;
     return ok;
+}
+
+/// Check host: true during a `js_io` call, the one import that runs JS under the frames of a
+/// running task (`js_wait` runs after `waitBegin`, with the stack given back; every other
+/// import throws). `idleStack` holds only while no task starts there (TW1).
+var IN_IO: bool = false;
+
+/// Check host: a task started inside a `js_io` call, under the frames of the task that made
+/// it. `idleStack` would set the stack pointer above those frames; trap with a message.
+noinline fn nestedTask() noreturn {
+    const msg = "boink: a task started inside an Io call of a running task (tasks do not nest, TW1)";
+    lib.roc.logPushCopy(@intFromPtr(msg), msg.len, lib.roc.LOG_LEVEL_LOG);
+    trap();
 }
 
 fn runTask(id: u32) u32 {
@@ -947,9 +977,13 @@ fn runTask(id: u32) u32 {
 /// After a trap in task `id` (stack overflow, crash): give the stack back,
 /// write the canary again and drop the task. Its allocations stay (a leak).
 export fn task_abort(id: u32) void {
-    if (TASK_TOP != 0) setSP(TASK_TOP);
+    // TASK_TOP is 0 here when a task started or resumed since the trap: then `idleStack`
+    // gave the stack back already.
+    idleStack();
     TASK_TOP = 0;
     CUR_TASK = NONE;
+    // An exception out of `js_io` ends its task like a trap.
+    if (DEBUG) IN_IO = false;
     @call(.never_inline, abortTask, .{id});
 }
 
