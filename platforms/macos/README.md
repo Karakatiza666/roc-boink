@@ -104,6 +104,10 @@ The `releases` job (`release APP` and `shot APP` lines) builds the release host,
 
 Each command returns 1 when its result is wrong or missing (an app that was never built is missing). The builds, the launch smoke and the UserDefaults check gate the job; App Transport Security, quarantine and the captures give a `::warning` and the job stays green. All of them run even when an earlier one failed, and a step that times out counts as failed (`scripts/macos-outcomes.sh`). What they saw is in the job summary, and the run's summary table has the number of warnings per job. Artifacts hold logs and screenshots only (7 days). A job that cannot prove something on a hosted runner (a TCC prompt, a file panel, audio) is not a check here.
 
+### What the runner checks do not cover
+
+The checks drive the release app from outside (System Events, `osascript`, `pbpaste`) and the test build from inside. They read what the app exposes, not what a person sees. Four things are not verified by a person: how the menu bar renders, focus rings, live window drags, and IME input (marked text and the candidate window).
+
 ## Runner check of an outside user's build
 
 The `outside` job builds the release host in the checkout with Xcode, copies only what a user would get (the platform with its `libhost.a`, `packages/`, two examples, the `boink` and `roc` binaries, the sysroot script; no `.git`, tests, `.tmp` or docs) into a directory outside the checkout, selects the Command Line Tools with `xcode-select`, and builds `counter_tpl` and `stopwatch_tpl` there (`scripts/macos-outside.sh`). Variant (a) makes the `.tbd` stubs and the sysroot in that directory from the CLT SDK. Variant (b) uses no Apple tools (a clean environment, `DEVELOPER_DIR` pointing nowhere) and takes the stubs from the checkout's build: it is measured only, since a release that ships stubs of one SDK is a decision for the release. It also runs `scripts/macos.sh typecheck` with the CLT's Swift, which shows whether the host compiles with the older compiler. Variant (a) gates the job; variant (b) and the typecheck give a `::warning`.
