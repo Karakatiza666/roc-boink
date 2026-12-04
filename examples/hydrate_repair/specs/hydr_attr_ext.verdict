@@ -1,0 +1,8 @@
+test "hydration: an extension's attributes stay"
+ok 1 host "page-script" "attrExt"
+ok 2 host "release-boot"
+ok 3 expect-attr css "#rows li" @0 "class" "ext"
+ok 4 expect-attr css "#rows li" @0 "style" "outline: 1px solid red"
+ok 5 expect-attr css "#rows li" @0 "data-ext" "1"
+ok 6 host "expect-repairs" "0"
+passed 6 of 6

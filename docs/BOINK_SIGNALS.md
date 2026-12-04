@@ -594,15 +594,15 @@ browser: mount({ hydrate: true })
 | Element | The same tag (the template fragment has the namespace of the parent, so `linearGradient` keeps its case) | Kept, then its children |
 | Static text | Text that starts with it (the parser joined it with a hole next to it) | `splitText` at the template length |
 | Text hole | Text that starts with the hole value (from the TEXT op) | `splitText` at the value length. An empty value gets a comment |
-| Slot anchor | The children of the slot | Adopt the child blocks in order, then add a new anchor comment |
+| Slot anchor | The children of the slot; for a list, `show`, `switch` or `await`, between its region markers (`<!--boink:each-->` ... `<!--/boink:each-->`, `View.region`) | Adopt the child blocks in order; the close marker is the anchor (another slot: add a new anchor comment) |
 
-Limits: the same model on the server and in the browser (same `init!` and flags; effects of `init!` do not run at build). A release build has no static render. A text value with `\r` or a leading newline in `<pre>` or `<textarea>` parses to other text, so the page mounts from the templates.
+What differs is repaired, not the whole page: a foreign node goes, a mismatched element is rebuilt, a missing one created, the adopted elements get the view's attributes, and the form controls the user changed before the boot keep their state and are delivered (docs/RECIPES.md recipe 3, "Hydration"; rows RD1b, HY1, JF3). Limits: the same model on the server and in the browser (same `init!` and flags; effects of `init!` do not run at build). A release build has no static render. A text value with `\r` or a leading newline in `<pre>` or `<textarea>` parses to other text, which the first update repairs.
 
 ### 6.6 Render law and nesting check
 
 With `check: true` (on in the example pages, off with `?nocheck`), after each update `runtime.js` calls `render_static`, builds it with `build`, and compares a canonical form of both DOMs (comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:` before SVG and MathML tags, `canon` `:1914`). Result: `app.law`. The law checks the host against the view, not against the HTML parser.
 
-The nesting check parses the same static render with the HTML parser in the context of the root element (`createContextualFragment`). When the two differ, `firstDiff` finds the first place and one line goes to `app.promises`, one time for each place. A `div` in a `p` works in the browser (the live DOM is the view), but its server page mounts from the templates.
+The nesting check parses the same static render with the HTML parser in the context of the root element (`createContextualFragment`). When the two differ, `firstDiff` finds the first place and one line goes to `app.promises`, one time for each place. A `div` in a `p` works in the browser (the live DOM is the view), but hydration repairs its server page where the parser moved the nodes.
 
 ### 6.7 Model capture check
 

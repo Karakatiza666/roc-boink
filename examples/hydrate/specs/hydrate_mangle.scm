@@ -1,10 +1,9 @@
-; Server HTML that does not match the view (was the end of tests/e2e/hydrate_test.roc):
-; with ?mangle the page's script removes #pair from the server nodes before the mount, so
-; the runtime mounts from the templates: #pair is there again, events work and the render
-; law holds. The last step fails on purpose, as the golden says: the runtime did not adopt
-; the server's nodes (its reason, app.hydration.error, is checked by
-; tests/e2e/hydrate_test.roc).
-(test "hydrate: mangled server HTML mounts from the templates"
+; Server HTML that lacks a node of the view (was the end of tests/e2e/hydrate_test.roc): with
+; ?mangle the page's script removes #pair from the server nodes before the mount, so hydration
+; creates it in its place and adopts the rest (RD1b, M4; before JF3 the runtime mounted the
+; whole page from the templates): #pair is there again, events work, the render law holds and
+; the runtime adopted the server's nodes. tests/e2e/hydrate_test.roc checks the repair line.
+(test "hydrate: server HTML that lacks a node is repaired"
   (setup
     (page "/hydrate/?mangle")
     (hosts web))

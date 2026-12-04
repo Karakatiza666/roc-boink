@@ -27,6 +27,7 @@ platform ""
 		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
+		"roc_render_page": page_for_host,
 		"roc_view": view_for_host,
 	}
 	hosted {
@@ -56,7 +57,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "anchor_kinds"],
 		},
 	}
 
@@ -145,6 +146,11 @@ view_for_host = |{}| Template.lower_await(view, ctx_for, settle_for!, Law.settle
 ## The static render of the model, for the render law check. "" in a release build.
 render_for_host : Box(Model) -> Str
 render_for_host = |b| Law.render(view, Box.unbox(b))
+
+## The page render of the model (`Html.render`, with the region markers of hydration), for
+## scripts/prerender.mjs. "" in a release build; only the check host exports it (`render_page`).
+page_for_host : Box(Model) -> Str
+page_for_host = |b| Law.page(view, Box.unbox(b))
 
 # Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. This
 # flavor has no `keep`, so both say so; the `keep` flavor (keep.roc, made from this file

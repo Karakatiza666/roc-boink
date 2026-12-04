@@ -1,0 +1,8 @@
+test "hydration: a fake marker makes a repair only"
+ok 1 mark-node css "#twins" "twins"
+ok 2 host "page-script" "fakeMarker"
+ok 3 host "release-boot"
+ok 4 expect-text css "#rows" "a=b=c="
+ok 5 expect-same-node css "#twins" "twins"
+ok 6 expect-law
+passed 6 of 6

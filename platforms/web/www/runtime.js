@@ -38,13 +38,16 @@
 // `svg` element is SVG, a part in a `foreignObject` is HTML. There is one
 // fragment for each namespace (`fragOf`).
 //
-// Hydration (`hydrate: true`): the root already holds the static render of
+// Hydration (`hydrate: true`): the root already holds the page render of
 // the model (`Html.render`, made on the server). The first update adopts
 // those nodes by template path instead of cloning: `adoptBlock` walks each
 // template next to the server DOM, splits merged text by the known lengths,
-// and adds the anchor comments that the static render does not have. When
-// the server DOM does not match, the root is cleared and mounted as usual.
-// `app.hydration` tells which one ran, and why not (docs 11.7).
+// reads the bounds of each region from its markers (M9) and adds the anchor
+// comments of the other slots. Only what differs is repaired (RD1b), the
+// adopted elements get the view's attributes (HY1), and the form controls the
+// user changed before the boot keep their state and are delivered (JF3;
+// `hydrateFrom`). When nothing matches, the root is cleared and mounted as
+// usual. `app.hydration` tells which one ran, and why not (docs 11.7).
 //
 // Direct-style tasks (experimental, docs 5.3): effect TASK runs a task through
 // `WebAssembly.promising(run_task)`. A wait in the task calls the import
@@ -148,10 +151,25 @@ const ATTRIBUTE = / ([^ =>]+)(?:="([^"]*)")?/y;
 // The text of an event handler, or a `javascript:` URL in an attribute that runs it, also one that
 // an SVG animation writes in a link, is never written: the rule of `View.refuses`.
 const ANIMATION = /(^|:)(animate|set)$/i;
+// The URL attributes that can hold a `javascript:` URL (JF2), and those of an SVG animation.
+const URL_ATTR = /^((xlink:)?href|src|(form)?action|data)$/i;
+const ANIM_ATTR = /^(to|from|by|values)$/i;
 const joined = (v) => v.replace(/[\t\n\r]/g, '');
 const refuses = (name, v, tag) =>
-  /^on[a-z]/i.test(name) || /^((xlink:)?href|src|(form)?action|data)$/i.test(name) && /^[\0- ]*javascript:/i.test(joined(v))
-  || /^(to|from|by|values)$/i.test(name) && ANIMATION.test(tag) && /(^|;)[\0- ]*javascript:/i.test(joined(v));
+  /^on[a-z]/i.test(name) || URL_ATTR.test(name) && /^[\0- ]*javascript:/i.test(joined(v))
+  || ANIM_ATTR.test(name) && ANIMATION.test(tag) && /(^|;)[\0- ]*javascript:/i.test(joined(v));
+// Hydration (HY1, A2): the attributes of an adopted element that the view does not give and that
+// change its behavior, validation or identity go, as handler texts (`on*`), the URL attributes
+// above and `aria-*` do. `type` is not here: it is a key of the match (M1).
+const SWEPT = new Set('disabled readonly checked selected value hidden inert open id name for form tabindex autofocus contenteditable role target required pattern min max step maxlength multiple accept'.split(' '));
+const swept = (name, tag) => /^on/i.test(name) || URL_ATTR.test(name) || ANIM_ATTR.test(name) && ANIMATION.test(tag) || SWEPT.has(name) || name.startsWith('aria-');
+// Elements whose content the HTML parser reads as text (RCDATA, RAWTEXT; HTML 13.1.2): the page
+// render writes no region markers in them (`View.text_only`).
+const TEXT_ONLY = new Set('textarea title style script xmp iframe noembed noframes noscript plaintext'.split(' '));
+// The region a slot of each kind marks in the page render (`View.region`, M9), by the engine's
+// slot kind (hostlib/engine/compile.zig: SLOT_EACH 0, SLOT_SHOW 1, SLOT_SWITCH 2, SLOT_EACH_SEL 4,
+// SLOT_EACH_DEPS 5, AWAIT 17). A derive and a gate have none: they are adopted by place.
+const MARKED = { 0: 'each', 1: 'show', 2: 'switch', 4: 'each', 5: 'each', 17: 'await' };
 // The properties that `prop_of` and `bool_of` write: the state of a control, which its attribute
 // does not show once it changed. Every other name is an attribute only (no `innerHTML`).
 const PROPS = new Set(['value', 'checked', 'selected', 'selectedIndex', 'indeterminate', 'muted', 'scrollTop', 'scrollLeft']);
@@ -169,7 +187,7 @@ const own = (type, names) =>
     const d = Object.getOwnPropertyDescriptor(type.prototype, k);
     return Function.prototype.call.bind(d.get ?? d.value);
   });
-const [parentOf, childrenOf, firstOf, nextOf, prevOf, kindOf, isIn, insertIn, appendTo, removeFrom, hasIn] = own(Node, 'parentNode childNodes firstChild nextSibling previousSibling nodeType isConnected insertBefore appendChild removeChild contains');
+const [parentOf, childrenOf, firstOf, nextOf, prevOf, kindOf, isIn, insertIn, appendTo, removeFrom, hasIn, cloneOf] = own(Node, 'parentNode childNodes firstChild nextSibling previousSibling nodeType isConnected insertBefore appendChild removeChild contains cloneNode');
 const [nameOf, nsOf, attrsOf, getAttr, setAttr, dropAttr, flipAttr, hasAttr, findAll, rectOf, play, playsOf, scrolled, heightOf, closestOf] = own(Element, 'localName namespaceURI attributes getAttribute setAttribute removeAttribute toggleAttribute hasAttribute querySelectorAll getBoundingClientRect animate getAnimations scrollTop clientHeight closest');
 const [styleOf, focusHtml] = own(HTMLElement, 'style focus');
 const [fieldsOf] = own(HTMLFormElement, 'elements');
@@ -398,6 +416,8 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
   // True after a level-2 markup change of `boink dev` (`devApply`): no render law check then.
   let devMarkup = false;
   const hydration = { hydrated: false, error: null };
+  // The dirty controls hydration keeps through the first update and then delivers (J1, J2).
+  let held = null;
   // Form fields (JF1). `answering`: the field whose edit the event being dispatched answers (its
   // value is written after the batch, `showModel`). `composing`: fields in a composition (I1).
   // `committed`: fields whose commit was delivered in this task (I2). `canceled`: fields whose
@@ -458,6 +478,7 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
       mode = hydrateFrom(w) ? ADOPTED : APPLY;
     }
     run(w, mode);
+    if (mode === ADOPTED) restoreHeld();
     stats.calls = x.stat_calls();
     stats.keys = x.stat_keys ? x.stat_keys() : 0;
     // It also empties the op list (host.zig, `stat_ops`).
@@ -775,6 +796,8 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
     while (i < w.length) {
       const op = w[i++];
       if (mode === SCAN && op !== TEMPLATE && op !== CLONE && op !== TEXT) {
+        // A2: the attribute holes of each node (the view gives them).
+        if (op === ATTR || op === PROP || op === BOOL) (scanned.holes[w[i]] ??= new Set()).add(sref(w, i + 1)[0]);
         i = skipOp(w, i, op);
         continue;
       }
@@ -1079,12 +1102,23 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
 
   // ---- hydration ----
 
-  // Adopt the server DOM in `root` for the first update `w`. True when it
-  // matched. Else the root is cleared, so the update mounts as usual.
+  // Adopt the server DOM in `root` for the first update `w` (RD1b, HY1, JF3; docs/RECIPES.md
+  // recipe 3). The view's nodes are matched with the server's by place (M1): what matches is
+  // adopted, a server node the view does not have goes (M2), a mismatched element is rebuilt
+  // with what is under it (M3), a missing view node is created (M4). The page render marks the
+  // nodes of each list, `show` and `switch` (`<!--boink:each-->` ... `<!--/boink:each-->`,
+  // `View.region`, M9), so a region's server nodes are known; a missing, broken or unpaired
+  // marker makes that region a full repair. The adopted elements then get the view's
+  // attributes (A1), and lose those of the sweep that the view does not give (A2, `swept`).
+  // True when a server element was adopted; else the root is cleared and mounted from the
+  // templates (M5). The form controls the user changed before the boot (dirty: their state is
+  // not what the server's HTML gave them, HTML 4.10.5.4 "dirty value flag" and "dirty
+  // checkedness flag", 4.10.10.4 an option's selectedness) keep it through the first update and
+  // are delivered after it (`held`, `deliverHeld`), unless a part around them was repaired (J6).
   function hydrateFrom(w) {
-    scanned = { clones: [], texts: new Map() };
+    scanned = { clones: [], texts: new Map(), holes: [] };
     run(w, SCAN);
-    const { clones, texts } = scanned;
+    const { clones, texts, holes } = scanned;
     scanned = null;
     // The children of each slot anchor, in order (CLONE "before" is the anchor).
     const kids = new Map();
@@ -1092,70 +1126,264 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
       if (!kids.has(c.before)) kids.set(c.before, []);
       kids.get(c.before).push(c);
     }
-    try {
-      if (clones.length === 0 || clones[0].before !== NONE) throw new Error('no root block');
-      const end = adoptBlock(clones[0], root, firstOf(root), kids, texts);
-      if (end !== null) throw new Error('extra nodes after the view');
-      hydration.hydrated = true;
-      return true;
-    } catch (e) {
-      hydration.error = e.message;
-      console.warn(`boink: the server HTML does not match the view (${e.message}). Mounting from the templates.`);
+    // The region each anchor marks, by its slot's kind (M9).
+    const kinds = new Map();
+    const p = x.anchor_kinds(1);
+    const k = new Uint32Array(x.memory.buffer, p, 1 + 2 * new Uint32Array(x.memory.buffer, p, 1)[0]);
+    for (let j = 1; j < k.length; j += 2) if (MARKED[k[j + 1]]) kinds.set(k[j], MARKED[k[j + 1]]);
+    x.anchor_kinds(0);
+    // J0: the dirty controls, from the server's HTML as the browser parsed it, before the sweep.
+    const dirty = new Set([...findAll(root, 'input, textarea, select')].filter(isDirty));
+    const hy = { kids, texts, kinds, dirty, adopted: [], controls: [], stack: [], raw: 0, elements: 0 };
+    let ok = clones.length > 0 && clones[0].before === NONE;
+    if (ok) {
+      // The server's nodes after the view's go (M2).
+      for (let n = adoptBlock(clones[0], root, firstOf(root), null, hy, false); n; ) n = drop(hy, n);
+      ok = hy.elements > 0;
+    }
+    if (!ok) {
+      // M5: nothing to adopt.
+      hydration.error = 'no server element matches the view';
       while (firstOf(root)) removeNode(firstOf(root));
-      return false;
+    } else {
+      hydration.hydrated = true;
+      // A1, A2: the view's attributes; the swept ones it does not give (static or a hole) go.
+      for (const [el, tn, h] of hy.adopted) {
+        const given = holes[h] ?? new Set();
+        for (const a of attrsOf(tn)) {
+          given.add(a.name);
+          if (getAttr(el, a.name) !== a.value) a.name.startsWith('xlink:') ? el.setAttributeNS(XLINK_NS, a.name, a.value) : setAttr(el, a.name, a.value);
+        }
+        for (const a of [...attrsOf(el)]) if (!given.has(a.name) && swept(a.name, nameOf(el))) dropAttr(el, a.name);
+      }
+      // J1, J6: a dirty control in a repaired region gets the view's state; the others keep theirs.
+      held = [];
+      for (const [f, regions] of hy.controls) {
+        if (regions.some((g) => g.repaired)) reset(f);
+        else held.push({ f, v: f.value, c: f.checked, o: nameOf(f) === 'select' ? [...f.options].map((o) => o.selected) : null, s: selectionOf(f), focused: f === document.activeElement });
+      }
+    }
+    // M7: the end of the repairs; the root rebuilt when nothing was adopted.
+    repair(hy, ok ? 3 : 4, root);
+    return ok;
+  }
+
+  // J0: the control's state is not the one the server's HTML gave it. A select's default is
+  // its options' `selected`, or the option the selectedness setting algorithm picks (HTML
+  // 4.10.7). A file input is never dirty (J10: its files cannot be written or delivered).
+  function isDirty(f) {
+    if (nameOf(f) === 'select') return multi(f) ? [...f.options].some((o) => o.selected !== o.defaultSelected) : f.selectedIndex !== firstPick(f);
+    return checkable(f) ? f.checked !== f.defaultChecked : f.type !== 'file' && f.value !== f.defaultValue;
+  }
+  const multi = (f) => f.multiple || f.size > 1;
+  const checkable = (f) => f.type === 'checkbox' || f.type === 'radio';
+
+  // The option a select of display size 1 has by default: the last with `selected`, else the
+  // first that is not disabled (HTML 4.10.7, the selectedness setting algorithm).
+  function firstPick(s) {
+    const os = [...s.options];
+    const k = os.findLastIndex((o) => o.defaultSelected);
+    return k >= 0 ? k : os.findIndex((o) => !o.disabled);
+  }
+
+  // J6: the control's default state, the view's (after the sweep), as a form reset gives it.
+  function reset(f) {
+    if (nameOf(f) === 'select') {
+      if (multi(f)) for (const o of f.options) o.selected = o.defaultSelected;
+      else f.selectedIndex = firstPick(f);
+    } else if (checkable(f)) f.checked = f.defaultChecked;
+    else if (f.type !== 'file') f.value = f.defaultValue;
+  }
+
+  // J1: after the first update the kept controls have the state the user gave them again, the
+  // unchecked radios first (a checked one unchecks its group), and the focus and selection.
+  function restoreHeld() {
+    for (const on of [false, true])
+      for (const { f, v, c, o, s, focused } of held) {
+        if (o) [...f.options].forEach((p, j) => p.selected !== o[j] && (p.selected = o[j]));
+        else if (checkable(f)) {
+          if (c === on && f.checked !== c) f.checked = c;
+        } else if (f.value !== v) f.value = v;
+        if (on && focused && document.activeElement !== f) focusOn(f);
+        if (on && s && f.selectionStart !== s[0] | f.selectionEnd !== s[1]) f.setSelectionRange(...s);
+      }
+  }
+
+  // J2, J5, J7: each kept control in document order, once, as the user's change: `input`, then
+  // `change`, each if the control has a handler of its own for it (J4); a text field that had
+  // the focus gets `input` only (its `change` comes when the user commits). Only a radio the user
+  // checked. Its own handler answers (rule B), so JF1's write-back follows (J3).
+  function deliverHeld() {
+    const kept = held;
+    held = null;
+    for (const { f, focused } of kept) {
+      if (f.type === 'radio' && !f.checked) continue;
+      const text = nameOf(f) !== 'select' && !checkable(f);
+      for (const type of ['input', 'change']) if (isIn(f) && f[HANDLERS]?.[type] && !(type === 'change' && text && focused)) deliver(f, type);
     }
   }
 
-  // Adopt the nodes of block `c` from `cur` on, in `parent`. Returns the node after the block.
-  function adoptBlock(c, parent, cur, kids, texts) {
+  // A repair of node `n` in every region around it (J6). A check page tells each (M7,
+  // `boinkRepair` of check-repairs.js; kind 0 removed, 1 rebuilt, 2 created, 3 the end, 4 the
+  // root rebuilt); a release page has no such hook.
+  function repair(hy, kind, n) {
+    for (const g of hy.stack) g.repaired = true;
+    if (check) globalThis.boinkRepair?.(kind, n, root);
+  }
+
+  // Remove server node `n` (M2); gives the node after it.
+  function drop(hy, n) {
+    const next = nextOf(n);
+    repair(hy, 0, n);
+    removeNode(n);
+    return next;
+  }
+
+  // The kind of region marker `n` is ("boink:each", "/boink:each"), or null.
+  const markerOf = (n) => (kindOf(n) === 8 && /^\/?boink:(each|show|switch|await)$/.test(n.data) ? n.data : null);
+
+  // The first node from `cur` that is not foreign where the view has an element (`el`) or a
+  // text: a comment that is not a marker, or for an element a text, goes (M2).
+  function skip(hy, cur, end, el) {
+    while (cur !== end && ((kindOf(cur) === 8 && !markerOf(cur)) || (el && kindOf(cur) === 3))) cur = drop(hy, cur);
+    return cur;
+  }
+
+  // M1: server element `n` is the view's element `tn`: the tag, an input's type, a static id.
+  const same = (n, tn) =>
+    kindOf(n) === 1 && nameOf(n) === nameOf(tn) && nsOf(n) === nsOf(tn) && (nameOf(n) !== 'input' || n.type === tn.type) && (!hasAttr(tn, 'id') || getAttr(n, 'id') === getAttr(tn, 'id'));
+
+  // Adopt the nodes of block `c` from `cur` on, in `parent`, up to `end` (null: the last);
+  // `make`: create them before `cur`. Returns the node after the block.
+  function adoptBlock(c, parent, cur, end, hy, make) {
     const t = c.t;
     t.byPath ??= new Map(t.refs.map((p, r) => [p.join(','), r]));
     const top = fragOf(t, childNs(parent)).childNodes;
-    for (let k = 0; k < top.length; k++) cur = adoptNode(top[k], [k], c.base, t, parent, cur, kids, texts);
+    for (let k = 0; k < top.length; k++) cur = adoptNode(top[k], [k], c.base, t, parent, cur, end, hy, make);
     if (t.anim) stamp(t, c.base);
     return cur;
   }
 
-  function adoptNode(tn, path, base, t, parent, cur, kids, texts) {
+  // Template node `tn` at `cur` (adopted, rebuilt or created), or created before `cur` (`make`).
+  function adoptNode(tn, path, base, t, parent, cur, end, hy, make) {
     const r = t.byPath.get(path.join(','));
-    const fail = (what) => {
-      throw new Error(`${what} at template path ${path.join('.')}`);
-    };
     const kind = kindOf(tn);
+    const at = (n) => {
+      if (r !== undefined) nodes[base + r] = n;
+      return n;
+    };
+    // A new node before `cur`, created as the view has it; `line`: a repair of its own (M3, M4).
+    const create = (n, line) => {
+      insertIn(parent, n, cur);
+      if (line) repair(hy, line, n);
+      return at(n);
+    };
     if (kind === 1) {
-      if (cur === null || kindOf(cur) !== 1 || nameOf(cur) !== nameOf(tn)) fail(`no <${nameOf(tn)}>`);
-      if (r !== undefined) nodes[base + r] = cur;
-      let c = firstOf(cur);
-      const cs = childrenOf(tn);
-      for (let k = 0; k < cs.length; k++) c = adoptNode(cs[k], [...path, k], base, t, cur, c, kids, texts);
-      // A textarea's server text is its default value (SSR4), not a node of the view.
-      if (c !== null && nameOf(cur) !== 'textarea') fail(`extra nodes in <${nameOf(tn)}>`);
-      return nextOf(cur);
-    }
-    if (kind === 3) {
-      // Static text. The parser joined it with the text of a hole next to it.
-      if (cur === null || kindOf(cur) !== 3 || !cur.data.startsWith(tn.data)) fail('no static text');
-      if (cur.data.length > tn.data.length) cur.splitText(tn.data.length);
-      if (r !== undefined) nodes[base + r] = cur;
-      return nextOf(cur);
-    }
-    if (r === undefined) fail('a comment without a ref');
-    const h = base + r;
-    // A text hole: its value is the start of the server text. An empty value has no node.
-    if (texts.has(h)) {
-      const v = texts.get(h);
-      if (v === '') {
-        nodes[h] = insertIn(parent, document.createComment(''), cur);
+      if (!make) {
+        cur = skip(hy, cur, end, true);
+        // An element the view does not have, before the view's (M2).
+        for (let n = cur; cur !== end && !markerOf(cur) && !same(cur, tn); cur = skip(hy, drop(hy, cur), end, true)) {
+          do n = nextOf(n);
+          while (n !== end && (kindOf(n) === 3 || (kindOf(n) === 8 && !markerOf(n))));
+          if (n === end || markerOf(n) || !same(n, tn)) break;
+        }
+      }
+      if (make || cur === end || markerOf(cur) || !same(cur, tn)) {
+        // M3: a mismatched element is rebuilt, M4: a missing one created.
+        const old = make || cur === end || markerOf(cur) ? null : cur;
+        const el = create(cloneOf(tn, false), make ? 0 : old ? 1 : 2);
+        const cs = childrenOf(tn);
+        for (let k = 0; k < cs.length; k++) adoptNode(cs[k], [...path, k], base, t, el, null, null, hy, true);
+        if (old) {
+          cur = nextOf(old);
+          removeNode(old);
+        }
         return cur;
       }
-      if (cur === null || kindOf(cur) !== 3 || !cur.data.startsWith(v)) fail('no hole text');
-      if (cur.data.length > v.length) cur.splitText(v.length);
-      nodes[h] = cur;
+      hy.elements++;
+      hy.adopted.push([at(cur), tn, r === undefined ? -1 : base + r]);
+      if (hy.dirty.has(cur)) hy.controls.push([cur, [...hy.stack]]);
+      const raw = nsOf(cur) === HTML_NS && TEXT_ONLY.has(nameOf(cur));
+      hy.raw += raw;
+      let c = firstOf(cur);
+      const cs = childrenOf(tn);
+      for (let k = 0; k < cs.length; k++) c = adoptNode(cs[k], [...path, k], base, t, cur, c, null, hy, false);
+      hy.raw -= raw;
+      // The rest goes (M2); a textarea's server text is its default value (SSR4).
+      if (nameOf(cur) !== 'textarea') while (c) c = drop(hy, c);
       return nextOf(cur);
     }
-    // A slot anchor: adopt its children, then add the anchor after them.
-    for (const c of kids.get(h) ?? []) cur = adoptBlock(c, parent, cur, kids, texts);
+    const h = base + r;
+    // Static text, or a text hole (its value is the start of the server text; the first update
+    // writes it). M1: a text that differs is the view's then. An empty value has no node.
+    const v = kind === 3 ? tn.data : hy.texts.get(h);
+    if (v !== undefined) {
+      const node = () => (kind === 3 ? document.createTextNode(v) : document.createComment(''));
+      if (make || v === '') return create(node(), 0), cur;
+      cur = skip(hy, cur, end, false);
+      if (cur === end || kindOf(cur) !== 3) return create(node(), 2), cur;
+      if (!cur.data.startsWith(v)) {
+        if (kind === 3) cur.data = v;
+      } else if (cur.data.length > v.length) cur.splitText(v.length);
+      at(cur);
+      return nextOf(cur);
+    }
+    // A slot anchor: its children (`kids`), then the anchor after them. A region the page render
+    // marks (M9) has its server nodes between its markers; its close marker is then its anchor.
+    const list = hy.kids.get(h) ?? [];
+    const kk = hy.raw ? undefined : hy.kinds.get(h);
+    if (make || !kk) {
+      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);
+      nodes[h] = insertIn(parent, document.createComment(''), cur);
+      return cur;
+    }
+    const g = { repaired: false };
+    hy.stack.push(g);
+    // The first marker from `cur`, and when it opens this region, its pair (the markers of the
+    // regions in it on a stack).
+    let m = cur;
+    while (m !== end && !markerOf(m)) m = nextOf(m);
+    let close = null;
+    if (m !== end && m.data === 'boink:' + kk)
+      for (let n = nextOf(m), depth = 0; n !== end; n = nextOf(n)) {
+        const d = markerOf(n);
+        if (!d) continue;
+        if (d[0] !== '/') depth++;
+        else if (depth > 0) depth--;
+        else {
+          if (d === '/boink:' + kk) close = n;
+          break;
+        }
+      }
+    if (close) {
+      // Foreign nodes before it go (M2); the open marker goes, the close one is the anchor.
+      while (cur !== m) cur = drop(hy, cur);
+      cur = nextOf(m);
+      removeNode(m);
+      for (const c of list) cur = adoptBlock(c, parent, cur, close, hy, false);
+      // The server's rows after the view's go (M2, M8).
+      while (cur !== close) cur = drop(hy, cur);
+      close.data = '';
+      nodes[h] = close;
+      hy.stack.pop();
+      return nextOf(close);
+    }
+    // A missing, broken or unpaired marker: the region is made again (M9), and J6 holds in it.
+    for (const o of hy.stack) o.repaired = true;
+    // Its close marker only: its server nodes end there. Its open marker only: they are the rest.
+    // No marker of its own: the server nodes stay for the view's nodes after it.
+    if (m !== end && m.data === '/boink:' + kk) {
+      while (cur !== m) cur = drop(hy, cur);
+      cur = drop(hy, m);
+    } else if (m !== end && m.data === 'boink:' + kk) while (cur !== end) cur = drop(hy, cur);
+    for (const c of list) {
+      const all = childrenOf(parent);
+      const before = cur ? prevOf(cur) : all[all.length - 1] ?? null;
+      adoptBlock(c, parent, cur, end, hy, true);
+      for (let n = before ? nextOf(before) : firstOf(parent); n !== cur; n = nextOf(n)) if (kindOf(n) !== 8) repair(hy, 2, n);
+    }
     nodes[h] = insertIn(parent, document.createComment(''), cur);
+    hy.stack.pop();
     return cur;
   }
 
@@ -2079,12 +2307,13 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
     handle(e, e.type, t, path.slice(path.indexOf(t)), e.bubbles);
   }
 
-  // An `input` the runtime delivers itself (a composition's commit, or the deletion of a
-  // canceled one), on the path from the field to the root.
-  function deliver(t) {
+  // An event the runtime delivers itself (the `input` of a composition's commit, or of the
+  // deletion of a canceled one; a control the user changed before the boot, JF3), on the path
+  // from the field to the root.
+  function deliver(t, type = 'input') {
     const path = [];
     for (let n = t; n; n = n === root ? null : parentOf(n)) path.push(n);
-    handle(null, 'input', t, path, true);
+    handle(null, type, t, path, true);
   }
 
   function handle(e, type, t, path, bubbles) {
@@ -2416,6 +2645,7 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
   const t0 = performance.now();
   guarded(() => x.start(fp, fl));
   if (!life.dead) apply(t0);
+  if (held && !life.dead) deliverHeld();
   return {
     exports: x,
     law,

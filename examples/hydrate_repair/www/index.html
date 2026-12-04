@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Boink hydration repairs</title>
+</head>
+<body>
+  <!-- serve.mjs puts the page render of the view (build/<opt>/hydrate_repair.html) at the marker. -->
+  <div id="app"><!--ssr--></div>
+  <script>
+    // For the tests (JF3, HY1, RD1b): the server nodes before the runtime starts, and the page
+    // scripts a spec runs while the boot is held (`page-script NAME`): each changes the server's
+    // nodes as an extension, a translator or another server could.
+    const root = document.getElementById('app');
+    window.serverNodes = [...root.querySelectorAll('*')];
+    const $ = (css) => root.querySelector(css);
+    const make = (html) => document.createRange().createContextualFragment(html);
+    // The child comment of `parent` whose text is `text`.
+    const comment = (parent, text) => [...parent.childNodes].find((n) => n.nodeType === 8 && n.data === text);
+    window.pageScripts = {
+      foreignElement() {
+        const top = $('#top');
+        top.prepend(make('<ext-badge>a</ext-badge>'));
+        top.insertBefore(make('<ext-badge>b</ext-badge>'), $('#name'));
+        top.append(make('<ext-badge>c</ext-badge>'));
+        $('#count').append(make('<ext-badge>d</ext-badge>'));
+        root.prepend(make('<ext-badge>e</ext-badge>'));
+      },
+      foreignComment() {
+        const top = $('#top');
+        top.prepend(document.createComment('ext'));
+        top.insertBefore(document.createComment('ext'), $('#name'));
+        top.append(document.createComment('ext'));
+        $('#rows li').append(document.createComment('ext'));
+      },
+      foreignText() {
+        const top = $('#top');
+        top.prepend(document.createTextNode('\n  '));
+        top.insertBefore(document.createTextNode(' '), $('#name'));
+        $('#rows').append(document.createTextNode('\n'));
+        root.append(document.createTextNode('tail'));
+      },
+      extraRow() {
+        const li = $('#rows li').cloneNode(true);
+        li.firstChild.data = 'z';
+        $('#rows li').before(li);
+      },
+      extraTwin() {
+        $('#twins li').before($('#twins li').cloneNode(true));
+      },
+      missingRow() {
+        $('#rows li:nth-of-type(2)').remove();
+      },
+      otherTag() {
+        const p = $('#count');
+        const div = document.createElement('div');
+        div.id = 'count';
+        div.textContent = p.textContent;
+        p.replaceWith(div);
+      },
+      otherId() {
+        $('#log').id = 'logx';
+      },
+      root() {
+        root.replaceChildren(make('<section>other</section>'));
+      },
+      attrView() {
+        $('#hello').className = 'other';
+        $('#hello').title = 'Bob';
+      },
+      attrExtra() {
+        $('#inc').setAttribute('disabled', '');
+        $('#inc').setAttribute('onclick', "document.title = 'ran'");
+        $('#rows li').id = 'extra';
+        $('#rows li').setAttribute('aria-hidden', 'true');
+      },
+      attrExt() {
+        const li = $('#rows li');
+        li.className = 'ext';
+        li.setAttribute('style', 'outline: 1px solid red');
+        li.dataset.ext = '1';
+      },
+      cleanSwept() {
+        $('#plain').setAttribute('value', 'a');
+      },
+      showShift() {
+        comment($('#top'), 'boink:show').after(make('<p id="ghost">ghost</p>'));
+      },
+      brokenMarker() {
+        comment($('#rows'), 'boink:each').remove();
+      },
+      fakeMarker() {
+        $('#rows li:nth-of-type(2)').after(document.createComment('/boink:each'));
+      },
+      nestedExtra() {
+        $('#nest ul li').before(make('<li>t0</li>'));
+      },
+      flatExtra() {
+        $('#flat b').before(make('<b>t0</b>'));
+      },
+      tbodyExtra() {
+        $('#tab tr').before($('#tab tr').cloneNode(true));
+      },
+    };
+  </script>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    window.app = await mount({ wasm: './app.wasm', root: document.getElementById('app'), flags: '', check: true, hydrate: true });
+    document.body.dataset.mounted = '';
+  </script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+test "hydration: a focused filled field keeps focus and selection, input only"
+ok 1 fill css "#name" "Bob"
+ok 2 host "expect" "selection" "#name" "3" "3"
+ok 3 host "release-boot"
+ok 4 expect-focused css "#name"
+ok 5 host "expect" "selection" "#name" "3" "3"
+ok 6 expect-value css "#name" "Bob"
+ok 7 expect-text css "#log" "i:name"
+ok 8 blur css "#name"
+ok 9 expect-text css "#log" "i:name c:name"
+passed 9 of 9

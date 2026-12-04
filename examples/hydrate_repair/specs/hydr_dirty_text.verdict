@@ -1,0 +1,9 @@
+test "hydration: a filled text field keeps its text and is delivered"
+ok 1 fill css "#name" "Bo"
+ok 2 blur css "#name"
+ok 3 host "release-boot"
+ok 4 expect-value css "#name" "Bo"
+ok 5 expect-text css "#hello" "Hello, Bo!"
+ok 6 expect-text css "#log" "i:name c:name"
+ok 7 expect-law
+passed 7 of 7

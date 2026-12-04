@@ -131,7 +131,7 @@ const web_text: Text = .{
     .lower = "view_for_host = |{}| Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)\n",
     .ops = "view_for_host = |{}| ops(ctx_for, |block, part| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))\n",
     .dev_export = "\"start\", ",
-    .debug_exports = "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", ",
+    .debug_exports = "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", \"render_page\", ",
 };
 
 const blitz_text: Text = .{
@@ -196,6 +196,7 @@ fn steps(a: std.mem.Allocator, p: Platform, x: Axes) ![]Step {
     if (x.ops and x.release) {
         // No static render in a release build, so the app's `view` is not built.
         try s.append(a, .{ .axis = "ops release", .edit = .{ .swap = .{ .old = "render_for_host = |b| Law.render(view, Box.unbox(b))\n", .new = "render_for_host = |_b| \"\"\n" } } });
+        try s.append(a, .{ .axis = "ops release", .edit = .{ .swap = .{ .old = "page_for_host = |b| Law.page(view, Box.unbox(b))\n", .new = "page_for_host = |_b| \"\"\n" } } });
     }
     return s.toOwnedSlice(a);
 }

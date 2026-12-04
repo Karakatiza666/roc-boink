@@ -1,0 +1,9 @@
+test "hydration: a changed textarea keeps its text and is delivered"
+ok 1 fill css "#note" "yo"
+ok 2 blur css "#note"
+ok 3 host "release-boot"
+ok 4 expect-value css "#note" "yo"
+ok 5 expect-text css "#log" "i:note c:note"
+ok 6 expect-text css "#model" "Ada|yo|off|small|kiwi||q|"
+ok 7 expect-law
+passed 7 of 7

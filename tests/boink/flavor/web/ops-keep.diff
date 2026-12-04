@@ -11,7 +11,7 @@
  	}
  	exposes [Task, WebSocket]
  	packages {
-@@ -140,7 +142,7 @@
+@@ -141,7 +143,7 @@
  
  ## The view as template ops. The host compiles them (platforms/web/host/compile.zig).
  view_for_host : {} -> Template(Model)
@@ -20,7 +20,7 @@
  
  ## The static render of the model, for the render law check. "" in a release build.
  render_for_host : Box(Model) -> Str
-@@ -152,10 +154,10 @@
+@@ -158,10 +160,10 @@
  # as the check host calls them; the release flavors (build.zig) leave them out, so a
  # release wasm does not change.
  keep_save_for_host : Box(Model) -> Try(Str, Str)

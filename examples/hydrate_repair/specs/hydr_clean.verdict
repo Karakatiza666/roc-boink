@@ -1,0 +1,16 @@
+test "hydration: a matching server render is adopted with no repair"
+ok 1 host "release-boot"
+ok 2 expect-hydrated
+ok 3 host "expect-repairs" "0"
+ok 4 expect-text css "#log" ""
+ok 5 expect-value css "#name" "Ada"
+ok 6 expect-checked css "#small" true
+ok 7 expect-value css "#fruit" "kiwi"
+ok 8 expect-law
+ok 9 click css "#inc"
+ok 10 expect-text css "#count" "1"
+ok 11 fill css "#name" "Bo"
+ok 12 expect-text css "#hello" "Hello, Bo!"
+ok 13 expect-text css "#log" "i:name"
+ok 14 expect-law
+passed 14 of 14

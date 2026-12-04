@@ -1,0 +1,14 @@
+test "hydration: the sweep removes what the view does not give"
+ok 1 mark-node css "#inc" "inc"
+ok 2 host "page-script" "attrExtra"
+ok 3 host "release-boot"
+ok 4 expect-same-node css "#inc" "inc"
+ok 5 expect-no-attr css "#inc" "disabled"
+ok 6 expect-no-attr css "#inc" "onclick"
+ok 7 expect-no-attr css "#rows li" @0 "id"
+ok 8 expect-no-attr css "#rows li" @0 "aria-hidden"
+ok 9 click css "#inc"
+ok 10 expect-text css "#count" "1"
+ok 11 expect-document-title "Boink hydration repairs"
+ok 12 expect-law
+passed 12 of 12

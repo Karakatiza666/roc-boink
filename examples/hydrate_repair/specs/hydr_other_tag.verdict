@@ -1,0 +1,15 @@
+test "hydration: an element of another tag is rebuilt"
+ok 1 mark-node css "#top" "top"
+ok 2 mark-node css "#inc" "inc"
+ok 3 host "page-script" "otherTag"
+ok 4 host "release-boot"
+ok 5 expect-count css "p#count" 1
+ok 6 expect-absent css "div#count"
+ok 7 expect-same-node css "#top" "top"
+ok 8 expect-same-node css "#inc" "inc"
+ok 9 host "expect-repairs" "1"
+ok 10 host "expect-log" "boink: hydration repaired rebuilt p at #app>0>13"
+ok 11 expect-law
+ok 12 click css "#inc"
+ok 13 expect-text css "#count" "1"
+passed 13 of 13

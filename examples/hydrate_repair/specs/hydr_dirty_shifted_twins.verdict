@@ -1,0 +1,13 @@
+test "hydration: a filled field in a repaired list of same-text rows is not delivered"
+ok 1 mark-node css "#twins" "twins"
+ok 2 host "page-script" "extraTwin"
+ok 3 fill css "#twins input" @1 "v"
+ok 4 blur css "#twins input" @1
+ok 5 host "release-boot"
+ok 6 expect-same-node css "#twins" "twins"
+ok 7 expect-count css "#twins li" 2
+ok 8 expect-text css "#twins" "x=x="
+ok 9 expect-value css "#twins input" @0 ""
+ok 10 expect-value css "#twins input" @1 ""
+ok 11 expect-law
+passed 11 of 11

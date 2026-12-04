@@ -1,0 +1,9 @@
+test "hydration: a list in a select"
+ok 1 mark-node css "#fruit option" @2 "plum"
+ok 2 host "release-boot"
+ok 3 expect-same-node css "#fruit option" @2 "plum"
+ok 4 host "expect-repairs" "0"
+ok 5 select-option css "#fruit" "apple"
+ok 6 expect-text css "#model" "Ada|hi|off|small|apple||q|"
+ok 7 expect-law
+passed 7 of 7

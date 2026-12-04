@@ -1,0 +1,11 @@
+test "hydration: a swept value the user did not touch is not delivered"
+ok 1 mark-node css "#plain" "plain"
+ok 2 host "page-script" "cleanSwept"
+ok 3 expect-value css "#plain" "a"
+ok 4 host "release-boot"
+ok 5 expect-same-node css "#plain" "plain"
+ok 6 expect-no-attr css "#plain" "value"
+ok 7 expect-value css "#plain" ""
+ok 8 expect-text css "#log" ""
+ok 9 expect-law
+passed 9 of 9

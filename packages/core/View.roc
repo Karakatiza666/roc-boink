@@ -111,12 +111,12 @@ View(s) := [
 	## The static render at an env, for a settled part (its render closure). `law`: an
 	## await part is printed between the bytes 2 and 3 (the law check masks it).
 	render_in : View(s), s, List(U64), Bool -> Str
-	render_in = |view, model, env, law| render_at(view, model, env, law, Bool.False, Html, NoPick)
+	render_in = |view, model, env, law| render_at(view, model, env, { law, urls: Bool.False, marks: Bool.False }, Html, NoPick)
 
 	## `render_in` in law mode, without the attributes `refuses` names: the page as the web
 	## host and `TestHost` have it. The native hosts load no page, so they keep them.
 	render_law : View(s), s, List(U64) -> Str
-	render_law = |view, model, env| render_at(view, model, env, Bool.True, Bool.True, Html, NoPick)
+	render_law = |view, model, env| render_at(view, model, env, law_mode, Html, NoPick)
 
 	## Static text.
 	text : Str -> View(s)
@@ -252,10 +252,15 @@ View(s) := [
 	flag_fn = |f| |s, _, _| if (f(s)) "1" else ""
 
 	## Static backend: the reference meaning of a view, and the canonical
-	## print of its tree (HTML for the views of the `Html` frontend). The
-	## render law compares a live tree with it.
+	## print of its tree (HTML for the views of the `Html` frontend), with no hydration
+	## markers: the plain print. The render law compares a live tree with it.
 	render : View(s), s -> Str
-	render = |view, model| render_at(view, model, [], Bool.False, Bool.True, Html, NoPick)
+	render = |view, model| render_at(view, model, [], plain_mode, Html, NoPick)
+
+	## The page a server sends (`Html.render`), with hydration markers: `render` with the
+	## nodes of each region between its markers (`region`, M9). `render` is the plain print.
+	render_page : View(s), s -> Str
+	render_page = |view, model| render_at(view, model, [], page_mode, Html, NoPick)
 
 	## The open tag of an element. Both backends print with it. What is no name is not
 	## printed (`tag_of`, `keeps_name`). A declaration that `keeps_style` refuses is left out
@@ -391,6 +396,24 @@ View(s) := [
 				if (View.ends_raw(tag, joined)) acc else joined
 			},
 		)
+
+	## Whether the HTML parser reads the content of an HTML element `tag` as text (HTML 13.1.2,
+	## 13.2.6.4.7): a comment there is text, so `region` writes no markers in it. The raw text
+	## elements (`is_raw_text`), the RCDATA ones (`textarea`, `title`), and the other elements
+	## the parser reads as RAWTEXT or PLAINTEXT. `noscript` is among them because a browser
+	## parses a page with scripting on, and then its content is RAWTEXT.
+	text_only : Str -> Bool
+	text_only = |tag| View.is_raw_text(tag) or ["textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"].contains(tag.with_ascii_lowercased())
+
+	## The nodes of a region (an `each`'s items, a `show`'s part, a `switch`'s branch, an
+	## `await`'s part) in the
+	## page a server sends (`render_page`, M9): between `<!--boink:KIND-->` and `<!--/boink:KIND-->`,
+	## so hydration knows where they start and end (runtime.js `hydrateFrom`). The markers nest
+	## as the regions do. Model text cannot write one: `escape_text` and `escape_attr` escape
+	## `<` and `>`. With `marks` false (the law, the native renders, text-only content) it is
+	## `inner` as it is.
+	region : Str, Str, Bool -> Str
+	region = |kind, inner, marks| if (marks) "<!--boink:${kind}-->${inner}<!--/boink:${kind}-->" else inner
 
 	## The env entry of the item with key `k` at position `i`: `i`, or the index into the
 	## source list of an indexed key "\u(01)<index> <key>" (an `{#each}` over a derived
@@ -539,17 +562,34 @@ is_blank = |node|
 
 # ---- static backend ----
 
+# How `render_at` prints: `law` marks await parts for the render law, `urls` prints a page (no
+# refused attributes, form fields in their page form), `marks` writes the region markers.
+Mode : { law : Bool, urls : Bool, marks : Bool }
+
+# The law of the hosts that load a page (`View.render_law`).
+law_mode : Mode
+law_mode = { law: Bool.True, urls: Bool.True, marks: Bool.False }
+
+# The page a server sends (`View.render_page`, `Html.render`).
+page_mode : Mode
+page_mode = { law: Bool.False, urls: Bool.True, marks: Bool.True }
+
+# The plain print (`View.render`).
+plain_mode : Mode
+plain_mode = { law: Bool.False, urls: Bool.True, marks: Bool.False }
+
 # Each hole kind is called at one place, so its dispatch code is not
 # repeated (docs/BOINK_SIGNALS.md, 8.4): the holes of a node are
 # listed first, then called in one `map`.
-# `law`: mark await parts (`render_in`). `urls`: a page (the web's static render and the law of
+# `mode.law`: mark await parts (`render_in`). `mode.urls`: a page (the web's static render and the law of
 # the hosts that load one): leave out what `View.refuses` names, and print form fields in their
 # page form (`View.page_field`). `ns`: the namespace of the node's place. `pick`: the value of
 # the select the node is in (an option that has it is `selected`). An HTML void element has no
 # children; the text of an HTML raw text element is as it is (`render_raw`), without a text
-# that would end it.
-render_at : View(s), s, List(U64), Bool, Bool, [Html, Svg, Math], [NoPick, Pick(Str)] -> Str
-render_at = |node, model, env, law, urls, ns, pick| {
+# that would end it. `mode.marks`: a region here writes its markers (`View.render_page` only;
+# `region`).
+render_at : View(s), s, List(U64), Mode, [Html, Svg, Math], [NoPick, Pick(Str)] -> Str
+render_at = |node, model, env, mode, ns, pick| {
 	texts = holes_of(node).map(|h| h(model, env, 0))
 	text = texts.first() ?? ""
 	match node {
@@ -559,9 +599,11 @@ render_at = |node, model, env, law, urls, ns, pick| {
 			own = View.ns_of(tag, ns)
 			kids = View.kids_ns(own, tag)
 			all = resolve(attrs, texts)
-			field = if (urls and own == Html) View.page_field(tag, all) else { attrs: all, text: NoText, pick: NoPick }
+			field = if (mode.urls and own == Html) View.page_field(tag, all) else { attrs: all, text: NoText, pick: NoPick }
 			# An option group passes its select's value on to its options.
 			kid_pick = if (tag == "optgroup") pick else field.pick
+			# The parser reads a comment in the text of these elements as text: no markers there.
+			kid_marks = mode.marks and !(own == Html and View.text_only(tag))
 			inner =
 				match field.text {
 					Text(t) => t
@@ -569,29 +611,33 @@ render_at = |node, model, env, law, urls, ns, pick| {
 						if View.is_void_in(own, tag) {
 							""
 						} else if own == Html and View.is_raw_text(tag) {
-							View.raw_join(tag, cs.map(|c| render_raw(c, model, env, law, urls, kids)))
+							View.raw_join(tag, cs.map(|c| render_raw(c, model, env, mode, kids)))
 						} else {
-							cs.fold("", |acc, c| Str.concat(acc, render_at(c, model, env, law, urls, kids, kid_pick)))
+							cs.fold("", |acc, c| Str.concat(acc, render_at(c, model, env, { ..mode, marks: kid_marks }, kids, kid_pick)))
 						}
 				}
 			rattrs = if (tag == "option") View.option_attrs(field.attrs, pick, |_| plain_text(cs, model, env)) else field.attrs
-			"${View.open_tag(tag, if (urls) without_refused(View.tag_of(tag), rattrs) else rattrs)}${inner}${View.close_in(own, tag)}"
+			"${View.open_tag(tag, if (mode.urls) without_refused(View.tag_of(tag), rattrs) else rattrs)}${inner}${View.close_in(own, tag)}"
 		}
 		Each(keys, item) | EachBy(_, keys, _, item) =>
 		# The accumulator is a plain string, so each concat appends in place.
-			keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)), law, urls, ns, pick)))
-		Show(_, c) => if (text != "") render_at(c, model, env, law, urls, ns, pick) else ""
-		Switch(_, _, branch) => render_at(branch(text), model, env, law, urls, ns, pick)
-		Keyed(_, c) | Gate(_, c) => render_at(c, model, env, law, urls, ns, pick)
+			View.region("each", keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)), mode, ns, pick))), mode.marks)
+		Show(_, c) => View.region("show", if (text != "") render_at(c, model, env, mode, ns, pick) else "", mode.marks)
+		Switch(_, _, branch) => View.region("switch", render_at(branch(text), model, env, mode, ns, pick), mode.marks)
+		Keyed(_, c) | Gate(_, c) => render_at(c, model, env, mode, ns, pick)
 		Sub(_, _, _) => ""
 		# From nothing: the first call of a derive always gives its child.
 		Derive(g) =>
 			match g(model, env, 0) {
-				Ok((c, _)) => render_at(c, model, env, law, urls, ns, pick)
+				Ok((c, _)) => render_at(c, model, env, mode, ns, pick)
 				Err(_) => ""
 			}
-		# The pending part (as Svelte SSR); in law mode between the bytes 2 and 3.
-		Await(_, p, _) => if (law) "\u(2)${render_at(p, model, env, law, urls, ns, pick)}\u(3)" else render_at(p, model, env, law, urls, ns, pick)
+		# The pending part (as Svelte SSR); in law mode between the bytes 2 and 3, in the page
+		# render between its region markers.
+		Await(_, p, _) => {
+			part = render_at(p, model, env, mode, ns, pick)
+			if (mode.law) "\u(2)${part}\u(3)" else View.region("await", part, mode.marks)
+		}
 	}
 }
 
@@ -611,12 +657,12 @@ plain_text = |cs, model, env|
 
 # A child of a raw text element (`style`, `script`): its text as it is, since the HTML
 # parser reads raw text with no character references (the engine writes templates so too).
-render_raw : View(s), s, List(U64), Bool, Bool, [Html, Svg, Math] -> Str
-render_raw = |node, model, env, law, urls, ns|
+render_raw : View(s), s, List(U64), Mode, [Html, Svg, Math] -> Str
+render_raw = |node, model, env, mode, ns|
 	match node {
 		Text(t) => t
 		TextOf(h) => h(model, env, 0)
-		_ => render_at(node, model, env, law, urls, ns, NoPick)
+		_ => render_at(node, model, env, { ..mode, marks: Bool.False }, ns, NoPick)
 	}
 
 # The holes of a node, in order (a flag is a text hole).
@@ -765,6 +811,41 @@ expect {
 	row = View.el("tr", [], [View.el("td", [], [View.text_of(|m| m)])])
 	view = View.el("table", [], [View.el("caption", [], []), View.text(" "), row, View.text(" "), View.show(|_| Bool.True, row), View.el("tfoot", [], [])])
 	View.render(view, "x") == "<table><caption></caption> <tbody><tr><td>x</td></tr> <tr><td>x</td></tr></tbody><tfoot></tfoot></table>"
+}
+
+# M9: the page render marks each region (an `each`, a `show`, a `switch`), nested regions
+# inside, an empty one too; the law and the other renders are as before.
+expect {
+	cell = View.el("i", [], [View.text_of(|_| "c")])
+	row = View.el("li", [], [Each(|_, _, _| ["a", "b"], cell)])
+	view = View.el("ul", [], [Each(|m, _, _| m.rows, row), View.show(|m| m.on, View.text("on")), View.switch(|_| "k", |k| View.text(k))])
+	View.render_page(view, { rows: ["x"], on: Bool.False })
+		== "<ul><!--boink:each--><li><!--boink:each--><i>c</i><i>c</i><!--/boink:each--></li><!--/boink:each--><!--boink:show--><!--/boink:show--><!--boink:switch-->k<!--/boink:switch--></ul>"
+		and View.render_page(view, { rows: [], on: Bool.True }) == "<ul><!--boink:each--><!--/boink:each--><!--boink:show-->on<!--/boink:show--><!--boink:switch-->k<!--/boink:switch--></ul>"
+		and View.render(view, { rows: ["x"], on: Bool.False }) == "<ul><li><i>c</i><i>c</i></li>k</ul>"
+		and View.render_law(view, { rows: ["x"], on: Bool.False }, []) == "<ul><li><i>c</i><i>c</i></li>k</ul>"
+		and View.render_in(view, { rows: ["x"], on: Bool.False }, [], Bool.False) == "<ul><li><i>c</i><i>c</i></li>k</ul>"
+}
+
+# M9: an await's part (the pending part on a server) is a region too; the law keeps its bytes 2
+# and 3, and the plain print has neither.
+expect {
+	view = View.el("p", [], [View.await(|_| "k", |_, _| Ok("done"), View.el("i", [], [View.text("wait")]), |t| View.text(t), |_| View.text("no"))])
+	View.render_page(view, {}) == "<p><!--boink:await--><i>wait</i><!--/boink:await--></p>"
+		and View.render(view, {}) == "<p><i>wait</i></p>"
+		and View.render_law(view, {}, []) == "<p>\u(2)<i>wait</i>\u(3)</p>"
+}
+
+# M9: the rows of a table's list go in the tbody with their markers; the options of a select
+# have theirs; no markers in an element whose content the parser reads as text (RCDATA,
+# RAWTEXT); model text cannot write a marker.
+expect {
+	row = View.el("tr", [], [View.el("td", [], [View.text_of(|m| m)])])
+	opt = View.el("option", [], [View.text_of(|m| m)])
+	text = View.text_of(|m| m)
+	view = View.el("div", [], [View.el("table", [], [Each(|_, _, _| ["a"], row)]), View.el("select", [], [Each(|_, _, _| ["a"], opt)]), View.el("title", [], [View.show(|_| Bool.True, text)]), View.el("script", [], [View.show(|_| Bool.True, text)]), View.el("p", [Hole(11, "title", View.str_fn(|m| m))], [View.show(|_| Bool.True, text)])])
+	View.render_page(view, "<!--/boink:each-->")
+		== "<div><table><tbody><!--boink:each--><tr><td>&lt;!--/boink:each--&gt;</td></tr><!--/boink:each--></tbody></table><select><!--boink:each--><option>&lt;!--/boink:each--&gt;</option><!--/boink:each--></select><title>&lt;!--/boink:each--&gt;</title><script>&lt;!--/boink:each--&gt;</script><p title=\"&lt;!--/boink:each--&gt;\"><!--boink:show-->&lt;!--/boink:each--&gt;<!--/boink:show--></p></div>"
 }
 
 # `node` has no HTML rule: the rows of a `table` node get no `tbody`.

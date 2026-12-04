@@ -1,0 +1,5 @@
+test "hydration: expect-log fails on a line the page did not print"
+ok 1 host "page-script" "extraRow"
+ok 2 host "release-boot"
+fail 3 host "expect-log" "boink: hydration repaired removed li at #app>0>16>9"
+failed at step 3 of 3

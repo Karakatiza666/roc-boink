@@ -457,12 +457,18 @@ app_of = |setup| {
 ## unless it is `Err(Keep)` (a served page keeps the URL it was opened at).
 open! = |page, url, location| {
 	page.navigate_with!({ url, wait_until: Commit }).map_err(Str.inspect)?
+	mounted!(page, location)
+}
+
+## Wait for the mount (`open!`); a page whose boot the hold keeps (test-hold.js, `testHold.held`)
+## waits for the load only, until `release-boot` (BOINK_SPECS 6.18).
+mounted! = |page, location| {
 	replace = match location {
 		Ok(l) => "history.replaceState(null, '', ${js_str(l)}); "
 		Err(Keep) => ""
 	}
 	limit = mount_ms.to_str()
-	js = "(async () => { const q = window.testQuiet; if (!q) return 'the page has no quiet hook (tests/spec/quiet.js)'; const t0 = performance.now(); for (;;) { const loaded = document.readyState === 'complete'; if (loaded && window.app?.stats) break; const left = Object.entries(q.pending()).filter(([, v]) => v > 0).map(([k, v]) => k + ' ' + v); if (!loaded) left.unshift('the document ' + document.readyState); if (left.length === 0) return 'the app did not mount: the page loaded, and nothing is pending'; if (performance.now() - t0 >= ${limit}) return 'the app did not mount in ' + (${limit} / 1000) + ' s; pending: ' + left.join(', '); await q.pause(10) } ${replace}return '' })()"
+	js = "(async () => { const q = window.testQuiet; if (!q) return 'the page has no quiet hook (tests/spec/quiet.js)'; const t0 = performance.now(); for (;;) { const loaded = document.readyState === 'complete'; if (loaded && (window.app?.stats || window.testHold?.held)) break; const left = Object.entries(q.pending()).filter(([, v]) => v > 0).map(([k, v]) => k + ' ' + v); if (!loaded) left.unshift('the document ' + document.readyState); if (left.length === 0) return 'the app did not mount: the page loaded, and nothing is pending'; if (performance.now() - t0 >= ${limit}) return 'the app did not mount in ' + (${limit} / 1000) + ' s; pending: ' + left.join(', '); await q.pause(10) } ${replace}return '' })()"
 	why = page.evaluate!(js).map_err(Str.inspect)?
 	if (why.is_empty()) Ok({}) else Err(why)
 }
@@ -908,6 +914,26 @@ step! = |page, st, s|
 		Host({ words: ["expect", "selection", css, a, z], nth }) => {
 			got = on_loc!(page, { by: Css(css), nth }, "(el) => { if (typeof el.selectionStart !== 'number') return 'none'; const n = (i) => [...el.value.slice(0, i)].length; return n(el.selectionStart) + ' ' + n(el.selectionEnd) }")?
 			if (got == "${a} ${z}") Ok(st) else if (got == "none") Err("${css} is not a text field") else Err("selection of ${css}: ${got}, expected ${a} ${z}")
+		}
+		# The boot hold (BOINK_SPECS 6.18, JF3; platforms/web/www/test-hold.js): `release-boot` lets
+		# the held runtime start and waits for the mount; `page-script NAME` runs the page's
+		# `pageScripts[NAME]` (it changes the server's nodes); `expect-repairs N` and `expect-log
+		# TEXT` read the page's console lines (the check host's repair lines of hydration, M7).
+		Host({ words: ["release-boot"], .. }) => {
+			got = page.evaluate!("window.testHold ? testHold.release() : 'the page has no boot hold (serve.mjs gives it to a page URL with hold)'").map_err(Str.inspect)?
+			if (got != "ok") Err("release-boot: ${got}") else mounted!(page, Err(Keep)).map_ok(|_| st)
+		}
+		Host({ words: ["page-script", name], .. }) => {
+			got = page.evaluate!("(() => { const f = window.pageScripts?.[${js_str(name)}]; if (!f) return 'the page has no script ' + ${js_str(name)} + ' (window.pageScripts)'; f(); return 'ok' })()").map_err(Str.inspect)?
+			if (got == "ok") Ok(st) else Err(got)
+		}
+		Host({ words: ["expect-repairs", n], .. }) => {
+			got = page.evaluate!("window.testHold ? String(testHold.lines.reduce((k, l) => k + (/^boink: hydration repaired \\u2026and (\\d+) more$/.test(l) ? +RegExp.$1 : l.startsWith('boink: hydration repaired ') ? 1 : 0), 0)) : 'none'").map_err(Str.inspect)?
+			if (got == n) Ok(st) else if (got == "none") Err("the page has no boot hold (serve.mjs gives it to a page URL with hold)") else Err("${got} repairs, expected ${n}")
+		}
+		Host({ words: ["expect-log", text], .. }) => {
+			got = page.evaluate!("window.testHold ? (testHold.lines.includes(${js_str(text)}) ? 'ok' : JSON.stringify(testHold.lines.filter((l) => l.startsWith('boink: ')))) : 'none'").map_err(Str.inspect)?
+			if (got == "ok") Ok(st) else if (got == "none") Err("the page has no boot hold (serve.mjs gives it to a page URL with hold)") else Err("no such line; the boink lines: ${got}")
 		}
 		Ime(what) => ime!(st, what)
 		_ => Err("${Step.name(s)} does not run on web")

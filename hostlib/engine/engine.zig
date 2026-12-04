@@ -554,6 +554,19 @@ pub fn Engine(comptime H: type) type {
             return b;
         }
 
+        /// The anchor handle and the slot kind of each slot of the live blocks, two words each,
+        /// appended to `out`: the web host's hydration reads a region's server markers by
+        /// the kind of its slot (runtime.js `hydrateFrom`, M9).
+        pub fn anchorKinds(out: *std.ArrayList(u32)) void {
+            for (BLOCKS.items, 0..) |*b, i| {
+                if (!b.live) continue;
+                for (tmpl(b.tmpl).slots) |*sl| {
+                    out.append(gpa, anchorOf(@intCast(i), sl)) catch H.oom();
+                    out.append(gpa, sl.kind) catch H.oom();
+                }
+            }
+        }
+
         /// First node of a block. A lead slot puts its children before its anchor.
         pub fn firstNode(i: u32) u32 {
             const b = blk(i);

@@ -1,8 +1,8 @@
 # Hydration on examples/hydrate/: the checks no spec step reads (single text nodes, a
-# style element's text and app.hydration.error). The rest is in examples/hydrate/specs
+# style element's text and the repair line of a mangled page). The rest is in examples/hydrate/specs
 # (hydrate.scm, hydrate_blocks.scm, hydrate_mangle.scm). The runtime splits the text the parser joined
 # and keeps the server's first text node; each hole has its own text node, an empty one
-# too; and a page whose server HTML does not match says why it mounted from the templates.
+# too; and a page whose server HTML lacks a node gets it created in its place (RD1b, M4).
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
@@ -43,10 +43,11 @@ main! = |_args| {
 	expect_eq!(p3, "(() => { const a = document.getElementById('svg-link'); return a.lastElementChild.hasAttribute('to') + ' ' + a.href.animVal; })()", "false #good", StaleAnimation)?
 	b3.close!()?
 
-	# Server HTML that does not match the view: the reason the runtime mounts from the templates.
+	# Server HTML that lacks a node of the view (#pair): hydration creates it in its place and
+	# adopts the rest (RD1b, M4); the check host tells the repair (M7).
 	{ browser: b2, page: p2 } = Browser.open_at!("hydrate/?mangle", "#add")?
-	expect_eq!(p2, "app.hydration.hydrated", "false", MangledHydrated)?
-	expect_eq!(p2, "app.hydration.error", "no <p> at template path 0.1", MangledError)?
+	expect_eq!(p2, "app.hydration.hydrated + ' ' + app.hydration.error", "true null", MangledHydrated)?
+	expect_eq!(p2, "lines.filter((l) => l.startsWith('boink: hydration')).join('|')", "boink: hydration repaired created p at #app>0>1", MangledLine)?
 	b2.close!()?
 	Ok({})
 }

@@ -1,0 +1,13 @@
+test "hydration: nested lists"
+ok 1 mark-node css "#nest > li" @1 "g2"
+ok 2 mark-node css "#flat b" @2 "t3"
+ok 3 host "page-script" "nestedExtra"
+ok 4 host "page-script" "flatExtra"
+ok 5 host "release-boot"
+ok 6 expect-text css "#nest" "g1t1t2g2t3"
+ok 7 expect-same-node css "#nest > li" @1 "g2"
+ok 8 expect-text css "#flat" "t1t2t3"
+ok 9 expect-same-node css "#flat b" @2 "t3"
+ok 10 host "expect-repairs" "2"
+ok 11 expect-law
+passed 11 of 11

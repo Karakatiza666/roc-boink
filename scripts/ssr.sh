@@ -77,6 +77,8 @@ build() {
   scripts/roc-build-app.sh "$roc" size "$ex/client/app.roc" "$www/app.wasm" $word || die "client build ($flavor) failed"
   cp platforms/web/www/runtime.js "$www/runtime.js"
   cp "$ex/client/$boot" "$www/boot.js"
+  # The check flavor's lines of hydration's repairs, which boot-check.js imports (JF3 M7).
+  if [ "$flavor" = check ]; then cp platforms/web/www/check-repairs.js "$www/check-repairs.js"; fi
   # One server binary for both flavors: it serves whichever www/ BOINK_WWW names.
   local o
   rm -f "$out/server"

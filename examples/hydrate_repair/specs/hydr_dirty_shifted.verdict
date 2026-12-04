@@ -1,0 +1,13 @@
+test "hydration: a filled field in a repaired list is not delivered"
+ok 1 mark-node css "#rows" "rows"
+ok 2 host "page-script" "extraRow"
+ok 3 fill css "#rows input" @2 "v"
+ok 4 blur css "#rows input" @2
+ok 5 host "release-boot"
+ok 6 expect-same-node css "#rows" "rows"
+ok 7 expect-text css "#rows" "a=b=c="
+ok 8 expect-value css "#rows input" @0 ""
+ok 9 expect-value css "#rows input" @1 ""
+ok 10 expect-value css "#rows input" @2 ""
+ok 11 expect-law
+passed 11 of 11

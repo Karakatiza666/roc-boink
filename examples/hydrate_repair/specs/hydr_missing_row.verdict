@@ -1,0 +1,11 @@
+test "hydration: a missing row is created"
+ok 1 mark-node css "#rows li" @0 "first"
+ok 2 host "page-script" "missingRow"
+ok 3 host "release-boot"
+ok 4 expect-text css "#rows" "a=b=c="
+ok 5 expect-same-node css "#rows li" @0 "first"
+ok 6 host "expect-repairs" "1"
+ok 7 expect-law
+ok 8 fill css "#rows input" @2 "v"
+ok 9 expect-text css "#rows li" @2 "c=v"
+passed 9 of 9

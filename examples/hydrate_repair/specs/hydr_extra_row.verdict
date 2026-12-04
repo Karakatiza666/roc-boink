@@ -1,0 +1,11 @@
+test "hydration: an extra row at the front of a list"
+ok 1 mark-node css "#twins" "twins"
+ok 2 host "page-script" "extraRow"
+ok 3 host "release-boot"
+ok 4 expect-count css "#rows li" 3
+ok 5 expect-text css "#rows" "a=b=c="
+ok 6 expect-same-node css "#twins" "twins"
+ok 7 host "expect-repairs" "1"
+ok 8 host "expect-log" "boink: hydration repaired removed li at #app>0>16>3"
+ok 9 expect-law
+passed 9 of 9

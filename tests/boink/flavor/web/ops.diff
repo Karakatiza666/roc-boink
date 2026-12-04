@@ -10,7 +10,7 @@
  	}
  	exposes [Task, WebSocket]
  	packages {
-@@ -140,7 +141,7 @@
+@@ -141,7 +142,7 @@
  
  ## The view as template ops. The host compiles them (platforms/web/host/compile.zig).
  view_for_host : {} -> Template(Model)

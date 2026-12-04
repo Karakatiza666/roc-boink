@@ -1,0 +1,10 @@
+test "hydration: a list in a tbody"
+ok 1 mark-node css "#tab tbody" "tbody"
+ok 2 host "page-script" "tbodyExtra"
+ok 3 host "release-boot"
+ok 4 expect-count css "#tab tr" 3
+ok 5 expect-text css "#tab" "abc"
+ok 6 expect-same-node css "#tab tbody" "tbody"
+ok 7 host "expect-repairs" "1"
+ok 8 expect-law
+passed 8 of 8

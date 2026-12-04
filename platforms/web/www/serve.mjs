@@ -7,6 +7,8 @@
 // page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it. With `bare` (a
 // spec with `(setup (bare))`, 6.11), the page comes without its stylesheets (6.5, 6.7). With `resub`, the page also gets the web host
 // line's hook, test-resub.js (6.7). With `ports`, the port hooks, test-ports.js (6.15). With
+// `hold`, the boot hold, test-hold.js (6.18). Every page gets check-repairs.js, the check
+// flavor's lines of hydration's repairs (JF3 M7). With
 // `quiet` (scripts/safari-spec.py: Safari's WebDriver has no init script), the count of what
 // can still reply to the app, tests/spec/quiet.js, as the page's very first script, before the
 // test clock, as the web runner's `addInitScript` (6.1).
@@ -33,6 +35,10 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/test-resub.js'], type: 'text/javascript' };
     case '/test-ports.js':
       return { files: ['platforms/web/www/test-ports.js'], type: 'text/javascript' };
+    case '/check-repairs.js':
+      return { files: ['platforms/web/www/check-repairs.js'], type: 'text/javascript' };
+    case '/test-hold.js':
+      return { files: ['platforms/web/www/test-hold.js'], type: 'text/javascript' };
     case '/test-quiet.js':
       return { files: ['tests/spec/quiet.js'], type: 'text/javascript' };
     case '/app.wasm':
@@ -256,6 +262,15 @@ http
         // The port hooks (`emit-port`, `answer-port`, `expect-port-sent`), before runtime.js mounts.
         if (route.type === 'text/html' && url.searchParams.has('ports')) {
           body = body.toString().replace('<script', '<script src="test-ports.js"></script>\n  <script');
+        }
+        // The lines of hydration's repairs of a check page (M7, check-repairs.js), in every page:
+        // runtime.js calls the hook only with `check: true`.
+        if (route.type === 'text/html') {
+          body = body.toString().replace('<script', '<script src="check-repairs.js"></script>\n  <script');
+        }
+        // The boot hold (`hold`, a spec with `release-boot`, 6.18), before the page's scripts.
+        if (route.type === 'text/html' && url.searchParams.has('hold')) {
+          body = body.toString().replace('<script', '<script src="test-hold.js"></script>\n  <script');
         }
         // The count of pending replies (`quiet`), first of all: each replace above puts its
         // script before the page's first one, so this last one comes before the test clock,

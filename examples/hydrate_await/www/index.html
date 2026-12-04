@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Boink hydration of an await</title>
+</head>
+<body>
+  <!-- serve.mjs puts the page render of the view (build/<opt>/hydrate_await.html) at the marker. -->
+  <div id="app"><!--ssr--></div>
+  <script>
+    // For the tests (JF3, RD1b M9): the page scripts a spec runs while the boot is held
+    // (`page-script NAME`).
+    const root = document.getElementById('app');
+    const make = (html) => document.createRange().createContextualFragment(html);
+    window.pageScripts = {
+      // The settled part in place of the pending one, as a server that had the result would send.
+      awaitShift() {
+        root.querySelector('#pending').replaceWith(make('<b id="settled">done</b>'));
+      },
+    };
+  </script>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    window.app = await mount({ wasm: './app.wasm', root: document.getElementById('app'), flags: '', check: true, hydrate: true });
+    document.body.dataset.mounted = '';
+  </script>
+</body>
+</html>

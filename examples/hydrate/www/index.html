@@ -11,7 +11,7 @@
   <div id="app"><!--ssr--></div>
   <script>
     // For the test: the server nodes before the runtime starts. ?mangle removes
-    // one, so the server HTML does not match and the runtime mounts from the templates.
+    // one, so the server HTML lacks a node of the view, which hydration creates (RD1b, M4).
     const root = document.getElementById('app');
     if (location.search.includes('mangle')) root.querySelector('#pair')?.remove();
     window.serverNodes = [...root.querySelectorAll('*')];

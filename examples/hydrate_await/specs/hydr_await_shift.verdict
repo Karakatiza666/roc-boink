@@ -1,0 +1,16 @@
+test "hydration: an await settled on the server, pending in the view, with a changed field after it"
+ok 1 mark-node css "#after" "field"
+ok 2 host "page-script" "awaitShift"
+ok 3 fill css "#after" "w"
+ok 4 blur css "#after"
+ok 5 host "release-boot"
+ok 6 host "expect-repairs" "1"
+ok 7 host "expect-log" "boink: hydration repaired rebuilt i at #app>0>0"
+ok 8 expect-same-node css "#after" "field"
+ok 9 expect-value css "#after" "w"
+ok 10 expect-text css "#log" "i:after"
+ok 11 expect-text css "#settled" "done"
+ok 12 expect-absent css "#pending"
+ok 13 expect-adopted
+ok 14 expect-law
+passed 14 of 14

@@ -1,0 +1,8 @@
+test "hydration: a changed select keeps its option and is delivered"
+ok 1 select-option css "#fruit" "plum"
+ok 2 host "release-boot"
+ok 3 expect-value css "#fruit" "plum"
+ok 4 expect-text css "#log" "c:fruit"
+ok 5 expect-text css "#model" "Ada|hi|off|small|plum||q|"
+ok 6 expect-law
+passed 6 of 6

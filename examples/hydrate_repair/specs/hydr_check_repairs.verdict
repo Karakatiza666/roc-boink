@@ -1,0 +1,4 @@
+test "hydration: expect-repairs fails on another count"
+ok 1 host "release-boot"
+fail 2 host "expect-repairs" "1"
+failed at step 2 of 2

@@ -231,7 +231,7 @@ page_for = |raw_path, raw_query| {
 </body></html>
 ```
 
-`boot.js` reads the flags element with `JSON.parse` and calls `mount({ wasm: '/static/app.wasm', root, flags, hydrate: true })`. The client's `init!` builds its model from the same string with the same pure functions, so its first update matches the server's nodes and the runtime adopts them (`app.hydration.hydrated` is `true`). On a mismatch the runtime warns in the console, clears `#app` and mounts from the templates (`app.hydration.error` names the template path): a bug costs a flash, not a broken page.
+`boot.js` reads the flags element with `JSON.parse` and calls `mount({ wasm: '/static/app.wasm', root, flags, hydrate: true })`. The client's `init!` builds its model from the same string with the same pure functions, so its first update matches the server's nodes and the runtime adopts them (`app.hydration.hydrated` is `true`). Where the server's nodes differ from the view's, the runtime repairs only what differs and adopts the rest ([Hydration](#hydration)); only when nothing can be adopted does it clear `#app` and mount from the templates (`app.hydration.hydrated` is `false`, `app.hydration.error` says why): a bug costs a repair, not a broken page.
 
 **Why the server builds its model from the string it embeds.** If the server made its model from the request directly, a field the encoding drops or changes would give the server one model and the browser another, and the page would not hydrate. Going through `Flags.decode(Flags.encode(...))` on the server makes the two models equal by construction: the same pure function on the same input.
 
@@ -260,11 +260,46 @@ script_json = |s| Encoding.Json.to_str(s).replace_each("<", "\\u003c")
 | Rule | Why |
 |---|---|
 | `init` is pure and takes only the flags. The client's `init!` may start effects through its `Ctx`, but returns `Page.init(...)` unchanged | Effects do not change the first model |
-| `#app` holds the render and nothing else, no whitespace | An extra node fails the adoption |
-| Valid HTML nesting in the view | The HTML parser changes invalid nesting (a `div` in a `p`, text directly in a `table`); the hydration of the page then falls back to a full mount from the templates. The check build reports it in `app.promises`. In a template, boink gives a warning for each such nesting when it compiles (TABLE CONTENT, TABLE PART, IMPLIED END, NESTED ELEMENT, FOREIGN CONTENT, IGNORED ELEMENT, TEXT ELEMENT, LEADING NEWLINE, FOLDED NAME; [TEMPLATES_DESIGN 7](TEMPLATES_DESIGN.md#7-boink-messages)) |
-| Hydration checks the element structure and the text. Attribute values are set again by the client | An attribute difference does not show in the DOM; check the raw response body (recipe 8) |
-| The client may be the check or the release flavor | Hydration reads only the first update's op stream, not a static render in the wasm |
+| `#app` holds the render and nothing else, no whitespace | An extra node is removed as a foreign node: a repair, and a repair in a list or region means no control in it keeps what the user did before the boot ([Hydration](#hydration)) |
+| Valid HTML nesting in the view | The HTML parser changes invalid nesting (a `div` in a `p`, text directly in a `table`); the hydration of the page then repairs the parts that moved (rebuilt or created from the templates). The check build reports it in `app.promises`. In a template, boink gives a warning for each such nesting when it compiles (TABLE CONTENT, TABLE PART, IMPLIED END, NESTED ELEMENT, FOREIGN CONTENT, IGNORED ELEMENT, TEXT ELEMENT, LEADING NEWLINE, FOLDED NAME; [TEMPLATES_DESIGN 7](TEMPLATES_DESIGN.md#7-boink-messages)) |
+| Hydration checks the element structure and the text, and the attributes of each adopted element ([Hydration](#hydration)) | An attribute the view gives gets the view's value; the attributes that run script or change behavior go unless the view gives them; others (an extension's `class`, `style`, `data-*`) stay. Check the raw response body for the server's own (recipe 8) |
+| The client may be the check or the release flavor | Hydration reads the first update's op stream and the kind of each slot (`anchor_kinds`), not a static render in the wasm |
 | `bind:group` (radio and checkbox groups, [BOINK_SCHEMA 16.9](BOINK_SCHEMA.md#169-general-fields-of-a-bind-row)): on each input of a form that is posted natively, write a static `value="..."` | `value={expr}` is not written to the DOM `value` attribute. So a native form submit or `FormData` sends no value for it, even when `expr` is a `Str` |
+
+### Hydration
+
+`mount({ ..., hydrate: true })` adopts the server's nodes for the view's first update (docs/BOINK_CONSOLIDATE.md rows RD1b, HY1, JF3). What a user and an app observe:
+
+**The page format: region markers.** `Html.render` is the page a server sends, with hydration markers; `View.render` is the plain print, with none (for an e-mail, a static export, any HTML no runtime hydrates). `Html.render` (`View.render_page`) writes a comment pair around the nodes of each region: each list (`each`, `{#each}`), `show` (`{#if}` without `:else`), `switch` (`{#if}` with `:else`) and `await` (`{#await}`, its pending part on the server): `<!--boink:each-->` ... `<!--/boink:each-->`, `<!--boink:show-->` ... `<!--/boink:show-->`, `<!--boink:switch-->` ... `<!--/boink:switch-->`, `<!--boink:await-->` ... `<!--/boink:await-->`. They are part of hydration: they tell the runtime where each region's server nodes start and end, and the close marker becomes the region's anchor. They nest as the regions do (paired as a stack), an empty list or a hidden `show` is a pair with nothing between, and the markers of a list of table rows are in the `tbody`, those of a list of options in the `select`. None is written inside an element whose content the HTML parser reads as text (`textarea`, `title`, `style`, `script`, `xmp`, `iframe`, `noembed`, `noframes`, `noscript`, `plaintext`; HTML 13.1.2): a region there is adopted by its place. The render law (`View.render_law`), `View.render` and the native renders write none. Model text cannot forge a marker: `Html.render` escapes `<` and `>` in text and attribute values, so `<!--` and `-->` from the model are text. A marker that a page script or an extension inserts is only a comment where the runtime expects one: at worst a wrong repair, never script.
+
+**What differs is repaired, the rest adopted.** Nodes are matched by their place. An element matches when it has the view's tag, for an `input` the same `type` (none is `text`), and when the view gives a static `id`, the same `id`; a text matches a text, which then gets the view's text. The rest:
+
+| Server node | What happens |
+|---|---|
+| Matches | Adopted: the same node, with its focus, text selection, scroll, playing media and the listeners others added |
+| Foreign (an extension's element, a comment that is not a marker, whitespace or text where the view has an element, an extra row) | Removed; the nodes around and above it are adopted |
+| An element whose tag, `input` type or static `id` differs | Rebuilt from the templates, with what is under it; its siblings and parent are adopted |
+| Missing (a row, an element) | Created in its place |
+| A region whose marker is missing, broken or unpaired | The region is made again (a full repair of it); never an error |
+| Nothing in `#app` can be adopted | `#app` is cleared and mounted from the templates; `app.hydration.hydrated` is `false` |
+
+Lists have no identity in HTML: a row the view does not have at the front of a list makes each row after it be repaired one place on (its text set to the view's), and the last server row is removed. The page always ends as the view gives it. A check page (`check: true`) that loads `check-repairs.js` from the web platform's `www/` (serve.mjs puts it in every page; `examples/ssr`'s `boot-check.js` imports it) tells each repair in the console, `boink: hydration repaired removed|rebuilt|created TAG at #app>1>0>2` (the child indices from `#app` at the time of the repair, comments and texts counted), at most 20 lines, then `boink: hydration repaired …and N more`; a rebuilt `#app` is one line. A release page prints nothing, and its runtime.js has only the call of the hook (`boinkRepair`), which it makes in check mode only.
+
+**Attributes of an adopted element.** An attribute the view gives (static, or a hole) has the view's value. An attribute the view does not give is removed when it runs script, loads, or changes behavior, validation or identity: every `on*`, every URL attribute of the runtime's list for `javascript:` URLs (`href`, `src`, `action`, `formaction`, `data`, `xlink:href`; `to`, `from`, `by`, `values` of an SVG animation), `disabled`, `readonly`, `checked`, `selected`, `value`, `hidden`, `inert`, `open`, `id`, `name`, `for`, `form`, `tabindex`, `autofocus`, `contenteditable`, `role`, `target`, `required`, `pattern`, `min`, `max`, `step`, `maxlength`, `multiple`, `accept` and every `aria-*` (one table, `SWEPT` in `platforms/web/www/runtime.js`). Any other (`class`, `style`, `data-*` an extension adds) stays. A rebuilt element has the view's attributes. Removing `value`, `checked` or `selected` changes a control's default only, never its current state.
+
+**Form controls the user changed before the boot.** A control is dirty when its state is not what the server's HTML gave it: a text that is not its default value, a checkbox or radio whose checkedness is not its default, a select whose selected options are not those with `selected` (or, with none, the one the browser picks; HTML 4.10.7). Autofill counts. Dirtiness is decided first, from the HTML as the browser parsed it, before the attributes above are removed. Then:
+
+| Case | What happens |
+|---|---|
+| A dirty control that is adopted | It keeps its state, its focus and its selection through the first update. Right after it, in the same task, each such control is delivered once, in document order, through its own handlers as the user's change: `input` (if it has an `input` handler), then `change` (if it has a `change` handler). A text field that has the focus gets `input` only; its `change` comes when the user commits. Of a radio group, only the radio the user checked is delivered |
+| After the delivery | The field rules hold (recipe 1, [Form fields](#form-fields)): an accepted state stays, a refused or transformed one shows the model's value |
+| No handler of its own for the event | It keeps the user's state; nothing is delivered |
+| In a part that was rebuilt or created, or in a list or region where anything was repaired | Not kept, not delivered: it has the view's state. A shifted row would get the wrong row's edit; rows of the same text cannot show the shift. Losing the edit is the smaller harm |
+| Not dirty | It gets the view's state, as any adopted node; nothing is delivered |
+
+Limits: a control in a composition (IME) when the runtime starts is not handled; its text is a dirty text like any other. A file input with files chosen before the boot keeps them (a script cannot write its files) and nothing is delivered.
+
+Specs: `examples/hydrate_repair/specs` and `examples/hydrate_await/specs` (each case above on a served page whose boot the spec holds, [BOINK_SPECS 6.18](BOINK_SPECS.md#618-built-jf3-a-held-boot-and-hydrations-repairs-on-the-web)).
 
 ### XSS
 
@@ -315,14 +350,14 @@ The example sends `Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'
 
 ## 4. Build-time prerender (the hydration test)
 
-`node scripts/prerender.mjs <app.wasm> <out.html> [flags]` runs an app's check wasm in Node (`start`, then `render_static`) and writes the static render. `tools/zig/zig build web-apps` runs it for each example whose `www/index.html` has the marker `<!--ssr-->` (`examples/hydrate`, `examples/svg`), and `serve.mjs` puts the file at the marker:
+`node scripts/prerender.mjs <app.wasm> <out.html> [flags]` runs an app's check wasm in Node (`start`, then `render_page`: `Html.render`, with the region markers of [hydration](#hydration)) and writes the page render. `tools/zig/zig build web-apps` runs it for each example whose `www/index.html` has the marker `<!--ssr-->` (`examples/hydrate`, `examples/svg`), and `serve.mjs` puts the file at the marker:
 
 ```sh
 tools/zig/zig build web-apps
 node scripts/prerender.mjs build/speed/hydrate.wasm build/speed/hydrate.html
 ```
 
-This is what tests hydration in this repo (`examples/hydrate/specs`, run by `tools/zig/zig build spec-web`). It is not a way to deploy changing content: the page is fixed at build time, effects of `init!` do not run, and a release wasm has no static render (its output is empty). For pages that depend on the request or on data, use recipe 3.
+This is what tests hydration in this repo (`examples/hydrate/specs`, `examples/hydrate_repair/specs`, run by `tools/zig/zig build spec-web`). It is not a way to deploy changing content: the page is fixed at build time, effects of `init!` do not run, and a release wasm has no static render (its output is empty). For pages that depend on the request or on data, use recipe 3.
 
 ## 5. Desktop on Blitz
 

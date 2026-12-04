@@ -1,0 +1,10 @@
+test "hydration: model text cannot forge a marker"
+ok 1 host "release-boot"
+ok 2 expect-hydrated
+ok 3 host "expect-repairs" "0"
+ok 4 expect-text css "#forged span" @0 "<!--/boink:each-->"
+ok 5 expect-text css "#forged span" @1 "x<!--boink:each-->y"
+ok 6 expect-attr css "#forged" "title" "<!--/boink:each-->"
+ok 7 expect-count css "#forged span" 2
+ok 8 expect-law
+passed 8 of 8

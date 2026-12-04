@@ -986,6 +986,9 @@ Step := [
 			["expect", "fatal", _] => Bool.True
 			["type", _, _] | ["clipboard", _] => Bool.True
 			["expect", "selection", _, a, z] => U64.from_str(a).is_ok() and U64.from_str(z).is_ok()
+			# The boot hold of a served page (BOINK_SPECS 6.18, JF3).
+			["release-boot"] | ["page-script", _] | ["expect-log", _] => Bool.True
+			["expect-repairs", n] => U64.from_str(n).is_ok()
 			_ => Bool.False
 		}
 

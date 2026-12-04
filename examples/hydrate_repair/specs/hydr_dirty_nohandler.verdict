@@ -1,0 +1,9 @@
+test "hydration: a changed field with no handler keeps its text"
+ok 1 fill css "#quiet" "zz"
+ok 2 blur css "#quiet"
+ok 3 host "release-boot"
+ok 4 expect-value css "#quiet" "zz"
+ok 5 expect-text css "#log" ""
+ok 6 expect-text css "#model" "Ada|hi|off|small|kiwi||q|"
+ok 7 expect-law
+passed 7 of 7

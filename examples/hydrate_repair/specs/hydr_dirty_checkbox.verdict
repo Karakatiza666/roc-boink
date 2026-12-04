@@ -1,0 +1,8 @@
+test "hydration: a checked checkbox stays checked and is delivered"
+ok 1 check css "#agree"
+ok 2 host "release-boot"
+ok 3 expect-checked css "#agree" true
+ok 4 expect-text css "#log" "i:agree c:agree"
+ok 5 expect-text css "#model" "Ada|hi|on|small|kiwi||q|"
+ok 6 expect-law
+passed 6 of 6

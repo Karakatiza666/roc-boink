@@ -66,4 +66,4 @@ items_lens = Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) })
 page_lens : Lens(CtxTyping.Model, { title : Str })
 page_lens = Lens.new(|m| m.page, |m, f| { ..m, page: f(m.page) })
 
-expect Html.render(CtxTyping.view, { items: [{ id: "a", body: "x" }], page: { title: "t" } }) == "<div><button>x</button><button>t</button></div>"
+expect Html.render(CtxTyping.view, { items: [{ id: "a", body: "x" }], page: { title: "t" } }) == "<div><!--boink:each--><button>x</button><!--/boink:each--><button>t</button></div>"

@@ -1,0 +1,9 @@
+test "hydration: a delivered edit the model transforms shows the model's value"
+ok 1 fill css "#shout" "abc"
+ok 2 blur css "#shout"
+ok 3 host "release-boot"
+ok 4 expect-value css "#shout" "ABC"
+ok 5 expect-text css "#log" "i:shout"
+ok 6 expect-text css "#model" "Ada|hi|off|small|kiwi|ABC|q|"
+ok 7 expect-law
+passed 7 of 7

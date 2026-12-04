@@ -1,0 +1,11 @@
+test "hydration: a show the view has not, with a changed field after it"
+ok 1 host "page-script" "showShift"
+ok 2 fill css "#after" "w"
+ok 3 blur css "#after"
+ok 4 host "release-boot"
+ok 5 expect-absent css "#ghost"
+ok 6 expect-value css "#after" "w"
+ok 7 expect-text css "#log" "i:after"
+ok 8 host "expect-repairs" "1"
+ok 9 expect-law
+passed 9 of 9

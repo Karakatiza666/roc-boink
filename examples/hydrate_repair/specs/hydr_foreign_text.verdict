@@ -1,0 +1,10 @@
+test "hydration: a foreign text node goes"
+ok 1 mark-node css "#hello" "hello"
+ok 2 mark-node css "#name" "name"
+ok 3 host "page-script" "foreignText"
+ok 4 host "release-boot"
+ok 5 expect-same-node css "#hello" "hello"
+ok 6 expect-same-node css "#name" "name"
+ok 7 host "expect-repairs" "4"
+ok 8 expect-law
+passed 8 of 8

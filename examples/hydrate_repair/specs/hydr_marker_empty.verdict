@@ -1,0 +1,9 @@
+test "hydration: an empty list"
+ok 1 host "release-boot"
+ok 2 expect-hydrated
+ok 3 expect-count css "#empty li" 0
+ok 4 click css "#add-empty"
+ok 5 click css "#add-empty"
+ok 6 expect-text css "#empty" "e0e1"
+ok 7 expect-law
+passed 7 of 7

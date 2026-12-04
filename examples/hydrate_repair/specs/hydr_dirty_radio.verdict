@@ -1,0 +1,9 @@
+test "hydration: a radio the user checked is delivered, the server's is not"
+ok 1 click css "#large"
+ok 2 host "release-boot"
+ok 3 expect-checked css "#large" true
+ok 4 expect-checked css "#small" false
+ok 5 expect-text css "#log" "c:large"
+ok 6 expect-text css "#model" "Ada|hi|off|large|kiwi||q|"
+ok 7 expect-law
+passed 7 of 7

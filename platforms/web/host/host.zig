@@ -1360,6 +1360,32 @@ fn statProbes() callconv(.c) u32 {
     return E.STAT_PROBES;
 }
 
+/// The page render of the model (`Html.render`, with its region markers; M9), as [len, bytes],
+/// for scripts/prerender.mjs: the server HTML of the served examples. Check host.
+fn renderPage() callconv(.c) usize {
+    if (RENDER_BUF != 0) lib.alloc.hostDealloc(RENDER_BUF);
+    mem.incref(E.MODEL);
+    const s = abi.roc_render_page(@ptrFromInt(E.MODEL));
+    const v = slice(&s);
+    RENDER_BUF = lib.alloc.allocOrTrap(4 + v.len, 4);
+    mem.wr32(RENDER_BUF, @intCast(v.len));
+    mem.copyBytes(RENDER_BUF + 4, @intFromPtr(v.ptr), v.len);
+    abi.roc_drop_str(s);
+    return RENDER_BUF;
+}
+
+/// Hydration (runtime.js `hydrateFrom`, M9): the anchor handle and the slot kind of each slot
+/// of the live blocks, as [count, anchor, kind, ...] words; `fill` 0 frees the list again.
+var KINDS: std.ArrayList(u32) = .empty;
+export fn anchor_kinds(fill: u32) usize {
+    KINDS.clearAndFree(gpa);
+    if (fill == 0) return 0;
+    KINDS.append(gpa, 0) catch trap();
+    E.anchorKinds(&KINDS);
+    KINDS.items[0] = @intCast((KINDS.items.len - 1) / 2);
+    return @intFromPtr(KINDS.items.ptr);
+}
+
 // ---------------------------------------------------------------------------
 // Debug check (the engine's, hostlib/engine/engine.zig): only in the check host,
 // and only when JS turns it on (`debug_on`, check mode). JS reads the broken
@@ -1785,6 +1811,7 @@ comptime {
         @export(&keepSave, .{ .name = "keep_save" });
         @export(&keepPut, .{ .name = "keep_put" });
         @export(&keepStatus, .{ .name = "keep_status" });
+        @export(&renderPage, .{ .name = "render_page" });
     }
 }
 

@@ -1,0 +1,10 @@
+test "hydration: nothing to adopt rebuilds the root"
+ok 1 host "page-script" "root"
+ok 2 host "release-boot"
+ok 3 expect-absent css "section"
+ok 4 expect-text css "#hello" "Hello, Ada!"
+ok 5 host "expect-repairs" "1"
+ok 6 host "expect-log" "boink: hydration repaired rebuilt div at #app"
+ok 7 expect-law
+fail 8 expect-adopted
+failed at step 8 of 8

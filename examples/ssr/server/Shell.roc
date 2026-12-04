@@ -20,8 +20,11 @@ Shell :: [].{
 	script_json : Str -> Str
 	script_json = |s| Encoding.Json.to_str(s).replace_each("<", "\\u003c")
 
-	## The page: `body` is `Html.render` of the model of `flags`. `#app` holds the render
-	## and nothing else (no whitespace), or the runtime cannot adopt its nodes. The flags element
+	## The page: `body` is `Html.render` of the model of `flags`: the page a server sends, with
+	## hydration markers (`View.render` is the plain print), the comment pair of each list,
+	## `show`, `switch` and `await` (`<!--boink:each-->` ... `<!--/boink:each-->`), which hydration
+	## reads (docs/RECIPES.md recipe 3, "Hydration"). `#app` holds the render and nothing else (no
+	## whitespace): an extra node is a repair of hydration. The flags element
 	## is before it, so no element of the view with the same id takes its place. No inline
 	## script: boot.js (one per build flavor) reads the flags element and mounts with
 	## `hydrate: true`, so the page runs under the strict `csp` below.

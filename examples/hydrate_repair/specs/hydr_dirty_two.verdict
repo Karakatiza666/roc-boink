@@ -1,0 +1,10 @@
+test "hydration: two changed fields are delivered in document order"
+ok 1 fill css "#note" "yo"
+ok 2 fill css "#name" "Bo"
+ok 3 focus css "#note"
+ok 4 host "release-boot"
+ok 5 expect-text css "#log" "i:name c:name i:note"
+ok 6 expect-text css "#model" "Bo|yo|off|small|kiwi||q|"
+ok 7 expect-focused css "#note"
+ok 8 expect-law
+passed 8 of 8

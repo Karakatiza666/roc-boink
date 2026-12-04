@@ -1,0 +1,14 @@
+test "hydration: a broken marker makes its list a full repair"
+ok 1 mark-node css "#twins" "twins"
+ok 2 fill css "#rows input" @1 "v"
+ok 3 blur css "#rows input" @1
+ok 4 host "page-script" "brokenMarker"
+ok 5 host "release-boot"
+ok 6 expect-text css "#rows" "a=b=c="
+ok 7 expect-value css "#rows input" @1 ""
+ok 8 expect-same-node css "#twins" "twins"
+ok 9 expect-text css "#log" ""
+ok 10 expect-law
+ok 11 fill css "#rows input" @0 "w"
+ok 12 expect-text css "#rows li" @0 "a=w"
+passed 12 of 12

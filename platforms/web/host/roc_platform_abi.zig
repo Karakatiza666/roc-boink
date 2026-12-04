@@ -1932,6 +1932,9 @@ pub extern fn roc_keep_save(arg0: RocBox) callconv(.c) Keep_save_for_hostResult;
 /// Entrypoint: render_for_host
 pub extern fn roc_render(arg0: RocBox) callconv(.c) RocStr;
 
+/// Entrypoint: page_for_host
+pub extern fn roc_render_page(arg0: RocBox) callconv(.c) RocStr;
+
 /// Entrypoint: view_for_host
 pub extern fn roc_view() callconv(.c) Template;
 

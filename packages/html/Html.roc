@@ -518,9 +518,12 @@ Html :: [].{
 	animate : Anim -> Attr(s)
 	animate = |a| Anim.animate(a)
 
-	## Static backend: the reference meaning of a view (`View.render`).
+	## The page a server sends, with hydration markers (`View.render_page`): each list, `show`,
+	## `switch` and `await` has its nodes between `<!--boink:KIND-->` and `<!--/boink:KIND-->`,
+	## which the web runtime reads when it hydrates the page. `View.render` is the plain print,
+	## with no markers: use it for an e-mail, a static export or any HTML no runtime hydrates.
 	render : View(s), s -> Str
-	render = |view, model| View.render(view, model)
+	render = |view, model| View.render_page(view, model)
 }
 
 # Event data of a key subscription: key, code and flags, split by tabs.
@@ -671,7 +674,7 @@ expect {
 		],
 	)
 	h = TestHost.start(view, { q: "a", r: Idle })
-	h.tasks() == ["clock ", " a", " la"] and h.lawful() and Html.render(view, { q: "a", r: Idle }) == "<p></p>"
+	h.tasks() == ["clock ", " a", " la"] and h.lawful() and Html.render(view, { q: "a", r: Idle }) == "<p><!--boink:switch--><!--/boink:switch--><!--boink:switch--><!--/boink:switch--></p>"
 }
 
 # `each_window` (docs/gpu/blitz-design.md 8.4): 100 rows of 10 px in a 30 px box with an

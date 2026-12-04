@@ -34,6 +34,12 @@
 # as it was, numbering the elements under #app, killed by tests/spec/specs/marks.scm (the marks
 # guard updates the app while the numbers are on), and `expect-law` without the quiet-wait,
 # killed by tests/spec/specs/quiet.scm.
+# Hydration's repairs, attributes and kept controls (JF3, HY1, RD1b; examples/hydrate_repair/specs,
+# served pages whose boot is held, BOINK_SPECS 6.18): a served runtime.js mutant for each rule
+# group (M, A, J; one per rule where a spec can tell), a runner mutant for each runner line of the
+# hold (`release-boot`, `page-script`, `expect-repairs`, `expect-log`, the open of a held page),
+# and the hold put in runtime.js, killed by scripts/hold-check.sh (the release flavor is the same
+# bytes without the hold), which the specs' run checks on the tree.
 #
 # Usage: scripts/spec-web.sh <roc> <opt> <port> [--build | --no-mutant | --mutants [K/N] |
 #        --serve-dir DIR SPEC... | --apps SPEC...].
@@ -114,7 +120,7 @@ specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/sp
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
 # static render (scripts/prerender.mjs, as zig build web-apps makes it).
-served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.scm examples/hydrate/specs/hydrate_header.scm examples/hydrate/specs/hydrate_lacks.scm examples/hydrate_fields/specs/hydrate_fields.scm)
+served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.scm examples/hydrate/specs/hydrate_header.scm examples/hydrate/specs/hydrate_lacks.scm examples/hydrate_fields/specs/hydrate_fields.scm examples/hydrate_repair/specs/*.scm examples/hydrate_await/specs/*.scm)
 [ -n "${BLESS:-}" ] && [ $build = 0 ] && mutant=0 only_mutants=0
 work=$root/.tmp/spec-web
 # The build of --build. Its site is the tree serve.mjs serves for the runs of the two lists (the
@@ -214,7 +220,7 @@ check_stamp() {
 need_build() {
 	local f
 	check_stamp "$prebuilt/stamp" "build in .tmp/spec-web-build" "$(stamp)" "zig build spec-web-build; zig build spec-web, spec-web-mutants-N and spec-web-apps build it first without -Dprebuilt-spec-web"
-	for f in web.bin apps "site/build/$opt/hydrate.wasm" "site/build/$opt/hydrate.html" "site/build/$opt/hydrate_fields.wasm" "site/build/$opt/hydrate_fields.html"; do
+	for f in web.bin apps "site/build/$opt/hydrate.wasm" "site/build/$opt/hydrate.html" "site/build/$opt/hydrate_fields.wasm" "site/build/$opt/hydrate_fields.html" "site/build/$opt/hydrate_repair.wasm" "site/build/$opt/hydrate_repair.html" "site/build/$opt/hydrate_await.wasm" "site/build/$opt/hydrate_await.html"; do
 		[ -s "$prebuilt/$f" ] || { echo "spec-web: the build in .tmp/spec-web-build has no $f: zig build spec-web-build" >&2; exit 1; }
 	done
 }
@@ -376,7 +382,7 @@ if [ $build = 0 ]; then
 	done
 	# The served specs, on the same runner, with the base URL as an argument only (the
 	# environment's points nowhere): each spec's lines against its golden.
-	[ ${#served[@]} = 0 ] || JOY_E2E_URL=http://127.0.0.1:9 timeout 120 "$runner" --base "$JOY_E2E_URL" "${served[@]}" >"$work/out/served" 2>"$work/out/served.err"
+	[ ${#served[@]} = 0 ] || JOY_E2E_URL=http://127.0.0.1:9 timeout 300 "$runner" --base "$JOY_E2E_URL" "${served[@]}" >"$work/out/served" 2>"$work/out/served.err"
 	rc=$?
 	[ $rc -le 1 ] || { cat "$work/out/served.err" "$work/out/served" >&2; echo "spec-web: the web runner did not run the served specs (exit $rc)" >&2; exit 1; }
 	for s in "${served[@]}"; do
@@ -388,6 +394,12 @@ if [ $build = 0 ]; then
 			bad=1
 		fi
 	done
+	# The boot hold is test-only (BOINK_SPECS 6.18): the release flavor's files are the same bytes
+	# without it (scripts/hold-check.sh).
+	if [ -z "$serve" ] && [ $apps = 0 ] && [ $only_mutants = 0 ] && ! scripts/hold-check.sh; then
+		echo "spec-web: the release flavor has the boot hold in it (scripts/hold-check.sh)" >&2
+		bad=1
+	fi
 	# The counts of the checkpoints (BOINK_SPECS 17.5): the react lines of the specs this run ran
 	# against their records. Not with --serve-dir, whose apps are another build's (the records hold
 	# the check host's counts), nor with --mutants (it runs only the counter spec).
@@ -549,6 +561,17 @@ EOF
 		mutant 'the header step ignores the value' tests/spec/web.roc '} else if got == value {' '} else if Bool.True {' examples/hydrate/specs/hydrate_header.scm header
 		mutant 'the hydration step ignores node identity' tests/spec/web.roc "if (now.length !== kept.length) return now.length + ' elements under #app, ' + kept.length + ' server nodes'; const k = now.findIndex((n, i) => n !== kept[i]);" 'const k = -1;' examples/hydrate/specs/hydrate_moved.scm identity
 		mutant 'the body step ignores lacks' tests/spec/web.roc 'if (body.contains(text)) Err("the body has ${Emit.quote(text)}") else Ok(st)' 'Ok(st)' examples/hydrate/specs/hydrate_lacks.scm lacks
+		# JF3 (BOINK_SPECS 6.18): the runner lines of the boot hold, on examples/hydrate_repair/specs:
+		# `release-boot` that does not release (the page has no app), `page-script` that runs
+		# nothing (the foreign elements stay), `expect-repairs` and `expect-log` that pass whatever
+		# the page printed (each failing spec kept for its golden then passes), and the open that
+		# waits for the mount of a held page (it never comes).
+		hr=examples/hydrate_repair/specs
+		mutant 'release-boot releases nothing' tests/spec/web.roc '"window.testHold ? testHold.release() :' '"window.testHold ? '"'"'ok'"'"' :' $hr/hydr_clean.scm release-none
+		mutant 'page-script runs nothing' tests/spec/web.roc "(window.pageScripts)'; f(); return 'ok'" "(window.pageScripts)'; return 'ok'" $hr/hydr_foreign_element.scm page-script-none
+		mutant 'expect-repairs ignores the count' tests/spec/web.roc 'if (got == n) Ok(st) else if (got == "none")' 'if (Bool.True) Ok(st) else if (got == "none")' $hr/hydr_check_repairs.scm repairs-any
+		mutant 'expect-log ignores the text' tests/spec/web.roc 'testHold.lines.includes(${js_str(text)})' 'true' $hr/hydr_check_log.scm log-any
+		mutant 'the open waits for the mount of a held page' tests/spec/web.roc '(window.app?.stats || window.testHold?.held)' 'window.app?.stats' $hr/hydr_clean.scm open-held
 		# SP5j (BOINK_SPECS 6.14), on examples/stopwatch/specs: the init script that seeds nothing
 		# (reload's first lap is missing), the reload that does not load the page again (the watch
 		# still ticks), the init script that seeds again at the reload (the app's new lap is gone),
@@ -870,7 +893,50 @@ EOF
 	served_mutant 'L1: no match selects the first option' $e/select_each.scm expect-value $rt '      let k = -1;' '      let k = 0;'
 	served_mutant 'L2: a refused pick not shown' $e/select_each.scm expect-value $rt $'      picks.add(f);\n      syncSelects();' ''
 	served_mutant 'SSR1: the textarea default value not written' $e/edits_a4_refused_textarea.scm expect-law $rt '              if (n.defaultValue !== s) n.defaultValue = s;' ''
-	served_mutant 'SSR4: the textarea server text not adopted' examples/hydrate_fields/specs/hydrate_fields.scm expect-hydrated $rt "c !== null && nameOf(cur) !== 'textarea'" 'c !== null'
+	# SSR4 since JF3: the server text that goes is a repair, which a matching page has none of.
+	served_mutant 'SSR4: the textarea server text not adopted' examples/hydrate_repair/specs/hydr_clean.scm host $rt "if (nameOf(cur) !== 'textarea') while (c)" 'while (c)'
+	# JF3, HY1, RD1b: hydration's rules in runtime.js (docs/BOINK_CONSOLIDATE.md), one mutant each,
+	# on examples/hydrate_repair/specs. M2 a foreign node stays; M1/M3 the static id is no key;
+	# M5 the root is never rebuilt; M7 no repair line; M9 the markers not read, without their
+	# stack, and an error at a broken one; A1 the static attributes not written; A2 no sweep; J0
+	# dirtiness against the empty value (as after the sweep); J1 the user's state not kept through
+	# the first update; J2 nothing delivered, and `change` to the focused field; J5 every radio
+	# delivered; J6 the repaired regions ignored; J7 the reverse order.
+	hr=examples/hydrate_repair/specs
+	served_mutant 'M2: a foreign node stays' $hr/hydr_foreign_element.scm expect-absent $rt $'    repair(hy, 0, n);\n    removeNode(n);' '    repair(hy, 0, n);'
+	served_mutant 'M3: the static id is no key of the match' $hr/hydr_other_id.scm host $rt "(!hasAttr(tn, 'id') || getAttr(n, 'id') === getAttr(tn, 'id'))" 'true'
+	served_mutant 'M5: the root is never rebuilt' $hr/hydr_root.scm host $rt '      ok = hy.elements > 0;' '      ok = true;'
+	served_mutant 'M7: no repair line' $hr/hydr_extra_row.scm host $rt 'if (check) globalThis.boinkRepair?.(kind, n, root);' 'if (false) globalThis.boinkRepair?.(kind, n, root);'
+	served_mutant 'M9: the markers not read' $hr/hydr_clean.scm expect-hydrated $rt 'if (MARKED[k[j + 1]]) kinds.set(' 'if (false) kinds.set('
+	served_mutant 'M9: the markers without their stack' $hr/hydr_marker_nested.scm expect-same-node $rt "        if (d[0] !== '/') depth++;" ''
+	served_mutant 'M9: an await region not marked' examples/hydrate_await/specs/hydr_await_shift.scm host $rt "4: 'each', 5: 'each', 17: 'await' };" "4: 'each', 5: 'each' };"
+	served_mutant 'M9: a broken marker is an error' $hr/hydr_marker_broken.scm host $rt '    // A missing, broken or unpaired marker: the region is made again (M9), and J6 holds in it.' "    throw new Error('broken marker');"
+	served_mutant 'A1: the static attributes not written' $hr/hydr_attr_view.scm expect-attr $rt '          if (getAttr(el, a.name) !== a.value) a.name' '          if (false) a.name'
+	served_mutant 'A2: no sweep' $hr/hydr_attr_extra.scm expect-no-attr $rt 'if (!given.has(a.name) && swept(a.name, nameOf(el))) dropAttr(el, a.name);' ';'
+	served_mutant 'J0: dirty against the empty value' $hr/hydr_clean_swept.scm expect-text $rt "f.type !== 'file' && f.value !== f.defaultValue;" "f.type !== 'file' && f.value !== '';"
+	served_mutant 'J1: the state not kept through the first update' $hr/hydr_dirty_text.scm expect-value $rt '    if (mode === ADOPTED) restoreHeld();' ''
+	served_mutant 'J2: nothing delivered' $hr/hydr_dirty_text.scm expect-text $rt '  if (held && !life.dead) deliverHeld();' ''
+	served_mutant 'J2: change to the focused field' $hr/hydr_dirty_text_focused.scm expect-text $rt " && !(type === 'change' && text && focused)" ''
+	served_mutant 'J5: every radio delivered' $hr/hydr_dirty_radio.scm expect-text $rt "      if (f.type === 'radio' && !f.checked) continue;" ''
+	served_mutant 'J6: the repaired regions ignored' $hr/hydr_dirty_shifted.scm expect-text $rt '        if (regions.some((g) => g.repaired)) reset(f);' '        if (false) reset(f);'
+	served_mutant 'J7: the reverse order' $hr/hydr_dirty_two.scm expect-text $rt '    for (const { f, focused } of kept) {' '    for (const { f, focused } of kept.reverse()) {'
+	# The boot hold put in runtime.js (the release flavor): scripts/hold-check.sh fails on it.
+	if [ $build = 0 ] && pick; then
+		mkdir -p "$work/hold-mutant"
+		python3 -I - "$rt" "$work/hold-mutant/runtime.js" <<-'PY' || exit 1
+			import sys
+			src, dst = sys.argv[1:]
+			old = "  const bytes = typeof wasm === 'string'"
+			s = open(src).read()
+			assert s.count(old) == 1, "the mutant does not apply (" + src + " changed): " + old
+			open(dst, "w").write(s.replace(old, "  await window.boinkHold;\n" + old))
+		PY
+		if scripts/hold-check.sh "$work/hold-mutant/runtime.js" 2>/dev/null; then
+			echo "spec-web: the mutant (the boot hold in runtime.js) was not killed" >&2
+			exit 1
+		fi
+		echo "spec-web: mutant (the boot hold in runtime.js) killed: scripts/hold-check.sh"
+	fi
 	# A host call's reply that writes nothing (JF1 once shadowed `answer` with its write-back, so
 	# every task reply failed): search.scm's hits never come.
 	served_mutant 'a host call reply writes nothing' examples/search/specs/search.scm until $rt "  function answer(out, status, text = '', num = 0, body = new Uint8Array()) {" "  function answer(out, status, text = '', num = 0, body = new Uint8Array()) {
@@ -901,11 +967,12 @@ if [ $build = 1 ]; then
 		{ "$@" >"$work/out/$name.build" 2>&1 && : >"$work/out/$name.ok"; } &
 		running=$((running + 1))
 	}
-	names=(runner hydrate hydrate_fields)
+	names=(runner hydrate hydrate_fields hydrate_repair hydrate_await)
 	one runner web_build tests/spec "$work/web"
-	# The served apps with their static render: examples/hydrate, and examples/hydrate_fields (the
-	# server render of a textarea and a select, JF1).
-	for a in hydrate hydrate_fields; do
+	# The served apps with their static render: examples/hydrate, examples/hydrate_fields (the
+	# server render of a textarea and a select, JF1), examples/hydrate_repair and
+	# examples/hydrate_await (JF3).
+	for a in hydrate hydrate_fields hydrate_repair hydrate_await; do
 		one $a sh -c 'scripts/roc-build-app.sh "$1" "$2" "examples/$4/app.roc" "$3/$4.wasm" && node scripts/prerender.mjs "$3/$4.wasm" "$3/$4.html"' $a "$roc" "$opt" "$site/build/$opt" $a
 	done
 	for i in "${!build_srcs[@]}"; do

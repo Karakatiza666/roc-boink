@@ -1,0 +1,11 @@
+test "hydration: an element with another static id is rebuilt"
+ok 1 mark-node css "#model" "model"
+ok 2 host "page-script" "otherId"
+ok 3 host "release-boot"
+ok 4 expect-absent css "#logx"
+ok 5 expect-count css "#log" 1
+ok 6 expect-same-node css "#model" "model"
+ok 7 host "expect-repairs" "1"
+ok 8 host "expect-log" "boink: hydration repaired rebuilt p at #app>0>14"
+ok 9 expect-law
+passed 9 of 9

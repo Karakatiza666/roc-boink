@@ -8,7 +8,7 @@
  		view : View(Model)
  	}
  	exposes [Task, WebSocket]
-@@ -152,10 +153,10 @@
+@@ -158,10 +159,10 @@
  # as the check host calls them; the release flavors (build.zig) leave them out, so a
  # release wasm does not change.
  keep_save_for_host : Box(Model) -> Try(Str, Str)
