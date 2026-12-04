@@ -24,6 +24,7 @@
 //!   zig build spec-blitz, spec-dvui    the specs on the Blitz and DVUI spec drivers (scripts/spec-driver.sh)
 //!   zig build spec-blitz-1 to -3    spec-blitz's specs in three parts, one CI step each
 //!   zig build spec-blitz-mutants-1, -2    the Blitz spec driver's mutants, in two parts
+//!   zig build spec-dvui-1 to -3, spec-dvui-mutants    spec-dvui in four parts, one CI step each
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //!   zig build strip-js-test  the comment stripper of the release runtime.js (scripts/strip-js-comments.mjs); part of test
@@ -1102,6 +1103,21 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
     run.addFileArg(host_obj.getEmittedBin());
     run.has_side_effects = true;
     b.step("spec-dvui", "Run the specs on the DVUI spec driver (engine only) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+    // In parts, one CI step each: spec-dvui-1 to -3 the specs of every third app (`--no-mutant
+    // 1/3` to `3/3`), spec-dvui-mutants the mutants. In one job the step ran past the 600 s cap
+    // on nightly-2026-11-30-67e986d (RN1: 123 specs at --opt speed and dev).
+    for ([_][]const u8{ "1", "2", "3" }) |part| {
+        const r = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
+        r.addFileArg(host_obj.getEmittedBin());
+        r.addArgs(&.{ "--no-mutant", b.fmt("{s}/3", .{part}) });
+        r.has_side_effects = true;
+        b.step(b.fmt("spec-dvui-{s}", .{part}), b.fmt("Run part {s} of the specs on the DVUI spec driver (scripts/spec-driver.sh dvui --no-mutant {s}/3)", .{ part, part })).dependOn(&r.step);
+    }
+    const mutants = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
+    mutants.addFileArg(host_obj.getEmittedBin());
+    mutants.addArg("--mutants");
+    mutants.has_side_effects = true;
+    b.step("spec-dvui-mutants", "Run the DVUI spec driver's mutants (scripts/spec-driver.sh dvui --mutants): each must fail its spec").dependOn(&mutants.step);
 }
 
 /// `spec-dvui-walk` (docs/BOINK_SPECS.md 6.4, SP3c): the walk spec host (`main_walk_spec.zig`:

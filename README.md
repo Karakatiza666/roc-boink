@@ -114,6 +114,8 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | ci step `browser-env` (`tests/browser-env/run.sh`; 138 to 243 s, four Roc builds) | 996 MiB to 1.0 GiB | medium |
 | `zig build dvui-check` | 395 MiB | medium |
 | `zig build spec-dvui` | 1.3 GiB | medium |
+| `zig build spec-dvui-1`, `spec-dvui-3` (the specs of every third app; 145 and 128 s on nightly-2026-11-30-67e986d) | 486 and 494 MiB | medium |
+| `zig build spec-dvui-mutants` (5 mutants; 140 s) | 352 MiB | medium |
 | `zig build dvui-tpl` | 1.3 GiB | medium |
 | `zig build macos-engine-test` | 265 MiB | medium |
 | ci step `grammar` (`editors/tree-sitter-boink/test/run.sh`; under a second) | 26 MiB | medium |

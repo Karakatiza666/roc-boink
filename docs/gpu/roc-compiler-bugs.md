@@ -650,7 +650,10 @@ from 32 s to 11 s and todomvc from 46 s to 33 s, but is not in.
 
 ## 11. Static data panic "an image's type holds a function": a recursive tag union value nested directly in a function-holding constant
 
-**Upstream:** https://github.com/roc-lang/roc/issues/13687
+**Upstream:** https://github.com/roc-lang/roc/issues/13687; a comment adds that the same shape is also a silent miscompile at
+`--opt=size` and `--opt=dev` under Boxy:
+https://github.com/roc-lang/roc/issues/13687#issuecomment-7413060773. The repo's
+`--specialize=yes` (route B, `scripts/roc-env.sh`) avoids the miscompile as well as the panic.
 
 **Compilers:** first bad `nightly-2026-11-27-f79ae91`, also `nightly-2026-11-30-67e986d`; not on
 `nightly-2026-11-26-890d6c8` or `nightly-2026-11-15-f25da45`. Only `--opt=size` and
@@ -681,7 +684,8 @@ nightlies build this small repro (as #13611 reports for its small app). `--opt=s
 
 ## 13. Boxy panic "an edge's 0 literal arguments do not cover its callee's 1 literal requirements": an unannotated record-of-closures constant read in an unannotated view
 
-**Upstream:** https://github.com/roc-lang/roc/issues/13688
+**Upstream:** https://github.com/roc-lang/roc/issues/13688, with a comment:
+https://github.com/roc-lang/roc/issues/13688#issuecomment-7413061447
 
 **Compilers:** first bad `nightly-2026-11-27-f79ae91`, also 67e986d (the pin); not on 890d6c8 or
 f25da45. ReleaseFast: SIGSEGV (exit 139) at `--opt=size` and `--opt=dev` (in a larger app, fault
