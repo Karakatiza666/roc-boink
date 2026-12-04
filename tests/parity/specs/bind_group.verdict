@@ -1,0 +1,29 @@
+test "bind:group on radios and checkboxes"
+ok 1 expect-law
+ok 2 expect-checked css "#drink-milk" true
+ok 3 expect-checked css "#drink-tea" false
+ok 4 expect-checked css "#drink-juice" false
+ok 5 expect-text css "#drink-model" "milk"
+ok 6 click css "#drink-tea"
+ok 7 expect-checked css "#drink-tea" true
+ok 8 expect-checked css "#drink-milk" false
+ok 9 expect-text css "#drink-model" "tea"
+ok 10 click css "#drink-juice"
+ok 11 expect-checked css "#drink-juice" true
+ok 12 expect-checked css "#drink-tea" false
+ok 13 expect-text css "#drink-model" "juice"
+ok 14 expect-law
+ok 15 click css "#pick-tea"
+ok 16 expect-checked css "#drink-tea" true
+ok 17 expect-checked css "#drink-juice" false
+ok 18 expect-law
+ok 19 expect-checked css "#extra-ice" true
+ok 20 expect-checked css "#extra-salt" false
+ok 21 click css "#extra-salt"
+ok 22 expect-checked css "#extra-salt" true
+ok 23 expect-text css "#extras-model" "ice,salt"
+ok 24 click css "#extra-ice"
+ok 25 expect-checked css "#extra-ice" false
+ok 26 expect-text css "#extras-model" "salt"
+ok 27 expect-law
+passed 27 of 27

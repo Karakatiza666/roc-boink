@@ -1,12 +1,12 @@
 <script lang="roc">
 import core.Ctx
 
-Model : { fruit : Str, fruits : List(Str), size : Str, locked : Bool }
+Model : { fruit : Str, fruits : List(Str), size : Str, locked : Bool, drink : Str, juice : Str, extras : List(Str) }
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { fruit: "kiwi", fruits: ["apple", "kiwi", "plum"], size: "m", locked: Bool.False }
+init! = |_flags, _ctx| { fruit: "kiwi", fruits: ["apple", "kiwi", "plum"], size: "m", locked: Bool.False, drink: "milk", juice: "juice", extras: ["ice"] }
 </script>
 
 <main>
@@ -32,4 +32,12 @@ init! = |_flags, _ctx| { fruit: "kiwi", fruits: ["apple", "kiwi", "plum"], size:
 	<p id="size-model">{size}</p>
 	<button id="pick-l" onclick={|_| size = "l"}>large</button>
 	<button id="pick-none" onclick={|_| size = "xl"}>none</button>
+	<input id="drink-tea" type="radio" name="drink" value="tea" bind:group={drink} />
+	<input id="drink-milk" type="radio" name="drink" value="milk" bind:group={drink} />
+	<input id="drink-juice" type="radio" name="drink" value={juice} bind:group={drink} />
+	<p id="drink-model">{drink}</p>
+	<button id="pick-tea" onclick={|_| drink = "tea"}>tea</button>
+	<input id="extra-salt" type="checkbox" value="salt" bind:group={extras} />
+	<input id="extra-ice" type="checkbox" value="ice" bind:group={extras} />
+	<p id="extras-model">{Str.join_with(extras, ",")}</p>
 </main>

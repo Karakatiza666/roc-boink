@@ -11,7 +11,8 @@ import Forms
 
 # JF1: a `<select bind:value>` over `{#each}` options (tests/parity/specs/select_each.scm, web
 # only: Blitz has no select, DF1) and a radio group written with today's forms, a `checked`
-# hole and a `change` handler on each radio (radio_checked.scm, web and Blitz).
+# hole and a `change` handler on each radio (radio_checked.scm, web and Blitz), and `bind:group`
+# on a radio group and a checkbox group (bind_group.scm, web and Blitz; DF4).
 Model : Forms.Model
 
 init! : Str, Ctx(Model) => Model
