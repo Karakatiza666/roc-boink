@@ -382,6 +382,44 @@ pub const Nesting = struct {
     direct: bool = false,
 };
 
+/// KT5: the WAI-ARIA 1.2 roles, states and properties, for boink's ARIA warnings (aria.zig,
+/// docs/BOINK_SCHEMA.md 24.4).
+pub const Aria = struct {
+    /// The global states and properties: valid on every role.
+    globals: []const []const u8 = &.{},
+    /// Names that are known and not checked against a role (ARIA 1.3 drafts: `aria-description`).
+    unchecked: []const []const u8 = &.{},
+    /// The id references (`aria-labelledby`): each word is an `id` of the document.
+    refs: []const []const u8 = &.{},
+    /// The abstract roles: for the specification only.
+    abstract: []const []const u8 = &.{},
+    /// The prefixes of the roles of other modules (DPUB `doc-`, Graphics `graphics-`): not checked.
+    modules: []const []const u8 = &.{},
+    roles: []const AriaRole = &.{},
+
+    pub fn role(x: *const Aria, name: []const u8) ?*const AriaRole {
+        for (x.roles) |*r| if (eql(r.name, name)) return r;
+        return null;
+    }
+    pub fn isModule(x: *const Aria, name: []const u8) bool {
+        for (x.modules) |m| if (std.mem.startsWith(u8, name, m)) return true;
+        return false;
+    }
+    /// `name` is a state or property: a global, an unchecked one or one of a role.
+    pub fn known(x: *const Aria, name: []const u8) bool {
+        if (has(x.globals, name) or has(x.unchecked, name) or has(x.refs, name)) return true;
+        for (x.roles) |r| if (has(r.attrs, name)) return true;
+        return false;
+    }
+};
+/// A concrete role: its own and inherited states and properties besides the global ones,
+/// and the ones it prohibits.
+pub const AriaRole = struct {
+    name: []const u8,
+    attrs: []const []const u8 = &.{},
+    prohibited: []const []const u8 = &.{},
+};
+
 pub const Schema = struct {
     /// The target name (`--target=<name>`).
     name: []const u8,
@@ -453,6 +491,8 @@ pub const Schema = struct {
     script_urls: enum { keep, refuse } = .keep,
     /// MW1: the content model of the HTML parser; null: no content warnings. The frontend's own.
     content: ?Content = null,
+    /// KT5: the WAI-ARIA tables; null: no ARIA warnings. The frontend's own.
+    aria: ?Aria = null,
 
     /// The reason of the MODIFIER error for the handler modifier `word`.
     pub fn handlerModDoc(s: *const Schema, word: []const u8) []const u8 {
@@ -655,6 +695,7 @@ pub fn resolve(comptime s: Schema) Schema {
         // The lowering is the platform's: a schema that others include does not set it.
         if (f.lowering != .ops) @compileError("boink schema `" ++ inc ++ "`: `lowering` is for a frontend; an included schema cannot set it");
         if (!f.awaits) @compileError("boink schema `" ++ inc ++ "`: `awaits` is for a frontend; an included schema cannot set it");
+        if (f.aria != null) @compileError("boink schema `" ++ inc ++ "`: `aria` is for a frontend; an included schema cannot set it");
         if (f.content != null) @compileError("boink schema `" ++ inc ++ "`: `content` is for a frontend; an included schema cannot set it");
         if (f.script_urls != .keep) @compileError("boink schema `" ++ inc ++ "`: `script_urls` is for a frontend; an included schema cannot set it");
         if (f.hole_free.len > 0) @compileError("boink schema `" ++ inc ++ "`: `hole_free` is for a frontend; an included schema cannot set it");

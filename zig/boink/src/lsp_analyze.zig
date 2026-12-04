@@ -23,6 +23,7 @@ const schemam = @import("schema.zig");
 const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
 const contentm = @import("content.zig");
+const ariam = @import("aria.zig");
 const tw = @import("typewalk.zig");
 
 pub const Position = struct { line: u32, character: u32 };
@@ -179,6 +180,13 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
     });
     // MW1: nestings that the browser's HTML parser changes (content.zig), warnings.
     for (try contentm.check(a, req.schema, req.text, file, .{ .ctx = &an, .read = Analyzer.componentFor })) |x| try out.append(a, .{
+        .range = rangeOf(req.text, x.start, x.end),
+        .severity = 2,
+        .code = x.title,
+        .message = x.message,
+    });
+    // KT5: roles, states and properties, id references (aria.zig), warnings.
+    for (try ariam.check(a, req.schema, req.text, file, .{ .ctx = &an, .read = Analyzer.componentFor })) |x| try out.append(a, .{
         .range = rangeOf(req.text, x.start, x.end),
         .severity = 2,
         .code = x.title,

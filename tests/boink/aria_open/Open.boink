@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { id : Str }
+</script>
+
+<main>
+	<div id={id}>a dynamic id: the template is open</div>
+	<button aria-controls="menu">open</button>
+	<p aria-describedby="later">its references are not checked</p>
+</main>

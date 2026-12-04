@@ -1,0 +1,21 @@
+── ○ UNKNOWN ROLE ── Bad.boink:6:13
+
+6 | 	<div role="buton">x</div>
+    	           ^
+
+`role="buton"`: `buton` is not a WAI-ARIA 1.2 role, so assistive technology ignores it. Did you mean `button`?
+
+── ○ UNKNOWN ROLE ── Bad.boink:7:20
+
+7 | 	<div role="switch chekbox">fallback list</div>
+    	                  ^
+
+`role="switch chekbox"`: `chekbox` is not a WAI-ARIA 1.2 role, so assistive technology ignores it. Did you mean `checkbox`?
+
+── ○ UNKNOWN ROLE ── Bad.boink:8:13
+
+8 | 	<div role="widget">abstract</div>
+    	           ^
+
+`role="widget"`: `widget` is an abstract WAI-ARIA role, for the specification only, so assistive technology ignores it. Use one of its concrete roles.
+

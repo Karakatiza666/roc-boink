@@ -1,0 +1,28 @@
+── ○ ARIA ATTRIBUTE ── Bad.boink:6:9
+
+6 | 	<input aria-lable="Name" />
+    	       ^
+
+`aria-lable` is not a WAI-ARIA 1.2 state or property, so assistive technology ignores it. Did you mean `aria-label`?
+
+── ○ ARIA ATTRIBUTE ── Bad.boink:7:21
+
+7 | 	<div role="button" aria-checked="true" aria-pressed="false">toggle</div>
+    	                   ^
+
+`aria-checked` on `role="button"`: the role `button` does not support it, so assistive technology ignores it. The states and properties of `button`, besides the global ones, are `aria-disabled`, `aria-expanded`, `aria-haspopup` and `aria-pressed`.
+
+── ○ ARIA ATTRIBUTE ── Bad.boink:9:23
+
+9 | 	<span role="generic" aria-label="x">prohibited</span>
+    	                     ^
+
+`aria-label` on `role="generic"`: WAI-ARIA 1.2 prohibits it on the role `generic`, so assistive technology ignores it. Give the text in the content, or use a role that takes a name.
+
+── ○ ARIA ATTRIBUTE ── Bad.boink:10:18
+
+10 | 	<div role="img" aria-expanded={open}>a hole value: the name still counts</div>
+     	                ^
+
+`aria-expanded` on `role="img"`: the role `img` does not support it, so assistive technology ignores it. `img` has only the global ones.
+

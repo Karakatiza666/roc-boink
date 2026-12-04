@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { label : Str, open : Bool, id : Str }
+</script>
+
+<main>
+	<div role="buton">x</div>
+	<div role="switch chekbox">fallback list</div>
+	<div role="widget">abstract</div>
+	<section role="doc-chapter">another module: not checked</section>
+	<div role={label}>a hole: not checked</div>
+</main>

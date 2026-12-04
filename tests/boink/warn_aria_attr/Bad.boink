@@ -1,0 +1,12 @@
+<script lang="roc">
+Model : { label : Str, open : Bool, id : Str }
+</script>
+
+<main>
+	<input aria-lable="Name" />
+	<div role="button" aria-checked="true" aria-pressed="false">toggle</div>
+	<div role="heading" aria-level="2" aria-hidden="false" aria-grabbed="false" aria-dropeffect="none">globals and deprecated globals</div>
+	<span role="generic" aria-label="x">prohibited</span>
+	<div role="img" aria-expanded={open}>a hole value: the name still counts</div>
+	<div aria-checked="true">no role: only the name is checked</div>
+</main>

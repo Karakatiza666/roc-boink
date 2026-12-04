@@ -1,0 +1,12 @@
+<script lang="roc">
+Model : { label : Str, open : Bool, id : Str }
+</script>
+
+<main>
+	<h2 id="title">Title</h2>
+	<p id="help">Help</p>
+	<section aria-labelledby="title">ok</section>
+	<input aria-describedby="help hlep" />
+	<button aria-controls="menu">open</button>
+	<div aria-labelledby={id}>a hole: not checked</div>
+</main>

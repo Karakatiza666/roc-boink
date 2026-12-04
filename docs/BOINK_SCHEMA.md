@@ -1503,3 +1503,16 @@ The rule has one source: boink imports `hostlib/urls.zig` (std only) as the modu
 | `renamed` | list of `{ from, to }` | `image` to `img`: FOLDED NAME |
 
 The check is `content.zig` `check`; main.zig runs it after `checkFocus` (warnings, `d.warn`), and lsp_analyze.zig `diagnoseUses` at the same point (severity 2), in the same order, so `messages.txt` holds for both.
+
+### 24.4 `aria` (KT5)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `globals` | list of names | the global states and properties of WAI-ARIA 1.2, valid on every role (with the deprecated `aria-dropeffect` and `aria-grabbed`) |
+| `unchecked` | list of names | known names that no role check covers (ARIA 1.3 drafts: `aria-description`) |
+| `refs` | list of names | the id references: each word of a static value is checked against the template's ids |
+| `abstract` | list of roles | the abstract roles: UNKNOWN ROLE |
+| `modules` | list of prefixes | roles of other modules (`doc-`, `graphics-`), not checked |
+| `roles` | list of `{ name, attrs, prohibited }` | each concrete role: its own and inherited states and properties besides the globals, and the ones it prohibits |
+
+The check is `aria.zig` `check`; main.zig runs it after the content check (24.3), and lsp_analyze.zig at the same point.

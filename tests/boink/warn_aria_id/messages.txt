@@ -1,0 +1,14 @@
+── ○ ARIA ID ── Bad.boink:9:32
+
+9 | 	<input aria-describedby="help hlep" />
+    	                              ^
+
+`aria-describedby="help hlep"`: no element has `id="hlep"` in this template, its blocks, snippets and components, so the reference names nothing. The ids are `#title` and `#help`.
+
+── ○ ARIA ID ── Bad.boink:10:25
+
+10 | 	<button aria-controls="menu">open</button>
+     	                       ^
+
+`aria-controls="menu"`: no element has `id="menu"` in this template, its blocks, snippets and components, so the reference names nothing. The ids are `#title` and `#help`.
+
