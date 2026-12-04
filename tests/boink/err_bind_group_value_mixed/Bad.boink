@@ -1,0 +1,9 @@
+<script lang="roc">
+# The `value` of a `bind:group` input is static text or one hole, not text with holes
+# (docs/BOINK_SCHEMA.md 16.9).
+Model : { size : Str, s : Str }
+</script>
+
+<main>
+	<input type="radio" value="a {s}" bind:group={size} />
+</main>

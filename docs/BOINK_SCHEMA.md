@@ -666,6 +666,94 @@ Each ran `zig build boink-test` (the last one `boink-lsp-test`) in a 16 GB scope
 | gen: a pattern does not mark `boink_flag` as used | golden `check_map` (the report differs) |
 | lsp: no one-item-per-name rule for `bind:` | lsp: the lists come from the schema (D2) |
 
+### 16.9 General fields of a bind row
+
+A row of the `bind` table can have a condition on the element, write another attribute, read an attribute of the element, or refuse a name. These fields are general: gen has no bind name and no code for one bind. `bind:group` is an example of them.
+
+| Field | Default | Meaning | Comptime check |
+|---|---|---|---|
+| `Bind.when` | `.{}` (no condition) | `.{ .attr = "type", .text = "radio" }`: the element must have the static attribute `attr` with the decoded text `text` | `attr` and `text` are both set or both empty |
+| `Bind.prop` | `""` (the `name`) | the attribute that the hole writes | with a `tag` in a closed schema, `prop` (or `name`) is an attribute of the tag |
+| `Bind.attr` | `""` | the attribute of the element that `value` and `decode` read as `{attr}` | `{attr}` in `value` or `decode` needs `attr` |
+| `Bind.refuse` | `""` | not a binding: the error text (title `BIND`) for this name on this element | a refuse row has no `hole`, `value`, `event`, `decode`, `attr` or `prop` |
+| `Bind.hole`, `Bind.event` | `0`, `""` | as before; the defaults make a refuse row short | a row that does not refuse has both |
+| `Bind.decode` | `""` (the event text) | also takes `{value}`, the path (the handler reads its old value), and `{attr}` | none new |
+
+`{attr}` is one of these:
+
+| `attr` on the element | `{attr}` | Error (title `BIND`, at the `bind:` name) |
+|---|---|---|
+| static text, `value="s"` | the decoded text as a Roc `Str` literal; `value=""` is the empty `Str` | none |
+| one hole, `value={e}` | the expression `e` | none |
+| missing, or no text (`value`) | | ``bind:group` needs `value` on this `<input type="radio">`: static text (`value="s"`) or one hole (`value={x}`).`` |
+| text with holes, `value="a {x}"` | | ``bind:group`: `value` is static text or one hole, not text with holes.`` |
+
+Static text stays a static attribute of the element. A hole that a row reads is not a DOM attribute: boink does not write it to the element. The names in `e` are checked in the scope of the element, so `value={ctx}` is the same error as `<p title={ctx}>`. Item names, props and constants mean the same in the hole and in the handler.
+
+The lookup has the element's static attributes. The order:
+
+| Rank | Row |
+|---|---|
+| 1 | a row for the tag with a `when` that matches |
+| 2 | a row for the tag |
+| 3 | a row for any element with a `when` that matches |
+| 4 | the row for any element |
+
+A refuse row takes part in the lookup. Two rows with the same `name`, `tag` and `when` are a comptime error.
+
+The source map. The hole and the handler splice the pattern: each `{value}` and `{attr}` piece is copied with its place in the `.boink` file, and the handler's reads of template names in a piece map to that place too. So `roc check` reports a type error in `e`, in the static text or in the path at the `.boink` column, in the hole and in the handler (golden `check_map`: a `List(U64)` path with `value="rice"`).
+
+The HTML rows of `bind:group`:
+
+```zig
+.{ .name = "group", .tag = "input", .when = .{ .attr = "type", .text = "radio" }, .hole = 13, .prop = "checked", .attr = "value",
+   .value = "boink_flag({value} == {attr})", .event = "change", .decode = "{attr}" },
+.{ .name = "group", .tag = "input", .when = .{ .attr = "type", .text = "checkbox" }, .hole = 13, .prop = "checked", .attr = "value",
+   .value = "boink_flag({value}.contains({attr}))", .event = "change",
+   .decode = "{value}.drop_if(|boink_x| boink_x == {attr}).concat(if {ev} == \"true\" [{attr}] else [])" },
+.{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "radio" }, .refuse = "..." },
+.{ .name = "checked", .tag = "input", .when = .{ .attr = "type", .text = "radio" }, .refuse = "..." },
+```
+
+| Source | Hole (kind 13, `checked`) | Handler (`change`, pure) |
+|---|---|---|
+| `<input type="radio" value="s" bind:group={size} />` | `boink_flag(size == "s")` | `size = "s"`. The decode does not read the event text: a radio sends `change` only when it becomes checked |
+| `<input type="radio" value={Size.M} bind:group={shape} />` | `boink_flag(shape == Size.M)` | `shape = Size.M` |
+| `<input type="checkbox" value="rice" bind:group={fillings} />` | `boink_flag(fillings.contains("rice"))` | `fillings = fillings.drop_if(\|boink_x\| boink_x == "rice").concat(if boink_bound == "true" ["rice"] else [])` |
+| `<input type="checkbox" value={t.id} bind:group={picked} />` in `{#each toppings as t (t.id)}` | `boink_flag(picked.contains(t.id))` | the same form with `t.id`; the handler reads the item as any item handler does |
+| `bind:group={o.extras}`, `o` an item | `boink_flag(o.extras.contains("salt"))` | an item update, as for `bind:checked` |
+
+The model types: a radio group binds a path of any type with `is_eq` (a `Str` for static text, a tag union for `value={Size.M}`). A checkbox group binds a `List(T)`, with `T` that has `is_eq`. A check removes each equal item and appends the value, so the list keeps the order of the checks; an uncheck removes each equal item. boink has no type check for these: `roc check` types the hole and the decode at the `.boink` column. A `List(U64)` path with `value="rice"` is a type mismatch at `"rice"`.
+
+The DOM `value`: `value={expr}` is not written to the DOM `value` attribute. So a native form submit or `FormData` sends no value for it, even when `expr` is a `Str`. Use a static `value="..."` when the form is posted natively.
+
+The other names on a radio:
+
+| Source | Result |
+|---|---|
+| `bind:value` on `<input type="radio">` | refuse row: ``bind:value` on `<input type="radio">`: a radio picks one value of a group. Write `bind:group={p}` and a `value` on each radio of the group.`` |
+| `bind:checked` on `<input type="radio">` | refuse row: ``bind:checked` on `<input type="radio">`: a radio that becomes unchecked sends no event, so the path goes stale. Write `bind:group={p}` and a `value` on each radio of the group.`` |
+| `bind:value` or `bind:checked` on `<input type="checkbox">` | the row for any element, as before |
+
+No row found: one general message. It names the `when` of the rows for this tag, else the names that the element has:
+
+| Case | Message (title `BIND`) |
+|---|---|
+| `<input bind:group>`, no static `type` | ``bind:group` is on `<input type="radio">` and `<input type="checkbox">`: this `<input>` has no static `type`.`` |
+| `<input type="text" bind:group>` | ``bind:group` is on `<input type="radio">` and `<input type="checkbox">`, not on `type="text"`.`` |
+| `<select bind:group={s}>` | ``bind:group`: version 1 has `bind:value` and `bind:checked`. `bind:group` is on `<input type="radio">` and `<input type="checkbox">`.`` |
+
+The dvui and macos schemas have one refuse row `group` for any element. Its text names the controls of the target:
+
+| Target | The text names |
+|---|---|
+| dvui | `<radio_group bind:selected={p}>`, `<select bind:selected={p}>`, `<checkbox bind:checked={p}>` |
+| macos | `<segmented bind:value={p}>`, `<dropdown bind:value={p}>`, `<checkbox bind:checked={p}>` |
+
+Components. The table describes primitives: a hole kind and a host event. A component binds by its place (`state={path}`, a `Scope` with `get` and `over`), so it declares no rows. `bind:group` inside a component works as in a root template: the path is a field of its `Model`, and `value={label}` can read a prop. Its handler is pure. `bind:group` on a component tag is the error `COMPONENT`. A component that wraps a group takes `state={choice}` and puts `bind:group={choice}` on its own radios.
+
+The language server gives one `bind:group` completion item and no item for a refuse row. Goldens: `tests/boink/bind_group/` (its `app.roc` passes `roc check`), `err_bind_group_*`, `err_target_bind_group`, `check_map`.
+
 ## 17. Targets and the DVUI schema (T6, 2026-11-26)
 
 Step T6 of docs/TEMPLATE_TARGETS.md: target selection (decision D6) and the DVUI schema `packages/dvui/boink.zon`, from the "T6 schema needs" table of `experiments/boink-targets/dvui-counter/RESULTS.md` section 4. Typed encoders (A+) and allowed words are T7. Target selection in the language server is T9; the server can call the same functions (17.1).

@@ -1,0 +1,7 @@
+── ● BIND ── Bind.boink:9:13
+
+9 | 		<checkbox bind:group={size}>s</checkbox>
+    		          ^
+
+`bind:group`: the dvui target has no radio or checkbox inputs with a `value`. For one choice of several, use `<radio_group bind:selected={p}>` or `<select bind:selected={p}>`; for each flag, `<checkbox bind:checked={p}>`.
+

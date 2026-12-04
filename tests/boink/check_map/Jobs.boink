@@ -3,16 +3,17 @@ import core.Ctx
 
 Job : { id : U64, title : Str, done : Bool }
 
-Model : { jobs : List(Job) }
+Model : { jobs : List(Job), picked : List(U64) }
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { jobs: [{ id: 1, title: "a", done: Bool.False }] }
+init! = |_flags, _ctx| { jobs: [{ id: 1, title: "a", done: Bool.False }], picked: [] }
 </script>
 
 <ul>
 	{#each jobs as job (job.id)}
 		<li>{job.id + "x"}<input type="checkbox" bind:checked={job.title} /></li>
 	{/each}
+	<li><input type="checkbox" value="rice" bind:group={picked} /></li>
 </ul>

@@ -1,0 +1,7 @@
+── ● BIND ── Bad.boink:7:32
+
+7 | 	<input type="radio" value="s" bind:checked={on} />
+    	                              ^
+
+`bind:checked` on `<input type="radio">`: a radio that becomes unchecked sends no event, so the path goes stale. Write `bind:group={p}` and a `value` on each radio of the group.
+

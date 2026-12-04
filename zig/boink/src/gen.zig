@@ -392,6 +392,18 @@ const Buf = struct {
             p = nl + 1;
         }
     }
+    /// Copy `c.buf[start..end]`: mapped when `c` is source text, and with the runs of `c`
+    /// that it covers when `c` is spliced text (`Gen.spliceBuf`).
+    fn code(b: *Buf, a: Allocator, c: Code, start: u32, end: u32) !void {
+        if (c.runs.len == 0) return b.copy(a, c.buf, start, end, c.mapped);
+        const base: u32 = @intCast(b.text.items.len);
+        for (c.runs) |r| {
+            const lo = @max(start, r.at);
+            const hi = @min(end, r.at + r.len);
+            if (lo < hi) try b.runs.append(a, .{ .at = base + (lo - start), .src = r.src + (lo - r.at), .len = hi - lo });
+        }
+        try b.text.appendSlice(a, c.buf[start..end]);
+    }
     fn buf(b: *Buf, a: Allocator, o: Buf) !void {
         const base: u32 = @intCast(b.text.items.len);
         for (o.runs.items) |r| try b.runs.append(a, .{ .at = r.at + base, .src = r.src, .len = r.len });
@@ -439,15 +451,27 @@ const Out = struct {
 
 // ---- statements of a handler (4.5) ----
 
-/// A piece of Roc text: in the file (`mapped`) or made by boink (`bind:`).
+/// A piece of Roc text: in the file (`mapped`) or made by boink (`bind:`). Text that boink
+/// made can hold pieces of the file: `runs` maps them (`Gen.spliceBuf`).
 const Code = struct {
     buf: []const u8,
     start: u32,
     end: u32,
     toks: []const lex.Tok,
     mapped: bool,
+    runs: []const Run = &.{},
     fn text(c: Code) []const u8 {
         return c.buf[c.start..c.end];
+    }
+    /// The position in the file of `c.buf[at]`, or null when boink made it.
+    fn srcAt(c: Code, at: u32) ?u32 {
+        if (c.mapped) return at;
+        for (c.runs) |r| if (at >= r.at and at < r.at + r.len) return r.src + (at - r.at);
+        return null;
+    }
+    /// The tokens `toks` of `c` (a slice of `c.toks`) as a `Code` of the same text.
+    fn sub(c: Code, toks: []const lex.Tok) Code {
+        return .{ .buf = c.buf, .start = toks[0].start, .end = toks[toks.len - 1].end, .toks = toks, .mapped = c.mapped, .runs = c.runs };
     }
 };
 
@@ -1276,6 +1300,41 @@ pub const Gen = struct {
         return .{ .buf = text, .start = 0, .end = @intCast(text.len), .toks = toks, .mapped = false };
     }
 
+    /// A placeholder of a schema pattern (`{value}`, `{attr}`, `{ev}`, `{arg}`) and what it
+    /// stands for: a `Code` (copied with its map) or plain text.
+    const Piece = struct { key: []const u8, code: ?Code = null, text: []const u8 = "" };
+
+    /// The schema pattern `pat` with each placeholder of `parts` replaced: a `Code` piece is
+    /// copied with its map, so `roc check` reports an error in it at its place in the file.
+    /// The generated helpers that `pat` names (`boink_str`, `boink_flag`) are emitted.
+    fn spliceBuf(g: *Gen, pat: []const u8, parts: []const Piece) !Buf {
+        if (std.mem.indexOf(u8, pat, "boink_str(") != null) g.used_str = true;
+        if (std.mem.indexOf(u8, pat, "boink_flag(") != null) g.used_flag = true;
+        var b: Buf = .{};
+        var i: usize = 0;
+        var last: usize = 0;
+        while (std.mem.indexOfScalarPos(u8, pat, i, '{')) |k| {
+            i = k + 1;
+            const p = for (parts) |p| {
+                if (pat.len - k >= p.key.len + 2 and pat[k + 1 + p.key.len] == '}' and std.mem.eql(u8, pat[k + 1 .. k + 1 + p.key.len], p.key)) break p;
+            } else continue;
+            try b.s(g.a, pat[last..k]);
+            if (p.code) |c| try b.code(g.a, c, c.start, c.end) else try b.s(g.a, p.text);
+            i = k + p.key.len + 2;
+            last = i;
+        }
+        try b.s(g.a, pat[last..]);
+        return b;
+    }
+
+    /// `spliceBuf` as a `Code`: its `runs` map the pieces of the file in it.
+    fn spliceCode(g: *Gen, pat: []const u8, parts: []const Piece) !Code {
+        const b = try g.spliceBuf(pat, parts);
+        var c = try g.synth(b.text.items);
+        c.runs = b.runs.items;
+        return c;
+    }
+
     fn usePos(c: Code, u: lex.Use, fallback: u32) u32 {
         return if (c.mapped) u.start else fallback;
     }
@@ -1609,15 +1668,20 @@ pub const Gen = struct {
         };
     }
 
-    /// The body of a handler attribute (`on...` or `bind:`) on the element `tag`.
-    fn handlerBody(g: *Gen, at: *const parse.Attr, tag: []const u8) E!Body {
+    /// The body of a handler attribute (`on...` or `bind:`) on the element `el`.
+    fn handlerBody(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!Body {
         if (g.attrKind(at.*) == .bind) {
             const e = at.value.expr;
-            // `checkHandlerValue` has found the entry: `p = decode(boink_bound)`.
-            const b = g.opts.schema.bindOf(tag, at.arg.text(g.src)).?;
-            const rhs_text = if (b.decode.len == 0) bind_event else try std.mem.replaceOwned(u8, g.a, b.decode, "{ev}", bind_event);
+            // `p = decode`: in `decode`, `{ev}` is the event text, `{value}` the path (a read of
+            // its old value) and `{attr}` the entry's attribute, each mapped (`spliceCode`).
+            const u = try g.bindUse(at, el);
+            const b = u.b;
+            const rhs = try g.spliceCode(if (b.decode.len == 0) "{ev}" else b.decode, &.{
+                .{ .key = "ev", .text = bind_event },
+                .{ .key = "value", .code = g.exprCode(e) },
+                .{ .key = "attr", .code = u.attr },
+            });
             const t = try g.target(g.src, e.toks, true, e.span.start);
-            const rhs = try g.synth(rhs_text);
             const leaves = try g.a.alloc(Leaf, 1);
             leaves[0] = .{ .kind = .{ .write = .{ .target = t, .rhs = rhs } }, .pos = e.span.start };
             const runs = try g.a.alloc(BodyRun, 1);
@@ -1628,32 +1692,126 @@ pub const Gen = struct {
         return g.classify(g.src, e.toks, true, e.span.start, e.span.end);
     }
 
-    fn checkHandlerValue(g: *Gen, at: *const parse.Attr, tag: []const u8) E!void {
+    fn checkHandlerValue(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!void {
         const bind = g.attrKind(at.*) == .bind;
         if (at.value != .expr) return g.fail(at.name.start, "HANDLER", "`{s}` needs statements in braces: `{s}={{{s}...}}`.", .{ at.name.text(g.src), at.name.text(g.src), if (bind) "" else "|_| " });
         if (!bind and at.param == null) return g.noParam(at);
-        if (g.attrKind(at.*) == .bind and g.opts.schema.bindOf(tag, at.arg.text(g.src)) == null) {
-            // The names this element has: the entries for any element and for the tag.
-            var names: std.ArrayList([]const u8) = .empty;
-            for (g.opts.schema.bind) |b| if (b.tag.len == 0 or std.mem.eql(u8, b.tag, tag)) {
-                for (names.items) |n| {
-                    if (std.mem.eql(u8, n, b.name)) break;
-                } else try names.append(g.a, b.name);
-            };
-            if (names.items.len == 0) {
-                // No entry for this element (a schema with entries per element, as DVUI's):
-                // name the elements that have this one.
-                const arg = at.arg.text(g.src);
-                var tags: std.ArrayList([]const u8) = .empty;
-                for (g.opts.schema.bind) |b| if (std.mem.eql(u8, b.name, arg)) try tags.append(g.a, b.tag);
-                const where = if (tags.items.len == 0)
-                    try g.print("The {s} target has no `{s}:{s}`.", .{ g.opts.schema.name, at.prefix, arg })
-                else
-                    try g.print("`{s}:{s}` is on {s}.", .{ at.prefix, arg, try schemam.listText(g.a, tags.items, "<", ">") });
-                return g.fail(at.name.start, try upper(g.a, at.prefix), "`{s}:{s}`: `<{s}>` has no `{s}:` entry in the {s} target. {s}", .{ at.prefix, arg, tag, at.prefix, g.opts.schema.name, where });
+        if (bind) _ = try g.bindUse(at, el);
+    }
+
+    /// A `bind:` attribute on its element: the schema entry, and the code of the entry's
+    /// `attr` (`{attr}`): a `Str` literal of its static text, or its hole (`hole`).
+    const BindUse = struct { b: *const schemam.Bind, attr: ?Code = null, hole: bool = false };
+
+    /// The plain attributes of `el` with static text, decoded: what a `when` matches.
+    fn statics(g: *Gen, el: *const parse.Element) ![]const schemam.Match {
+        var out: std.ArrayList(schemam.Match) = .empty;
+        for (el.attrs) |x| if (x.form == .plain) switch (x.value) {
+            .text => |t| try out.append(g.a, .{ .attr = x.name.text(g.src), .text = try decode(g.a, t.text(g.src)) }),
+            .none => try out.append(g.a, .{ .attr = x.name.text(g.src) }),
+            else => {},
+        };
+        return out.items;
+    }
+
+    /// The entry of the `bind:` attribute `at` on `el` (docs/BOINK_SCHEMA.md 16), by the tag
+    /// and the static attributes. Errors (title `BIND`, at the name): no entry, a `refuse`
+    /// entry, and the entry's `attr` missing or text with holes. The names of a hole `attr`
+    /// are checked here, in the scope of the element: the handler, which also reads them,
+    /// binds `ctx`.
+    fn bindUse(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!BindUse {
+        const tag = el.tag.text(g.src);
+        const title = try upper(g.a, at.prefix);
+        const what = try g.print("{s}:{s}", .{ at.prefix, at.arg.text(g.src) });
+        const st = try g.statics(el);
+        const b = g.opts.schema.bindOf(tag, at.arg.text(g.src), st) orelse return g.noBind(at, tag, st);
+        if (b.refuse.len > 0) return g.fail(at.name.start, title, "{s}", .{b.refuse});
+        if (b.attr.len == 0) return .{ .b = b };
+        for (el.attrs) |*x| {
+            if (x.form != .plain or !std.mem.eql(u8, x.name.text(g.src), b.attr)) continue;
+            switch (x.value) {
+                .text => |t| return .{ .b = b, .attr = try g.literal(t) },
+                .expr => |e| {
+                    try g.checkBoinkNames(g.src, e.toks);
+                    const c = g.exprCode(e);
+                    for (try g.uses(c)) |u| try g.checkUnbound(u.name, u.start, c.buf, c.toks, false);
+                    return .{ .b = b, .attr = c, .hole = true };
+                },
+                .mixed => return g.fail(at.name.start, title, "`{s}`: `{s}` is static text or one hole, not text with holes.", .{ what, b.attr }),
+                .none => break,
             }
-            return g.fail(at.name.start, try upper(g.a, at.prefix), "`{s}:{s}`: version 1 has {s}.", .{ at.prefix, at.arg.text(g.src), try schemam.listText(g.a, names.items, try g.print("{s}:", .{at.prefix}), "") });
         }
+        return g.fail(at.name.start, title, "`{s}` needs `{s}` on this `<{s}>`: static text (`{s}=\"s\"`) or one hole (`{s}={{x}}`).", .{ what, b.attr, try g.whenText(tag, b.when), b.attr, b.attr });
+    }
+
+    /// The static text `t` of an attribute as a Roc `Str` literal, mapped to the quoted text.
+    fn literal(g: *Gen, t: parse.Span) !Code {
+        var c = try g.synth(try g.strLit(try decode(g.a, t.text(g.src))));
+        const quoted = t.start > 0 and t.end < g.src.len and (g.src[t.start - 1] == '"' or g.src[t.start - 1] == '\'');
+        const from = if (quoted) t.start - 1 else t.start;
+        const len = if (quoted) t.end + 1 - from else t.end - t.start;
+        const runs = try g.a.alloc(Run, 1);
+        runs[0] = .{ .at = 0, .src = from, .len = @min(len, c.end) };
+        c.runs = runs;
+        return c;
+    }
+
+    /// `tag` with the static attribute of `when`: `tag attr="text"`.
+    fn whenText(g: *Gen, tag: []const u8, when: schemam.Match) ![]const u8 {
+        return if (when.attr.len == 0) tag else g.print("{s} {s}=\"{s}\"", .{ tag, when.attr, when.text });
+    }
+
+    /// The attribute `name` of `el` is the hole `attr` of a `bind:` entry on `el`: the entry
+    /// reads it, so it is not a hole of the element.
+    fn bindReads(g: *Gen, el: *const parse.Element, name: []const u8) !bool {
+        for (el.attrs) |x| if (g.attrKind(x) == .bind) {
+            const b = g.opts.schema.bindOf(el.tag.text(g.src), x.arg.text(g.src), try g.statics(el)) orelse continue;
+            if (b.refuse.len == 0 and std.mem.eql(u8, b.attr, name)) return true;
+        };
+        return false;
+    }
+
+    /// No entry for `bind:name` on `tag`, whose static attributes are `st`.
+    fn noBind(g: *Gen, at: *const parse.Attr, tag: []const u8, st: []const schemam.Match) E {
+        const sc = g.opts.schema;
+        const arg = at.arg.text(g.src);
+        const title = try upper(g.a, at.prefix);
+        // The name is on this tag with some static attribute only (a `when`).
+        var whens: std.ArrayList([]const u8) = .empty;
+        var when_attr: []const u8 = "";
+        for (sc.bind) |b| if (b.refuse.len == 0 and b.when.attr.len > 0 and std.mem.eql(u8, b.name, arg) and std.mem.eql(u8, b.tag, tag)) {
+            try whens.append(g.a, try g.whenText(tag, b.when));
+            when_attr = b.when.attr;
+        };
+        if (whens.items.len > 0) {
+            const on = try schemam.listText(g.a, whens.items, "<", ">");
+            for (st) |x| if (std.mem.eql(u8, x.attr, when_attr))
+                return g.fail(at.name.start, title, "`{s}:{s}` is on {s}, not on `{s}=\"{s}\"`.", .{ at.prefix, arg, on, x.attr, x.text });
+            return g.fail(at.name.start, title, "`{s}:{s}` is on {s}: this `<{s}>` has no static `{s}`.", .{ at.prefix, arg, on, tag, when_attr });
+        }
+        // The elements that have this name.
+        var tags: std.ArrayList([]const u8) = .empty;
+        for (sc.bind) |b| if (b.refuse.len == 0 and std.mem.eql(u8, b.name, arg)) try tags.append(g.a, try g.whenText(b.tag, b.when));
+        // The names this element has.
+        var names: std.ArrayList([]const u8) = .empty;
+        for (sc.bind) |b| if (b.tag.len == 0 or std.mem.eql(u8, b.tag, tag)) {
+            const r = sc.bindOf(tag, b.name, st) orelse continue;
+            if (r.refuse.len > 0) continue;
+            for (names.items) |n| {
+                if (std.mem.eql(u8, n, b.name)) break;
+            } else try names.append(g.a, b.name);
+        };
+        if (names.items.len == 0) {
+            // No entry for this element (a schema with entries per element, as DVUI's):
+            // name the elements that have this one.
+            const where = if (tags.items.len == 0)
+                try g.print("The {s} target has no `{s}:{s}`.", .{ sc.name, at.prefix, arg })
+            else
+                try g.print("`{s}:{s}` is on {s}.", .{ at.prefix, arg, try schemam.listText(g.a, tags.items, "<", ">") });
+            return g.fail(at.name.start, title, "`{s}:{s}`: `<{s}>` has no `{s}:` entry in the {s} target. {s}", .{ at.prefix, arg, tag, at.prefix, sc.name, where });
+        }
+        const elsewhere = if (tags.items.len == 0) "" else try g.print(" `{s}:{s}` is on {s}.", .{ at.prefix, arg, try schemam.listText(g.a, tags.items, "<", ">") });
+        return g.fail(at.name.start, title, "`{s}:{s}`: version 1 has {s}.{s}", .{ at.prefix, arg, try schemam.listText(g.a, names.items, try g.print("{s}:", .{at.prefix}), ""), elsewhere });
     }
 
     /// A handler with no `|name|` before its statements (4.5): the message, at the attribute,
@@ -2219,7 +2377,7 @@ pub const Gen = struct {
                 for (el.attrs) |*at| {
                     switch (g.attrKind(at.*)) {
                         .on, .bind => {
-                            try g.checkHandlerValue(at, el.tag.text(g.src));
+                            try g.checkHandlerValue(at, el);
                             if (g.attrKind(at.*) == .bind) {
                                 const be = at.value.expr;
                                 if (try g.asPath(g.src, be.toks)) |pp| try g.partWrite(try g.place(pp.root, pp.path), be.span.start, try g.print("`{s}`", .{at.name.text(g.src)}));
@@ -2228,7 +2386,7 @@ pub const Gen = struct {
                             const before = g.scope.items.len;
                             try g.pushParam(at, "", true);
                             try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
-                            const body = try g.handlerBody(at, el.tag.text(g.src));
+                            const body = try g.handlerBody(at, el);
                             if (g.needsCtx(&body)) {
                                 if (g.component) return g.fail(at.value.expr.span.start, "COMPONENT", "A handler with a `Ctx` (an effect, or `ctx`) in a component: not yet, the handlers of a component are pure for now.", .{});
                             }
@@ -2776,12 +2934,12 @@ pub const Gen = struct {
                 arg = full.items;
             },
         }
-        try g.checkHandlerValue(at, tag);
+        try g.checkHandlerValue(at, el);
         // The op's kind: `task` for `<boink:effect>`.
         const kind = sub.kind;
         // The event the host gives the handler: the argument (a port name, a window event), else the kind.
         const event = if (sub.event == .arg) arg.? else kind;
-        const h = try g.handler(at, tag, event, sub.value);
+        const h = try g.handler(at, el, event, sub.value);
         if (sub.task) {
             if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<{s}>` starts the task: `on={{|_| ctx.at(paths).run!(|io, w| ...)}}`.", .{tag});
             // The writer tokens of its `ctx.at` tasks lead the argument (X2b): `>/hits name key`.
@@ -4258,15 +4416,15 @@ pub const Gen = struct {
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             const k = g.resolve(u.name) orelse continue;
             const rep = try g.readOf(u.name, k, hoist, h);
-            try b.copy(g.a, c.buf, last, u.start, c.mapped);
+            try b.code(g.a, c, last, u.start);
             // A record pun `{ zz: 1, q }` names the field too: `{ zz: 1, q: <read> }` (PN1).
             if (isPun(c, u.start)) try b.f(g.a, "{s}: ", .{u.name});
             // The read maps to the name it stands for.
-            if (c.mapped) try b.runs.append(g.a, .{ .at = @intCast(b.text.items.len), .src = u.start, .len = @intCast(@min(rep.len, u.name.len)) });
+            if (c.srcAt(u.start)) |at| try b.runs.append(g.a, .{ .at = @intCast(b.text.items.len), .src = at, .len = @intCast(@min(rep.len, u.name.len)) });
             try b.s(g.a, rep);
             last = u.start + @as(u32, @intCast(u.name.len));
         }
-        try b.copy(g.a, c.buf, last, c.end, c.mapped);
+        try b.code(g.a, c, last, c.end);
         return b;
     }
 
@@ -4966,7 +5124,7 @@ pub const Gen = struct {
             if (!inList(&shape_ops, buf[t[2].start..t[2].end])) return .{ .mode = 0, .word = "full" };
             if (lex.matching(t, 3) != t.len - 1) return .{ .mode = 0, .word = "full" };
             if (t.len > 5) {
-                const args = codeOf(buf, t[4 .. t.len - 1], wr.rhs.mapped);
+                const args = wr.rhs.sub(t[4 .. t.len - 1]);
                 if (try g.usesName(args, wr.target.root)) return .{ .mode = 0, .word = "full" };
             }
         }
@@ -4976,13 +5134,13 @@ pub const Gen = struct {
     /// `sub`: the handler of a subscription (its op has no labels; no edit reports).
     /// `value`: a subscription's `event` expression (schema `Sub.value`), or null for an
     /// element's handler.
-    fn handler(g: *Gen, at: *const parse.Attr, tag: []const u8, event: []const u8, value: ?[]const u8) E!HRef {
+    fn handler(g: *Gen, at: *const parse.Attr, el: *const parse.Element, event: []const u8, value: ?[]const u8) E!HRef {
         const sub = value != null;
         const before = g.scope.items.len;
         try g.pushParam(at, value orelse "", false);
         try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
-        const body = try g.handlerBody(at, tag);
+        const body = try g.handlerBody(at, el);
         const deps = try g.writeSet(body.leaves);
         // Its `ctx.at` tasks: their writers and the tokens of the writer list (X2).
         const ats = try g.atSites(&body);
@@ -5097,7 +5255,7 @@ pub const Gen = struct {
         while (i < end) {
             const comma = lex.findTop(toks[0..end], i, .comma) orelse end;
             if (comma == i) return null;
-            try args.append(g.a, codeOf(buf, toks[i..comma], w.rhs.mapped));
+            try args.append(g.a, w.rhs.sub(toks[i..comma]));
             i = comma + 1;
         }
         if (args.items.len != op.arity()) return null;
@@ -5658,20 +5816,24 @@ pub const Gen = struct {
             switch (g.attrKind(at.*)) {
                 .on => {
                     if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "HANDLER", "`on={{|e| ...}}` is the handler of a subscription (`<boink:port>`, ...): on an element, name the event (`onclick`).", .{});
-                    try g.checkHandlerValue(at, tag);
-                    const h = try g.handler(at, tag, at.arg.text(g.src), null);
+                    try g.checkHandlerValue(at, el);
+                    const h = try g.handler(at, el, at.arg.text(g.src), null);
                     try g.oneWriterList(out.items, h, at.name.start);
                     try out.append(g.a, .{ .on = h });
                 },
                 .bind => {
-                    try g.checkHandlerValue(at, tag);
+                    try g.checkHandlerValue(at, el);
                     const e = at.value.expr;
                     const what = try g.print("{s}:{s}", .{ at.prefix, at.arg.text(g.src) });
-                    const b = sc.bindOf(tag, at.arg.text(g.src)).?;
+                    const u = try g.bindUse(at, el);
+                    const b = u.b;
                     const c = g.exprCode(e);
-                    const h = try g.textHole(e.span.start, what, &.{c}, try g.pattern(b.value, "", c));
-                    try out.append(g.a, .{ .hole = .{ .kind = b.hole, .name = b.name, .idx = h } });
-                    const bh = try g.handler(at, tag, b.event, null);
+                    // The hole reads the path and a hole `attr`; `{attr}` is mapped (`spliceBuf`).
+                    const codes = [2]Code{ c, u.attr orelse c };
+                    const more = [1]Piece{.{ .key = "attr", .code = u.attr }};
+                    const h = try g.textHole(e.span.start, what, codes[0..if (u.hole) 2 else 1], try g.pattern(b.value, "", c, more[0..if (u.attr != null) 1 else 0]));
+                    try out.append(g.a, .{ .hole = .{ .kind = b.hole, .name = b.propName(), .idx = h } });
+                    const bh = try g.handler(at, el, b.event, null);
                     try g.oneWriterList(out.items, bh, at.name.start);
                     try out.append(g.a, .{ .on = bh });
                 },
@@ -5685,7 +5847,7 @@ pub const Gen = struct {
                     }
                     const e = try g.holeExpr(d, at);
                     const c = g.exprCode(e);
-                    const h = try g.textHole(e.span.start, name, &.{c}, try g.pattern(d.value, at.arg.text(g.src), c));
+                    const h = try g.textHole(e.span.start, name, &.{c}, try g.pattern(d.value, at.arg.text(g.src), c, &.{}));
                     try out.append(g.a, .{ .hole = .{ .kind = d.hole, .name = hname, .idx = h } });
                 },
                 .static => {
@@ -5707,6 +5869,8 @@ pub const Gen = struct {
                         .none => try out.append(g.a, .{ .static = .{ .name = name, .lit = "\"\"" } }),
                         .text => |t| try out.append(g.a, .{ .static = .{ .name = name, .lit = try g.strLit(try decode(g.a, t.text(g.src))) } }),
                         .expr => |e| {
+                            // A `bind:` entry reads it as `{attr}` (16.9): not a DOM attribute.
+                            if (try g.bindReads(el, name)) continue;
                             var kind: u8 = sc.holes.attr;
                             var w: []const u8 = "boink_str";
                             if (sc.isLive(tag, name)) {
@@ -5718,7 +5882,7 @@ pub const Gen = struct {
                                 // A+ (T7): the entry's encoder, `Style.size_wire(e)`, with `e` mapped.
                                 if (t.module.len > 0) try g.addImport(try g.print("import {s}", .{t.module}));
                                 const c = g.exprCode(e);
-                                const h = try g.textHole(e.span.start, name, &.{c}, try g.pattern(t.value, "", c));
+                                const h = try g.textHole(e.span.start, name, &.{c}, try g.pattern(t.value, "", c, &.{}));
                                 try out.append(g.a, .{ .hole = .{ .kind = kind, .name = name, .idx = h } });
                                 continue;
                             }
@@ -5785,19 +5949,14 @@ pub const Gen = struct {
         return true;
     }
 
-    /// A schema pattern as Roc: `{value}` is the copy of `c` (mapped), `{arg}` is `arg`. The
-    /// generated helpers it names (`boink_str`, `boink_flag`) are emitted.
-    fn pattern(g: *Gen, pat: []const u8, arg: []const u8, c: Code) !Buf {
-        if (g.cur_part != null and std.mem.eql(u8, pat, "boink_str({value})")) return g.partStr(c);
-        const with_arg = try std.mem.replaceOwned(u8, g.a, pat, "{arg}", arg);
-        const k = std.mem.indexOf(u8, with_arg, "{value}").?;
-        if (std.mem.indexOf(u8, with_arg, "boink_str(") != null) g.used_str = true;
-        if (std.mem.indexOf(u8, with_arg, "boink_flag(") != null) g.used_flag = true;
-        var b: Buf = .{};
-        try b.s(g.a, with_arg[0..k]);
-        try b.copy(g.a, c.buf, c.start, c.end, c.mapped);
-        try b.s(g.a, with_arg[k + "{value}".len ..]);
-        return b;
+    /// A schema pattern as Roc (`spliceBuf`): `{value}` is the copy of `c` (mapped), `{arg}` is
+    /// `arg`, and `more` the other placeholders.
+    fn pattern(g: *Gen, pat: []const u8, arg: []const u8, c: Code, more: []const Piece) !Buf {
+        if (g.cur_part != null and more.len == 0 and std.mem.eql(u8, pat, "boink_str({value})")) return g.partStr(c);
+        var parts: std.ArrayList(Piece) = .empty;
+        try parts.appendSlice(g.a, &.{ .{ .key = "value", .code = c }, .{ .key = "arg", .text = arg } });
+        try parts.appendSlice(g.a, more);
+        return g.spliceBuf(pat, parts.items);
     }
 
     /// One hole for the attribute `name` of `el`: the parts of its `join` hole directives
@@ -5828,7 +5987,7 @@ pub const Gen = struct {
                 kind = x.hole;
                 const c = g.exprCode(e);
                 try codes.append(g.a, c);
-                try r.buf(g.a, try g.pattern(x.value, at.arg.text(g.src), c));
+                try r.buf(g.a, try g.pattern(x.value, at.arg.text(g.src), c, &.{}));
             } else switch (at.value) {
                 .none => try r.s(g.a, "\"\""),
                 .text => |t| {
@@ -8589,6 +8748,106 @@ test "bind and hole entries (16): the table by tag, the decode, the hole value, 
     try std.testing.expectError(error.Reported, compile(a, s4, .{ .file = "M.boink", .module = "M" }, &d4));
     try std.testing.expectEqualStrings("CLASS", d4.items.items[0].title);
     try std.testing.expectEqualStrings("`class:on` needs an expression in braces: `class:name={cond}`.", d4.items.items[0].body);
+}
+
+test "bind:group (16.9): the general fields `when`, `prop`, `attr`, `refuse`; `{attr}` static or a hole, mapped" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nSize := [S, M, L].{ is_eq : _ }\n\nTopping : { id : U64 }\n\nOrder : { id : U64, size : Str, extras : List(Str) }\n\nModel : { size : Str, shape : Size, fillings : List(Str), toppings : List(Topping), picked : List(U64), orders : List(Order), on : Bool }\n</script>\n";
+    // 1. The hole (`prop` `checked`) and the handler of each form. A radio's decode does not
+    // read the event text: no `boink_bound` line.
+    const src = head ++ "<main><input type=\"radio\" value=\"s\" bind:group={size} /><input type=\"radio\" value=\"a&amp;b\" bind:group={size} />" ++
+        "<input type=\"radio\" value={Size.M} bind:group={shape} /><input type=\"checkbox\" value=\"rice\" bind:group={fillings} />" ++
+        "{#each toppings as t (t.id)}<input type=\"checkbox\" value={t.id} bind:group={picked} />{/each}" ++
+        "{#each orders as o (o.id)}<li><input type=\"checkbox\" value=\"salt\" bind:group={o.extras} /><input type=\"radio\" value=\"\" bind:group={o.size} /></li>{/each}</main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    for ([_][]const u8{
+        "boink_flag(size == \"s\")",
+        "boink_flag(size == \"a&b\")",
+        "boink_flag(shape == Size.M)",
+        "boink_flag(fillings.contains(\"rice\"))",
+        "boink_flag(picked.contains(t.id))",
+        "Hole(13, \"checked\"",
+        "{ ..$boink_m, size: \"s\" }",
+        "{ ..$boink_m, size: \"a&b\" }",
+        "{ ..$boink_m, shape: Size.M }",
+        "fillings.drop_if(|boink_x| boink_x == \"rice\").concat(if boink_bound == \"true\" [\"rice\"] else [])",
+        // 2. `value={t.id}`: the item, read by env, in the handler of a root field.
+        "picked.drop_if(|boink_x| boink_x == boink_r1.id).concat(if boink_bound == \"true\" [boink_r1.id] else [])",
+        // 3. An item field: the write inside `boink_over_N`.
+        "|o| { ..o, extras: o.extras.drop_if(|boink_x| boink_x == \"salt\").concat(if boink_bound == \"true\" [\"salt\"] else []) })",
+        "|o| { ..o, size: \"\" })",
+    }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, out.roc, "boink_bound = boink_ev"));
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Hole(13, \"group\"") == null);
+    // A static `value` stays a static attribute; a hole `value` is read by the entry only.
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Static(\"value\", \"s\")") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Hole(12, \"value\"") == null and std.mem.indexOf(u8, out.roc, "Hole(11, \"value\"") == null);
+    // 4. The read sets: the hole of `value={t.id}` reads the path and the item.
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "hole  bind:group  reads picked toppings.id\n") != null);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out.explain, "handler  bind:group (change), no list  writes size\n"));
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "handler  bind:group (change), item  writes orders[].extras") != null);
+    // 5. The line map: `Size.M`, `t` and the literal `"rice"` map to their place in the
+    // hole and in the handler (`splice`, `subst`).
+    for ([_]struct { at: []const u8, n: usize }{ .{ .at = "Size.M}", .n = 2 }, .{ .at = "t.id}", .n = 3 }, .{ .at = "\"rice\"", .n = 3 } }) |w| {
+        const pos = std.mem.indexOf(u8, src, w.at).?;
+        const lc = d.loc(@intCast(pos)).lc;
+        const key = try std.fmt.allocPrint(a, " {d} {d} ", .{ lc.line, lc.col });
+        var n: usize = 0;
+        var lines = std.mem.splitScalar(u8, out.map, '\n');
+        while (lines.next()) |l| {
+            if (l.len == 0 or l[0] == '#') continue;
+            const sp = std.mem.indexOfScalar(u8, l, ' ').?;
+            const rest = l[sp..];
+            const sp2 = std.mem.indexOfScalarPos(u8, rest, 1, ' ').?;
+            if (std.mem.startsWith(u8, rest[sp2..], key)) n += 1;
+        }
+        if (n < w.n) {
+            std.debug.print("{s}: {d} map entries at{s}, want {d}:\n{s}\n", .{ w.at, n, key, w.n, out.map });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // 6. In a component: `value` reads a prop; the handler stays pure.
+    const comp = "<script lang=\"roc\" component>\nModel : { pick : Str }\n\nProps : { label : Str }\n</script>\n<p><input type=\"radio\" value={label} bind:group={pick} /></p>";
+    var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
+    const outc = try compile(a, comp, .{ .file = "C.boink", .module = "C" }, &dc);
+    for ([_][]const u8{ "label = (boink_props.label)(boink_m, boink_env, boink_d)\n\t\t\tboink_flag(pick == label)", "boink_r1 = (boink_props.label)($boink_m, boink_env, boink_d)", "{ ..boink_s, pick: boink_r1 }" }) |n| if (std.mem.indexOf(u8, outc.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, outc.roc });
+        return error.TestUnexpectedResult;
+    };
+    // 7. The errors, title `BIND`, each at its place; the refuse rows of each schema.
+    const cases = [_]struct { body: []const u8, text: []const u8, at: []const u8, schema: *const Schema = &schemam.html }{
+        .{ .body = "<input type=\"radio\" value=\"s\" bind:value={size} />", .text = "`bind:value` on `<input type=\"radio\">`: a radio picks one value of a group. Write `bind:group={p}` and a `value` on each radio of the group.", .at = "bind:value" },
+        .{ .body = "<input type=\"radio\" value=\"s\" bind:checked={on} />", .text = "`bind:checked` on `<input type=\"radio\">`: a radio that becomes unchecked sends no event, so the path goes stale.", .at = "bind:checked" },
+        .{ .body = "<input type=\"radio\" bind:group={size} />", .text = "`bind:group` needs `value` on this `<input type=\"radio\">`: static text (`value=\"s\"`) or one hole (`value={x}`).", .at = "bind:group" },
+        .{ .body = "<input type=\"checkbox\" value bind:group={fillings} />", .text = "`bind:group` needs `value` on this `<input type=\"checkbox\">`", .at = "bind:group" },
+        .{ .body = "<input type=\"checkbox\" value=\"a {size}\" bind:group={fillings} />", .text = "`bind:group`: `value` is static text or one hole, not text with holes.", .at = "bind:group" },
+        .{ .body = "<input type=\"radio\" bind:group={size} value={ctx} />", .text = "Nothing is named `ctx` here", .at = "ctx}" },
+        .{ .body = "<input type=\"radio\" bind:group={size} value={boink_bound} />", .text = "`boink_bound`: names starting with `boink_` are for the generated code", .at = "boink_bound}" },
+        .{ .body = "<input value=\"s\" bind:group={size} />", .text = "`bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`: this `<input>` has no static `type`.", .at = "bind:group" },
+        .{ .body = "<input type={size} value=\"s\" bind:group={size} />", .text = "`bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`: this `<input>` has no static `type`.", .at = "bind:group" },
+        .{ .body = "<input type=\"text\" value=\"s\" bind:group={size} />", .text = "`bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`, not on `type=\"text\"`.", .at = "bind:group" },
+        .{ .body = "<select bind:group={size}></select>", .text = "`bind:group`: version 1 has `bind:value` and `bind:checked`. `bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`.", .at = "bind:group" },
+        .{ .body = "<window><checkbox bind:group={size}>s</checkbox></window>", .text = "`bind:group`: the dvui target has no radio or checkbox inputs with a `value`. For one choice of several, use `<radio_group bind:selected={p}>` or `<select bind:selected={p}>`; for each flag, `<checkbox bind:checked={p}>`.", .at = "bind:group", .schema = &schemam.dvui },
+        .{ .body = "<vstack><checkbox bind:group={size} /></vstack>", .text = "`bind:group`: the macos target has no radio inputs. For one choice of several, use `<segmented bind:value={p}>` or `<dropdown bind:value={p}>`; for each flag, `<checkbox bind:checked={p}>`.", .at = "bind:group", .schema = &schemam.macos },
+    };
+    for (cases) |c| {
+        const s3 = if (c.schema == &schemam.html) try std.mem.concat(a, u8, &.{ head, "<main>", c.body, "</main>" }) else try std.mem.concat(a, u8, &.{ head, c.body });
+        var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = s3 };
+        try std.testing.expectError(error.Reported, compile(a, s3, .{ .file = "M.boink", .module = "M", .schema = c.schema }, &d2));
+        const m = d2.items.items[0];
+        if (!std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}: {s}\n", .{ m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, s3, c.at).?, m.pos);
+    }
 }
 
 test "handler parameter (4.5, boink 0.15.0): `|e|` binds the event data, `|_|` binds none, no implicit `event`" {

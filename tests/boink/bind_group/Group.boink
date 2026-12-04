@@ -1,0 +1,51 @@
+<script lang="roc">
+import core.Ctx
+
+# `bind:group` (docs/BOINK_SCHEMA.md 16.9): a radio group on a `Str` field with static values;
+# a radio group on a tag union with `value={Size.M}`; a checkbox group on a `List(Str)` field
+# with static values; a checkbox group on a `List(U64)` field with `value={t.id}` in an
+# `{#each}`; and both on the fields of the items of an `{#each}`.
+Size := [S, M, L].{ is_eq : _ }
+
+Topping : { id : U64, name : Str }
+
+Order : { id : U64, size : Str, extras : List(Str) }
+
+Model : { size : Str, shape : Size, fillings : List(Str), toppings : List(Topping), picked : List(U64), orders : List(Order) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	size: "s",
+	shape: Size.S,
+	fillings: [],
+	toppings: [{ id: 1, name: "salt" }, { id: 2, name: "pepper" }],
+	picked: [],
+	orders: [{ id: 1, size: "m", extras: ["salt"] }],
+}
+</script>
+
+<main>
+	<input id="s" type="radio" name="size" value="s" bind:group={size} />
+	<input id="m" type="radio" name="size" value="m" bind:group={size} />
+	<input id="small" type="radio" name="shape" value={Size.S} bind:group={shape} />
+	<input id="medium" type="radio" name="shape" value={Size.M} bind:group={shape} />
+	<input id="rice" type="checkbox" value="rice" bind:group={fillings} />
+	<input id="beans" type="checkbox" value="beans &amp; more" bind:group={fillings} />
+	<p>{size} {Str.inspect(fillings)} {Str.inspect(picked)}</p>
+	<ul>
+		{#each toppings as t (t.id)}
+			<li><input type="checkbox" value={t.id} bind:group={picked} />{t.name}</li>
+		{/each}
+	</ul>
+	<ul>
+		{#each orders as o (o.id)}
+			<li>
+				<input type="radio" value="s" bind:group={o.size} />
+				<input type="radio" value="" bind:group={o.size} />
+				<input type="checkbox" value="salt" bind:group={o.extras} />
+			</li>
+		{/each}
+	</ul>
+</main>

@@ -134,6 +134,7 @@
         .{ .name = "selected", .tag = "select", .hole = 12, .event = "change", .doc = "two-way: the key of the selected option and a change handler" },
         .{ .name = "selected", .tag = "radio_group", .hole = 12, .event = "change", .doc = "two-way: the key of the selected option and a change handler" },
         .{ .name = "selected", .tag = "tabs", .hole = 12, .event = "change", .doc = "two-way: the key of the selected tab and a change handler" },
+        .{ .name = "group", .refuse = "`bind:group`: the dvui target has no radio or checkbox inputs with a `value`. For one choice of several, use `<radio_group bind:selected={p}>` or `<select bind:selected={p}>`; for each flag, `<checkbox bind:checked={p}>`." },
     },
     // `bind:` is built in (its table is above). `class:` joins with `class` as in HTML (the
     // host's stylesheet hooks). No `style:`: the host has no CSS property holes (kind 14).

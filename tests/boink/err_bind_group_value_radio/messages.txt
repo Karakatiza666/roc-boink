@@ -1,0 +1,7 @@
+── ● BIND ── Bad.boink:7:32
+
+7 | 	<input type="radio" value="s" bind:value={size} />
+    	                              ^
+
+`bind:value` on `<input type="radio">`: a radio picks one value of a group. Write `bind:group={p}` and a `value` on each radio of the group.
+

@@ -844,10 +844,11 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
     // with `place = each_item_root` (D5) only in the start tag of a keyed each item's root.
     const root = itemRootAt(a, an.req, off);
     for (sc.directives) |d| if (d.place != .each_item_root or root) switch (d.form) {
-        // One item per name: a name with entries for some tags (DVUI `slider`) once.
-        .bind => for (sc.bind, 0..) |b, k| {
+        // One item per name: a name with entries for some tags (DVUI `slider`) or a `when` (HTML
+        // `bind:group`) once. A `refuse` entry is not a binding: no item.
+        .bind => for (sc.bind, 0..) |b, k| if (b.refuse.len == 0) {
             for (sc.bind[0..k]) |c| {
-                if (std.mem.eql(u8, c.name, b.name)) break;
+                if (c.refuse.len == 0 and std.mem.eql(u8, c.name, b.name)) break;
             } else try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:{s}", .{ d.prefix, b.name }), .kind = K.keyword, .detail = b.doc });
         },
         .hole => try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:", .{d.prefix}), .kind = K.keyword, .detail = d.doc }),
@@ -1633,7 +1634,7 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
     const src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<main>\n\t<p >x</p>\n\t<boink:beep on={|_| n = n + 1} />\n\t<b\n</main>\n";
     // The html schema: its own directives, then the core ones (D3), then the events.
     const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p ") });
-    const want = [_][]const u8{ "bind:value", "bind:checked", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick" };
+    const want = [_][]const u8{ "bind:value", "bind:checked", "bind:group", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick" };
     // The events are the whole `events` list of the schema (XS1): its first nine above.
     try testing.expectEqual(want.len - 9 + schemam.html.events.len, attrs.len);
     for (want, attrs[0..want.len]) |w, it| try testing.expectEqualStrings(w, it.label);
@@ -1652,8 +1653,9 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
     const other: schemam.Schema = comptime schemam.resolve(.{
         .name = "test",
         .events = &.{"tap"},
-        // `bind:value` twice (any element, and `slider`, section 16): one completion item.
-        .bind = &.{ .{ .name = "value", .hole = 12, .event = "input" }, .{ .name = "value", .tag = "slider", .hole = 12, .event = "change" } },
+        // `bind:value` twice (any element, and `slider`, section 16): one completion item. A
+        // `refuse` entry: no item for `two:group`.
+        .bind = &.{ .{ .name = "value", .hole = 12, .event = "input" }, .{ .name = "value", .tag = "slider", .hole = 12, .event = "change" }, .{ .name = "group", .refuse = "no" } },
         .directives = &.{ .{ .prefix = "two", .form = .bind }, .{ .prefix = "fx", .form = .hole, .hole = 14, .doc = "fx:x={e}" } },
         .subs = &.{.{ .kind = "beep", .order = 1, .arg = "tone", .doc = "a beep" }},
     });

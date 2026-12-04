@@ -11,20 +11,53 @@ const std = @import("std");
 /// `bind:<name>={p}` on an element: a hole and a handler (docs/BOINK_SCHEMA.md 16). `bind:`
 /// is part of the reactivity system (it reads and writes `p`), so its form is built into gen;
 /// the table is schema data. An entry with a `tag` is for that element only and wins over
-/// the entry without a tag (DVUI: `bind:value` on `slider` sends `change` with an F64).
+/// the entry without a tag (DVUI: `bind:value` on `slider` sends `change` with an F64); an
+/// entry with a `when` wins over the same entry without one (16.9).
 pub const Bind = struct {
     name: []const u8,
     /// The element; empty: any element.
     tag: []const u8 = "",
-    hole: u8,
+    /// A static attribute and its decoded text that the element must have (`type="radio"`);
+    /// empty: no condition.
+    when: Match = .{},
+    /// The hole kind; a `refuse` entry has none.
+    hole: u8 = 0,
+    /// The attribute that the hole writes; empty: `name`.
+    prop: []const u8 = "",
+    /// The attribute of the element that `value` and `decode` read as `{attr}`: its static
+    /// text as a Roc `Str` literal, or its one hole as that expression.
+    attr: []const u8 = "",
     /// The hole's Roc expression; `{value}` is the bound path: `boink_str({value})`,
     /// `boink_flag({value})`.
     value: []const u8 = "boink_str({value})",
-    event: []const u8,
+    /// The event of the handler; a `refuse` entry has none.
+    event: []const u8 = "",
     /// What the handler writes to the path: a Roc expression of the event text `{ev}` (as
     /// `Sub.value`): `{ev} == "true"`, `F64.from_str({ev}) ?? 0`. Empty: the text itself.
+    /// `{value}` is the path (a read of its old value), `{attr}` as in `value`.
     decode: []const u8 = "",
+    /// Not a binding: the error text for this name on this element.
+    refuse: []const u8 = "",
     doc: []const u8 = "",
+
+    /// The attribute that the hole writes.
+    pub fn propName(b: *const Bind) []const u8 {
+        return if (b.prop.len > 0) b.prop else b.name;
+    }
+};
+
+/// An attribute with its decoded static text: the `when` of a `Bind`, and the static
+/// attributes of an element that `bindOf` matches it against.
+pub const Match = struct {
+    attr: []const u8 = "",
+    text: []const u8 = "",
+
+    /// `statics` has this attribute with this text; true for the empty `Match`.
+    pub fn in(m: Match, statics: []const Match) bool {
+        if (m.attr.len == 0) return true;
+        for (statics) |x| if (eql(x.attr, m.attr) and eql(x.text, m.text)) return true;
+        return false;
+    }
 };
 
 /// What a directive prefix does. `bind` is the built-in reactive form (a hole and a handler);
@@ -391,14 +424,23 @@ pub const Schema = struct {
         for (s.directives) |*d| if (eql(d.prefix, prefix)) return d;
         return null;
     }
-    /// The `bind:` entry of `name` on `tag`: the entry for the tag, else the one for any element.
-    pub fn bindOf(s: *const Schema, tag: []const u8, name: []const u8) ?*const Bind {
-        var any: ?*const Bind = null;
+    /// The `bind:` entry of `name` on `tag`, whose static attributes are `statics`: an entry
+    /// for the tag with a `when` that matches, else the one for the tag, else one for any
+    /// element with a `when` that matches, else the one for any element. A `refuse` entry
+    /// takes part.
+    pub fn bindOf(s: *const Schema, tag: []const u8, name: []const u8, statics: []const Match) ?*const Bind {
+        var best: ?*const Bind = null;
+        var rank: u8 = 0;
         for (s.bind) |*b| if (eql(b.name, name)) {
-            if (eql(b.tag, tag)) return b;
-            if (b.tag.len == 0) any = b;
+            if (b.tag.len > 0 and !eql(b.tag, tag)) continue;
+            if (!b.when.in(statics)) continue;
+            const r: u8 = 1 + @as(u8, if (b.tag.len > 0) 2 else 0) + @as(u8, if (b.when.attr.len > 0) 1 else 0);
+            if (r > rank) {
+                best = b;
+                rank = r;
+            }
         };
-        return any;
+        return best;
     }
     /// The typed entry of attribute `name` (the arg of a pass prefix: `bg` of `hover:bg`) on
     /// `tag`: the entry for the tag, else the one for any element.
@@ -577,8 +619,17 @@ pub fn resolve(comptime s: Schema) Schema {
         if (x.order == y.order) @compileError("boink schema `" ++ s.name ++ "`: `" ++ x.kind ++ "` and `" ++ y.kind ++ "` have the same order");
     };
     for (r.bind, 0..) |b, i| {
-        for (r.bind[0..i]) |c| if (eql(b.name, c.name) and eql(b.tag, c.tag)) @compileError("boink schema `" ++ s.name ++ "`: two `bind:" ++ b.name ++ "` for `" ++ b.tag ++ "`");
+        const on = b.tag ++ (if (b.when.attr.len > 0) " " ++ b.when.attr ++ "=\"" ++ b.when.text ++ "\"" else "");
+        for (r.bind[0..i]) |c| if (eql(b.name, c.name) and eql(b.tag, c.tag) and eql(b.when.attr, c.when.attr) and eql(b.when.text, c.when.text)) @compileError("boink schema `" ++ s.name ++ "`: two `bind:" ++ b.name ++ "` for `" ++ on ++ "`");
+        if ((b.when.attr.len == 0) != (b.when.text.len == 0)) @compileError("boink schema `" ++ s.name ++ "`: the `when` of `bind:" ++ b.name ++ "` needs both `attr` and `text`");
+        if (b.refuse.len > 0) {
+            if (b.hole != 0 or b.event.len > 0 or b.decode.len > 0 or b.attr.len > 0 or b.prop.len > 0 or !eql(b.value, (Bind{ .name = "" }).value))
+                @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` for `" ++ on ++ "` refuses, so it has no `hole`, `value`, `event`, `decode`, `attr` or `prop`");
+            continue;
+        }
+        if (b.hole == 0 or b.event.len == 0) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` needs a `hole` and an `event`");
         if (std.mem.count(u8, b.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of `bind:" ++ b.name ++ "` needs `{value}` one time");
+        if (b.attr.len == 0 and (std.mem.indexOf(u8, b.value, "{attr}") != null or std.mem.indexOf(u8, b.decode, "{attr}") != null)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` uses `{attr}` and needs `attr`");
     }
     for (r.typed, 0..) |t, i| {
         for (r.typed[0..i]) |x| if (eql(t.name, x.name) and eql(t.tag, x.tag)) @compileError("boink schema `" ++ s.name ++ "`: two typed attributes `" ++ t.name ++ "` for `" ++ t.tag ++ "`");
@@ -606,10 +657,10 @@ pub fn resolve(comptime s: Schema) Schema {
                 if (has(e.attrs, f)) break;
             } else @compileError("boink schema `" ++ s.name ++ "`: the flag `" ++ f ++ "` is not an attribute");
         }
-        for (r.bind) |b| {
-            if (b.tag.len > 0 and !r.isAttr(b.tag, b.name)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` of `" ++ b.tag ++ "` is not an attribute of it");
+        for (r.bind) |b| if (b.refuse.len == 0) {
+            if (b.tag.len > 0 and !r.isAttr(b.tag, b.propName())) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` of `" ++ b.tag ++ "` writes `" ++ b.propName() ++ "`, not an attribute of it");
             if (!has(r.events, b.event)) @compileError("boink schema `" ++ s.name ++ "`: the event `" ++ b.event ++ "` of `bind:" ++ b.name ++ "` is not in `events`");
-        }
+        };
         for (r.void_elements ++ r.raw_text ++ r.raw_content) |t| if (r.element(t) == null) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t ++ "` is not an element");
     }
     if (windowError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
@@ -765,12 +816,28 @@ test "schema: html includes core; the lookups" {
     try std.testing.expectEqualStrings("class", cl.name);
     try std.testing.expectEqualStrings("if ({value}) \"{arg}\" else \"\"", cl.value);
     try std.testing.expect(s.directive("fade") == null and s.directive("xlink") == null);
-    const v = s.bindOf("input", "value").?;
+    const v = s.bindOf("input", "value", &.{}).?;
     try std.testing.expect(v.hole == 12 and eql(v.event, "input") and eql(v.value, "boink_str({value})") and v.decode.len == 0);
-    const c = s.bindOf("input", "checked").?;
+    const c = s.bindOf("input", "checked", &.{}).?;
     try std.testing.expect(c.hole == 13 and eql(c.event, "change") and eql(c.value, "boink_flag({value})"));
     try std.testing.expectEqualStrings("{ev} == \"true\"", c.decode);
-    try std.testing.expect(s.bindOf("input", "group") == null);
+    // `bind:group`: rows with a `when` on the static `type` (16.9); without it, no row.
+    const radio = [_]Match{ .{ .attr = "value", .text = "s" }, .{ .attr = "type", .text = "radio" } };
+    const box = [_]Match{.{ .attr = "type", .text = "checkbox" }};
+    const text = [_]Match{.{ .attr = "type", .text = "text" }};
+    try std.testing.expect(s.bindOf("input", "group", &.{}) == null and s.bindOf("input", "group", &text) == null);
+    try std.testing.expect(s.bindOf("select", "group", &radio) == null);
+    const r = s.bindOf("input", "group", &radio).?;
+    try std.testing.expect(r.hole == 13 and eql(r.propName(), "checked") and eql(r.attr, "value") and eql(r.decode, "{attr}") and r.refuse.len == 0);
+    try std.testing.expectEqualStrings("boink_flag({value} == {attr})", r.value);
+    const k = s.bindOf("input", "group", &box).?;
+    try std.testing.expectEqualStrings("boink_flag({value}.contains({attr}))", k.value);
+    try std.testing.expectEqualStrings("{value}.drop_if(|boink_x| boink_x == {attr}).concat(if {ev} == \"true\" [{attr}] else [])", k.decode);
+    // On a radio, `bind:value` and `bind:checked` are refuse rows; on a checkbox, the rows for
+    // any element.
+    try std.testing.expect(s.bindOf("input", "value", &radio).?.refuse.len > 0 and s.bindOf("input", "checked", &radio).?.refuse.len > 0);
+    try std.testing.expect(s.bindOf("input", "value", &box) == v and s.bindOf("input", "checked", &box) == c and s.bindOf("input", "value", &text) == v);
+    try std.testing.expect(s.bindOf("div", "checked", &radio) == c);
     try std.testing.expectEqual(@as(usize, 104), s.events.len);
 }
 
@@ -886,14 +953,24 @@ test "schema: bind entries by tag (DVUI: `slider` sends `change` with an F64)" {
             .{ .name = "value", .hole = 12, .event = "input" },
             .{ .name = "value", .tag = "slider", .hole = 12, .event = "change", .decode = "F64.from_str({ev}) ?? 0" },
             .{ .name = "selected", .hole = 12, .event = "change" },
+            // A `when` row with no tag comes before the row for any element; a refuse row
+            // takes part in the lookup.
+            .{ .name = "selected", .when = .{ .attr = "mode", .text = "many" }, .hole = 12, .event = "input" },
+            .{ .name = "value", .tag = "slider", .when = .{ .attr = "mode", .text = "log" }, .refuse = "no log" },
         },
     });
-    try std.testing.expectEqualStrings("input", t.bindOf("text_input", "value").?.event);
-    const sl = t.bindOf("slider", "value").?;
+    try std.testing.expectEqualStrings("input", t.bindOf("text_input", "value", &.{}).?.event);
+    const sl = t.bindOf("slider", "value", &.{}).?;
     try std.testing.expectEqualStrings("change", sl.event);
     try std.testing.expectEqualStrings("F64.from_str({ev}) ?? 0", sl.decode);
-    try std.testing.expectEqualStrings("boink_str({value})", t.bindOf("select", "selected").?.value);
-    try std.testing.expect(t.bindOf("slider", "checked") == null);
+    try std.testing.expectEqualStrings("boink_str({value})", t.bindOf("select", "selected", &.{}).?.value);
+    try std.testing.expect(t.bindOf("slider", "checked", &.{}) == null);
+    const many = [_]Match{.{ .attr = "mode", .text = "many" }};
+    const log = [_]Match{.{ .attr = "mode", .text = "log" }};
+    try std.testing.expectEqualStrings("input", t.bindOf("select", "selected", &many).?.event);
+    try std.testing.expectEqualStrings("change", t.bindOf("select", "selected", &log).?.event);
+    try std.testing.expectEqualStrings("no log", t.bindOf("slider", "value", &log).?.refuse);
+    try std.testing.expect(t.bindOf("slider", "value", &many) == sl and t.bindOf("text_input", "value", &log).?.refuse.len == 0);
 }
 
 test "schema: listText" {
@@ -953,14 +1030,17 @@ test "schema: dvui is closed; its live values, flags, binds and builder" {
     // The `dvui.Tween` engine (E8): `in:` is a static directive of it. No `style:`.
     try std.testing.expect(s.directive("style") == null and s.directive("class").?.join and s.isEngine(s.directive("in").?));
     // The bind table: `slider` sends `change` with an F64.
-    const sl = s.bindOf("slider", "value").?;
+    const sl = s.bindOf("slider", "value", &.{}).?;
     try std.testing.expectEqualStrings("change", sl.event);
     try std.testing.expectEqualStrings("F64.from_str({ev}) ?? 0", sl.decode);
-    try std.testing.expectEqualStrings("input", s.bindOf("text_input", "value").?.event);
-    const sel = s.bindOf("select", "selected").?;
+    try std.testing.expectEqualStrings("input", s.bindOf("text_input", "value", &.{}).?.event);
+    const sel = s.bindOf("select", "selected", &.{}).?;
     try std.testing.expect(sel.hole == 12 and eql(sel.event, "change") and sel.decode.len == 0);
-    try std.testing.expectEqualStrings("{ev} == \"true\"", s.bindOf("checkbox", "checked").?.decode);
-    try std.testing.expect(s.bindOf("label", "value") == null);
+    try std.testing.expectEqualStrings("{ev} == \"true\"", s.bindOf("checkbox", "checked", &.{}).?.decode);
+    try std.testing.expect(s.bindOf("label", "value", &.{}) == null);
+    // `bind:group` is a refuse row on every element, naming the controls that the target has.
+    try std.testing.expect(std.mem.indexOf(u8, s.bindOf("checkbox", "group", &.{}).?.refuse, "<radio_group bind:selected={p}>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, macos.bindOf("checkbox", "group", &.{}).?.refuse, "<segmented bind:value={p}>") != null);
     // The window subscription: its events; port, every and task from core; no HTML kinds.
     const w = s.sub("window").?;
     try std.testing.expect(w.check == .words and w.event == .arg and eql(w.words[0].name, "files"));

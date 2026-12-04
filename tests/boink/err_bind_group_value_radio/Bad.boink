@@ -1,0 +1,8 @@
+<script lang="roc">
+# `bind:value` on a radio is a refuse row that names `bind:group` (docs/BOINK_SCHEMA.md 16.9).
+Model : { size : Str }
+</script>
+
+<main>
+	<input type="radio" value="s" bind:value={size} />
+</main>

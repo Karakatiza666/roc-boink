@@ -1,0 +1,7 @@
+── ● BIND ── Bad.boink:7:34
+
+7 | 	<input type="radio" name="size" bind:group={size} />
+    	                                ^
+
+`bind:group` needs `value` on this `<input type="radio">`: static text (`value="s"`) or one hole (`value={x}`).
+

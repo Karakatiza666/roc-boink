@@ -216,6 +216,7 @@ script_json = |s| Encoding.Json.to_str(s).replace_each("<", "\\u003c")
 | Valid HTML nesting in the view | The HTML parser changes invalid nesting (a `div` in a `p`); the page then mounts from the templates. The check build reports it in `app.promises` |
 | Hydration checks the element structure and the text. Attribute values are set again by the client | An attribute difference does not show in the DOM; check the raw response body (recipe 8) |
 | The client may be the check or the release flavor | Hydration reads only the first update's op stream, not a static render in the wasm |
+| `bind:group` (radio and checkbox groups, [BOINK_SCHEMA 16.9](BOINK_SCHEMA.md#169-general-fields-of-a-bind-row)): on each input of a form that is posted natively, write a static `value="..."` | `value={expr}` is not written to the DOM `value` attribute. So a native form submit or `FormData` sends no value for it, even when `expr` is a `Str` |
 
 ### XSS
 

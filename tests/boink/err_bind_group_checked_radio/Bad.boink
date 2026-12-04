@@ -1,0 +1,8 @@
+<script lang="roc">
+# `bind:checked` on a radio is a refuse row that names `bind:group` (docs/BOINK_SCHEMA.md 16.9).
+Model : { on : Bool }
+</script>
+
+<main>
+	<input type="radio" value="s" bind:checked={on} />
+</main>

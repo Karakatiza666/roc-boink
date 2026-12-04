@@ -98,6 +98,7 @@
         .{ .name = "value", .tag = "dropdown", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
         .{ .name = "value", .tag = "segmented", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
         .{ .name = "checked", .tag = "checkbox", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked (Bool) and a change handler" },
+        .{ .name = "group", .refuse = "`bind:group`: the macos target has no radio inputs. For one choice of several, use `<segmented bind:value={p}>` or `<dropdown bind:value={p}>`; for each flag, `<checkbox bind:checked={p}>`." },
     },
     // `bind:` and the animation directives. No `class:` or `style:`: the host has no class or CSS property.
     .directives = .{

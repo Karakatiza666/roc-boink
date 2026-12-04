@@ -1,0 +1,11 @@
+<script lang="roc">
+# `bind:group` in the DVUI schema is a `refuse` row: the message names the controls of
+# the target (radio_group, select, checkbox).
+Model : { size : Str }
+</script>
+
+<window title="Bind">
+	<column pad="16">
+		<checkbox bind:group={size}>s</checkbox>
+	</column>
+</window>

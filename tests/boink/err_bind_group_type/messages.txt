@@ -1,0 +1,7 @@
+── ● BIND ── Bad.boink:7:19
+
+7 | 	<input value="s" bind:group={size} />
+    	                 ^
+
+`bind:group` is on `<input type="radio">` and `<input type="checkbox">`: this `<input>` has no static `type`.
+

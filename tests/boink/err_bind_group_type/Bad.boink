@@ -1,0 +1,8 @@
+<script lang="roc">
+# `bind:group` needs a static `type` (radio or checkbox, docs/BOINK_SCHEMA.md 16.9).
+Model : { size : Str }
+</script>
+
+<main>
+	<input value="s" bind:group={size} />
+</main>

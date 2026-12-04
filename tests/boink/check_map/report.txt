@@ -1,4 +1,4 @@
-── ✗ too many args ─────────────────────────────────────────────── app.roc:18:22
+── ✗ too many args ─────────────────────────────────────────────── app.roc:19:22
 
 This function expects 2 arguments, but it got 3 instead.
 
@@ -35,12 +35,23 @@ But boink_flag needs the first argument to be:
 
     Bool
 
+── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:18:35
+
+This string literal is being used where a non-string type is needed.
+
+<li><input type="checkbox" value="rice" bind:group={picked} /></li>
+                                 ^^^^^^
+
+The type was determined to be:
+
+    U64
+
 ── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:16:58
 
 <li>{job.id + "x"}<input type="checkbox" bind:checked={job.title} /></li>
                                                        ^
 
-boink wrote the code below for this `bind:checked (change), item` (.boink/app/Jobs.roc:86:80):
+boink wrote the code below for this `bind:checked (change), item` (.boink/app/Jobs.roc:95:80):
 
 The type of the field title is incompatible.
 
@@ -59,4 +70,4 @@ Note: You cannot change the type of a record field with the record update
 syntax. You can do that by create a new record, copying over the unchanged
 fields, then transforming title to be the new type.
 
-── 4 errors and 0 warnings ───────────────────────────────────────────── app.roc
+── 5 errors and 0 warnings ───────────────────────────────────────────── app.roc

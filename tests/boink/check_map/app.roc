@@ -10,8 +10,9 @@ import Jobs
 import "note.txt" as note : Str
 
 # boink check maps roc's report on the staged copy back (docs/TEMPLATES_DESIGN.md 5.9):
-# a hole of the template (Jobs.boink), code boink wrote for `bind:checked`, and this
-# file, which also reads note.txt through its import path.
+# a hole of the template (Jobs.boink), the static `value` that a `bind:group` reads,
+# code boink wrote for `bind:checked`, and this file, which also reads note.txt through
+# its import path.
 Model : Jobs.Model
 
 init! : Str, Ctx(Model) => Model

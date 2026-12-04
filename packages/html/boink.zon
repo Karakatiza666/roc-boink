@@ -55,10 +55,18 @@
     },
     // `bind:<name>={path}`: a hole of kind `hole` with the Roc expression `value` of the path,
     // and a handler on `event` that writes `decode` of the event text `{ev}` (empty: the text).
-    // An entry can name a `tag`; it wins over the entry without one.
+    // An entry can name a `tag`; it wins over the entry without one. The general fields
+    // (docs/BOINK_SCHEMA.md 16.9): `when`, a static attribute and text that the element must
+    // have (it wins over the same entry without it); `prop`, the attribute that the hole
+    // writes (empty: the name); `attr`, the attribute that `value` and `decode` read as
+    // `{attr}`; `{value}` in `decode`, the path; `refuse`, not a binding: the error text.
     .bind = .{
         .{ .name = "value", .hole = 12, .event = "input", .doc = "two-way: the value and an input handler" },
         .{ .name = "checked", .hole = 13, .value = "boink_flag({value})", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked and a change handler" },
+        .{ .name = "group", .tag = "input", .when = .{ .attr = "type", .text = "radio" }, .hole = 13, .prop = "checked", .attr = "value", .value = "boink_flag({value} == {attr})", .event = "change", .decode = "{attr}", .doc = "radio group: checked when the path equals the value; a change sets the path to the value" },
+        .{ .name = "group", .tag = "input", .when = .{ .attr = "type", .text = "checkbox" }, .hole = 13, .prop = "checked", .attr = "value", .value = "boink_flag({value}.contains({attr}))", .event = "change", .decode = "{value}.drop_if(|boink_x| boink_x == {attr}).concat(if {ev} == \"true\" [{attr}] else [])", .doc = "checkbox group: checked when the list has the value; a change adds or removes it" },
+        .{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "radio" }, .refuse = "`bind:value` on `<input type=\"radio\">`: a radio picks one value of a group. Write `bind:group={p}` and a `value` on each radio of the group." },
+        .{ .name = "checked", .tag = "input", .when = .{ .attr = "type", .text = "radio" }, .refuse = "`bind:checked` on `<input type=\"radio\">`: a radio that becomes unchecked sends no event, so the path goes stale. Write `bind:group={p}` and a `value` on each radio of the group." },
     },
     // `bind:` is part of the reactivity system (a hole, a handler, reads and writes): its form
     // is built in, its names are the table above. `class:` and `style:` are `hole` entries:

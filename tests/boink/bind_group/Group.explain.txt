@@ -1,0 +1,27 @@
+Group.boink:30:63  hole  bind:group  reads size
+Group.boink:30:63  handler  bind:group (change), no list  writes size
+Group.boink:31:63  hole  bind:group  reads size
+Group.boink:31:63  handler  bind:group (change), no list  writes size
+Group.boink:32:73  hole  bind:group  reads shape
+Group.boink:32:73  handler  bind:group (change), no list  writes shape
+Group.boink:33:74  hole  bind:group  reads shape
+Group.boink:33:74  handler  bind:group (change), no list  writes shape
+Group.boink:34:60  hole  bind:group  reads fillings
+Group.boink:34:60  handler  bind:group (change), no list  writes fillings
+Group.boink:35:73  hole  bind:group  reads fillings
+Group.boink:35:73  handler  bind:group (change), no list  writes fillings
+Group.boink:36:6  hole  text  reads size
+Group.boink:36:13  hole  text  reads fillings
+Group.boink:36:37  hole  text  reads picked
+Group.boink:38:3  hole  {#each} outer fields: picked  reads picked
+Group.boink:38:3  keys  {#each toppings as t (t.id)}  reads toppings
+Group.boink:39:56  hole  bind:group  reads picked toppings.id
+Group.boink:39:56  handler  bind:group (change), item  writes picked
+Group.boink:39:67  hole  text  reads toppings.name
+Group.boink:43:3  keys  {#each orders as o (o.id)}  reads orders
+Group.boink:45:47  hole  bind:group  reads orders.size
+Group.boink:45:47  handler  bind:group (change), item  writes orders[].size
+Group.boink:46:46  hole  bind:group  reads orders.size
+Group.boink:46:46  handler  bind:group (change), item  writes orders[].size
+Group.boink:47:53  hole  bind:group  reads orders.extras
+Group.boink:47:53  handler  bind:group (change), item  writes orders[].extras
