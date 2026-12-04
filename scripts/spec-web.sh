@@ -73,6 +73,7 @@
 # .tmp/spec-web-NAME/ with --serve-dir, which builds its own runner, .tmp/spec-web-apps/ with
 # --apps; .tmp/spec-web-build/ with --build, one at a time in a tree).
 # BLESS=1 writes the goldens from the web lines (scripts/spec-verdict.sh), with no mutant.
+. "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -319,7 +320,7 @@ web_build() {
 	local dir=$1 out=$2
 	rm -f "$out.bin"
 	# roc exits 2 on a warning (roc-playwright 0.15.1 has one), so the binary decides.
-	"$roc" build --output="$out.bin" "$dir/web.roc" >"$out.build" 2>&1
+	"$roc" build $ROC_LOWER --output="$out.bin" "$dir/web.roc" >"$out.build" 2>&1
 	[ -x "$out.bin" ] || { cat "$out.build" >&2; return 2; }
 }
 

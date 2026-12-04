@@ -93,6 +93,7 @@
 # a stand-in that exits 77, as the wrapper does without Xvfb). Every build runs in a capped
 # scope (systemd-run, MemoryMax=16G, no swap, at most 600 s: CAP_TIMEOUT, which may only be
 # lower); TMPDIR is .tmp/tmp.
+. "$(dirname "$0")/roc-env.sh"
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -442,7 +443,7 @@ smoke() {
 	local app exe
 	for app in examples/blitz/counter examples/blitz/todos examples/blitz/windows examples/widgets/blitz; do
 		exe=$top/$app
-		if (cd "$(dirname "$exe")" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" roc build --opt=speed "$(basename "$app").roc" > "$dir/$(basename "$app").build" 2>&1) && [ -x "$exe" ]; then
+		if (cd "$(dirname "$exe")" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" roc build $ROC_LOWER --opt=speed "$(basename "$app").roc" > "$dir/$(basename "$app").build" 2>&1) && [ -x "$exe" ]; then
 			echo "[release-smoke] roc build $app.roc: $(du -h "$exe" | cut -f1) ($(strip -o "$exe.stripped" "$exe" && du -h "$exe.stripped" | cut -f1) stripped)"
 		else
 			bad "roc build $app.roc"

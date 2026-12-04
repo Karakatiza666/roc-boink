@@ -16,6 +16,7 @@
 # apps_test.roc). Each launch has a time limit of 60 s, each Roc build 240 s. Exit 1 when a
 # site passed one of the names on, or did not start the fake browser at all.
 # BROWSER_ENV_ONLY="NAME ..." runs only those sites (the names it prints), for a mutant run.
+. "$(dirname "$0")/../../scripts/roc-env.sh"
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root" || exit 2
@@ -91,7 +92,7 @@ rocsite() {
 	shift 2
 	picked "$name" || return 0
 	# roc build exits 2 on a warning (roc-playwright 0.15.1 has one), so the program is what counts.
-	timeout 240 "$roc" build --output="$exe" "$src" > "$work/$name.build" 2>&1
+	timeout 240 "$roc" build $ROC_LOWER --output="$exe" "$src" > "$work/$name.build" 2>&1
 	if [ ! -x "$exe" ]; then
 		echo "[browser-env] FAIL $name: $src did not build (log .tmp/browser-env/$name.build)"
 		tail -n 15 "$work/$name.build" | sed 's/^/[browser-env]   /'

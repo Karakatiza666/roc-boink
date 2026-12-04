@@ -4,7 +4,7 @@
 // Usage: node save.mjs <app.wasm>
 import { readFile } from 'node:fs/promises';
 
-const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2]), { env: { js_wait: () => 0 } });
+const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2]), { env: { js_wait: () => 0, js_io: () => { throw new Error('js_io: not in a keep save') } } });
 const x = instance.exports;
 const b = new TextEncoder().encode('2');
 const p = x.js_alloc(b.length);

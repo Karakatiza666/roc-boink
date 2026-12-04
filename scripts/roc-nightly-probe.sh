@@ -4,13 +4,16 @@
 #
 #   scripts/roc-nightly-probe.sh COMPILER     COMPILER: the path of a `roc` binary
 #
-# Roc from nightly-2026-11-20-3b29392 to nightly-2026-11-30-67e986d and 0.1.0 does not end
-# in post-check `lambda_solve` (`--specialize=yes`, the `--opt=speed` default) on:
-#   1. the reduced app below (f25da45 builds it in 3 s);
+# It builds at --opt=speed:
+#   1. the reduced app below;
 #   2. examples/tables.roc, examples/stress.roc and examples/todomvc/app.roc.
-# The cause is not known: with the type of `view` annotated the reduced app builds, and the
-# three examples have that annotation. Both are checked for that reason. Per nightly results:
-# docs/gpu/roc-compiler-bugs.md, "Nightlies after f25da45".
+# Roc from nightly-2026-11-20-3b29392 on does not end post-check `lambda_solve` on these when
+# `Ctx.zoom`'s closures capture the whole zoom record (bug 10, roc-lang/roc#13686; packages/core
+# captures its fields since RN1b). Per nightly results: docs/gpu/roc-compiler-bugs.md,
+# "Nightlies after f25da45". It checks --opt=speed only (lambda-set specialization, the
+# lowering that the repo uses everywhere, scripts/roc-env.sh): the Boxy lowering, roc's
+# default for --opt=size and --opt=dev, crashes on nightly-2026-11-27-f79ae91 and later
+# (bugs 11 to 13).
 #
 # It copies the tracked packages/, platforms/ and examples/ to .tmp/roc-nightly-probe/, moves
 # the `roc:` pins there to the compiler's version, and builds each app at --opt=speed with a

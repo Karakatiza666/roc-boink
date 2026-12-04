@@ -19,6 +19,7 @@
 # files, and `roc check` and `roc test` of each examples/macos/<app>/ without them: the
 # L3 apps of the macOS platform, whose host does not build on Linux (docs/TEMPLATE_TARGETS.md T12).
 # Run from the repo root. Writes only under .tmp/boink-test/.
+. "$(dirname "$0")/roc-env.sh"
 set -u
 boink=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 roc=$2
@@ -35,7 +36,7 @@ fail=0
 # roc check reports errors with exit 0: read its summary.
 roc_check() {
   local out
-  out=$(timeout 300 "$roc" check "$1" 2>&1)
+  out=$(timeout 300 "$roc" check $ROC_LOWER "$1" 2>&1)
   if printf '%s\n' "$out" | grep -q '^No errors found'; then
     echo "PASS roc check $1"
   else
@@ -46,7 +47,7 @@ roc_check() {
 roc_test() {
   local out
   grep -q '^expect' "$1" || return 0
-  if out=$(timeout 300 "$roc" test "$1" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then
+  if out=$(timeout 300 "$roc" test $ROC_LOWER "$1" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then
     echo "PASS roc test $1"
   else
     echo "FAIL roc test $1"; printf '%s\n' "$out" | tail -40; fail=1

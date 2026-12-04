@@ -14,6 +14,7 @@
 # changed records of tests/spec/specs/react.scm, checked against its native output: an exact
 # count that rose or dropped fails, an `:at-most` count that rose fails and one that dropped
 # passes, and a record row of a checkpoint the run does not print fails.
+. "$(dirname "$0")/../../scripts/roc-env.sh"
 set -u
 roc=$1 zig=$2 out=$3
 mkdir -p "$out"
@@ -38,7 +39,7 @@ ran=""
 # spec, 6.11) gets its one `skip` line, and its app is not built. Every other spec runs.
 emit="$out/emit"
 rm -f "$emit"
-"$roc" build --output="$emit" tests/spec/emit.roc >"$out/emit.build" 2>&1
+"$roc" build $ROC_LOWER --output="$emit" tests/spec/emit.roc >"$out/emit.build" 2>&1
 [ -x "$emit" ] || { cat "$out/emit.build" >&2; echo "spec-native: tests/spec/emit.roc did not build" >&2; exit 1; }
 for spec in "${specs[@]}"; do
   [ -f "$spec" ] || continue
@@ -61,7 +62,7 @@ for spec in "${specs[@]}"; do
   exe="$out/$name"
   case $built in *" $app "*) ;; *)
     rm -f "$exe.a" "$exe"
-    log=$("$roc" build --opt=dev --target=x64glibc --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc --output="$exe.a" "$app" 2>&1)
+    log=$("$roc" build $ROC_LOWER --opt=dev --target=x64glibc --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc --output="$exe.a" "$app" 2>&1)
     if [ ! -f "$exe.a" ]; then
       printf '%s\n' "$log" >&2
       echo "spec-native: $app did not build on the spec platform" >&2

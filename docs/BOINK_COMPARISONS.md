@@ -664,7 +664,7 @@ Terrocotta (`github.com/obust/terrocotta`) at `d497a06` (0.3.0, 2026-11-18): a R
 | Benchmarks | A committed limit of allocation calls and bytes per benchmark fails a run; time does not | Taken: `stat_allocs`, `tests/e2e/alloc_limits.txt` (2026-11-22) | `docs/TEMPLATES_DESIGN.md:645` |
 | Styling | A typed style builder, hover-aware style functions, seed-colour themes | CSS and Tailwind on web and Blitz; positional props in the frozen `Dvui` | gpu comparison 7 |
 | Concepts for a real app | About 8 | About 9 (templates), 11 (L3) | gpu comparison 8, R |
-| Compiler | Pinned to `f25da45`; one workaround | Pinned to `f25da45` since (`perf/sizes.tsv` header) | gpu comparison 9 |
+| Compiler | Pinned to `f25da45`; one workaround | Pinned to `67e986d` (`.roc-version`) | gpu comparison 9 |
 
 Verdicts against Terrocotta (revised 2026-11-26; the Terrocotta column is as of `d497a06`): better on programming model, boilerplate, effects (design and running), testability, platform reach and reactivity; on par on Roc idiom fit and, for templates, learning curve [inferred]; worse on styling and widgets (no canvas or floating layer) and maturity; type safety worse for L3 `Dvui`, not compared again for templates.
 

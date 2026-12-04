@@ -117,6 +117,7 @@
 # PROGRAM runs `spec` on another program (the bundle's executable), with the bundle's own assets.
 #
 # Environment: ROC (default tools/roc/roc), ZIG (default tools/zig/zig).
+. "$(dirname "$0")/roc-env.sh"
 set -euo pipefail
 export LC_ALL=C
 
@@ -413,7 +414,7 @@ spec() { # app spec
 	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
 	# The canonical step lines: the Roc emitter of packages/spec, built once.
 	if [ ! -x "$OUT/emit" ]; then
-		"$ROC" build --output="$OUT/emit" tests/spec/emit.roc || { echo "macos: tests/spec/emit.roc did not build" >&2; return 1; }
+		"$ROC" build $ROC_LOWER --output="$OUT/emit" tests/spec/emit.roc || { echo "macos: tests/spec/emit.roc did not build" >&2; return 1; }
 	fi
 	rm -rf "$work" "$verdict" "$err"
 	mkdir -p "$work"

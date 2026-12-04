@@ -22,6 +22,7 @@
 #
 #   wayland  (default) the Wayland session (text-input-v3 for fcitx5, ibus)
 #   x11      X11 through XWayland (XIM)
+. "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 mode=wayland
@@ -41,7 +42,7 @@ if [ -z "$exe" ]; then
 	(cd "$ROOT" && systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600 \
 		scripts/blitz.sh host > /dev/null 2>&1)
 	(cd "$ROOT" && systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600 \
-		tools/roc/roc build --output=.tmp/blitz/ime-check examples/blitz/todos.roc > /dev/null)
+		tools/roc/roc build $ROC_LOWER --output=.tmp/blitz/ime-check examples/blitz/todos.roc > /dev/null)
 	exe=$ROOT/.tmp/blitz/ime-check
 fi
 case $mode in

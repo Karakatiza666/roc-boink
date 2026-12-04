@@ -38,6 +38,7 @@
 # release URLs. Upload the files of out_dir to base_url.
 #
 # Needs the hosts and boink: run `tools/zig/zig build` first (`zig build release` does it).
+. "$(dirname "$0")/roc-env.sh"
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
@@ -284,7 +285,7 @@ check_app() { # NAME HEADER EXTRA
   for want in "$url" "$core_url" "$html_url"; do
     case $log in *"$want"*) ;; *) printf '%s\n' "$log" >&2; die "roc deps of an app on $1 does not name $want" ;; esac
   done
-  log=$(roc_in "$check_home" check "$app" 2>&1) || true
+  log=$(roc_in "$check_home" check $ROC_LOWER "$app" 2>&1) || true
   if ! grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || ! clean "$log"; then
     printf '%s\n' "$log" >&2
     die "roc check of an app on $1 failed"
@@ -295,7 +296,7 @@ check_app roc-boink-web header.roc ""
 # The same app with the components, beside html and core.
 sed -i "s|^\thtml: |\tui: \"$ui_url\",\n&|" "$stage/check/roc-boink-web.roc"
 printf 'import ui.Ui\n\nlabel : View(Model)\nlabel = Html.el("style", [], [Html.text(Ui.css)])\n' >>"$stage/check/roc-boink-web.roc"
-log=$(roc_in "$check_home" check "$stage/check/roc-boink-web.roc" 2>&1) || true
+log=$(roc_in "$check_home" check $ROC_LOWER "$stage/check/roc-boink-web.roc" 2>&1) || true
 grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on roc-boink-html-widgets failed"; }
 echo "ok   roc-boink-html-widgets: roc check of an app" >&2
 check_app roc-boink-web-check header.roc ""

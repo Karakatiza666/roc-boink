@@ -7,5 +7,5 @@ package
 	[Mac, MacAnim]
 	{
 		core: "../core/main.roc",
-		roc: "nightly-2026-11-15-f25da45",
+		roc: "nightly-2026-11-30-67e986d",
 	}

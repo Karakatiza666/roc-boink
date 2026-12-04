@@ -15,10 +15,11 @@
 # A spec named NAME_check.scm runs on the check flavor only, NAME_release.scm on the
 # release flavor only, every other spec on each flavor. Work files: .tmp/e2e-deploy/.
 #
-# The servers run on basic-webserver, whose release is built for one Roc nightly. When
-# .roc-version is not that nightly (a pin move ahead of basic-webserver), the script prints a
+# The servers run on basic-webserver, whose release runs on the Roc nightlies listed below. When
+# .roc-version is not one of them (a pin move ahead of basic-webserver), the script prints a
 # warning and exits 0 without building anything (user decision Q1). E2E_DEPLOY_ROC_VERSION
 # stands in for .roc-version (the skip path's test).
+. "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 2
@@ -47,15 +48,19 @@ examples=(
 	"spa|scripts/spa.sh|release|/"
 )
 
-# The basic-webserver release the servers use, and the nightly it is built for (upstream's
-# .roc-version at its tag; .tmp/design/ssr.md F1). A new release changes both lines.
+# The basic-webserver release the servers use, and the nightlies it runs on.
+# basic-webserver 0.22.0 is built for nightly-2026-11-15-f25da45 (upstream's .roc-version at
+# its tag; .tmp/design/ssr.md F1); it also checks and runs on nightly-2026-11-30-67e986d (this
+# script and RELEASE_GATE=1 scripts/release-apps.sh). A new release changes both lines.
+# scripts/release-apps.sh reads both from here.
 webserver=https://github.com/roc-lang/basic-webserver/releases/download/0.22.0/BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q.tar.zst
-webserver_nightly=nightly-2026-11-15-f25da45
+webserver_nightlies="nightly-2026-11-15-f25da45 nightly-2026-11-30-67e986d"
 ours=${E2E_DEPLOY_ROC_VERSION:-$(tr -d ' \n' <.roc-version)}
-if [ "$ours" != "$webserver_nightly" ]; then
-	echo "e2e-deploy: WARNING: skipped: .roc-version is $ours, but basic-webserver ($webserver) is built for $webserver_nightly; the deploy tests run again when a basic-webserver release for $ours is in scripts/e2e-deploy.sh and the servers' headers" >&2
+if [[ " $webserver_nightlies " != *" $ours "* ]]; then
+	echo "e2e-deploy: WARNING: skipped: .roc-version is $ours, but basic-webserver ($webserver) runs on $webserver_nightlies only; the deploy tests run again when a basic-webserver release for $ours is in scripts/e2e-deploy.sh and the servers' headers" >&2
 	exit 0
 fi
+echo "e2e-deploy: servers on basic-webserver $webserver, apps by $("$roc" version)"
 
 pw=$root/tools/playwright/node_modules/.bin
 [ -x "$pw/playwright" ] || { echo "e2e-deploy: Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
@@ -83,7 +88,7 @@ head_of() { grep -m1 -o '(test "[^"]*"' "$1" | sed 's/^(//'; }
 
 # The web runner, built once (roc exits 2 on a warning: roc-playwright has one, so the
 # binary decides).
-"$roc" build --output="$work/web.bin" tests/spec/web.roc >"$work/web.build" 2>&1
+"$roc" build $ROC_LOWER --output="$work/web.bin" tests/spec/web.roc >"$work/web.build" 2>&1
 [ -x "$work/web.bin" ] || { cat "$work/web.build" >&2; echo "e2e-deploy: the web runner (tests/spec/web.roc) did not build" >&2; exit 1; }
 
 # The boink tool and the web hosts (with the platform flavors), built once before any

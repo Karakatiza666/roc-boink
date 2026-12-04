@@ -501,8 +501,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
     if (boinks.items.len == 0 and !dev_keep) {
         // No templates: plain roc, with the terminal.
-        var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(ctx.a, &.{ roc, sub });
+        var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
         return spawnInherit(ctx, argv.items);
@@ -525,8 +524,10 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         // The generated lines do not check (a model with no codec): the copy without them,
         // the plain flavor, and one line that names the type, once for this type text.
         // Errors there and in the app, or a crash of roc: the same without the line, so
-        // the report is the app's. (roc nightly-2026-11-15 crashes in `monotype` on a
-        // template with a type error when the generated `keep` is there.)
+        // the report is the app's. (Roc nightly 2026-11-15 crashed in `monotype` on a
+        // template with a type error when the generated `keep` was there. The pinned
+        // 2026-11-30 reports the error with it, as in a todomvc_tpl copy with
+        // `{todo.title + 1}`; the retry stays for a crash.)
         const report = try std.mem.concat(ctx.a, u8, &.{ res.stdout, res.stderr });
         var v = try keepm.verdict(ctx.a, report, st.cwd, p.app_abs, p.first);
         const crashed = !(res.term == .exited and res.term.exited <= 2) or std.mem.indexOf(u8, report, "in the Roc compiler") != null;
@@ -553,8 +554,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (!std.mem.eql(u8, sub, "run")) return code;
     // roc check exits 2 for warnings only; roc run runs the app then too.
     if (code != 0 and code != 2) return code;
-    var run_argv: std.ArrayList([]const u8) = .empty;
-    try run_argv.appendSlice(ctx.a, &.{ roc, "run" });
+    var run_argv = try rocArgv(ctx, roc, "run");
     try run_argv.appendSlice(ctx.a, if (kp) |*p| try keepPass(ctx, p, pass.items) else pass.items);
     try run_argv.appendSlice(ctx.a, tail);
     return spawnInherit(ctx, run_argv.items);
@@ -570,10 +570,24 @@ const FileLoader = struct {
     }
 };
 
+/// The Roc lowering of every roc command that boink runs (check, test, build, run):
+/// lambda-set specialization, the --opt=speed default, also for check, test and
+/// --opt=dev|size, where roc's default is the Boxy lowering. scripts/roc-env.sh
+/// (`ROC_LOWER`) says why and gives the scripts the same flag; build.zig has `roc_lower`.
+const roc_lower = "--specialize=yes";
+
+/// `roc SUB --specialize=yes`: the start of every roc command line of boink (`boink
+/// check|test|build|run`, and through `boink build` the dev server, dev.zig). A
+/// `--specialize` that the caller passes comes later on the line, and roc takes the last.
+fn rocArgv(ctx: *Ctx, roc: []const u8, sub: []const u8) !std.ArrayList([]const u8) {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.a, &.{ roc, sub, roc_lower });
+    return argv;
+}
+
 /// roc `first` (`sub`, or `check` for `run`) on the copy; null: roc did not run.
 fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: []const []const u8) !?std.process.RunResult {
-    var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(ctx.a, &.{ roc, first });
+    var argv = try rocArgv(ctx, roc, first);
     if (std.mem.eql(u8, sub, "run")) {
         try appendCheckOptions(ctx, &argv, pass);
     } else {

@@ -274,6 +274,7 @@
 # CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds
 # one at a time themselves). One zig build runs at a time. Logs and results go to
 # .tmp/ci/ (TMPDIR=.tmp/tmp). Run from anywhere; it works in the repo root it lives in.
+. "$(dirname "$0")/roc-env.sh"
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
@@ -645,7 +646,7 @@ while [ \$# -gt 0 ] && [[ "\$1" == --* ]]; do opts+=("\$1"); shift; done
 if [ \$# -ge 1 ] && [[ "\$1" == *.roc ]]; then
 	f=\$1; shift
 	exe=$ROOT/.tmp/tmp/ci-run-\$(basename "\$f" .roc)-\$\$
-	log=\$("\$real" build "\${opts[@]}" --output="\$exe" "\$f" 2>&1)
+	log=\$("\$real" build $ROC_LOWER "\${opts[@]}" --output="\$exe" "\$f" 2>&1)
 	[ -x "\$exe" ] || { printf '%s\\n' "\$log" >&2; exit 1; }
 	"\$exe" "\$@"; rc=\$?; rm -f "\$exe"; exit \$rc
 fi

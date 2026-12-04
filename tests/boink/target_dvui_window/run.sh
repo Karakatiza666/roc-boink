@@ -10,6 +10,7 @@
 #   4. `roc test` of app.roc over this output (roc test exits 0 when an expect fails: read
 #      its summary).
 # The DVUI run is examples/dvui_tpl/window (zig build dvui-tpl).
+. "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 boink=$1 roc=$2 work=$3
 case=$(cd "$(dirname "$0")" && pwd)
@@ -37,6 +38,6 @@ cp "$case/Rows.boink" "$case/app.roc" "$work/"
 out=$(cd "$work" && timeout 300 "$boink" check --roc="$roc" app.roc 2>&1)
 if printf '%s\n' "$out" | grep -q '^No errors found'; then echo "PASS boink check"; else echo "FAIL boink check"; printf '%s\n' "$out" | tail -30; fail=1; fi
 (cd "$work" && timeout 20 "$boink" gen Rows.boink) || { echo "boink gen (work) failed"; exit 1; }
-out=$(timeout 300 "$roc" test "$work/app.roc" 2>&1)
+out=$(timeout 300 "$roc" test $ROC_LOWER "$work/app.roc" 2>&1)
 if printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then echo "PASS roc test app.roc"; else echo "FAIL roc test"; printf '%s\n' "$out" | tail -40; fail=1; fi
 exit $fail

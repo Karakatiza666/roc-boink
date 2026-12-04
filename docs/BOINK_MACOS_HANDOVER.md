@@ -496,7 +496,7 @@ Result, numbers, and the effects stage 2 decision.
 | macOS | 15 or later, Apple silicon | |
 | Xcode command line tools | current (Swift 5.9 or later [inferred]) | `xcode-select --install`; check `swiftc --version` |
 | Zig | 0.17.0 (`build.zig.zon` `minimum_zig_version`; `scripts/fetch-tools.sh` ZIG_VERSION) | `scripts/fetch-tools.sh` is Linux only; download `zig-aarch64-macos-0.17.0` from ziglang.org into `tools/zig`, or extend the script for Darwin (a change in the PR) |
-| Roc | nightly `2026-11-15-f25da45` (`.roc-version`) | from https://github.com/roc-lang/nightlies/releases, the macOS Apple silicon asset of that tag, into `tools/roc` |
+| Roc | nightly `2026-11-30-67e986d` (`.roc-version`) | from https://github.com/roc-lang/nightlies/releases, the macOS Apple silicon asset of that tag, into `tools/roc` |
 | GNU coreutils | for `gtimeout` | `brew install coreutils` |
 | gh | any | to read upstream |
 

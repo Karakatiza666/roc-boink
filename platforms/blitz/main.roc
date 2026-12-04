@@ -18,7 +18,7 @@ platform ""
 		# nominal `View`, `Ctx` and `Io`.
 		core: "../../packages/core/main.roc",
 		# The Roc nightly that this platform is built and tested with.
-		roc: "nightly-2026-11-15-f25da45",
+		roc: "nightly-2026-11-30-67e986d",
 		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
 		# and the rest). Apps that name `Ws.*` types add the same URL.
 		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",

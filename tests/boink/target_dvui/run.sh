@@ -6,6 +6,7 @@
 #   3. `--target=html` overrides the app's platform line;
 #   4. `boink explain` (the scope check) and `roc check` of app.roc.
 # The scripted DVUI run is form.txt (zig build dvui-test, docs/BOINK_SCHEMA.md 17.6).
+. "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 boink=$1 roc=$2 work=$3
 case=$(cd "$(dirname "$0")" && pwd)
@@ -28,6 +29,6 @@ for f in Form.roc Form.roc.map; do cmp -s "$case/$f" "$work/bare/$f" || { echo "
 over=$(cd "$work/app" && timeout 20 "$boink" emit --target=html Form.boink) || { echo "boink emit --target=html failed"; exit 1; }
 [ "$over" = "$html" ] || { echo "--target=html: not the html output"; fail=1; }
 (cd "$work/app" && timeout 20 "$boink" explain Form.boink >/dev/null) || { echo "explain (the scope check) failed"; fail=1; }
-out=$(timeout 300 "$roc" check "$case/app.roc" 2>&1)
+out=$(timeout 300 "$roc" check $ROC_LOWER "$case/app.roc" 2>&1)
 if printf '%s\n' "$out" | grep -q '^No errors found'; then echo "PASS roc check $case/app.roc"; else echo "FAIL roc check"; printf '%s\n' "$out" | head -40; fail=1; fi
 exit $fail

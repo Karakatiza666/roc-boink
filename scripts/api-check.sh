@@ -11,6 +11,7 @@
 # packages/. Each is checked at REF too (same headers, REF's own packages), so an example
 # that was already broken there is not counted. Exit code: 0 compatible, 1 breaking
 # (the list is printed), 2 usage. Each `roc check` runs in a capped scope.
+. "$(dirname "$0")/roc-env.sh"
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -63,7 +64,7 @@ done
 
 check() { # file -> 0 when `roc check` finds no errors
 	local log
-	log=$(systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 300 "$roc" check "$1" 2>&1)
+	log=$(systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 300 "$roc" check $ROC_LOWER "$1" 2>&1)
 	local code=$?
 	# Exit 2 with "0 errors" is warnings only (the same quirk scripts/roc-build-app.sh handles).
 	[ $code -eq 0 ] || grep -q '^0 errors' <<<"$log" || grep -q 'No errors found' <<<"$log"
