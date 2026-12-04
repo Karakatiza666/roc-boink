@@ -202,12 +202,16 @@ pub fn element_event(k: usize, n: blitz_dom::NodeId, event: &str, data: &str) ->
         chain.push(x);
         at = b.doc.get_node(x).and_then(|node| node.parent);
     }
-    let inert = chain.iter().any(|x| b.listeners.get(x).is_some_and(|l| l.iter().any(|(e, _, _)| e == crate::blitzview::LEAVING)));
+    let inert = chain.iter().any(|x| b.listeners.get(x).is_some_and(|l| l.iter().any(|(e, ..)| e == crate::blitzview::LEAVING)));
     if !inert {
-        for x in &chain {
-            for (e, block, handler) in b.listeners.get(x).map(|l| l.as_slice()).unwrap_or(&[]) {
+        // A `|stop` handler is the last (JF4), as in `router::Router::record`.
+        'chain: for x in &chain {
+            for (e, block, handler, flags) in b.listeners.get(x).map(|l| l.as_slice()).unwrap_or(&[]) {
                 if e == event {
                     out.push(Pending::Dispatch { event: event.to_string(), block: *block, handler: *handler, data: data.to_string(), answers: None, at: Some(*x) });
+                    if flags & router::STOP != 0 {
+                        break 'chain;
+                    }
                 }
             }
         }
@@ -412,7 +416,7 @@ pub fn close_request(k: usize) -> Close {
     let handlers: Vec<Pending> = all
         .win(d)
         .and_then(|v| v.listeners.get(&n))
-        .map(|ls| ls.iter().filter(|(e, _, _)| e == "close").map(|(e, b, h)| Pending::Dispatch { event: e.clone(), block: *b, handler: *h, data: String::new(), answers: None, at: Some(n) }).collect())
+        .map(|ls| ls.iter().filter(|(e, ..)| e == "close").map(|(e, b, h, _)| Pending::Dispatch { event: e.clone(), block: *b, handler: *h, data: String::new(), answers: None, at: Some(n) }).collect())
         .unwrap_or_default();
     if !handlers.is_empty() {
         Close::Handler(handlers)

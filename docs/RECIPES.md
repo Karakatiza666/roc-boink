@@ -66,6 +66,15 @@ Known limits on the web:
 
 Origin: these rules are the same as Joy's `runtime.js`, and are not HTML's or Chromium's: only a field whose value or state comes from the model is shown again, and a radio's whole group with it (Joy's `restoreControl` and `pinChecked`); the caret after a transformed edit keeps its distance from the end (Joy's `writeValue`), a cleared preedit is a cancel only when no commit follows it, and Firefox's `input` after `compositionend` is not a second commit (Joy's `compositionend` handling), and a select's value chooses its option when the option comes after it and again at each change of the options (Joy's `restoreControl` and `pinOptions`). The code here is new. Joy is under the Apache License 2.0: see `THIRD_PARTY_NOTICES.md` and `licenses/joy/README.md`.
 
+### Handler modifiers
+
+`|prevent` and `|stop` follow the event name of a handler, alone, together, and with a mode word in any order (`onclick|prevent={...}`, `onclick|stop={...}`, `onclick|shape|prevent|stop={...}`). They work on the web and on Blitz ([recipe 5](#5-desktop-on-blitz)), on an element's handler, a component's and a handler that uses `ctx`:
+
+- `|prevent` cancels the event's default action (the DOM's `preventDefault`): a click on a checkbox does not toggle it and sends no `input` or `change`, a click on a link does not follow it, a submit does not submit. On the web there is no link-click subscription for client-side navigation: `|prevent` on an `<a>`'s `onclick` is what keeps the browser on the page, and the handler then changes the model (or calls `ctx.push_url!`).
+- `|stop` makes the handler the last one the event reaches on its way up (the DOM's `stopPropagation`): a handler for the same event on an element around it does not run. The handlers of the element itself for that event all run (a `bind:value` and an `oninput|stop` on one field). Subscriptions (`<boink:window>`, `Html.keyboard`) still get the event.
+
+When an event runs several handlers, a modifier of any of them applies: `onclick|prevent` on a `div` keeps a checkbox in it from toggling. A subscription's handler takes neither (`Html.keyboard` has its own `prevent`). DVUI refuses both at compile time, and macOS refuses `|prevent` (its controls act before the handler runs) and honors `|stop`.
+
 ### Release build, any static host
 
 ```sh
@@ -365,7 +374,7 @@ While the dialog is open:
 - The focus is in it: on its first element with `autofocus` that can take the focus, else on its first element that can, else on the dialog. That element is scrolled into view.
 - The rest of the page is inert: a click there, or on the backdrop, focuses the dialog and reaches no handler of the page; Tab and Shift+Tab go round the dialog's elements only; the page's elements are not focusable for a screen reader.
 - The dialog is in the top layer: it is painted over everything, also over a `position: fixed` box with any `z-index`, on its `::backdrop`, and it matches `:modal`.
-- Escape sends `cancel` to the dialog, then closes it. A `cancel` handler cannot keep it open (the engine gives no event handler `preventDefault`), but a `keyboard` subscription that prevents Escape does: then no `cancel` comes.
+- Escape sends `cancel` to the dialog, then closes it. To keep it open, use a `keyboard` subscription that prevents Escape: then no `cancel` comes.
 - A second `show_modal!` of another dialog opens it over the first. Escape closes the top one.
 
 When the dialog closes (`close_modal!`, Escape, a button of its `<form method="dialog">`), the focus goes back to the element that had it before the dialog opened, without scrolling, and the dialog gets `close`. `show_modal!` on a dialog that is open as a modal does nothing; `close_modal!` on a closed dialog does nothing. A dialog that the view removes closes with no `close` event.

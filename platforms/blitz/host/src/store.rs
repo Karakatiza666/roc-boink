@@ -92,7 +92,10 @@ pub fn enter_spec_mode() {
 /// (a file input keeps its files after `value=""`); `range-raw-value` (`router::value_of` gives a
 /// range's raw `value` attribute, DF3); the modal dialogs (DF6, `ui::modal_step`):
 /// `modal-ignored` (`show_modal!` and `close_modal!` do nothing, as before DF6),
-/// `modal-close-guard` (`close_modal!` closes only a dialog that still has `open`).
+/// `modal-close-guard` (`close_modal!` closes only a dialog that still has `open`); the
+/// handler modifiers (JF4, `router::Router::record`): `modifier-prevent-dropped` (a `|prevent`
+/// handler does not cancel the default action), `modifier-stop-dropped` (a `|stop` handler
+/// does not end the chain).
 #[cfg(feature = "spec")]
 pub fn mutant(name: &str) -> bool {
     static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();

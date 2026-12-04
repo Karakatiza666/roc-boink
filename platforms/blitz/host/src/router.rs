@@ -34,6 +34,11 @@
 //! flag prevents Blitz's default from static data, so no Roc runs inside the driver) and
 //! `window` (an event of that name reaching the document: the key name or `""`).
 //!
+//! The handler modifiers (JF4): a `|prevent` handler on the chain cancels the event's default
+//! action (a checkbox toggle, a link, a submit; `runtime.js` calls `preventDefault`), and a
+//! `|stop` handler is the last on the chain (as the DOM's `stopPropagation`; the
+//! subscriptions still get the event, as on the web).
+//!
 //! A leaving block (docs/ANIMATION_DESIGN.md 4.2) is inert: an event whose chain has a node
 //! with the `LEAVING` mark of the applier reaches no handler (`runtime.js` `onEvent`); the
 //! subscriptions still get it.
@@ -85,6 +90,11 @@ pub struct Router<'a> {
     pub subs: &'a HashMap<(u32, u32), (String, String)>,
     pub out: &'a mut Vec<Pending>,
 }
+
+/// The flags of a listener (`Listener`): its handler's modifiers (JF4), bits 30 and 31 of the
+/// ON op's handler word (compile.zig `Handler.wire`).
+pub const PREVENT: u8 = 1;
+pub const STOP: u8 = 2;
 
 const TEXT_TYPES: [&str; 7] = ["text", "search", "email", "url", "tel", "password", "number"];
 
@@ -198,24 +208,30 @@ pub fn key_data(k: &BlitzKeyEvent) -> String {
 
 impl Router<'_> {
     /// Record the handlers for `event` on `chain` (nearest first) with `data`.
-    fn dispatch(&mut self, chain: &[NodeId], event: &str, data: &str) {
-        self.record(chain, event, data, None);
+    fn dispatch(&mut self, chain: &[NodeId], event: &str, data: &str, st: &mut EventState) {
+        self.record(chain, event, data, None, st);
     }
 
     /// `dispatch` of an `input` or `change` event: its handlers answer the edit of the text
     /// field `target`, the event's own or one under theirs (Blitz patch 0056).
-    fn answer(&mut self, chain: &[NodeId], event: &str, data: &str, target: NodeId) {
-        self.record(chain, event, data, Some((self.win, target)));
+    fn answer(&mut self, chain: &[NodeId], event: &str, data: &str, target: NodeId, st: &mut EventState) {
+        self.record(chain, event, data, Some((self.win, target)), st);
     }
 
-    fn record(&mut self, chain: &[NodeId], event: &str, data: &str, answers: Option<(usize, NodeId)>) {
+    /// The handler modifiers (JF4), from the listener's flags (static, so they act while the
+    /// driver runs, before the engine does): a `|prevent` handler cancels the event's default
+    /// action (`st.prevent_default()`: Blitz runs a click's toggle, link and submit after the
+    /// handlers, when not canceled), and a `|stop` handler is the last on the chain.
+    fn record(&mut self, chain: &[NodeId], event: &str, data: &str, answers: Option<(usize, NodeId)>, st: &mut EventState) {
         for n in chain {
-            if let Some(ls) = self.listeners.get(n) {
-                for (e, b, h) in ls {
-                    if e == event {
-                        self.out.push(Pending::Dispatch { event: event.to_string(), block: *b, handler: *h, data: data.to_string(), answers, at: Some(*n) });
-                    }
-                }
+            let Some(ls) = self.listeners.get(n) else { continue };
+            let Some(&(_, b, h, flags)) = ls.iter().find(|(e, ..)| e == event) else { continue };
+            self.out.push(Pending::Dispatch { event: event.to_string(), block: b, handler: h, data: data.to_string(), answers, at: Some(*n) });
+            if flags & PREVENT != 0 && !crate::store::mutant("modifier-prevent-dropped") {
+                st.prevent_default();
+            }
+            if flags & STOP != 0 && !crate::store::mutant("modifier-stop-dropped") {
+                break;
             }
         }
     }
@@ -277,7 +293,7 @@ impl EventHandler for Router<'_> {
         // A leaving block is inert: its events reach no handler (no listeners for this event).
         static NO_LISTENERS: std::sync::OnceLock<HashMap<NodeId, Vec<Listener>>> = std::sync::OnceLock::new();
         let listeners = self.listeners;
-        if chain.iter().any(|n| listeners.get(n).is_some_and(|l| l.iter().any(|(e, _, _)| e == LEAVING))) {
+        if chain.iter().any(|n| listeners.get(n).is_some_and(|l| l.iter().any(|(e, ..)| e == LEAVING))) {
             self.listeners = NO_LISTENERS.get_or_init(HashMap::new);
         }
         match &event.data {
@@ -285,7 +301,7 @@ impl EventHandler for Router<'_> {
                 let key = key_name(k);
                 // The spec gate's mutant: a keydown handler's writes answer the field too.
                 let answers = crate::store::mutant("undo-keydown-answers").then_some((self.win, target));
-                self.record(chain, name, &key, answers);
+                self.record(chain, name, &key, answers, st);
                 if self.key_subs(name, k) {
                     st.prevent_default();
                 }
@@ -294,25 +310,25 @@ impl EventHandler for Router<'_> {
                 // The Blitz extension: Enter in a field outside any form submits the field.
                 if matches!(event.data, DomEventData::KeyDown(_)) && k.key == Key::Named(NamedKey::Enter) && single_line && !st.is_cancelled() && form_of(d, target).is_none() {
                     let data = value_of(d, target);
-                    self.dispatch(chain, "submit", &data);
+                    self.dispatch(chain, "submit", &data, st);
                 }
             }
             DomEventData::Input(i) => {
                 let data = if is_check(d, target) { target_data(d, target) } else { i.value.clone() };
                 self.out.push(Pending::Edited(edit(d, target, &data)));
-                self.answer(chain, "input", &data, target);
+                self.answer(chain, "input", &data, target, st);
                 self.fire_window(name, "");
             }
             DomEventData::Change(c) => {
                 let data = if is_check(d, target) { target_data(d, target) } else { c.value.clone() };
                 self.out.push(Pending::Edited(edit(d, target, &data)));
-                self.answer(chain, "change", &data, target);
+                self.answer(chain, "change", &data, target, st);
                 self.fire_window(name, "");
             }
             DomEventData::Submit(s) => {
                 let data = submit_data(d, target);
                 let n = self.out.len();
-                self.dispatch(chain, "submit", &data);
+                self.dispatch(chain, "submit", &data, st);
                 let handled = self.out.len() > n;
                 self.fire_window(name, "");
                 if !d.is_dialog_submission(target, s.submitter) || handled {
@@ -323,13 +339,13 @@ impl EventHandler for Router<'_> {
             // (`Html.each_window`).
             DomEventData::Scroll(e) => {
                 let data = format!("{} {}", e.scroll_top.max(0.0).round() as i64, e.client_height.max(0));
-                self.dispatch(&[target], "scroll", &data);
+                self.dispatch(&[target], "scroll", &data, st);
             }
             // Pointer events (M5, `packages/ui`): "CX CY OX OY W H", the client point, the
             // point in the target's border box and that box's size (px, rounded), as `runtime.js`.
             DomEventData::PointerDown(p) | DomEventData::PointerMove(p) | DomEventData::PointerUp(p) => {
                 let data = pointer_data(d, target, p.coords.client_x, p.coords.client_y);
-                self.dispatch(chain, name, &data);
+                self.dispatch(chain, name, &data, st);
                 if event.bubbles {
                     self.fire_window(name, "");
                 }
@@ -337,24 +353,24 @@ impl EventHandler for Router<'_> {
             // Transition and animation events (Q8g): the property or animation name, then
             // " ::before" or " ::after" when a pseudo-element runs it, as `runtime.js`.
             DomEventData::TransitionRun(e) | DomEventData::TransitionStart(e) | DomEventData::TransitionEnd(e) | DomEventData::TransitionCancel(e) => {
-                self.dispatch(chain, name, &anim_data(&e.property_name, &e.pseudo_element));
+                self.dispatch(chain, name, &anim_data(&e.property_name, &e.pseudo_element), st);
                 self.fire_window(name, "");
             }
             DomEventData::AnimationStart(e) | DomEventData::AnimationEnd(e) | DomEventData::AnimationIteration(e) | DomEventData::AnimationCancel(e) => {
-                self.dispatch(chain, name, &anim_data(&e.animation_name, &e.pseudo_element));
+                self.dispatch(chain, name, &anim_data(&e.animation_name, &e.pseudo_element), st);
                 self.fire_window(name, "");
             }
             DomEventData::Focus(_) => {
-                self.dispatch(&[target], "focus", "true");
+                self.dispatch(&[target], "focus", "true", st);
             }
             DomEventData::Blur(_) => {
                 let v = target_data(d, target);
-                self.dispatch(&[target], "blur", &v);
-                self.dispatch(&[target], "focus", "false");
+                self.dispatch(&[target], "blur", &v, st);
+                self.dispatch(&[target], "focus", "false", st);
             }
             _ => {
                 let data = target_data(d, target);
-                self.dispatch(chain, name, &data);
+                self.dispatch(chain, name, &data, st);
                 if event.bubbles {
                     self.fire_window(name, "");
                 }

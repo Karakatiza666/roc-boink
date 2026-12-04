@@ -44,7 +44,7 @@ struct Tmpl {
 }
 
 /// A handler a node listens with: (event, block handle, handler index).
-pub type Listener = (String, u32, u32);
+pub type Listener = (String, u32, u32, u8);
 
 pub struct Dom {
     pub nodes: Vec<Node>,
@@ -264,11 +264,11 @@ impl Dom {
                 let n = self.node(*h);
                 self.set_attr(n, name, if *on { Some("") } else { None });
             }
-            Op::On { h, event, block, handler } => {
+            Op::On { h, event, block, handler, flags } => {
                 let n = self.node(*h);
                 let l = self.listeners.entry(n).or_default();
-                l.retain(|(e, _, _)| e != event);
-                l.push((event.clone(), *block, *handler));
+                l.retain(|(e, ..)| e != event);
+                l.push((event.clone(), *block, *handler, *flags));
             }
             Op::Move { first, last, before } => {
                 for n in self.range(*first, *last) {
@@ -414,19 +414,22 @@ impl Dom {
     }
 
     /// The handlers an event at node `target` runs, nearest first (`runtime.js`
-    /// `onEvent`); an event that does not bubble runs only its target's.
+    /// `onEvent`); an event that does not bubble runs only its target's, and a `|stop`
+    /// handler is the last (JF4).
     pub fn handlers_for(&self, target: usize, event: &str, bubbles: bool) -> Vec<(u32, u32)> {
         let mut found = Vec::new();
         let mut at = Some(target);
+        let mut stop = false;
         while let Some(n) = at {
             if let Some(ls) = self.listeners.get(&n) {
-                for (e, b, h) in ls {
+                for (e, b, h, f) in ls {
                     if e == event {
                         found.push((*b, *h));
+                        stop |= f & crate::router::STOP != 0;
                     }
                 }
             }
-            if n == self.root || !bubbles {
+            if n == self.root || !bubbles || stop {
                 break;
             }
             at = self.nodes[n].parent;
@@ -512,7 +515,7 @@ mod tests {
         d.apply(&Op::Template { id: 0, html: "<p><!----></p><button>+</button>".into(), refs: vec![vec![0], vec![0, 0], vec![1]] });
         d.apply(&Op::Clone { tmpl: 0, base: 0, before: NONE });
         d.apply(&Op::Text { h: 1, value: "5".into() });
-        d.apply(&Op::On { h: 2, event: "click".into(), block: 0, handler: 3 });
+        d.apply(&Op::On { h: 2, event: "click".into(), block: 0, handler: 3, flags: 0 });
         assert_eq!(d.canon(d.root), "<p>5</p><button>+</button>");
         let b = d.query("button").unwrap();
         assert_eq!(d.handlers_for(b, "click", true), vec![(0, 3)]);

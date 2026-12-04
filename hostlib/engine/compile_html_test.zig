@@ -868,6 +868,26 @@ test "a handler is drop self when every op of its event has n 1 (W4)" {
     try tt.expect(!t.handlers[1].drop_self);
 }
 
+test "a handler prevents (stops) when one op of its event has n 4 (8); the wire word carries them in bits 30 and 31 (JF4)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    var prevent = op(ON, "click", "", 5);
+    prevent.n = compile.PREVENT_N;
+    var stop = op(ON, "keydown", "", 7);
+    stop.n = compile.STOP_N | 1;
+    const r = try CS.compile(tt.allocator, &.{ el("b", 0), prevent, op(ON, "keydown", "", 6), stop, op(ON, "input", "", 8) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(@as(usize, 3), t.handlers.len);
+    try tt.expect(t.handlers[0].prevent and !t.handlers[0].stop);
+    // ORed over the acts of one event: the second keydown op has `|stop`.
+    try tt.expect(!t.handlers[1].prevent and t.handlers[1].stop and !t.handlers[1].drop_self);
+    try tt.expect(!t.handlers[2].prevent and !t.handlers[2].stop);
+    try tt.expectEqual(@as(u32, 0x4000_0002), t.handlers[0].wire(2));
+    try tt.expectEqual(@as(u32, 0x8000_0001), t.handlers[1].wire(1));
+    try tt.expectEqual(@as(u32, 3), t.handlers[2].wire(3));
+}
+
 test "an each_with under a pair scope watches the shared side; in its items `@local` writes the left side and `@shared` the right; without a pair `@shared` is the field `shared` and the each watches all (W4, W6)" {
     var out = OutS{};
     defer out.deinit();

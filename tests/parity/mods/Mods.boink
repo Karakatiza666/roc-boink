@@ -1,0 +1,40 @@
+<script lang="roc">
+import core.Ctx
+import Tick
+
+# JF4: `clicks` counts the handlers with a modifier, `changes` the changes of the checkboxes
+# (the default action of a click on one), `outer` the handlers on the ancestors.
+Model : { clicks : I64, changes : I64, outer : I64, on : Bool, text : Str, tick : Tick.Model }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { clicks: 0, changes: 0, outer: 0, on: Bool.False, text: "", tick: { n: 0, changes: 0, on: Bool.False } }
+</script>
+
+<main>
+	<p><b id="clicks">{clicks}</b> <b id="changes">{changes}</b> <b id="outer">{outer}</b> <b id="text">{text}</b></p>
+	<div id="plain" onclick={|_| outer = outer + 1}>
+		<input id="p-prevent" type="checkbox" checked={on} onclick|prevent={|_| clicks = clicks + 1} onchange={|_| changes = changes + 1} />
+		<button id="p-stop" onclick|stop={|_| clicks = clicks + 1}>stop</button>
+	</div>
+	<div id="comp" onclick={|_| outer = outer + 1}>
+		<Tick state={tick} />
+	</div>
+	<div id="with" onclick={|_| outer = outer + 1}>
+		<input id="w-prevent" type="checkbox" checked={on} onclick|prevent={|_| ctx.log!("w-prevent"); clicks = clicks + 1} onchange={|_| changes = changes + 1} />
+		<button id="w-stop" onclick|stop={|_| ctx.log!("w-stop"); clicks = clicks + 1}>stop</button>
+	</div>
+	<div id="both" onclick={|_| outer = outer + 1}>
+		<input id="b-both" type="checkbox" checked={on} onclick|prevent|stop={|_| clicks = clicks + 1} onchange={|_| changes = changes + 1} />
+	</div>
+	<div id="around" onclick|prevent={|_| clicks = clicks + 1}>
+		<input id="a-box" type="checkbox" checked={on} onchange={|_| changes = changes + 1} />
+	</div>
+	<div id="two" oninput={|_| outer = outer + 1}>
+		<input id="t-field" bind:value={text} oninput|stop={|_| clicks = clicks + 1} />
+	</div>
+	<a id="link" href="#far" onclick|prevent={|_| clicks = clicks + 1}>far</a>
+	<div style="height: 3000px"></div>
+	<p id="far">far</p>
+</main>

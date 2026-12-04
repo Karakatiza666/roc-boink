@@ -6,6 +6,7 @@
 //   TEMPLATE(1) id html_ptr html_len n_refs (path_len path...)*
 //   CLONE(2) tmpl base before | TEXT(3) h value | ATTR(4) h name value
 //   PROP(5) h name value | BOOL(6) h name flag | ON(7) h event block handler
+//   (handler: the index, then bit 30 `|prevent` and bit 31 `|stop`, JF4)
 //   MOVE(8) first last before | REMOVE(9) first last
 //   SUB(10) block index kind arg | UNSUB(11) block index
 //   INTRO(12) first last | LEAVE(13) block first last | REVIVE(14) first last | FLIP(15) anchor
@@ -15,7 +16,9 @@
 // Events: one listener for each event type on the root, in the capture
 // phase, so events that do not bubble (blur) also arrive. A handler runs on
 // the nearest element first, then on its ancestors. An event that does not
-// bubble runs only the handlers of its target. Events that the ops fire while
+// bubble runs only the handlers of its target. A `|stop` handler is the last on
+// the path, and a `|prevent` one calls preventDefault (JF4; the flags of all the
+// handlers the event runs are ORed). Events that the ops fire while
 // they are applied (blur of a moved element) are dropped. The event data is the
 // key name (key events), "true"/"false" (checkbox, radio), or the value.
 //
@@ -799,7 +802,10 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           const n = nodes[w[i++]];
           let ev;
           [ev, i] = sref(w, i);
-          (n[HANDLERS] ??= {})[ev] = [w[i++], w[i++]];
+          // [block, handler index, flags]: flags 1 `|prevent`, 2 `|stop` (bits 30 and 31).
+          const block = w[i++];
+          const h = w[i++];
+          (n[HANDLERS] ??= {})[ev] = [block, h & 0x3fffffff, h >>> 30];
           listen(ev);
           break;
         }
@@ -2012,18 +2018,23 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     const found = [];
     // Rule B: whether a handler of the field itself runs (a handler around it never answers).
     let own = false;
+    // The modifiers of the handlers found (JF4): 1 `|prevent`, 2 `|stop`.
+    let flags = 0;
     for (const n of path) {
       // A leaving block is inert: its events reach no handler.
       if (n[LEAVING]) return;
-      const h = n[HANDLERS]?.[type];
+      // After a `|stop` handler none runs; the walk goes on for a leaving block above it.
+      const h = flags & 2 ? null : n[HANDLERS]?.[type];
       if (h) {
         found.push(h);
+        flags |= h[2];
         if (n === field) own = true;
       }
       // An event that does not bubble (blur, focus, mouseenter) is only for its target.
       if (n === root || !bubbles) break;
     }
     if (found.length === 0) return;
+    if (flags & 1) e?.preventDefault();
     // A form with a submit handler does not load a page.
     if (type === 'submit') e.preventDefault();
     // B1: the details' own click handler answers its toggle, so the browser's toggle (after

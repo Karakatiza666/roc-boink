@@ -145,7 +145,8 @@ const HOST_UA_CSS: &str = "boink-window { display: block; }\n";
 pub const DEFAULT_CHILD_SIZE: (f64, f64) = (480.0, 360.0);
 
 /// A handler a node listens with: (event, block handle, handler index).
-pub type Listener = (String, u32, u32);
+/// (event, block, handler, flags): `flags` the handler modifiers (JF4, `router::PREVENT`, `router::STOP`).
+pub type Listener = (String, u32, u32, u8);
 
 /// The event name of the mark a LEAVE puts on each top node of its range: the router
 /// gives the events under it to no handler (`runtime.js` `onEvent`, `__boinkLeaving`).
@@ -427,7 +428,7 @@ fn under(doc: &BaseDocument, n: NodeId, tops: &[NodeId]) -> bool {
 fn in_leave(doc: &BaseDocument, listeners: &HashMap<NodeId, Vec<Listener>>, n: NodeId) -> bool {
     let mut at = Some(n);
     while let Some(x) = at {
-        if listeners.get(&x).is_some_and(|ls| ls.iter().any(|(e, _, _)| e == LEAVING)) {
+        if listeners.get(&x).is_some_and(|ls| ls.iter().any(|(e, ..)| e == LEAVING)) {
             return true;
         }
         at = doc.get_node(x).and_then(|y| y.parent);
@@ -1590,11 +1591,11 @@ impl Blitz {
                         changed.push(w);
                     }
                 }
-                Op::On { h, event, block, handler } => {
+                Op::On { h, event, block, handler, flags } => {
                     let n = node(handles, *h);
                     let l = listeners.entry(n).or_default();
-                    l.retain(|(e, _, _)| e != event);
-                    l.push((event.clone(), *block, *handler));
+                    l.retain(|(e, ..)| e != event);
+                    l.push((event.clone(), *block, *handler, *flags));
                     // The accessibility tree's Click action follows the `click` listeners
                     // (a11y.rs); the node is sent again (Q5a)
                     m.doc.mark_accessibility_node(n);
@@ -1654,7 +1655,7 @@ impl Blitz {
                         if m.element_name(n).is_some() {
                             m.set_attribute(n, attr_name("inert"), "");
                         }
-                        listeners.entry(n).or_default().push((LEAVING.to_string(), *block, 0));
+                        listeners.entry(n).or_default().push((LEAVING.to_string(), *block, 0, 0));
                     }
                     anim.leaves.push(Leave { block: *block, base: *base, k, nodes: list, els, since: crate::anim::now() });
                 }
@@ -1669,8 +1670,8 @@ impl Blitz {
                         }
                         let still = match listeners.get_mut(&n) {
                             Some(ls) => {
-                                ls.retain(|(e, b, _)| !(e == LEAVING && *b == l.block));
-                                ls.iter().any(|(e, _, _)| e == LEAVING)
+                                ls.retain(|(e, b, ..)| !(e == LEAVING && *b == l.block));
+                                ls.iter().any(|(e, ..)| e == LEAVING)
                             }
                             None => false,
                         };

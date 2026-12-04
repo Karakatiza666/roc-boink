@@ -777,6 +777,10 @@ EOF
 	served_mutant 'a focus by name' tests/spec/specs/clobber_dom.scm expect-text platforms/web/www/runtime.js '? focusHtml(el) : el.focus()' '? el.focus() : el.focus()'
 	served_mutant 'the fields of a form by name' tests/spec/specs/clobber_dom.scm expect-text platforms/web/www/runtime.js 'fieldsOf(form) : []' '(form.elements ?? []) : []'
 	served_mutant 'a walk by name' tests/spec/specs/clobber_walk.scm click platforms/web/www/runtime.js 'for (; n; n = parentOf(n)) if' 'for (; n; n = n.parentNode) if'
+	# JF4: the handler modifiers dropped: a `|prevent` handler that does not call preventDefault
+	# (the checkbox's `change` comes), a `|stop` handler that is not the last on the path.
+	served_mutant 'a |prevent handler does not prevent' tests/parity/specs/mods_plain.scm expect-text platforms/web/www/runtime.js '    if (flags & 1) e?.preventDefault();' ''
+	served_mutant 'a |stop handler is not the last' tests/parity/specs/mods_plain.scm expect-text platforms/web/www/runtime.js 'const h = flags & 2 ? null : n[HANDLERS]?.[type];' 'const h = n[HANDLERS]?.[type];'
 	# The decoder that takes a U+FEFF at the start of a string away.
 	served_mutant 'the decoder drops U+FEFF' tests/spec/specs/bom.scm expect-count platforms/web/www/runtime.js 'new TextDecoder('"'"'utf-8'"'"', { ignoreBOM: true })' 'new TextDecoder()'
 	served_mutant 'the parents by name' tests/spec/specs/clobber.scm expect-text platforms/web/www/runtime.js 'const path = e.composedPath();' 'const path = []; for (let n = e.target; n && path.length < 99; n = n.parentNode) path.push(n);'

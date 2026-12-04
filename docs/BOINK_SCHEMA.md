@@ -1427,9 +1427,9 @@ Both are the frontend's own: an included schema cannot set them (a compile error
 
 | Target | `handler_mods` | `handler_mods_doc` |
 |---|---|---|
-| html (web and Blitz) | empty until the hosts honor the modifiers (engine, runtime.js, router.rs) | none |
+| html (web and Blitz) | `prevent`, `stop` (23.5) | none |
 | dvui | empty, for good | `prevent`: its host sends an event to one handler and has no default action to prevent; `stop`: its host sends an event to one handler only |
-| macos | `stop` (JF4m, user decision 2026-12-04): its host sends an event to the nearest node with a handler only (Host.swift `dispatch`), so the event already stops there. The flag (`n` 8) gets to the engine, which does not read it; no host code changes | `prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Refused for good |
+| macos | `stop` (JF4m, user decision 2026-12-04): its host sends an event to the nearest node with a handler only (Host.swift `dispatch`), so the event already stops there. The engine reads the flag (`n` 8) into `Handler.stop`, and the macOS adapter does not send it; no host code changes | `prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Refused for good |
 
 ### 23.3 MODIFIER messages
 
@@ -1450,11 +1450,22 @@ All are `MODIFIER` (gen.zig `checkMod`). The word checks come before the subscri
 
 | Test | Kind |
 |---|---|
-| gen.zig "handler modifiers (JF4)" | the messages above on html, dvui and macos; accepted with a copy of the html schema whose `handler_mods` is set: `boink_on("click", 32, ...)`, `n: 4`, `n: 8`, `n: 12`, the explain text, and a component with an await part; accepted on macos: `\|stop` and `\|shape\|stop` give `boink_on("click", 64, ...)`, `boink_on("click", 68, ...)` and `n: 8` |
+| gen.zig "handler modifiers (JF4)" | the messages above on html, dvui and macos; accepted on html: `boink_on("click", 32, ...)`, `n: 4`, `n: 8`, `n: 12`, the explain text, a handler with a `Ctx` (`boink_on_with("click", 96, ...)`, `n: 12`, `j: 1`), and a component with an await part; accepted on macos: `\|stop` and `\|shape\|stop` give `boink_on("click", 64, ...)`, `boink_on("click", 68, ...)` and `n: 8` |
 | gen.zig "modifier checks moved from the parser (D1)" | the new "Unknown modifier" text |
 | tests/boink/err_handler_mod | messages.txt, html: two mode words |
 | tests/boink/err_target_mod_dvui | run.sh: the dvui refusal of `\|stop` |
+| compile_html_test.zig "a handler prevents (stops) ..." | the engine ORs `n` 4 and 8 over the acts of one event; `Handler.wire` |
+| tests/parity/specs/mods_*.scm | web and Blitz, one verdict each: a plain element, a component, a handler with a `Ctx`, a link, `\|prevent\|stop` together, `\|prevent` around a checkbox, `\|stop` beside a `bind:value`; the mutants of 23.5 |
 | tests/boink/err_target_mod_macos | run.sh: the macos refusal of `\|prevent` (mod.txt); a macos template with `onclick\|stop` compiles to Stop.roc |
+
+### 23.5 The engine and the hosts (html)
+
+The engine (hostlib/engine/compile.zig) gives `Handler` two booleans, `prevent` and `stop`: an act of the event has `n` bit 4 (`PREVENT_N`) or 8 (`STOP_N`); they are ORed over the acts of one event, as one element's handlers of one event are one handler. The wire is the handler word of the ON op (`Handler.wire`): the handler index in bits 0 to 29, `|prevent` in bit 30 (`WIRE_PREVENT`), `|stop` in bit 31 (`WIRE_STOP`); no new op. Only the web host (platforms/web/host/host.zig) and the Blitz engine adapter (platforms/blitz/engine/engine.zig) send them; the DVUI and macOS adapters send the index alone. The ops lists in platforms/web/host/ops.zig, platforms/blitz/engine/ops.zig and runtime.js say so.
+
+| Host | `\|prevent` | `\|stop` | Mutant (killed by `mods_plain.scm`) |
+|---|---|---|---|
+| web (`runtime.js` `handle`) | the flags of the handlers on the path are ORed; then `preventDefault` before the handlers run | no handler above the element of a `\|stop` handler runs (the runtime's delegated walk up the path is the bubbling; it goes on only to find a leaving block; the root listener does not call `stopPropagation`, so subscriptions still get the event) | `spec-web.sh` served mutants: the `preventDefault` call removed (at `expect-text`, the checkbox's `change`), the stop test removed (at `expect-text`, the handler around) |
+| Blitz (`router.rs` `Router::record`) | `EventState::prevent_default`, while the driver runs: Blitz runs a click's toggle, link and submit after the handlers, when not canceled | the chain ends after that listener's node (also `ui::element_event` and `opdom` `handlers_for`) | `spec-driver.sh` host mutants `modifier-prevent-dropped`, `modifier-stop-dropped` |
 
 ## 24. Markup checks of the html schema
 

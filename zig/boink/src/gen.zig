@@ -8489,15 +8489,11 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
     defer arena.deinit();
     const a = arena.allocator();
     const head = "<script lang=\"roc\">\nModel : { n : I64, c : Bool, s : Str }\n</script>\n";
-    // A schema whose hosts honor both modifiers (html sets the list with the hosts' half).
-    const honors: Schema = comptime blk: {
-        var t = schemam.html;
-        t.handler_mods = &.{ "prevent", "stop" };
-        break :blk t;
-    };
+    // html honors both modifiers (its hosts: runtime.js and the Blitz router).
+    const honors = schemam.html;
     const Case = struct { sc: *const Schema = &honors, body: []const u8, text: []const u8, at: []const u8 };
     const cases = [_]Case{
-        // The words come before the target check: the same texts on html, which refuses both.
+        // The words come before the target check, so every target gives the same text.
         .{ .body = "<main><b onclick|shape|full={|_| n = 1}>x</b></main>", .text = "`onclick|shape|full`: a handler takes one mode modifier, `|shape` or `|full`.", .at = "|full" },
         .{ .sc = &schemam.html, .body = "<main><b onclick|full|prevent|shape={|_| n = 1}>x</b></main>", .text = "`onclick|full|prevent|shape`: a handler takes one mode modifier, `|shape` or `|full`.", .at = "|shape" },
         .{ .body = "<main><b onclick|stop|stop={|_| n = 1}>x</b></main>", .text = "`onclick|stop|stop`: `|stop` is written twice.", .at = "|stop={" },
@@ -8509,10 +8505,7 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
         .{ .body = "<main><b class:x|shape={c}>x</b></main>", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "class:x" },
         .{ .body = "<main><boink:window event=\"keydown\" on|prevent={|e| s = e} /></main>", .text = "`on|prevent`: the handler of a subscription takes no `|prevent` or `|stop`. For a key, `Html.keyboard` has its own `prevent`.", .at = "|prevent" },
         .{ .body = "<main><boink:every ms=\"10\" on|shape|stop={|_| n = n + 1} /></main>", .text = "`on|shape|stop`: the handler of a subscription takes no `|prevent` or `|stop`.", .at = "|stop" },
-        // The target check: html until its hosts honor the modifiers, dvui for good, macos
-        // `|prevent` for good (it honors `|stop`).
-        .{ .sc = &schemam.html, .body = "<main><b onclick|prevent={|_| n = 1}>x</b></main>", .text = "`onclick|prevent`: the html target cannot honor `|prevent`: its host has no prevent or stop. Remove `|prevent`.", .at = "|prevent" },
-        .{ .sc = &schemam.html, .body = "<main><b onclick|shape|stop={|_| n = 1}>x</b></main>", .text = "`onclick|shape|stop`: the html target cannot honor `|stop`: its host has no prevent or stop. Remove `|stop`.", .at = "|stop" },
+        // The target check: dvui for good, macos `|prevent` for good (it honors `|stop`).
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|prevent={|_| n = 1}>x</button></window>", .text = "`onclick|prevent`: the dvui target cannot honor `|prevent`: its host sends an event to one handler and has no default action to prevent. Remove `|prevent`.", .at = "|prevent" },
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|stop={|_| n = 1}>x</button></window>", .text = "`onclick|stop`: the dvui target cannot honor `|stop`: its host sends an event to one handler only. Remove `|stop`.", .at = "|stop" },
         .{ .sc = &schemam.macos, .body = "<vstack><button onclick|prevent={|_| n = 1}>x</button></vstack>", .text = "`onclick|prevent`: the macos target cannot honor `|prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Remove `|prevent`.", .at = "|prevent" },
@@ -8530,7 +8523,7 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
     }
     // Accepted where the target honors them: mode bits 32 and 64 in the view, op `n` 4 and 8;
     // in any order with a mode word; the explain text names them.
-    const ok = head ++ "<main><b onclick|prevent={|_| n = 1}>a</b><i onclick|stop={|_| n = 2}>b</i><s onclick|shape|prevent|stop={|_| n = 3}>c</s><u onclick|stop|full|prevent={|_| n = 4}>d</u><em onclick={|_| n = 5}>e</em></main>";
+    const ok = head ++ "<main><b onclick|prevent={|_| n = 1}>a</b><i onclick|stop={|_| n = 2}>b</i><s onclick|shape|prevent|stop={|_| n = 3}>c</s><u onclick|stop|full|prevent={|_| n = 4}>d</u><em onclick={|_| n = 5}>e</em><q onclick|prevent|stop={|_| ctx.log!(\"q\"); n = 6}>f</q></main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
     const out = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &honors, .explain = .text }, &d);
     for ([_][]const u8{
@@ -8544,6 +8537,9 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
         "{ c: 24, n: 12, a: \"click\", b: \"1\", i: 2, j: 0 }",
         "{ c: 20, n: 12, a: \"click\", b: \"1\", i: 3, j: 0 }",
         "{ c: 20, n: 0, a: \"click\", b: \"1\", i: 4, j: 0 }",
+        // A handler with a `Ctx` (`With`): the same bits.
+        "boink_on_with(\"click\", 96, 0)",
+        "{ c: 20, n: 12, a: \"click\", b: \"1\", i: 0, j: 1 }",
     }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
         return error.TestUnexpectedResult;

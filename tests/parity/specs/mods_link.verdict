@@ -1,0 +1,6 @@
+test "JF4 |prevent on a link: no navigation"
+ok 1 click css "#link"
+ok 2 expect-text css "#clicks" "1"
+ok 3 expect-scroll 0 0
+ok 4 expect-law
+passed 4 of 4

@@ -1,0 +1,11 @@
+test "JF4 |prevent and |stop in a component"
+ok 1 click css "#c-prevent"
+ok 2 expect-checked css "#c-prevent" false
+ok 3 expect-text css "#c-n" "1"
+ok 4 expect-text css "#c-changes" "0"
+ok 5 expect-text css "#outer" "1"
+ok 6 click css "#c-stop"
+ok 7 expect-text css "#c-n" "2"
+ok 8 expect-text css "#outer" "1"
+ok 9 expect-law
+passed 9 of 9

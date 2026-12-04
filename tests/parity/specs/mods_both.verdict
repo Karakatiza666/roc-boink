@@ -1,0 +1,16 @@
+test "JF4 |prevent|stop together, |prevent around a checkbox, |stop beside another handler"
+ok 1 click css "#b-both"
+ok 2 expect-checked css "#b-both" false
+ok 3 expect-text css "#clicks" "1"
+ok 4 expect-text css "#changes" "0"
+ok 5 expect-text css "#outer" "0"
+ok 6 click css "#a-box"
+ok 7 expect-checked css "#a-box" false
+ok 8 expect-text css "#clicks" "2"
+ok 9 expect-text css "#changes" "0"
+ok 10 fill css "#t-field" "x"
+ok 11 expect-text css "#text" "x"
+ok 12 expect-text css "#clicks" "3"
+ok 13 expect-text css "#outer" "0"
+ok 14 expect-law
+passed 14 of 14

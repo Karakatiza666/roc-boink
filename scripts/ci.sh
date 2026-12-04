@@ -71,7 +71,7 @@
 #   spec-web-mutants-4 in two parts, as all 19 took 421 s, SP5b, then in three, every third
 #   spec-web-mutants-5 mutant each, as SP5j and SP5d made them 29, SP5e 38, then in four, as
 #   spec-web-mutants-6 SP5g made them 48, then in five, as JF2 made them 54, then in seven,
-#   spec-web-mutants-7 as XS1 and SA1 made them 82 (96 now; five parts of 212 to 402 s on a busy
+#   spec-web-mutants-7 as XS1 and SA1 made them 82 (151 now; five parts of 212 to 402 s on a busy
 #                      machine); no Playwright: skip)
 #   spec-web-apps      zig build spec-web-apps (scripts/spec-web.sh --apps: every
 #                      examples/*/specs/*.scm of a serve.mjs page that spec-web does not list,

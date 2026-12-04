@@ -266,7 +266,7 @@ const Native = struct {
         emit(ops.ATTR, .{ E.blk(i).base + ref, 0, 0, 0 }, bstr("style"), bstr(value.items));
     }
     pub fn on(i: u32, hd: *const E.Compiler.Handler, k: u32) void {
-        emit(ops.ON, .{ E.blk(i).base + hd.ref, E.handleOf(i), k, 0 }, bstr(hd.name), .{});
+        emit(ops.ON, .{ E.blk(i).base + hd.ref, E.handleOf(i), hd.wire(k), 0 }, bstr(hd.name), .{});
     }
     pub fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
         emit(ops.SUB, .{ E.handleOf(i), k, 0, 0 }, bstr(sb.kind.asSlice()), bstr(sb.arg.asSlice()));

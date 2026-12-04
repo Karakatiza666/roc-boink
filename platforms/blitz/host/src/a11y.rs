@@ -209,7 +209,7 @@ fn complete(view: &BlitzView, t: &mut TreeUpdate) {
             continue;
         }
         let n = NodeId::from_u64(id.0);
-        let clickable = view.listeners.get(&n).is_some_and(|ls| ls.iter().any(|(e, _, _)| e == "click"));
+        let clickable = view.listeners.get(&n).is_some_and(|ls| ls.iter().any(|(e, ..)| e == "click"));
         if clickable && !node.is_disabled() && !node.supports_action(Action::Click) {
             node.add_action(Action::Click);
         }

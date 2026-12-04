@@ -540,6 +540,11 @@ if [ $mutant = 1 ]; then
 		# DF3: router.rs `value_of` giving a range's raw `value` attribute (Blitz patch 0063
 		# sanitizes it): a range with no value is "", not the middle of its bounds.
 		kill_host_mutant tests/parity/specs/range.scm range-raw-value "a range's raw value attribute" '^fail 2 expect-value css "#cs" ' "at the value of a range with none" || exit 1
+		# JF4: the handler modifiers dropped in the router (`Router::record`): a `|prevent` handler
+		# that does not cancel the default action (the checkbox toggles, its `change` comes), a
+		# `|stop` handler that is not the last on the chain (the handler around it runs).
+		kill_host_mutant tests/parity/specs/mods_plain.scm modifier-prevent-dropped "a |prevent handler that does not prevent" '^fail 4 expect-text css "#changes" ' "at the change of the prevented checkbox" || exit 1
+		kill_host_mutant tests/parity/specs/mods_plain.scm modifier-stop-dropped "a |stop handler that is not the last" '^fail 8 expect-text css "#outer" ' "at the handler around the stopped button" || exit 1
 		# DF1: the select's host side (host/src/select.rs, router.rs, fields.rs): `value_of` giving
 		# a select's `value` attribute (none on `#ev`: ""), a close by Escape that does not choose
 		# the row the keys moved to, a press outside the list that the page does not get, and no

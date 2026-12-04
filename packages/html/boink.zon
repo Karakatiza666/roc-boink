@@ -15,6 +15,10 @@
     // does; the op spec of the element does the same. The vocabulary is open: any element,
     // attribute and event name passes.
     .builder = .{ .call = "View.el", .rows = .{ .parent = "table", .row = "tr", .group = "tbody" } },
+    // The handler modifiers (JF4): both hosts honor them. `|prevent`: the web host calls
+    // `preventDefault`, Blitz cancels the default action (a checkbox toggle, a link, a submit).
+    // `|stop`: the handler is the last on the event's path (`stopPropagation`).
+    .handler_mods = .{ "prevent", "stop" },
     .void_elements = .{ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" },
     // The text of these elements keeps its white space.
     .raw_text = .{ "pre", "textarea" },

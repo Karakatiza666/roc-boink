@@ -723,7 +723,7 @@ impl Spec {
                 let (l, rest) = loc(1)?;
                 let [event, data] = rest else { return Err("usage: dispatch LOC EVENT \"data\"".into()) };
                 let n = self.actionable(&l)?;
-                let found = b().listeners.get(&n).and_then(|ls| ls.iter().find(|(e, _, _)| e == event)).map(|&(_, block, handler)| (block, handler));
+                let found = b().listeners.get(&n).and_then(|ls| ls.iter().find(|(e, ..)| e == event)).map(|&(_, block, handler, _)| (block, handler));
                 let Some((block, handler)) = found else { return Err(format!("no {event} handler on the element")) };
                 let k = cur();
                 ui::run(k, vec![Pending::Dispatch { event: event.clone(), block, handler, data: data.clone(), answers: None, at: None }], &mut self.r.log);

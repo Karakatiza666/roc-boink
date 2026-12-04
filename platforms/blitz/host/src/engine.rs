@@ -94,7 +94,9 @@ pub enum Op {
     Attr { h: u32, name: String, value: String },
     Prop { h: u32, name: String, value: String },
     Bool { h: u32, name: String, on: bool },
-    On { h: u32, event: String, block: u32, handler: u32 },
+    /// `flags`: the handler modifiers (JF4), `router::PREVENT` and `router::STOP`: bits 30
+    /// and 31 of the op's handler word (compile.zig `Handler.wire`).
+    On { h: u32, event: String, block: u32, handler: u32, flags: u8 },
     Move { first: u32, last: u32, before: u32 },
     Remove { first: u32, last: u32 },
     Sub { block: u32, index: u32, kind: String, arg: String },
@@ -133,7 +135,16 @@ impl fmt::Display for Op {
             Op::Attr { h, name, value } => write!(f, "ATTR #{h} {name}={value:?}"),
             Op::Prop { h, name, value } => write!(f, "PROP #{h} {name}={value:?}"),
             Op::Bool { h, name, on } => write!(f, "BOOL #{h} {name}={on}"),
-            Op::On { h, event, block, handler } => write!(f, "ON #{h} {event} block={block} handler={handler}"),
+            Op::On { h, event, block, handler, flags } => {
+                write!(f, "ON #{h} {event} block={block} handler={handler}")?;
+                if flags & crate::router::PREVENT != 0 {
+                    write!(f, " prevent")?;
+                }
+                if flags & crate::router::STOP != 0 {
+                    write!(f, " stop")?;
+                }
+                Ok(())
+            }
             Op::Move { first, last, before } => write!(f, "MOVE #{first}..#{last} before={}", before_text(*before)),
             Op::Remove { first, last } => write!(f, "REMOVE #{first}..#{last}"),
             Op::Sub { block, index, kind, arg } => write!(f, "SUB block={block} sub={index} {kind} {arg:?}"),
@@ -171,7 +182,7 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
         ATTR => Op::Attr { h: o.a, name: s1(), value: s2() },
         PROP => Op::Prop { h: o.a, name: s1(), value: s2() },
         BOOL => Op::Bool { h: o.a, name: s1(), on: o.b != 0 },
-        ON => Op::On { h: o.a, event: s1(), block: o.b, handler: o.c },
+        ON => Op::On { h: o.a, event: s1(), block: o.b, handler: o.c & 0x3fff_ffff, flags: (o.c >> 30) as u8 },
         MOVE => Op::Move { first: o.a, last: o.b, before: o.c },
         REMOVE => Op::Remove { first: o.a, last: o.b },
         SUB => Op::Sub { block: o.a, index: o.b, kind: s1(), arg: s2() },

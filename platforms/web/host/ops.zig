@@ -3,7 +3,8 @@
 //!   TEMPLATE id, html ptr, html len, n refs, (path len, path...) for each ref
 //!   CLONE tmpl, base handle, before handle (NONE: end of the root)
 //!   TEXT h, value | ATTR h, name, value | PROP h, name, value | BOOL h, name, 0/1
-//!   ON h, event, block handle, handler index
+//!   ON h, event, block handle, handler word: the handler index, bit 30 `|prevent`, bit 31
+//!      `|stop` (JF4, compile.zig `Handler.wire`)
 //!   MOVE first, last, before | REMOVE first, last
 //!   SUB block handle, sub index, kind, arg | UNSUB block handle, sub index
 //!   INTRO first, last | LEAVE block handle, first, last (docs/ANIMATION_DESIGN.md 4.6:

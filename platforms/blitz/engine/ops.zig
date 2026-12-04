@@ -15,7 +15,8 @@
 //!   TEXT     a=handle, s2=value
 //!   ATTR     a=handle, s1=name, s2=value       PROP the same
 //!   BOOL     a=handle, s1=name, b=0/1
-//!   ON       a=handle, s1=event, b=block handle, c=handler index
+//!   ON       a=handle, s1=event, b=block handle, c=handler word: the handler index, bit 30
+//!            `|prevent`, bit 31 `|stop` (JF4, compile.zig `Handler.wire`)
 //!   MOVE     a=first, b=last, c=before         REMOVE a=first, b=last
 //!   SUB      a=block handle, b=sub index, s1=kind, s2=arg
 //!   UNSUB    a=block handle, b=sub index

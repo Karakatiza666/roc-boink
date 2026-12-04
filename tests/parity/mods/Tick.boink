@@ -1,0 +1,12 @@
+<script lang="roc" component>
+# JF4: a component's handlers with `|prevent` and `|stop`. `n` counts its clicks, `changes`
+# the changes of its checkbox (a `change` is the default action of a click on it).
+Model : { n : I64, changes : I64, on : Bool }
+</script>
+
+<span>
+	<input id="c-prevent" type="checkbox" checked={on} onclick|prevent={|_| n = n + 1.I64} onchange={|_| changes = changes + 1.I64} />
+	<button id="c-stop" onclick|stop={|_| n = n + 1.I64}>stop</button>
+	<b id="c-n">{n}</b>
+	<b id="c-changes">{changes}</b>
+</span>

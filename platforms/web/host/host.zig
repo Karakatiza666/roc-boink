@@ -226,7 +226,8 @@ const Web = struct {
         // The event alone: write labels may follow it in the op (W2).
         ops.pushNameBytes(hd.name);
         ops.push(handleOf(i));
-        ops.push(k);
+        // The index, with the modifiers in its top two bits (JF4, `Handler.wire`).
+        ops.push(hd.wire(k));
     }
     pub inline fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
         ops.op(ops.SUB);

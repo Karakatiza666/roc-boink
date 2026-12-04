@@ -1,0 +1,11 @@
+test "JF4 |prevent and |stop on a plain element"
+ok 1 click css "#p-prevent"
+ok 2 expect-checked css "#p-prevent" false
+ok 3 expect-text css "#clicks" "1"
+ok 4 expect-text css "#changes" "0"
+ok 5 expect-text css "#outer" "1"
+ok 6 click css "#p-stop"
+ok 7 expect-text css "#clicks" "2"
+ok 8 expect-text css "#outer" "1"
+ok 9 expect-law
+passed 9 of 9

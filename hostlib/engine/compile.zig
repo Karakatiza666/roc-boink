@@ -147,6 +147,14 @@ pub const MODE_SHAPE: u8 = 4;
 /// of a windowed each (`Lift.each_window`, boink's `window=`) have it: they write the
 /// window only, so the rows they mount or unmount play no animation (docs/ANIMATION_DESIGN.md 4.7).
 pub const WINDOW_N: u32 = 2;
+/// The `n` bits of a handler op with a modifier (JF4): `|prevent` (Roc mode bit 32) and
+/// `|stop` (mode bit 64). The engine ORs them over the acts of one event (`Handler`).
+pub const PREVENT_N: u32 = 4;
+pub const STOP_N: u32 = 8;
+/// The wire of the modifiers: the top two bits of the handler word of a host's ON op
+/// (`Handler.wire`). No engine has 2^30 handlers in a template, so the index keeps its bits.
+pub const WIRE_PREVENT: u32 = 1 << 30;
+pub const WIRE_STOP: u32 = 1 << 31;
 
 pub const NONE: u32 = 0xFFFF_FFFF;
 
@@ -484,7 +492,32 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// `window`: every act of the event is a window move (`n` 2 on its op, mode bit 16):
         /// it writes the window of a windowed each only, so its refresh plays no intro,
         /// outro or FLIP (docs/ANIMATION_DESIGN.md 4.7).
-        pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {}, drop_self: bool = false, edits: Deps = if (use_sets) 0 else {}, arms: u32 = 0, window: bool = false };
+        /// `prevent`, `stop` (JF4): one act of the event has `|prevent` (`n` 4) or `|stop`
+        /// (`n` 8): the host cancels the event's default action (preventDefault), or runs no
+        /// handler on an ancestor after this one (stopPropagation). A host ORs them over the
+        /// handlers the event runs.
+        pub const Handler = struct {
+            ref: u32,
+            event: *const S,
+            name: []const u8,
+            off: u32,
+            len: u32,
+            mode: u8,
+            deps: Deps = if (use_sets) 0 else {},
+            reply: Deps = if (use_sets) ALL else {},
+            drop_self: bool = false,
+            edits: Deps = if (use_sets) 0 else {},
+            arms: u32 = 0,
+            window: bool = false,
+            prevent: bool = false,
+            stop: bool = false,
+
+            /// The handler word of the ON op: index `k`, `WIRE_PREVENT` and `WIRE_STOP`.
+            pub fn wire(h: *const @This(), k: u32) u32 {
+                std.debug.assert(k < WIRE_PREVENT);
+                return k | (if (h.prevent) WIRE_PREVENT else 0) | (if (h.stop) WIRE_STOP else 0);
+            }
+        };
         /// A dynamic child at an anchor (a comment, or an anchor node). `child` is the template index
         /// of the item or part. `text` is the flag of a show, the key
         /// of a switch, or the selected key of an each with a selection. Fields a
@@ -1778,6 +1811,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         const m = modeOf(c.ops[j].code);
                         drop_self = drop_self and c.ops[j].n & 1 != 0;
                         window = window and c.ops[j].n & WINDOW_N != 0;
+                        h.prevent = h.prevent or c.ops[j].n & PREVENT_N != 0;
+                        h.stop = h.stop or c.ops[j].n & STOP_N != 0;
                         h.mode |= m & MODE_UP;
                         all &= m;
                     }
