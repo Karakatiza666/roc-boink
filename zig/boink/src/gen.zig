@@ -8203,12 +8203,12 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
         .{ .body = "<main><b class:x|shape={c}>x</b></main>", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "class:x" },
         .{ .body = "<main><boink:window event=\"keydown\" on|prevent={|e| s = e} /></main>", .text = "`on|prevent`: the handler of a subscription takes no `|prevent` or `|stop`. For a key, `Html.keyboard` has its own `prevent`.", .at = "|prevent" },
         .{ .body = "<main><boink:every ms=\"10\" on|shape|stop={|_| n = n + 1} /></main>", .text = "`on|shape|stop`: the handler of a subscription takes no `|prevent` or `|stop`.", .at = "|stop" },
-        // The target check: html until its hosts honor the modifiers, dvui and macos for good.
+        // The target check: html until its hosts honor the modifiers, dvui for good, macos
+        // `|prevent` for good (it honors `|stop`).
         .{ .sc = &schemam.html, .body = "<main><b onclick|prevent={|_| n = 1}>x</b></main>", .text = "`onclick|prevent`: the html target cannot honor `|prevent`: its host has no prevent or stop. Remove `|prevent`.", .at = "|prevent" },
         .{ .sc = &schemam.html, .body = "<main><b onclick|shape|stop={|_| n = 1}>x</b></main>", .text = "`onclick|shape|stop`: the html target cannot honor `|stop`: its host has no prevent or stop. Remove `|stop`.", .at = "|stop" },
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|prevent={|_| n = 1}>x</button></window>", .text = "`onclick|prevent`: the dvui target cannot honor `|prevent`: its host sends an event to one handler and has no default action to prevent. Remove `|prevent`.", .at = "|prevent" },
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|stop={|_| n = 1}>x</button></window>", .text = "`onclick|stop`: the dvui target cannot honor `|stop`: its host sends an event to one handler only. Remove `|stop`.", .at = "|stop" },
-        .{ .sc = &schemam.macos, .body = "<vstack><button onclick|stop={|_| n = 1}>x</button></vstack>", .text = "`onclick|stop`: the macos target cannot honor `|stop`: its host sends an event to the nearest handler only. Remove `|stop`.", .at = "|stop" },
         .{ .sc = &schemam.macos, .body = "<vstack><button onclick|prevent={|_| n = 1}>x</button></vstack>", .text = "`onclick|prevent`: the macos target cannot honor `|prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Remove `|prevent`.", .at = "|prevent" },
     };
     for (cases) |c| {
@@ -8247,6 +8247,22 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
             std.debug.print("missing {s} in:\n{s}\n", .{ n, out.explain });
             return error.TestUnexpectedResult;
         };
+    // macos honors `|stop` (its host already sends an event to the nearest handler only):
+    // mode bit 64 in the view, op `n` 8; `|shape|stop` too. `|prevent` stays refused (above).
+    {
+        const mac = head ++ "<vstack><button onclick|stop={|_| n = 1}>a</button><button onclick|shape|stop={|_| n = 2}>b</button></vstack>";
+        var dm: Diag = .{ .gpa = a, .file = "M.boink", .src = mac };
+        const mo = try compile(a, mac, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &dm);
+        for ([_][]const u8{
+            "boink_on(\"click\", 64, 0)",
+            "boink_on(\"click\", 68, 1)",
+            "{ c: 20, n: 8, a: \"click\", b: \"1\", i: 0, j: 0 }",
+            "{ c: 24, n: 8, a: \"click\", b: \"1\", i: 1, j: 0 }",
+        }) |n| if (std.mem.indexOf(u8, mo.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, mo.roc });
+            return error.TestUnexpectedResult;
+        };
+    }
     // In a component the use's `scope.modes` masks the write modes, not the modifiers: a
     // handler with one gets its `On` in place, the others keep `boink_on`. In an await part too.
     const comp = "<script lang=\"roc\" component>\nimport core.Io\nModel : { n : I64, q : Str }\n\nlook! : Str, Io({}) => Try(Str, [Canceled])\nlook! = |q, _io| Ok(q)\n</script>\n<div><b onclick|prevent={|_| n = 1}>a</b><i onclick|shape|stop={|_| n = 2}>b</i><em onclick={|_| n = 3}>c</em>{#await |io| look!(q, io) then got}<p onclick|prevent|stop={|_| q = got}>{got}</p>{/await}</div>";

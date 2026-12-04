@@ -1,0 +1,10 @@
+<script lang="roc">
+# JF4m: the macOS host sends an event to the nearest handler only, so the macos target takes
+# `|stop`: mode bit 64 of the `On`, op `n` 8 (Stop.roc).
+Model : { n : I64 }
+</script>
+
+<vstack>
+	<button onclick|stop={|_| n = n + 1}>+</button>
+	<button onclick|shape|stop={|_| n = 0}>0</button>
+</vstack>

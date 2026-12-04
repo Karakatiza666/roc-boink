@@ -24,12 +24,13 @@
     // `{#await}` (step M10, docs/BOINK_TASK_WRITES.md AW6.5b): the macOS platform settles
     // await parts (`Host.settle!`; the task runs on the engine adapter's scheduler).
     .awaits = true,
-    // The handler modifiers `|prevent` and `|stop` (JF4): the macOS host sends an event to the
-    // nearest node with a handler only, and the AppKit controls do their action before the
-    // engine gets the event. It refuses both, for good; `handler_mods` stays empty.
+    // The handler modifiers (JF4). `|stop`: the macOS host sends an event to the nearest node
+    // with a handler only (Host.swift `dispatch`), so the event already stops there and the
+    // flag needs no host code. `|prevent`: the AppKit controls do their action before the
+    // engine gets the event, so there is no default action to prevent; it is refused for good.
+    .handler_mods = .{"stop"},
     .handler_mods_doc = .{
         .{ .name = "prevent", .doc = "its controls do their action before the event gets to the handler, so there is no default action to prevent" },
-        .{ .name = "stop", .doc = "its host sends an event to the nearest handler only" },
     },
     // Each element of the host, with its attributes besides `attributes` (the frame). The
     // attributes are those that upstream `platform/Ui.roc` sends for the element.

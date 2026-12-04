@@ -1341,7 +1341,7 @@ Both are the frontend's own: an included schema cannot set them (a compile error
 |---|---|---|
 | html (web and Blitz) | empty until the hosts honor the modifiers (engine, runtime.js, router.rs) | none |
 | dvui | empty, for good | `prevent`: its host sends an event to one handler and has no default action to prevent; `stop`: its host sends an event to one handler only |
-| macos | empty, for good | `prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent; `stop`: its host sends an event to the nearest handler only |
+| macos | `stop` (JF4m, user decision 2026-12-04): its host sends an event to the nearest node with a handler only (Host.swift `dispatch`), so the event already stops there. The flag (`n` 8) gets to the engine, which does not read it; no host code changes | `prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Refused for good |
 
 ### 23.3 MODIFIER messages
 
@@ -1362,7 +1362,8 @@ All are `MODIFIER` (gen.zig `checkMod`). The word checks come before the subscri
 
 | Test | Kind |
 |---|---|
-| gen.zig "handler modifiers (JF4)" | the messages above on html, dvui and macos; accepted with a copy of the html schema whose `handler_mods` is set: `boink_on("click", 32, ...)`, `n: 4`, `n: 8`, `n: 12`, the explain text, and a component with an await part |
+| gen.zig "handler modifiers (JF4)" | the messages above on html, dvui and macos; accepted with a copy of the html schema whose `handler_mods` is set: `boink_on("click", 32, ...)`, `n: 4`, `n: 8`, `n: 12`, the explain text, and a component with an await part; accepted on macos: `\|stop` and `\|shape\|stop` give `boink_on("click", 64, ...)`, `boink_on("click", 68, ...)` and `n: 8` |
 | gen.zig "modifier checks moved from the parser (D1)" | the new "Unknown modifier" text |
 | tests/boink/err_handler_mod | messages.txt, html: two mode words |
-| tests/boink/err_target_mod_dvui, err_target_mod_macos | run.sh: the dvui and macos refusals |
+| tests/boink/err_target_mod_dvui | run.sh: the dvui refusal of `\|stop` |
+| tests/boink/err_target_mod_macos | run.sh: the macos refusal of `\|prevent` (mod.txt); a macos template with `onclick\|stop` compiles to Stop.roc |

@@ -1,7 +1,7 @@
 ── ● MODIFIER ── Mod.boink:8:17
 
-8 | 	<button onclick|stop={|_| n = n + 1}>+</button>
+8 | 	<button onclick|prevent={|_| n = n + 1}>+</button>
     	               ^
 
-`onclick|stop`: the macos target cannot honor `|stop`: its host sends an event to the nearest handler only. Remove `|stop`.
+`onclick|prevent`: the macos target cannot honor `|prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Remove `|prevent`.
 
