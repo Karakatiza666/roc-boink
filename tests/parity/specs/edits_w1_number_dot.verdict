@@ -1,0 +1,6 @@
+test "edits w1-number-dot"
+ok 1 host "type" "#num" "1"
+ok 2 expect-value css "#num" "1"
+ok 3 host "type" "#num" "."
+ok 4 expect-value css "#num" "1"
+passed 4 of 4

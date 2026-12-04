@@ -1,0 +1,35 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { fruit : Str, fruits : List(Str), size : Str, locked : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { fruit: "kiwi", fruits: ["apple", "kiwi", "plum"], size: "m", locked: Bool.False }
+</script>
+
+<main>
+	<select id="fruit" bind:value={fruit}>
+		{#each fruits as f (f)}<option value={f}>{f}</option>{/each}
+	</select>
+	<p id="fruit-model">{fruit}</p>
+	<button id="add-first" onclick={|_| fruits = ["fig"].concat(fruits)}>add first</button>
+	<button id="add-grape" onclick={|_| fruits = fruits.append("grape")}>add grape</button>
+	<button id="rotate" onclick={|_| fruits = fruits.drop_first(1).concat(fruits.take_first(1))}>rotate</button>
+	<button id="pick-plum" onclick={|_| fruit = "plum"}>plum</button>
+	<button id="pick-grape" onclick={|_| fruit = "grape"}>grape</button>
+	<button id="lock" onclick={|_| locked = !locked}>lock</button>
+	<select id="fixed" value={fruit} onchange={|e| if !locked { fruit = e }}>
+		{#each fruits as f (f)}<option value={f}>{f}</option>{/each}
+	</select>
+	<select id="shift" value={fruit} onchange={|e| fruit = if e == "kiwi" "plum" else e}>
+		{#each fruits as f (f)}<option value={f}>{f}</option>{/each}
+	</select>
+	<input id="size-s" type="radio" name="size" value="s" checked={size == "s"} onchange={|_| if !locked { size = "s" }} />
+	<input id="size-m" type="radio" name="size" value="m" checked={size == "m"} onchange={|_| if !locked { size = "m" }} />
+	<input id="size-l" type="radio" name="size" value="l" checked={size == "l"} onchange={|_| if !locked { size = "l" }} />
+	<p id="size-model">{size}</p>
+	<button id="pick-l" onclick={|_| size = "l"}>large</button>
+	<button id="pick-none" onclick={|_| size = "xl"}>none</button>
+</main>

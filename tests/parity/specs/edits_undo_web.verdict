@@ -1,0 +1,11 @@
+test "edits undo-web"
+ok 1 host "type" "#no" "ab"
+ok 2 expect-text css "#m" "ab||||||||||"
+ok 3 press focused "Control+z"
+ok 4 expect-value css "#no" ""
+ok 5 expect-text css "#m" "||||||||||"
+ok 6 press focused "Control+Shift+Z"
+ok 7 expect-value css "#no" "ab"
+ok 8 expect-text css "#m" "ab||||||||||"
+ok 9 expect-law
+passed 9 of 9

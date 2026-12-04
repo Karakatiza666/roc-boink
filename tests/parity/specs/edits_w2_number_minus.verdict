@@ -1,0 +1,6 @@
+test "edits w2-number-minus"
+ok 1 focus css "#num"
+ok 2 press focused "Control+a"
+ok 3 host "type" "#num" "-"
+ok 4 expect-value css "#num" "0"
+passed 4 of 4

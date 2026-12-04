@@ -1,0 +1,5 @@
+test "edits c1-caret-refused-end"
+ok 1 host "type" "#no" "ab"
+ok 2 host "type" "#no" "x"
+ok 3 host "expect" "selection" "#no" "2" "2"
+passed 3 of 3

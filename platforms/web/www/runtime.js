@@ -157,13 +157,15 @@ const PHASE = new Set(['data-closed', 'data-enter', 'data-leave', 'data-transiti
 // form by the functions of the prototypes: a form field with the name of a property (`parentNode`,
 // `setAttribute`) takes its place on the form, in front of the form's own.
 const [HANDLERS, LEAVING, CLONE_OF, MOTION, PHASE_OF, FIXED, FLIPPED] = Array.from({ length: 7 }, Symbol);
+// The model's value of each value and boolean hole of a form field, by name (JF1).
+const MODEL = Symbol();
 const own = (type, names) =>
   names.split(' ').map((k) => {
     const d = Object.getOwnPropertyDescriptor(type.prototype, k);
     return Function.prototype.call.bind(d.get ?? d.value);
   });
 const [parentOf, childrenOf, firstOf, nextOf, prevOf, kindOf, isIn, insertIn, appendTo, removeFrom, hasIn] = own(Node, 'parentNode childNodes firstChild nextSibling previousSibling nodeType isConnected insertBefore appendChild removeChild contains');
-const [nameOf, nsOf, attrsOf, getAttr, setAttr, dropAttr, flipAttr, hasAttr, findAll, rectOf, play, playsOf, scrolled, heightOf] = own(Element, 'localName namespaceURI attributes getAttribute setAttribute removeAttribute toggleAttribute hasAttribute querySelectorAll getBoundingClientRect animate getAnimations scrollTop clientHeight');
+const [nameOf, nsOf, attrsOf, getAttr, setAttr, dropAttr, flipAttr, hasAttr, findAll, rectOf, play, playsOf, scrolled, heightOf, closestOf] = own(Element, 'localName namespaceURI attributes getAttribute setAttribute removeAttribute toggleAttribute hasAttribute querySelectorAll getBoundingClientRect animate getAnimations scrollTop clientHeight closest');
 const [styleOf, focusHtml] = own(HTMLElement, 'style focus');
 const [fieldsOf] = own(HTMLFormElement, 'elements');
 const [listenOn] = own(EventTarget, 'addEventListener');
@@ -206,7 +208,9 @@ function build(html, ns = HTML_NS, all) {
     } else if (html[i] !== '<') {
       const j = html.indexOf('<', i);
       const end = j < 0 ? html.length : j;
-      appendTo(into, document.createTextNode(unescape(html.slice(i, end))));
+      const t = unescape(html.slice(i, end));
+      // The HTML parser reads a CR (and CR LF) as a line feed (13.2.3.5); a textarea's value shows it.
+      appendTo(into, document.createTextNode(top !== frag && nameOf(top) === 'textarea' ? t.replace(/\r\n?/g, '\n') : t));
       i = end;
     } else if (html.startsWith('<!--', i)) {
       const end = html.indexOf('-->', i + 4);
@@ -232,6 +236,8 @@ function build(html, ns = HTML_NS, all) {
         else el.setAttribute(a[1], v);
       }
       i = html.indexOf('>', i) + 1;
+      // The HTML parser drops a line break right after a textarea's start tag (13.2.6.4.7).
+      if (tns === HTML_NS && tag.toLowerCase() === 'textarea') i += html.startsWith('\r\n', i) ? 2 : /[\r\n]/.test(html[i]) ? 1 : 0;
       appendTo(into, el);
       if (!(tns === HTML_NS && VOID.has(nameOf(el)))) stack.push(el);
     }
@@ -310,6 +316,17 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // True after a level-2 markup change of `boink dev` (`devApply`): no render law check then.
   let devMarkup = false;
   const hydration = { hydrated: false, error: null };
+  // Form fields (JF1). `answering`: the field whose edit the event being dispatched answers (its
+  // value is written after the batch, `showModel`). `composing`: fields in a composition (I1).
+  // `committed`: fields whose commit was delivered in this task (I2). `canceled`: fields whose
+  // composition was canceled in this task (I5). `edits`: a field's selection and text before an
+  // edit. `picks`: selects to choose the model's option after the ops (L1).
+  let answering = null;
+  const composing = new Set();
+  const committed = new Set();
+  const canceled = new Set();
+  const edits = new WeakMap();
+  const picks = new Set();
 
   function sref(w, i) {
     const head = w[i++];
@@ -341,6 +358,13 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   function insert(node, before) {
     if (before === NONE) appendTo(root, node);
     else insertIn(parentOf(nodes[before]), node, nodes[before]);
+    if (before !== NONE) optionsIn(parentOf(nodes[before]));
+  }
+
+  // Options added, moved or removed in `p`: its select chooses the model's option again (L1).
+  function optionsIn(p) {
+    const s = p && kindOf(p) === 1 && closestOf(p, 'select');
+    if (s) picks.add(s);
   }
 
   // `t0`: when the update started, for `stats.ms` (host and DOM work, without the law check).
@@ -400,6 +424,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     try {
       if (flipping && mode === APPLY) flipFirst(w);
       runOps(w, mode);
+      if (mode !== SCAN) syncSelects();
       if (flips.size > 0) flipPlay();
       if (entering.length + leaving.length + motions.length > 0) phases();
     } finally {
@@ -737,7 +762,25 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           }
           // The property shows the value. The attribute keeps the DOM equal to the static render.
           // Only HTML elements: SVG properties (className, width) are read-only objects.
-          if (op === PROP && PROPS.has(name) && nsOf(n) === HTML_NS && n[name] !== s) Reflect.set(n, name, s);
+          if (op === PROP && PROPS.has(name) && nsOf(n) === HTML_NS) {
+            const tag = nameOf(n);
+            // A textarea's value has line feeds for its line breaks (HTML 4.10.11, its API value).
+            if (name === 'value' && tag === 'textarea') s = s.replace(/\r\n?/g, '\n');
+            (n[MODEL] ??= {})[name] = s;
+            // A select chooses the model's option after the ops (`syncSelects`, L1); the
+            // static render has it as the option's `selected` (SSR3), not as an attribute.
+            if (name === 'value' && tag === 'select') {
+              picks.add(n);
+              break;
+            }
+            // A field that composes, or whose edit this event answers, gets it later (I1, `showModel`).
+            if (!(name === 'value' && (n === answering || composing.has(n))) && n[name] !== s) Reflect.set(n, name, s);
+            // A textarea's static render has its value as its text (SSR1): its default value.
+            if (name === 'value' && tag === 'textarea') {
+              if (n.defaultValue !== s) n.defaultValue = s;
+              break;
+            }
+          }
           setAttr(n, name, s);
           break;
         }
@@ -747,6 +790,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           [name, i] = sref(w, i);
           const on = w[i++] === 1;
           if (refuses(name, '')) break;
+          (n[MODEL] ??= {})[name] = on;
           if (PROPS.has(name)) Reflect.set(n, name, on);
           flipAttr(n, name, on);
           break;
@@ -774,6 +818,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           break;
         }
         case REMOVE: {
+          optionsIn(parentOf(nodes[w[i]]));
           for (const n of range(w[i++], w[i++])) removeNode(n);
           break;
         }
@@ -998,7 +1043,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       let c = firstOf(cur);
       const cs = childrenOf(tn);
       for (let k = 0; k < cs.length; k++) c = adoptNode(cs[k], [...path, k], base, t, cur, c, kids, texts);
-      if (c !== null) fail(`extra nodes in <${nameOf(tn)}>`);
+      // A textarea's server text is its default value (SSR4), not a node of the view.
+      if (c !== null && nameOf(cur) !== 'textarea') fail(`extra nodes in <${nameOf(tn)}>`);
       return nextOf(cur);
     }
     if (kind === 3) {
@@ -1936,34 +1982,188 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // The handlers of a node are its property HANDLERS, and the event gives the path to the root: a
   // form field can take the place of a named property of its form (`parentNode`), not of these.
   function onEvent(e) {
-    if (painting) return;
-    const type = e.type;
-    const found = [];
+    const t = e.target;
+    // I1: the preedit of a composition reaches no `input` handler; its commit comes at its end.
+    // A commit's own `input` after `compositionend` (Firefox, as Joy's runtime.js records) was delivered already.
+    if (e.type === 'input' && (e.isComposing || composing.has(t) || (committed.has(t) && e.inputType === 'insertCompositionText'))) return;
     const path = e.composedPath();
-    for (const n of path.slice(path.indexOf(e.target))) {
+    handle(e, e.type, t, path.slice(path.indexOf(t)), e.bubbles);
+  }
+
+  // An `input` the runtime delivers itself (a composition's commit, or the deletion of a
+  // canceled one), on the path from the field to the root.
+  function deliver(t) {
+    const path = [];
+    for (let n = t; n; n = n === root ? null : parentOf(n)) path.push(n);
+    handle(null, 'input', t, path, true);
+  }
+
+  function handle(e, type, t, path, bubbles) {
+    if (painting) return;
+    if (type === 'input') canceled.delete(t);
+    // The field the event edits: its target, or for a click in the first summary of a details,
+    // the details (it toggles `open`).
+    let field = t;
+    if (type === 'click') {
+      const s = kindOf(t) === 1 ? closestOf(t, 'summary') : null;
+      const d = s && parentOf(s);
+      if (d && kindOf(d) === 1 && nameOf(d) === 'details' && [...childrenOf(d)].find((c) => kindOf(c) === 1 && nameOf(c) === 'summary') === s) field = d;
+    }
+    const found = [];
+    // Rule B: whether a handler of the field itself runs (a handler around it never answers).
+    let own = false;
+    for (const n of path) {
       // A leaving block is inert: its events reach no handler.
       if (n[LEAVING]) return;
       const h = n[HANDLERS]?.[type];
-      if (h) found.push(h);
+      if (h) {
+        found.push(h);
+        if (n === field) own = true;
+      }
       // An event that does not bubble (blur, focus, mouseenter) is only for its target.
-      if (n === root || !e.bubbles) break;
+      if (n === root || !bubbles) break;
     }
     if (found.length === 0) return;
     // A form with a submit handler does not load a page.
     if (type === 'submit') e.preventDefault();
+    // B1: the details' own click handler answers its toggle, so the browser's toggle (after
+    // the click, from the `open` the update left) does not run; the model's `open` shows.
+    if (own && field !== t) e.preventDefault();
     // Event data: the key name, the checked state of a checkbox, the value of a
     // field, for a submit the value of the form's first text field, for a scroll
     // "TOP HEIGHT" of the box (px; `Html.each_window`). For a transition or animation
     // event: its property or animation name, then " ::before" or " ::after" when a
     // pseudo-element runs it (the same data as the Blitz host).
-    const t = e.target;
-    const anim = e.propertyName ?? e.animationName;
+    const anim = e?.propertyName ?? e?.animationName;
     const data = anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type.startsWith('pointer') ? pointerData(e, t) : t && t.type === 'file' ? fileData(t) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t && t.value != null ? String(t.value) : '';
-    for (const [block, handler] of found) {
-      const t0 = performance.now();
-      const [p, l] = writeStr(data);
-      if (guarded(() => x.dispatch(block, handler, p, l))) apply(t0);
+    answering = own ? field : null;
+    try {
+      for (const [block, handler] of found) {
+        const t0 = performance.now();
+        const [p, l] = writeStr(data);
+        if (guarded(() => x.dispatch(block, handler, p, l))) apply(t0);
+      }
+    } finally {
+      answering = null;
     }
+    if (own) showModel(field);
+  }
+
+  // ---- form fields (JF1) ----
+
+  // The field shows the model's value after an edit that its own handler answered (rule B):
+  // the text with the selection rules S1 to S5, a checkbox's state, a radio group's states, a
+  // select's option (a details' `open` is the model's: its toggle was canceled). A field with no
+  // hole keeps what the user did.
+  function showModel(f) {
+    const m = f[MODEL];
+    if (!m || !isIn(f)) return;
+    const b = edits.get(f);
+    edits.delete(f);
+    if (nameOf(f) === 'select') {
+      picks.add(f);
+      syncSelects();
+    } else if (m.value !== undefined && f.value !== m.value) {
+      const v = m.value;
+      const sel = selectionOf(f);
+      const cur = f.value;
+      f.value = v;
+      if (sel) {
+        // S1, S3, S4: the selection from before the edit when the text is the one from before;
+        // else a caret at the distance from the end that the edit left.
+        const [s, e, d] = b && b.v === v ? [b.s, b.e, b.d] : Array(2).fill(v.length - (cur.length - sel[1])).concat('none');
+        f.setSelectionRange(inText(v, s), inText(v, e), d);
+      }
+    }
+    if (m.checked !== undefined) {
+      if (f.type === 'radio' && f.name !== '') {
+        // R2, R3: the group (name, form owner, tree; HTML 4.10.5.1.16), only its radios with a hole.
+        const top = f.getRootNode();
+        const group = [...(kindOf(top) === 9 ? Document : kindOf(top) === 11 ? DocumentFragment : Element).prototype.querySelectorAll.call(top, 'input')].filter((r) => r.type === 'radio' && r.name === f.name && r.form === f.form && r[MODEL]?.checked !== undefined);
+        for (const r of group) if (!r[MODEL].checked) r.checked = false;
+        for (const r of group) if (r[MODEL].checked) r.checked = true;
+      } else if (f.checked !== m.checked) f.checked = m.checked;
+    }
+  }
+
+  // S5: an offset in `v`, at most its end and never inside a character (a surrogate pair).
+  const inText = (v, i) => {
+    i = Math.max(0, Math.min(i, v.length));
+    return i > 0 && /[\uDC00-\uDFFF]/.test(v[i] ?? '') && /[\uD800-\uDBFF]/.test(v[i - 1]) ? i - 1 : i;
+  };
+
+  // L1: each select of `picks` (a value write, or options added, moved or removed) chooses the
+  // model's option: the first of that value, or none (`selectedIndex` -1). Its options' `selected`
+  // attributes are the static render's (SSR3).
+  function syncSelects() {
+    for (const s of picks) {
+      const v = s[MODEL]?.value;
+      if (v === undefined || !isIn(s)) continue;
+      let k = -1;
+      const opts = [...s.options];
+      opts.forEach((o, j) => {
+        const on = o.value === v;
+        if (on && k < 0) k = j;
+        if (hasAttr(o, 'selected') !== on) flipAttr(o, 'selected', on);
+      });
+      if (s.selectedIndex !== k) s.selectedIndex = k;
+    }
+    picks.clear();
+  }
+
+  // The selection and text of a field before an edit: at its `beforeinput`, or at the start of a
+  // composition (S3); kept until the end of the batch of the edit's `input` (`showModel`).
+  listenOn(root, 'beforeinput', (e) => composing.has(e.target) || noteEdit(e.target), true);
+  listenOn(root, 'input', (e) => composing.has(e.target) || edits.delete(e.target));
+  listenOn(
+    root,
+    'compositionstart',
+    (e) => {
+      composing.add(e.target);
+      noteEdit(e.target);
+    },
+    true,
+  );
+  listenOn(
+    root,
+    'compositionend',
+    (e) => {
+      const f = e.target;
+      composing.delete(f);
+      if (e.data !== '') {
+        // I2, I4: a commit is delivered once, as an `input` of the field. A value written during
+        // the composition is dropped: the field's own handler answers the commit, or no one does.
+        committed.add(f);
+        setTimeout(() => committed.delete(f));
+        deliver(f);
+        edits.delete(f);
+        return;
+      }
+      // I3, I5: a cancel. The input methods of Linux clear the preedit and then commit: a commit
+      // (an `input` of the field) before a later task makes it one commit. Else the deletion of
+      // a selection the composition replaced goes to the field's handlers, or the value written
+      // during the composition shows.
+      const start = edits.get(f);
+      canceled.add(f);
+      setTimeout(() => {
+        if (!canceled.delete(f) || composing.has(f)) return;
+        if (start && f.value !== start.v) deliver(f);
+        else showHeld(f);
+      });
+    },
+    true,
+  );
+
+  function noteEdit(f) {
+    const s = selectionOf(f);
+    if (s) edits.set(f, { s: s[0], e: s[1], d: s[2], v: f.value });
+  }
+
+  // A value the model got while the field composed, which no answer showed.
+  function showHeld(f) {
+    const v = f[MODEL]?.value;
+    edits.delete(f);
+    if (v !== undefined && isIn(f) && f.value !== v) f.value = v;
   }
 
   // A pointer event: "CX CY OX OY W H", the client point, the point in the target's

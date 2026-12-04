@@ -1,0 +1,5 @@
+test "edits h1-no-hole"
+ok 1 host "type" "#free" "ax"
+ok 2 expect-value css "#free" "ax"
+ok 3 expect-text css "#k" "ta= late= free=a mute= b=00000 count=0 lw= slow="
+passed 3 of 3

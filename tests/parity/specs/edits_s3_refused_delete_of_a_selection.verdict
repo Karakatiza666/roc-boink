@@ -1,0 +1,9 @@
+test "edits s3-refused-delete-of-a-selection"
+ok 1 focus css "#fix"
+ok 2 press focused "Home"
+ok 3 press focused "Shift+ArrowRight"
+ok 4 press focused "Shift+ArrowRight"
+ok 5 press focused "Delete"
+ok 6 expect-value css "#fix" "abc"
+ok 7 host "expect" "selection" "#fix" "0" "2"
+passed 7 of 7

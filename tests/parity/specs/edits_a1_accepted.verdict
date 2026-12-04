@@ -1,0 +1,11 @@
+test "edits a1-accepted"
+ok 1 host "type" "#no" "abc"
+ok 2 expect-value css "#no" "abc"
+ok 3 host "expect" "selection" "#no" "3" "3"
+ok 4 press focused "ArrowLeft"
+ok 5 host "type" "#no" "y"
+ok 6 expect-value css "#no" "abyc"
+ok 7 host "expect" "selection" "#no" "3" "3"
+ok 8 expect-text css "#m" "abyc||||||||||"
+ok 9 expect-law
+passed 9 of 9

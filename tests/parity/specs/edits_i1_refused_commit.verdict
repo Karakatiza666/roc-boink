@@ -1,0 +1,9 @@
+test "edits i1-refused-commit"
+ok 1 host "type" "#no" "ab"
+ok 2 ime preedit "x" 1
+ok 3 host "expect" "selection" "#no" "3" "3"
+ok 4 ime commit "x"
+ok 5 expect-value css "#no" "ab"
+ok 6 host "expect" "selection" "#no" "2" "2"
+ok 7 expect-law
+passed 7 of 7

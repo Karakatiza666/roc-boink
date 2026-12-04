@@ -1,0 +1,9 @@
+test "edits f3-two-fields"
+ok 1 host "type" "#no" "ab"
+ok 2 host "type" "#late" "ax"
+ok 3 focus css "#no"
+ok 4 host "type" "#no" "x"
+ok 5 expect-value css "#late" ""
+ok 6 expect-value css "#no" "ab"
+ok 7 expect-law
+passed 7 of 7

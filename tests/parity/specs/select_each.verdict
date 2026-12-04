@@ -1,0 +1,27 @@
+test "select over each shows the model's option"
+ok 1 expect-value css "#fruit" "kiwi"
+ok 2 expect-text css "#fruit-model" "kiwi"
+ok 3 expect-law
+ok 4 click css "#add-first"
+ok 5 expect-value css "#fruit" "kiwi"
+ok 6 click css "#rotate"
+ok 7 expect-value css "#fruit" "kiwi"
+ok 8 click css "#pick-plum"
+ok 9 expect-value css "#fruit" "plum"
+ok 10 click css "#pick-grape"
+ok 11 expect-value css "#fruit" ""
+ok 12 click css "#add-grape"
+ok 13 expect-value css "#fruit" "grape"
+ok 14 expect-law
+ok 15 select-option css "#fruit" "apple"
+ok 16 expect-text css "#fruit-model" "apple"
+ok 17 expect-value css "#fixed" "apple"
+ok 18 select-option css "#shift" "kiwi"
+ok 19 expect-text css "#fruit-model" "plum"
+ok 20 expect-value css "#shift" "plum"
+ok 21 click css "#lock"
+ok 22 press css "#fixed" "ArrowDown"
+ok 23 expect-text css "#fruit-model" "plum"
+ok 24 expect-value css "#fixed" "plum"
+ok 25 expect-law
+passed 25 of 25

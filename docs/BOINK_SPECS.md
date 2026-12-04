@@ -962,3 +962,23 @@ Each spec gate ends with `scripts/react.sh check --runner R --out WORK SPEC...` 
 | Records | `tests/spec/specs/react.react`, `react_tasks.react`, `react_ix.react`, seeded from RT1b's per-runner counts goldens (`NAME.HOST.counts`, equal cell by cell; they and their compare in `scripts/spec-verdict.sh` are gone) |
 | Gates | The `check` of 17.5 at the end of spec-native, spec-web, spec-web-apps, spec-blitz (and its parts), spec-dvui and spec-dvui-walk; the drivers' and spec-web's mutants killed by `check --output` when their verdict lines are equal |
 | Gate mutants | spec-native: react.scm's record with one native cell changed, checked against its native output: an exact count that rose fails, one that dropped fails, an `:at-most` count that rose fails and one that dropped passes, and a row of a checkpoint the spec lacks fails |
+
+## 18. Form-field lines on the web runner (JF1)
+
+The parity specs of form fields (`tests/parity/specs/edits_*.scm`, `select_each.scm`, `radio_checked.scm`) run on the web and Blitz runners with one golden. Four host lines, which the Blitz harness has, run on the web too, in `(only web blitz ...)`; `Step.web_host` lists them, and native and DVUI refuse them as any host line.
+
+| Line | Web meaning |
+|---|---|
+| `(host type "CSS" "TEXT")` | Click the element unless it has the focus (a script focus would put the caret at the start, as the harness's click does not), then Playwright's `keyboard.type` of TEXT: a key per character, each with its `beforeinput` and `input` |
+| `(host clipboard "TEXT")` | `navigator.clipboard.writeText(TEXT)`, what Ctrl+V then pastes. The runner's context has the `clipboard-read` and `clipboard-write` permissions; a page with no clipboard (not a secure context) fails the step |
+| `(host expect selection "CSS" A Z)` | The field's `selectionStart` and `selectionEnd` in characters (code points of the value before them, as the harness counts them); a field with no selection (a checkbox) fails with "is not a text field" |
+| `(ime enable)`, `(ime disable)`, `(ime preedit "TEXT" [CURSOR])`, `(ime commit "TEXT")`, `(ime clear-commit "TEXT")` | A composition in the focused field through Chromium's DevTools protocol (`tests/spec/cdp.mjs`, a 5 s limit, run by the runner with a 10 s limit): `preedit` is `Input.imeSetComposition` (CURSOR in bytes of TEXT, as the harness, made UTF-16; default the end), `commit` is `Input.insertText`, `clear-commit` sends an empty composition and then `Input.insertText` in one burst (I5). A browser has no input method to switch: `enable` and `disable` do nothing. The runner starts Chromium with `--remote-debugging-port=$SPEC_CDP_PORT`, which `scripts/spec-web.sh` (and every runner that runs these specs) sets to a free port; without it the step fails with "ime needs Chromium's DevTools port in SPEC_CDP_PORT" |
+
+The keys F1 to F12 are keys of `press` on the web too. A spec whose lines differ on the two runners only by a host's `wait` (the web's test clock moves by `advance`) gives each its own line in `(only web ...)` and `(only blitz ...)` and has a `NAME.web.verdict` for the web lines (`edits_w3`, `edits_w4`). `edits_undo_web.scm` and `examples/hydrate_fields/specs/hydrate_fields.scm` (a served page, `(page "/hydrate_fields/")`; spec-web-build builds and prerenders its app) are web only.
+
+Mutants (`scripts/spec-web.sh`): runner mutants of `type` without its click, `clipboard` writing another text, `expect selection` in UTF-16 units, and `ime commit` sent as a preedit; served mutants of each write-back rule of `runtime.js` (docs/BOINK_CONSOLIDATE.md, row JF1, has the list with each kill line).
+
+Limits of these specs:
+
+- The commit dedupe for Firefox (an `input` with the committed text after `compositionend`, with `isComposing` false) has no spec and no killing mutant: the tools have no Firefox.
+- The later-task rule of I5 (a cleared preedit counts as a cancel only when no commit comes before the next task) has no killing mutant: through the DevTools protocol, Chromium delivers a cleared preedit and a commit sent in one burst as one composition, so a cancel decided at once gives the same lines. How an input method on Linux (IBus, Fcitx) delivers them is not tested.

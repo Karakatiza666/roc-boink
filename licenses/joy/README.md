@@ -11,7 +11,7 @@ Parts of this repository are copied or adapted from [Joy](https://github.com/nic
 | `hostlib/canary.zig` | `host/host.rs`, ported to Zig |
 | `hostlib/alloc.zig` | The exported functions and the 16-byte block header of `host/host.rs`. The allocator itself is not Joy's |
 | `platforms/web/host/host.zig` | The entry points, event and reply plumbing of `host/host.rs`, ported to Zig |
-| `platforms/web/www/runtime.js` | Parts of `www/runtime.js` (the command loop, interned names, effects; the shape of the refusal of `javascript:` URLs and of event handler attributes (`on` and a letter), `refuses`) |
+| `platforms/web/www/runtime.js` | Parts of `www/runtime.js` (the command loop, interned names, effects; the shape of the refusal of `javascript:` URLs and of event handler attributes (`on` and a letter), `refuses`); the rules, not the code, of the form fields' write-back: only a field with a hole is shown again, and a radio's group with it; the caret after a transformed edit; the end of a composition, and Firefox's `input` after `compositionend`; and a select's option chosen again when its options change (`restoreControl`, `pinChecked`, `writeValue`, `compositionend`, `pinOptions`) |
 | `hostlib/urls.zig` | The shape of the `javascript:` refusal (`refuses`) |
 | `platforms/web/www/serve.mjs` | `www/serve.mjs` (the route table, the headers, the test answers) |
 | `platforms/web/www/dev.mjs` | The shape of the server, from `www/serve.mjs` through our `serve.mjs` |

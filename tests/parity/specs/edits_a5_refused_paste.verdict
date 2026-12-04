@@ -1,0 +1,7 @@
+test "edits a5-refused-paste"
+ok 1 host "type" "#no" "ab"
+ok 2 host "clipboard" "PxQ"
+ok 3 press focused "Control+v"
+ok 4 expect-value css "#no" "ab"
+ok 5 expect-law
+passed 5 of 5

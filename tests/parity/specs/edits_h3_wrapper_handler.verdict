@@ -1,0 +1,6 @@
+test "edits h3-wrapper-handler"
+ok 1 host "type" "#wrap" "ab"
+ok 2 host "type" "#wrap" "x"
+ok 3 expect-value css "#wrap" "abx"
+ok 4 expect-law
+passed 4 of 4

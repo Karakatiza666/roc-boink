@@ -130,8 +130,10 @@ const Web = struct {
     /// JS turns the check on (`debug_on`, check mode).
     pub const check_default = false;
     pub const style_groups = true;
-    /// The DOM starts with every boolean attribute false.
-    pub const mount_writes_false = false;
+    /// A mount writes a false boolean hole too: the runtime then knows the element has the
+    /// hole and that false is the model's value, which it shows again after an edit that the
+    /// element's own handler answered (JF1, B1: a refused checkbox the model never checked).
+    pub const mount_writes_false = true;
     pub const hint_shape = ".keeps_items(), on_shape or on_click_shape";
     pub const hint_gate = "each or focus";
 

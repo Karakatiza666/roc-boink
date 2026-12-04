@@ -1,0 +1,7 @@
+test "edits h7-change-only-accepted"
+ok 1 host "type" "#late" "ab"
+ok 2 focus css "#no"
+ok 3 expect-value css "#late" "ab"
+ok 4 expect-text css "#k" "ta= late=ab free= mute= b=00000 count=0 lw= slow="
+ok 5 expect-law
+passed 5 of 5

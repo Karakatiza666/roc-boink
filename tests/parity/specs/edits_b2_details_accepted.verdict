@@ -1,0 +1,9 @@
+test "edits b2-details-accepted"
+ok 1 expect-no-attr css "#det2" "open"
+ok 2 click css "#sum2"
+ok 3 expect-attr css "#det2" "open" ""
+ok 4 expect-law
+ok 5 click css "#sum2"
+ok 6 expect-no-attr css "#det2" "open"
+ok 7 expect-law
+passed 7 of 7

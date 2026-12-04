@@ -18,12 +18,14 @@ import Scm
 ## (`Emit`), so both spellings mean the same steps.
 Step := [
 	Click(Loc),
+
 	## Two clicks and a `dblclick` on the element (the browser's double click).
 	DblClick(Loc),
 	Fill(Loc, Str),
 	Check(Loc),
 	Uncheck(Loc),
 	SelectOption(Loc, Str),
+
 	## A key press. `code` is the physical key (`:code`; "" derives it from the key);
 	## `composing` and `altgraph` mark a key of an IME composition and a held AltGraph
 	## (row KE0; docs/BOINK_SPECS.md 3.1).
@@ -36,6 +38,7 @@ Step := [
 	Forward,
 	PointerMove(Loc),
 	PointerDown(Loc),
+
 	## A `pointerup` at the middle of the element, without the rest of a click.
 	PointerUp(Loc),
 	ExpectText(Loc, Str),
@@ -59,15 +62,18 @@ Step := [
 	AnswerPort({ occurrence : U64, answer : [Reply(Str), Throw(Str), TooLarge, Timeout] }),
 	ExpectPortSent({ port : Str, index : U64, json : Str }),
 	ExpectLaw,
+
 	## A checkpoint of the reactivity counts (docs/BOINK_SPECS.md 17, RT1): the render law and
 	## the debug check, then the counts of every kind (`react_kinds`) since the start of the
 	## last action step (`is_action`), printed as `react` lines beside the verdict line. Each
 	## kind is exact, those of `at_most` (deltas, or `all` of them) at most the recorded
 	## value; those of `skip` are not counted. Both lists in the order of `react_kinds`.
 	ExpectReact({ name : Str, at_most : List(Str), skip : List(Str) }),
+
 	## The debug check of the check host told this one line (a broken promise) since the
 	## last `expect-promise`, and no other; `expect-law` then reads only the newer lines.
 	ExpectPromise(Str),
+
 	## The render law failed, and its first failure is this text: `render R, live DOM D`,
 	## where the static render and the live DOM first differ. `expect-law` then reads only
 	## the debug check's lines.
@@ -78,6 +84,7 @@ Step := [
 	ExpectBlocks(U64),
 	ExpectSubs(U64),
 	ExpectTasks(List(Str)),
+
 	## The task failures since the last task check (the web host's `taskFailures`,
 	## "PATH: ERROR", and `taskErrors`): none, or exactly one, which is the text.
 	ExpectNoTaskErrors,
@@ -129,6 +136,7 @@ Step := [
 	ExpectFrames(U64),
 	ExpectScroll({ x : Dec, y : Dec }),
 	ExpectEntry(Loc, Str),
+
 	## The app's handler for `event` on the element runs with `data`, with no input
 	## simulated (the task scripts' `type` and `fire`; docs/BOINK_SPECS.md 6.10).
 	Dispatch({ target : Loc, event : Str, data : Str }),
@@ -448,9 +456,9 @@ Step := [
 			Ok(path) => Ok(path)
 			Err(NoApp) =>
 				Err(
-					if (want == Dvui) {
+					if want == Dvui {
 						"the ${Step.host_name(host)} runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))"
-					} else if (want == Macos) {
+					} else if want == Macos {
 						"the macos runner needs an app of the macos vocabulary: (setup (app \"PATH.roc\" macos))"
 					} else {
 						"the ${Step.host_name(host)} runner needs an html app: (setup (app \"PATH.roc\"))"
@@ -552,6 +560,8 @@ Step := [
 			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
 			# `drag` is a host step the web runner runs too (real mouse moves, docs/BOINK_SPECS.md 6.17).
 			(Web, Drag(_)) => Err(Runs)
+			# `ime` too (JF1): a composition through Chromium's DevTools protocol (tests/spec/cdp.mjs).
+			(Web, Ime(_)) => Err(Runs)
 			(Web, Host({ words, .. })) if Step.web_host(words) => Err(Runs)
 			(Web, Until({ check: Host({ words, .. }), .. })) if Step.web_host(words) => Err(Runs)
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
@@ -962,11 +972,16 @@ Step := [
 	## update, an UNSUB and a SUB of the colour scheme subscription's id twice
 	## (platforms/web/www/test-resub.js; docs/BOINK_SPECS.md 6.7). `expect running N`
 	## (the task layer's line on Blitz and DVUI) counts the running tasks (`app.tasks()`).
+	## The field lines of the Blitz harness (JF1): `type SEL "text"` (a key press per
+	## character), `clipboard "text"` (what Ctrl+V pastes) and `expect selection SEL A B`
+	## (the field's selection in characters), so a parity spec has one line for both runners.
 	web_host : List(Str) -> Bool
 	web_host = |words|
 		match words {
 			["resub"] => Bool.True
 			["expect", "running", n] => U64.from_str(n).is_ok()
+			["type", _, _] | ["clipboard", _] => Bool.True
+			["expect", "selection", _, a, z] => U64.from_str(a).is_ok() and U64.from_str(z).is_ok()
 			_ => Bool.False
 		}
 
@@ -2637,6 +2652,7 @@ expect {
 expect steps_of("(test \"s\" (steps (stub-http \"u\" :url \"/api\" :status 200 :body \"{}\" :headers ((\"a\" \"b\")))))") == [StubHttp({ label: "u", url: "/api", status: 200, body: "{}", headers: [{ name: "a", value: "b" }] })]
 expect steps_of("(test \"s\" (steps (stub-http-reject \"r\" :kind timeout :detail \"\")))") == [StubHttpReject({ label: "r", kind: Timeout, detail: "" })]
 expect steps_of("(test \"s\" (steps (press \"Control+Shift+a\")))") == [Press({ target: Focused, chord: { ctrl: Bool.True, alt: Bool.False, shift: Bool.True, meta: Bool.False, primary: Bool.False, key: "a" }, code: "", composing: Bool.False, altgraph: Bool.False })]
+
 ## KE0: `Primary+` (Control on the spec, web and Blitz runners off Apple, Command on macOS)
 ## and the key options `:code`, `:composing` and `:altgraph`, in any order, after the chord.
 expect steps_of("(test \"s\" (steps (press \"Primary+Shift+s\")))") == [Press({ target: Focused, chord: { ctrl: Bool.False, alt: Bool.False, shift: Bool.True, meta: Bool.False, primary: Bool.True, key: "s" }, code: "", composing: Bool.False, altgraph: Bool.False })]
@@ -2689,6 +2705,7 @@ expect {
 	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:35: expect-tasks does not run on web: the web host keeps no names of task nodes; (host expect running N) counts its running tasks")
 		and Step.for_host(spec, Native).is_ok()
 }
+
 ## The checks of the check host's debug check run on the web only (SP5g): TestHost has
 ## none, and the Blitz, DVUI and macOS drivers do not read them.
 expect {
@@ -2697,6 +2714,7 @@ expect {
 		and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: expect-promise does not run on native: TestHost has no debug check: its broken promises and the render law's first failure are the check host's (web); put it in (only ...) for the other hosts")
 		and [Blitz, Dvui, DvuiWalk, Macos].all(|h| Step.for_host(spec, h).is_err())
 }
+
 ## The web runner seeds the store and runs the storage steps (SP5j) and the steps of picked
 ## files and saves (SP5f); so do the Blitz host (ST1c) and the DVUI drivers (ST1b).
 expect {
@@ -2712,6 +2730,7 @@ expect {
 		and Step.for_host(spec, Dvui).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.for_host(saved, DvuiWalk).map_ok(|ps| ps.len()) == Ok(3)
 }
+
 ## SP5f: `pointer-up` is a core step (native and web; the Blitz and DVUI drivers refuse it);
 ## `drag` is a host step of the Blitz and web runners.
 expect {
@@ -2747,6 +2766,7 @@ expect problem_of("(test \"t\" (steps (press \"a\" :code :composing)))") == "1:2
 expect problem_of("(test \"t\" (steps (press \"a\" :code \"\")))") == "1:35: press :code needs a code, such as \"KeyS\""
 expect problem_of("(test \"t\" (steps (press \"a\" :shift)))") == "1:29: press takes :code CODE, :composing and :altgraph, got :shift"
 expect problem_of("(test \"t\" (steps (press \"a\" :composing :composing)))") == "1:40: :composing is given twice"
+
 ## KE0: the macOS runner reads `Primary+` (Command) and refuses the key options; the DVUI
 ## drivers refuse both (their press reads a key name only).
 expect {
@@ -2788,6 +2808,7 @@ expect problem_of("(test \"t\" (steps (expect-react \"a\" :skip law)))") == "1:4
 expect problem_of("(test \"t\" (steps (expect-react \"a\" :at-most)))") == "1:36: :at-most names at least one kind"
 expect problem_of("(test \"t\" (steps (expect-react \"a\" :at-most calls :skip calls)))") == "1:57: calls is at most and skipped; a kind is in one list"
 expect problem_of("(test \"t\" (steps (expect-react \"a\" :skip writes :at-most calls writes)))") == "1:64: writes is at most and skipped; a kind is in one list"
+
 ## Text is no keyword and no kind in a form: symbols only (a step line has no quotes to
 ## tell them apart: its tokens are words, as for every step).
 expect problem_of("(test \"t\" (steps (expect-react \"a\" \":skip\" \"calls\")))") == "1:36: :at-most or :skip must be a bare word, got \":skip\""
@@ -2805,8 +2826,10 @@ expect {
 
 ## The macOS animation checks (host steps).
 expect steps_of("(test \"s\" (steps (only macos (expect-anim (text \"hi\" :nth 1) \"opacity=0.5 my=0.25\") (expect-leaving 1) (motion reduce))))") == [ExpectAnim({ by: Text("hi"), nth: Nth(1) }, "opacity=0.5 my=0.25"), ExpectLeaving(1), Motion(Reduce)]
+
 ## The drawing surface steps (host steps).
 expect steps_of("(test \"s\" (steps (only macos (frame 100) (step-source \"synthetic.wave\" 2) (expect-surfaces 1 1 100) (expect-scene (css \"surface\") \"(save) (restore)\"))))") == [Frame(100), StepSource({ source: "synthetic.wave", count: 2 }), ExpectSurfaces({ shown: 1, ticking: 1, time: 100 }), ExpectScene({ by: Css("surface"), nth: Unique }, "(save) (restore)")]
+
 ## The worker steps (host steps, macOS M18).
 expect steps_of("(test \"s\" (steps (only macos (worker-pool 2) (await-work) (expect-workers :running 1 :timed-out 0))))") == [WorkerPool(2), AwaitWork, ExpectWorkers([{ name: "running", count: 1 }, { name: "timed-out", count: 0 }])]
 expect problem_of("(test \"t\" (steps (only macos (expect-workers :busy 1))))") == "1:52: unknown worker count busy; expected limit, live, running, queued, started, answered, lost, stopped, timed-out, dropped"
@@ -2942,6 +2965,17 @@ expect {
 	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:59: host does not run on web: a host step of another runner")
 		and Step.for_host(resub, Web).map_ok(|ps| ps.map(|p| p.step)) == Ok([Host({ words: ["resub"], nth: Unique })])
 		and Step.for_host(resub, Native).map_err(Scm.describe) == Err("1:35: host does not run on native: a host step of another runner")
+}
+
+## The field lines (JF1): `type`, `clipboard` and `expect selection` run on the web in an
+## `only web blitz` block, and so does `ime`; a selection that is not two numbers does not.
+expect {
+	text =
+		\\(test "f" (steps (only web blitz (host type "#a" "ab") (host clipboard "x") (host expect selection "#a" 1 2) (ime preedit "k" 1))))
+	bad = Step.parse("(test \"f\" (steps (only web (host expect selection \"#a\" 1 z))))") ?? { name: "", setup: [], steps: [] }
+	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_ok(|ps| ps.len()) == Ok(4)
+		and Step.for_host(bad, Web).is_err()
 }
 
 ## `dispatch` (SP4e): a host step of the Blitz and DVUI drivers, in an `only` block;

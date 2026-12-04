@@ -114,7 +114,7 @@ specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/sp
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
 # static render (scripts/prerender.mjs, as zig build web-apps makes it).
-served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.scm examples/hydrate/specs/hydrate_header.scm examples/hydrate/specs/hydrate_lacks.scm)
+served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.scm examples/hydrate/specs/hydrate_header.scm examples/hydrate/specs/hydrate_lacks.scm examples/hydrate_fields/specs/hydrate_fields.scm)
 [ -n "${BLESS:-}" ] && [ $build = 0 ] && mutant=0 only_mutants=0
 work=$root/.tmp/spec-web
 # The build of --build. Its site is the tree serve.mjs serves for the runs of the two lists (the
@@ -214,7 +214,7 @@ check_stamp() {
 need_build() {
 	local f
 	check_stamp "$prebuilt/stamp" "build in .tmp/spec-web-build" "$(stamp)" "zig build spec-web-build; zig build spec-web, spec-web-mutants-N and spec-web-apps build it first without -Dprebuilt-spec-web"
-	for f in web.bin apps "site/build/$opt/hydrate.wasm" "site/build/$opt/hydrate.html"; do
+	for f in web.bin apps "site/build/$opt/hydrate.wasm" "site/build/$opt/hydrate.html" "site/build/$opt/hydrate_fields.wasm" "site/build/$opt/hydrate_fields.html"; do
 		[ -s "$prebuilt/$f" ] || { echo "spec-web: the build in .tmp/spec-web-build has no $f: zig build spec-web-build" >&2; exit 1; }
 	done
 }
@@ -336,6 +336,9 @@ if [ $build = 0 ]; then
 	server=$srv
 	trap 'kill $server 2>/dev/null || true' EXIT
 	export JOY_E2E_URL=http://127.0.0.1:$srv_port
+	# The DevTools port of the runner's Chromium, for the `ime` step (tests/spec/cdp.mjs; JF1).
+	SPEC_CDP_PORT=$(scripts/free-port.sh 1 $((srv_port + 100))) || { echo "spec-web: no free port for DevTools from $((srv_port + 100))" >&2; exit 1; }
+	export SPEC_CDP_PORT
 	[ $apps = 0 ] || base=(--base "$JOY_E2E_URL")
 
 	# With --mutants, only the counter spec: the runner the served mutants use, and the counter's
@@ -535,6 +538,11 @@ EOF
 		# LW1: `expect-law` without the quiet-wait reads the law while #slow's request is out:
 		# quiet.scm's next step sees its task still running.
 		mutant 'expect-law does not wait for quiet' tests/spec/web.roc $'ExpectLaw => {\n\t\t\tquiet!(page)?\n' $'ExpectLaw => {\n' tests/spec/specs/quiet.scm law-no-quiet
+		# JF1: the field lines of the web runner.
+		mutant 'type without its click' tests/spec/web.roc 'document.activeElement === el")? != "true" {' 'document.activeElement === el")? == "never" {' tests/parity/specs/edits_c7_caret_transformed_inside_a_character.scm type-no-click
+		mutant 'clipboard writes another text' tests/spec/web.roc 'navigator.clipboard.writeText(${js_str(text)})' "navigator.clipboard.writeText('z' + \${js_str(text)})" tests/parity/specs/edits_c6_caret_transformed_shorter.scm clipboard-other
+		mutant 'expect selection in UTF-16 units' tests/spec/web.roc 'const n = (i) => [...el.value.slice(0, i)].length;' 'const n = (i) => i;' tests/parity/specs/edits_c7_caret_transformed_inside_a_character.scm selection-utf16
+		mutant 'ime commit sent as a preedit' tests/spec/web.roc 'Commit(text) => ["commit", text]' 'Commit(text) => ["preedit", text, "end"]' tests/parity/specs/edits_i1_refused_commit.scm ime-commit-preedit
 		# DP0: the served-page checks, each killed by the failing spec kept for it: the header step
 		# that ignores the value, the hydration step that reads only app.hydration (not the server
 		# nodes), the lacks step that passes whatever the body holds.
@@ -724,10 +732,12 @@ EOF
 	served_mutant 'a flag refuses no handler' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js "if (refuses(name, '')) break;" ''
 	served_mutant 'the static render writes handler texts' tests/spec/specs/urls.scm expect-law packages/core/View.roc '=> c >= '"'a'"' and c <= '"'z'" '=> c == 0'
 	served_mutant 'a flag of the static render refuses no handler' tests/spec/specs/urls.scm expect-law packages/core/View.roc 'Bare(n) => !View.refuses(tag, n, "")' 'Bare(_) => Bool.True'
-	# The properties that a page writes: any name, for a property and for a flag; none.
+	# The properties that a page writes: any name, for a property and for a flag; none. Since JF1
+	# the mount writes a false flag (a flag of any name then writes "false" into the text sinks)
+	# and a select's value is its option's `selected`, so the law at the mount kills both.
 	served_mutant 'a property of any name is written' tests/spec/specs/props.scm expect-count platforms/web/www/runtime.js 'if (op === PROP && PROPS.has(name) && ' 'if (op === PROP && '
-	served_mutant 'a flag of any property is written' tests/spec/specs/props.scm expect-count platforms/web/www/runtime.js 'if (PROPS.has(name)) Reflect' 'if (name in n) Reflect'
-	served_mutant 'no property is written' tests/spec/specs/props.scm expect-value platforms/web/www/runtime.js 'if (op === PROP && PROPS.has(name) && ' 'if (false && '
+	served_mutant 'a flag of any property is written' tests/spec/specs/props.scm expect-law platforms/web/www/runtime.js 'if (PROPS.has(name)) Reflect' 'if (name in n) Reflect'
+	served_mutant 'no property is written' tests/spec/specs/props.scm expect-law platforms/web/www/runtime.js 'if (op === PROP && PROPS.has(name) && ' 'if (false && '
 	served_mutant 'no flag property is written' tests/spec/specs/props.scm expect-checked platforms/web/www/runtime.js 'if (PROPS.has(name)) Reflect.set(n, name, on);' ''
 	# A style hole: the engine and the static render that keep what is no one declaration.
 	served_mutant 'the static render keeps every style declaration' tests/spec/specs/styles.scm expect-law packages/core/Css.roc '!n.is_empty() and n.all(is_word) and check(value.to_utf8()) == Ok({})' 'check(value.to_utf8()) == Ok({}) or !n.is_empty() or name == value'
@@ -801,6 +811,37 @@ EOF
 	# TC4: close_modal! that closes only a dialog that still has `open`: the update removed it
 	# first, so the dialog stays modal, the page inert, and the second click on #open times out.
 	served_mutant 'close_modal! keeps the open guard' examples/modal/specs/modal.scm 'click css "#open"' platforms/web/www/runtime.js "d.open ||= d.matches(':modal')" 'd.open'
+	# JF1: the form-field rules of runtime.js (docs/BOINK_CONSOLIDATE.md row JF1), one mutant each.
+	e=tests/parity/specs
+	rt=platforms/web/www/runtime.js
+	served_mutant 'T3: no write-back' $e/edits_a2_refused_end.scm expect-value $rt '    if (own) showModel(field);' ''
+	served_mutant 'B: a handler around the field answers' $e/edits_h3_wrapper_handler.scm expect-value $rt 'if (n === field) own = true;' 'own = true;'
+	served_mutant 'S1: the selection from before the key not kept' $e/edits_s1_refused_delete.scm host $rt 'b && b.v === v ? [b.s, b.e, b.d] :' 'false ? [b.s, b.e, b.d] :'
+	served_mutant 'S2: the selection direction lost' $e/edits_s7_refused_delete_focused_end_of_selection_kept.scm host $rt '[b.s, b.e, b.d] :' "[b.s, b.e, 'none'] :"
+	served_mutant 'S3: the selection not read at compositionstart' $e/edits_s8_refused_commit_over_a_selection.scm host $rt $'      composing.add(e.target);\n      noteEdit(e.target);' '      composing.add(e.target);'
+	served_mutant 'S4: the caret at the end after a transform' $e/edits_c6_caret_transformed_shorter.scm host $rt 'Array(2).fill(v.length - (cur.length - sel[1]))' 'Array(2).fill(v.length)'
+	served_mutant 'S5: a caret inside a surrogate pair' $e/edits_c7_caret_transformed_inside_a_character.scm host $rt '/[\uD800-\uDBFF]/.test(v[i - 1]) ? i - 1 : i' '/[\uD800-\uDBFF]/.test(v[i - 1]) ? i : i'
+	served_mutant 'I1: the preedit reaches the input handlers' $e/edits_i10_delivered_once.scm expect-text $rt "if (e.type === 'input' && (e.isComposing || composing.has(t) ||" "if (e.type === 'input' && ("
+	served_mutant 'I1: a write while composing shown' $e/edits_i4_write_while_composing_commit.scm expect-value $rt "!(name === 'value' && (n === answering || composing.has(n)))" "!(name === 'value' && n === answering)"
+	served_mutant 'I2: the commit not delivered' $e/edits_i1_refused_commit.scm expect-value $rt $'        deliver(f);\n        edits.delete(f);' '        edits.delete(f);'
+	served_mutant 'I3: the held write not shown at a cancel' $e/edits_i3_write_while_composing_canceled.scm expect-value $rt '        else showHeld(f);' ''
+	served_mutant 'I9: the deletion of a canceled composition not delivered' $e/edits_i9_write_while_composing_canceled_over_a_selection.scm expect-value $rt 'if (start && f.value !== start.v) deliver(f);' 'if (false) deliver(f);'
+	served_mutant 'C2: the checkbox not written back' $e/edits_k2_refused_change_never_checked.scm expect-checked $rt 'else if (f.checked !== m.checked) f.checked = m.checked;' ''
+	served_mutant 'B1: a false hole not recorded' $e/edits_k2_refused_change_never_checked.scm expect-checked $rt '          (n[MODEL] ??= {})[name] = on;' '          if (on) (n[MODEL] ??= {})[name] = on;'
+	served_mutant 'R2: the radios the model has not are left checked' $e/radio_checked.scm expect-checked $rt '        for (const r of group) if (!r[MODEL].checked) r.checked = false;' ''
+	served_mutant 'R2: the group is every radio' $e/edits_r4_other_group_kept.scm expect-checked $rt 'r.name === f.name && r.form === f.form &&' ''
+	served_mutant 'B1: the details toggle not canceled' $e/edits_b1_details_refused.scm expect-no-attr $rt '    if (own && field !== t) e.preventDefault();' ''
+	served_mutant 'B1: the details toggle canceled only while closed' $e/edits_b2_details_accepted.scm expect-no-attr $rt '    if (own && field !== t) e.preventDefault();' '    if (own && field !== t && !field.open) e.preventDefault();'
+	served_mutant 'L1: the select not synced' $e/select_each.scm expect-value $rt '      if (s.selectedIndex !== k) s.selectedIndex = k;' ''
+	served_mutant 'L1: added options not synced' $e/select_each.scm expect-value $rt '    if (before !== NONE) optionsIn(parentOf(nodes[before]));' ''
+	served_mutant 'L1: no match selects the first option' $e/select_each.scm expect-value $rt '      let k = -1;' '      let k = 0;'
+	served_mutant 'L2: a refused pick not shown' $e/select_each.scm expect-value $rt $'      picks.add(f);\n      syncSelects();' ''
+	served_mutant 'SSR1: the textarea default value not written' $e/edits_a4_refused_textarea.scm expect-law $rt '              if (n.defaultValue !== s) n.defaultValue = s;' ''
+	served_mutant 'SSR4: the textarea server text not adopted' examples/hydrate_fields/specs/hydrate_fields.scm expect-hydrated $rt "c !== null && nameOf(cur) !== 'textarea'" 'c !== null'
+	# A host call's reply that writes nothing (JF1 once shadowed `answer` with its write-back, so
+	# every task reply failed): search.scm's hits never come.
+	served_mutant 'a host call reply writes nothing' examples/search/specs/search.scm until $rt "  function answer(out, status, text = '', num = 0, body = new Uint8Array()) {" "  function answer(out, status, text = '', num = 0, body = new Uint8Array()) {
+    if (out !== null) return undefined;"
 fi
 
 # --build: the apps of the list (the specs' apps, then those of the mutants' specs), the hydrate
@@ -818,9 +859,13 @@ if [ $build = 1 ]; then
 		{ "$@" >"$work/out/$name.build" 2>&1 && : >"$work/out/$name.ok"; } &
 		running=$((running + 1))
 	}
-	names=(runner hydrate)
+	names=(runner hydrate hydrate_fields)
 	one runner web_build tests/spec "$work/web"
-	one hydrate sh -c 'scripts/roc-build-app.sh "$1" "$2" examples/hydrate/app.roc "$3/hydrate.wasm" && node scripts/prerender.mjs "$3/hydrate.wasm" "$3/hydrate.html"' hydrate "$roc" "$opt" "$site/build/$opt"
+	# The served apps with their static render: examples/hydrate, and examples/hydrate_fields (the
+	# server render of a textarea and a select, JF1).
+	for a in hydrate hydrate_fields; do
+		one $a sh -c 'scripts/roc-build-app.sh "$1" "$2" "examples/$4/app.roc" "$3/$4.wasm" && node scripts/prerender.mjs "$3/$4.wasm" "$3/$4.html"' $a "$roc" "$opt" "$site/build/$opt" $a
+	done
 	for i in "${!build_srcs[@]}"; do
 		src=${build_srcs[i]} out=${build_outs[i]}
 		names+=("app-${src//\//_}")

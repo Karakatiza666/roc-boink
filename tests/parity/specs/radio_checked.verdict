@@ -1,0 +1,24 @@
+test "a radio group of checked holes and change handlers"
+ok 1 expect-checked css "#size-m" true
+ok 2 expect-checked css "#size-s" false
+ok 3 click css "#size-s"
+ok 4 expect-checked css "#size-s" true
+ok 5 expect-checked css "#size-m" false
+ok 6 expect-text css "#size-model" "s"
+ok 7 click css "#pick-l"
+ok 8 expect-checked css "#size-l" true
+ok 9 expect-checked css "#size-s" false
+ok 10 expect-law
+ok 11 click css "#lock"
+ok 12 click css "#size-m"
+ok 13 expect-text css "#size-model" "l"
+ok 14 expect-checked css "#size-l" true
+ok 15 expect-checked css "#size-m" false
+ok 16 expect-law
+ok 17 click css "#pick-none"
+ok 18 click css "#size-s"
+ok 19 expect-text css "#size-model" "xl"
+ok 20 expect-checked css "#size-s" false
+ok 21 expect-checked css "#size-l" false
+ok 22 expect-law
+passed 22 of 22

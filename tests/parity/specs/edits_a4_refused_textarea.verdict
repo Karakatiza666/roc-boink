@@ -1,0 +1,9 @@
+test "edits a4-refused-textarea"
+ok 1 host "type" "#ta" "ab"
+ok 2 press focused "Enter"
+ok 3 host "type" "#ta" "cx"
+ok 4 host "expect" "selection" "#ta" "4" "4"
+ok 5 expect-value css "#ta" "ab\nc"
+ok 6 expect-text css "#k" "ta=ab\\nc late= free= mute= b=00000 count=0 lw= slow="
+ok 7 expect-law
+passed 7 of 7

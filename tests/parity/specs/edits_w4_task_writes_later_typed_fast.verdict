@@ -1,0 +1,6 @@
+test "edits w4-task-writes-later-typed-fast"
+ok 1 host "type" "#slow" "ab"
+ok 2 until 1000 expect-value css "#slow" "b"
+ok 3 wait 400
+ok 4 expect-value css "#slow" "b"
+passed 4 of 4

@@ -1,0 +1,7 @@
+test "edits r1-accepted"
+ok 1 click css "#r2"
+ok 2 expect-checked css "#r1" false
+ok 3 expect-checked css "#r2" true
+ok 4 expect-text css "#n" "r2|0"
+ok 5 expect-law
+passed 5 of 5

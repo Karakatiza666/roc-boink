@@ -1,0 +1,7 @@
+test "edits s6-refused-word-delete"
+ok 1 focus css "#fix"
+ok 2 press focused "Home"
+ok 3 press focused "Control+Delete"
+ok 4 expect-value css "#fix" "abc"
+ok 5 host "expect" "selection" "#fix" "0" "0"
+passed 5 of 5

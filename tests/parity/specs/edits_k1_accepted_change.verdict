@@ -1,0 +1,8 @@
+test "edits k1-accepted-change"
+ok 1 click css "#b1"
+ok 2 expect-checked css "#b1" true
+ok 3 expect-text css "#k" "ta= late= free= mute= b=10000 count=0 lw= slow="
+ok 4 click css "#b1"
+ok 5 expect-checked css "#b1" false
+ok 6 expect-law
+passed 6 of 6

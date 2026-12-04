@@ -1,0 +1,5 @@
+test "edits h2-no-handler"
+ok 1 host "type" "#mute" "ab"
+ok 2 expect-value css "#mute" "ab"
+ok 3 expect-text css "#k" "ta= late= free= mute= b=00000 count=0 lw= slow="
+passed 3 of 3

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Boink server-rendered fields</title>
+</head>
+<body>
+  <!-- serve.mjs puts the static render of the view (build/<opt>/hydrate_fields.html) at the marker. -->
+  <div id="app"><!--ssr--></div>
+  <script>
+    // For the test (JF1): what the browser parsed from the server's HTML, before the runtime
+    // starts, as the page's title (the spec runner reads it with expect-title): each field's
+    // value as JSON, or "none" when the server sent no such field.
+    const root = document.getElementById('app');
+    const v = (id) => { const f = root.querySelector('#' + id); return f ? JSON.stringify(f.value) : 'none'; };
+    document.title = `note=${v('note')} lead=${v('lead')} markup=${v('markup')} cr=${v('cr')} empty=${v('empty')} fruit=${v('fruit')} none=${v('none')} pie=${v('pie')}`;
+    window.serverNodes = [...root.querySelectorAll('*')];
+  </script>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    window.app = await mount({
+      wasm: './app.wasm',
+      root: document.getElementById('app'),
+      flags: '',
+      check: true,
+      hydrate: true,
+    });
+    document.body.dataset.mounted = '';
+  </script>
+</body>
+</html>

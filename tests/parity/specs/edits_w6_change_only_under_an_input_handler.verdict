@@ -1,0 +1,4 @@
+test "edits w6-change-only-under-an-input-handler"
+ok 1 host "type" "#lw" "ab"
+ok 2 expect-value css "#lw" "ab"
+passed 2 of 2

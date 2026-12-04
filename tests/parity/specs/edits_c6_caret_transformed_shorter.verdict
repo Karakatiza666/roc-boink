@@ -1,0 +1,8 @@
+test "edits c6-caret-transformed-shorter"
+ok 1 host "type" "#strip" "ab"
+ok 2 press focused "ArrowLeft"
+ok 3 host "clipboard" "cxd"
+ok 4 press focused "Control+v"
+ok 5 expect-value css "#strip" "acdb"
+ok 6 host "expect" "selection" "#strip" "3" "3"
+passed 6 of 6

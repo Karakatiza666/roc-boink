@@ -75,9 +75,15 @@ main! = |raw_args| {
 	}
 	base = (base_arg ?? (Env.var_str!("JOY_E2E_URL") ?? "http://127.0.0.1:8788")).drop_suffix("/")
 	driver_env = browser_env!({})
+	# The `ime` step's DevTools port (SPEC_CDP_PORT, scripts/spec-web.sh), and the clipboard
+	# that `(host clipboard ...)` writes and Ctrl+V reads (JF1).
+	cdp = match Env.var_str!("SPEC_CDP_PORT") {
+		Ok(p) if U64.from_str(p).is_ok() => ["--remote-debugging-port=${p}"]
+		_ => []
+	}
 	{ browser, page } = Playwright.launch_page_with!(
 		{ new: |program| Cmd.new(program).clear_envs().envs(driver_env), os_str: OsStr.from_str, spawn!: Cmd.Command.spawn_leashed!, millis: Duration.millis },
-		{ timeout: TimeoutMilliseconds(5000) },
+		{ timeout: TimeoutMilliseconds(5000), args: cdp, permissions: ["clipboard-read", "clipboard-write"] },
 	)?
 	match setup!(page) {
 		Ok({}) => {}
@@ -347,13 +353,11 @@ react_counts! = |page, at| {
 		return Err("the check host's counters are not ${names.len().to_str()} numbers: ${Emit.quote(got)}")
 	}
 	tasks = "the web task layer (runtime.js) keeps no task counters; awaits counts the await starts"
-	Ok(
-		{
-			kinds: List.map2(names, nums, |k, v| (k, v)),
-			holes: Buckets(React.buckets(rest)),
-			refused: [("starts", tasks), ("cancels", tasks), ("ends", tasks), ("running", tasks)],
-		},
-	)
+	Ok({
+		kinds: List.map2(names, nums, |k, v| (k, v)),
+		holes: Buckets(React.buckets(rest)),
+		refused: [("starts", tasks), ("cancels", tasks), ("ends", tasks), ("running", tasks)],
+	})
 }
 
 counters_js : [Mark, Read] -> Str
@@ -872,6 +876,27 @@ step! = |page, st, s|
 		}
 		# The task layer's line of the Blitz and DVUI hosts: the tasks that run now.
 		Host({ words: ["expect", "running", n], .. }) => stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)
+		# The field lines of the Blitz harness (JF1). `type`: as the harness, a click unless the
+		# field has the focus (a click puts the caret where a user's does; a script focus puts
+		# it at the start), then Playwright's `type`, a key press per character; `clipboard`:
+		# what Ctrl+V pastes; `expect selection`: the field's selection in characters (code
+		# points, as the harness counts them).
+		Host({ words: ["type", css, text], nth }) => {
+			loc = { by: Css(css), nth }
+			if on_loc!(page, loc, "(el) => document.activeElement === el")? != "true" {
+				page.find(selector(loc)).click!().map_err(Str.inspect)?
+			}
+			Playwright.key_type!(page, selector(loc), text).map_err(Str.inspect).map_ok(|_| st)
+		}
+		Host({ words: ["clipboard", text], .. }) => {
+			got = page.evaluate!("navigator.clipboard ? navigator.clipboard.writeText(${js_str(text)}).then(() => 'ok', (e) => String(e)) : 'the page has no clipboard (not a secure context)'").map_err(Str.inspect)?
+			if (got == "ok") Ok(st) else Err("clipboard: ${got}")
+		}
+		Host({ words: ["expect", "selection", css, a, z], nth }) => {
+			got = on_loc!(page, { by: Css(css), nth }, "(el) => { if (typeof el.selectionStart !== 'number') return 'none'; const n = (i) => [...el.value.slice(0, i)].length; return n(el.selectionStart) + ' ' + n(el.selectionEnd) }")?
+			if (got == "${a} ${z}") Ok(st) else if (got == "none") Err("${css} is not a text field") else Err("selection of ${css}: ${got}, expected ${a} ${z}")
+		}
+		Ime(what) => ime!(st, what)
 		_ => Err("${Step.name(s)} does not run on web")
 	}
 
@@ -881,6 +906,30 @@ step! = |page, st, s|
 install_ports! = |page, none| {
 	got = page.evaluate!("window.testPorts ? testPorts.install(app) : ${none}").map_err(Str.inspect)?
 	if (got == "ok") Ok({}) else Err(got)
+}
+
+## The `ime` step (JF1): a composition in the focused field through Chromium's DevTools
+## protocol, which tests/spec/cdp.mjs speaks on the port SPEC_CDP_PORT (the runner starts
+## Chromium with it). A browser has no input method to switch on or off: `enable` and
+## `disable` do nothing.
+ime! = |st, what| {
+	args = match what {
+		Enable | Disable => []
+		Preedit({ text, cursor: AtEnd }) => ["preedit", text, "end"]
+		Preedit({ text, cursor: At(at) }) => ["preedit", text, at.to_str()]
+		Commit(text) => ["commit", text]
+		ClearCommit(text) => ["clear-commit", text]
+	}
+	if args.is_empty() {
+		return Ok(st)
+	}
+	port = Env.var_str!("SPEC_CDP_PORT").map_err(|_| "ime needs Chromium's DevTools port in SPEC_CDP_PORT (scripts/spec-web.sh sets it)")?
+	all = ["tests/spec/cdp.mjs", port, st.base].concat(args).map(OsStr.from_str)
+	match Cmd.new(OsStr.from_str("node")).args(all).timeout(Duration.millis(10000)).capture!() {
+		Ok(_) => Ok(st)
+		Err(BadExitStatus(out)) => Err("ime: ${Str.from_utf8_lossy(out.stdout_bytes).trim()}")
+		Err(e) => Err("ime: ${Str.inspect(e)}")
+	}
 }
 
 ## A task check: the task failures since the last one are none (`Err(NoText)`) or exactly
@@ -958,6 +1007,20 @@ key_of = |c| {
 		("End", End),
 		("PageUp", PageUp),
 		("PageDown", PageDown),
+		# The function keys: the parity specs of JF1 write the model from a key subscription
+		# (`F2`, `F7`, `F8` of tests/parity/edits/app.roc), as the Blitz cases do.
+		("F1", F1),
+		("F2", F2),
+		("F3", F3),
+		("F4", F4),
+		("F5", F5),
+		("F6", F6),
+		("F7", F7),
+		("F8", F8),
+		("F9", F9),
+		("F10", F10),
+		("F11", F11),
+		("F12", F12),
 		("-", Minus),
 		("=", Equal),
 		(",", Comma),

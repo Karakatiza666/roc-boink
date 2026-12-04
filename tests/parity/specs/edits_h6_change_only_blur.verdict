@@ -1,0 +1,7 @@
+test "edits h6-change-only-blur"
+ok 1 host "type" "#late" "ax"
+ok 2 focus css "#no"
+ok 3 expect-value css "#late" ""
+ok 4 expect-focused css "#no"
+ok 5 expect-law
+passed 5 of 5

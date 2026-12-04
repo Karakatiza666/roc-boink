@@ -58,6 +58,7 @@ EachItem(s) : { id : U64, view : View(s) }
 Live(s) := [
 	LText(Str),
 	LHole(Out.Text(s), Str),
+
 	## Identity, tag, attributes, children.
 	LEl(U64, Str, List(LAttr(s)), List(Live(s))),
 
@@ -85,8 +86,6 @@ Live(s) := [
 # The start of an await's task (`View.Await`): the model, env and depth of its call, the
 # key, the Ctx of its block, the settle.
 Start(s) : (s, List(U64), U64, Str, Ctx(s), (View(s) => {}) => {})
-
-
 
 # A mounted element, as a selector sees it, with its identity (`node`).
 Elem : { node : U64, tag : Str, id : Str, classes : List(Str) }
@@ -801,20 +800,20 @@ refresh = |live, model, env, path, origin, w, g, st|
 # items are compared after an item write too.
 refresh_gated : Out.Diff(s), Bool, Live(s), s, List(U64), List(Step), List(Step), Write, Gating(s), Stats -> (Live(s), Stats)
 refresh_gated = |d, wide, lc, model, env, path, origin, w, g, st|
-				match lc {
-					LEach(keys, item, olds, NoSel) => {
-						hot = match next_step(path, origin) {
-							Ok(Item(e, k)) if e == item.id => Ok(k)
-							_ => Err(All)
-						}
-						(lc2, st1) = refresh_each({ keys, item, lsel: NoSel, fan: [], hot, w, gate: Ok(d), wide }, olds, model, env, path, origin, g, st)
-						(LGate(d, lc2), st1)
-					}
-					_ => {
-						(lc2, st1) = refresh(lc, model, env, path, origin, w, g, st)
-						(LGate(d, lc2), st1)
-					}
-				}
+	match lc {
+		LEach(keys, item, olds, NoSel) => {
+			hot = match next_step(path, origin) {
+				Ok(Item(e, k)) if e == item.id => Ok(k)
+				_ => Err(All)
+			}
+			(lc2, st1) = refresh_each({ keys, item, lsel: NoSel, fan: [], hot, w, gate: Ok(d), wide }, olds, model, env, path, origin, g, st)
+			(LGate(d, lc2), st1)
+		}
+		_ => {
+			(lc2, st1) = refresh(lc, model, env, path, origin, w, g, st)
+			(LGate(d, lc2), st1)
+		}
+	}
 
 # An `each` in a refresh: hot item key (or all), selection, the selected keys that changed, and the write kind.
 # `gate`: the gate of a gated list whose part changed.
@@ -915,51 +914,72 @@ print = |live| printed(live, Bool.False)
 # The live DOM. `law`: an await's part is between the bytes 2 and 3, and a settled
 # part is byte 5 (`law_ok` checks it against its own static render).
 printed : Live(s), Bool -> Str
-printed = |live, law| printed_in(live, law, Html)
+printed = |live, law| printed_in(live, law, Html, NoPick)
 
 # `printed` in a place of namespace `ns`: an HTML void element has no children, and the text
-# of an HTML raw text element is as it is, without a text that would end it (`View.render`).
-printed_in : Live(s), Bool, [Html, Svg, Math] -> Str
-printed_in = |live, law, ns|
+# of an HTML raw text element is as it is, without a text that would end it; form fields are
+# in their page form, `chosen` the value of the select an option is in (`View.render`).
+printed_in : Live(s), Bool, [Html, Svg, Math], [NoPick, Pick(Str)] -> Str
+printed_in = |live, law, ns, chosen|
 	match live {
 		LText(t) | LHole(_, t) => View.escape_text(t)
 		LEl(_, tag, las, lcs) => {
 			own = View.ns_of(tag, ns)
 			kids = View.kids_ns(own, tag)
 			raw = own == Html and View.is_raw_text(tag)
+			field = if (own == Html) View.page_field(tag, resolved(tag, las)) else { attrs: resolved(tag, las), text: NoText, pick: NoPick }
+			kid_pick = if (tag == "optgroup") chosen else field.pick
 			inner =
-				if View.is_void_in(own, tag) {
-					""
-				} else if raw {
-					View.raw_join(
-						tag,
-						lcs.map(
-							|c|
-								match c {
-									LText(t) | LHole(_, t) => t
-									_ => printed_in(c, law, kids)
-								},
-						),
-					)
-				} else {
-					lcs.fold("", |acc, c| Str.concat(acc, printed_in(c, law, kids)))
+				match field.text {
+					Text(t) => t
+					NoText =>
+						if View.is_void_in(own, tag) {
+							""
+						} else if raw {
+							View.raw_join(
+								tag,
+								lcs.map(
+									|c|
+										match c {
+											LText(t) | LHole(_, t) => t
+											_ => printed_in(c, law, kids, NoPick)
+										},
+								),
+							)
+						} else {
+							lcs.fold("", |acc, c| Str.concat(acc, printed_in(c, law, kids, kid_pick)))
+						}
 				}
-			"${View.open_tag(tag, resolved(tag, las))}${inner}${View.close_in(own, tag)}"
+			rattrs = if (tag == "option") View.option_attrs(field.attrs, chosen, |_| plain_text(lcs)) else field.attrs
+			"${View.open_tag(tag, rattrs)}${inner}${View.close_in(own, tag)}"
 		}
-		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, printed_in(li, law, ns)))
-		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, printed_in(c, law, ns)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => printed_in(lc, law, ns)
+		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, printed_in(li, law, ns, chosen)))
+		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, printed_in(c, law, ns, chosen)))
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => printed_in(lc, law, ns, chosen)
 		LAwait(_, _, _, _, part, lc) =>
 			if !law {
-				printed_in(lc, law, ns)
+				printed_in(lc, law, ns, chosen)
 			} else {
 				match part {
 					Ok(_) => "\u(2)\u(5)\u(3)"
-					Err(Pending) => "\u(2)${printed_in(lc, law, ns)}\u(3)"
+					Err(Pending) => "\u(2)${printed_in(lc, law, ns, chosen)}\u(3)"
 				}
 			}
 		LSub(_, _, _, _) => ""
 	}
+
+# The text of an option's live children: its value when it has no `value` attribute.
+plain_text : List(Live(s)) -> Str
+plain_text = |lcs|
+	lcs.fold(
+		"",
+		|acc, c|
+			match c {
+				LText(t) | LHole(_, t) => Str.concat(acc, t)
+				LEl(_, _, _, inner) => Str.concat(acc, plain_text(inner))
+				_ => acc
+			},
+	)
 
 # ---- awaits ----
 
@@ -1348,7 +1368,7 @@ test_derive = |old|
 	Derive(
 		|m, _, _| {
 			v = m.n.to_str().count_utf8_bytes()
-			if old == Ok(v) Err(Same) else Ok((View.el("b", [], [View.text(v.to_str())]), test_derive(Ok(v))))
+			if (old == Ok(v)) Err(Same) else Ok((View.el("b", [], [View.text(v.to_str())]), test_derive(Ok(v))))
 		},
 	)
 

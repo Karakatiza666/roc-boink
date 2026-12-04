@@ -1,0 +1,13 @@
+test "edits c7-caret-transformed-inside-a-character"
+ok 1 host "type" "#emo" "ab"
+ok 2 expect-value css "#emo" "ab"
+ok 3 press focused "Home"
+ok 4 host "type" "#emo" "!"
+ok 5 expect-value css "#emo" "😀b"
+ok 6 host "expect" "selection" "#emo" "0" "0"
+ok 7 press focused "End"
+ok 8 host "expect" "selection" "#emo" "2" "2"
+ok 9 host "type" "#no" "q"
+ok 10 host "type" "#emo" "z"
+ok 11 expect-value css "#emo" "😀bz"
+passed 11 of 11

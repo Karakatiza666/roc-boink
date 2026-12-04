@@ -1,0 +1,55 @@
+<script lang="roc">
+import core.Ctx
+
+# `bind:group` is one more bind row: the model of a radio group is any type with is_eq, the
+# model of a checkbox group a List of it. The `div` around the first radios puts the size back
+# while locked: a refusal from elsewhere, after the radio's own handler wrote the model.
+Model : { size : Str, fillings : List(Str), locked : Bool, cup : [Small, Medium, Large], days : List(U64), pets : List({ id : U64, name : Str }), pet : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { size: "s", fillings: [], locked: Bool.False, cup: Small, days: [], pets: [{ id: 1, name: "cat" }, { id: 2, name: "dog" }, { id: 3, name: "owl" }], pet: 2 }
+
+cup_name : [Small, Medium, Large] -> Str
+cup_name = |c|
+	match c {
+		Small => "small"
+		Medium => "medium"
+		Large => "large"
+	}
+
+days_text : List(U64) -> Str
+days_text = |ds| Str.join_with(ds.map(|d| d.to_str()), ",")
+</script>
+
+<main>
+	<div onchange={|_| if locked { size = "s" }}>
+		<input id="size-s" type="radio" name="size" value="s" bind:group={size} />
+		<input id="size-m" type="radio" name="size" value="m" bind:group={size} />
+		<input id="size-l" type="radio" name="size" value="l" bind:group={size} />
+	</div>
+	<p id="size-model">{size}</p>
+	<input id="rice" type="checkbox" value="rice" bind:group={fillings} />
+	<input id="beans" type="checkbox" value="beans" bind:group={fillings} />
+	<input id="cheese" type="checkbox" value="cheese" bind:group={fillings} />
+	<p id="fillings">{Str.join_with(fillings, ",")}</p>
+	<button id="lock" onclick={|_| locked = !locked}>lock</button>
+	<button id="large" onclick={|_| size = "l"}>large</button>
+	<button id="cheese-only" onclick={|_| fillings = ["cheese"]}>cheese only</button>
+	<input id="cup-small" type="radio" name="cup" value={Small} bind:group={cup} />
+	<input id="cup-medium" type="radio" name="cup" value={Medium} bind:group={cup} />
+	<input id="cup-large" type="radio" name="cup" value={Large} bind:group={cup} />
+	<p id="cup-model">{cup_name(cup)}</p>
+	<input id="day-1" type="checkbox" value={1} bind:group={days} />
+	<input id="day-2" type="checkbox" value={2} bind:group={days} />
+	<input id="day-3" type="checkbox" value={3} bind:group={days} />
+	<p id="days">{days_text(days)}</p>
+	{#each pets as p (p.id)}
+		<label><input id={"pet-${p.id.to_str()}"} type="radio" name="pet" value={p.id} bind:group={pet} />{p.name}</label>
+	{/each}
+	<p id="pet-model">{pet.to_str()}</p>
+	<button id="pets-rotate" onclick={|_| pets = pets.drop_first(1).concat(pets.take_first(1))}>rotate</button>
+	<button id="pets-drop-cat" onclick={|_| pets = pets.drop_if(|q| q.id == 1)}>drop cat</button>
+	<button id="pets-add-emu" onclick={|_| pets = pets.append({ id: 4, name: "emu" })}>add emu</button>
+</main>

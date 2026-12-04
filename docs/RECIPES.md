@@ -47,6 +47,25 @@ A template item that reads its own list (`{todos.keep_if(|t| !t.done).len()}` in
 
 `boink dev` keeps the model across a reload when the app exposes `keep`, and applies a change of markup only with no build ([TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 12.1).
 
+### Form fields
+
+Form fields show the model, as on the desktop ([recipe 5](#5-desktop-on-blitz)). When the user edits a field and a handler of that field itself runs for the edit's event (`input`, `change`, `click` or a key event), the field shows the model's value after the update. A handler that keeps the edit leaves the text and the caret as they are. A handler that refuses it takes the edit away, with the caret or the selection (and the end that Shift+Arrow moves) where it was before the key, or before the composition for an input method's commit. A handler that transforms it shows the model's text, with the caret as far from the end as the edit left it, never inside a character. A refused checkbox shows the model's state, a refused radio its whole group (the radios of one `name` and form that have a `checked` hole), a `details` whose own `click` handler ran the model's `open` (the browser's own toggle does not run; a `toggle` handler does not answer). A field with no handler of its own for the event, also one whose handler is on an element around it, keeps what the user did.
+
+A `<select>` shows the option of the model's value after each update: also when its options come after the value, are added, moved or removed, and after a pick that its own handler refuses or transforms. A value that no option has selects none (the select is blank). Radios and checkboxes bind a group with `bind:group`: `<input type="radio" name="size" value="s" bind:group={size} />` checks the radio when `size` is "s" and writes "s" when it is clicked; `<input type="checkbox" value="rice" bind:group={fillings} />` checks the box when the list `fillings` has "rice", appends it at the end when it is checked (once) and removes it when it is unchecked, so the list is in the order the user checked the boxes. The model can be any type with `is_eq` (a tag union with `value={Small}`, a number, an item's id with `value={item.id}` in an `{#each}`), and a checkbox group's model a `List` of it. `bind:value` and `bind:checked` on a radio are compile errors that name `bind:group`.
+
+While an input method composes in a field, nothing is written to it and its `input` handlers get nothing; the commit comes as one `input` at the end of the composition. A value the app writes meanwhile shows when the composition is canceled, and goes when it commits: the field then shows the committed text or the model's, never parts of both. A cleared preedit and a commit in one task are one commit.
+
+In the server render (`Html.render`, [recipe 3](#3-ssr-with-hydration)) a textarea's value is its text and a select's value the `selected` of its option of that value (the option's `value`, else its text with the spaces stripped and collapsed; options in an `optgroup` count). Neither has a `value` attribute. Hydration takes the textarea with its text.
+
+Known limits on the web:
+
+- A field's own `input` handler must write the value at once, as on the desktop: a handler that keeps a number ("1.", "-"), writes something else, or starts a task that writes the value later makes each key go away; a write from a task moves the caret to the end of the text, as any script write does.
+- Ctrl+Z and Ctrl+Shift+Z are the browser's: they go to the field's handler as an edit, and after the runtime wrote the field's value (an answer that changed the text, or a write from elsewhere) the browser's undo history of that field may do nothing.
+- A server-rendered select whose model value no option has shows its first option until the runtime starts, then none. Two options with the model's value are both `selected` in the server render: the browser shows the last one until the runtime starts, then the first.
+- How a Linux input method (IBus, Fcitx) delivers a cleared preedit and a commit through the browser is not tested; the tests drive the composition through the DevTools protocol.
+
+Origin: these rules are the same as Joy's `runtime.js`, and are not HTML's or Chromium's: only a field whose value or state comes from the model is shown again, and a radio's whole group with it (Joy's `restoreControl` and `pinChecked`); the caret after a transformed edit keeps its distance from the end (Joy's `writeValue`), a cleared preedit is a cancel only when no commit follows it, and Firefox's `input` after `compositionend` is not a second commit (Joy's `compositionend` handling), and a select's value chooses its option when the option comes after it and again at each change of the options (Joy's `restoreControl` and `pinOptions`). The code here is new. Joy is under the Apache License 2.0: see `THIRD_PARTY_NOTICES.md` and `licenses/joy/README.md`.
+
 ### Release build, any static host
 
 ```sh

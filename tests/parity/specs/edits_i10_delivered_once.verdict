@@ -1,0 +1,10 @@
+test "edits i10-delivered-once"
+ok 1 focus css "#count"
+ok 2 ime preedit "k" 1
+ok 3 ime preedit "ka" 2
+ok 4 expect-text css "#k" "ta= late= free= mute= b=00000 count=0 lw= slow="
+ok 5 ime commit "か"
+ok 6 expect-text css "#k" "ta= late= free= mute= b=00000 count=1 lw= slow="
+ok 7 expect-value css "#count" ""
+ok 8 expect-law
+passed 8 of 8

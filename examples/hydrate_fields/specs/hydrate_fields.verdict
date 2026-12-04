@@ -1,0 +1,12 @@
+test "the server render writes a textarea's text and a select's selected option"
+ok 1 expect-document-title "note=\"hello world\" lead=\"\\nlead\" markup=\"<b>&</textarea>\" cr=\"\\ncr\" empty=\"\" fruit=\"kiwi\" none=\"apple\" pie=\"kiwi pie\""
+ok 2 expect-hydrated
+ok 3 expect-value css "#note" "hello world"
+ok 4 expect-value css "#fruit" "kiwi"
+ok 5 expect-value css "#none" ""
+ok 6 expect-value css "#pie" "kiwi pie"
+ok 7 expect-law
+ok 8 fill css "#note" "typed"
+ok 9 expect-text css "#model" "typed|kiwi"
+ok 10 expect-law
+passed 10 of 10

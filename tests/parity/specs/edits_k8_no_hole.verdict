@@ -1,0 +1,4 @@
+test "edits k8-no-hole"
+ok 1 click css "#b5"
+ok 2 expect-checked css "#b5" true
+passed 2 of 2

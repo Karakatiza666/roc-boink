@@ -1,0 +1,7 @@
+test "edits w3-task-writes-later"
+ok 1 host "type" "#slow" "a"
+ok 2 expect-value css "#slow" ""
+ok 3 until 1000 expect-value css "#slow" "a"
+ok 4 advance 400
+ok 5 expect-value css "#slow" "a"
+passed 5 of 5
