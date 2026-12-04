@@ -59,3 +59,18 @@ commit, and how to reproduce it.
 
 The block platform runs in the browser's sandbox: its effects are the browser's (`fetch`,
 timers, the DOM), with the browser's same-origin rules.
+
+## What the framework guarantees
+
+The full list, place by place, is the XSS table of [docs/RECIPES.md](docs/RECIPES.md#xss).
+
+- The text of a `style` or `script` element never ends the element: a text that would
+  (`</style` or `</script`, the element's own name, in any case, or `<!--` in a `script`) is
+  not written, from the view or the model, in `Html.render` and on every host. Void and raw
+  text elements go by the tag in any case (`STYLE`, `BR`), in HTML only: in `svg` and `math`
+  the text of `style` and `script` is escaped like any other text.
+
+## What stays with the author
+
+- The text of a `style` or `script` element is code: CSS can cover the page, read attribute
+  values through selectors and request any URL; a script runs. Never put request data in it.
