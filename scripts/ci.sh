@@ -30,7 +30,13 @@
 #   e2e-native         zig build e2e-native: the fourth part of zig build test, the TestHost
 #                      programs of tests/native (no browser: await blocks, the await swap test
 #                      and its host mutants, task logic) against their .expected goldens
-#   boink-lsp           zig build boink-lsp-test  (`boink lsp`: tests/lsp/, goldens through the server)
+#   boink-lsp-1        zig build boink-lsp-test-1 to -3 (`boink lsp`: tests/lsp/run.sh --part 1/3
+#   boink-lsp-2        to 3/3): each the broken-buffer sweep on every third template; part 1 also
+#   boink-lsp-3        the unit tests, the goldens through the server, completion, definition,
+#                      hover, debounce, across files, the save check and the in-process run. In
+#                      one job it took 472 to 547 s and reached the 600 s cap under load, 76 % of
+#                      it fixed waits, which the sweep no longer has (LS1). `--only boink-lsp`
+#                      and `--skip boink-lsp` name all three
 #   macos-upstream     scripts/macos-upstream-check.sh (the roc-native-macos import: UPSTREAM.md,
 #                      licence files, header lines, no roc-signals name; TEMPLATE_TARGETS T10)
 #   macos-artifacts    scripts/macos-artifacts-check.py: no upload path of .github/workflows/macos.yml can
@@ -277,11 +283,13 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
-# blitz-cross in --only or --skip: the group of the four cross steps.
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+# blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
+# its three parts.
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
+LSP_STEPS=boink-lsp-1,boink-lsp-2,boink-lsp-3
 # step_names FLAG LIST: exit 2 unless every name of the comma-separated LIST is a step of STEPS
-# or the group blitz-cross, before any step runs (CI1b: `--only boink-test`, not a step, ran
+# or a group (blitz-cross, boink-lsp), before any step runs (CI1b: `--only boink-test`, not a step, ran
 # nothing and passed). Empty names between commas are ignored; a LIST with no name fails.
 step_names() {
 	local rest=$2, n bad="" any=0
@@ -292,7 +300,7 @@ step_names() {
 		any=1
 		case $n in
 		*[!a-z0-9-]*) bad="$bad $n" ;;
-		*) case " $STEPS blitz-cross " in *" $n "*) ;; *) bad="$bad $n" ;; esac ;;
+		*) case " $STEPS blitz-cross boink-lsp " in *" $n "*) ;; *) bad="$bad $n" ;; esac ;;
 		esac
 	done
 	if [ $any -eq 0 ]; then
@@ -300,7 +308,7 @@ step_names() {
 		exit 2
 	fi
 	if [ -n "$bad" ]; then
-		echo "ci.sh: $1: not a step:$bad (scripts/ci.sh --list names the steps; blitz-cross names the four cross steps)" >&2
+		echo "ci.sh: $1: not a step:$bad (scripts/ci.sh --list names the steps; blitz-cross names the four cross steps, boink-lsp the three parts of boink-lsp)" >&2
 		exit 2
 	fi
 }
@@ -341,6 +349,8 @@ ZIG=$ROOT/tools/zig/zig
 FAILS=0
 ONLY=${ONLY/,blitz-cross,/,$CROSS_STEPS,}
 SKIP=${SKIP/,blitz-cross,/,$CROSS_STEPS,}
+ONLY=${ONLY/,boink-lsp,/,$LSP_STEPS,}
+SKIP=${SKIP/,boink-lsp,/,$LSP_STEPS,}
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -606,7 +616,9 @@ capped test-roc "${Z[@]}" test-roc
 capped test-native "${Z[@]}" test-native
 capped test-node "${Z[@]}" test-node
 capped e2e-native "${Z[@]}" e2e-native
-capped boink-lsp "${Z[@]}" boink-lsp-test
+capped boink-lsp-1 "${Z[@]}" boink-lsp-test-1
+capped boink-lsp-2 "${Z[@]}" boink-lsp-test-2
+capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
 capped macos-upstream scripts/macos-upstream-check.sh
 capped macos-artifacts python3 -I scripts/macos-artifacts-check.py
 capped macos-engine "${Z[@]}" macos-engine-test

@@ -14,6 +14,7 @@
 //!   zig build boink      the template compiler (zig/boink, docs/TEMPLATES_DESIGN.md) into zig-out/bin/boink
 //!   zig build boink-test its unit tests, tests/boink/ goldens, roc check of the .boink examples
 //!   zig build boink-lsp-test  the language server `boink lsp` (tests/lsp/)
+//!   zig build boink-lsp-test-1 to -3  its three parts, one CI step each
 //!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
 //!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
@@ -167,14 +168,26 @@ pub fn build(b: *std.Build) void {
     {
         // `boink lsp` (docs/TEMPLATES_DESIGN.md 12.2): its unit tests, then tests/lsp/run.sh, a
         // scripted client with time limits (the goldens through the server, completion,
-        // definition, hover, broken buffers).
+        // definition, hover, broken buffers). boink-lsp-test runs it all; boink-lsp-test-1 to
+        // -3 (`--part 1/3` to `3/3`) the broken-buffer sweep on every third template each, and
+        // part 1 also the unit tests and every other check (LS1: in one job it reached the
+        // 600 s cap under load).
         const lsp_unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/boink/src/lsp.zig"), .target = b.graph.host }) });
         addSchemas(b, lsp_unit.root_module);
-        const lsp_run = b.addSystemCommand(&.{ "tests/lsp/run.sh", boink_path, roc });
-        lsp_run.has_side_effects = true;
-        lsp_run.step.dependOn(&boink_install.step);
-        lsp_run.step.dependOn(&b.addRunArtifact(lsp_unit).step);
-        b.step("boink-lsp-test", "boink lsp unit tests and tests/lsp/ (goldens through the server, completion, definition, hover)").dependOn(&lsp_run.step);
+        const lsp_unit_run = b.addRunArtifact(lsp_unit);
+        for ([_][]const u8{ "", "1", "2", "3" }) |part| {
+            const lsp_run = b.addSystemCommand(&.{"tests/lsp/run.sh"});
+            if (part.len > 0) lsp_run.addArgs(&.{ "--part", b.fmt("{s}/3", .{part}) });
+            lsp_run.addArgs(&.{ boink_path, roc });
+            lsp_run.has_side_effects = true;
+            lsp_run.step.dependOn(&boink_install.step);
+            if (part.len == 0 or std.mem.eql(u8, part, "1")) lsp_run.step.dependOn(&lsp_unit_run.step);
+            if (part.len == 0) {
+                b.step("boink-lsp-test", "boink lsp unit tests and tests/lsp/ (goldens through the server, completion, definition, hover, broken buffers)").dependOn(&lsp_run.step);
+            } else {
+                b.step(b.fmt("boink-lsp-test-{s}", .{part}), b.fmt("Run part {s} of boink-lsp-test (tests/lsp/run.sh --part {s}/3)", .{ part, part })).dependOn(&lsp_run.step);
+            }
+        }
     }
 
     // Apps. The lists come from the directories, so new apps need no edit here.

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """A scripted LSP client for `boink lsp` (docs/TEMPLATES_DESIGN.md 12.2, gates L2 and L3).
 
-Usage: tests/lsp/client.py --roc <roc> -- <server command...>
+Usage: tests/lsp/client.py [--roc <roc>] [--only a,b] [--part K/N] -- <server command...>
+
+--part K/N runs the broken sweep on every Nth template only (the Kth, (K+N)th ...), so the
+ci steps boink-lsp-1 to -N each take a share of it.
 
 Checks, against the server over stdio:
   messages  each tests/boink/*/messages.txt: the diagnostics as you type, written in
@@ -32,7 +35,7 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WORK = os.path.join(ROOT, ".tmp", "lsp-test")
-TOTAL_LIMIT_S = 900
+TOTAL_LIMIT_S = 500
 TRACE = os.environ.get("LSP_CLIENT_TRACE") is not None
 failures = []
 
@@ -137,11 +140,17 @@ class Server:
             if "method" in m:
                 self.notes.append(m)
 
+    def sync(self, timeout=10):
+        """Wait until the server has handled every message sent before: it handles them in
+        order, so its answer to a request (a method it does not know: an error answer)
+        comes after all that the earlier messages published."""
+        self.request("$/boink/sync", None, timeout)
+
     def open(self, path, text=None):
         if text is None:
             text = open(path, encoding="utf-8").read()
         # What was published before this open (a close's empty set) is not about this text.
-        self.drain(0.05)
+        self.sync()
         self.notes = [m for m in self.notes if not (m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == uri(path))]
         self.notify("textDocument/didOpen", {"textDocument": {"uri": uri(path), "languageId": "boink", "version": 1, "text": text}})
         return text
@@ -539,8 +548,13 @@ def check_hover(srv):
 
 # ---- robustness, debounce, and a save check that does not block ----
 
-def check_broken(srv):
+def check_broken(srv, quick, part):
+    """`srv` answers the questions on each cut; `quick` (no debounce, so one diagnostics run
+    for each change, at once) gives the diagnostics as you type. With the editors' debounce
+    each of those waited 150 ms: 70 % of the sweep's time (LS1)."""
     files = sorted(os.path.join(dp, f) for top in ("examples", "tests/boink") for dp, _, fs in os.walk(os.path.join(ROOT, top)) if ".boink" not in dp for f in fs if f.endswith(".boink"))
+    k, parts = part
+    files = files[k - 1::parts]
     asked = 0
     t0 = time.monotonic()
     for path in files:
@@ -564,10 +578,16 @@ def check_broken(srv):
                 if not srv.alive():
                     fail("broken", f"the server died on {os.path.relpath(path, ROOT)} at {n}")
                     return
+        srv.close(path)
+        srv.notes.clear()  # what `srv` published on its own debounce is not checked here
         # Diagnostics as you type on broken text: each run answers, none is the guard's.
+        quick.open(path, "")
+        if quick.diagnostics(uri(path), 10) is None:
+            fail("broken", f"no diagnostics for {os.path.relpath(path, ROOT)} opened empty")
+            return
         for n in list(range(0, len(text), max(1, len(text) // 8))):
-            srv.change(path, text[:n], 10_000 + n)
-            ds = srv.diagnostics(uri(path), 10)
+            quick.change(path, text[:n], 10_000 + n)
+            ds = quick.diagnostics(uri(path), 10)
             if ds is None:
                 fail("broken", f"no diagnostics for {os.path.relpath(path, ROOT)} cut at {n}")
                 return
@@ -575,10 +595,12 @@ def check_broken(srv):
                 fail("broken", f"boink stopped on {os.path.relpath(path, ROOT)} cut at {n}")
                 return
             asked += 1
-        srv.close(path)
-    srv.drain(1)
-    if srv.alive():
-        ok(f"broken: {len(files)} templates, {asked} questions on prefixes and cut-outs, {time.monotonic() - t0:.1f} s")
+        quick.close(path)
+        quick.diagnostics(uri(path), 10)  # the close's empty set
+    srv.sync()
+    quick.sync()
+    if srv.alive() and quick.alive():
+        ok(f"broken {k}/{parts}: {len(files)} templates, {asked} questions on prefixes and cut-outs, {time.monotonic() - t0:.1f} s")
     else:
         fail("broken", "the server died")
 
@@ -680,9 +702,16 @@ def main():
     args = sys.argv[1:]
     roc = None
     only = None
+    part = (1, 1)
     while args and args[0] != "--":
         if args[0] == "--roc":
             roc = os.path.abspath(args[1])
+            args = args[2:]
+        elif args[0] == "--part":
+            m = re.fullmatch(r"(\d+)/(\d+)", args[1])
+            if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+                sys.exit(f"--part {args[1]}: want K/N with 1 <= K <= N")
+            part = (int(m.group(1)), int(m.group(2)))
             args = args[2:]
         elif args[0] == "--only":
             only = args[1].split(",")
@@ -707,11 +736,14 @@ def main():
         check_debounce(srv)
     if want("crossfile"):
         check_crossfile(srv)
+    quick = None
     if want("broken"):
-        check_broken(srv)
-    code = srv.stop()
-    if code != 0:
-        fail("exit", f"status {code} after shutdown and exit, want 0")
+        quick = Server(cmd, {**({"roc": roc} if roc else {}), "debounceMs": 0})
+        check_broken(srv, quick, part)
+    for s in (srv, quick):
+        code = s.stop() if s else 0
+        if code != 0:
+            fail("exit", f"status {code} after shutdown and exit, want 0")
     if roc and want("report"):
         check_report(cmd, roc)
     if roc and want("unblocked"):

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The step names of scripts/ci.sh --only and --skip (CI1b): a name that is not a step, or an
 # empty list, makes ci.sh exit 2 with a message that names the word and points to --list,
-# before any step runs; step names, the group blitz-cross, comma lists and repeated flags pass.
+# before any step runs; step names, the groups blitz-cross and boink-lsp, comma lists and
+# repeated flags pass.
 # No case runs a step: each passes --list (ci.sh prints the steps and exits) except the bare
 # `--only nosuchstep`, whose list holds no step, and each writes its results file under .tmp/.
 # Every call has a 30 s time limit. Run from anywhere: bash tests/ci/step_names_test.sh
@@ -44,6 +45,8 @@ check "step names pass" 0 "pins" --only pins,fmt --list
 check "a trailing comma passes" 0 "pins" --only pins, --list
 check "repeated flags pass" 0 "pins" --only pins --only fmt --skip glue --skip apps --list
 check "the group blitz-cross passes" 0 "blitz-cross-windows" --only blitz-cross --skip blitz-cross --list
+check "the group boink-lsp passes" 0 "boink-lsp-1" --only boink-lsp --skip boink-lsp --list
+check "a part of boink-lsp passes" 0 "boink-lsp-3" --only boink-lsp-3 --list
 check "every name of --list passes" 0 "pins" --only "$("$CI" --list | paste -sd,)" --list
 echo "[step-names-test] $([ $fails -eq 0 ] && echo pass || echo "fail: $fails")"
 [ $fails -eq 0 ]

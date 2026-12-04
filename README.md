@@ -94,7 +94,8 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `roc check packages/core/main.roc` | 125 MiB | medium |
 | `roc test packages/core/main.roc` (and `packages/html`) | 16 MiB | medium |
 | `zig build boink-test` | 668 MiB | medium |
-| `zig build boink-lsp-test` | 236 MiB | medium |
+| `zig build boink-lsp-test` (all of `tests/lsp/run.sh`) | 236 MiB | medium |
+| `zig build boink-lsp-test-1` to `-3` (ci steps `boink-lsp-1` to `-3`, `--only boink-lsp` names the three: the broken-buffer sweep on every third template each, part 1 also the other checks of `tests/lsp/`; 35, 29 and 31 s at a load average of 7 to 9, where the one step took 472 to 547 s, LS1) | 160 MiB (part 1), 44 MiB (part 3) | medium |
 | `zig build spec-native` | 457 MiB | medium |
 | `zig build spec-web-build` (ci step `spec-web-build`: the 63 apps of the web specs and their mutants' specs, hydrate and the web runner; 83 s warm, 139 s in a new worktree, which also builds the web hosts and boink, at a load average of 4 to 6, SPW1) | 1.7 GiB warm; 2.7 GiB in a new worktree | medium |
 | `zig build spec-web-apps -Dprebuilt-apps -Dprebuilt-spec-web` (ci step `spec-web-apps`: the 48 specs only, on the apps of `apps` and the runner of `spec-web-build`; 51 s at a load average of 5 to 9, 122 s at 10 to 13; 250 s when it built the apps itself, SPW2) | 373 to 380 MiB | medium |
