@@ -218,8 +218,12 @@ View(s) := [
 	## Pick a branch by a value with `==`, typically a tag of a union:
 	## `switch_on(|m| m.page, [Home, Counters, About], page_view)`. A typo in
 	## a case is a type error, unlike a `switch` key string. `cases` lists the
-	## values; the branch of a value is built one time, when it first shows.
-	## A value missing from `cases` shows nothing.
+	## values. `branch` is called once for each case, when the switch is built:
+	## for a top-level `view`, when the app is compiled, so nothing at run time;
+	## in the child of a derive, each time the derive's value changes. A switch of
+	## N cases holds the N branch views and a list of N. Picking a branch on a
+	## render or an update is a list lookup: no branch is built again. A value
+	## missing from `cases` shows nothing.
 	switch_on : (s -> k), List(k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]
 	switch_on = |f, cases, branch|
 		Switch(
@@ -231,15 +235,19 @@ View(s) := [
 					Err(_) => ""
 				}
 			},
-			|key|
-				match U64.from_str(key) {
-					Ok(i) =>
-						match cases.get(i) {
-							Ok(k) => branch(k)
-							Err(_) => Text("")
-						}
-					Err(_) => Text("")
-				},
+			{
+				# The branches are built here, not in the closure: a branch with a lifted
+				# part (`focus`, `focus_try`) built in the closure at run time made
+				# lambda-set specialization (Roc nightly-2026-11-20 and later) not finish
+				# at `--opt=speed` (roc-lang/roc#13686; docs/gpu/roc-compiler-bugs.md,
+				# bug 10).
+				views = cases.map(branch)
+				|key|
+					match U64.from_str(key) {
+						Ok(i) => views.get(i) ?? Text("")
+						Err(_) => Text("")
+					}
+			},
 		)
 
 	## A text hole from a function of the model.
