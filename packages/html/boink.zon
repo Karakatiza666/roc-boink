@@ -21,6 +21,10 @@
     // The contents of these elements are raw text up to the end tag: no holes, no markup,
     // no entities (as in HTML). A `<script>` in an element; a top-level one is Roc.
     .raw_content = .{ "style", "script" },
+    // JU1: a literal attribute value that the web runtime drops (hostlib/urls.zig `refuses`: a
+    // `javascript:` URL in `href`, `src`, `action`, `formaction`, `xlink:href` or `data`) is
+    // the error SCRIPT URL.
+    .script_urls = .refuse,
     // HE1: elements whose content takes no hole (INERT HOLE). The content of a `template` is
     // not in the document, so the runtime cannot reach a hole there. The browser's HTML parser
     // reads the content of the others as text, so a hole renders on the server and does not

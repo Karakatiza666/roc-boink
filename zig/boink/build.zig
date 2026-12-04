@@ -11,6 +11,7 @@ pub fn build(b: *std.Build) void {
     mod.addAnonymousImport("html_boink", .{ .root_source_file = b.path("../../packages/html/boink.zon") });
     mod.addAnonymousImport("dvui_boink", .{ .root_source_file = b.path("../../packages/dvui/boink.zon") });
     mod.addAnonymousImport("macos_boink", .{ .root_source_file = b.path("../../packages/macos/boink.zon") });
+    mod.addAnonymousImport("urls", .{ .root_source_file = b.path("../../hostlib/urls.zig") });
     const exe = b.addExecutable(.{ .name = "boink", .root_module = mod });
     b.installArtifact(exe);
     const unit = b.addTest(.{ .root_module = mod });

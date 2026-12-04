@@ -46,6 +46,10 @@ fn isScript(v: []const u8) bool {
     return false;
 }
 
+/// The shared table of the rule (test/urls.txt), for the tests of other readers (boink's
+/// SCRIPT URL test, zig/boink/src/gen.zig). Only tests refer to it.
+pub const table = @embedFile("test/urls.txt");
+
 pub const Attribute = struct { tag: []const u8, name: []const u8, value: []const u8 };
 
 /// The attributes with a value in the HTML of a template, as the engine writes it
@@ -82,7 +86,7 @@ pub fn attributes(html: []const u8) Attributes {
 }
 
 test "refuses: the table" {
-    var lines = std.mem.tokenizeScalar(u8, @embedFile("test/urls.txt"), '\n');
+    var lines = std.mem.tokenizeScalar(u8, table, '\n');
     var n: usize = 0;
     while (lines.next()) |line| {
         if (line[0] == '#') continue;

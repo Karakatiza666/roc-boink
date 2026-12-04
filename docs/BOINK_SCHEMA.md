@@ -1467,3 +1467,11 @@ The html schema holds the data of boink's checks of HTML markup. DVUI and macOS 
 | `hole_free` | list of `{ tag, why, hint }` | empty | elements whose content takes no hole. `why`: `detached` (the content is not in the document: `template`) or `text` (the HTML parser reads the content as text: `noscript`, `iframe`, `xmp`, `noembed`, `noframes`). `hint`: a sentence after the message |
 
 A hole in the content, at any depth, is the error INERT HOLE (docs/TEMPLATES_DESIGN.md 7): gen.zig `checkHoleFree` runs after `checkMods`, reports every such hole, then stops the compile. The element's own attributes can be holes. Text holes in `textarea` and `title` work in all four hosts (XS1), so these elements are not in the list.
+
+### 24.2 `script_urls` (JU1)
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `script_urls` | `keep` or `refuse` | `keep` | `refuse`: a literal attribute value that `refuses(name, value)` of `hostlib/urls.zig` refuses is the error SCRIPT URL (docs/TEMPLATES_DESIGN.md 7) |
+
+The rule has one source: boink imports `hostlib/urls.zig` (std only) as the module `urls` (build.zig `addSchemas`). runtime.js, View.roc and urls.zig keep their own lists, and the table `hostlib/test/urls.txt` keeps them equal; the boink test "SCRIPT URL (JU1)" in gen.zig reads the same table. gen.zig `checkScriptUrls` runs after `checkHoleFree`, reports every such attribute, then stops the compile.

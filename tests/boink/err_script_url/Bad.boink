@@ -1,0 +1,12 @@
+<script lang="roc">
+Model : { id : Str }
+</script>
+
+<main>
+	<a href="javascript:go()">go</a>
+	<a href="JavaScript:go()">go</a>
+	<form action=" javascript:send()"></form>
+	<a href="java&#x9;script:go()">go</a>
+	<a href="javascript:{id}">go</a>
+	<a href="/items/{id}" title="javascript: is not a URL here">ok</a>
+</main>

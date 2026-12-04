@@ -5,6 +5,7 @@ const lex = @import("lex.zig");
 const parse = @import("parse.zig");
 const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
+const urls = @import("urls");
 const schemam = @import("schema.zig");
 const Schema = schemam.Schema;
 const Diag = diagm.Diag;
@@ -114,6 +115,75 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
             if (x.catch_) |pt| try checkMods(sc, a, src, pt.body, false, diag);
         },
         .text, .expr, .const_, .render => {},
+    };
+}
+
+/// JU1: on a schema with `script_urls = .refuse` (html), each plain attribute of an element
+/// whose literal value the web hosts drop (hostlib/urls.zig `refuses`, after boink's entity
+/// decoding) is the error SCRIPT URL, at its name. A mixed value counts when its static
+/// start already does (`href="javascript:{x}"`); a hole value is the runtime's. All are
+/// reported, then the compile stops. SVG animation values (`to`, `values`) are not checked.
+fn checkScriptUrls(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
+    if (sc.script_urls != .refuse) return;
+    const before = diag.errors;
+    try scriptUrlsIn(sc, a, src, nodes, diag);
+    if (diag.errors > before) return error.Reported;
+}
+
+fn scriptUrlsIn(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
+    for (nodes) |n| switch (n) {
+        .element => |el| {
+            const tag = el.tag.text(src);
+            if (!scopem.isComponentTag(tag) and !std.mem.startsWith(u8, tag, "boink:")) for (el.attrs) |at| {
+                if (kindOf(sc, at) != .plain) continue;
+                const name = at.name.text(src);
+                // The value as written, and its static start.
+                const shown: []const u8, const start: []const u8 = switch (at.value) {
+                    .none, .expr => continue,
+                    .text => |t| .{ t.text(src), t.text(src) },
+                    .mixed => |parts| .{ src[partStart(parts[0])..partEnd(parts[parts.len - 1])], switch (parts[0]) {
+                        .text => |t| t.text(src),
+                        .expr => continue,
+                    } },
+                };
+                if (!urls.refuses(name, try decode(a, start))) continue;
+                switch (diag.report(at.name.start, "SCRIPT URL", "`{s}=\"{s}\"`: the web runtime drops a `javascript:` URL in `{s}`, so this attribute does nothing. Use a handler, `onclick={{|_| ...}}`.", .{ name, shown, name })) {
+                    error.Reported => {},
+                    else => |e| return e,
+                }
+            };
+            try scriptUrlsIn(sc, a, src, el.kids, diag);
+        },
+        .if_ => |x| {
+            for (x.arms) |arm| try scriptUrlsIn(sc, a, src, arm.body, diag);
+            if (x.else_) |e| try scriptUrlsIn(sc, a, src, e, diag);
+        },
+        .each => |x| {
+            try scriptUrlsIn(sc, a, src, x.body, diag);
+            if (x.else_) |e| try scriptUrlsIn(sc, a, src, e, diag);
+        },
+        .key => |x| try scriptUrlsIn(sc, a, src, x.body, diag),
+        .snippet => |x| try scriptUrlsIn(sc, a, src, x.body, diag),
+        .await_ => |x| {
+            try scriptUrlsIn(sc, a, src, x.pending, diag);
+            if (x.then_) |pt| try scriptUrlsIn(sc, a, src, pt.body, diag);
+            if (x.catch_) |pt| try scriptUrlsIn(sc, a, src, pt.body, diag);
+        },
+        .text, .expr, .const_, .render => {},
+    };
+}
+
+/// The source range of a part of a mixed attribute value: an expression with its braces.
+fn partStart(p: parse.Part) u32 {
+    return switch (p) {
+        .text => |t| t.start,
+        .expr => |e| e.span.start - 1,
+    };
+}
+fn partEnd(p: parse.Part) u32 {
+    return switch (p) {
+        .text => |t| t.end,
+        .expr => |e| e.span.end + 1,
     };
 }
 
@@ -8063,6 +8133,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     const file = try ps.parseFile();
     try checkMods(opts.schema, a, src, file.nodes, false, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);
+    try checkScriptUrls(opts.schema, a, src, file.nodes, diag);
     var g: Gen = .{ .a = a, .src = src, .opts = opts, .diag = diag };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
@@ -8514,6 +8585,76 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
         std.debug.print("missing {s} in:\n{s}\n", .{ n, co.roc });
         return error.TestUnexpectedResult;
     };
+}
+
+test "SCRIPT URL (JU1): every row of hostlib/test/urls.txt as a literal attribute" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<main><a ";
+    var lines = std.mem.tokenizeScalar(u8, urls.table, '\n');
+    var counts = [_]usize{ 0, 0, 0 }; // refused URLs, refused handler names, kept
+    while (lines.next()) |line| {
+        if (line[0] == '#') continue;
+        var f = std.mem.splitScalar(u8, line, ' ');
+        const want = f.next().?;
+        // `refuse-in` and `keep-in`: SVG animation values, not checked until SA1.
+        if (!std.mem.eql(u8, want, "refuse") and !std.mem.eql(u8, want, "keep")) continue;
+        const name = f.next().?;
+        var buf: [256]u8 = undefined;
+        const value = std.Uri.percentDecodeBackwards(&buf, f.next() orelse "");
+        // The value written so that boink's decoding gives it back byte for byte.
+        var text: std.ArrayList(u8) = .empty;
+        for (value) |c| switch (c) {
+            0...0x1f, 0x7f, '"', '&', '<', '{', '}' => try text.print(a, "&#x{X};", .{c}),
+            else => try text.append(a, c),
+        };
+        const src = try std.fmt.allocPrint(a, "{s}{s}=\"{s}\">x</a></main>", .{ head, name, text.items });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const failed = if (compile(a, src, .{ .file = "M.boink", .module = "M" }, &d)) |_| false else |e| switch (e) {
+            error.Reported => true,
+            else => return e,
+        };
+        var script_url = false;
+        for (d.items.items) |m| if (std.mem.eql(u8, m.title, "SCRIPT URL")) {
+            script_url = true;
+        };
+        std.testing.expect(if (std.mem.eql(u8, want, "keep"))
+            !script_url
+        else if (urls.isHandler(name))
+            failed and !script_url // a handler name with text: its own error (EVENT CASE, ...)
+        else
+            failed and script_url and d.items.items.len == 1 and d.items.items[0].pos == head.len) catch |e| {
+            std.debug.print("line: {s}\n{s}\n", .{ line, d.out.items });
+            return e;
+        };
+        counts[if (std.mem.eql(u8, want, "keep")) 2 else if (urls.isHandler(name)) 1 else 0] += 1;
+    }
+    try std.testing.expect(counts[0] > 30 and counts[1] > 5 and counts[2] > 40);
+}
+
+test "SCRIPT URL (JU1): every literal is reported, a mixed value by its static start, not a hole or a component" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { u : Str }\n</script>\n";
+    const bad = try std.mem.concat(a, u8, &.{ head, "<main><a href=\"javascript:go()\">a</a><form action=\"java&#x9;script:x\"></form><a href=\"javascript:{u}\">b</a></main>" });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = bad };
+    try std.testing.expectError(error.Reported, compile(a, bad, .{ .file = "M.boink", .module = "M" }, &d));
+    try std.testing.expectEqual(@as(usize, 3), d.items.items.len);
+    for (d.items.items) |m| try std.testing.expectEqualStrings("SCRIPT URL", m.title);
+    try std.testing.expectEqualStrings("`href=\"javascript:go()\"`: the web runtime drops a `javascript:` URL in `href`, so this attribute does nothing. Use a handler, `onclick={|_| ...}`.", d.items.items[0].body);
+    try std.testing.expect(std.mem.startsWith(u8, d.items.items[2].body, "`href=\"javascript:{u}\"`"));
+    // A hole value, a static start that is not yet the scheme, another attribute: no error.
+    const ok = try std.mem.concat(a, u8, &.{ head, "<main><a href={u}>a</a><a href=\"java{u}\">b</a><a title=\"javascript:x\">c</a></main>" });
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
+    _ = try compile(a, ok, .{ .file = "M.boink", .module = "M" }, &d2);
+    // Another schema without `script_urls`: no error.
+    var sc = schemam.html;
+    sc.script_urls = .keep;
+    const lit = try std.mem.concat(a, u8, &.{ head, "<main><a href=\"javascript:go()\">a</a></main>" });
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = lit };
+    _ = try compile(a, lit, .{ .file = "M.boink", .module = "M", .schema = &sc }, &d3);
 }
 
 test "directives from the schema (D2): an unknown prefix is an error at its place" {

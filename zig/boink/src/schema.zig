@@ -395,6 +395,9 @@ pub const Schema = struct {
     /// hole, handler, directive, block, `{@render}`, component or `<boink:*>` node. The
     /// element's own attributes may be holes. The frontend's own, as `window`.
     hole_free: []const HoleFree = &.{},
+    /// JU1: `refuse`: a literal attribute value that the web hosts drop (hostlib/urls.zig
+    /// `refuses`: a `javascript:` URL) is the error SCRIPT URL. The frontend's own.
+    script_urls: enum { keep, refuse } = .keep,
 
     /// The reason of the MODIFIER error for the handler modifier `word`.
     pub fn handlerModDoc(s: *const Schema, word: []const u8) []const u8 {
@@ -597,6 +600,7 @@ pub fn resolve(comptime s: Schema) Schema {
         // The lowering is the platform's: a schema that others include does not set it.
         if (f.lowering != .ops) @compileError("boink schema `" ++ inc ++ "`: `lowering` is for a frontend; an included schema cannot set it");
         if (!f.awaits) @compileError("boink schema `" ++ inc ++ "`: `awaits` is for a frontend; an included schema cannot set it");
+        if (f.script_urls != .keep) @compileError("boink schema `" ++ inc ++ "`: `script_urls` is for a frontend; an included schema cannot set it");
         if (f.hole_free.len > 0) @compileError("boink schema `" ++ inc ++ "`: `hole_free` is for a frontend; an included schema cannot set it");
         if (f.window != null) @compileError("boink schema `" ++ inc ++ "`: `window` is for a frontend; an included schema cannot set it");
         if (f.handler_mods.len > 0 or f.handler_mods_doc.len > 0) @compileError("boink schema `" ++ inc ++ "`: `handler_mods` is for a frontend; an included schema cannot set it");
