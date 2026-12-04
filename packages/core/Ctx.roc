@@ -308,26 +308,39 @@ Ctx(s) := {
 	## lifted with `z.over`, task reads with `z.get`.
 	zoom : Ctx(s), Ctx.Zoom(s, a), U64 -> Ctx(a)
 	zoom = |ctx, z, d| {
-		send!: |q| (ctx.send!)(lift_send(q, z)),
-		say!: ctx.say!,
-		# The env comes from the host with the model, so a read after a keyed move reads the moved item.
-		access!: |mode, r| {
-			(s, env) = (ctx.access!)(mode, lift_reply(r, z))
-			((z.get)(s, env, d), env)
-		},
+		# The closures capture the zoom fields they call, not the zoom, as the lifted
+		# closures of `Lift` do. A closure that captured the zoom record carried every
+		# lambda set of the zoom; with lambda-set specialization (Roc nightly-2026-11-20 and
+		# later) a view with effectful handlers then did not finish compiling at
+		# `--opt=speed` (docs/gpu/roc-compiler-bugs.md, RN1b).
+		get = z.get
+		over = z.over
+		step = z.step
+		{
+			send!: |q| (ctx.send!)(lift_send(q, over, step)),
+			say!: ctx.say!,
+			# The env comes from the host with the model, so a read after a keyed move reads the moved item.
+			access!: |mode, r| {
+				(s, env) = (ctx.access!)(mode, lift_reply(r, over, step))
+				(get(s, env, d), env)
+			},
+		}
 	}
 }
 
-lift_send : Ctx.Send(a), Ctx.Zoom(s, a) -> Ctx.Send(s)
-lift_send = |q, z|
+# How a part writes the whole: the `over` and `step` of its zoom.
+Over(s, a) : (s, List(U64), U64, (a -> a) -> s)
+
+lift_send : Ctx.Send(a), Over(s, a), U64 -> Ctx.Send(s)
+lift_send = |q, over, step|
 	match q {
-		Reply(e, reply) => Reply(e, |p| lift_reply(reply(p), z))
-		Task(task!) => Task(|aw| lift_reply(task!(aw), z))
+		Reply(e, reply) => Reply(e, |p| lift_reply(reply(p), over, step))
+		Task(task!) => Task(|aw| lift_reply(task!(aw), over, step))
 	}
 
 # A reply of the part, lifted to the whole. The host gives the env at reply time.
-lift_reply : Out.Reply(a), Ctx.Zoom(s, a) -> Out.Reply(s)
-lift_reply = |f, z| |s, env, d| (z.over)(s, env, d, |a| f(a, env, d + z.step))
+lift_reply : Out.Reply(a), Over(s, a), U64 -> Out.Reply(s)
+lift_reply = |f, over, step| |s, env, d| over(s, env, d, |a| f(a, env, d + step))
 
 # Start an `Io` task as a direct-style task of the platform. Under a key, the
 # task first takes the key (kind 17). Its end write is the identity.

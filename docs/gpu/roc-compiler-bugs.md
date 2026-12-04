@@ -69,6 +69,7 @@ default).
 | 7 | `roc test` SIGTRAP on an `expect` in the desktop platform's `main.roc` | | Does not reproduce any more |
 | 8 | `roc check` SIGSEGV in `boxy_lowering`: an alias and a nominal type with the same name | compile-time evaluation | Found by improve-A (F4). App code must not reuse a type name. [roc#13285](https://github.com/roc-lang/roc/issues/13285) |
 | 9 | `roc test` panic in `monotype` ("guarded list invalidated"): a top-level expect compares a nominal record constant with `{}` (field defaults) | `roc test`, `--specialize=yes` | f25da45 (the pin) only; fixed in a520eed and `main`. `packages/dvui/Style.roc` compares two built styles instead. Not filed |
+| 10 | `lambda_solve` does not finish: closures that capture a record of closures (a zoom) in a recursive view type with effectful handlers | `--specialize=yes`, nightly-2026-11-20 and later | Worked around in `Ctx.zoom` (it captures the zoom fields it calls, not the zoom). Not filed; draft in section 10 |
 
 **Nightlies after f25da45 (RN1 probe, 2026-12-04).** f25da45, the pin, builds every app of the repo.
 Besides bugs 6 and 8, it crashes on one more input: a top-level constant that reaches, through a function, a call with a
@@ -106,6 +107,11 @@ lets the reduced app build, but tables, stress and todomvc have their annotation
 hang, so no annotation is a general workaround. On 67e986d, bugs 1, 2 and 3 build and run correctly;
 bug 4's platform header (`requires { [Model : model] for main! : Model => Model }`) is a type
 error there, as on `main` since 2026-11-19 (see the upstream status above).
+
+The hang is bug 10. With its workaround in `Ctx.zoom` (RN1b), all five probe apps build on 67e986d
+at `--opt=speed`: reduced 8 s, tables 6 s, stress 32 s, todomvc 46 s, counter 2 s. They are still
+slower than on 54c51c9 (1 to 4 s): of todomvc's 36.5 s, 31.7 s is "Shared Lambda-Set Solving"
+(`--timings`).
 
 ---
 
@@ -558,3 +564,45 @@ with `{ a: 0 }` crashes alike. `main!` is not needed.
 
 **In this repo:** `Style.roc`'s expect compares two built styles instead (`Style.new.pad(1) != Style.new`).
 Nothing to do once the pin moves past f25da45.
+
+---
+
+## 10. `lambda_solve` does not finish: closures that capture a record of closures, in a recursive view type with effectful handlers
+
+**Upstream:** not filed. No open issue matches. #12763 (closed) is a different hang; open PR #13632,
+"Delay lambda-set instantiation images", touches the same area.
+
+**Compilers:** builds in under 1 s on `nightly-2026-11-15-f25da45` (the pin) and
+`nightly-2026-11-19-54c51c9`. From `nightly-2026-11-20-3b29392` to `nightly-2026-11-30-67e986d` the
+build is still in `post-check lambda_solve` after 150 s (memory flat at about 26 MiB). The range
+54c51c9..3b29392 merges the `lss-lambda-set-polymorphism` branch ("Discover lambda-set instances as
+the solver's last step", "Lower each function per lambda-set instance instead of cloning bodies").
+
+**Repro:** `tests/dvui/compiler-repros/10-lambda-solve-zoom-capture/` (`main.roc`, `platform/main.roc`,
+`platform/View.roc`; `run.sh ROC [seconds]` writes the empty wasm host object
+`platform/targets/wasm32/host.wasm` from base64, then builds). The phase comes from a SIGSEGV sent to
+the running compiler: its crash report names `post-check lambda_solve`.
+
+**Command:** `roc build -j1 --no-cache --opt=speed --target=wasm32 --output=out.wasm main.roc`
+
+**Needs, all of them** (on 67e986d, each removed alone builds):
+
+- a recursive view type whose variants hold an attribute in a list (`El`), a closure that returns a
+  view (`Switch`) and an attribute directly (`Sub`);
+- an attribute that holds an effectful handler taking a `Ctx`, a record of closures;
+- a polymorphic `lift : View(a), Zoom(s, a) -> View(s)` whose lifted handler calls
+  `ctx_zoom : Ctx(s), Zoom(s, a) -> Ctx(a)`, and closures in `ctx_zoom` that capture the whole zoom
+  record `z`;
+- an unannotated top-level `view` that the platform requires. (In the repo's apps the hang also
+  happens with every value annotated: tables, stress, todomvc.)
+
+It is growth, not an endless loop: in larger variants, a `Ctx` with one closure field instead of two
+built in 12 s, one without the `Each` variant in 127 s. `--specialize=no` crashes on the unreduced
+app instead (SIGSEGV in `boxy_lowering`, not reduced). `--opt=dev` and `--opt=size` build.
+
+**In this repo:** `Ctx.zoom` reads `z.get`, `z.over` and `z.step` once and its closures capture those
+fields, not `z`, as the lifted closures of `Lift` already do (Y0e). On the repro the same change
+turns the hang into a build of under 1 s, and all the probe apps build on 67e986d (see "Nightlies
+after f25da45" above). `Lift.lift_act_with` and the `Await` lift still capture the zoom to call
+`Ctx.zoom`: making them capture fields too (through a `Ctx.zoom` that takes the fields) took stress
+from 32 s to 11 s and todomvc from 46 s to 33 s, but is not in.
