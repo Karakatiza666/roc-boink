@@ -9,7 +9,7 @@ import core.Ctx
 import core.Template
 import BindGroup
 
-# JF1: `bind:group` on radios and checkboxes (bind_group.scm, web and Blitz).
+# JF1: `bind:group` on radios and checkboxes (tests/parity/specs/bind_group_types.scm, web and Blitz).
 Model : BindGroup.Model
 
 init! : Str, Ctx(Model) => Model

@@ -1,0 +1,58 @@
+test "bind:group over a Str, a tag union, Lists and an each"
+ok 1 expect-checked css "#size-s" true
+ok 2 click css "#size-m"
+ok 3 expect-checked css "#size-s" false
+ok 4 expect-checked css "#size-m" true
+ok 5 expect-text css "#size-model" "m"
+ok 6 click css "#large"
+ok 7 expect-checked css "#size-l" true
+ok 8 expect-checked css "#size-m" false
+ok 9 expect-law
+ok 10 click css "#lock"
+ok 11 click css "#size-m"
+ok 12 expect-text css "#size-model" "s"
+ok 13 expect-checked css "#size-s" true
+ok 14 expect-checked css "#size-m" false
+ok 15 expect-checked css "#size-l" false
+ok 16 expect-law
+ok 17 click css "#rice"
+ok 18 click css "#beans"
+ok 19 expect-text css "#fillings" "rice,beans"
+ok 20 click css "#rice"
+ok 21 expect-text css "#fillings" "beans"
+ok 22 expect-checked css "#rice" false
+ok 23 click css "#rice"
+ok 24 expect-text css "#fillings" "beans,rice"
+ok 25 expect-law
+ok 26 click css "#cheese-only"
+ok 27 expect-checked css "#cheese" true
+ok 28 expect-checked css "#rice" false
+ok 29 expect-checked css "#beans" false
+ok 30 expect-law
+ok 31 expect-checked css "#cup-small" true
+ok 32 click css "#cup-large"
+ok 33 expect-text css "#cup-model" "large"
+ok 34 expect-checked css "#cup-small" false
+ok 35 click css "#day-3"
+ok 36 click css "#day-1"
+ok 37 expect-text css "#days" "3,1"
+ok 38 click css "#day-3"
+ok 39 expect-text css "#days" "1"
+ok 40 expect-law
+ok 41 expect-checked css "#pet-2" true
+ok 42 click css "#pets-rotate"
+ok 43 expect-checked css "#pet-2" true
+ok 44 expect-checked css "#pet-1" false
+ok 45 click css "#pet-1"
+ok 46 expect-text css "#pet-model" "1"
+ok 47 click css "#pets-drop-cat"
+ok 48 expect-text css "#pet-model" "1"
+ok 49 expect-checked css "#pet-2" false
+ok 50 expect-checked css "#pet-3" false
+ok 51 click css "#pets-add-emu"
+ok 52 expect-checked css "#pet-4" false
+ok 53 click css "#pet-4"
+ok 54 expect-text css "#pet-model" "4"
+ok 55 expect-checked css "#pet-4" true
+ok 56 expect-law
+passed 56 of 56

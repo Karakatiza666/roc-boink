@@ -5,12 +5,9 @@ import core.Ctx
 # model of a checkbox group a List of it. The `div` around the first radios puts the size back
 # while locked: a refusal from elsewhere, after the radio's own handler wrote the model.
 Model : { size : Str, fillings : List(Str), locked : Bool, cup : [Small, Medium, Large], days : List(U64), pets : List({ id : U64, name : Str }), pet : U64 }
-</script>
 
-<script module lang="roc">
-init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { size: "s", fillings: [], locked: Bool.False, cup: Small, days: [], pets: [{ id: 1, name: "cat" }, { id: 2, name: "dog" }, { id: 3, name: "owl" }], pet: 2 }
-
+# The view's helpers are here, at the top level: a name of the `<script module>` is a member of
+# the generated module, which a bare name in a hole does not reach.
 cup_name : [Small, Medium, Large] -> Str
 cup_name = |c|
 	match c {
@@ -21,6 +18,11 @@ cup_name = |c|
 
 days_text : List(U64) -> Str
 days_text = |ds| Str.join_with(ds.map(|d| d.to_str()), ",")
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { size: "s", fillings: [], locked: Bool.False, cup: Small, days: [], pets: [{ id: 1, name: "cat" }, { id: 2, name: "dog" }, { id: 3, name: "owl" }], pet: 2 }
 </script>
 
 <main>

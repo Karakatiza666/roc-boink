@@ -6,9 +6,9 @@
 ; elsewhere, after the radio's own handler wrote it) shows the whole group as the model has it
 ; (rule B, R2). The same for a tag union (`value={Small}`), a List of numbers, and one radio
 ; per item of an `{#each}` (`value={p.id}`) while the list is rotated, shrinks and grows. On the
-; web and Blitz runners. It waits for boink's `bind:group` (the template
-; does not compile until then): move it to tests/parity/specs/ when that lands.
-(test "bind:group on radios and checkboxes"
+; web and Blitz runners, one verdict; the app is tests/parity/bind_group/app.roc (BindGroup.boink,
+; BG's `bind:group` rows).
+(test "bind:group over a Str, a tag union, Lists and an each"
   (setup
     (app "tests/parity/bind_group/app.roc")
     (hosts web blitz)
