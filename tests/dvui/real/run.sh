@@ -47,6 +47,7 @@
 #   start over a file that is not JSON renames it `.bad`, says so on stderr and starts empty.
 # Every process has a time limit; the servers are killed at the end. A signal (a caller's
 # time limit) ends the run after the clean-up.
+. "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -70,7 +71,7 @@ trap 'echo "[real] stopped by SIGTERM"; exit 143' TERM
 trap 'echo "[real] stopped by SIGINT"; exit 130' INT
 
 # The specs' step lines for the DVUI driver (tests/spec/emit.roc --driver), placeholders kept.
-timeout 300 "$ROC" build --output="$DIR/emit" "$ROOT/tests/spec/emit.roc" > "$DIR/emit.build" 2>&1 ||
+timeout 300 "$ROC" build $ROC_LOWER --output="$DIR/emit" "$ROOT/tests/spec/emit.roc" > "$DIR/emit.build" 2>&1 ||
 	{ cat "$DIR/emit.build"; echo "[real] tests/spec/emit.roc did not build"; exit 1; }
 mkdir -p "$DIR/lines"
 (cd "$ROOT" && timeout 60 "$DIR/emit" --host dvui --driver --out "$DIR/lines" tests/dvui/real/*.scm) > "$DIR/emit.out" 2>&1 ||

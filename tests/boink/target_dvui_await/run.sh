@@ -8,6 +8,7 @@
 #   3. `roc check` and `roc test` of app.roc (the pending awaits and the render law).
 # The scripted DVUI run is loads.txt (zig build dvui-test): the starts, the settles, the
 # hole calls of each event and the render law after each.
+. "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 boink=$1 roc=$2 work=$3
 case=$(cd "$(dirname "$0")" && pwd)
@@ -22,7 +23,7 @@ for f in Loads.roc Loads.roc.map; do
 done
 if ! (cd "$work" && timeout 20 "$boink" explain Loads.boink) | diff -u "$case/Loads.explain.txt" - | head -40; then :; fi
 (cd "$work" && timeout 20 "$boink" explain Loads.boink) | cmp -s "$case/Loads.explain.txt" - || { echo "explain differs (or the scope check failed)"; fail=1; }
-out=$(timeout 300 "$roc" check "$case/app.roc" 2>&1)
+out=$(timeout 300 "$roc" check $ROC_LOWER "$case/app.roc" 2>&1)
 if printf '%s\n' "$out" | grep -q '^No errors found'; then echo "PASS roc check $case/app.roc"; else echo "FAIL roc check"; printf '%s\n' "$out" | head -40; fail=1; fi
-if out=$(timeout 300 "$roc" test "$case/app.roc" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then echo "PASS roc test $case/app.roc"; else echo "FAIL roc test"; printf '%s\n' "$out" | tail -40; fail=1; fi
+if out=$(timeout 300 "$roc" test $ROC_LOWER "$case/app.roc" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then echo "PASS roc test $case/app.roc"; else echo "FAIL roc test"; printf '%s\n' "$out" | tail -40; fail=1; fi
 exit $fail

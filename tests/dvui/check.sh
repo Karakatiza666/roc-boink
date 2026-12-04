@@ -8,6 +8,7 @@
 # the compiler has crashed on this platform; `-j1` because with several worker
 # threads such a crash comes and goes from run to run). Usage: check.sh <roc>. Run from the
 # repo root. Each command gets 300 s.
+. "$(dirname "$0")/../../scripts/roc-env.sh"
 set -u
 roc=$1
 fail=0
@@ -24,18 +25,18 @@ run() {
   return 1
 }
 for src in examples/dvui/*.roc examples/dvui/*/app.roc examples/dvui/tailwind/todos.roc; do
-  run "$roc" check --no-cache "$src" && n=$((n + 1))
+  run "$roc" check $ROC_LOWER --no-cache "$src" && n=$((n + 1))
 done
 echo "dvui-check: $n examples check clean"
 for t in packages/dvui/main.roc tests/unit/dvui/main.roc platforms/dvui/main.roc $(grep -l '^expect' examples/dvui/*.roc examples/dvui/*/app.roc); do
-  run "$roc" test "$t" && echo "dvui-check: $t: $LAST"
+  run "$roc" test $ROC_LOWER "$t" && echo "dvui-check: $t: $LAST"
 done
 run bash tests/dvui/typing/check.sh "$roc" && echo "dvui-check: $LAST"
 mkdir -p build/dvui-check
 n=0
 for src in examples/dvui/*.roc examples/dvui/*/app.roc examples/dvui/tailwind/todos.roc; do
   case $src in */app.roc) stem=$(basename "$(dirname "$src")");; */tailwind/todos.roc) stem=todos-tw;; *) stem=$(basename "$src" .roc);; esac
-  run "$roc" build --no-cache -j1 --target=x64glibc --opt=speed "--output=build/dvui-check/$stem.a" "$src" && n=$((n + 1))
+  run "$roc" build $ROC_LOWER --no-cache -j1 --target=x64glibc --opt=speed "--output=build/dvui-check/$stem.a" "$src" && n=$((n + 1))
 done
 echo "dvui-check: $n examples build at --opt=speed"
 exit $fail

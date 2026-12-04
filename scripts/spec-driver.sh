@@ -57,6 +57,7 @@
 # Blitz spec host is made under a lock (scripts/blitz.sh spec-host), so parts that start
 # together do not build it over each other. The elapsed seconds end the output. BLESS=1 writes the goldens from this
 # runner's lines, with no mutant. SPECS="A.scm ..." runs only those specs.
+. "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 host=${1:-}
@@ -131,7 +132,7 @@ fi
 # directories (tests/blitz/m2/counter.scm, tests/blitz/m3/counter.scm) keep their lines
 # apart. key SPEC: that path of SPEC's lines and outputs without the extension.
 key() { local d; d=$(dirname "$1"); echo "${d//\//_}/$(basename "$1" .scm)"; }
-"$roc" build --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
+"$roc" build $ROC_LOWER --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
 [ -x "$work/emit" ] || { cat "$work/emit.build" >&2; echo "spec-$host: tests/spec/emit.roc did not build" >&2; exit 1; }
 for d in $(for s in "${specs[@]}"; do dirname "$s"; done | sort -u); do
 	group=()
@@ -158,7 +159,7 @@ build_app() {
 		# An app that exposes `ops` links the spec host's `ops` flavor (spec_ops.roc), and an
 		# app in a directory of .boink templates is built by boink (as scripts/blitz.sh
 		# build does with the plain host).
-		local dep=./platforms/web/main.roc with=$pf cmd=("$roc" build --opt="$opt")
+		local dep=./platforms/web/main.roc with=$pf cmd=("$roc" build $ROC_LOWER --opt="$opt")
 		grep -q 'platform "[./]*platforms/blitz/main\.roc"' "$dir/$src" && dep=./platforms/blitz/main.roc
 		if grep -qE '^app \[([^]]*[ ,])?ops[],]' "$dir/$src"; then
 			[ -n "$pf_ops" ] || pf_ops=$(scripts/blitz.sh spec-ops) || { echo "spec-blitz: the spec host's ops flavor was not made" >&2; return 1; }
@@ -170,7 +171,7 @@ build_app() {
 		fi
 		(cd "$dir" && "${cmd[@]}" --replace-dep "$dep" "$with" --output="$exe" "$src") >"$log" 2>&1
 	else
-		(cd "$dir" && "$roc" build --opt="$opt" --target=x64glibc --output="$exe.a" "$src") >"$log" 2>&1 &&
+		(cd "$dir" && "$roc" build $ROC_LOWER --opt="$opt" --target=x64glibc --output="$exe.a" "$src") >"$log" 2>&1 &&
 			"$zig" cc -o "$exe" "$host_obj" "$exe.a" -lm >>"$log" 2>&1
 	fi
 	[ -x "$exe" ] || { cat "$log" >&2; echo "spec-$host: $src did not build" >&2; return 1; }

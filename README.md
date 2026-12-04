@@ -46,7 +46,7 @@ Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, S
 Requirements: Linux (x86_64 or arm64), `curl`, `python3` with PyYAML (`sudo apt install python3-yaml`), Node 22 or later. `npm` for the browser suite only. `xvfb`, `weston`, `bubblewrap`, `dbus-daemon` and `mesa-vulkan-drivers` (`sudo apt install xvfb weston bubblewrap dbus-daemon mesa-vulkan-drivers`) for the Blitz platform's window checks (`blitz-window`, `blitz-windows`, `blitz-dev-window`, `blitz-a11y`, `blitz-wayland`, `blitz-window-wayland`, `blitz-windows-wayland`, `blitz-dev-window-wayland`, and the window check of `blitz-release-smoke`): they run on a hidden display (`scripts/hidden-display.sh`: a bubblewrap sandbox with software Vulkan and Xvfb, or for `blitz-wayland` and the steps that end in `-wayland` weston, a Wayland compositor that runs without a screen, with no X server in the sandbox), so no window opens on yours; without one of these the steps are skipped (without `weston`, the four Wayland steps; without `xvfb`, the other four, and the window check of `blitz-release-smoke`, whose output and pass note then say `skipped (not passed)` and why). `blitz-a11y` and the Wayland steps also need `at-spi2-core` and `gir1.2-atspi-2.0`. Each window step names the windowing system of every window it opened, and fails when one is not on its own (X11 or Wayland). On Wayland two checks cannot run, and the pass note of `blitz-window-wayland` names them: Enter on a link (weston's headless backend has no keyboard) and a window closed while openers run (only the compositor closes a window); both run on X11.
 
 ```sh
-scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .roc-version), Playwright 1.64.0 and Chromium into tools/
+scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-30-67e986d (from .roc-version), Playwright 1.64.0 and Chromium into tools/
 ```
 
 ## Build and test
@@ -577,8 +577,10 @@ import core.Ctx
 ```
 
 ```sh
-roc build --opt=size --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
+roc build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
 ```
+
+`--specialize=yes` picks lambda-set specialization, the `--opt=speed` default. Give it to `roc check`, `roc test` and every `--opt=size` or `--opt=dev` build: there the pinned nightly's default, the Boxy lowering, crashes on some views (roc-lang/roc#13687, #13688) and keeps unused host code in the wasm (roc-lang/roc#13690). boink passes it to roc itself (`boink check`, `boink build`, `boink dev`). A build of an app with `{#await}` parts takes about 90 s at `--opt=size` (`parts_tpl`, `plain_await_tpl`); others take 1 to 4 s.
 
 An app with templates takes the header from `header-templates.roc`, exposes the op list of its template, and runs `boink gen` (`tools/zig/zig build boink` makes `zig-out/bin/boink`) before the same `roc build`:
 
@@ -600,7 +602,7 @@ ops = Page.ops
 
 ```sh
 boink gen .    # Page.boink to Page.roc
-roc build --opt=size --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
+roc build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
 ```
 
 `www/index.html` imports `roc-boink-runtime.js` and calls `mount({ wasm: './app.wasm', root, flags: '', check })`, as `platforms/web/www/index.html` does. Set `check: true` only with a check platform. Storage (`storage_get!` and the rest) keeps its keys under the mount option `storagePrefix`; the default is the path of the wasm URL and `:` (`/todos/app.wasm:` for `./app.wasm` on `/todos/`), so two apps on one origin keep apart and the app does not see the dev server's `boink-dev-keep`. Pass `storagePrefix` when the app's wasm URL changes between releases, or to share keys between apps.

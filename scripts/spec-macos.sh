@@ -11,6 +11,7 @@
 # Usage: scripts/spec-macos.sh ROC BOINK ZIG HOSTLIB [--no-mutant]
 # HOSTLIB is zig-out/macos-linux/libhost.a (`zig build macos-linux`); zig build
 # macos-linux-spec passes them. Work files: .tmp/spec-macos/. BLESS=1 writes the goldens.
+. "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 [ $# -ge 4 ] || { echo "usage: spec-macos.sh ROC BOINK ZIG HOSTLIB [--no-mutant]" >&2; exit 2; }
@@ -27,7 +28,7 @@ rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
 specs=(examples/macos/*/specs/*.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/match.scm tests/spec/specs/slots.scm)
 
-"$roc" build --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
+"$roc" build $ROC_LOWER --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
 [ -x "$work/emit" ] || { cat "$work/emit.build" >&2; echo "spec-macos: tests/spec/emit.roc did not build" >&2; exit 1; }
 "$work/emit" --host macos --driver --out "$work/lines" "${specs[@]}" || { echo "spec-macos: emit failed" >&2; exit 1; }
 

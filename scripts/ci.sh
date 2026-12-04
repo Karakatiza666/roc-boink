@@ -289,6 +289,7 @@
 # grammar, dvui-test-window"). With RELEASE_GATE=1 a skipped step fails the run (exit 1), unless
 # it is in SKIP_ALLOWED below; the end line names the allowed skips. A step that --only or
 # --skip leaves out is not run and is not a skipped step.
+. "$(dirname "$0")/roc-env.sh"
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
@@ -678,7 +679,7 @@ while [ \$# -gt 0 ] && [[ "\$1" == --* ]]; do opts+=("\$1"); shift; done
 if [ \$# -ge 1 ] && [[ "\$1" == *.roc ]]; then
 	f=\$1; shift
 	exe=$ROOT/.tmp/tmp/ci-run-\$(basename "\$f" .roc)-\$\$
-	log=\$("\$real" build "\${opts[@]}" --output="\$exe" "\$f" 2>&1)
+	log=\$("\$real" build $ROC_LOWER "\${opts[@]}" --output="\$exe" "\$f" 2>&1)
 	[ -x "\$exe" ] || { printf '%s\\n' "\$log" >&2; exit 1; }
 	"\$exe" "\$@"; rc=\$?; rm -f "\$exe"; exit \$rc
 fi

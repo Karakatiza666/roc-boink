@@ -2,6 +2,7 @@
 # Build and run each tests/dvui/scripted/*.roc (task logic under `Io.scripted`,
 # no host) and compare its output with <name>.expected. Usage: run.sh <roc> <out-dir>
 # Run from the repo root. Each program gets 60 s.
+. "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 roc=$1 out=$2
 mkdir -p "$out"
@@ -10,7 +11,7 @@ for src in tests/dvui/scripted/*.roc; do
   name=$(basename "$src" .roc)
   exe="$out/$name"
   rm -f "$exe"
-  log=$("$roc" build --no-cache --output="$exe" "$src" 2>&1)
+  log=$("$roc" build $ROC_LOWER --no-cache --output="$exe" "$src" 2>&1)
   if [ ! -x "$exe" ]; then
     printf '%s\n' "$log" >&2
     echo "scripted: $name did not build" >&2

@@ -7,6 +7,7 @@
 # built with the op applier; per case and phase the median of BOINK_PERF_STEPS frames).
 # Needs the host built (scripts/blitz.sh host); run it alone in a memory-capped scope:
 #   systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 900 tests/blitz/perf/q5.sh
+. "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -18,7 +19,7 @@ ROC=${ROC:-tools/roc/roc}
 for app in "tests/blitz/sets/edits.roc q5-edits" "examples/biglist/blitz.roc q5-biglist"; do
 	set -- $app
 	exe=.tmp/blitz/bin/q5-$(basename "$(dirname "$1")")-$(basename "$1" .roc)
-	"$ROC" build --output="$exe" "$1" > "$exe.log" 2>&1 || { cat "$exe.log"; exit 1; }
+	"$ROC" build $ROC_LOWER --output="$exe" "$1" > "$exe.log" 2>&1 || { cat "$exe.log"; exit 1; }
 	BOINK_UI_TIMES=1 timeout 300 "$exe" --boink-ui "tests/blitz/perf/$2.txt" 2>&1 > /dev/null | grep '^\[time\]\|FAIL' | sed "s/^/$2: /"
 done
 cd platforms/blitz/host

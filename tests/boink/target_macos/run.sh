@@ -9,6 +9,7 @@
 #      packages/macos/boink.zon, or a platform that does not take the op list fails here;
 #   4. an app without `ops` fails `roc check` on the macOS platform: the platform requires the
 #      op list (decision D7), so a platform that lowers `view` again fails here.
+. "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 boink=$1 roc=$2 work=$3
 case=$(cd "$(dirname "$0")" && pwd)
@@ -26,7 +27,7 @@ for f in Gallery.roc Gallery.roc.map; do
   cmp -s "$case/$f" "$work/b/$f" || { echo "$f differs with the platform line of platforms/macos"; fail=1; }
 done
 (cd "$work/a" && timeout 20 "$boink" explain --target=macos Gallery.boink >/dev/null) || { echo "explain (the scope check) failed"; fail=1; }
-out=$(timeout 300 "$roc" check "$case/app.roc" 2>&1)
+out=$(timeout 300 "$roc" check $ROC_LOWER "$case/app.roc" 2>&1)
 if printf '%s\n' "$out" | grep -q '^No errors found'; then echo "PASS roc check $case/app.roc"; else echo "FAIL roc check"; printf '%s\n' "$out" | head -40; fail=1; fi
 root=$(cd "$case/../../.." && pwd)
 mkdir -p "$work/c"
@@ -47,7 +48,7 @@ init! = |_args, _ctx| {}
 view : View(Model)
 view = View.text("no ops")
 EOF
-out=$(timeout 300 "$roc" check "$work/c/app.roc" 2>&1)
+out=$(timeout 300 "$roc" check $ROC_LOWER "$work/c/app.roc" 2>&1)
 if printf '%s\n' "$out" | grep -q 'expects your app module to expose a definition named ops'; then
   echo "PASS roc check fails for an app without ops"
 else

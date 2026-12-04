@@ -1381,9 +1381,10 @@ pub const Gen = struct {
     /// `for`, or a multi-line string that hides reads from the lexer), so no binder can be
     /// missed. A statement `... = e` binds what its left side names: in a hole any `=`; in a
     /// handler body, where `=` also writes, a left side that names `name`. Roc has no other
-    /// lower-case names in scope (its builtins are in modules: `Str.concat`). Roc (nightly
-    /// 2026-11-15) crashed on such a name in the generated code (SIGSEGV in boxy_lowering)
-    /// and gave no error.
+    /// lower-case names in scope (its builtins are in modules: `Str.concat`). Roc nightly
+    /// 2026-11-15 crashed on such a name in the generated code (SIGSEGV in boxy_lowering,
+    /// roc-lang/roc#13005) and gave no error; the pinned 2026-11-30 reports it ("Nothing is
+    /// named ... in this scope"), at the generated line. This check gives the `.boink` place.
     fn checkUnbound(g: *Gen, name: []const u8, pos: u32, buf: []const u8, toks: []const lex.Tok, in_handler: bool) E!void {
         if (g.resolve(name) != null or inList(g.script_names, name) or inList(g.imported, name) or inList(&module_names, name)) return;
         // A handler's own statements (`drop(t)`, `select`), which boink lowers (4.5).
@@ -4779,10 +4780,11 @@ pub const Gen = struct {
     /// "AW10 result"): the method call `e.to_str()` (`(e).to_str()` for an expression that is
     /// not a lower-case name or field path), not `boink_str(e)`. The part's tables have no annotation:
     /// the type of the part value is known only where the part is used. There, `roc check`
-    /// (nightly 2026-11-15) loses the `to_str` constraint of a `boink_str` call on a field of
+    /// of nightly 2026-11-15 loses the `to_str` constraint of a `boink_str` call on a field of
     /// an item when the same table also reads another field of that item (`{h.name}` and
-    /// `{h.id}`, or `{h.name}` and `h.id == picked`): "missing method to_str". The method call
-    /// has the same meaning and type-checks.
+    /// `{h.id}`, or `{h.name}` and `h.id == picked`): "missing method to_str". The pinned
+    /// 2026-11-30 checks the `boink_str` form too (no errors on a reduced case). The method
+    /// call has the same meaning and type-checks on both, so it stays.
     fn partStr(g: *Gen, c: Code) !Buf {
         const t = c.text();
         // A lower-case start: `Red.to_str()` would be a function of a module `Red`.

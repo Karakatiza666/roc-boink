@@ -109,8 +109,9 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     if (host == .web) {
         // A dev build is fast (about 0.3 s for TodoMVC, against 1.5 to 2.2 s with --opt=speed).
         if (!has_opt) try pass.append(a, "--opt=dev");
-        // The web host's wasm options, as scripts/roc-build-app.sh gives them.
-        try pass.appendSlice(a, &.{ "--target=wasm32", "--wasm-memory=0", "--wasm-stack-size=1048576" });
+        // The web host's wasm options, the same as scripts/roc-build-app.sh gives them: no
+        // --wasm-memory, so Roc sizes the initial memory from the data segments and the stack.
+        try pass.appendSlice(a, &.{ "--target=wasm32", "--wasm-stack-size=1048576" });
     }
     // Level 3: the copy gets `keep`, the build the keep flavor (main.zig `keepPlan`).
     try pass.append(a, "--dev-keep");
@@ -371,6 +372,7 @@ const Dev = struct {
         const t0 = now(io);
         Io.Dir.cwd().deleteFile(io, d.next) catch {};
         var argv: std.ArrayList([]const u8) = .empty;
+        // `boink build`: its roc line starts with the repo's lowering (main.zig `rocArgv`).
         try argv.appendSlice(a, &.{ d.self, "build" });
         try argv.appendSlice(a, d.pass);
         try argv.appendSlice(a, &.{ try std.fmt.allocPrint(a, "--output={s}", .{d.next}), d.app });

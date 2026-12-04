@@ -62,16 +62,20 @@ default).
 |---|---|---|---|
 | 1 | SIGSEGV in `lir_gen` | `--specialize=yes` | Worked around in `Task.spawn!` (erase the child first; not needed on f25da45). [roc#13247](https://github.com/roc-lang/roc/issues/13247) |
 | 2 | Wrong code: "hit a runtime error" | `--specialize=yes` | Not hit by the platform; app code must avoid it. Correct on f25da45 and `main` at 54c51c9 (not filed) |
-| 3 | SIGSEGV in `lambda_solve` | `--specialize=yes` | `examples/tasks.roc` (web) at `--opt=speed`: builds on f25da45 (the pin). [roc#13248](https://github.com/roc-lang/roc/issues/13248) |
+| 3 | SIGSEGV in `lambda_solve` | `--specialize=yes` | `examples/tasks.roc` (web) at `--opt=speed`: builds on f25da45, 890d6c8 and 67e986d (the pin since RN1). [roc#13248](https://github.com/roc-lang/roc/issues/13248) |
 | 4 | SIGTRAP, no output | `--specialize=no` | Worked around in `send_effect!` (top-level `write_reply!`; not needed on f25da45). [roc#13249](https://github.com/roc-lang/roc/issues/13249) |
 | 5 | SIGSEGV in `monotype` | `--opt=speed` | Worked around in `await_for` (calls the host directly; not needed on f25da45) |
 | 6 | `roc check` SIGSEGV, no work recorded | compile-time evaluation | Spike only. [roc#13250](https://github.com/roc-lang/roc/issues/13250) |
 | 7 | `roc test` SIGTRAP on an `expect` in the desktop platform's `main.roc` | | Does not reproduce any more |
 | 8 | `roc check` SIGSEGV in `boxy_lowering`: an alias and a nominal type with the same name | compile-time evaluation | Found by improve-A (F4). App code must not reuse a type name. [roc#13285](https://github.com/roc-lang/roc/issues/13285) |
-| 9 | `roc test` panic in `monotype` ("guarded list invalidated"): a top-level expect compares a nominal record constant with `{}` (field defaults) | `roc test`, `--specialize=yes` | f25da45 (the pin) only; fixed in a520eed and `main`. `packages/dvui/Style.roc` compares two built styles instead. Not filed |
-| 10 | `lambda_solve` does not finish: closures that capture a record of closures (a zoom) in a recursive view type with effectful handlers | `--specialize=yes`, nightly-2026-11-20 and later | Worked around in `Ctx.zoom` (it captures the zoom fields it calls, not the zoom). Not filed; draft in section 10 |
+| 9 | `roc test` panic in `monotype` ("guarded list invalidated"): a top-level expect compares a nominal record constant with `{}` (field defaults) | `roc test`, `--specialize=yes` | f25da45 only; fixed in a520eed, 890d6c8 and `main`. `packages/dvui/Style.roc` compares two built styles instead. Not filed |
+| 10 | `lambda_solve` does not finish: closures that capture a record of closures (a zoom) in a recursive view type with effectful handlers | `--specialize=yes`, nightly-2026-11-20 and later | Worked around in `Ctx.zoom` (it captures the zoom fields it calls, not the zoom). [roc#13686](https://github.com/roc-lang/roc/issues/13686) |
+| 11 | Static data panic "an image's type holds a function" (ReleaseFast: SIGTRAP, no output) | `--specialize=no`, nightly-2026-11-27 and later | Avoided: the repo passes `--specialize=yes` to every roc command (`scripts/roc-env.sh`). [roc#13687](https://github.com/roc-lang/roc/issues/13687) |
+| 12 | Boxy panic "a completed function's type table depends on runtime inputs" (ReleaseSafe builds) | `--specialize=no`, nightly-2026-11-27 and later | Avoided the same way. [A repro on roc#13611](https://github.com/roc-lang/roc/issues/13611#issuecomment-7405585175) |
+| 13 | Boxy panic "an edge's 0 literal arguments do not cover its callee's 1 literal requirements" (ReleaseFast: SIGSEGV in `boxy_lowering`) | `--specialize=no`, nightly-2026-11-27 and later | Avoided the same way. [roc#13688](https://github.com/roc-lang/roc/issues/13688) |
+| 14 | `--opt=size` wasm keeps the host's unused Io and task code (about 50 % larger) | `--specialize=no`, nightly-2026-11-18 and later | Avoided the same way. [roc#13690](https://github.com/roc-lang/roc/issues/13690) |
 
-**Nightlies after f25da45 (RN1 probe, 2026-12-04).** f25da45, the pin, builds every app of the repo.
+**Nightlies after f25da45 (RN1 probe, 2026-12-04).** f25da45, the pin until RN1, builds every app of the repo.
 Besides bugs 6 and 8, it crashes on one more input: a top-level constant that reaches, through a function, a call with a
 `where` clause whose argument names an unbound name (SIGSEGV in `boxy_lowering`, no error;
 [roc#13005](https://github.com/roc-lang/roc/issues/13005), fixed by PR #13086 on 2026-11-16).
@@ -89,7 +93,7 @@ still hits the crash on f25da45. Each newer nightly, on Linux x86_64:
 
 | nightly | UB1 fixed | hang at `--opt=speed` | segfault | macOS asset |
 |---|---|---|---|---|
-| 2026-11-15-f25da45 (the pin) | no: SIGSEGV in `boxy_lowering` | no | no | yes |
+| 2026-11-15-f25da45 (the pin until RN1) | no: SIGSEGV in `boxy_lowering` | no | no | yes |
 | 2026-11-18-a520eed | yes | no | `lir_gen`, all five probe apps | yes |
 | 2026-11-19-54c51c9 | yes | no | `lambda_solve` on `examples/tasks.roc` (bug 3); `lir_gen` on the bug 1 repro | yes |
 | 2026-11-20-3b29392 | yes | reduced, tables, stress, todomvc | no | yes |
@@ -112,6 +116,43 @@ The hang is bug 10. With its workaround in `Ctx.zoom` (RN1b), all five probe app
 at `--opt=speed`: reduced 8 s, tables 6 s, stress 32 s, todomvc 46 s, counter 2 s. They are still
 slower than on 54c51c9 (1 to 4 s): of todomvc's 36.5 s, 31.7 s is "Shared Lambda-Set Solving"
 (`--timings`).
+
+**Pin moved to 67e986d (RN1, 2026-12-04).** The repo pins `nightly-2026-11-30-67e986d`
+(`.roc-version`, `tools/roc/roc`) and passes `--specialize=yes` to every `roc check`, `roc test`,
+`roc run` and `roc build`: the scripts take it from `scripts/roc-env.sh` (`ROC_LOWER`), `build.zig`
+from `roc_lower`, and boink from `rocArgv` in `zig/boink/src/main.zig` (`boink check`, `build`,
+`test`, `run` and `boink dev`). Since roc-lang/roc#13086, roc's default for `roc check`, `roc test`,
+`roc run`, `--opt=dev` and `--opt=size` is the Boxy lowering (`--specialize=no`); `--opt=speed`
+already specializes. On 67e986d, with RN1b's workaround of bug 10:
+
+- UB1 is fixed (roc#13005): the unbound name is the error "Nothing is named xyz in this scope".
+- Bugs 1, 2 and 3 build and run correctly; on 890d6c8 also bugs 6 and 9, bug 8 is the error "The
+  type X is being redeclared", and bug 4's platform header is a type error (as on `main` since
+  2026-11-19).
+- Bugs 11, 12 and 13 need the Boxy lowering. With `--specialize=yes` their repros build at
+  `--opt=size` and `--opt=dev` (11 and 13 on the ReleaseFast nightly, 12 on its ReleaseSafe build);
+  with the default they exit 133 (11), 139 (13) and panic (12, ReleaseSafe). With the Boxy
+  default `roc check` also crashes on 16 boink goldens; with the flag boink-test passes.
+- Every `examples/*.roc` (36) and `examples/*_tpl/app.roc` (16) builds at `--opt=size` and at
+  `--opt=dev` with `--specialize=yes`, each its own capped job. `--opt=dev`: 0 to 2 s each (41 s
+  for all 52), at most 284 MiB (Boxy: 31 s, 232 MiB). `--opt=size`: 1 to 4 s, except stress 19 s
+  and the two apps with `{#await}` parts, `parts_tpl` and `plain_await_tpl`, 94 s each; at most
+  342 MiB (Boxy: 1 to 3 s, 217 MiB).
+- Web apps at `--opt=size` are about as small as on f25da45 (bug 14, roc#13690): the plain
+  flavor's counter is 144,033 B with `--specialize=yes` and 225,969 B with the Boxy default
+  (f25da45: 151,845 B). The release sizes against the f25da45 record are in the CHANGELOG entry of
+  RN1 and in `perf/sizes.tsv`.
+- At `--opt=speed` builds take longer than on f25da45 (`-j1 --no-cache`, wasm32: todomvc 46 s,
+  stress 32 s, where f25da45 takes 1 to 4 s).
+- basic-webserver 0.22.0, built for f25da45, checks and runs on it (`scripts/e2e-deploy.sh`,
+  `RELEASE_GATE=1 scripts/release-apps.sh`).
+
+**Nightlies from 2026-11-27-f79ae91 on** do not build our apps with the Boxy lowering
+(`--opt=size` and `--opt=dev` without `--specialize=yes`): bugs 11, 12 and 13, all three first seen
+in f79ae91 and not in 890d6c8 or f25da45. On 67e986d, 8 of the 36 `examples/*.roc` fail at both
+(derived, ports, reduced, review, settles, stopwatch, storage, stress). The repo passes
+`--specialize=yes`, so it does not hit them; their repros stay in `tests/dvui/compiler-repros/11-*`
+to `13-*` for a move back to the Boxy lowering.
 
 ---
 
@@ -480,7 +521,7 @@ main! = |_args| Ok({})
 roc check --no-cache -j1 tests/desktop/compiler-repros/8-check-alias-nominal-same-name/main.roc
 ```
 
-**Actual (every run, 3 of 3 on each):** `nightly-2026-11-15-f25da45` (the pin), `nightly-2026-11-18-a520eed`,
+**Actual (every run, 3 of 3 on each):** `nightly-2026-11-15-f25da45` (the pin until RN1), `nightly-2026-11-18-a520eed`,
 `nightly-2026-11-19-54c51c9` (the newest nightly), CI builds of `main` `release-fast-3ff19139` and
 `release-fast-4998816a` (2026-11-20):
 
@@ -569,10 +610,10 @@ Nothing to do once the pin moves past f25da45.
 
 ## 10. `lambda_solve` does not finish: closures that capture a record of closures, in a recursive view type with effectful handlers
 
-**Upstream:** not filed. No open issue matches. #12763 (closed) is a different hang; open PR #13632,
-"Delay lambda-set instantiation images", touches the same area.
+**Upstream:** https://github.com/roc-lang/roc/issues/13686. #12763 (closed) is a different hang;
+PR #13632, "Delay lambda-set instantiation images", touches the same area.
 
-**Compilers:** builds in under 1 s on `nightly-2026-11-15-f25da45` (the pin) and
+**Compilers:** builds in under 1 s on `nightly-2026-11-15-f25da45` (the pin until RN1) and
 `nightly-2026-11-19-54c51c9`. From `nightly-2026-11-20-3b29392` to `nightly-2026-11-30-67e986d` the
 build is still in `post-check lambda_solve` after 150 s (memory flat at about 26 MiB). The range
 54c51c9..3b29392 merges the `lss-lambda-set-polymorphism` branch ("Discover lambda-set instances as
@@ -606,3 +647,62 @@ turns the hang into a build of under 1 s, and all the probe apps build on 67e986
 after f25da45" above). `Lift.lift_act_with` and the `Await` lift still capture the zoom to call
 `Ctx.zoom`: making them capture fields too (through a `Ctx.zoom` that takes the fields) took stress
 from 32 s to 11 s and todomvc from 46 s to 33 s, but is not in.
+
+## 11. Static data panic "an image's type holds a function": a recursive tag union value nested directly in a function-holding constant
+
+**Upstream:** https://github.com/roc-lang/roc/issues/13687
+
+**Compilers:** first bad `nightly-2026-11-27-f79ae91`, also `nightly-2026-11-30-67e986d`; not on
+`nightly-2026-11-26-890d6c8` or `nightly-2026-11-15-f25da45`. Only `--opt=size` and
+`--opt=dev` with the Boxy lowering (`--specialize=no`, their default); `--opt=speed` and
+`--specialize=yes` build. The ReleaseFast nightly exits with SIGTRAP
+(133) and prints nothing; the ReleaseSafe build of 67e986d panics with `static data invariant
+violated: an image's type holds a function`.
+
+**Repro:** `tests/dvui/compiler-repros/11-static-image-recursive-child/` (`run.sh ROC [seconds]
+[opt]`, size by default): `view = View.Show(|_| "1", View.Text("x"))`.
+
+**In this repo:** any view with `show` (`Html.show`, `View.show`) held by a top-level constant hits
+it on those nightlies with the Boxy lowering: `view = show(|m| m.on, text("x"))` is enough. The
+repo passes `--specialize=yes` (`scripts/roc-env.sh`), with which it builds.
+
+## 12. Boxy panic "a completed function's type table depends on runtime inputs": a closure that takes a nominal `Ctx(s)` whose `s` occurs only in a function field
+
+**Upstream:** a standalone repro for #13611,
+https://github.com/roc-lang/roc/issues/13611#issuecomment-7405585175
+
+**Compilers:** first bad `nightly-2026-11-27-f79ae91`, also 67e986d (the pin); not on 890d6c8 or
+f25da45. The ReleaseSafe build of 67e986d panics at `--opt=size` and `--opt=dev`; the ReleaseFast
+nightlies build this small repro (as #13611 reports for its small app). `--opt=speed` and
+`--specialize=yes` build, also on the ReleaseSafe build.
+
+**Repro:** `tests/dvui/compiler-repros/12-boxy-type-table-nominal-arg/` (`run.sh ROC [seconds]
+[opt]`): `view = View.probe("x")`.
+
+## 13. Boxy panic "an edge's 0 literal arguments do not cover its callee's 1 literal requirements": an unannotated record-of-closures constant read in an unannotated view
+
+**Upstream:** https://github.com/roc-lang/roc/issues/13688
+
+**Compilers:** first bad `nightly-2026-11-27-f79ae91`, also 67e986d (the pin); not on 890d6c8 or
+f25da45. ReleaseFast: SIGSEGV (exit 139) at `--opt=size` and `--opt=dev` (in a larger app, fault
+address 0x4 in post-check `boxy_lowering`); `--opt=speed` and `--specialize=yes` build.
+
+**Repro:** `tests/dvui/compiler-repros/13-boxy-literal-poly-record-constant/` (`run.sh ROC
+[seconds] [opt]`): `rows_lens = { get: |m| m.rows }` and
+`view = View.text_of(|m| (rows_lens.get)(m).len().to_str())`, neither annotated.
+
+**In this repo:** the probe's reduced app (`scripts/roc-nightly-probe.sh`, an unannotated `rows_lens`)
+crashes the same way on 67e986d at `--opt=size` and `--opt=dev` (SIGSEGV in `boxy_lowering`, fault
+address 0x4).
+
+## 14. `--opt=size` keeps the host's unused Io and task code: web apps about 50 % larger
+
+**Upstream:** https://github.com/roc-lang/roc/issues/13690
+
+**Compilers:** from `nightly-2026-11-18-a520eed` on (also 890d6c8 and 67e986d); not on
+`nightly-2026-11-15-f25da45`. Since #13086, `--opt=size` lowers with Boxy unless
+`--specialize=yes` is given. Under Boxy a closure that is created but never called keeps its
+body, so the wasm keeps the hosted functions it reaches and their JS imports (`js_io`, `js_wait`).
+
+**In this repo:** counter at `--opt=size`, plain flavor: 151,845 B on f25da45, 225,969 B on 67e986d
+with the default, 144,033 B with `--specialize=yes`. The repo passes the flag (`scripts/roc-env.sh`).

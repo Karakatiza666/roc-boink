@@ -33,6 +33,7 @@
 #
 # Needs: tools/zig/zig, tools/roc/roc, python3, tar, gzip. Every build runs in a capped
 # scope (systemd-run, MemoryMax=16G, no swap, a time limit); TMPDIR is .tmp/tmp.
+. "$(dirname "$0")/roc-env.sh"
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -340,7 +341,7 @@ smoke() {
 	local fails=0
 	bad() { echo "[release-smoke] FAIL: $*"; fails=$((fails + 1)); }
 	for app in stdio counter notes widgets; do
-		if (cd "$ex" && cap "$roc" build --no-cache --opt=speed "$app.roc" > "$dir/$app.build" 2>&1) && [ -x "$ex/$app" ]; then
+		if (cd "$ex" && cap "$roc" build $ROC_LOWER --no-cache --opt=speed "$app.roc" > "$dir/$app.build" 2>&1) && [ -x "$ex/$app" ]; then
 			echo "[release-smoke] roc build $app.roc (path B, window host): $(du -h "$ex/$app" | cut -f1)"
 		else
 			bad "roc build $app.roc"
@@ -349,7 +350,7 @@ smoke() {
 	done
 	# The headless flavor: lines.roc with its header moved to it.
 	sed 's#"../boink-dvui-platform/main.roc"#"../boink-dvui-platform-headless/main.roc"#' "$ex/lines.roc" > "$ex/lines_headless.roc"
-	if (cd "$ex" && cap "$roc" build --no-cache --opt=speed lines_headless.roc > "$dir/lines.build" 2>&1) && [ -x "$ex/lines_headless" ]; then
+	if (cd "$ex" && cap "$roc" build $ROC_LOWER --no-cache --opt=speed lines_headless.roc > "$dir/lines.build" 2>&1) && [ -x "$ex/lines_headless" ]; then
 		echo "[release-smoke] roc build lines.roc (path B, headless host): $(du -h "$ex/lines_headless" | cut -f1)"
 	else
 		bad "roc build lines_headless.roc"
@@ -446,7 +447,7 @@ app() {
 	fi
 	rm -rf "$stage"
 	mkdir -p "$stage/$name/bin" "$stage/$name/share/applications" "$stage/$name/share/icons"
-	cap "$roc" build --no-cache --target=x64glibc --opt=speed --output="$stage/$name.a" "$src" >&2
+	cap "$roc" build $ROC_LOWER --no-cache --target=x64glibc --opt=speed --output="$stage/$name.a" "$src" >&2
 	local ak=()
 	if has_accesskit zig-out/dvui-release/window/libhost.a; then ak=(zig-out/dvui-release/window/libaccesskit.a -lunwind); fi
 	cap "$zig" cc -s -o "$stage/$name/bin/$name" zig-out/dvui-release/window/libhost.a "$stage/$name.a" zig-out/dvui-release/window/libSDL3.a "${ak[@]}" -lm -ldl -lpthread >&2

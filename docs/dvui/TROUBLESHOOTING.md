@@ -1,6 +1,6 @@
 # Troubleshooting
 
-The compiler messages below are copied from `roc check` runs on this checkout (`nightly-2026-11-15-f25da45`). The host messages are taken from `platforms/dvui/host/`, and their values (keys, counts) are examples.
+The compiler messages below are copied from `roc check` runs of nightly-2026-11-15-f25da45; the pinned nightly-2026-11-30-67e986d words some of them differently. The host messages are taken from `platforms/dvui/host/`, and their values (keys, counts) are examples.
 
 - [Compile errors](#compile-errors)
   - [Typed props](#typed-props)
@@ -282,13 +282,13 @@ This repo pins one nightly. Use `tools/roc/roc` (`scripts/fetch-tools.sh` downlo
 
 | Symptom | When | Workaround |
 |---|---|---|
-| `Segmentation fault (SIGSEGV) in the Roc compiler.` with `lir_gen` or `lambda_solve`, at `--opt=speed` | `Task.all!`/`race!` over lists of different closures (bug 1, 3), on nightly a520eed | Use the pinned f25da45. `Task.spawn!` already erases its child |
+| `Segmentation fault (SIGSEGV) in the Roc compiler.` with `lir_gen` or `lambda_solve`, at `--opt=speed` | `Task.all!`/`race!` over lists of different closures (bug 1, 3), on nightly a520eed and 54c51c9 | Use the pinned nightly, which builds both. `Task.spawn!` already erases its child |
 | "hit a runtime error" at run time | `List.map` that **calls** a list of capturing closures (`fs.map(\|f\| f(x))`, bug 2), on a520eed | Call them with `for` or `List.fold`. Building the closures with `map` is fine |
 | SIGTRAP (exit code 133), no output | a local closure that captures a `Model` parameter and calls an opaque type's method (bug 4), on a520eed | Use the pinned nightly, or move the closure to the top level |
-| `roc check` SIGSEGV in `boxy_lowering`, no diagnostic | an alias and a nominal type with the **same name** (`Explorer : {..}` and `Explorer := [].{..}`) used by a top-level constant (bug 8, also on f25da45) | Do not reuse a type name |
-| `roc check` SIGSEGV, "no work recorded" | compile-time evaluation of a deep recursion with big frames (bug 6) | Do not compute big recursive constants at the top level |
+| `roc check` SIGSEGV in `boxy_lowering`, no diagnostic | an alias and a nominal type with the **same name** (`Explorer : {..}` and `Explorer := [].{..}`) used by a top-level constant (bug 8), on f25da45 and older | The pinned nightly reports "The type X is being redeclared". Do not reuse a type name |
+| `roc check` SIGSEGV, "no work recorded" | compile-time evaluation of a deep recursion with big frames (bug 6), on f25da45 and older | The pinned nightly checks it. Do not compute big recursive constants at the top level |
 | A crash in about half of the builds | the default worker count | `-j1` makes every known bug deterministic; `tests/dvui/check.sh` builds with `-j1` |
-| `roc test` crashes in `monotype` ("guarded list invalidated") | `expect Style.new == {}` (a nominal record with `??` defaults compared with a record literal) | Compare two built styles |
+| `roc test` crashes in `monotype` ("guarded list invalidated") | `expect Style.new == {}` (a nominal record with `??` defaults compared with a record literal), on f25da45 | The pinned nightly passes it. `packages/dvui/Style.roc` compares two built styles |
 
 `scripts/nightly-compat.sh NIGHTLY` tests a newer nightly against the repro files.
 

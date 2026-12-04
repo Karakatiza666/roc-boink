@@ -8,5 +8,5 @@
 ## and an app uses the same URL, so all see one nominal `View` type.
 ## Release name `roc-boink-core`; apps import it as `core`.
 package [AnimSpec, Attr, Await, Ctx, Io, Lens, Lift, Motion, Out, Remote, Template, TestHost, View, Writer] {
-	roc: "nightly-2026-11-15-f25da45",
+	roc: "nightly-2026-11-30-67e986d",
 }
