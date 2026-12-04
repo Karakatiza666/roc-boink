@@ -117,6 +117,81 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
     };
 }
 
+/// HE1: every hole in the content of a `hole_free` element of the schema (`<template>`,
+/// `<noscript>`, `<iframe>`, ...) is the error INERT HOLE, at the hole. All of them are
+/// reported, then the compile stops. The element's own attributes can be holes.
+fn checkHoleFree(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
+    if (sc.hole_free.len == 0) return;
+    const before = diag.errors;
+    try holeFreeIn(sc, a, src, nodes, null, diag);
+    if (diag.errors > before) return error.Reported;
+}
+
+/// `nodes` checked for HE1; `in` is the `hole_free` element around them, if any.
+fn holeFreeIn(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, in: ?*const parse.Element, diag: *Diag) E!void {
+    for (nodes) |*n| {
+        const hole: ?struct { pos: u32, what: []const u8 } = switch (n.*) {
+            .element => |*el| blk: {
+                const tag = el.tag.text(src);
+                if (in != null and (scopem.isComponentTag(tag) or std.mem.startsWith(u8, tag, "boink:")))
+                    break :blk .{ .pos = el.open, .what = try std.fmt.allocPrint(a, "`<{s}>`", .{tag}) };
+                if (in != null) for (el.attrs) |at| {
+                    const dynamic = kindOf(sc, at) != .plain or switch (at.value) {
+                        .expr, .mixed => true,
+                        .none, .text => false,
+                    };
+                    if (dynamic) try inertHole(sc, a, src, in.?, at.name.start, try std.fmt.allocPrint(a, "`{s}`", .{at.name.text(src)}), diag);
+                };
+                try holeFreeIn(sc, a, src, el.kids, in orelse if (sc.holeFree(tag) != null) el else null, diag);
+                break :blk null;
+            },
+            .expr => |e| .{ .pos = e.span.start - 1, .what = try std.fmt.allocPrint(a, "`{{{s}}}`", .{src[e.span.start..e.span.end]}) },
+            .if_ => |x| .{ .pos = x.open, .what = "`{#if}`" },
+            .each => |x| .{ .pos = x.open, .what = "`{#each}`" },
+            .key => |x| .{ .pos = x.open, .what = "`{#key}`" },
+            .await_ => |x| .{ .pos = x.open, .what = "`{#await}`" },
+            .render => |x| .{ .pos = x.open, .what = "`{@render}`" },
+            // A snippet is drawn where it is rendered; `{@const}` draws nothing.
+            .text, .snippet, .const_ => null,
+        };
+        if (in == null) {
+            // Blocks outside a `hole_free` element: their bodies may hold one.
+            switch (n.*) {
+                .if_ => |x| {
+                    for (x.arms) |arm| try holeFreeIn(sc, a, src, arm.body, null, diag);
+                    if (x.else_) |e| try holeFreeIn(sc, a, src, e, null, diag);
+                },
+                .each => |x| {
+                    try holeFreeIn(sc, a, src, x.body, null, diag);
+                    if (x.else_) |e| try holeFreeIn(sc, a, src, e, null, diag);
+                },
+                .key => |x| try holeFreeIn(sc, a, src, x.body, null, diag),
+                .snippet => |x| try holeFreeIn(sc, a, src, x.body, null, diag),
+                .await_ => |x| {
+                    try holeFreeIn(sc, a, src, x.pending, null, diag);
+                    if (x.then_) |pt| try holeFreeIn(sc, a, src, pt.body, null, diag);
+                    if (x.catch_) |pt| try holeFreeIn(sc, a, src, pt.body, null, diag);
+                },
+                else => {},
+            }
+        } else if (hole) |h| try inertHole(sc, a, src, in.?, h.pos, h.what, diag);
+    }
+}
+
+fn inertHole(sc: *const Schema, a: Allocator, src: []const u8, in: *const parse.Element, pos: u32, what: []const u8, diag: *Diag) E!void {
+    const tag = in.tag.text(src);
+    const h = sc.holeFree(tag).?;
+    const where = try std.fmt.allocPrint(a, "{s} in `<{s}>` ({f})", .{ what, tag, diag.loc(in.open) });
+    const r = switch (h.why) {
+        .detached => diag.report(pos, "INERT HOLE", "{s}: the content of `<{s}>` is not in the document, so the runtime cannot reach a hole there (it throws when the page mounts). Move it out of the `<{s}>`, or write the content as static markup.{s}{s}", .{ where, tag, tag, if (h.hint.len > 0) " " else "", h.hint }),
+        .text => diag.report(pos, "INERT HOLE", "{s}: the browser's HTML parser reads the content of `<{s}>` as text, so the hole shows in the server render but does not hydrate. Move it out of the `<{s}>`, or write the content as static markup.{s}{s}", .{ where, tag, tag, if (h.hint.len > 0) " " else "", h.hint }),
+    };
+    switch (r) {
+        error.Reported => {},
+        else => |e| return e,
+    }
+}
+
 /// T11 (docs/BOINK_SCHEMA.md 21.3): the body of an `{#each}` (or its `{:else}`) in a table
 /// element (`list` of macOS, an NSTableView) is one table row, so it is one element, with
 /// only white space text and `{@const}` lines beside it. A second element, another node or
@@ -7987,6 +8062,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = diag, .schema = opts.schema };
     const file = try ps.parseFile();
     try checkMods(opts.schema, a, src, file.nodes, false, diag);
+    try checkHoleFree(opts.schema, a, src, file.nodes, diag);
     var g: Gen = .{ .a = a, .src = src, .opts = opts, .diag = diag };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;

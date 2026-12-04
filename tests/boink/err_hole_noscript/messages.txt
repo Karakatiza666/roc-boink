@@ -1,0 +1,13 @@
+── ● INERT HOLE ── Bad.boink:7:22
+
+7 | 		<p>Turn on script, {name}.</p>
+    		                   ^
+
+`{name}` in `<noscript>` (Bad.boink:6:2): the browser's HTML parser reads the content of `<noscript>` as text, so the hole shows in the server render but does not hydrate. Move it out of the `<noscript>`, or write the content as static markup.
+
+── ● INERT HOLE ── Bad.boink:8:19
+
+8 | 		<a href="/help" onclick={|_| n = n + 1}>help</a>
+    		                ^
+
+`onclick` in `<noscript>` (Bad.boink:6:2): the browser's HTML parser reads the content of `<noscript>` as text, so the hole shows in the server render but does not hydrate. Move it out of the `<noscript>`, or write the content as static markup.

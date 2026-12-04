@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { name : Str, n : U64, show : Bool }
+</script>
+
+<main>
+	<template id="row">
+		<style>.x { content: "{name}"; }</style>
+		<li title="static">{name}</li>
+		<p class:on={show}>x</p>
+	</template>
+</main>

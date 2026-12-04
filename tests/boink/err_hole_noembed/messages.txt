@@ -1,0 +1,6 @@
+── ● INERT HOLE ── Bad.boink:7:3
+
+7 | 		{#each [1, 2] as k}
+    		^
+
+`{#each}` in `<noembed>` (Bad.boink:6:2): the browser's HTML parser reads the content of `<noembed>` as text, so the hole shows in the server render but does not hydrate. Move it out of the `<noembed>`, or write the content as static markup.

@@ -1455,3 +1455,15 @@ All are `MODIFIER` (gen.zig `checkMod`). The word checks come before the subscri
 | tests/boink/err_handler_mod | messages.txt, html: two mode words |
 | tests/boink/err_target_mod_dvui | run.sh: the dvui refusal of `\|stop` |
 | tests/boink/err_target_mod_macos | run.sh: the macos refusal of `\|prevent` (mod.txt); a macos template with `onclick\|stop` compiles to Stop.roc |
+
+## 24. Markup checks of the html schema
+
+The html schema holds the data of boink's checks of HTML markup. DVUI and macOS do not set these fields, so they get none of the checks. Each field is the frontend's own: an included schema cannot set it (a compile error in `resolve`, as `window`, 22.1).
+
+### 24.1 `hole_free` (HE1)
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `hole_free` | list of `{ tag, why, hint }` | empty | elements whose content takes no hole. `why`: `detached` (the content is not in the document: `template`) or `text` (the HTML parser reads the content as text: `noscript`, `iframe`, `xmp`, `noembed`, `noframes`). `hint`: a sentence after the message |
+
+A hole in the content, at any depth, is the error INERT HOLE (docs/TEMPLATES_DESIGN.md 7): gen.zig `checkHoleFree` runs after `checkMods`, reports every such hole, then stops the compile. The element's own attributes can be holes. Text holes in `textarea` and `title` work in all four hosts (XS1), so these elements are not in the list.

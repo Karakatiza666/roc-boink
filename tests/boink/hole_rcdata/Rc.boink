@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { name : Str, page : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { name: "Ann", page: "<p>hi</p>" }
+</script>
+
+<main>
+	<title>{name}</title>
+	<textarea>{name}</textarea>
+	<iframe title={name} srcdoc={page}></iframe>
+	<template id="row">
+		<style>.row::after { content: "{name}"; }</style>
+		<li class="row">static</li>
+	</template>
+</main>

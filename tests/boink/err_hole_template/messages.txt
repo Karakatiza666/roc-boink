@@ -1,0 +1,13 @@
+── ● INERT HOLE ── Bad.boink:8:22
+
+8 | 		<li title="static">{name}</li>
+    		                   ^
+
+`{name}` in `<template>` (Bad.boink:6:2): the content of `<template>` is not in the document, so the runtime cannot reach a hole there (it throws when the page mounts). Move it out of the `<template>`, or write the content as static markup.
+
+── ● INERT HOLE ── Bad.boink:9:6
+
+9 | 		<p class:on={show}>x</p>
+    		   ^
+
+`class:on` in `<template>` (Bad.boink:6:2): the content of `<template>` is not in the document, so the runtime cannot reach a hole there (it throws when the page mounts). Move it out of the `<template>`, or write the content as static markup.

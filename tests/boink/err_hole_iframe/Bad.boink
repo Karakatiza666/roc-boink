@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { name : Str, n : U64, show : Bool }
+</script>
+
+<main>
+	<iframe title={name} srcdoc={name}>
+		<p title={name}>no frames</p>
+	</iframe>
+</main>

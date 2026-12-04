@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { name : Str, n : U64, show : Bool }
+</script>
+
+<main>
+	<noframes>
+		<div><span>{name}</span></div>
+	</noframes>
+</main>

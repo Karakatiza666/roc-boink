@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { name : Str, n : U64, show : Bool }
+</script>
+
+<main>
+	<xmp>
+		{#if show}
+			<b>x</b>
+		{/if}
+	</xmp>
+</main>

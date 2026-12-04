@@ -1,0 +1,6 @@
+── ● INERT HOLE ── Bad.boink:7:3
+
+7 | 		{#if show}
+    		^
+
+`{#if}` in `<xmp>` (Bad.boink:6:2): the browser's HTML parser reads the content of `<xmp>` as text, so the hole shows in the server render but does not hydrate. Move it out of the `<xmp>`, or write the content as static markup. For text that shows its markup, write a `<pre>` with a text hole: boink escapes it.

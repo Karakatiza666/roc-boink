@@ -21,6 +21,19 @@
     // The contents of these elements are raw text up to the end tag: no holes, no markup,
     // no entities (as in HTML). A `<script>` in an element; a top-level one is Roc.
     .raw_content = .{ "style", "script" },
+    // HE1: elements whose content takes no hole (INERT HOLE). The content of a `template` is
+    // not in the document, so the runtime cannot reach a hole there. The browser's HTML parser
+    // reads the content of the others as text, so a hole renders on the server and does not
+    // hydrate. The element's own attributes can be holes (`srcdoc={v}`). Text holes in
+    // `textarea` and `title` work.
+    .hole_free = .{
+        .{ .tag = "template", .why = .detached },
+        .{ .tag = "noscript", .why = .text },
+        .{ .tag = "iframe", .why = .text, .hint = "For a document from the model, write `srcdoc={...}` on the `<iframe>`." },
+        .{ .tag = "xmp", .why = .text, .hint = "For text that shows its markup, write a `<pre>` with a text hole: boink escapes it." },
+        .{ .tag = "noembed", .why = .text },
+        .{ .tag = "noframes", .why = .text },
+    },
     // Hole kinds of a plain attribute with an expression: any attribute, a live value, a flag.
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },
     .flag_attrs = .{ "checked", "disabled", "selected", "hidden", "readonly", "required", "multiple", "autofocus", "open", "novalidate", "inert" },

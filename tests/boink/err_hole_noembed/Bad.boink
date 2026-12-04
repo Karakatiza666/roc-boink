@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { name : Str, n : U64, show : Bool }
+</script>
+
+<main>
+	<noembed>
+		{#each [1, 2] as k}
+			<i>{k}</i>
+		{/each}
+	</noembed>
+</main>

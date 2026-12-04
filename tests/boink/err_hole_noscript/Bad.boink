@@ -1,0 +1,10 @@
+<script lang="roc">
+Model : { name : Str, n : U64, show : Bool }
+</script>
+
+<main>
+	<noscript>
+		<p>Turn on script, {name}.</p>
+		<a href="/help" onclick={|_| n = n + 1}>help</a>
+	</noscript>
+</main>

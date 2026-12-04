@@ -318,6 +318,17 @@ pub const Window = struct {
     }
 };
 
+/// HE1: an element whose content takes no hole (`hole_free`, docs/TEMPLATES_DESIGN.md 7,
+/// INERT HOLE). `detached`: the content is not in the document (`template`), so the runtime
+/// cannot reach a hole there. `text`: the browser's HTML parser reads the content as text
+/// (`noscript`, `iframe`), so a hole renders on the server and does not hydrate.
+pub const HoleFree = struct {
+    tag: []const u8,
+    why: enum { detached, text },
+    /// A sentence after the message: what to write instead.
+    hint: []const u8 = "",
+};
+
 pub const Schema = struct {
     /// The target name (`--target=<name>`).
     name: []const u8,
@@ -380,6 +391,10 @@ pub const Schema = struct {
     /// `doc` of its entry (no period) is the reason in the MODIFIER message. A modifier
     /// with no entry gets a generic reason. The frontend's own, as `handler_mods`.
     handler_mods_doc: []const Mod = &.{},
+    /// HE1: the elements whose content takes no hole, at any depth: no text hole, attribute
+    /// hole, handler, directive, block, `{@render}`, component or `<boink:*>` node. The
+    /// element's own attributes may be holes. The frontend's own, as `window`.
+    hole_free: []const HoleFree = &.{},
 
     /// The reason of the MODIFIER error for the handler modifier `word`.
     pub fn handlerModDoc(s: *const Schema, word: []const u8) []const u8 {
@@ -387,6 +402,11 @@ pub const Schema = struct {
         return "its host has no prevent or stop";
     }
 
+    /// The `hole_free` entry of `tag` (HE1).
+    pub fn holeFree(s: *const Schema, tag: []const u8) ?*const HoleFree {
+        for (s.hole_free) |*h| if (eql(h.tag, tag)) return h;
+        return null;
+    }
     pub fn isVoid(s: *const Schema, tag: []const u8) bool {
         return has(s.void_elements, tag);
     }
@@ -577,6 +597,7 @@ pub fn resolve(comptime s: Schema) Schema {
         // The lowering is the platform's: a schema that others include does not set it.
         if (f.lowering != .ops) @compileError("boink schema `" ++ inc ++ "`: `lowering` is for a frontend; an included schema cannot set it");
         if (!f.awaits) @compileError("boink schema `" ++ inc ++ "`: `awaits` is for a frontend; an included schema cannot set it");
+        if (f.hole_free.len > 0) @compileError("boink schema `" ++ inc ++ "`: `hole_free` is for a frontend; an included schema cannot set it");
         if (f.window != null) @compileError("boink schema `" ++ inc ++ "`: `window` is for a frontend; an included schema cannot set it");
         if (f.handler_mods.len > 0 or f.handler_mods_doc.len > 0) @compileError("boink schema `" ++ inc ++ "`: `handler_mods` is for a frontend; an included schema cannot set it");
     }

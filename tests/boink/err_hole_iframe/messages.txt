@@ -1,0 +1,6 @@
+── ● INERT HOLE ── Bad.boink:7:6
+
+7 | 		<p title={name}>no frames</p>
+    		   ^
+
+`title` in `<iframe>` (Bad.boink:6:2): the browser's HTML parser reads the content of `<iframe>` as text, so the hole shows in the server render but does not hydrate. Move it out of the `<iframe>`, or write the content as static markup. For a document from the model, write `srcdoc={...}` on the `<iframe>`.
