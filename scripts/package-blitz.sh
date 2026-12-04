@@ -149,14 +149,12 @@ build() { # [step...]
 }
 
 # boink for the SDK: static (no libc), the x86_64 baseline CPU, ReleaseSafe, symbols
-# stripped. Built from zig/boink into $REL/boink with its own cache. The frontend schemas
-# are modules (build.zig addSchemas).
+# stripped. Built by zig/boink/build.zig (its module list, BK1) into $REL/boink/bin/boink with
+# its own cache.
 boink_dist() {
 	rm -rf "$REL/boink"
-	mkdir -p "$REL/boink/bin"
-	cap "$ROOT/tools/zig/zig" build-exe -OReleaseSafe -target x86_64-linux -mcpu=baseline --dep core_boink --dep html_boink --dep dvui_boink --dep macos_boink \
-		-Mroot="$ROOT/zig/boink/src/main.zig" -Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" -Mdvui_boink="$ROOT/packages/dvui/boink.zon" -Mmacos_boink="$ROOT/packages/macos/boink.zon" \
-		-femit-bin="$REL/boink/bin/boink" --cache-dir "$REL/boink-cache" --global-cache-dir "$ROOT/.tmp/blitz/zig-global-cache" >&2 \
+	cap env ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/blitz/zig-global-cache" "$ROOT/tools/zig/zig" build --build-file "$ROOT/zig/boink/build.zig" \
+		-Dtarget=x86_64-linux -Dcpu=baseline -Dstrip --prefix "$REL/boink" --cache-dir "$REL/boink-cache" >&2 \
 		|| { echo "package-blitz: boink did not build" >&2; return 1; }
 	strip "$REL/boink/bin/boink"
 }
@@ -570,14 +568,13 @@ smoke() {
 	# made by tests/blitz/dev/specs.zig with boink's encoder) is swapped in with no build.
 	exe=$tdir/app-dev
 	if (cd "$tdir" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" "$top/bin/boink" build --roc=roc --replace-dep "$top/$PF/main.roc" "$top/$PF/ops_dev.roc" --output="$exe" app.roc > "$dir/todomvc_tpl-dev.build" 2>&1) && [ -x "$exe" ]; then
-		local sd=$dir/dev-specs tool=$REL/specs-tool
+		local sd=$dir/dev-specs tool=$REL/specs-tool/bin/specs-tool
 		mkdir -p "$sd/state"
 		sed 's#<h1>todos</h1>#<h1>my todos</h1>#' "$tdir/TodoMvc.boink" > "$sd/TodoMvc.boink"
 		printf '%s\n' 'args "0"' 'expect count ".todo-list li" 0' 'until 20000 expect text h1 "my todos"' 'type .new-todo "milk"' 'key Enter' 'expect count ".todo-list li" 1' > "$sd/specs.txt"
 		code=0
-		cap "$ROOT/tools/zig/zig" build-exe -OReleaseSafe --dep markup -Mroot=tests/blitz/dev/specs.zig --dep core_boink --dep html_boink --dep dvui_boink --dep macos_boink -Mmarkup=zig/boink/src/markup.zig \
-			-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon -Mdvui_boink=packages/dvui/boink.zon -Mmacos_boink=packages/macos/boink.zon -femit-bin="$tool" \
-			--cache-dir "$REL/zig-cache" --global-cache-dir "$ROOT/.tmp/blitz/zig-global-cache" > "$sd/tool.log" 2>&1 \
+		cap env ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/blitz/zig-global-cache" "$ROOT/tools/zig/zig" build specs-tool --build-file "$ROOT/zig/boink/build.zig" \
+			--prefix "$REL/specs-tool" --cache-dir "$REL/zig-cache" > "$sd/tool.log" 2>&1 \
 			&& "$top/bin/boink" emit "$sd/TodoMvc.boink" > "$sd/TodoMvc.roc" \
 			&& "$tool" "$tdir/.boink/app/TodoMvc.roc" "$sd/TodoMvc.roc" 1 1 "$sd/state/dev-specs" 2>> "$sd/tool.log" || code=$?
 		[ $code -eq 0 ] && (cd "$ROOT" && cap env BOINK_DEV_STATE="$sd/state/dev-state" BOINK_DEV_BUILD=1 timeout 60 "$exe" --boink-check --boink-ui "$sd/specs.txt" > "$sd/out" 2> "$sd/err") || code=$?

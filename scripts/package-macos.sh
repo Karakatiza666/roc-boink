@@ -209,14 +209,13 @@ host_check() {
 }
 
 # boink_dist OUT: boink for any Apple silicon Mac with macOS MIN_MACOS, on any build machine.
-# `zig build boink` targets the build machine (its CPU features and its macOS version). The
-# frontend schemas are modules (build.zig addSchemas, package-blitz.sh boink_dist).
+# `zig build boink` targets the build machine (its CPU features and its macOS version), so
+# this builds with zig/boink/build.zig (its module list, BK1) for the release target.
 boink_dist() {
-	"$ZIG" build-exe -OReleaseSafe -fstrip -target "aarch64-macos.$MIN_MACOS" -mcpu=baseline \
-		--dep core_boink --dep html_boink --dep dvui_boink --dep macos_boink -Mroot=zig/boink/src/main.zig \
-		-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon \
-		-Mdvui_boink=packages/dvui/boink.zon -Mmacos_boink=packages/macos/boink.zon \
-		-femit-bin="$1" --cache-dir "$REL/boink-cache" >&2 || die "boink did not build"
+	rm -rf "$REL/boink"
+	"$ZIG" build --build-file "$ROOT/zig/boink/build.zig" -Dtarget="aarch64-macos.$MIN_MACOS" -Dcpu=baseline -Dstrip \
+		--prefix "$REL/boink" --cache-dir "$REL/boink-cache" >&2 || die "boink did not build"
+	cp "$REL/boink/bin/boink" "$1" || die "cannot copy bin/boink"
 	python3 -I scripts/macos-minos.py "$MIN_MACOS" "$1" >&2 || die "bin/boink does not run on every Mac with macOS $MIN_MACOS"
 }
 

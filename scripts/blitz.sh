@@ -832,16 +832,13 @@ flavor_of() { # src [dev]
 	echo "${f%.roc}"
 }
 
-# boink (zig/boink): $BOINK, else the repository's zig-out/bin/boink, else built from zig/boink
-# into $OUT/boink (its own cache; nothing in the tree). The frontend schemas are modules
-# (build.zig addSchemas).
+# boink (zig/boink): $BOINK, else the repository's zig-out/bin/boink, else built by
+# zig/boink/build.zig (its module list, BK1) into $OUT/boink (its own cache; nothing in the tree).
 boink_bin() {
 	if [ -n "${BOINK:-}" ]; then echo "$BOINK"; return; fi
 	if [ -x zig-out/bin/boink ]; then echo "$ROOT/zig-out/bin/boink"; return; fi
-	mkdir -p "$OUT/boink/bin" || return 1
-	"$ROOT/tools/zig/zig" build-exe --dep core_boink --dep html_boink --dep dvui_boink --dep macos_boink -Mroot="$ROOT/zig/boink/src/main.zig" \
-		-Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" -Mdvui_boink="$ROOT/packages/dvui/boink.zon" -Mmacos_boink="$ROOT/packages/macos/boink.zon" -femit-bin="$OUT/boink/bin/boink" \
-		--cache-dir "$OUT/boink/cache" --global-cache-dir "$OUT/zig-global-cache" >&2 || return 1
+	ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" "$ROOT/tools/zig/zig" build --build-file "$ROOT/zig/boink/build.zig" \
+		--prefix "$OUT/boink" --cache-dir "$OUT/boink/cache" >&2 || return 1
 	echo "$OUT/boink/bin/boink"
 }
 
@@ -1461,7 +1458,7 @@ dev_test() {
 # DIR/stale is specs1 for build 9; DIR/misplaced (XS1d: the h1 made `<p><p>my todos</p></p>`,
 # markup an HTML parser moves) for build 1. Prints the binary.
 specs_app() { # dir [keep]
-	local d=$1 tool=$OUT/dev-specs-tool/specs b exe e
+	local d=$1 tool=$OUT/dev-specs-tool/bin/specs-tool b exe e
 	rm -rf "$d"
 	mkdir -p "$d/app" "$d/e1" "$d/e2" "$d/e3" "$d/e4" "$OUT/dev-specs-tool"
 	cp examples/blitz/todomvc_tpl/TodoMvc.boink "$d/app/"
@@ -1480,11 +1477,9 @@ specs_app() { # dir [keep]
 	[ "${2:-}" = keep ] && dk=1
 	exe=$(BOINK_DEV_HOST=1 BOINK_DEV_KEEP=$dk build_app "$d/app/app.roc") || { echo "blitz: FAIL dev specs: the TodoMVC copy did not build on the dev host" >&2; return 1; }
 	case $exe in *-dev) ;; *) echo "blitz: FAIL dev specs: $exe is not a dev build" >&2; return 1 ;; esac
-	# markup.zig reads the frontend schemas (schema.zig, since E5): each boink.zon is a module.
-	tools/zig/zig build-exe -OReleaseSafe --dep markup -Mroot=tests/blitz/dev/specs.zig \
-		--dep core_boink --dep html_boink --dep dvui_boink --dep macos_boink -Mmarkup=zig/boink/src/markup.zig \
-		-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon -Mdvui_boink=packages/dvui/boink.zon -Mmacos_boink=packages/macos/boink.zon \
-		-femit-bin="$tool" --cache-dir "$OUT/zig-cache" --global-cache-dir "$OUT/zig-global-cache" >&2 || return 1
+	# markup.zig imports boink's modules (the frontend schemas): zig/boink/build.zig wires them.
+	ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" tools/zig/zig build specs-tool --build-file "$ROOT/zig/boink/build.zig" \
+		--prefix "$OUT/dev-specs-tool" --cache-dir "$OUT/zig-cache" >&2 || return 1
 	b=$(boink_bin) || return 1
 	for e in e1 e2 e3 e4; do "$b" emit "$d/$e/TodoMvc.boink" > "$d/$e/TodoMvc.roc" || return 1; done
 	"$tool" "$d/app/.boink/app/TodoMvc.roc" "$d/e1/TodoMvc.roc" 1 1 "$d/specs1" >&2 || return 1

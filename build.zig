@@ -1666,16 +1666,10 @@ fn boinkTargets(debug: bool) []const u8 {
     return if (debug) "" else "release/";
 }
 
-/// The frontend schemas that boink embeds (zig/boink/src/schema.zig, docs/BOINK_SCHEMA.md 4):
-/// each `.zon` is a module, so `@import("html_boink")` reads it at build time. Also the URL
-/// rule of the web hosts, hostlib/urls.zig, as `urls` (JU1).
+/// The modules that boink's sources import by name (the frontend schemas, `urls`): the one
+/// list is addModules in zig/boink/build.zig (BK1), which the scripts build boink with too.
 fn addSchemas(b: *std.Build, m: *std.Build.Module) void {
-    m.addAnonymousImport("core_boink", .{ .root_source_file = b.path("packages/core/boink.zon") });
-    m.addAnonymousImport("html_boink", .{ .root_source_file = b.path("packages/html/boink.zon") });
-    m.addAnonymousImport("dvui_boink", .{ .root_source_file = b.path("packages/dvui/boink.zon") });
-    m.addAnonymousImport("macos_boink", .{ .root_source_file = b.path("packages/macos/boink.zon") });
-    // JU1: the URL rule of the web hosts (`refuses`), so boink has the same one.
-    m.addAnonymousImport("urls", .{ .root_source_file = b.path("hostlib/urls.zig") });
+    @import("zig/boink/build.zig").addModules(b, m, "");
 }
 
 /// A web flavor of the platform: main.roc text `src` with the edits of `axes`
