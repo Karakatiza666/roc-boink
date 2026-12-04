@@ -30,7 +30,7 @@
 #   test-roc           zig build test-roc, test-native, test-node: three parts of zig build
 #   test-native        test (CI4: all of it went past the 600 s cap under load): roc expects;
 #   test-node          spec-native, scripted, the Zig unit tests, the allocator driver; keep-test (a
-#                      node harness)
+#                      node harness) and strip-js-test (the release runtime.js's comment stripper)
 #   e2e-native         zig build e2e-native: the fourth part of zig build test, the TestHost
 #                      programs of tests/native (no browser: await blocks, the await swap test
 #                      and its host mutants, task logic) against their .expected goldens

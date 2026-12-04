@@ -26,6 +26,7 @@
 //!   zig build spec-blitz-mutants-1, -2    the Blitz spec driver's mutants, in two parts
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
+//!   zig build strip-js-test  the comment stripper of the release runtime.js (scripts/strip-js-comments.mjs); part of test
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
 //!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; the macOS template apps on it (tests/macos/)
@@ -228,7 +229,7 @@ pub fn build(b: *std.Build) void {
     // (the TestHost programs of tests/native, below).
     const test_roc = b.step("test-roc", "Part of test: the roc expects (roc test of the platforms, packages and spec pages)");
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
-    const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep");
+    const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep; strip-js-test, the comment stripper of the release runtime.js");
     for ([_]*std.Build.Step{ test_roc, test_native, test_node }) |s| test_step.dependOn(s);
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
@@ -327,6 +328,14 @@ pub fn build(b: *std.Build) void {
         if (boink_step) |s| run.step.dependOn(s);
         run.setEnvironmentVariable("BOINK", boink_path);
         b.step("keep-test", "The web platform's keep (dev mode level 3): TodoMVC through roc_keep_save and roc_keep_load").dependOn(&run.step);
+        test_node.dependOn(&run.step);
+    }
+    {
+        // The comment stripper of the release runtime.js (scripts/strip-js-comments.mjs, SJ1): its
+        // cases, its comment ranges against Babel's parser, and its mutants.
+        const run = b.addSystemCommand(&.{ "node", "--test", "scripts/strip-js-comments.test.mjs" });
+        run.has_side_effects = true;
+        b.step("strip-js-test", "The comment stripper of the release runtime.js (scripts/strip-js-comments.test.mjs)").dependOn(&run.step);
         test_node.dependOn(&run.step);
     }
 

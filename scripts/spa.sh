@@ -6,7 +6,8 @@
 # Usage, from anywhere (paths are from the repo root):
 #   scripts/spa.sh check                  roc check and roc test of the client and the server
 #                                         (no wasm, no server build)
-#   scripts/spa.sh build [release]        the release client wasm, runtime.js, index.html and
+#   scripts/spa.sh build [release]        the release client wasm, runtime.js (without its
+#                                         comments, scripts/strip-js-comments.mjs), index.html and
 #                                         boot.js into build/spa/release/www/, and the server
 #                                         into build/spa/server
 #   scripts/spa.sh serve release <port>   run build/spa/server on 127.0.0.1:<port> (HOST
@@ -61,7 +62,9 @@ build() {
   rm -rf "$www"
   mkdir -p "$www"
   scripts/roc-build-app.sh "$roc" size "$ex/client/app.roc" "$www/app.wasm" release || die "client build failed"
-  cp platforms/web/www/runtime.js "$ex/www/index.html" "$ex/www/boot.js" "$www/"
+  # The release runtime.js: without its comments (SJ1, scripts/strip-js-comments.mjs).
+  node scripts/strip-js-comments.mjs platforms/web/www/runtime.js "$www/runtime.js" || die "the comments of runtime.js were not stripped"
+  cp "$ex/www/index.html" "$ex/www/boot.js" "$www/"
   rm -f "$out/server"
   o=$("$roc" build --opt=speed --output="$out/server" "$ex/server/main.roc" 2>&1)
   if [ ! -x "$out/server" ] || ! ours_clean "$o"; then
@@ -81,5 +84,5 @@ case ${1:-} in
 check) check ;;
 build) build "${2:-release}" ;;
 serve) serve "${2:-}" "${3:-}" ;;
-*) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+*) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

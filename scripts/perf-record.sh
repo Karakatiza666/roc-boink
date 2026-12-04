@@ -14,7 +14,9 @@
 #                          the components app (BOINK_TASK_WRITES "AW6.3a result")
 #   web/size/slots_nested_tpl.wasm   the same: content in component parents, forwarded, with
 #                          a component use in it (JF7, the cost of children)
-#   web/runtime.js.raw, web/runtime.js.br   raw, and Brotli quality 11 (Node's zlib)
+#   web/runtime.js.raw, web/runtime.js.br   raw, and Brotli quality 11 (Node's zlib), of the
+#                          runtime.js a release ships: without its comments
+#                          (scripts/strip-js-comments.mjs, SJ1)
 #   blitz/libhost-<profile>.a, dvui/headless/libhost.a     host bytes, recorded only
 #                          (budget "-"): only --hosts measures them (zig build dvui-release,
 #                          and scripts/package-blitz.sh sizes, which reads the last cargo
@@ -121,7 +123,12 @@ while read -r key opt src; do
 	fi
 done <<< "$APPS"
 
-rt=platforms/web/www/runtime.js
+# The runtime.js a release ships: without its comments (SJ1, scripts/strip-js-comments.mjs).
+rt=$WORK/runtime.js
+if ! node scripts/strip-js-comments.mjs platforms/web/www/runtime.js "$rt"; then
+	echo "[perf] FAIL runtime.js: the comments were not stripped" >&2
+	exit 1
+fi
 printf '%s\t%s\n' web/runtime.js.raw "$(stat -c %s "$rt")" >> "$MEASURED"
 br=$(node -e 'const z=require("zlib"),fs=require("fs");const b=fs.readFileSync(process.argv[1]);process.stdout.write(String(z.brotliCompressSync(b,{params:{[z.constants.BROTLI_PARAM_QUALITY]:11,[z.constants.BROTLI_PARAM_SIZE_HINT]:b.length}}).length))' "$rt")
 printf '%s\t%s\n' web/runtime.js.br "$br" >> "$MEASURED"
@@ -208,7 +215,7 @@ if [ $UPDATE -eq 1 ]; then
 		echo "# machine: $cpu, $(nproc) threads, $ram, kernel $(uname -r), governor $gov, load $load"
 		echo "# browser: - (no browser: sizes only)"
 		echo "# driver: -"
-		echo "# flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576; runtime.js.br: Brotli quality 11, Node zlib"
+		echo "# flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib"
 		echo "# tools: roc $(tr -d '\n' < .roc-version), zig $("$ZIG" version), node $(node --version), boink $(sed -n 's/^pub const version = "\(.*\)";/\1/p' zig/boink/src/gen.zig)"
 		if [ -n "$HOSTS_LINE" ]; then echo "$HOSTS_LINE"; elif [ -f "$RECORD" ]; then grep '^# hosts:' "$RECORD"; fi
 		while IFS=$'\t' read -r key bytes; do

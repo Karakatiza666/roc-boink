@@ -14,7 +14,8 @@
 #
 # The check flavor is the client on the check host with the template's op list (`ops`), the
 # render law, and boot-check.js (check: true and the test hook that records the server's
-# nodes); the release flavor is `release-ops` with boot.js. `build` needs zig (it runs
+# nodes); the release flavor is `release-ops` with boot.js and runtime.js without its comments
+# (scripts/strip-js-comments.mjs; the check flavor's runtime.js is the source). `build` needs zig (it runs
 # `zig build host boink`, which also makes the web platform flavors). ROC overrides tools/roc/roc.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -75,7 +76,12 @@ build() {
   rm -rf "$www"
   mkdir -p "$www"
   scripts/roc-build-app.sh "$roc" size "$ex/client/app.roc" "$www/app.wasm" $word || die "client build ($flavor) failed"
-  cp platforms/web/www/runtime.js "$www/runtime.js"
+  # The release runtime.js has no comments (SJ1, scripts/strip-js-comments.mjs); check keeps them.
+  if [ "$flavor" = release ]; then
+    node scripts/strip-js-comments.mjs platforms/web/www/runtime.js "$www/runtime.js" || die "the comments of runtime.js were not stripped"
+  else
+    cp platforms/web/www/runtime.js "$www/runtime.js"
+  fi
   cp "$ex/client/$boot" "$www/boot.js"
   # The check flavor's lines of hydration's repairs, which boot-check.js imports (JF3 M7).
   if [ "$flavor" = check ]; then cp platforms/web/www/check-repairs.js "$www/check-repairs.js"; fi
@@ -100,5 +106,5 @@ case ${1:-} in
 check) check ;;
 build) build "${2:-check}" ;;
 serve) serve "${2:-}" "${3:-}" ;;
-*) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+*) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

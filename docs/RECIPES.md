@@ -160,12 +160,14 @@ In Roc, `Html.on_key(|e, m| ...)` and `Html.on_key_with(|e, m, ctx| ...)` take t
 ```sh
 mkdir -p build/site
 scripts/roc-build-app.sh tools/roc/roc size examples/counter.roc build/site/app.wasm release
-cp platforms/web/www/runtime.js examples/spa/www/index.html examples/spa/www/boot.js build/site/
+node scripts/strip-js-comments.mjs platforms/web/www/runtime.js build/site/runtime.js   # runtime.js without comments
+cp examples/spa/www/index.html examples/spa/www/boot.js build/site/
 python3 -m http.server -d build/site 8080          # or any static file server
 ```
 
 | Item | Rule |
 |---|---|
+| `runtime.js` | The release one has no comments, as `roc-boink-runtime.js` of a release (README, "Release"); a check build may serve the commented source |
 | Flavor | The word `release`: no render law and no debug exports. `roc-build-app.sh` picks the right platform flavor: a template app (a directory with `.boink` files) gets the op list of its templates (`release-ops`), a hand-written app the lowered view |
 | Page | `mount({ wasm, root, flags, check: false })`. `check: true` only with a build without `release` (the check build). `restarts` (default 3) and `onFatal` (default `console.error`): see [Traps and restarts](#traps-and-restarts) |
 | `examples/spa/www` | `index.html` has an empty `<div id="app">` and no inline script; `boot.js` mounts with absolute URLs (`/runtime.js`, `/app.wasm`) and passes `location.pathname` as the flags. Write your own `boot.js` to pass other flags |

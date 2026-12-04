@@ -79,6 +79,9 @@
 # .tmp/spec-web-NAME/ with --serve-dir, which builds its own runner, .tmp/spec-web-apps/ with
 # --apps; .tmp/spec-web-build/ with --build, one at a time in a tree).
 # BLESS=1 writes the goldens from the web lines (scripts/spec-verdict.sh), with no mutant.
+# SPEC_WEB_RUNTIME=stripped serves runtime.js as a release ships it, without its comments, to
+# the specs and the mutants (SJ1; the served mutants of runtime.js are stripped after their
+# change); the default serves platforms/web/www/runtime.js as it is.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -115,6 +118,21 @@ mkdir -p "$TMPDIR"
 # The specs of one runner call at most; each call has `timeout 300`.
 chunk=${CHUNK:-25}
 [[ $chunk =~ ^[1-9][0-9]*$ ]] || { echo "spec-web: CHUNK takes a number of specs, got '$chunk'" >&2; exit 2; }
+# SPEC_WEB_RUNTIME=stripped (SJ1): the pages get runtime.js as a release ships it, without its
+# comments (scripts/strip-js-comments.mjs), from the server's tree and from each served
+# mutant's, where a mutant of runtime.js is stripped after its change (mutate, then strip; it
+# must still change the stripped file). The runs of the two lists only (spec-web, the
+# spec-web-mutants parts); --build serves nothing and does not read it.
+stripped=0
+case ${SPEC_WEB_RUNTIME:-} in
+	"") ;;
+	stripped) [ $build = 1 ] || stripped=1 ;;
+	*) echo "spec-web: SPEC_WEB_RUNTIME takes 'stripped', got '$SPEC_WEB_RUNTIME'" >&2; exit 2 ;;
+esac
+if [ $stripped = 1 ] && { [ -n "$serve" ] || [ $apps = 1 ]; }; then
+	echo "spec-web: SPEC_WEB_RUNTIME=stripped runs the two lists only (no --serve-dir or --apps)" >&2
+	exit 2
+fi
 specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/keys.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/template_reader.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/match.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/task_trap.scm tests/spec/specs/task_trap_window.scm tests/spec/specs/restart.scm tests/spec/specs/restart_view.scm tests/spec/specs/restart_limit.scm tests/spec/specs/restart_mount.scm tests/spec/specs/restart_late.scm tests/spec/specs/restart_task.scm tests/spec/specs/restart_none.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
@@ -338,7 +356,20 @@ head_of() { grep -m1 -o '(test "[^"]*"' "$1" | sed 's/^(//'; }
 # The runs: the dev server on the site, then the specs. --build runs nothing.
 if [ $build = 0 ]; then
 	command -v ss >/dev/null || { echo "spec-web: no ss (iproute2), which tells whose server holds a port" >&2; exit 1; }
-	serve_on "$site" "$port" "$work/out/serve.log" || { echo "spec-web: the dev server did not start on a port from $port" >&2; exit 1; }
+	serve_site=$site
+	if [ $stripped = 1 ]; then
+		# The site with the stripped runtime.js: its own tree in this run's work files.
+		rt_stripped=$work/runtime.js
+		node scripts/strip-js-comments.mjs platforms/web/www/runtime.js "$rt_stripped" || { echo "spec-web: the comments of runtime.js were not stripped" >&2; exit 1; }
+		serve_site=$work/site
+		mkdir -p "$serve_site/platforms/web/www"
+		ln -s "$site/examples" "$serve_site/examples"
+		ln -s "$site/build" "$serve_site/build"
+		for f in "$site"/platforms/web/www/*; do ln -s "$f" "$serve_site/platforms/web/www/${f##*/}"; done
+		ln -sfn "$rt_stripped" "$serve_site/platforms/web/www/runtime.js"
+		echo "spec-web: SPEC_WEB_RUNTIME=stripped: runtime.js without its comments, $(wc -c <"$rt_stripped") B (the source: $(wc -c <platforms/web/www/runtime.js) B)"
+	fi
+	serve_on "$serve_site" "$port" "$work/out/serve.log" || { echo "spec-web: the dev server did not start on a port from $port" >&2; exit 1; }
 	server=$srv
 	trap 'kill $server 2>/dev/null || true' EXIT
 	export JOY_E2E_URL=http://127.0.0.1:$srv_port
@@ -649,6 +680,7 @@ EOF
 		mkdir -p "$m/platforms/web/www" "$m/build/$opt" "$m/src"
 		ln -s "$root/examples" "$m/examples"
 		for f in platforms/web/www/*; do ln -s "$root/$f" "$m/$f"; done
+		[ $stripped = 0 ] || ln -sfn "$rt_stripped" "$m/platforms/web/www/runtime.js"
 		ln -s "$root/packages" "$m/src/packages"
 		ln -s "$root/platforms" "$m/src/platforms"
 		case $file in
@@ -686,6 +718,12 @@ EOF
 			assert s.count(old) == 1, "the mutant does not apply (" + src + " changed): " + old
 			open(dst, "w").write(s.replace(old, new))
 		PY
+		if [ $stripped = 1 ] && [ "$file" = platforms/web/www/runtime.js ]; then
+			# Mutate, then strip: the mutant must still change the runtime.js a release ships.
+			node scripts/strip-js-comments.mjs "$dst" "$dst.stripped" && mv "$dst.stripped" "$dst" ||
+				{ echo "spec-web: the mutant runtime.js ($what) was not stripped" >&2; exit 1; }
+			! cmp -s "$dst" "$rt_stripped" || { echo "spec-web: the mutant ($what) does not change the stripped runtime.js" >&2; exit 1; }
+		fi
 		if [ "$dst" != "$m/$file" ]; then
 			local app src=$dst
 			case $file in

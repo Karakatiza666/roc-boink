@@ -1,11 +1,11 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
-# commit: 9a4fdf3f dirty
-# date: 2026-12-05T12:29:37Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 5.20 6.00 6.84
+# commit: 459b6da2 dirty
+# date: 2026-12-05T12:44:41Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 6.98 7.51 7.05
 # browser: - (no browser: sizes only)
 # driver: -
-# flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576; runtime.js.br: Brotli quality 11, Node zlib
+# flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
 # tools: roc nightly-2026-11-15-f25da45, zig 0.17.0, node v26.7.0, boink 0.17.0
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
 web/size/counter.wasm	80469	80491
@@ -20,8 +20,8 @@ web/size/todomvc_tpl.wasm	110109	110424
 web/speed/jsbench_tpl.wasm	110956	111121
 web/size/parts_tpl.wasm	117833	-
 web/size/slots_nested_tpl.wasm	101001	-
-web/runtime.js.raw	119573	119610
-web/runtime.js.br	33935	33948
+web/runtime.js.raw	77681	77718
+web/runtime.js.br	19711	19724
 dvui/headless/libhost.a	3645828	-
 blitz/libhost-release.a	211893312	-
 blitz/libhost-dist.a	54674904	-

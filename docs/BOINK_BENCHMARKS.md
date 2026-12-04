@@ -50,7 +50,7 @@ Keys of `perf/sizes.tsv`:
 | `web/speed/jsbench_tpl.wasm` | Raw bytes, release, `--opt=speed` | The jfb entry |
 | `web/size/parts_tpl.wasm` | Raw bytes, release, `--opt=size`; budget `-` (recorded, not gated; `NOBUDGET` in `scripts/perf-record.sh`) | The components app: the cost of the component interface (docs/BOINK_TASK_WRITES.md "AW6.3a result") |
 | `web/size/slots_nested_tpl.wasm` | As `parts_tpl` | Component children: content in component parents, forwarded through two components, with a component use in the content (docs/BOINK_WRITES.md "Slot mark") |
-| `web/runtime.js.raw`, `web/runtime.js.br` | Raw, and Brotli quality 11 through Node's `zlib` | The script every app loads. Gzip is printed, not stored: Node's gzip output depends on its zlib build [source: RS `scripts/src/Sizes.roc:6-13`] |
+| `web/runtime.js.raw`, `web/runtime.js.br` | Raw, and Brotli quality 11 through Node's `zlib`, of the runtime.js a release ships: without its comments (`scripts/strip-js-comments.mjs`, BOINK_CONSOLIDATE SJ1) | The script every app loads. Gzip is printed, not stored: Node's gzip output depends on its zlib build [source: RS `scripts/src/Sizes.roc:6-13`] |
 
 The gate:
 

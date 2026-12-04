@@ -15,6 +15,9 @@
 #                                  a .boink template (docs/BUILD_FLAVORS.md: axes ops, release)
 #   roc-boink-web-templates-check  roc-boink-web-check for such an app (axis ops)
 # Apps keep short header aliases (`pf`, `core`, `html`, `ui`): Roc aliases cannot contain `-`.
+# The runtime.js of roc-boink-web, roc-boink-web-templates and roc-boink-runtime.js (the file a
+# page hosts, for a check build too) has no comments (scripts/strip-js-comments.mjs, SJ1); the
+# check platforms keep platforms/web/www/runtime.js as it is, for `boink dev`.
 #
 # Usage: scripts/release.sh [version] [base_url] [out_dir]   (an empty argument: the default)
 #   version   MAJOR.MINOR.PATCH, default 0.0.1
@@ -61,6 +64,7 @@ done
 # boink makes the platform flavors (`boink flavor`); `zig build release` builds it and sets BOINK.
 boink=${BOINK:-zig-out/bin/boink}
 [ -x "$boink" ] || die "$boink is missing: run tools/zig/zig build boink"
+command -v node >/dev/null || die "no node (it strips the comments of the release runtime.js)"
 python3 -I scripts/licenses-check.py || die "the license files do not agree with the tree"
 # Only a release is replaced: an out_dir with other content is a wrong path.
 if [ -d "$out" ] && [ -n "$(ls -A "$out")" ] && [ ! -f "$out/urls.txt" ]; then
@@ -105,6 +109,12 @@ if old not in s:
     sys.exit(f"{path}: text not found: {old!r}")
 open(path, "w").write(s.replace(old, new))
 PY
+}
+
+# strip_runtime OUT: platforms/web/www/runtime.js without its comments into OUT, the runtime.js
+# of a release (scripts/strip-js-comments.mjs; the check platforms keep the comments).
+strip_runtime() {
+  node scripts/strip-js-comments.mjs platforms/web/www/runtime.js "$1" || die "the comments of runtime.js were not stripped"
 }
 
 # notices DIR: the license files into DIR (a bundle or the release itself): LICENSE,
@@ -171,9 +181,15 @@ platform() { # NAME AXES
 " ''
   replace "$dir/main.roc" 'import law.Law' 'import Law'
   cp "platforms/web/targets/${tdir}wasm32/host.wasm" "$dir/targets/wasm32/"
-  cp platforms/web/www/runtime.js "$dir/www/"
-  # The files of `boink dev`: an app is developed on a check platform.
-  [ $law != check ] || cp platforms/web/www/{dev.mjs,dev-client.js,index.html} "$dir/www/"
+  # runtime.js: without its comments on a release platform (SJ1); as it is on a check one, with
+  # the files of `boink dev` (an app is developed on a check platform; dev.mjs serves that
+  # runtime.js).
+  if [ $law = release ]; then
+    strip_runtime "$dir/www/runtime.js"
+  else
+    cp platforms/web/www/runtime.js "$dir/www/"
+    cp platforms/web/www/{dev.mjs,dev-client.js,index.html} "$dir/www/"
+  fi
   # A file for the bundle's root joins here: bundle() takes every file of the directory.
   notices "$dir"
   bundle "$1"
@@ -183,7 +199,8 @@ web_check=$(platform roc-boink-web-check "")
 web_tpl=$(platform roc-boink-web-templates ops,release)
 web_tpl_check=$(platform roc-boink-web-templates-check ops)
 
-cp platforms/web/www/runtime.js "$new/roc-boink-runtime.js"
+# The runtime a page hosts, the release's: without comments, also for a check build's page.
+strip_runtime "$new/roc-boink-runtime.js"
 notices "$new"
 # A release page has no directories: licenses/joy/LICENSE is licenses-joy-LICENSE there.
 list=$(cd "$new" && find licenses -type f)
