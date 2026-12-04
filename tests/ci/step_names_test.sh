@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# The step names of scripts/ci.sh --only and --skip (CI1b): a name that is not a step, or an
+# empty list, makes ci.sh exit 2 with a message that names the word and points to --list,
+# before any step runs; step names, the group blitz-cross, comma lists and repeated flags pass.
+# No case runs a step: each passes --list (ci.sh prints the steps and exits) except the bare
+# `--only nosuchstep`, whose list holds no step, and each writes its results file under .tmp/.
+# Every call has a 30 s time limit. Run from anywhere: bash tests/ci/step_names_test.sh
+set -u
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+CI=$ROOT/scripts/ci.sh
+W=$ROOT/.tmp/ci-step-names-test
+mkdir -p "$W"
+fails=0
+check() { # NAME WANT-EXIT WANT-TEXT ARGS... (WANT-TEXT: grep -F pattern of the output, or "")
+	local name=$1 want=$2 text=$3 got out
+	shift 3
+	out=$(timeout 30 "$CI" --results "$W/results.tsv" "$@" 2>&1)
+	got=$?
+	if [ "$got" -ne "$want" ]; then
+		echo "[step-names-test] FAIL: $name: exit $got, want $want; output: $(printf '%s' "$out" | tail -n 3)"
+		fails=$((fails + 1))
+	elif [ -n "$text" ] && ! printf '%s\n' "$out" | grep -qF -- "$text"; then
+		echo "[step-names-test] FAIL: $name: no \"$text\" in: $(printf '%s' "$out" | tail -n 3)"
+		fails=$((fails + 1))
+	elif printf '%s\n' "$out" | grep -qF 'all steps passed'; then
+		echo "[step-names-test] FAIL: $name: a run, not a refusal: $(printf '%s' "$out" | tail -n 3)"
+		fails=$((fails + 1))
+	else
+		echo "[step-names-test] ok: $name"
+	fi
+}
+check "--only nosuchstep fails" 2 "--only: not a step: nosuchstep" --only nosuchstep
+check "--only nosuchstep names --list" 2 "scripts/ci.sh --list" --only nosuchstep
+check "--skip nosuchstep fails" 2 "--skip: not a step: nosuchstep" --skip nosuchstep --list
+check "a bad name in a comma list fails" 2 "not a step: boink-test" --only pins,boink-test --list
+check "every bad name is named" 2 "not a step: a1 b2" --only a1,pins,b2 --list
+check "a bad name in a repeated flag fails" 2 "--skip: not a step: nosuchstep" --skip pins --skip nosuchstep --list
+check "a name with a space fails" 2 "not a step: pins fmt" --only "pins fmt" --list
+check "a name with a glob fails" 2 "not a step: *" --only "*" --list
+check "an empty --only fails" 2 "--only needs a step name" --only "" --list
+check "an --only of commas fails" 2 "--only needs a step name" --only ",," --list
+check "--only with no value fails" 2 "--only needs a step name" --list --only
+check "step names pass" 0 "pins" --only pins,fmt --list
+check "a trailing comma passes" 0 "pins" --only pins, --list
+check "repeated flags pass" 0 "pins" --only pins --only fmt --skip glue --skip apps --list
+check "the group blitz-cross passes" 0 "blitz-cross-windows" --only blitz-cross --skip blitz-cross --list
+check "every name of --list passes" 0 "pins" --only "$("$CI" --list | paste -sd,)" --list
+echo "[step-names-test] $([ $fails -eq 0 ] && echo pass || echo "fail: $fails")"
+[ $fails -eq 0 ]

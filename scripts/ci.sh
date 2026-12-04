@@ -5,7 +5,8 @@
 #
 #   scripts/ci.sh [--roc PATH] [--only a,b] [--skip a,b] [--results FILE] [--list]
 #
-# Steps, in order (names for --only/--skip):
+# Steps, in order (names for --only/--skip; a name that is not a step, or an empty list, makes
+# ci.sh exit 2 before any step runs):
 #   pins               every `roc:` pin in a .roc header (git ls-files), the DVUI host's
 #                      ROC_NIGHTLY and `roc version` equal .roc-version
 #   fmt                `roc fmt --check` of packages/macos (gated: a file not formatted fails
@@ -276,11 +277,38 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+# blitz-cross in --only or --skip: the group of the four cross steps.
+CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
+# step_names FLAG LIST: exit 2 unless every name of the comma-separated LIST is a step of STEPS
+# or the group blitz-cross, before any step runs (CI1b: `--only boink-test`, not a step, ran
+# nothing and passed). Empty names between commas are ignored; a LIST with no name fails.
+step_names() {
+	local rest=$2, n bad="" any=0
+	while [ -n "$rest" ]; do
+		n=${rest%%,*}
+		rest=${rest#*,}
+		[ -z "$n" ] && continue
+		any=1
+		case $n in
+		*[!a-z0-9-]*) bad="$bad $n" ;;
+		*) case " $STEPS blitz-cross " in *" $n "*) ;; *) bad="$bad $n" ;; esac ;;
+		esac
+	done
+	if [ $any -eq 0 ]; then
+		echo "ci.sh: $1 needs a step name (scripts/ci.sh --list names the steps)" >&2
+		exit 2
+	fi
+	if [ -n "$bad" ]; then
+		echo "ci.sh: $1: not a step:$bad (scripts/ci.sh --list names the steps; blitz-cross names the four cross steps)" >&2
+		exit 2
+	fi
+}
 while [ $# -gt 0 ]; do
 	case $1 in
 	--roc) ROC=$2; shift 2 ;;
-	--only) ONLY=",$2,"; shift 2 ;;
-	--skip) SKIP=",$2,"; shift 2 ;;
+	--only) step_names --only "${2-}"; ONLY=",$2,"; shift 2 ;;
+	--skip) step_names --skip "${2-}"; SKIP=",$2,"; shift 2 ;;
 	--results) RESULTS=$2; shift 2 ;;
 	--list) LIST=1; shift ;;
 	-h | --help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -311,9 +339,6 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
-# blitz-cross in --only or --skip: the group of the four cross steps.
-CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
 ONLY=${ONLY/,blitz-cross,/,$CROSS_STEPS,}
 SKIP=${SKIP/,blitz-cross,/,$CROSS_STEPS,}
 if [ $LIST -eq 1 ]; then
