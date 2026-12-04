@@ -2,6 +2,7 @@
 # XS1d: the template route of tests/parity/misplaced (written by gen.py; do not edit). Each
 # case is mounted in six places: plain, an `{#each}` item, an `{#if}`, the pending and settled
 # parts of an `{#await}`, and a `{#snippet}`.
+# The cases are misplaced on purpose: boink warns on each of them (MW1: TABLE CONTENT, TABLE PART, IMPLIED END, NESTED ELEMENT).
 import core.Ctx
 import core.Io
 

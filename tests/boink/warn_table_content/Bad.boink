@@ -1,0 +1,21 @@
+<script lang="roc">
+Model : { name : Str, rows : List(Str), on : Bool }
+</script>
+
+<main>
+	<table>
+		Rows:
+		<caption>Names</caption>
+		<tbody>
+			{#each rows as r (r)}
+				<tr>
+					<td>{r}</td>
+					<span>extra</span>
+				</tr>
+			{/each}
+			{name}
+		</tbody>
+		<div>after</div>
+		<tr><Cells /></tr>
+	</table>
+</main>

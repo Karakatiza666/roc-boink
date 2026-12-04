@@ -4,7 +4,9 @@
 # tests/boink/<case>/ holds .boink files (or links to them) and either
 #   Foo.roc and Foo.roc.map for each Foo.boink: the output, compared byte for byte
 #   (then, with an app.roc, `roc check`, and `roc test` when it has expects), or
-#   messages.txt: boink must fail on the (one) .boink with exactly these messages, or
+#   messages.txt: boink gives exactly these messages on the (one) .boink, and fails (exit 1)
+#   when one is an error (`●`); with warnings (`○`) only, or none (an empty file), it
+#   compiles (exit 0), or
 #   report.txt: `boink check app.roc` in a copy of the case reports exactly this
 #   (roc's errors mapped back to the .boink and .roc files, docs/TEMPLATES_DESIGN.md 5.9).
 # A case with outputs may also hold Foo.explain.txt or Foo.explain.json: `boink explain`
@@ -73,7 +75,8 @@ for case in tests/boink/*/; do
   elif [ -f "$case/messages.txt" ]; then
     got=$(cd "$work/$name" && timeout 20 "$boink" emit "$base.boink" 2>&1 >/dev/null)
     status=$?
-    if [ $status -ne 1 ]; then echo "FAIL $name: exit $status, want 1"; fail=1; continue; fi
+    want=0; grep -q '●' "$case/messages.txt" && want=1
+    if [ $status -ne $want ]; then echo "FAIL $name: exit $status, want $want"; fail=1; continue; fi
     if ! diff -u <(printf '%s\n' "$(cat "$case/messages.txt")") <(printf '%s\n' "$got") >"$work/$name.diff"; then
       echo "FAIL $name: messages differ"; cat "$work/$name.diff"; fail=1; continue
     fi

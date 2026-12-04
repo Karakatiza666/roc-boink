@@ -1,0 +1,12 @@
+<script lang="roc">
+Model : { name : Str, rows : List(Str), on : Bool }
+</script>
+
+<main>
+	<svg viewBox="0 0 10 10">
+		<g><p>text</p></g>
+		<foreignObject><div>ok in a foreignObject</div></foreignObject>
+		<title>ok</title>
+	</svg>
+	<math><mi>x</mi><mtext><b>ok in mtext</b></mtext><span>breaks out</span></math>
+</main>

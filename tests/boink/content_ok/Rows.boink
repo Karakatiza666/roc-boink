@@ -1,0 +1,7 @@
+<script lang="roc" component>
+Model : { total : U64 }
+</script>
+
+<tfoot>
+	<tr><td>Total</td><td>{total}</td></tr>
+</tfoot>

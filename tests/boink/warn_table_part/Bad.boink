@@ -1,0 +1,12 @@
+<script lang="roc">
+Model : { name : Str, rows : List(Str), on : Bool }
+</script>
+
+<main>
+	<tr><td>row outside a table</td></tr>
+	<div>
+		<td>cell outside a row</td>
+		<caption>caption outside a table</caption>
+	</div>
+	<table><col /><colgroup><col /></colgroup><tbody><tr><th>ok</th></tr></tbody></table>
+</main>

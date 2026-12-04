@@ -1,0 +1,10 @@
+<script lang="roc">
+Model : { name : Str, rows : List(Str), on : Bool }
+</script>
+
+<main>
+	<dIv tabIndex="0" Title="t">x</dIv>
+	<image src="a.png" />
+	<p title="a" title="b" class="x" class="y">t</p>
+	<svg viewBox="0 0 1 1" preserveAspectRatio="none"><foreignObject><span tabIndex="0">x</span></foreignObject><image href="a.png" /></svg>
+</main>

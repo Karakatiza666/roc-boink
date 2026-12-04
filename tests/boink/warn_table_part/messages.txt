@@ -1,0 +1,21 @@
+── ○ TABLE PART ── Bad.boink:6:3
+
+6 | 	<tr><td>row outside a table</td></tr>
+    	 ^
+
+`<tr>` in `<main>` (line 5): the browser's HTML parser drops the tag `<tr>` when it is not in `<table>`, `<tbody>`, `<thead>` or `<tfoot>`, so the hydration of a server-rendered page falls back to a full mount.
+
+── ○ TABLE PART ── Bad.boink:8:4
+
+8 | 		<td>cell outside a row</td>
+    		 ^
+
+`<td>` in `<div>` (line 7): the browser's HTML parser drops the tag `<td>` when it is not in `<tr>`, so the hydration of a server-rendered page falls back to a full mount.
+
+── ○ TABLE PART ── Bad.boink:9:4
+
+9 | 		<caption>caption outside a table</caption>
+    		 ^
+
+`<caption>` in `<div>` (line 7): the browser's HTML parser drops the tag `<caption>` when it is not in `<table>`, so the hydration of a server-rendered page falls back to a full mount.
+

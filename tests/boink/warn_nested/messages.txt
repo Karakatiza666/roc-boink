@@ -1,0 +1,56 @@
+── ○ NESTED ELEMENT ── Bad.boink:6:22
+
+6 | 	<a href="/a">outer <a href="/b">inner</a></a>
+    	                    ^
+
+`<a>` in `<a>` (line 6): the browser's HTML parser does not nest these, it ends the outer `<a>` first (or drops the inner tag), so the hydration of a server-rendered page falls back to a full mount. Put them next to each other.
+
+── ○ NESTED ELEMENT ── Bad.boink:7:23
+
+7 | 	<button>outer <span><button>inner</button></span></button>
+    	                     ^
+
+`<button>` in `<button>` (line 7): the browser's HTML parser does not nest these, it ends the outer `<button>` first (or drops the inner tag), so the hydration of a server-rendered page falls back to a full mount. Put them next to each other.
+
+── ○ NESTED ELEMENT ── Bad.boink:8:14
+
+8 | 	<form><div><form></form></div></form>
+    	            ^
+
+`<form>` in `<form>` (line 8): the browser's HTML parser does not nest these, it ends the outer `<form>` first (or drops the inner tag), so the hydration of a server-rendered page falls back to a full mount. Put them next to each other.
+
+── ○ NESTED ELEMENT ── Bad.boink:9:18
+
+9 | 	<ul><li>a <div><li>b</li></div></li></ul>
+    	                ^
+
+`<li>` in `<li>` (line 9): the browser's HTML parser does not nest these, it ends the outer `<li>` first (or drops the inner tag), so the hydration of a server-rendered page falls back to a full mount. Put them next to each other.
+
+── ○ NESTED ELEMENT ── Bad.boink:11:16
+
+11 | 	<dl><dt>term <dd>definition</dd></dt></dl>
+     	              ^
+
+`<dd>` in `<dt>` (line 11): the browser's HTML parser does not nest these, it ends the outer `<dt>` first (or drops the inner tag), so the hydration of a server-rendered page falls back to a full mount. Put them next to each other.
+
+── ○ NESTED ELEMENT ── Bad.boink:12:13
+
+12 | 	<h1>Title <h2>sub</h2></h1>
+     	           ^
+
+`<h2>` in `<h1>` (line 12): the browser's HTML parser does not nest these, it ends the outer `<h1>` first (or drops the inner tag), so the hydration of a server-rendered page falls back to a full mount. Put them next to each other.
+
+── ○ NESTED ELEMENT ── Bad.boink:13:21
+
+13 | 	<select><option>a <option>b</option></option></select>
+     	                   ^
+
+`<option>` in `<option>` (line 13): the browser's HTML parser does not nest these, it ends the outer `<option>` first (or drops the inner tag), so the hydration of a server-rendered page falls back to a full mount. Put them next to each other.
+
+── ○ NESTED ELEMENT ── Bad.boink:14:41
+
+14 | 	<table><tr><td><a href="/c">in a cell <a href="/d">x</a></a></td></tr></table>
+     	                                       ^
+
+`<a>` in `<a>` (line 14): the browser's HTML parser does not nest these, it ends the outer `<a>` first (or drops the inner tag), so the hydration of a server-rendered page falls back to a full mount. Put them next to each other.
+

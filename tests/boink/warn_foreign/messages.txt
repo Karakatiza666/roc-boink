@@ -1,0 +1,14 @@
+── ○ FOREIGN CONTENT ── Bad.boink:7:7
+
+7 | 		<g><p>text</p></g>
+    		    ^
+
+`<p>` in `<svg>` (line 6): the browser's HTML parser ends the `<svg>` before the HTML element `<p>`, so the hydration of a server-rendered page falls back to a full mount. Put HTML in a `<foreignObject>`, or next to the `<svg>`.
+
+── ○ FOREIGN CONTENT ── Bad.boink:11:52
+
+11 | 	<math><mi>x</mi><mtext><b>ok in mtext</b></mtext><span>breaks out</span></math>
+     	                                                  ^
+
+`<span>` in `<math>` (line 11): the browser's HTML parser ends the `<math>` before the HTML element `<span>`, so the hydration of a server-rendered page falls back to a full mount. Put HTML in a `<foreignObject>`, or next to the `<math>`.
+

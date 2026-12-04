@@ -20,6 +20,7 @@ const Io = std.Io;
 const gen = @import("gen.zig");
 const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
+const contentm = @import("content.zig");
 const keepm = @import("keep.zig");
 const devm = @import("dev.zig");
 const flavorm = @import("flavor.zig");
@@ -263,6 +264,8 @@ fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, path: []const u8, src: []cons
         error.Reported => {},
         else => |e| return e,
     };
+    // MW1: nestings that the browser's HTML parser changes (content.zig), warnings.
+    for (try contentm.check(ctx.a, sc, src, file, .{ .ctx = &sib, .read = Siblings.read })) |x| try d.warn(x.start, x.title, "{s}", .{x.message});
 }
 
 /// The sibling component templates of a template's directory, from the disk (scope.zig
@@ -1166,4 +1169,5 @@ test {
     _ = keepm;
     _ = @import("typewalk.zig");
     _ = labelsm;
+    _ = contentm;
 }

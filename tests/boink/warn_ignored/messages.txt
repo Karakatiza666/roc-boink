@@ -1,0 +1,21 @@
+── ○ IGNORED ELEMENT ── Bad.boink:6:3
+
+6 | 	<html><head></head><body><p>x</p></body></html>
+    	 ^
+
+`<html>` in a template: the browser's HTML parser ignores the tag `<html>` in the content of a page, so the hydration of a server-rendered page falls back to a full mount. Leave it out: the shell of the page has the `<html>`, `<head>` and `<body>`.
+
+── ○ IGNORED ELEMENT ── Bad.boink:6:9
+
+6 | 	<html><head></head><body><p>x</p></body></html>
+    	       ^
+
+`<head>` in a template: the browser's HTML parser ignores the tag `<head>` in the content of a page, so the hydration of a server-rendered page falls back to a full mount. Leave it out: the shell of the page has the `<html>`, `<head>` and `<body>`.
+
+── ○ IGNORED ELEMENT ── Bad.boink:6:22
+
+6 | 	<html><head></head><body><p>x</p></body></html>
+    	                    ^
+
+`<body>` in a template: the browser's HTML parser ignores the tag `<body>` in the content of a page, so the hydration of a server-rendered page falls back to a full mount. Leave it out: the shell of the page has the `<html>`, `<head>` and `<body>`.
+

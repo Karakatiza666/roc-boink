@@ -1,0 +1,45 @@
+<script lang="roc">
+import Rows
+
+Model : { names : List(Str), rows : Rows.Model, on : Bool, title : Str }
+</script>
+
+{#snippet cells(a, b)}
+	<td>{a}</td>
+	<td>{b}</td>
+{/snippet}
+
+<main>
+	<table>
+		<caption>Names</caption>
+		<colgroup><col /></colgroup>
+		<thead><tr><th>Name</th><th>Size</th></tr></thead>
+		<tbody>
+			{#each names as n (n)}
+				<tr>{@render cells(n, "x")}</tr>
+			{/each}
+			{#if on}
+				<tr><td>more</td></tr>
+			{/if}
+		</tbody>
+		<Rows state={rows} />
+	</table>
+	<ul>
+		{#each names as n (n)}
+			<li><a href="/{n}">{n}</a> <span>in a list</span></li>
+		{/each}
+	</ul>
+	<p>Text <b>bold</b> <a href="/x">link</a></p>
+	<div><p>one</p><p>two</p></div>
+	<svg viewBox="0 0 10 10" preserveAspectRatio="none">
+		<linearGradient id="g"></linearGradient>
+		<foreignObject><div tabindex="0">HTML here</div></foreignObject>
+		<title>Chart of {title}</title>
+	</svg>
+	<math><mi>x</mi><mtext><b>bold</b></mtext></math>
+	<textarea>{title}</textarea>
+	<title>{title}</title>
+	<pre>code
+on two lines</pre>
+	<p class="a" class:on={on}>joined class</p>
+</main>

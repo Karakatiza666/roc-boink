@@ -1,0 +1,35 @@
+── ○ TEXT ELEMENT ── Bad.boink:6:13
+
+6 | 	<textarea><b>bold</b></textarea>
+    	           ^
+
+`<b>` in `<textarea>` (line 6): the browser's HTML parser reads the content of `<textarea>` as text: the element shows as its markup, so the hydration of a server-rendered page falls back to a full mount. Write text only in `<textarea>`.
+
+── ○ TEXT ELEMENT ── Bad.boink:7:17
+
+7 | 	<title>Page of {name}</title>
+    	               ^
+
+The text hole `{name}` in `<title>` (line 7) with other content: the browser's HTML parser reads the content of `<title>` as text: the markers between the parts show as text, so the hydration of a server-rendered page falls back to a full mount. Make the whole content one text hole: `<title>{"Hi ${name}"}</title>`.
+
+── ○ TEXT ELEMENT ── Bad.boink:10:3
+
+10 | 		{#if on}
+     		^
+
+`{#if}` in `<title>` (line 9): the browser's HTML parser reads the content of `<title>` as text: the block's markers show as text, so the hydration of a server-rendered page falls back to a full mount. Make the whole content one text hole: `<title>{if c "a" else "b"}</title>`.
+
+── ○ TEXT ELEMENT ── Bad.boink:14:13
+
+14 | 	<noscript><p>Turn on script.</p></noscript>
+     	           ^
+
+`<p>` in `<noscript>` (line 14): the browser's HTML parser reads the content of `<noscript>` as text: the element shows as its markup, so the hydration of a server-rendered page falls back to a full mount. Write text only in `<noscript>`.
+
+── ○ TEXT ELEMENT ── Bad.boink:16:3
+
+16 | 	<plaintext>rest</plaintext>
+     	 ^
+
+`<plaintext>`: the browser's HTML parser reads all of the page after `<plaintext>` as text, also the page's scripts and data, so the hydration of a server-rendered page falls back to a full mount. Use a `<pre>`.
+

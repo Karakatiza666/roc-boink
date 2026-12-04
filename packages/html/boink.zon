@@ -25,6 +25,73 @@
     // `javascript:` URL in `href`, `src`, `action`, `formaction`, `xlink:href` or `data`) is
     // the error SCRIPT URL.
     .script_urls = .refuse,
+    // MW1: the content model of the browser's HTML parser (HTML 13.2.6), for boink's warnings
+    // (zig/boink/src/content.zig, docs/BOINK_SCHEMA.md 24.3). A template's nesting mounts as
+    // written on the web and on Blitz; the parser of a server-rendered page changes these, so
+    // its hydration falls back to a full mount.
+    .content = .{
+        // Foster parenting: the children that a table element keeps.
+        .table = .{
+            .{ .parent = "table", .kids = .{ "caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "script", "style", "template" } },
+            .{ .parent = "tbody", .kids = .{ "tr", "script", "style", "template" } },
+            .{ .parent = "thead", .kids = .{ "tr", "script", "style", "template" } },
+            .{ .parent = "tfoot", .kids = .{ "tr", "script", "style", "template" } },
+            .{ .parent = "tr", .kids = .{ "td", "th", "script", "style", "template" } },
+        },
+        // Table parts: the parser drops the tag outside these parents.
+        .parts = .{
+            .{ .tag = "tr", .parents = .{ "table", "tbody", "thead", "tfoot" } },
+            .{ .tag = "td", .parents = .{"tr"} },
+            .{ .tag = "th", .parents = .{"tr"} },
+            .{ .tag = "tbody", .parents = .{"table"} },
+            .{ .tag = "thead", .parents = .{"table"} },
+            .{ .tag = "tfoot", .parents = .{"table"} },
+            .{ .tag = "caption", .parents = .{"table"} },
+            .{ .tag = "colgroup", .parents = .{"table"} },
+            .{ .tag = "col", .parents = .{ "colgroup", "table" } },
+        },
+        .nesting = .{
+            // A block in a `p` (in button scope) ends the `p`; its `</p>` makes an empty one.
+            .{
+                .rule = .implied_end,
+                .tags = .{ "address", "article", "aside", "blockquote", "center", "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li", "listing", "main", "menu", "nav", "ol", "p", "plaintext", "pre", "search", "section", "summary", "table", "ul", "xmp" },
+                .in = .{"p"},
+                .stop_at_tags = true,
+                .stop = .{ "applet", "caption", "html", "table", "td", "th", "marquee", "object", "template", "button", "mi", "mo", "mn", "ms", "mtext", "annotation-xml", "foreignObject", "desc", "title" },
+            },
+            // `a` in `a`: the adoption agency ends the outer one (up to a formatting marker).
+            .{ .rule = .same, .tags = .{"a"}, .in = .{"a"}, .stop = .{ "applet", "object", "marquee", "template", "td", "th", "caption" } },
+            .{ .rule = .same, .tags = .{"button"}, .in = .{"button"}, .stop = .{ "applet", "caption", "html", "table", "td", "th", "marquee", "object", "template", "mi", "mo", "mn", "ms", "mtext", "annotation-xml", "foreignObject", "desc", "title" } },
+            .{ .rule = .same, .tags = .{"nobr"}, .in = .{"nobr"}, .stop = .{ "applet", "caption", "html", "table", "td", "th", "marquee", "object", "template", "mi", "mo", "mn", "ms", "mtext", "annotation-xml", "foreignObject", "desc", "title" } },
+            // A `form` in a `form` is dropped.
+            .{ .rule = .same, .tags = .{"form"}, .in = .{"form"}, .stop = .{"template"} },
+            // `li` ends an open `li`, and `dd`/`dt` an open `dd`/`dt`, up to a special element
+            // other than `address`, `div`, `p`.
+            .{ .rule = .same, .tags = .{"li"}, .in = .{"li"}, .stop_special = true, .pass = .{ "address", "div", "p" } },
+            .{ .rule = .same, .tags = .{ "dd", "dt" }, .in = .{ "dd", "dt" }, .stop_special = true, .pass = .{ "address", "div", "p" } },
+            .{ .rule = .same, .tags = .{ "h1", "h2", "h3", "h4", "h5", "h6" }, .in = .{ "h1", "h2", "h3", "h4", "h5", "h6" }, .direct = true },
+            .{ .rule = .same, .tags = .{"option"}, .in = .{"option"}, .direct = true },
+            .{ .rule = .same, .tags = .{"optgroup"}, .in = .{ "option", "optgroup" }, .direct = true },
+            .{ .rule = .same, .tags = .{"select"}, .in = .{"select"} },
+            // These HTML elements end the SVG or MathML element around them.
+            .{
+                .rule = .breakout,
+                .tags = .{ "b", "big", "blockquote", "body", "br", "center", "code", "dd", "div", "dl", "dt", "em", "embed", "h1", "h2", "h3", "h4", "h5", "h6", "head", "hr", "i", "img", "li", "listing", "menu", "meta", "nobr", "ol", "p", "pre", "ruby", "s", "small", "span", "strike", "strong", "sub", "sup", "table", "tt", "u", "ul", "var" },
+                .in = .{ "svg", "math" },
+                .stop = .{ "foreignObject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml" },
+            },
+        },
+        .special = .{ "address", "applet", "area", "article", "aside", "base", "basefont", "bgsound", "blockquote", "body", "br", "button", "caption", "center", "col", "colgroup", "dd", "details", "dir", "div", "dl", "dt", "embed", "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hgroup", "hr", "html", "iframe", "img", "input", "keygen", "li", "link", "listing", "main", "marquee", "menu", "meta", "nav", "noembed", "noframes", "noscript", "object", "ol", "p", "param", "plaintext", "pre", "script", "search", "section", "select", "source", "style", "summary", "table", "tbody", "td", "template", "textarea", "tfoot", "th", "thead", "title", "tr", "track", "ul", "wbr", "xmp", "mi", "mo", "mn", "ms", "mtext", "annotation-xml", "foreignObject", "desc" },
+        .foreign = .{ "svg", "math" },
+        .integration = .{ "foreignObject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml" },
+        .ignored = .{ "html", "head", "body", "frameset" },
+        // RCDATA (`textarea`, `title`) and RAWTEXT (the others; `noscript` when scripting is on,
+        // as in every browser).
+        .text_only = .{ "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript" },
+        .rest_is_text = .{"plaintext"},
+        .newline = .{ "pre", "listing", "textarea" },
+        .renamed = .{.{ .from = "image", .to = "img" }},
+    },
     // HE1: elements whose content takes no hole (INERT HOLE). The content of a `template` is
     // not in the document, so the runtime cannot reach a hole there. The browser's HTML parser
     // reads the content of the others as text, so a hole renders on the server and does not

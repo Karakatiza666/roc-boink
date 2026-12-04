@@ -1475,3 +1475,20 @@ A hole in the content, at any depth, is the error INERT HOLE (docs/TEMPLATES_DES
 | `script_urls` | `keep` or `refuse` | `keep` | `refuse`: a literal attribute value that `refuses(name, value)` of `hostlib/urls.zig` refuses is the error SCRIPT URL (docs/TEMPLATES_DESIGN.md 7) |
 
 The rule has one source: boink imports `hostlib/urls.zig` (std only) as the module `urls` (build.zig `addSchemas`). runtime.js, View.roc and urls.zig keep their own lists, and the table `hostlib/test/urls.txt` keeps them equal; the boink test "SCRIPT URL (JU1)" in gen.zig reads the same table. gen.zig `checkScriptUrls` runs after `checkHoleFree`, reports every such attribute, then stops the compile.
+
+### 24.3 `content` (MW1)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `table` | list of `{ parent, kids }` | the children that a table element keeps; text and other elements are TABLE CONTENT |
+| `parts` | list of `{ tag, parents }` | a table part outside its parents is TABLE PART |
+| `nesting` | list of `{ rule, tags, in, stop, stop_special, pass, stop_at_tags, direct }` | an element of `tags` with an ancestor of `in` is IMPLIED END, NESTED ELEMENT or FOREIGN CONTENT (`rule`). The walk up starts at the parent and stops, with no warning, at a tag of `stop`, at a `special` element not in `pass` when `stop_special`, at a tag of `tags` when `stop_at_tags`, or after the parent when `direct` |
+| `special` | list of tags | the HTML parser's special elements (HTML 13.2.4.3) |
+| `foreign`, `integration` | lists of tags | `svg` and `math`, and the HTML integration points in them: an element is foreign when it is `svg` or `math`, or its parent is foreign and not an integration point |
+| `ignored` | list of tags | IGNORED ELEMENT |
+| `text_only` | list of tags | RCDATA and RAWTEXT elements: TEXT ELEMENT (HTML elements only) |
+| `rest_is_text` | list of tags | `plaintext`: TEXT ELEMENT |
+| `newline` | list of tags | LEADING NEWLINE |
+| `renamed` | list of `{ from, to }` | `image` to `img`: FOLDED NAME |
+
+The check is `content.zig` `check`; main.zig runs it after `checkFocus` (warnings, `d.warn`), and lsp_analyze.zig `diagnoseUses` at the same point (severity 2), in the same order, so `messages.txt` holds for both.

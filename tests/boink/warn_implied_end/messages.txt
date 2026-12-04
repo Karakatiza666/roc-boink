@@ -1,0 +1,21 @@
+── ○ IMPLIED END ── Bad.boink:6:12
+
+6 | 	<p>Intro <div>block</div></p>
+    	          ^
+
+`<div>` in `<p>` (line 6): the browser's HTML parser ends the `<p>` before a `<div>` and makes an empty `<p>` of its end tag, so the hydration of a server-rendered page falls back to a full mount. Use a `<div>` for the outer element, or a phrasing element (`<span>`) for the inner one.
+
+── ○ IMPLIED END ── Bad.boink:9:5
+
+9 | 			<ul><li>a</li></ul>
+    			 ^
+
+`<ul>` in `<p>` (line 7): the browser's HTML parser ends the `<p>` before a `<ul>` and makes an empty `<p>` of its end tag, so the hydration of a server-rendered page falls back to a full mount. Use a `<div>` for the outer element, or a phrasing element (`<span>`) for the inner one.
+
+── ○ IMPLIED END ── Bad.boink:12:10
+
+12 | 	<p>One <p>two</p></p>
+     	        ^
+
+`<p>` in `<p>` (line 12): the browser's HTML parser ends the `<p>` before a `<p>` and makes an empty `<p>` of its end tag, so the hydration of a server-rendered page falls back to a full mount. Use a `<div>` for the outer element, or a phrasing element (`<span>`) for the inner one.
+

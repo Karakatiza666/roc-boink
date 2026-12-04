@@ -1,0 +1,17 @@
+<script lang="roc">
+Model : { name : Str, rows : List(Str), on : Bool }
+</script>
+
+<main>
+	<textarea><b>bold</b></textarea>
+	<title>Page of {name}</title>
+	<textarea>{name}</textarea>
+	<title>
+		{#if on}
+			a
+		{/if}
+	</title>
+	<noscript><p>Turn on script.</p></noscript>
+	<svg><title>An SVG title is not text only: <tspan>ok</tspan></title></svg>
+	<plaintext>rest</plaintext>
+</main>

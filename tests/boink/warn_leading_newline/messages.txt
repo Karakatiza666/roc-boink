@@ -1,0 +1,14 @@
+── ○ LEADING NEWLINE ── Bad.boink:6:3
+
+6 | 	<pre>
+    	 ^
+
+`<pre>` starts with a newline: the browser's HTML parser drops the first newline of a `<pre>`, so the hydration of a server-rendered page falls back to a full mount. Start the content on the line of `<pre>`.
+
+── ○ LEADING NEWLINE ── Bad.boink:10:3
+
+10 | 	<textarea>
+     	 ^
+
+`<textarea>` starts with a newline: the browser's HTML parser drops the first newline of a `<textarea>`, so the hydration of a server-rendered page falls back to a full mount. Start the content on the line of `<textarea>`.
+

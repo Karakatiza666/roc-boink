@@ -22,6 +22,7 @@ const gen = @import("gen.zig");
 const schemam = @import("schema.zig");
 const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
+const contentm = @import("content.zig");
 const tw = @import("typewalk.zig");
 
 pub const Position = struct { line: u32, character: u32 };
@@ -173,6 +174,13 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
     for (try scopem.checkFocus(a, req.schema, req.text, file, .{ .ctx = &an, .read = Analyzer.componentFor })) |x| try out.append(a, .{
         .range = rangeOf(req.text, x.start, x.end),
         .severity = 1,
+        .code = x.title,
+        .message = x.message,
+    });
+    // MW1: nestings that the browser's HTML parser changes (content.zig), warnings.
+    for (try contentm.check(a, req.schema, req.text, file, .{ .ctx = &an, .read = Analyzer.componentFor })) |x| try out.append(a, .{
+        .range = rangeOf(req.text, x.start, x.end),
+        .severity = 2,
         .code = x.title,
         .message = x.message,
     });

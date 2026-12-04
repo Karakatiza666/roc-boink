@@ -1,0 +1,15 @@
+<script lang="roc">
+Model : { name : Str, rows : List(Str), on : Bool }
+</script>
+
+<main>
+	<a href="/a">outer <a href="/b">inner</a></a>
+	<button>outer <span><button>inner</button></span></button>
+	<form><div><form></form></div></form>
+	<ul><li>a <div><li>b</li></div></li></ul>
+	<ul><li>a <ul><li>nested list: no warning</li></ul></li></ul>
+	<dl><dt>term <dd>definition</dd></dt></dl>
+	<h1>Title <h2>sub</h2></h1>
+	<select><option>a <option>b</option></option></select>
+	<table><tr><td><a href="/c">in a cell <a href="/d">x</a></a></td></tr></table>
+</main>

@@ -1,0 +1,7 @@
+<script lang="roc">
+Model : { name : Str, rows : List(Str), on : Bool }
+</script>
+
+<main>
+	<html><head></head><body><p>x</p></body></html>
+</main>

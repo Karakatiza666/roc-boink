@@ -1,0 +1,14 @@
+<script lang="roc">
+Model : { name : Str, rows : List(Str), on : Bool }
+</script>
+
+<main>
+	<p>Intro <div>block</div></p>
+	<p>
+		{#if on}
+			<ul><li>a</li></ul>
+		{/if}
+	</p>
+	<p>One <p>two</p></p>
+	<p><button><div>in a button: no warning</div></button></p>
+</main>

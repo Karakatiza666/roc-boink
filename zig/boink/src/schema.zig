@@ -329,6 +329,59 @@ pub const HoleFree = struct {
     hint: []const u8 = "",
 };
 
+/// MW1: the content model of the HTML parser, for boink's warnings (content.zig,
+/// docs/BOINK_SCHEMA.md 24.3). Tags are lower case.
+pub const Content = struct {
+    /// The children that a table element keeps (foster parenting moves the others).
+    table: []const TableKids = &.{},
+    /// The parents of a table part (the parser drops its tag elsewhere).
+    parts: []const TablePart = &.{},
+    /// Nestings that the parser closes or breaks.
+    nesting: []const Nesting = &.{},
+    /// The HTML parser's special elements (13.2.4.3), where the walk of `stop_special` stops.
+    special: []const []const u8 = &.{},
+    /// Foreign elements (`svg`, `math`) and the HTML integration points in them.
+    foreign: []const []const u8 = &.{},
+    integration: []const []const u8 = &.{},
+    /// Tags that the parser ignores in a page's content (`body`).
+    ignored: []const []const u8 = &.{},
+    /// Elements whose content the parser reads as text (RCDATA, RAWTEXT).
+    text_only: []const []const u8 = &.{},
+    /// Elements after which the parser reads all as text (`plaintext`).
+    rest_is_text: []const []const u8 = &.{},
+    /// Elements whose first newline the parser drops (`pre`).
+    newline: []const []const u8 = &.{},
+    /// Tags that the parser renames (`image` to `img`).
+    renamed: []const Renamed = &.{},
+
+    pub fn tableOf(c: *const Content, tag: []const u8) ?[]const []const u8 {
+        for (c.table) |t| if (eql(t.parent, tag)) return t.kids;
+        return null;
+    }
+    pub fn partOf(c: *const Content, tag: []const u8) ?[]const []const u8 {
+        for (c.parts) |t| if (eql(t.tag, tag)) return t.parents;
+        return null;
+    }
+};
+pub const TableKids = struct { parent: []const u8, kids: []const []const u8 };
+pub const TablePart = struct { tag: []const u8, parents: []const []const u8 };
+pub const Renamed = struct { from: []const u8, to: []const u8 };
+/// An element of `tags` with an ancestor of `in`: the walk up goes from the parent, and
+/// stops (no warning) at a tag of `stop`, at a `special` element not in `pass` when
+/// `stop_special`, at a tag of `tags` when `stop_at_tags`, or after the parent when `direct`. `rule` gives the title.
+pub const Nesting = struct {
+    rule: enum { implied_end, same, breakout },
+    tags: []const []const u8,
+    in: []const []const u8,
+    stop: []const []const u8 = &.{},
+    stop_special: bool = false,
+    /// An ancestor of `tags` stops the walk too: it was checked itself (a `ul` that ended
+    /// the `p` around it holds its `li`).
+    stop_at_tags: bool = false,
+    pass: []const []const u8 = &.{},
+    direct: bool = false,
+};
+
 pub const Schema = struct {
     /// The target name (`--target=<name>`).
     name: []const u8,
@@ -398,6 +451,8 @@ pub const Schema = struct {
     /// JU1: `refuse`: a literal attribute value that the web hosts drop (hostlib/urls.zig
     /// `refuses`: a `javascript:` URL) is the error SCRIPT URL. The frontend's own.
     script_urls: enum { keep, refuse } = .keep,
+    /// MW1: the content model of the HTML parser; null: no content warnings. The frontend's own.
+    content: ?Content = null,
 
     /// The reason of the MODIFIER error for the handler modifier `word`.
     pub fn handlerModDoc(s: *const Schema, word: []const u8) []const u8 {
@@ -600,6 +655,7 @@ pub fn resolve(comptime s: Schema) Schema {
         // The lowering is the platform's: a schema that others include does not set it.
         if (f.lowering != .ops) @compileError("boink schema `" ++ inc ++ "`: `lowering` is for a frontend; an included schema cannot set it");
         if (!f.awaits) @compileError("boink schema `" ++ inc ++ "`: `awaits` is for a frontend; an included schema cannot set it");
+        if (f.content != null) @compileError("boink schema `" ++ inc ++ "`: `content` is for a frontend; an included schema cannot set it");
         if (f.script_urls != .keep) @compileError("boink schema `" ++ inc ++ "`: `script_urls` is for a frontend; an included schema cannot set it");
         if (f.hole_free.len > 0) @compileError("boink schema `" ++ inc ++ "`: `hole_free` is for a frontend; an included schema cannot set it");
         if (f.window != null) @compileError("boink schema `" ++ inc ++ "`: `window` is for a frontend; an included schema cannot set it");

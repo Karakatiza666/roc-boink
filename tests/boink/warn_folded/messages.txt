@@ -1,0 +1,42 @@
+── ○ FOLDED NAME ── Bad.boink:6:3
+
+6 | 	<dIv tabIndex="0" Title="t">x</dIv>
+    	 ^
+
+`<dIv>`: the browser's HTML parser lowercases the tags of HTML elements, so the server-rendered page has `<div>`; Blitz keeps `<dIv>`, which no style or element rule knows. Write `<div>`.
+
+── ○ FOLDED NAME ── Bad.boink:6:7
+
+6 | 	<dIv tabIndex="0" Title="t">x</dIv>
+    	     ^
+
+`tabIndex`: the browser's HTML parser and the web runtime lowercase the attribute names of HTML elements, so the page has `tabindex`; Blitz keeps `tabIndex`. Write `tabindex`.
+
+── ○ FOLDED NAME ── Bad.boink:6:20
+
+6 | 	<dIv tabIndex="0" Title="t">x</dIv>
+    	                  ^
+
+`Title`: the browser's HTML parser and the web runtime lowercase the attribute names of HTML elements, so the page has `title`; Blitz keeps `Title`. Write `title`.
+
+── ○ FOLDED NAME ── Bad.boink:7:3
+
+7 | 	<image src="a.png" />
+    	 ^
+
+`<image>`: the browser's HTML parser makes it `<img>`, and the web runtime and Blitz keep `<image>`, so the hydration of a server-rendered page falls back to a full mount. Write `<img>`.
+
+── ○ FOLDED NAME ── Bad.boink:8:15
+
+8 | 	<p title="a" title="b" class="x" class="y">t</p>
+    	             ^
+
+`title` a second time on `<p>`: the browser's HTML parser keeps the first, and the web runtime and Blitz set both, so the last wins. Write it once.
+
+── ○ FOLDED NAME ── Bad.boink:9:73
+
+9 | 	<svg viewBox="0 0 1 1" preserveAspectRatio="none"><foreignObject><span tabIndex="0">x</span></foreignObject><image href="a.png" /></svg>
+    	                                                                       ^
+
+`tabIndex`: the browser's HTML parser and the web runtime lowercase the attribute names of HTML elements, so the page has `tabindex`; Blitz keeps `tabIndex`. Write `tabindex`.
+
