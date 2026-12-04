@@ -126,7 +126,12 @@
 #   dvui-test-net      zig build dvui-test-net
 #   dvui-test-engine, dvui-test-sched (sched.zig and the --boink-test runner tests), dvui-test-real
 #                      (engine: unit tests; real: the real specs of tests/dvui/real on the spec host)
-#   spec-dvui          zig build spec-dvui: the .scm specs on the DVUI spec driver (engine only;
+#   spec-dvui-1        zig build spec-dvui-1 to -3 and spec-dvui-mutants, the four parts of
+#   spec-dvui-2        zig build spec-dvui (scripts/spec-driver.sh dvui --no-mutant 1/3 to 3/3:
+#   spec-dvui-3        the specs of every third app each; --mutants: the mutants; in one job the
+#   spec-dvui-mutants  step ran past the 600 s cap on nightly-2026-11-30-67e986d, RN1).
+#                      `--only spec-dvui` and `--skip spec-dvui` name all four.
+#                      zig build spec-dvui: the .scm specs on the DVUI spec driver (engine only;
 #                      scripts/spec-driver.sh, docs/BOINK_SPECS.md 6.2), the tests/dvui/scripts
 #                      app specs among them (SP4b, 6.8), at --opt speed and dev: verdict lines
 #                      equal the specs' .verdict goldens; a counter without +1 fails. Since SP4e
@@ -299,13 +304,14 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build glue apps test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build glue apps test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
-# its three parts.
+# its three parts; spec-dvui the group of its four parts.
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
 LSP_STEPS=boink-lsp-1,boink-lsp-2,boink-lsp-3
+DVUI_SPEC_STEPS=spec-dvui-1,spec-dvui-2,spec-dvui-3,spec-dvui-mutants
 # step_names FLAG LIST: exit 2 unless every name of the comma-separated LIST is a step of STEPS
-# or a group (blitz-cross, boink-lsp), before any step runs (CI1b: `--only boink-test`, not a step, ran
+# or a group (blitz-cross, boink-lsp, spec-dvui), before any step runs (CI1b: `--only boink-test`, not a step, ran
 # nothing and passed). Empty names between commas are ignored; a LIST with no name fails.
 step_names() {
 	local rest=$2, n bad="" any=0
@@ -316,7 +322,7 @@ step_names() {
 		any=1
 		case $n in
 		*[!a-z0-9-]*) bad="$bad $n" ;;
-		*) case " $STEPS blitz-cross boink-lsp " in *" $n "*) ;; *) bad="$bad $n" ;; esac ;;
+		*) case " $STEPS blitz-cross boink-lsp spec-dvui " in *" $n "*) ;; *) bad="$bad $n" ;; esac ;;
 		esac
 	done
 	if [ $any -eq 0 ]; then
@@ -324,7 +330,7 @@ step_names() {
 		exit 2
 	fi
 	if [ -n "$bad" ]; then
-		echo "ci.sh: $1: not a step:$bad (scripts/ci.sh --list names the steps; blitz-cross names the four cross steps, boink-lsp the three parts of boink-lsp)" >&2
+		echo "ci.sh: $1: not a step:$bad (scripts/ci.sh --list names the steps; blitz-cross names the four cross steps, boink-lsp the three parts of boink-lsp, spec-dvui the four parts of spec-dvui)" >&2
 		exit 2
 	fi
 }
@@ -367,6 +373,8 @@ ONLY=${ONLY/,blitz-cross,/,$CROSS_STEPS,}
 SKIP=${SKIP/,blitz-cross,/,$CROSS_STEPS,}
 ONLY=${ONLY/,boink-lsp,/,$LSP_STEPS,}
 SKIP=${SKIP/,boink-lsp,/,$LSP_STEPS,}
+ONLY=${ONLY/,spec-dvui,/,$DVUI_SPEC_STEPS,}
+SKIP=${SKIP/,spec-dvui,/,$DVUI_SPEC_STEPS,}
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -800,7 +808,10 @@ capped dvui-smoke "${Z[@]}" dvui-smoke
 capped dvui-test-fiber "${Z[@]}" dvui-test-fiber
 capped dvui-test-net "${Z[@]}" dvui-test-net
 capped dvui-test-engine "${Z[@]}" dvui-test-engine
-capped spec-dvui "${Z[@]}" spec-dvui
+capped spec-dvui-1 "${Z[@]}" spec-dvui-1
+capped spec-dvui-2 "${Z[@]}" spec-dvui-2
+capped spec-dvui-3 "${Z[@]}" spec-dvui-3
+capped spec-dvui-mutants "${Z[@]}" spec-dvui-mutants
 capped dvui-test-sched "${Z[@]}" dvui-test-sched
 capped dvui-test-real "${Z[@]}" dvui-test-real
 capped dvui-hello "${Z[@]}" dvui-hello -Ddvui
