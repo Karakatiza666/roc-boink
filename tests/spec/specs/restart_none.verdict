@@ -1,0 +1,9 @@
+test "Restart: restarts 0 calls onFatal at the first trap"
+ok 1 click css "#inc"
+ok 2 expect-text css "#count" "1"
+ok 3 click css "#crash"
+ok 4 host "expect" "fatal" "trap"
+ok 5 host "expect" "restarts" "0"
+ok 6 click css "#inc"
+ok 7 expect-text css "#count" "1"
+passed 7 of 7

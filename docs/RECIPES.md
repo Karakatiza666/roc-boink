@@ -75,6 +75,22 @@ Origin: these rules are the same as Joy's `runtime.js`, and are not HTML's or Ch
 
 When an event runs several handlers, a modifier of any of them applies: `onclick|prevent` on a `div` keeps a checkbox in it from toggling. A subscription's handler takes neither (`Html.keyboard` has its own `prevent`). DVUI refuses both at compile time, and macOS refuses `|prevent` (its controls act before the handler runs) and honors `|stop`.
 
+### Traps and restarts
+
+A trap (a Roc `crash`, an overflow, a stack overflow) outside a task ends the app's wasm instance: in an update, a handler, the view, a subscription, a timer, a reply or the first mount. The runtime then starts a fresh instance of the same module on the same page:
+
+- It drops everything the old instance owned: its event listeners, subscriptions (intervals, animation frames, window and document listeners), timers, sockets, pending tasks and replies. A fetch, timer or task wait of the old instance that ends later reaches nothing, and a task of it never resumes.
+- It clears `#app` and mounts from `init!`, as a page without hydration does. The model is lost: the app restarts with the state `init!` gives, and the half-updated page is dropped, not adopted. `keep` does not carry the model across a restart. It is a `boink dev` feature (the model the last page saved when it went), and a restart does not load it.
+- `mount` takes `restarts` (default 3): the number of restarts in one page load. A trap in the first mount of a restart counts too, so a mount that always traps never loops. The trap after the last allowed restart ends the app: the runtime calls the `mount` option `onFatal(error)` once (default: `console.error`), leaves the page as it is, ignores later events and keeps no instance. With `restarts: 0` the first trap calls `onFatal`.
+- `app.restarts` is the count so far, and `app.fatal` is the error that ended the app (null while it runs). The check build prints `boink: restarted after a trap (N of M)` in the console at each restart (in check mode, `check: true`). The release build has no such text.
+- A trap inside a task ends that task only, as before. The instance goes on, with no restart.
+
+```js
+window.app = await mount({ wasm: './app.wasm', root, restarts: 3, onFatal: (e) => showSorryPage(e) });
+```
+
+Known limits: only a call into the instance from an event, a subscription, a timer, a reply or the mount is restarted. A trap in the runtime's other calls while it applies an update is thrown as before: the check flavor's `render_static` (the render law, which runs the view as the update did), and the counters it reads after each update (`stat_calls`, `stat_ops`, `stat_write`), which read a number and do not trap. A JavaScript error while the runtime writes the DOM is not a trap and is thrown as before.
+
 ### Release build, any static host
 
 ```sh
@@ -87,7 +103,7 @@ python3 -m http.server -d build/site 8080          # or any static file server
 | Item | Rule |
 |---|---|
 | Flavor | The word `release`: no render law and no debug exports. `roc-build-app.sh` picks the right platform flavor: a template app (a directory with `.boink` files) gets the op list of its templates (`release-ops`), a hand-written app the lowered view |
-| Page | `mount({ wasm, root, flags, check: false })`. `check: true` only with a build without `release` (the check build) |
+| Page | `mount({ wasm, root, flags, check: false })`. `check: true` only with a build without `release` (the check build). `restarts` (default 3) and `onFatal` (default `console.error`): see [Traps and restarts](#traps-and-restarts) |
 | `examples/spa/www` | `index.html` has an empty `<div id="app">` and no inline script; `boot.js` mounts with absolute URLs (`/runtime.js`, `/app.wasm`) and passes `location.pathname` as the flags. Write your own `boot.js` to pass other flags |
 | MIME types | `.js` must be served as `text/javascript` (the browser refuses a module script of another MIME type); serve `.wasm` as `application/wasm` |
 | Deep links | A static host answers only the files it has. For `/some/view` to load the app, the host must answer `index.html` for paths that are not files (recipe 2 does) |

@@ -131,8 +131,15 @@ main! = |raw_args| {
 setup! = |page| {
 	Missing.init_script!(page, quiet_js)?
 	Missing.init_script!(page, marks_js)?
+	Missing.init_script!(page, fatal_js)?
 	Missing.check_calls!(page)
 }
+
+## The `onFatal` hook (KT6): the shared page (platforms/web/www/index.html) gives
+## `window.testFatal` to `mount` as `onFatal`; it records each call, `trap` for a wasm trap,
+## else the error, for `(host expect fatal TEXT)`.
+fatal_js : Str
+fatal_js = "window.testFatals = []; window.testFatal = (e) => testFatals.push(e instanceof WebAssembly.RuntimeError ? 'trap' : String(e))"
 
 ## The marks guard: an init script that answers a runner mark in the DOM (an attribute
 ## `data-spec-...` under `#app`, which only a runner that writes into the page makes) with an
@@ -876,6 +883,12 @@ step! = |page, st, s|
 		}
 		# The task layer's line of the Blitz and DVUI hosts: the tasks that run now.
 		Host({ words: ["expect", "running", n], .. }) => stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)
+		# The restarts after a trap (KT6): their count, and the calls of `onFatal`.
+		Host({ words: ["expect", "restarts", n], .. }) => stat!(page, st, "app.restarts", U64.from_str(n) ?? 0)
+		Host({ words: ["expect", "fatal", want], .. }) => {
+			got = page.evaluate!("(window.testFatals ?? ['no onFatal hook']).join(',')").map_err(Str.inspect)?
+			if (got == want) Ok(st) else Err("onFatal calls: ${Emit.quote(got)}")
+		}
 		# The field lines of the Blitz harness (JF1). `type`: as the harness, a click unless the
 		# field has the focus (a click puts the caret where a user's does; a script focus puts
 		# it at the start), then Playwright's `type`, a key press per character; `clipboard`:

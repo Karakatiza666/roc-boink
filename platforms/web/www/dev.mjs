@@ -14,7 +14,8 @@
 // A page that connects gets "hello" with the current build, error, specs and nokeep.
 // Dev mode level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): /runtime.js is served with one line
 // before `start` that gives the host the model the last page saved (`keep_put`, from
-// sessionStorage; dev-client.js saves it when the page goes). The page posts its line
+// sessionStorage; dev-client.js saves it when the page goes; not in a restart after a trap,
+// which mounts from `init!`, KT6). The page posts its line
 // (`kept (N bytes)` or `not kept: <reason>; fresh start`) to /__boink/keep, and the server
 // prints it on stderr, which is boink's terminal. runtime.js itself does not change.
 // The server ends when stdin ends (boink stopped). Nothing here is in a release build of an
@@ -74,8 +75,8 @@ process.stdin.on('end', () => process.exit(0));
 // runtime.js with the saved model put before `start` (a dev page only).
 const startLine = '  guarded(() => x.start(fp, fl));\n';
 const keepPut =
-  "  // boink dev (dev.mjs, D4d): the model the last page saved, for keep.load in start.\n" +
-  "  try { const k = JSON.parse(sessionStorage.getItem('boink-dev-keep') ?? 'null'); if (k?.ok && x.keep_put) x.keep_put(...writeStr(k.text)); } catch {}\n";
+  "  // boink dev (dev.mjs, D4d): the model the last page saved, for keep.load in start; not in a restart after a trap (KT6).\n" +
+  "  try { const k = JSON.parse(sessionStorage.getItem('boink-dev-keep') ?? 'null'); if (!life.n && k?.ok && x.keep_put) x.keep_put(...writeStr(k.text)); } catch {}\n";
 async function runtime() {
   const js = await readFile(path.join(here, 'runtime.js'), 'utf8');
   if (!js.includes(startLine)) {

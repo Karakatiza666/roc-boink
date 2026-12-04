@@ -13,11 +13,16 @@
 
     // Check mode compares the live DOM with the static render after each
     // update (the render law). Add ?nocheck to the URL to turn it off.
+    // After a trap the app restarts from `init!`, at most 3 times (?restarts=N for another
+    // limit); then `onFatal` (here a test hook of the spec runner, else console.error).
+    const restarts = new URLSearchParams(location.search).get('restarts');
     window.app = await mount({
       wasm: './app.wasm',
       root: document.getElementById('app'),
       flags: '',
       check: !location.search.includes('nocheck'),
+      restarts: restarts === null ? undefined : Number(restarts),
+      onFatal: window.testFatal,
     });
   </script>
 </body>

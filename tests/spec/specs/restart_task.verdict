@@ -1,0 +1,10 @@
+test "Restart: a trap in a task does not restart the instance"
+ok 1 click css "#inc"
+ok 2 expect-text css "#count" "1"
+ok 3 click css "#task"
+ok 4 expect-task-error "task: a task crashed"
+ok 5 host "expect" "restarts" "0"
+ok 6 click css "#inc"
+ok 7 expect-text css "#count" "2"
+ok 8 expect-law
+passed 8 of 8

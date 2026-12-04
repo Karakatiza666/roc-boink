@@ -1878,10 +1878,16 @@ fn heapLive() callconv(.c) usize {
     return lib.alloc.LIVE_BYTES;
 }
 
-/// Turn the debug check on (JS check mode).
-fn debugOn() callconv(.c) void {
+/// Turn the debug check on (JS check mode). `restart` > 0: this instance is restart number
+/// `restart` of at most `limit` after a trap (KT6, runtime.js `restartable`): one console
+/// line says so. The text is in the check host only.
+fn debugOn(restart: u32, limit: u32) callconv(.c) void {
     E.CHECK = true;
     compile.refused = &tellLeftOut;
+    if (restart == 0) return;
+    const line = std.fmt.allocPrint(gpa, "boink: restarted after a trap ({d} of {d})", .{ restart, limit }) catch trap();
+    defer gpa.free(line);
+    lib.roc.logPushCopy(@intFromPtr(line.ptr), line.len, lib.roc.LOG_LEVEL_LOG);
 }
 
 /// Broken promises since the last call, as [len, bytes], then cleared. Len 0 when none.

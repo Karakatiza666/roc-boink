@@ -1,0 +1,10 @@
+test "Restart: a trap in the view mounts a fresh instance from init"
+ok 1 click css "#inc"
+ok 2 expect-text css "#count" "1"
+ok 3 click css "#bad"
+ok 4 expect-text css "#count" "0"
+ok 5 host "expect" "restarts" "1"
+ok 6 click css "#inc"
+ok 7 expect-text css "#count" "1"
+ok 8 expect-law
+passed 8 of 8

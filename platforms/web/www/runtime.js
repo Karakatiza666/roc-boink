@@ -113,6 +113,8 @@
 // with `fire(block, index, data)`. Effects come from the host's effect queue
 // (platforms/web/host/host.zig, "Effects"); a result goes back through the
 // `reply_*` export of its payload type.
+//
+// Restarts after a trap outside a task: `restartable` (KT6). A trap in a task ends that task only (R14).
 const TEMPLATE = 1;
 const CLONE = 2;
 const TEXT = 3;
@@ -269,9 +271,83 @@ function imports(module, wait, io) {
   return { env };
 }
 
-export async function mount({ wasm, root, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':' }) {
+// A promise that never settles: the wait of a task of an instance that ended, so its stack
+// never resumes in the broken instance (a "dead" value would run Roc code in it). A new one
+// each time, held by nothing but that stack: the stack, the instance and its memory are
+// garbage once the runtime drops the instance. At worst (a late collection) the dead
+// instances of a page load are `restarts` + 1, 4 by default.
+const never = () => new Promise(() => {});
+
+export async function mount(options) {
+  const { wasm } = options;
   const bytes = typeof wasm === 'string' ? await (await fetch(wasm)).arrayBuffer() : wasm;
-  const module = await WebAssembly.compile(bytes);
+  return restartable(await WebAssembly.compile(bytes), options);
+}
+
+// The app of a page (KT6): one instance (`boot`) at a time. A trap outside a task (a throw out
+// of a call into the instance through `guarded`: an update, a handler, the view, a subscription,
+// a timer, a reply, the mount) ends it, as its host state and DOM can be half updated: what it
+// owned goes (`life.drop`; a later call into it does nothing, `guarded`; its tasks never resume,
+// `never`), and a fresh instance mounts from `init!` in the cleared root, up to `restarts`
+// (default 3) times a page load; a trap in the mount of a restart counts too. The trap after
+// the last one ends the app: `onFatal(error)` once, the page stays as it is, no instance is
+// kept. `app` stays the same object: the fields of the live instance, `restarts`, `fatal` (the
+// error that ended the app, else null), and the page's records, kept over restarts (the render
+// law, the broken promises, the task failures).
+function restartable(module, options) {
+  const { restarts: limit = 3, onFatal = (e) => console.error('boink: the app stopped: a trap after the last restart', e) } = options;
+  const RECORDS = { law: { checks: 0, fails: 0, first: null }, promises: [], taskErrors: [], taskFailures: [] };
+  const app = { restarts: 0, fatal: null, ...RECORDS };
+  // The page's JS handlers of ports, given again to each instance.
+  const ports = new Map();
+  const calls = new Map();
+  let live = null;
+  let up, fail;
+  const ready = new Promise((ok, no) => ((up = ok), (fail = no)));
+  const run = async (opts) => {
+    const life = { n: app.restarts, limit, dead: false, up: false, drop: null, trap, records: RECORDS, ports, calls };
+    function trap(e) {
+      if (life.dead) return;
+      life.dead = true;
+      life.drop?.();
+      // The fields of an instance that was up go; the page's records stay. A trap in a mount
+      // (`up` false) counts as any other.
+      if (life.up) for (const k of Object.keys(live)) if (!(k in RECORDS)) delete app[k];
+      live = null;
+      if (app.restarts >= limit) {
+        app.fatal = e;
+        onFatal(e);
+        up(app);
+        return;
+      }
+      app.restarts++;
+      run({ ...options, hydrate: false });
+    }
+    let inst;
+    try {
+      inst = await boot(module, opts, life);
+    } catch (e) {
+      // A throw out of the first mount that is not a trap rejects `mount`, as before KT6.
+      if (life.n === 0 && !(e instanceof WebAssembly.RuntimeError)) return fail(e);
+      return trap(e);
+    }
+    if (life.dead) return;
+    life.up = true;
+    live = inst;
+    Object.assign(app, inst, {
+      onPort: (name, f) => (ports.set(name, f), live?.onPort(name, f)),
+      onPortCall: (name, f) => (calls.set(name, f), live?.onPortCall(name, f)),
+    });
+    up(app);
+  };
+  run(options);
+  return ready;
+}
+
+// One instance of the app's module. `life`: its restart number `n` and the `limit`, `dead`
+// once it trapped, `trap` (called on a trap), `drop` (set here: what it owns goes), the
+// page's `records` and port handlers (`ports`, `calls`).
+async function boot(module, { wasm, root, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':' }, life) {
   // The wait imports need the instance, so they call `wait` and `ioCall` (below) late.
   const instance = await WebAssembly.instantiate(module, imports(module, (...a) => wait(...a), (...a) => ioCall(...a)));
   const x = instance.exports;
@@ -285,9 +361,11 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   const templates = [];
   const strings = [];
   const listening = new Set();
-  const law = { checks: 0, fails: 0, first: null };
-  // Broken promises the check host found, one string each.
-  const promises = [];
+  // The listeners of this instance on the root go with it (KT6).
+  const owned = new AbortController();
+  // The page's records (`restartable`): the render law, and the broken promises the check host
+  // found, one string each.
+  const { law, promises } = life.records;
   // Running subscriptions: "block:index" -> stop function.
   const subs = new Map();
   // Port listeners: name -> Set of "block:index". JS handlers of outgoing ports: name -> function.
@@ -306,6 +384,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     const el = v.startsWith('last') ? all[all.length - 1] : all[0];
     if (el) setTimeout(focusOn, 0, el);
   });
+  for (const [name, f] of life.ports) outPorts.set(name, f);
   // Files picked in file inputs, by id. The bytes stay in JS.
   const files = new Map();
   let nextFile = 1;
@@ -1084,8 +1163,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
 
   function fire(block, index, data) {
     if (painting) return;
-    const [p, l] = writeStr(data);
-    if (guarded(() => x.fire(block, index, p, l))) apply();
+    if (guarded(() => x.fire(block, index, ...writeStr(data)))) apply();
   }
 
   // Key event data: key, code and flags (1 ctrl, 2 shift, 4 alt, 8 meta, 16 repeat), split by tabs.
@@ -1233,17 +1311,13 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
 
   // Replies. The host drops a reply when its block is gone.
   function replyHttp(id, status, headers, body) {
-    const [hp, hl] = writeStr(headers.map(([k, v]) => `${k}\t${v}`).join('\n'));
-    const [bp, bl] = writeBytes(body);
-    if (guarded(() => x.reply_http(id, status, hp, hl, bp, bl))) apply();
+    if (guarded(() => x.reply_http(id, status, ...writeStr(headers.map(([k, v]) => `${k}\t${v}`).join('\n')), ...writeBytes(body)))) apply();
   }
   function replyTime(id) {
     if (guarded(() => x.reply_time(id, Date.now()))) apply();
   }
   function replyCall(id, status, text = '', body = new Uint8Array(), num = 0) {
-    const [tp, tl] = writeStr(text);
-    const [bp, bl] = writeBytes(body);
-    if (guarded(() => x.reply_call(id, status, num >>> 0, Math.floor(num / 4294967296), tp, tl, bp, bl))) apply();
+    if (guarded(() => x.reply_call(id, status, num >>> 0, Math.floor(num / 4294967296), ...writeStr(text), ...writeBytes(body)))) apply();
   }
 
   // A fetch. Status 0: no response. Status 1: the timeout ran out.
@@ -1451,10 +1525,9 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // Tasks not finished yet, and the errors of failed tasks, for tests: `taskErrors` the
   // inspected errors, `taskFailures` "path: error" (R12).
   let pendingTasks = 0;
-  const taskErrors = [];
-  const taskFailures = [];
+  const { taskErrors, taskFailures } = life.records;
   // JS handlers of port calls (`Await.port_call!`): name -> function (value) -> string or promise.
-  const portCalls = new Map();
+  const portCalls = new Map(life.calls);
 
   // Running tasks: id -> task (`newTask`). A task keeps its scopes (pf.Task, R8): the
   // body scope first, then each open `Task.scope!`; a scope holds its spawned children,
@@ -1727,6 +1800,9 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     return now - turnStart < BUDGET_MS;
   }
 
+  // A wait of an instance that ended never ends: its task never resumes (KT6).
+  const alive = (v) => (life.dead ? never() : v);
+
   // A kind that waits. Canceling the task aborts it: status 2 (a scope close goes on).
   async function ioWait(t, task, k, num, text, c, out) {
     const ac = new AbortController();
@@ -1763,8 +1839,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         }
         canceled = false;
       } else if (k === 80 || k === 81) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([pickedFile(k, num, text), stop.then(() => [2])]);
-      else if (k === 20) return await wsConnect(t, num, text, out, stop);
-      else if (k === 23 || k === 24) return await wsReceive(num, k === 24 ? Number(text) : -1, out, stop);
+      else if (k === 20) return alive(await wsConnect(t, num, text, out, stop));
+      else if (k === 23 || k === 24) return alive(await wsReceive(num, k === 24 ? Number(text) : -1, out, stop));
       else {
         // "METHOD URL\nname\tvalue..."; `boink-max-bytes` is the body limit, not a header.
         const [first, ...lines] = text.split('\n');
@@ -1797,6 +1873,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     } finally {
       if (t) t.abort = null;
     }
+    if (life.dead) return never();
     if (k !== 63 && (canceled || x.task_ctl(task, 0) !== 1)) return answer(out, 2);
     return answer(out, status, rtext, rnum, body);
   }
@@ -1950,6 +2027,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     } catch {
       status = 0;
     }
+    if (life.dead) return never();
     if (body.length > 0) {
       const [p, l] = writeBytes(body);
       new Uint32Array(x.memory.buffer, out, 2).set([p, l]);
@@ -1975,13 +2053,18 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     return [p, b.length];
   }
 
-  // Call into the host. On a trap, show the crash message from the log.
+  // Call into the host. On a trap, show the crash message from the log, and the instance ends
+  // (KT6, `restartable`). A call into an instance that ended does nothing: false.
   function guarded(f) {
+    if (life.dead) return false;
     try {
       return f();
     } catch (e) {
-      drainLog();
-      throw e;
+      try {
+        drainLog();
+      } catch {}
+      life.trap(e);
+      return false;
     }
   }
 
@@ -2051,8 +2134,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     try {
       for (const [block, handler] of found) {
         const t0 = performance.now();
-        const [p, l] = writeStr(data);
-        if (guarded(() => x.dispatch(block, handler, p, l))) apply(t0);
+        if (guarded(() => x.dispatch(block, handler, ...writeStr(data)))) apply(t0);
       }
     } finally {
       answering = null;
@@ -2124,8 +2206,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
 
   // The selection and text of a field before an edit: at its `beforeinput`, or at the start of a
   // composition (S3); kept until the end of the batch of the edit's `input` (`showModel`).
-  listenOn(root, 'beforeinput', (e) => composing.has(e.target) || noteEdit(e.target), true);
-  listenOn(root, 'input', (e) => composing.has(e.target) || edits.delete(e.target));
+  listenOn(root, 'beforeinput', (e) => composing.has(e.target) || noteEdit(e.target), { capture: true, signal: owned.signal });
+  listenOn(root, 'input', (e) => composing.has(e.target) || edits.delete(e.target), { signal: owned.signal });
   listenOn(
     root,
     'compositionstart',
@@ -2133,7 +2215,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       composing.add(e.target);
       noteEdit(e.target);
     },
-    true,
+    { capture: true, signal: owned.signal },
   );
   listenOn(
     root,
@@ -2162,7 +2244,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         else showHeld(f);
       });
     },
-    true,
+    { capture: true, signal: owned.signal },
   );
 
   function noteEdit(f) {
@@ -2211,7 +2293,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   function listen(type) {
     if (listening.has(type)) return;
     listening.add(type);
-    listenOn(root, type, onEvent, true);
+    listenOn(root, type, onEvent, { capture: true, signal: owned.signal });
   }
 
   // ---- render law check ----
@@ -2317,11 +2399,23 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     }
   }
 
-  if (check) x.debug_on?.();
+  // What the instance owns goes when it ends (KT6): its listeners on the root, its subscriptions
+  // (intervals, frames, window and document listeners), its keyed timers and its sockets. A
+  // plain timer or a reply that comes later finds it dead (`guarded`).
+  life.drop = () => {
+    owned.abort();
+    for (const stop of subs.values()) stop();
+    for (const t of keyed.values()) clearTimeout(t.handle);
+    for (const s of sockets.values()) wsClose(s, 1001, 'the app restarts');
+    for (const f of files.values()) if (f.url) URL.revokeObjectURL(f.url);
+  };
+  // A restart mounts from `init!` in the cleared root; the check host says so (K4).
+  if (life.n > 0) while (firstOf(root)) removeNode(firstOf(root));
+  if (check) x.debug_on?.(life.n, life.limit);
   const [fp, fl] = writeStr(flags);
   const t0 = performance.now();
   guarded(() => x.start(fp, fl));
-  apply(t0);
+  if (!life.dead) apply(t0);
   return {
     exports: x,
     law,

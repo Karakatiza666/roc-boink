@@ -975,11 +975,15 @@ Step := [
 	## The field lines of the Blitz harness (JF1): `type SEL "text"` (a key press per
 	## character), `clipboard "text"` (what Ctrl+V pastes) and `expect selection SEL A B`
 	## (the field's selection in characters), so a parity spec has one line for both runners.
+	## The restarts after a trap (KT6): `expect restarts N` (`app.restarts`) and
+	## `expect fatal TEXT`, the calls of the page's `onFatal` so far, each `trap` (a wasm
+	## trap) or the error, joined by commas ("" for none).
 	web_host : List(Str) -> Bool
 	web_host = |words|
 		match words {
 			["resub"] => Bool.True
-			["expect", "running", n] => U64.from_str(n).is_ok()
+			["expect", "running", n] | ["expect", "restarts", n] => U64.from_str(n).is_ok()
+			["expect", "fatal", _] => Bool.True
 			["type", _, _] | ["clipboard", _] => Bool.True
 			["expect", "selection", _, a, z] => U64.from_str(a).is_ok() and U64.from_str(z).is_ok()
 			_ => Bool.False

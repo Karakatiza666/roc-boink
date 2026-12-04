@@ -1,0 +1,14 @@
+test "Restart: a late reply and a task of the old instance reach nothing"
+ok 1 click css "#inc"
+ok 2 click css "#inc"
+ok 3 click css "#late"
+ok 4 expect-text css "#count" "2"
+ok 5 click css "#crash"
+ok 6 expect-text css "#count" "0"
+ok 7 host "expect" "restarts" "1"
+ok 8 advance 1000
+ok 9 wait 600
+ok 10 expect-law
+ok 11 expect-text css "#count" "0"
+ok 12 expect-no-task-errors
+passed 12 of 12
