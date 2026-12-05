@@ -49,7 +49,7 @@ roc_check() {
 # an accessor): roc check exits 0 (2 with warnings only) and its output names none.
 roc_check_clean() {
   local out status
-  out=$(timeout 300 "$roc" check "$1" 2>&1); status=$?
+  out=$(timeout 300 "$roc" check $ROC_LOWER "$1" 2>&1); status=$?
   if [ $status -eq 0 ] && printf '%s\n' "$out" | grep -q '^No errors found' && ! printf '%s\n' "$out" | grep -qi 'warning'; then
     echo "PASS roc check, no warnings $1"
   else

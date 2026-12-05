@@ -53,8 +53,8 @@ expect {
 expect {
 	h = TestHost.start(view, start)
 	t = h.html()
-	t.contains("<li class=\"row\"><em class=\"fw\">p</em><sub class=\"fi\">0</sub><sub class=\"fi\">1</sub><q class=\"ft\">g</q><q class=\"ft\">h</q><button class=\"fz\">z</button><button class=\"fz\">z</button><s class=\"f\">0</s></li>")
-	and t.contains("<li class=\"row\"><em class=\"fw\">q</em><button class=\"fz\">z</button><button class=\"fz\">z</button><s class=\"f\">0</s></li>")
+	t.contains("<li class=\"row\"><em class=\"fw\">p</em><sub class=\"fi\">0</sub><sub class=\"fi\">1</sub><q class=\"ft\">g</q><q class=\"ft\">h</q><button class=\"fz\">p</button><button class=\"fz\">q</button><s class=\"f\">0</s></li>")
+	and t.contains("<li class=\"row\"><em class=\"fw\">q</em><button class=\"fz\">p</button><button class=\"fz\">q</button><s class=\"f\">0</s></li>")
 	and h.lawful()
 }
 
@@ -64,7 +64,7 @@ expect {
 	t = h.html()
 	t.contains("<i class=\"t\">x1<sup class=\"ti\">0</sup></i><i class=\"t\">y1<sup class=\"ti\">1</sup></i>") and t.contains("<i class=\"t\">z1<sup")
 	and t.contains("<u class=\"x\">H:1</u>") and t.contains("<u class=\"x\">c3:1</u>")
-	and t.contains("<em class=\"fw\">q</em><button class=\"fz\">z</button><button class=\"fz\">z</button><s class=\"f\">1</s>")
+	and t.contains("<em class=\"fw\">q</em><button class=\"fz\">p</button><button class=\"fz\">q</button><s class=\"f\">1</s>")
 	and h.lawful()
 }
 
@@ -86,11 +86,13 @@ expect {
 }
 
 # An each in Fw's row content over a list of Fw itself (C7): the handler of its second item, in
-# the first row, writes that item through the scope.
+# the first row, writes that item through the scope. Each row shows the items of that list
+# (C9), also the new name.
 expect {
 	h = TestHost.start(view, start).fire_on("button.fz", 1, "click", "")
 	t = h.html()
-	t.contains("<em class=\"fw\">p</em>") and t.contains("<em class=\"fw\">z</em>") and !t.contains("<em class=\"fw\">q</em>") and h.lawful()
+	t.contains("<em class=\"fw\">p</em>") and t.contains("<em class=\"fw\">z</em>") and !t.contains("<em class=\"fw\">q</em>")
+	and t.contains("<button class=\"fz\">p</button><button class=\"fz\">z</button><s class=\"f\">0</s></li>") and !t.contains("<button class=\"fz\">q</button>") and h.lawful()
 }
 
 # A use with state and a prop: its index holes show a shift of the state (`rot`), and the

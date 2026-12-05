@@ -2,9 +2,9 @@
 # A forward in an each (JF7 C4): Fw's children go into the row of Items, which Items
 # renders in its each. The row content has an each over a list in the argument whose items
 # it shows (C7): the item accessor takes the content frame and no scope. Its each over `l.items`,
-# a list of Fw, writes an item: that accessor takes the scope and the frame.
+# a list of Fw, shows and writes an item: those accessors take the scope and the frame.
 import Items
 Model : { l : Items.Model }
 </script>
 
-<Items state={l}>{#snippet row(item)}<em class="fw">{item.name}</em>{#each item.tags as t, i (t)}<sub class="fi">{i}</sub>{/each}{#each item.tags as t (t)}<q class="ft">{t}</q>{/each}{#each l.items as r (r.id)}<button class="fz" onclick={|_| r.name = "z"}>z</button>{/each}{@render children()}{/snippet}</Items>
+<Items state={l}>{#snippet row(item)}<em class="fw">{item.name}</em>{#each item.tags as t, i (t)}<sub class="fi">{i}</sub>{/each}{#each item.tags as t (t)}<q class="ft">{t}</q>{/each}{#each l.items as r (r.id)}<button class="fz" onclick={|_| r.name = "z"}>{r.name}</button>{/each}{@render children()}{/snippet}</Items>
