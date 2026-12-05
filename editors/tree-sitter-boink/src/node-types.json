@@ -243,6 +243,10 @@
           "named": true
         },
         {
+          "type": "render_start",
+          "named": true
+        },
+        {
           "type": "render_tag",
           "named": true
         },
@@ -486,6 +490,22 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "render_start",
+    "named": true,
+    "fields": {
+      "target": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {

@@ -309,3 +309,78 @@ match, case with a guard and an or-pattern
     (tag_name))
   (block_end
     name: (block_name)))
+
+============================================================
+render block: a slot with a fallback, no arguments
+============================================================
+
+{#render header()}<b>{title}</b>{/render}
+
+---
+
+(document
+  (render_start
+    (expression))
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name)))
+
+============================================================
+render block with arguments
+============================================================
+
+{#render row(it, i + 1)}
+	<li>{it.name}</li>
+{/render}
+
+---
+
+(document
+  (render_start
+    (expression))
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name)))
+
+============================================================
+render block in an element, after a render tag
+============================================================
+
+<div class="body">{@render children()}{#render extra()}<u class="fb">none</u>{/render}</div>
+
+---
+
+(document
+  (start_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text))))
+  (render_tag
+    (expression))
+  (render_start
+    (expression))
+  (start_tag
+    (tag_name)
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text))))
+  (text)
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name))
+  (end_tag
+    (tag_name)))

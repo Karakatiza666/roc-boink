@@ -41,6 +41,7 @@
 (snippet_start "}" @punctuation.special)
 (match_start "}" @punctuation.special)
 (case_tag "}" @punctuation.special)
+(render_start "}" @punctuation.special)
 (block_end "}" @punctuation.special)
 (const_tag "}" @punctuation.special)
 (render_tag "}" @punctuation.special)

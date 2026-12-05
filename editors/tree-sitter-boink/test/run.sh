@@ -42,7 +42,7 @@ lib=(--lib-path "$run/boink.so" --lang-name boink)
 if timeout 300 "$ts" test "${lib[@]}"; then echo "PASS corpus"; else echo "FAIL corpus"; fail=1; fi
 # Templates that the grammar rejects on purpose (boink's ATTRIBUTE NAME: no HTML attribute name).
 reject=(tests/boink/err_attr_name/Bad.boink tests/boink/err_attr_spread/Bad.boink)
-mapfile -t files < <(cd "$root" && find examples tests/boink -name '*.boink' -not -path '*/.boink/*' | sort | grep -vxF -f <(printf '%s\n' "${reject[@]}"))
+mapfile -t files < <(cd "$root" && find examples tests/boink -name '*.boink' -not -type d -not -path '*/.boink/*' | sort | grep -vxF -f <(printf '%s\n' "${reject[@]}"))
 n=${#files[@]}
 out=$(cd "$root" && timeout 300 "$ts" parse --quiet --json-summary "${lib[@]}" "${files[@]}" 2>&1)
 code=$?

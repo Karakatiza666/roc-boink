@@ -7,6 +7,7 @@
 (key_start "{#" @open "}" @close)
 (snippet_start "{#" @open "}" @close)
 (match_start "{#" @open "}" @close)
+(render_start "{#" @open "}" @close)
 (else_tag "{:" @open "}" @close)
 (case_tag "{:" @open "}" @close)
 (block_end "{/" @open "}" @close)

@@ -33,5 +33,9 @@
 <!--      ^ keyword -->
 <!--                  ^ keyword -->
 <!--                                 ^ keyword -->
+        {#render header()}{/render}
+<!--    ^ punctuation.special -->
+<!--      ^ keyword -->
+<!--                        ^ keyword -->
         <!-- a comment -->
 <!--         ^ comment -->
