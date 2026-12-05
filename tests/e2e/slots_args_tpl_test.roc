@@ -3,6 +3,9 @@
 # runs an each over `item.tags`. Two renders its slot `cell` at each depths 0 and 2. Fw
 # forwards the app's children into its row content, which Items renders in its each. The
 # Case renders its slots `head` and `row` in a `{:case}`, `row` in an each there. The
+# Lab gives its slot a prop. A hole that reads a slot argument reads the state path of its
+# use and what the props of the use read (C4c): the counts show that a write of another
+# path does not call it. `cap` writes the items from the component, in the app and in Fw.
 # render law and the read-set promise hold after every step.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -18,20 +21,28 @@ main! = |_args| {
 	expect_eq!(page, all_text(".ch, .cv"), "o:0,ko0,lo0", MountCase)?
 	law!(page, LawMount)?
 	page.find(".inc").click!()?
-	expect_eq!(page, counts, "29|3", Inc)?
+	expect_eq!(page, counts, "14|0", Inc)?
 	law!(page, Inc)?
-	expect_eq!(page, all_text(".out, .t, .x, .f"), "1,x1,y1,z1,H:1,c1:1,c2:1,c3:1,1,1", IncText)?
+	expect_eq!(page, all_text(".out, .t, .x, .f, .lq"), "1,x1,y1,z1,H:1,c1:1,c2:1,c3:1,1,1,1", IncText)?
 	page.find(".up >> nth=1").click!()?
-	expect_eq!(page, counts, "29|3", Up)?
+	expect_eq!(page, counts, "14|0", Up)?
 	law!(page, Up)?
 	page.find(".tag").click!()?
-	expect_eq!(page, counts, "19|6", Tag)?
+	expect_eq!(page, counts, "10|6", Tag)?
 	law!(page, Tag)?
 	expect_eq!(page, all_text(".row"), "ax11y11w11up,bz11up,p11,q11", TagText)?
 	page.find(".ren").click!()?
-	expect_eq!(page, counts, "18|6", Ren)?
+	expect_eq!(page, counts, "9|6", Ren)?
 	law!(page, Ren)?
 	expect_eq!(page, all_text(".nm"), "a,B", RenText)?
+	page.find(".cap >> nth=0").click!()?
+	expect_eq!(page, counts, "9|6", Cap)?
+	law!(page, Cap)?
+	expect_eq!(page, all_text(".nm, .fw"), "a!,B!,p,q", CapText)?
+	page.find(".cap >> nth=1").click!()?
+	expect_eq!(page, counts, "3|2", CapFw)?
+	law!(page, CapFw)?
+	expect_eq!(page, all_text(".nm, .fw"), "a!,B!,p!,q!", CapFwText)?
 	page.find(".flip").click!()?
 	law!(page, Shut)?
 	expect_eq!(page, all_text(".shut, .ch, .cv"), "shut", ShutText)?

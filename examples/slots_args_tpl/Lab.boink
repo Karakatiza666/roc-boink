@@ -1,0 +1,8 @@
+<script lang="roc" component>
+# A slot argument from a prop (JF7 C4c): a hole that reads it reads what the prop reads.
+Model : {}
+
+Props : { label : U64 }
+</script>
+
+<p class="lab">{@render cell(label)}</p>

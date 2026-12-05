@@ -76,7 +76,7 @@ boink_texts = |boink_i, boink_cn, boink_m, boink_env, boink_d|
 			item = (boink_cn.a0.p0)(boink_m, boink_env, boink_d)
 			boink_str(item.name)
 		}
-		# Page.boink:10:69 {#each} outer reads: n, all
+		# Page.boink:10:69 {#each} outer reads: n, it
 		2 => ""
 		# Page.boink:10:109 text
 		3 => {
@@ -185,14 +185,14 @@ boink_spec_1 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "b", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "nm", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "", i: 1, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 1, j: 0 },
 	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
-	{ c: 9, n: 1, a: "", b: "", i: 0, j: 2 },
+	{ c: 9, n: 1, a: "", b: "2 3", i: 0, j: 2 },
 	{ c: 1, n: 2, a: "i", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "t", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "", i: 3, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 3, j: 0 },
 	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
@@ -210,7 +210,7 @@ boink_spec_2 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 3, a: "u", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "x", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "", i: 4, j: 0 },
+	{ c: 3, n: 0, a: "", b: "4", i: 4, j: 0 },
 	{ c: 2, n: 0, a: ":", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
 ]

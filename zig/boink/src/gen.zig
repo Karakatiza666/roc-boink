@@ -725,7 +725,8 @@ const BindKind = union(enum) {
     /// the part's tables, whose functions take it (`boink_v{id}`).
     part: u32,
     /// A slot argument in the content of a use (C4): its number in `Gen.args`. Read-only; the
-    /// content's functions read it from `boink_cn`, and a hole that reads it reads all.
+    /// content's functions read it from `boink_cn`, and a hole that reads it reads what its use
+    /// reads (`argBits`).
     arg: u32,
     /// The start of a snippet body: names below it are not visible (lexical scope).
     barrier,
@@ -840,6 +841,10 @@ const CnFrame = struct { top: u32, arg: ?u32 };
 
 /// A slot argument (C4): content `c` (`boink_cn.a<c>`), parameter `pos` (`.p<pos>`).
 const SlotArg = struct { c: u32, pos: u32 };
+
+/// What a use reads (C4c): its state place and the bindings of its props. The arguments of
+/// its slots are made from these alone.
+const UseReads = struct { state: ?Place = null, props: []const []const Gen.Bound = &.{} };
 const n_tables = 6;
 
 const Arm = struct {
@@ -1211,6 +1216,8 @@ pub const Gen = struct {
     cn_stack: std.ArrayList(CnFrame) = .empty,
     /// The snippets of contents with arguments, in order: their place is `a<n>` in `boink_cn`.
     arg_snips: std.ArrayList(*const parse.Snippet) = .empty,
+    /// The reads of the use of each of them (C4c): the read set of its arguments.
+    arg_uses: std.ArrayList(UseReads) = .empty,
     /// The slot arguments (`BindKind.arg`).
     args: std.ArrayList(SlotArg) = .empty,
     /// Emitting the view of dynamic content: `boink_cn` is a parameter there (C4).
@@ -1663,18 +1670,37 @@ pub const Gen = struct {
     }
 
     /// The read set of slot argument `k`, in two forms: the bits of a hole (`boundBits`) and
-    /// the watch of the eaches around it (`watchBound`). An argument changes with the
-    /// component's state, so a hole that reads one reads all of its scope, and the eaches
-    /// watch all (C4, JD1 5.2). Only these two functions state the read set: a place in an
-    /// argument comes here too (`placeBits`, `watchRead`).
-    fn argBits(g: *const Gen, k: u32) u64 {
-        _ = g.args.items[k];
-        return ALL_FIELDS;
+    /// the watch of the eaches around it (`watchBound`). The component makes an argument
+    /// from its state and its props, so the read set is the state place of the use and the
+    /// paths that its props read (C4c, `UseReads`). Only these two functions state the read
+    /// set: a place in an argument comes here too (`placeBits`, `watchRead`).
+    fn argBits(g: *Gen, k: u32) E!u64 {
+        const use = g.arg_uses.items[g.args.items[k].c];
+        var m: u64 = if (use.state) |p| try g.placeBits(p) else 0;
+        for (use.props) |bs| m |= try g.boundBits(bs);
+        return m;
     }
 
     fn argWatch(g: *Gen, k: u32, pos: u32) E!void {
-        _ = g.args.items[k];
-        try g.watchRead(null, pos);
+        const use = g.arg_uses.items[g.args.items[k].c];
+        if (use.state) |p| try g.watchRead(p, pos);
+        for (use.props) |bs| try g.watchBound(bs, pos);
+    }
+
+    /// The reads of the use `el`, for its content (`analyse`). A `state` that is not a
+    /// place gives its error after the content, in `analyseComponent`.
+    fn useReads(g: *Gen, el: *const parse.Element) E!UseReads {
+        var use: UseReads = .{};
+        var props: std.ArrayList([]const Bound) = .empty;
+        for (el.attrs) |at| {
+            if (g.attrKind(at) != .plain or at.value != .expr) continue;
+            const e = at.value.expr;
+            if (std.mem.eql(u8, at.name.text(g.src), "state")) {
+                if (try g.asPath(g.src, e.toks)) |pp| use.state = try g.place(pp.root, pp.path);
+            } else try props.append(g.a, try g.bindings(&.{g.exprCode(e)}, null));
+        }
+        use.props = props.items;
+        return use;
     }
 
     /// The read of slot argument `k` in content: a function of the model, the env and the
@@ -3536,13 +3562,14 @@ pub const Gen = struct {
             };
             // The content is in the scope of this template, at the use.
             const slots = try g.slotsOf(tag);
+            const use = try g.useReads(el);
             {
-                const cs = try g.enterContent(slots, scopem.default_slot, null);
+                const cs = try g.enterContent(slots, scopem.default_slot, null, use);
                 try g.analyse(el.kids);
                 g.exitContent(cs);
             }
             for (el.kids) |*k| if (k.* == .snippet) {
-                const cs = try g.enterContent(slots, k.snippet.name.text(g.src), &k.snippet);
+                const cs = try g.enterContent(slots, k.snippet.name.text(g.src), &k.snippet, use);
                 try g.analyse(k.snippet.body);
                 g.exitContent(cs);
             };
@@ -3625,6 +3652,7 @@ pub const Gen = struct {
         // around it, and what its props read (its holes may show them).
         var reads: u64 = (if (p) |pl| try g.placeBits(pl) else 0) | (try g.enclosingBits(&.{}));
         var first = true;
+        var prop_bs: std.ArrayList([]const Bound) = .empty;
         for (el.attrs) |at| {
             const name = at.name.text(g.src);
             if (std.mem.eql(u8, name, "state")) continue;
@@ -3638,6 +3666,7 @@ pub const Gen = struct {
                     const c = g.exprCode(e);
                     const pbs = try g.bindings(&.{c}, null);
                     reads |= try g.boundBits(pbs);
+                    try prop_bs.append(g.a, pbs);
                     const lines = try g.prelude(pbs, "boink_m");
                     const k = @backingInt(Table.helper);
                     const used_m = lines.len > 0;
@@ -3666,7 +3695,7 @@ pub const Gen = struct {
         var ops: Buf = .{};
         try ops.f(g.a, "{s}.ops{s}", .{ tag, ccall.text.items[tag.len + ".view".len ..] });
         ops.text.items.len -= 1;
-        const give = try g.lowerContent(el, tag);
+        const give = try g.lowerContent(el, tag, .{ .state = p, .props = prop_bs.items });
         if (give == null) try ops.s(g.a, ", boink_cx, boink_st, boink_settle!)") else ccall.text.items.len -= 1;
         const cdeps: u64 = if (g.component or p == null) ALL_FIELDS else reads;
         try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps });
@@ -3751,7 +3780,7 @@ pub const Gen = struct {
     /// Enter the content of a use for slot `name` (C4): a frame when the slot is dynamic
     /// (`scope.Slot.dynamic`, or its snippet takes arguments), and the snippet's parameters
     /// in scope as slot arguments.
-    fn enterContent(g: *Gen, slots: ?[]const scopem.Slot, name: []const u8, snip: ?*const parse.Snippet) E!ContentState {
+    fn enterContent(g: *Gen, slots: ?[]const scopem.Slot, name: []const u8, snip: ?*const parse.Snippet, use: UseReads) E!ContentState {
         const len0 = g.scope.items.len;
         var dyn = false;
         if (slots) |ss| for (ss) |sl| if (std.mem.eql(u8, sl.name, name)) {
@@ -3767,8 +3796,10 @@ pub const Gen = struct {
         }
         const c: u32 = @intCast(std.mem.indexOfScalar(*const parse.Snippet, g.arg_snips.items, sn) orelse blk: {
             try g.arg_snips.append(g.a, sn);
+            try g.arg_uses.append(g.a, use);
             break :blk g.arg_snips.items.len - 1;
         });
+        g.arg_uses.items[c] = use;
         try g.pushCn(c);
         for (sn.params, 0..) |pm, pos| {
             const pname = pm.text(g.src);
@@ -3797,7 +3828,7 @@ pub const Gen = struct {
     /// The content of a use for each slot of the component (JF7), in the order of its slot
     /// table; null when the component renders no slot. Without the component's source (the
     /// language server) the slots are those the use gives.
-    fn lowerContent(g: *Gen, el: *const parse.Element, tag: []const u8) E!?[]const Give {
+    fn lowerContent(g: *Gen, el: *const parse.Element, tag: []const u8, use: UseReads) E!?[]const Give {
         var names: std.ArrayList([]const u8) = .empty;
         if (g.opts.comps) |cs| {
             if (cs.read(cs.ctx, tag)) |text| if (try scopem.componentSlots(g.a, text)) |slots| for (slots) |sl| try names.append(g.a, sl.name);
@@ -3825,7 +3856,7 @@ pub const Gen = struct {
             var nargs: u32 = 0;
             for (el.kids) |*k| if (k.* == .snippet and std.mem.eql(u8, k.snippet.name.text(g.src), name)) {
                 g.content_top = true;
-                const cs = try g.enterContent(slots, name, &k.snippet);
+                const cs = try g.enterContent(slots, name, &k.snippet, use);
                 if (cs.framed) {
                     dyn = true;
                     arg = g.cn_stack.items[g.cn_stack.items.len - 1].arg;
@@ -3836,7 +3867,7 @@ pub const Gen = struct {
             };
             if (roots == null and std.mem.eql(u8, name, scopem.default_slot) and hasContent(g.src, el)) {
                 g.content_top = true;
-                const cs = try g.enterContent(slots, name, null);
+                const cs = try g.enterContent(slots, name, null, use);
                 const loose = try g.lower(el.kids, false);
                 g.exitContent(cs);
                 if (loose.len > 0) roots = loose;
@@ -4977,7 +5008,7 @@ pub const Gen = struct {
     fn placeBits(g: *Gen, p: Place) E!u64 {
         // A part value is constant in its part (AW6.4): no write changes it.
         if (g.placePart(p) != null) return 0;
-        if (g.argOf(p)) |k| return g.argBits(k);
+        if (g.argOf(p)) |k| return try g.argBits(k);
         return if (try g.placePath(p)) |path| g.pathBit(path) else ALL_FIELDS;
     }
 
@@ -5056,7 +5087,7 @@ pub const Gen = struct {
                 // A constant's own reads are in the list, or in its `own` (`addBound`).
                 // A part's value is constant in its table (AW3).
                 .event, .ctx, .part, .barrier => 0,
-                .arg => |k| g.argBits(k),
+                .arg => |k| try g.argBits(k),
             };
         }
         return m;

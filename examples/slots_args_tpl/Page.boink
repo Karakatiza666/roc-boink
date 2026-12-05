@@ -4,6 +4,7 @@ import Items
 import Two
 import Fw
 import Case
+import Lab
 Model : { n : U64, it : Items.Model, two : Two.Model, fw : Fw.Model, cs : Case.Model }
 </script>
 
@@ -24,6 +25,7 @@ init! = |_flags, _ctx| {
 	<Two state={two}>{#snippet cell(x)}<u class="x">{x}:{n}</u>{/snippet}</Two>
 	<Fw state={fw}><s class="f">{n}</s></Fw>
 	<Case state={cs}>{#snippet head(t)}<b class="ch">{t}:{n}</b>{/snippet}{#snippet row(r, t)}<i class="cv">{r.v}{t}{n}</i>{/snippet}</Case>
+	<Lab label={n}>{#snippet cell(x)}<q class="lq">{x}</q>{/snippet}</Lab>
 	<button class="tag" onclick={|_| it.items = it.items.map(|r| if r.id == 1 { ..r, tags: r.tags.append("w") } else r)}>tag</button>
 	<button class="ren" onclick={|_| it.items = it.items.map(|r| if r.id == 2 { ..r, name: "B" } else r)}>ren</button>
 </main>
