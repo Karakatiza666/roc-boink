@@ -47,6 +47,11 @@ pub const Binding = struct {
     /// For an item, index or `selected`: its `{#each}` (the language server types the
     /// item from the source path).
     each: ?*const parse.Each = null,
+    /// For a payload: its `{#match}`, and the tag and argument index when the name is a
+    /// whole argument of the top-level tag (`Loaded(t, n)`); the language server types it.
+    match: ?*const parse.Match = null,
+    tag: []const u8 = "",
+    arg: u32 = 0,
 };
 
 pub const At = struct {
@@ -57,6 +62,33 @@ pub const At = struct {
     /// In the body of an `{#each ... select=}`.
     in_select: bool,
 };
+
+/// The tag and argument index of the name at `start` when the pattern is `Tag(.., name, ..)`
+/// (or `Tag(..) as x`) with the name as a whole argument; else tag "".
+fn directArg(src: []const u8, toks: []const lex.Tok, start: u32) struct { tag: []const u8 = "", arg: u32 = 0 } {
+    if (toks.len < 3 or toks[0].kind != .upper or toks[1].kind != .lparen) return .{};
+    // The pattern may end in `as name`.
+    const close = lex.matching(toks, 1) orelse return .{};
+    const as_name = close + 3 == toks.len and std.mem.eql(u8, src[toks[close + 1].start..toks[close + 1].end], "as");
+    if (close + 1 != toks.len and !as_name) return .{};
+    var d: usize = 0;
+    var arg: u32 = 0;
+    for (toks[2..close], 2..) |t, k| switch (t.kind) {
+        .lparen, .lbrack, .lbrace => d += 1,
+        .rparen, .rbrack, .rbrace => d -|= 1,
+        .comma => if (d == 0) {
+            arg += 1;
+        },
+        else => if (d == 0 and t.start == start) {
+            const before = toks[k - 1].kind;
+            const after = toks[k + 1].kind;
+            if ((before == .lparen or before == .comma) and (after == .rparen or after == .comma))
+                return .{ .tag = src[toks[0].start..toks[0].end], .arg = arg };
+            return .{};
+        },
+    };
+    return .{};
+}
 
 /// The template names in scope at byte `off` of `src`, whose parse is `nodes`.
 pub fn scopeAt(a: Allocator, src: []const u8, nodes: []const parse.Node, off: u32) Allocator.Error!At {
@@ -152,15 +184,17 @@ const Walk = struct {
                     try w.push(.{ .name = nm.text(w.src), .kind = .value, .at = nm.start, .detail = if (x.then_ != null and x.then_.?.at == pt.at) "the value of the task (`{:then}`)" else "the error of the task (`{:catch}`)" });
                 try w.walk(pt.body, end);
             },
-            .match_ => |x| {
+            .match_ => |*x| {
                 // A case's names are in its guard and its body (JF5); `e` sees none.
                 var pick: ?parse.Case = null;
                 for (x.cases) |cs| if (cs.at <= off) {
                     pick = cs;
                 };
                 const cs = pick orelse return;
-                if (off > cs.pat.span.end) for (try lex.patternBinders(w.a, w.src, cs.pat.toks)) |u|
-                    try w.push(.{ .name = u.name, .kind = .payload, .at = u.start, .detail = cs.pat.span.text(w.src) });
+                if (off > cs.pat.span.end) for (try lex.patternBinders(w.a, w.src, cs.pat.toks)) |u| {
+                    const d = directArg(w.src, cs.pat.toks, u.start);
+                    try w.push(.{ .name = u.name, .kind = .payload, .at = u.start, .detail = cs.pat.span.text(w.src), .match = x, .tag = d.tag, .arg = d.arg });
+                };
                 try w.walk(cs.body, end);
             },
             .snippet => |x| {
@@ -829,6 +863,11 @@ test "scopeAt: the payload names of a `{:case}` in its guard and body only (JF5)
     try std.testing.expectEqualStrings("", try at.names(a, src, file, "q}", 0));
     try std.testing.expectEqualStrings("title id count l", try at.names(a, src, file, "{title}", 1));
     try std.testing.expectEqualStrings("e", try at.names(a, src, file, "e != ", 0));
+    // The tag and argument of a whole argument only (the language server's hover types it).
+    const r = try scopeAt(a, src, file.nodes, @intCast(std.mem.indexOf(u8, src, "{title}").? + 1));
+    try std.testing.expectEqualStrings("Loaded", r.names[0].tag);
+    try std.testing.expectEqual(@as(u32, 0), r.names[0].arg);
+    try std.testing.expectEqualStrings("", r.names[1].tag);
     try std.testing.expectEqualStrings("e", try at.names(a, src, file, "{e}", 1));
     try std.testing.expectEqualStrings("", try at.names(a, src, file, "{n}", 1));
 }

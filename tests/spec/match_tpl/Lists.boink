@@ -1,0 +1,46 @@
+<script lang="roc">
+import core.Ctx
+
+# The web twin of tests/spec/specs/match.scm (JF5): `{#match}` with a case change, payload
+# writes and an `{#each}` over a payload. The DVUI and macOS twins are
+# tests/boink/target_dvui_match and tests/boink/target_macos_match.
+Row : { id : U64, label : Str, done : Bool }
+
+State : [Loading, Loaded(Str, List(Row)), Failed(Str)]
+
+Model : { st : State, note : Str, next : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { st: Loading, note: "", next: 4 }
+</script>
+
+<main>
+	<p>{note}</p>
+	<button onclick={|_| st = Loaded("Tasks", [{ id: 1, label: "a", done: Bool.False }, { id: 2, label: "b", done: Bool.False }, { id: 3, label: "c", done: Bool.False }])}>load</button>
+	{#match st}
+		{:case Loading}
+			<p>loading</p>
+		{:case Loaded(title, rows)}
+			<section>
+				<p>{title}</p>
+				<button onclick={|_| {
+					rows = rows.append({ id: next, label: "n${next.to_str()}", done: Bool.False })
+					next = next + 1
+				}}>add</button>
+				<button onclick={|_| {
+					st = Failed("gave up")
+					note = title
+				}}>fail</button>
+				{#each rows as row (row.id)}
+					<div>
+						<span>{row.label}</span>
+						<button onclick={|_| drop(row)}>x</button>
+					</div>
+				{/each}
+			</section>
+		{:case Failed(msg)}
+			<p>{msg}</p>
+	{/match}
+</main>

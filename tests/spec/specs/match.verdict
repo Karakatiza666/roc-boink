@@ -1,0 +1,16 @@
+test "match: a case change, payload writes and items"
+ok 1 expect-count text "loading" 1
+ok 2 expect-count role button "x" 0
+ok 3 click role button "load"
+ok 4 expect-count text "Tasks" 1
+ok 5 expect-count role button "x" 3
+ok 6 click role button "x" @0
+ok 7 expect-count role button "x" 2
+ok 8 click role button "add"
+ok 9 expect-count role button "x" 3
+ok 10 click role button "fail"
+ok 11 expect-count text "gave up" 1
+ok 12 expect-count text "Tasks" 1
+ok 13 expect-count role button "x" 0
+ok 14 expect-law
+passed 14 of 14

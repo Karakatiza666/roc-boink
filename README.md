@@ -306,6 +306,36 @@ An await block shows a pending part while a task runs, then the part for its res
 
 The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`). Examples: `examples/search_tpl` (template), `examples/settles.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](docs/BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](docs/BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](docs/BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](docs/BOINK_CONSOLIDATE.md) AW5, AW6.
 
+### Variants: `{#match}`
+
+A match block shows one case for each tag of a tag union. In a `.boink` template, write the value after `{#match`, and each case after `{:case}`. The pattern is a Roc pattern (from `examples/match_tpl`):
+
+```
+{#match st}
+	{:case Loading}
+		<p>loading</p>
+	{:case Loaded(title, rows)}
+		<h1>{title}</h1>
+		<input bind:value={title} />
+		{#each rows as row (row.id)}
+			<li><input type="checkbox" bind:checked={row.done} />{row.label}</li>
+		{/each}
+	{:case Failed(msg)}
+		<p>{msg}</p>
+{/match}
+```
+
+| Part | Rule |
+|---|---|
+| The cases | `{:case P}` or `{:case P if c}`. `P` is a Roc pattern: a tag with its arguments, `_`, or `A \| B`. The first case that matches shows. The match must cover every tag: Roc reports a missing tag (`non exhaustive match`) at the `{#match}`, and a case that can never match (`redundant pattern`, a warning) at its `{:case}` |
+| The payload names | A name in a pattern is in scope in the guard and the body of its case. A hole reads it. When the case changes, the host mounts the new case. A write that keeps the case mounts nothing: a payload write (`title = ...` in the case) calls only the holes that read that payload |
+| Writes | A name bound directly as a tag argument of a match on a model path (`title` and `rows` in `{:case Loaded(title, rows)}`) is writable: a handler, `bind:` and the items of an `{#each}` over it write into the tag. Another name (in an or-pattern, an `as` name, a record or list pattern, a match on an expression) is read-only: a write is the error `MATCH WRITE` |
+| Items | An `{#each}` over a payload keeps its keys. A write to one item calls the holes of that item only, and no key hole |
+| `ctx` | Not in an item of an `{#each}` over a payload (`MATCH EACH`). Use `ctx` outside that `{#each}` |
+| Errors | `MATCH` (no value, content before the first `{:case}`, a part other than `{:case}`, a case with no pattern), `MATCH ELSE` (`{:else}` in a match: write `{:case _}`), `MATCH WRITE`, `MATCH EACH`, `NAME CLASH` (a payload name with the name of a field or of a template name) |
+
+The targets: html (web and Blitz), DVUI and macOS. Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 4.
+
 ## Precompiled hole tracking
 
 Precompiled hole tracking is the reactivity model of Boink. It replaces signals. A hole is a dynamic part of a template.

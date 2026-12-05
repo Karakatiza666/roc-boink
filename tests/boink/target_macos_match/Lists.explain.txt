@@ -1,0 +1,25 @@
+Lists.boink:12:18  hole  spacing  reads nothing
+Lists.boink:13:9  hole  text  reads note
+Lists.boink:14:23  handler  click, no list  writes st
+Lists.boink:15:2  hole  {#match}  reads st
+Lists.boink:19:21  hole  spacing  reads nothing
+Lists.boink:20:12  hole  text  reads st.Loaded.0
+Lists.boink:21:29  hole  text  reads st.Loaded.0
+Lists.boink:21:29  handler  bind:value (input), full  writes st.Loaded.0
+Lists.boink:22:26  handler  click, full  writes st.Loaded.1 next
+Lists.boink:22:26  rest  writes nothing
+Lists.boink:23:6  write  rows = rows.append({ id: next, label: "n${ne ...  writes st.Loaded.1
+Lists.boink:23:6  arm 0  writes st.Loaded.1 next
+Lists.boink:24:6  write  next = next + 1  writes next
+Lists.boink:26:26  handler  click, no list  writes note st
+Lists.boink:26:26  rest  writes nothing
+Lists.boink:27:6  write  st = Failed("gave up")  writes st
+Lists.boink:27:6  arm 0  writes note st
+Lists.boink:28:6  write  note = title  writes note
+Lists.boink:30:5  keys  {#each rows as row (row.id)}  reads st.Loaded.1
+Lists.boink:31:23  hole  spacing  reads nothing
+Lists.boink:32:24  hole  title  reads st.Loaded.1.label
+Lists.boink:32:49  hole  bind:checked  reads st.Loaded.1.done
+Lists.boink:32:49  handler  bind:checked (change), item  writes st.Loaded.1[].done
+Lists.boink:33:28  handler  click, item, drop self  writes st.Loaded.1
+Lists.boink:38:11  hole  text  reads st.Failed.0

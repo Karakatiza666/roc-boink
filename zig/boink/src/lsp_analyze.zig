@@ -1350,6 +1350,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
                     if (b.kind == .constant or b.kind == .key) try md.print(a, "```roc\n{s} = {s}\n```\n", .{ word, b.detail });
                     if (b.kind == .selected) try md.print(a, "```roc\n{s} : Bool\n```\nthis item's key is the selected one\n", .{word});
                     if (b.kind == .value) try md.print(a, "`{s}`: {s}, constant in its part\n", .{ word, b.detail });
+                    if (b.kind == .payload) try md.appendSlice(a, try payloadHover(a, &scope, word, b));
                 } else for (an.self.names) |n| if (std.mem.eql(u8, n.text(an.self.src), word)) {
                     const ann = annotation(an.self.src, n);
                     if (ann.len > 0) try md.print(a, "```roc\n{s}\n```\n", .{ann});
@@ -1380,6 +1381,18 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     }
     if (md.items.len == 0) return null;
     return .{ .contents = .{ .value = md.items }, .range = range };
+}
+
+/// A `{:case}` payload: its type when it is a whole argument of the top-level tag and the
+/// union of the `{#match}` value is known; else its pattern.
+fn payloadHover(a: Allocator, scope: *Scope, word: []const u8, b: scopem.Binding) Allocator.Error![]const u8 {
+    const k = for (scope.at.names, 0..) |n, i| {
+        if (n.at == b.at) break i;
+    } else scope.at.names.len;
+    if (b.match) |m| if (b.tag.len > 0) if (leadingPath(a, m.e.span.text(scope.tree.src))) |path|
+        if (scope.typeOfPathIn(path, k)) |t| if (scope.an.walk().tagArg(t, b.tag, b.arg)) |ty|
+            return std.fmt.allocPrint(a, "```roc\n{s} : {s}\n```\nargument {d} of `{s}`, in `{{:case {s}}}`\n", .{ word, ty.text, b.arg + 1, b.tag, b.detail });
+    return std.fmt.allocPrint(a, "`{s}`: a payload of `{{:case {s}}}`\n", .{ word, b.detail });
 }
 
 /// `pos` is in the header of an `{#each}`, at the depth of its own braces: the last `{#`
@@ -2083,4 +2096,22 @@ test "lsp_analyze: `window=` of a windowed each (LW3): the schema's doc, the win
             return error.TestUnexpectedResult;
         };
     try testing.expect(std.mem.indexOf(u8, dpath.contents.value, "writes `win`") == null);
+}
+
+test "lsp_analyze: the hover of a `{:case}` payload (JF5): its type from the union, else its pattern" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nState : [Loading(Str), Loaded(Str, U64), Failed(Str), Idle]\nModel : { quote : State }\n</script>\n<div>{#match quote}{:case Loaded(title, words)}<p>{words.to_str()}</p>{:case Failed(e) | Loading(e)}<i>{e}</i>{:case Idle}<b>idle</b>{/match}</div>\n";
+    const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/M.boink", .text = src, .position = pointAfter(src, "{word") })).?;
+    if (std.mem.indexOf(u8, h.contents.value, "words : U64") == null) {
+        std.debug.print("hover lacks the type: {s}\n", .{h.contents.value});
+        return error.TestUnexpectedResult;
+    }
+    // An or-pattern: no one tag, so the hover gives the pattern.
+    const o = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/M.boink", .text = src, .position = pointAfter(src, "<i>{") })).?;
+    if (std.mem.indexOf(u8, o.contents.value, "a payload of `{:case Failed(e) | Loading(e)}`") == null) {
+        std.debug.print("hover lacks the pattern: {s}\n", .{o.contents.value});
+        return error.TestUnexpectedResult;
+    }
 }

@@ -29,5 +29,9 @@
 <!--                        ^ keyword -->
         {/each}
 <!--      ^ keyword -->
+        {#match st}{:case Loaded(t) if t != ""}{/match}
+<!--      ^ keyword -->
+<!--                  ^ keyword -->
+<!--                                 ^ keyword -->
         <!-- a comment -->
 <!--         ^ comment -->

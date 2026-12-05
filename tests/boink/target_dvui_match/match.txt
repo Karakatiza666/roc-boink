@@ -1,0 +1,43 @@
+# JF5 scripted run (zig build dvui-tpl): `{#match}` in the view lowering. The payload holes
+# read the label of their tag argument (`st.Loaded.1`), so an item write calls the item's
+# hole and the match key only; the render law holds after every step.
+sim
+expect count #loading 1
+expect law
+# A case change: the match key, and the new branch mounts with its payload.
+click #load
+expect calls 13
+expect text #title "Tasks"
+expect count row.row 3
+expect law
+# An item write (st.Loaded.1[].done): the checkbox hole, the label hole that reads `done`,
+# and the match key (it reads `st`); not the keys hole (the stored mark).
+toggle "row.row checkbox" @1
+expect calls 3
+expect checked "row.row checkbox" true @1
+expect law
+# A drop self: the keys hole and the match key.
+click "row.row button.drop" @0
+expect calls 2
+expect count row.row 2
+expect law
+# A handler write of a payload name: the list grows. A payload list has no edit reports,
+# so the write refreshes the list: the keys hole, the match key, the 3 holes of each of the
+# 2 old rows and of the new row.
+click #add
+expect calls 11
+expect count row.row 3
+expect law
+# `bind:value` of a payload name: the title label, the input's value and the match key.
+type #title-in "New"
+expect calls 3
+expect text #title "New"
+expect law
+# A case change in an act, then a read of `title`: the value at the act start. The match
+# key, the note and the error label of the new branch.
+click #fail
+expect calls 3
+expect text #error "gave up"
+expect text #note "New"
+expect count #loaded 0
+expect law

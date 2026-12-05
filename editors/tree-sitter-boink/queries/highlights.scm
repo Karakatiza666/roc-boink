@@ -39,12 +39,14 @@
 (then_tag "}" @punctuation.special)
 (catch_tag "}" @punctuation.special)
 (snippet_start "}" @punctuation.special)
+(match_start "}" @punctuation.special)
+(case_tag "}" @punctuation.special)
 (block_end "}" @punctuation.special)
 (const_tag "}" @punctuation.special)
 (render_tag "}" @punctuation.special)
 (html_tag "}" @punctuation.special)
 
-["if" "else" "each" "as" "key" "await" "then" "catch" "snippet" "select" "window" "const" "render" "at" "html"] @keyword
+["if" "else" "each" "as" "key" "await" "then" "catch" "snippet" "match" "case" "select" "window" "const" "render" "at" "html"] @keyword
 (block_name) @keyword
 
 ; Names a template binds

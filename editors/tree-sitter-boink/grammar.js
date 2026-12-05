@@ -13,6 +13,7 @@
  *   {#each rows as row (row.id) window={win}} (options in any order; that each is there
  *                                              at most once is boink's check, EACH)
  *   {#key e as k} {/key}   {#snippet name(a, b)} {/snippet}
+ *   {#match e} {:case Tag(a, b) if c} {:case A | B} {/match}
  *   {#await t key={k}} {:then v} {:catch e} {/await}   {#await t then v} {/await}
  *   {@const x = e}   {@render name(x)}   {@render Mod.view at path}   {@html e}
  *   <Counter state={total} label="Total" />   a component
@@ -60,6 +61,8 @@ module.exports = grammar({
       $.then_tag,
       $.catch_tag,
       $.snippet_start,
+      $.match_start,
+      $.case_tag,
       $.block_end,
       $.const_tag,
       $.render_tag,
@@ -165,6 +168,15 @@ module.exports = grammar({
       '(',
       optional(seq(field('parameter', $._binder), repeat(seq(',', field('parameter', $._binder))), optional(','))),
       ')',
+      '}',
+    ),
+    // `{#match e}`, then `{:case P}` or `{:case P if c}`: P is a Roc pattern (a tag with
+    // its arguments, `_`, or `A | B`), kept as a Roc token stream like an expression.
+    match_start: $ => seq('{#', token.immediate('match'), field('value', $.expression), '}'),
+    case_tag: $ => seq(
+      '{:', token.immediate('case'),
+      field('pattern', $.expression),
+      optional(seq('if', field('guard', $.expression))),
       '}',
     ),
     block_end: $ => seq('{/', field('name', alias(token.immediate(/[a-z]+/), $.block_name)), '}'),

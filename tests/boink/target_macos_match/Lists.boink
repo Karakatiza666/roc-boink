@@ -1,0 +1,40 @@
+<script lang="roc">
+# JF5: `{#match}` on the macOS schema (the op list): a case change, payload writes (a
+# handler, `bind:value`), an `{#each}` over a payload with `bind:checked` and `drop`, and a
+# read after a case change in the same act.
+Row : { id : U64, label : Str, done : Bool }
+
+State : [Loading, Loaded(Str, List(Row)), Failed(Str)]
+
+Model : { st : State, note : Str, next : U64 }
+</script>
+
+<vstack spacing={4}>
+	<text>{note}</text>
+	<button onclick={|_| st = Loaded("Tasks", [{ id: 1, label: "a", done: Bool.False }, { id: 2, label: "b", done: Bool.False }, { id: 3, label: "c", done: Bool.False }])}>load</button>
+	{#match st}
+		{:case Loading}
+			<text>loading</text>
+		{:case Loaded(title, rows)}
+			<vstack spacing={4}>
+				<text>{title}</text>
+				<text-field bind:value={title} />
+				<button onclick={|_| {
+					rows = rows.append({ id: next, label: "n${next.to_str()}", done: Bool.False })
+					next = next + 1
+				}}>add</button>
+				<button onclick={|_| {
+					st = Failed("gave up")
+					note = title
+				}}>fail</button>
+				{#each rows as row (row.id)}
+					<hstack spacing={4}>
+						<checkbox title={row.label} bind:checked={row.done} />
+						<button onclick={|_| drop(row)}>x</button>
+					</hstack>
+				{/each}
+			</vstack>
+		{:case Failed(msg)}
+			<text>{msg}</text>
+	{/match}
+</vstack>

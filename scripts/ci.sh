@@ -140,7 +140,7 @@
 #                      author's command, in the window build)
 #   dvui-tpl           zig build dvui-tpl: the .boink examples (examples/dvui_tpl: counter,
 #                      todos, fade, window, search, rows, swap, cards, index) built with boink, and boink's DVUI target tests
-#                      (tests/boink/target_dvui*: form, typed, labels, loads, items, comps) built with roc, each
+#                      (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match) built with roc, each
 #                      script on the headless host (60 s each)
 #   dvui-test-window   zig build dvui-test-window -Ddvui (skipped without DISPLAY)
 #   dvui-release-smoke zig build dvui-release-smoke -Ddvui: the SDK archive (release

@@ -148,7 +148,7 @@ pub const Shape = union(enum) {
     list: TypeRef,
     /// `Str`, `Bool`, a number: no fields.
     scalar: []const u8,
-    leaf: struct { text: []const u8, why: Why },
+    leaf: struct { text: []const u8, why: Why, mod: ?*const Mod = null },
 };
 
 /// Where the walk gets module text.
@@ -226,7 +226,7 @@ pub const Walker = struct {
             return .{ .record = .{ .fields = out, .open = r.open } };
         }
         if (std.mem.startsWith(u8, ty, "List(") and ty[ty.len - 1] == ')') return .{ .list = .{ .text = ty[5 .. ty.len - 1], .mod = t.mod } };
-        if (ty[0] == '[') return leaf(ty, .tags);
+        if (ty[0] == '[') return .{ .leaf = .{ .text = ty, .why = .tags, .mod = t.mod } };
         if (ty[0] == '(') return leaf(ty, .tuple);
         if (!std.ascii.isUpper(ty[0])) return leaf(ty, .type_var);
         var name = ty;
@@ -263,12 +263,70 @@ pub const Walker = struct {
         };
     }
 
+    /// The type of argument `arg` of the tag `tag` in a tag union type, or null (the
+    /// language server's hover of a `{:case}` payload).
+    pub fn tagArg(w: *Walker, t: TypeRef, tag: []const u8, arg: u32) ?TypeRef {
+        const l = switch (w.shape(t)) {
+            .leaf => |l| l,
+            else => return null,
+        };
+        if (l.why != .tags) return null;
+        const close = closeOf(l.text, 0) orelse return null;
+        var it = TopSplit{ .text = l.text[1..close] };
+        while (it.next()) |item| {
+            const p = std.mem.indexOfScalar(u8, item, '(') orelse continue;
+            if (!std.mem.eql(u8, std.mem.trim(u8, item[0..p], " \t\r\n"), tag)) continue;
+            const end = closeOf(item, p) orelse return null;
+            var args = TopSplit{ .text = item[p + 1 .. end] };
+            var k: u32 = 0;
+            while (args.next()) |x| : (k += 1) if (k == arg) return .{ .text = x, .mod = l.mod.? };
+            return null;
+        }
+        return null;
+    }
+
     /// The type of the items of a `List(T)`, or null.
     pub fn itemType(w: *Walker, t: TypeRef) ?TypeRef {
         return switch (w.shape(t)) {
             .list => |x| x,
             else => null,
         };
+    }
+};
+
+/// The index of the bracket that closes the one at `open`.
+fn closeOf(text: []const u8, open: usize) ?usize {
+    var depth: usize = 0;
+    for (text[open..], open..) |c, k| switch (c) {
+        '(', '[', '{' => depth += 1,
+        ')', ']', '}' => {
+            depth -|= 1;
+            if (depth == 0) return k;
+        },
+        else => {},
+    };
+    return null;
+}
+
+/// The comma-separated parts of `text` at bracket depth 0, trimmed; empty parts skipped.
+const TopSplit = struct {
+    text: []const u8,
+    i: usize = 0,
+    fn next(s: *TopSplit) ?[]const u8 {
+        while (s.i < s.text.len) {
+            const start = s.i;
+            var depth: usize = 0;
+            while (s.i < s.text.len) : (s.i += 1) switch (s.text[s.i]) {
+                '(', '[', '{' => depth += 1,
+                ')', ']', '}' => depth -|= 1,
+                ',' => if (depth == 0) break,
+                else => {},
+            };
+            const part = std.mem.trim(u8, s.text[start..s.i], " \t\r\n");
+            if (s.i < s.text.len) s.i += 1;
+            if (part.len > 0) return part;
+        }
+        return null;
     }
 };
 

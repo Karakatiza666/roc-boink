@@ -106,6 +106,32 @@
     }
   },
   {
+    "type": "case_tag",
+    "named": true,
+    "fields": {
+      "guard": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      },
+      "pattern": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "catch_tag",
     "named": true,
     "fields": {
@@ -165,6 +191,10 @@
           "named": true
         },
         {
+          "type": "case_tag",
+          "named": true
+        },
+        {
           "type": "catch_tag",
           "named": true
         },
@@ -206,6 +236,10 @@
         },
         {
           "type": "key_start",
+          "named": true
+        },
+        {
+          "type": "match_start",
           "named": true
         },
         {
@@ -407,6 +441,22 @@
           }
         ]
       },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "match_start",
+    "named": true,
+    "fields": {
       "value": {
         "multiple": false,
         "required": true,
@@ -673,6 +723,10 @@
     "named": true
   },
   {
+    "type": "case",
+    "named": false
+  },
+  {
     "type": "catch",
     "named": false
   },
@@ -714,6 +768,10 @@
   },
   {
     "type": "key",
+    "named": false
+  },
+  {
+    "type": "match",
     "named": false
   },
   {

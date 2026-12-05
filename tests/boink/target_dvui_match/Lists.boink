@@ -1,0 +1,43 @@
+<script lang="roc">
+# JF5: `{#match}` in the view lowering (the DVUI schema): a case change, payload writes
+# (a handler, `bind:value`), an `{#each}` over a payload with `bind:checked` and `drop`,
+# and a read after a case change in the same act.
+Row : { id : U64, label : Str, done : Bool }
+
+State : [Loading, Loaded(Str, List(Row)), Failed(Str)]
+
+Model : { st : State, note : Str, next : U64 }
+</script>
+
+<window title="match">
+	<column gap="4">
+		<label id="note">{note}</label>
+		<button id="load" onclick={|_| st = Loaded("Tasks", [{ id: 1, label: "a", done: Bool.False }, { id: 2, label: "b", done: Bool.False }, { id: 3, label: "c", done: Bool.False }])}>load</button>
+		{#match st}
+			{:case Loading}
+				<label id="loading">loading</label>
+			{:case Loaded(title, rows)}
+				<column id="loaded">
+					<label id="title">{title}</label>
+					<text_input id="title-in" bind:value={title} />
+					<button id="add" onclick={|_| {
+						rows = rows.append({ id: next, label: "n${next.to_str()}", done: Bool.False })
+						next = next + 1
+					}}>add</button>
+					<button id="fail" onclick={|_| {
+						st = Failed("gave up")
+						note = title
+					}}>fail</button>
+					{#each rows as row (row.id)}
+						<row class="row">
+							<checkbox bind:checked={row.done} />
+							<label class="lab">{row.label}{if row.done "!" else ""}</label>
+							<button class="drop" onclick={|_| drop(row)}>x</button>
+						</row>
+					{/each}
+				</column>
+			{:case Failed(msg)}
+				<label id="error">{msg}</label>
+		{/match}
+	</column>
+</window>
