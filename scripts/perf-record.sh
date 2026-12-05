@@ -36,7 +36,8 @@
 # (PERF_MEM, default 16G, no swap; PERF_TIMEOUT seconds per build, default and at most 600),
 # one at a time. So do not run the script itself in one scope with a time limit: the whole
 # run takes longer than one job may. Work files: .tmp/perf/ (TMPDIR=.tmp/tmp). ROC: the compiler (default tools/roc/roc).
-# The other kinds of BOINK_BENCHMARKS (web, jfb, blitz, dvui) come with BM2 and BM5.
+# jfb (the js-framework-benchmark run, BOINK_BENCHMARKS 6) is scripts/jfb.sh. The other kinds
+# of BOINK_BENCHMARKS (web, blitz, dvui) come with BM2 and BM5.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
@@ -64,7 +65,8 @@ for a in "$@"; do
 done
 case $kind in
 sizes) ;;
-web | jfb | blitz | dvui) echo "perf-record.sh $kind: not made yet (docs/BOINK_BENCHMARKS.md 10, BM2 to BM5)" >&2; exit 2 ;;
+jfb) echo "perf-record.sh jfb: use scripts/jfb.sh (fetch, build, check, bench, table)" >&2; exit 2 ;;
+web | blitz | dvui) echo "perf-record.sh $kind: not made yet (docs/BOINK_BENCHMARKS.md 10, BM2 to BM5)" >&2; exit 2 ;;
 *) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 

@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# js-framework-benchmark (jfb, krausest/js-framework-benchmark) with the Boink entry
+# perf/jfb/boink-keyed (docs/BOINK_BENCHMARKS.md 6). The harness is not in the repo: `fetch`
+# puts it at the pinned commit into .tmp/jfb/src.
+#
+#   scripts/jfb.sh fetch            clone jfb at PIN (sparse: no framework but vanillajs), then
+#                                   `npm ci --ignore-scripts` in server/ and webdriver-ts/ and
+#                                   `tsc` in webdriver-ts/. Does nothing when the cache is at PIN
+#   scripts/jfb.sh browser          download the Chromium that the harness pins (its Playwright
+#                                   version; about 400 MB) into .tmp/jfb/browsers, for `bench`
+#   scripts/jfb.sh build            the entry's dist/: examples/jsbench_tpl as release wasm at
+#                                   --opt=speed (app.wasm) and the release runtime.js (comments
+#                                   stripped). Runs `zig build host boink` first
+#   scripts/jfb.sh check            the entry in the harness, headless: jfb's isKeyed (the row
+#                                   HTML, and keyed for run, remove and swap), then jfb's smoke
+#                                   run (--smoketest: each benchmark of SMOKE once, no result
+#                                   files; the memory benchmarks only with a full Chrome).
+#                                   Needs fetch and build
+#   scripts/jfb.sh ci               fetch, build, check on the headless shell of
+#                                   tools/ms-playwright: the ci step `jfb` (one capped job)
+#   scripts/jfb.sh bench ID...      the benchmarks whose id contains an ID (01_ to 09_ CPU;
+#                                   21_, 22_, 25_ memory; 40_ sizes) for each framework of
+#                                   JFB_FRAMEWORKS; result files stay in the cache
+#                                   (webdriver-ts/results). Refuses a dirty tree (--allow-dirty
+#                                   first to run all the same)
+#   scripts/jfb.sh table [--readme] the table of the result files in the cache (median total
+#                                   time, memory, sizes) on stdout and in
+#                                   perf/runs/<date>-jfb-<commit7>.tsv with the conditions;
+#                                   --readme also writes it into README.md between the
+#                                   `jfb-table` marks
+#
+# No subcommand caps itself: run each in a capped job (scripts/job.sh), `bench` one group at
+# a time so that each job stays under 600 s. For a run that goes into README.md, hold every
+# slot, so that no other job of this machine runs beside it:
+#   scripts/job.sh --slots heavy=4,medium=2 --timeout 600 -- scripts/jfb.sh bench 01_
+#
+# Environment: ROC (default tools/roc/roc); JFB_DIR (the cache, default .tmp/jfb/src);
+# JFB_CHROME (the browser; default the Chromium of `browser` when it is there, else the
+# headless shell of tools/ms-playwright, which scripts/fetch-tools.sh installs); JFB_FRAMEWORKS (default "keyed/boink keyed/vanillajs");
+# JFB_PORT (the harness server's port; default a free one from scripts/free-port.sh, never the
+# harness default 8080). The browser is always headless, and it does not get DISPLAY,
+# WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, XAUTHORITY or SSH_AUTH_SOCK.
+#
+# Two limits of the browsers:
+#   the headless shell   has no performance.measureUserAgentSpecificMemory, so the memory
+#                        benchmarks (21_, 22_, 25_) need a full Chrome (`browser`)
+#   a full Chrome        makes a socket under TMPDIR, and a socket path has 107 characters at
+#                        most: TMPDIR may have 62 (.tmp/tmp of a checkout whose path has 53)
+# The startup group (30_) is not run: its Lighthouse runner takes the fixed port 9999.
+# Exit 77: no browser (a skip for ci.sh).
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT" || exit 2
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XAUTHORITY SSH_AUTH_SOCK
+export TMPDIR=${TMPDIR:-$ROOT/.tmp/tmp}
+export npm_config_cache=${npm_config_cache:-$ROOT/.tmp/npm-cache}
+export NODE_COMPILE_CACHE=${NODE_COMPILE_CACHE:-$ROOT/.tmp/node-compile-cache}
+export LANG=en_US.UTF-8
+mkdir -p "$TMPDIR"
+
+PIN=0f4e78932bf85ed60b163b801bbdbd720fdda54f
+URL=https://github.com/krausest/js-framework-benchmark.git
+JFB=${JFB_DIR:-$ROOT/.tmp/jfb/src}
+ENTRY=$ROOT/perf/jfb/boink-keyed
+NAME=boink # frameworks/keyed/$NAME in the harness
+ROC=${ROC:-tools/roc/roc}
+case $ROC in /*) ;; *) ROC=$ROOT/$ROC ;; esac
+FRAMEWORKS=${JFB_FRAMEWORKS:-keyed/$NAME keyed/vanillajs}
+SMOKE="01_ 02_ 03_ 04_ 05_ 06_ 07_ 08_ 09_ 40_"
+MEMORY="21_ 22_ 25_"
+BROWSERS=$ROOT/.tmp/jfb/browsers
+
+die() { echo "jfb.sh: $*" >&2; exit 1; }
+
+shell_chrome() { ls "$ROOT"/tools/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell 2>/dev/null | head -1; }
+full_chrome() { ls "$BROWSERS"/chromium-*/chrome-linux64/chrome 2>/dev/null | head -1; }
+chrome() {
+	local c=${JFB_CHROME:-}
+	[ -n "$c" ] || c=$(full_chrome)
+	[ -n "$c" ] || c=$(shell_chrome)
+	echo "$c"
+}
+# The headless shell cannot measure memory.
+has_memory() { case $CHROME in */chrome-headless-shell) return 1 ;; *) return 0 ;; esac; }
+
+browser() {
+	[ -x "$JFB/webdriver-ts/node_modules/.bin/playwright" ] || die "no harness in $JFB: run scripts/jfb.sh fetch"
+	(cd "$JFB/webdriver-ts" && PLAYWRIGHT_BROWSERS_PATH=$BROWSERS node_modules/.bin/playwright install --no-shell chromium) || die "the download of Chromium failed"
+	echo "[jfb] browser: $(full_chrome)"
+}
+
+fetch() {
+	local stamp=$JFB/.boink-fetched
+	if [ "$(cat "$stamp" 2>/dev/null)" = "$PIN" ] && [ "$(git -C "$JFB" rev-parse HEAD 2>/dev/null)" = "$PIN" ]; then
+		echo "[jfb] harness at ${PIN:0:7} in ${JFB#"$ROOT"/}"
+		return 0
+	fi
+	rm -rf "$JFB"
+	mkdir -p "$(dirname "$JFB")"
+	git clone --quiet --filter=blob:none --no-checkout --sparse "$URL" "$JFB" || die "the clone of $URL failed"
+	git -C "$JFB" sparse-checkout set --no-cone '/*' '!/frameworks/*' /frameworks/keyed/vanillajs || die "sparse-checkout failed"
+	git -C "$JFB" checkout --quiet "$PIN" || die "no commit $PIN"
+	# --ignore-scripts: no install script runs, so no browser and no chromedriver is downloaded.
+	(cd "$JFB/server" && npm ci --ignore-scripts --no-audit --no-fund) || die "npm ci in server/ failed"
+	(cd "$JFB/webdriver-ts" && npm ci --ignore-scripts --no-audit --no-fund && node_modules/.bin/tsc) || die "npm ci or tsc in webdriver-ts/ failed"
+	echo "$PIN" > "$stamp"
+	echo "[jfb] harness fetched at ${PIN:0:7} into ${JFB#"$ROOT"/}"
+}
+
+build() {
+	"$ROOT/tools/zig/zig" build -Droc="$ROC" host boink || die "zig build host boink failed"
+	rm -rf "$ENTRY/dist"
+	mkdir -p "$ENTRY/dist"
+	BOINK=$ROOT/zig-out/bin/boink scripts/roc-build-app.sh "$ROC" speed examples/jsbench_tpl/app.roc "$ENTRY/dist/app.wasm" release || die "the build of examples/jsbench_tpl failed"
+	node scripts/strip-js-comments.mjs platforms/web/www/runtime.js "$ENTRY/dist/runtime.js" || die "runtime.js: the comments were not stripped"
+	echo "[jfb] entry built: app.wasm $(stat -c %s "$ENTRY/dist/app.wasm") B, runtime.js $(stat -c %s "$ENTRY/dist/runtime.js") B"
+}
+
+# The entry as the harness wants it, in frameworks/keyed/$NAME of the cache.
+install_entry() {
+	local v w dst=$JFB/frameworks/keyed/$NAME
+	[ -f "$JFB/webdriver-ts/dist/benchmarkRunner.js" ] || die "no harness in $JFB: run scripts/jfb.sh fetch"
+	v=$(sed -n 's/^pub const version = "\(.*\)";/\1/p' zig/boink/src/gen.zig)
+	w=$(node -p 'require(process.argv[1])["js-framework-benchmark"].frameworkVersion' "$ENTRY/package.json")
+	[ "$v" = "$w" ] || die "perf/jfb/boink-keyed/package.json has frameworkVersion $w, boink is $v (zig/boink/src/gen.zig): set it there and in package-lock.json"
+	rm -rf "$dst"
+	mkdir -p "$dst"
+	cp -r "$ENTRY/package.json" "$ENTRY/package-lock.json" "$ENTRY/index.html" "$ENTRY/dist" "$dst/" || die "the entry is not complete (scripts/jfb.sh build makes dist/)"
+	(cd "$dst" && npm run --silent build-prod) || die "build-prod of the entry failed: no dist/app.wasm or dist/runtime.js (scripts/jfb.sh build)"
+}
+
+SERVER=""
+stop_server() { [ -z "$SERVER" ] || kill "$SERVER" 2>/dev/null; }
+# The harness server on a free port of 127.0.0.1; PORT is exported for the runner too.
+start_server() {
+	local i
+	PORT=${JFB_PORT:-$(scripts/free-port.sh 1 auto)} || die "no free port"
+	export PORT
+	mkdir -p "$ROOT/.tmp/jfb"
+	(cd "$JFB/server" && exec node --import tsx index.ts > "$ROOT/.tmp/jfb/server.log" 2>&1) &
+	SERVER=$!
+	trap stop_server EXIT
+	for i in $(seq 100); do
+		curl -sf -o /dev/null "http://localhost:$PORT/ls" && break
+		sleep 0.1
+	done
+	curl -sf -o /dev/null "http://localhost:$PORT/ls" || die "the harness server never answered on port $PORT (log .tmp/jfb/server.log)"
+	echo "[jfb] harness server on port $PORT"
+}
+
+# runner SCRIPT ARG...: a script of webdriver-ts/dist, headless, with the browser of chrome().
+runner() {
+	local script=$1
+	shift
+	(cd "$JFB/webdriver-ts" && node "dist/$script" --headless --chromeBinary "$CHROME" "$@")
+}
+
+need_chrome() {
+	CHROME=$(chrome)
+	if [ -z "$CHROME" ] || [ ! -x "$CHROME" ]; then
+		echo "[jfb] skip: no browser (scripts/fetch-tools.sh installs the headless shell, or set JFB_CHROME)"
+		exit 77
+	fi
+	if has_memory && [ ${#TMPDIR} -gt 62 ]; then
+		die "TMPDIR ($TMPDIR) has ${#TMPDIR} characters: a full Chrome makes a socket under it, and its path may have 107. Set a TMPDIR of at most 62 characters outside /tmp, or run in a checkout with a shorter path"
+	fi
+}
+
+check() {
+	local out ids=$SMOKE
+	need_chrome
+	has_memory && ids="$ids $MEMORY"
+	install_entry
+	start_server
+	# isKeyed exits 0 after an exception of its own, so its lines decide.
+	out=$(runner isKeyed.js --framework "keyed/$NAME" 2>&1)
+	printf '%s\n' "$out"
+	if printf '%s\n' "$out" | grep -qE "ERROR|Error in isKeyed|failed" || ! printf '%s\n' "$out" | grep -q "^$NAME-.* It'll appear as keyed in the results"; then
+		die "FAIL isKeyed: the entry is not keyed, or its row HTML is not jfb's"
+	fi
+	echo "[jfb] isKeyed: pass"
+	# shellcheck disable=SC2086
+	runner benchmarkRunner.js --smoketest --framework "keyed/$NAME" --benchmark $ids || die "FAIL smoke run (benchmarkRunner --smoketest)"
+	echo "[jfb] smoke run: pass"
+}
+
+bench() {
+	local commit
+	[ $# -gt 0 ] || die "bench needs a benchmark id (01_ to 09_, 21_, 22_, 25_, 40_)"
+	if [ "$1" = --allow-dirty ]; then
+		shift
+	elif [ -n "$(git status --porcelain)" ]; then
+		die "the tree is dirty: commit first, or pass --allow-dirty"
+	fi
+	need_chrome
+	if ! has_memory; then
+		for id; do
+			case " $MEMORY " in *" $id "*) die "bench $id: the headless shell cannot measure memory: run scripts/jfb.sh browser first, or set JFB_CHROME to a full Chrome" ;; esac
+		done
+	fi
+	install_entry
+	commit=$(git rev-parse HEAD)
+	# The result files of one table are of one commit.
+	if [ "$(cat "$JFB/webdriver-ts/results/.boink-commit" 2>/dev/null)" != "$commit" ]; then
+		rm -rf "$JFB/webdriver-ts/results"
+		mkdir -p "$JFB/webdriver-ts/results"
+		echo "$commit" > "$JFB/webdriver-ts/results/.boink-commit"
+	fi
+	# For the table: the job slots this run holds (scripts/job.sh; 6 with --slots
+	# heavy=4,medium=2) and its browser.
+	# shellcheck disable=SC2086
+	printf '%s\n' ${JOB_SLOT:-} | grep -c . >> "$JFB/webdriver-ts/results/.boink-slots"
+	"$CHROME" --version >> "$JFB/webdriver-ts/results/.boink-browser"
+	start_server
+	# shellcheck disable=SC2086
+	runner benchmarkRunner.js --framework $FRAMEWORKS --benchmark "$@" || die "FAIL bench $*"
+	echo "[jfb] bench $*: done; results in ${JFB#"$ROOT"/}/webdriver-ts/results"
+}
+
+table() {
+	# shellcheck disable=SC2086
+	node scripts/jfb-table.mjs "$JFB" "$PIN" "$@" -- $FRAMEWORKS
+}
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+case $cmd in
+fetch) fetch ;;
+build) build ;;
+check) check ;;
+browser) browser ;;
+ci) JFB_CHROME=$(shell_chrome); need_chrome; fetch; build; check ;;
+bench) bench "$@" ;;
+table) table "$@" ;;
+*) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

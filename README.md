@@ -479,6 +479,50 @@ Every host uses one engine (`hostlib/engine/`) and one core package. A new front
 
 Estimates for macOS (AppKit), from [docs/TEMPLATE_TARGETS.md](docs/TEMPLATE_TARGETS.md) 1.4: Swift applier 400 to 700 lines, Zig adapter 300 to 600, ABI glue 500 to 1,000, effects 1,000 to 3,000. Limits: the engine works on a node tree with string attributes, so a canvas or game target with no tree does not fit; Roc runs on the main thread only. Steps and the `H` interface: [hostlib/engine/README.md](hostlib/engine/README.md).
 
+## js-framework-benchmark
+
+`perf/jfb/boink-keyed/` is a keyed entry for [js-framework-benchmark](https://github.com/krausest/js-framework-benchmark) (jfb). The entry is the template app `examples/jsbench_tpl`, as a release build at `--opt=speed` with the release `runtime.js`. The jfb harness is not in the repository: `scripts/jfb.sh` fetches it at the pinned commit `0f4e789` into `.tmp/jfb/`. Every run is local. The entry is not sent to the jfb repository.
+
+| File of the entry | Content |
+|---|---|
+| `package.json` | The `js-framework-benchmark` fields (`frameworkVersion` is the boink version) and `build-prod`, which checks that `dist/` is built |
+| `package-lock.json` | No dependencies. The harness does not list an entry that has no lock file |
+| `index.html` | The style sheet of jfb, and a module script that mounts `dist/app.wasm` with `dist/runtime.js` |
+| `dist/` (built, not in git) | `app.wasm` and `runtime.js` |
+
+| Command | Result |
+|---|---|
+| `scripts/jfb.sh fetch` | The harness at the pinned commit, with its dependencies, in `.tmp/jfb/src`. It needs the network one time |
+| `scripts/jfb.sh build` | `dist/` of the entry |
+| `scripts/jfb.sh check` | The entry in the harness, in a headless browser: `isKeyed` of jfb (the HTML of a row, and keyed behavior for create, remove and swap), then the smoke run of jfb (each benchmark one time, no result files) |
+| `scripts/jfb.sh ci` | `fetch`, `build` and `check` with the headless shell of `tools/ms-playwright`. This is the ci step `jfb` |
+| `scripts/jfb.sh browser` | The Chromium that the harness pins, in `.tmp/jfb/browsers` (about 400 MB). `bench` uses it when it is there |
+| `scripts/jfb.sh bench ID...` | The benchmarks whose id contains an `ID`, for Boink and for `vanillajs` (the baseline of jfb). The result files stay in `.tmp/jfb/src/webdriver-ts/results` |
+| `scripts/jfb.sh table [--readme]` | The table of the result files, and `perf/runs/<date>-jfb-<commit>.tsv` with the conditions of the run. `--readme` also writes the table into this section |
+
+The harness server listens on a free port that `scripts/free-port.sh` finds (20000 to 29899), as the browser steps of `scripts/ci.sh` do. It does not use 8080, the default port of jfb. The browser is always headless and does not get `DISPLAY`, `WAYLAND_DISPLAY` or `DBUS_SESSION_BUS_ADDRESS`.
+
+| Benchmark ids | Group | Browser |
+|---|---|---|
+| `01_` to `09_` | CPU: the time from the click to the end of the paint | The headless shell or a full Chrome |
+| `21_`, `22_`, `25_` | Memory | A full Chrome only: the headless shell has no `performance.measureUserAgentSpecificMemory` |
+| `40_` | Page size and first paint | The headless shell or a full Chrome |
+| `30_` | Startup (Lighthouse) | Not run: its runner uses the fixed port 9999 |
+
+A full Chrome makes a socket in `TMPDIR`, and the path of a socket has a maximum of 107 characters. Thus `TMPDIR` can have 62 characters at most: `.tmp/tmp` of a checkout whose path has 53 characters or less. `scripts/jfb.sh` stops with a message when `TMPDIR` is longer.
+
+To record a run:
+
+1. Commit the tree. `bench` refuses a tree with changes, and `table` refuses result files of a different commit.
+2. Run `fetch`, `browser` and `build`, each in a capped job (`scripts/job.sh heavy -- scripts/jfb.sh build`).
+3. Run each group in a job that holds all the job slots, so that no other job of the machine runs at the same time: `scripts/job.sh --slots heavy=4,medium=2 --timeout 600 -- scripts/jfb.sh bench 01_`. Do this for each id from `01_` to `09_`, then for `21_ 22_ 25_`, then for `40_`. One CPU benchmark with two frameworks takes approximately 60 to 100 s.
+4. Run `scripts/jfb.sh table --readme`, and commit `README.md` and the new file in `perf/runs/`.
+
+The table gives the median of the runs of the harness (15 for each CPU benchmark, 25 for the row selection). A smaller number is better. These runs are different from the official jfb runs: the browser is headless, and the startup group is not run. Compare the numbers of one table only with each other.
+
+<!-- jfb-table:begin -->
+<!-- jfb-table:end -->
+
 ## Release
 
 `tools/zig/zig build release` builds the hosts and `boink`, then `scripts/release.sh` writes to `dist/<version>/`:

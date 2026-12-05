@@ -1,0 +1,16 @@
+{
+  "name": "js-framework-benchmark-boink",
+  "version": "0.17.0",
+  "description": "Boink template app (examples/jsbench_tpl), keyed",
+  "js-framework-benchmark": {
+    "frameworkVersion": "0.17.0",
+    "frameworkHomeURL": "https://github.com/Karakatiza666/roc-boink",
+    "repoURL": "https://github.com/Karakatiza666/roc-boink",
+    "language": "WebAssembly"
+  },
+  "scripts": {
+    "build-prod": "test -f dist/app.wasm && test -f dist/runtime.js"
+  },
+  "license": "UPL-1.0",
+  "private": true
+}

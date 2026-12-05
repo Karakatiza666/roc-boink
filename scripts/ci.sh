@@ -114,6 +114,12 @@
 #                      against perf/sizes.tsv (docs/BOINK_BENCHMARKS.md 3); fails only when a
 #                      size is over its budget; a size that differs from the record passes and
 #                      prints the line that asks for `scripts/perf-record.sh sizes --update`
+#   jfb                scripts/jfb.sh ci: the js-framework-benchmark entry perf/jfb/boink-keyed
+#                      (examples/jsbench_tpl, release, --opt=speed) built and put into the
+#                      harness, which is fetched at its pinned commit into .tmp/jfb (network on
+#                      the first run), then the harness's own checks in the headless shell:
+#                      isKeyed, and its smoke run of the CPU and size benchmarks; no headless
+#                      shell: skip
 #   dvui-check         zig build dvui-check  (roc check/test/build of the DVUI Roc side)
 #   dvui-smoke         zig build dvui-smoke
 #   dvui-test-fiber    zig build dvui-test-fiber
@@ -292,7 +298,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build glue apps test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build glue apps test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts.
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
@@ -775,6 +781,17 @@ if wanted sizes; then
 	else
 		record sizes fail "$secs" "exit $code; log .tmp/ci/sizes.log"
 		grep -h 'FAIL' "$OUT/sizes.log" | sed 's/^/[ci]   /'
+	fi
+fi
+if wanted jfb; then
+	t0=$(now)
+	echo "[ci] jfb: scripts/jfb.sh ci" > "$OUT/jfb.log"
+	scope "$TIMEOUT" env ROC="$ROC" scripts/jfb.sh ci >> "$OUT/jfb.log" 2>&1
+	code=$?
+	if [ $code -eq 77 ]; then
+		record jfb skip $(($(now) - t0)) "no headless shell (scripts/fetch-tools.sh installs it)"
+	else
+		finish jfb $code
 	fi
 fi
 capped dvui-check "${Z[@]}" dvui-check

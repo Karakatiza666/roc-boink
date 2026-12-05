@@ -127,6 +127,22 @@ App changes, in both jsbench apps (they share DOM and seed): drop `lbl` and `rem
 
 TMPDIR is `.tmp/tmp`; npm's cache goes to `.tmp/npm` (`npm_config_cache`). A group that dies at its cap or timeout is recorded as a finding, not retried with a higher cap. Headless is a known difference from official runs (they keep a visible window [source: jfb `README.md` 2.4]); it is in the header.
 
+### 6.4 As built (JB1, 2026-12-05)
+
+| Design (6.1 to 6.3) | As built | Reason |
+|---|---|---|
+| `scripts/perf-record.sh jfb` | `scripts/jfb.sh` (`fetch`, `browser`, `build`, `check`, `ci`, `bench`, `table`); `perf-record.sh jfb` names it | `perf-record.sh` caps each of its builds itself; a jfb run is one job that its caller caps, with all slots held |
+| The apps drop `lbl` and `remove` (6.2, BM3) | Not done: the apps are as they were | `isKeyed` at the pin passes with the classes. Rule #634 matters for a submission only (Q1: no submission) |
+| `npm ci` at the jfb root, `npm run install-server`, `npm start`, `npm run isKeyed`, `npm run bench` | `npm ci --ignore-scripts` in `server/` and `webdriver-ts/`, `tsc`, then `node --import tsx index.ts` and `node dist/isKeyed.js`, `node dist/benchmarkRunner.js` | The root package is only `cross-env` and lint tools. `--ignore-scripts` stops the downloads of chromedriver and browsers |
+| A full clone | A sparse, blobless clone with `frameworks/keyed/vanillajs` only | 56 MB of sources in place of every framework |
+| Server on port 8080 | A free port from `scripts/free-port.sh 1 auto` (`PORT`, which the server and the runner of the pin read) | No clash with another run or another server |
+| `--chromeBinary /usr/bin/google-chrome` | The headless shell of `tools/ms-playwright` for the ci step; for a recorded run the Chromium that the harness pins (`scripts/jfb.sh browser`, into `.tmp/jfb/browsers`) | The headless shell has no `performance.measureUserAgentSpecificMemory`, so the memory group fails on it. The user's Chrome is not used |
+| CPU throttle 4x and 2x (6.1) | None | The pin has no throttle; it repeats the operation (`03_update10th1k_x16`, `08_create1k-after1k_x2`, `09_clear1k_x8`) |
+| Startup group | Not run | The Lighthouse runner of the pin takes the fixed port 9999 |
+| Entries `boink-l3-keyed`, RS's adapter | Not made | Out of the JB1 row; `JFB_FRAMEWORKS` takes more entries |
+| A dirty tree: `--allow-dirty` for `jfb` and `web` | `bench --allow-dirty`; `table` refuses result files of a commit that is not HEAD | The same rule |
+| - | A full Chrome needs a `TMPDIR` of 62 characters or less | Its `SingletonSocket` is under `TMPDIR`, and a socket path has 107 characters at most; `jfb.sh` stops with a message |
+
 ## 7. Desktop and DVUI (`perf-record.sh blitz|dvui`)
 
 | Host | Record | From |
