@@ -70,7 +70,7 @@ view : View(Model)
 view =
 	el(
 		"div",
-		[Html.on("keydown", keys)],
+		[Html.on_key(|e, m| keys(e.key, m))],
 		[
 			el("style", [], [text(css)]),
 			el(

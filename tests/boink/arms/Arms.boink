@@ -18,8 +18,9 @@ init! = |_flags, _ctx| { count: 0, note: "", todos: [], next: 1, log: [] }
      returns its arm mask with the model and the op's act reports it; `TestHost` runs the
      pure act and drops the mask. -->
 <main onkeydown={|e|
-	match e {
+	match e.key {
 		"+" => { count = count + 1 }
+		"s" if e.mods == { ..Html.no_mods, primary: Bool.True } => { note = "saved" }
 		"-" => {
 			count = count - 1
 			note = "down"
@@ -41,7 +42,7 @@ init! = |_flags, _ctx| { count: 0, note: "", todos: [], next: 1, log: [] }
 	<ul>
 		{#each todos as todo (todo.id)}
 			<!-- Escape: two fields of the item as one item update (2f), with their field set. -->
-			<li onkeydown={|e| if e == "Escape" { todo.editing = Bool.False; todo.draft = todo.title } else if e == "Enter" { todo.title = todo.draft; todo.editing = Bool.False }}>{todo.title} {todo.draft} {#if todo.editing}e{/if}</li>
+			<li onkeydown={|e| if e.key == "Escape" { todo.editing = Bool.False; todo.draft = todo.title } else if e.key == "Enter" { todo.title = todo.draft; todo.editing = Bool.False }}>{todo.title} {todo.draft} {#if todo.editing}e{/if}</li>
 		{/each}
 	</ul>
 	<p>{count} {note}</p>

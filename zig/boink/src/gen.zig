@@ -1200,6 +1200,8 @@ pub const Gen = struct {
     own_depth: u32 = 0,
     /// The handler's parameter, when the act being rendered reads it.
     cur_param: ?[]const u8 = null,
+    /// The typed event of the handler being lowered (KE1, schema `event_values`), if any.
+    cur_typed: ?*const schemam.EventValue = null,
     /// For `boink explain` and the language server: the leaves and runs of handlers.
     ex_leaves: std.ArrayList(Explained) = .empty,
     next_deps: u64 = ALL_FIELDS, // the read set of the next arm (`addArm`)
@@ -4292,6 +4294,7 @@ pub const Gen = struct {
                 },
                 .event => |v| {
                     g.uses_ev[@intFromEnum(g.table)] = true;
+                    if (g.cur_typed) |t| if (t.import.len > 0 and std.mem.eql(u8, v, t.value)) try g.addImport(t.import);
                     try line.s(g.a, if (v.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, v, "{ev}", "boink_ev"));
                 },
                 .prop => |name| {
@@ -5387,7 +5390,8 @@ pub const Gen = struct {
         if (g.cur_param) |name| {
             const k = g.resolve(name).?.event;
             g.uses_ev[@intFromEnum(g.table)] = true;
-            const v = if (k.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, k, "{ev}", "boink_ev");
+            if (g.cur_typed) |t| if (t.import.len > 0) try g.addImport(t.import);
+            const v = if (g.cur_typed) |t| try g.typedParam(t, name, body.uses) else if (k.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, k, "{ev}", "boink_ev");
             try blk.lines.insert(g.a, if (reports) 2 else 1, try Buf.of(g.a, try g.print("{s} = {s}", .{ name, v })));
         }
         try blk.lines.insertSlice(g.a, 0, g.act_consts.items);
@@ -5434,6 +5438,111 @@ pub const Gen = struct {
         const pi = g.pays.items[pid];
         for (g.case_stack.items) |cr| if (cr.match == pi.match and cr.case == pi.case) return true;
         return false;
+    }
+
+    /// KE1 (B1a): the value of a typed parameter `name`: a record of the fields the body reads
+    /// (the first part of each path), each by its reader, and the `unread` value of the others.
+    /// A use of the parameter whole (`f(e)`) decodes the whole value.
+    fn typedParam(g: *Gen, t: *const schemam.EventValue, name: []const u8, used: []const lex.Use) E![]const u8 {
+        var read = try g.a.alloc(bool, t.fields.len);
+        @memset(read, false);
+        for (used) |u| if (std.mem.eql(u8, u.name, name)) {
+            if (u.path.len == 0) return std.mem.replaceOwned(u8, g.a, t.value, "{ev}", "boink_ev");
+            for (t.fields, 0..) |f, i| if (std.mem.eql(u8, u.path[0], f.name)) {
+                read[i] = true;
+            };
+        };
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(g.a, "{ ");
+        for (t.fields, 0..) |f, i| {
+            if (i > 0) try o.appendSlice(g.a, ", ");
+            const v = if (read[i]) try std.mem.replaceOwned(u8, g.a, f.value, "{ev}", "boink_ev") else f.unread;
+            try o.print(g.a, "{s}: {s}", .{ f.name, v });
+        }
+        try o.appendSlice(g.a, " }");
+        return o.items;
+    }
+
+    /// KE1: the checks of a handler whose parameter `name` is a typed event `t`, on the tokens
+    /// of its body. The parameter compared with a string literal (`e == "Enter"`, `match e`
+    /// with string arms) is the error KEY EVENT, with the field to compare. A literal of more
+    /// than one character compared with a `check` field (`e.key == "Entr"`, an arm of
+    /// `match e.key`) must be a key value of the schema: else the error KEY VALUE, with the
+    /// nearest key value.
+    fn checkTyped(g: *Gen, t: *const schemam.EventValue, name: []const u8, toks: []const lex.Tok) E!void {
+        const src = g.src;
+        const isLit = struct {
+            fn f(b: []const u8, x: lex.Tok) bool {
+                const w = b[x.start..x.end];
+                return x.kind == .str and w.len >= 2 and w[0] == '"' and w[w.len - 1] == '"';
+            }
+        }.f;
+        const isCmp = struct {
+            fn f(b: []const u8, x: lex.Tok) bool {
+                const w = b[x.start..x.end];
+                return x.kind == .op and (std.mem.eql(u8, w, "==") or std.mem.eql(u8, w, "!="));
+            }
+        }.f;
+        var checked: ?[]const u8 = null;
+        for (t.fields) |f| if (f.check) {
+            checked = f.name;
+        };
+        var k: usize = 0;
+        while (k < toks.len) : (k += 1) {
+            const x = toks[k];
+            if (!isWord(src, x, name) or (k > 0 and toks[k - 1].kind == .dot)) continue;
+            // The parameter alone, or `name.field` of the checked field: its end and its kind.
+            var end = k + 1;
+            var field = false;
+            if (end + 1 < toks.len and toks[end].kind == .dot and toks[end + 1].kind == .lower) {
+                if (checked == null or !std.mem.eql(u8, src[toks[end + 1].start..toks[end + 1].end], checked.?)) continue;
+                if (end + 2 < toks.len and toks[end + 2].kind == .dot) continue;
+                end += 2;
+                field = true;
+            }
+            // The literals it is compared with: `x == "L"`, `"L" == x`, or the arms of `match x { ... }`.
+            var lits: std.ArrayList(lex.Tok) = .empty;
+            if (end + 1 < toks.len and isCmp(src, toks[end]) and isLit(src, toks[end + 1])) try lits.append(g.a, toks[end + 1]);
+            if (k >= 2 and isCmp(src, toks[k - 1]) and isLit(src, toks[k - 2])) try lits.append(g.a, toks[k - 2]);
+            if (k > 0 and isWord(src, toks[k - 1], "match") and end < toks.len and toks[end].kind == .lbrace) {
+                var depth: usize = 0;
+                var j = end;
+                while (j < toks.len) : (j += 1) {
+                    const y = toks[j];
+                    if (y.kind == .lbrace or y.kind == .lparen or y.kind == .lbrack) depth += 1;
+                    if (y.kind == .rbrace or y.kind == .rparen or y.kind == .rbrack) {
+                        depth -= 1;
+                        if (depth == 0) break;
+                    }
+                    if (depth != 1 or !isLit(src, y) or j + 1 >= toks.len) continue;
+                    const nx = toks[j + 1];
+                    if (nx.kind == .fat_arrow or nx.kind == .pipe or isWord(src, nx, "if")) try lits.append(g.a, y);
+                }
+            }
+            for (lits.items) |l| {
+                const lit = src[l.start..l.end];
+                if (!field) {
+                    const f = checked orelse "key";
+                    return g.fail(x.start, "KEY EVENT", "`{s}` is an `{s}`, not a `Str`: compare its {s}: `{s}.{s} == {s}`.", .{ name, t.value_type, f, name, f, lit });
+                }
+                const text = lit[1 .. lit.len - 1];
+                if (std.mem.indexOfScalar(u8, text, '\\') != null) continue;
+                // One Unicode scalar: a character, not checked.
+                var scalars: usize = 0;
+                for (text) |c| scalars += @intFromBool(c & 0xC0 != 0x80);
+                if (scalars <= 1 or g.opts.schema.isKeyValue(text)) continue;
+                var best: []const u8 = "";
+                var best_d: usize = std.math.maxInt(usize);
+                for (g.opts.schema.key_values) |n| {
+                    const d = editDistance(n, text);
+                    if (d < best_d) {
+                        best = n;
+                        best_d = d;
+                    }
+                }
+                return g.fail(l.start, "KEY VALUE", "`{s}` is not a key value; did you mean `\"{s}\"`? A key value of more than one character is a named key of the W3C key values (UI Events KeyboardEvent key Values).", .{ lit, best });
+            }
+        }
     }
 
     /// A handler that gets a `Ctx`: a `name!` call anywhere in it (also in one `match`
@@ -5787,7 +5896,15 @@ pub const Gen = struct {
     fn handler(g: *Gen, at: *const parse.Attr, el: *const parse.Element, event: []const u8, value: ?[]const u8) E!HRef {
         const sub = value != null;
         const before = g.scope.items.len;
-        try g.pushParam(at, value orelse "", false);
+        // KE1: the typed event of an element handler (`onkeydown`: an `Html.KeyEvent`).
+        const typed = if (sub or g.attrKind(at.*) == .bind) null else g.opts.schema.eventValue(event);
+        g.cur_typed = typed;
+        defer g.cur_typed = null;
+        if (typed) |t| if (at.param) |p| {
+            const name = p.text(g.src);
+            if (!std.mem.eql(u8, name, "_")) try g.checkTyped(t, name, at.value.expr.toks);
+        };
+        try g.pushParam(at, value orelse if (typed) |t| t.value else "", false);
         try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
         const body = try g.handlerBody(at, el);
@@ -10273,7 +10390,7 @@ test "handler bodies (R1): leaves, runs and V's arm reports, from the tokens" {
     defer arena.deinit();
     const a = arena.allocator();
     const src = "<script lang=\"roc\">\nModel : { n : I64, s : Str, t : Str }\n</script>\n" ++
-        "<main onkeydown={|e|\n\tmatch e {\n\t\t\"a\" => { n = n + 1 }\n\t\tk if k == \"b\" => {\n\t\t\ts = k\n\t\t\tt = s\n\t\t}\n\t\t_ => {}\n\t}\n\tt = t\n\t\t|> Str.concat(\"!\")\n}>{n}</main>";
+        "<main onkeydown={|e|\n\tmatch e.key {\n\t\t\"a\" => { n = n + 1 }\n\t\tk if k == \"b\" => {\n\t\t\ts = k\n\t\t\tt = s\n\t\t}\n\t\t_ => {}\n\t}\n\tt = t\n\t\t|> Str.concat(\"!\")\n}>{n}</main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     // Reports off (boink's tests only): no `arm` word, no `#` token.
     const off = try compile(a, src, .{ .file = "M.boink", .module = "M", .arm_reports = false }, &d);
@@ -10411,7 +10528,7 @@ test "V2: two field writes to one item are one item update (2f), with the field 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const head = "<script lang=\"roc\">\nT : { id : U64, title : Str, draft : Str, editing : Bool }\nModel : { ts : List(T) }\nf : T -> Str\nf = |x| x.title\n</script>\n<ul>{#each ts as t (t.id)}<li onkeydown={|e| ";
+    const head = "<script lang=\"roc\">\nT : { id : U64, title : Str, draft : Str, editing : Bool }\nModel : { ts : List(T) }\nf : T -> Str\nf = |x| x.title\n</script>\n<ul>{#each ts as t (t.id)}<li oninput={|e| ";
     const tail = "}>{t.title}{t.draft}{t.editing}</li>{/each}</ul>";
     const Case = struct { body: []const u8, want: []const []const u8, not: []const []const u8 };
     const cases = [_]Case{

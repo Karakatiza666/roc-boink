@@ -5,7 +5,7 @@ Model : { memory : I64, display : Str }
 <!-- R1 (3.1, Q2): a `match` branch that writes has its body in braces; the message shows
      the rewrite. -->
 <div tabindex="0" onkeydown={|e|
-	match e {
+	match e.key {
 		"m" => memory = 1
 		_ => {}
 	}

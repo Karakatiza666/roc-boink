@@ -1201,6 +1201,8 @@ The choice: a `shortcut` element with a typed attribute `keys` and an event `key
 | Text entry (host, M7) | a shortcut with no Command and no Control key does not match while a text field or text area edits text, so the field keeps its keys (`Plain(Escape)` still matches outside a field) |
 | Place | window-level: the `shortcut` element has no view; each mounted `shortcut` adds its list. The L3 form is `Mac.shortcut(keys, handler)` |
 
+The typed key event of the html schema (section 25) does not apply here: the `key` event of `<shortcut onkey>` is the word of the declared shortcut that fired, which the macOS host matches before AppKit. It is not an `Html.KeyEvent`, and the host key rule of the web and Blitz hosts does not change it. `packages/macos` has no `.event_values`.
+
 Why not `onkeydown` with a prevent rule:
 
 | Point | `shortcut keys` (taken) | `onkeydown` and a prevent rule |
@@ -1518,3 +1520,40 @@ The check is `content.zig` `check`; main.zig runs it after `checkFocus` (warning
 | `roles` | list of `{ name, attrs, prohibited }` | each concrete role: its own and inherited states and properties besides the globals, and the ones it prohibits |
 
 The check is `aria.zig` `check`; main.zig runs it after the content check (24.3), and lsp_analyze.zig at the same point.
+
+## 25. Typed events and key values: schema fields `event_values` and `key_values` (KE1)
+
+The html schema types the parameter of a key handler. In `onkeydown` and `onkeyup` the parameter is an `Html.KeyEvent`, not the event text:
+
+```html
+<input onkeydown={|e| if e.key == "s" and e.mods == { ..Html.no_mods, primary: Bool.True } { saved = saved + 1 }} />
+```
+
+`Html.KeyEvent : { key : Str, code : Str, mods : Html.Mods, repeat : Bool }` and `Html.Mods : { primary : Bool, shift : Bool, alt : Bool, secondary : Bool }`. `Html.no_mods` has no modifier down, so `{ ..Html.no_mods, primary: Bool.True }` is exactly Primary. The hosts make the event with one key rule (docs/RECIPES.md, "Keyboard shortcuts").
+
+### 25.1 `event_values`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `events` | list of event names | the element events that the entry types (`keydown`, `keyup`) |
+| `value` | Roc expression with `{ev}` | the whole value from the event text (`Html.key_data({ev})`), for a bare use of the parameter (`f(e)`) |
+| `value_type` | Roc type | the type of the parameter (`Html.KeyEvent`): the language server shows it in hover and completion |
+| `import` | Roc import line | the import that the generated module needs when the body reads the parameter (`import html.Html`) |
+| `doc` | text | the meaning, for the language server |
+| `fields` | list of `{ name, value, unread, ty, check, subfields, doc }` | the record fields. `value`: the Roc expression of the field from `{ev}` (`Html.kf_key({ev})`); `unread`: the constant of a field that the body does not read (`""`, `Html.no_mods`, `Bool.False`); `ty`: its type; `check`: string literals compared with the field are key values (25.2); `subfields`: `{ name, ty, doc }` of a record field (`mods`), for completion after `e.mods.` |
+
+The generator binds only the fields that the body reads. A body that reads `e.key` only gets `e = { key: Html.kf_key(boink_ev), code: "", mods: Html.no_mods, repeat: Bool.False }`, so the other decoders are not linked. A bare `e` gets the `value`. Subscriptions (`<boink:...>`) and `bind:` handlers are not typed by this field.
+
+The parameter is a record, so a compare with a string is an error. `e == "Enter"`, `e != "Enter"`, `"Enter" == e` and a `match e` with string patterns give the error KEY EVENT with the rewrite: `` `e` is an `Html.KeyEvent`, not a `Str`: compare its key: `e.key == "Enter"`. ``
+
+### 25.2 `key_values` and the key-name check
+
+| Field | Type | Meaning |
+|---|---|---|
+| `key_values` | list of names | the named key values of the W3C Recommendation "UI Events KeyboardEvent key Values" of 22 April 2025 (https://www.w3.org/TR/2025/REC-uievents-key-20250422/): 284 names, `Unidentified` to `ZoomToggle` |
+
+`scripts/gen-key-values.py PAGE` writes the field from a saved copy of that page. Run it by hand when W3C publishes a new version; the build does not run it.
+
+In a key handler, a string literal compared with a field that has `check` (`e.key == "Entr"`, `"Entr" == e.key`, an arm of `match e.key`) that has more than one character must be a key value. Else boink gives the error KEY VALUE with the nearest name: `` `"Entr"` is not a key value; did you mean `"Enter"`? `` One character is not checked: it is the character that the key gives (`"s"`, `"&"`, `"ы"`). The families `F` and digits and `Soft` and digits pass (the list names `F1` to `F12` and `Soft1` to `Soft4`; higher numbers have the same form). `e.code` literals are not checked.
+
+DVUI and macOS do not set these fields: their key events do not change.

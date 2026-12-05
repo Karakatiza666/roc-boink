@@ -195,15 +195,48 @@ pub fn key_name(k: &BlitzKeyEvent) -> String {
     k.key.to_string()
 }
 
-/// `key\tcode\tflags` (1 ctrl, 2 shift, 4 alt, 8 meta, 16 repeat), as `runtime.js` `keyData`.
+/// The Latin blocks at or above U+0370 (Unicode Blocks.txt); below it every letter is Latin or IPA.
+fn latin(c: u32) -> bool {
+    matches!(c, 0x1E00..=0x1EFF | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xAB30..=0xAB6F | 0xFF00..=0xFFEF | 0x10780..=0x107BF | 0x1DF00..=0x1DFFF)
+}
+
+/// The event data of a key event, the wire KE1, as `runtime.js` `keyData`: key, a tab, code, a
+/// tab, one flag byte '@' plus the bits 1 primary, 2 shift, 4 alt, 8 secondary, 16 repeat
+/// (`Html.key_data`). The key rule: the platform map (Command is primary on macOS, Control
+/// elsewhere); AltGraph (off macOS) clears primary and alt; while primary or secondary is
+/// down, a non-Latin letter on a letter key gives the US letter of `code`, the digit row with
+/// Shift up gives its digit, and a Latin letter is lower case. Otherwise `key` is the W3C value.
 pub fn key_data(k: &BlitzKeyEvent) -> String {
     let m = k.modifiers;
-    let flags = (m.contains(Modifiers::CONTROL) as u32)
-        | (m.contains(Modifiers::SHIFT) as u32) << 1
-        | (m.contains(Modifiers::ALT) as u32) << 2
-        | (m.contains(Modifiers::META) as u32) << 3
-        | (k.is_auto_repeating as u32) << 4;
-    format!("{}\t{}\t{flags}", k.key, k.code)
+    let apple = cfg!(target_os = "macos");
+    let altgraph = !apple && m.contains(Modifiers::ALT_GRAPH) && !crate::store::mutant("key-altgraph-kept");
+    let (ctrl, meta, shift) = (m.contains(Modifiers::CONTROL), m.contains(Modifiers::META), m.contains(Modifiers::SHIFT));
+    let primary = !altgraph && if apple { meta } else { ctrl };
+    let secondary = if apple { ctrl } else { meta };
+    let alt = !altgraph && m.contains(Modifiers::ALT);
+    let code = k.code.to_string();
+    let mut key = k.key.to_string();
+    if primary || secondary {
+        let mut it = key.chars();
+        let one = match (it.next(), it.next()) {
+            (Some(c), None) => Some(c),
+            _ => None,
+        };
+        let letter = code.strip_prefix("Key").filter(|l| l.len() == 1 && l.as_bytes()[0].is_ascii_uppercase() && !crate::store::mutant("key-latin-kept"));
+        let digit = code.strip_prefix("Digit").filter(|d| d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && !crate::store::mutant("key-digit-kept"));
+        if let Some(l) = letter.filter(|_| one.is_some_and(|c| c as u32 >= 0x370 && !latin(c as u32))) {
+            key = l.to_ascii_lowercase();
+        } else if let (false, Some(d)) = (shift, digit) {
+            key = d.to_string();
+        } else if let Some(c) = one.filter(|c| (*c as u32) < 0x370) {
+            let mut l = c.to_lowercase();
+            if let (Some(x), None) = (l.next(), l.next()) {
+                key = x.to_string();
+            }
+        }
+    }
+    let flags = primary as u8 | (shift as u8) << 1 | (alt as u8) << 2 | (secondary as u8) << 3 | (k.is_auto_repeating as u8) << 4;
+    format!("{key}\t{code}\t{}", (64 + flags) as char)
 }
 
 impl Router<'_> {
@@ -243,7 +276,8 @@ impl Router<'_> {
 
     /// The `key` subscriptions for a key event; true when one of them prevents the default.
     fn key_subs(&mut self, name: &str, k: &BlitzKeyEvent) -> bool {
-        let key = key_name(k);
+        let data = key_data(k);
+        let key = data.split('\t').next().unwrap_or_default().to_string();
         let mut prevent = false;
         let mut hits: Vec<(u32, u32)> = Vec::new();
         for (&(b, i), (kind, arg)) in self.subs.iter() {
@@ -260,7 +294,7 @@ impl Router<'_> {
         }
         hits.sort();
         for (b, i) in hits {
-            self.out.push(Pending::Fire { kind: "key".into(), block: b, sub: i, data: key_data(k) });
+            self.out.push(Pending::Fire { kind: "key".into(), block: b, sub: i, data: data.clone() });
         }
         prevent
     }
@@ -301,11 +335,21 @@ impl EventHandler for Router<'_> {
                 let key = key_name(k);
                 // The spec gate's mutant: a keydown handler's writes answer the field too.
                 let answers = crate::store::mutant("undo-keydown-answers").then_some((self.win, target));
-                self.record(chain, name, &key, answers, st);
-                if self.key_subs(name, k) {
-                    st.prevent_default();
+                // KE1: a key of an IME composition reaches no key handler, no key subscription and
+                // no window subscription;
+                // `keydown` and `keyup` handlers get the key event (`key_data`), `keypress` the key name.
+                if !k.is_composing || crate::store::mutant("key-composing-kept") {
+                    let data = if matches!(event.data, DomEventData::KeyPress(_)) { key.clone() } else { key_data(k) };
+                    self.record(chain, name, &data, answers, st);
+                    if self.key_subs(name, k) {
+                        st.prevent_default();
+                    }
                 }
-                self.fire_window(name, &key);
+                // A window subscription (`<boink:window event="keydown">`) gets no key of a
+                // composition either.
+                if !k.is_composing || crate::store::mutant("key-composing-kept") || crate::store::mutant("key-composing-window-kept") {
+                    self.fire_window(name, &key);
+                }
                 let single_line = d.get_node(target).unwrap().element_data().and_then(|e| e.text_input_data()).is_some_and(|t| !t.is_multiline);
                 // The Blitz extension: Enter in a field outside any form submits the field.
                 if matches!(event.data, DomEventData::KeyDown(_)) && k.key == Key::Named(NamedKey::Enter) && single_line && !st.is_cancelled() && form_of(d, target).is_none() {

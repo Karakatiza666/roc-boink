@@ -61,7 +61,7 @@ view : View(Model)
 view =
 	el(
 		"div",
-		[Html.on("keydown", keys)],
+		[Html.on_key(|e, m| keys(e.key, m))],
 		[
 			el("input", [attr("id", "no"), Html.prop_of("value", |m| m.no), Html.on_input(|v, m| if (v.contains("x")) m else { ..m, no: v })], []),
 			el("textarea", [attr("id", "ta"), Html.prop_of("value", |m| m.ta), Html.on_input(|v, m| if (v.contains("x")) m else { ..m, ta: v })], []),

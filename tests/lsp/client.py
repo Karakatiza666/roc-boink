@@ -413,6 +413,15 @@ def check_complete(srv):
                  ["**arm 3**", "`pos"])
     expect_hover("hover: an arm in an if and its else", H(*pos_of(text, "pos.x = ")), ["**arm 0** writes `pos.x`"], ["**arm 1**"])
     expect_hover("hover: a match pattern is the handler's", H(*pos_of(text, 'k if k == "')), ["**handler** `keydown, no list` writes"], ["**write**"])
+    # KE1 (.tmp/design/keyshape.md 8.4): a key handler's parameter is an `Html.KeyEvent`;
+    # its fields and the modifiers come from the schema.
+    expect_hover("hover: a key handler's parameter is an Html.KeyEvent", H(*pos_of(text, "\tmatch e")), ["e : Html.KeyEvent"], ["e : Str"])
+    expect_hover("hover: a field of the key event", H(*pos_of(text, "\tmatch e.ke")), ["e.key : Str", "W3C key value"])
+    ln, col = pos_of(text, "\tmatch e.key")
+    srv.edit(forms, (ln, col - 3), (ln, col), "", 3)
+    expect_labels("complete: the fields of a key event after e.", srv.at("textDocument/completion", forms, ln, col - 3), ["key", "code", "mods", "repeat"], ["count"])
+    srv.edit(forms, (ln, col - 3), (ln, col - 3), "mods.", 4)
+    expect_labels("complete: the modifiers after e.mods.", srv.at("textDocument/completion", forms, ln, col + 2), ["primary", "shift", "alt", "secondary"], ["key"])
     srv.close(forms)
     clock = os.path.join(ROOT, "tests/boink/m3/Clock.boink")
     text = srv.open(clock)

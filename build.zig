@@ -259,8 +259,10 @@ pub fn build(b: *std.Build) void {
     // the test-only spec platform with --replace-dep, linked with its host, its verdict lines
     // diffed against the spec's .verdict golden (platforms/spec/run.sh, docs/BOINK_SPECS.md
     // 3.4 and 16; BLESS=1 writes the goldens).
-    const spec_native = b.addSystemCommand(&.{ "platforms/spec/run.sh", roc, b.graph.zig_exe, "build/spec-native" });
+    // The template apps of the specs build with boink (the 4th argument).
+    const spec_native = b.addSystemCommand(&.{ "platforms/spec/run.sh", roc, b.graph.zig_exe, "build/spec-native", boink_path });
     spec_native.has_side_effects = true;
+    if (boink_step) |s| spec_native.step.dependOn(s);
     b.step("spec-native", "Run the specs natively with effects on the spec platform (platforms/spec) against their .verdict goldens").dependOn(&spec_native.step);
     test_native.dependOn(&spec_native.step);
     // Task logic under `Io.scripted` (no host): build, run, compare with <name>.expected.

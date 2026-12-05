@@ -274,7 +274,7 @@ path    := name ("." field)*    # name: a model field, an {#each} item, a snippe
 
 Each leaf runs where Roc runs it: in a loop, once per iteration; in a branch, only when the branch runs. A statement reads the fields that the leaves before it wrote (5.8). Roc's `Str` patterns cost about 850 B more than the same branches written as `==` guards (`docs/BOINK_HANDLER_BODIES.md` 8.2); prefer guards for a long key table where size matters.
 
-The parameter (boink 0.15.0, user decision 2026-11-26) has the shape of a Roc lambda parameter, but the body stays a statement body, not an expression: `onkeydown={|e| if e == "Enter" { rows = rows.append(row(next)) }}`, `onclick={|_| count = count + 1}`. Before 0.15.0 the event data had the implicit reserved name `event`.
+The parameter (boink 0.15.0, user decision 2026-11-26) has the shape of a Roc lambda parameter, but the body stays a statement body, not an expression: `onkeydown={|e| if e.key == "Enter" { rows = rows.append(row(next)) }}`, `onclick={|_| count = count + 1}`. Before 0.15.0 the event data had the implicit reserved name `event`. The parameter of `onkeydown` and `onkeyup` is an `Html.KeyEvent` (`key`, `code`, `mods`, `repeat`; the schema's `.event_values`, docs/BOINK_SCHEMA.md 25); the parameter of every other element event is the event text, a `Str`.
 
 | Rule | Detail |
 |---|---|

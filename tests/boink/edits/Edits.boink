@@ -33,7 +33,7 @@ init! = |_flags, _ctx| { rows: [], done: [], tags: [], next: 1, last: "" }
 	<button id="mixed" onclick={|_| rows = rows.append(row(next)); rows = rows.drop_if(|r| r.id == 1)}>mixed</button>
 	<button id="whole" onclick={|_| model = { ..model, last: "whole" }; rows = rows.append(row(next))}>whole</button>
 	<button id="tag" onclick={|_| tags = tags.swap(0, 1)}>tag</button>
-	<input value={last} onkeydown={|e| if e == "Enter" { rows = rows.append(row(next)) }} />
+	<input value={last} onkeydown={|e| if e.key == "Enter" { rows = rows.append(row(next)) }} />
 	<p>{tags.len()} tags</p>
 	<ul>
 		{#each rows as r (r.id)}

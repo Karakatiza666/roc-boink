@@ -74,7 +74,7 @@ main_view =
 			el("p", [attr("id", "echo")], [text_of(|m| m.name)]),
 			el("p", [attr("id", "closes")], [text_of(|m| "closes: ${m.closes.to_str()}")]),
 			el("p", [attr("id", "raised")], [text_of(|m| "raised: ${m.raised}")]),
-			Html.keyboard("keydown", ["s"], Bool.True, |k, m| if (k.ctrl) { ..m, main_saves: m.main_saves + 1 } else m),
+			Html.keyboard("keydown", ["s"], Bool.True, |k, m| if (k.mods == { ..Html.no_mods, primary: Bool.True }) { ..m, main_saves: m.main_saves + 1 } else m),
 		],
 	)
 
@@ -88,7 +88,7 @@ prefs_view =
 			el("input", [attr("id", "prefs_name"), Html.prop_of("value", |m| m.name), Html.on("input", |v, m| { ..m, name: v })], []),
 			el("button", [attr("id", "prefs_wide"), Html.on_click(|m| { ..m, wide: !m.wide })], [text("Wider")]),
 			el("button", [attr("id", "prefs_done"), Html.on_click(|m| { ..m, prefs: Bool.False })], [text("Done")]),
-			Html.keyboard("keydown", ["s"], Bool.True, |k, m| if (k.ctrl) { ..m, child_saves: m.child_saves + 1 } else m),
+			Html.keyboard("keydown", ["s"], Bool.True, |k, m| if (k.mods == { ..Html.no_mods, primary: Bool.True }) { ..m, child_saves: m.child_saves + 1 } else m),
 		],
 	)
 

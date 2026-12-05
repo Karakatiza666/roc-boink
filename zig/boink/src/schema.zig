@@ -217,6 +217,43 @@ pub const Sub = struct {
     }
 };
 
+/// KE1: the typed event of an element handler (docs/BOINK_SCHEMA.md 25): the parameter of
+/// `on<event>` for each of `events` is `value_type`, decoded from the event text `{ev}` by
+/// `value`. boink binds only the `fields` that the body reads: the reader of a read field, and
+/// the `unread` value of the others; a body that uses the parameter whole gets `value`.
+pub const EventValue = struct {
+    events: []const []const u8,
+    /// The Roc expression of the whole value, one `{ev}`: `Html.key_data({ev})`.
+    value: []const u8,
+    value_type: []const u8,
+    /// The import that `value` and the field readers need (`import html.Html`).
+    import: []const u8 = "",
+    fields: []const EventField = &.{},
+    doc: []const u8 = "",
+
+    pub fn field(v: *const EventValue, name: []const u8) ?*const EventField {
+        for (v.fields) |*f| if (eql(f.name, name)) return f;
+        return null;
+    }
+};
+
+/// A field of an `EventValue`.
+pub const EventField = struct {
+    name: []const u8,
+    /// Its reader, one `{ev}`: `Html.kf_key({ev})`.
+    value: []const u8,
+    /// Its value when the body does not read it: `""`, `Html.no_mods`.
+    unread: []const u8,
+    ty: []const u8,
+    /// A string literal compared with this field must be one of the schema's `key_values`.
+    check: bool = false,
+    /// The fields of a record field (the language server completes them).
+    subfields: []const EventSubfield = &.{},
+    doc: []const u8 = "",
+};
+
+pub const EventSubfield = struct { name: []const u8, ty: []const u8, doc: []const u8 = "" };
+
 /// An element of a closed vocabulary (docs/BOINK_SCHEMA.md 17).
 pub const Element = struct {
     name: []const u8,
@@ -452,6 +489,10 @@ pub const Schema = struct {
     /// The `on<ev>` events: the language server completes them, and an `on<ev>` whose
     /// event is not here is a boink error (XS1), on every target.
     events: []const []const u8 = &.{},
+    /// KE1: the typed events of element handlers (`onkeydown`: `Html.KeyEvent`).
+    event_values: []const EventValue = &.{},
+    /// KE1: the named key values (W3C UI Events key values) of a field with `check`.
+    key_values: []const []const u8 = &.{},
     bind: []const Bind = &.{},
     directives: []const Directive = &.{},
     /// Prefixes that stay plain attributes (`xlink:href`); any other unknown prefix is an error.
@@ -534,6 +575,22 @@ pub const Schema = struct {
         if (!s.closed or has(s.attributes, name)) return true;
         const e = s.element(tag) orelse return false;
         return has(e.attrs, name);
+    }
+    /// The typed event of an element handler on `event` (KE1); null: the event text, a `Str`.
+    pub fn eventValue(s: *const Schema, event: []const u8) ?*const EventValue {
+        for (s.event_values) |*v| if (has(v.events, event)) return v;
+        return null;
+    }
+    /// `name` is a key value of `key_values`, or of the open families `F<digits>` and
+    /// `Soft<digits>` (the W3C list names F1 to F12 and Soft1 to Soft4 as their first indexes).
+    pub fn isKeyValue(s: *const Schema, name: []const u8) bool {
+        if (has(s.key_values, name)) return true;
+        for ([_][]const u8{ "F", "Soft" }) |p| if (std.mem.startsWith(u8, name, p) and name.len > p.len) {
+            for (name[p.len..]) |c| {
+                if (!std.ascii.isDigit(c)) break;
+            } else return true;
+        };
+        return false;
     }
     /// `on<event>` is known: open and closed schemas alike (XS1).
     pub fn isEvent(s: *const Schema, event: []const u8) bool {
@@ -684,6 +741,8 @@ pub fn resolve(comptime s: Schema) Schema {
         r.flag_attrs = f.flag_attrs ++ r.flag_attrs;
         r.live_value = f.live_value ++ r.live_value;
         r.events = f.events ++ r.events;
+        r.event_values = f.event_values ++ r.event_values;
+        r.key_values = f.key_values ++ r.key_values;
         r.bind = f.bind ++ r.bind;
         // A frontend's own directives first, then the included (core) ones: the order of
         // messages and completion.
@@ -942,6 +1001,15 @@ test "schema: html includes core; the lookups" {
     try std.testing.expectEqualStrings("class", cl.name);
     try std.testing.expectEqualStrings("if ({value}) \"{arg}\" else \"\"", cl.value);
     try std.testing.expect(s.directive("fade") == null and s.directive("xlink") == null);
+    // KE1: `onkeydown` and `onkeyup` take an `Html.KeyEvent`; the key values of W3C.
+    const kv = s.eventValue("keyup").?;
+    try std.testing.expectEqualStrings("Html.KeyEvent", kv.value_type);
+    try std.testing.expect(kv == s.eventValue("keydown").? and s.eventValue("click") == null and s.eventValue("keypress") == null);
+    try std.testing.expect(kv.field("key").?.check and !kv.field("code").?.check and kv.field("mods").?.subfields.len == 4);
+    try std.testing.expectEqual(@as(usize, 284), s.key_values.len);
+    try std.testing.expect(s.isKeyValue("Enter") and s.isKeyValue("F12") and s.isKeyValue("F24") and s.isKeyValue("Soft9") and s.isKeyValue("Process"));
+    try std.testing.expect(!s.isKeyValue("Entr") and !s.isKeyValue("F") and !s.isKeyValue("F1a") and !s.isKeyValue("enter"));
+    try std.testing.expect(dvui.eventValue("keydown") == null and dvui.key_values.len == 0);
     const v = s.bindOf("input", "value", &.{}).?;
     try std.testing.expect(v.hole == 12 and eql(v.event, "input") and eql(v.value, "boink_str({value})") and v.decode.len == 0);
     const c = s.bindOf("input", "checked", &.{}).?;

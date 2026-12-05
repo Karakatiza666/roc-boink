@@ -4,9 +4,9 @@ Params.boink:19:32  hole  bind:value  reads draft
 Params.boink:19:32  handler  bind:value (input), no list  writes draft
 Params.boink:19:62  handler  keydown|shape, edits rows  writes draft rows
 Params.boink:19:62  rest  writes nothing
-Params.boink:19:82  write  rows = rows.append({ id: 1, n: 0 })  writes rows
-Params.boink:19:82  arm 0  writes draft rows
-Params.boink:19:119  write  draft = ""  writes draft
+Params.boink:19:86  write  rows = rows.append({ id: 1, n: 0 })  writes rows
+Params.boink:19:86  arm 0  writes draft rows
+Params.boink:19:123  write  draft = ""  writes draft
 Params.boink:20:29  hole  bind:value  reads event
 Params.boink:20:29  handler  bind:value (input), no list  writes event
 Params.boink:20:51  handler  blur, no list  writes event

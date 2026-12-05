@@ -1,0 +1,28 @@
+<script lang="roc">
+import core.Ctx
+import html.Html
+
+# The template of tests/spec/specs/keys.scm (row KE1, .tmp/design/keyshape.md 8.7): a key
+# handler shows the key and the modifiers of each keydown, and counts the Enter presses; a
+# window subscription counts them too.
+Model : { shown : Str, enters : I64, window_enters : I64 }
+
+mods_text : Html.Mods -> Str
+mods_text = |m| Str.join_with([(m.primary, " primary"), (m.shift, " shift"), (m.alt, " alt"), (m.secondary, " secondary")].keep_if(|(on, _)| on).map(|(_, w)| w), "")
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { shown: "", enters: 0, window_enters: 0 }
+</script>
+
+<main>
+	<input id="in" onkeydown={|e|
+		shown = "${e.key}${mods_text(e.mods)}"
+		if e.key == "Enter" { enters = enters + 1 }
+	} />
+	<p data-testid="k">{shown}</p>
+	<p data-testid="enters">enters {enters}</p>
+	<p data-testid="window">window {window_enters}</p>
+	<boink:window event="keydown" on={|k| if k == "Enter" { window_enters = window_enters + 1 }} />
+</main>

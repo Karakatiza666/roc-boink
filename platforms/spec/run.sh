@@ -7,7 +7,10 @@
 # run on each of its specs, 60 s each. Then the mutants: a changed golden line must fail, and
 # so must this script when it skips every spec with a `(hosts ...)`
 # (tests/spec/specs/hosts.scm names native, so its skip line then differs from its golden).
-# Usage: run.sh <roc> <zig> <out-dir>; run from the repo root. BLESS=1 writes the goldens.
+# An app in a directory of .boink templates is built by boink (`boink build`, as the Blitz
+# spec driver scripts/spec-driver.sh does), so the template apps run here too.
+# Usage: run.sh <roc> <zig> <out-dir> [<boink>]; run from the repo root. BLESS=1 writes the
+# goldens. boink: the 4th argument, else BOINK, else zig-out/bin/boink.
 # SPECS="A.scm ...": only these specs, no mutant.
 # Then the counts of the `expect-react` checkpoints: scripts/react.sh check over this run's
 # outputs, against the records DIR/NAME.react (docs/BOINK_SPECS.md 17.5). Its mutants are
@@ -15,7 +18,7 @@
 # count that rose or dropped fails, an `:at-most` count that rose fails and one that dropped
 # passes, and a record row of a checkpoint the run does not print fails.
 set -u
-roc=$1 zig=$2 out=$3
+roc=$1 zig=$2 out=$3 boink=${4:-${BOINK:-zig-out/bin/boink}}
 mkdir -p "$out"
 host="$out/host.o"
 if ! "$zig" build-obj platforms/spec/host/main.zig -lc -O ReleaseSafe -femit-bin="$host"; then
@@ -61,7 +64,9 @@ for spec in "${specs[@]}"; do
   exe="$out/$name"
   case $built in *" $app "*) ;; *)
     rm -f "$exe.a" "$exe"
-    log=$("$roc" build --opt=dev --target=x64glibc --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc --output="$exe.a" "$app" 2>&1)
+    cmd=("$roc" build)
+    compgen -G "$(dirname "$app")/*.boink" >/dev/null && cmd=("$boink" build --roc="$roc")
+    log=$("${cmd[@]}" --opt=dev --target=x64glibc --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc --output="$exe.a" "$app" 2>&1)
     if [ ! -f "$exe.a" ]; then
       printf '%s\n' "$log" >&2
       echo "spec-native: $app did not build on the spec platform" >&2
@@ -123,7 +128,7 @@ elif [ $mutant = 1 ] && [ $fail = 0 ] && [ -z "${BLESS:-}" ]; then
   if [ "$(grep -cxF -- "$line" "$m/run.sh")" != 1 ]; then
     echo "spec-native: the mutant (every (hosts ...) spec skipped) does not apply (run.sh changed)" >&2
     fail=1
-  elif SPECS=tests/spec/specs/hosts.scm timeout 300 bash "$m/run.sh" "$roc" "$zig" "$m/out" >"$m/log" 2>&1; then
+  elif SPECS=tests/spec/specs/hosts.scm timeout 300 bash "$m/run.sh" "$roc" "$zig" "$m/out" "$boink" >"$m/log" 2>&1; then
     echo "spec-native: the mutant (every (hosts ...) spec skipped) was not killed" >&2
     fail=1
   else

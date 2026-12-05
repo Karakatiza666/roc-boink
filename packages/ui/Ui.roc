@@ -86,7 +86,7 @@ Ui :: [].{
 						Html.attr_of("aria-expanded", |m| bool_str(st(m).open)),
 						Html.attr_of("aria-activedescendant", |m| if (st(m).open) "${id}-opt-${st(m).active}" else ""),
 						Html.on_click(|m| lens.modify(m, |s| { ..s, open: !s.open, active: s.value })),
-						Html.on_key(|k, m| select_key(lens, options, k, m)),
+						Html.on_key(|e, m| select_key(lens, options, e.key, m)),
 					],
 					[
 						el("span", [class("ui-select-value")], [text_of(label)]),
@@ -192,10 +192,9 @@ Ui :: [].{
 						attr("aria-controls", "${id}-list"),
 						Html.attr_of("aria-expanded", |m| bool_str(st(m).open)),
 						Html.on_click_with(|m, ctx| if (st(m).open) close!(m, ctx) else open_at!(m, 0, ctx)),
-						Html.on_with(
-							"keydown",
-							|k, m, ctx|
-								match k {
+						Html.on_key_with(
+							|e, m, ctx|
+								match e.key {
 									"ArrowDown" => open_at!(m, 0, ctx)
 									"ArrowUp" => open_at!(m, n.minus_saturated(1), ctx)
 									_ => m
@@ -217,7 +216,7 @@ Ui :: [].{
 							attr("tabindex", "-1"),
 							attr("aria-labelledby", "${id}-button"),
 							Html.attr_of("aria-activedescendant", |m| "${id}-item-${st(m).active.to_str()}"),
-							Html.on_with("keydown", key!),
+							Html.on_key_with(|e, m, ctx| key!(e.key, m, ctx)),
 						],
 						items.map_with_index(|it, i| item_view(it, i)),
 					),
@@ -293,7 +292,7 @@ Ui :: [].{
 							attr("aria-modal", "true"),
 							attr("aria-labelledby", "${id}-title"),
 							attr("tabindex", "-1"),
-							Html.on_with("keydown", |k, m, ctx| if (k == "Escape") dialog_close!(lens, m, ctx) else m),
+							Html.on_key_with(|e, m, ctx| if (e.key == "Escape") dialog_close!(lens, m, ctx) else m),
 						],
 						[
 							guard(Bool.True),
@@ -385,7 +384,7 @@ Ui :: [].{
 								lens.modify(m, |s| { ..s, value: at(p.ox, p.w), drag: Bool.True, x0: p.cx - p.ox, w: p.w })
 							},
 						),
-						Html.on_key(|k, m| lens.modify(m, |s| { ..s, value: range_key(r, k, s.value) })),
+						Html.on_key(|e, m| lens.modify(m, |s| { ..s, value: range_key(r, e.key, s.value) })),
 					],
 					[],
 				),
@@ -458,7 +457,7 @@ Ui :: [].{
 								lens.modify(m, |c| set_sv({ ..c, drag: 1, x0: p.cx - p.ox, y0: p.cy - p.oy, w: p.w, ht: p.h }, p.ox, p.oy))
 							},
 						),
-						Html.on_key(|k, m| lens.modify(m, |c| area_key(c, k))),
+						Html.on_key(|e, m| lens.modify(m, |c| area_key(c, e.key))),
 					],
 					[],
 				),
@@ -481,7 +480,7 @@ Ui :: [].{
 								lens.modify(m, |c| set_h({ ..c, drag: 2, x0: p.cx - p.ox, y0: p.cy - p.oy, w: p.w, ht: p.h }, p.ox))
 							},
 						),
-						Html.on_key(|k, m| lens.modify(m, |c| with_text({ ..c, h: clamp(step_key(k, c.h, 1, 10, 0, 359), 0, 359) }))),
+						Html.on_key(|e, m| lens.modify(m, |c| with_text({ ..c, h: clamp(step_key(e.key, c.h, 1, 10, 0, 359), 0, 359) }))),
 					],
 					[],
 				),
@@ -570,7 +569,7 @@ Ui :: [].{
 				attr("tabindex", "0"),
 				attr("aria-label", label),
 				Html.attr_of("aria-activedescendant", |m| if (lens.read(m).active == "") "" else "${id}-node-${lens.read(m).active}"),
-				Html.on_key(|k, m| tree_key(lens, items, k, m)),
+				Html.on_key(|e, m| tree_key(lens, items, e.key, m)),
 			],
 			[Html.scope(labels, Html.each_with(rows, |r| r.id, lens, tree_row(id)))],
 		)
@@ -672,8 +671,8 @@ Ui :: [].{
 								},
 							),
 							Html.on_key(
-								|k, m|
-									match k {
+								|e, m|
+									match e.key {
 										"ArrowRight" => set_width(m, i, width(m, i) + 8)
 										"ArrowLeft" => set_width(m, i, width(m, i).minus_saturated(8))
 										_ => m

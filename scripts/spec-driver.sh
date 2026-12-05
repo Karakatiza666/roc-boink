@@ -545,6 +545,12 @@ if [ $mutant = 1 ]; then
 		# `|stop` handler that is not the last on the chain (the handler around it runs).
 		kill_host_mutant tests/parity/specs/mods_plain.scm modifier-prevent-dropped "a |prevent handler that does not prevent" '^fail 4 expect-text css "#changes" ' "at the change of the prevented checkbox" || exit 1
 		kill_host_mutant tests/parity/specs/mods_plain.scm modifier-stop-dropped "a |stop handler that is not the last" '^fail 8 expect-text css "#outer" ' "at the handler around the stopped button" || exit 1
+		# KE1: the key rule of router.rs (keys.scm, .tmp/design/keyshape.md 8.7 lines 10, 11, 4, 7).
+		kill_host_mutant tests/spec/specs/keys.scm key-composing-kept "a key of a composition that reaches the handler" '^fail 22 expect-text test-id "enters" ' "at the Enter count after the composing Enter" || exit 1
+		kill_host_mutant tests/spec/specs/keys.scm key-composing-window-kept "a key of a composition that reaches a window subscription" '^fail 29 expect-text test-id "window" ' "at the window's Enter count" || exit 1
+		kill_host_mutant tests/spec/specs/keys.scm key-altgraph-kept "AltGraph that keeps primary and alt" '^fail 24 expect-text test-id "k" "@"' "at AltGr+Q" || exit 1
+		kill_host_mutant tests/spec/specs/keys.scm key-latin-kept "a non-Latin letter under Primary that stays" '^fail 8 expect-text test-id "k" "s primary"' "at Primary and the Russian key S" || exit 1
+		kill_host_mutant tests/spec/specs/keys.scm key-digit-kept "the digit row under Primary that gives the layout's character" '^fail 14 expect-text test-id "k" "1 primary"' "at Primary+1 on AZERTY" || exit 1
 		# DF1: the select's host side (host/src/select.rs, router.rs, fields.rs): `value_of` giving
 		# a select's `value` attribute (none on `#ev`: ""), a close by Escape that does not choose
 		# the row the keys moved to, a press outside the list that the page does not get, and no

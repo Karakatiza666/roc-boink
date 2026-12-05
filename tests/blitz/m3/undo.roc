@@ -46,7 +46,7 @@ view : View(Model)
 view =
 	el(
 		"div",
-		[attr("id", "undo"), Html.on("keydown", keys)],
+		[attr("id", "undo"), Html.on_key(|e, m| keys(e.key, m))],
 		[
 			el("style", [], [text("body { margin: 0; font-size: 14px; } input, textarea { display: block; margin: 4px; width: 200px; font-size: 14px; }")]),
 			# F4 removes the field, and F4 again puts a new one in its place.

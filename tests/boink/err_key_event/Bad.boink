@@ -1,0 +1,7 @@
+<script lang="roc">
+Model : { sent : I64 }
+</script>
+
+<!-- KE1 (.tmp/design/keyshape.md 8.4): a key handler gets an `Html.KeyEvent`, not the key
+     text; the message shows the comparison of its key. -->
+<input onkeydown={|e| if e == "Enter" { sent = sent + 1 }} />

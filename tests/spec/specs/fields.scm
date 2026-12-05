@@ -30,11 +30,12 @@
     (expect-text (test-id "agree-clicks") "clicks 1")
     ; Row KE0: `Primary+` is Control on these runners off Apple; `:code` is the physical key
     ; (`z` on the AZERTY place of US `w`), with the key text as written (`S` with no Shift,
-    ; as under Caps Lock; on the web a synthetic event, Primary as Control).
+    ; as under Caps Lock; on the web a synthetic event, Primary as Control). Row KE1: a
+    ; letter under Primary comes in lower case.
     (press (role button :name "Add") "Primary+k")
-    (expect-text (test-id "keys") "k KeyK ctrl")
+    (expect-text (test-id "keys") "k KeyK primary")
     (press (role button :name "Add") "z" :code "KeyW")
     (expect-text (test-id "keys") "z KeyW")
     (press (role button :name "Add") "Primary+S" :code "KeyS")
-    (expect-text (test-id "keys") "S KeyS ctrl")
+    (expect-text (test-id "keys") "s KeyS primary")
     (expect-law)))

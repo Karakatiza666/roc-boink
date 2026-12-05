@@ -23,10 +23,10 @@ ok 21 check role checkbox "Agree"
 ok 22 expect-checked role checkbox "Agree" true
 ok 23 expect-text test-id "agree-clicks" "clicks 1"
 ok 24 press role button "Add" "Primary+k"
-ok 25 expect-text test-id "keys" "k KeyK ctrl"
+ok 25 expect-text test-id "keys" "k KeyK primary"
 ok 26 press role button "Add" "z" :code "KeyW"
 ok 27 expect-text test-id "keys" "z KeyW"
 ok 28 press role button "Add" "Primary+S" :code "KeyS"
-ok 29 expect-text test-id "keys" "S KeyS ctrl"
+ok 29 expect-text test-id "keys" "s KeyS primary"
 ok 30 expect-law
 passed 30 of 30

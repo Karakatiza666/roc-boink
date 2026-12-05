@@ -79,7 +79,7 @@ view =
 # The last keydown of the document: "KEY CODE", then each modifier that is down.
 key_text : Html.KeyEvent -> Str
 key_text = |e| {
-	mods = [(e.ctrl, " ctrl"), (e.shift, " shift"), (e.alt, " alt"), (e.meta, " meta")].keep_if(|(held, _)| held).map(|(_, w)| w)
+	mods = [(e.mods.primary, " primary"), (e.mods.shift, " shift"), (e.mods.alt, " alt"), (e.mods.secondary, " secondary")].keep_if(|(held, _)| held).map(|(_, w)| w)
 	"${e.key} ${e.code}${Str.join_with(mods, "")}"
 }
 

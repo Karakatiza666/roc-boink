@@ -4,10 +4,10 @@ TodoMvc.boink:33:76  hole  bind:value  reads draft
 TodoMvc.boink:33:76  handler  bind:value (input), no list  writes draft
 TodoMvc.boink:33:104  handler  keydown|shape  writes draft todos next_id
 TodoMvc.boink:33:104  rest  writes nothing
-TodoMvc.boink:33:151  write  todos = todos.append(new_todo(next_id, draft ...  writes todos
-TodoMvc.boink:33:151  arm 0  writes draft todos next_id
-TodoMvc.boink:33:206  write  draft = ""  writes draft
-TodoMvc.boink:33:218  write  next_id = next_id + 1  writes next_id
+TodoMvc.boink:33:155  write  todos = todos.append(new_todo(next_id, draft ...  writes todos
+TodoMvc.boink:33:155  arm 0  writes draft todos next_id
+TodoMvc.boink:33:210  write  draft = ""  writes draft
+TodoMvc.boink:33:222  write  next_id = next_id + 1  writes next_id
 TodoMvc.boink:35:7  hole  {#if}  reads todos
 TodoMvc.boink:37:71  hole  checked  reads todos.done
 TodoMvc.boink:37:108  handler  change, full  writes todos
@@ -24,15 +24,15 @@ TodoMvc.boink:48:40  hole  bind:value  reads todos.draft
 TodoMvc.boink:48:40  handler  bind:value (input), item  writes todos.draft
 TodoMvc.boink:48:67  handler  keydown, item  writes todos todos.editing todos.draft
 TodoMvc.boink:48:67  rest  writes nothing
-TodoMvc.boink:48:85  write  todo = commit(todo)  writes todos
-TodoMvc.boink:48:85  arm 0  writes todos
-TodoMvc.boink:48:131  write  todo.editing = Bool.False  writes todos.editing
-TodoMvc.boink:48:131  arm 1  writes todos.editing todos.draft
-TodoMvc.boink:48:158  write  todo.draft = todo.title  writes todos.draft
-TodoMvc.boink:48:200  handler  keydown, item  writes todos
-TodoMvc.boink:48:200  rest  writes nothing
-TodoMvc.boink:48:251  arm 0  writes todos
-TodoMvc.boink:48:277  handler  blur, item  writes todos
+TodoMvc.boink:48:89  write  todo = commit(todo)  writes todos
+TodoMvc.boink:48:89  arm 0  writes todos
+TodoMvc.boink:48:139  write  todo.editing = Bool.False  writes todos.editing
+TodoMvc.boink:48:139  arm 1  writes todos.editing todos.draft
+TodoMvc.boink:48:166  write  todo.draft = todo.title  writes todos.draft
+TodoMvc.boink:48:208  handler  keydown, item  writes todos
+TodoMvc.boink:48:208  rest  writes nothing
+TodoMvc.boink:48:263  arm 0  writes todos
+TodoMvc.boink:48:289  handler  blur, item  writes todos
 TodoMvc.boink:55:7  hole  {#if}  reads todos
 TodoMvc.boink:57:38  hole  text  reads todos.done
 TodoMvc.boink:57:60  hole  text  reads todos.done

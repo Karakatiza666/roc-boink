@@ -68,14 +68,14 @@ init! = |_flags, _ctx| { display: "0", acc: 0, op: None, fresh: Bool.True, memor
 </script>
 
 <div class="calc" tabindex="0" onkeydown={|e|
-	match e {
+	match e.key {
 		k if is_digit(k) => {
 			display = type(display, fresh, k)
 			fresh = Bool.False
 		}
 		"+" | "-" | "*" | "/" => {
 			acc = calc(acc, op, value(display))
-			op = op_of(e)
+			op = op_of(e.key)
 			fresh = Bool.True
 		}
 		"=" | "Enter" if op == Div and value(display) == 0 => { error = "Division by zero" }

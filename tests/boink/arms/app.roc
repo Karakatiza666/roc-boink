@@ -30,6 +30,18 @@ expect {
 	m.count == 1 and m.note == "down" and h.lawful()
 }
 
+# KE1: the Primary+S arm reads the key and the modifiers of the KE1 text ("s", TAB, "KeyS",
+# TAB, 64 + 1); a plain "s" (no modifier) and Primary+Shift+S do not match it.
+expect {
+	h = TestHost.start(view, start).fire_on("main", 0, "keydown", "s\tKeyS\t@").fire_on("main", 0, "keydown", "s\tKeyS\tC")
+	h.model().note == "" and h.lawful()
+}
+
+expect {
+	h = TestHost.start(view, start).fire_on("main", 0, "keydown", "s\tKeyS\tA")
+	h.model().note == "saved" and h.lawful()
+}
+
 expect {
 	h = TestHost.start(view, start).fire_on("#flip", 0, "click", "").fire_on("#loop", 0, "click", "")
 	m = h.model()

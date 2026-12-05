@@ -695,42 +695,105 @@ set_check = |st, loc, want| {
 	}
 }
 
-# A key with its modifiers, as `keydown` handlers and key subscriptions get it. `Primary+`
-# is Control (the spec runner is not Apple; row KE0); `:code` is the physical key, else
-# the US place of the key (`Step.key_code`). `:composing` and `:altgraph` have no place in
-# this data: KE1's key rule gives them their effect.
+# A key with its modifiers, as `keydown` and `keyup` handlers and key subscriptions get
+# it: the wire KE1 (`Html.key_data`) with the host key rule of keyshape 8.1. The spec runner
+# is not Apple, so `Primary+` and `Control+` are primary and `Meta+` is secondary (row KE0);
+# `:code` is the physical key, else the US place of the key (`Step.key_code`); `:altgraph`
+# clears primary and alt. `:composing` drops the event (`press`).
 key_name : Str -> Str
 key_name = Step.key_value
 
-key_data : Step.Chord, Str -> Str
-key_data = |c, code| {
-	flags = (if (c.ctrl or c.primary) 1.U64 else 0) + (if (c.shift) 2 else 0) + (if (c.alt) 4 else 0) + (if (c.meta) 8 else 0)
-	key = key_name(c.key)
-	"${key}\t${if (code == "") Step.key_code(key) else code}\t${flags.to_str()}"
+key_data : Step.Chord, Str, Bool -> Str
+key_data = |c, code0, altgraph| {
+	key0 = key_name(c.key)
+	code = if (code0 == "") Step.key_code(key0) else code0
+	primary = !altgraph and (c.ctrl or c.primary)
+	alt = !altgraph and c.alt
+	key = if (primary or c.meta) shortcut_key(key0, code, c.shift) else key0
+	flags = (if (primary) 1.U8 else 0) + (if (c.shift) 2 else 0) + (if (alt) 4 else 0) + (if (c.meta) 8 else 0)
+	"${key}\t${code}\t${Str.from_utf8_lossy([64 + flags])}"
 }
 
-# The document key subscriptions of `event`: argument "event\nprevent\nkeys...".
-key_subs : State(s), Str, Step.Chord, Str -> Try(State(s), Stop(s))
-key_subs = |st, event, chord, code| {
-	key = key_name(chord.key)
+# `key` while primary or secondary is down: a non-Latin letter on a letter key is the US
+# letter of `code`, the digit row with Shift up is its digit, an upper-case Latin letter
+# (ASCII, U+00C0 to U+00DE but U+00D7) is lower case; anything else stays.
+shortcut_key : Str, Str, Bool -> Str
+shortcut_key = |key, code, shift| {
+	non_latin = match one_scalar(key.to_utf8()) {
+		Ok(c) => c >= 0x370 and !latin_block(c)
+		Err(_) => Bool.False
+	}
+	match code.to_utf8() {
+		['K', 'e', 'y', l] if non_latin and l >= 'A' and l <= 'Z' => Str.from_utf8_lossy([l + 32])
+		['D', 'i', 'g', 'i', 't', d] if !shift and d >= '0' and d <= '9' => Str.from_utf8_lossy([d])
+		_ =>
+			match key.to_utf8() {
+				[b] if b >= 'A' and b <= 'Z' => Str.from_utf8_lossy([b + 32])
+				[0xC3, b] if b >= 0x80 and b <= 0x9E and b != 0x97 => Str.from_utf8_lossy([0xC3, b + 0x20])
+				_ => key
+			}
+	}
+}
+
+# The code point of a text of exactly one Unicode scalar, from its UTF-8 lead byte.
+one_scalar : List(U8) -> Try(U32, [NotOne])
+one_scalar = |bytes| {
+	low = |b| U8.bitwise_and(b, 0x3F).to_u32()
+	match bytes {
+		[a] if a < 0x80 => Ok(a.to_u32())
+		[a, b] if a >= 0xC0 and a <= 0xDF => Ok(U8.bitwise_and(a, 0x1F).to_u32() * 64 + low(b))
+		[a, b, c] if a >= 0xE0 and a <= 0xEF => Ok(U8.bitwise_and(a, 0x0F).to_u32() * 4096 + low(b) * 64 + low(c))
+		[a, b, c, d] if a >= 0xF0 and a <= 0xF7 => Ok(U8.bitwise_and(a, 0x07).to_u32() * 262144 + low(b) * 4096 + low(c) * 64 + low(d))
+		_ => Err(NotOne)
+	}
+}
+
+# The Latin blocks at or above U+0370 (Unicode Blocks.txt).
+latin_block : U32 -> Bool
+latin_block = |c|
+	(c >= 0x1E00 and c <= 0x1EFF)
+	or (c >= 0x2C60 and c <= 0x2C7F)
+	or (c >= 0xA720 and c <= 0xA7FF)
+	or (c >= 0xAB30 and c <= 0xAB6F)
+	or (c >= 0xFF00 and c <= 0xFFEF)
+	or (c >= 0x10780 and c <= 0x107BF)
+	or (c >= 0x1DF00 and c <= 0x1DFFF)
+
+expect shortcut_key("ы", "KeyS", Bool.False) == "s" and shortcut_key("Ы", "KeyS", Bool.True) == "s"
+expect shortcut_key("&", "Digit1", Bool.False) == "1" and shortcut_key("!", "Digit1", Bool.True) == "!"
+expect shortcut_key("S", "KeyS", Bool.False) == "s" and shortcut_key("É", "KeyE", Bool.False) == "é" and shortcut_key("×", "Minus", Bool.False) == "×"
+expect shortcut_key("z", "KeyW", Bool.False) == "z" and shortcut_key("ñ", "Semicolon", Bool.False) == "ñ" and shortcut_key("ẞ", "KeyS", Bool.False) == "ẞ"
+expect key_data({ ctrl: Bool.True, alt: Bool.True, shift: Bool.False, meta: Bool.False, primary: Bool.False, key: "@" }, "KeyQ", Bool.True) == "@\tKeyQ\t@"
+expect key_data({ ctrl: Bool.False, alt: Bool.False, shift: Bool.True, meta: Bool.False, primary: Bool.True, key: "s" }, "", Bool.False) == "s\tKeyS\tC"
+
+# The document key subscriptions of `event`: argument "event\nprevent\nkeys...". A key of the
+# list is compared with the key of the event data.
+key_subs : State(s), Str, Str -> Try(State(s), Stop(s))
+key_subs = |st, event, data| {
+	key = match data.split_first("\t") {
+		Ok(p) => p.before
+		Err(_) => data
+	}
 	want = |arg|
 		match arg.split_on("\n") {
 			[ev, _, .. as keys] => ev == event and (keys.is_empty() or keys.contains(key))
 			_ => Bool.False
 		}
-	(st1, _) = subs(st, "key", want, "key", key_data(chord, code))?
+	(st1, _) = subs(st, "key", want, "key", data)?
 	Ok(st1)
 }
 
-# One key event at the focus (or the window alone when nothing has the focus).
-key_event : State(s), Str, Step.Chord, Str -> Try(State(s), Stop(s))
-key_event = |st, event, chord, code| {
+# One key event at the focus (or the window alone when nothing has the focus). The window
+# subscriptions get the key name; `:composing` drops the element, window and key subscription events.
+key_event : State(s), Str, Step.Chord, Str, Bool, Bool -> Try(State(s), Stop(s))
+key_event = |st, event, chord, code, composing, altgraph| {
 	key = key_name(chord.key)
+	data = key_data(chord, code, altgraph)
 	st1 = match st.focus {
-		Ok(n) => event_with(st, n, event, key)?
-		Err(_) => window(st, event, key)?
+		Ok(n) if !composing => fire(st, n, event, data)?
+		_ => st
 	}
-	key_subs(st1, event, chord, code)
+	if (composing) Ok(st1) else key_subs(window(st1, event, key)?, event, data)
 }
 
 # What a key does at the focused element after its `keydown`.
@@ -765,8 +828,8 @@ key_default = |st, chord| {
 	}
 }
 
-press : State(s), [Focused, At(Step.Loc)], Step.Chord, Str -> Try(State(s), Stop(s))
-press = |st, at, chord, code| {
+press : State(s), [Focused, At(Step.Loc)], Step.Chord, Str, Bool, Bool -> Try(State(s), Stop(s))
+press = |st, at, chord, code, composing, altgraph| {
 	st1 = match at {
 		At(loc) => {
 			(_, e) = actionable(st, loc)?
@@ -774,9 +837,10 @@ press = |st, at, chord, code| {
 		}
 		Focused => st
 	}
-	st2 = key_event(st1, "keydown", chord, code)?
-	st3 = key_default(st2, chord)?
-	key_event(st3, "keyup", chord, code)
+	st2 = key_event(st1, "keydown", chord, code, composing, altgraph)?
+	# A key of a composition types no text (the composition's commit does).
+	st3 = if (composing) st2 else key_default(st2, chord)?
+	key_event(st3, "keyup", chord, code, composing, altgraph)
 }
 
 # Fire the url subscriptions with the new location.
@@ -1267,7 +1331,7 @@ step = |st, s|
 				Err(_) => Err(Fail("no option \"${want}\""))
 			}
 		}
-		Press({ target: at, chord, code, .. }) => press(st, at, chord, code)
+		Press({ target: at, chord, code, composing, altgraph }) => press(st, at, chord, code, composing, altgraph)
 		Focus(loc) => {
 			(d, e) = read(st, loc)?
 			if (Dom.focusable(d, e)) move_focus(st, Ok(e.node)) else Ok(st)

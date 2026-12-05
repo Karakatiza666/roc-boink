@@ -157,7 +157,7 @@ view =
 				),
 			),
 			Html.keyboard("keydown", ["Escape"], Bool.False, |_, m| { ..m, dialog: False, menu: False }),
-			Html.keyboard("keydown", ["s"], Bool.False, |k, m| if (k.ctrl) { ..m, saves: m.saves + 1 } else m),
+			Html.keyboard("keydown", ["s"], Bool.False, |k, m| if (k.mods == { ..Html.no_mods, primary: Bool.True }) { ..m, saves: m.saves + 1 } else m),
 			Html.on_window("resize", |_, m| { ..m, resized: m.resized + 1 }),
 		],
 	)

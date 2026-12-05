@@ -114,6 +114,47 @@ window.app = await mount({ wasm: './app.wasm', root, restarts: 3, onFatal: (e) =
 
 Known limits: only a call into the instance from an event, a subscription, a timer, a reply or the mount is restarted. A trap in the runtime's other calls while it applies an update is thrown as before: the check flavor's `render_static` (the render law, which runs the view as the update did), and the counters it reads after each update (`stat_calls`, `stat_ops`, `stat_write`), which read a number and do not trap. A JavaScript error while the runtime writes the DOM is not a trap and is thrown as before.
 
+### Keyboard shortcuts
+
+A key handler, `onkeydown` or `onkeyup`, gets an `Html.KeyEvent`:
+
+```roc
+Html.KeyEvent : { key : Str, code : Str, mods : Html.Mods, repeat : Bool }
+Html.Mods : { primary : Bool, shift : Bool, alt : Bool, secondary : Bool }
+```
+
+`key` is the W3C key value: the character that the key gives (`"s"`, `"&"`), or a key name (`"Enter"`, `"ArrowDown"`, `"Escape"`). `code` is the physical key, as on a US keyboard (`"KeyS"`, `"Digit1"`); use it for keys by place, such as W, A, S and D in a game. `repeat` is true for the keydowns of a held key. A shortcut is a key and exactly its modifiers:
+
+```html
+<div tabindex="0" onkeydown={|e|
+	if e.key == "s" and e.mods == { ..Html.no_mods, primary: Bool.True } {
+		saved = saved + 1
+	} else if e.key == "Escape" {
+		open = Bool.False
+	}
+}>...</div>
+```
+
+`Html.no_mods` has no modifier down. `primary` is the platform's shortcut key, and `secondary` is the other one:
+
+| Platform | `primary` | `secondary` | `alt` |
+|---|---|---|---|
+| macOS (web on a Mac, Blitz on macOS) | Command | Control | Option |
+| Windows, Linux | Control | Windows, Super or Meta | Alt |
+
+The web and Blitz hosts make the event with one rule, so a shortcut works on every keyboard layout:
+
+- With `primary` or `secondary` down, a letter comes in lower case: Primary+Shift+S and Primary+S under Caps Lock give `"s"`.
+- With `primary` or `secondary` down, a letter of a layout that is not Latin (Cyrillic, Greek, Hebrew, ...) becomes the US letter of its key: Primary and the key S of a Russian layout give `"s"`. A Latin layout keeps its own letters: on AZERTY Primary+Z is the key labelled Z.
+- With `primary` or `secondary` down and Shift up, a key of the digit row gives its digit: Primary+1 on AZERTY gives `"1"`, not `"&"`. With Shift down, the key gives what the layout prints (Primary+Shift+1 on a US layout gives `"!"`).
+- Punctuation stays as the layout gives it. With no `primary` and no `secondary`, nothing changes: the handler sees what the user typed (`"S"` under Shift, `"ы"` on a Russian layout).
+- While an input method composes, its key events do not reach handlers or key subscriptions.
+- AltGr off Apple is not `primary` and not `alt`: AltGr+Q on a German layout gives `"@"` with no modifier.
+
+A string compared with `e.key` that has more than one character must be a W3C key name: boink gives an error for `e.key == "Entr"`, with the hint `"Enter"`. `e == "Enter"` is an error too, with the hint `e.key == "Enter"`.
+
+In Roc, `Html.on_key(|e, m| ...)` and `Html.on_key_with(|e, m, ctx| ...)` take the same event on an element, and `Html.keyboard` and `Html.on_key_down` on the document. `Html.on("keydown", ...)` stops the view with a message that names them. DVUI and macOS have their own key events: DVUI's `key` subscription, and macOS's `<shortcut>` (docs/BOINK_SCHEMA.md 21.2).
+
 ### Release build, any static host
 
 ```sh

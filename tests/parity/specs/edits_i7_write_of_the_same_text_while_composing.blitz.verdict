@@ -1,0 +1,11 @@
+test "edits i7-write-of-the-same-text-while-composing"
+ok 1 click css "#later_same"
+ok 2 host "type" "#no" "EXT"
+ok 3 ime preedit "日" 3
+ok 4 expect-text css "#k" "ta= late= free= mute= b=00000 count=0 lw= slow="
+ok 5 advance 600
+ok 6 expect-text css "#k" "ta= late= free= mute= b=00000 count=1 lw= slow="
+ok 7 ime preedit "" 0
+ok 8 expect-value css "#no" "EXT"
+ok 9 expect-law
+passed 9 of 9

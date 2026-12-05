@@ -1,0 +1,6 @@
+── ● KEY VALUE ── Bad.boink:7:35
+
+7 | <input onkeydown={|e| if e.key == "Entr" { sent = sent + 1 }} />
+                                      ^
+
+`"Entr"` is not a key value; did you mean `"Enter"`? A key value of more than one character is a named key of the W3C key values (UI Events KeyboardEvent key Values).

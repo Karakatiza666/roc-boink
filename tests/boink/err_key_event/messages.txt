@@ -1,0 +1,6 @@
+── ● KEY EVENT ── Bad.boink:7:26
+
+7 | <input onkeydown={|e| if e == "Enter" { sent = sent + 1 }} />
+                             ^
+
+`e` is an `Html.KeyEvent`, not a `Str`: compare its key: `e.key == "Enter"`.

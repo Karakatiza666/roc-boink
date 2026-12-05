@@ -95,7 +95,11 @@ pub fn enter_spec_mode() {
 /// `modal-close-guard` (`close_modal!` closes only a dialog that still has `open`); the
 /// handler modifiers (JF4, `router::Router::record`): `modifier-prevent-dropped` (a `|prevent`
 /// handler does not cancel the default action), `modifier-stop-dropped` (a `|stop` handler
-/// does not end the chain).
+/// does not end the chain); the key rule (KE1, `router::key_data` and `handle_event`):
+/// `key-composing-kept` (a key of a composition reaches the handlers),
+/// `key-composing-window-kept` (it reaches the window subscriptions), `key-altgraph-kept`
+/// (AltGraph does not clear primary and alt), `key-latin-kept` (a non-Latin letter under
+/// Primary stays), `key-digit-kept` (the digit row under Primary gives the layout's character).
 #[cfg(feature = "spec")]
 pub fn mutant(name: &str) -> bool {
     static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();

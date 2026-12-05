@@ -61,7 +61,7 @@ view =
 			el("p", [attr("id", "saves")], [text_of(|m| "saves ${m.saves.to_str()}, f2 ${m.f2.to_str()}")]),
 			el("p", [attr("id", "log")], [text_of(|m| Str.join_with(m.log, "|"))]),
 			# Ctrl+S saves; a plain `s` still types (no prevent).
-			Html.keyboard("keydown", ["s"], Bool.False, |k, m| if (k.ctrl) { ..m, saves: m.saves + 1 } else m),
+			Html.keyboard("keydown", ["s"], Bool.False, |k, m| if (k.mods == { ..Html.no_mods, primary: Bool.True }) { ..m, saves: m.saves + 1 } else m),
 			# F2 is the app's: its default is prevented.
 			Html.keyboard("keydown", ["F2"], Bool.True, |_, m| { ..m, f2: m.f2 + 1 }),
 		],

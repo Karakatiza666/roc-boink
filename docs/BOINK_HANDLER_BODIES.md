@@ -74,11 +74,11 @@ So linking Roc's parser does not by itself remove boink's leaf handling: the lea
 
 ### 3.1 What the user writes
 
-The calc_tpl keydown (`examples/calc_tpl/Calc.boink:67-75`, an `if` chain today) as a `match`:
+The calc_tpl keydown (`examples/calc_tpl/Calc.boink:67-75`, an `if` chain today) as a `match`. The parameter `e` is an `Html.KeyEvent` (row KE1), so the `match` is on its key, `e.key`:
 
 ```html
 <div class="calc" tabindex="0" onkeydown={|e|
-	match e {
+	match e.key {
 		"Backspace" => { display = back(display) }
 		"Escape" => {
 			display = "0"

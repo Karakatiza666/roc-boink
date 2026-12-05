@@ -38,7 +38,7 @@ TodoMvc :: [].{
 								Html.prop_of("value", |m| m.draft),
 								Html.on_input(|v, m| { ..m, draft: v }),
 								# An add keeps the todos it does not add, so the refresh skips them.
-								Html.on_shape("keydown", add_key),
+								Html.on_key(|e, m| add_key(e.key, m)).keeps_items(),
 							],
 							[],
 						),
@@ -198,9 +198,9 @@ todo_item =
 						Html.class("edit"),
 						Html.prop_of("value", |t| t.draft),
 						Html.on_input(|v, t| { ..t, draft: v }),
-						Html.on_key(edit_key),
+						Html.on_key(|e, t| edit_key(e.key, t)),
 						# TodoMVC: an empty title removes the todo.
-						Html.remove_if("keydown", |key, t| key == "Enter" and t.draft.trim().is_empty()),
+						Html.drop_if_key(|e, t| e.key == "Enter" and t.draft.trim().is_empty()),
 						Html.on_blur(commit),
 					],
 					[],

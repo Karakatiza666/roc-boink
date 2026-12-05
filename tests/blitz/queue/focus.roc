@@ -57,7 +57,7 @@ view =
 					attr("id", "field"),
 					attr("type", "text"),
 					Html.bool_of("disabled", |m| m.off),
-					Html.on_key(|key, m| if key == "Enter" { note({ ..m, off: True }, "enter") } else { m }),
+					Html.on_key(|e, m| if e.key == "Enter" { note({ ..m, off: True }, "enter") } else { m }),
 					Html.on("change", |value, m| note(m, "change ${value}")),
 					Html.on_blur(|m| note(m, "blur")),
 				],

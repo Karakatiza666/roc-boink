@@ -802,10 +802,43 @@ fn paramAt(src: []const u8, start: u32, off: usize) ?[]const u8 {
 }
 
 /// The type and meaning of a handler's parameter on `tag`: a subscription's own (schema
-/// `value_type` and `doc`, A9: `F64` in `<boink:frame>`), else the event data text.
-fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8) ![]const u8 {
+/// `value_type` and `doc`, A9: `F64` in `<boink:frame>`), a typed event's (`.event_values`,
+/// KE1: `Html.KeyEvent` of `onkeydown`), else the event data text.
+fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8, attr: []const u8) ![]const u8 {
     if (subOf(sc, tag)) |x| if (x.value.len > 0) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
+    if (typedEvent(sc, tag, attr)) |t| return std.fmt.allocPrint(a, "{s}, {s}", .{ t.value_type, t.doc });
     return "Str, the event data";
+}
+
+/// The type of a handler's parameter on `tag`: a subscription's, a typed event's, else `Str`.
+fn eventType(sc: *const schemam.Schema, tag: []const u8, attr: []const u8) []const u8 {
+    if (subOf(sc, tag)) |x| return x.value_type;
+    if (typedEvent(sc, tag, attr)) |t| return t.value_type;
+    return "Str";
+}
+
+/// The typed event (KE1) of the handler attribute `attr` (`onkeydown`, `onkeydown|shape`)
+/// on an element (not a `<boink:*>` subscription).
+fn typedEvent(sc: *const schemam.Schema, tag: []const u8, attr: []const u8) ?*const schemam.EventValue {
+    if (std.mem.startsWith(u8, tag, "boink:") or !std.mem.startsWith(u8, attr, "on")) return null;
+    const name = attr[2..];
+    const end = std.mem.indexOfScalar(u8, name, '|') orelse name.len;
+    return sc.eventValue(name[0..end]);
+}
+
+/// The fields after `param.` or `param.mods.` of a typed event: name, type, doc.
+const TypedField = struct { name: []const u8, ty: []const u8, doc: []const u8 };
+fn typedFields(a: Allocator, t: *const schemam.EventValue, rest: []const []const u8) ?[]const TypedField {
+    var out: std.ArrayList(TypedField) = .empty;
+    if (rest.len == 0) {
+        for (t.fields) |f| out.append(a, .{ .name = f.name, .ty = f.ty, .doc = f.doc }) catch return null;
+        return out.items;
+    }
+    if (rest.len != 1) return null;
+    const f = t.field(rest[0]) orelse return null;
+    if (f.subfields.len == 0) return null;
+    for (f.subfields) |x| out.append(a, .{ .name = x.name, .ty = x.ty, .doc = x.doc }) catch return null;
+    return out.items;
 }
 
 /// The arg of a pass prefix (`bg` of `hover:bg`), else the name.
@@ -942,6 +975,12 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
     var scope = Scope.init(an, tree, src, off);
     if (before.path.len > 0) {
         if (before.path[0].len == 0) return; // after a call: Roc's business
+        // KE1: `e.` and `e.mods.` of a typed event, from the schema.
+        if (owner == .attr) if (typedEvent(an.req.schema, tag, word)) |te| if (paramAt(src, start, off)) |p| if (std.mem.eql(u8, p, before.path[0])) {
+            const fs = typedFields(a, te, before.path[1..]) orelse return;
+            for (fs) |f| try out.append(a, .{ .label = f.name, .kind = K.field, .detail = try std.fmt.allocPrint(a, "{s}, {s}", .{ f.ty, f.doc }) });
+            return;
+        };
         const t = scope.typeOfPath(before.path) orelse return;
         const fs = an.fieldsOf(t) orelse return;
         for (fs) |f| try out.append(a, .{ .label = f.field.name, .kind = K.field, .detail = f.field.ty });
@@ -968,7 +1007,7 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
     const handler = owner == .attr and std.mem.startsWith(u8, word, "on");
     if (handler) {
         if (paramAt(src, start, off)) |p| if (!(try seen.getOrPut(a, p)).found_existing)
-            try out.append(a, .{ .label = p, .kind = K.variable, .detail = try eventDetail(a, an.req.schema, tag) });
+            try out.append(a, .{ .label = p, .kind = K.variable, .detail = try eventDetail(a, an.req.schema, tag, word) });
         if (!self.component) try out.append(a, .{ .label = "ctx", .kind = K.variable, .detail = "the Ctx of the handler (effects)" });
         if (scope.at.in_select) try out.append(a, .{ .label = "select", .kind = K.keyword, .detail = "select this item" });
         for (scope.at.names) |b| if (b.kind == .item) {
@@ -1279,10 +1318,20 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     // A handler's parameter (`|t|`): the event text, or a subscription's type from the schema (A9).
     const param = if (ctx == .expr and ctx.expr.owner == .attr and std.mem.startsWith(u8, ctx.expr.word, "on")) paramAt(src, ctx.expr.start, we) else null;
     if (param != null and std.mem.eql(u8, word, param.?) and pathBefore(a, src, ctx.expr.start, ws).path.len == 0) {
-        const ty = if (subOf(req.schema, ctx.expr.tag)) |x| x.value_type else "Str";
-        try md.print(a, "```roc\n{s} : {s}\n```\n{s}\n", .{ word, ty, try eventDetail(a, req.schema, ctx.expr.tag) });
+        const ty = eventType(req.schema, ctx.expr.tag, ctx.expr.word);
+        try md.print(a, "```roc\n{s} : {s}\n```\n{s}\n", .{ word, ty, try eventDetail(a, req.schema, ctx.expr.tag, ctx.expr.word) });
         range = rangeOf(src, ws, we);
     }
+    // KE1: `e.key`, `e.mods.primary` of a typed event: the field's type and doc.
+    if (md.items.len == 0 and param != null and ctx == .expr) if (typedEvent(req.schema, ctx.expr.tag, ctx.expr.word)) |te| {
+        const before = pathBefore(a, src, ctx.expr.start, ws);
+        if (before.path.len > 0 and std.mem.eql(u8, before.path[0], param.?)) if (typedFields(a, te, before.path[1..])) |fs| for (fs) |f| if (std.mem.eql(u8, f.name, word)) {
+            const shown = try std.mem.join(a, ".", try std.mem.concat(a, []const u8, &.{ before.path, &.{word} }));
+            try md.print(a, "```roc\n{s} : {s}\n```\n{s}\n", .{ shown, f.ty, f.doc });
+            range = rangeOf(src, before.partial_start - (shown.len - word.len), we);
+            break;
+        };
+    };
     if (md.items.len == 0 and ctx == .expr and word.len > 0 and !std.ascii.isUpper(word[0])) {
         const x = ctx.expr;
         const before = pathBefore(a, src, x.start, ws);
@@ -1645,6 +1694,29 @@ test "lsp_analyze: `<boink:frame>` (A9): the tag, its one attribute, the type of
     // An element's handler with `|_|` binds no name.
     const in_el = try complete(a, testing.io, .{ .op = "complete", .path = "/x/F.boink", .text = src, .position = pointAfter(src, "bar.to(0") });
     try testing.expectEqualStrings("none", detail(in_el));
+}
+
+test "lsp_analyze: a key handler's parameter is an Html.KeyEvent (KE1); its fields come from the schema" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<input onkeydown|shape={|e| if e.key == \"s\" and e.mods.primary { n = 1 }} onkeyup={|u| if u.repeat { n = 2 }} />";
+    const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/K.boink", .text = src, .position = pointAfter(src, "| if e") })).?;
+    try testing.expect(std.mem.indexOf(u8, h.contents.value, "e : Html.KeyEvent") != null);
+    const hu = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/K.boink", .text = src, .position = pointAfter(src, "if u") })).?;
+    try testing.expect(std.mem.indexOf(u8, hu.contents.value, "u : Html.KeyEvent") != null);
+    const hk = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/K.boink", .text = src, .position = pointAfter(src, "e.ke") })).?;
+    try testing.expect(std.mem.indexOf(u8, hk.contents.value, "e.key : Str") != null);
+    const hm = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/K.boink", .text = src, .position = pointAfter(src, "e.mods.prim") })).?;
+    try testing.expect(std.mem.indexOf(u8, hm.contents.value, "e.mods.primary : Bool") != null);
+    const fields = try complete(a, testing.io, .{ .op = "complete", .path = "/x/K.boink", .text = src, .position = pointAfter(src, "if e.") });
+    for ([_][]const u8{ "key", "code", "mods", "repeat" }) |l| try testing.expect(hasLabel(fields, l));
+    const mods = try complete(a, testing.io, .{ .op = "complete", .path = "/x/K.boink", .text = src, .position = pointAfter(src, "e.mods.") });
+    for ([_][]const u8{ "primary", "shift", "alt", "secondary" }) |l| try testing.expect(hasLabel(mods, l));
+    try testing.expect(!hasLabel(mods, "key"));
+    const names = try complete(a, testing.io, .{ .op = "complete", .path = "/x/K.boink", .text = src, .position = pointAfter(src, "if e.key == \"s\" and ") });
+    for (names) |it| if (std.mem.eql(u8, it.label, "e")) try testing.expect(std.mem.startsWith(u8, it.detail, "Html.KeyEvent, the key event"));
+    try testing.expect(hasLabel(names, "e"));
 }
 
 test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)" {

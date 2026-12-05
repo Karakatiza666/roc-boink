@@ -1,8 +1,12 @@
 test "edits i7-write-of-the-same-text-while-composing"
-ok 1 host "type" "#no" "EXT"
-ok 2 ime preedit "日" 3
-ok 3 press focused "F2"
-ok 4 ime preedit "" 0
-ok 5 expect-value css "#no" "EXT"
-ok 6 expect-law
-passed 6 of 6
+ok 1 click css "#later_same"
+ok 2 host "type" "#no" "EXT"
+ok 3 ime preedit "日" 3
+ok 4 expect-text css "#k" "ta= late= free= mute= b=00000 count=0 lw= slow="
+ok 5 advance 600
+ok 6 expect-text css "#k" "ta= late= free= mute= b=00000 count=1 lw= slow="
+ok 7 expect-value css "#no" "EXT日"
+ok 8 ime preedit "" 0
+ok 9 expect-value css "#no" "EXT"
+ok 10 expect-law
+passed 10 of 10

@@ -1,9 +1,13 @@
 test "edits i5-write-while-composing-refused-commit"
-ok 1 host "type" "#no" "ab"
-ok 2 ime preedit "x" 1
-ok 3 press focused "F2"
-ok 4 host "expect" "selection" "#no" "3" "3"
-ok 5 ime commit "x"
-ok 6 expect-value css "#no" "EXT"
-ok 7 expect-law
-passed 7 of 7
+ok 1 click css "#later"
+ok 2 host "type" "#no" "ab"
+ok 3 ime preedit "x" 1
+ok 4 expect-text css "#m" "ab||||||||||"
+ok 5 advance 600
+ok 6 expect-text css "#m" "EXT||||||||||"
+ok 7 expect-value css "#no" "abx"
+ok 8 host "expect" "selection" "#no" "3" "3"
+ok 9 ime commit "x"
+ok 10 expect-value css "#no" "EXT"
+ok 11 expect-law
+passed 11 of 11

@@ -53,7 +53,7 @@ view =
 						attr("id", "new"),
 						Html.prop_of("value", |m| m.draft),
 						Html.on_input(|v, m| { ..m, draft: v }),
-						writes(Html.on_key(|k, m| if (k == "Enter") add(m) else m), "draft /items /next_id"),
+						writes(Html.on_key(|e, m| if (e.key == "Enter") add(m) else m), "draft /items /next_id"),
 					],
 					[],
 				),

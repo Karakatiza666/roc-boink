@@ -30,7 +30,7 @@ init! = |flags, _ctx| {
 <section class="todoapp">
 	<header class="header">
 		<h1>todos</h1>
-		<input class="new-todo" placeholder="What needs to be done?" bind:value={draft} onkeydown|shape={|e| if e == "Enter" and !draft.trim().is_empty() { todos = todos.append(new_todo(next_id, draft.trim())); draft = ""; next_id = next_id + 1 }} />
+		<input class="new-todo" placeholder="What needs to be done?" bind:value={draft} onkeydown|shape={|e| if e.key == "Enter" and !draft.trim().is_empty() { todos = todos.append(new_todo(next_id, draft.trim())); draft = ""; next_id = next_id + 1 }} />
 	</header>
 	{#if !todos.is_empty()}
 		<section class="main">
@@ -45,7 +45,7 @@ init! = |flags, _ctx| {
 							<button class="destroy" onclick={|_| drop(todo)}></button>
 						</div>
 						{#if todo.editing}
-							<input class="edit" bind:value={todo.draft} onkeydown={|e| if e == "Enter" { todo = commit(todo) } else if e == "Escape" { todo.editing = Bool.False; todo.draft = todo.title }} onkeydown={|e| if e == "Enter" and todo.draft.trim().is_empty() { drop(todo) }} onblur={|_| todo = commit(todo)} />
+							<input class="edit" bind:value={todo.draft} onkeydown={|e| if e.key == "Enter" { todo = commit(todo) } else if e.key == "Escape" { todo.editing = Bool.False; todo.draft = todo.title }} onkeydown={|e| if e.key == "Enter" and todo.draft.trim().is_empty() { drop(todo) }} onblur={|_| todo = commit(todo)} />
 						{/if}
 					</li>
 				{/each}

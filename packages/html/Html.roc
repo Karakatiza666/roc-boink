@@ -62,13 +62,14 @@ Html :: [].{
 	style_of : Str, (s -> Str) -> Attr(s)
 	style_of = |name, f| Hole(14, name, View.str_fn(f))
 
-	## A handler for `event`. It gets the event data: the value of a field, the key name,
-	## the checked state of a checkbox ("true"/"false"), for a scroll "TOP HEIGHT" (px), for a
+	## A handler for `event`. It gets the event data: the value of a field, the checked
+	## state of a checkbox ("true"/"false"), for a scroll "TOP HEIGHT" (px), for a
 	## transition or animation event the property or animation name, then " ::before" or
 	## " ::after" when a pseudo-element runs it ("opacity", "fadein ::before"; web host,
-	## the Blitz host after its queue item Q8g).
+	## the Blitz host after its queue item Q8g). A key event is typed: `keydown` takes
+	## `Html.on_key` (a template also binds `onkeyup`), and `Html.on` with `keydown` or `keyup` crashes when the view is built.
 	on : Str, (Str, s -> s) -> Attr(s)
-	on = |event, k| On(event, 0, Pure(|s, _, _, ev| k(ev, s)))
+	on = |event, k| On(raw_event(event), 0, Pure(|s, _, _, ev| k(ev, s)))
 
 	on_click : (s -> s) -> Attr(s)
 	on_click = |k| On("click", 0, Pure(|s, _, _, _| k(s)))
@@ -83,13 +84,18 @@ Html :: [].{
 	on_input : (Str, s -> s) -> Attr(s)
 	on_input = |k| Html.on("input", k)
 
-	## The handler gets the key name, for example "Enter".
-	on_key : (Str, s -> s) -> Attr(s)
-	on_key = |k| Html.on("keydown", k)
+	## A `keydown` handler. It gets the key event (`Html.KeyEvent`): Save is
+	## `Html.on_key(|e, m| if e.key == "s" and e.mods == { ..Html.no_mods, primary: Bool.True } save(m) else m)`.
+	on_key : (Html.KeyEvent, s -> s) -> Attr(s)
+	on_key = |k| On("keydown", 0, Pure(|s, _, _, ev| k(Html.key_data(ev), s)))
 
-	## A handler that can start effects through the Ctx.
+	## `on_key` that can start effects through the Ctx.
+	on_key_with : (Html.KeyEvent, s, Ctx(s) => s) -> Attr(s)
+	on_key_with = |h!| On("keydown", 0, With(|s, _, _, ev, ctx| h!(Html.key_data(ev), s, ctx)))
+
+	## A handler that can start effects through the Ctx. For a key event use `on_key_with`.
 	on_with : Str, (Str, s, Ctx(s) => s) -> Attr(s)
-	on_with = |event, h!| On(event, 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx)))
+	on_with = |event, h!| On(raw_event(event), 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx)))
 
 	## The edit of a list, as data (docs/BOINK_WRITES.md 3.4), with the model `s` whose
 	## other fields the handler wrote: `on_edit` applies the edit through its lens and
@@ -274,7 +280,11 @@ Html :: [].{
 
 	## Remove the item of the nearest `each` when `p` is true. Outside an `each` it does nothing.
 	remove_if : Str, (Str, s -> Bool) -> Attr(s)
-	remove_if = |event, p| RemoveIf(event, |s, _, _, ev| p(ev, s))
+	remove_if = |event, p| RemoveIf(raw_event(event), |s, _, _, ev| p(ev, s))
+
+	## `remove_if` on `keydown`: the predicate gets the key event.
+	drop_if_key : (Html.KeyEvent, s -> Bool) -> Attr(s)
+	drop_if_key = |p| RemoveIf("keydown", |s, _, _, ev| p(Html.key_data(ev), s))
 
 	on_click_remove : {} -> Attr(s)
 	on_click_remove = |{}| Html.remove_if("click", |_, _| Bool.True)
@@ -284,7 +294,7 @@ Html :: [].{
 	## and the list. All items of the list refresh. The element must be in the
 	## item template, not in a `focus` in it. To select one item, use `each_sel`.
 	on_list : Str, (Str, U64, List(s) -> List(s)) -> Attr(s)
-	on_list = |event, f| OnList(event, f)
+	on_list = |event, f| OnList(raw_event(event), f)
 
 	on_click_list : (U64, List(s) -> List(s)) -> Attr(s)
 	on_click_list = |f| OnList("click", |_, i, xs| f(i, xs))
@@ -295,7 +305,7 @@ Html :: [].{
 	## does not call the holes of the kept items (4.6). The same as
 	## `Html.on(event, k).keeps_items()` (`Attr.keeps_items`), the form to prefer.
 	on_shape : Str, (Str, s -> s) -> Attr(s)
-	on_shape = |event, k| On(event, 4, Pure(|s, _, _, ev| k(ev, s)))
+	on_shape = |event, k| On(raw_event(event), 4, Pure(|s, _, _, ev| k(ev, s)))
 
 	## `on_click` that changes no item that stays in a list (see `on_shape`).
 	on_click_shape : (s -> s) -> Attr(s)
@@ -433,9 +443,68 @@ Html :: [].{
 	focus_try : Lens(s, Try(a, e)), View(a) -> View(s)
 	focus_try = |lens, child| Lift.focus_try(lens, child)
 
-	## A key event of a keyboard subscription. `key` is the logical key ("a",
-	## "Enter"), `code` the physical key ("KeyA").
-	KeyEvent : { key : Str, code : Str, ctrl : Bool, shift : Bool, alt : Bool, meta : Bool, repeat : Bool }
+	## A key event: of an element (`onkeydown`, `onkeyup`, `Html.on_key`) or of a key
+	## subscription (`Html.keyboard`). `key` is the W3C key value ("a", "S", "Enter",
+	## "ArrowUp"), `code` the physical key ("KeyS", "Digit1", "ShiftLeft"), `mods` the
+	## modifier keys that are down, and `repeat` is true on an auto-repeat keydown.
+	##
+	## The host applies one key rule on every platform. While `primary` or `secondary` is
+	## down (a shortcut), `key` is a lower-case letter: Primary+Shift+S and Primary+S under
+	## Caps Lock give "s". On a non-Latin layout a letter key gives the Latin letter of
+	## `code` ("ы" on the key S gives "s"), and a key of the digit row gives its digit when
+	## Shift is up (Primary+1 on AZERTY gives "1"). Punctuation and the letters of a Latin
+	## layout stay as printed. With no shortcut modifier, `key` is the W3C value. The host
+	## sends no key event of an IME composition, and clears `primary` and `alt` while
+	## AltGraph is down (not on Apple, where Option is `alt`).
+	KeyEvent : { key : Str, code : Str, mods : Html.Mods, repeat : Bool }
+
+	## The modifier keys that are down. Caps Lock and Num Lock are not modifiers here.
+	## `primary` is Command on Apple (macOS, iOS, iPadOS) and Control elsewhere;
+	## `secondary` is Control on Apple and the Windows, Super or Meta key elsewhere;
+	## `alt` is Option on Apple. Compare the whole set with `==`:
+	## `e.mods == { ..Html.no_mods, primary: Bool.True }` is exactly Primary.
+	Mods : { primary : Bool, shift : Bool, alt : Bool, secondary : Bool }
+
+	## No modifier key. `{ ..Html.no_mods, primary: Bool.True }` is exactly Primary.
+	no_mods : Html.Mods
+	no_mods = { primary: Bool.False, shift: Bool.False, alt: Bool.False, secondary: Bool.False }
+
+	## The key event of the event data (the wire KE1: key, a tab, code, a tab, then one
+	## flag byte, '@' plus the bits 1 primary, 2 shift, 4 alt, 8 secondary, 16 repeat).
+	## A text with no tab is a key with no code and no modifier.
+	key_data : Str -> Html.KeyEvent
+	key_data = |ev| {
+		f = key_flags(ev)
+		{ key: Html.kf_key(ev), code: Html.kf_code(ev), mods: mods_of(f), repeat: U64.bitwise_and(f, 16) != 0 }
+	}
+
+	## The `key` of the event data. boink binds only the fields a handler reads (B1a).
+	kf_key : Str -> Str
+	kf_key = |ev|
+		match ev.split_first("\t") {
+			Ok(p) => p.before
+			Err(_) => ev
+		}
+
+	## The `code` of the event data.
+	kf_code : Str -> Str
+	kf_code = |ev|
+		match ev.split_first("\t") {
+			Ok(p) =>
+				match p.after.split_first("\t") {
+					Ok(q) => q.before
+					Err(_) => p.after
+				}
+			Err(_) => ""
+		}
+
+	## The `mods` of the event data.
+	kf_mods : Str -> Html.Mods
+	kf_mods = |ev| mods_of(key_flags(ev))
+
+	## The `repeat` of the event data.
+	kf_repeat : Str -> Bool
+	kf_repeat = |ev| U64.bitwise_and(key_flags(ev), 16) != 0
 
 	## A file the user picked in a file input (`Ctx.FileInfo`). Effects refer to it by `id`.
 	FileInfo : Ctx.FileInfo
@@ -461,7 +530,7 @@ Html :: [].{
 	keyboard : Str, List(Str), Bool, (Html.KeyEvent, s -> s) -> View(s)
 	keyboard = |event, keys, prevent, k| {
 		arg = Str.join_with([event, if prevent "1" else "0"].concat(keys), "\n")
-		Sub("key", arg, On(event, 0, Pure(|s, _, _, ev| k(key_event(ev), s))))
+		Sub("key", arg, On(event, 0, Pure(|s, _, _, ev| k(Html.key_data(ev), s))))
 	}
 
 	## All keydown events of the document.
@@ -526,17 +595,27 @@ Html :: [].{
 	render = |view, model| View.render_page(view, model)
 }
 
-# Event data of a key subscription: key, code and flags, split by tabs.
-# Flags: 1 ctrl, 2 shift, 4 alt, 8 meta, 16 repeat (www/runtime.js).
-key_event : Str -> Html.KeyEvent
-key_event = |ev| {
-	parts = ev.split_on("\t")
-	key = parts.get(0) ?? ""
-	code = parts.get(1) ?? ""
-	f = U64.from_str(parts.get(2) ?? "") ?? 0
-	bit = |n| (f // n) % 2 == 1
-	{ key, code, ctrl: bit(1), shift: bit(2), alt: bit(4), meta: bit(8), repeat: bit(16) }
-}
+# The flags of KE1 `key\tcode\tF`: the one byte after the last tab, '@' (64) plus the
+# bits; 0 for a text with no such byte.
+key_flags : Str -> U64
+key_flags = |ev|
+	match ev.to_utf8() {
+		[.., 9, b] if b >= 64 and b < 96 => (b - 64).to_u64()
+		_ => 0
+	}
+
+mods_of : U64 -> Html.Mods
+mods_of = |f| { primary: U64.bitwise_and(f, 1) != 0, shift: U64.bitwise_and(f, 2) != 0, alt: U64.bitwise_and(f, 4) != 0, secondary: U64.bitwise_and(f, 8) != 0 }
+
+# `keydown` and `keyup` are typed (`Html.on_key`); a handler of the raw text crashes when
+# the view is built.
+raw_event : Str -> Str
+raw_event = |event|
+	if event == "keydown" or event == "keyup" {
+		crash "Html.on(\"${event}\") gets no key event: use Html.on_key, Html.on_key_with or Html.drop_if_key, whose handler gets an Html.KeyEvent (`.keeps_items()` gives the shape form)"
+	} else {
+		event
+	}
 
 # A media preference subscription (docs/COLOR_SCHEME_DESIGN.md 4): the feature,
 # then its keyword values, split by newlines; the last value is the default.
@@ -563,10 +642,23 @@ expect Html.render(Html.el("input", [Html.attr_of("value", |m| m), Html.bool_of(
 # A transition is a static attribute: the static render keeps it (docs/ANIMATION_DESIGN.md 3.3).
 expect Html.render(Html.el("p", [Html.transition(Anim.css({})), Html.intro(Anim.css({})), Html.outro(Anim.css({}).global())], []), {}) == "<p data-boink-t=\"css\" data-boink-in=\"css\" data-boink-out=\"css global\"></p>"
 
+# KE1: the key, the code and the flag byte; every flag; `==` on `mods`.
 expect {
-	e = key_event("a\tKeyA\t18")
-	e.key == "a" and e.code == "KeyA" and e.shift and e.repeat and !e.ctrl and !e.alt and !e.meta
+	e = Html.key_data("a\tKeyA\tR")
+	e == { key: "a", code: "KeyA", mods: { ..Html.no_mods, shift: Bool.True }, repeat: Bool.True }
 }
+expect Html.key_data("s\tKeyS\tA").mods == { ..Html.no_mods, primary: Bool.True }
+expect Html.key_data("s\tKeyS\tC").mods == { ..Html.no_mods, primary: Bool.True, shift: Bool.True }
+expect Html.key_data("x\tKeyX\tD").mods == { ..Html.no_mods, alt: Bool.True }
+expect Html.key_data("x\tKeyX\tH").mods == { ..Html.no_mods, secondary: Bool.True }
+expect Html.key_data("Enter\tEnter\tP") == { key: "Enter", code: "Enter", mods: Html.no_mods, repeat: Bool.True }
+expect Html.key_data("a\tKeyA\t_") == { key: "a", code: "KeyA", mods: { primary: Bool.True, shift: Bool.True, alt: Bool.True, secondary: Bool.True }, repeat: Bool.True }
+expect Html.key_data("a\tKeyA\t@") == { key: "a", code: "KeyA", mods: Html.no_mods, repeat: Bool.False }
+# A text with no tab: the key alone, no code, no flag.
+expect Html.key_data("Enter") == { key: "Enter", code: "", mods: Html.no_mods, repeat: Bool.False }
+# A tab key is the named value "Tab", so a key text holds no tab.
+expect Html.kf_key("Tab\tTab\t@") == "Tab" and Html.kf_code("Tab\tTab\t@") == "Tab" and !Html.kf_repeat("Tab\tTab\t@")
+expect key_flags("a\tKeyA\tR") == 18 and key_flags("a\tKeyA\tA") == 1 and key_flags("Enter") == 0 and key_flags("a\tKeyA\t5") == 0
 
 # Media subscriptions: the keyword maps to the typed value; an unknown one is the default.
 expect {

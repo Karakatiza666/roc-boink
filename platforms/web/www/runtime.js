@@ -1394,9 +1394,39 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
     if (guarded(() => x.fire(block, index, ...writeStr(data)))) apply();
   }
 
-  // Key event data: key, code and flags (1 ctrl, 2 shift, 4 alt, 8 meta, 16 repeat), split by tabs.
-  const keyData = (e) =>
-    `${e.key}\t${e.code}\t${(e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0) | (e.repeat ? 16 : 0)}`;
+  // ---- key events (KE1) ----
+
+  // The platform of the shortcut modifier: Command on Apple, Control elsewhere. iPadOS reports
+  // a Mac platform, and its shortcuts use Command too. `userAgentData` is Chromium only.
+  const apple = /^(Mac|iPhone|iPad|iPod)/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+  // The Latin blocks at or above U+0370 (Unicode Blocks.txt); below it every letter is Latin or IPA.
+  const latin = (c) => (c >= 0x1e00 && c <= 0x1eff) || (c >= 0x2c60 && c <= 0x2c7f) || (c >= 0xa720 && c <= 0xa7ff) || (c >= 0xab30 && c <= 0xab6f) || (c >= 0xff00 && c <= 0xffef) || (c >= 0x10780 && c <= 0x107bf) || (c >= 0x1df00 && c <= 0x1dfff);
+  // A key event of an IME composition: no handler and no key subscription sees it (MDN keydown).
+  const composingKey = (e) => e.isComposing || e.keyCode === 229;
+  // The event data of a key event, the wire KE1: key, a tab, code, a tab, one flag byte '@' plus
+  // the bits 1 primary, 2 shift, 4 alt, 8 secondary, 16 repeat (Html.key_data). The key rule:
+  // the platform map; AltGraph (off Apple) clears primary and alt; while primary or secondary is
+  // down, a non-Latin letter on a letter key gives the US letter of `code`, the digit row with
+  // Shift up gives its digit, and a Latin letter is lower case. Otherwise `key` is the W3C value.
+  function keyData(e) {
+    const altgraph = !apple && e.getModifierState?.('AltGraph');
+    const primary = !altgraph && (apple ? e.metaKey : e.ctrlKey);
+    const secondary = apple ? e.ctrlKey : e.metaKey;
+    const alt = !altgraph && e.altKey;
+    let k = e.key;
+    if (primary || secondary) {
+      const c = k.codePointAt(0) ?? 0;
+      const one = k.length === (c > 0xffff ? 2 : 1);
+      if (one && c >= 0x370 && !latin(c) && /^Key[A-Z]$/.test(e.code)) k = e.code[3].toLowerCase();
+      else if (!e.shiftKey && /^Digit[0-9]$/.test(e.code)) k = e.code[5];
+      else if (one && c < 0x370) {
+        const l = k.toLowerCase();
+        if (l.length === 1) k = l;
+      }
+    }
+    const f = (primary ? 1 : 0) | (e.shiftKey ? 2 : 0) | (alt ? 4 : 0) | (secondary ? 8 : 0) | (e.repeat ? 16 : 0);
+    return `${k}\t${e.code}\t${String.fromCharCode(64 + f)}`;
+  }
 
   const currentUrl = () => location.pathname + location.search + location.hash;
 
@@ -1409,7 +1439,11 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
         return () => clearInterval(h);
       }
       case 'window': {
-        const f = (e) => go(e.type.startsWith('key') ? e.key : '');
+        // KE1: a key of a composition reaches no window subscription.
+        const f = (e) => {
+          if (e.type.startsWith('key') && composingKey(e)) return;
+          go(e.type.startsWith('key') ? e.key : '');
+        };
         window.addEventListener(arg, f);
         return () => window.removeEventListener(arg, f);
       }
@@ -1417,9 +1451,11 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
         // arg: event, prevent flag, keys (an empty list matches all keys), split by newlines.
         const [event, prevent, ...keys] = arg.split('\n');
         const f = (e) => {
-          if (keys.length > 0 && !keys.includes(e.key)) return;
+          if (composingKey(e)) return;
+          const data = keyData(e);
+          if (keys.length > 0 && !keys.includes(data.slice(0, data.indexOf('\t')))) return;
           if (prevent === '1') e.preventDefault();
-          go(keyData(e));
+          go(data);
         };
         document.addEventListener(event, f);
         return () => document.removeEventListener(event, f);
@@ -2303,6 +2339,8 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
     // I1: the preedit of a composition reaches no `input` handler; its commit comes at its end.
     // A commit's own `input` after `compositionend` (Firefox, as Joy's runtime.js records) was delivered already.
     if (e.type === 'input' && (e.isComposing || composing.has(t) || (committed.has(t) && e.inputType === 'insertCompositionText'))) return;
+    // KE1: a key of a composition reaches no key handler.
+    if ((e.type === 'keydown' || e.type === 'keyup') && composingKey(e)) return;
     const path = e.composedPath();
     handle(e, e.type, t, path.slice(path.indexOf(t)), e.bubbles);
   }
@@ -2352,13 +2390,13 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
     // B1: the details' own click handler answers its toggle, so the browser's toggle (after
     // the click, from the `open` the update left) does not run; the model's `open` shows.
     if (own && field !== t) e.preventDefault();
-    // Event data: the key name, the checked state of a checkbox, the value of a
+    // Event data: a key event (KE1, `keyData`; `keypress` the key name), the checked state of a checkbox, the value of a
     // field, for a submit the value of the form's first text field, for a scroll
     // "TOP HEIGHT" of the box (px; `Html.each_window`). For a transition or animation
     // event: its property or animation name, then " ::before" or " ::after" when a
     // pseudo-element runs it (the same data as the Blitz host).
     const anim = e?.propertyName ?? e?.animationName;
-    const data = anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type.startsWith('pointer') ? pointerData(e, t) : t && t.type === 'file' ? fileData(t) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t && t.value != null ? String(t.value) : '';
+    const data = anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type.startsWith('pointer') ? pointerData(e, t) : t && t.type === 'file' ? fileData(t) : type === 'keydown' || type === 'keyup' ? keyData(e) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t && t.value != null ? String(t.value) : '';
     answering = own ? field : null;
     try {
       for (const [block, handler] of found) {

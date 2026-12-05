@@ -68,7 +68,7 @@ view : View(Model)
 view =
 	el(
 		"div",
-		[Html.on("keydown", keys)],
+		[Html.on_key(|e, m| keys(e.key, m))],
 		[
 			el("input", [attr("id", "no"), Html.prop_of("value", |m| m.no), Html.on_input(|v, m| if (v.contains("x")) m else { ..m, no: v })], []),
 			el("textarea", [attr("id", "ta"), Html.prop_of("value", |m| m.ta), Html.on_input(|v, m| if (v.contains("x")) m else { ..m, ta: v })], []),
@@ -139,5 +139,41 @@ view =
 			el("p", [attr("id", "m")], [text_of(|m| "${m.no}|${m.ta}|${m.up}|${m.strip}|${m.late}|${m.mute}|${m.free}|${m.wrap}|${m.gone}|${m.a}|${m.pair}")]),
 			el("p", [attr("id", "n")], [text_of(|m| "${m.pick}|${m.rows.to_str()}")]),
 			el("p", [attr("id", "k")], [text_of(|m| "ta=${m.ta.replace_each("\n", "\\n")} late=${m.late} free=${m.free} mute=${m.mute} b=${flag(m.b1)}${flag(m.b2)}${flag(m.b3)}${flag(m.b4)}${flag(m.b6)} count=${m.count.to_str()} lw=${m.lw} slow=${m.slow}")]),
+			# later: a task, 600 ms after the click, writes "EXT" into no, a write that comes from
+			# outside the field while it composes (rules I3 and I5).
+			el(
+				"button",
+				[
+					attr("id", "later"),
+					Html.on_click_latest(
+						"later",
+						|m| m,
+						|io| {
+							io.sleep!(600)?
+							io.write!(|m| { ..m, no: "EXT" })
+							Ok({})
+						},
+					),
+				],
+				[],
+			),
+			# later_same: as later, and the write also counts in #k, so a spec sees that a write of
+			# the text the field has arrived during its composition (edits_i7).
+			el(
+				"button",
+				[
+					attr("id", "later_same"),
+					Html.on_click_latest(
+						"later_same",
+						|m| m,
+						|io| {
+							io.sleep!(600)?
+							io.write!(|m| { ..m, no: "EXT", count: m.count + 1 })
+							Ok({})
+						},
+					),
+				],
+				[],
+			),
 		],
 	)

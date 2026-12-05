@@ -1,0 +1,7 @@
+<script lang="roc">
+Model : { sent : I64 }
+</script>
+
+<!-- KE1 (8.5): a key name of more than one character is a W3C key value; the message names
+     the nearest one. -->
+<input onkeydown={|e| if e.key == "Entr" { sent = sent + 1 }} />

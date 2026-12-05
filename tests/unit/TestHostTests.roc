@@ -69,7 +69,7 @@ expect {
 		[Html.class_of(|r| if r.selected() "on" else ""), Html.on_click_select({}), Html.on_dblclick(|r| r.map(|x| Str.concat(x, "!"))), Html.on_click_remove({})],
 		[Html.focus(Html.Sel.lens({}), Html.text_of(|x| x))],
 	)
-	view = Html.el("div", [Html.on("keydown", |k, m| { ..m, sel: k })], [Html.each_sel(rows, |r| r, sel, row)])
+	view = Html.el("div", [Html.on_key(|e, m| { ..m, sel: e.key })], [Html.each_sel(rows, |r| r, sel, row)])
 	h = TestHost.start(view, { rows: ["a", "b", "c"], sel: "c" }).fire_on("p", 1, "dblclick", "")
 	h2 = h.fire_on("p", 0, "click", "")
 	h3 = h2.fire_on("div", 0, "keydown", "b!")
