@@ -1,8 +1,8 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
-# commit: a7374318 dirty
-# date: 2026-12-04T21:30:28Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 8.27 6.60 6.46
+# commit: 6de0b71b dirty
+# date: 2026-12-05T09:31:38Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 10.26 6.86 6.56
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576; runtime.js.br: Brotli quality 11, Node zlib
@@ -10,17 +10,17 @@
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
 web/size/counter.wasm	79597	79619
 web/size/jsbench.wasm	101774	101988
-web/size/todomvc.wasm	126181	126488
-web/size/stress.wasm	151527	151573
+web/size/todomvc.wasm	128358	128665
+web/size/stress.wasm	151382	151573
 web/size/shared.wasm	103435	104144
 web/size/outer_tpl.wasm	78396	78403
-web/size/widgets.wasm	330019	330704
+web/size/widgets.wasm	329307	330704
 web/size/jsbench_tpl.wasm	90596	90639
-web/size/todomvc_tpl.wasm	108196	108511
+web/size/todomvc_tpl.wasm	109237	109552
 web/speed/jsbench_tpl.wasm	110058	110223
 web/size/parts_tpl.wasm	116961	-
-web/runtime.js.raw	116021	116058
-web/runtime.js.br	32862	32875
+web/runtime.js.raw	118445	118482
+web/runtime.js.br	33621	33634
 dvui/headless/libhost.a	3645828	-
 blitz/libhost-release.a	211893312	-
 blitz/libhost-dist.a	54674904	-
