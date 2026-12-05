@@ -1428,10 +1428,10 @@ pub const Gen = struct {
     // ---- usage of the generated parameters, per table ----
 
     fn markEnv(g: *Gen) void {
-        g.uses_env[@intFromEnum(g.table)] = true;
+        g.uses_env[@backingInt(g.table)] = true;
     }
     fn markD(g: *Gen) void {
-        g.uses_d[@intFromEnum(g.table)] = true;
+        g.uses_d[@backingInt(g.table)] = true;
     }
     /// The env and depth parameters of table `k`: `env, d`, `_env, d` or `_env, _d`.
     fn envParams(g: *Gen, k: usize) []const u8 {
@@ -1439,13 +1439,13 @@ pub const Gen = struct {
         return if (g.uses_d[k]) "_boink_env, boink_d" else "_boink_env, _boink_d";
     }
     fn markScope(g: *Gen) void {
-        g.uses_scope[@intFromEnum(g.table)] = true;
+        g.uses_scope[@backingInt(g.table)] = true;
     }
     fn markProps(g: *Gen) void {
-        g.uses_props[@intFromEnum(g.table)] = true;
+        g.uses_props[@backingInt(g.table)] = true;
     }
     fn markCn(g: *Gen) void {
-        g.uses_cn[@intFromEnum(g.table)] = true;
+        g.uses_cn[@backingInt(g.table)] = true;
     }
     /// Each `id` is in content for a dynamic slot, or over a slot argument (C4): its
     /// accessors take `boink_cn`.
@@ -1475,7 +1475,7 @@ pub const Gen = struct {
         return if (j == 0) "boink_env.get(boink_d + boink_cn.k) ?? 0" else g.print("boink_env.get(boink_d + boink_cn.k + {d}) ?? 0", .{j});
     }
     fn resetHelper(g: *Gen) void {
-        const k = @intFromEnum(Table.helper);
+        const k = @backingInt(Table.helper);
         g.uses_env[k] = false;
         g.uses_d[k] = false;
         g.uses_scope[k] = false;
@@ -3468,7 +3468,7 @@ pub const Gen = struct {
     fn checkStatic(g: *Gen, at: *const parse.Attr) E!void {
         const dn = at.name.text(g.src);
         if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "DIRECTIVE", "`{s}` needs a kind: `{s}:name`.", .{ dn, at.prefix });
-        const what = g.src[at.name.start .. at.arg.end];
+        const what = g.src[at.name.start..at.arg.end];
         switch (at.value) {
             .none => {},
             .expr => |e| {
@@ -3605,11 +3605,11 @@ pub const Gen = struct {
         if (p) |pl| {
             g.resetHelper();
             const body = try g.readPlace(pl, "boink_m");
-            const envs = g.envParams(@intFromEnum(Table.helper));
+            const envs = g.envParams(@backingInt(Table.helper));
             try t.f(g.a, "|boink_m, {s}| {s}, over: ", .{ envs, body });
             g.resetHelper();
             const wbody = try g.overPlace("boink_m", pl);
-            const envs2 = g.envParams(@intFromEnum(Table.helper));
+            const envs2 = g.envParams(@backingInt(Table.helper));
             try t.f(g.a, "|boink_m, {s}, boink_f| {s}", .{ envs2, wbody });
         } else {
             try t.s(g.a, "|_, _, _| {}, over: |boink_m, _, _, _| boink_m");
@@ -3639,7 +3639,7 @@ pub const Gen = struct {
                     const pbs = try g.bindings(&.{c}, null);
                     reads |= try g.boundBits(pbs);
                     const lines = try g.prelude(pbs, "boink_m");
-                    const k = @intFromEnum(Table.helper);
+                    const k = @backingInt(Table.helper);
                     const used_m = lines.len > 0;
                     try pv.f(g.a, "|{s}, {s}| ", .{ if (used_m) "boink_m" else "_boink_m", g.envParams(k) });
                     var blk: Block = .{};
@@ -3697,7 +3697,7 @@ pub const Gen = struct {
             const c = codeOf(g.src, arg, true);
             const pbs = try g.bindings(&.{c}, null);
             const lines = try g.prelude(pbs, "boink_m");
-            const kt = @intFromEnum(Table.helper);
+            const kt = @backingInt(Table.helper);
             var pv: Buf = .{};
             try pv.f(g.a, "|{s}, {s}| ", .{ if (lines.len > 0) "boink_m" else "_boink_m", g.envParams(kt) });
             var blk: Block = .{};
@@ -4682,7 +4682,7 @@ pub const Gen = struct {
                     try line.f(g.a, "boink_sel_{d}({s}{s}, boink_env, boink_d)", .{ id, try g.eachSa(id), mv });
                 },
                 .event => |v| {
-                    g.uses_ev[@intFromEnum(g.table)] = true;
+                    g.uses_ev[@backingInt(g.table)] = true;
                     if (g.cur_typed) |t| if (t.import.len > 0 and std.mem.eql(u8, v, t.value)) try g.addImport(t.import);
                     try line.s(g.a, if (v.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, v, "{ev}", "boink_ev"));
                 },
@@ -5782,7 +5782,7 @@ pub const Gen = struct {
         // The handler's parameter, when the body reads it: `e = ev` (a subscription's value of `ev`).
         if (g.cur_param) |name| {
             const k = g.resolve(name).?.event;
-            g.uses_ev[@intFromEnum(g.table)] = true;
+            g.uses_ev[@backingInt(g.table)] = true;
             if (g.cur_typed) |t| if (t.import.len > 0) try g.addImport(t.import);
             const v = if (g.cur_typed) |t| try g.typedParam(t, name, body.uses) else if (k.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, k, "{ev}", "boink_ev");
             try blk.lines.insert(g.a, if (reports) 2 else 1, try Buf.of(g.a, try g.print("{s} = {s}", .{ name, v })));
@@ -5945,7 +5945,6 @@ pub const Gen = struct {
         for (body.uses) |u| if (g.resolve(u.name)) |k| if (k == .ctx) return true;
         return false;
     }
-
 
     // ---- the writers of a task: `ctx.at(...)` (docs/BOINK_TASK_WRITES.md 3.2, step X2) ----
 
@@ -7691,7 +7690,7 @@ pub const Gen = struct {
         const body = try g.lower(ea.body, pre);
         var item = try g.single(body, ea.open, "an `{#each}` item");
         g.table = .acts;
-        g.uses_ev[@intFromEnum(Table.acts)] = true;
+        g.uses_ev[@backingInt(Table.acts)] = true;
         const scroll = try g.windowHandler(w.scroll, we.span.start, try g.print("{s}, window", .{w.scroll}), &.{}, try g.print("Lift.window_scrolled({s}, boink_ev)", .{wexpr}), wbits);
         try g.pending_scroll.append(g.a, .{ .box = box, .on = scroll });
         if (w.pin) |pin| {
@@ -8323,7 +8322,7 @@ pub const Gen = struct {
 
     /// The parameters of a match function: `boink_i, m, env, d` (with `_` for unused ones).
     fn params(g: *Gen, t: Table) ![]const u8 {
-        const k = @intFromEnum(t);
+        const k = @backingInt(t);
         const env = g.envParams(k);
         // C4: `boink_cn` after the props, in a module with content for a dynamic slot.
         const cn: []const u8 = if (!g.cn) "" else if (g.uses_cn[k]) "boink_cn, " else "_boink_cn, ";
@@ -8729,14 +8728,14 @@ pub const Gen = struct {
             try o.ln(a, 0, "# ---- handlers ----");
             const ret = if (g.acts_mask) try g.print("({s}, U64)", .{g.model}) else g.model;
             const sig: ?[]const u8 = if (g.component) null else try g.print("U64, {s}{s}, List(U64), U64, Str -> {s}", .{ cs, g.model, ret });
-            const ps = try g.print("{s}, {s}", .{ try g.params(.acts), if (g.uses_ev[@intFromEnum(Table.acts)]) "boink_ev" else "_boink_ev" });
+            const ps = try g.print("{s}, {s}", .{ try g.params(.acts), if (g.uses_ev[@backingInt(Table.acts)]) "boink_ev" else "_boink_ev" });
             try g.table_(&o, "boink_acts", sig, ps, g.acts.items, "handler");
         }
         if (mainArms(g.acts_with.items) > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- handlers with a Ctx ----");
             const sig = try g.print("U64, {s}{s}, List(U64), U64, Str, Ctx({s}) => {s}", .{ cs, g.model, g.model, g.model });
-            const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@intFromEnum(Table.acts_with)]) "boink_ev" else "_boink_ev", if (g.uses_ctx) "boink_ctx" else "_boink_ctx" });
+            const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@backingInt(Table.acts_with)]) "boink_ev" else "_boink_ev", if (g.uses_ctx) "boink_ctx" else "_boink_ctx" });
             try g.table_(&o, "boink_acts_with!", sig, ps, g.acts_with.items, "handler");
         }
 
@@ -9569,7 +9568,6 @@ pub const Gen = struct {
             try o.ln(a, 1, "Template.{ ops: boink_acc.ops, gates: boink_acc.gates }");
             try o.ln(a, 0, "}");
             try o.ln(a, 0, "");
-
         } else {
             if (!C) try o.ln(a, 0, try g.print("boink_list : {s}List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _{s} -> List(Template.Op({s}))", .{ cs, M, if (settles) try g.print(", (U32, View({s}) => {{}})", .{M}) else "", M }));
             if (slotted) {
@@ -9972,17 +9970,17 @@ test "script functions (DS1): the types of an annotation" {
 test "script functions (DS1): the extent of a definition, by column 0" {
     const Want = enum { def, annotation, other, body };
     const cases = [_]struct { []const u8, Want }{
-        .{ "left = |m| m.a", .def },       .{ "left=|m| m.a", .def },
+        .{ "left = |m| m.a", .def },             .{ "left=|m| m.a", .def },
         .{ "left : Model -> U64", .annotation }, .{ "go! = |m| m.a", .def },
-        .{ "Todo : { id : U64 }", .other }, .{ "Pair(a, b) : (a, b)", .other },
-        .{ "Bag := [A]", .other },         .{ "Bag :: [A]", .other },
-        .{ "expect left(m) == 1", .other }, .{ "import core.Ctx", .other },
-        .{ "else m.filter", .body },       .{ ".concat(m.filter)", .body },
-        .{ "}", .body },                   .{ "", .body },
-        .{ "\tx = m.a", .body },           .{ "Str.inspect(m)", .body },
-        .{ "Ok(x) => m.a", .body },        .{ "a == m.b", .body },
-        .{ "a!= m.b", .body },             .{ "x => m.a", .body },
-        .{ "# x = 1", .body },             .{ "Ok(", .body },
+        .{ "Todo : { id : U64 }", .other },      .{ "Pair(a, b) : (a, b)", .other },
+        .{ "Bag := [A]", .other },               .{ "Bag :: [A]", .other },
+        .{ "expect left(m) == 1", .other },      .{ "import core.Ctx", .other },
+        .{ "else m.filter", .body },             .{ ".concat(m.filter)", .body },
+        .{ "}", .body },                         .{ "", .body },
+        .{ "\tx = m.a", .body },                 .{ "Str.inspect(m)", .body },
+        .{ "Ok(x) => m.a", .body },              .{ "a == m.b", .body },
+        .{ "a!= m.b", .body },                   .{ "x => m.a", .body },
+        .{ "# x = 1", .body },                   .{ "Ok(", .body },
     };
     for (cases) |c| try std.testing.expectEqualStrings(@tagName(c[1]), @tagName(Gen.col0(c[0], 0, c[0].len)));
 }

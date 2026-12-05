@@ -596,12 +596,15 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         const exe = link.addOutputFileArg(b.fmt("macos-{s}", .{app.name}));
         link.addFileArg(host.getEmittedBin());
         link.addFileArg(app_a);
-        const run = b.addSystemCommand(&.{ "sh", "-c",
+        const run = b.addSystemCommand(&.{
+            "sh", "-c",
             \\echo "[macos-linux] $5"
             \\timeout 60 "$1" "$2" > "$4"; c=$?
             \\if [ "$6" = 1 ]; then cp "$4" "$3"; else diff -u "$3" "$4" || exit 1; fi
             \\exit $c
-        , "sh" });
+            ,
+            "sh",
+        });
         run.addFileArg(exe);
         run.addFileArg(b.path(b.fmt("tests/macos/{s}.steps", .{app.name})));
         run.addFileArg(b.path(b.fmt("tests/macos/{s}.out", .{app.name})));

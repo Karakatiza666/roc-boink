@@ -1227,8 +1227,7 @@ test "labels: correct labels pass (nested, relative, from the root, items, pairs
         "\t\tscope(\"rows\", scope(\"rows.n\", text(\"x\"))),\n" ++
         "\t\tin_rows(el(\"b\", [Html.on_click(|m| m).writes(\"[].tags\")], [])),\n" ++
         "\t])\n" ++
-        ""
-    ;
+        "";
     const r = try checkText(arena.allocator(), &.{.{ "app.roc", app }});
     errdefer std.debug.print("{s}\n", .{r.out});
     try testing.expectEqualStrings("", r.out);
@@ -1430,8 +1429,7 @@ test "labels L1b: definitions in a type block get the place of their use" {
         "}\n" ++
         "\n" ++
         "view = Html.el(\"div\", [], [Html.scope(\"left\", Pane.view), Html.scope(\"right\", Pane.view), Local.bar, Local.head])\n" ++
-        "\n"
-    ;
+        "\n";
     const pane =
         "Pane :: [].{\n" ++
         "\tModel : { count : I64, note : Str }\n" ++
@@ -1447,8 +1445,7 @@ test "labels L1b: definitions in a type block get the place of their use" {
         "}\n" ++
         "\n" ++
         "other = Html.scope(\"zzz\", Html.text(\"x\"))\n" ++
-        "\n"
-    ;
+        "\n";
     const r = try checkText(arena.allocator(), &.{ .{ "app.roc", app }, .{ "Pane.roc", pane } });
     errdefer std.debug.print("{s}\n", .{r.out});
     try testing.expectEqual(@as(u32, 2), r.errors);

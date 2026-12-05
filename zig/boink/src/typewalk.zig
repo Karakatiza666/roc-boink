@@ -632,8 +632,7 @@ test "model paths: nested records, lists, aliases (TodoMVC)" {
         "}\n" ++
         "\n" ++
         "view = 1\n" ++
-        ""
-    ;
+        "";
     try testing.expectEqualStrings(
         \\todos : List(Todo)
         \\todos[] : Todo
@@ -662,8 +661,7 @@ test "model paths: package modules, aliases in a type block, exposed names" {
         "import Shop as S\n" ++
         "\n" ++
         "Model : { theme : Theme.Colors, auth : Auth.State, me : User, cart : S.Cart }\n" ++
-        ""
-    ;
+        "";
     const theme =
         "Theme :: [].{\n" ++
         "\tColors : {\n" ++
@@ -673,16 +671,14 @@ test "model paths: package modules, aliases in a type block, exposed names" {
         "\n" ++
         "\tdark : Colors\n" ++
         "}\n" ++
-        ""
-    ;
+        "";
     const auth =
         "Auth :: [].{\n" ++
         "\tState : { user : User, token : Str }\n" ++
         "\tUser : { name : Str }\n" ++
         "\tSecret := Str\n" ++
         "}\n" ++
-        ""
-    ;
+        "";
     const shop = "Cart : { n : U64 }\n";
     try testing.expectEqualStrings(
         \\theme : Theme.Colors
