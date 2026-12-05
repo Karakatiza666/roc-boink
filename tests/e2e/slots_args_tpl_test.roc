@@ -2,6 +2,7 @@
 # slot `row` in its each and gives it the item; the app's row content reads the item and
 # runs an each over `item.tags`. Two renders its slot `cell` at each depths 0 and 2. Fw
 # forwards the app's children into its row content, which Items renders in its each. The
+# Case renders its slots `head` and `row` in a `{:case}`, `row` in an each there. The
 # render law and the read-set promise hold after every step.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -14,22 +15,29 @@ main! = |_args| {
 	{ browser, page } = Browser.open!("slots_args_tpl", ".inc")?
 	expect_eq!(page, all_text(".row"), "ax0y0up,bz0up,p0,q0", Mount)?
 	expect_eq!(page, all_text(".x"), "H:0,c1:0,c2:0,c3:0", MountTwo)?
+	expect_eq!(page, all_text(".ch, .cv"), "o:0,ko0,lo0", MountCase)?
 	law!(page, LawMount)?
 	page.find(".inc").click!()?
-	expect_eq!(page, counts, "21|3", Inc)?
+	expect_eq!(page, counts, "29|3", Inc)?
 	law!(page, Inc)?
 	expect_eq!(page, all_text(".out, .t, .x, .f"), "1,x1,y1,z1,H:1,c1:1,c2:1,c3:1,1,1", IncText)?
 	page.find(".up >> nth=1").click!()?
-	expect_eq!(page, counts, "21|3", Up)?
+	expect_eq!(page, counts, "29|3", Up)?
 	law!(page, Up)?
 	page.find(".tag").click!()?
-	expect_eq!(page, counts, "14|6", Tag)?
+	expect_eq!(page, counts, "19|6", Tag)?
 	law!(page, Tag)?
 	expect_eq!(page, all_text(".row"), "ax11y11w11up,bz11up,p11,q11", TagText)?
 	page.find(".ren").click!()?
-	expect_eq!(page, counts, "13|6", Ren)?
+	expect_eq!(page, counts, "18|6", Ren)?
 	law!(page, Ren)?
 	expect_eq!(page, all_text(".nm"), "a,B", RenText)?
+	page.find(".flip").click!()?
+	law!(page, Shut)?
+	expect_eq!(page, all_text(".shut, .ch, .cv"), "shut", ShutText)?
+	page.find(".flip").click!()?
+	law!(page, Open)?
+	expect_eq!(page, all_text(".shut, .ch, .cv"), "o:11,ko11,lo11", OpenText)?
 	browser.close!()?
 	Ok({})
 }

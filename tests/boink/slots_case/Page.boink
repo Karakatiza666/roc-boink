@@ -1,0 +1,8 @@
+<script lang="roc">
+import Panel
+Model : { n : U64, p : Panel.Model }
+</script>
+
+<main>
+	<Panel state={p}>{#snippet head(t)}<b class="t">{t}:{n}</b>{/snippet}{#snippet row(r, t)}<button class="inc" onclick={|_| n = n + 1}>{r.v}{t}{n}</button>{/snippet}</Panel>
+</main>

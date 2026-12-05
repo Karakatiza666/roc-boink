@@ -1649,13 +1649,32 @@ pub const Gen = struct {
         return g.fail(pos, "AWAIT EACH", "{s} writes `{s}`, an item of an `{{#each}}` over the value of an `{{#await}}` part: the value is constant in its part (a new value mounts the part again), so its items are read-only. Write a model field (`picked = {s}.id`), or keep the list in the model.", .{ what, name, name });
     }
 
-    /// Place `p` is a slot argument, or an item of a list in one (C4).
-    fn placeArg(g: *const Gen, p: Place) bool {
+    /// The slot argument that place `p` is, or is an item of a list in (C4); null: none.
+    fn argOf(g: *const Gen, p: Place) ?u32 {
         return switch (p.root) {
-            .arg => true,
-            .item => |k| g.placeArg(g.eaches.items[k].src),
-            else => false,
+            .arg => |k| k,
+            .item => |k| g.argOf(g.eaches.items[k].src),
+            else => null,
         };
+    }
+
+    fn placeArg(g: *const Gen, p: Place) bool {
+        return g.argOf(p) != null;
+    }
+
+    /// The read set of slot argument `k`, in two forms: the bits of a hole (`boundBits`) and
+    /// the watch of the eaches around it (`watchBound`). An argument changes with the
+    /// component's state, so a hole that reads one reads all of its scope, and the eaches
+    /// watch all (C4, JD1 5.2). Only these two functions state the read set: a place in an
+    /// argument comes here too (`placeBits`, `watchRead`).
+    fn argBits(g: *const Gen, k: u32) u64 {
+        _ = g.args.items[k];
+        return ALL_FIELDS;
+    }
+
+    fn argWatch(g: *Gen, k: u32, pos: u32) E!void {
+        _ = g.args.items[k];
+        try g.watchRead(null, pos);
     }
 
     /// The read of slot argument `k` in content: a function of the model, the env and the
@@ -2406,7 +2425,8 @@ pub const Gen = struct {
     /// EL1: a read of place `p` (null: no place, so all) in the items of the eaches entered so
     /// far. Each each that `p` does not go through watches it. A part value is constant.
     fn watchRead(g: *Gen, p: ?Place, pos: u32) E!void {
-        const pl = (if (p) |x| (if (g.placeArg(x)) null else x) else null) orelse {
+        if (p) |x| if (g.argOf(x)) |k| return g.argWatch(k, pos);
+        const pl = p orelse {
             for (g.each_stack.items) |id| {
                 const info = &g.eaches.items[id];
                 if (info.watch_all == null) info.watch_all = pos;
@@ -2447,8 +2467,7 @@ pub const Gen = struct {
                 .const_ => |c| if (g.payPlaced(c)) try g.watchRead(.{ .root = .{ .payload = c.pay.? }, .path = q }, pos),
                 // An index: the index mark (IX1). A constant's reads are in the list.
                 .index, .event, .ctx, .part, .barrier => {},
-                // A slot argument changes with the component's state: the eaches watch all.
-                .arg => try g.watchRead(null, pos),
+                .arg => |k| try g.argWatch(k, pos),
             };
         }
     }
@@ -4958,6 +4977,7 @@ pub const Gen = struct {
     fn placeBits(g: *Gen, p: Place) E!u64 {
         // A part value is constant in its part (AW6.4): no write changes it.
         if (g.placePart(p) != null) return 0;
+        if (g.argOf(p)) |k| return g.argBits(k);
         return if (try g.placePath(p)) |path| g.pathBit(path) else ALL_FIELDS;
     }
 
@@ -5036,8 +5056,7 @@ pub const Gen = struct {
                 // A constant's own reads are in the list, or in its `own` (`addBound`).
                 // A part's value is constant in its table (AW3).
                 .event, .ctx, .part, .barrier => 0,
-                // A slot argument reads all of its scope (C4, JD1 5.2).
-                .arg => ALL_FIELDS,
+                .arg => |k| g.argBits(k),
             };
         }
         return m;
