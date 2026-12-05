@@ -16,6 +16,9 @@
 # holes show the new index. `cut` is a `|shape` write: only the index mark of the each
 # refreshes the items of the each whose items read only the index (`.xm`). `bump` writes
 # `c`, another path of Fw: it does not call the index holes of Fw.
+# A second each of Fw over the same list shows its items (C7, `.ft`): in a component parent
+# the item accessor takes the content frame and no scope. `rev` in Fw shifts them; `bump` and
+# a write of `n` do not call their holes.
 # render law and the read-set promise hold after every step.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -26,10 +29,11 @@ import Browser
 
 main! = |_args| {
 	{ browser, page } = Browser.open!("slots_args_tpl", ".inc")?
-	expect_eq!(page, all_text(".row"), "amax00y01up,bmbz00up,p0100,q00", Mount)?
+	expect_eq!(page, all_text(".row"), "amax00y01up,bmbz00up,p01gh00,q00", Mount)?
 	expect_eq!(page, all_text(".x"), "H:0,c1:0,c2:0,c3:0", MountTwo)?
 	expect_eq!(page, all_text(".ch, .cv"), "o:0,ko0,lo0", MountCase)?
 	expect_eq!(page, all_text(".ti, .fi, .xi, .xp, .fx"), "0,1,0,0,1,0r,1s,2t,0,0u,1v", MountIndex)?
+	expect_eq!(page, all_text(".ft"), "g,h", MountShown)?
 	law!(page, LawMount)?
 	page.find(".inc").click!()?
 	expect_eq!(page, counts, "27|6", Inc)?
@@ -41,7 +45,7 @@ main! = |_args| {
 	page.find(".tag").click!()?
 	expect_eq!(page, counts, "16|6", Tag)?
 	law!(page, Tag)?
-	expect_eq!(page, all_text(".row"), "amax110y111w112up,bmbz110up,p01011,q011", TagText)?
+	expect_eq!(page, all_text(".row"), "amax110y111w112up,bmbz110up,p01gh011,q011", TagText)?
 	page.find(".ren").click!()?
 	expect_eq!(page, counts, "15|6", Ren)?
 	law!(page, Ren)?
@@ -51,7 +55,7 @@ main! = |_args| {
 	law!(page, Cap)?
 	expect_eq!(page, all_text(".nm, .mk, .fw"), "a!,ma!,B!,mB!,p,q", CapText)?
 	page.find(".cap >> nth=1").click!()?
-	expect_eq!(page, counts, "7|4", CapFw)?
+	expect_eq!(page, counts, "11|6", CapFw)?
 	law!(page, CapFw)?
 	expect_eq!(page, all_text(".nm, .fw"), "a!,B!,p!,q!", CapFwText)?
 	page.find(".rev >> nth=0").click!()?
@@ -59,15 +63,16 @@ main! = |_args| {
 	law!(page, Rev)?
 	expect_eq!(page, all_text(".t"), "w110,y111,x112,z110", RevText)?
 	page.find(".rev >> nth=1").click!()?
-	expect_eq!(page, counts, "9|4", RevFw)?
+	expect_eq!(page, counts, "13|6", RevFw)?
 	law!(page, RevFw)?
 	expect_eq!(page, all_text(".ti, .fi"), "0,1,2,0,0,1", RevFwText)?
+	expect_eq!(page, all_text(".ft"), "h,g", RevFwShown)?
 	page.find(".rot").click!()?
 	expect_eq!(page, counts, "18|6", Rot)?
 	law!(page, Rot)?
 	expect_eq!(page, all_text(".xi, .xm, .xp, .fx"), "0t,1s,2r,0,1,2,11,0u,1v", RotText)?
 	page.find(".bump >> nth=0").click!()?
-	expect_eq!(page, counts, "5|4", Bump)?
+	expect_eq!(page, counts, "7|6", Bump)?
 	law!(page, Bump)?
 	expect_eq!(page, all_text(".fi, .bump"), "0,1,1,1", BumpText)?
 	page.find(".cut").click!()?

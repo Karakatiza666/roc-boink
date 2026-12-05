@@ -1470,7 +1470,16 @@ pub const Gen = struct {
     fn eachSa(g: *Gen, id: u32) ![]const u8 {
         if (!g.eachCn(id)) return g.sargs();
         g.markCn();
-        return if (g.component) "boink_sc, boink_cn, " else "boink_cn, ";
+        if (!g.component) return "boink_cn, ";
+        g.markScope();
+        return "boink_sc, boink_cn, ";
+    }
+    /// The same for the item accessor. The item of an each over a slot argument comes from
+    /// `boink_cn` alone (`argRead`), so its accessor takes no scope (C7).
+    fn itemSa(g: *Gen, id: u32) ![]const u8 {
+        if (!g.placeArg(g.eaches.items[id].src)) return g.eachSa(id);
+        g.markCn();
+        return "boink_cn, ";
     }
     /// The env index of the item of each `id`: in content for a dynamic slot, from
     /// `boink_cn.k` (C4); else at its depth.
@@ -4681,8 +4690,8 @@ pub const Gen = struct {
         g.eaches.items[id].used_item = true;
         g.markEnv();
         // An item of a part value reads the value, a parameter of the part's tables (AW6.4).
-        if (g.eachPart(id)) |p| return g.print("boink_item_{d}({s}boink_v{d}, boink_env, boink_d)", .{ id, try g.eachSa(id), p });
-        return g.print("boink_item_{d}({s}{s}, boink_env, boink_d)", .{ id, try g.eachSa(id), mv });
+        if (g.eachPart(id)) |p| return g.print("boink_item_{d}({s}boink_v{d}, boink_env, boink_d)", .{ id, try g.itemSa(id), p });
+        return g.print("boink_item_{d}({s}{s}, boink_env, boink_d)", .{ id, try g.itemSa(id), mv });
     }
 
     /// The lines that bind `bs`. The blocks of the constants with names of their own come first:
@@ -8614,6 +8623,8 @@ pub const Gen = struct {
             // leaves its type to Roc (`_`).
             const ecn = g.eachCn(@intCast(id));
             const sa = if (ecn) (if (g.component) "boink_sc, boink_cn, " else "boink_cn, ") else if (g.component) "boink_sc, " else "";
+            // The item accessor of an each over a slot argument takes no scope (`itemSa`).
+            const isa = if (g.placeArg(info.src)) "boink_cn, " else sa;
             const loc = try g.locStr(info.node.open);
             const crash_ = try g.print("crash \"boink: stale each index ({s})\"", .{loc});
             const idx = try g.eachIdx(@intCast(id));
@@ -8623,11 +8634,11 @@ pub const Gen = struct {
             if (info.used_item) if (g.eachPart(@intCast(id))) |p| {
                 // An each over a part value (AW6.4): the item is read from the value by its env index.
                 // `List.get`, not the method: the value's type is known only where the part is used.
-                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_v{d}, boink_env, boink_d| List.get({s}, {s}) ?? {s}", .{ id, sa, p, try g.listExpr(@intCast(id), "boink_m"), idx, crash_ }));
+                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_v{d}, boink_env, boink_d| List.get({s}, {s}) ?? {s}", .{ id, isa, p, try g.listExpr(@intCast(id), "boink_m"), idx, crash_ }));
                 sep = true;
             } else {
                 if (info.item_type != null and !g.component and !ecn) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
-                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_m, boink_env, boink_d| {s}.get({s}) ?? {s}", .{ id, sa, try g.listExpr(@intCast(id), "boink_m"), idx, crash_ }));
+                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_m, boink_env, boink_d| {s}.get({s}) ?? {s}", .{ id, isa, try g.listExpr(@intCast(id), "boink_m"), idx, crash_ }));
                 sep = true;
             };
             if (info.used_over) {
@@ -8651,7 +8662,7 @@ pub const Gen = struct {
                     if (sep) try o.ln(a, 0, "");
                     if (!g.component and !ecn) try o.ln(a, 0, try g.print("boink_sel_{d} : {s}, List(U64), U64 -> Bool", .{ id, g.model }));
                     try o.ln(a, 0, try g.print("boink_sel_{d} = |{s}boink_m, boink_env, boink_d| {{", .{ id, sa }));
-                    try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}boink_m, boink_env, boink_d)", .{ info.item_name, id, sa }));
+                    try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}boink_m, boink_env, boink_d)", .{ info.item_name, id, isa }));
                     var b = try g.wrapped("boink_str", kc);
                     try b.f(a, " == {s}", .{try g.readPlace(sel, "boink_m")});
                     try o.lines(a, 1, b);
@@ -8663,7 +8674,7 @@ pub const Gen = struct {
                     try o.ln(a, 0, "");
                     if (!g.component and !ecn) try o.ln(a, 0, try g.print("boink_select_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
                     try o.ln(a, 0, try g.print("boink_select_{d} = |{s}boink_m, boink_env, boink_d| {{", .{ id, sa }));
-                    try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}boink_m, boink_env, boink_d)", .{ info.item_name, id, sa }));
+                    try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}boink_m, boink_env, boink_d)", .{ info.item_name, id, isa }));
                     try o.lines(a, 1, try g.writePlace("boink_m", sel, try g.wrapped("boink_str", kc), false));
                     try o.ln(a, 0, "}");
                 }

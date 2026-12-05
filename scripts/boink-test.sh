@@ -3,7 +3,8 @@
 #
 # tests/boink/<case>/ holds .boink files (or links to them) and either
 #   Foo.roc and Foo.roc.map for each Foo.boink: the output, compared byte for byte
-#   (then, with an app.roc, `roc check`, and `roc test` when it has expects), or
+#   (then, with an app.roc, `roc check`, with no warning for a slots* case, and `roc test`
+#   when it has expects), or
 #   messages.txt: boink gives exactly these messages on the (one) .boink, and fails (exit 1)
 #   when one is an error (`●`); with warnings (`○`) only, or none (an empty file), it
 #   compiles (exit 0), or
@@ -42,6 +43,17 @@ roc_check() {
     echo "PASS roc check $1"
   else
     echo "FAIL roc check $1"; printf '%s\n' "$out" | head -40; fail=1
+  fi
+}
+# The generated code of a slots* case has no warning either (JF7 C7: an unused parameter of
+# an accessor): roc check exits 0 (2 with warnings only) and its output names none.
+roc_check_clean() {
+  local out status
+  out=$(timeout 300 "$roc" check "$1" 2>&1); status=$?
+  if [ $status -eq 0 ] && printf '%s\n' "$out" | grep -q '^No errors found' && ! printf '%s\n' "$out" | grep -qi 'warning'; then
+    echo "PASS roc check, no warnings $1"
+  else
+    echo "FAIL roc check, no warnings $1 (exit $status)"; printf '%s\n' "$out" | head -40; fail=1
   fi
 }
 # roc test of an app.roc with expects.
@@ -108,7 +120,7 @@ for case in tests/boink/*/; do
     [ $ok = 1 ] || continue
     # A case with an app.roc: the checked-in output compiles, and its expects pass.
     if [ -f "$case/app.roc" ]; then
-      roc_check "$case/app.roc"
+      case $name in slots*) roc_check_clean "$case/app.roc" ;; *) roc_check "$case/app.roc" ;; esac
       roc_test "$case/app.roc"
     fi
   fi
