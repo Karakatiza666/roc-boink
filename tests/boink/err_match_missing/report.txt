@@ -1,0 +1,16 @@
+── ✗ non exhaustive match ─────────────────────────────────────── Bad.boink:15:4
+
+This match expression doesn't cover all possible cases.
+
+{#match quote}
+  ^^^^^
+
+The value being matched on has type:
+        State
+
+Missing patterns:
+        Loaded _ _
+
+Hint: Add branches to handle these cases, or use _ to match anything.
+
+── 1 error and 0 warnings ────────────────────────────────────────────── app.roc

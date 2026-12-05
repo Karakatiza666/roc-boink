@@ -1,0 +1,37 @@
+<script lang="roc">
+import core.Ctx
+
+State : [Loading(Str), Loaded(Str, U64), Failed(Str), Idle]
+Row : { id : U64, state : [On(Str), Off] }
+Model : { quote : State, retries : U64, rows : List(Row), box : [Box(Str)] }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { quote: Idle, retries: 0, rows: [], box: Box("b") }
+</script>
+
+<!-- JF5: a `{#match}` with payload holes, a guard, an or-pattern, and a match in an item. -->
+<div>
+	<button id="load" onclick={|_| quote = Loading("/q")}>load</button>
+	<button id="done" onclick={|_| quote = Loaded("Title", 3)}>done</button>
+	<button id="fail" onclick={|_| quote = Failed("boom")}>fail</button>
+	<button id="more" onclick={|_| retries = retries + 1}>more</button>
+	{#match quote}
+	{:case Loading(url)}
+		<p class="loading">{url}</p>
+	{:case Loaded(title, words)}
+		<figure class={title}>{title}: {words.to_str()} words</figure>
+	{:case Failed(e) if retries < 3}
+		<p class="failed">{e} <button id="retry" onclick={|_| quote = Loading("/q")}>retry</button></p>
+	{:case Failed(_) | Idle}
+		<i>nothing</i>
+	{/match}
+	<!-- A one-tag union: no warning (the accessor's guard keeps `_` from being redundant). -->
+	{#match box}{:case Box(inside)}<em>{inside}</em>{/match}
+	<ul>
+		{#each rows as row (row.id)}
+		<li>{#match row.state}{:case On(label)}<b>{label}</b>{:case Off}<s>off</s>{/match}</li>
+		{/each}
+	</ul>
+</div>

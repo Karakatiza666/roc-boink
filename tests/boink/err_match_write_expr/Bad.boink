@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+Row : { id : U64, done : Bool }
+State : [Loading(Str), Loaded(Str, List(Row)), Failed(Str), Idle]
+Model : { quote : State, n : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { quote: Idle, n: 0 }
+</script>
+
+<!-- The match value is not a model path: its payload names are read-only. -->
+<div>
+	{#match if n > 0 quote else Idle}
+	{:case Loaded(title, _)}
+		<button onclick={|_| title = "x"}>x</button>
+	{:case _}
+		<i>other</i>
+	{/match}
+</div>

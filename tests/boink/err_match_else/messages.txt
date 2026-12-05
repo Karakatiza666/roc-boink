@@ -1,0 +1,7 @@
+── ● MATCH ELSE ── Bad.boink:18:2
+
+18 | 	{:else}
+     	^
+
+`{:else}` in a `{#match}`: write `{:case _}` for the case that takes any other value.
+

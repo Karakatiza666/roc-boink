@@ -1024,6 +1024,15 @@ fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
         p = e + 1;
     }
     try blocks.append(a, text[start..]);
+    // JF5: of two reports of one `{#match}` pattern (`sameSpot`), the one on the key hole stays;
+    // the accessor's (its excerpt has the case guard `boink_c ==`) goes.
+    const gone = try a.alloc(bool, blocks.items.len);
+    @memset(gone, false);
+    for (blocks.items, 0..) |x, i| for (blocks.items[i + 1 ..], i + 1..) |y, j| {
+        const fx = x[0 .. std.mem.indexOfScalar(u8, x, '\n') orelse x.len];
+        if (gone[i] or gone[j] or !sameSpot(x, y, fx)) continue;
+        if (std.mem.indexOf(u8, x, "if boink_c == ") != null) gone[i] = true else gone[j] = true;
+    };
     var o: std.ArrayList(u8) = .empty;
     var errors: u32 = 0;
     var warnings: u32 = 0;
@@ -1038,6 +1047,10 @@ fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
             try o.appendSlice(a, b[first.len..]);
             continue;
         };
+        if (gone[i]) {
+            if (std.mem.indexOf(u8, first, "\u{2717}") != null) errors += 1 else warnings += 1;
+            continue :outer;
+        }
         for (blocks.items[0..i]) |prev| if (std.mem.eql(u8, prev, b)) {
             if (std.mem.indexOf(u8, first, "\u{2717}") != null) errors += 1 else warnings += 1;
             continue :outer;
@@ -1045,6 +1058,26 @@ fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
         try o.appendSlice(a, b);
     }
     return o.toOwnedSlice(a);
+}
+
+/// JF5: `b` has the title and the template place of `prev` (its first line `first`), and
+/// both say that a pattern tries to match the same type: the pattern of a `{#match}` case is
+/// in the key hole and in an accessor, so a wrong tag is reported two times at the
+/// `{#match` line. Other reports at one place are kept.
+fn sameSpot(prev: []const u8, b: []const u8, first: []const u8) bool {
+    const p_first = prev[0 .. std.mem.indexOfScalar(u8, prev, '\n') orelse prev.len];
+    if (!std.mem.eql(u8, p_first, first) or std.mem.indexOf(u8, first, ".boink:") == null) return false;
+    const x = tryingToMatch(prev) orelse return false;
+    const y = tryingToMatch(b) orelse return false;
+    return std.mem.eql(u8, x, y);
+}
+
+/// The type after "trying to match:" in a report, up to the blank line after it.
+fn tryingToMatch(b: []const u8) ?[]const u8 {
+    const key = "trying to match:\n\n";
+    const at = (std.mem.indexOf(u8, b, key) orelse return null) + key.len;
+    const end = std.mem.indexOfPos(u8, b, at, "\n\n") orelse b.len;
+    return b[at..end];
 }
 
 /// The summary line `── 4 errors and 0 warnings ──── app.roc` with `less_e` errors and
@@ -1158,6 +1191,13 @@ test "dedupe: equal reports once, the summary recounted at its width" {
     try std.testing.expectEqualStrings(one ++ "── 1 error and 0 warnings ───────── app.roc", got1);
     // Nothing equal: the text as it was.
     try std.testing.expectEqualStrings(one ++ other ++ sum, try dedupe(a, one ++ other ++ sum));
+    // JF5: a pattern of a `{#match}` case in the key hole and in an accessor: one report.
+    const key = "── ✗ type mismatch ──── Q.boink:5:4\n\nThe second branch of this match does not match the previous ones.\n\nThis second branch is trying to match:\n\n    [Loadde(_d)]\n\nHint: Maybe Loadde should be Loaded?\n\n";
+    const acc = "── ✗ type mismatch ──── Q.boink:5:4\n\nThe first pattern in this match is incompatible.\n\nThe first pattern is trying to match:\n\n    [Loadde(_d)]\n\nHint: Maybe Loadde should be Loaded?\n\n";
+    const sum2 = "── 2 errors and 0 warnings ──────── app.roc\n";
+    try std.testing.expectEqualStrings(key ++ "── 1 error and 0 warnings ───────── app.roc\n", try dedupe(a, key ++ acc ++ sum2));
+    const acc2 = "── ✗ type mismatch ──── Q.boink:5:4\n\nThe first pattern in this match is incompatible.\n\n    Loadde(t) if boink_c == 1 => t\n\nThe first pattern is trying to match:\n\n    [Loadde(_d)]\n\n";
+    try std.testing.expectEqualStrings(key ++ "── 1 error and 0 warnings ───────── app.roc\n", try dedupe(a, acc2 ++ key ++ sum2));
 }
 
 test {

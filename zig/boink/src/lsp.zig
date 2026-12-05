@@ -851,12 +851,16 @@ fn parseHeader(line: []const u8) ?Header {
     rest = std.mem.trim(u8, rest, " ");
     const mark_end = std.mem.indexOfScalar(u8, rest, ' ') orelse return null;
     const mark = rest[0..mark_end];
+    const title = std.mem.trim(u8, rest[mark_end..], " ");
+    // `✗` is an error. `●` is a boink error (an upper-case code, `MATCH WRITE`) or a Roc
+    // warning (a lower-case title, `redundant pattern`).
+    const boink_code = title.len > 0 and std.ascii.isUpper(title[0]);
     return .{
         .file = file,
         .line = ln,
         .col = col,
-        .title = std.mem.trim(u8, rest[mark_end..], " "),
-        .severity = if (std.mem.eql(u8, mark, "\u{2717}") or std.mem.eql(u8, mark, "\u{25cf}")) 1 else 2,
+        .title = title,
+        .severity = if (std.mem.eql(u8, mark, "\u{2717}") or (std.mem.eql(u8, mark, "\u{25cf}") and boink_code)) 1 else 2,
     };
 }
 
@@ -980,6 +984,9 @@ test "lsp: URIs and report headers" {
     try std.testing.expectEqual(@as(u32, 16), h.line);
     try std.testing.expectEqual(@as(u8, 1), h.severity);
     try std.testing.expect(parseHeader("── 4 errors and 0 warnings ───── app.roc") == null);
+    // `●`: a Roc warning, or a boink error.
+    try std.testing.expectEqual(@as(u8, 2), parseHeader("── ● redundant pattern ───── Bad.boink:22:9").?.severity);
+    try std.testing.expectEqual(@as(u8, 1), parseHeader("── ● MATCH WRITE ── Bad.boink:18:22").?.severity);
 }
 
 test {

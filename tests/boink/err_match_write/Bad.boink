@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+Row : { id : U64, done : Bool }
+State : [Loading(Str), Loaded(Str, List(Row)), Failed(Str), Idle]
+Model : { quote : State, n : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { quote: Idle, n: 0 }
+</script>
+
+<!-- A payload name of an or-pattern is read-only: a write is MATCH WRITE. -->
+<div>
+	{#match quote}
+	{:case Loading(s) | Failed(s)}
+		<input bind:value={s} />
+	{:case _}
+		<i>other</i>
+	{/match}
+</div>

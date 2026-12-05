@@ -1,0 +1,46 @@
+<script lang="roc">
+import core.Ctx
+
+Row : { id : U64, label : Str, done : Bool }
+
+State : [Loading, Loaded(Str, List(Row)), Failed(Str)]
+
+Model : { st : State, note : Str, next : U64 }
+
+rows_of : U64 -> List(Row)
+rows_of = |n| (0.U64..<n).iter().map(|i| { id: i, label: "row ${i.to_str()}", done: Bool.False }).collect()
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { st: Loading, note: "", next: 1000 }
+</script>
+
+<main>
+	<p id="note">{note}</p>
+	<button id="load" onclick={|_| st = Loaded("Tasks", rows_of(1000))}>load</button>
+	{#match st}
+		{:case Loading}
+			<p id="loading">loading</p>
+		{:case Loaded(title, rows)}
+			<section>
+				<h1 id="title">{title}</h1>
+				<input id="title-in" bind:value={title} />
+				<button id="add" onclick={|_| {
+					rows = rows.append({ id: next, label: "row ${next.to_str()}", done: Bool.False })
+					next = next + 1
+				}}>add</button>
+				<button id="fail" onclick={|_| {
+					st = Failed("gave up")
+					note = title
+				}}>fail</button>
+				<ul id="rows">
+					{#each rows as row (row.id)}
+						<li><input id="c{row.id.to_str()}" type="checkbox" bind:checked={row.done} /><span>{row.label}</span><button id="d{row.id.to_str()}" onclick={|_| drop(row)}>x</button></li>
+					{/each}
+				</ul>
+			</section>
+		{:case Failed(msg)}
+			<p id="error">{msg}</p>
+	{/match}
+</main>

@@ -1,0 +1,47 @@
+<script lang="roc">
+import core.Ctx
+
+Row : { id : U64, label : Str, done : Bool }
+
+State : [Loading, Loaded(Str, List(Row)), Failed(Str)]
+
+Model : { st : State, note : Str, one : [Only(Str)], next : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { st: Loading, note: "", one: Only("x"), next: 3 }
+</script>
+
+<main>
+	<p id="note">{note}</p>
+	<button id="load" onclick={|_| st = Loaded("Tasks", [{ id: 1, label: "a", done: Bool.False }, { id: 2, label: "b", done: Bool.False }])}>load</button>
+	{#match st}
+		{:case Loading}
+			<p id="loading">loading</p>
+		{:case Loaded(title, rows)}
+			<section>
+				<h1 id="title">{title}</h1>
+				<input id="title-in" bind:value={title} />
+				<button id="add" onclick={|_| {
+					rows = rows.append({ id: next, label: "n${next.to_str()}", done: Bool.False })
+					next = next + 1
+				}}>add</button>
+				<button id="fail" onclick={|_| {
+					st = Failed("gave up")
+					note = title
+				}}>fail</button>
+				<ul id="rows">
+					{#each rows as row (row.id)}
+						<li><input id="c{row.id}" type="checkbox" bind:checked={row.done} /><span>{row.label}{if row.done "!" else ""}</span><button id="d{row.id}" onclick={|_| drop(row)}>x</button></li>
+					{/each}
+				</ul>
+			</section>
+		{:case Failed(msg)}
+			<p id="error">{msg}</p>
+	{/match}
+	{#match one}
+		{:case Only(s)}
+			<input id="only" bind:value={s} />
+	{/match}
+</main>

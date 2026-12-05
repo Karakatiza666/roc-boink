@@ -1,0 +1,22 @@
+<script lang="roc" component>
+# A component with a `{#match}` at its root and in its items (JF5): the key hole has the
+# declared type of the value, so Roc reports a missing case once, at the match.
+Status : [Ready(Str), Waiting]
+Item : { id : U64, st : [On(Str), Off] }
+Model : { status : Status, items : List(Item) }
+</script>
+
+<section>
+	<button onclick={|_| status = Ready("go")}>ready</button>
+	{#match status}
+	{:case Ready(word)}
+		<p>{word}</p>
+	{:case Waiting}
+		<p>wait</p>
+	{/match}
+	<ul>
+		{#each items as it (it.id)}
+		<li>{#match it.st}{:case On(s)}<b>{s}</b>{:case Off}<s>off</s>{/match}</li>
+		{/each}
+	</ul>
+</section>

@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+State : [Loading(Str), Loaded(Str, U64), Idle]
+Model : { quote : State, retries : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { quote: Idle, retries: 0 }
+</script>
+
+<!-- A case has one root, as an `{#if}` branch. -->
+<div>
+	{#match quote}
+	{:case Loading(url)}
+		<p>{url}</p>
+		<p>two</p>
+	{:case _}
+		<i>other</i>
+	{/match}
+</div>

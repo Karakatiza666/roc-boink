@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Ctx
+
+State : [Loading(Str), Loaded(Str, U64), Idle]
+Model : { quote : State, retries : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { quote: Idle, retries: 0 }
+</script>
+
+<!-- A case that can never match is reported once, at its pattern. -->
+<div>
+	{#match quote}
+	{:case Loading(url)}
+		<p>{url}</p>
+	{:case Loaded(title, _)}
+		<p>{title}</p>
+	{:case Idle}
+		<i>idle</i>
+	{:case Loading(_)}
+		<i>again</i>
+	{/match}
+</div>

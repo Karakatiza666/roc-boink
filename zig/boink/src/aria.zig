@@ -63,6 +63,7 @@ const Walk = struct {
                 if (x.then_) |pt| try w.nodes(pt.body);
                 if (x.catch_) |pt| try w.nodes(pt.body);
             },
+            .match_ => |x| for (x.cases) |cs| try w.nodes(cs.body),
             .text, .expr, .const_, .render => {},
         };
     }

@@ -108,6 +108,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
             if (x.else_) |e| try checkMods(sc, a, src, e, false, diag);
         },
         .key => |x| try checkMods(sc, a, src, x.body, false, diag),
+        .match_ => |x| for (x.cases) |cs| try checkMods(sc, a, src, cs.body, false, diag),
         .snippet => |x| try checkMods(sc, a, src, x.body, false, diag),
         .await_ => |x| {
             try checkMods(sc, a, src, x.pending, false, diag);
@@ -163,6 +164,7 @@ fn scriptUrlsIn(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const
             if (x.else_) |e| try scriptUrlsIn(sc, a, src, e, diag);
         },
         .key => |x| try scriptUrlsIn(sc, a, src, x.body, diag),
+        .match_ => |x| for (x.cases) |cs| try scriptUrlsIn(sc, a, src, cs.body, diag),
         .snippet => |x| try scriptUrlsIn(sc, a, src, x.body, diag),
         .await_ => |x| {
             try scriptUrlsIn(sc, a, src, x.pending, diag);
@@ -220,6 +222,7 @@ fn holeFreeIn(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const p
             .each => |x| .{ .pos = x.open, .what = "`{#each}`" },
             .key => |x| .{ .pos = x.open, .what = "`{#key}`" },
             .await_ => |x| .{ .pos = x.open, .what = "`{#await}`" },
+            .match_ => |x| .{ .pos = x.open, .what = "`{#match}`" },
             .render => |x| .{ .pos = x.open, .what = "`{@render}`" },
             // A snippet is drawn where it is rendered; `{@const}` draws nothing.
             .text, .snippet, .const_ => null,
@@ -236,6 +239,7 @@ fn holeFreeIn(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const p
                     if (x.else_) |e| try holeFreeIn(sc, a, src, e, null, diag);
                 },
                 .key => |x| try holeFreeIn(sc, a, src, x.body, null, diag),
+                .match_ => |x| for (x.cases) |cs| try holeFreeIn(sc, a, src, cs.body, null, diag),
                 .snippet => |x| try holeFreeIn(sc, a, src, x.body, null, diag),
                 .await_ => |x| {
                     try holeFreeIn(sc, a, src, x.pending, null, diag);
@@ -286,6 +290,7 @@ fn checkTableItem(src: []const u8, tag: []const u8, open: u32, nodes: []const pa
             .snippet => |x| x.open,
             .render => |x| x.open,
             .await_ => |x| x.open,
+            .match_ => |x| x.open,
         };
         return diag.report(at, "TABLE ROW", "An item of an `{{#each}}` in `<{s}>` is one table row, so its body is one element, with only white space and `{{@const}}` lines beside it. This is not an element.", .{tag});
     }
@@ -712,7 +717,8 @@ const BindKind = union(enum) {
     /// `{@const}`, `{#key e as k}`, a snippet argument that is not a path.
     /// `each_from`: the eaches entered after this index read its fields
     /// (null: none, for `{#key as}`, whose block remounts when `e` changes).
-    const_: struct { code: Code, scope_len: usize, each_from: ?usize },
+    /// `pay`: a payload name of a `{#match}` case (JF5, `Gen.pays`), whose code is its accessor call.
+    const_: struct { code: Code, scope_len: usize, each_from: ?usize, pay: ?u32 = null },
     /// A snippet argument that is a path: reads and writes go to the path.
     alias: struct { root: []const u8, path: []const []const u8, scope_len: usize },
     /// The value of an `{#await}` part (`{:then v}`, `{:catch e}`, AW3): part id. Constant in
@@ -724,11 +730,37 @@ const BindKind = union(enum) {
 
 const Binding = struct { name: []const u8, kind: BindKind };
 
+/// A `{#match}` (JF5): its block, as the two passes find it.
+const MatchInfo = struct { m: *const parse.Match, ty: ?[]const u8 };
+
+/// A payload name of a `{#match}` case: its accessor `boink_pay_M_C_name` is emitted when a
+/// hole reads it (`used`), its updater `boink_payover_M_C_name` when a write goes through
+/// it (`used_over`), `boink_pay_or_M_C_name` when an act reads it (`used_or`). `writable`: a
+/// name bound directly as a tag argument (`tags`: the label segments, `Loaded.1`) of a
+/// match on a model path (`place`); else `why` names the reason it is read-only.
+const PayInfo = struct {
+    match: u32,
+    case: u32,
+    name: []const u8,
+    at: u32 = 0,
+    place: ?Place = null,
+    writable: bool = false,
+    why: []const u8 = "",
+    tags: []const []const u8 = &.{},
+    used: bool = false,
+    used_over: bool = false,
+    used_or: bool = false,
+};
+
+/// A case around the node being lowered (JF5): its acts start with a case guard.
+const CaseRef = struct { match: u32, case: u32, scope_len: usize };
+
 /// A place in the model: a field, an item or the model, then a path. `part`: the value of
 /// an `{#await}` part (its id), the source of a read-only `{#each}` (AW6.4); a write to it
 /// is an error.
 const Place = struct {
-    root: union(enum) { field: []const u8, item: u32, model, part: u32 },
+    /// `payload`: a writable payload name of a `{#match}` case (JF5, `Gen.pays`).
+    root: union(enum) { field: []const u8, item: u32, model, part: u32, payload: u32 },
     path: []const []const u8,
 
     fn eql(x: Place, y: Place) bool {
@@ -737,6 +769,7 @@ const Place = struct {
             .item => |k| y.root == .item and y.root.item == k,
             .model => y.root == .model,
             .part => |k| y.root == .part and y.root.part == k,
+            .payload => |k| y.root == .payload and y.root.payload == k,
         };
         if (!same_root or x.path.len != y.path.len) return false;
         for (x.path, y.path) |p, q| if (!std.mem.eql(u8, p, q)) return false;
@@ -804,6 +837,8 @@ const Arm = struct {
     key: []const u8,
     /// A pure act with arms: it returns its arm mask, `$boink_a` (`Gen.acts_mask`).
     mask: bool = false,
+    /// A guarded act with a mask (JF5, `guardAct`): its result is the pair already.
+    pair: bool = false,
     /// `boink explain`: a note on its row (the keys of a marked each, IX1).
     note: []const u8 = "",
     /// `boink explain`: the script function that makes its read set all ("": none).
@@ -1083,6 +1118,15 @@ pub const Gen = struct {
     each_stack: std.ArrayList(u32) = .empty,
     eaches: std.ArrayList(EachInfo) = .empty,
     each_counter: u32 = 0,
+    /// `{#match}` blocks in the order of the walk (JF5), and the payload names of their cases.
+    match_counter: u32 = 0,
+    matches: std.ArrayList(MatchInfo) = .empty,
+    pays: std.ArrayList(PayInfo) = .empty,
+    case_stack: std.ArrayList(CaseRef) = .empty,
+    /// The cases whose test `boink_has_M_C` an act guard calls.
+    has_used: std.ArrayList([2]u32) = .empty,
+    /// The act being lowered starts with a case guard, which binds `boink_csM` (`handler`).
+    act_guard: bool = false,
     comp_counter: u32 = 0,
     snippets: []const *const parse.Snippet = &.{},
     snip_stack: std.ArrayList([]const u8) = .empty,
@@ -1414,8 +1458,35 @@ pub const Gen = struct {
             .item => |k| .{ .root = .{ .item = k }, .path = path },
             .model => if (path.len == 0) .{ .root = .model, .path = &.{} } else if (g.isField(path[0])) .{ .root = .{ .field = path[0] }, .path = path[1..] } else null,
             .alias => |al| try g.placeIn(al.root, try g.concatPath(al.path, path), al.scope_len),
+            .const_ => |c| if (g.payPlaced(c)) .{ .root = .{ .payload = c.pay.? }, .path = path } else null,
             else => null,
         };
+    }
+
+    /// A constant that is a writable payload name: its reads and writes have a place (JF5).
+    fn payPlaced(g: *const Gen, c: @FieldType(BindKind, "const_")) bool {
+        const p = c.pay orelse return false;
+        return g.pays.items[p].writable;
+    }
+
+    /// The text of the old value at place `p`, by its root name (`overPlace`).
+    fn oldOf(g: *Gen, p: Place) ![]const u8 {
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(g.a, switch (p.root) {
+            .field => |f| f,
+            .item => |id| g.eaches.items[id].item_name,
+            .payload => |k| g.pays.items[k].name,
+            .model, .part => unreachable,
+        });
+        for (p.path) |seg| try o.print(g.a, ".{s}", .{seg});
+        return o.items;
+    }
+
+    /// The model place under payload roots: `quote` for `words` of `{#match quote}`.
+    fn underPay(g: *const Gen, p: Place) Place {
+        var q = p;
+        while (q.root == .payload) q = g.pays.items[q.root.payload].place.?;
+        return q;
     }
 
     fn place(g: *Gen, name: []const u8, path: []const []const u8) !?Place {
@@ -1428,6 +1499,7 @@ pub const Gen = struct {
         return switch (p.root) {
             .part => |k| k,
             .item => |k| g.eachPart(k),
+            .payload => |k| g.placePart(g.pays.items[k].place.?),
             .field, .model => null,
         };
     }
@@ -1453,6 +1525,11 @@ pub const Gen = struct {
             .item => |k| try o.appendSlice(g.a, try g.itemCall(k, mv)),
             .model => try o.appendSlice(g.a, try g.rootGet(mv)),
             .part => |k| try o.print(g.a, "boink_v{d}", .{k}),
+            .payload => |k| {
+                const pi = &g.pays.items[k];
+                pi.used = true;
+                try o.print(g.a, "boink_pay_{d}_{d}_{s}({d}, {s})", .{ pi.match, pi.case, pi.name, pi.case, try g.readPlace(pi.place.?, mv) });
+            },
         }
         for (p.path) |seg| try o.print(g.a, ".{s}", .{seg});
         return o.items;
@@ -2140,10 +2217,10 @@ pub const Gen = struct {
     /// EL1: place `p` goes through the item of each `id`: its root is that item, or the item
     /// of an each whose list is (in turn) in that item.
     fn throughItem(g: *Gen, p: Place, id: u32) bool {
-        var r = p.root;
+        var r = g.underPay(p).root;
         while (r == .item) {
             if (r.item == id) return true;
-            r = g.eaches.items[r.item].src.root;
+            r = g.underPay(g.eaches.items[r.item].src).root;
         }
         return false;
     }
@@ -2217,8 +2294,9 @@ pub const Gen = struct {
                     const st = g.each_stack.items;
                     if (std.mem.lastIndexOfScalar(u32, st, k)) |at| for (st[at + 1 ..]) |id| try g.addWatch(id, g.eaches.items[k].sel.?, pos);
                 },
+                .const_ => |c| if (g.payPlaced(c)) try g.watchRead(.{ .root = .{ .payload = c.pay.? }, .path = q }, pos),
                 // An index: the index mark (IX1). A constant's reads are in the list.
-                .index, .const_, .event, .ctx, .part, .barrier => {},
+                .index, .event, .ctx, .part, .barrier => {},
             };
         }
     }
@@ -2282,7 +2360,9 @@ pub const Gen = struct {
             .alias => |al| try g.noteName(al.root, pos, al.scope_len, each_from),
             // AW6.4: `ctx` in an item of an each over a part value is zoomed to the item, and
             // its replies and tasks would write it.
-            .ctx => |each| if (each) |id| if (g.eachPart(id) != null) {
+            .ctx => |each| if (each) |id| if (g.eachPay(id)) {
+                return g.fail(pos, "MATCH EACH", "`ctx` is not available in an item of an `{{#each}}` over a payload of a `{{:case}}` (version 1): a reply needs an item place that stays when the case changes. Use `ctx` outside the `{{#each}}`.", .{});
+            } else if (g.eachPart(id) != null) {
                 const item = g.eaches.items[id].item_name;
                 return g.fail(pos, "AWAIT EACH", "`ctx` in an item of an `{{#each}}` over the value of an `{{#await}}` part: in an item, `ctx` is zoomed to the item, and the item is read-only (the value is constant in its part). Use `ctx` outside the `{{#each}}`, or keep the list in the model. A handler in the item may write model fields and read `{s}`.", .{item});
             },
@@ -2293,12 +2373,14 @@ pub const Gen = struct {
     fn noteBody(g: *Gen, body: *const Body, pos: u32) E!void {
         for (body.leaves) |lf| switch (lf.kind) {
             .write => |w| {
+                try g.payWrite(w.target.root, w.target.pos);
                 try g.partWrite(try g.place(w.target.root, w.target.path), w.target.pos, "This handler");
                 try g.noteName(w.target.root, w.target.pos, g.scope.items.len, 0);
                 try g.watchWrite(try g.place(w.target.root, w.target.path), w.target.pos);
             },
             .model => if (g.each_stack.items.len > 0) return g.fail(lf.pos, "MODEL IN AN ITEM", "`model = ...` in an `{{#each}}` item: write a field or the item.", .{}),
             .drop => |t| {
+                try g.payWrite(t.root, t.pos);
                 try g.partWrite(try g.place(t.root, &.{}), t.pos, "`drop`");
                 try g.noteName(t.root, t.pos, g.scope.items.len, 0);
                 try g.watchWrite(try g.place(t.root, &.{}), t.pos);
@@ -2402,7 +2484,7 @@ pub const Gen = struct {
         var ty: ?[]const u8 = switch (src.root) {
             .field => |fname| g.fieldType(fname),
             .item => |j| g.eaches.items[j].item_type,
-            .model, .part => null,
+            .model, .part, .payload => null,
         };
         for (src.path) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
         info.list_type = ty;
@@ -2421,6 +2503,14 @@ pub const Gen = struct {
     /// would reach every inner list (the host matches a report by the keys' read set).
     fn isStoredEach(g: *Gen, info: EachInfo) bool {
         return !g.component and info.depth == 0 and info.keep == null and info.win == null and info.src.root == .field and info.src.path.len == 0;
+    }
+
+    /// An each with the stored mark: a stored each, or one directly over a payload name of a
+    /// `{#match}` case (JF5), outside any other each: an item write (`st.Loaded.1[].done`)
+    /// does not call its keys. A payload list has no edit reports.
+    fn markedEach(g: *Gen, info: EachInfo) bool {
+        if (g.isStoredEach(info)) return true;
+        return !g.component and info.depth == 0 and info.keep == null and info.win == null and info.src.root == .payload and info.src.path.len == 0;
     }
 
     /// Push the names an item sees: the item, its index, `selected`.
@@ -2552,6 +2642,7 @@ pub const Gen = struct {
                             try g.checkHandlerValue(at, el);
                             if (g.attrKind(at.*) == .bind) {
                                 const be = at.value.expr;
+                                if (try g.asPath(g.src, be.toks)) |pp| try g.payWrite(pp.root, be.span.start);
                                 if (try g.asPath(g.src, be.toks)) |pp| try g.partWrite(try g.place(pp.root, pp.path), be.span.start, try g.print("`{s}`", .{at.name.text(g.src)}));
                                 try g.note(g.exprCode(be), be.span.start);
                             }
@@ -2658,6 +2749,7 @@ pub const Gen = struct {
                 try g.scope.append(g.a, .{ .name = name, .kind = .{ .const_ = .{ .code = g.exprCode(c.e), .scope_len = g.scope.items.len, .each_from = g.each_stack.items.len } } });
             },
             .await_ => |*aw| try g.analyseAwait(aw),
+            .match_ => |*m| try g.analyseMatch(m),
             .render => |r| switch (try g.renderKind(r)) {
                 .snippet => |sn| {
                     // The arguments are one group: a hole of the body can read them together.
@@ -2697,6 +2789,322 @@ pub const Gen = struct {
             try g.analyse(pt.body);
             g.scope.shrinkRetainingCapacity(before);
         };
+    }
+
+    /// `{#match}` (JF5): the key hole reads `e` and the guards; the payload names of a case are
+    /// constants in its body (`pushPayloads`).
+    fn analyseMatch(g: *Gen, m: *const parse.Match) E!void {
+        const mid = try g.pushMatch(m);
+        const key = try g.matchKey(m);
+        const one = [_]Code{key};
+        g.group = &one;
+        defer g.group = &.{};
+        try g.note(g.exprCode(m.e), m.e.span.start);
+        for (m.cases) |cs| {
+            try g.checkBoinkNames(g.src, cs.pat.toks);
+            const gd = cs.guard orelse continue;
+            try g.checkBoinkNames(g.src, gd.toks);
+            const binders = try lex.patternBinders(g.a, g.src, cs.pat.toks);
+            const gc = g.exprCode(gd);
+            const us = try g.uses(gc);
+            for (us) |u| {
+                if (useIn(binders, u.name)) continue;
+                try g.checkUnbound(u.name, u.start, g.src, gd.toks, false);
+                try g.noteUse(gc, us, u, u.start, g.scope.items.len, 0);
+            }
+        }
+        try g.watchCode(key, m.open);
+        g.group = &.{};
+        for (m.cases, 0..) |*cs, ci| {
+            const before = g.scope.items.len;
+            try g.pushPayloads(mid, @intCast(ci), cs, m.e, true);
+            try g.analyse(cs.body);
+            g.scope.shrinkRetainingCapacity(before);
+        }
+    }
+
+    fn useIn(us: []const lex.Use, name: []const u8) bool {
+        for (us) |u| if (std.mem.eql(u8, u.name, name)) return true;
+        return false;
+    }
+
+    /// The id of match `m`: the same in both passes, as `pushEach`.
+    fn pushMatch(g: *Gen, m: *const parse.Match) E!u32 {
+        const id = g.match_counter;
+        g.match_counter += 1;
+        if (id == g.matches.items.len) try g.matches.append(g.a, .{ .m = m, .ty = try g.matchType(m.e) });
+        return id;
+    }
+
+    /// The payload names of case `ci` of match `mid`, each a constant whose code is its
+    /// accessor call `boink_pay_M_C_name(C, e)`. `check`: the first pass checks the names.
+    fn pushPayloads(g: *Gen, mid: u32, ci: u32, cs: *const parse.Case, e: parse.Expr, check: bool) E!void {
+        const binders = try lex.patternBinders(g.a, g.src, cs.pat.toks);
+        const scope_len = g.scope.items.len;
+        // The place of the match value: a payload name directly in a tag is writable there.
+        const ep: ?Place = if (try g.asPath(g.src, e.toks)) |pp| try g.place(pp.root, pp.path) else null;
+        for (binders, 0..) |b, k| {
+            // An or-pattern binds a name in each alternative: one constant.
+            if (useIn(binders[0..k], b.name)) continue;
+            if (check) try g.templateName(b.name, b.start, "payload name");
+            const pid = for (g.pays.items, 0..) |p, j| {
+                if (p.match == mid and p.case == ci and std.mem.eql(u8, p.name, b.name)) break j;
+            } else blk: {
+                const shape = try g.payShape(cs.pat.toks, b.start);
+                var why = shape.why;
+                if (why.len == 0) {
+                    if (ep == null) why = "a `{#match}` whose value is not a model path" else if (ep.?.root == .model) why = "a `{#match}` on `model`" else if (g.placePart(ep.?) != null) why = "a `{#match}` on the value of an `{#await}` part";
+                }
+                try g.pays.append(g.a, .{ .match = mid, .case = ci, .name = b.name, .at = b.start, .place = ep, .writable = why.len == 0, .why = why, .tags = shape.tags });
+                break :blk g.pays.items.len - 1;
+            };
+            const pat = try g.print("boink_pay_{d}_{d}_{s}({d}, {{e}})", .{ mid, ci, b.name, ci });
+            const code = try g.spliceCode(pat, &.{.{ .key = "e", .code = g.exprCode(e) }});
+            try g.scope.append(g.a, .{ .name = b.name, .kind = .{ .const_ = .{ .code = code, .scope_len = scope_len, .each_from = g.each_stack.items.len, .pay = @intCast(pid) } } });
+        }
+    }
+
+    /// How the pattern `toks` binds the name at `start`: directly as a tag argument (nested
+    /// tags too), with its label segments (`Loaded`, `1`), or the reason it is read-only.
+    fn payShape(g: *Gen, toks: []const lex.Tok, start: u32) E!struct { tags: []const []const u8 = &.{}, why: []const u8 = "" } {
+        const j = tokAt(toks, start) orelse return .{ .why = "a pattern boink cannot read" };
+        for (toks, 0..) |t, k| if (t.kind == .pipe and depthAt(toks, k) == 0) return .{ .why = "an or-pattern" };
+        if (j > 0 and isWord(g.src, toks[j - 1], "as")) return .{ .why = "an `as` name" };
+        // The pattern without a top-level `as name`.
+        var end = toks.len;
+        for (toks, 0..) |t, k| if (depthAt(toks, k) == 0 and isWord(g.src, t, "as")) {
+            end = k;
+            break;
+        };
+        var tags: std.ArrayList([]const u8) = .empty;
+        var lo = j;
+        var hi = j + 1;
+        while (true) {
+            if (lo == 0 and hi == end) break;
+            const o = openBefore(toks, lo) orelse return .{ .why = "a name that is not a tag argument" };
+            const whole = (toks[lo - 1].kind == .lparen or toks[lo - 1].kind == .comma) and (toks[hi].kind == .rparen or toks[hi].kind == .comma);
+            switch (toks[o].kind) {
+                .lbrace => return .{ .why = "a record pattern" },
+                .lbrack => return .{ .why = "a list pattern" },
+                else => {},
+            }
+            if (!whole or o == 0 or toks[o - 1].kind != .upper) return .{ .why = "a name that is not a tag argument" };
+            var idx: u32 = 0;
+            var d: usize = 0;
+            for (toks[o + 1 .. lo]) |t| switch (t.kind) {
+                .lparen, .lbrack, .lbrace => d += 1,
+                .rparen, .rbrack, .rbrace => d -= 1,
+                .comma => if (d == 0) {
+                    idx += 1;
+                },
+                else => {},
+            };
+            try tags.insert(g.a, 0, try g.print("{d}", .{idx}));
+            try tags.insert(g.a, 0, g.src[toks[o - 1].start..toks[o - 1].end]);
+            lo = o - 1;
+            hi = (lex.matching(toks, o) orelse return .{ .why = "a pattern boink cannot read" }) + 1;
+        }
+        if (tags.items.len == 0) return .{ .why = "a name that is not a tag argument" };
+        return .{ .tags = tags.items };
+    }
+
+    /// The bracket that holds token `lo`, or null at the top level.
+    fn openBefore(toks: []const lex.Tok, lo: usize) ?usize {
+        var d: usize = 0;
+        var k = lo;
+        while (k > 0) {
+            k -= 1;
+            switch (toks[k].kind) {
+                .rparen, .rbrack, .rbrace => d += 1,
+                .lparen, .lbrack, .lbrace => if (d == 0) return k else {
+                    d -= 1;
+                },
+                else => {},
+            }
+        }
+        return null;
+    }
+
+    /// The bracket depth of token `k` in `toks`.
+    fn depthAt(toks: []const lex.Tok, k: usize) usize {
+        var d: usize = 0;
+        for (toks[0..k]) |t| switch (t.kind) {
+            .lparen, .lbrack, .lbrace => d += 1,
+            .rparen, .rbrack, .rbrace => d -|= 1,
+            else => {},
+        };
+        return d;
+    }
+
+    /// The updater's pattern and new value for the payload name `name` of case `cs`: each
+    /// tag on the way to it is rebuilt, a number or a bare tag argument kept, any other
+    /// argument named `boink_wN`; the name becomes `boink_f(name)`.
+    fn updaterArm(g: *Gen, cs: parse.Case, at: u32, name: []const u8) E!struct { pat: Buf, expr: Buf } {
+        const toks = cs.pat.toks;
+        const j = tokAt(toks, at).?;
+        var end = toks.len;
+        for (toks, 0..) |t, k| if (depthAt(toks, k) == 0 and isWord(g.src, t, "as")) {
+            end = k;
+            break;
+        };
+        var pat: Buf = .{};
+        var expr: Buf = .{};
+        var n: u32 = 0;
+        try g.updaterArg(toks, 0, end, j, name, &pat, &expr, &n);
+        return .{ .pat = pat, .expr = expr };
+    }
+
+    fn updaterArg(g: *Gen, toks: []const lex.Tok, lo: usize, hi: usize, j: usize, name: []const u8, pat: *Buf, expr: *Buf, n: *u32) E!void {
+        if (lo == j and hi == j + 1) {
+            try pat.s(g.a, name);
+            try expr.f(g.a, "boink_f({s})", .{name});
+            return;
+        }
+        const tag = g.src[toks[lo].start..toks[lo].end];
+        try pat.f(g.a, "{s}(", .{tag});
+        try expr.f(g.a, "{s}(", .{tag});
+        var a = lo + 2;
+        var d: usize = 0;
+        var k = lo + 2;
+        var first = true;
+        while (k < hi) : (k += 1) {
+            const t = toks[k];
+            const last = k + 1 == hi;
+            switch (t.kind) {
+                .lparen, .lbrack, .lbrace => d += 1,
+                .rparen, .rbrack, .rbrace => if (d > 0) {
+                    d -= 1;
+                },
+                else => {},
+            }
+            if (!((t.kind == .comma and d == 0) or last)) continue;
+            const b = k;
+            if (!first) {
+                try pat.s(g.a, ", ");
+                try expr.s(g.a, ", ");
+            }
+            first = false;
+            if (a <= j and j < b) {
+                try g.updaterArg(toks, a, b, j, name, pat, expr, n);
+            } else if (b - a == 1 and (toks[a].kind == .num or toks[a].kind == .upper)) {
+                const txt = g.src[toks[a].start..toks[a].end];
+                try pat.s(g.a, txt);
+                try expr.s(g.a, txt);
+            } else {
+                try pat.f(g.a, "boink_w{d}", .{n.*});
+                try expr.f(g.a, "boink_w{d}", .{n.*});
+                n.* += 1;
+            }
+            a = k + 1;
+        }
+        try pat.s(g.a, ")");
+        try expr.s(g.a, ")");
+    }
+
+    /// A write of the template name `name` at `pos`: an error when it is a read-only payload name.
+    fn payWrite(g: *Gen, name: []const u8, pos: u32) E!void {
+        const b = g.resolve(name) orelse return;
+        if (b != .const_) return;
+        const p = b.const_.pay orelse return;
+        const pi = g.pays.items[p];
+        if (pi.writable) return;
+        return g.fail(pos, "MATCH WRITE", "`{s}` is a payload name of {s}: it is read-only. A write needs a name bound directly as a tag argument of a `{{#match}}` on a model path, as `words` in `{{:case Loaded(title, words)}}`.", .{ name, pi.why });
+    }
+
+    /// Each `id` lists a payload of a `{#match}` case (directly, or as an item of one).
+    fn eachPay(g: *const Gen, id: u32) bool {
+        var r = g.eaches.items[id].src;
+        while (true) switch (r.root) {
+            .payload => return true,
+            .item => |k| r = g.eaches.items[k].src,
+            else => return false,
+        };
+    }
+
+    /// The pattern of `cs` with each binder that `keep` does not name turned into `_`
+    /// (`{ x }` into `{ x: _ }`, `as x` into `as _x`), copied with its map.
+    fn patternWith(g: *Gen, b: *Buf, pat: parse.Expr, keep: []const lex.Use) E!void {
+        const toks = pat.toks;
+        var last = pat.span.start;
+        for (toks, 0..) |t, j| {
+            if (t.kind != .lower) continue;
+            const name = g.src[t.start..t.end];
+            if (lex.isKeyword(name) or name[0] == '_') continue;
+            if (j > 0 and toks[j - 1].kind == .dot) continue;
+            if (j + 1 < toks.len and toks[j + 1].kind == .colon) continue;
+            if (useIn(keep, name)) continue;
+            try b.copy(g.a, g.src, last, t.start, true);
+            const after_as = j > 0 and isWord(g.src, toks[j - 1], "as");
+            if (after_as) {
+                try b.f(g.a, "_{s}", .{name});
+            } else if (inRecord(toks, j)) {
+                try b.f(g.a, "{s}: _", .{name});
+            } else try b.s(g.a, "_");
+            last = t.end;
+        }
+        try b.copy(g.a, g.src, last, pat.span.end, true);
+    }
+
+    /// Token `j` is a field name alone in a record pattern (`{ x, y }`).
+    fn inRecord(toks: []const lex.Tok, j: usize) bool {
+        var depth: usize = 0;
+        var k = j;
+        while (k > 0) {
+            k -= 1;
+            switch (toks[k].kind) {
+                .rparen, .rbrack, .rbrace => depth += 1,
+                .lparen, .lbrack => if (depth == 0) return false else {
+                    depth -= 1;
+                },
+                .lbrace => if (depth == 0) return true else {
+                    depth -= 1;
+                },
+                else => {},
+            }
+        }
+        return false;
+    }
+
+    /// The key hole of match `m` (design D): `match e { Pat => "0" ... }`, `e` and the patterns
+    /// copied with their map, a binder that no guard reads turned into `_`. When the type of
+    /// `e` is known, a local with that annotation: Roc then reports a missing case once, at
+    /// the match. The `match` keyword maps to the one of `{#match`.
+    fn matchKey(g: *Gen, m: *const parse.Match) E!Code {
+        var b: Buf = .{};
+        const ty = g.matches.items[g.match_counter - 1].ty;
+        if (ty) |t| {
+            try b.f(g.a, "{{\n\tboink_s : {s}\n\tboink_s = ", .{t});
+            try b.copy(g.a, g.src, m.e.span.start, m.e.span.end, true);
+            try b.s(g.a, "\n\t");
+        }
+        try b.copy(g.a, g.src, m.open + 2, m.open + 7, true);
+        if (ty != null) try b.s(g.a, " boink_s {\n") else {
+            try b.s(g.a, " ");
+            try b.copy(g.a, g.src, m.e.span.start, m.e.span.end, true);
+            try b.s(g.a, " {\n");
+        }
+        const tab = if (ty != null) "\t\t" else "\t";
+        for (m.cases, 0..) |cs, ci| {
+            try b.s(g.a, tab);
+            const keep: []const lex.Use = if (cs.guard) |gd| try g.uses(g.exprCode(gd)) else &.{};
+            try g.patternWith(&b, cs.pat, keep);
+            if (cs.guard) |gd| {
+                try b.s(g.a, " if ");
+                try b.copy(g.a, g.src, gd.span.start, gd.span.end, true);
+            }
+            try b.f(g.a, " => \"{d}\"\n", .{ci});
+        }
+        try b.s(g.a, if (ty != null) "\t}\n}" else "}");
+        var c = try g.synth(b.text.items);
+        c.runs = b.runs.items;
+        return c;
+    }
+
+    /// The declared type text of `e` when it is a path whose type boink knows (`useType`).
+    fn matchType(g: *Gen, e: parse.Expr) E!?[]const u8 {
+        const pp = try g.asPath(g.src, e.toks) orelse return null;
+        const b = g.resolve(pp.root) orelse return null;
+        return g.useType(.{ .bind = b }, pp.path);
     }
 
     /// The part ids from the outermost part around part `p` to `p` (AW3): the values its
@@ -2962,7 +3370,7 @@ pub const Gen = struct {
             .field => |fname| if (inList(g.source_fields.items, fname) or inList(g.key_fields.items, fname)) {
                 modes = 5;
             },
-            .model => modes = 5,
+            .model, .payload => modes = 5,
             .item, .part => modes = 1,
         };
         var t: Buf = .{};
@@ -3245,7 +3653,7 @@ pub const Gen = struct {
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             const b = g.resolveIn(u.name, scope_len) orelse continue;
             const own = b == .const_ and g.foreign(b.const_, at);
-            if (b == .const_ and !own) try g.addBound(out, codes, b.const_.code, b.const_.scope_len, at, exclude);
+            if (b == .const_ and !own and !g.payPlaced(b.const_)) try g.addBound(out, codes, b.const_.code, b.const_.scope_len, at, exclude);
             const r = try g.usePaths(c, us, u, .{ .bind = b }, scope_len);
             const why = for (r.paths) |q| {
                 if (q.len == 0) break r.why;
@@ -3867,6 +4275,9 @@ pub const Gen = struct {
             try out.append(g.a, line);
         };
         for (bs) |b| {
+            if (b.kind == .const_) if (b.kind.const_.pay) |p| {
+                g.pays.items[p].used = true;
+            };
             var line: Buf = .{};
             try line.f(g.a, "{s} = ", .{b.name});
             switch (b.kind) {
@@ -3888,7 +4299,12 @@ pub const Gen = struct {
                     g.markEnv();
                     try line.f(g.a, "(boink_props.{s})({s}, boink_env, boink_d)", .{ name, mv });
                 },
-                .const_ => |c| if (b.own != null) try line.f(g.a, "boink_c{d}_{s}", .{ g.own_depth, b.name }) else try line.copy(g.a, c.code.buf, c.code.start, c.code.end, c.code.mapped),
+                .const_ => |c| if (b.own != null)
+                    try line.f(g.a, "boink_c{d}_{s}", .{ g.own_depth, b.name })
+                else if (g.payPlaced(c))
+                    try line.s(g.a, try g.readPlace(.{ .root = .{ .payload = c.pay.? }, .path = &.{} }, mv))
+                else
+                    try line.code(g.a, c.code, c.code.start, c.code.end),
                 .alias => |al| {
                     const p = try g.placeIn(al.root, al.path, al.scope_len) orelse unreachable;
                     try line.s(g.a, try g.readPlace(p, mv));
@@ -3918,7 +4334,7 @@ pub const Gen = struct {
 
     fn codeBuf(g: *Gen, c: Code) !Buf {
         var b: Buf = .{};
-        try b.copy(g.a, c.buf, c.start, c.end, c.mapped);
+        try b.code(g.a, c, c.start, c.end);
         return b;
     }
 
@@ -4158,6 +4574,8 @@ pub const Gen = struct {
         return switch (p.root) {
             .field => |f| try g.joinPath(f, p.path),
             .item => |k| if (try g.placePath(g.eaches.items[k].src)) |list| try g.joinPath(list, p.path) else null,
+            // The label of a payload: the path of the match value, the tag, the argument.
+            .payload => |k| if (try g.placePath(g.pays.items[k].place.?)) |base| try g.joinPath(try g.joinPath(base, g.pays.items[k].tags), p.path) else null,
             .model, .part => null,
         };
     }
@@ -4239,9 +4657,11 @@ pub const Gen = struct {
                 .index => |id| try g.indexRead(id),
                 .selected => |id| (try g.placeBits(g.eaches.items[id].src)) | (try g.placeBits(g.eaches.items[id].sel.?)),
                 .alias => |al| if (try g.placeIn(al.root, try g.concatPath(al.path, q), al.scope_len)) |pl| try g.placeBits(pl) else ALL_FIELDS,
+                // A payload name reads its label (`quote.Loaded.1`, JF5).
+                .const_ => |c| if (g.payPlaced(c)) try g.placeBits(.{ .root = .{ .payload = c.pay.? }, .path = q }) else 0,
                 // A constant's own reads are in the list, or in its `own` (`addBound`).
                 // A part's value is constant in its table (AW3).
-                .const_, .event, .ctx, .part, .barrier => 0,
+                .event, .ctx, .part, .barrier => 0,
             };
         }
         return m;
@@ -4297,13 +4717,13 @@ pub const Gen = struct {
     /// 3.7): `t.f = e` in `{#each xs as t (key)}` writes `xs[].f`, which keeps the list,
     /// when `f` is not a field the key reads; nested, `xs[].ys[].f`. null (the plain path):
     /// a write of the whole item, of a key field, or through a derived list (`keep_if`).
-    /// IL1: also null when a stored each (`isStoredEach`) has a key that reads a path that
-    /// overlaps the written one: its keys are called only for a write of its list's path.
+    /// IL1: also null when an each with the stored mark (`markedEach`) has a key that reads a
+    /// path that overlaps the written one: its keys are called only for a write of its list's path.
     fn itemLabel(g: *Gen, p: Place) E!?[]const u8 {
         if (p.root != .item or p.path.len == 0) return null;
         const w = (try g.placePath(p)) orelse return null;
         for (g.eaches.items) |e| {
-            if (!g.isStoredEach(e)) continue;
+            if (!g.markedEach(e)) continue;
             const list = (try g.placePath(e.src)) orelse continue;
             if (e.key_whole and overlap(w, list)) return null;
             for (e.key_item.items) |f| if (overlap(w, try g.joinPath(list, &.{f}))) return null;
@@ -4318,6 +4738,7 @@ pub const Gen = struct {
         const base = switch (info.src.root) {
             .field => |f| try g.joinPath(f, info.src.path),
             .item => |k2| (try g.itemPathOf(k2, info.src.path)) orelse return null,
+            .payload => (try g.placePath(info.src)) orelse return null,
             .model, .part => return null,
         };
         return try g.joinPath(try g.print("{s}[]", .{base}), tail);
@@ -4443,6 +4864,20 @@ pub const Gen = struct {
             },
             // A part value is read-only: the analysis reports a write to it (AW6.4, `partWrite`).
             .part => unreachable,
+            // Through the updater, at the place of the match value; a stale case writes nothing.
+            .payload => |k| {
+                const pi = &g.pays.items[k];
+                pi.used_over = true;
+                const x = pi.name;
+                const y = if (!rhs_uses_root and usesWord(rhs.text.items, x)) "boink_x" else x;
+                const param = if (p.path.len > 0 or rhs_uses_root) y else "_";
+                const ep = pi.place.?;
+                var upd: Buf = .{};
+                try upd.f(g.a, "boink_payover_{d}_{d}_{s}({d}, {s}, |{s}| ", .{ pi.match, pi.case, x, pi.case, try g.oldOf(ep), param });
+                try upd.buf(g.a, try g.pathUpdate(y, p.path, rhs));
+                try upd.s(g.a, ")");
+                return g.writePlace(mv, ep, upd, true);
+            },
             .field => |fname| {
                 if (p.path.len == 0 and !rhs_uses_root) return g.rootSet(mv, fname, rhs);
                 var fun: Buf = .{};
@@ -4478,16 +4913,9 @@ pub const Gen = struct {
             },
             .model => return g.print("boink_f({s})", .{mv}),
             .part => unreachable,
+            .payload => {},
         }
-        const root_name = switch (p.root) {
-            .field => |fname| fname,
-            .item => |id| g.eaches.items[id].item_name,
-            .model, .part => unreachable,
-        };
-        var old: std.ArrayList(u8) = .empty;
-        try old.appendSlice(g.a, root_name);
-        for (p.path) |seg| try old.print(g.a, ".{s}", .{seg});
-        return (try g.writePlace(mv, p, try Buf.of(g.a, try g.print("boink_f({s})", .{old.items})), true)).text.items;
+        return (try g.writePlace(mv, p, try Buf.of(g.a, try g.print("boink_f({s})", .{try g.oldOf(p)})), true)).text.items;
     }
 
     // ---- handler bodies: the lowering (docs/BOINK_HANDLER_BODIES.md 3.3) ----
@@ -4555,7 +4983,16 @@ pub const Gen = struct {
         try line.f(g.a, "{s} = ", .{local});
         if (k == .const_) {
             // Its own names bound in a block: no name outside it is a template name.
-            const c = k.const_;
+            var c = k.const_;
+            // JF5: a payload in a guarded act reads the value at the act start when a write
+            // in the act changed the case.
+            if (g.act_guard) if (c.pay) |pid| if (g.inCase(pid)) {
+                const pi = &g.pays.items[pid];
+                pi.used_or = true;
+                pi.used = true;
+                const pat = try g.print("boink_pay_or_{d}_{d}_{s}({d}, {{e}}, boink_cs{d})", .{ pi.match, pi.case, pi.name, pi.case, pi.match });
+                c.code = try g.spliceCode(pat, &.{.{ .key = "e", .code = g.exprCode(g.matches.items[pi.match].m.e) }});
+            };
             const deps = try g.boundIn(&.{c.code}, c.scope_len, null);
             var apart = g.foreign(c, g.scope.items.len);
             for (deps) |b| if (b.kind == .const_) {
@@ -4657,7 +5094,7 @@ pub const Gen = struct {
                 // A closure (`boink_over_*`, a component's scope) is given the right side.
                 const closure = g.component or switch (p.root) {
                     .field => p.path.len > 0 or rhs_uses,
-                    .item, .part => true,
+                    .item, .part, .payload => true,
                     .model => false,
                 };
                 const rhs = try g.subst(w.rhs, luses, exclude, closure, &h);
@@ -4959,6 +5396,46 @@ pub const Gen = struct {
         return blk;
     }
 
+    /// The act `blk` under the case guard of each case around it (JF5): `boink_csM` is the
+    /// match value at the start of the act; when a case is not its own, the act returns
+    /// the model as it is.
+    /// `pair`: a pure act with arms, whose result is the model and its mask.
+    fn guardAct(g: *Gen, blk0: Block, pair: bool) E!Block {
+        var blk = blk0;
+        if (pair) {
+            var r: Buf = .{};
+            try r.s(g.a, "(");
+            try r.buf(g.a, blk.result);
+            try r.s(g.a, ", " ++ avar ++ ")");
+            blk.result = r;
+        }
+        var out: Block = .{};
+        var cond: std.ArrayList(u8) = .empty;
+        for (g.case_stack.items, 0..) |cr, k| {
+            const ec = g.exprCode(g.matches.items[cr.match].m.e);
+            const deps = try g.boundIn(&.{ec}, cr.scope_len, null);
+            var line: Buf = .{};
+            try line.f(g.a, "boink_cs{d} = ", .{cr.match});
+            try line.buf(g.a, try g.constText(ec, deps, "boink_m"));
+            try out.lines.append(g.a, line);
+            try cond.print(g.a, "{s}boink_has_{d}_{d}({d}, boink_cs{d})", .{ if (k > 0) " and " else "", cr.match, cr.case, cr.case, cr.match });
+            for (g.has_used.items) |h| {
+                if (h[0] == cr.match and h[1] == cr.case) break;
+            } else try g.has_used.append(g.a, .{ cr.match, cr.case });
+        }
+        try out.result.f(g.a, "if {s} ", .{cond.items});
+        try out.result.buf(g.a, try g.asExpr(blk));
+        try out.result.s(g.a, if (pair) " else (boink_m, 0)" else " else boink_m");
+        return out;
+    }
+
+    /// The payload `pid` is of a case around the act being lowered.
+    fn inCase(g: *const Gen, pid: u32) bool {
+        const pi = g.pays.items[pid];
+        for (g.case_stack.items) |cr| if (cr.match == pi.match and cr.case == pi.case) return true;
+        return false;
+    }
+
     /// A handler that gets a `Ctx`: a `name!` call anywhere in it (also in one `match`
     /// branch or a loop, 3.1), or a use of `ctx`.
     fn needsCtx(g: *Gen, body: *const Body) bool {
@@ -5139,6 +5616,7 @@ pub const Gen = struct {
             },
             .model => &.{},
             .item, .part => pl.path,
+            .payload => return g.fail(pos, "PLACE", "`{s}` is a payload name of a `{{#match}}` case: `ctx.at` names paths of the model. Name the path of the match value.", .{try g.shortText(text)}),
         };
         if (g.innermostEach()) |id| {
             const item = g.eaches.items[id].item_name;
@@ -5339,7 +5817,11 @@ pub const Gen = struct {
         g.table = if (with) .acts_with else .acts;
         g.r_counter = 0;
         g.e_counter = 0;
-        const blk = try g.renderBody(&body, arms != null, with);
+        // JF5: an act in a `{#match}` case first tests that the case is still its own.
+        g.act_guard = g.case_stack.items.len > 0;
+        defer g.act_guard = false;
+        const pair = arms != null and !with;
+        const blk = if (g.act_guard) try g.guardAct(try g.renderBody(&body, arms != null, with), pair) else try g.renderBody(&body, arms != null, with);
         var mode: u8 = undefined;
         var what: []const u8 = undefined;
         const directive = if (g.attrKind(at.*) == .bind) try g.print("{s}:{s} ({s})", .{ at.prefix, at.arg.text(g.src), event }) else event;
@@ -5402,6 +5884,7 @@ pub const Gen = struct {
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
         if (arms != null) {
             g.acts.items[idx].mask = true;
+            g.acts.items[idx].pair = g.act_guard;
             g.acts_mask = true;
         }
         return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .prevent = prevent, .stop = stop };
@@ -6302,6 +6785,22 @@ pub const Gen = struct {
             },
             .snippet => {},
             .await_ => |*aw| try out.append(g.a, try g.lowerAwait(aw, pre)),
+            .match_ => |*m| {
+                // Switch on "0", "1", ...: the key hole is Roc's `match` (`matchKey`).
+                const mid = try g.pushMatch(m);
+                const key = try g.matchKey(m);
+                const h = try g.textHole(m.open, "{#match}", &.{key}, try g.codeBuf(key));
+                var branches: std.ArrayList(VNode) = .empty;
+                for (m.cases, 0..) |*cs, ci| {
+                    const before = g.scope.items.len;
+                    try g.pushPayloads(mid, @intCast(ci), cs, m.e, false);
+                    try g.case_stack.append(g.a, .{ .match = mid, .case = @intCast(ci), .scope_len = before });
+                    try branches.append(g.a, try g.single(try g.lower(cs.body, pre), cs.at, "a `{:case}`"));
+                    _ = g.case_stack.pop();
+                    g.scope.shrinkRetainingCapacity(before);
+                }
+                try out.append(g.a, .{ .switch_ = .{ .hole = h, .branches = try branches.toOwnedSlice(g.a) } });
+            },
             .render => |r| switch (try g.renderKind(r)) {
                 .snippet => |sn| {
                     const len0 = try g.pushSnippet(sn.snip, sn.args, r.e.span.start);
@@ -6415,9 +6914,9 @@ pub const Gen = struct {
         g.next_deps = if (g.component) ALL_FIELDS else (try g.boundBits(kb)) | (try g.placeBits(info.src)) | (try g.enclosingBits(kb));
         if (!g.component) g.next_why = boundWhy(kb);
         const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
-        // The stored mark (W5): a root field shown index for index, whose keys read only it,
-        // so an edit report of another list cannot match this each.
-        const stored = g.isStoredEach(info.*) and !info.key_list and g.keys.items[keys].deps == try g.placeBits(info.src);
+        // The stored mark (W5): a root field (or a payload, JF5) shown index for index, whose
+        // keys read only it, so an edit report of another list cannot match this each.
+        const stored = g.markedEach(info.*) and !info.key_list and g.keys.items[keys].deps == try g.placeBits(info.src);
         // Item.
         const before = try g.pushItemScope(id);
         const body = try g.lower(ea.body, pre);
@@ -6786,6 +7285,16 @@ pub const Gen = struct {
                 const kn = try g.keyName();
                 g.key_depth += 1;
                 defer g.key_depth -= 1;
+                // One branch (a `{#match}` with one case): no `if`, the key is not read.
+                if (sw.branches.len == 1) {
+                    try o.f(g.a, "Switch(\n\t0,\n\t{s},\n\t|_{s}|\n", .{ try g.tRef(sw.hole), kn });
+                    var kb: Buf = .{};
+                    try g.emitBranch(&kb, sw.branches[0]);
+                    try kb.s(g.a, ",");
+                    try g.indentedN(o, kb, 2);
+                    try o.s(g.a, ")");
+                    return;
+                }
                 try o.f(g.a, "Switch(\n\t0,\n\t{s},\n\t|{s}|\n", .{ try g.tRef(sw.hole), kn });
                 for (sw.branches, 0..) |br, i| {
                     if (i == 0) try o.f(g.a, "\t\tif {s} == \"0\" {{\n", .{kn}) else if (i + 1 < sw.branches.len) try o.f(g.a, "\t\t}} else if {s} == \"{d}\" {{\n", .{ kn, i }) else try o.s(g.a, "\t\t} else {\n");
@@ -7166,6 +7675,84 @@ pub const Gen = struct {
         try o.ln(g.a, 1, "}");
     }
 
+    /// The payload accessors (JF5, design D): the payload of a case, under a run-time guard on
+    /// the case, so `_` is never a redundant pattern; a stale case crashes. After the tables,
+    /// so Roc reports a wrong pattern in the key hole first.
+    fn emitPays(g: *Gen, o: *Out) !void {
+        const a = g.a;
+        // The case tests of the act guards.
+        for (g.has_used.items) |h| {
+            const info = g.matches.items[h[0]];
+            const name = try g.print("boink_has_{d}_{d}", .{ h[0], h[1] });
+            try o.ln(a, 0, "");
+            if (info.ty != null and !g.component) try o.ln(a, 0, try g.print("{s} : U64, {s} -> Bool", .{ name, info.ty.? }));
+            try o.ln(a, 0, try g.print("{s} = |boink_c, boink_s|", .{name}));
+            try g.payMatch(o, info);
+            var arm: Buf = .{};
+            try g.patternWith(&arm, info.m.cases[h[1]].pat, &.{});
+            try arm.f(a, " if boink_c == {d} => Bool.True", .{h[1]});
+            try o.lines(a, 2, arm);
+            try o.ln(a, 2, "_ => Bool.False");
+            try o.ln(a, 1, "}");
+        }
+        for (g.pays.items) |p| {
+            if (!p.used and !p.used_over) continue;
+            const info = g.matches.items[p.match];
+            const cs = info.m.cases[p.case];
+            const keep = [_]lex.Use{.{ .name = p.name, .start = 0, .path = &.{}, .effect = false }};
+            const name = try g.print("boink_pay_{d}_{d}_{s}", .{ p.match, p.case, p.name });
+            if (p.used) {
+                try o.ln(a, 0, "");
+                if (info.ty != null and !g.component) try o.ln(a, 0, try g.print("{s} : U64, {s} -> _", .{ name, info.ty.? }));
+                try o.ln(a, 0, try g.print("{s} = |boink_c, boink_s|", .{name}));
+                try g.payMatch(o, info);
+                var arm: Buf = .{};
+                try g.patternWith(&arm, cs.pat, &keep);
+                try arm.f(a, " if boink_c == {d} => {s}", .{ p.case, p.name });
+                try o.lines(a, 2, arm);
+                try o.ln(a, 2, try g.print("_ => crash \"boink: stale case ({s})\"", .{try g.locStr(cs.at)}));
+                try o.ln(a, 1, "}");
+            }
+            // In an act: the value at the act start when the case changed in the act.
+            if (p.used_or) {
+                try o.ln(a, 0, "");
+                if (info.ty != null and !g.component) try o.ln(a, 0, try g.print("boink_pay_or_{d}_{d}_{s} : U64, {s}, {s} -> _", .{ p.match, p.case, p.name, info.ty.?, info.ty.? }));
+                try o.ln(a, 0, try g.print("boink_pay_or_{d}_{d}_{s} = |boink_c, boink_s, boink_o|", .{ p.match, p.case, p.name }));
+                try g.payMatch(o, info);
+                var arm: Buf = .{};
+                try g.patternWith(&arm, cs.pat, &keep);
+                try arm.f(a, " if boink_c == {d} => {s}", .{ p.case, p.name });
+                try o.lines(a, 2, arm);
+                try o.ln(a, 2, try g.print("_ => {s}(boink_c, boink_o)", .{name}));
+                try o.ln(a, 1, "}");
+            }
+            // The updater: a stale case leaves the value as it is.
+            if (p.used_over) {
+                try o.ln(a, 0, "");
+                if (info.ty != null and !g.component) try o.ln(a, 0, try g.print("boink_payover_{d}_{d}_{s} : U64, {s}, (_ -> _) -> {s}", .{ p.match, p.case, p.name, info.ty.?, info.ty.? }));
+                try o.ln(a, 0, try g.print("boink_payover_{d}_{d}_{s} = |boink_c, boink_s, boink_f|", .{ p.match, p.case, p.name }));
+                try g.payMatch(o, info);
+                const u = try g.updaterArm(cs, p.at, p.name);
+                var arm: Buf = .{};
+                try arm.buf(a, u.pat);
+                try arm.f(a, " if boink_c == {d} => ", .{p.case});
+                try arm.buf(a, u.expr);
+                try o.lines(a, 2, arm);
+                try o.ln(a, 2, "boink_o => boink_o");
+                try o.ln(a, 1, "}");
+            }
+        }
+    }
+
+    /// `match boink_s {` of an accessor. `match` maps to the one of `{#match`: Roc's report on
+    /// a pattern lands where the key hole's report on it does, and `dedupe` (main.zig) keeps one.
+    fn payMatch(g: *Gen, o: *Out, info: MatchInfo) !void {
+        var head: Buf = .{};
+        try head.copy(g.a, g.src, info.m.open + 2, info.m.open + 7, true);
+        try head.s(g.a, " boink_s {");
+        try o.lines(g.a, 1, head);
+    }
+
     pub fn emit(g: *Gen, root: VNode, scripts: []const parse.Script, infos: []const parse.ScriptInfo) !Output {
         const a = g.a;
         g.table = .none;
@@ -7424,7 +8011,7 @@ pub const Gen = struct {
             try g.table_(&o, "boink_keys", sig_k, try g.params(.keys), g.keys.items, "keys hole");
         }
         // With a pure act that reports arms, every pure act returns its arm mask too (0: no arm).
-        if (g.acts_mask) for (g.acts.items) |*arm| {
+        if (g.acts_mask) for (g.acts.items) |*arm| if (!arm.pair) {
             var r: Buf = .{};
             try r.s(a, "(");
             try r.buf(a, arm.result);
@@ -7511,6 +8098,7 @@ pub const Gen = struct {
 
         // The view lowering (DVUI, D7) lowers `view` at run time: no op list.
         if (!g.viewLowering()) try g.emitOps(&o, root);
+        try g.emitPays(&o);
 
         // Line map: generated line and column, source line and column, length.
         var m: std.ArrayList(u8) = .empty;
@@ -8025,6 +8613,8 @@ pub const Gen = struct {
                 }
                 return g.print("boink_over_{d}({s}boink_m, boink_env, boink_d, |boink_x| {s}{s}{s}{s})", .{ j, sa, pre.items, cur, op, post.items });
             },
+            // An each over a payload list (JF5): through the updater.
+            .payload => return (try g.writePlace("boink_m", info.src, try Buf.of(g.a, try g.print("{s}{s}", .{ try g.oldOf(info.src), op })), true)).text.items,
             // An each over a part value has no write (AW6.4): the analysis reports it.
             .model, .part => unreachable,
         }
@@ -8150,6 +8740,7 @@ fn collectSnippets(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(
             if (x.else_) |el| try collectSnippets(a, el, out);
         },
         .key => |x| try collectSnippets(a, x.body, out),
+        .match_ => |x| for (x.cases) |cs| try collectSnippets(a, cs.body, out),
         else => {},
     };
 }
@@ -8228,6 +8819,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     g.tree = file.nodes;
     try g.analyse(root_nodes);
     g.each_counter = 0;
+    g.match_counter = 0;
     const lowered = try g.lower(root_nodes, false);
     if (lowered.len != 1) return diag.report(nodeStart(root_nodes[0]), "ONE ROOT", "The markup must have one root element (version 1).", .{});
     // A template name (item, index, constant, key, snippet parameter) that a script also defines.
@@ -8258,6 +8850,7 @@ fn nodeStart(n: parse.Node) u32 {
         .snippet => |x| x.open,
         .render => |x| x.open,
         .await_ => |x| x.open,
+        .match_ => |x| x.open,
     };
 }
 

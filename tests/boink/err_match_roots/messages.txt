@@ -1,0 +1,7 @@
+── ● ONE ROOT ── Bad.boink:16:2
+
+16 | 	{:case Loading(url)}
+     	^
+
+The body of a `{:case}` must be one element or block (version 1): it has 2 roots. Wrap them in one element, for example `<div>...</div>`.
+

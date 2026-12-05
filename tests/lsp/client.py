@@ -291,7 +291,7 @@ def check_report(srv_cmd, roc):
                 if d.get("source") != "boink check":
                     continue
                 s = d["range"]["start"]
-                mark = "✗" if d["severity"] == 1 else "?"
+                mark = "✗" if d["severity"] == 1 else "●" if d["severity"] == 2 else "?"
                 blocks.append(f"── {mark} {d['code']} ── {f}:{s['line'] + 1}:{s['character'] + 1}\n\n{d['message']}".strip())
             got[f] = blocks
         srv.stop()

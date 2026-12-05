@@ -30,6 +30,7 @@ pub const Node = union(enum) {
     snippet: Snippet,
     render: Render,
     await_: Await,
+    match_: Match,
 };
 
 pub const Element = struct {
@@ -74,6 +75,10 @@ pub const Await = struct {
 };
 /// A `{:then v}` or `{:catch e}` part: its value's name (null for `{:then}` alone), body, place.
 pub const AwaitPart = struct { name: ?Span, body: []Node, at: u32 };
+/// `{#match e}{:case Pat if guard}...{/match}` (JF5): a Roc `match` on `e`, a case per pattern.
+pub const Match = struct { e: Expr, cases: []Case, open: u32 };
+/// A `{:case}` of a match: its pattern, its guard (after a top-level `if`), its body, its place.
+pub const Case = struct { pat: Expr, guard: ?Expr, body: []Node, at: u32 };
 
 /// The grammar form of an attribute name (docs/BOINK_SCHEMA.md 2.1). The parser knows no
 /// directive name: gen gives a meaning to each prefix.
@@ -593,7 +598,8 @@ pub const Parser = struct {
             return .{ .snippet = .{ .name = .{ .start = t[0].start, .end = t[0].end }, .params = try params.toOwnedSlice(ps.gpa), .body = body, .open = @intCast(open) } };
         }
         if (std.mem.eql(u8, w, "await")) return .{ .await_ = try ps.awaitBlock(open) };
-        return ps.fail(open, "UNKNOWN BLOCK", "`{{#{s}}}`: the blocks are `{{#if}}`, `{{#each}}`, `{{#key}}`, `{{#await}}` and `{{#snippet}}`.", .{w});
+        if (std.mem.eql(u8, w, "match")) return .{ .match_ = try ps.matchBlock(open) };
+        return ps.fail(open, "UNKNOWN BLOCK", "`{{#{s}}}`: the blocks are `{{#if}}`, `{{#each}}`, `{{#key}}`, `{{#await}}`, `{{#snippet}}` and `{{#match}}`.", .{w});
     }
 
     /// `{#await TASK [then NAME] [key={EXPR}]}`, then the parts up to `{/await}` (AW3).
@@ -669,6 +675,49 @@ pub const Parser = struct {
         }
         try ps.closeBlock("await", open);
         return .{ .task = task, .key = key, .pending = pending, .then_ = then_, .catch_ = catch_, .short = short, .open = @intCast(open), .tag_end = tag_end + 1 };
+    }
+
+    /// `{#match e}`, then `{:case PAT [if GUARD]}` parts up to `{/match}` (JF5). Only white
+    /// space before the first case. `{:else}` is an error: `{:case _}` is the one spelling.
+    fn matchBlock(ps: *Parser, open: usize) error{ Reported, OutOfMemory }!Match {
+        while (ps.p < ps.src.len and (ps.src[ps.p] == ' ' or ps.src[ps.p] == '\t')) ps.p += 1;
+        if (ps.p < ps.src.len and ps.src[ps.p] == '}') return ps.fail(open, "MATCH", "`{{#match}}` needs a value: `{{#match state}}`.", .{});
+        const e = try ps.hole(ps.p);
+        const lead = try ps.nodesUntil(.block);
+        for (lead) |n| if (n != .text or std.mem.trim(u8, n.text.text(ps.src), " \t\r\n").len > 0)
+            return ps.fail(switch (n) {
+                .element => |x| x.open,
+                .text => |x| x.start,
+                .expr => |x| x.span.start - 1,
+                else => open,
+            }, "MATCH", "Content before the first `{{:case}}`: a `{{#match}}` holds only cases, `{{:case Pattern}}...`.", .{});
+        var cases: std.ArrayList(Case) = .empty;
+        while (true) {
+            const t = ps.peekTag();
+            if (t.sym != ':') break;
+            if (std.mem.eql(u8, t.word, "else")) return ps.fail(t.at, "MATCH ELSE", "`{{:else}}` in a `{{#match}}`: write `{{:case _}}` for the case that takes any other value.", .{});
+            if (!std.mem.eql(u8, t.word, "case")) return ps.fail(t.at, "MATCH", "`{{:{s}}}` in a `{{#match}}`: its parts are `{{:case Pattern}}`.", .{t.word});
+            _ = ps.word();
+            while (ps.p < ps.src.len and (ps.src[ps.p] == ' ' or ps.src[ps.p] == '\t')) ps.p += 1;
+            if (ps.p < ps.src.len and ps.src[ps.p] == '}') return ps.fail(t.at, "MATCH", "`{{:case}}` needs a pattern: `{{:case Loaded(title)}}`, or `{{:case _}}` for any other value.", .{});
+            const whole = try ps.hole(ps.p);
+            // The guard starts at the first `if` outside brackets.
+            var pat = whole;
+            var guard: ?Expr = null;
+            for (whole.toks, 0..) |tk, k| {
+                if (tk.kind != .lower or depthAt(whole.toks, k) != 0 or !std.mem.eql(u8, ps.src[tk.start..tk.end], "if")) continue;
+                if (k == 0) return ps.fail(t.at, "MATCH", "`{{:case}}` has no pattern before `if`.", .{});
+                if (k + 1 == whole.toks.len) return ps.fail(tk.start, "MATCH", "`if` with no condition: `{{:case Failed(e) if retries < 3}}`.", .{});
+                pat = .{ .span = trimSpan(ps.src, whole.span.start, tk.start), .toks = whole.toks[0..k] };
+                guard = .{ .span = trimSpan(ps.src, whole.toks[k + 1].start, whole.span.end), .toks = whole.toks[k + 1 ..] };
+                break;
+            }
+            const body = try ps.nodesUntil(.block);
+            try cases.append(ps.gpa, .{ .pat = pat, .guard = guard, .body = body, .at = @intCast(t.at) });
+        }
+        if (cases.items.len == 0) return ps.fail(open, "MATCH", "This `{{#match}}` has no `{{:case}}`: `{{#match state}}{{:case Ready}}...{{/match}}`.", .{});
+        try ps.closeBlock("match", open);
+        return .{ .e = e, .cases = try cases.toOwnedSlice(ps.gpa), .open = @intCast(open) };
     }
 
     fn atTag(ps: *Parser) !Node {
@@ -925,4 +974,28 @@ test "raw content: `{`, `<` and `</styles>` inside `<style>` are text (the schem
     try std.testing.expectEqual(@as(usize, 2), kids.len);
     try std.testing.expectEqualStrings("a > b { color: red } /* </styles> */", kids[0].element.kids[0].text.text(src));
     try std.testing.expectEqualStrings("if (a < b) { f() }", kids[1].element.kids[0].text.text(src));
+}
+
+test "match: cases with patterns and guards; `{:else}` and content before a case are errors (JF5)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const src = "<div>{#match q}\n{:case Loading(url)}<p>{url}</p>{:case Failed(e) if n < 3}<i>{e}</i>{:case _}{/match}</div>";
+    var d: Diag = .{ .gpa = arena.allocator(), .file = "", .src = src };
+    var ps: Parser = .{ .src = src, .gpa = arena.allocator(), .diag = &d };
+    const file = try ps.parseFile();
+    const m = file.nodes[0].element.kids[0].match_;
+    try std.testing.expectEqualStrings("q", m.e.span.text(src));
+    try std.testing.expectEqual(@as(usize, 3), m.cases.len);
+    try std.testing.expectEqualStrings("Loading(url)", m.cases[0].pat.span.text(src));
+    try std.testing.expect(m.cases[0].guard == null);
+    try std.testing.expectEqualStrings("Failed(e)", m.cases[1].pat.span.text(src));
+    try std.testing.expectEqualStrings("n < 3", m.cases[1].guard.?.span.text(src));
+    try std.testing.expectEqual(@as(usize, 1), m.cases[1].body.len);
+    try std.testing.expectEqualStrings("_", m.cases[2].pat.span.text(src));
+    try std.testing.expectEqual(@as(usize, 0), m.cases[2].body.len);
+    for ([_][]const u8{ "{#match q}{:else}x{/match}", "{#match q}<p/>{:case A}{/match}", "{#match q}{/match}", "{#match q}{:case}x{/match}", "{#match q}{:then}x{/match}" }) |bad| {
+        var d2: Diag = .{ .gpa = arena.allocator(), .file = "", .src = bad };
+        var ps2: Parser = .{ .src = bad, .gpa = arena.allocator(), .diag = &d2 };
+        try std.testing.expectError(error.Reported, ps2.parseFile());
+    }
 }

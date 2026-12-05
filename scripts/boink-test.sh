@@ -8,7 +8,8 @@
 #   when one is an error (`●`); with warnings (`○`) only, or none (an empty file), it
 #   compiles (exit 0), or
 #   report.txt: `boink check app.roc` in a copy of the case reports exactly this
-#   (roc's errors mapped back to the .boink and .roc files, docs/TEMPLATES_DESIGN.md 5.9).
+#   (roc's errors mapped back to the .boink and .roc files, docs/TEMPLATES_DESIGN.md 5.9),
+#   with exit 1, or exit 2 when the report has only warnings.
 # A case with outputs may also hold Foo.explain.txt or Foo.explain.json: `boink explain`
 # of Foo.boink (with --json for the second) gives exactly that (docs/BOINK_WRITES.md W3).
 # `boink explain` of every .boink of those cases and of examples/ also checks that the
@@ -68,7 +69,9 @@ for case in tests/boink/*/; do
     cp -L "$case"* "$work/$name/"
     got=$(cd "$work/$name" && timeout 300 "$boink" check --roc="$roc" app.roc 2>&1)
     status=$?
-    if [ $status -ne 1 ]; then echo "FAIL $name: exit $status, want 1"; printf '%s\n' "$got" | head -20; fail=1; continue; fi
+    # A report of warnings only (a redundant `{:case}`, JF5) fails the build with exit 2.
+    want=1; grep -q '✗' "$case/report.txt" || want=2
+    if [ $status -ne $want ]; then echo "FAIL $name: exit $status, want $want"; printf '%s\n' "$got" | head -20; fail=1; continue; fi
     if ! diff -u "$case/report.txt" <(printf '%s\n' "$got") >"$work/$name.diff"; then
       echo "FAIL $name: report differs"; cat "$work/$name.diff"; fail=1; continue
     fi

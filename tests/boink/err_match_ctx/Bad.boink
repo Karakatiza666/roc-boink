@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+
+Row : { id : U64, done : Bool }
+State : [Loading(Str), Loaded(Str, List(Row)), Failed(Str), Idle]
+Model : { quote : State, n : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { quote: Idle, n: 0 }
+</script>
+
+<!-- `ctx` in an item of a payload list is MATCH EACH. -->
+<div>
+	{#match quote}
+	{:case Loaded(_, rows)}
+		<ul>
+			{#each rows as row (row.id)}
+				<li><button onclick={|_| ctx.edit!("x", "y")}>x</button></li>
+			{/each}
+		</ul>
+	{:case _}
+		<i>other</i>
+	{/match}
+</div>

@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+
+State : [Loading(Str), Loaded(Str, U64), Idle]
+Model : { quote : State, retries : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { quote: Idle, retries: 0 }
+</script>
+
+<!-- A payload name that is a field is NAME CLASH. -->
+<div>
+	{#match quote}
+	{:case Loading(retries)}
+		<p>{retries}</p>
+	{:case _}
+		<i>other</i>
+	{/match}
+</div>

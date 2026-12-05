@@ -151,6 +151,10 @@ const Walk = struct {
                 if (x.then_) |pt| try w.nodes(pt.body);
                 if (x.catch_) |pt| try w.nodes(pt.body);
             },
+            .match_ => |x| {
+                try w.blockIn("{#match}", x.open);
+                for (x.cases) |cs| try w.nodes(cs.body);
+            },
             .render => |x| {
                 try w.blockIn("{@render}", x.open);
                 if (w.via != null) return;

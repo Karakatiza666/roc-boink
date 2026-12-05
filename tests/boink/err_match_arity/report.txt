@@ -1,0 +1,24 @@
+── ✗ type mismatch ────────────────────────────────────────────── Bad.boink:15:5
+
+{#match quote}
+   ^
+
+The second branch of this match does not match the previous ones.
+
+match boink_s {
+    Loading(_) => "0"
+    Loaded(_) => "1"
+    Idle => "2"
+}
+
+This second branch is trying to match:
+
+    [Loaded(_d)]
+
+But the value being matched on has the type:
+
+    State
+
+These can never match! Either the pattern or expression has a problem.
+
+── 1 error and 0 warnings ────────────────────────────────────────────── app.roc

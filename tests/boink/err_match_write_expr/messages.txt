@@ -1,0 +1,7 @@
+── ● MATCH WRITE ── Bad.boink:18:24
+
+18 | 		<button onclick={|_| title = "x"}>x</button>
+     		                     ^
+
+`title` is a payload name of a `{#match}` whose value is not a model path: it is read-only. A write needs a name bound directly as a tag argument of a `{#match}` on a model path, as `words` in `{:case Loaded(title, words)}`.
+

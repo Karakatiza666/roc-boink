@@ -1,0 +1,7 @@
+── ● MATCH EACH ── Bad.boink:20:30
+
+20 | 				<li><button onclick={|_| ctx.edit!("x", "y")}>x</button></li>
+     				                         ^
+
+`ctx` is not available in an item of an `{#each}` over a payload of a `{:case}` (version 1): a reply needs an item place that stays when the case changes. Use `ctx` outside the `{#each}`.
+

@@ -28,14 +28,15 @@ const schemam = @import("schema.zig");
 const lex = @import("lex.zig");
 const Allocator = std.mem.Allocator;
 
-pub const Kind = enum { item, index, selected, constant, key, param, value };
+pub const Kind = enum { item, index, selected, constant, key, param, value, payload };
 
 pub const Binding = struct {
     name: []const u8,
     kind: Kind,
     /// Where the name is bound (its offset in the source).
     at: u32,
-    /// The source of its value: a `{@const}` or `{#key}` expression, "" otherwise.
+    /// The source of its value: a `{@const}` or `{#key}` expression, the pattern of a
+    /// `{:case}` for a payload, "" otherwise.
     detail: []const u8 = "",
     /// For an item, index or `selected`: its `{#each}` (the language server types the
     /// item from the source path).
@@ -144,6 +145,17 @@ const Walk = struct {
                 if (pt.name) |nm| if (!std.mem.eql(u8, nm.text(w.src), "_") and off > nm.end)
                     try w.push(.{ .name = nm.text(w.src), .kind = .value, .at = nm.start, .detail = if (x.then_ != null and x.then_.?.at == pt.at) "the value of the task (`{:then}`)" else "the error of the task (`{:catch}`)" });
                 try w.walk(pt.body, end);
+            },
+            .match_ => |x| {
+                // A case's names are in its guard and its body (JF5); `e` sees none.
+                var pick: ?parse.Case = null;
+                for (x.cases) |cs| if (cs.at <= off) {
+                    pick = cs;
+                };
+                const cs = pick orelse return;
+                if (off > cs.pat.span.end) for (try lex.patternBinders(w.a, w.src, cs.pat.toks)) |u|
+                    try w.push(.{ .name = u.name, .kind = .payload, .at = u.start, .detail = cs.pat.span.text(w.src) });
+                try w.walk(cs.body, end);
             },
             .snippet => |x| {
                 w.names.clearRetainingCapacity();
@@ -355,6 +367,7 @@ fn focusCallsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, out: *
             if (x.else_) |e| try focusCallsIn(a, src, e, out);
         },
         .key => |x| try focusCallsIn(a, src, x.body, out),
+        .match_ => |x| for (x.cases) |cs| try focusCallsIn(a, src, cs.body, out),
         .snippet => |x| try focusCallsIn(a, src, x.body, out),
         .await_ => |x| {
             try focusCallsIn(a, src, x.pending, out);
@@ -424,6 +437,7 @@ fn idsIn(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes: []cons
             if (x.else_) |e| try idsIn(a, sc, src, e, comps, ids);
         },
         .key => |x| try idsIn(a, sc, src, x.body, comps, ids),
+        .match_ => |x| for (x.cases) |cs| try idsIn(a, sc, src, cs.body, comps, ids),
         .snippet => |x| try idsIn(a, sc, src, x.body, comps, ids),
         .await_ => |x| {
             try idsIn(a, sc, src, x.pending, comps, ids);
@@ -502,6 +516,7 @@ fn usesIn(a: Allocator, src: []const u8, nodes: []const parse.Node, out: *std.Ar
             if (x.else_) |e| try usesIn(a, src, e, out);
         },
         .key => |x| try usesIn(a, src, x.body, out),
+        .match_ => |x| for (x.cases) |cs| try usesIn(a, src, cs.body, out),
         .snippet => |x| try usesIn(a, src, x.body, out),
         .await_ => |x| {
             try usesIn(a, src, x.pending, out);
@@ -524,6 +539,7 @@ pub fn nodeStart(n: parse.Node) u32 {
         .snippet => |x| x.open,
         .render => |x| x.open,
         .await_ => |x| x.open,
+        .match_ => |x| x.open,
     };
 }
 
@@ -560,6 +576,40 @@ test "scopeAt: an item and index in the body and the key, a const after itself, 
     try std.testing.expectEqualStrings("kk", try at.names(a, src, file, "{kk}", 1));
     try std.testing.expectEqualStrings("r", try at.names(a, src, file, "{r}", 1));
     try std.testing.expectEqualStrings("", try at.names(a, src, file, "<ul>", 0));
+}
+
+test "scopeAt: the payload names of a `{:case}` in its guard and body only (JF5)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const diagm = @import("diag.zig");
+    const src =
+        \\<script lang="roc">
+        \\Model : { q : [Loaded(Str, U64), Failed(Str), Idle], n : U64 }
+        \\</script>
+        \\<div>{#match q}{:case Loaded(title, { id, n: count }) as l}<p>{title}</p>{:case Failed(e) if e != ""}<i>{e}</i>{:case _}<b>{n}</b>{/match}</div>
+    ;
+    var d: diagm.Diag = .{ .gpa = a, .file = "T.boink", .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+    const file = try ps.parseFile();
+    const at = struct {
+        fn names(al: Allocator, s: []const u8, f: parse.File, needle: []const u8, delta: u32) ![]const u8 {
+            const off: u32 = @intCast(std.mem.indexOf(u8, s, needle).? + delta);
+            const r = try scopeAt(al, s, f.nodes, off);
+            var out: std.ArrayList(u8) = .empty;
+            for (r.names) |b| {
+                if (out.items.len > 0) try out.append(al, ' ');
+                try out.appendSlice(al, b.name);
+                if (b.kind != .payload) try out.appendSlice(al, "?");
+            }
+            return out.items;
+        }
+    };
+    try std.testing.expectEqualStrings("", try at.names(a, src, file, "q}", 0));
+    try std.testing.expectEqualStrings("title id count l", try at.names(a, src, file, "{title}", 1));
+    try std.testing.expectEqualStrings("e", try at.names(a, src, file, "e != ", 0));
+    try std.testing.expectEqualStrings("e", try at.names(a, src, file, "{e}", 1));
+    try std.testing.expectEqualStrings("", try at.names(a, src, file, "{n}", 1));
 }
 
 test "componentsUsed: component tags in elements, blocks and snippets, in order" {

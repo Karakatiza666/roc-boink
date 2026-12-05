@@ -436,6 +436,22 @@ pub fn freeUsesBinders(gpa: std.mem.Allocator, src: []const u8, toks: []const To
     return uses.toOwnedSlice(gpa);
 }
 
+/// The names a Roc pattern binds (`Loaded(title, { id, n: count }) as l`: `title`, `id`, `count`,
+/// `l`), at their places: a lower-case name that is not a keyword, a field after a dot, a
+/// record label (`n:`) or a name that starts with `_` (deliberately unused).
+pub fn patternBinders(gpa: std.mem.Allocator, src: []const u8, toks: []const Tok) ![]Use {
+    var out: std.ArrayList(Use) = .empty;
+    for (toks, 0..) |t, j| {
+        if (t.kind != .lower) continue;
+        const name = src[t.start..t.end];
+        if (isKeyword(name) or name[0] == '_') continue;
+        if (j > 0 and toks[j - 1].kind == .dot) continue;
+        if (j + 1 < toks.len and toks[j + 1].kind == .colon) continue;
+        try out.append(gpa, .{ .name = name, .start = t.start, .path = &.{}, .effect = false });
+    }
+    return out.toOwnedSlice(gpa);
+}
+
 fn inScope(scope: []const []const u8, name: []const u8) bool {
     for (scope) |s| if (std.mem.eql(u8, s, name)) return true;
     return false;
