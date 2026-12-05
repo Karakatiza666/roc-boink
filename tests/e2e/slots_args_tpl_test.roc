@@ -8,6 +8,14 @@
 # path does not call it. `cap` writes the items from the component, in the app and in Fw.
 # An each over `marks` (a list of the app) in the content of Items and of Lab has items that
 # read the argument: the each watches what the use reads.
+# The index of an each over a list in a slot argument (C6) reads what the argument reads: the
+# state path of the use (Items: `.ti` in the app, `.fi` in Fw, a component parent), and with
+# it what a prop reads (Ix: `.xi`, the state `ix` and `n`). A use without state and props
+# (Fix: `.fx`) has a constant argument. A write of `n` does not call the index holes of
+# Items and Fw; `rev`, `rot` and `cut` shift the items from the component, and the index
+# holes show the new index. `cut` is a `|shape` write: only the index mark of the each
+# refreshes the items of the each whose items read only the index (`.xm`). `bump` writes
+# `c`, another path of Fw: it does not call the index holes of Fw.
 # render law and the read-set promise hold after every step.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -18,33 +26,54 @@ import Browser
 
 main! = |_args| {
 	{ browser, page } = Browser.open!("slots_args_tpl", ".inc")?
-	expect_eq!(page, all_text(".row"), "amax0y0up,bmbz0up,p0,q0", Mount)?
+	expect_eq!(page, all_text(".row"), "amax00y01up,bmbz00up,p0100,q00", Mount)?
 	expect_eq!(page, all_text(".x"), "H:0,c1:0,c2:0,c3:0", MountTwo)?
 	expect_eq!(page, all_text(".ch, .cv"), "o:0,ko0,lo0", MountCase)?
+	expect_eq!(page, all_text(".ti, .fi, .xi, .xp, .fx"), "0,1,0,0,1,0r,1s,2t,0,0u,1v", MountIndex)?
 	law!(page, LawMount)?
 	page.find(".inc").click!()?
-	expect_eq!(page, counts, "15|0", Inc)?
+	expect_eq!(page, counts, "27|6", Inc)?
 	law!(page, Inc)?
-	expect_eq!(page, all_text(".out, .t, .x, .f, .lq, .lm"), "1,x1,y1,z1,H:1,c1:1,c2:1,c3:1,1,1,1,m1", IncText)?
+	expect_eq!(page, all_text(".out, .t, .x, .f, .lq, .lm"), "1,x10,y11,z10,H:1,c1:1,c2:1,c3:1,1,1,1,m1", IncText)?
 	page.find(".up >> nth=1").click!()?
-	expect_eq!(page, counts, "15|0", Up)?
+	expect_eq!(page, counts, "27|6", Up)?
 	law!(page, Up)?
 	page.find(".tag").click!()?
-	expect_eq!(page, counts, "12|6", Tag)?
+	expect_eq!(page, counts, "16|6", Tag)?
 	law!(page, Tag)?
-	expect_eq!(page, all_text(".row"), "amax11y11w11up,bmbz11up,p11,q11", TagText)?
+	expect_eq!(page, all_text(".row"), "amax110y111w112up,bmbz110up,p01011,q011", TagText)?
 	page.find(".ren").click!()?
-	expect_eq!(page, counts, "11|6", Ren)?
+	expect_eq!(page, counts, "15|6", Ren)?
 	law!(page, Ren)?
 	expect_eq!(page, all_text(".nm, .mk"), "a,ma,B,mB", RenText)?
 	page.find(".cap >> nth=0").click!()?
-	expect_eq!(page, counts, "11|6", Cap)?
+	expect_eq!(page, counts, "15|6", Cap)?
 	law!(page, Cap)?
 	expect_eq!(page, all_text(".nm, .mk, .fw"), "a!,ma!,B!,mB!,p,q", CapText)?
 	page.find(".cap >> nth=1").click!()?
-	expect_eq!(page, counts, "3|2", CapFw)?
+	expect_eq!(page, counts, "7|4", CapFw)?
 	law!(page, CapFw)?
 	expect_eq!(page, all_text(".nm, .fw"), "a!,B!,p!,q!", CapFwText)?
+	page.find(".rev >> nth=0").click!()?
+	expect_eq!(page, counts, "19|6", Rev)?
+	law!(page, Rev)?
+	expect_eq!(page, all_text(".t"), "w110,y111,x112,z110", RevText)?
+	page.find(".rev >> nth=1").click!()?
+	expect_eq!(page, counts, "9|4", RevFw)?
+	law!(page, RevFw)?
+	expect_eq!(page, all_text(".ti, .fi"), "0,1,2,0,0,1", RevFwText)?
+	page.find(".rot").click!()?
+	expect_eq!(page, counts, "18|6", Rot)?
+	law!(page, Rot)?
+	expect_eq!(page, all_text(".xi, .xm, .xp, .fx"), "0t,1s,2r,0,1,2,11,0u,1v", RotText)?
+	page.find(".bump >> nth=0").click!()?
+	expect_eq!(page, counts, "5|4", Bump)?
+	law!(page, Bump)?
+	expect_eq!(page, all_text(".fi, .bump"), "0,1,1,1", BumpText)?
+	page.find(".cut").click!()?
+	expect_eq!(page, counts, "13|4", Cut)?
+	law!(page, Cut)?
+	expect_eq!(page, all_text(".xi, .xm"), "0s,1r,0,1", CutText)?
 	page.find(".flip").click!()?
 	law!(page, Shut)?
 	expect_eq!(page, all_text(".shut, .ch, .cv"), "shut", ShutText)?

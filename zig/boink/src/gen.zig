@@ -5034,11 +5034,14 @@ pub const Gen = struct {
     }
 
     /// The read bits of the index of each `id` (IX1): its index path (`rows#`, `rows.tags#`).
-    /// 0 over a part value: a constant list never shifts. All when the list has no path (a
-    /// component reads through its scope).
+    /// 0 over a part value: a constant list never shifts. Over a list in a slot argument,
+    /// the read set of the argument (C6): the component makes the list, so its items shift
+    /// only when that set changes; an argument has no index path. All when the list has no
+    /// path (a component reads through its scope).
     fn indexBits(g: *Gen, id: u32) E!u64 {
         const src = g.eaches.items[id].src;
         if (g.placePart(src) != null) return 0;
+        if (g.argOf(src)) |k| return try g.argBits(k);
         if (g.component) return ALL_FIELDS;
         const path = (try g.placePath(src)) orelse return ALL_FIELDS;
         return g.pathBit(try g.print("{s}#", .{path}));
@@ -5064,7 +5067,13 @@ pub const Gen = struct {
         if (bits == 0 and !info.ix_outer) return "";
         var o: std.ArrayList(u8) = .empty;
         try o.append(g.a, '#');
-        if (bits != 0) try o.print(g.a, " /{s}", .{try g.labelsOf(bits)});
+        if (bits != 0) {
+            // Each label from the root; in a component a label is relative to the write base
+            // (an each over a list in a slot argument, C6). No label: all.
+            var it = std.mem.tokenizeScalar(u8, try g.labelsOf(bits), ' ');
+            if (it.peek() == null) try o.appendSlice(g.a, " /");
+            while (it.next()) |l| try o.print(g.a, " {s}{s}", .{ if (g.component) "" else "/", l });
+        }
         if (info.ix_outer) try o.appendSlice(g.a, " ^");
         return o.items;
     }

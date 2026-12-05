@@ -2,12 +2,16 @@
 import Items
 import Two
 import Fw
-Model : { n : U64, it : Items.Model, two : Two.Model, fw : Fw.Model }
+import Ix
+import Fix
+Model : { n : U64, it : Items.Model, two : Two.Model, fw : Fw.Model, ix : Ix.Model }
 </script>
 
 <main>
 	<button class="inc" onclick={|_| n = n + 1}>+</button><p class="out">{n}</p>
-	<Items state={it}>{#snippet row(item)}<b class="nm">{item.name}</b>{#each item.tags as t (t)}<i class="t">{t}{n}</i>{/each}<button class="up" onclick={|_| n = n + 10}>up</button>{/snippet}</Items>
+	<Items state={it}>{#snippet row(item)}<b class="nm">{item.name}</b>{#each item.tags as t, i (t)}<i class="t">{t}{n}<sup class="ti">{i}</sup></i>{/each}<button class="up" onclick={|_| n = n + 10}>up</button>{/snippet}</Items>
 	<Two state={two}>{#snippet cell(x)}<u class="x">{x}:{n}</u>{/snippet}</Two>
 	<Fw state={fw}><s class="f">{n}</s></Fw>
+	<Ix state={ix} pre={n}>{#snippet list(xs, p)}{#each xs as x, j (x)}<i class="xi">{j}{x}</i>{/each}{#each xs as x, m (x)}<b class="xm">{m}</b>{/each}<i class="xp">{p}</i>{/snippet}</Ix>
+	<Fix>{#snippet list(xs)}{#each xs as x, k (x)}<i class="fx">{k}{x}</i>{/each}{/snippet}</Fix>
 </main>

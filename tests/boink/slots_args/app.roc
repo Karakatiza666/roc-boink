@@ -10,7 +10,8 @@ import core.TestHost
 import Page
 
 # Compile check of the goldens (JF7 C4: slot arguments, a slot at two each depths, a
-# forward in an each), and expects on the test host.
+# forward in an each; C6: the index of an each over a list in an argument), and expects on
+# the test host.
 Model : Page.Model
 
 init! : Str, Ctx(Model) => Model
@@ -24,7 +25,8 @@ start = {
 	n: 0,
 	it: { items: [{ id: 1, name: "a", tags: ["x", "y"] }, { id: 2, name: "b", tags: ["z"] }] },
 	two: { head: "H", groups: [{ id: 1, cs: ["c1", "c2"] }, { id: 2, cs: ["c3"] }] },
-	fw: { l: { items: [{ id: 1, name: "p", tags: [] }, { id: 2, name: "q", tags: [] }] } },
+	fw: { l: { items: [{ id: 1, name: "p", tags: ["g", "h"] }, { id: 2, name: "q", tags: [] }] } },
+	ix: { xs: ["r", "s", "t"] },
 }
 
 # The row content reads its argument, and its each runs over a list in the argument.
@@ -32,8 +34,8 @@ expect {
 	h = TestHost.start(view, start)
 	t = h.html()
 	t.contains("<p class=\"out\">0</p>")
-	and t.contains("<li class=\"row\"><b class=\"nm\">a</b><i class=\"t\">x0</i><i class=\"t\">y0</i><button class=\"up\">up</button></li>")
-	and t.contains("<li class=\"row\"><b class=\"nm\">b</b><i class=\"t\">z0</i><button class=\"up\">up</button></li>")
+	and t.contains("<li class=\"row\"><b class=\"nm\">a</b><i class=\"t\">x0<sup class=\"ti\">0</sup></i><i class=\"t\">y0<sup class=\"ti\">1</sup></i><button class=\"up\">up</button></li>")
+	and t.contains("<li class=\"row\"><b class=\"nm\">b</b><i class=\"t\">z0<sup class=\"ti\">0</sup></i><button class=\"up\">up</button></li>")
 	and h.lawful()
 }
 
@@ -51,7 +53,7 @@ expect {
 expect {
 	h = TestHost.start(view, start)
 	t = h.html()
-	t.contains("<li class=\"row\"><em class=\"fw\">p</em><s class=\"f\">0</s></li>")
+	t.contains("<li class=\"row\"><em class=\"fw\">p</em><sub class=\"fi\">0</sub><sub class=\"fi\">1</sub><s class=\"f\">0</s></li>")
 	and t.contains("<li class=\"row\"><em class=\"fw\">q</em><s class=\"f\">0</s></li>")
 	and h.lawful()
 }
@@ -60,7 +62,7 @@ expect {
 expect {
 	h = TestHost.start(view, start).fire_on("button.inc", 0, "click", "")
 	t = h.html()
-	t.contains("<i class=\"t\">x1</i><i class=\"t\">y1</i>") and t.contains("<i class=\"t\">z1</i>")
+	t.contains("<i class=\"t\">x1<sup class=\"ti\">0</sup></i><i class=\"t\">y1<sup class=\"ti\">1</sup></i>") and t.contains("<i class=\"t\">z1<sup")
 	and t.contains("<u class=\"x\">H:1</u>") and t.contains("<u class=\"x\">c3:1</u>")
 	and t.contains("<em class=\"fw\">q</em><s class=\"f\">1</s>")
 	and h.lawful()
@@ -70,5 +72,31 @@ expect {
 expect {
 	h = TestHost.start(view, start).fire_on("button.up", 1, "click", "")
 	t = h.html()
-	t.contains("<i class=\"t\">x10</i>") and t.contains("<i class=\"t\">z10</i>") and h.lawful()
+	t.contains("<i class=\"t\">x10<sup") and t.contains("<i class=\"t\">z10<sup") and h.lawful()
+}
+
+# The index of an each over a list in a slot argument (C6): `rev` shifts the tags from the
+# component, in the app's use and in Fw's; the index holes show the new index.
+expect {
+	h = TestHost.start(view, start).fire_on("button.rev", 0, "click", "").fire_on("button.rev", 1, "click", "")
+	t = h.html()
+	t.contains("<i class=\"t\">y0<sup class=\"ti\">0</sup></i><i class=\"t\">x0<sup class=\"ti\">1</sup></i>")
+	and t.contains("<em class=\"fw\">p</em><sub class=\"fi\">0</sub><sub class=\"fi\">1</sub>")
+	and h.lawful()
+}
+
+# A use with state and a prop: its index holes show a shift of the state (`rot`), and the
+# prop's write keeps them.
+expect {
+	h0 = TestHost.start(view, start)
+	h = h0.fire_on("button.rot", 0, "click", "").fire_on("button.inc", 0, "click", "")
+	h0.html().contains("<p class=\"ix\"><i class=\"xi\">0r</i><i class=\"xi\">1s</i><i class=\"xi\">2t</i><b class=\"xm\">0</b><b class=\"xm\">1</b><b class=\"xm\">2</b><i class=\"xp\">0</i>")
+	and h.html().contains("<p class=\"ix\"><i class=\"xi\">0t</i><i class=\"xi\">1s</i><i class=\"xi\">2r</i><b class=\"xm\">0</b><b class=\"xm\">1</b><b class=\"xm\">2</b><i class=\"xp\">1</i>")
+	and h.lawful()
+}
+
+# A use without state and without props: its argument is constant.
+expect {
+	h = TestHost.start(view, start).fire_on("button.inc", 0, "click", "")
+	h.html().contains("<p class=\"fix\"><i class=\"fx\">0u</i><i class=\"fx\">1v</i></p>") and h.lawful()
 }
