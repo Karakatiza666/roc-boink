@@ -5,13 +5,14 @@ import Two
 import Fw
 import Case
 import Lab
-Model : { n : U64, it : Items.Model, two : Two.Model, fw : Fw.Model, cs : Case.Model }
+Model : { n : U64, marks : List(Str), it : Items.Model, two : Two.Model, fw : Fw.Model, cs : Case.Model }
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	n: 0,
+	marks: ["m"],
 	it: { items: [{ id: 1, name: "a", tags: ["x", "y"] }, { id: 2, name: "b", tags: ["z"] }] },
 	two: { head: "H", groups: [{ id: 1, cs: ["c1", "c2"] }, { id: 2, cs: ["c3"] }] },
 	fw: { l: { items: [{ id: 1, name: "p", tags: [] }, { id: 2, name: "q", tags: [] }] } },
@@ -21,11 +22,11 @@ init! = |_flags, _ctx| {
 
 <main>
 	<button class="inc" onclick={|_| n = n + 1}>+</button><p class="out">{n}</p>
-	<Items state={it}>{#snippet row(item)}<b class="nm">{item.name}</b>{#each item.tags as t (t)}<i class="t">{t}{n}</i>{/each}<button class="up" onclick={|_| n = n + 10}>up</button>{/snippet}</Items>
+	<Items state={it}>{#snippet row(item)}<b class="nm">{item.name}</b>{#each marks as m (m)}<i class="mk">{m}{item.name}</i>{/each}{#each item.tags as t (t)}<i class="t">{t}{n}</i>{/each}<button class="up" onclick={|_| n = n + 10}>up</button>{/snippet}</Items>
 	<Two state={two}>{#snippet cell(x)}<u class="x">{x}:{n}</u>{/snippet}</Two>
 	<Fw state={fw}><s class="f">{n}</s></Fw>
 	<Case state={cs}>{#snippet head(t)}<b class="ch">{t}:{n}</b>{/snippet}{#snippet row(r, t)}<i class="cv">{r.v}{t}{n}</i>{/snippet}</Case>
-	<Lab label={n}>{#snippet cell(x)}<q class="lq">{x}</q>{/snippet}</Lab>
+	<Lab label={n}>{#snippet cell(x)}<q class="lq">{x}</q>{#each marks as m (m)}<i class="lm">{m}{x}</i>{/each}{/snippet}</Lab>
 	<button class="tag" onclick={|_| it.items = it.items.map(|r| if r.id == 1 { ..r, tags: r.tags.append("w") } else r)}>tag</button>
 	<button class="ren" onclick={|_| it.items = it.items.map(|r| if r.id == 2 { ..r, name: "B" } else r)}>ren</button>
 </main>
