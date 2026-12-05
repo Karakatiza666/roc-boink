@@ -238,3 +238,22 @@ test "tree: an index mark sets `ix` and the read bit of its path; a stored mark 
     try tt.expectEqual(compile.IX_SELF, outn.list.items[rn].slots[0].ix);
     try tt.expectEqual(compile.IX_OUTER, outn.list.items[outn.list.items[rn].slots[0].child].slots[0].ix);
 }
+
+/// A write base or a slot mark (op KEYED, `n` 0) with its text.
+fn mark(a: []const u8) TOp {
+    return .{ .code = compile.KEYED, .n = 0, .a = .{ .s = a } };
+}
+
+test "tree: slot content finds the nearest frame of its owner, as in HTML: Mid's content reads Mid's state, P's forwarded content P's (JF7)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const r0 = try CS.compile(tt.allocator, &.{ el("i", 2), op(TEXT_OF, "", "p.k", 1), op(TEXT_OF, "", "p.md.mv", 2) }, &TGATES, &EMPTY, &out, OutS.add);
+    const pk = out.list.items[r0].holes[0].deps;
+    const pmdmv = out.list.items[r0].holes[1].deps;
+    const r = try CS.compile(tt.allocator, &.{ mark("\x01name p"), mark("\x02/p"), mark("\x02md\x00P"), mark("\x02c\x00Mid"), el("column", 2), mark("\x03Mid"), el("u", 1), op(TEXT_OF, "", "mv", 1), mark("\x03P"), el("b", 1), op(ON, "click k", "", 5), op(TEXT_OF, "", "k", 2) }, &TGATES, &EMPTY, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(pmdmv, t.holes[0].deps);
+    try tt.expectEqual(pk, t.holes[1].deps);
+    try tt.expectEqual(pk, CS.writeMask(t.handlers[0].deps) & (pk | pmdmv));
+}

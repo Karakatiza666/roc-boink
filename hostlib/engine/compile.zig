@@ -229,6 +229,16 @@ pub const LABEL_MARK: u8 = 1;
 /// component's own table, its first op, does.
 pub const BASE_MARK: u8 = 2;
 
+/// Op KEYED with `n` 0 whose `a` starts with this byte: slot content (JF7; `a` after the byte:
+/// the id of the template that wrote it, its owner). One child; no node and no slot. Content
+/// is written in its owner's scope but mounted in a component's tree, so its child compiles in
+/// the label scope and write base of the nearest frame with that id around it: the state where
+/// its owner's use of the component starts. A write base with an id (`a` = paths, a 0 byte, the
+/// id) keeps that frame; with an id and no paths it keeps the base around it (a use of the whole
+/// state). The frames cross into the templates the engine compiles on its own (LC1 `context`).
+/// No frame: its sets are all (wide, never stale).
+pub const SLOT_MARK: u8 = 3;
+
 /// The event of a handler op's `a`: the text before the first space (its write labels follow).
 pub fn eventOf(a: []const u8) []const u8 {
     for (a, 0..) |ch, at| if (ch == ' ') return a[0..at];
@@ -717,6 +727,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// each takes (`Slot.ix`, `Slot.ix_bit`) before its items compile.
         ix_next: u8 = 0,
         ix_next_deps: Deps = if (use_sets) 0 else {},
+        /// The frames of the write bases with an id around the current op (JF7), innermost
+        /// first, each `1 id 0 scope 0 base`: the text the label context carries.
+        uses: []const u8 = "",
 
         const Self = @This();
 
@@ -1052,7 +1065,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// 0 byte (`scope 0 base`); it crosses under a pair too.
         noinline fn context(c: *Self, bounded: bool) u32 {
             const flags: u32 = @as(u32, @intFromBool(c.opaque_)) | if (bounded and !c.atSeed()) CTX_BOUNDED else 0;
-            if (c.scope.len + c.base.len >= CTX_MAX) return CTX_OPAQUE;
+            if (c.scope.len + c.base.len + c.uses.len >= CTX_MAX) return CTX_OPAQUE;
             var buf: [CTX_MAX]u8 = undefined;
             var at: usize = 0;
             if (c.pair[0].len == 0) put(&buf, &at, c.scope);
@@ -1060,6 +1073,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 put(&buf, &at, "\x00");
                 put(&buf, &at, c.base);
             }
+            // The frames (JF7) after a 1 byte.
+            put(&buf, &at, c.uses);
             if (at == 0) return flags & CTX_OPAQUE;
             return (pathId(c.gpa, buf[0..at]) + 1) << 2 | flags;
         }
@@ -1078,10 +1093,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 if (id >> 2 != 0) {
                     const t = pathAt((id >> 2) - 1);
                     @memcpy(buf[0..t.len], t);
-                    // `scope 0 base`: a write base after the 0 byte (AW14 D2).
-                    const z = byteAt(t, 0) orelse t.len;
+                    // `scope 0 base`: a write base after the 0 byte (AW14 D2); the frames
+                    // from the first 1 byte (JF7).
+                    const e = byteAt(t, 1) orelse t.len;
+                    const z = byteAt(t[0..e], 0) orelse e;
                     c.scope = buf[0..z];
-                    if (z < t.len) c.base = buf[z + 1 .. t.len];
+                    if (z < e) c.base = buf[z + 1 .. e];
+                    c.uses = buf[e..t.len];
                     if (id & CTX_BOUNDED == 0) SEED_AT = &buf;
                 }
             }
@@ -1446,7 +1464,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             const ka = if (o.code == KEYED) c.str(i, "a") else "";
             const marked = o.code == KEYED and o.n == 0 and ka.len > 0 and ka[0] == LABEL_MARK;
             const based = o.code == KEYED and o.n == 0 and ka.len > 0 and ka[0] == BASE_MARK;
-            if (o.code == KEYED and o.n == 0 and !marked and !based) {
+            const slotted = o.code == KEYED and o.n == 0 and ka.len > 0 and ka[0] == SLOT_MARK;
+            if (o.code == KEYED and o.n == 0 and !marked and !based and !slotted) {
                 if (c.pair_at == i) c.pair_at = p.*;
                 return c.node(b, w, p);
             }
@@ -1476,8 +1495,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             }
             if (o.code == KEYED) {
                 // Without sets a label scope is only its child: nothing to keep.
-                if (!use_sets and (o.n == LABEL_SCOPE or marked or based or o.n == LABEL_TABLE)) return c.node(b, w, p);
-                const saved = .{ c.table, c.opaque_, c.scope, c.pair, c.pair_at, c.base };
+                if (!use_sets and (o.n == LABEL_SCOPE or marked or based or slotted or o.n == LABEL_TABLE)) return c.node(b, w, p);
+                const saved = .{ c.table, c.opaque_, c.scope, c.pair, c.pair_at, c.base, c.uses };
                 var owned: [3]?[]const u8 = .{ null, null, null };
                 if (o.n == LABEL_TABLE) {
                     c.table = ka;
@@ -1485,10 +1504,47 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     // A write base (BASE_MARK): a relative one joins to the base around it,
                     // else to the label scope. The table around it is the parent's (EM1):
                     // the component's masks read their own table, or all.
+                    // With an id after a 0 byte it keeps the state here as a frame (JF7).
                     c.table = "";
-                    const j = c.joinScope(if (c.base.len > 0) c.base else c.scope, labels);
-                    if (j.ptr != labels.ptr) owned[0] = j;
-                    c.base = j;
+                    const z = byteAt(labels, 0);
+                    const paths = labels[0 .. z orelse labels.len];
+                    if (z) |k| {
+                        const parts = [_][]const u8{ "\x01", labels[k + 1 ..], "\x00", c.scope, "\x00", c.base, c.uses };
+                        var n: usize = 0;
+                        for (parts) |t| n += t.len;
+                        const q = c.gpa.alloc(u8, n) catch @trap();
+                        n = 0;
+                        for (parts) |t| put(q, &n, t);
+                        owned[1] = q;
+                        c.uses = q;
+                    }
+                    if (paths.len > 0 or z == null) {
+                        const j = c.joinScope(if (c.base.len > 0) c.base else c.scope, paths);
+                        if (j.ptr != paths.ptr) owned[0] = j;
+                        c.base = j;
+                    }
+                } else if (slotted) {
+                    // Slot content (JF7): the scope and base of the nearest frame of its owner,
+                    // and the frames outside it. None: every set is all.
+                    const u = c.uses;
+                    c.opaque_ = true;
+                    var s: usize = 0;
+                    while (s < u.len) {
+                        const e = if (byteAt(u[s + 1 ..], 1)) |k| s + 1 + k else u.len;
+                        const z1 = s + 1 + (byteAt(u[s + 1 .. e], 0) orelse 0);
+                        const z2 = z1 + 1 + (byteAt(u[z1 + 1 .. e], 0) orelse 0);
+                        if (sameStr(u[s + 1 .. z1], ka[1..])) {
+                            c.opaque_ = saved[1];
+                            c.scope = u[z1 + 1 .. z2];
+                            c.base = u[z2 + 1 .. e];
+                            c.uses = u[e..];
+                            break;
+                        }
+                        s = e;
+                    }
+                    c.table = "";
+                    c.pair = .{ "", "" };
+                    c.pair_at = std.math.maxInt(usize);
                 } else if (o.n == LABEL_SCOPE or marked) {
                     // `scope("@local", ...)` in an item of an `each_with` under a pair: the
                     // scope is the item's side (`@shared`: the shared side), so a handler, a
@@ -1529,6 +1585,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     c.pair = saved[3];
                     c.pair_at = saved[4];
                     c.base = saved[5];
+                    c.uses = saved[6];
                     for (owned) |j| if (j) |x| c.gpa.free(x);
                 }
                 return c.node(b, w, p);

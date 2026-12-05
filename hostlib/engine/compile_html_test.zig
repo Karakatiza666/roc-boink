@@ -515,6 +515,129 @@ test "under a write base a relative read name joins to the base, not to the labe
     try tt.expectEqual(@as(u64, 0), wm(hs[2].deps) & t.holes[0].deps);
 }
 
+/// A write base (op KEYED, `n` 0, BASE_MARK) or a slot mark (SLOT_MARK) with its text.
+fn mark(a: []const u8) TOp {
+    return .{ .code = KEYED, .n = 0, .a = .{ .s = a } };
+}
+
+/// The read sets of the absolute paths `p.k`, `p.md.k`, `p.md.mv`, `p.md.c.k` and `p.mv`, and
+/// the write sets of handlers that write them.
+const SlotPaths = struct { pk: u64, pmdk: u64, pmdmv: u64, pmdck: u64, pmv: u64, w_pmdk: u64 };
+fn slotPaths(out: *OutS) !SlotPaths {
+    const r = try CS.compile(tt.allocator, &.{ el("i", 5), op(ON, "click /p.md.k", "", 6), op(TEXT_OF, "", "p.k", 1), op(TEXT_OF, "", "p.md.k", 2), op(TEXT_OF, "", "p.md.mv", 3), op(TEXT_OF, "", "p.md.c.k", 4), op(TEXT_OF, "", "p.mv", 5) }, &TGATES, out, OutS.add);
+    const h = out.list.items[r].holes;
+    return .{ .pk = h[0].deps, .pmdk = h[1].deps, .pmdmv = h[2].deps, .pmdck = h[3].deps, .pmv = h[4].deps, .w_pmdk = wm(out.list.items[r].handlers[0].deps) };
+}
+
+test "slot content (op KEYED, n 0, byte 3): a write base with an id keeps a frame; the slot mark of that id reads and writes in the frame's scope and base, not the component's (JF7)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const ps = try slotPaths(&out);
+    const all = ps.pk | ps.pmdk | ps.pmdmv | ps.pmdck | ps.pmv;
+    // scope("name p", base("/p", base("md" id P, slot(P, <b on click k>{k}</b>)))): the app's
+    // use of P, P's use of Mid with content, and P's content in Mid's tree.
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01name p"), mark("\x02/p"), mark("\x02md\x00P"), mark("\x03P"), el("b", 1), op(ON, "click k", "", 5), op(TEXT_OF, "", "k", 1) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(@as(usize, 0), t.slots.len);
+    // The hole reads `p.k` and the handler writes it, as inline in P.
+    try tt.expectEqual(ps.pk, t.holes[0].deps);
+    try tt.expectEqual(ps.pk, wm(t.handlers[0].deps) & all);
+    // A write of `p.md.k` (Mid's state) does not call the hole.
+    try tt.expectEqual(@as(u64, 0), ps.w_pmdk & t.holes[0].deps);
+    // Mutant (no mark: a plain scope, as an engine before JF7): `k` joins Mid's base `p.md`.
+    const rm = try CS.compile(tt.allocator, &.{ scopeOp("\x01name p"), mark("\x02/p"), mark("\x02md\x00P"), mark(""), el("b", 1), op(ON, "click k", "", 5), op(TEXT_OF, "", "k", 1) }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(ps.pmdk, out.list.items[rm].holes[0].deps);
+}
+
+test "slot content: forwarded roots find the nearest frame of their own owner; the mark drops the frames inside it (JF7)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const ps = try slotPaths(&out);
+    const all = ps.pk | ps.pmdk | ps.pmdmv | ps.pmdck | ps.pmv;
+    // P's use of Mid (frame P), Mid's use of Card (frame Mid); in Card's tree two sibling
+    // roots: Mid's content `<u>{mv}</u>` and P's content (forwarded by Mid) `<b on click k>{k}</b>`.
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01name p"), mark("\x02/p"), mark("\x02md\x00P"), mark("\x02c\x00Mid"), el("div", 2), mark("\x03Mid"), el("u", 1), op(TEXT_OF, "", "mv", 1), mark("\x03P"), el("b", 1), op(ON, "click k", "", 5), op(TEXT_OF, "", "k", 2) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(ps.pmdmv, t.holes[0].deps);
+    try tt.expectEqual(ps.pk, t.holes[1].deps);
+    try tt.expectEqual(ps.pk, wm(t.handlers[0].deps) & all);
+    // Inside Mid's content the frames inside Mid's (Card's) are gone, P's stays: a slot mark
+    // of P there finds P.
+    const r2 = try CS.compile(tt.allocator, &.{ scopeOp("\x01name p"), mark("\x02/p"), mark("\x02md\x00P"), mark("\x02c\x00Mid"), mark("\x03Mid"), mark("\x03P"), el("b", 1), op(TEXT_OF, "", "k", 2) }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(ps.pk, out.list.items[r2].holes[0].deps);
+}
+
+test "slot content: a slot mark with no frame of its owner makes every set all (wide, never stale) (JF7)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    // No frame at all, and a frame of another owner only.
+    const heads = [_][]const TOp{
+        &.{ scopeOp("\x01name p"), mark("\x02/p"), mark("\x03P") },
+        &.{ scopeOp("\x01name p"), mark("\x02/p"), mark("\x02md\x00Mid"), mark("\x03P") },
+    };
+    for (heads) |head| {
+        var ops: [16]TOp = undefined;
+        @memcpy(ops[0..head.len], head);
+        const body = [_]TOp{ el("b", 1), op(ON, "click k", "", 5), op(TEXT_OF, "", "k", 1) };
+        @memcpy(ops[head.len..][0..body.len], &body);
+        const t = out.list.items[try CS.compile(tt.allocator, ops[0 .. head.len + body.len], &TGATES, &out, OutS.add)];
+        try tt.expectEqual(compile.ALL, t.holes[0].deps);
+        try tt.expectEqual(compile.ALL, t.handlers[0].deps);
+    }
+}
+
+test "slot content: a write base with an id and no paths (a use of the whole state) keeps the base around it (JF7)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const ps = try slotPaths(&out);
+    const all = ps.pk | ps.pmdk | ps.pmdmv | ps.pmdck | ps.pmv;
+    // base("/p", base("" id P, div[<i on click k/>, slot(P, <b on click k/>)])).
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01name p"), mark("\x02/p"), mark("\x02\x00P"), el("div", 2), el("i", 0), op(ON, "click k", "", 5), mark("\x03P"), el("b", 0), op(ON, "click k", "", 6) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(ps.pk, wm(t.handlers[0].deps) & all);
+    try tt.expectEqual(ps.pk, wm(t.handlers[1].deps) & all);
+}
+
+test "slot content: the label table of the component does not cross the slot mark; the owner's table after it names the masks (JF7)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const ps = try slotPaths(&out);
+    // P's table `k md`, P's use of Mid, Mid's table `mv c`; two content roots of P, the first
+    // with no table of its own, the second with P's table: each reads the mask `1`.
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01name p"), mark("\x02/p"), table("k md"), mark("\x02md\x00P"), table("mv c"), el("div", 2), mark("\x03P"), el("b", 1), op(TEXT_OF, "", "1", 1), mark("\x03P"), table("k md"), el("u", 1), op(TEXT_OF, "", "1", 2) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    // No table: all (read over Mid's table, bit 0 would be `mv`).
+    try tt.expectEqual(compile.ALL, t.holes[0].deps);
+    try tt.expectEqual(ps.pk, t.holes[1].deps);
+}
+
+test "slot content: the frames cross into a switch child in its context; the mark drops the frames inside its owner's, so the context stays short (JF7)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const ps = try slotPaths(&out);
+    const all = ps.pk | ps.pmdk | ps.pmdmv | ps.pmdck | ps.pmv;
+    const child = [_]TOp{ mark("\x03P"), el("b", 1), op(ON, "click k", "", 7), op(TEXT_OF, "", "k", 8) };
+    // A switch in Card's tree under frames P and Mid: its child holds P's content.
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01name p"), mark("\x02/p"), mark("\x02md\x00P"), mark("\x02c\x00Mid"), op(SWITCH, "", "", 3) }, &TGATES, &out, OutS.add);
+    const ct = try childOf(&out, out.list.items[r], 0, &child, true);
+    try tt.expectEqual(ps.pk, ct.holes[0].deps);
+    try tt.expectEqual(ps.pk, wm(ct.handlers[0].deps) & all);
+    // A frame with a long scope (Mid's use under a scope of 500 bytes) inside P's: after P's
+    // slot mark the switch's context holds P's state alone, under CTX_MAX.
+    const long: [501]u8 = [_]u8{1} ++ @as([500]u8, @splat('a'));
+    const r2 = try CS.compile(tt.allocator, &.{ scopeOp("\x01name p"), mark("\x02/p"), mark("\x02md\x00P"), scopeOp(&long), mark("\x02c\x00Mid"), mark("\x03P"), op(SWITCH, "", "", 3) }, &TGATES, &out, OutS.add);
+    const ct2 = try childOf(&out, out.list.items[r2], 0, &.{ el("b", 1), op(ON, "click k", "", 7), op(TEXT_OF, "", "k", 8) }, true);
+    try tt.expectEqual(ps.pk, ct2.holes[0].deps);
+    try tt.expectEqual(ps.pk, wm(ct2.handlers[0].deps) & all);
+    CS.SEED = 0;
+}
+
 test "a pair scope (`rows|sel`): the each under it reads its keys from the left and its selection from the right; a select writes the right, an on_list the left; the rest is both (W2)" {
     var out = OutS{};
     defer out.deinit();

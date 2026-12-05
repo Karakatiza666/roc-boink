@@ -84,6 +84,9 @@ const F_EB = 16; // the hole with no labels in the branch of `emptyBranchTable`
 const F_EP = 17; // the hole with no labels in `emptyPartTable`
 const F_EBRANCH = 18; // the branch table `emptyBranchTable`
 const F_ACT = 20; // every handler's act
+const F_SBRANCH = 21; // the branch table `slotBranchTable`
+const F_SBK = 22; // {k} in the slot content of `slotBranchTable`
+const F_SPK = 23; // {k} in the slot content of `slotPartTable`
 
 /// The text holes called, in order.
 var CALLS: std.ArrayList(u32) = .empty;
@@ -137,6 +140,16 @@ fn emptyBranchTable() TTemplate {
 /// A settled part with one hole that names nothing: op 0 its render, then `<p>{""}</p>`.
 fn emptyPartTable() TTemplate {
     return made(&.{ .{ .code = compile.TEXT_OF, .text = F_RENDER }, el("p", 1), hole("", F_EP) });
+}
+
+/// A branch that holds P's slot content: `slot(P, <b on click k>{k}</b>)` (JF7).
+fn slotBranchTable() TTemplate {
+    return made(&.{ .{ .code = compile.KEYED, .a = .{ .s = "\x03P" } }, el("b", 1), on("click k"), hole("k", F_SBK) });
+}
+
+/// A settled part that holds P's slot content: op 0 its render, then `slot(P, <u on click k>{k}</u>)`.
+fn slotPartTable() TTemplate {
+    return made(&.{ .{ .code = compile.TEXT_OF, .text = F_RENDER }, .{ .code = compile.KEYED, .a = .{ .s = "\x03P" } }, el("u", 1), on("click k"), hole("k", F_SPK) });
 }
 
 const H = struct {
@@ -193,6 +206,7 @@ const H = struct {
                 F_BRANCH => branchTable(),
                 F_INNER => innerTable(),
                 F_EBRANCH => emptyBranchTable(),
+                F_SBRANCH => slotBranchTable(),
                 F_CHILD => childTable(),
                 // The same value: no new table.
                 F_CHILD + 1 => .{ .ops = .{} },
@@ -459,4 +473,45 @@ test "label table (EM1): a component's own table after its write base names its 
     try tt.expectEqualStrings("", mountChecked(&ops));
     try tt.expectEqualSlices(u32, &.{F_N}, writeBy(0, 0));
     try tt.expectEqualSlices(u32, &.{F_K}, writeBy(0, 1));
+}
+
+/// Card's tree under two frames (JF7): the app's use of P (`scope("name p", base("/p", ...))`),
+/// P's use of Mid with content (`base("md" id P)`) and Mid's use of Card with content
+/// (`base("c" id Mid)`); in it `<div on other /other>{/p.k} {/p.md.k} {switch} {await: <p/>}</div>`.
+/// The switch branch and the settled part hold P's content.
+fn slotOps() [13]TOp {
+    return .{
+        .{ .code = compile.KEYED, .a = .{ .s = "\x01name p" } },
+        .{ .code = compile.KEYED, .a = .{ .s = "\x02/p" } },
+        .{ .code = compile.KEYED, .a = .{ .s = "\x02md\x00P" } },
+        .{ .code = compile.KEYED, .a = .{ .s = "\x02c\x00Mid" } },
+        el("div", 4),
+        on("other /other"),
+        el("p", 1),
+        hole("/p.k", F_N),
+        el("p", 1),
+        hole("/p.md.k", F_K),
+        .{ .code = compile.SWITCH, .b = .{ .s = "/key" }, .text = F_SKEY, .branch = F_SBRANCH },
+        .{ .code = compile.AWAIT, .b = .{ .s = "/key" }, .text = F_AKEY, .act = F_START },
+        el("p", 0),
+    };
+}
+
+test "slot content (JF7): P's content in a switch branch and a settled await part of Card, under the frames of P and Mid, reads and writes P's state after the run-time compile" {
+    defer cleanup();
+    var ops = slotOps();
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &ops, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+    const root = E.addTemplates(view);
+    _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+    try tt.expectEqual(@as(usize, 1), STARTS.items.len);
+    try tt.expect(E.settle(STARTS.items[0], slotPartTable()));
+    const branch = kidOf(0, 0);
+    const part = kidOf(0, 1);
+    // `click k` in the content writes `p.k`: the root's {/p.k} and the content's {k}, not
+    // {/p.md.k}. Without the frames in the context the content is opaque: it writes all.
+    const ks = [_]u32{ F_N, F_SBK, F_SPK };
+    try tt.expectEqualSlices(u32, &ks, writeBy(branch, 0));
+    try tt.expectEqualSlices(u32, &ks, writeBy(part, 0));
+    // A write outside the content's reads calls nothing.
+    try tt.expectEqualSlices(u32, &.{}, writeBy(0, 0));
 }
