@@ -850,11 +850,13 @@ refresh_each = |e, olds, model, env, path, origin, g, st| {
 					}
 					# A moved item reads with a new env: gates in it do not apply.
 					ig = if (oi == acc.len()) g else { ..g, on: Bool.False }
+					# Its env index changed: its index holes are stale (an indexed key keeps its index).
+					shifted = View.item_at(k, oi) != View.item_at(k, acc.len())
 					if e.fan.contains(k) {
 						(li2, s2) = refresh(li, model, ienv, ipath, [], e.w, ig, s1)
 						(acc.append((k, li2)), ks1.append(oi), s2)
-					} else if e.hot == Ok(k) or ((e.hot == Err(All) or e.wide) and e.w != Shape and changed(acc.len())) {
-						# A shape write did not change the kept items.
+					} else if e.hot == Ok(k) or ((e.hot == Err(All) or e.wide) and (shifted or (e.w != Shape and changed(acc.len())))) {
+						# A shape write or a gate skips an item that stays at its env index.
 						(li2, s2) = refresh(li, model, ienv, ipath, origin, e.w, ig, s1)
 						(acc.append((k, li2)), ks1.append(oi), s2)
 					} else {
@@ -1359,6 +1361,19 @@ expect {
 	view = View.el("div", [], [Keyed("a", View.el("button", [inc], [])), Keyed("b", View.el("p", [], [View.text_of(|m| m.n.to_str())]))])
 	h = TestHost.start(view, { n: 0 }).fire_on("button", 0, "click", "")
 	h.html() == "<div><button></button><p>1</p></div>" and h.lawful()
+}
+
+# A shape write that shifts the kept items (TH1, F3 case b): a kept item whose index
+# changed refreshes, so its index hole shows the new index. Calls: keys, 2 holes of "b", 2 of "c".
+expect {
+	cut : Attr({ rows : List(Str) })
+	cut = On("click", 4, Pure(|m, _, _, _| { rows: m.rows.drop_first(1) }))
+	row : View({ rows : List(Str) })
+	row = View.el("i", [], [TextOf(|_, env, _| (env.last() ?? 99).to_str()), TextOf(|m, env, _| m.rows.get(env.last() ?? 99) ?? "?")])
+	view : View({ rows : List(Str) })
+	view = View.el("div", [], [View.el("button", [cut], []), Each(|m, _, _| m.rows, row)])
+	h = TestHost.start(view, { rows: ["a", "b", "c"] }).fire_on("button", 0, "click", "")
+	h.html() == "<div><button></button><i>0b</i><i>1c</i></div>" and h.lawful() and h.evals() == 5
 }
 
 # A derive of the count of `n` digits, as `View.computed` makes it; its child

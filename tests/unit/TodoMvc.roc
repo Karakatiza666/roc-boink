@@ -318,12 +318,13 @@ expect {
 	h.evals() == 12 and h.writes() == 0 and h.lawful()
 }
 
-# Cost: clear completed (`Html.on_click_shape`) removes the done items and does not visit the kept items.
+# Cost: clear completed (`Html.on_click_shape`) removes the done items. It visits only the kept items whose index
+# changed (TH1: TestHost has no read sets): the 92 items after a removed one, 4 holes each, and the 12 root holes.
 # Writes: 3 removes, the "Clear completed" button goes.
 expect {
 	h0 = start(100).fire_on(".toggle", 5, "click", "").fire_on(".toggle", 50, "click", "").fire_on(".toggle", 99, "click", "")
 	h = h0.fire_on(".clear-completed", 0, "click", "")
-	h.evals() == 12 and h.writes() == 4 and h.lawful() and h.count(".todo-list li") == 97
+	h.evals() == 380 and h.writes() == 4 and h.lawful() and h.count(".todo-list li") == 97
 }
 
 # Cost: deleting an item removes one item, with no moves.

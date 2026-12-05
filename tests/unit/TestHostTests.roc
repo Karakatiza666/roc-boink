@@ -102,7 +102,8 @@ expect {
 	h.lawful() and h.html() == "<div>yes<i>a</i><i>b</i></div>" and h.evals() == 4
 }
 
-# `on_click_shape`: a write that adds and moves items calls the keys hole, mounts the new item and skips the kept items.
+# `on_click_shape`: a write that adds and moves items calls the keys hole and mounts the new item. It skips a kept item only
+# when its index stays: TestHost has no read sets, so a moved item refreshes for its index holes (TH1).
 expect {
 	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
 	item = Html.el("p", [], [Html.text_of(|x| x)])
@@ -112,8 +113,8 @@ expect {
 	model = { xs: ["a", "b", "c", "d"], n: 0 }
 	h = TestHost.start(shape, model).fire_on("div", 0, "click", "")
 	h2 = TestHost.start(full, model).fire_on("div", 0, "click", "")
-	# Root text, keys, the hole of the new item. Writes: root text, 3 moves, the new item (element and hole).
-	h.evals() == 3 and h.writes() == 6 and h.lawful() and h2.evals() == 7 and h2.html() == h.html()
+	# Root text, keys, the holes of the 4 moved items, the hole of the new item. Writes: root text, 3 moves, the new item (element and hole).
+	h.evals() == 7 and h.writes() == 6 and h.lawful() and h2.evals() == 7 and h2.html() == h.html()
 }
 
 # `on_click_shape` in an item: the item around the handler refreshes. In its nested list the kept items are skipped.
@@ -173,7 +174,8 @@ expect {
 	h.evals() == 3 and h.writes() == 1 and h.lawful()
 }
 
-# A gated each: a new item mounts, a removed one goes, kept equal items are not visited.
+# A gated each: a new item mounts, a removed one goes, kept equal items are not visited when their index stays.
+# "b" and "c" move up one place, so they refresh for their index holes (TH1): keys, 2 holes, the new item's hole.
 # `keeps_items()` skips the compare too and gives the same counts.
 expect {
 	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
@@ -181,7 +183,7 @@ expect {
 	view = |hint| Html.el("div", [hint(Html.on_click(|m| { xs: m.xs.drop_first(1).append("d") }))], [Lift.each_eq(xs, |x| x, item)])
 	h = TestHost.start(view(|a| a), { xs: ["a", "b", "c"] }).fire_on("div", 0, "click", "")
 	h2 = TestHost.start(view(|a| a.keeps_items()), { xs: ["a", "b", "c"] }).fire_on("div", 0, "click", "")
-	h.evals() == 2 and h.lawful() and h.html() == "<div><p>b</p><p>c</p><p>d</p></div>" and h2.evals() == h.evals() and h2.html() == h.html()
+	h.evals() == 4 and h.lawful() and h.html() == "<div><p>b</p><p>c</p><p>d</p></div>" and h2.evals() == h.evals() and h2.html() == h.html()
 }
 
 # A gated focus refreshes only when its part changed.
