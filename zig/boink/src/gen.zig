@@ -1110,6 +1110,10 @@ pub fn exposedNames(a: Allocator, line: []const u8, out: *std.ArrayList(Exposed)
 /// A slot among the kids of an element (op 103): its number, and its fallback's root count.
 const SlotKid = struct { idx: u32, fb: usize };
 
+/// A content fold (JF7 C3): the arms its spec lists need, and the ops of the component uses
+/// in them (`boink_kc`, `boink_kc1`, ...).
+const Fold = struct { slot: bool = false, count: bool = false, comps: std.ArrayList([]const u8) = .empty };
+
 pub const Gen = struct {
     fn attrKind(g: *const Gen, at: parse.Attr) AttrKind {
         return kindOf(g.opts.schema, at);
@@ -1155,8 +1159,20 @@ pub const Gen = struct {
     slot_counts: std.ArrayList([]const SlotKid) = .empty,
     /// The spec lists that are content of a component use: each root has its own marks.
     content_lists: std.ArrayList(u32) = .empty,
-    /// The content of a component use is being lowered.
-    in_content: bool = false,
+    /// The depth of the content of component uses being lowered: 0 outside content (C3).
+    content_depth: u32 = 0,
+    /// The nodes being lowered are the top of a use's content: a list, so a slot render
+    /// there (forwarding, C3) is not the root of a block.
+    content_top: bool = false,
+    /// The content fold whose spec list `specOf` builds: null outside content (C3).
+    cur_fold: ?u32 = null,
+    /// The content folds, one for each depth of content (`boink_kl`, `boink_kl1`, ...), so the
+    /// fold of a use in content does not call itself (jf7-stack.md 8.6).
+    folds: std.ArrayList(Fold) = .empty,
+    /// The module's own lists (not a content fold's) have a slot (op 102), an element with
+    /// a slot among its kids (op 103): the arms of `boink_list` (C3).
+    list_slot: bool = false,
+    list_count: bool = false,
     /// A slot render of this component has a fallback (or is a root: an empty text).
     slot_fallbacks: bool = false,
     snippets: []const *const parse.Snippet = &.{},
@@ -3379,7 +3395,6 @@ pub const Gen = struct {
                 const found = try scopem.checkSlots(g.a, g.src, el, tag, slots);
                 if (found.len > 0) return g.fail(found[0].start, found[0].title, "{s}", .{found[0].message});
             };
-            if (g.component) return g.fail(el.open, "COMPONENT", "Content at a component use in a component is not built yet: give `{s}` its content in the app's template.", .{tag});
             // The content is in the scope of this template, at the use.
             try g.analyse(el.kids);
             for (el.kids) |k| if (k == .snippet) {
@@ -3417,7 +3432,6 @@ pub const Gen = struct {
 
     fn lowerComponent(g: *Gen, el: *const parse.Element) E!VNode {
         const tag = el.tag.text(g.src);
-        if (g.in_content) return g.fail(el.open, "COMPONENT", "A component use in the content of another is not built yet: put `<{s}>` next to the use.", .{tag});
         if (!inList(g.comp_tags.items, tag)) try g.comp_tags.append(g.a, tag);
         const n = g.comp_counter;
         g.comp_counter += 1;
@@ -3513,7 +3527,10 @@ pub const Gen = struct {
         try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps });
         // The write base of the use (AW14 D2): a KEYED with the base mark around the view
         // (an op 7 with `n` 0 before op 100 in the op list).
-        const wbase = try g.compBase(p);
+        // A use with content in a component (C3): the base has the module's name, so it keeps
+        // a frame that the content's slot mark finds (`\u(2)paths\u(0)Owner`; no paths for
+        // a use of the whole state: the base around it).
+        const wbase = if (give != null and g.component) try g.print("{s}\\u(0){s}", .{ (try g.compBase(p)) orelse "", g.opts.module }) else try g.compBase(p);
         if (wbase) |wb| if (give == null) {
             var w: Buf = .{};
             try w.f(g.a, "Keyed(\"\\u(2){s}\", {s})", .{ wb, ccall.text.items });
@@ -3537,16 +3554,19 @@ pub const Gen = struct {
             };
         }
         if (names.items.len == 0) return null;
-        const saved = g.in_content;
-        g.in_content = true;
-        defer g.in_content = saved;
+        g.content_depth += 1;
+        defer g.content_depth -= 1;
+        const top = g.content_top;
+        defer g.content_top = top;
         var out: std.ArrayList(Give) = .empty;
         for (names.items) |name| {
             var roots: ?[]VNode = null;
             for (el.kids) |*k| if (k.* == .snippet and std.mem.eql(u8, k.snippet.name.text(g.src), name)) {
+                g.content_top = true;
                 roots = try g.lower(k.snippet.body, false);
             };
             if (roots == null and std.mem.eql(u8, name, scopem.default_slot) and hasContent(g.src, el)) {
+                g.content_top = true;
                 const loose = try g.lower(el.kids, false);
                 if (loose.len > 0) roots = loose;
             }
@@ -6919,6 +6939,10 @@ pub const Gen = struct {
         const parent = g.kids_of;
         g.kids_of = null;
         defer g.kids_of = parent;
+        // The top of a use's content is a list: a slot render there is not a block's root (C3).
+        const top = g.content_top;
+        g.content_top = false;
+        defer g.content_top = top;
         for (nodes) |*n| switch (n.*) {
             .element => |*el| {
                 const tag = el.tag.text(g.src);
@@ -7025,7 +7049,7 @@ pub const Gen = struct {
                     g.popSnippet(len0);
                 },
                 .raw => |rw| {
-                    if (g.in_content) return g.fail(r.e.span.start, "RENDER", "A plain Roc view in the content of a component use is not built yet: render it next to the use.", .{});
+                    if (g.content_depth > 0) return g.fail(r.e.span.start, "RENDER", "A plain Roc view in the content of a component use is not built yet: render it next to the use.", .{});
                     var b: Buf = .{};
                     if (rw.at) |p| {
                         try g.addImport("import core.Lift");
@@ -7051,7 +7075,7 @@ pub const Gen = struct {
                 .slot => |sl| {
                     if (g.each_stack.items.len > 0) return g.fail(r.open, "SLOT", "The slot `{s}` is in an `{{#each}}`: a slot in an `{{#each}}` of a component is not built yet.", .{g.own_slots[sl.idx].name});
                     if (g.cur_part != null) return g.fail(r.open, "SLOT", "The slot `{s}` is in a part of an `{{#await}}`: a slot there is not built yet.", .{g.own_slots[sl.idx].name});
-                    const root = parent == null;
+                    const root = parent == null and !top;
                     var fb: ?[]VNode = null;
                     if (sl.fallback) |f| {
                         const kids = try g.lower(f, pre);
@@ -7616,7 +7640,8 @@ pub const Gen = struct {
     }
 
     /// A use of a component with slots (JF7): the view call with the slot record, each root
-    /// of the content in the scope of this template (the label scope `/`, no write base).
+    /// of the content with the marks of `contentList` (an app: the label scope `/`, no write
+    /// base; a component: its slot mark). A forwarded slot is joined in its place (C3).
     fn compView(g: *Gen, o: *Buf, c: @FieldType(VNode, "comp"), give: []const Give) E!void {
         if (c.base) |wb| try o.f(g.a, "Keyed(\"\\u(2){s}\", ", .{wb});
         try o.buf(g.a, c.view);
@@ -7625,15 +7650,44 @@ pub const Gen = struct {
         defer g.view_scope = saved;
         for (give, 0..) |gv, i| {
             if (i > 0) try o.s(g.a, ", ");
-            try o.f(g.a, "{s}: [", .{gv.name});
-            if (gv.roots) |roots| for (roots, 0..) |r, k| {
-                if (k > 0) try o.s(g.a, ", ");
-                g.view_scope = "/";
-                try o.s(g.a, "Keyed(\"\\u(1)/\", Keyed(\"\\u(2)/\", ");
-                try g.emitTree(o, r);
-                try o.s(g.a, "))");
+            try o.f(g.a, "{s}: ", .{gv.name});
+            const roots = gv.roots orelse {
+                try o.s(g.a, "[]");
+                continue;
             };
-            try o.s(g.a, "]");
+            // Runs of roots in `[...]`, joined with the forwarded slots by `concat`.
+            var open = false;
+            var started = false;
+            var n_in: usize = 0;
+            for (roots) |r| {
+                if (r == .slot) {
+                    if (open) try o.s(g.a, if (started) "])" else "]");
+                    if (started or open) try o.s(g.a, ".concat(");
+                    try g.slotView(o, r.slot);
+                    if (started or open) try o.s(g.a, ")");
+                    open = false;
+                    started = true;
+                    continue;
+                }
+                if (!open) {
+                    try o.s(g.a, if (started) ".concat([" else "[");
+                    open = true;
+                    n_in = 0;
+                }
+                if (n_in > 0) try o.s(g.a, ", ");
+                n_in += 1;
+                if (g.component) {
+                    try o.f(g.a, "Keyed(\"\\u(3){s}\", ", .{g.opts.module});
+                    try g.emitTree(o, r);
+                    try o.s(g.a, ")");
+                } else {
+                    g.view_scope = "/";
+                    try o.s(g.a, "Keyed(\"\\u(1)/\", Keyed(\"\\u(2)/\", ");
+                    try g.emitTree(o, r);
+                    try o.s(g.a, "))");
+                }
+            }
+            if (open) try o.s(g.a, if (started) "])" else "]");
         }
         try o.s(g.a, " })");
         if (c.base != null) try o.s(g.a, ")");
@@ -8461,6 +8515,10 @@ pub const Gen = struct {
     fn specList(g: *Gen, nodes: []const VNode) E!u32 {
         const id: u32 = @intCast(g.spec_lists.items.len);
         try g.spec_lists.append(g.a, &.{});
+        // A branch list is folded by `boink_list`, not by a content fold.
+        const saved = g.cur_fold;
+        g.cur_fold = null;
+        defer g.cur_fold = saved;
         var out: std.ArrayList([]const u8) = .empty;
         for (nodes) |n| try g.specOf(&out, n);
         g.spec_lists.items[id] = out.items;
@@ -8479,22 +8537,58 @@ pub const Gen = struct {
         return b.text.items;
     }
 
-    /// The spec list of the content of a component use (JF7): before each root the marks of
-    /// an app's content, the label scope `/`, no write base and this template's label table,
-    /// so its names mean what they mean at the use.
-    fn contentList(g: *Gen, roots: []const VNode) E!u32 {
+    /// The spec list of the content of a component use (JF7), folded by content fold `fold`.
+    /// Before each root the marks that give its names the meaning they have at the use: in an
+    /// app the label scope `/`, no write base and the label table; in a component (C3) the
+    /// slot mark of this module (the frame of its use's base) and the table. A forwarded slot
+    /// has no marks: its roots have their own.
+    fn contentList(g: *Gen, roots: []const VNode, fold: u32) E!u32 {
         const id: u32 = @intCast(g.spec_lists.items.len);
         try g.spec_lists.append(g.a, &.{});
+        while (g.folds.items.len <= fold) try g.folds.append(g.a, .{});
+        const saved = g.cur_fold;
+        g.cur_fold = fold;
+        defer g.cur_fold = saved;
         var out: std.ArrayList([]const u8) = .empty;
         for (roots) |r| {
-            try out.append(g.a, try g.spec(7, 1, "\"/\"", "\"\"", 0, 0));
-            try out.append(g.a, try g.spec(7, 0, "\"\\u(2)/\"", "\"\"", 0, 0));
-            if (g.hasTable()) try out.append(g.a, table_spec);
+            if (r != .slot) {
+                if (g.component) {
+                    try out.append(g.a, try g.spec(7, 0, try g.print("\"\\u(3){s}\"", .{g.opts.module}), "\"\"", 0, 0));
+                } else {
+                    try out.append(g.a, try g.spec(7, 1, "\"/\"", "\"\"", 0, 0));
+                    try out.append(g.a, try g.spec(7, 0, "\"\\u(2)/\"", "\"\"", 0, 0));
+                }
+                if (g.hasTable()) try out.append(g.a, table_spec);
+            }
             try g.specOf(&out, r);
         }
         g.spec_lists.items[id] = out.items;
         try g.content_lists.append(g.a, id);
         return id;
+    }
+
+    /// The root count of a content: its roots, a forwarded slot's (or its fallback's) in place
+    /// of the slot (C3).
+    fn contentCount(g: *Gen, roots: []const VNode) E![]const u8 {
+        var b: std.ArrayList(u8) = .empty;
+        var fixed: usize = 0;
+        for (roots) |r| if (r != .slot) {
+            fixed += 1;
+        };
+        if (fixed > 0 or fixed == roots.len) try b.print(g.a, "{d}.U32", .{fixed});
+        for (roots) |r| if (r == .slot) {
+            if (b.items.len > 0) try b.appendSlice(g.a, " + ");
+            const name = g.own_slots[r.slot.idx].name;
+            if (r.slot.fallback) |f| try b.print(g.a, "(if (boink_sl.{s}.n == 0) {d}.U32 else boink_sl.{s}.n)", .{ name, f.len, name }) else try b.print(g.a, "boink_sl.{s}.n", .{name});
+        };
+        return b.items;
+    }
+
+    /// The arguments of a content fold before its spec list: a component's scope and props,
+    /// and its slot record when it has slots (C3).
+    fn foldArgs(g: *const Gen) []const u8 {
+        if (!g.component) return "";
+        return if (g.own_slots.len > 0) "boink_sc, boink_props, boink_sl, " else "boink_sc, boink_props, ";
     }
 
     /// The op 7 with `n` 2 that gives the label table (docs/BOINK_WRITES.md 3.1).
@@ -8594,6 +8688,9 @@ pub const Gen = struct {
                 if (slots.items.len > 0) {
                     // Op 103 (JF7): its kid count adds the roots of its slots (`boink_sn`).
                     try g.slot_counts.append(g.a, slots.items);
+                    if (g.cur_fold) |f| {
+                        g.folds.items[f].count = true;
+                    } else g.list_count = true;
                     try out.append(g.a, try g.spec(103, kids.len - slots.items.len, try g.print("\"{s}\"", .{el.tag}), e, g.slot_counts.items.len - 1, 0));
                 } else try out.append(g.a, try g.spec(1, kids.len, try g.print("\"{s}\"", .{el.tag}), e, 0, 0));
                 for (el.attrs) |at| try out.append(g.a, switch (at) {
@@ -8653,6 +8750,9 @@ pub const Gen = struct {
                 // table `j`. At the root of a block an empty text stands for no content.
                 const empty = [_]VNode{.{ .text = "\"\"" }};
                 const fb: ?[]const VNode = sl.fallback orelse if (sl.root) &empty else null;
+                if (g.cur_fold) |f| {
+                    g.folds.items[f].slot = true;
+                } else g.list_slot = true;
                 if (fb) |f| {
                     const id = try g.specList(f);
                     try g.branch_tables.append(g.a, .{ .keyed = id });
@@ -8662,26 +8762,32 @@ pub const Gen = struct {
             },
             .comp => |c| {
                 g.op_cx = true;
+                var text: []const u8 = c.ops.text.items;
                 if (c.give) |give| {
-                    // The slot record (JF7): the ops of each content, built here, and its root count.
+                    // The slot record (JF7): the ops of each content, built here, and its root
+                    // count. Its content fold is one deeper than the fold the use is in.
+                    const fold: u32 = if (g.cur_fold) |f| f + 1 else 0;
                     var ob: Buf = .{};
                     try ob.buf(g.a, c.ops);
                     try ob.s(g.a, ", { ");
                     for (give, 0..) |gv, i| {
                         if (i > 0) try ob.s(g.a, ", ");
                         if (gv.roots) |roots| {
-                            const id = try g.contentList(roots);
-                            try ob.f(g.a, "{s}: {{ ops: boink_kl(boink_spec_{d}, boink_cx, boink_st, boink_settle!), n: {d}.U32 }}", .{ gv.name, id, roots.len });
+                            const id = try g.contentList(roots, fold);
+                            try ob.f(g.a, "{s}: {{ ops: {s}({s}boink_spec_{d}, boink_cx, boink_st, boink_settle!), n: {s} }}", .{ gv.name, try foldName(g.a, "boink_kl", fold), g.foldArgs(), id, try g.contentCount(roots) });
                         } else try ob.f(g.a, "{s}: {{ ops: [], n: 0.U32 }}", .{gv.name});
                     }
                     try ob.s(g.a, " }, boink_cx, boink_st, boink_settle!)");
-                    try g.comp_ops.append(g.a, ob.text.items);
-                } else try g.comp_ops.append(g.a, c.ops.text.items);
+                    text = ob.text.items;
+                }
+                // A use in content (C3) is in the uses of its content fold (`boink_kc`).
+                const list = if (g.cur_fold) |f| &g.folds.items[f].comps else &g.comp_ops;
+                try list.append(g.a, text);
                 // A label scope of its place (W3): its sets ("" in a component) are those labels.
                 if (c.labels.len > 0) try out.append(g.a, try g.spec(7, 1, try g.strLit(c.labels), e, 0, 0));
                 // Its write base (AW14 D2).
                 if (c.base) |wb| try out.append(g.a, try g.spec(7, 0, try g.print("\"\\u(2){s}\"", .{wb}), e, 0, 0));
-                try out.append(g.a, try g.spec(100, 0, e, e, g.comp_ops.items.len - 1, 0));
+                try out.append(g.a, try g.spec(100, 0, e, e, list.items.len - 1, 0));
             },
             .await_ => |x| {
                 // Op 17 (AW2): the key hole, the start box (`j`: the await), the pending part.
@@ -8698,6 +8804,51 @@ pub const Gen = struct {
                 try out.append(g.a, try g.spec(101, 0, e, e, g.raw_ops.items.len - 1, 0));
             },
         }
+    }
+
+    /// Content fold `f` (`boink_kl`, C3: `boink_kl1`, ...) and its uses (`boink_kc`, ...):
+    /// the arms its spec lists need. A use in it calls the next fold, never this one.
+    fn emitFold(g: *Gen, o: *Out, f: u32, fd: Fold, sp: []const u8, sx: []const u8, op_sl: []const u8) !void {
+        const a = g.a;
+        const slotted = g.component and g.own_slots.len > 0;
+        const kl = try foldName(a, "boink_kl", f);
+        const kc = try foldName(a, "boink_kc", f);
+        const uses_sl = slotted and (fd.slot or fd.count or op_sl.len > 0 or fd.comps.items.len > 0);
+        const sl_p = if (!slotted) "" else if (uses_sl) "boink_sl, " else "_boink_sl, ";
+        const op = try g.print("boink_op({s}{s}boink_o, boink_cx, boink_st{s})", .{ sp, op_sl, sx });
+        try o.ln(a, 0, "");
+        if (!fd.slot and !fd.count and fd.comps.items.len == 0) {
+            try o.ln(a, 0, try g.print("{s} = |{s}{s}boink_spec, boink_cx, boink_st{s}| boink_spec.map(|boink_o| {s})", .{ kl, sp, sl_p, sx, op }));
+        } else {
+            var body: std.ArrayList(u8) = .empty;
+            if (fd.slot) {
+                const slot_call = if (g.slot_fallbacks) try g.print("boink_slot({s}boink_sl, boink_o, boink_cx, boink_st{s})", .{ sp, sx }) else "boink_slot(boink_sl, boink_o)";
+                try body.print(a, "if (boink_o.c == 102) boink_a.concat({s}) else ", .{slot_call});
+            }
+            if (fd.count) try body.print(a, "if (boink_o.c == 103) boink_a.append(boink_op({s}{s}{{ ..boink_o, c: 1, n: boink_o.n + boink_sn(boink_sl, boink_o.i) }}, boink_cx, boink_st{s})) else ", .{ sp, op_sl, sx });
+            if (fd.comps.items.len > 0) try body.print(a, "if (boink_o.c == 100) boink_a.concat({s}({s}{s}boink_o.i, boink_cx, boink_st, boink_settle!)) else ", .{ kc, sp, if (slotted) "boink_sl, " else "" });
+            try body.print(a, "boink_a.append({s})", .{op});
+            try o.ln(a, 0, try g.print("{s} = |{s}{s}boink_spec, boink_cx, boink_st{s}|", .{ kl, sp, sl_p, sx }));
+            try o.ln(a, 1, try g.print("boink_spec.fold([], |boink_a, boink_o| {s})", .{body.items}));
+        }
+        if (fd.comps.items.len == 0) return;
+        // BG4: `_` for a parameter no use reads.
+        var reads_sc = false;
+        var reads_props = false;
+        var reads_sl = false;
+        for (fd.comps.items) |c| {
+            reads_sc = reads_sc or usesWord(c, "boink_sc");
+            reads_props = reads_props or usesWord(c, "boink_props");
+            reads_sl = reads_sl or usesWord(c, "boink_sl");
+        }
+        const kc_sp = if (g.component) try g.print("{s}boink_sc, {s}boink_props, ", .{ if (reads_sc) "" else "_", if (reads_props) "" else "_" }) else "";
+        const kc_sl = if (!slotted) "" else if (reads_sl) "boink_sl, " else "_boink_sl, ";
+        try o.ln(a, 0, "");
+        try o.ln(a, 0, try g.print("{s} = |{s}{s}boink_n, boink_cx, boink_st, boink_settle!|", .{ kc, kc_sp, kc_sl }));
+        try o.ln(a, 1, "match boink_n {");
+        for (fd.comps.items, 0..) |c, k| try o.ln(a, 2, try g.print("{d} => {s}", .{ k, c }));
+        try o.ln(a, 2, "_ => []");
+        try o.ln(a, 1, "}");
     }
 
     /// `boink_slot`, the ops of slot `boink_o.i` (or of its fallback when the use gave none),
@@ -8845,7 +8996,15 @@ pub const Gen = struct {
                 }
                 comp_sp = try g.print("{s}boink_sc, {s}boink_props, ", .{ if (reads_scope) "" else "_", if (reads_props) "" else "_" });
             }
-            try o.ln(a, 0, try g.print("boink_comp = |{s}boink_n, boink_cx, boink_st, boink_settle!|", .{comp_sp}));
+            // A component with slots (C3): a use's content can forward one, so it takes the record.
+            var comp_sl: []const u8 = "";
+            if (slotted) {
+                comp_sl = "_boink_sl, ";
+                for (g.comp_ops.items) |c| if (usesWord(c, "boink_sl")) {
+                    comp_sl = "boink_sl, ";
+                };
+            }
+            try o.ln(a, 0, try g.print("boink_comp = |{s}{s}boink_n, boink_cx, boink_st, boink_settle!|", .{ comp_sp, comp_sl }));
             try o.ln(a, 1, "match boink_n {");
             for (g.comp_ops.items, 0..) |c, k| try o.ln(a, 2, try g.print("{d} => {s}", .{ k, c }));
             try o.ln(a, 2, "_ => []");
@@ -9002,11 +9161,13 @@ pub const Gen = struct {
                 // count adds the roots of its slots.
                 const slot_call = if (g.slot_fallbacks) try g.print("boink_slot({s}boink_sl, boink_o, boink_cx, boink_st{s})", .{ sp, sx }) else "boink_slot(boink_sl, boink_o)";
                 var body: std.ArrayList(u8) = .empty;
-                try body.print(a, "if (boink_o.c == 102) boink_a.concat({s}) else ", .{slot_call});
-                if (g.slot_counts.items.len > 0) try body.print(a, "if (boink_o.c == 103) boink_a.append(boink_op({s}{s}{{ ..boink_o, c: 1, n: boink_o.n + boink_sn(boink_sl, boink_o.i) }}, boink_cx, boink_st{s})) else ", .{ sp, op_sl, sx });
-                if (has_comp) try body.print(a, "if (boink_o.c == 100) boink_a.concat(boink_comp({s}boink_o.i, boink_cx, boink_st, boink_settle!)) else ", .{sp});
+                if (g.list_slot) try body.print(a, "if (boink_o.c == 102) boink_a.concat({s}) else ", .{slot_call});
+                if (g.list_count) try body.print(a, "if (boink_o.c == 103) boink_a.append(boink_op({s}{s}{{ ..boink_o, c: 1, n: boink_o.n + boink_sn(boink_sl, boink_o.i) }}, boink_cx, boink_st{s})) else ", .{ sp, op_sl, sx });
+                if (has_comp) try body.print(a, "if (boink_o.c == 100) boink_a.concat(boink_comp({s}boink_sl, boink_o.i, boink_cx, boink_st, boink_settle!)) else ", .{sp});
                 try body.print(a, "boink_a.append(boink_op({s}{s}boink_o, boink_cx, boink_st{s}))", .{ sp, op_sl, sx });
-                try o.ln(a, 0, try g.print("boink_list = |{s}boink_sl, boink_spec, boink_cx, boink_st{s}|", .{ sp, sx }));
+                // A slot only in content (forwarded, C3): the list passes no slot record on.
+                const list_sl = if (g.list_slot or g.list_count or has_comp or op_sl.len > 0) "boink_sl, " else "_boink_sl, ";
+                try o.ln(a, 0, try g.print("boink_list = |{s}{s}boink_spec, boink_cx, boink_st{s}|", .{ sp, list_sl, sx }));
                 try o.ln(a, 1, try g.print("boink_spec.fold([], |boink_a, boink_o| {s})", .{body.items}));
                 try g.emitSlotFns(o, sp, sx);
             } else if (has_comp) {
@@ -9016,12 +9177,9 @@ pub const Gen = struct {
                 try o.ln(a, 0, try g.print("boink_list = |{s}boink_spec, boink_cx, boink_st{s}| boink_spec.map(|boink_o| boink_op({s}boink_o, boink_cx, boink_st{s}))", .{ sp, sx, sp, sx }));
             }
         }
-        if (g.content_lists.items.len > 0) {
-            // The content of a component use (JF7): its own fold, with no component arm, so
-            // `boink_list` does not become recursive (jf7-stack.md 8.5.2).
-            try o.ln(a, 0, "");
-            try o.ln(a, 0, try g.print("boink_kl = |boink_spec, boink_cx, boink_st{s}| boink_spec.map(|boink_o| boink_op(boink_o, boink_cx, boink_st{s}))", .{ sx, sx }));
-        }
+        // The content of component uses (JF7): its own folds, one for each depth of content,
+        // so neither `boink_list` nor a content fold calls itself (jf7-stack.md 8.5.2, 8.6).
+        for (g.folds.items, 0..) |fd, k| try g.emitFold(o, @intCast(k), fd, sp, sx, op_sl);
         try o.ln(a, 0, "");
         const st = if (settles) "boink_settle!" else "_boink_settle!";
         if (C) {
@@ -9107,6 +9265,11 @@ fn usesWord(text: []const u8, word: []const u8) bool {
 
 fn isNameChar(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_' or c == '!' or c == '$';
+}
+
+/// The name of content fold `f` (C3): `boink_kl`, `boink_kl1`, ... (`base` `boink_kc` for its uses).
+fn foldName(a: Allocator, base: []const u8, f: u32) ![]const u8 {
+    return if (f == 0) base else std.fmt.allocPrint(a, "{s}{d}", .{ base, f });
 }
 
 /// A slot render among `kids` (JF7): the kid list is joined with the slot's.

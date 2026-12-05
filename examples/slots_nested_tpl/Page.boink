@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Ctx
+import P
+Row : { id : U64, p : P.Model }
+Model : { name : Str, z : U64, p : P.Model, rows : List(Row) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { name: "N", z: 0, p: { k: 0, md: { mv: 0, c: { open: Bool.True } }, t: { on: Bool.False } }, rows: [{ id: 1, p: { k: 10, md: { mv: 0, c: { open: Bool.True } }, t: { on: Bool.False } } }, { id: 2, p: { k: 20, md: { mv: 0, c: { open: Bool.True } }, t: { on: Bool.False } } }] }
+</script>
+
+<main>
+	<button class="name" onclick={|_| name = "M"}>{z}</button>
+	<button class="pk" onclick={|_| p.k = p.k + 100}>pk</button>
+	<button class="z" onclick={|_| z = z + 1}>z</button>
+	<P state={p} label={name}><b class="az">{name}</b></P>
+	{#each rows as row (row.id)}<div><button class="rk" onclick={|_| row.p.k = row.p.k + 100}>rk</button><P state={row.p} label={name}><b class="az">{name}</b></P></div>{/each}
+</main>

@@ -12,6 +12,8 @@
 #   web/speed/jsbench_tpl.wasm   the same at --opt=speed (the jfb entry)
 #   web/size/parts_tpl.wasm   release-ops, --opt=size, recorded only (budget "-", in NOBUDGET):
 #                          the components app (BOINK_TASK_WRITES "AW6.3a result")
+#   web/size/slots_nested_tpl.wasm   the same: content in component parents, forwarded, with
+#                          a component use in it (JF7, the cost of children)
 #   web/runtime.js.raw, web/runtime.js.br   raw, and Brotli quality 11 (Node's zlib)
 #   blitz/libhost-<profile>.a, dvui/headless/libhost.a     host bytes, recorded only
 #                          (budget "-"): only --hosts measures them (zig build dvui-release,
@@ -85,9 +87,10 @@ web/size/widgets.wasm size examples/widgets/app.roc
 web/size/jsbench_tpl.wasm size examples/jsbench_tpl/app.roc
 web/size/todomvc_tpl.wasm size examples/todomvc_tpl/app.roc
 web/speed/jsbench_tpl.wasm speed examples/jsbench_tpl/app.roc
-web/size/parts_tpl.wasm size examples/parts_tpl/app.roc"
+web/size/parts_tpl.wasm size examples/parts_tpl/app.roc
+web/size/slots_nested_tpl.wasm size examples/slots_nested_tpl/app.roc"
 # Keys recorded with no budget ("-"): a new line of one gets "-", not recorded + 1 %.
-NOBUDGET="web/size/parts_tpl.wasm"
+NOBUDGET="web/size/parts_tpl.wasm web/size/slots_nested_tpl.wasm"
 
 t0=$(date +%s)
 rm -rf "$WORK"

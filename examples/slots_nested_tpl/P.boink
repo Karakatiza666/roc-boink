@@ -1,0 +1,18 @@
+<script lang="roc" component>
+# Content in a component parent: its names mean what they mean in P. It forwards the app's
+# children too, and holds a use of Tag.
+import Mid
+import Tag
+Model : { k : U64, md : Mid.Model, t : Tag.Model }
+Props : { label : Str }
+</script>
+
+<article>
+	<i>{k}</i>
+	<Mid state={md} title={label}>
+		<p class="kk">{k} {label}</p>
+		<button class="ki" onclick={|_| k = k + 1.U64}>k</button>
+		<Tag state={t} name={label} />
+		{@render children()}
+	</Mid>
+</article>

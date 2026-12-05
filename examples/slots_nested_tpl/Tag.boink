@@ -1,0 +1,8 @@
+<script lang="roc" component>
+# A plain component in P's content: a use in content is folded by its own fold.
+Model : { on : Bool }
+
+Props : { name : Str }
+</script>
+
+<span class="tag" onclick={|_| on = !on}>{name}{#if on}<em>!</em>{/if}</span>

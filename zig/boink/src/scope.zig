@@ -612,8 +612,12 @@ fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []co
             }
             if (x.fallback) |f| try slotsIn(a, src, f, snips, true, out);
         },
-        // Content at a use of another component is not this template's slot render.
-        .element => |el| if (!isComponentTag(el.tag.text(src))) try slotsIn(a, src, el.kids, snips, false, out),
+        // Content at a use of another component: a render there forwards a slot of this
+        // template (C3). The top of the content is a list, not a block's root.
+        .element => |el| if (!isComponentTag(el.tag.text(src))) try slotsIn(a, src, el.kids, snips, false, out) else for (el.kids) |*k| switch (k.*) {
+            .snippet => |x| try slotsIn(a, src, x.body, snips, false, out),
+            else => try slotsIn(a, src, k[0..1], snips, false, out),
+        },
         .snippet => |x| try slotsIn(a, src, x.body, snips, true, out),
         .if_ => |x| {
             for (x.arms) |arm| try slotsIn(a, src, arm.body, snips, true, out);
@@ -900,7 +904,8 @@ test "componentSlots and checkSlots: slots by their renders; unknown, twice, arg
     const a = arena.allocator();
     const diagm = @import("diag.zig");
     // A snippet of its own (`row`) is not a slot; `children` is the root of an `{#if}` body,
-    // `header` has a fallback, `item` an argument and is in an element (not a root).
+    // `header` has a fallback, `item` an argument and is in an element (not a root); `inner`
+    // is forwarded in the content of `Other` (C3), at its top (a list, not a root).
     const panel =
         \\<script lang="roc" component>
         \\Model : { open : Bool, xs : List(Str) }
@@ -908,19 +913,21 @@ test "componentSlots and checkSlots: slots by their renders; unknown, twice, arg
         \\<section>{#snippet row(x)}<b>{x}</b>{/snippet}<header>{#render header()}<b>T</b>{/render}</header>{#if open}{@render children()}{/if}{#each xs as x (x)}<li>{@render item(x)} {@render row(x)}</li>{/each}<Other>{@render inner()}</Other></section>
     ;
     const slots = (try componentSlots(a, panel)).?;
-    try std.testing.expectEqual(@as(usize, 3), slots.len);
+    try std.testing.expectEqual(@as(usize, 4), slots.len);
     try std.testing.expectEqualStrings("header", slots[0].name);
     try std.testing.expect(slots[0].fallback and !slots[0].root and slots[0].params == 0);
     try std.testing.expectEqualStrings("children", slots[1].name);
     try std.testing.expect(slots[1].root and !slots[1].fallback);
     try std.testing.expectEqualStrings("item", slots[2].name);
     try std.testing.expect(!slots[2].root and slots[2].params == 1);
+    try std.testing.expectEqualStrings("inner", slots[3].name);
+    try std.testing.expect(!slots[3].root);
     try std.testing.expect(try componentSlots(a, "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>\n") == null);
     const Case = struct { use: []const u8, want: []const u8 };
     const cases = [_]Case{
         .{ .use = "<Panel state={p}><p>a</p></Panel>", .want = "" },
         .{ .use = "<Panel state={p}>{#snippet header()}<i>h</i>{/snippet}{#snippet item(x)}<i>{x}</i>{/snippet}</Panel>", .want = "" },
-        .{ .use = "<Panel state={p}>{#snippet footer()}<i>f</i>{/snippet}</Panel>", .want = "`Panel` has no slot `footer` (Panel.boink): the slots of `Panel` are `header`, `children`, `item`." },
+        .{ .use = "<Panel state={p}>{#snippet footer()}<i>f</i>{/snippet}</Panel>", .want = "`Panel` has no slot `footer` (Panel.boink): the slots of `Panel` are `header`, `children`, `item`, `inner`." },
         .{ .use = "<Panel state={p}>{#snippet header()}<i>a</i>{/snippet}{#snippet header()}<i>b</i>{/snippet}</Panel>", .want = "`header` is given twice to `Panel`: a second `{#snippet header}` at this use. Keep one." },
         .{ .use = "<Panel state={p}><p>a</p>{#snippet children()}<p>b</p>{/snippet}</Panel>", .want = "`children` is given twice to `Panel`: as the content of this use and as a `{#snippet children()}` at this use. Keep one." },
         .{ .use = "<Panel state={p}>{#snippet item()}<i>i</i>{/snippet}</Panel>", .want = "The slot `item` of `Panel` gives 1 argument(s) (Panel.boink), and this snippet takes 0." },

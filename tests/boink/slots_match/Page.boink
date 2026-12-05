@@ -1,0 +1,8 @@
+<script lang="roc">
+import Panel
+Model : { n : U64, p : Panel.Model }
+</script>
+
+<main>
+	<Panel state={p}><button class="inc" onclick={|_| n = n + 1}>{n}</button></Panel>
+</main>

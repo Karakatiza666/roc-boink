@@ -1,0 +1,26 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../platforms/web/main.roc",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Page
+
+# Content in component parents (JF7): P gives Mid content and forwards the app's; Mid gives
+# Card content and forwards P's. Each content keeps the names of its owner: a write calls
+# only the holes that read it, as if the content were written next to the use. Run with
+# tests/e2e/slots_nested_tpl_test.roc.
+Model : Page.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Page.init!(flags, ctx)
+
+view : View(Model)
+view = Page.view
+
+# The op list for the ops platform flavors (scripts/roc-build-app.sh).
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Page.ops

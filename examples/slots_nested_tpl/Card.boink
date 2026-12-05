@@ -1,0 +1,16 @@
+<script lang="roc" component>
+# The inner card: its `children` slot is in a switch branch, which the host compiles at run
+# time from its context.
+Model : { open : Bool }
+
+Props : { title : Str }
+</script>
+
+<section class="card">
+	<h2 onclick={|_| open = !open}>{title}</h2>
+	{#if open}
+		<div class="body"><hr />{@render children()}</div>
+	{:else}
+		<i class="shut">shut</i>
+	{/if}
+</section>
