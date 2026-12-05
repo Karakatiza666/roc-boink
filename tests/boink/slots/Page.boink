@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+import Card
+
+Model : { a : Card.Model, b : Card.Model, n : U64, name : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { a: { open: Bool.True }, b: { open: Bool.True }, n: 0, name: "N" }
+</script>
+
+<main>
+	<Card state={a} title="A">
+		{#snippet header()}<i class="h">{name}</i>{/snippet}
+		<div class="kid"><button class="inc" onclick={|_| n = n + 1}>+</button> {n}</div>
+		{#snippet extra()}<li class="x1">{name}</li><li class="x2">x2</li>{/snippet}
+	</Card>
+	<Card state={b} title="B" />
+	<button class="name" onclick={|_| name = "${name}!"}>name</button>
+</main>

@@ -1,0 +1,26 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../platforms/web/main.roc",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Slots
+
+# Component children (JF7): Slots.boink gives content to the component Card.boink, in its
+# `{#if}` and in a slot with a fallback; the second use gives none. The content's holes and
+# handlers are those of the app: a write calls only the holes that read it. Run with
+# tests/e2e/slots_tpl_test.roc.
+Model : Slots.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Slots.init!(flags, ctx)
+
+view : View(Model)
+view = Slots.view
+
+# The op list for the ops platform flavors (scripts/roc-build-app.sh).
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Slots.ops

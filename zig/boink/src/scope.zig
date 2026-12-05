@@ -505,9 +505,9 @@ pub fn componentProps(a: Allocator, src: []const u8) Allocator.Error!?[]const pa
 
 /// A slot of a component: a `{@render name(args)}` or `{#render name(args)}...{/render}` of
 /// its template whose `name` is not a snippet of the template. `params`: its number of
-/// arguments. `root`: one of its renders is the only node of a block body or of the
-/// template (a branch, an item, a part, the root), so the content a use gives must be one
-/// root there. `fallback`: a `{#render}` gives content when the use gives none. `at`: the
+/// arguments. `root`: one of its renders is in a block body or at the top of the
+/// template, not a child of an element (a branch, an item, a part, the root), so the
+/// content a use gives must be one root there. `fallback`: a `{#render}` gives content when the use gives none. `at`: the
 /// first render.
 pub const Slot = struct { name: []const u8, params: u32, root: bool, fallback: bool, at: u32 };
 
@@ -594,16 +594,15 @@ pub fn rootsOf(src: []const u8, nodes: []const parse.Node, out: *std.ArrayList(*
 }
 
 fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []const []const u8, body: bool, out: *std.ArrayList(Slot)) Allocator.Error!void {
-    var roots: std.ArrayList(*const parse.Node) = .empty;
-    try rootsOf(src, nodes, &roots, a);
-    const alone = body and roots.items.len == 1;
     for (nodes) |*n| switch (n.*) {
         .render => |x| {
             const c = callOf(src, x.e) orelse continue;
             for (snips) |sn| {
                 if (std.mem.eql(u8, sn, c.name)) break;
             } else {
-                const root = alone and roots.items[0] == n;
+                // Not a child of an element: the root of a block (the generator lowers each
+                // node of a block body alone, so an `{#if}` without `{:else}` shows each root by itself).
+                const root = body;
                 for (out.items) |*sl| {
                     if (!std.mem.eql(u8, sl.name, c.name)) continue;
                     sl.root = sl.root or root;
@@ -611,7 +610,7 @@ fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []co
                     break;
                 } else try out.append(a, .{ .name = c.name, .params = c.args, .root = root, .fallback = x.fallback != null, .at = x.open });
             }
-            if (x.fallback) |f| try slotsIn(a, src, f, snips, false, out);
+            if (x.fallback) |f| try slotsIn(a, src, f, snips, true, out);
         },
         // Content at a use of another component is not this template's slot render.
         .element => |el| if (!isComponentTag(el.tag.text(src))) try slotsIn(a, src, el.kids, snips, false, out),

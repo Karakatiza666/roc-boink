@@ -1,0 +1,13 @@
+<script lang="roc" component>
+# JF7: a component with three slots: `header` with a fallback, `children` at the root of an
+# `{#if}` (one root, an empty text when the use gives none), `extra` among the kids of `<ul>`.
+Model : { open : Bool }
+
+Props : { title : Str }
+</script>
+
+<section class="card">
+	<h2 onclick={|_| open = !open}>{#render header()}<b>{title}</b>{/render}</h2>
+	{#if open}{@render children()}{/if}
+	<ul>{@render extra()}<li class="last">last</li></ul>
+</section>
