@@ -2826,7 +2826,12 @@ pub const Gen = struct {
                 },
                 .raw => {},
                 // The fallback is the component's own content.
-                .slot => |sl| if (sl.fallback) |f| try g.analyse(f),
+                .slot => |sl| {
+                    // The content reads the parent's state, which no set of the each names:
+                    // the eaches around it watch all (`each_with`, JD1 5.2).
+                    try g.watchRead(null, r.open);
+                    if (sl.fallback) |f| try g.analyse(f);
+                },
             },
         };
     }
@@ -7073,7 +7078,6 @@ pub const Gen = struct {
                     try out.append(g.a, .{ .raw = .{ .buf = b, .labels = labels } });
                 },
                 .slot => |sl| {
-                    if (g.each_stack.items.len > 0) return g.fail(r.open, "SLOT", "The slot `{s}` is in an `{{#each}}`: a slot in an `{{#each}}` of a component is not built yet.", .{g.own_slots[sl.idx].name});
                     if (g.cur_part != null) return g.fail(r.open, "SLOT", "The slot `{s}` is in a part of an `{{#await}}`: a slot there is not built yet.", .{g.own_slots[sl.idx].name});
                     const root = parent == null and !top;
                     var fb: ?[]VNode = null;
