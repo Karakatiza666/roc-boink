@@ -8,7 +8,8 @@
 // spec with `(setup (bare))`, 6.11), the page comes without its stylesheets (6.5, 6.7). With `resub`, the page also gets the web host
 // line's hook, test-resub.js (6.7). With `template`, the hook of the web host line `template`,
 // test-template.js (TR1). With `ports`, the port hooks, test-ports.js (6.15). With
-// `hold`, the boot hold, test-hold.js (6.18). Every page gets check-repairs.js, the check
+// `hold`, the boot hold, test-hold.js (6.18). With `nojspi`, a browser without JSPI,
+// test-nojspi.js (RD1a). Every page gets check-repairs.js, the check
 // flavor's lines of hydration's repairs (JF3 M7). With
 // `quiet` (scripts/safari-spec.py: Safari's WebDriver has no init script), the count of what
 // can still reply to the app, tests/spec/quiet.js, as the page's very first script, before the
@@ -40,6 +41,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/check-repairs.js'], type: 'text/javascript' };
     case '/test-hold.js':
       return { files: ['platforms/web/www/test-hold.js'], type: 'text/javascript' };
+    case '/test-nojspi.js':
+      return { files: ['platforms/web/www/test-nojspi.js'], type: 'text/javascript' };
     case '/test-template.js':
       return { files: ['platforms/web/www/test-template.js'], type: 'text/javascript' };
     case '/test-quiet.js':
@@ -278,6 +281,10 @@ http
         // The boot hold (`hold`, a spec with `release-boot`, 6.18), before the page's scripts.
         if (route.type === 'text/html' && url.searchParams.has('hold')) {
           body = body.toString().replace('<script', '<script src="test-hold.js"></script>\n  <script');
+        }
+        // A browser without JSPI (`nojspi`, RD1a), before the page's scripts.
+        if (route.type === 'text/html' && url.searchParams.has('nojspi')) {
+          body = body.toString().replace('<script', '<script src="test-nojspi.js"></script>\n  <script');
         }
         // The count of pending replies (`quiet`), first of all: each replace above puts its
         // script before the page's first one, so this last one comes before the test clock,

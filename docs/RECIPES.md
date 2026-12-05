@@ -107,6 +107,7 @@ A trap (a Roc `crash`, an overflow, a stack overflow) outside a task ends the ap
 - `mount` takes `restarts` (default 3): the number of restarts in one page load. A trap in the first mount of a restart counts too, so a mount that always traps never loops. The trap after the last allowed restart ends the app: the runtime calls the `mount` option `onFatal(error)` once (default: `console.error`), leaves the page as it is, ignores later events and keeps no instance. With `restarts: 0` the first trap calls `onFatal`.
 - `app.restarts` is the count so far, and `app.fatal` is the error that ended the app (null while it runs). The check build prints `boink: restarted after a trap (N of M)` in the console at each restart (in check mode, `check: true`). The release build has no such text.
 - A trap inside a task ends that task only, as before. The instance goes on, with no restart.
+- In a browser without JSPI (`WebAssembly.Suspending`), an app with tasks does not start: `mount` rejects, `onFatal` (if given) gets the error once, there is no restart and the root is not cleared. An app without tasks needs no JSPI (docs/BOINK_SIGNALS.md 5.3).
 
 ```js
 window.app = await mount({ wasm: './app.wasm', root, restarts: 3, onFatal: (e) => showSorryPage(e) });

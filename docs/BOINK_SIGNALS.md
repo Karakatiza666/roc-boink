@@ -398,6 +398,13 @@ then finish_task(id) -> the reply with the model and env of that time -> refresh
 | Canary write after a trap | `hostlib/canary.zig:27` (`repair`) |
 | Runtime: `imports` (the `WebAssembly.Suspending` wait `js_wait`), `runTask`, `wait`, `app.onPortCall`, `app.waiting()`, `app.saved()`, `app.taskErrors` | `platforms/web/www/runtime.js:139`, `:773`, `:800`, `:1025`, `:1021` |
 
+Without JSPI (RD1a). The wasm of every app with tasks imports `js_wait`; the wasm of an app without tasks does not.
+
+| App | Without JSPI |
+|---|---|
+| With tasks (imports `js_wait`) | Does not start. `mount` rejects with `boink: this app uses tasks, which need JSPI (WebAssembly.Suspending); this browser does not have it`; `onFatal`, if the page gave one, gets that error once. Not a trap: no restart. No instance, no first view: the root stays as the page has it, so a server-rendered page stays readable |
+| No tasks | Starts, as with JSPI |
+
 Waits. All go through the one import `js_wait(kind, num, a, b, c, out)`: one hosted function, one import, one glue type.
 
 | `Await` method | Kind | Result | JS |
@@ -867,7 +874,7 @@ Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12
 | A static render of SVG writes an end tag for each element (`<circle></circle>`), never `/>` | Valid in SVG in HTML; the HTML void list applies to all namespaces, and no SVG or MathML tag is in it |
 | `switch` rows in a `table` get no `tbody` | The branch is a function of the key, so `el` cannot see its tag. The nesting check names it |
 | The nesting check parses in the context of the root element | Use the same root element on the server and in the browser |
-| JSPI: on by default in Chrome and Edge 137, Firefox 153 (2026-07-21) and Safari 27 (2026-09-14) | Run in Chromium only. Without `WebAssembly.Suspending` the runtime drops each task and `{#await}` with a console error, so their pending UI stays. An app without tasks needs no JSPI |
+| JSPI: on by default in Chrome and Edge 137, Firefox 153 (2026-07-21) and Safari 27 (2026-09-14) | Run in Chromium only. Without JSPI (`WebAssembly.Suspending`, `WebAssembly.promising`) an app with tasks (its wasm imports `js_wait`) does not start: `mount` rejects (5.3, RD1a). An app without tasks needs no JSPI |
 | Each wait of a task copies its stack depth out and back (5.3) | About 270 bytes for each level of the recursion of `tasks.roc`. A task that waits often with a deep stack pays for each wait |
 | A task that traps (stack overflow, crash) leaks what it allocated | `task_abort` gives the stack back and writes the canary again; the heap of the task is not freed |
 | The stack copy needs: no import calls back into wasm, and `run_task` has no frame | `waitEnd` traps when the stack pointer at the resume is not TOP, so a break shows as a trap, not as wrong data |

@@ -470,14 +470,15 @@ open! = |page, url, location| {
 }
 
 ## Wait for the mount (`open!`); a page whose boot the hold keeps (test-hold.js, `testHold.held`)
-## waits for the load only, until `release-boot` (BOINK_SPECS 6.18).
+## waits for the load only, until `release-boot` (BOINK_SPECS 6.18). A page whose `mount` ended in
+## `onFatal` (`testFatals`; RD1a: an app with tasks without JSPI) is opened too.
 mounted! = |page, location| {
 	replace = match location {
 		Ok(l) => "history.replaceState(null, '', ${js_str(l)}); "
 		Err(Keep) => ""
 	}
 	limit = mount_ms.to_str()
-	js = "(async () => { const q = window.testQuiet; if (!q) return 'the page has no quiet hook (tests/spec/quiet.js)'; const t0 = performance.now(); for (;;) { const loaded = document.readyState === 'complete'; if (loaded && (window.app?.stats || window.testHold?.held)) break; const left = Object.entries(q.pending()).filter(([, v]) => v > 0).map(([k, v]) => k + ' ' + v); if (!loaded) left.unshift('the document ' + document.readyState); if (left.length === 0) return 'the app did not mount: the page loaded, and nothing is pending'; if (performance.now() - t0 >= ${limit}) return 'the app did not mount in ' + (${limit} / 1000) + ' s; pending: ' + left.join(', '); await q.pause(10) } ${replace}return '' })()"
+	js = "(async () => { const q = window.testQuiet; if (!q) return 'the page has no quiet hook (tests/spec/quiet.js)'; const t0 = performance.now(); for (;;) { const loaded = document.readyState === 'complete'; if (loaded && (window.app?.stats || window.testHold?.held || window.testFatals?.length)) break; const left = Object.entries(q.pending()).filter(([, v]) => v > 0).map(([k, v]) => k + ' ' + v); if (!loaded) left.unshift('the document ' + document.readyState); if (left.length === 0) return 'the app did not mount: the page loaded, and nothing is pending'; if (performance.now() - t0 >= ${limit}) return 'the app did not mount in ' + (${limit} / 1000) + ' s; pending: ' + left.join(', '); await q.pause(10) } ${replace}return '' })()"
 	why = page.evaluate!(js).map_err(Str.inspect)?
 	if (why.is_empty()) Ok({}) else Err(why)
 }
@@ -909,6 +910,11 @@ step! = |page, st, s|
 		Host({ words: ["expect", "fatal", want], .. }) => {
 			got = page.evaluate!("(window.testFatals ?? ['no onFatal hook']).join(',')").map_err(Str.inspect)?
 			if (got == want) Ok(st) else Err("onFatal calls: ${Emit.quote(got)}")
+		}
+		# JSPI in the page (RD1a): `absent` in a page whose URL has `nojspi` (test-nojspi.js).
+		Host({ words: ["expect", "jspi", want], .. }) => {
+			got = page.evaluate!("typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function' ? 'present' : 'absent'").map_err(Str.inspect)?
+			if (got == want) Ok(st) else Err("JSPI is ${got}")
 		}
 		# The field lines of the Blitz harness (JF1). `type`: as the harness, a click unless the
 		# field has the focus (a click puts the caret where a user's does; a script focus puts

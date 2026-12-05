@@ -54,6 +54,7 @@
 // `js_wait`, a `WebAssembly.Suspending` function (JSPI), so the task stops in
 // place. Then `finish_task` applies its write. Many tasks can wait at the same
 // time: the host keeps the shadow stack of each waiting task (host.zig, "Tasks").
+// Without JSPI an app that imports `js_wait` does not start (RD1a).
 //
 // `Io` tasks (`Html.on_click_run`, `ctx.latest!`, task nodes; docs/gpu/DESIGN.md
 // 4.1, 5.1-5.3, phase 18) run the same way. Their `Io.call!` kind k is wait kind
@@ -290,7 +291,7 @@ function imports(module, wait, io) {
   for (const i of WebAssembly.Module.imports(module)) {
     if (i.module !== 'env' || i.kind !== 'function') continue;
     if (i.name === 'js_wait') {
-      // Without JSPI no task runs (`startTask`), so no task reaches the `() => 0`: keep it so.
+      // Without JSPI an app with this import does not start (`restartable`, RD1a): no call reaches the `() => 0`.
       env[i.name] = JSPI ? new WebAssembly.Suspending(wait) : () => 0;
     } else if (i.name === 'js_io') env[i.name] = io;
     else env[i.name] = () => {
@@ -327,6 +328,14 @@ function restartable(module, options) {
   const { restarts: limit = 3, onFatal = (e) => console.error('boink: the app stopped: a trap after the last restart', e) } = options;
   const RECORDS = { law: { checks: 0, fails: 0, first: null }, promises: [], taskErrors: [], taskFailures: [] };
   const app = { restarts: 0, fatal: null, ...RECORDS };
+  // RD1a: an app with tasks (it imports `js_wait`) needs JSPI. Without it the app does
+  // not start (the root stays as the page has it), `onFatal` (if the page gave one) gets the
+  // error once, and `mount` rejects with it; not a trap, so no restart and no `app`.
+  if (!JSPI && WebAssembly.Module.imports(module).some((i) => i.name === 'js_wait')) {
+    const e = new Error('boink: this app uses tasks, which need JSPI (WebAssembly.Suspending); this browser does not have it');
+    options.onFatal?.(e);
+    return Promise.reject(e);
+  }
   // The page's JS handlers of ports, given again to each instance.
   const ports = new Map();
   const calls = new Map();
@@ -1806,7 +1815,10 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
 
   // ---- direct-style tasks ----
 
-  const runTaskAsync = JSPI ? WebAssembly.promising(x.run_task) : null;
+  // Without JSPI an app that imports `js_wait` does not start (`restartable`, RD1a), so a task
+  // here cannot wait: it runs in place. No app reaches this today: every task links `js_wait`
+  // through `roc_wait`.
+  const runTaskAsync = JSPI ? WebAssembly.promising(x.run_task) : async (id) => x.run_task(id);
   // Tasks not finished yet, and the errors of failed tasks, for tests: `taskErrors` the
   // inspected errors, `taskFailures` "path: error" (R12).
   let pendingTasks = 0;
@@ -1855,14 +1867,6 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
 
   // Run task `t` now. Other tasks can wait at the same time.
   function startTask(t) {
-    if (!runTaskAsync) {
-      console.error('boink: a direct-style task needs JSPI (WebAssembly.Suspending)');
-      x.drop_reply(t.id);
-      ioTasks.delete(t.id);
-      t.status = 2;
-      t.done();
-      return;
-    }
     if (ioTasks.size > MAX_TASKS) {
       x.task_ctl(t.id, 1);
       console.error(`boink: more than ${MAX_TASKS} tasks: [${pathOf(t)}] canceled at once (R15)`);

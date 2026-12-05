@@ -40,6 +40,8 @@
 # hold (`release-boot`, `page-script`, `expect-repairs`, `expect-log`, the open of a held page),
 # and the hold put in runtime.js, killed by scripts/hold-check.sh (the release flavor is the same
 # bytes without the hold), which the specs' run checks on the tree.
+# A page without JSPI (RD1a, BOINK_SPECS 6.20; `?nojspi`, test-nojspi.js): three served runtime.js
+# mutants (no refusal, a refusal for every app, no onFatal), each killed by a nojspi spec.
 #
 # Usage: scripts/spec-web.sh <roc> <opt> <port> [--build | --no-mutant | --mutants [K/N] |
 #        --serve-dir DIR SPEC... | --apps SPEC...].
@@ -134,7 +136,7 @@ if [ $stripped = 1 ] && { [ -n "$serve" ] || [ $apps = 1 ]; }; then
 	echo "spec-web: SPEC_WEB_RUNTIME=stripped runs the two lists only (no --serve-dir or --apps)" >&2
 	exit 2
 fi
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/keys.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/raw_text_web.scm tests/spec/specs/template_reader.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/match.scm tests/spec/specs/slots.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/task_trap.scm tests/spec/specs/task_trap_window.scm tests/spec/specs/restart.scm tests/spec/specs/restart_view.scm tests/spec/specs/restart_limit.scm tests/spec/specs/restart_mount.scm tests/spec/specs/restart_late.scm tests/spec/specs/restart_task.scm tests/spec/specs/restart_none.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/parity/specs/*.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/keys.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/raw_text_web.scm tests/spec/specs/template_reader.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/match.scm tests/spec/specs/slots.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/task_trap.scm tests/spec/specs/task_trap_window.scm tests/spec/specs/restart.scm tests/spec/specs/restart_view.scm tests/spec/specs/restart_limit.scm tests/spec/specs/restart_mount.scm tests/spec/specs/restart_late.scm tests/spec/specs/restart_task.scm tests/spec/specs/restart_none.scm tests/spec/specs/nojspi_tasks.scm tests/spec/specs/nojspi_plain.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
@@ -1030,6 +1032,13 @@ EOF
 	served_mutant 'the restarts have no limit' tests/spec/specs/restart_limit.scm host platforms/web/www/runtime.js 'if (app.restarts >= limit) {' 'if (false) {'
 	served_mutant 'a trap in the mount of a restart is not counted' tests/spec/specs/restart_mount.scm until platforms/web/www/runtime.js '      app.restarts++;' '      if (life.up) app.restarts++; else if ((globalThis.spins = (globalThis.spins ?? 0) + 1) > 200) return;'
 	served_mutant 'a late reply reaches the ended instance' tests/spec/specs/restart_late.scm expect-law platforms/web/www/runtime.js '    if (life.dead) return false;' ''
+	# RD1a: an app with tasks does not start without JSPI (runtime.js `restartable`). No
+	# refusal: the tasks app starts and onFatal is never called (nojspi_tasks.scm). A refusal for
+	# every app: the counter does not start (nojspi_plain.scm). onFatal not called: the refused page
+	# never ends its open (nojspi_tasks.scm).
+	served_mutant 'no refusal without JSPI' tests/spec/specs/nojspi_tasks.scm host platforms/web/www/runtime.js "if (!JSPI && WebAssembly.Module.imports(module).some((i) => i.name === 'js_wait')) {" 'if (false) {'
+	served_mutant 'a refusal without JSPI for every app' tests/spec/specs/nojspi_plain.scm expect-text platforms/web/www/runtime.js "if (!JSPI && WebAssembly.Module.imports(module).some((i) => i.name === 'js_wait')) {" 'if (!JSPI) {'
+	served_mutant 'the refusal does not call onFatal' tests/spec/specs/nojspi_tasks.scm 'error:the app did not mount' platforms/web/www/runtime.js '    options.onFatal?.(e);' ''
 fi
 
 # --build: the apps of the list (the specs' apps, then those of the mutants' specs), the hydrate

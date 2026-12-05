@@ -183,7 +183,7 @@ State that many components use lives in the `shared` field of the model. A compo
 
 ### Tasks
 
-A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. `Html` has the same task handlers as `Dvui`, the DVUI platform's vocabulary, with the same types, so the code ports unchanged ([docs/dvui/CONCEPTS.md](docs/dvui/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](docs/gpu/DESIGN.md) 5.1 and 5.2 give the rules):
+A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. In a browser without JSPI, an app with tasks does not start (`mount` rejects); an app without tasks needs no JSPI. `Html` has the same task handlers as `Dvui`, the DVUI platform's vocabulary, with the same types, so the code ports unchanged ([docs/dvui/CONCEPTS.md](docs/dvui/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](docs/gpu/DESIGN.md) 5.1 and 5.2 give the rules):
 
 | Handler | Meaning |
 |---|---|

@@ -1,0 +1,8 @@
+test "RD1a: without JSPI an app without tasks starts and works"
+ok 1 host "expect" "jspi" "absent"
+ok 2 expect-text css "div" "+0-"
+ok 3 click role button "+"
+ok 4 expect-text css "div" "+1-"
+ok 5 host "expect" "fatal" ""
+ok 6 expect-law
+passed 6 of 6

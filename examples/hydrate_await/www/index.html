@@ -22,7 +22,7 @@
   <script type="module">
     import { mount } from './runtime.js';
 
-    window.app = await mount({ wasm: './app.wasm', root: document.getElementById('app'), flags: '', check: true, hydrate: true });
+    window.app = await mount({ wasm: './app.wasm', root: document.getElementById('app'), flags: '', check: true, hydrate: true, onFatal: window.testFatal });
     document.body.dataset.mounted = '';
   </script>
 </body>

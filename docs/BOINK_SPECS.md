@@ -553,6 +553,19 @@ The HTML parser reads the content of a raw text element (`style`, `script`, by t
 
 boink does not make a hole in a `style` or `script`: `{v}` there is static text (schema `raw_content`).
 
+### 6.20 Built (RD1a): a page without JSPI
+
+An app with tasks needs JSPI on the web; an app without tasks does not (docs/BOINK_SIGNALS.md 5.3, docs/BOINK_CONSOLIDATE.md RD1a).
+
+| Part | What it does |
+|---|---|
+| The hook | `platforms/web/www/test-nojspi.js`, which serve.mjs puts in a page, before its scripts, only when the page URL has `nojspi` (`(setup (page "/counter/?nojspi"))`). It deletes `WebAssembly.Suspending` and `WebAssembly.promising` before runtime.js is evaluated |
+| `(host expect jspi present\|absent)` | Whether the page has both JSPI functions |
+| The open | The wait for the mount (6.1) also ends at a page whose `mount` called `onFatal` (`testFatals`), so a refused app is opened and `(host expect fatal TEXT)` reads its error |
+| Specs | `tests/spec/specs/nojspi_tasks.scm` (`examples/tasks.roc`: the refusal, no view), `tests/spec/specs/nojspi_plain.scm` (the counter starts and works), `examples/hydrate_await/specs/nojspi_ssr.scm` (the refusal keeps the server's render); with JSPI, `examples/tasks/specs/tasks.scm` (spec-web-apps) |
+| Mutants | Served runtime.js mutants: no refusal, a refusal for every app, `onFatal` not called, each killed at the failing step of its spec (scripts/spec-web.sh lists them) |
+| Release | 0 B for the hook: runtime.js has no code for it, and `scripts/hold-check.sh` (run by `spec-web`) checks that the release flavor's files do not name `testNoJspi` |
+
 ## 7. Desktop and DVUI
 
 | Today | `.scm` |

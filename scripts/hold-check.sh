@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The boot hold of the web spec runner is test-only (docs/BOINK_SPECS.md 6.18, row JF3): the
-# release flavor pays 0 B for it. The hold is platforms/web/www/test-hold.js, which serve.mjs puts
+# release flavor pays 0 B for it. So does the hook that hides JSPI (platforms/web/www/test-nojspi.js,
+# `window.testNoJspi`, RD1a): its name is checked as the hold's are.
+# The hold is platforms/web/www/test-hold.js, which serve.mjs puts
 # in a page whose URL has `hold`; it sets `window.boinkHold` and `window.testHold`. This check
 # takes the files the release flavor is made of (runtime.js, and every source of the release
 # wasm: platforms/web, hostlib, packages/core, packages/html; not the test pages, serve.mjs or
@@ -31,13 +33,13 @@ fi
 bad=0
 for f in "${files[@]}"; do
 	[ -f "$f" ] || continue
-	if ! grep -av -e boinkHold -e testHold "$f" | cmp -s - "$f"; then
-		echo "hold-check: $f is not the same without the boot hold (it names boinkHold or testHold)" >&2
+	if ! grep -av -e boinkHold -e testHold -e testNoJspi "$f" | cmp -s - "$f"; then
+		echo "hold-check: $f is not the same without the boot hold (it names boinkHold, testHold or testNoJspi)" >&2
 		bad=1
 	fi
 done
 for w in "${wasm[@]}"; do
-	if grep -aq -e boinkHold -e testHold "$w"; then
+	if grep -aq -e boinkHold -e testHold -e testNoJspi "$w"; then
 		echo "hold-check: $w names the boot hold" >&2
 		bad=1
 	fi

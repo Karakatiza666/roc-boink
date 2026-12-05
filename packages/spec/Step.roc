@@ -977,7 +977,8 @@ Step := [
 	## (the field's selection in characters), so a parity spec has one line for both runners.
 	## The restarts after a trap (KT6): `expect restarts N` (`app.restarts`) and
 	## `expect fatal TEXT`, the calls of the page's `onFatal` so far, each `trap` (a wasm
-	## trap) or the error, joined by commas ("" for none).
+	## trap) or the error, joined by commas ("" for none). `expect jspi present|absent`: JSPI
+	## in the page (RD1a; a page URL with `nojspi` gets platforms/web/www/test-nojspi.js).
 	web_host : List(Str) -> Bool
 	web_host = |words|
 		match words {
@@ -985,6 +986,7 @@ Step := [
 			["template", _, _, _] => Bool.True
 			["expect", "running", n] | ["expect", "restarts", n] => U64.from_str(n).is_ok()
 			["expect", "fatal", _] => Bool.True
+			["expect", "jspi", w] => w == "present" or w == "absent"
 			["type", _, _] | ["clipboard", _] => Bool.True
 			["expect", "selection", _, a, z] => U64.from_str(a).is_ok() and U64.from_str(z).is_ok()
 			# The boot hold of a served page (BOINK_SPECS 6.18, JF3).

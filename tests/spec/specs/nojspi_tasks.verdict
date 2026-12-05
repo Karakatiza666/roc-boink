@@ -1,0 +1,6 @@
+test "RD1a: without JSPI an app with tasks that wait does not start"
+ok 1 host "expect" "jspi" "absent"
+ok 2 host "expect" "fatal" "Error: boink: this app uses tasks, which need JSPI (WebAssembly.Suspending); this browser does not have it"
+ok 3 expect-absent css "#inc"
+ok 4 expect-count css "*" 0
+passed 4 of 4
