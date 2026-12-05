@@ -548,6 +548,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     try Io.File.stdout().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stdout));
     try Io.File.stderr().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stderr));
     if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
+    try sayCrash(ctx, res.term);
     const code: u8 = switch (res.term) {
         .exited => |c| c,
         else => 1,
@@ -612,10 +613,24 @@ fn spawnInherit(ctx: *Ctx, argv: []const []const u8) !u8 {
         return 2;
     };
     const term = try child.wait(ctx.io);
+    try sayCrash(ctx, term);
     return switch (term) {
         .exited => |c| c,
         else => 1,
     };
+}
+
+/// One line when roc died by a signal, or exited 128 + N after its own crash handler (a
+/// SIGSEGV in roc exits 139): `boink dev` reads it (dev.zig `crash_prefix`).
+fn sayCrash(ctx: *Ctx, term: std.process.Child.Term) !void {
+    const sig: u32 = switch (term) {
+        .signal => |s| @backingInt(s),
+        .exited => |c| if (c > 128) c - 128 else return,
+        else => return,
+    };
+    var buf: [64]u8 = undefined;
+    const line = try std.fmt.bufPrint(&buf, "{s}{d}\n", .{ devm.crash_prefix, sig });
+    try Io.File.stderr().writeStreamingAll(ctx.io, line);
 }
 
 fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, kp: ?*KeepPlan) !?Stage {

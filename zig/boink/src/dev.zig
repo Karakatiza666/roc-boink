@@ -16,6 +16,8 @@
 //! | `fail`   | `{"type":"fail","text"}`                    | the report in `dev-error` (the overlay)            |
 //! | `specs`  | `{"type":"specs","build","seq","data"}`     | `dev-specs`: `specs <build> <seq>\n` + the data     |
 //!
+//! When roc crashes in a build (a signal, or exit 128 + N: boink build's `crash_prefix` line),
+//! `fail` holds the report of `boink check` on the app, then the crash line (`Dev.checkReport`).
 //! Web: dev.mjs (Node) serves `<app dir>/.boink/<app>/web/app.wasm`; a change in
 //! `<app dir>/www/` reloads the page with no build; the page keeps the model (D4d).
 //! Blitz (`--host=blitz`, also the default for an app on `platforms/blitz/`): the exe
@@ -403,9 +405,28 @@ const Dev = struct {
             d.readNokeep();
             return d.post(.{ .reload = .{ .build = d.good, .nokeep = d.nokeep() } });
         }
-        const text = if (std.mem.trim(u8, report, " \n\r\t").len > 0) report else "the build made no output";
+        var text = if (std.mem.trim(u8, report, " \n\r\t").len > 0) report else "the build made no output";
+        // roc crashed (main.zig `sayCrash`): the report of `boink check`, then the crash line.
+        if (std.mem.indexOf(u8, report, crash_prefix)) |at| text = try d.checkReport(a, report[at..]) orelse text;
         try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the {s} keeps the last good build\n", .{ text, d.builds, ms, if (d.host == .web) "page" else "app" });
         return d.post(.{ .fail = text });
+    }
+
+    /// `boink check` of the app with the build's check options, for a build that crashed roc:
+    /// its report, then `crash` (the crash line). Null when check crashed too or said nothing.
+    fn checkReport(d: *Dev, a: std.mem.Allocator, crash: []const u8) !?[]const u8 {
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(a, &.{ d.self, "check" });
+        try argv.appendSlice(a, try checkOptions(a, d.pass));
+        try argv.append(a, d.app);
+        const res = std.process.run(a, d.io, .{
+            .argv = argv.items,
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
+        }) catch return null;
+        const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
+        if (std.mem.trim(u8, report, " \n\r\t").len == 0 or std.mem.indexOf(u8, report, crash_prefix) != null) return null;
+        const line = crash[0 .. std.mem.indexOfScalar(u8, crash, '\n') orelse crash.len];
+        return try std.mem.concat(a, u8, &.{ std.mem.trimEnd(u8, report, "\n"), "\n", line, "\n" });
     }
 
     /// Why the last good build has no `keep`: `off <hash> <reason>` in `.boink/<app>.keep`
@@ -519,6 +540,29 @@ const Dev = struct {
         w.interface.flush() catch return error.DevServerGone;
     }
 };
+
+/// The start of boink build's line when roc crashed (main.zig `sayCrash`).
+pub const crash_prefix = "boink: roc crashed: signal ";
+
+/// The options of a dev build that `boink check` takes too: --roc=, the dependency
+/// replacements, and the cache and job flags (as main.zig `appendCheckOptions`).
+fn checkOptions(a: std.mem.Allocator, pass: []const []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var k: usize = 0;
+    while (k < pass.len) : (k += 1) {
+        const x = pass[k];
+        if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < pass.len) {
+            try out.appendSlice(a, pass[k .. k + 3]);
+            k += 2;
+        } else if (std.mem.startsWith(u8, x, "--roc=") or std.mem.eql(u8, x, "--no-cache") or
+            std.mem.startsWith(u8, x, "--jobs") or std.mem.startsWith(u8, x, "-j") or
+            std.mem.startsWith(u8, x, "--max-"))
+        {
+            try out.append(a, x);
+        }
+    }
+    return out.items;
+}
 
 const Ended = struct { signal: bool, code: u32 };
 
@@ -724,6 +768,16 @@ test "rootModule finds the module of the app's ops" {
 
 test "noColours drops the colour codes" {
     try std.testing.expectEqualStrings("── ✗ error x", noColours("\x1b[1;31m── ✗ error\x1b[0m x"));
+}
+
+test "checkOptions keeps what boink check takes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const got = try checkOptions(arena.allocator(), &.{ "--roc=r", "--opt=dev", "--target=wasm32", "--replace-dep", "a", "b", "--dev-keep", "--no-cache" });
+    try std.testing.expectEqual(@as(usize, 5), got.len);
+    try std.testing.expectEqualStrings("--roc=r", got[0]);
+    try std.testing.expectEqualStrings("b", got[3]);
+    try std.testing.expectEqualStrings("--no-cache", got[4]);
 }
 
 test "errorsIn reads roc's summary line" {

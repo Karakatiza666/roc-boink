@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# `boink dev` when roc dies by a signal (DW1): the overlay gets the report of `boink check`
+# and the crash line. A stand-in roc (fake_roc.sh) and dev server (../dev_keep/server.mjs);
+# one build per run (--max-seconds=1).
+# Usage: run.sh <boink> <roc> <work dir> (scripts/boink-test.sh runs it from the repo root).
+#
+# | Mode  | roc build      | roc check      | Want in the `fail` message             | roc calls   |
+# |-------|----------------|----------------|----------------------------------------|-------------|
+# | crash | SIGSEGV        | canned report  | the check report, then the crash line  | build check |
+# | handler | exit 139     | canned report  | the check report, then the crash line  | build check |
+# | both  | SIGSEGV        | SIGSEGV        | the crash line, no check report        | build check |
+# | error | exit 1, report | (not run)      | the build report                       | build       |
+set -u
+boink=$1 work=$3
+here=$(cd "$(dirname "$0")" && pwd)
+fail=0
+ok() { echo "PASS dev_crash: $1"; }
+bad() { echo "FAIL dev_crash: $1"; fail=1; }
+rm -rf "$work"
+for mode in crash handler both error; do
+	d=$work/$mode
+	mkdir -p "$d"
+	printf 'app [main] { pf: platform "x.roc" }\n\nmain = 1\n' >"$d/app.roc"
+	FAKE_ROC_LOG=$d/roc-calls.txt FAKE_ROC_MODE=$mode timeout 120 "$boink" dev --roc="$here/fake_roc.sh" \
+		--server="$here/../dev_keep/server.mjs" --max-seconds=1 "$d/app.roc" >"$d/dev.log" 2>&1
+	m=$(cat "$d/.boink/app/web/messages.txt" 2>/dev/null)
+	calls=$(tr '\n' ' ' <"$d/roc-calls.txt" 2>/dev/null)
+	case $mode in
+	crash | handler)
+		case $m in *'"type":"fail"'*'canned check error'*'boink: roc crashed: signal 11'*) ok "$mode: the check report, then the crash line" ;;
+		*) bad "$mode: the fail message: $m" ;; esac
+		[ "$calls" = "build check " ] && ok "$mode: roc build, then roc check" || bad "$mode: roc calls: $calls" ;;
+	both)
+		case $m in *'"type":"fail"'*'boink: roc crashed: signal 11'*) ok "both: the crash line" ;; *) bad "both: the fail message: $m" ;; esac
+		case $m in *canned*) bad "both: a check report" ;; esac
+		[ "$calls" = "build check " ] && ok "both: roc build, then roc check" || bad "both: roc calls: $calls" ;;
+	error)
+		case $m in *'"type":"fail"'*'plain build error'*) ok "error: the build report" ;; *) bad "error: the fail message: $m" ;; esac
+		case $m in *crashed*) bad "error: a crash line" ;; esac
+		[ "$calls" = "build " ] && ok "error: no roc check" || bad "error: roc calls: $calls" ;;
+	esac
+	[ $fail = 0 ] || cat "$d/dev.log"
+done
+exit $fail
