@@ -74,6 +74,7 @@ default).
 | 12 | Boxy panic "a completed function's type table depends on runtime inputs" (ReleaseSafe builds) | `--specialize=no`, nightly-2026-11-27 and later | Avoided the same way. [A repro on roc#13611](https://github.com/roc-lang/roc/issues/13611#issuecomment-7405585175) |
 | 13 | Boxy panic "an edge's 0 literal arguments do not cover its callee's 1 literal requirements" (ReleaseFast: SIGSEGV in `boxy_lowering`) | `--specialize=no`, nightly-2026-11-27 and later | Avoided the same way. [roc#13688](https://github.com/roc-lang/roc/issues/13688) |
 | 14 | `--opt=size` wasm keeps the host's unused Io and task code (about 50 % larger) | `--specialize=no`, nightly-2026-11-18 and later | Avoided the same way. [roc#13690](https://github.com/roc-lang/roc/issues/13690) |
+| 15 | SIGSEGV in `monotype` on a build with a syntax error (a race: not every run) | the web dev flavor (`--replace-dep platforms/web/dev.roc`), the build cache | 67e986d and f25da45. `boink dev` shows a crash in place of the error until DW1 (boink runs `roc check` after a roc killed by a signal). Not filed |
 
 **Nightlies after f25da45 (RN1 probe, 2026-12-04).** f25da45, the pin until RN1, builds every app of the repo.
 Besides bugs 6 and 8, it crashes on one more input: a top-level constant that reaches, through a function, a call with a
@@ -723,3 +724,26 @@ body, so the wasm keeps the hosted functions it reaches and their JS imports (`j
 
 **In this repo:** counter at `--opt=size`, plain flavor: 151,845 B on f25da45, 225,969 B on 67e986d
 with the default, 144,033 B with `--specialize=yes`. The repo passes the flag (`scripts/roc-env.sh`).
+
+## 15. SIGSEGV in `monotype`: a dev-flavor build of a template module with a syntax error
+
+**Upstream:** not filed.
+
+**Compilers:** `nightly-2026-11-30-67e986d` (SIGSEGV in 4 of 5 rounds of the repro) and
+`nightly-2026-11-15-f25da45` (3 of 5). The crash is a race: the other rounds report the errors.
+It needs the build cache: with `--no-cache` no run crashed. `--specialize=no` crashes too.
+
+**Shape:** boink's output for a template whose one hole has a syntax error (`{n +}` gives
+`(n +).to_str()` in the hole function), built with the web platform's dev flavor
+(`--replace-dep platforms/web/main.roc platforms/web/dev.roc`) at `--opt=dev`, as `boink dev`
+builds. roc dies with SIGSEGV in post-check `monotype` and prints no error report. `roc check` of
+the same file reports the syntax error.
+
+**In this repo:** found by `dev-web` on the RN1 tree: the check "a hole error shows the overlay at
+TodoMvc.boink" timed out, because the overlay held the crash and not the error. On f25da45 the
+full `dev-web` case passed. DW1 (`zig/boink/src/dev.zig`) runs `roc check` with the same flags
+when roc dies by a signal during a dev rebuild, and shows its report.
+
+**Repro:** `tests/dvui/compiler-repros/15-dev-flavor-parse-error-monotype/` (`run.sh ROC [rounds]
+[seconds]`; `main.roc` and `Tiny.roc`, 85 lines). Each round has its own fresh cache
+(`XDG_CACHE_HOME`): a copy with `n + 1` builds, then the broken one. Then `roc check`.
