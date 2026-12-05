@@ -493,15 +493,29 @@ Estimates for macOS (AppKit), from [docs/TEMPLATE_TARGETS.md](docs/TEMPLATE_TARG
 
 | Command | Result |
 |---|---|
-| `scripts/jfb.sh fetch` | The harness at the pinned commit, with its dependencies, in `.tmp/jfb/src`. It needs the network one time |
+| `scripts/jfb.sh fetch` | The harness at the pinned commit, with its dependencies, in `.tmp/jfb/src`, and its entries of the frameworks below. It needs the network one time |
+| `scripts/jfb.sh frameworks [NAME...]` | `npm ci` and `npm run build-prod` in the harness's entry of each `NAME` (default: `elm`, `leptos`, `solid`, `react-hooks`). Give one `NAME` to a call, so that each build is one capped job |
 | `scripts/jfb.sh build` | `dist/` of the entry |
 | `scripts/jfb.sh check` | The entry in the harness, in a headless browser: `isKeyed` of jfb (the HTML of a row, and keyed behavior for create, remove and swap), then the smoke run of jfb (each benchmark one time, no result files) |
 | `scripts/jfb.sh ci` | `fetch`, `build` and `check` with the headless shell of `tools/ms-playwright`. This is the ci step `jfb` |
 | `scripts/jfb.sh browser` | The Chromium that the harness pins, in `.tmp/jfb/browsers` (about 400 MB). `bench` uses it when it is there |
-| `scripts/jfb.sh bench ID...` | The benchmarks whose id contains an `ID`, for Boink and for `vanillajs` (the baseline of jfb). The result files stay in `.tmp/jfb/src/webdriver-ts/results` |
-| `scripts/jfb.sh table [--readme]` | The table of the result files, and `perf/runs/<date>-jfb-<commit>.tsv` with the conditions of the run. `--readme` also writes the table into this section |
+| `scripts/jfb.sh bench [--frameworks LIST] ID...` | The benchmarks whose id contains an `ID`, for each framework of the list. The result files stay in `.tmp/jfb/src/webdriver-ts/results` |
+| `scripts/jfb.sh table [--frameworks LIST] [--readme]` | The table of the result files, and `perf/runs/<date>-jfb-<commit>.tsv` with the conditions of the run. `--readme` also writes the table into this section |
 
-The harness server listens on a free port that `scripts/free-port.sh` finds (20000 to 29899), as the browser steps of `scripts/ci.sh` do. It does not use 8080, the default port of jfb. The browser is always headless and does not get `DISPLAY`, `WAYLAND_DISPLAY` or `DBUS_SESSION_BUS_ADDRESS`.
+`LIST` is names of `frameworks/keyed/` in the harness, with commas between them (`--frameworks boink,vanillajs`). The default list:
+
+| Name | Framework | Entry |
+|---|---|---|
+| `boink` | Boink | `perf/jfb/boink-keyed/` |
+| `vanillajs` | No framework: the baseline of jfb | The harness's own entry at the pinned commit, as each entry below |
+| `elm` | Elm | Built by `frameworks` |
+| `leptos` | Leptos | The harness has its built files; `build-prod` builds nothing |
+| `solid` | SolidJS | Built by `frameworks` |
+| `react-hooks` | React | Built by `frameworks` |
+
+The harness server listens on a free port that `scripts/free-port.sh` finds (20000 to 29899), as the browser steps of `scripts/ci.sh` do. It does not use 8080, the default port of jfb.
+
+No run opens a window. The harness does not start the browser itself: it starts a wrapper that `scripts/jfb.sh` writes (`.tmp/jfb/headless-chrome`). The wrapper puts `--headless=new` first in the browser's arguments and removes `DISPLAY`, `WAYLAND_DISPLAY`, `DBUS_SESSION_BUS_ADDRESS`, `XAUTHORITY` and `SSH_AUTH_SOCK` from its environment.
 
 | Benchmark ids | Group | Browser |
 |---|---|---|
@@ -515,8 +529,8 @@ A full Chrome makes a socket in `TMPDIR`, and the path of a socket has a maximum
 To record a run:
 
 1. Commit the tree. `bench` refuses a tree with changes, and `table` refuses result files of a different commit.
-2. Run `fetch`, `browser` and `build`, each in a capped job (`scripts/job.sh heavy -- scripts/jfb.sh build`).
-3. Run each group in a job that holds all the job slots, so that no other job of the machine runs at the same time: `scripts/job.sh --slots heavy=4,medium=2 --timeout 600 -- scripts/jfb.sh bench 01_`. Do this for each id from `01_` to `09_`, then for `21_ 22_ 25_`, then for `40_`. One CPU benchmark with two frameworks takes approximately 60 to 100 s.
+2. Run `fetch`, `browser`, `build` and `frameworks NAME` for each name, each in a capped job (`scripts/job.sh heavy -- scripts/jfb.sh build`).
+3. Run each group in a job that holds all the job slots, so that no other job of the machine runs at the same time: `scripts/job.sh --slots heavy=4,medium=2 --timeout 600 -- scripts/jfb.sh bench 01_`. Do this for each id from `01_` to `09_`, then for `21_ 22_ 25_`, then for `40_`. One CPU benchmark takes approximately 30 to 50 s for each framework. If a job comes near 600 s, divide the framework list (`--frameworks`) between two jobs: the result files of all jobs of one commit go into one table.
 4. Run `scripts/jfb.sh table --readme`, and commit `README.md` and the new file in `perf/runs/`.
 
 The table gives the median of the runs of the harness (15 for each CPU benchmark, 25 for the row selection). A smaller number is better. These runs are different from the official jfb runs: the browser is headless, and the startup group is not run. Compare the numbers of one table only with each other.

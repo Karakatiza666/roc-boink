@@ -139,7 +139,10 @@ TMPDIR is `.tmp/tmp`; npm's cache goes to `.tmp/npm` (`npm_config_cache`). A gro
 | `--chromeBinary /usr/bin/google-chrome` | The headless shell of `tools/ms-playwright` for the ci step; for a recorded run the Chromium that the harness pins (`scripts/jfb.sh browser`, into `.tmp/jfb/browsers`) | The headless shell has no `performance.measureUserAgentSpecificMemory`, so the memory group fails on it. The user's Chrome is not used |
 | CPU throttle 4x and 2x (6.1) | None | The pin has no throttle; it repeats the operation (`03_update10th1k_x16`, `08_create1k-after1k_x2`, `09_clear1k_x8`) |
 | Startup group | Not run | The Lighthouse runner of the pin takes the fixed port 9999 |
-| Entries `boink-l3-keyed`, RS's adapter | Not made | Out of the JB1 row; `JFB_FRAMEWORKS` takes more entries |
+| Entries `boink-l3-keyed`, RS's adapter | Not made | Out of the JB1 row |
+| Frameworks: boink, boink-l3, vanillajs | `--frameworks LIST` of `bench` and `table`; default boink, vanillajs, elm, leptos, solid, react-hooks, the last four from the harness's own entries (`scripts/jfb.sh frameworks`) | User decision 2026-12-05 |
+| - | The elm entry's `build-prod` calls `elm-tooling`, which its package.json does not have: `frameworks` installs `elm-tooling@1.15.1` into `.tmp/jfb/tools` | The entry is not changed |
+| Headless by the runner's `--headless` | Also a wrapper around the browser (`.tmp/jfb/headless-chrome`): `--headless=new` first, and no `DISPLAY`, `WAYLAND_DISPLAY`, `DBUS_SESSION_BUS_ADDRESS`, `XAUTHORITY`, `SSH_AUTH_SOCK` | No window, whatever the harness passes |
 | A dirty tree: `--allow-dirty` for `jfb` and `web` | `bench --allow-dirty`; `table` refuses result files of a commit that is not HEAD | The same rule |
 | - | A full Chrome needs a `TMPDIR` of 62 characters or less | Its `SingletonSocket` is under `TMPDIR`, and a socket path has 107 characters at most; `jfb.sh` stops with a message |
 

@@ -3,7 +3,7 @@
 // conditions (docs/BOINK_BENCHMARKS.md 3 and 4), and with --readme puts the table into
 // README.md between the `jfb-table` marks (the two marks alone, with no run recorded yet).
 //
-//   node scripts/jfb-table.mjs JFB_DIR PIN [--readme] -- keyed/NAME...
+//   node scripts/jfb-table.mjs JFB_DIR PIN [--readme] -- NAME...   (a name of frameworks/keyed/)
 //
 // A result file is webdriver-ts/results/NAME[-vVERSION]-keyed_BENCHMARK.json:
 // { framework, benchmark, type, values: { total|script|paint|DEFAULT: { median, ... } } }.
