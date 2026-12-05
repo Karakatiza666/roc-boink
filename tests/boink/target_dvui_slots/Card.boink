@@ -1,0 +1,15 @@
+<script lang="roc" component>
+# JF7 C5, the DVUI schema. A component with three slots: `header` with a fallback among the
+# kids of a row, `children` with a fallback at the root of an `{#if}` (one root), `extra`
+# before a kid of a column.
+Model : { open : Bool }
+
+Props : { title : Str }
+</script>
+
+<column class="card">
+	<button class="tog" onclick={|_| open = !open}>toggle</button>
+	<row class="head">{#render header()}<label class="fb">{title}</label>{/render}</row>
+	{#if open}{#render children()}<label class="none">none</label>{/render}{/if}
+	<column class="list">{@render extra()}<label class="last">last</label></column>
+</column>

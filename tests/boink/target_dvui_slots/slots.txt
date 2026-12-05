@@ -1,0 +1,82 @@
+# JF7 C5 scripted run (zig build dvui-tpl): component children in the view lowering. A slot
+# is a list of views (or a function of the arguments and the env depth) that the use gives
+# to the component's view. Content in an app starts with the label scope `/` and no write
+# base, and content in a component with the component's slot mark, so the names in content
+# mean what they mean where the content is written. The render law holds after every step.
+sim
+expect texts label.h "h:N"
+# The fallback of `header`: Card `b` (title "B") and the Card in Mid (title={name}).
+expect texts label.fb "B" "N"
+# The fallback of `children`, at the root of the `{#if}`: Card `b` only.
+expect count label.none 1
+expect texts label.x1 "x:N"
+expect count label.last 3
+expect texts label.kn "k:0"
+expect texts label.t "p0" "q0" "r0"
+expect law
+# A handler in app content writes the app's `n`, not a path of the Card's state: the 5
+# holes that read `n` (`#n`, the content's `k:{n}`, the 3 tag labels in the rows of Items).
+# With a wrong label scope or write base in the content, the write is a path of `a` and
+# these holes stay as they are.
+click button.kinc
+expect calls 5
+expect text #n "n:1"
+expect texts label.kn "k:1"
+expect texts label.t "p1" "q1" "r1"
+expect law
+# A write of the app's `name`: the content in two slots of Card `a`, the forwarded content
+# in Mid, and the Card in Mid, whose prop reads it (its fallback header and its `{#if}`,
+# which holds a slot and so reads the use).
+click #name
+expect calls 5
+expect texts label.h "h:N!"
+expect texts label.x1 "x:N!"
+expect texts label.az "z:N!"
+expect texts label.fb "B" "N!"
+expect law
+# A handler in content of a component parent writes Mid's `mv`: the slot mark gives the
+# content Mid's write base in Card's view. With the mark of another kind the write is a
+# path of the Card's state, and `m:{mv}` stays as it is.
+# 3 hole calls: `m:{mv}` and the 2 holes of the Card in Mid that read its use.
+click button.mi
+expect calls 3
+expect texts label.mm "m:1"
+expect law
+# Card `a` closes its `{#if}`: the content in it leaves, the content of `header` stays.
+click button.tog @0
+expect calls 1
+expect count column.kid 0
+expect texts label.h "h:N!"
+expect law
+# It opens: the content mounts with the app's values.
+click button.tog @0
+expect calls 2
+expect texts label.kn "k:1"
+expect law
+# Card `b`: the fallback of `children` leaves.
+click button.tog @1
+expect calls 2
+expect count label.none 0
+expect law
+# The Card in Mid: Mid's content and the content it forwards leave, and come back.
+click button.tog @2
+expect calls 2
+expect count label.az 0
+expect count label.mm 0
+expect law
+click button.tog @2
+expect calls 4
+expect texts label.mm "m:1"
+expect texts label.az "z:N!"
+expect law
+# A handler in content with an argument, in the second row: the app's `n` again.
+click button.up @1
+expect calls 5
+expect text #n "n:11"
+expect texts label.t "p11" "q11" "r11"
+expect law
+# A write of the list in Items: the content reads it through the argument.
+click button.ren
+expect calls 8
+expect texts label.nm "one'" "two'"
+expect law

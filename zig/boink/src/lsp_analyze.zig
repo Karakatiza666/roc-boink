@@ -1159,6 +1159,16 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
     var we = off;
     while (we < src.len and isWord(src[we])) we += 1;
     const word = src[ws..we];
+    // The name of a `{#snippet}` at a component use (JF7): the slot's render in the component.
+    if (word.len > 0) if (treeAt(a, src, req.good, off)) |t| {
+        for (try scopem.componentsUsed(a, t.src, t.file.nodes)) |use| for (use.el.kids) |k| {
+            if (k != .snippet or t.off < k.snippet.name.start or t.off > k.snippet.name.end) continue;
+            const sa = (try slotArg(&an, use.name, k.snippet.name.text(t.src), 0)) orelse return out.items;
+            const c = scopem.callOf(sa.mod.src, sa.render.e) orelse return out.items;
+            try out.append(a, locAt(sa.mod, sa.render.e.toks[0].start, c.name.len));
+            return out.items;
+        };
+    };
     switch (contextAt(req.schema, src, off)) {
         .tag_name => {
             var s = off;
@@ -1351,6 +1361,9 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
                     if (b.kind == .selected) try md.print(a, "```roc\n{s} : Bool\n```\nthis item's key is the selected one\n", .{word});
                     if (b.kind == .value) try md.print(a, "`{s}`: {s}, constant in its part\n", .{ word, b.detail });
                     if (b.kind == .payload) try md.appendSlice(a, try payloadHover(a, &scope, word, b));
+                    if (b.kind == .param) try md.appendSlice(a, try paramHover(a, io, &an, req, word, b));
+                } else if (try slotHover(a, &an, tree, x, word, src[we..])) |h| {
+                    try md.appendSlice(a, h);
                 } else for (an.self.names) |n| if (std.mem.eql(u8, n.text(an.self.src), word)) {
                     const ann = annotation(an.self.src, n);
                     if (ann.len > 0) try md.print(a, "```roc\n{s}\n```\n", .{ann});
@@ -1381,6 +1394,67 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     }
     if (md.items.len == 0) return null;
     return .{ .contents = .{ .value = md.items }, .range = range };
+}
+
+/// Where the component `comp` renders its slot `slot`, and the argument `k` it gives.
+const SlotArg = struct { mod: *Module, render: parse.Render, arg: ?parse.Span };
+
+fn slotArg(an: *Analyzer, comp: []const u8, slot: []const u8, k: u32) Allocator.Error!?SlotArg {
+    const m = an.module(comp) orelse return null;
+    if (!m.boink) return null;
+    const file = parseTree(an.a, m.src) orelse return null;
+    var rf: scopem.RenderFind = .{ .name = slot };
+    try scopem.slotRender(an.a, m.src, file.nodes, &rf);
+    const r = rf.found orelse return null;
+    return .{ .mod = m, .render = r, .arg = scopem.callArg(r.e, k) };
+}
+
+/// A snippet parameter. In the content of a slot (JF7) it is an argument that the
+/// component gives: the argument's source, and its type when the argument is a path whose
+/// type the hover in the component knows.
+fn paramHover(a: Allocator, io: Io, an: *Analyzer, req: Request, word: []const u8, b: scopem.Binding) Allocator.Error![]const u8 {
+    if (b.comp.len == 0) return std.fmt.allocPrint(a, "`{s}`: parameter {d} of `{{#snippet {s}}}`\n", .{ word, b.arg + 1, b.snippet });
+    var o: std.ArrayList(u8) = .empty;
+    const sa = try slotArg(an, b.comp, b.snippet, b.arg);
+    const arg = if (sa) |s| if (s.arg) |sp| sp.text(s.mod.src) else null else null;
+    if (arg) |text| {
+        const path = for (text) |c| {
+            if (!isWord(c) and c != '.') break false;
+        } else text.len > 0 and !std.ascii.isUpper(text[0]);
+        if (path) {
+            var sub = req;
+            sub.path = sa.?.mod.path;
+            sub.text = sa.?.mod.src;
+            sub.good = null;
+            sub.position = positionOf(sub.text, sa.?.arg.?.end - 1);
+            if (try hover(a, io, sub)) |h| {
+                const v = h.contents.value;
+                const head = "```roc\n";
+                if (std.mem.startsWith(u8, v, head)) if (std.mem.indexOf(u8, v, "\n```")) |end| if (std.mem.indexOf(u8, v[0..end], " : ")) |colon|
+                    try o.print(a, "```roc\n{s} : {s}\n```\n", .{ word, v[colon + 3 .. end] });
+            }
+        }
+    }
+    try o.print(a, "argument {d} of the slot `{s}` of `{s}`", .{ b.arg + 1, b.snippet, b.comp });
+    if (arg) |text| try o.print(a, ": `{s}` of `{s}` in {s}.boink", .{ text, std.mem.trim(u8, sa.?.render.e.span.text(sa.?.mod.src), " \t\r\n"), b.comp });
+    try o.append(a, '\n');
+    return o.items;
+}
+
+/// The name of a slot in its render (`{@render row(it)}` in a component, not a snippet of
+/// the template): how a use gives its content.
+fn slotHover(a: Allocator, an: *Analyzer, tree: ?Tree, x: anytype, word: []const u8, after: []const u8) Allocator.Error!?[]const u8 {
+    if (!an.self.component or x.owner != .block or !std.mem.eql(u8, x.word, "render") or !std.mem.startsWith(u8, after, "(")) return null;
+    const t = tree orelse return null;
+    var snips: std.ArrayList([]const u8) = .empty;
+    try scopem.snippetNames(a, t.src, t.file.nodes, &snips);
+    for (snips.items) |sn| if (std.mem.eql(u8, sn, word)) return null;
+    var rf: scopem.RenderFind = .{ .name = word };
+    try scopem.slotRender(a, t.src, t.file.nodes, &rf);
+    const r = rf.found orelse return null;
+    const n = (scopem.callOf(t.src, r.e) orelse return null).args;
+    const how = if (std.mem.eql(u8, word, scopem.default_slot) and n == 0) "the content between the tags of a use" else try std.fmt.allocPrint(a, "a `{{#snippet {s}(...)}}` at a use, with {d} parameter(s)", .{ word, n });
+    return try std.fmt.allocPrint(a, "`{s}`: a slot of this component: {s}\n", .{ word, how });
 }
 
 /// A `{:case}` payload: its type when it is a whole argument of the top-level tag and the
@@ -2114,4 +2188,70 @@ test "lsp_analyze: the hover of a `{:case}` payload (JF5): its type from the uni
         std.debug.print("hover lacks the pattern: {s}\n", .{o.contents.value});
         return error.TestUnexpectedResult;
     }
+}
+
+test "lsp_analyze: slots (JF7): the hover of a slot argument and of a slot's render, the definition of a slot" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const page = "<script lang=\"roc\">\nimport Items\nModel : { n : U64, it : Items.Model }\n</script>\n<main><Items state={it}>{#snippet row(item, i)}<b>{item}{n}{i}</b>{/snippet}</Items></main>\n{#snippet own(x)}<i>{x}</i>{/snippet}\n";
+    const items = "<script lang=\"roc\" component>\nRow : { id : U64, name : Str }\nModel : { items : List(Row) }\n</script>\n<ul>{#each items as it, k (it.id)}<li>{@render row(it, k + 1)}</li>{/each}{@render children()}</ul>\n";
+    const req: Request = .{ .op = "hover", .path = "/x/Page.boink", .text = page, .open = &.{.{ .path = "/x/Items.boink", .text = items }} };
+    const Case = struct { at: []const u8, want: []const u8 };
+    // An argument that is a path in the component has its type; the names around the use are in scope.
+    for ([_]Case{
+        .{ .at = "<b>{it", .want = "item : Row" },
+        .{ .at = "<b>{it", .want = "argument 1 of the slot `row` of `Items`: `it` of `row(it, k + 1)` in Items.boink" },
+        .{ .at = "{n}{", .want = "argument 2 of the slot `row` of `Items`: `k + 1` of" },
+        .{ .at = "{item}{", .want = "n : U64" },
+        .{ .at = "<i>{", .want = "`x`: parameter 1 of `{#snippet own}`" },
+    }) |c| {
+        var r = req;
+        r.position = pointAfter(page, c.at);
+        const h = (try hover(a, testing.io, r)) orelse {
+            std.debug.print("no hover after {s}\n", .{c.at});
+            return error.TestUnexpectedResult;
+        };
+        if (std.mem.indexOf(u8, h.contents.value, c.want) == null) {
+            std.debug.print("hover after {s} lacks {s}: {s}\n", .{ c.at, c.want, h.contents.value });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // An argument that is not a path has no type.
+    var r2 = req;
+    r2.position = pointAfter(page, "{n}{");
+    try testing.expect(std.mem.indexOf(u8, (try hover(a, testing.io, r2)).?.contents.value, "```roc") == null);
+    // In the component: the name of a slot in its render.
+    const creq: Request = .{ .op = "hover", .path = "/x/Items.boink", .text = items };
+    for ([_]Case{
+        .{ .at = "{@render ro", .want = "`row`: a slot of this component: a `{#snippet row(...)}` at a use, with 2 parameter(s)" },
+        .{ .at = "{@render chil", .want = "`children`: a slot of this component: the content between the tags of a use" },
+        .{ .at = "{@render row(i", .want = "it : Row" },
+    }) |c| {
+        var r = creq;
+        r.position = pointAfter(items, c.at);
+        const h = (try hover(a, testing.io, r)) orelse {
+            std.debug.print("no hover after {s}\n", .{c.at});
+            return error.TestUnexpectedResult;
+        };
+        if (std.mem.indexOf(u8, h.contents.value, c.want) == null) {
+            std.debug.print("hover after {s} lacks {s}: {s}\n", .{ c.at, c.want, h.contents.value });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // Definitions: the name of a slot's snippet at a use is the render in the component; a
+    // slot argument is the snippet's parameter.
+    var d = req;
+    d.op = "define";
+    d.position = pointAfter(page, "{#snippet ro");
+    const slot = try define(a, testing.io, d);
+    try testing.expectEqual(@as(usize, 1), slot.len);
+    try testing.expectEqualStrings("/x/Items.boink", slot[0].path);
+    try testing.expectEqual(@as(u32, 4), slot[0].range.start.line);
+    try testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, "<ul>{#each items as it, k (it.id)}<li>{@render row(", "row(").?)), slot[0].range.start.character);
+    d.position = pointAfter(page, "<b>{it");
+    const param = try define(a, testing.io, d);
+    try testing.expectEqual(@as(usize, 1), param.len);
+    try testing.expectEqualStrings("/x/Page.boink", param[0].path);
+    try testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, "<main><Items state={it}>{#snippet row(item", "item").?)), param[0].range.start.character);
 }

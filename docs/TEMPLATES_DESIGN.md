@@ -167,6 +167,7 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `{#key e as k}` | `k` is a constant for `e` in the block (a prelude line `k = e`); no fingerprint, since the block remounts when `e` changes | 2 (done) |
 | `{@const x = e}` | a prelude line in each later expression of the block | 1 |
 | `<Child state={p} label="x" />` | `Child.view(boink_scope_N, { label: boink_prop_N_label })`: a structural scope record (4.6) | 2 (done) |
+| `<Child state={p}>content</Child>`, `{#snippet name(a)}` in a use, `{@render name(x)}` and `{#render name(x)}fallback{/render}` in a component | component children (JF7, 4.6 "Children"): the content of a use is the slot `children`, a `{#snippet}` in a use is the slot of that name, and the component renders a slot where it stands. `Child.view(scope, props, { children: [...], name: ... })` in the view, and a slot record of op lists in the template ops | JF7 (done) |
 | `{#snippet name(a, b)}...{/snippet}`, `{@render name(x, y)}` | expanded in place: an argument that is a path is an alias (reads and writes go to the path), any other is a constant (4.6) | 2 (done) |
 | `{@render Mod.view}`, `{@render Mod.view at p}` | the L3 view as it is, or `Lift.focus(Lens.new(...), Mod.view)` on the root field path `p`. At the root of an app template, not in an item or a component | 2 (done) |
 | `onclick={\|_\| ctx.after!(...); flash = "x"}` (an effect statement, or `ctx`) at the root | `On(..., With(...))` through `boink_acts_with!`, `ctx` in scope | 2 (done) |
@@ -365,7 +366,42 @@ boink_view = |boink_sc, boink_props| View.el(...)
 | `step` | env entries above the component (the depth of the use site, plus the parent's `step`): an `{#each}` in the component reads `env.get(d + scope.step + depth)` |
 | `modes` | a mask on the write modes the component infers for itself (5.6): `7` at the root; `5` (no quiet bit) when the part holds a list an `{#each}` shows or a key reads (since boink 0.14.0 the only quiet bit is a `select`'s, mode 3); `1` in an item, where a handler of the parent would have mode 0 or 1 |
 
-The record is structural, so the component's functions have no type annotations; `roc check` of the use site types them. A component has no children and no `Ctx` handlers in version 2. Props are functions of `(boink_m, boink_env, boink_d)`, so a prop can read an item.
+The record is structural, so the component's functions have no type annotations; `roc check` of the use site types them. A component has no `Ctx` handlers in version 2. Props are functions of `(boink_m, boink_env, boink_d)`, so a prop can read an item.
+
+#### Children (JF7)
+
+A use of a component can give it content, and the component renders the content in its slots. Examples: `examples/slots_tpl`, `examples/slots_nested_tpl`, `examples/slots_args_tpl`; spec: `tests/spec/specs/slots.scm` on the web, Blitz, DVUI and macOS runners.
+
+| Topic | Rule |
+|---|---|
+| A slot | In a component, `{@render name(args)}` where `name` is not a snippet of the template, or `{#render name(args)}fallback{/render}`. The fallback shows when the use gives no content for the slot; `{@render}` shows nothing then |
+| Content | At a use, the markup between the tags that is not a `{#snippet}` is the slot `children`. A `{#snippet name(params)}` between the tags is the slot `name`. `children` with arguments is written `{#snippet children(x)}` |
+| Names in content | The scope of the template that writes the content: its fields, the items and constants around the use, and the parameters of the snippet. The fields and props of the component are not in scope (lexical, as a snippet). Handlers, masks and labels in content mean what they mean next to the use, also when the template that writes the content is a component |
+| Arguments | Each render of a slot gives the same number of arguments, and the snippet takes that number of parameters. An argument is read-only: a write, `bind:`, `select=` and `window=` through it are errors. Content can run an `{#each}` over a list in an argument |
+| The place of a slot | A child of an element (any number of roots), or the whole body of a block: a branch, a `{:case}`, an item, a `{:then}` part. There the content is one element or block, checked at the use |
+| Rendered zero, one or many times | Each render is its own blocks. A slot in the component's `{#each}`, or with arguments, or forwarded, is a function of the arguments and the depth of the each around it |
+| In the component's `{#each}` | The each around a slot render refreshes all its items on each write that reaches it |
+| Forwarding | `{@render children()}` in the content of another use gives this component's slot to that component. It is ordinary content of that use |
+| Component uses in content | Allowed, with content of their own. A component cannot use itself (a module cycle) |
+| Read sets | A hole in content reads what it reads next to the use. A hole that reads a slot argument reads the state path of the use and the paths that the props of the use read. A node of the component that holds a slot render reads the use |
+| Name resolution of `{@render name()}` | A snippet of the template, then a slot (in a component), then a plain Roc view (not in a component) |
+
+| Error (`SLOT`) | Where |
+|---|---|
+| The component has no slot of that name (a `{#snippet}`, or content with no `{@render children()}` in the component). The message lists the slots of the component | at the use |
+| A slot is given two times (two snippets of one name, or content and `{#snippet children()}`) | at the use |
+| The snippet's number of parameters is not the slot's number of arguments; content between the tags for a `children` slot that takes arguments | at the use |
+| More than one root for a slot that is the whole body of a block | at the second root |
+| A write of a slot argument or of a part of one; `select=` or `window=` on an `{#each}` over a slot argument | in content |
+| Two renders of one slot with different numbers of arguments; a slot render that is not a call (`{@render name}`); a slot in a part of an `{#await}` | in the component |
+
+| Target | How a slot is built | Test |
+|---|---|---|
+| html (web, Blitz) | The template ops: the slot record holds the op list of each content, and the component splices it where the slot stands (local op codes 102, 103 and 104, resolved before the host sees the list). Each content root starts with marks that restore the label scope and the write base of the template that writes it | goldens `tests/boink/slots*`, `tests/e2e/slots_tpl_test.roc`, `slots_nested_tpl_test.roc`, `slots_args_tpl_test.roc` |
+| DVUI | The view: a slot is a list of views, or a function of the arguments and the each depth that gives one. Each content root is in `Keyed` marks: the label scope `/` and no write base in an app, the slot mark of the module in a component | golden `tests/boink/target_dvui_slots`, script `slots.txt` (`zig build dvui-tpl`) |
+| macOS | The template ops, as html, and the view for the test host | golden `tests/boink/target_macos_slots` |
+
+Tools: `boink explain` checks the scope of each hole in content against the rules of the language server. The language server gives, on hover of a slot argument, the argument in the component and its type when the argument is a path; on hover of a slot's name in its render, how a use gives the slot; and the definition of the name of a `{#snippet}` at a use is the render in the component.
 
 A snippet is expanded where it is rendered, in both passes, so each use has its own holes and its own analysis: an argument that is a path (`{@render field("Flash", flash)}`) is an alias, and `value = e` in a handler `{|e| value = e}` of the snippet writes `flash`; any other argument is a constant. A snippet cannot render itself. A snippet body sees only its parameters and the model (lexical scope), not the names at the render site. A name of the snippet and the same name at the render site are two names, also in one hole (SN1): `{@render inner(sq.a.concat("!"), card.sub)}` in a snippet with the parameter `sq` gives `inner(sp, sq)` the `sq` of the caller in `sp`. The generated code binds the names of a constant in a block of its own when one of them is another name (or none) where the constant is read. A parameter may have any name that does not start with `boink_`, and two parameters of a snippet have two names. In a handler `ctx` is the handler's `Ctx`, also in a snippet with a parameter `ctx` (which the handler cannot read or write).
 

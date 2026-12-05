@@ -1,0 +1,15 @@
+<script lang="roc" component>
+# JF7 C5, the web. A component with three slots: `header` with a fallback among the
+# kids of a row, `children` with a fallback at the root of an `{#if}` (one root), `extra`
+# before a kid of a column.
+Model : { open : Bool }
+
+Props : { title : Str }
+</script>
+
+<div class="card">
+	<button class="tog" onclick={|_| open = !open}>toggle</button>
+	<div class="head">{#render header()}<span class="fb">{title}</span>{/render}</div>
+	{#if open}{#render children()}<span class="none">none</span>{/render}{/if}
+	<div class="list">{@render extra()}<span class="last">last</span></div>
+</div>

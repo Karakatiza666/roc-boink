@@ -498,6 +498,15 @@ def check_define(srv):
     expect_def("define: a plain Roc view's module", srv.at("textDocument/definition", shop, *L("{@render Pla")), plain, 0)
     expect_def("define: a field of an item", srv.at("textDocument/definition", shop, *L("state={item.tal")), shop, lno("Item : {"))
     srv.close(shop)
+    # JF7: the name of a slot's snippet at a use is the slot's render in the component; a slot
+    # argument is the snippet's parameter.
+    page = os.path.join(ROOT, "tests/boink/slots_args/Page.boink")
+    items = os.path.join(ROOT, "tests/boink/slots_args/Items.boink")
+    text = srv.open(page)
+    itext = open(items, encoding="utf-8").read()
+    expect_def("define: a slot (its render in the component)", srv.at("textDocument/definition", page, *L("{#snippet ro")), items, itext[:itext.index("{@render row(")].count("\n"))
+    expect_def("define: a slot argument", srv.at("textDocument/definition", page, *L('<b class="nm">{ite')), page, lno("{#snippet row(item)"))
+    srv.close(page)
 
 
 def hover_text(r):
@@ -534,6 +543,18 @@ def check_hover(srv):
     text = srv.open(shop)
     expect_hover("hover: a component's label scope", srv.at("textDocument/hover", shop, *pos_of(text, "<Counter state={tot", -12)), ["**label scope of** `<Counter>` reads and writes `total`"])
     srv.close(shop)
+    # JF7: a slot argument (its type from the component, where the argument is a path), a
+    # name of the app in the content of a slot, and a slot's name in its render.
+    page = os.path.join(ROOT, "tests/boink/slots_args/Page.boink")
+    text = srv.open(page)
+    P = lambda needle: srv.at("textDocument/hover", page, *pos_of(text, needle))
+    expect_hover("hover: a slot argument", P('<b class="nm">{ite'), ["item : { id : U64, name : Str, tags : List(Str) }", "argument 1 of the slot `row` of `Items`: `it` of `row(it)` in Items.boink"])
+    expect_hover("hover: a field of the app in the content of a slot", P('<i class="t">{t}{'), ["n : U64"])
+    srv.close(page)
+    items = os.path.join(ROOT, "tests/boink/slots_args/Items.boink")
+    text = srv.open(items)
+    expect_hover("hover: a slot's name in its render", srv.at("textDocument/hover", items, *pos_of(text, "{@render ro")), ["`row`: a slot of this component: a `{#snippet row(...)}` at a use, with 1 parameter(s)"])
+    srv.close(items)
     # A windowed each (LW3): `window=` gives the schema's doc; the path, its type and the
     # window rows of `boink explain` (the scroll and pin handlers write only the path).
     rows = os.path.join(ROOT, "tests/boink/window/Rows.boink")

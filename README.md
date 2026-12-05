@@ -337,6 +337,55 @@ A match block shows one case for each tag of a tag union. In a `.boink` template
 
 The targets: html (web and Blitz), DVUI and macOS. Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 4.
 
+### Component children: slots
+
+A use of a component can give it content. The component shows the content in its slots. In the component, `{@render name()}` is the slot `name`, and `{#render name()}...{/render}` is a slot with a fallback. At the use, the markup between the tags is the slot `children`, and a `{#snippet name()}` between the tags is the slot `name`.
+
+`Card.boink` (a component):
+
+```
+<section class="card">
+	<h2>{#render header()}<b>{title}</b>{/render}</h2>
+	{#if open}{@render children()}{/if}
+</section>
+```
+
+A use of it:
+
+```
+<Card state={card} title="Tasks">
+	{#snippet header()}<i>{name}</i>{/snippet}
+	<div><button onclick={|_| n = n + 1}>+</button> {n}</div>
+</Card>
+```
+
+A slot can take arguments. The component gives them in the render, and the snippet at the use takes them as parameters:
+
+```
+<!-- Items.boink -->
+<ul>{#each items as it (it.id)}<li>{@render row(it)}</li>{/each}</ul>
+
+<!-- a use -->
+<Items state={list}>
+	{#snippet row(item)}<b>{item.name}</b> {n}{/snippet}
+</Items>
+```
+
+| Part | Rule |
+|---|---|
+| Names in content | Content uses the names of the template that writes it: its fields, its `{#each}` items and constants around the use, and the parameters of its snippet. The fields and props of the component are not in scope. A handler in content writes the fields of the template that writes it |
+| `children` | The markup between the tags of the use that is not a `{#snippet}`. With arguments, write it as `{#snippet children(x)}` |
+| A named slot | `{#snippet name(params)}...{/snippet}` between the tags. Each slot is given one time at most |
+| A fallback | `{#render name()}fallback{/render}` in the component shows the fallback when the use gives no content for `name`. `{@render name()}` shows nothing then |
+| Arguments | `{@render row(it)}` gives arguments, and `{#snippet row(item)}` takes them. Each render of a slot gives the same number of arguments. An argument is read-only in content. Content can run an `{#each}` over a list in an argument |
+| Where a slot can be | Among the children of an element, or as the whole body of a block (`{#if}`, `{:case}`, an `{#each}` item). As the whole body of a block the content must be one element or block. A component can render a slot more than one time, also in its `{#each}` |
+| Forwarding | `{@render children()}` in the content of another use gives the slot of this component to that component |
+| Component uses in content | Content can hold uses of components, with content of their own |
+| What a write calls | A hole in content reads what it reads next to the use. A hole that reads a slot argument reads the state of the use and what the props of the use read. In the component, an `{#each}` around a slot render refreshes all its items on each write that reaches it |
+| Errors (`SLOT`) | At a use: a `{#snippet}` or content for a slot that the component does not have, a slot given two times, a snippet whose number of parameters is not the number of arguments, and more than one root where the slot is the whole body of a block. In content: a write of a slot argument (also `bind:`), and `select=` or `window=` on an `{#each}` over a slot argument. In the component: a different number of arguments in two renders of one slot, a slot render that is not a call (`{@render name}`), and a slot in a part of an `{#await}` |
+
+The targets: html (web and Blitz), DVUI and macOS. In an editor, the language server gives the type and the source of a slot argument on hover (the component's argument, when it is a path), and goes from the name of a `{#snippet}` at a use to the render of the slot in the component. Examples: `examples/slots_tpl`, `examples/slots_nested_tpl` (forwarding and nested uses), `examples/slots_args_tpl` (arguments). Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 4.6.
+
 ## Precompiled hole tracking
 
 Precompiled hole tracking is the reactivity model of Boink. It replaces signals. A hole is a dynamic part of a template.

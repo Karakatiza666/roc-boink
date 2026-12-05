@@ -384,3 +384,59 @@ render block in an element, after a render tag
     (block_name))
   (end_tag
     (tag_name)))
+
+============================================================
+component children: snippets at a use, slot parameters, a forward
+============================================================
+
+<Items state={it} title="A">
+	{#snippet header()}<b>{name}</b>{/snippet}
+	{#snippet row(item, i)}<i>{item.name}</i>{@render children()}{/snippet}
+	<p>{n}</p>
+</Items>
+
+---
+
+(document
+  (start_tag
+    (component_name)
+    (attribute
+      name: (attribute_name)
+      value: (hole
+        expression: (expression)))
+    (attribute
+      name: (attribute_name)
+      value: (quoted_value
+        (attribute_text))))
+  (snippet_start
+    name: (identifier))
+  (start_tag
+    (tag_name))
+  (hole
+    expression: (expression))
+  (end_tag
+    (tag_name))
+  (block_end
+    name: (block_name))
+  (snippet_start
+    name: (identifier)
+    parameter: (identifier)
+    parameter: (identifier))
+  (start_tag
+    (tag_name))
+  (hole
+    expression: (expression))
+  (end_tag
+    (tag_name))
+  (render_tag
+    target: (expression))
+  (block_end
+    name: (block_name))
+  (start_tag
+    (tag_name))
+  (hole
+    expression: (expression))
+  (end_tag
+    (tag_name))
+  (end_tag
+    (component_name)))

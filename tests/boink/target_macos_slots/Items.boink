@@ -1,0 +1,11 @@
+<script lang="roc" component>
+# JF7 C5, the macOS schema. A slot with an argument, rendered in an each: `row` takes the item.
+Model : { items : List({ id : U64, name : Str, tags : List(Str) }) }
+</script>
+
+<vstack>
+	{#each items as it (it.id)}
+		<hstack>{@render row(it)}</hstack>
+	{/each}
+	<button onclick={|_| items = items.map(|x| { ..x, name: "${x.name}'" })}>ren</button>
+</vstack>

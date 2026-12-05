@@ -1,0 +1,19 @@
+Page.boink:12:18  hole  spacing  reads nothing
+Page.boink:13:23  handler  click, no list  writes n
+Page.boink:14:23  handler  click, no list  writes name
+Page.boink:15:11  hole  text  reads n
+Page.boink:16:2  scope  <Card>  labels a
+Page.boink:17:31  hole  text  reads name
+Page.boink:19:25  handler  click, no list  writes n
+Page.boink:20:13  hole  text  reads n
+Page.boink:22:30  hole  text  reads name
+Page.boink:24:2  scope  <Card>  labels b
+Page.boink:25:2  scope  <Mid>  labels name m
+Page.boink:25:39  hole  text  reads name
+Page.boink:26:2  scope  <Items>  labels it
+Page.boink:27:30  hole  text  reads it
+Page.boink:27:47  hole  {#each} outer reads: n, it  reads n it
+Page.boink:27:47  keys  {#each item.tags as t (t)}  reads it
+Page.boink:27:80  hole  text  reads it
+Page.boink:27:83  hole  text  reads n
+Page.boink:27:120  handler  click, no list  writes n

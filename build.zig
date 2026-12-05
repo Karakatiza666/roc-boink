@@ -1146,11 +1146,11 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// `roc build`), linked with the headless host and run on its script with `--boink-test`
 /// (a time limit of 60 s each). Then boink's DVUI target tests (DL1: tests/boink/target_dvui
 /// form, target_dvui_typed typed, target_dvui_labels labels; AW6.1b: target_dvui_await
-/// loads; AW9.3: target_dvui_await_item items; AW6.3d: target_dvui_await_comp comps; AW14: target_dvui_comp comp; JF5: target_dvui_match match): their app.roc imports the generated module that the test dir keeps (its run.sh
+/// loads; AW9.3: target_dvui_await_item items; AW6.3d: target_dvui_await_comp comps; AW14: target_dvui_comp comp; JF5: target_dvui_match match; JF7: target_dvui_slots slots): their app.roc imports the generated module that the test dir keeps (its run.sh
 /// checks it equals `boink gen`), so `roc build` builds them; each runs on its script the
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search, rows, swap, cards, index) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search, rows, swap, cards, index) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots) with roc, and run their scripts on the headless host");
     // The spec host (root `spec_steps`): `main.zig` with the spec driver and the engine's
     // reactivity counters, so each `expect calls` is checked against them too (RT1a).
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
@@ -1219,6 +1219,9 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "comp", .dir = "tests/boink/target_dvui_comp", .module = "Tally" },
         // JF5: `{#match}` as a view `Switch`: payload writes, an each over a payload.
         .{ .name = "match", .dir = "tests/boink/target_dvui_match", .module = "Lists" },
+        // JF7: component children in the view: slots with fallbacks, content in an app and in a
+        // component parent, a forward, a slot argument in an each.
+        .{ .name = "slots", .dir = "tests/boink/target_dvui_slots", .module = "Page" },
     };
     for (targets) |app| {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });

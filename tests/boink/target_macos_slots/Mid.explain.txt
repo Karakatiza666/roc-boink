@@ -1,0 +1,4 @@
+Mid.boink: a component: its holes read the paths of its state under the write base of each use (AW14b), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its state under the same base (AW14).
+Mid.boink:13:2  scope  <Card>  labels all (in a component; its place gives its labels where it is used)
+Mid.boink:15:13  hole  text  reads mv
+Mid.boink:16:25  handler  click, no list  writes mv

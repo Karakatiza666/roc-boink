@@ -1,0 +1,20 @@
+<script lang="roc" component>
+# JF7 C5, the DVUI schema. Content in a component parent: its names mean what they mean in Mid
+# (`mv` is its state, also for the handler in the content), and it forwards its own
+# children into Card.
+import Card
+
+Model : { mv : U64, c : Card.Model }
+
+Props : { title : Str }
+</script>
+
+<column class="mid">
+	<Card state={c} title={title}>
+		<column class="mc">
+			<label class="mm">m:{mv}</label>
+			<button class="mi" onclick={|_| mv = mv + 1.U64}>m</button>
+			{@render children()}
+		</column>
+	</Card>
+</column>

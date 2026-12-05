@@ -1,0 +1,11 @@
+<script lang="roc" component>
+# JF7 C5, the DVUI schema. A slot with an argument, rendered in an each: `row` takes the item.
+Model : { items : List({ id : U64, name : Str, tags : List(Str) }) }
+</script>
+
+<column class="items">
+	{#each items as it (it.id)}
+		<row class="row">{@render row(it)}</row>
+	{/each}
+	<button class="ren" onclick={|_| items = items.map(|x| { ..x, name: "${x.name}'" })}>ren</button>
+</column>

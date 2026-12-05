@@ -114,6 +114,7 @@ spec names_tpl names
 spec hidden_acts_macos hidden_acts
 spec hidden_tasks_macos hidden_tasks
 spec target_macos_match match
+spec target_macos_slots slots
 timings
 edit todos_tpl
 edit-mutant todos_tpl

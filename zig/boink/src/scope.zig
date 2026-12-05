@@ -51,7 +51,13 @@ pub const Binding = struct {
     /// whole argument of the top-level tag (`Loaded(t, n)`); the language server types it.
     match: ?*const parse.Match = null,
     tag: []const u8 = "",
+    /// For a payload, its argument of the tag; for a parameter, its position.
     arg: u32 = 0,
+    /// For a parameter: the name of its snippet, and for the content of a slot (a snippet
+    /// at a component use, JF7) the tag of the use; the language server reads the slot's
+    /// argument in the component.
+    snippet: []const u8 = "",
+    comp: []const u8 = "",
 };
 
 pub const At = struct {
@@ -140,7 +146,19 @@ const Walk = struct {
     fn descend(w: *Walk, n: *const parse.Node, end: u32) Allocator.Error!void {
         const off = w.off;
         switch (n.*) {
-            .element => |el| try w.walk(el.kids, end),
+            .element => |el| {
+                // A snippet at a component use is the content of a slot (JF7): it sees the
+                // names around the use and its parameters, the slot's arguments.
+                if (isComponentTag(el.tag.text(w.src))) for (el.kids, 0..) |*k, i| {
+                    if (k.* != .snippet or off < k.snippet.open) continue;
+                    const e: u32 = if (i + 1 < el.kids.len) nodeStart(el.kids[i + 1]) else end;
+                    if (off >= e and i + 1 < el.kids.len) continue;
+                    const x = k.snippet;
+                    for (x.params, 0..) |p, pi| try w.push(.{ .name = p.text(w.src), .kind = .param, .at = p.start, .detail = "slot argument", .arg = @intCast(pi), .snippet = x.name.text(w.src), .comp = el.tag.text(w.src) });
+                    return w.walk(x.body, e);
+                };
+                try w.walk(el.kids, end);
+            },
             .if_ => |x| {
                 var pick: ?[]const parse.Node = null;
                 for (x.arms) |arm| if (arm.body.len > 0 and nodeStart(arm.body[0]) <= off) {
@@ -201,7 +219,7 @@ const Walk = struct {
                 w.names.clearRetainingCapacity();
                 w.in_snippet = true;
                 w.in_select = false;
-                for (x.params) |p| try w.push(.{ .name = p.text(w.src), .kind = .param, .at = p.start, .detail = "snippet parameter" });
+                for (x.params, 0..) |p, pi| try w.push(.{ .name = p.text(w.src), .kind = .param, .at = p.start, .detail = "snippet parameter", .arg = @intCast(pi), .snippet = x.name.text(w.src) });
                 try w.walk(x.body, end);
             },
             else => {},
@@ -620,6 +638,44 @@ pub fn callOf(src: []const u8, e: parse.Expr) ?struct { name: []const u8, args: 
     return .{ .name = src[t[0].start..t[0].end], .args = args };
 }
 
+/// The source range of argument `k` of `name(args)` (`callOf`).
+pub fn callArg(e: parse.Expr, k: u32) ?parse.Span {
+    const t = e.toks;
+    if (t.len < 3) return null;
+    var n: u32 = 0;
+    var i: usize = 2;
+    while (i < t.len - 1) {
+        const end = lex.findTop(t[0 .. t.len - 1], i, .comma) orelse t.len - 1;
+        if (end > i) {
+            if (n == k) return .{ .start = t[i].start, .end = t[end - 1].end };
+            n += 1;
+        }
+        i = end + 1;
+    }
+    return null;
+}
+
+/// The first render of `name(...)` in `nodes`: where a component renders its slot `name`.
+pub const RenderFind = struct { name: []const u8, found: ?parse.Render = null };
+
+pub fn slotRender(a: Allocator, src: []const u8, nodes: []const parse.Node, out: *RenderFind) Allocator.Error!void {
+    for (nodes) |n| {
+        if (out.found != null) return;
+        switch (n) {
+            .render => |x| {
+                if (callOf(src, x.e)) |c| if (std.mem.eql(u8, c.name, out.name)) {
+                    out.found = x;
+                    return;
+                };
+                try forBodies(a, src, n, out, slotRender);
+            },
+            .element => |el| try slotRender(a, src, el.kids, out),
+            .snippet => |x| try slotRender(a, src, x.body, out),
+            else => try forBodies(a, src, n, out, slotRender),
+        }
+    }
+}
+
 /// The nodes of a body that count as its roots: not white space, snippets or constants.
 pub fn rootsOf(src: []const u8, nodes: []const parse.Node, out: *std.ArrayList(*const parse.Node), a: Allocator) Allocator.Error!void {
     for (nodes) |*n| switch (n.*) {
@@ -796,6 +852,42 @@ pub fn nodeStart(n: parse.Node) u32 {
         .await_ => |x| x.open,
         .match_ => |x| x.open,
     };
+}
+
+test "scopeAt: the content of a slot sees the names around the use and its arguments (JF7)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const diagm = @import("diag.zig");
+    const src = "<ul>{#each rows as r (r.id)}<Items state={r.it}>{#snippet row(item, i)}<b>{item}</b>{/snippet}<p>{r}</p></Items>{/each}</ul>\n{#snippet own(x)}<i>{x}</i>{/snippet}";
+    var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+    const file = try ps.parseFile();
+    const in_slot = try scopeAt(a, src, file.nodes, @intCast(std.mem.indexOf(u8, src, "{item}").? + 1));
+    try std.testing.expect(!in_slot.in_snippet);
+    try std.testing.expectEqual(@as(usize, 3), in_slot.names.len);
+    try std.testing.expect(find(in_slot, "r").?.kind == .item);
+    const i = find(in_slot, "i").?;
+    try std.testing.expect(i.kind == .param and i.arg == 1);
+    try std.testing.expectEqualStrings("row", i.snippet);
+    try std.testing.expectEqualStrings("Items", i.comp);
+    // The loose content of the use: the names around it only.
+    const loose = try scopeAt(a, src, file.nodes, @intCast(std.mem.indexOf(u8, src, "{r}").? + 1));
+    try std.testing.expectEqual(@as(usize, 1), loose.names.len);
+    // A snippet of the template: its parameters only.
+    const own = try scopeAt(a, src, file.nodes, @intCast(std.mem.indexOf(u8, src, "{x}").? + 1));
+    try std.testing.expect(own.in_snippet and own.names.len == 1 and own.names[0].comp.len == 0);
+    try std.testing.expectEqualStrings("own", own.names[0].snippet);
+    // The slot's render in a component, and its arguments.
+    const comp = "<ul>{#each items as it, n (it.id)}<li>{#render row(it, n + 1)}<b>none</b>{/render}</li>{/each}</ul>";
+    var d2: diagm.Diag = .{ .gpa = a, .file = "", .src = comp };
+    var ps2: parse.Parser = .{ .src = comp, .gpa = a, .diag = &d2 };
+    const cfile = try ps2.parseFile();
+    var rf: RenderFind = .{ .name = "row" };
+    try slotRender(a, comp, cfile.nodes, &rf);
+    try std.testing.expectEqualStrings("it", callArg(rf.found.?.e, 0).?.text(comp));
+    try std.testing.expectEqualStrings("n + 1", callArg(rf.found.?.e, 1).?.text(comp));
+    try std.testing.expect(callArg(rf.found.?.e, 2) == null);
 }
 
 test "scopeAt: an item and index in the body and the key, a const after itself, a key name, snippet parameters only" {

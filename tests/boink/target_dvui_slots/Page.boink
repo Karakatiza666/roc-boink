@@ -1,0 +1,31 @@
+<script lang="roc">
+# JF7 C5, the DVUI schema. Component children: Card `a` gets content for each slot, Card `b`
+# gets none (the fallbacks), Mid forwards its content into a Card with content of its own,
+# and Items gives its slot an argument in an each.
+import Card
+import Mid
+import Items
+
+Model : { a : Card.Model, b : Card.Model, m : Mid.Model, it : Items.Model, n : U64, name : Str }
+</script>
+
+<window title="slots">
+	<column gap="4">
+		<button id="inc" onclick={|_| n = n + 1}>inc</button>
+		<button id="name" onclick={|_| name = "${name}!"}>name</button>
+		<label id="n">n:{n}</label>
+		<Card state={a} title="A">
+			{#snippet header()}<label class="h">h:{name}</label>{/snippet}
+			<column class="kid">
+				<button class="kinc" onclick={|_| n = n + 1}>k</button>
+				<label class="kn">k:{n}</label>
+			</column>
+			{#snippet extra()}<label class="x1">x:{name}</label><label class="x2">x2</label>{/snippet}
+		</Card>
+		<Card state={b} title="B" />
+		<Mid state={m} title={name}><label class="az">z:{name}</label></Mid>
+		<Items state={it}>
+			{#snippet row(item)}<label class="nm">{item.name}</label>{#each item.tags as t (t)}<label class="t">{t}{n}</label>{/each}<button class="up" onclick={|_| n = n + 10}>up</button>{/snippet}
+		</Items>
+	</column>
+</window>
