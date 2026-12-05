@@ -1,0 +1,22 @@
+test "template reader: refs into a template, markup that the engine does not print"
+ok 1 expect-law
+ok 2 expect-text css "#after" "0"
+ok 3 click css "#inc"
+ok 4 expect-text css "#after" "1"
+ok 5 expect-law
+ok 6 host "template" "<p></p>" "0.3" "error: boink: template 1048576: ref 0 (path 0.3) names no node: the template's HTML makes 1 top nodes"
+ok 7 host "template" "<template><p><!----></p></template>" "0.0.0" "<template>[<p>\"@0\"</p>]</template>"
+ok 8 host "template" "<p>a</p><" "" "error: boink: template markup: no tag name at byte 8"
+ok 9 host "template" "<p><></p>" "" "error: boink: template markup: no tag name at byte 3"
+ok 10 host "template" "<p a=\"xy" "" "<p a=\"xy\"></p>"
+ok 11 host "template" "<p></p><!--ab" "" "<p></p><!--ab-->"
+ok 12 host "template" "<p a" "" "<p a=\"\"></p>"
+ok 13 host "template" "<p>x</p" "" "<p>\"x\"</p>"
+ok 14 host "template" "<style>a</style" "" "<style>\"a\"</style>"
+ok 15 host "template" "</p>x" "" "\"x\""
+ok 16 host "template" "<BR>x" "" "<br></br>\"x\""
+ok 17 host "template" "<IMG a=\"1\">" "" "<img a=\"1\"></img>"
+ok 18 host "template" "<STYLE>a<b</STYLE>" "" "<style>\"a<b\"</style>"
+ok 19 host "template" "<svg><style>a&lt;b</style></svg>" "" "<svg:svg><svg:style>\"a<b\"</svg:style></svg:svg>"
+ok 20 host "template" "<svg><script>a&lt;b</script></svg>" "" "<svg:svg><svg:script>\"a<b\"</svg:script></svg:svg>"
+passed 20 of 20

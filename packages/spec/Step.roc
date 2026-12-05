@@ -982,6 +982,7 @@ Step := [
 	web_host = |words|
 		match words {
 			["resub"] => Bool.True
+			["template", _, _, _] => Bool.True
 			["expect", "running", n] | ["expect", "restarts", n] => U64.from_str(n).is_ok()
 			["expect", "fatal", _] => Bool.True
 			["type", _, _] | ["clipboard", _] => Bool.True

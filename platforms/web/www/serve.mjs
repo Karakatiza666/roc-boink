@@ -6,7 +6,8 @@
 // `manual-time` (the web spec runner) also gets the test clock, test-clock.js, as the
 // page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it. With `bare` (a
 // spec with `(setup (bare))`, 6.11), the page comes without its stylesheets (6.5, 6.7). With `resub`, the page also gets the web host
-// line's hook, test-resub.js (6.7). With `ports`, the port hooks, test-ports.js (6.15). With
+// line's hook, test-resub.js (6.7). With `template`, the hook of the web host line `template`,
+// test-template.js (TR1). With `ports`, the port hooks, test-ports.js (6.15). With
 // `hold`, the boot hold, test-hold.js (6.18). Every page gets check-repairs.js, the check
 // flavor's lines of hydration's repairs (JF3 M7). With
 // `quiet` (scripts/safari-spec.py: Safari's WebDriver has no init script), the count of what
@@ -39,6 +40,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/check-repairs.js'], type: 'text/javascript' };
     case '/test-hold.js':
       return { files: ['platforms/web/www/test-hold.js'], type: 'text/javascript' };
+    case '/test-template.js':
+      return { files: ['platforms/web/www/test-template.js'], type: 'text/javascript' };
     case '/test-quiet.js':
       return { files: ['tests/spec/quiet.js'], type: 'text/javascript' };
     case '/app.wasm':
@@ -258,6 +261,10 @@ http
         // The `resub` hook (a web host line), before runtime.js instantiates the wasm.
         if (route.type === 'text/html' && url.searchParams.has('resub')) {
           body = body.toString().replace('<script', '<script src="test-resub.js"></script>\n  <script');
+        }
+        // The `template` hook (a web host line, TR1), before runtime.js instantiates the wasm.
+        if (route.type === 'text/html' && url.searchParams.has('template')) {
+          body = body.toString().replace('<script', '<script src="test-template.js"></script>\n  <script');
         }
         // The port hooks (`emit-port`, `answer-port`, `expect-port-sent`), before runtime.js mounts.
         if (route.type === 'text/html' && url.searchParams.has('ports')) {

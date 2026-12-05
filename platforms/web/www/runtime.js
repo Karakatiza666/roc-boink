@@ -147,7 +147,7 @@ const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"' };
 const unescape = (t) => (t.includes('&') ? t.replace(/&(amp|lt|gt|quot);/g, (_, e) => ENTITY[e]) : t);
 // A name ends where the printer ends it: other whitespace (U+00A0) can be in a name.
 const TAG = /<([^ >]+)/y;
-const ATTRIBUTE = / ([^ =>]+)(?:="([^"]*)")?/y;
+const ATTRIBUTE = / ([^ =>]+)(?:="([^"]*)"?)?/y;
 // The text of an event handler, or a `javascript:` URL in an attribute that runs it, also one that
 // an SVG animation writes in a link, is never written: the rule of `View.refuses`.
 const ANIMATION = /(^|:)(animate|set)$/i;
@@ -195,6 +195,9 @@ const [listenOn] = own(EventTarget, 'addEventListener');
 // Not `remove`: a comment and a text have one of their own.
 const removeNode = (n) => parentOf(n) && removeFrom(parentOf(n), n);
 const focusOn = (el) => (el instanceof HTMLElement ? focusHtml(el) : el.focus());
+// The children of a `template` are in its `.content` (as the HTML parser has them): the node
+// whose child nodes the reader, a ref path and the law read.
+const contentOf = (n) => (n instanceof HTMLTemplateElement ? n.content : n);
 
 // Elements whose children are HTML again, as the HTML parser has it:
 // HTML integration points of SVG, text integration points of MathML.
@@ -213,13 +216,20 @@ function childNs(parent) {
 // escapes, empty comments (anchors), and raw text in `style` and `script`. `ns`: the namespace of the top
 // elements, from the element the fragment goes in (an `svg` part of a parent
 // template is SVG). `all`: also what `refuses` names (the law reads the render as it is).
+// Other markup (TR1): the end of the input ends a value, a comment or a tag that it is in; an
+// end tag with no open element is nothing; a `<` with no tag name is an error.
 function build(html, ns = HTML_NS, all) {
   const frag = document.createDocumentFragment();
   const stack = [frag];
+  // Where `s` starts at `from` or after, else the end.
+  const at = (s, from) => {
+    const j = html.indexOf(s, from);
+    return j < 0 ? html.length : j;
+  };
   let i = 0;
   while (i < html.length) {
     const top = stack[stack.length - 1];
-    const into = top instanceof HTMLTemplateElement ? top.content : top;
+    const into = contentOf(top);
     if (top !== frag && nsOf(top) === HTML_NS && RAW_TEXT.has(nameOf(top))) {
       // Raw text (`style`, `script`): as it is up to the end tag in any case, no escapes (the host
       // and `View.render` write it so, as the HTML parser reads it).
@@ -227,7 +237,7 @@ function build(html, ns = HTML_NS, all) {
       const end = j < 0 ? html.length : i + j;
       if (end > i) appendTo(into, document.createTextNode(html.slice(i, end)));
       stack.pop();
-      i = j < 0 ? end : html.indexOf('>', end) + 1;
+      i = j < 0 ? end : at('>', end) + 1;
     } else if (html[i] !== '<') {
       const j = html.indexOf('<', i);
       const end = j < 0 ? html.length : j;
@@ -236,15 +246,16 @@ function build(html, ns = HTML_NS, all) {
       appendTo(into, document.createTextNode(top !== frag && nameOf(top) === 'textarea' ? t.replace(/\r\n?/g, '\n') : t));
       i = end;
     } else if (html.startsWith('<!--', i)) {
-      const end = html.indexOf('-->', i + 4);
+      const end = at('-->', i + 4);
       appendTo(into, document.createComment(html.slice(i + 4, end)));
       i = end + 3;
     } else if (html[i + 1] === '/') {
-      stack.pop();
-      i = html.indexOf('>', i) + 1;
+      if (top !== frag) stack.pop();
+      i = at('>', i) + 1;
     } else {
       TAG.lastIndex = i;
-      const tag = TAG.exec(html)[1];
+      const tag = TAG.exec(html)?.[1];
+      if (tag === undefined) throw new Error(`boink: template markup: no tag name at byte ${i}`);
       i = TAG.lastIndex;
       const tns = tag === 'svg' ? SVG_NS : tag === 'math' ? MATH_NS : top === frag ? ns : childNs(top);
       const el = tns === HTML_NS ? document.createElement(tag) : document.createElementNS(tns, tag);
@@ -258,7 +269,7 @@ function build(html, ns = HTML_NS, all) {
         if (a[1].startsWith('xlink:')) el.setAttributeNS(XLINK_NS, a[1], v);
         else el.setAttribute(a[1], v);
       }
-      i = html.indexOf('>', i) + 1;
+      i = at('>', i) + 1;
       // The HTML parser drops a line break right after a textarea's start tag (13.2.6.4.7).
       if (tns === HTML_NS && tag.toLowerCase() === 'textarea') i += html.startsWith('\r\n', i) ? 2 : /[\r\n]/.test(html[i]) ? 1 : 0;
       appendTo(into, el);
@@ -820,7 +831,8 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
           break;
         }
         case CLONE: {
-          const t = templates[w[i++]];
+          const id = w[i++];
+          const t = templates[id];
           const base = w[i++];
           const before = w[i++];
           if (mode === SCAN) scanned.clones.push({ t, base, before });
@@ -828,7 +840,8 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
           const frag = fragOf(t, childNs(before === NONE ? root : parentOf(nodes[before]))).cloneNode(true);
           for (let r = 0; r < t.refs.length; r++) {
             let n = frag;
-            for (const ix of t.refs[r]) n = childrenOf(n)[ix];
+            for (const ix of t.refs[r]) n = n && childrenOf(contentOf(n))[ix];
+            if (!n) throw new Error(`boink: template ${id}: ref ${r} (path ${t.refs[r].join('.')}) names no node: the template's HTML makes ${childrenOf(frag).length} top nodes`);
             nodes[base + r] = n;
           }
           if (t.anim) stamp(t, base);
@@ -2568,7 +2581,6 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const escAttr = (t) => esc(t).replace(/"/g, '&quot;');
 
-  const contentOf = (n) => (n instanceof HTMLTemplateElement ? n.content : n);
   // A canonical form: comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:`
 // before SVG and MathML tags; without leaving nodes, an animation's phase attributes, a details' open.
   function canon(node) {

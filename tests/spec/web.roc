@@ -228,7 +228,16 @@ run! = |page, base, source, k| {
 					resub = if (placed.any(|p| p.step == Host({ words: ["resub"], nth: Unique }))) "&resub" else ""
 					# The port steps need their hooks in the page (platforms/web/www/test-ports.js).
 					ports = if (placed.any(|p| Step.ported(p.step))) "&ports" else ""
-					hooks = "${resub}${ports}"
+					# The web host line `template` needs its hook in the page (platforms/web/www/test-template.js).
+					template = if (
+						placed.any(
+							|p| match p.step {
+								Host({ words: ["template", _, _, _], .. }) => Bool.True
+								_ => Bool.False
+							},
+						)
+					) "&template" else ""
+					hooks = "${resub}${template}${ports}"
 					("${base}/${name}/?manual-time${bare}${hooks}", Ok(location ?? "/"))
 				}
 				Err(why) => return error({ line: 1, column: 1 }, why)
@@ -886,6 +895,12 @@ step! = |page, st, s|
 		Host({ words: ["resub"], .. }) => {
 			got = page.evaluate!("window.testResub ? testResub.run(app) : 'the page has no resub hook (serve.mjs gives it to a page URL with resub)'").map_err(Str.inspect)?
 			if (got == "ok") Ok(st) else Err("resub: ${got}")
+		}
+		# The template reader (TR1): markup and ref paths through runtime.js `build` and the ref
+		# walk, by the page's hook (test-template.js); its dump of the clone, or `error: ...`.
+		Host({ words: ["template", markup, refs, want], .. }) => {
+			got = page.evaluate!("window.testTemplate ? testTemplate.run(app, ${js_str(markup)}, ${js_str(refs)}) : 'the page has no template hook (serve.mjs gives it to a page URL with template)'").map_err(Str.inspect)?
+			if (got == want) Ok(st) else Err("template: ${Emit.quote(got)}")
 		}
 		# The task layer's line of the Blitz and DVUI hosts: the tasks that run now.
 		Host({ words: ["expect", "running", n], .. }) => stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)
