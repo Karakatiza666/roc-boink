@@ -101,6 +101,26 @@
       tbodyExtra() {
         $('#tab tr').before($('#tab tr').cloneNode(true));
       },
+      // HT1: the template's content as the view gives it, and no child node of its own.
+      templateSame() {
+        const t = $('#tpl');
+        const got = [...t.content.childNodes].map((n) => n.nodeType === 1 ? `<${n.localName}>${n.textContent}` : n.data).join('|');
+        if (got !== '<b>static|tail' || t.childNodes.length) throw new Error(`template: ${got}, ${t.childNodes.length} child nodes`);
+      },
+      templateText() {
+        $('#tpl').content.lastChild.data = 'tale';
+      },
+      templateExtra() {
+        $('#tpl').content.append(make('<i>ext</i>'));
+      },
+      templateOtherTag() {
+        $('#tpl').content.firstChild.replaceWith(make('<u>static</u>'));
+      },
+      templateRebuilt() {
+        const div = document.createElement('div');
+        div.id = 'tpl';
+        $('#tpl').replaceWith(div);
+      },
     };
   </script>
   <script type="module">

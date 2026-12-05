@@ -18,7 +18,7 @@
     (expect-same-node (css "#name") "name")
     (expect-same-node (css "#count") "count")
     (only web (host expect-repairs 5))
-    (only web (host expect-log "boink: hydration repaired removed ext-badge at #app>0>24"))
+    (only web (host expect-log "boink: hydration repaired removed ext-badge at #app>0>25"))
     (only web (host expect-log "boink: hydration repaired removed ext-badge at #app>0"))
     (only web (host expect-log "boink: hydration repaired removed ext-badge at #app>0>0"))
     (only web (host expect-log "boink: hydration repaired removed ext-badge at #app>0>1"))

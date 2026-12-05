@@ -946,6 +946,13 @@ EOF
 	served_mutant 'J5: every radio delivered' $hr/hydr_dirty_radio.scm expect-text $rt "      if (f.type === 'radio' && !f.checked) continue;" ''
 	served_mutant 'J6: the repaired regions ignored' $hr/hydr_dirty_shifted.scm expect-text $rt '        if (regions.some((g) => g.repaired)) reset(f);' '        if (false) reset(f);'
 	served_mutant 'J7: the reverse order' $hr/hydr_dirty_two.scm expect-text $rt '    for (const { f, focused } of kept) {' '    for (const { f, focused } of kept.reverse()) {'
+	# HT1: a template's children are in its content: the adopted template's descent, the rebuilt
+	# template's children, and the content's place in a repair line (check-repairs.js).
+	served_mutant 'HT1: the adopted template walked as its child nodes' $hr/hydr_template.scm expect-hydrated $rt '      const into = contentOf(cur);' '      const into = cur;'
+	served_mutant 'HT1: the rebuilt template built as its child nodes' $hr/hydr_template_rebuilt.scm expect-count $rt 'contentOf(el), null, null, hy, true' 'el, null, null, hy, true'
+	# RD1c: a missing element is created when the server's element there is a later sibling's.
+	served_mutant 'RD1c: a missing element rebuilt from the next one' examples/hydrate/specs/hydrate_mangle.scm host $rt ' || later(tn, cur) ? null : cur;' ' ? null : cur;'
+	served_mutant 'HT1: no path through a template content' $hr/hydr_template_repair.scm host platforms/web/www/check-repairs.js 'c = kindOf.call(p) === 11 ? hostOf(p, root) : p;' 'c = p;'
 	# The boot hold put in runtime.js (the release flavor): scripts/hold-check.sh fails on it.
 	if [ $build = 0 ] && pick; then
 		mkdir -p "$work/hold-mutant"

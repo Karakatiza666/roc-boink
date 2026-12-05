@@ -1266,6 +1266,12 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
   const same = (n, tn) =>
     kindOf(n) === 1 && nameOf(n) === nameOf(tn) && nsOf(n) === nsOf(tn) && (nameOf(n) !== 'input' || n.type === tn.type) && (!hasAttr(tn, 'id') || getAttr(n, 'id') === getAttr(tn, 'id'));
 
+  // RD1c: server element `n` is a view sibling's after `tn` (M1).
+  function later(tn, n) {
+    while ((tn = nextOf(tn))) if (kindOf(tn) === 1 && same(n, tn)) return true;
+    return false;
+  }
+
   // Adopt the nodes of block `c` from `cur` on, in `parent`, up to `end` (null: the last);
   // `make`: create them before `cur`. Returns the node after the block.
   function adoptBlock(c, parent, cur, end, hy, make) {
@@ -1302,11 +1308,12 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
         }
       }
       if (make || cur === end || markerOf(cur) || !same(cur, tn)) {
-        // M3: a mismatched element is rebuilt, M4: a missing one created.
-        const old = make || cur === end || markerOf(cur) ? null : cur;
+        // M3: a mismatched element is rebuilt, M4: a missing one created (RD1c: `cur` is a later sibling's).
+        const old = make || cur === end || markerOf(cur) || later(tn, cur) ? null : cur;
         const el = create(cloneOf(tn, false), make ? 0 : old ? 1 : 2);
-        const cs = childrenOf(tn);
-        for (let k = 0; k < cs.length; k++) adoptNode(cs[k], [...path, k], base, t, el, null, null, hy, true);
+        // HT1: a template's children are in its content.
+        const cs = childrenOf(contentOf(tn));
+        for (let k = 0; k < cs.length; k++) adoptNode(cs[k], [...path, k], base, t, contentOf(el), null, null, hy, true);
         if (old) {
           cur = nextOf(old);
           removeNode(old);
@@ -1318,9 +1325,10 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
       if (hy.dirty.has(cur)) hy.controls.push([cur, [...hy.stack]]);
       const raw = nsOf(cur) === HTML_NS && TEXT_ONLY.has(nameOf(cur));
       hy.raw += raw;
-      let c = firstOf(cur);
-      const cs = childrenOf(tn);
-      for (let k = 0; k < cs.length; k++) c = adoptNode(cs[k], [...path, k], base, t, cur, c, null, hy, false);
+      const into = contentOf(cur);
+      let c = firstOf(into);
+      const cs = childrenOf(contentOf(tn));
+      for (let k = 0; k < cs.length; k++) c = adoptNode(cs[k], [...path, k], base, t, into, c, null, hy, false);
       hy.raw -= raw;
       // The rest goes (M2); a textarea's server text is its default value (SSR4).
       if (nameOf(cur) !== 'textarea') while (c) c = drop(hy, c);

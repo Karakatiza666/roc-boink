@@ -1,0 +1,13 @@
+test "hydration: a template's content is repaired"
+ok 1 mark-node css "#tpl" "tpl"
+ok 2 host "page-script" "templateOtherTag"
+ok 3 host "page-script" "templateExtra"
+ok 4 host "release-boot"
+ok 5 expect-same-node css "#tpl" "tpl"
+ok 6 host "expect-repairs" "2"
+ok 7 host "expect-log" "boink: hydration repaired rebuilt b at #app>0>24>0"
+ok 8 host "expect-log" "boink: hydration repaired removed i at #app>0>24>2"
+ok 9 expect-count css "#tpl > *" 0
+ok 10 host "page-script" "templateSame"
+ok 11 expect-law
+passed 11 of 11

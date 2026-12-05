@@ -107,5 +107,7 @@ view =
 			el("button", [attr("id", "add-empty"), on_click(|m| { ..m, empty: m.empty.append("e${m.empty.len().to_str()}") })], [text("add")]),
 			el("table", [attr("id", "tab")], [each(lens(|m| m.rows, |m, l| { ..m, rows: l }), |r| r.id, el("tr", [], [el("td", [], [text_of(|r| r.text)])]))]),
 			el("div", [attr("id", "forged"), attr_of("title", |m| m.marks.first() ?? "")], [each(lens(|m| m.marks, |m, l| { ..m, marks: l }), |t| t, el("span", [], [text_of(|t| t)]))]),
+			# HT1: a template's children are in its content; a hole only on the template (HE1).
+			el("template", [attr("id", "tpl"), attr_of("data-n", |m| m.count.to_str())], [el("b", [], [text("static")]), text("tail")]),
 		],
 	)

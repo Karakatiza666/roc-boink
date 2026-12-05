@@ -1,0 +1,16 @@
+test "hydration: a template and its content are adopted"
+ok 1 mark-node css "#tpl" "tpl"
+ok 2 host "page-script" "templateText"
+ok 3 host "release-boot"
+ok 4 expect-hydrated
+ok 5 host "expect-repairs" "0"
+ok 6 expect-same-node css "#tpl" "tpl"
+ok 7 expect-count css "#tpl > *" 0
+ok 8 host "page-script" "templateSame"
+ok 9 expect-law
+ok 10 expect-attr css "#tpl" "data-n" "0"
+ok 11 click css "#inc"
+ok 12 expect-attr css "#tpl" "data-n" "1"
+ok 13 host "page-script" "templateSame"
+ok 14 expect-law
+passed 14 of 14

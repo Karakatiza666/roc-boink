@@ -1,9 +1,12 @@
 test "hydrate: server HTML that lacks a node is repaired"
-ok 1 expect-text css "#pair" "Adaa<&>"
-ok 2 click css "li:nth-child(1) .inc"
-ok 3 expect-text css "li" @0 "i0: 1+t0"
-ok 4 expect-text css "li" @1 "i1: 0+t1"
-ok 5 expect-text css "li" @2 "i2: 0+t2"
-ok 6 expect-law
-ok 7 expect-adopted
-passed 7 of 7
+ok 1 host "release-boot"
+ok 2 host "expect-repairs" "1"
+ok 3 host "expect-log" "boink: hydration repaired created p at #app>0>1"
+ok 4 expect-text css "#pair" "Adaa<&>"
+ok 5 click css "li:nth-child(1) .inc"
+ok 6 expect-text css "li" @0 "i0: 1+t0"
+ok 7 expect-text css "li" @1 "i1: 0+t1"
+ok 8 expect-text css "li" @2 "i2: 0+t2"
+ok 9 expect-law
+ok 10 expect-adopted
+passed 10 of 10

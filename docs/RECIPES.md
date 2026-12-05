@@ -320,9 +320,11 @@ script_json = |s| Encoding.Json.to_str(s).replace_each("<", "\\u003c")
 | Matches | Adopted: the same node, with its focus, text selection, scroll, playing media and the listeners others added |
 | Foreign (an extension's element, a comment that is not a marker, whitespace or text where the view has an element, an extra row) | Removed; the nodes around and above it are adopted |
 | An element whose tag, `input` type or static `id` differs | Rebuilt from the templates, with what is under it; its siblings and parent are adopted |
-| Missing (a row, an element) | Created in its place |
+| Missing (a row, an element) | Created in its place; the server element there is adopted by the view's node it matches after it |
 | A region whose marker is missing, broken or unpaired | The region is made again (a full repair of it); never an error |
 | Nothing in `#app` can be adopted | `#app` is cleared and mounted from the templates; `app.hydration.hydrated` is `false` |
+
+A `<template>`'s content (where the HTML parser puts its children) hydrates as any element's children: it is matched and repaired by the same rules. It has no holes (HE1), so it hydrates as static nodes.
 
 Lists have no identity in HTML: a row the view does not have at the front of a list makes each row after it be repaired one place on (its text set to the view's), and the last server row is removed. The page always ends as the view gives it. A check page (`check: true`) that loads `check-repairs.js` from the web platform's `www/` (serve.mjs puts it in every page; `examples/ssr`'s `boot-check.js` imports it) tells each repair in the console, `boink: hydration repaired removed|rebuilt|created TAG at #app>1>0>2` (the child indices from `#app` at the time of the repair, comments and texts counted), at most 20 lines, then `boink: hydration repaired …and N more`; a rebuilt `#app` is one line. A release page prints nothing, and its runtime.js has only the call of the hook (`boinkRepair`), which it makes in check mode only.
 
