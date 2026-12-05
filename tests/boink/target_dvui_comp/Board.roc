@@ -54,7 +54,7 @@ boink_over_a = |boink_m, boink_f| { ..boink_m, a: boink_f(boink_m.a) }
 
 # ---- components ----
 # Board.boink:18:3 <Tally> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Board.boink:18:20 <Tally> label
 boink_prop_0_label = |boink_m, _boink_env, _boink_d| {
@@ -63,7 +63,7 @@ boink_prop_0_label = |boink_m, _boink_env, _boink_d| {
 }
 
 # Board.boink:22:5 <Tally> state
-boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).c, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |r| { ..r, c: boink_f(r.c) }), step: 1, modes: 1 }
+boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).c, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |r| { ..r, c: boink_f(r.c) }), step: 1, modes: 1.U8 }
 
 # Board.boink:22:24 <Tally> label
 boink_prop_1_label = |boink_m, _boink_env, _boink_d| {

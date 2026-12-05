@@ -79,7 +79,7 @@ boink_over_panel = |boink_m, boink_f| { ..boink_m, panel: boink_f(boink_m.panel)
 
 # ---- components ----
 # Focus.boink:50:2 <Panel> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.panel, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_panel(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.panel, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_panel(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str

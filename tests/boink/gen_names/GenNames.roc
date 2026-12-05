@@ -66,7 +66,7 @@ boink_over_kid = |boink_m, boink_f| { ..boink_m, kid: boink_f(boink_m.kid) }
 
 # ---- components ----
 # GenNames.boink:54:2 <Kid> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.kid, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_kid(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.kid, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_kid(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str

@@ -31,7 +31,7 @@ boink_over_panel = |boink_m, boink_f| { ..boink_m, panel: boink_f(boink_m.panel)
 
 # ---- components ----
 # Parent.boink:14:2 <Panel> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.panel, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_panel(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.panel, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_panel(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # ---- tree ----
 boink_view : View(Model)

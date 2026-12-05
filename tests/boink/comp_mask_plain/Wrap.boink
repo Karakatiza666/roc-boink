@@ -1,0 +1,8 @@
+<script lang="roc" component>
+# Wrap shows a list of the state it gives to Child, so it masks the scope of the use
+# (`boink_sc.modes.bitwise_and(5)`). No template of the app has a handler (JF7 C8).
+import Child
+Model : { c : Child.Model }
+</script>
+
+<div><Child state={c} />{#each c.xs as r (r.id)}<b>{r.name}</b>{/each}</div>

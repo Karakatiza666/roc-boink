@@ -52,7 +52,7 @@ boink_over_n = |boink_m, boink_f| { ..boink_m, n: boink_f(boink_m.n) }
 
 # ---- components ----
 # Page.boink:14:18 <Items> state
-boink_scope_0 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).it, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |g| { ..g, it: boink_f(g.it) }), step: 1, modes: 1 }
+boink_scope_0 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).it, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |g| { ..g, it: boink_f(g.it) }), step: 1, modes: 1.U8 }
 
 # ---- holes ----
 boink_texts : U64, _, Model, List(U64), U64 -> Str

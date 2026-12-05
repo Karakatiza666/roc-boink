@@ -350,7 +350,7 @@ A component is a `.boink` file with `<script lang="roc" component>`. It works on
 
 ```roc
 # Use site (Shop.boink): <Counter state={item.tally} label={item.name} />
-boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).tally, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |item| { ..item, tally: boink_f(item.tally) }), step: 1, modes: 1 }
+boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).tally, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |item| { ..item, tally: boink_f(item.tally) }), step: 1, modes: 1.U8 }
 boink_prop_1_label = |boink_m, boink_env, boink_d| { item = boink_item_0(boink_m, boink_env, boink_d); item.name }
 ... Counter.view(boink_scope_1, { label: boink_prop_1_label }) ...
 

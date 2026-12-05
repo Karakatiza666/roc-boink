@@ -34,7 +34,7 @@ boink_over_n = |boink_m, boink_f| { ..boink_m, n: boink_f(boink_m.n) }
 
 # ---- components ----
 # Page.boink:7:2 <Panel> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.p, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_p(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.p, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_p(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str

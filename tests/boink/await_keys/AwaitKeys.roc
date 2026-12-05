@@ -72,7 +72,7 @@ boink_over_sub = |boink_m, boink_f| { ..boink_m, sub: boink_f(boink_m.sub) }
 
 # ---- components ----
 # AwaitKeys.boink:57:1 <Card> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.card, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_card(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.card, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_card(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str

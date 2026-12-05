@@ -65,16 +65,16 @@ boink_over_ix = |boink_m, boink_f| { ..boink_m, ix: boink_f(boink_m.ix) }
 
 # ---- components ----
 # Page.boink:12:2 <Items> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.it, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_it(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.it, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_it(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Page.boink:13:2 <Two> state
-boink_scope_1 = { get: |boink_m, _boink_env, _boink_d| boink_m.two, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_two(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_1 = { get: |boink_m, _boink_env, _boink_d| boink_m.two, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_two(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Page.boink:14:2 <Fw> state
-boink_scope_2 = { get: |boink_m, _boink_env, _boink_d| boink_m.fw, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_fw(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_2 = { get: |boink_m, _boink_env, _boink_d| boink_m.fw, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_fw(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Page.boink:15:2 <Ix> state
-boink_scope_3 = { get: |boink_m, _boink_env, _boink_d| boink_m.ix, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_ix(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_3 = { get: |boink_m, _boink_env, _boink_d| boink_m.ix, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_ix(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Page.boink:15:17 <Ix> pre
 boink_prop_3_pre = |boink_m, _boink_env, _boink_d| {
@@ -83,7 +83,7 @@ boink_prop_3_pre = |boink_m, _boink_env, _boink_d| {
 }
 
 # Page.boink:16:2 <Fix> state
-boink_scope_4 = { get: |_, _, _| {}, over: |boink_m, _, _, _| boink_m, step: 0, modes: 7 }
+boink_scope_4 = { get: |_, _, _| {}, over: |boink_m, _, _, _| boink_m, step: 0, modes: 7.U8 }
 
 # ---- holes ----
 boink_texts : U64, _, Model, List(U64), U64 -> Str

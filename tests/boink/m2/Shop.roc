@@ -69,13 +69,13 @@ boink_over_total = |boink_m, boink_f| { ..boink_m, total: boink_f(boink_m.total)
 
 # ---- components ----
 # Shop.boink:37:2 <Counter> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.total, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_total(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.total, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_total(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Shop.boink:37:25 <Counter> label
 boink_prop_0_label = |_, _, _| "Total"
 
 # Shop.boink:46:5 <Counter> state
-boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).tally, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |item| { ..item, tally: boink_f(item.tally) }), step: 1, modes: 1 }
+boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).tally, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |item| { ..item, tally: boink_f(item.tally) }), step: 1, modes: 1.U8 }
 
 # Shop.boink:46:33 <Counter> label
 boink_prop_1_label = |boink_m, boink_env, boink_d| {

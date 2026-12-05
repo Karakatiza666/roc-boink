@@ -61,19 +61,19 @@ boink_over_it = |boink_m, boink_f| { ..boink_m, it: boink_f(boink_m.it) }
 
 # ---- components ----
 # Page.boink:17:3 <Card> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Page.boink:17:19 <Card> title
 boink_prop_0_title = |_, _, _| "A"
 
 # Page.boink:25:3 <Card> state
-boink_scope_1 = { get: |boink_m, _boink_env, _boink_d| boink_m.b, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_b(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_1 = { get: |boink_m, _boink_env, _boink_d| boink_m.b, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_b(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Page.boink:25:19 <Card> title
 boink_prop_1_title = |_, _, _| "B"
 
 # Page.boink:26:3 <Mid> state
-boink_scope_2 = { get: |boink_m, _boink_env, _boink_d| boink_m.m, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_m(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_2 = { get: |boink_m, _boink_env, _boink_d| boink_m.m, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_m(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Page.boink:26:18 <Mid> title
 boink_prop_2_title = |boink_m, _boink_env, _boink_d| {
@@ -82,7 +82,7 @@ boink_prop_2_title = |boink_m, _boink_env, _boink_d| {
 }
 
 # Page.boink:27:3 <Items> state
-boink_scope_3 = { get: |boink_m, _boink_env, _boink_d| boink_m.it, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_it(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_3 = { get: |boink_m, _boink_env, _boink_d| boink_m.it, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_it(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # ---- holes ----
 boink_texts : U64, _, Model, List(U64), U64 -> Str

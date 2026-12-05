@@ -44,13 +44,13 @@ boink_over_name = |boink_m, boink_f| { ..boink_m, name: boink_f(boink_m.name) }
 
 # ---- components ----
 # Page.boink:14:2 <Card> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Page.boink:14:18 <Card> title
 boink_prop_0_title = |_, _, _| "A"
 
 # Page.boink:19:2 <Card> state
-boink_scope_1 = { get: |boink_m, _boink_env, _boink_d| boink_m.b, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_b(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_1 = { get: |boink_m, _boink_env, _boink_d| boink_m.b, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_b(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Page.boink:19:18 <Card> title
 boink_prop_1_title = |_, _, _| "B"

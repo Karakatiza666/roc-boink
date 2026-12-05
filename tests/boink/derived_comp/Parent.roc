@@ -38,7 +38,7 @@ boink_over_a = |boink_m, boink_f| { ..boink_m, a: boink_f(boink_m.a) }
 
 # ---- components ----
 # Parent.boink:19:2 <Card> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Parent.boink:19:18 <Card> label
 boink_prop_0_label = |boink_m, _boink_env, _boink_d| {

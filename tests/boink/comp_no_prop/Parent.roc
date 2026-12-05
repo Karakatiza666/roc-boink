@@ -38,7 +38,7 @@ boink_over_mid = |boink_m, boink_f| { ..boink_m, mid: boink_f(boink_m.mid) }
 
 # ---- components ----
 # Parent.boink:15:2 <Middle> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.mid, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_mid(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.mid, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_mid(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Parent.boink:15:22 <Middle> label
 boink_prop_0_label = |boink_m, _boink_env, _boink_d| {

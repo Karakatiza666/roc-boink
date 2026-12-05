@@ -60,13 +60,13 @@ boink_over_a = |boink_m, boink_f| { ..boink_m, a: boink_f(boink_m.a) }
 
 # ---- components ----
 # Parent.boink:19:2 <Child> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Parent.boink:19:19 <Child> label
 boink_prop_0_label = |_, _, _| "one"
 
 # Parent.boink:23:8 <Child> state
-boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).c, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |r| { ..r, c: boink_f(r.c) }), step: 1, modes: 1 }
+boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).c, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |r| { ..r, c: boink_f(r.c) }), step: 1, modes: 1.U8 }
 
 # Parent.boink:23:27 <Child> label
 boink_prop_1_label = |boink_m, _boink_env, _boink_d| {

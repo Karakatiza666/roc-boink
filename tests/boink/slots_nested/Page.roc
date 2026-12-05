@@ -56,7 +56,7 @@ boink_over_z = |boink_m, boink_f| { ..boink_m, z: boink_f(boink_m.z) }
 
 # ---- components ----
 # Page.boink:17:2 <P> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.p, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_p(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.p, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_p(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # Page.boink:17:15 <P> label
 boink_prop_0_label = |boink_m, _boink_env, _boink_d| {
@@ -65,7 +65,7 @@ boink_prop_0_label = |boink_m, _boink_env, _boink_d| {
 }
 
 # Page.boink:18:103 <P> state
-boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).p, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |row| { ..row, p: boink_f(row.p) }), step: 1, modes: 1 }
+boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).p, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |row| { ..row, p: boink_f(row.p) }), step: 1, modes: 1.U8 }
 
 # Page.boink:18:120 <P> label
 boink_prop_1_label = |boink_m, _boink_env, _boink_d| {

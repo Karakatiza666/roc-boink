@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# A slot in an each (JF7 C8): the content of a use can be static.
+Model : { xs : List({ id : U64, name : Str }) }
+</script>
+
+<ul>{#each xs as x (x.id)}<li>{@render children()}</li>{/each}</ul>

@@ -132,7 +132,7 @@ boink_over_draft = |boink_m, boink_f| { ..boink_m, draft: boink_f(boink_m.draft)
 
 # ---- components ----
 # SnippetNames.boink:60:20 <Lab> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.lab, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_lab(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.lab, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_lab(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # SnippetNames.boink:60:37 <Lab> label
 boink_prop_0_label = |boink_m, _boink_env, _boink_d| {

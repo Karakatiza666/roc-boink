@@ -1,0 +1,6 @@
+<script lang="roc">
+import Wrap
+Model : { w : Wrap.Model }
+</script>
+
+<main><Wrap state={w} /></main>

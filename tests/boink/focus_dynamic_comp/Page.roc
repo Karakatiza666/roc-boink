@@ -36,7 +36,7 @@ boink_over_row = |boink_m, boink_f| { ..boink_m, row: boink_f(boink_m.row) }
 
 # ---- components ----
 # Page.boink:17:2 <Row> state
-boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.row, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_row(boink_m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.row, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_row(boink_m, boink_f), step: 0, modes: 7.U8 }
 
 # ---- handlers with a Ctx ----
 boink_acts_with! : U64, Model, List(U64), U64, Str, Ctx(Model) => Model

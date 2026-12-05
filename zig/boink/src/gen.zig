@@ -3651,8 +3651,10 @@ pub const Gen = struct {
         } else {
             try t.s(g.a, "|_, _, _| {}, over: |boink_m, _, _, _| boink_m");
         }
+        // The literal of an app has its type (C8): with no handler, nothing but a component's
+        // mask (`boink_sc.modes.bitwise_and(5)`) uses it, and that does not give it one.
         const step = if (g.component) (if (depth == 0) "boink_sc.step" else try g.print("boink_sc.step + {d}", .{depth})) else try g.print("{d}", .{depth});
-        const modes_s = if (g.component) (if (modes == 7) "boink_sc.modes" else try g.print("boink_sc.modes.bitwise_and({d})", .{modes})) else try g.print("{d}", .{modes});
+        const modes_s = if (g.component) (if (modes == 7) "boink_sc.modes" else try g.print("boink_sc.modes.bitwise_and({d})", .{modes})) else try g.print("{d}.U8", .{modes});
         try t.f(g.a, ", step: {s}, modes: {s} }}", .{ step, modes_s });
         try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> state", .{ loc, tag }), .text = t });
         // Props: one function for each.
@@ -7984,9 +7986,19 @@ pub const Gen = struct {
                 g.view_cn_n += 1;
                 const outer = if (vcn) |v| v[0 .. v.len - 2] else "boink_cd";
                 const upd = if (gv.arg) |ai| try g.print("{{ ..{s}, k: boink_dk{d}, a{d}: boink_ar{d} }}", .{ outer, n, ai, n }) else try g.print("{{ ..{s}, k: boink_dk{d} }}", .{ outer, n });
-                try o.f(g.a, "|{s}boink_ar{d}, boink_dk{d}| (|boink_cf{d}| ", .{ if (gv.arg == null) "_" else "", n, n, n });
-                g.view_cn = try g.print("boink_cf{d}, ", .{n});
-                try g.contentRoots(o, roots);
+                const cf = try g.print("boink_cf{d}", .{n});
+                g.view_cn = try g.print("{s}, ", .{cf});
+                var cb: Buf = .{};
+                try g.contentRoots(&cb, roots);
+                // Content that reads no frame (static content) is a function of nothing (C8):
+                // an unused `boink_cf<N>` is a Roc warning.
+                if (!hasIdent(cb.text.items, cf)) {
+                    try o.s(g.a, "|_boink_ar, _boink_dk| ");
+                    try o.buf(g.a, cb);
+                    continue;
+                }
+                try o.f(g.a, "|{s}boink_ar{d}, boink_dk{d}| (|{s}| ", .{ if (gv.arg == null) "_" else "", n, n, cf });
+                try o.buf(g.a, cb);
                 try o.f(g.a, ")({s})", .{upd});
                 continue;
             }
@@ -9680,6 +9692,18 @@ pub const Gen = struct {
         }
     }
 };
+
+/// `text` has the identifier `name`, not as a part of a longer one.
+fn hasIdent(text: []const u8, name: []const u8) bool {
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, text, at, name)) |i| {
+        at = i + name.len;
+        const before = i > 0 and (std.ascii.isAlphanumeric(text[i - 1]) or text[i - 1] == '_');
+        const after = at < text.len and (std.ascii.isAlphanumeric(text[at]) or text[at] == '_');
+        if (!before and !after) return true;
+    }
+    return false;
+}
 
 /// `boink_sc, boink_cn, ` as `_boink_sc, _boink_cn, `: each parameter unused.
 fn underscored(a: Allocator, ps: []const u8) ![]const u8 {

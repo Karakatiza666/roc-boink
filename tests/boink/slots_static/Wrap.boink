@@ -1,0 +1,8 @@
+<script lang="roc" component>
+# Static content for a slot that Child renders in its each (JF7 C8): in the view, the content
+# is a function that reads no frame, so the generated code has no unused `boink_cf0`.
+import Child
+Model : { c : Child.Model }
+</script>
+
+<div><Child state={c}><b>x</b></Child><button class="clr" onclick={|_| c = { xs: [] }}>clr</button></div>
