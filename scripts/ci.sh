@@ -631,10 +631,17 @@ capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
 capped macos-upstream scripts/macos-upstream-check.sh
 capped macos-artifacts python3 -I scripts/macos-artifacts-check.py
 capped macos-engine "${Z[@]}" macos-engine-test
-if [ -x .tmp/tools/bin/tree-sitter ] || command -v tree-sitter >/dev/null; then
-	capped grammar editors/tree-sitter-boink/test/run.sh
-else
-	skip grammar "no tree-sitter CLI (cargo install tree-sitter-cli --locked --root .tmp/tools)"
+# run.sh finds the CLI (also in the main checkout's .tmp/tools from a worktree); exit 77 is a skip.
+if wanted grammar; then
+	t0=$(now)
+	echo "[ci] grammar: editors/tree-sitter-boink/test/run.sh" > "$OUT/grammar.log"
+	scope "$TIMEOUT" editors/tree-sitter-boink/test/run.sh >> "$OUT/grammar.log" 2>&1
+	code=$?
+	if [ $code -eq 77 ]; then
+		record grammar skip $(($(now) - t0)) "no tree-sitter CLI (cargo install tree-sitter-cli --locked --root .tmp/tools)"
+	else
+		finish grammar $code
+	fi
 fi
 # The browser suite starts each test with `roc FILE.roc` (`roc run`), which needs an inotify
 # watcher; on a desktop whose inotify instances are used up that fails ("failed to start
