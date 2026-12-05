@@ -76,7 +76,7 @@ boink_view = |boink_sc, boink_props, boink_sl|
 		"div",
 		[Static("class", "mid")],
 		[
-			Keyed("\u(2)c\u(0)Mid", Card.view(boink_scope_0(boink_sc), { title: boink_prop_0_title(boink_sc, boink_props) }, { children: [Keyed("\u(3)Mid", View.el("u", [Static("class", "mm")], [TextOf(boink_t(boink_sc, boink_props, 0))]))].concat(boink_sl.children) })),
+			Keyed("\u(2)c\u(0)Mid", Card.view(boink_scope_0(boink_sc), { title: boink_prop_0_title(boink_sc, boink_props) }, { children: [Keyed("\u(3)Mid", View.el("u", [Static("class", "mm")], [TextOf(boink_t(boink_sc, boink_props, 0))]))].concat((boink_sl.children)({}, boink_sc.step + 0)) })),
 			View.el("button", [Static("class", "mi"), boink_on(boink_sc, boink_props, "click mv", 0, 0)], [View.text("m")]),
 		],
 	)
@@ -110,7 +110,7 @@ boink_spec_1 = [
 	{ c: 1, n: 1, a: "u", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "mm", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "2", i: 0, j: 0 },
-	{ c: 102, n: 0, a: "", b: "", i: 0, j: 0 },
+	{ c: 104, n: 0, a: "", b: "", i: 0, j: 0 },
 ]
 
 # The ops of the components used here.
@@ -138,10 +138,10 @@ boink_op = |boink_sc, boink_props, boink_o, _boink_cx, boink_st, _boink_settle!|
 boink_list = |boink_sc, boink_props, boink_sl, boink_spec, boink_cx, boink_st, boink_settle!|
 	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp(boink_sc, boink_props, boink_sl, boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op(boink_sc, boink_props, boink_o, boink_cx, boink_st, boink_settle!)))
 
-boink_slot = |boink_sl, _boink_o|
-	boink_sl.children.ops
+boink_dslot = |boink_sc, _boink_props, boink_sl, _boink_o, _boink_cx, _boink_st, _boink_settle!|
+	(boink_sl.children.ops)({}, boink_sc.step + 0)
 
 boink_kl = |boink_sc, boink_props, boink_sl, boink_spec, boink_cx, boink_st, boink_settle!|
-	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 102) boink_a.concat(boink_slot(boink_sl, boink_o)) else boink_a.append(boink_op(boink_sc, boink_props, boink_o, boink_cx, boink_st, boink_settle!)))
+	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 104) boink_a.concat(boink_dslot(boink_sc, boink_props, boink_sl, boink_o, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op(boink_sc, boink_props, boink_o, boink_cx, boink_st, boink_settle!)))
 
 boink_template = |boink_sc, boink_props, boink_sl, boink_cx, boink_st, boink_settle!| boink_list(boink_sc, boink_props, boink_sl, boink_spec_0, boink_cx, boink_st, boink_settle!)

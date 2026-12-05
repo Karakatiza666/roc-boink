@@ -724,6 +724,9 @@ const BindKind = union(enum) {
     /// The value of an `{#await}` part (`{:then v}`, `{:catch e}`, AW3): part id. Constant in
     /// the part's tables, whose functions take it (`boink_v{id}`).
     part: u32,
+    /// A slot argument in the content of a use (C4): its number in `Gen.args`. Read-only; the
+    /// content's functions read it from `boink_cn`, and a hole that reads it reads all.
+    arg: u32,
     /// The start of a snippet body: names below it are not visible (lexical scope).
     barrier,
 };
@@ -760,7 +763,8 @@ const CaseRef = struct { match: u32, case: u32, scope_len: usize };
 /// is an error.
 const Place = struct {
     /// `payload`: a writable payload name of a `{#match}` case (JF5, `Gen.pays`).
-    root: union(enum) { field: []const u8, item: u32, model, part: u32, payload: u32 },
+    /// `arg`: a slot argument in the content of a use (C4, `Gen.args`).
+    root: union(enum) { field: []const u8, item: u32, model, part: u32, payload: u32, arg: u32 },
     path: []const []const u8,
 
     fn eql(x: Place, y: Place) bool {
@@ -770,6 +774,7 @@ const Place = struct {
             .model => y.root == .model,
             .part => |k| y.root == .part and y.root.part == k,
             .payload => |k| y.root == .payload and y.root.payload == k,
+            .arg => |k| y.root == .arg and y.root.arg == k,
         };
         if (!same_root or x.path.len != y.path.len) return false;
         for (x.path, y.path) |p, q| if (!std.mem.eql(u8, p, q)) return false;
@@ -783,6 +788,9 @@ const EachInfo = struct {
     item_name: []const u8,
     index_name: ?[]const u8 = null,
     src: Place,
+    /// In content for a dynamic slot (C4): the each depth at the content's top. Its env
+    /// entry is at `boink_cn.k` plus its depth below that top.
+    cn_top: ?u32 = null,
     /// `{#each xs.keep_if(f) ...}`: `f`. The keys hole gives indexed keys (5.12).
     keep: ?Code = null,
     sel: ?Place = null, // `select={path}`
@@ -824,6 +832,14 @@ const EachInfo = struct {
 };
 
 const Table = enum(u3) { texts, keys, acts, acts_with, helper, none };
+
+/// Content of a use for a dynamic slot (C4, `scope.Slot.dynamic`): its functions take
+/// `boink_cn`, its eaches index the env from `boink_cn.k`. `top`: the each depth at its top;
+/// `arg`: its number among the contents with arguments (`boink_cn.a<arg>`), or null.
+const CnFrame = struct { top: u32, arg: ?u32 };
+
+/// A slot argument (C4): content `c` (`boink_cn.a<c>`), parameter `pos` (`.p<pos>`).
+const SlotArg = struct { c: u32, pos: u32 };
 const n_tables = 6;
 
 const Arm = struct {
@@ -919,7 +935,9 @@ const AttrIR = union(enum) {
 };
 
 /// The content a component use gives to one slot (JF7): its roots, null when it gives none.
-const Give = struct { name: []const u8, roots: ?[]VNode };
+/// `dyn`: the slot is dynamic (C4): its content is a function of the arguments (`arg`: its
+/// place `a<arg>` in `boink_cn`, `nargs` of them) and the env depth.
+const Give = struct { name: []const u8, roots: ?[]VNode, dyn: bool = false, arg: ?u32 = null, nargs: u32 = 0 };
 
 const VNode = union(enum) {
     /// `pos`: the start of its tag (for `boink explain`; 0 for a `tbody` the builder adds).
@@ -943,7 +961,8 @@ const VNode = union(enum) {
     comp: struct { view: Buf, ops: Buf, labels: []const u8 = "", base: ?[]const u8 = null, give: ?[]const Give = null },
     /// A slot render in a component (JF7): the slot's number in `Gen.own_slots`; `root` when
     /// it is not a child of an element (one root, or the fallback, or an empty text).
-    slot: struct { idx: u32, root: bool, fallback: ?[]VNode },
+    /// `site`: a render of a dynamic slot (C4), its number in `Gen.slot_sites`.
+    slot: struct { idx: u32, root: bool, fallback: ?[]VNode, site: ?u32 = null },
     /// A subscription; with `key`, a task node under a `Switch` on the key hole.
     sub: struct { kind: []const u8, arg: []const u8, on: HRef, key: ?u32 },
     /// An `{#await}` (AW3): its id in `Gen.awaits`, the pending part (op 17's child).
@@ -1112,7 +1131,12 @@ const SlotKid = struct { idx: u32, fb: usize };
 
 /// A content fold (JF7 C3): the arms its spec lists need, and the ops of the component uses
 /// in them (`boink_kc`, `boink_kc1`, ...).
-const Fold = struct { slot: bool = false, count: bool = false, comps: std.ArrayList([]const u8) = .empty };
+const Fold = struct { slot: bool = false, count: bool = false, dslot: bool = false, comps: std.ArrayList([]const u8) = .empty };
+
+/// A render of a dynamic slot (C4): the calls that give its arguments (`boink_arg_<site>_<k>`),
+/// the each depth there and the top of the content for a dynamic slot it is in (its env
+/// depth is from `boink_cn.k` there), the spec list of its fallback.
+const SlotSite = struct { idx: u32, args: []const []const u8, depth: u32, cn_top: ?u32, fb_list: ?u32 = null };
 
 pub const Gen = struct {
     fn attrKind(g: *const Gen, at: parse.Attr) AttrKind {
@@ -1175,6 +1199,23 @@ pub const Gen = struct {
     list_count: bool = false,
     /// A slot render of this component has a fallback (or is a root: an empty text).
     slot_fallbacks: bool = false,
+    /// The module has content for a dynamic slot: its functions take `boink_cn` (C4).
+    cn: bool = false,
+    /// The renders of dynamic slots of this component (C4).
+    slot_sites: std.ArrayList(SlotSite) = .empty,
+    /// The module's own lists have a render of a dynamic slot (op 104).
+    list_dslot: bool = false,
+    /// The views of the contents for dynamic slots (`boink_cv<n>`, C4).
+    cv_fns: std.ArrayList(Buf) = .empty,
+    /// The contents for dynamic slots being analysed or lowered, innermost last.
+    cn_stack: std.ArrayList(CnFrame) = .empty,
+    /// The snippets of contents with arguments, in order: their place is `a<n>` in `boink_cn`.
+    arg_snips: std.ArrayList(*const parse.Snippet) = .empty,
+    /// The slot arguments (`BindKind.arg`).
+    args: std.ArrayList(SlotArg) = .empty,
+    /// Emitting the view of dynamic content: `boink_cn` is a parameter there (C4).
+    view_cn: ?[]const u8 = null, // the frame of the content the view is in (C4), as `name, `
+    view_cn_n: u32 = 0,
     snippets: []const *const parse.Snippet = &.{},
     snip_stack: std.ArrayList([]const u8) = .empty,
     source_fields: std.ArrayList([]const u8) = .empty,
@@ -1202,6 +1243,7 @@ pub const Gen = struct {
     uses_d: [n_tables]bool = @splat(false),
     uses_scope: [n_tables]bool = @splat(false),
     uses_props: [n_tables]bool = @splat(false),
+    uses_cn: [n_tables]bool = @splat(false),
     uses_ev: [n_tables]bool = @splat(false),
     uses_ctx: bool = false,
     used_str: bool = false,
@@ -1402,12 +1444,43 @@ pub const Gen = struct {
     fn markProps(g: *Gen) void {
         g.uses_props[@intFromEnum(g.table)] = true;
     }
+    fn markCn(g: *Gen) void {
+        g.uses_cn[@intFromEnum(g.table)] = true;
+    }
+    /// Each `id` is in content for a dynamic slot, or over a slot argument (C4): its
+    /// accessors take `boink_cn`.
+    fn eachCn(g: *const Gen, id: u32) bool {
+        const info = g.eaches.items[id];
+        if (info.cn_top != null) return true;
+        return switch (info.src.root) {
+            .arg => true,
+            .item => |j| g.eachCn(j),
+            else => false,
+        };
+    }
+    /// `scope, ` and `boink_cn, ` before the arguments of an accessor of each `id`.
+    fn eachSa(g: *Gen, id: u32) ![]const u8 {
+        if (!g.eachCn(id)) return g.sargs();
+        g.markCn();
+        return if (g.component) "boink_sc, boink_cn, " else "boink_cn, ";
+    }
+    /// The env index of the item of each `id`: in content for a dynamic slot, from
+    /// `boink_cn.k` (C4); else at its depth.
+    fn eachIdx(g: *Gen, id: u32) ![]const u8 {
+        const info = g.eaches.items[id];
+        const t = info.cn_top orelse return g.envIdx(info.depth);
+        g.markEnv();
+        g.markCn();
+        const j = info.depth - t;
+        return if (j == 0) "boink_env.get(boink_d + boink_cn.k) ?? 0" else g.print("boink_env.get(boink_d + boink_cn.k + {d}) ?? 0", .{j});
+    }
     fn resetHelper(g: *Gen) void {
         const k = @intFromEnum(Table.helper);
         g.uses_env[k] = false;
         g.uses_d[k] = false;
         g.uses_scope[k] = false;
         g.uses_props[k] = false;
+        g.uses_cn[k] = false;
         g.uses_ev[k] = false;
     }
 
@@ -1435,13 +1508,20 @@ pub const Gen = struct {
         return if (depth == 0) "boink_env.get(boink_d) ?? 0" else g.print("boink_env.get(boink_d + {d}) ?? 0", .{depth});
     }
 
+    /// The `boink_cn` argument of a wrapper in the view (C4): the parameter in the view of
+    /// dynamic content, the default `boink_cn0` elsewhere; nothing without dynamic content.
+    fn cnArg(g: *const Gen) []const u8 {
+        if (!g.cn) return "";
+        return g.view_cn orelse "boink_cd, ";
+    }
+
     fn tRef(g: *Gen, i: u32) ![]const u8 {
         if (g.texts.items[i].part) |p| return g.print("|boink_m, boink_env, boink_d| boink_texts_p{d}({d}, {s}{s}, boink_m, boink_env, boink_d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
-        return if (g.component) g.print("boink_t(boink_sc, boink_props, {d})", .{i}) else g.print("boink_t({d})", .{i});
+        return if (g.component) g.print("boink_t(boink_sc, boink_props, {s}{d})", .{ g.cnArg(), i }) else g.print("boink_t({s}{d})", .{ g.cnArg(), i });
     }
     fn kRef(g: *Gen, i: u32) ![]const u8 {
         if (g.keys.items[i].part) |p| return g.print("|boink_m, boink_env, boink_d| boink_keys_p{d}({d}, {s}{s}, boink_m, boink_env, boink_d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
-        return if (g.component) g.print("boink_k(boink_sc, boink_props, {d})", .{i}) else g.print("boink_k({d})", .{i});
+        return if (g.component) g.print("boink_k(boink_sc, boink_props, {s}{d})", .{ g.cnArg(), i }) else g.print("boink_k({s}{d})", .{ g.cnArg(), i });
     }
 
     /// `scope, props, ` before the part values in a component (AW6.3): the part's tables, view,
@@ -1525,7 +1605,7 @@ pub const Gen = struct {
             .field => |f| f,
             .item => |id| g.eaches.items[id].item_name,
             .payload => |k| g.pays.items[k].name,
-            .model, .part => unreachable,
+            .model, .part, .arg => unreachable,
         });
         for (p.path) |seg| try o.print(g.a, ".{s}", .{seg});
         return o.items;
@@ -1549,7 +1629,7 @@ pub const Gen = struct {
             .part => |k| k,
             .item => |k| g.eachPart(k),
             .payload => |k| g.placePart(g.pays.items[k].place.?),
-            .field, .model => null,
+            .field, .model, .arg => null,
         };
     }
 
@@ -1562,9 +1642,29 @@ pub const Gen = struct {
     /// part value: the list of an each over it is constant in its part.
     fn partWrite(g: *Gen, p: ?Place, pos: u32, what: []const u8) E!void {
         const pl = p orelse return;
+        // A slot argument is read-only (C4, JD1 5.2), and so are the items of a list in it.
+        if (g.placeArg(pl)) return g.fail(pos, "SLOT", "{s} writes a slot argument or a part of one: slot arguments are read-only. Write a field of this template's model, or let the component write its own state.", .{what});
         if (g.placePart(pl) == null or pl.root != .item) return;
         const name = g.eaches.items[pl.root.item].item_name;
         return g.fail(pos, "AWAIT EACH", "{s} writes `{s}`, an item of an `{{#each}}` over the value of an `{{#await}}` part: the value is constant in its part (a new value mounts the part again), so its items are read-only. Write a model field (`picked = {s}.id`), or keep the list in the model.", .{ what, name, name });
+    }
+
+    /// Place `p` is a slot argument, or an item of a list in one (C4).
+    fn placeArg(g: *const Gen, p: Place) bool {
+        return switch (p.root) {
+            .arg => true,
+            .item => |k| g.placeArg(g.eaches.items[k].src),
+            else => false,
+        };
+    }
+
+    /// The read of slot argument `k` in content: a function of the model, the env and the
+    /// depth, like a prop (C4).
+    fn argRead(g: *Gen, k: u32, mv: []const u8) ![]const u8 {
+        g.markCn();
+        g.markEnv();
+        const x = g.args.items[k];
+        return g.print("(boink_cn.a{d}.p{d})({s}, boink_env, boink_d)", .{ x.c, x.pos, mv });
     }
 
     fn readPlace(g: *Gen, p: Place, mv: []const u8) ![]const u8 {
@@ -1579,6 +1679,7 @@ pub const Gen = struct {
                 pi.used = true;
                 try o.print(g.a, "boink_pay_{d}_{d}_{s}({d}, {s})", .{ pi.match, pi.case, pi.name, pi.case, try g.readPlace(pi.place.?, mv) });
             },
+            .arg => |k| try o.appendSlice(g.a, try g.argRead(k, mv)),
         }
         for (p.path) |seg| try o.print(g.a, ".{s}", .{seg});
         return o.items;
@@ -2305,7 +2406,7 @@ pub const Gen = struct {
     /// EL1: a read of place `p` (null: no place, so all) in the items of the eaches entered so
     /// far. Each each that `p` does not go through watches it. A part value is constant.
     fn watchRead(g: *Gen, p: ?Place, pos: u32) E!void {
-        const pl = p orelse {
+        const pl = (if (p) |x| (if (g.placeArg(x)) null else x) else null) orelse {
             for (g.each_stack.items) |id| {
                 const info = &g.eaches.items[id];
                 if (info.watch_all == null) info.watch_all = pos;
@@ -2346,6 +2447,8 @@ pub const Gen = struct {
                 .const_ => |c| if (g.payPlaced(c)) try g.watchRead(.{ .root = .{ .payload = c.pay.? }, .path = q }, pos),
                 // An index: the index mark (IX1). A constant's reads are in the list.
                 .index, .event, .ctx, .part, .barrier => {},
+                // A slot argument changes with the component's state: the eaches watch all.
+                .arg => try g.watchRead(null, pos),
             };
         }
     }
@@ -2485,16 +2588,26 @@ pub const Gen = struct {
         }
         const sp = try g.asPath(g.src, src_toks) orelse return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
         // A part value (AW6.4): a read-only list, constant in its part.
-        const part_src: ?Place = if (g.resolve(sp.root)) |b| (if (b == .part) Place{ .root = .{ .part = b.part }, .path = sp.path } else null) else null;
+        const part_src: ?Place = if (g.resolve(sp.root)) |b| switch (b) {
+            .part => |k| Place{ .root = .{ .part = k }, .path = sp.path },
+            // A slot argument (C4): a read-only list.
+            .arg => |k| Place{ .root = .{ .arg = k }, .path = sp.path },
+            else => null,
+        } else null;
         const src = part_src orelse try g.place(sp.root, sp.path) orelse return g.fail(ea.src.span.start, "EACH SOURCE", "`{s}` is not a model field or an item.", .{sp.root});
         if (src.root == .model) return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
         if (g.placePart(src) != null) {
             if (ea.select) |se| return g.fail(se.span.start, "AWAIT EACH", "`select=` on an `{{#each}}` over `{s}`, the value of an `{{#await}}` part: the list is constant in its part, so its items are read-only, and the selection helpers write through the item. Keep the selected key in a model field (`picked = {s}.id` in a handler of the item).", .{ sp.root, ea.item.text(g.src) });
             if (ea.window) |we| return g.fail(we.span.start, "AWAIT EACH", "`window=` on an `{{#each}}` over `{s}`, the value of an `{{#await}}` part: a windowed list is a root field of the model.", .{sp.root});
         }
+        if (g.placeArg(src)) {
+            if (ea.select) |se| return g.fail(se.span.start, "SLOT", "`select=` on an `{{#each}}` over `{s}`, a slot argument: slot arguments are read-only, and the selection helpers write through the item. Keep the selected key in a model field (`picked = {s}.id` in a handler of the item).", .{ sp.root, ea.item.text(g.src) });
+            if (ea.window) |we| return g.fail(we.span.start, "SLOT", "`window=` on an `{{#each}}` over `{s}`, a slot argument: a windowed list is a root field of the model.", .{sp.root});
+        }
         const item_name = ea.item.text(g.src);
         try g.templateName(item_name, ea.item.start, "item");
         var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .src = src, .keep = keep };
+        if (g.cn_stack.items.len > 0) info.cn_top = g.cn_stack.items[g.cn_stack.items.len - 1].top;
         {
             // The item fields the key reads: `t.f` for each use of the item `t`; `t` alone is whole.
             const kt = ea.key.?.toks;
@@ -2533,7 +2646,7 @@ pub const Gen = struct {
         var ty: ?[]const u8 = switch (src.root) {
             .field => |fname| g.fieldType(fname),
             .item => |j| g.eaches.items[j].item_type,
-            .model, .part, .payload => null,
+            .model, .part, .payload, .arg => null,
         };
         for (src.path) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
         info.list_type = ty;
@@ -2596,21 +2709,21 @@ pub const Gen = struct {
     const RenderKind = union(enum) {
         snippet: struct { snip: *const parse.Snippet, args: []const []const lex.Tok },
         raw: struct { code: Code, at: ?Place },
-        slot: struct { idx: u32, fallback: ?[]const parse.Node },
+        slot: struct { idx: u32, fallback: ?[]const parse.Node, args: []const []const lex.Tok },
     };
 
     fn renderKind(g: *Gen, r: parse.Render) E!RenderKind {
         const t = r.e.toks;
         if (t.len >= 3 and t[0].kind == .lower and t[1].kind == .lparen and lex.matching(t, 1) == t.len - 1) {
             const name = g.src[t[0].start..t[0].end];
+            var args: std.ArrayList([]const lex.Tok) = .empty;
+            var k: usize = 2;
+            while (k < t.len - 1) {
+                const end = lex.findTop(t[0 .. t.len - 1], k, .comma) orelse t.len - 1;
+                if (end > k) try args.append(g.a, t[k..end]);
+                k = end + 1;
+            }
             if (g.findSnippet(name)) |snip| {
-                var args: std.ArrayList([]const lex.Tok) = .empty;
-                var k: usize = 2;
-                while (k < t.len - 1) {
-                    const end = lex.findTop(t[0 .. t.len - 1], k, .comma) orelse t.len - 1;
-                    if (end > k) try args.append(g.a, t[k..end]);
-                    k = end + 1;
-                }
                 if (args.items.len != snip.params.len)
                     return g.fail(r.e.span.start, "RENDER", "`{s}` takes {d} arguments, not {d}.", .{ name, snip.params.len, args.items.len });
                 if (r.fallback != null)
@@ -2620,8 +2733,8 @@ pub const Gen = struct {
             // Not a snippet of the template: a slot of a component (JF7).
             if (g.component) {
                 for (g.own_slots, 0..) |sl, i| if (std.mem.eql(u8, sl.name, name)) {
-                    if (sl.params > 0) return g.fail(r.open, "SLOT", "The slot `{s}` takes arguments: slot arguments are not built yet. Render it as `{{@render {s}()}}`.", .{ name, name });
-                    return .{ .slot = .{ .idx = @intCast(i), .fallback = r.fallback } };
+                    if (args.items.len != sl.params) return g.fail(r.e.span.start, "SLOT", "The slot `{s}` takes {d} arguments here, not {d}: each render of a slot gives it the same number.", .{ name, sl.params, args.items.len });
+                    return .{ .slot = .{ .idx = @intCast(i), .fallback = r.fallback, .args = args.items } };
                 };
                 return g.fail(r.open, "SLOT", "`{s}` is not a snippet of this template, so it is a slot: render it as `{{@render {s}()}}`.", .{ name, name });
             }
@@ -2830,6 +2943,8 @@ pub const Gen = struct {
                     // The content reads the parent's state, which no set of the each names:
                     // the eaches around it watch all (`each_with`, JD1 5.2).
                     try g.watchRead(null, r.open);
+                    // The arguments (C4): read here, as a prop is.
+                    for (sl.args) |arg| try g.note(codeOf(g.src, arg, true), arg[0].start);
                     if (sl.fallback) |f| try g.analyse(f);
                 },
             },
@@ -3217,7 +3332,7 @@ pub const Gen = struct {
         // in scope here: `AWAIT TASK` is a guard.
         var item = false;
         for (try g.flatBound(bs)) |b| switch (b.kind) {
-            .field, .model, .part, .const_ => {},
+            .field, .model, .part, .const_, .arg => {},
             // A path argument has a place (`pushSnippet`).
             .alias => |al| if ((try g.placeIn(al.root, al.path, al.scope_len)).?.root == .item) {
                 item = true;
@@ -3401,10 +3516,16 @@ pub const Gen = struct {
                 if (found.len > 0) return g.fail(found[0].start, found[0].title, "{s}", .{found[0].message});
             };
             // The content is in the scope of this template, at the use.
-            try g.analyse(el.kids);
-            for (el.kids) |k| if (k == .snippet) {
-                if (k.snippet.params.len > 0) return g.fail(k.snippet.name.start, "SLOT", "`{s}` takes arguments: slot arguments are not built yet.", .{k.snippet.name.text(g.src)});
+            const slots = try g.slotsOf(tag);
+            {
+                const cs = try g.enterContent(slots, scopem.default_slot, null);
+                try g.analyse(el.kids);
+                g.exitContent(cs);
+            }
+            for (el.kids) |*k| if (k.* == .snippet) {
+                const cs = try g.enterContent(slots, k.snippet.name.text(g.src), &k.snippet);
                 try g.analyse(k.snippet.body);
+                g.exitContent(cs);
             };
         }
         for (el.attrs) |at| {
@@ -3456,7 +3577,7 @@ pub const Gen = struct {
                 modes = 5;
             },
             .model, .payload => modes = 5,
-            .item, .part => modes = 1,
+            .item, .part, .arg => modes = 1,
         };
         var t: Buf = .{};
         const fn_head = if (g.component) "|boink_sc| " else "";
@@ -3544,6 +3665,116 @@ pub const Gen = struct {
         return .{ .comp = .{ .view = ccall, .ops = ops, .labels = try g.labelsOf(cdeps), .base = wbase, .give = give } };
     }
 
+    /// A render of a dynamic slot (C4): a closure of the model, the env and the depth for each
+    /// argument, as a prop is (`boink_arg_<site>_<k>`), and the depth there.
+    fn slotSite(g: *Gen, idx: u32, args: []const []const lex.Tok, pos: u32) E!u32 {
+        const site: u32 = @intCast(g.slot_sites.items.len);
+        const saved = g.table;
+        defer g.table = saved;
+        var refs: std.ArrayList([]const u8) = .empty;
+        for (args, 0..) |arg, k| {
+            g.table = .helper;
+            g.resetHelper();
+            const c = codeOf(g.src, arg, true);
+            const pbs = try g.bindings(&.{c}, null);
+            const lines = try g.prelude(pbs, "boink_m");
+            const kt = @intFromEnum(Table.helper);
+            var pv: Buf = .{};
+            try pv.f(g.a, "|{s}, {s}| ", .{ if (lines.len > 0) "boink_m" else "_boink_m", g.envParams(kt) });
+            var blk: Block = .{};
+            try blk.lines.appendSlice(g.a, lines);
+            blk.result = try g.codeBuf(c);
+            try pv.buf(g.a, try g.asExpr(blk));
+            const cn = g.uses_cn[kt];
+            var pt: Buf = .{};
+            try pt.f(g.a, "boink_arg_{d}_{d} = |{s}boink_sc, {s}boink_props{s}| ", .{ site, k, if (usesWord(pv.text.items, "boink_sc")) "" else "_", if (usesWord(pv.text.items, "boink_props")) "" else "_", if (cn) ", boink_cn" else "" });
+            try pt.buf(g.a, pv);
+            try g.helpers.append(g.a, .{ .comment = try g.print("# {s} slot argument {d}", .{ try g.locStr(pos), k }), .text = pt });
+            try refs.append(g.a, try g.print("boink_arg_{d}_{d}(boink_sc, boink_props{s})", .{ site, k, if (cn) ", boink_cn" else "" }));
+        }
+        const top: ?u32 = if (g.cn_stack.items.len > 0) g.cn_stack.items[g.cn_stack.items.len - 1].top else null;
+        try g.slot_sites.append(g.a, .{ .idx = idx, .args = refs.items, .depth = @intCast(g.each_stack.items.len), .cn_top = top });
+        return site;
+    }
+
+    /// The arguments and the env depth of the render of dynamic slot `site` (C4).
+    fn siteCall(g: *Gen, site: u32) E![]const u8 {
+        const st = g.slot_sites.items[site];
+        var b: std.ArrayList(u8) = .empty;
+        try b.appendSlice(g.a, "{");
+        for (st.args, 0..) |r, k| try b.print(g.a, "{s} p{d}: {s}", .{ if (k == 0) "" else ",", k, r });
+        try b.appendSlice(g.a, if (st.args.len > 0) " }, " else "}, ");
+        if (st.cn_top) |t| try b.print(g.a, "boink_cn.k + {d}", .{st.depth - t}) else try b.print(g.a, "boink_sc.step + {d}", .{st.depth});
+        return b.items;
+    }
+
+    /// `siteCall` in the view (C4): the frame there is `view_cn`.
+    fn siteCallView(g: *Gen, site: u32) E![]const u8 {
+        const st = g.slot_sites.items[site];
+        const cn = if (g.view_cn) |v| v[0 .. v.len - 2] else "boink_cd";
+        var b: std.ArrayList(u8) = .empty;
+        try b.appendSlice(g.a, "{");
+        for (st.args, 0..) |r, k| try b.print(g.a, "{s} p{d}: {s}", .{ if (k == 0) "" else ",", k, try std.mem.replaceOwned(u8, g.a, r, ", boink_cn)", try g.print(", {s})", .{cn})) });
+        try b.appendSlice(g.a, if (st.args.len > 0) " }, " else "}, ");
+        if (st.cn_top) |t| try b.print(g.a, "{s}.k + {d}", .{ cn, st.depth - t }) else try b.print(g.a, "boink_sc.step + {d}", .{st.depth});
+        return b.items;
+    }
+
+    /// The slot table of component `tag` (JF7), null without its source.
+    fn slotsOf(g: *Gen, tag: []const u8) E!?[]const scopem.Slot {
+        const cs = g.opts.comps orelse return null;
+        const text = cs.read(cs.ctx, tag) orelse return null;
+        return scopem.componentSlots(g.a, text);
+    }
+
+    const ContentState = struct { scope_len: usize, framed: bool };
+
+    /// Enter the content of a use for slot `name` (C4): a frame when the slot is dynamic
+    /// (`scope.Slot.dynamic`, or its snippet takes arguments), and the snippet's parameters
+    /// in scope as slot arguments.
+    fn enterContent(g: *Gen, slots: ?[]const scopem.Slot, name: []const u8, snip: ?*const parse.Snippet) E!ContentState {
+        const len0 = g.scope.items.len;
+        var dyn = false;
+        if (slots) |ss| for (ss) |sl| if (std.mem.eql(u8, sl.name, name)) {
+            dyn = sl.dynamic;
+        };
+        const sn = snip orelse {
+            if (dyn) try g.pushCn(null);
+            return .{ .scope_len = len0, .framed = dyn };
+        };
+        if (sn.params.len == 0) {
+            if (dyn) try g.pushCn(null);
+            return .{ .scope_len = len0, .framed = dyn };
+        }
+        const c: u32 = @intCast(std.mem.indexOfScalar(*const parse.Snippet, g.arg_snips.items, sn) orelse blk: {
+            try g.arg_snips.append(g.a, sn);
+            break :blk g.arg_snips.items.len - 1;
+        });
+        try g.pushCn(c);
+        for (sn.params, 0..) |pm, pos| {
+            const pname = pm.text(g.src);
+            try g.templateName(pname, pm.start, "slot argument");
+            const id: u32 = for (g.args.items, 0..) |x, i| {
+                if (x.c == c and x.pos == pos) break @intCast(i);
+            } else blk: {
+                try g.args.append(g.a, .{ .c = c, .pos = @intCast(pos) });
+                break :blk @intCast(g.args.items.len - 1);
+            };
+            try g.scope.append(g.a, .{ .name = pname, .kind = .{ .arg = id } });
+        }
+        return .{ .scope_len = len0, .framed = true };
+    }
+
+    fn pushCn(g: *Gen, arg: ?u32) E!void {
+        g.cn = true;
+        try g.cn_stack.append(g.a, .{ .top = @intCast(g.each_stack.items.len), .arg = arg });
+    }
+
+    fn exitContent(g: *Gen, cs: ContentState) void {
+        g.scope.shrinkRetainingCapacity(cs.scope_len);
+        if (cs.framed) _ = g.cn_stack.pop();
+    }
+
     /// The content of a use for each slot of the component (JF7), in the order of its slot
     /// table; null when the component renders no slot. Without the component's source (the
     /// language server) the slots are those the use gives.
@@ -3564,18 +3795,34 @@ pub const Gen = struct {
         const top = g.content_top;
         defer g.content_top = top;
         var out: std.ArrayList(Give) = .empty;
+        const slots = try g.slotsOf(tag);
         for (names.items) |name| {
             var roots: ?[]VNode = null;
+            var dyn = false;
+            if (slots) |ss| for (ss) |sl| if (std.mem.eql(u8, sl.name, name)) {
+                dyn = sl.dynamic;
+            };
+            var arg: ?u32 = null;
+            var nargs: u32 = 0;
             for (el.kids) |*k| if (k.* == .snippet and std.mem.eql(u8, k.snippet.name.text(g.src), name)) {
                 g.content_top = true;
+                const cs = try g.enterContent(slots, name, &k.snippet);
+                if (cs.framed) {
+                    dyn = true;
+                    arg = g.cn_stack.items[g.cn_stack.items.len - 1].arg;
+                    nargs = @intCast(k.snippet.params.len);
+                }
                 roots = try g.lower(k.snippet.body, false);
+                g.exitContent(cs);
             };
             if (roots == null and std.mem.eql(u8, name, scopem.default_slot) and hasContent(g.src, el)) {
                 g.content_top = true;
+                const cs = try g.enterContent(slots, name, null);
                 const loose = try g.lower(el.kids, false);
+                g.exitContent(cs);
                 if (loose.len > 0) roots = loose;
             }
-            try out.append(g.a, .{ .name = name, .roots = roots });
+            try out.append(g.a, .{ .name = name, .roots = roots, .dyn = dyn, .arg = arg, .nargs = nargs });
         }
         return out.items;
     }
@@ -4383,8 +4630,8 @@ pub const Gen = struct {
         g.eaches.items[id].used_item = true;
         g.markEnv();
         // An item of a part value reads the value, a parameter of the part's tables (AW6.4).
-        if (g.eachPart(id)) |p| return g.print("boink_item_{d}({s}boink_v{d}, boink_env, boink_d)", .{ id, g.sargs(), p });
-        return g.print("boink_item_{d}({s}{s}, boink_env, boink_d)", .{ id, g.sargs(), mv });
+        if (g.eachPart(id)) |p| return g.print("boink_item_{d}({s}boink_v{d}, boink_env, boink_d)", .{ id, try g.eachSa(id), p });
+        return g.print("boink_item_{d}({s}{s}, boink_env, boink_d)", .{ id, try g.eachSa(id), mv });
     }
 
     /// The lines that bind `bs`. The blocks of the constants with names of their own come first:
@@ -4409,11 +4656,11 @@ pub const Gen = struct {
                 .field => |fname| try line.f(g.a, "{s}.{s}", .{ try g.rootGet(mv), fname }),
                 .model => try line.s(g.a, try g.rootGet(mv)),
                 .item => |id| try line.s(g.a, try g.itemCall(id, mv)),
-                .index => |id| try line.s(g.a, try g.envIdx(g.eaches.items[id].depth)),
+                .index => |id| try line.s(g.a, try g.eachIdx(id)),
                 .selected => |id| {
                     g.eaches.items[id].used_sel = true;
                     g.markEnv();
-                    try line.f(g.a, "boink_sel_{d}({s}{s}, boink_env, boink_d)", .{ id, g.sargs(), mv });
+                    try line.f(g.a, "boink_sel_{d}({s}{s}, boink_env, boink_d)", .{ id, try g.eachSa(id), mv });
                 },
                 .event => |v| {
                     g.uses_ev[@intFromEnum(g.table)] = true;
@@ -4444,6 +4691,7 @@ pub const Gen = struct {
                     } else try line.s(g.a, "boink_ctx");
                 },
                 .part => |p| try line.f(g.a, "boink_v{d}", .{p}),
+                .arg => |k| try line.s(g.a, try g.argRead(k, mv)),
                 .barrier => unreachable,
             }
             try out.append(g.a, line);
@@ -4532,7 +4780,7 @@ pub const Gen = struct {
             const b = g.scope.items[k];
             switch (b.kind) {
                 .barrier => break,
-                .item, .index, .selected, .const_, .alias, .part => if (!inList(mine.items, b.name)) try mine.append(g.a, b.name),
+                .item, .index, .selected, .const_, .alias, .part, .arg => if (!inList(mine.items, b.name)) try mine.append(g.a, b.name),
                 else => {},
             }
         }
@@ -4702,7 +4950,7 @@ pub const Gen = struct {
             .item => |k| if (try g.placePath(g.eaches.items[k].src)) |list| try g.joinPath(list, p.path) else null,
             // The label of a payload: the path of the match value, the tag, the argument.
             .payload => |k| if (try g.placePath(g.pays.items[k].place.?)) |base| try g.joinPath(try g.joinPath(base, g.pays.items[k].tags), p.path) else null,
-            .model, .part => null,
+            .model, .part, .arg => null,
         };
     }
 
@@ -4788,6 +5036,8 @@ pub const Gen = struct {
                 // A constant's own reads are in the list, or in its `own` (`addBound`).
                 // A part's value is constant in its table (AW3).
                 .event, .ctx, .part, .barrier => 0,
+                // A slot argument reads all of its scope (C4, JD1 5.2).
+                .arg => ALL_FIELDS,
             };
         }
         return m;
@@ -4865,7 +5115,7 @@ pub const Gen = struct {
             .field => |f| try g.joinPath(f, info.src.path),
             .item => |k2| (try g.itemPathOf(k2, info.src.path)) orelse return null,
             .payload => (try g.placePath(info.src)) orelse return null,
-            .model, .part => return null,
+            .model, .part, .arg => return null,
         };
         return try g.joinPath(try g.print("{s}[]", .{base}), tail);
     }
@@ -4989,7 +5239,7 @@ pub const Gen = struct {
                 return o;
             },
             // A part value is read-only: the analysis reports a write to it (AW6.4, `partWrite`).
-            .part => unreachable,
+            .part, .arg => unreachable,
             // Through the updater, at the place of the match value; a stale case writes nothing.
             .payload => |k| {
                 const pi = &g.pays.items[k];
@@ -5020,7 +5270,7 @@ pub const Gen = struct {
                 // name of the item, which the snippet does not see.
                 const y = if (!rhs_uses_root and usesWord(rhs.text.items, x)) "boink_x" else x;
                 const param = if (p.path.len > 0 or rhs_uses_root) y else "_";
-                try o.f(g.a, "boink_over_{d}({s}{s}, boink_env, boink_d, |{s}| ", .{ id, g.sargs(), mv, param });
+                try o.f(g.a, "boink_over_{d}({s}{s}, boink_env, boink_d, |{s}| ", .{ id, try g.eachSa(id), mv, param });
                 try o.buf(g.a, try g.pathUpdate(y, p.path, rhs));
                 try o.s(g.a, ")");
                 return o;
@@ -5035,10 +5285,10 @@ pub const Gen = struct {
             .item => |id| if (p.path.len == 0) {
                 g.eaches.items[id].used_over = true;
                 g.markEnv();
-                return g.print("boink_over_{d}({s}{s}, boink_env, boink_d, boink_f)", .{ id, g.sargs(), mv });
+                return g.print("boink_over_{d}({s}{s}, boink_env, boink_d, boink_f)", .{ id, try g.eachSa(id), mv });
             },
             .model => return g.print("boink_f({s})", .{mv}),
-            .part => unreachable,
+            .part, .arg => unreachable,
             .payload => {},
         }
         return (try g.writePlace(mv, p, try Buf.of(g.a, try g.print("boink_f({s})", .{try g.oldOf(p)})), true)).text.items;
@@ -5060,11 +5310,11 @@ pub const Gen = struct {
             .field => |fname| return g.print("{s}.{s}", .{ try g.rootGet(mv), fname }),
             .model => return g.rootGet(mv),
             .item => |id| return g.itemCall(id, mv),
-            .index => |id| return g.print("({s})", .{try g.envIdx(g.eaches.items[id].depth)}),
+            .index => |id| return g.print("({s})", .{try g.eachIdx(id)}),
             .selected => |id| {
                 g.eaches.items[id].used_sel = true;
                 g.markEnv();
-                return g.print("boink_sel_{d}({s}{s}, boink_env, boink_d)", .{ id, g.sargs(), mv });
+                return g.print("boink_sel_{d}({s}{s}, boink_env, boink_d)", .{ id, try g.eachSa(id), mv });
             },
             .event => {
                 // Bound once at the start of the act (`renderBody`).
@@ -5090,6 +5340,7 @@ pub const Gen = struct {
                 return "boink_ctx";
             },
             .part => |p| return g.print("boink_v{d}", .{p}),
+            .arg => |ai| return g.argRead(ai, mv),
             .const_, .barrier => unreachable,
         }
     }
@@ -5220,7 +5471,7 @@ pub const Gen = struct {
                 // A closure (`boink_over_*`, a component's scope) is given the right side.
                 const closure = g.component or switch (p.root) {
                     .field => p.path.len > 0 or rhs_uses,
-                    .item, .part, .payload => true,
+                    .item, .part, .payload, .arg => true,
                     .model => false,
                 };
                 const rhs = try g.subst(w.rhs, luses, exclude, closure, &h);
@@ -5237,13 +5488,13 @@ pub const Gen = struct {
                 const id = p.?.root.item;
                 g.eaches.items[id].used_drop = true;
                 g.markEnv();
-                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_drop_{d}({s}{s}, boink_env, boink_d)", .{ mv, id, g.sargs(), mv })));
+                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_drop_{d}({s}{s}, boink_env, boink_d)", .{ mv, id, try g.eachSa(id), mv })));
             },
             .select => {
                 const id = g.each_stack.items[g.each_stack.items.len - 1];
                 g.eaches.items[id].used_select = true;
                 g.markEnv();
-                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_select_{d}({s}{s}, boink_env, boink_d)", .{ mv, id, g.sargs(), mv })));
+                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_select_{d}({s}{s}, boink_env, boink_d)", .{ mv, id, try g.eachSa(id), mv })));
             },
         }
         return h.lines.items;
@@ -5307,7 +5558,7 @@ pub const Gen = struct {
         g.eaches.items[id].used_over = true;
         g.markEnv();
         var o: Buf = .{};
-        try o.f(g.a, "boink_over_{d}({s}{s}, boink_env, boink_d, |{s}| {{ ..{s}", .{ id, g.sargs(), mvar, x, x });
+        try o.f(g.a, "boink_over_{d}({s}{s}, boink_env, boink_d, |{s}| {{ ..{s}", .{ id, try g.eachSa(id), mvar, x, x });
         for (body.leaves[li .. li + n]) |lf| {
             const w = lf.kind.write;
             var luses: std.ArrayList(lex.Use) = .empty;
@@ -5847,7 +6098,7 @@ pub const Gen = struct {
                 break :blk try g.concatPath(head, pl.path);
             },
             .model => &.{},
-            .item, .part => pl.path,
+            .item, .part, .arg => pl.path,
             .payload => return g.fail(pos, "PLACE", "`{s}` is a payload name of a `{{#match}}` case: `ctx.at` names paths of the model. Name the path of the match value.", .{try g.shortText(text)}),
         };
         if (g.innermostEach()) |id| {
@@ -6418,13 +6669,14 @@ pub const Gen = struct {
             if (h.with) return g.print("On(\"{s}\", {s}, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with_p{d}!({d}, {s}, boink_m, boink_env, boink_d, boink_ev, ctx)))", .{ event, masked, p, h.idx, vs });
             return g.print("On(\"{s}\", {s}, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p{d}({d}, {s}, boink_m, boink_env, boink_d, boink_ev){s}))", .{ event, masked, p, h.idx, vs, if (g.acts_mask) ".0" else "" });
         }
-        if (h.with) return g.print("boink_on_with(\"{s}\", {d}, {d})", .{ event, mode | flags, h.idx });
+        const cn = g.cnArg();
+        if (h.with) return g.print("boink_on_with({s}\"{s}\", {d}, {d})", .{ cn, event, mode | flags, h.idx });
         if (g.component) {
-            if (flags == 0) return g.print("boink_on(boink_sc, boink_props, \"{s}\", {d}, {d})", .{ event, mode, h.idx });
+            if (flags == 0) return g.print("boink_on(boink_sc, boink_props, {s}\"{s}\", {d}, {d})", .{ cn, event, mode, h.idx });
             // `boink_on` masks the whole mode: with a modifier, its `On` in place.
-            return g.print("On(\"{s}\", {s}, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts({d}, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))", .{ event, masked, h.idx });
+            return g.print("On(\"{s}\", {s}, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts({d}, boink_sc, boink_props, {s}boink_m, boink_env, boink_d, boink_ev)))", .{ event, masked, h.idx, cn });
         }
-        return g.print("boink_on(\"{s}\", {d}, {d})", .{ event, mode | flags, h.idx });
+        return g.print("boink_on({s}\"{s}\", {d}, {d})", .{ cn, event, mode | flags, h.idx });
     }
 
     /// The event of handler `h` with its write labels in the view lowering (step DL,
@@ -7085,7 +7337,8 @@ pub const Gen = struct {
                         const kids = try g.lower(f, pre);
                         fb = if (root) try g.a.dupe(VNode, &.{try g.single(kids, r.open, "the fallback of a slot that is the root of a block")}) else kids;
                     }
-                    try out.append(g.a, .{ .slot = .{ .idx = sl.idx, .root = root, .fallback = fb } });
+                    const site: ?u32 = if (g.own_slots[sl.idx].dynamic) try g.slotSite(sl.idx, sl.args, r.open) else null;
+                    try out.append(g.a, .{ .slot = .{ .idx = sl.idx, .root = root, .fallback = fb, .site = site } });
                 },
             },
         };
@@ -7159,7 +7412,10 @@ pub const Gen = struct {
             // A stored list: the host may ask for a range (a drop self, docs/BOINK_WRITES.md 3.3).
             g.used_range = true;
             g.markEnv();
-            const at = if (g.component) blk: {
+            const at = if (info.cn_top) |t| blk: {
+                g.markCn();
+                break :blk try g.print("boink_d + boink_cn.k + {d}", .{info.depth - t});
+            } else if (g.component) blk: {
                 g.markScope();
                 break :blk try g.print("boink_d + boink_sc.step + {d}", .{info.depth});
             } else if (info.depth == 0) "boink_d" else try g.print("boink_d + {d}", .{info.depth});
@@ -7628,6 +7884,22 @@ pub const Gen = struct {
     /// the root of a block, its one root, or the fallback, or an empty text.
     fn slotView(g: *Gen, o: *Buf, sl: @FieldType(VNode, "slot")) E!void {
         const name = g.own_slots[sl.idx].name;
+        if (sl.site) |site| {
+            // A dynamic slot (C4): the use's function of the arguments and the env depth.
+            const dcall = try g.print("(boink_sl.{s})({s})", .{ name, try g.siteCallView(site) });
+            if (sl.root) {
+                try o.f(g.a, "({s}.first() ?? ", .{dcall});
+                if (sl.fallback) |f| try g.emitTree(o, f[0]) else try o.s(g.a, "View.text(\"\")");
+                return o.s(g.a, ")");
+            }
+            const f = sl.fallback orelse return o.s(g.a, dcall);
+            try o.f(g.a, "(match {s} {{ [] => [", .{dcall});
+            for (f, 0..) |n, k| {
+                if (k > 0) try o.s(g.a, ", ");
+                try g.emitTree(o, n);
+            }
+            return o.s(g.a, "], boink_l => boink_l })");
+        }
         if (sl.root) {
             try o.f(g.a, "(boink_sl.{s}.first() ?? ", .{name});
             if (sl.fallback) |f| try g.emitTree(o, f[0]) else try o.s(g.a, "View.text(\"\")");
@@ -7650,51 +7922,71 @@ pub const Gen = struct {
         if (c.base) |wb| try o.f(g.a, "Keyed(\"\\u(2){s}\", ", .{wb});
         try o.buf(g.a, c.view);
         try o.s(g.a, ", { ");
-        const saved = g.view_scope;
-        defer g.view_scope = saved;
         for (give, 0..) |gv, i| {
             if (i > 0) try o.s(g.a, ", ");
             try o.f(g.a, "{s}: ", .{gv.name});
             const roots = gv.roots orelse {
-                try o.s(g.a, "[]");
+                try o.s(g.a, if (gv.dyn) "|_boink_ar, _boink_dk| []" else "[]");
                 continue;
             };
-            // Runs of roots in `[...]`, joined with the forwarded slots by `concat`.
-            var open = false;
-            var started = false;
-            var n_in: usize = 0;
-            for (roots) |r| {
-                if (r == .slot) {
-                    if (open) try o.s(g.a, if (started) "])" else "]");
-                    if (started or open) try o.s(g.a, ".concat(");
-                    try g.slotView(o, r.slot);
-                    if (started or open) try o.s(g.a, ")");
-                    open = false;
-                    started = true;
-                    continue;
-                }
-                if (!open) {
-                    try o.s(g.a, if (started) ".concat([" else "[");
-                    open = true;
-                    n_in = 0;
-                }
-                if (n_in > 0) try o.s(g.a, ", ");
-                n_in += 1;
-                if (g.component) {
-                    try o.f(g.a, "Keyed(\"\\u(3){s}\", ", .{g.opts.module});
-                    try g.emitTree(o, r);
-                    try o.s(g.a, ")");
-                } else {
-                    g.view_scope = "/";
-                    try o.s(g.a, "Keyed(\"\\u(1)/\", Keyed(\"\\u(2)/\", ");
-                    try g.emitTree(o, r);
-                    try o.s(g.a, "))");
-                }
+            // A dynamic slot (C4): a function of the arguments and the env depth; its frame
+            // `boink_cf<N>` is the content's `boink_cn`.
+            const vcn = g.view_cn;
+            defer g.view_cn = vcn;
+            if (gv.dyn) {
+                const n = g.view_cn_n;
+                g.view_cn_n += 1;
+                const outer = if (vcn) |v| v[0 .. v.len - 2] else "boink_cd";
+                const upd = if (gv.arg) |ai| try g.print("{{ ..{s}, k: boink_dk{d}, a{d}: boink_ar{d} }}", .{ outer, n, ai, n }) else try g.print("{{ ..{s}, k: boink_dk{d} }}", .{ outer, n });
+                try o.f(g.a, "|{s}boink_ar{d}, boink_dk{d}| (|boink_cf{d}| ", .{ if (gv.arg == null) "_" else "", n, n, n });
+                g.view_cn = try g.print("boink_cf{d}, ", .{n});
+                try g.contentRoots(o, roots);
+                try o.f(g.a, ")({s})", .{upd});
+                continue;
             }
-            if (open) try o.s(g.a, if (started) "])" else "]");
+            try g.contentRoots(o, roots);
         }
         try o.s(g.a, " })");
         if (c.base != null) try o.s(g.a, ")");
+    }
+
+    /// The roots of a content in the view: runs of roots in `[...]`, joined with the
+    /// forwarded slots by `concat`.
+    fn contentRoots(g: *Gen, o: *Buf, roots: []const VNode) E!void {
+        const saved = g.view_scope;
+        defer g.view_scope = saved;
+        var open = false;
+        var started = false;
+        var n_in: usize = 0;
+        for (roots) |r| {
+            if (r == .slot) {
+                if (open) try o.s(g.a, if (started) "])" else "]");
+                if (started or open) try o.s(g.a, ".concat(");
+                try g.slotView(o, r.slot);
+                if (started or open) try o.s(g.a, ")");
+                open = false;
+                started = true;
+                continue;
+            }
+            if (!open) {
+                try o.s(g.a, if (started) ".concat([" else "[");
+                open = true;
+                n_in = 0;
+            }
+            if (n_in > 0) try o.s(g.a, ", ");
+            n_in += 1;
+            if (g.component) {
+                try o.f(g.a, "Keyed(\"\\u(3){s}\", ", .{g.opts.module});
+                try g.emitTree(o, r);
+                try o.s(g.a, ")");
+            } else {
+                g.view_scope = "/";
+                try o.s(g.a, "Keyed(\"\\u(1)/\", Keyed(\"\\u(2)/\", ");
+                try g.emitTree(o, r);
+                try o.s(g.a, "))");
+            }
+        }
+        if (open) try o.s(g.a, if (started) "])" else "]");
     }
 
     /// The start of await `id` (AW3): `boink_await_{id}` at the root, else a `boink_start`
@@ -8000,7 +8292,7 @@ pub const Gen = struct {
             try pp.appendSlice(a, try g.partParams(chain, tb.text.items));
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("boink_part_{d} = |{s}|", .{ p, pp.items }));
-            try o.lines(a, 1, tb);
+            try g.treeLines(o, tb);
         }
     }
 
@@ -8014,8 +8306,10 @@ pub const Gen = struct {
     fn params(g: *Gen, t: Table) ![]const u8 {
         const k = @intFromEnum(t);
         const env = g.envParams(k);
-        if (!g.component) return g.print("boink_i, boink_m, {s}", .{env});
-        return g.print("boink_i, {s}, {s}, boink_m, {s}", .{ if (g.uses_scope[k]) "boink_sc" else "_boink_sc", if (g.uses_props[k]) "boink_props" else "_boink_props", env });
+        // C4: `boink_cn` after the props, in a module with content for a dynamic slot.
+        const cn: []const u8 = if (!g.cn) "" else if (g.uses_cn[k]) "boink_cn, " else "_boink_cn, ";
+        if (!g.component) return g.print("boink_i, {s}boink_m, {s}", .{ cn, env });
+        return g.print("boink_i, {s}, {s}, {s}boink_m, {s}", .{ if (g.uses_scope[k]) "boink_sc" else "_boink_sc", if (g.uses_props[k]) "boink_props" else "_boink_props", cn, env });
     }
 
     fn table_(g: *Gen, o: *Out, name: []const u8, sig: ?[]const u8, ps: []const u8, arms: []const Arm, what: []const u8) !void {
@@ -8277,12 +8571,15 @@ pub const Gen = struct {
                 g.eaches.items[sel.root.item].used_over = true;
             };
         }
-        const sa = if (g.component) "boink_sc, " else "";
         for (g.eaches.items, 0..) |info, id| {
             if (!(info.used_item or info.used_over or info.used_drop)) continue;
+            // In content for a dynamic slot (C4) the accessors take `boink_cn`; an annotation
+            // leaves its type to Roc (`_`).
+            const ecn = g.eachCn(@intCast(id));
+            const sa = if (ecn) (if (g.component) "boink_sc, boink_cn, " else "boink_cn, ") else if (g.component) "boink_sc, " else "";
             const loc = try g.locStr(info.node.open);
             const crash_ = try g.print("crash \"boink: stale each index ({s})\"", .{loc});
-            const idx = try g.envIdx(info.depth);
+            const idx = try g.eachIdx(@intCast(id));
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("# ---- {s}, {s}, depth {d} ----", .{ try g.tagText(info.node), loc, info.depth }));
             var sep = false;
@@ -8292,20 +8589,20 @@ pub const Gen = struct {
                 try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_v{d}, boink_env, boink_d| List.get({s}, {s}) ?? {s}", .{ id, sa, p, try g.listExpr(@intCast(id), "boink_m"), idx, crash_ }));
                 sep = true;
             } else {
-                if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
+                if (info.item_type != null and !g.component and !ecn) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
                 try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_m, boink_env, boink_d| {s}.get({s}) ?? {s}", .{ id, sa, try g.listExpr(@intCast(id), "boink_m"), idx, crash_ }));
                 sep = true;
             };
             if (info.used_over) {
                 if (sep) try o.ln(a, 0, "");
-                if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("boink_over_{d} : {s}, List(U64), U64, ({s} -> {s}) -> {s}", .{ id, g.model, info.item_type.?, info.item_type.?, g.model }));
+                if (info.item_type != null and !g.component and !ecn) try o.ln(a, 0, try g.print("boink_over_{d} : {s}, List(U64), U64, ({s} -> {s}) -> {s}", .{ id, g.model, info.item_type.?, info.item_type.?, g.model }));
                 const upd = try g.print(".update({s}, boink_f) ?? {s}", .{ idx, crash_ });
                 try o.ln(a, 0, try g.print("boink_over_{d} = |{s}boink_m, boink_env, boink_d, boink_f| {s}", .{ id, sa, try g.listWrite(info, upd) }));
                 sep = true;
             }
             if (info.used_drop) {
                 if (sep) try o.ln(a, 0, "");
-                if (!g.component) try o.ln(a, 0, try g.print("boink_drop_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
+                if (!g.component and !ecn) try o.ln(a, 0, try g.print("boink_drop_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
                 const upd = try g.print(".drop_at({s})", .{idx});
                 try o.ln(a, 0, try g.print("boink_drop_{d} = |{s}boink_m, boink_env, boink_d| {s}", .{ id, sa, try g.listWrite(info, upd) }));
                 sep = true;
@@ -8315,7 +8612,7 @@ pub const Gen = struct {
                 const sel = info.sel.?;
                 if (info.used_sel) {
                     if (sep) try o.ln(a, 0, "");
-                    if (!g.component) try o.ln(a, 0, try g.print("boink_sel_{d} : {s}, List(U64), U64 -> Bool", .{ id, g.model }));
+                    if (!g.component and !ecn) try o.ln(a, 0, try g.print("boink_sel_{d} : {s}, List(U64), U64 -> Bool", .{ id, g.model }));
                     try o.ln(a, 0, try g.print("boink_sel_{d} = |{s}boink_m, boink_env, boink_d| {{", .{ id, sa }));
                     try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}boink_m, boink_env, boink_d)", .{ info.item_name, id, sa }));
                     var b = try g.wrapped("boink_str", kc);
@@ -8327,7 +8624,7 @@ pub const Gen = struct {
                 if (info.used_select) {
                     sep = true;
                     try o.ln(a, 0, "");
-                    if (!g.component) try o.ln(a, 0, try g.print("boink_select_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
+                    if (!g.component and !ecn) try o.ln(a, 0, try g.print("boink_select_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
                     try o.ln(a, 0, try g.print("boink_select_{d} = |{s}boink_m, boink_env, boink_d| {{", .{ id, sa }));
                     try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}boink_m, boink_env, boink_d)", .{ info.item_name, id, sa }));
                     try o.lines(a, 1, try g.writePlace("boink_m", sel, try g.wrapped("boink_str", kc), false));
@@ -8387,8 +8684,10 @@ pub const Gen = struct {
             }
         }
 
-        const sig_t: ?[]const u8 = if (g.component) null else try g.print("U64, {s}, List(U64), U64 -> Str", .{g.model});
-        const sig_k: ?[]const u8 = if (g.component) null else try g.print("U64, {s}, List(U64), U64 -> List(Str)", .{g.model});
+        // C4: `boink_cn`'s type is left to Roc (`_`).
+        const cs: []const u8 = if (g.cn) "_, " else "";
+        const sig_t: ?[]const u8 = if (g.component) null else try g.print("U64, {s}{s}, List(U64), U64 -> Str", .{ cs, g.model });
+        const sig_k: ?[]const u8 = if (g.component) null else try g.print("U64, {s}{s}, List(U64), U64 -> List(Str)", .{ cs, g.model });
         if (mainArms(g.texts.items) > 0 or mainArms(g.keys.items) > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- holes ----");
@@ -8410,14 +8709,14 @@ pub const Gen = struct {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- handlers ----");
             const ret = if (g.acts_mask) try g.print("({s}, U64)", .{g.model}) else g.model;
-            const sig: ?[]const u8 = if (g.component) null else try g.print("U64, {s}, List(U64), U64, Str -> {s}", .{ g.model, ret });
+            const sig: ?[]const u8 = if (g.component) null else try g.print("U64, {s}{s}, List(U64), U64, Str -> {s}", .{ cs, g.model, ret });
             const ps = try g.print("{s}, {s}", .{ try g.params(.acts), if (g.uses_ev[@intFromEnum(Table.acts)]) "boink_ev" else "_boink_ev" });
             try g.table_(&o, "boink_acts", sig, ps, g.acts.items, "handler");
         }
         if (mainArms(g.acts_with.items) > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- handlers with a Ctx ----");
-            const sig = try g.print("U64, {s}, List(U64), U64, Str, Ctx({s}) => {s}", .{ g.model, g.model, g.model });
+            const sig = try g.print("U64, {s}{s}, List(U64), U64, Str, Ctx({s}) => {s}", .{ cs, g.model, g.model, g.model });
             const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@intFromEnum(Table.acts_with)]) "boink_ev" else "_boink_ev", if (g.uses_ctx) "boink_ctx" else "_boink_ctx" });
             try g.table_(&o, "boink_acts_with!", sig, ps, g.acts_with.items, "handler");
         }
@@ -8430,17 +8729,19 @@ pub const Gen = struct {
 
         try o.ln(a, 0, "");
         try o.ln(a, 0, "# ---- tree ----");
+        // C4: the wrappers take `boink_cn` (its type left to Roc in an annotation).
+        const cnp: []const u8 = if (g.cn) "boink_cn, " else "";
         if (g.component) {
             if (mainArms(g.texts.items) > 0) {
-                try o.ln(a, 0, "boink_t = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d)");
+                try o.ln(a, 0, try g.print("boink_t = |boink_sc, boink_props, {s}boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_sc, boink_props, {s}boink_m, boink_env, boink_d)", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.keys.items) > 0) {
-                try o.ln(a, 0, "boink_k = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d)");
+                try o.ln(a, 0, try g.print("boink_k = |boink_sc, boink_props, {s}boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_sc, boink_props, {s}boink_m, boink_env, boink_d)", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.acts.items) > 0) {
-                try o.ln(a, 0, "boink_on = |boink_sc, boink_props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))");
+                try o.ln(a, 0, try g.print("boink_on = |boink_sc, boink_props, {s}boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_sc, boink_props, {s}boink_m, boink_env, boink_d, boink_ev)))", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (g.used_scope) {
@@ -8452,24 +8753,24 @@ pub const Gen = struct {
             try o.ln(a, 0, if (g.own_slots.len > 0) "boink_view = |boink_sc, boink_props, boink_sl|" else "boink_view = |boink_sc, boink_props|");
         } else {
             if (mainArms(g.texts.items) > 0) {
-                try o.ln(a, 0, try g.print("boink_t : U64 -> ({s}, List(U64), U64 -> Str)", .{g.model}));
-                try o.ln(a, 0, "boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)");
+                try o.ln(a, 0, try g.print("boink_t : {s}U64 -> ({s}, List(U64), U64 -> Str)", .{ cs, g.model }));
+                try o.ln(a, 0, try g.print("boink_t = |{s}boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, {s}boink_m, boink_env, boink_d)", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.keys.items) > 0) {
-                try o.ln(a, 0, try g.print("boink_k : U64 -> ({s}, List(U64), U64 -> List(Str))", .{g.model}));
-                try o.ln(a, 0, "boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)");
+                try o.ln(a, 0, try g.print("boink_k : {s}U64 -> ({s}, List(U64), U64 -> List(Str))", .{ cs, g.model }));
+                try o.ln(a, 0, try g.print("boink_k = |{s}boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, {s}boink_m, boink_env, boink_d)", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.acts.items) > 0) {
                 // The view's handler drops the arm mask: only the op list carries arm sets.
-                try o.ln(a, 0, try g.print("boink_on : Str, U8, U64 -> Attr({s})", .{g.model}));
-                try o.ln(a, 0, try g.print("boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev){s}))", .{if (g.acts_mask) ".0" else ""}));
+                try o.ln(a, 0, try g.print("boink_on : {s}Str, U8, U64 -> Attr({s})", .{ cs, g.model }));
+                try o.ln(a, 0, try g.print("boink_on = |{s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, {s}boink_m, boink_env, boink_d, boink_ev){s}))", .{ cnp, cnp, if (g.acts_mask) ".0" else "" }));
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.acts_with.items) > 0) {
-                try o.ln(a, 0, try g.print("boink_on_with : Str, U8, U64 -> Attr({s})", .{g.model}));
-                try o.ln(a, 0, "boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, ctx)))");
+                try o.ln(a, 0, try g.print("boink_on_with : {s}Str, U8, U64 -> Attr({s})", .{ cs, g.model }));
+                try o.ln(a, 0, try g.print("boink_on_with = |{s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, {s}boink_m, boink_env, boink_d, boink_ev, ctx)))", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (g.used_scope) {
@@ -8482,7 +8783,8 @@ pub const Gen = struct {
             try o.ln(a, 0, try g.print("boink_view : View({s})", .{g.model}));
             try o.ln(a, 0, "boink_view =");
         }
-        try o.lines(a, 1, tb);
+        try g.treeLines(&o, tb);
+        if (g.cn) try g.emitCn0(&o);
 
         // The view lowering (DVUI, D7) lowers `view` at run time: no op list.
         if (!g.viewLowering()) try g.emitOps(&o, root);
@@ -8590,9 +8892,9 @@ pub const Gen = struct {
 
     /// The arguments of a content fold before its spec list: a component's scope and props,
     /// and its slot record when it has slots (C3).
-    fn foldArgs(g: *const Gen) []const u8 {
-        if (!g.component) return "";
-        return if (g.own_slots.len > 0) "boink_sc, boink_props, boink_sl, " else "boink_sc, boink_props, ";
+    fn foldArgs(g: *Gen, cn: []const u8) ![]const u8 {
+        if (!g.component) return cn;
+        return g.print("boink_sc, boink_props, {s}{s}", .{ cn, if (g.own_slots.len > 0) "boink_sl, " else "" });
     }
 
     /// The op 7 with `n` 2 that gives the label table (docs/BOINK_WRITES.md 3.1).
@@ -8754,6 +9056,16 @@ pub const Gen = struct {
                 // table `j`. At the root of a block an empty text stands for no content.
                 const empty = [_]VNode{.{ .text = "\"\"" }};
                 const fb: ?[]const VNode = sl.fallback orelse if (sl.root) &empty else null;
+                if (sl.site) |site| {
+                    // Op 104 (C4): a render of a dynamic slot, `i` its site; its fallback is a
+                    // spec list of its own.
+                    if (g.cur_fold) |f| {
+                        g.folds.items[f].dslot = true;
+                    } else g.list_dslot = true;
+                    if (fb) |f| g.slot_sites.items[site].fb_list = try g.specList(f);
+                    try out.append(g.a, try g.spec(104, 0, e, e, site, 0));
+                    return;
+                }
                 if (g.cur_fold) |f| {
                     g.folds.items[f].slot = true;
                 } else g.list_slot = true;
@@ -8778,7 +9090,14 @@ pub const Gen = struct {
                         if (i > 0) try ob.s(g.a, ", ");
                         if (gv.roots) |roots| {
                             const id = try g.contentList(roots, fold);
-                            try ob.f(g.a, "{s}: {{ ops: {s}({s}boink_spec_{d}, boink_cx, boink_st, boink_settle!), n: {s} }}", .{ gv.name, try foldName(g.a, "boink_kl", fold), g.foldArgs(), id, try g.contentCount(roots) });
+                            if (gv.dyn) {
+                                // A dynamic slot (C4): its ops are a function of the arguments
+                                // and the env depth, which `boink_cn` carries into the content.
+                                const cn = if (gv.arg) |ai| try g.print("{{ ..boink_cn, k: boink_dk, a{d}: boink_ar }}, ", .{ai}) else "{ ..boink_cn, k: boink_dk }, ";
+                                try ob.f(g.a, "{s}: {{ ops: |{s}boink_ar, boink_dk| {s}({s}boink_spec_{d}, boink_cx, boink_st, boink_settle!), n: {s} }}", .{ gv.name, if (gv.arg == null) "_" else "", try foldName(g.a, "boink_kl", fold), try g.foldArgs(cn), id, try g.contentCount(roots) });
+                            } else try ob.f(g.a, "{s}: {{ ops: {s}({s}boink_spec_{d}, boink_cx, boink_st, boink_settle!), n: {s} }}", .{ gv.name, try foldName(g.a, "boink_kl", fold), try g.foldArgs(if (g.cn) "boink_cn, " else ""), id, try g.contentCount(roots) });
+                        } else if (gv.dyn) {
+                            try ob.f(g.a, "{s}: {{ ops: |_boink_ar, _boink_dk| [], n: 0.U32 }}", .{gv.name});
                         } else try ob.f(g.a, "{s}: {{ ops: [], n: 0.U32 }}", .{gv.name});
                     }
                     try ob.s(g.a, " }, boink_cx, boink_st, boink_settle!)");
@@ -8817,14 +9136,15 @@ pub const Gen = struct {
         const slotted = g.component and g.own_slots.len > 0;
         const kl = try foldName(a, "boink_kl", f);
         const kc = try foldName(a, "boink_kc", f);
-        const uses_sl = slotted and (fd.slot or fd.count or op_sl.len > 0 or fd.comps.items.len > 0);
+        const uses_sl = slotted and (fd.slot or fd.count or fd.dslot or op_sl.len > 0 or fd.comps.items.len > 0);
         const sl_p = if (!slotted) "" else if (uses_sl) "boink_sl, " else "_boink_sl, ";
         const op = try g.print("boink_op({s}{s}boink_o, boink_cx, boink_st{s})", .{ sp, op_sl, sx });
         try o.ln(a, 0, "");
-        if (!fd.slot and !fd.count and fd.comps.items.len == 0) {
+        if (!fd.slot and !fd.count and !fd.dslot and fd.comps.items.len == 0) {
             try o.ln(a, 0, try g.print("{s} = |{s}{s}boink_spec, boink_cx, boink_st{s}| boink_spec.map(|boink_o| {s})", .{ kl, sp, sl_p, sx, op }));
         } else {
             var body: std.ArrayList(u8) = .empty;
+            if (fd.dslot) try body.print(a, "if (boink_o.c == 104) boink_a.concat(boink_dslot({s}boink_sl, boink_o, boink_cx, boink_st{s})) else ", .{ sp, sx });
             if (fd.slot) {
                 const slot_call = if (g.slot_fallbacks) try g.print("boink_slot({s}boink_sl, boink_o, boink_cx, boink_st{s})", .{ sp, sx }) else "boink_slot(boink_sl, boink_o)";
                 try body.print(a, "if (boink_o.c == 102) boink_a.concat({s}) else ", .{slot_call});
@@ -8845,7 +9165,10 @@ pub const Gen = struct {
             reads_props = reads_props or usesWord(c, "boink_props");
             reads_sl = reads_sl or usesWord(c, "boink_sl");
         }
-        const kc_sp = if (g.component) try g.print("{s}boink_sc, {s}boink_props, ", .{ if (reads_sc) "" else "_", if (reads_props) "" else "_" }) else "";
+        var reads_cn = false;
+        for (fd.comps.items) |c| reads_cn = reads_cn or usesWord(c, "boink_cn");
+        const kc_cn: []const u8 = if (!g.cn) "" else if (reads_cn) "boink_cn, " else "_boink_cn, ";
+        const kc_sp = if (g.component) try g.print("{s}boink_sc, {s}boink_props, {s}", .{ if (reads_sc) "" else "_", if (reads_props) "" else "_", kc_cn }) else kc_cn;
         const kc_sl = if (!slotted) "" else if (reads_sl) "boink_sl, " else "_boink_sl, ";
         try o.ln(a, 0, "");
         try o.ln(a, 0, try g.print("{s} = |{s}{s}boink_n, boink_cx, boink_st, boink_settle!|", .{ kc, kc_sp, kc_sl }));
@@ -8860,13 +9183,48 @@ pub const Gen = struct {
     fn emitSlotFns(g: *Gen, o: *Out, sp: []const u8, sx: []const u8) !void {
         const a = g.a;
         const one = g.own_slots.len == 1;
-        try o.ln(a, 0, "");
-        if (g.slot_fallbacks) {
+        if (g.slot_sites.items.len > 0) {
+            // C4: the renders of dynamic slots (op 104): the slot's ops for the arguments and
+            // the env depth there, or its fallback when the use gave no content.
+            try o.ln(a, 0, "");
+            var body: std.ArrayList(u8) = .empty;
+            for (g.slot_sites.items, 0..) |st, k| {
+                const name = g.own_slots[st.idx].name;
+                const scall = try g.print("(boink_sl.{s}.ops)({s})", .{ name, try g.siteCall(@intCast(k)) });
+                const arm = if (st.fb_list) |fl| try g.print("if (boink_sl.{s}.n == 0) boink_list({s}boink_sl, boink_spec_{d}, boink_cx, boink_st{s}) else {s}", .{ name, sp, fl, sx, scall }) else scall;
+                if (k + 1 == g.slot_sites.items.len) try body.print(a, "\t\t_ => {s}\n", .{arm}) else try body.print(a, "\t\t{d} => {s}\n", .{ k, arm });
+            }
+            const many = g.slot_sites.items.len > 1;
+            var reads: []const u8 = sp;
+            for ([_][]const u8{ "boink_sc", "boink_props", "boink_cn" }) |w| if (!usesWord(body.items, w)) {
+                reads = try std.mem.replaceOwned(u8, a, reads, try g.print("{s}, ", .{w}), try g.print("_{s}, ", .{w}));
+            };
+            const fbs = blk: {
+                for (g.slot_sites.items) |st| if (st.fb_list != null) break :blk true;
+                break :blk false;
+            };
+            try o.ln(a, 0, try g.print("boink_dslot = |{s}boink_sl, {s}, {s}, {s}{s}|", .{ reads, if (many) "boink_o" else "_boink_o", if (fbs) "boink_cx" else "_boink_cx", if (fbs) "boink_st" else "_boink_st", if (sx.len > 0) (if (fbs) sx else ", _boink_settle!") else "" }));
+            if (many) {
+                try o.ln(a, 1, "match boink_o.i {");
+                var it = std.mem.splitScalar(u8, body.items, '\n');
+                while (it.next()) |l| if (l.len > 0) try o.ln(a, 0, l);
+                try o.ln(a, 1, "}");
+            } else {
+                const l = std.mem.trimEnd(u8, body.items, "\n");
+                try o.ln(a, 1, l["\t\t_ => ".len..]);
+            }
+        }
+        // `boink_slot` for op 102; a module with no dynamic slot keeps it as before.
+        var plain = g.list_slot or g.slot_sites.items.len == 0;
+        for (g.folds.items) |fd| plain = plain or fd.slot;
+        if (!plain) {} else if (g.slot_fallbacks) {
+            try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("boink_slot = |{s}boink_sl, boink_o, boink_cx, boink_st{s}| {{", .{ sp, sx }));
             try g.slotSelect(o, 1, "boink_s = ", "");
             try o.ln(a, 1, try g.print("if (boink_s.n == 0 and boink_o.n == 1) boink_list({s}boink_sl, boink_branch(boink_o.j, \"\"), boink_cx, boink_st{s}) else boink_s.ops", .{ sp, sx }));
             try o.ln(a, 0, "}");
         } else {
+            try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("boink_slot = |boink_sl, {s}|", .{if (one) "_boink_o" else "boink_o"}));
             try g.slotSelect(o, 1, "", ".ops");
         }
@@ -8906,12 +9264,44 @@ pub const Gen = struct {
         return false;
     }
 
+    /// C4: the frame of a dynamic slot's content, `k` its env depth and `a<c>` the arguments
+    /// of snippet `c`; outside content nothing reads the default arguments. A function, so
+    /// that each use has its own type (a component is generic in its model).
+    /// The body of a view function: tree `tb`, after `boink_cd`, the one default frame of the
+    /// function when the tree reads it (C4): one type for every frame, so that the arguments
+    /// a content does not set take their types from the content that sets them.
+    fn treeLines(g: *Gen, o: *Out, tb: Buf) !void {
+        if (!usesWord(tb.text.items, "boink_cd")) return o.lines(g.a, 1, tb);
+        try o.ln(g.a, 1, "{");
+        try o.ln(g.a, 2, "boink_cd = boink_cn0({})");
+        try o.lines(g.a, 2, tb);
+        try o.ln(g.a, 1, "}");
+    }
+
+    fn emitCn0(g: *Gen, o: *Out) !void {
+        const a = g.a;
+        var b: std.ArrayList(u8) = .empty;
+        try b.appendSlice(a, "boink_cn0 = |_| { k: 0.U64");
+        for (g.arg_snips.items, 0..) |sn, c| {
+            try b.print(a, ", a{d}: {{", .{c});
+            for (0..sn.params.len) |pos| try b.print(a, "{s} p{d}: |_, _, _| crash \"boink: no slot argument\"", .{ if (pos == 0) "" else ",", pos });
+            try b.appendSlice(a, " }");
+        }
+        try b.appendSlice(a, " }");
+        try o.ln(a, 0, "");
+        try o.ln(a, 0, b.items);
+    }
+
     fn emitOps(g: *Gen, o: *Out, root: VNode) !void {
         const a = g.a;
         _ = try g.specList(&.{root});
         const C = g.component;
         const M = g.model;
-        const sp = if (C) "boink_sc, boink_props, " else "";
+        // C4: `boink_cn` after the props, in a module with content for a dynamic slot; the
+        // op list starts with the default `boink_cn0`.
+        const sp = if (C) (if (g.cn) "boink_sc, boink_props, boink_cn, " else "boink_sc, boink_props, ") else if (g.cn) "boink_cn, " else "";
+        const cs: []const u8 = if (g.cn) "_, " else "";
+        const cnp: []const u8 = if (g.cn) "boink_cn, " else "";
         const slotted = C and g.own_slots.len > 0;
         const sl_p = if (slotted) "boink_sl, " else "";
         const any_with = mainArms(g.acts_with.items) > 0;
@@ -8991,6 +9381,9 @@ pub const Gen = struct {
             // BG4: in a component, `_scope` or `_props` when no use reads it (a use that passes
             // none of its props reads only `scope`).
             var comp_sp: []const u8 = sp;
+            var reads_cn = false;
+            for (g.comp_ops.items) |c| reads_cn = reads_cn or usesWord(c, "boink_cn");
+            const comp_cn: []const u8 = if (!g.cn) "" else if (reads_cn) "boink_cn, " else "_boink_cn, ";
             if (C) {
                 var reads_scope = false;
                 var reads_props = false;
@@ -8998,8 +9391,8 @@ pub const Gen = struct {
                     reads_scope = reads_scope or usesWord(c, "boink_sc");
                     reads_props = reads_props or usesWord(c, "boink_props");
                 }
-                comp_sp = try g.print("{s}boink_sc, {s}boink_props, ", .{ if (reads_scope) "" else "_", if (reads_props) "" else "_" });
-            }
+                comp_sp = try g.print("{s}boink_sc, {s}boink_props, {s}", .{ if (reads_scope) "" else "_", if (reads_props) "" else "_", comp_cn });
+            } else comp_sp = comp_cn;
             // A component with slots (C3): a use's content can forward one, so it takes the record.
             var comp_sl: []const u8 = "";
             if (slotted) {
@@ -9031,12 +9424,12 @@ pub const Gen = struct {
         // The box functions.
         if (mainArms(g.texts.items) > 0) {
             try o.ln(a, 0, "");
-            if (!C) try o.ln(a, 0, try g.print("boink_tb : U64 -> Box((Template.Call({s}) -> Str))", .{M}));
+            if (!C) try o.ln(a, 0, try g.print("boink_tb : {s}U64 -> Box((Template.Call({s}) -> Str))", .{ cs, M }));
             try o.ln(a, 0, try g.print("boink_tb = |{s}boink_i| Box.box(|boink_c| boink_texts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0))", .{ sp, sp }));
         }
         if (mainArms(g.keys.items) > 0) {
             try o.ln(a, 0, "");
-            if (!C) try o.ln(a, 0, try g.print("boink_kb : U64 -> Box((Template.Call({s}) -> List(Str)))", .{M}));
+            if (!C) try o.ln(a, 0, try g.print("boink_kb : {s}U64 -> Box((Template.Call({s}) -> List(Str)))", .{ cs, M }));
             try o.ln(a, 0, try g.print("boink_kb = |{s}boink_i| Box.box(|boink_c| boink_keys(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0))", .{ sp, sp }));
         }
         if (mainArms(g.acts.items) > 0) {
@@ -9044,16 +9437,16 @@ pub const Gen = struct {
             if (g.acts_mask) {
                 // The act's arm mask goes to the host (kind 10, `arm`; BOINK_RUN_WRITES 3.3).
                 try o.ln(a, 0, "# A pure act with arms gives its arm mask; the host joins the sets of the arms that ran.");
-                try o.ln(a, 0, try g.print("boink_ab : U64, (U32 -> Ctx({s})) -> Box((Template.Call({s}) => Box({s})))", .{ M, M, M }));
-                try o.ln(a, 0, "boink_ab = |boink_i, boink_cx| Box.box(|boink_c| {");
-                try o.ln(a, 1, "(boink_m, boink_a) = boink_acts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)");
+                try o.ln(a, 0, try g.print("boink_ab : {s}U64, (U32 -> Ctx({s})) -> Box((Template.Call({s}) => Box({s})))", .{ cs, M, M, M }));
+                try o.ln(a, 0, try g.print("boink_ab = |{s}boink_i, boink_cx| Box.box(|boink_c| {{", .{cnp}));
+                try o.ln(a, 1, try g.print("(boink_m, boink_a) = boink_acts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)", .{cnp}));
                 try o.ln(a, 1, "if boink_a != 0 {");
                 try o.ln(a, 2, "Ctx.edit!(boink_cx(boink_c.block), \"arm\", boink_a.to_str())");
                 try o.ln(a, 1, "}");
                 try o.ln(a, 1, "Box.box(boink_m)");
                 try o.ln(a, 0, "})");
             } else {
-                if (!C) try o.ln(a, 0, try g.print("boink_ab : U64 -> Box((Template.Call({s}) => Box({s})))", .{ M, M }));
+                if (!C) try o.ln(a, 0, try g.print("boink_ab : {s}U64 -> Box((Template.Call({s}) => Box({s})))", .{ cs, M, M }));
                 try o.ln(a, 0, try g.print("boink_ab = |{s}boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))", .{ sp, sp }));
             }
         }
@@ -9065,7 +9458,7 @@ pub const Gen = struct {
             try o.ln(a, 0, "# the pending part's block (the task's owner) and the key; the settle gives the platform");
             try o.ln(a, 0, "# that block and the part, and the platform lowers the part and swaps it in.");
             try o.ln(a, 0, "# The start gets the model and the env of the call: a task binds the items it reads there.");
-            try o.ln(a, 0, try g.print("boink_aw = |{s}boink_j, boink_cx, boink_settle!| {{", .{sp}));
+            try o.ln(a, 0, try g.print("boink_aw = |{s}boink_j, boink_cx, boink_settle!| {{", .{try std.mem.replaceOwned(u8, a, sp, "boink_cn, ", "_boink_cn, ")}));
             try o.ln(a, 1, "boink_s = match boink_j {");
             for (g.awaits.items, 0..) |aw, id| if (aw.outer == null) try o.ln(a, 2, try g.print("{d} => boink_await_{d}{s}", .{ id, id, if (C) "(boink_sc, boink_props)" else "" }));
             try o.ln(a, 2, try g.print("_ => crash \"boink: no await ${{boink_j.to_str()}} in {s}\"", .{g.opts.file}));
@@ -9087,7 +9480,7 @@ pub const Gen = struct {
         const ox = if (settles and !g.op_settle and g.branch_tables.items.len == 0) ", _boink_settle!" else sx;
         // BG2: in a component every arm below but the last reads `scope, props`; with none of them, `_scope, _props`.
         const op_arms = mainArms(g.texts.items) > 0 or mainArms(g.keys.items) > 0 or g.branch_tables.items.len > 0 or g.op_settle or mainArms(g.acts.items) > 0 or any_with;
-        const op_sp = if (C and !op_arms) "_boink_sc, _boink_props, " else sp;
+        const op_sp = if (!op_arms) try underscored(a, sp) else sp;
         // A component with slots (JF7): its switch branches can hold a slot, so `boink_op`
         // passes the slot record to `boink_list`.
         const op_sl = if (slotted and g.branch_tables.items.len > 0) "boink_sl, " else "";
@@ -9110,19 +9503,19 @@ pub const Gen = struct {
         }
         if (g.branch_tables.items.len > 0) {
             const br = if (C)
-                try g.print("Template.{{ ops: boink_list(boink_sc, boink_props, {s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}), gates: [] }}", .{ op_sl, sx })
+                try g.print("Template.{{ ops: boink_list({s}{s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}), gates: [] }}", .{ sp, op_sl, sx })
             else if (g.raw_ops.items.len > 0)
-                try g.print("boink_tmpl(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s})", .{sx})
+                try g.print("boink_tmpl({s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s})", .{ cnp, sx })
             else
-                try g.print("Template.{{ ops: boink_list(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}), gates: [] }}", .{sx});
+                try g.print("Template.{{ ops: boink_list({s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}), gates: [] }}", .{ cnp, sx });
             try o.ln(a, 2, try g.print("6 => {{ code: 6, n: boink_o.n, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| {s}) }}", .{ tb, br }));
         }
         if (g.op_settle) {
             try o.ln(a, 2, try g.print("17 => {{ code: 17, n: 0, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_aw({s}boink_o.j, boink_cx, boink_settle!), branch: boink_st.branch }}", .{ tb, sp }));
         }
         if (mainArms(g.acts.items) > 0 or any_with) {
-            const ab = try g.print("boink_ab({s}boink_o.i{s})", .{ sp, if (g.acts_mask) ", boink_cx" else "" });
-            const wb = "Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block))))";
+            const ab = try g.print("boink_ab({s}boink_o.i{s})", .{ if (g.acts_mask) cnp else sp, if (g.acts_mask) ", boink_cx" else "" });
+            const wb = try g.print("Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block))))", .{cnp});
             const act = if (!any_with) ab else if (mainArms(g.acts.items) == 0) wb else try g.print("if (boink_o.j == 1) {s} else {s}", .{ wb, ab });
             const code = if (C) "if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_sc.modes) else boink_code" else "boink_code";
             try o.ln(a, 2, try g.print("8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => {{ code: {s}, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: {s}, branch: boink_st.branch }}", .{ code, act }));
@@ -9136,8 +9529,8 @@ pub const Gen = struct {
         try o.ln(a, 0, "");
         if (has_raw) {
             // A plain view brings its gates: fold ops and gates, renumbering its gate ops.
-            try o.ln(a, 0, try g.print("boink_tmpl : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _{s} -> Template({s})", .{ M, if (settles) try g.print(", (U32, View({s}) => {{}})", .{M}) else "", M }));
-            try o.ln(a, 0, try g.print("boink_tmpl = |boink_spec, boink_cx, boink_st{s}| {{", .{sx}));
+            try o.ln(a, 0, try g.print("boink_tmpl : {s}List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _{s} -> Template({s})", .{ cs, M, if (settles) try g.print(", (U32, View({s}) => {{}})", .{M}) else "", M }));
+            try o.ln(a, 0, try g.print("boink_tmpl = |{s}boink_spec, boink_cx, boink_st{s}| {{", .{ cnp, sx }));
             try o.ln(a, 1, "boink_acc = boink_spec.fold(");
             try o.ln(a, 2, "{ ops: [], gates: [] },");
             try o.ln(a, 2, "|boink_a, boink_o|");
@@ -9148,10 +9541,10 @@ pub const Gen = struct {
             try o.ln(a, 4, "{ ops: boink_a.ops.concat(boink_ops), gates: boink_a.gates.concat(Template.gates_of(boink_lt)) }");
             if (has_comp) {
                 try o.ln(a, 3, "} else if (boink_o.c == 100) {");
-                try o.ln(a, 4, "{ ops: boink_a.ops.concat(boink_comp(boink_o.i, boink_cx, boink_st, boink_settle!)), gates: boink_a.gates }");
+                try o.ln(a, 4, try g.print("{{ ops: boink_a.ops.concat(boink_comp({s}boink_o.i, boink_cx, boink_st, boink_settle!)), gates: boink_a.gates }}", .{cnp}));
             }
             try o.ln(a, 3, "} else {");
-            try o.ln(a, 4, try g.print("{{ ops: boink_a.ops.append(boink_op(boink_o, boink_cx, boink_st{s})), gates: boink_a.gates }}", .{sx}));
+            try o.ln(a, 4, try g.print("{{ ops: boink_a.ops.append(boink_op({s}boink_o, boink_cx, boink_st{s})), gates: boink_a.gates }}", .{ cnp, sx }));
             try o.ln(a, 3, "},");
             try o.ln(a, 1, ")");
             try o.ln(a, 1, "Template.{ ops: boink_acc.ops, gates: boink_acc.gates }");
@@ -9159,18 +9552,19 @@ pub const Gen = struct {
             try o.ln(a, 0, "");
 
         } else {
-            if (!C) try o.ln(a, 0, try g.print("boink_list : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _{s} -> List(Template.Op({s}))", .{ M, if (settles) try g.print(", (U32, View({s}) => {{}})", .{M}) else "", M }));
+            if (!C) try o.ln(a, 0, try g.print("boink_list : {s}List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _{s} -> List(Template.Op({s}))", .{ cs, M, if (settles) try g.print(", (U32, View({s}) => {{}})", .{M}) else "", M }));
             if (slotted) {
                 // The slots (JF7): op 102 gives the ops of a slot, op 103 an element whose kid
                 // count adds the roots of its slots.
                 const slot_call = if (g.slot_fallbacks) try g.print("boink_slot({s}boink_sl, boink_o, boink_cx, boink_st{s})", .{ sp, sx }) else "boink_slot(boink_sl, boink_o)";
                 var body: std.ArrayList(u8) = .empty;
                 if (g.list_slot) try body.print(a, "if (boink_o.c == 102) boink_a.concat({s}) else ", .{slot_call});
+                if (g.list_dslot) try body.print(a, "if (boink_o.c == 104) boink_a.concat(boink_dslot({s}boink_sl, boink_o, boink_cx, boink_st{s})) else ", .{ sp, sx });
                 if (g.list_count) try body.print(a, "if (boink_o.c == 103) boink_a.append(boink_op({s}{s}{{ ..boink_o, c: 1, n: boink_o.n + boink_sn(boink_sl, boink_o.i) }}, boink_cx, boink_st{s})) else ", .{ sp, op_sl, sx });
                 if (has_comp) try body.print(a, "if (boink_o.c == 100) boink_a.concat(boink_comp({s}boink_sl, boink_o.i, boink_cx, boink_st, boink_settle!)) else ", .{sp});
                 try body.print(a, "boink_a.append(boink_op({s}{s}boink_o, boink_cx, boink_st{s}))", .{ sp, op_sl, sx });
                 // A slot only in content (forwarded, C3): the list passes no slot record on.
-                const list_sl = if (g.list_slot or g.list_count or has_comp or op_sl.len > 0) "boink_sl, " else "_boink_sl, ";
+                const list_sl = if (g.list_slot or g.list_dslot or g.list_count or has_comp or op_sl.len > 0) "boink_sl, " else "_boink_sl, ";
                 try o.ln(a, 0, try g.print("boink_list = |{s}{s}boink_spec, boink_cx, boink_st{s}|", .{ sp, list_sl, sx }));
                 try o.ln(a, 1, try g.print("boink_spec.fold([], |boink_a, boink_o| {s})", .{body.items}));
                 try g.emitSlotFns(o, sp, sx);
@@ -9189,13 +9583,13 @@ pub const Gen = struct {
         if (C) {
             // A component's `ops` takes the settle of its parent's `ops` (AW6.3a, D1), `_` when
             // nothing in it settles.
-            try o.ln(a, 0, try g.print("boink_template = |boink_sc, boink_props, {s}boink_cx, boink_st, {s}| boink_list(boink_sc, boink_props, {s}boink_spec_0, boink_cx, boink_st{s})", .{ sl_p, st, sl_p, sx }));
+            try o.ln(a, 0, try g.print("boink_template = |boink_sc, boink_props, {s}boink_cx, boink_st, {s}| boink_list(boink_sc, boink_props, {s}{s}boink_spec_0, boink_cx, boink_st{s})", .{ sl_p, st, if (g.cn) "boink_cn0({}), " else "", sl_p, sx }));
         } else {
             try o.ln(a, 0, try g.print("boink_template : (U32 -> Ctx({s})), (U32, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
             if (has_raw) {
-                try o.ln(a, 0, try g.print("boink_template = |boink_cx, {s}| boink_tmpl(boink_spec_0, boink_cx, boink_stubs({{}}){s})", .{ st, sx }));
+                try o.ln(a, 0, try g.print("boink_template = |boink_cx, {s}| boink_tmpl({s}boink_spec_0, boink_cx, boink_stubs({{}}){s})", .{ st, if (g.cn) "boink_cn0({}), " else "", sx }));
             } else {
-                try o.ln(a, 0, try g.print("boink_template = |boink_cx, {s}| Template.{{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({{}}){s}), gates: [] }}", .{ st, sx }));
+                try o.ln(a, 0, try g.print("boink_template = |boink_cx, {s}| Template.{{ ops: boink_list({s}boink_spec_0, boink_cx, boink_stubs({{}}){s}), gates: [] }}", .{ st, if (g.cn) "boink_cn0({}), " else "", sx }));
             }
         }
     }
@@ -9235,10 +9629,18 @@ pub const Gen = struct {
             // An each over a payload list (JF5): through the updater.
             .payload => return (try g.writePlace("boink_m", info.src, try Buf.of(g.a, try g.print("{s}{s}", .{ try g.oldOf(info.src), op })), true)).text.items,
             // An each over a part value has no write (AW6.4): the analysis reports it.
-            .model, .part => unreachable,
+            .model, .part, .arg => unreachable,
         }
     }
 };
+
+/// `boink_sc, boink_cn, ` as `_boink_sc, _boink_cn, `: each parameter unused.
+fn underscored(a: Allocator, ps: []const u8) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    var it = std.mem.splitSequence(u8, ps, ", ");
+    while (it.next()) |p| if (p.len > 0) try o.print(a, "_{s}, ", .{p});
+    return o.items;
+}
 
 /// `a`, `b` and `c`.
 fn joinAnd(a: Allocator, names: []const []const u8) ![]const u8 {

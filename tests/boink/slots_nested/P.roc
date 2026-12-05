@@ -58,7 +58,7 @@ boink_prop_1_name = |_boink_sc, boink_props| |boink_m, boink_env, boink_d| {
 }
 
 # ---- holes ----
-boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
+boink_texts = |boink_i, boink_sc, boink_props, _boink_cn, boink_m, boink_env, boink_d|
 	match boink_i {
 		# P.boink:11:6 text, also P.boink:13:18
 		0 => {
@@ -74,7 +74,7 @@ boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
-boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, _boink_ev|
+boink_acts = |boink_i, boink_sc, _boink_props, _boink_cn, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# P.boink:14:35 click, no list
 		0 => {
@@ -86,19 +86,24 @@ boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, _boi
 	}
 
 # ---- tree ----
-boink_t = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d)
+boink_t = |boink_sc, boink_props, boink_cn, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_sc, boink_props, boink_cn, boink_m, boink_env, boink_d)
 
-boink_on = |boink_sc, boink_props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))
+boink_on = |boink_sc, boink_props, boink_cn, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_sc, boink_props, boink_cn, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view = |boink_sc, boink_props, boink_sl|
-	View.el(
-		"article",
-		[],
-		[
-			View.el("i", [], [TextOf(boink_t(boink_sc, boink_props, 0))]),
-			Keyed("\u(2)md\u(0)P", Mid.view(boink_scope_0(boink_sc), { title: boink_prop_0_title(boink_sc, boink_props) }, { children: [Keyed("\u(3)P", View.el("p", [Static("class", "kk")], [TextOf(boink_t(boink_sc, boink_props, 0)), View.text(" "), TextOf(boink_t(boink_sc, boink_props, 1))])), Keyed("\u(3)P", View.el("button", [Static("class", "ki"), boink_on(boink_sc, boink_props, "click k", 0, 0)], [View.text("k")])), Keyed("\u(3)P", Keyed("\u(2)t", Tag.view(boink_scope_1(boink_sc), { name: boink_prop_1_name(boink_sc, boink_props) })))].concat(boink_sl.children) })),
-		],
-	)
+	{
+		boink_cd = boink_cn0({})
+		View.el(
+			"article",
+			[],
+			[
+				View.el("i", [], [TextOf(boink_t(boink_sc, boink_props, boink_cd, 0))]),
+				Keyed("\u(2)md\u(0)P", Mid.view(boink_scope_0(boink_sc), { title: boink_prop_0_title(boink_sc, boink_props) }, { children: |_boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(3)P", View.el("p", [Static("class", "kk")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 0)), View.text(" "), TextOf(boink_t(boink_sc, boink_props, boink_cf0, 1))])), Keyed("\u(3)P", View.el("button", [Static("class", "ki"), boink_on(boink_sc, boink_props, boink_cf0, "click k", 0, 0)], [View.text("k")])), Keyed("\u(3)P", Keyed("\u(2)t", Tag.view(boink_scope_1(boink_sc), { name: boink_prop_1_name(boink_sc, boink_props) })))].concat((boink_sl.children)({}, boink_cf0.k + 0)))({ ..boink_cd, k: boink_dk0 }) })),
+			],
+		)
+	}
+
+boink_cn0 = |_| { k: 0.U64 }
 
 # ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
 # The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
@@ -138,44 +143,44 @@ boink_spec_1 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)t", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 0, j: 0 },
-	{ c: 102, n: 0, a: "", b: "", i: 0, j: 0 },
+	{ c: 104, n: 0, a: "", b: "", i: 0, j: 0 },
 ]
 
 # The ops of the components used here.
-boink_comp = |boink_sc, boink_props, boink_sl, boink_n, boink_cx, boink_st, boink_settle!|
+boink_comp = |boink_sc, boink_props, boink_cn, boink_sl, boink_n, boink_cx, boink_st, boink_settle!|
 	match boink_n {
-		0 => Mid.ops(boink_scope_0(boink_sc), { title: boink_prop_0_title(boink_sc, boink_props) }, { children: { ops: boink_kl(boink_sc, boink_props, boink_sl, boink_spec_1, boink_cx, boink_st, boink_settle!), n: 3.U32 + boink_sl.children.n } }, boink_cx, boink_st, boink_settle!)
+		0 => Mid.ops(boink_scope_0(boink_sc), { title: boink_prop_0_title(boink_sc, boink_props) }, { children: { ops: |_boink_ar, boink_dk| boink_kl(boink_sc, boink_props, { ..boink_cn, k: boink_dk }, boink_sl, boink_spec_1, boink_cx, boink_st, boink_settle!), n: 3.U32 + boink_sl.children.n } }, boink_cx, boink_st, boink_settle!)
 		_ => []
 	}
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
 
-boink_tb = |boink_sc, boink_props, boink_i| Box.box(|boink_c| boink_texts(boink_i, boink_sc, boink_props, Box.unbox(boink_c.model), boink_c.env, 0))
+boink_tb = |boink_sc, boink_props, boink_cn, boink_i| Box.box(|boink_c| boink_texts(boink_i, boink_sc, boink_props, boink_cn, Box.unbox(boink_c.model), boink_c.env, 0))
 
-boink_ab = |boink_sc, boink_props, boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, boink_sc, boink_props, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
+boink_ab = |boink_sc, boink_props, boink_cn, boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, boink_sc, boink_props, boink_cn, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
 
-boink_op = |boink_sc, boink_props, boink_o, _boink_cx, boink_st, _boink_settle!| {
+boink_op = |boink_sc, boink_props, boink_cn, boink_o, _boink_cx, boink_st, _boink_settle!| {
 	boink_code = boink_o.c
 	match boink_code {
-		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_sc, boink_props, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
-		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_sc.modes) else boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_sc, boink_props, boink_o.i), branch: boink_st.branch }
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_sc, boink_props, boink_cn, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_sc.modes) else boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_sc, boink_props, boink_cn, boink_o.i), branch: boink_st.branch }
 		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
 	}
 }
 
-boink_list = |boink_sc, boink_props, boink_sl, boink_spec, boink_cx, boink_st, boink_settle!|
-	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp(boink_sc, boink_props, boink_sl, boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op(boink_sc, boink_props, boink_o, boink_cx, boink_st, boink_settle!)))
+boink_list = |boink_sc, boink_props, boink_cn, boink_sl, boink_spec, boink_cx, boink_st, boink_settle!|
+	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp(boink_sc, boink_props, boink_cn, boink_sl, boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op(boink_sc, boink_props, boink_cn, boink_o, boink_cx, boink_st, boink_settle!)))
 
-boink_slot = |boink_sl, _boink_o|
-	boink_sl.children.ops
+boink_dslot = |_boink_sc, _boink_props, boink_cn, boink_sl, _boink_o, _boink_cx, _boink_st, _boink_settle!|
+	(boink_sl.children.ops)({}, boink_cn.k + 0)
 
-boink_kl = |boink_sc, boink_props, boink_sl, boink_spec, boink_cx, boink_st, boink_settle!|
-	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 102) boink_a.concat(boink_slot(boink_sl, boink_o)) else if (boink_o.c == 100) boink_a.concat(boink_kc(boink_sc, boink_props, boink_sl, boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op(boink_sc, boink_props, boink_o, boink_cx, boink_st, boink_settle!)))
+boink_kl = |boink_sc, boink_props, boink_cn, boink_sl, boink_spec, boink_cx, boink_st, boink_settle!|
+	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 104) boink_a.concat(boink_dslot(boink_sc, boink_props, boink_cn, boink_sl, boink_o, boink_cx, boink_st, boink_settle!)) else if (boink_o.c == 100) boink_a.concat(boink_kc(boink_sc, boink_props, boink_cn, boink_sl, boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op(boink_sc, boink_props, boink_cn, boink_o, boink_cx, boink_st, boink_settle!)))
 
-boink_kc = |boink_sc, boink_props, _boink_sl, boink_n, boink_cx, boink_st, boink_settle!|
+boink_kc = |boink_sc, boink_props, _boink_cn, _boink_sl, boink_n, boink_cx, boink_st, boink_settle!|
 	match boink_n {
 		0 => Tag.ops(boink_scope_1(boink_sc), { name: boink_prop_1_name(boink_sc, boink_props) }, boink_cx, boink_st, boink_settle!)
 		_ => []
 	}
 
-boink_template = |boink_sc, boink_props, boink_sl, boink_cx, boink_st, boink_settle!| boink_list(boink_sc, boink_props, boink_sl, boink_spec_0, boink_cx, boink_st, boink_settle!)
+boink_template = |boink_sc, boink_props, boink_sl, boink_cx, boink_st, boink_settle!| boink_list(boink_sc, boink_props, boink_cn0({}), boink_sl, boink_spec_0, boink_cx, boink_st, boink_settle!)

@@ -1,0 +1,13 @@
+<script lang="roc">
+import Items
+import Two
+import Fw
+Model : { n : U64, it : Items.Model, two : Two.Model, fw : Fw.Model }
+</script>
+
+<main>
+	<button class="inc" onclick={|_| n = n + 1}>+</button><p class="out">{n}</p>
+	<Items state={it}>{#snippet row(item)}<b class="nm">{item.name}</b>{#each item.tags as t (t)}<i class="t">{t}{n}</i>{/each}<button class="up" onclick={|_| n = n + 10}>up</button>{/snippet}</Items>
+	<Two state={two}>{#snippet cell(x)}<u class="x">{x}:{n}</u>{/snippet}</Two>
+	<Fw state={fw}><s class="f">{n}</s></Fw>
+</main>

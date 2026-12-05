@@ -18,18 +18,19 @@
 #   tests/e2e/ce_tpl_test.roc against examples/ce_tpl (custom element events; CE1),
 #   tests/e2e/match_tpl_test.roc against examples/match_tpl (`{#match}`: payload writes and labels; JF5),
 #   tests/e2e/slots_tpl_test.roc against examples/slots_tpl (component children; JF7),
-#   tests/e2e/slots_nested_tpl_test.roc against examples/slots_nested_tpl (content in components).
+#   tests/e2e/slots_nested_tpl_test.roc against examples/slots_nested_tpl (content in components),
+#   tests/e2e/slots_args_tpl_test.roc against examples/slots_args_tpl (slot arguments, slots in eaches).
 # A template app is built the ops way (scripts/roc-build-app.sh, W7): the check host gets
 # the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the
 # debug check verifies each skipped hole. The view flavor (`Template.lower(view)`) is gone.
 # Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
-# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl,plain_await_tpl,comps_tpl,index_tpl,ce_tpl,match_tpl,slots_tpl,slots_nested_tpl}.wasm and
+# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl,plain_await_tpl,comps_tpl,index_tpl,ce_tpl,match_tpl,slots_tpl,slots_nested_tpl,slots_args_tpl}.wasm and
 # served under /todomvc/, ...
 # Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
 # BOINK_E2E_PART selects a part. Each part builds only its own apps:
 #   1: examples/todomvc_tpl, the specs of examples/todomvc/specs/ and key_calls_test
 #      (zig build e2e-templates-1);
-#   2: the other 15 apps and their 15 tests under tests/e2e/ (zig build e2e-templates-2).
+#   2: the other 16 apps and their 16 tests under tests/e2e/ (zig build e2e-templates-2).
 # No BOINK_E2E_PART (or an empty one) runs both parts, as one job.
 set -u
 part=${BOINK_E2E_PART:-}
@@ -59,7 +60,7 @@ if [ "$part" != 1 ]; then
     scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "$out/$app.wasm" || exit 1
   done
   # Their own names, as `zig build web-apps` gives them, so e2e-web runs the tests too.
-  for app in outer_tpl parts_tpl writers_tpl calc_tpl search_tpl rows_tpl plain_await_tpl comps_tpl index_tpl ce_tpl match_tpl slots_tpl slots_nested_tpl; do
+  for app in outer_tpl parts_tpl writers_tpl calc_tpl search_tpl rows_tpl plain_await_tpl comps_tpl index_tpl ce_tpl match_tpl slots_tpl slots_nested_tpl slots_args_tpl; do
     scripts/roc-build-app.sh "$roc" "$opt" "examples/$app/app.roc" "$out/$app.wasm" || exit 1
   done
 fi
@@ -118,7 +119,7 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 tests1="examples/todomvc/tests/key_calls_test.roc"
-tests2="tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc tests/e2e/rows_tpl_test.roc tests/e2e/plain_await_tpl_test.roc tests/e2e/comps_tpl_test.roc tests/e2e/index_tpl_test.roc tests/e2e/ce_tpl_test.roc tests/e2e/match_tpl_test.roc tests/e2e/slots_tpl_test.roc tests/e2e/slots_nested_tpl_test.roc"
+tests2="tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc tests/e2e/rows_tpl_test.roc tests/e2e/plain_await_tpl_test.roc tests/e2e/comps_tpl_test.roc tests/e2e/index_tpl_test.roc tests/e2e/ce_tpl_test.roc tests/e2e/match_tpl_test.roc tests/e2e/slots_tpl_test.roc tests/e2e/slots_nested_tpl_test.roc tests/e2e/slots_args_tpl_test.roc"
 case $part in
   1) tests=$tests1 ;;
   2) tests=$tests2 ;;

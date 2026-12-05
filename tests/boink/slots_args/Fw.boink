@@ -1,0 +1,8 @@
+<script lang="roc" component>
+# A forward in an each (JF7 C4): Fw's children go into the row of Items, which Items
+# renders in its each.
+import Items
+Model : { l : Items.Model }
+</script>
+
+<Items state={l}>{#snippet row(item)}<em class="fw">{item.name}</em>{@render children()}{/snippet}</Items>

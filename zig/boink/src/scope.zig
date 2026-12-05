@@ -509,7 +509,9 @@ pub fn componentProps(a: Allocator, src: []const u8) Allocator.Error!?[]const pa
 /// template, not a child of an element (a branch, an item, a part, the root), so the
 /// content a use gives must be one root there. `fallback`: a `{#render}` gives content when the use gives none. `at`: the
 /// first render.
-pub const Slot = struct { name: []const u8, params: u32, root: bool, fallback: bool, at: u32 };
+/// `dynamic`: it takes arguments, or a render of it is in an `{#each}`, a snippet or the content
+/// of a use (a forward): its content is a function of the arguments and the env depth (C4).
+pub const Slot = struct { name: []const u8, params: u32, root: bool, fallback: bool, at: u32, dynamic: bool = false };
 
 /// The default slot: the content between the tags of a use.
 pub const default_slot = "children";
@@ -529,7 +531,7 @@ pub fn componentSlots(a: Allocator, src: []const u8) Allocator.Error!?[]const Sl
         var snips: std.ArrayList([]const u8) = .empty;
         try snippetNames(a, src, file.nodes, &snips);
         var out: std.ArrayList(Slot) = .empty;
-        try slotsIn(a, src, file.nodes, snips.items, true, &out);
+        try slotsIn(a, src, file.nodes, snips.items, true, false, &out);
         return out.items;
     }
     return null;
@@ -593,7 +595,7 @@ pub fn rootsOf(src: []const u8, nodes: []const parse.Node, out: *std.ArrayList(*
     };
 }
 
-fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []const []const u8, body: bool, out: *std.ArrayList(Slot)) Allocator.Error!void {
+fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []const []const u8, body: bool, deep: bool, out: *std.ArrayList(Slot)) Allocator.Error!void {
     for (nodes) |*n| switch (n.*) {
         .render => |x| {
             const c = callOf(src, x.e) orelse continue;
@@ -607,32 +609,33 @@ fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []co
                     if (!std.mem.eql(u8, sl.name, c.name)) continue;
                     sl.root = sl.root or root;
                     sl.fallback = sl.fallback or x.fallback != null;
+                    sl.dynamic = sl.dynamic or deep;
                     break;
-                } else try out.append(a, .{ .name = c.name, .params = c.args, .root = root, .fallback = x.fallback != null, .at = x.open });
+                } else try out.append(a, .{ .name = c.name, .params = c.args, .root = root, .fallback = x.fallback != null, .at = x.open, .dynamic = deep or c.args > 0 });
             }
-            if (x.fallback) |f| try slotsIn(a, src, f, snips, true, out);
+            if (x.fallback) |f| try slotsIn(a, src, f, snips, true, deep, out);
         },
         // Content at a use of another component: a render there forwards a slot of this
         // template (C3). The top of the content is a list, not a block's root.
-        .element => |el| if (!isComponentTag(el.tag.text(src))) try slotsIn(a, src, el.kids, snips, false, out) else for (el.kids) |*k| switch (k.*) {
-            .snippet => |x| try slotsIn(a, src, x.body, snips, false, out),
-            else => try slotsIn(a, src, k[0..1], snips, false, out),
+        .element => |el| if (!isComponentTag(el.tag.text(src))) try slotsIn(a, src, el.kids, snips, false, deep, out) else for (el.kids) |*k| switch (k.*) {
+            .snippet => |x| try slotsIn(a, src, x.body, snips, false, true, out),
+            else => try slotsIn(a, src, k[0..1], snips, false, true, out),
         },
-        .snippet => |x| try slotsIn(a, src, x.body, snips, true, out),
+        .snippet => |x| try slotsIn(a, src, x.body, snips, true, true, out),
         .if_ => |x| {
-            for (x.arms) |arm| try slotsIn(a, src, arm.body, snips, true, out);
-            if (x.else_) |e| try slotsIn(a, src, e, snips, true, out);
+            for (x.arms) |arm| try slotsIn(a, src, arm.body, snips, true, deep, out);
+            if (x.else_) |e| try slotsIn(a, src, e, snips, true, deep, out);
         },
         .each => |x| {
-            try slotsIn(a, src, x.body, snips, true, out);
-            if (x.else_) |e| try slotsIn(a, src, e, snips, true, out);
+            try slotsIn(a, src, x.body, snips, true, true, out);
+            if (x.else_) |e| try slotsIn(a, src, e, snips, true, deep, out);
         },
-        .key => |x| try slotsIn(a, src, x.body, snips, true, out),
-        .match_ => |x| for (x.cases) |cs| try slotsIn(a, src, cs.body, snips, true, out),
+        .key => |x| try slotsIn(a, src, x.body, snips, true, deep, out),
+        .match_ => |x| for (x.cases) |cs| try slotsIn(a, src, cs.body, snips, true, deep, out),
         .await_ => |x| {
-            try slotsIn(a, src, x.pending, snips, true, out);
-            if (x.then_) |pt| try slotsIn(a, src, pt.body, snips, true, out);
-            if (x.catch_) |pt| try slotsIn(a, src, pt.body, snips, true, out);
+            try slotsIn(a, src, x.pending, snips, true, deep, out);
+            if (x.then_) |pt| try slotsIn(a, src, pt.body, snips, true, deep, out);
+            if (x.catch_) |pt| try slotsIn(a, src, pt.body, snips, true, deep, out);
         },
         .text, .expr, .const_ => {},
     };

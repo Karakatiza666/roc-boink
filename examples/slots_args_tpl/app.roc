@@ -1,0 +1,25 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../platforms/web/main.roc",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Page
+
+# Slot arguments (JF7 C4): the content of a row reads its argument and runs an each over
+# a list in it; a slot at two each depths; a forward in an each. A write calls only the
+# holes that read it. Run with tests/e2e/slots_args_tpl_test.roc.
+Model : Page.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Page.init!(flags, ctx)
+
+view : View(Model)
+view = Page.view
+
+# The op list for the ops platform flavors (scripts/roc-build-app.sh).
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Page.ops

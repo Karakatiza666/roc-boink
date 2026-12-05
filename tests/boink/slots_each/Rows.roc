@@ -63,7 +63,7 @@ boink_t = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_t
 boink_k = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d)
 
 boink_view = |boink_sc, boink_props, boink_sl|
-	View.el("ul", [Static("class", "rows")], [EachBy(1, boink_k(boink_sc, boink_props, 0), boink_t(boink_sc, boink_props, 0), View.el("li", [Static("class", "r")], [TextOf(boink_t(boink_sc, boink_props, 1)), View.text(":")].concat(boink_sl.children)))])
+	View.el("ul", [Static("class", "rows")], [EachBy(1, boink_k(boink_sc, boink_props, 0), boink_t(boink_sc, boink_props, 0), View.el("li", [Static("class", "r")], [TextOf(boink_t(boink_sc, boink_props, 1)), View.text(":")].concat((boink_sl.children)({}, boink_sc.step + 1))))])
 
 # ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
 # The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
@@ -84,7 +84,7 @@ boink_spec_0 = [
 	{ c: 10, n: 0, a: "class", b: "r", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "1", i: 1, j: 0 },
 	{ c: 2, n: 0, a: ":", b: "", i: 0, j: 0 },
-	{ c: 102, n: 0, a: "", b: "", i: 0, j: 0 },
+	{ c: 104, n: 0, a: "", b: "", i: 0, j: 0 },
 ]
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
@@ -104,10 +104,10 @@ boink_op = |boink_sc, boink_props, boink_o, _boink_cx, boink_st| {
 }
 
 boink_list = |boink_sc, boink_props, boink_sl, boink_spec, boink_cx, boink_st|
-	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 102) boink_a.concat(boink_slot(boink_sl, boink_o)) else if (boink_o.c == 103) boink_a.append(boink_op(boink_sc, boink_props, { ..boink_o, c: 1, n: boink_o.n + boink_sn(boink_sl, boink_o.i) }, boink_cx, boink_st)) else boink_a.append(boink_op(boink_sc, boink_props, boink_o, boink_cx, boink_st)))
+	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 104) boink_a.concat(boink_dslot(boink_sc, boink_props, boink_sl, boink_o, boink_cx, boink_st)) else if (boink_o.c == 103) boink_a.append(boink_op(boink_sc, boink_props, { ..boink_o, c: 1, n: boink_o.n + boink_sn(boink_sl, boink_o.i) }, boink_cx, boink_st)) else boink_a.append(boink_op(boink_sc, boink_props, boink_o, boink_cx, boink_st)))
 
-boink_slot = |boink_sl, _boink_o|
-	boink_sl.children.ops
+boink_dslot = |boink_sc, _boink_props, boink_sl, _boink_o, _boink_cx, _boink_st|
+	(boink_sl.children.ops)({}, boink_sc.step + 1)
 
 boink_sn = |boink_sl, _boink_i|
 	boink_sl.children.n

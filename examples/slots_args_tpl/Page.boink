@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+import Items
+import Two
+import Fw
+Model : { n : U64, it : Items.Model, two : Two.Model, fw : Fw.Model }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	n: 0,
+	it: { items: [{ id: 1, name: "a", tags: ["x", "y"] }, { id: 2, name: "b", tags: ["z"] }] },
+	two: { head: "H", groups: [{ id: 1, cs: ["c1", "c2"] }, { id: 2, cs: ["c3"] }] },
+	fw: { l: { items: [{ id: 1, name: "p", tags: [] }, { id: 2, name: "q", tags: [] }] } },
+}
+</script>
+
+<main>
+	<button class="inc" onclick={|_| n = n + 1}>+</button><p class="out">{n}</p>
+	<Items state={it}>{#snippet row(item)}<b class="nm">{item.name}</b>{#each item.tags as t (t)}<i class="t">{t}{n}</i>{/each}<button class="up" onclick={|_| n = n + 10}>up</button>{/snippet}</Items>
+	<Two state={two}>{#snippet cell(x)}<u class="x">{x}:{n}</u>{/snippet}</Two>
+	<Fw state={fw}><s class="f">{n}</s></Fw>
+	<button class="tag" onclick={|_| it.items = it.items.map(|r| if r.id == 1 { ..r, tags: r.tags.append("w") } else r)}>tag</button>
+	<button class="ren" onclick={|_| it.items = it.items.map(|r| if r.id == 2 { ..r, name: "B" } else r)}>ren</button>
+</main>
