@@ -41,7 +41,8 @@
 # and the hold put in runtime.js, killed by scripts/hold-check.sh (the release flavor is the same
 # bytes without the hold), which the specs' run checks on the tree.
 # A page without JSPI (RD1a, BOINK_SPECS 6.20; `?nojspi`, test-nojspi.js): three served runtime.js
-# mutants (no refusal, a refusal for every app, no onFatal), each killed by a nojspi spec.
+# mutants (no refusal, a refusal for every app, no onFatal) and a runner mutant (the open that
+# does not stop at onFatal), each killed by a nojspi spec.
 #
 # Usage: scripts/spec-web.sh <roc> <opt> <port> [--build | --no-mutant | --mutants [K/N] |
 #        --serve-dir DIR SPEC... | --apps SPEC...].
@@ -605,7 +606,9 @@ EOF
 		mutant 'page-script runs nothing' tests/spec/web.roc "(window.pageScripts)'; f(); return 'ok'" "(window.pageScripts)'; return 'ok'" $hr/hydr_foreign_element.scm page-script-none
 		mutant 'expect-repairs ignores the count' tests/spec/web.roc 'if (got == n) Ok(st) else if (got == "none")' 'if (Bool.True) Ok(st) else if (got == "none")' $hr/hydr_check_repairs.scm repairs-any
 		mutant 'expect-log ignores the text' tests/spec/web.roc 'testHold.lines.includes(${js_str(text)})' 'true' $hr/hydr_check_log.scm log-any
-		mutant 'the open waits for the mount of a held page' tests/spec/web.roc '(window.app?.stats || window.testHold?.held)' 'window.app?.stats' $hr/hydr_clean.scm open-held
+		mutant 'the open waits for the mount of a held page' tests/spec/web.roc '(window.app?.stats || window.testHold?.held || window.testFatals?.length)' '(window.app?.stats || window.testFatals?.length)' $hr/hydr_clean.scm open-held
+		# RD1a: the open that does not stop at a page whose mount ended in onFatal (a refused app).
+		mutant 'the open waits for the mount of a refused page' tests/spec/web.roc '(window.app?.stats || window.testHold?.held || window.testFatals?.length)' '(window.app?.stats || window.testHold?.held)' tests/spec/specs/nojspi_tasks.scm open-fatal
 		# SP5j (BOINK_SPECS 6.14), on examples/stopwatch/specs: the init script that seeds nothing
 		# (reload's first lap is missing), the reload that does not load the page again (the watch
 		# still ticks), the init script that seeds again at the reload (the app's new lap is gone),

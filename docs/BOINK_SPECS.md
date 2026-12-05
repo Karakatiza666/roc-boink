@@ -563,7 +563,7 @@ An app with tasks needs JSPI on the web; an app without tasks does not (docs/BOI
 | `(host expect jspi present\|absent)` | Whether the page has both JSPI functions |
 | The open | The wait for the mount (6.1) also ends at a page whose `mount` called `onFatal` (`testFatals`), so a refused app is opened and `(host expect fatal TEXT)` reads its error |
 | Specs | `tests/spec/specs/nojspi_tasks.scm` (`examples/tasks.roc`: the refusal, no view), `tests/spec/specs/nojspi_plain.scm` (the counter starts and works), `examples/hydrate_await/specs/nojspi_ssr.scm` (the refusal keeps the server's render); with JSPI, `examples/tasks/specs/tasks.scm` (spec-web-apps) |
-| Mutants | Served runtime.js mutants: no refusal, a refusal for every app, `onFatal` not called, each killed at the failing step of its spec (scripts/spec-web.sh lists them) |
+| Mutants | Runner: the open that does not stop at `onFatal` (`nojspi_tasks.scm`). Served runtime.js mutants: no refusal, a refusal for every app, `onFatal` not called, each killed at the failing step of its spec (scripts/spec-web.sh lists them) |
 | Release | 0 B for the hook: runtime.js has no code for it, and `scripts/hold-check.sh` (run by `spec-web`) checks that the release flavor's files do not name `testNoJspi` |
 
 ## 7. Desktop and DVUI
