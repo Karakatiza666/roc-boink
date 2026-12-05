@@ -57,8 +57,12 @@ pub const Each = struct {
 pub const Key = struct { e: Expr, as_: ?Span, body: []Node, open: u32 };
 /// `{#snippet name(a, b)}...{/snippet}`: expanded at each `{@render name(...)}`.
 pub const Snippet = struct { name: Span, params: []Span, body: []Node, open: u32 };
-/// `{@render e}`: a snippet call `name(args)`, or a plain Roc view `M.view` (`at path`).
-pub const Render = struct { e: Expr, open: u32 };
+/// `{@render e}`: a snippet call `name(args)`, or a plain Roc view `M.view` (`at path`). In a
+/// component, `name(args)` that is not a snippet of the template is a slot: content that the
+/// use gives (`children` for the content between the tags, else a `{#snippet name(...)}` at the
+/// use). `{#render name(args)}...{/render}`: a slot with a fallback, rendered when the use
+/// gives no content for it (`fallback` is its body; null for `{@render}`).
+pub const Render = struct { e: Expr, open: u32, fallback: ?[]Node = null };
 pub const Const = struct { name: Span, e: Expr, open: u32 };
 /// `{#await t}...{:then v}...{:catch e}...{/await}`, or `{#await t then v}...{/await}`
 /// (docs/BOINK_TASK_WRITES.md 4.1, step AW3). `pending` is the body before `{:then}` or
@@ -599,7 +603,17 @@ pub const Parser = struct {
         }
         if (std.mem.eql(u8, w, "await")) return .{ .await_ = try ps.awaitBlock(open) };
         if (std.mem.eql(u8, w, "match")) return .{ .match_ = try ps.matchBlock(open) };
-        return ps.fail(open, "UNKNOWN BLOCK", "`{{#{s}}}`: the blocks are `{{#if}}`, `{{#each}}`, `{{#key}}`, `{{#await}}`, `{{#snippet}}` and `{{#match}}`.", .{w});
+        if (std.mem.eql(u8, w, "render")) {
+            // {#render name(args)}fallback{/render}: a slot with a fallback (JF7).
+            const e = try ps.hole(ps.p);
+            const t = e.toks;
+            if (t.len < 3 or t[0].kind != .lower or t[1].kind != .lparen or lex.matching(t, 1) != t.len - 1)
+                return ps.fail(open, "RENDER", "Expected `{{#render name(args)}}`: a slot of the component, with the content to show when the use gives none, then `{{/render}}`.", .{});
+            const body = try ps.nodesUntil(.block);
+            try ps.closeBlock("render", open);
+            return .{ .render = .{ .e = e, .open = @intCast(open), .fallback = body } };
+        }
+        return ps.fail(open, "UNKNOWN BLOCK", "`{{#{s}}}`: the blocks are `{{#if}}`, `{{#each}}`, `{{#key}}`, `{{#await}}`, `{{#snippet}}`, `{{#render}}` and `{{#match}}`.", .{w});
     }
 
     /// `{#await TASK [then NAME] [key={EXPR}]}`, then the parts up to `{/await}` (AW3).
@@ -998,4 +1012,24 @@ test "match: cases with patterns and guards; `{:else}` and content before a case
         var ps2: Parser = .{ .src = bad, .gpa = arena.allocator(), .diag = &d2 };
         try std.testing.expectError(error.Reported, ps2.parseFile());
     }
+}
+
+test "render: `{@render name()}` has no fallback; `{#render name(a)}...{/render}` has its body as the fallback (JF7)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const src = "<div>{@render children()}{#render header(t)}<b>T</b>{/render}</div>";
+    var d: Diag = .{ .gpa = arena.allocator(), .file = "", .src = src };
+    var ps: Parser = .{ .src = src, .gpa = arena.allocator(), .diag = &d };
+    const file = try ps.parseFile();
+    const kids = file.nodes[0].element.kids;
+    try std.testing.expectEqual(@as(usize, 2), kids.len);
+    try std.testing.expect(kids[0].render.fallback == null);
+    const fb = kids[1].render.fallback.?;
+    try std.testing.expectEqualStrings("b", fb[0].element.tag.text(src));
+    try std.testing.expectEqualStrings("header(t)", kids[1].render.e.span.text(src));
+    // Not a call: an error.
+    const bad = "<div>{#render Foo.view}x{/render}</div>";
+    var d2: Diag = .{ .gpa = arena.allocator(), .file = "", .src = bad };
+    var ps2: Parser = .{ .src = bad, .gpa = arena.allocator(), .diag = &d2 };
+    try std.testing.expectError(error.Reported, ps2.parseFile());
 }

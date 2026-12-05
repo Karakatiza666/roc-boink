@@ -17,6 +17,12 @@
 //! an attribute that is not a prop a warning. `boink` runs it for every template it
 //! compiles from a file (main.zig); the language server as you type.
 //!
+//! `componentSlots` and `checkSlots` (JF7): the slots of a component (its `{@render name()}`
+//! and `{#render name()}` that are not snippets of its own) and each use checked against
+//! them: content or a snippet for a slot it does not have, a slot given twice, a snippet with
+//! another number of arguments, and content of more than one root for a slot that is the root
+//! of a block are errors.
+//!
 //! `checkFocus` (KT4): a `ctx.focus!("#id")` whose literal id no element of the template
 //! (its blocks, snippets and components) has is an error; boink and the server run it
 //! with `checkUses`.
@@ -448,7 +454,7 @@ fn idsIn(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes: []cons
         // elements are in its `{#snippet}`.
         .render => |x| if (x.e.toks.len > 0 and x.e.toks[0].kind == .upper) {
             ids.open = true;
-        },
+        } else if (x.fallback) |f| try idsIn(a, sc, src, f, comps, ids),
         .text, .expr, .const_ => {},
     };
 }
@@ -495,6 +501,214 @@ pub fn componentProps(a: Allocator, src: []const u8) Allocator.Error!?[]const pa
     return null;
 }
 
+// ---- slots: component children (JF7) ----
+
+/// A slot of a component: a `{@render name(args)}` or `{#render name(args)}...{/render}` of
+/// its template whose `name` is not a snippet of the template. `params`: its number of
+/// arguments. `root`: one of its renders is the only node of a block body or of the
+/// template (a branch, an item, a part, the root), so the content a use gives must be one
+/// root there. `fallback`: a `{#render}` gives content when the use gives none. `at`: the
+/// first render.
+pub const Slot = struct { name: []const u8, params: u32, root: bool, fallback: bool, at: u32 };
+
+/// The default slot: the content between the tags of a use.
+pub const default_slot = "children";
+
+/// The slots of a component template (the text of `Tag.boink`), in source order, each once;
+/// null when the text is not a component or does not parse.
+pub fn componentSlots(a: Allocator, src: []const u8) Allocator.Error!?[]const Slot {
+    const diagm = @import("diag.zig");
+    var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+    const file = ps.parseFile() catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => return null,
+    };
+    for (file.scripts) |sc| {
+        if (sc.module or !sc.component) continue;
+        var snips: std.ArrayList([]const u8) = .empty;
+        try snippetNames(a, src, file.nodes, &snips);
+        var out: std.ArrayList(Slot) = .empty;
+        try slotsIn(a, src, file.nodes, snips.items, true, &out);
+        return out.items;
+    }
+    return null;
+}
+
+/// The names of the snippets of a template: not those at a component use (slot content).
+pub fn snippetNames(a: Allocator, src: []const u8, nodes: []const parse.Node, out: *std.ArrayList([]const u8)) Allocator.Error!void {
+    for (nodes) |n| switch (n) {
+        .snippet => |x| {
+            try out.append(a, x.name.text(src));
+            try snippetNames(a, src, x.body, out);
+        },
+        .element => |el| if (!isComponentTag(el.tag.text(src))) try snippetNames(a, src, el.kids, out),
+        else => try forBodies(a, src, n, out, snippetNames),
+    };
+}
+
+/// `f` on each body of a block node (its arms, items, parts, a render's fallback).
+fn forBodies(a: Allocator, src: []const u8, n: parse.Node, out: anytype, comptime f: anytype) Allocator.Error!void {
+    switch (n) {
+        .if_ => |x| {
+            for (x.arms) |arm| try f(a, src, arm.body, out);
+            if (x.else_) |e| try f(a, src, e, out);
+        },
+        .each => |x| {
+            try f(a, src, x.body, out);
+            if (x.else_) |e| try f(a, src, e, out);
+        },
+        .key => |x| try f(a, src, x.body, out),
+        .await_ => |x| {
+            try f(a, src, x.pending, out);
+            if (x.then_) |pt| try f(a, src, pt.body, out);
+            if (x.catch_) |pt| try f(a, src, pt.body, out);
+        },
+        .render => |x| if (x.fallback) |fb| try f(a, src, fb, out),
+        .match_ => |x| for (x.cases) |cs| try f(a, src, cs.body, out),
+        .element, .snippet, .text, .expr, .const_ => {},
+    }
+}
+
+/// The name and arguments of `name(args)`, the form of a slot render; null for another form.
+pub fn callOf(src: []const u8, e: parse.Expr) ?struct { name: []const u8, args: u32 } {
+    const t = e.toks;
+    if (t.len < 3 or t[0].kind != .lower or t[1].kind != .lparen or lex.matching(t, 1) != t.len - 1) return null;
+    var args: u32 = 0;
+    var k: usize = 2;
+    while (k < t.len - 1) {
+        const end = lex.findTop(t[0 .. t.len - 1], k, .comma) orelse t.len - 1;
+        if (end > k) args += 1;
+        k = end + 1;
+    }
+    return .{ .name = src[t[0].start..t[0].end], .args = args };
+}
+
+/// The nodes of a body that count as its roots: not white space, snippets or constants.
+pub fn rootsOf(src: []const u8, nodes: []const parse.Node, out: *std.ArrayList(*const parse.Node), a: Allocator) Allocator.Error!void {
+    for (nodes) |*n| switch (n.*) {
+        .text => |t| if (!isWs(t.text(src))) try out.append(a, n),
+        .snippet, .const_ => {},
+        else => try out.append(a, n),
+    };
+}
+
+fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []const []const u8, body: bool, out: *std.ArrayList(Slot)) Allocator.Error!void {
+    var roots: std.ArrayList(*const parse.Node) = .empty;
+    try rootsOf(src, nodes, &roots, a);
+    const alone = body and roots.items.len == 1;
+    for (nodes) |*n| switch (n.*) {
+        .render => |x| {
+            const c = callOf(src, x.e) orelse continue;
+            for (snips) |sn| {
+                if (std.mem.eql(u8, sn, c.name)) break;
+            } else {
+                const root = alone and roots.items[0] == n;
+                for (out.items) |*sl| {
+                    if (!std.mem.eql(u8, sl.name, c.name)) continue;
+                    sl.root = sl.root or root;
+                    sl.fallback = sl.fallback or x.fallback != null;
+                    break;
+                } else try out.append(a, .{ .name = c.name, .params = c.args, .root = root, .fallback = x.fallback != null, .at = x.open });
+            }
+            if (x.fallback) |f| try slotsIn(a, src, f, snips, false, out);
+        },
+        // Content at a use of another component is not this template's slot render.
+        .element => |el| if (!isComponentTag(el.tag.text(src))) try slotsIn(a, src, el.kids, snips, false, out),
+        .snippet => |x| try slotsIn(a, src, x.body, snips, true, out),
+        .if_ => |x| {
+            for (x.arms) |arm| try slotsIn(a, src, arm.body, snips, true, out);
+            if (x.else_) |e| try slotsIn(a, src, e, snips, true, out);
+        },
+        .each => |x| {
+            try slotsIn(a, src, x.body, snips, true, out);
+            if (x.else_) |e| try slotsIn(a, src, e, snips, true, out);
+        },
+        .key => |x| try slotsIn(a, src, x.body, snips, true, out),
+        .match_ => |x| for (x.cases) |cs| try slotsIn(a, src, cs.body, snips, true, out),
+        .await_ => |x| {
+            try slotsIn(a, src, x.pending, snips, true, out);
+            if (x.then_) |pt| try slotsIn(a, src, pt.body, snips, true, out);
+            if (x.catch_) |pt| try slotsIn(a, src, pt.body, snips, true, out);
+        },
+        .text, .expr, .const_ => {},
+    };
+}
+
+/// A finding of `checkSlots` about the content of one component use.
+pub const SlotDiag = struct {
+    /// The source range it is about: a snippet's name, the first root of the content, or the tag.
+    start: u32,
+    end: u32,
+    title: []const u8 = "SLOT",
+    /// One sentence, as boink prints it.
+    message: []const u8,
+};
+
+/// The content of the use `el` of the component `name` checked against its `slots`
+/// (`componentSlots`): the loose content (not snippets) is the slot `children`, and each
+/// `{#snippet x(...)}` that is a child of the use is the slot `x`.
+pub fn checkSlots(a: Allocator, src: []const u8, el: *const parse.Element, name: []const u8, slots: []const Slot) Allocator.Error![]const SlotDiag {
+    var out: std.ArrayList(SlotDiag) = .empty;
+    var list: std.ArrayList(u8) = .empty;
+    for (slots, 0..) |sl, k| try list.print(a, "{s}`{s}`", .{ if (k == 0) "" else ", ", sl.name });
+    const has = if (slots.len == 0) try std.fmt.allocPrint(a, "`{s}` renders no slot", .{name}) else try std.fmt.allocPrint(a, "the slots of `{s}` are {s}", .{ name, list.items });
+    var loose: std.ArrayList(*const parse.Node) = .empty;
+    var given: std.ArrayList(struct { name: []const u8, at: u32 }) = .empty;
+    for (el.kids) |*n| switch (n.*) {
+        .snippet => |*x| {
+            const sname = x.name.text(src);
+            const span = .{ .start = x.name.start, .end = x.name.end };
+            for (given.items) |g| {
+                if (!std.mem.eql(u8, g.name, sname)) continue;
+                try out.append(a, .{ .start = span.start, .end = span.end, .message = try std.fmt.allocPrint(a, "`{s}` is given twice to `{s}`: a second `{{#snippet {s}}}` at this use. Keep one.", .{ sname, name, sname }) });
+                break;
+            } else try given.append(a, .{ .name = sname, .at = x.open });
+            const sl = slotNamed(slots, sname) orelse {
+                try out.append(a, .{ .start = span.start, .end = span.end, .message = try std.fmt.allocPrint(a, "`{s}` has no slot `{s}` ({s}.boink): {s}.", .{ name, sname, name, has }) });
+                continue;
+            };
+            if (sl.params != x.params.len) try out.append(a, .{ .start = span.start, .end = span.end, .message = try std.fmt.allocPrint(a, "The slot `{s}` of `{s}` gives {d} argument(s) ({s}.boink), and this snippet takes {d}.", .{ sname, name, sl.params, name, x.params.len }) });
+            if (sl.root) try checkRoots(a, src, x.body, x.name.start, sname, name, &out);
+        },
+        .const_ => {},
+        .text => |t| if (!isWs(t.text(src))) try loose.append(a, n),
+        else => try loose.append(a, n),
+    };
+    if (loose.items.len > 0) {
+        const at = nodeStart(loose.items[0].*);
+        for (given.items) |g| if (std.mem.eql(u8, g.name, default_slot)) {
+            try out.append(a, .{ .start = at, .end = at + 1, .message = try std.fmt.allocPrint(a, "`children` is given twice to `{s}`: as the content of this use and as a `{{#snippet children()}}` at this use. Keep one.", .{name}) });
+            break;
+        };
+        if (slotNamed(slots, default_slot)) |sl| {
+            if (sl.params != 0) try out.append(a, .{ .start = at, .end = at + 1, .message = try std.fmt.allocPrint(a, "The slot `children` of `{s}` gives {d} argument(s) ({s}.boink): write the content as `{{#snippet children(...)}}`.", .{ name, sl.params, name }) });
+            if (sl.root) try checkRoots(a, src, el.kids, at, default_slot, name, &out);
+        } else try out.append(a, .{ .start = at, .end = at + 1, .message = try std.fmt.allocPrint(a, "`{s}` has no `{{@render children()}}` ({s}.boink), so a use of it has no content: {s}.", .{ name, name, has }) });
+    }
+    return out.items;
+}
+
+/// Only white space (`Gen.isWs`).
+fn isWs(t: []const u8) bool {
+    return std.mem.trim(u8, t, " \t\r\n").len == 0;
+}
+
+fn slotNamed(slots: []const Slot, name: []const u8) ?Slot {
+    for (slots) |sl| if (std.mem.eql(u8, sl.name, name)) return sl;
+    return null;
+}
+
+/// A slot that is the root of a block takes content of one root.
+fn checkRoots(a: Allocator, src: []const u8, nodes: []const parse.Node, at: u32, slot: []const u8, name: []const u8, out: *std.ArrayList(SlotDiag)) Allocator.Error!void {
+    var roots: std.ArrayList(*const parse.Node) = .empty;
+    try rootsOf(src, nodes, &roots, a);
+    if (roots.items.len <= 1) return;
+    const second = nodeStart(roots.items[1].*);
+    _ = at;
+    try out.append(a, .{ .start = second, .end = second + 1, .message = try std.fmt.allocPrint(a, "The slot `{s}` of `{s}` is the root of a block ({s}.boink), so its content is one element or block: it has {d} roots. Wrap them in one element, for example `<div>...</div>`.", .{ slot, name, name, roots.items.len }) });
+}
+
 /// The tag rule of the generator (`Gen.isComponentTag`).
 pub fn isComponentTag(tag: []const u8) bool {
     return tag.len > 0 and std.ascii.isUpper(tag[0]);
@@ -518,6 +732,7 @@ fn usesIn(a: Allocator, src: []const u8, nodes: []const parse.Node, out: *std.Ar
         .key => |x| try usesIn(a, src, x.body, out),
         .match_ => |x| for (x.cases) |cs| try usesIn(a, src, cs.body, out),
         .snippet => |x| try usesIn(a, src, x.body, out),
+        .render => |x| if (x.fallback) |f| try usesIn(a, src, f, out),
         .await_ => |x| {
             try usesIn(a, src, x.pending, out);
             if (x.then_) |pt| try usesIn(a, src, pt.body, out);
@@ -678,6 +893,62 @@ test "checkUses: a missing prop is an error at the tag, an unknown one a warning
     try std.testing.expectEqualStrings("step", ds[1].prop);
     try std.testing.expectEqual(uses[1].at, ds[1].start);
     try std.testing.expectEqualStrings("`Counter` takes the prop `step : I64` (Counter.boink), and this use does not give it.", ds[1].message);
+}
+
+test "componentSlots and checkSlots: slots by their renders; unknown, twice, arguments and roots (JF7)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const diagm = @import("diag.zig");
+    // A snippet of its own (`row`) is not a slot; `children` is the root of an `{#if}` body,
+    // `header` has a fallback, `item` an argument and is in an element (not a root).
+    const panel =
+        \\<script lang="roc" component>
+        \\Model : { open : Bool, xs : List(Str) }
+        \\</script>
+        \\<section>{#snippet row(x)}<b>{x}</b>{/snippet}<header>{#render header()}<b>T</b>{/render}</header>{#if open}{@render children()}{/if}{#each xs as x (x)}<li>{@render item(x)} {@render row(x)}</li>{/each}<Other>{@render inner()}</Other></section>
+    ;
+    const slots = (try componentSlots(a, panel)).?;
+    try std.testing.expectEqual(@as(usize, 3), slots.len);
+    try std.testing.expectEqualStrings("header", slots[0].name);
+    try std.testing.expect(slots[0].fallback and !slots[0].root and slots[0].params == 0);
+    try std.testing.expectEqualStrings("children", slots[1].name);
+    try std.testing.expect(slots[1].root and !slots[1].fallback);
+    try std.testing.expectEqualStrings("item", slots[2].name);
+    try std.testing.expect(!slots[2].root and slots[2].params == 1);
+    try std.testing.expect(try componentSlots(a, "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>\n") == null);
+    const Case = struct { use: []const u8, want: []const u8 };
+    const cases = [_]Case{
+        .{ .use = "<Panel state={p}><p>a</p></Panel>", .want = "" },
+        .{ .use = "<Panel state={p}>{#snippet header()}<i>h</i>{/snippet}{#snippet item(x)}<i>{x}</i>{/snippet}</Panel>", .want = "" },
+        .{ .use = "<Panel state={p}>{#snippet footer()}<i>f</i>{/snippet}</Panel>", .want = "`Panel` has no slot `footer` (Panel.boink): the slots of `Panel` are `header`, `children`, `item`." },
+        .{ .use = "<Panel state={p}>{#snippet header()}<i>a</i>{/snippet}{#snippet header()}<i>b</i>{/snippet}</Panel>", .want = "`header` is given twice to `Panel`: a second `{#snippet header}` at this use. Keep one." },
+        .{ .use = "<Panel state={p}><p>a</p>{#snippet children()}<p>b</p>{/snippet}</Panel>", .want = "`children` is given twice to `Panel`: as the content of this use and as a `{#snippet children()}` at this use. Keep one." },
+        .{ .use = "<Panel state={p}>{#snippet item()}<i>i</i>{/snippet}</Panel>", .want = "The slot `item` of `Panel` gives 1 argument(s) (Panel.boink), and this snippet takes 0." },
+        .{ .use = "<Panel state={p}><p>a</p> <p>b</p></Panel>", .want = "The slot `children` of `Panel` is the root of a block (Panel.boink), so its content is one element or block: it has 2 roots. Wrap them in one element, for example `<div>...</div>`." },
+    };
+    for (cases) |cs| {
+        const src = try std.fmt.allocPrint(a, "<script lang=\"roc\">\nModel : {{ p : Str }}\n</script>\n<main>{s}</main>\n", .{cs.use});
+        var d: diagm.Diag = .{ .gpa = a, .file = "T.boink", .src = src };
+        var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+        const file = try ps.parseFile();
+        const uses = try componentsUsed(a, src, file.nodes);
+        const found = try checkSlots(a, src, uses[0].el, "Panel", slots);
+        if (cs.want.len == 0) {
+            try std.testing.expectEqual(@as(usize, 0), found.len);
+        } else {
+            try std.testing.expect(found.len >= 1);
+            try std.testing.expectEqualStrings(cs.want, found[0].message);
+        }
+    }
+    // A component with no slots: content is an error.
+    const plain = (try componentSlots(a, "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<p>{n}</p>\n")).?;
+    const src = "<script lang=\"roc\">\nModel : { p : Str }\n</script>\n<main><Tally state={p}>x</Tally></main>\n";
+    var d: diagm.Diag = .{ .gpa = a, .file = "T.boink", .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+    const file = try ps.parseFile();
+    const found = try checkSlots(a, src, (try componentsUsed(a, src, file.nodes))[0].el, "Tally", plain);
+    try std.testing.expectEqualStrings("`Tally` has no `{@render children()}` (Tally.boink), so a use of it has no content: `Tally` renders no slot.", found[0].message);
 }
 
 test "checkFocus: a literal id no element has is an error; blocks, snippets and components count; an open template is not checked" {

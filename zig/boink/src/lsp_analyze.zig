@@ -106,12 +106,13 @@ pub const Diagnosed = struct {
 
 /// The messages `boink emit` gives for this text, as diagnostics.
 pub fn diagnose(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Diagnosed {
-    return (try diagnoseText(a, &schemam.html, path, src)).r;
+    return (try diagnoseText(a, &schemam.html, path, src, null)).r;
 }
 
 const Compiled = struct { r: Diagnosed, file: ?parse.File, compiled: bool };
 
-fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: []const u8) Allocator.Error!Compiled {
+/// `comps`: the sources of the components it uses, for the checks of their slots (JF7).
+fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: []const u8, comps: ?scopem.Components) Allocator.Error!Compiled {
     const base = std.fs.path.basename(path);
     const module = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
     var out: std.ArrayList(Diagnostic) = .empty;
@@ -125,7 +126,7 @@ fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: 
         error.Reported => null,
     };
     var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
-    const compiled = if (gen.compile(a, src, .{ .file = base, .module = module, .schema = sc }, &d)) |_| true else |e| switch (e) {
+    const compiled = if (gen.compile(a, src, .{ .file = base, .module = module, .schema = sc, .comps = comps }, &d)) |_| true else |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Reported => false,
     };
@@ -139,11 +140,11 @@ fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: 
 /// its file. These change with the component, so the server
 /// diagnoses a template again after an edit of a component it uses (`uses`).
 pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnosed {
-    const c = try diagnoseText(a, req.schema, req.path, req.text);
+    var an = try Analyzer.init(a, io, req);
+    const c = try diagnoseText(a, req.schema, req.path, req.text, .{ .ctx = &an, .read = Analyzer.componentFor });
     var r = c.r;
     const file = c.file orelse return r;
     const uses = try scopem.componentsUsed(a, req.text, file.nodes);
-    var an = try Analyzer.init(a, io, req);
     var names: std.ArrayList([]const u8) = .empty;
     var comps: std.ArrayList(scopem.Component) = .empty;
     for (uses) |u| {

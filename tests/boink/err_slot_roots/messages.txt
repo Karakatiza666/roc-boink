@@ -1,0 +1,7 @@
+── ● SLOT ── Bad.boink:9:3
+
+9 | 		<button onclick={|_| n = n + 1}>+</button>
+    		^
+
+The slot `children` of `Card` is the root of a block (Card.boink), so its content is one element or block: it has 2 roots. Wrap them in one element, for example `<div>...</div>`.
+

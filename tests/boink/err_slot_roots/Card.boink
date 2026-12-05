@@ -1,0 +1,13 @@
+<script lang="roc" component>
+# The component of Bad.boink (JF7): the slot `children` is the root of the `{#if}` body, so
+# its content is one root; `header` has a fallback; `row` takes an argument.
+Model : { open : Bool, items : List(Str) }
+
+Props : { title : Str }
+</script>
+
+<section>
+	<header>{#render header()}<b>{title}</b>{/render}</header>
+	{#if open}{@render children()}{/if}
+	<ul>{#each items as it (it)}<li>{@render row(it)}</li>{/each}</ul>
+</section>

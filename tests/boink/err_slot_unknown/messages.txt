@@ -1,0 +1,7 @@
+── ● SLOT ── Bad.boink:8:13
+
+8 | 		{#snippet footer()}<i>{name}</i>{/snippet}
+    		          ^
+
+`Card` has no slot `footer` (Card.boink): the slots of `Card` are `header`, `children`, `row`.
+

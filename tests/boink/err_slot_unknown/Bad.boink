@@ -1,0 +1,10 @@
+<script lang="roc">
+Model : { card : { open : Bool, items : List(Str) }, name : Str }
+</script>
+
+<!-- JF7: `Card` renders no slot `footer`. -->
+<main>
+	<Card state={card} title={name}>
+		{#snippet footer()}<i>{name}</i>{/snippet}
+	</Card>
+</main>

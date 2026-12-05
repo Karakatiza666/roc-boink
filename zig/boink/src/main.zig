@@ -216,7 +216,9 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
         try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name: letters and digits only\n", .{path});
         return null;
     };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc }, &d) catch |e| switch (e) {
+    var sib: Siblings = .{ .ctx = ctx, .dir = std.fs.path.dirname(path) orelse "." };
+    const comps: scopem.Components = .{ .ctx = &sib, .read = Siblings.read };
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;

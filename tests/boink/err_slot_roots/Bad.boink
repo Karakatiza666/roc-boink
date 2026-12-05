@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { card : { open : Bool, items : List(Str) }, name : Str, n : I64 }
+</script>
+
+<!-- JF7: `children` is the whole body of an `{#if}` in `Card`, so its content is one root. -->
+<main>
+	<Card state={card} title={name}>
+		<p>{n}</p>
+		<button onclick={|_| n = n + 1}>+</button>
+	</Card>
+</main>

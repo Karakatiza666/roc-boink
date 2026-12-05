@@ -1005,6 +1005,9 @@ pub const Options = struct {
     /// since boink 0.17.0 (V2), no command flag; off only in boink's own tests. A host without
     /// V1 reads token 0, the static set.
     arm_reports: bool = true,
+    /// The sibling component templates (`Tag.boink` beside this one), for the slots of a
+    /// component use (JF7, scope.zig `componentSlots`). Null: the slots are not checked.
+    comps: ?scopem.Components = null,
 };
 
 /// `explain`: with `Options.explain`, the report of `boink explain`.
@@ -2565,8 +2568,13 @@ pub const Gen = struct {
                 }
                 if (args.items.len != snip.params.len)
                     return g.fail(r.e.span.start, "RENDER", "`{s}` takes {d} arguments, not {d}.", .{ name, snip.params.len, args.items.len });
+                if (r.fallback != null)
+                    return g.fail(r.open, "RENDER", "`{s}` is a snippet of this template, so it has no fallback: write `{{@render {s}(...)}}`. `{{#render}}` renders a slot of a component.", .{ name, name });
                 return .{ .snippet = .{ .snip = snip, .args = args.items } };
             }
+            // Not a snippet of the template: a slot of a component (JF7).
+            if (g.component) return g.fail(r.open, "SLOT", "`{s}` is a slot: content that a use of this component gives. Slots are not built yet.", .{name});
+            if (r.fallback != null) return g.fail(r.open, "RENDER", "`{{#render {s}(...)}}` renders a slot, and only a component has slots: this template has no snippet `{s}`.", .{ name, name });
         }
         // A plain Roc view: `{@render Foo.view}` or `{@render Foo.view at path}`.
         if (g.component or g.each_stack.items.len > 0)
@@ -3328,7 +3336,14 @@ pub const Gen = struct {
 
     fn analyseComponent(g: *Gen, el: *const parse.Element) E!void {
         if (el.kids.len > 0) for (el.kids) |k| {
-            if (k != .text or !isWs(k.text.text(g.src))) return g.fail(el.open, "COMPONENT", "A component has no children in version 2: give it data with `state` and props.", .{});
+            if (k == .text and isWs(k.text.text(g.src))) continue;
+            // Content for its slots (JF7): checked against the component's slot table.
+            const tag = el.tag.text(g.src);
+            if (g.opts.comps) |cs| if (cs.read(cs.ctx, tag)) |text| if (try scopem.componentSlots(g.a, text)) |slots| {
+                const found = try scopem.checkSlots(g.a, g.src, el, tag, slots);
+                if (found.len > 0) return g.fail(found[0].start, found[0].title, "{s}", .{found[0].message});
+            };
+            return g.fail(el.open, "COMPONENT", "Content at a component use is not built yet: give the component data with `state` and props.", .{});
         };
         for (el.attrs) |at| {
             if (g.attrKind(at) != .plain) return g.fail(at.name.start, "COMPONENT", "`{s}` on a component: a component takes `state={{path}}` and props (`name=\"text\"`, `name={{expr}}`).", .{at.name.text(g.src)});
@@ -8841,23 +8856,25 @@ fn collapse(a: Allocator, s: []const u8) ![]const u8 {
     return o.items;
 }
 
-fn collectSnippets(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(*const parse.Snippet)) !void {
+fn collectSnippets(a: Allocator, src: []const u8, nodes: []const parse.Node, out: *std.ArrayList(*const parse.Snippet)) !void {
     for (nodes) |*n| switch (n.*) {
         .snippet => |*s| {
             try out.append(a, s);
-            try collectSnippets(a, s.body, out);
+            try collectSnippets(a, src, s.body, out);
         },
-        .element => |el| try collectSnippets(a, el.kids, out),
+        // A snippet at a component use is content for a slot (JF7), not one of the template.
+        .element => |el| if (!scopem.isComponentTag(el.tag.text(src))) try collectSnippets(a, src, el.kids, out),
+        .render => |x| if (x.fallback) |f| try collectSnippets(a, src, f, out),
         .if_ => |x| {
-            for (x.arms) |arm| try collectSnippets(a, arm.body, out);
-            if (x.else_) |el| try collectSnippets(a, el, out);
+            for (x.arms) |arm| try collectSnippets(a, src, arm.body, out);
+            if (x.else_) |el| try collectSnippets(a, src, el, out);
         },
         .each => |x| {
-            try collectSnippets(a, x.body, out);
-            if (x.else_) |el| try collectSnippets(a, el, out);
+            try collectSnippets(a, src, x.body, out);
+            if (x.else_) |el| try collectSnippets(a, src, el, out);
         },
-        .key => |x| try collectSnippets(a, x.body, out),
-        .match_ => |x| for (x.cases) |cs| try collectSnippets(a, cs.body, out),
+        .key => |x| try collectSnippets(a, src, x.body, out),
+        .match_ => |x| for (x.cases) |cs| try collectSnippets(a, src, cs.body, out),
         else => {},
     };
 }
@@ -8918,7 +8935,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     for (infos.items) |inf| for (inf.imports) |line| if (embedName(line)) |n| try imported.append(a, n);
     g.imported = imported.items;
     var snippets: std.ArrayList(*const parse.Snippet) = .empty;
-    try collectSnippets(a, file.nodes, &snippets);
+    try collectSnippets(a, src, file.nodes, &snippets);
     for (snippets.items, 0..) |s, i| for (snippets.items[0..i]) |t| {
         if (std.mem.eql(u8, s.name.text(src), t.name.text(src))) return diag.report(s.name.start, "SNIPPET", "A second snippet `{s}` (the first is at {f}).", .{ s.name.text(src), diag.loc(t.name.start) });
     };

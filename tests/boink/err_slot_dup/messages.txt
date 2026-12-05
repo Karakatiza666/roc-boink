@@ -1,0 +1,7 @@
+── ● SLOT ── Bad.boink:8:3
+
+8 | 		<p>{name}</p>
+    		^
+
+`children` is given twice to `Card`: as the content of this use and as a `{#snippet children()}` at this use. Keep one.
+

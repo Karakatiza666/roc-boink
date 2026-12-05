@@ -1,0 +1,10 @@
+<script lang="roc">
+Model : { card : { open : Bool, items : List(Str) }, name : Str }
+</script>
+
+<!-- JF7: the slot `row` gives one argument (`{@render row(it)}`), and the snippet takes none. -->
+<main>
+	<Card state={card} title={name}>
+		{#snippet row()}<i>{name}</i>{/snippet}
+	</Card>
+</main>

@@ -1,0 +1,7 @@
+── ● SLOT ── Bad.boink:8:13
+
+8 | 		{#snippet row()}<i>{name}</i>{/snippet}
+    		          ^
+
+The slot `row` of `Card` gives 1 argument(s) (Card.boink), and this snippet takes 0.
+
