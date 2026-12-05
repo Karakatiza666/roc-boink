@@ -113,6 +113,7 @@ spec effects_tpl effects
 spec names_tpl names
 spec hidden_acts_macos hidden_acts
 spec hidden_tasks_macos hidden_tasks
+spec target_macos_match match
 timings
 edit todos_tpl
 edit-mutant todos_tpl

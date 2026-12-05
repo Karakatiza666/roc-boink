@@ -237,9 +237,11 @@ sysroot() {
 	python3 -I scripts/macos-sysroot.py "$sdk" "$PF/targets/macos-sysroot" $roots
 }
 
-# app_src APP: examples/macos/APP/app.roc, or tests/spec/APP.roc for an app of the shared specs.
+# app_src APP: examples/macos/APP/app.roc, tests/boink/APP/app.roc for a boink target case, or tests/spec/APP.roc for an app of the shared specs.
 app_src() {
-	if [ -d "examples/macos/$1" ]; then echo "examples/macos/$1/app.roc"; else echo "tests/spec/$1.roc"; fi
+	if [ -d "examples/macos/$1" ]; then echo "examples/macos/$1/app.roc"
+	elif [ -f "tests/boink/$1/app.roc" ]; then echo "tests/boink/$1/app.roc"
+	else echo "tests/spec/$1.roc"; fi
 }
 
 build() { # app
