@@ -7,6 +7,7 @@ Page.boink:17:31  hole  text  reads name
 Page.boink:19:25  handler  click, no list  writes n
 Page.boink:20:13  hole  text  reads n
 Page.boink:22:30  hole  text  reads name
+Page.boink:22:51  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
 Page.boink:24:2  scope  <Card>  labels b
 Page.boink:25:2  scope  <Mid>  labels name m
 Page.boink:25:39  hole  text  reads name

@@ -10,6 +10,7 @@ Props : { title : Str }
 </script>
 
 <vstack>
+	<text>o:{mv}</text>
 	<Card state={c} title={title}>
 		<vstack>
 			<text>m:{mv}</text>

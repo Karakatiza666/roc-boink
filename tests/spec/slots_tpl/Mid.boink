@@ -10,6 +10,7 @@ Props : { title : Str }
 </script>
 
 <div class="mid">
+	<span class="mo">o:{mv}</span>
 	<Card state={c} title={title}>
 		<div class="mc">
 			<span class="mm">m:{mv}</span>

@@ -19,7 +19,7 @@ Model : { a : Card.Model, b : Card.Model, m : Mid.Model, it : Items.Model, n : U
 			<button onclick={|_| n = n + 1}>k</button>
 			<text>k:{n}</text>
 		</vstack>
-		{#snippet extra()}<text>x:{name}</text><text>x2</text>{/snippet}
+		{#snippet extra()}<text>x:{name}</text><text>a:{Str.inspect(model).count_utf8_bytes()}</text>{/snippet}
 	</Card>
 	<Card state={b} title="B" />
 	<Mid state={m} title={name}><text>z:{name}</text></Mid>

@@ -28,7 +28,7 @@ init! = |_flags, _ctx| { a: { open: Bool.True }, b: { open: Bool.True }, m: { mv
 			<button class="kinc" onclick={|_| n = n + 1}>k</button>
 			<span class="kn">k:{n}</span>
 		</div>
-		{#snippet extra()}<span class="x1">x:{name}</span><span class="x2">x2</span>{/snippet}
+		{#snippet extra()}<span class="x1">x:{name}</span><span class="x2">a:{Str.inspect(model).count_utf8_bytes()}</span>{/snippet}
 	</Card>
 	<Card state={b} title="B" />
 	<Mid state={m} title={name}><span class="az">z:{name}</span></Mid>

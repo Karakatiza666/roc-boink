@@ -10,6 +10,7 @@ Props : { title : Str }
 </script>
 
 <column class="mid">
+	<label class="mo">o:{mv}</label>
 	<Card state={c} title={title}>
 		<column class="mc">
 			<label class="mm">m:{mv}</label>
