@@ -278,6 +278,11 @@
 # CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds
 # one at a time themselves). One zig build runs at a time. Logs and results go to
 # .tmp/ci/ (TMPDIR=.tmp/tmp). Run from anywhere; it works in the repo root it lives in.
+#
+# Skipped steps: the end line counts and names them ("[ci] all steps passed; 2 skipped:
+# grammar, dvui-test-window"). With RELEASE_GATE=1 a skipped step fails the run (exit 1), unless
+# it is in SKIP_ALLOWED below; the end line names the allowed skips. A step that --only or
+# --skip leaves out is not run and is not a skipped step.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
@@ -370,10 +375,16 @@ wanted() {
 # and /proc/uptime, CLOCK_BOOTTIME, count a suspend: one step once recorded 10191 s).
 now() { python3 -I -c 'import time; print(int(time.monotonic()))'; }
 
+# SKIP_ALLOWED: the steps that RELEASE_GATE=1 lets skip. dvui-test-window opens a window on the
+# caller's DISPLAY, and the machine rule hides windows, so a gate run has no DISPLAY.
+SKIP_ALLOWED=" dvui-test-window "
+SKIPPED=()
+
 record() { # name status seconds note
 	printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$RESULTS"
 	printf '[ci] %-20s %-5s %5ss  %s\n' "$1" "$2" "$3" "$4"
 	if [ "$2" = fail ]; then FAILS=$((FAILS + 1)); fi
+	if [ "$2" = skip ]; then SKIPPED+=("$1"); fi
 }
 
 # scope TMO CMD...: CMD in its own scope (MemoryMax=$MEM, no swap, timeout TMO); with
@@ -861,10 +872,32 @@ else
 	skip blitz-release-smoke "no cargo (rustup installs it)"
 fi
 
+# names WORD...: the words as "a, b".
+names() {
+	local IFS=,
+	printf '%s' "$*" | sed 's/,/, /g'
+}
+allowed=()
+refused=()
+for s in ${SKIPPED[@]+"${SKIPPED[@]}"}; do
+	if [ "${RELEASE_GATE:-}" != 1 ]; then allowed+=("$s")
+	elif [ "${SKIP_ALLOWED#* $s }" != "$SKIP_ALLOWED" ]; then allowed+=("$s")
+	else refused+=("$s"); fi
+done
+skips=""
+if [ ${#allowed[@]} -ne 0 ]; then
+	skips="; ${#allowed[@]} skipped"
+	[ "${RELEASE_GATE:-}" = 1 ] && skips="$skips (allowed with RELEASE_GATE=1)"
+	skips="$skips: $(names "${allowed[@]}")"
+fi
 echo "[ci] results: $RESULTS"
-if [ $FAILS -ne 0 ]; then
-	echo "[ci] $FAILS step(s) failed"
+if [ ${#refused[@]} -ne 0 ]; then
+	echo "[ci] RELEASE_GATE=1: ${#refused[@]} skipped step(s) fail the run: $(names "${refused[@]}")"
+fi
+if [ $FAILS -ne 0 ] || [ ${#refused[@]} -ne 0 ]; then
+	[ $FAILS -eq 0 ] || echo "[ci] $FAILS step(s) failed"
+	[ -z "$skips" ] || echo "[ci] not failed${skips#;}"
 	exit 1
 fi
-echo "[ci] all steps passed"
+echo "[ci] all steps passed$skips"
 exit 0
