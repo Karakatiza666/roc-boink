@@ -559,11 +559,14 @@ pub fn componentProps(a: Allocator, src: []const u8) Allocator.Error!?[]const pa
 /// its template whose `name` is not a snippet of the template. `params`: its number of
 /// arguments. `root`: one of its renders is in a block body or at the top of the
 /// template, not a child of an element (a branch, an item, a part, the root), so the
-/// content a use gives must be one root there. `fallback`: a `{#render}` gives content when the use gives none. `at`: the
+/// content a use gives must be one root there; or the template forwards it as a root of the
+/// content of such a slot of another component (`componentSlotsWith`). `fallback`: a `{#render}` gives content when the use gives none. `at`: the
 /// first render.
 /// `dynamic`: it takes arguments, or a render of it is in an `{#each}`, a snippet or the content
 /// of a use (a forward): its content is a function of the arguments and the env depth (C4).
-pub const Slot = struct { name: []const u8, params: u32, root: bool, fallback: bool, at: u32, dynamic: bool = false };
+/// `via`: the component whose one-root slot makes this a one-root slot (a forward), "" when a
+/// render of its own does.
+pub const Slot = struct { name: []const u8, params: u32, root: bool, fallback: bool, at: u32, dynamic: bool = false, via: []const u8 = "" };
 
 /// The default slot: the content between the tags of a use.
 pub const default_slot = "children";
@@ -571,6 +574,18 @@ pub const default_slot = "children";
 /// The slots of a component template (the text of `Tag.boink`), in source order, each once;
 /// null when the text is not a component or does not parse.
 pub fn componentSlots(a: Allocator, src: []const u8) Allocator.Error!?[]const Slot {
+    return componentSlotsIn(a, src, null, 0);
+}
+
+/// `componentSlots` with the sources of the components the template uses: a slot that the
+/// template forwards as a root of the content of a one-root slot of another component is a
+/// one-root slot too (`root`), so its own content is checked at its use.
+pub fn componentSlotsWith(a: Allocator, src: []const u8, comps: ?Components) Allocator.Error!?[]const Slot {
+    return componentSlotsIn(a, src, comps, 0);
+}
+
+/// `depth`: the uses followed so far (a limit, so that a cycle of templates ends).
+fn componentSlotsIn(a: Allocator, src: []const u8, comps: ?Components, depth: u8) Allocator.Error!?[]const Slot {
     const diagm = @import("diag.zig");
     var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
@@ -583,7 +598,7 @@ pub fn componentSlots(a: Allocator, src: []const u8) Allocator.Error!?[]const Sl
         var snips: std.ArrayList([]const u8) = .empty;
         try snippetNames(a, src, file.nodes, &snips);
         var out: std.ArrayList(Slot) = .empty;
-        try slotsIn(a, src, file.nodes, snips.items, true, false, &out);
+        try slotsIn(a, src, file.nodes, snips.items, true, false, &out, .{ .comps = comps, .depth = depth });
         return out.items;
     }
     return null;
@@ -685,7 +700,23 @@ pub fn rootsOf(src: []const u8, nodes: []const parse.Node, out: *std.ArrayList(*
     };
 }
 
-fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []const []const u8, body: bool, deep: bool, out: *std.ArrayList(Slot)) Allocator.Error!void {
+const SlotCx = struct { comps: ?Components = null, depth: u8 = 0 };
+
+/// The slots of this template that are roots of `content`, the content of the slot `to` of
+/// the component whose slots are `theirs`: when `to` takes one root, they take one root.
+fn forwardRoots(a: Allocator, src: []const u8, content: []const parse.Node, tag: []const u8, to: []const u8, theirs: []const Slot, out: *std.ArrayList(Slot)) Allocator.Error!void {
+    const sl = slotNamed(theirs, to) orelse return;
+    if (!sl.root) return;
+    var roots: std.ArrayList(*const parse.Node) = .empty;
+    try rootsOf(src, content, &roots, a);
+    for (roots.items) |r| if (r.* == .render) if (callOf(src, r.render.e)) |c| for (out.items) |*own| {
+        if (!std.mem.eql(u8, own.name, c.name) or own.root) continue;
+        own.root = true;
+        own.via = tag;
+    };
+}
+
+fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []const []const u8, body: bool, deep: bool, out: *std.ArrayList(Slot), cx: SlotCx) Allocator.Error!void {
     for (nodes) |*n| switch (n.*) {
         .render => |x| {
             const c = callOf(src, x.e) orelse continue;
@@ -703,29 +734,38 @@ fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []co
                     break;
                 } else try out.append(a, .{ .name = c.name, .params = c.args, .root = root, .fallback = x.fallback != null, .at = x.open, .dynamic = deep or c.args > 0 });
             }
-            if (x.fallback) |f| try slotsIn(a, src, f, snips, true, deep, out);
+            if (x.fallback) |f| try slotsIn(a, src, f, snips, true, deep, out, cx);
         },
         // Content at a use of another component: a render there forwards a slot of this
         // template (C3). The top of the content is a list, not a block's root.
-        .element => |el| if (!isComponentTag(el.tag.text(src))) try slotsIn(a, src, el.kids, snips, false, deep, out) else for (el.kids) |*k| switch (k.*) {
-            .snippet => |x| try slotsIn(a, src, x.body, snips, false, true, out),
-            else => try slotsIn(a, src, k[0..1], snips, false, true, out),
+        .element => |el| if (!isComponentTag(el.tag.text(src))) try slotsIn(a, src, el.kids, snips, false, deep, out, cx) else {
+            for (el.kids) |*k| switch (k.*) {
+                .snippet => |x| try slotsIn(a, src, x.body, snips, false, true, out, cx),
+                else => try slotsIn(a, src, k[0..1], snips, false, true, out, cx),
+            };
+            // A forward into a one-root slot of the component used here.
+            const cs = cx.comps orelse continue;
+            if (cx.depth >= 16) continue;
+            const text = cs.read(cs.ctx, el.tag.text(src)) orelse continue;
+            const theirs = (try componentSlotsIn(a, text, cs, cx.depth + 1)) orelse continue;
+            try forwardRoots(a, src, el.kids, el.tag.text(src), default_slot, theirs, out);
+            for (el.kids) |k| if (k == .snippet) try forwardRoots(a, src, k.snippet.body, el.tag.text(src), k.snippet.name.text(src), theirs, out);
         },
-        .snippet => |x| try slotsIn(a, src, x.body, snips, true, true, out),
+        .snippet => |x| try slotsIn(a, src, x.body, snips, true, true, out, cx),
         .if_ => |x| {
-            for (x.arms) |arm| try slotsIn(a, src, arm.body, snips, true, deep, out);
-            if (x.else_) |e| try slotsIn(a, src, e, snips, true, deep, out);
+            for (x.arms) |arm| try slotsIn(a, src, arm.body, snips, true, deep, out, cx);
+            if (x.else_) |e| try slotsIn(a, src, e, snips, true, deep, out, cx);
         },
         .each => |x| {
-            try slotsIn(a, src, x.body, snips, true, true, out);
-            if (x.else_) |e| try slotsIn(a, src, e, snips, true, deep, out);
+            try slotsIn(a, src, x.body, snips, true, true, out, cx);
+            if (x.else_) |e| try slotsIn(a, src, e, snips, true, deep, out, cx);
         },
-        .key => |x| try slotsIn(a, src, x.body, snips, true, deep, out),
-        .match_ => |x| for (x.cases) |cs| try slotsIn(a, src, cs.body, snips, true, deep, out),
+        .key => |x| try slotsIn(a, src, x.body, snips, true, deep, out, cx),
+        .match_ => |x| for (x.cases) |cs| try slotsIn(a, src, cs.body, snips, true, deep, out, cx),
         .await_ => |x| {
-            try slotsIn(a, src, x.pending, snips, true, deep, out);
-            if (x.then_) |pt| try slotsIn(a, src, pt.body, snips, true, deep, out);
-            if (x.catch_) |pt| try slotsIn(a, src, pt.body, snips, true, deep, out);
+            try slotsIn(a, src, x.pending, snips, true, deep, out, cx);
+            if (x.then_) |pt| try slotsIn(a, src, pt.body, snips, true, deep, out, cx);
+            if (x.catch_) |pt| try slotsIn(a, src, pt.body, snips, true, deep, out, cx);
         },
         .text, .expr, .const_ => {},
     };
@@ -765,7 +805,7 @@ pub fn checkSlots(a: Allocator, src: []const u8, el: *const parse.Element, name:
                 continue;
             };
             if (sl.params != x.params.len) try out.append(a, .{ .start = span.start, .end = span.end, .message = try std.fmt.allocPrint(a, "The slot `{s}` of `{s}` gives {d} argument(s) ({s}.boink), and this snippet takes {d}.", .{ sname, name, sl.params, name, x.params.len }) });
-            if (sl.root) try checkRoots(a, src, x.body, x.name.start, sname, name, &out);
+            if (sl.root) try checkRoots(a, src, x.body, sl, name, &out);
         },
         .const_ => {},
         .text => |t| if (!isWs(t.text(src))) try loose.append(a, n),
@@ -779,7 +819,7 @@ pub fn checkSlots(a: Allocator, src: []const u8, el: *const parse.Element, name:
         };
         if (slotNamed(slots, default_slot)) |sl| {
             if (sl.params != 0) try out.append(a, .{ .start = at, .end = at + 1, .message = try std.fmt.allocPrint(a, "The slot `children` of `{s}` gives {d} argument(s) ({s}.boink): write the content as `{{#snippet children(...)}}`.", .{ name, sl.params, name }) });
-            if (sl.root) try checkRoots(a, src, el.kids, at, default_slot, name, &out);
+            if (sl.root) try checkRoots(a, src, el.kids, sl, name, &out);
         } else try out.append(a, .{ .start = at, .end = at + 1, .message = try std.fmt.allocPrint(a, "`{s}` has no `{{@render children()}}` ({s}.boink), so a use of it has no content: {s}.", .{ name, name, has }) });
     }
     return out.items;
@@ -796,13 +836,13 @@ fn slotNamed(slots: []const Slot, name: []const u8) ?Slot {
 }
 
 /// A slot that is the root of a block takes content of one root.
-fn checkRoots(a: Allocator, src: []const u8, nodes: []const parse.Node, at: u32, slot: []const u8, name: []const u8, out: *std.ArrayList(SlotDiag)) Allocator.Error!void {
+fn checkRoots(a: Allocator, src: []const u8, nodes: []const parse.Node, sl: Slot, name: []const u8, out: *std.ArrayList(SlotDiag)) Allocator.Error!void {
     var roots: std.ArrayList(*const parse.Node) = .empty;
     try rootsOf(src, nodes, &roots, a);
     if (roots.items.len <= 1) return;
     const second = nodeStart(roots.items[1].*);
-    _ = at;
-    try out.append(a, .{ .start = second, .end = second + 1, .message = try std.fmt.allocPrint(a, "The slot `{s}` of `{s}` is the root of a block ({s}.boink), so its content is one element or block: it has {d} roots. Wrap them in one element, for example `<div>...</div>`.", .{ slot, name, name, roots.items.len }) });
+    const why = if (sl.via.len == 0) try std.fmt.allocPrint(a, "is the root of a block ({s}.boink)", .{name}) else try std.fmt.allocPrint(a, "goes into a slot of `{s}` that is the root of a block ({s}.boink)", .{ sl.via, name });
+    try out.append(a, .{ .start = second, .end = second + 1, .message = try std.fmt.allocPrint(a, "The slot `{s}` of `{s}` {s}, so its content is one element or block: it has {d} roots. Wrap them in one element, for example `<div>...</div>`.", .{ sl.name, name, why, roots.items.len }) });
 }
 
 /// The tag rule of the generator (`Gen.isComponentTag`).
@@ -852,6 +892,41 @@ pub fn nodeStart(n: parse.Node) u32 {
         .await_ => |x| x.open,
         .match_ => |x| x.open,
     };
+}
+
+test "componentSlotsWith: a slot forwarded into a one-root slot of another component takes one root (JF7)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const card = "<script lang=\"roc\" component>\nModel : { open : Bool }\n</script>\n<section><h2>{@render header()}</h2>{#if open}{@render children()}{/if}</section>\n";
+    const mid = "<script lang=\"roc\" component>\nimport Card\nModel : { c : Card.Model }\n</script>\n<div><Card state={c}>{#snippet header()}{@render top()}{/snippet}{@render children()}</Card><p>{@render foot()}</p></div>\n";
+    const R = struct {
+        card: []const u8,
+        fn read(p: *anyopaque, name: []const u8) ?[]const u8 {
+            const r: *@This() = @ptrCast(@alignCast(p));
+            return if (std.mem.eql(u8, name, "Card")) r.card else null;
+        }
+    };
+    var r: R = .{ .card = card };
+    const slots = (try componentSlotsWith(a, mid, .{ .ctx = &r, .read = R.read })).?;
+    try std.testing.expectEqual(@as(usize, 3), slots.len);
+    // `top` goes into `header`, a child of an element: any number of roots.
+    try std.testing.expectEqualStrings("top", slots[0].name);
+    try std.testing.expect(!slots[0].root);
+    try std.testing.expectEqualStrings("children", slots[1].name);
+    try std.testing.expect(slots[1].root);
+    try std.testing.expectEqualStrings("Card", slots[1].via);
+    try std.testing.expect(!slots[2].root);
+    // Without the sources, a forward is not followed.
+    try std.testing.expect(!(try componentSlots(a, mid)).?[1].root);
+    var d: @import("diag.zig").Diag = .{ .gpa = a, .file = "", .src = "" };
+    const use = "<main><Mid state={m}><p>a</p><p>b</p></Mid></main>";
+    d.src = use;
+    var ps: parse.Parser = .{ .src = use, .gpa = a, .diag = &d };
+    const file = try ps.parseFile();
+    const found = try checkSlots(a, use, &file.nodes[0].element.kids[0].element, "Mid", slots);
+    try std.testing.expectEqual(@as(usize, 1), found.len);
+    try std.testing.expect(std.mem.indexOf(u8, found[0].message, "goes into a slot of `Card` that is the root of a block (Mid.boink)") != null);
 }
 
 test "scopeAt: the content of a slot sees the names around the use and its arguments (JF7)" {

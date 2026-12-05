@@ -3556,7 +3556,7 @@ pub const Gen = struct {
         if (hasContent(g.src, el)) {
             // Content for its slots (JF7): checked against the component's slot table.
             const tag = el.tag.text(g.src);
-            if (g.opts.comps) |cs| if (cs.read(cs.ctx, tag)) |text| if (try scopem.componentSlots(g.a, text)) |slots| {
+            if (g.opts.comps) |cs| if (cs.read(cs.ctx, tag)) |text| if (try scopem.componentSlotsWith(g.a, text, cs)) |slots| {
                 const found = try scopem.checkSlots(g.a, g.src, el, tag, slots);
                 if (found.len > 0) return g.fail(found[0].start, found[0].title, "{s}", .{found[0].message});
             };
@@ -3772,7 +3772,7 @@ pub const Gen = struct {
     fn slotsOf(g: *Gen, tag: []const u8) E!?[]const scopem.Slot {
         const cs = g.opts.comps orelse return null;
         const text = cs.read(cs.ctx, tag) orelse return null;
-        return scopem.componentSlots(g.a, text);
+        return scopem.componentSlotsWith(g.a, text, cs);
     }
 
     const ContentState = struct { scope_len: usize, framed: bool };
@@ -3831,7 +3831,7 @@ pub const Gen = struct {
     fn lowerContent(g: *Gen, el: *const parse.Element, tag: []const u8, use: UseReads) E!?[]const Give {
         var names: std.ArrayList([]const u8) = .empty;
         if (g.opts.comps) |cs| {
-            if (cs.read(cs.ctx, tag)) |text| if (try scopem.componentSlots(g.a, text)) |slots| for (slots) |sl| try names.append(g.a, sl.name);
+            if (cs.read(cs.ctx, tag)) |text| if (try scopem.componentSlotsWith(g.a, text, cs)) |slots| for (slots) |sl| try names.append(g.a, sl.name);
         } else {
             for (el.kids) |k| switch (k) {
                 .snippet => |x| try names.append(g.a, x.name.text(g.src)),
@@ -9888,7 +9888,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
         if (std.mem.eql(u8, s.name.text(src), t.name.text(src))) return diag.report(s.name.start, "SNIPPET", "A second snippet `{s}` (the first is at {f}).", .{ s.name.text(src), diag.loc(t.name.start) });
     };
     g.snippets = snippets.items;
-    if (g.component) g.own_slots = (try scopem.componentSlots(a, src)) orelse &.{};
+    if (g.component) g.own_slots = (try scopem.componentSlotsWith(a, src, opts.comps)) orelse &.{};
     // One root node (snippet definitions aside).
     var roots: std.ArrayList(*const parse.Node) = .empty;
     for (file.nodes) |*n| {

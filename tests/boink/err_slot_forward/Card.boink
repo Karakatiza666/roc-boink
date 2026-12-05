@@ -1,0 +1,7 @@
+<script lang="roc" component>
+# The inner component of Bad.boink (JF7): the slot `children` is the whole body of the
+# `{#if}`, so its content is one root.
+Model : { open : Bool }
+</script>
+
+<section>{#if open}{@render children()}{/if}</section>

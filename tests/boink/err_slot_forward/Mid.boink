@@ -1,0 +1,10 @@
+<script lang="roc" component>
+# The component of Bad.boink (JF7): it forwards its `children` as the one root of the
+# content of Card's `children`, which is the whole body of a block. So the content of a
+# use of Mid is one root too.
+import Card
+
+Model : { c : Card.Model }
+</script>
+
+<div class="mid"><Card state={c}>{@render children()}</Card></div>

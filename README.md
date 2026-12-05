@@ -378,7 +378,7 @@ A slot can take arguments. The component gives them in the render, and the snipp
 | A named slot | `{#snippet name(params)}...{/snippet}` between the tags. Each slot is given one time at most |
 | A fallback | `{#render name()}fallback{/render}` in the component shows the fallback when the use gives no content for `name`. `{@render name()}` shows nothing then |
 | Arguments | `{@render row(it)}` gives arguments, and `{#snippet row(item)}` takes them. Each render of a slot gives the same number of arguments. An argument is read-only in content. Content can run an `{#each}` over a list in an argument |
-| Where a slot can be | Among the children of an element, or as the whole body of a block (`{#if}`, `{:case}`, an `{#each}` item). As the whole body of a block the content must be one element or block. A component can render a slot more than one time, also in its `{#each}` |
+| Where a slot can be | Among the children of an element, or as the whole body of a block (`{#if}`, `{:case}`, an `{#each}` item). As the whole body of a block the content must be one element or block. A slot that the component forwards as a root of such content of another component takes one element or block too. A component can render a slot more than one time, also in its `{#each}` |
 | Forwarding | `{@render children()}` in the content of another use gives the slot of this component to that component |
 | Component uses in content | Content can hold uses of components, with content of their own |
 | What a write calls | A hole in content reads what it reads next to the use. A hole that reads a slot argument reads the state of the use and what the props of the use read. In the component, an `{#each}` around a slot render refreshes all its items on each write that reaches it |

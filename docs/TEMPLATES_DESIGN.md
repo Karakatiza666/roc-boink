@@ -378,7 +378,7 @@ A use of a component can give it content, and the component renders the content 
 | Content | At a use, the markup between the tags that is not a `{#snippet}` is the slot `children`. A `{#snippet name(params)}` between the tags is the slot `name`. `children` with arguments is written `{#snippet children(x)}` |
 | Names in content | The scope of the template that writes the content: its fields, the items and constants around the use, and the parameters of the snippet. The fields and props of the component are not in scope (lexical, as a snippet). Handlers, masks and labels in content mean what they mean next to the use, also when the template that writes the content is a component |
 | Arguments | Each render of a slot gives the same number of arguments, and the snippet takes that number of parameters. An argument is read-only: a write, `bind:`, `select=` and `window=` through it are errors. Content can run an `{#each}` over a list in an argument |
-| The place of a slot | A child of an element (any number of roots), or the whole body of a block: a branch, a `{:case}`, an item, a `{:then}` part. There the content is one element or block, checked at the use |
+| The place of a slot | A child of an element (any number of roots), or the whole body of a block: a branch, a `{:case}`, an item, a `{:then}` part. There the content is one element or block, checked at the use. A slot that the component forwards as a root of the content of such a slot of another component takes one root too |
 | Rendered zero, one or many times | Each render is its own blocks. A slot in the component's `{#each}`, or with arguments, or forwarded, is a function of the arguments and the depth of the each around it |
 | In the component's `{#each}` | The each around a slot render refreshes all its items on each write that reaches it |
 | Forwarding | `{@render children()}` in the content of another use gives this component's slot to that component. It is ordinary content of that use |
@@ -391,7 +391,7 @@ A use of a component can give it content, and the component renders the content 
 | The component has no slot of that name (a `{#snippet}`, or content with no `{@render children()}` in the component). The message lists the slots of the component | at the use |
 | A slot is given two times (two snippets of one name, or content and `{#snippet children()}`) | at the use |
 | The snippet's number of parameters is not the slot's number of arguments; content between the tags for a `children` slot that takes arguments | at the use |
-| More than one root for a slot that is the whole body of a block | at the second root |
+| More than one root for a slot that is the whole body of a block, or that the component forwards into such a slot | at the second root |
 | A write of a slot argument or of a part of one; `select=` or `window=` on an `{#each}` over a slot argument | in content |
 | Two renders of one slot with different numbers of arguments; a slot render that is not a call (`{@render name}`); a slot in a part of an `{#await}` | in the component |
 
