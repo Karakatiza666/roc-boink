@@ -6,9 +6,11 @@
 # host calls the index holes of the rows that moved, and no other hole of theirs, and a
 # moved row's `at!` task starts again (its key changed). Before IX1 a drop self or an edit
 # left `{i}` stale, which the check host's debug check reports as a hole that changed.
-# `app.stats` has the hole calls of the last update (a click, read before the restarted
-# tasks settle: they sleep 300 ms); `stat_all(4)` the tasks awaits started. The render law
-# holds after every step.
+# `app.stats` has the hole calls of the last update. A restarted task settles 300 ms after the
+# click, and its update replaces them, so `click!` clicks and reads the page in one turn of
+# its event loop, where no task can settle, and the checks read that snapshot (IX1f: under
+# load a read after Playwright's click came after a settle); `stat_all(4)` the tasks awaits
+# started. The render law holds after every step.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
@@ -29,38 +31,38 @@ main! = |_args| {
 	# moved up their 3 holes that read the index: `{i}` in the item, `{i}` in the part and
 	# the key of the `at!` await, whose task starts again (4 starts).
 	_ = Browser.eval!(page, "(window.rt0 = [${total_calls}, ${total_keys}, ${total_ix}]).join(',')")?
-	page.find("#drop-1").click!()?
-	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "13|1", DropCalls)?
 	# RT1a: the reactivity counters of the click (one update) give the same calls and keys,
 	# 4 index passes; the hole buckets add up to all the calls since the start.
-	expect_eq!(page, "[${total_calls} - window.rt0[0], ${total_keys} - window.rt0[1], ${total_ix} - window.rt0[2]].join('|') + '|' + (${holes}.split('\\n').filter((l) => l).reduce((a, l) => a + Number(l.split('\\t')[1]), 0) === ${total_calls})", "13|1|4|true", DropCounters)?
-	expect_eq!(page, "${holes}.includes('keys rows\\t') && ${holes}.includes('text rows#\\t')", "true", DropBuckets)?
-	expect_eq!(page, "${rows} + '|' + ${texts("b")} + '|' + ${texts("em")} + '|' + ${starts} + '|' + ${texts("s")}", "row-2,row-3,row-4,row-5|0,1,2,3|0,1,2,3|14|wait,wait,wait,wait", Dropped)?
+	click!(page, "#drop-1", "[${stats}, ${drop_counters}, ${drop_buckets}, ${rows} + '|' + ${texts("b")} + '|' + ${texts("em")} + '|' + ${starts} + '|' + ${texts("s")}]")?
+	expect_eq!(page, snap(0), "13|1", DropCalls)?
+	expect_eq!(page, snap(1), "13|1|4|true", DropCounters)?
+	expect_eq!(page, snap(2), "true", DropBuckets)?
+	expect_eq!(page, snap(3), "row-2,row-3,row-4,row-5|0,1,2,3|0,1,2,3|14|wait,wait,wait,wait", Dropped)?
 	law!(page, LawDropped)?
 	# The restarted tasks show the new indexes.
 	wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3", Restarted, 40)?
 	law!(page, LawRestarted)?
 
 	# Drop self of a middle row (row 3, at 1): rows 4 and 5 move up (1 + 2 * 3 calls).
-	page.find("#drop-3").click!()?
-	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "7|1", DropMidCalls)?
-	expect_eq!(page, "${rows} + '|' + ${texts("b")} + '|' + ${texts("em")} + '|' + ${starts}", "row-2,row-4,row-5|0,1,2|0,1,2|16", DroppedMid)?
+	click!(page, "#drop-3", "[${stats}, ${rows} + '|' + ${texts("b")} + '|' + ${texts("em")} + '|' + ${starts}]")?
+	expect_eq!(page, snap(0), "7|1", DropMidCalls)?
+	expect_eq!(page, snap(1), "row-2,row-4,row-5|0,1,2|0,1,2|16", DroppedMid)?
 	law!(page, LawDroppedMid)?
 	wait_eq!(page, texts("u"), "at 0,at 1,at 2", RestartedMid, 40)?
 
 	# An edit report (`rows = rows.swap(0, 2)`): no keys call; rows 2 and 5 moved: their 3
 	# index holes each, and 2 starts. Row 4 stays at 1: its `at!` part stays.
-	page.find("#swap").click!()?
-	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "6|0", SwapCalls)?
-	expect_eq!(page, "${rows} + '|' + ${texts("b")} + '|' + ${texts("em")} + '|' + ${starts} + '|' + ${texts("u")}", "row-5,row-4,row-2|0,1,2|0,1,2|18|at 1", Swapped)?
+	click!(page, "#swap", "[${stats}, ${rows} + '|' + ${texts("b")} + '|' + ${texts("em")} + '|' + ${starts} + '|' + ${texts("u")}]")?
+	expect_eq!(page, snap(0), "6|0", SwapCalls)?
+	expect_eq!(page, snap(1), "row-5,row-4,row-2|0,1,2|0,1,2|18|at 1", Swapped)?
 	law!(page, LawSwap)?
 	wait_eq!(page, texts("u"), "at 0,at 1,at 2", RestartedSwap, 40)?
 
 	# An edit report that mounts (`rows.prepend`): the keys of the new range and the new row's
 	# 5 holes (2 `id`, `{i}`, the 2 await keys), and the 3 rows that moved down: 3 * 3.
-	page.find("#prepend").click!()?
-	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "15|1", PrependCalls)?
-	expect_eq!(page, "${rows} + '|' + ${texts("b")} + '|' + ${starts}", "row-6,row-5,row-4,row-2|0,1,2,3|23", Prepended)?
+	click!(page, "#prepend", "[${stats}, ${rows} + '|' + ${texts("b")} + '|' + ${starts}]")?
+	expect_eq!(page, snap(0), "15|1", PrependCalls)?
+	expect_eq!(page, snap(1), "row-6,row-5,row-4,row-2|0,1,2,3|23", Prepended)?
 	law!(page, LawPrepend)?
 	wait_eq!(page, "${texts("em")} + '|' + ${texts("u")}", "0,1,2,3|at 0,at 1,at 2,at 3", RestartedPrepend, 40)?
 
@@ -68,9 +70,9 @@ main! = |_args| {
 	# each row in the list's scope (2 `id`, the `look!` key), 1 + 4 * 3; then the full keyed
 	# placement marks the 2 rows that moved (the first and the last): 2 * 3. The keys call
 	# reads the 4 keys.
-	page.find("#flip").click!()?
-	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "19|4", FlipCalls)?
-	expect_eq!(page, "${rows} + '|' + ${texts("b")} + '|' + ${texts("em")} + '|' + ${starts}", "row-2,row-5,row-4,row-6|0,1,2,3|0,1,2,3|25", Flipped)?
+	click!(page, "#flip", "[${stats}, ${rows} + '|' + ${texts("b")} + '|' + ${texts("em")} + '|' + ${starts}]")?
+	expect_eq!(page, snap(0), "19|4", FlipCalls)?
+	expect_eq!(page, snap(1), "row-2,row-5,row-4,row-6|0,1,2,3|0,1,2,3|25", Flipped)?
 	law!(page, LawFlip)?
 	wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3", RestartedFlip, 40)?
 
@@ -86,6 +88,19 @@ main! = |_args| {
 	browser.close!()?
 	Ok({})
 }
+
+# The hole calls and keys of the last update.
+stats = "app.stats.calls + '|' + app.stats.keys"
+
+# The reactivity counters since `window.rt0` (calls, keys, index passes), and whether the hole
+# buckets add up to all the calls since the start.
+drop_counters = "[${total_calls} - window.rt0[0], ${total_keys} - window.rt0[1], ${total_ix} - window.rt0[2]].join('|') + '|' + (${holes}.split('\\n').filter((l) => l).reduce((a, l) => a + Number(l.split('\\t')[1]), 0) === ${total_calls})"
+
+drop_buckets = "${holes}.includes('keys rows\\t') && ${holes}.includes('text rows#\\t')"
+
+# The value of check `k` of the last `click!`.
+snap : U64 -> Str
+snap = |k| "window.snap[${k.to_str()}]"
 
 rows = "Array.from(document.querySelectorAll('#rows > li')).map((e) => e.id).join(',')"
 
@@ -110,6 +125,13 @@ law! = |page, label| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
+}
+
+# Click `sel`, then evaluate `checks`, a JavaScript array, in the same turn of the page's event
+# loop (no task can settle in between), into `window.snap`.
+click! = |page, sel, checks| {
+	_ = Browser.eval!(page, "(() => { document.querySelector('${sel}').click(); window.snap = ${checks}.map(String); return 1 })()")?
+	Ok({})
 }
 
 # Poll every 100 ms, `tries` times.
