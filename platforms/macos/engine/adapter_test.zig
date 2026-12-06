@@ -1061,6 +1061,56 @@ test "task nodes: each starts at the end of the entry that mounts it, owned by i
 }
 
 // ---------------------------------------------------------------------------
+// Fixture: an await node (step M10: `startAwait` makes the pending part's block the owner)
+// ---------------------------------------------------------------------------
+
+/// `<div>{await key: <p>Loading</p>}</div>`. The fake starter records `ACT_BLOCK` and the
+/// block handle the engine passes for the pending part.
+const AwaitNode = struct {
+    var ACT: ?*const u32 = null;
+    var SEEN: ?u32 = null;
+    var PENDING: ?u32 = null;
+    const F_KEY = K_TEXT + 1;
+    const A_START = K_ACT + 1;
+    const OPS = [_]TOp{
+        el("div", 1),
+        .{ .code = compile.AWAIT, .text = F_KEY, .act = A_START },
+        el("p", 1),
+        txt("Loading"),
+    };
+    fn text(_: u32, _: []const u64) []const u8 {
+        return "k";
+    }
+    fn keys(_: u32, _: []const u64) []const []const u8 {
+        unreachable;
+    }
+    fn act(f: u32, block: u32, _: []const u64, _: []const u8) void {
+        if (f != A_START) unreachable;
+        SEEN = ACT.?.*;
+        PENDING = block;
+    }
+    fn reply(_: u32, _: i64) void {
+        unreachable;
+    }
+    fn render() []const u8 {
+        return "<div><p>Loading</p></div>";
+    }
+};
+
+test "await node: while the start runs, ACT_BLOCK is the pending part's block" {
+    const T = Harness(AwaitNode);
+    AwaitNode.ACT = &T.A.ACT_BLOCK;
+    T.start();
+    try tt.expectEqualStrings(AwaitNode.render(), T.REPLAY.dump());
+    try tt.expect(AwaitNode.PENDING != null);
+    try tt.expect(AwaitNode.PENDING.? != NONE);
+    try tt.expectEqual(AwaitNode.PENDING, AwaitNode.SEEN);
+    // The set is undone after the start.
+    try tt.expectEqual(NONE, T.A.ACT_BLOCK);
+    try T.noReport();
+}
+
+// ---------------------------------------------------------------------------
 // Fixture: the windowed list of packages/macos/Mac.roc (`Mac.each_window`, C3, T13b)
 // ---------------------------------------------------------------------------
 
