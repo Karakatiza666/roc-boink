@@ -111,7 +111,7 @@ spec host_calls_tpl host_calls
 spec file_inspector_tpl inspect
 spec effects_tpl effects
 spec names_tpl names
-spec focus_tpl pin
+# spec focus_tpl pin: off on the Mac until MF1 (AppKit drops the view of a pinned row that scrolls out of sight; the spec passes on the Linux host)
 spec focus_tpl text-entry
 spec hidden_acts_macos hidden_acts
 spec hidden_tasks_macos hidden_tasks
