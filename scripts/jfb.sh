@@ -54,6 +54,15 @@
 # first argument and without DISPLAY, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, XAUTHORITY and
 # SSH_AUTH_SOCK, whatever the harness passes and whatever the caller's environment holds.
 #
+# No spare renderer: the wrapper also disables Chrome's feature SpareRendererForSitePerProcess.
+# The harness makes the 15 runs of a CPU benchmark in one browser, a new page for each. With a
+# spare renderer, the trace of a run can hold the page load and the warmup clicks of that run,
+# from before its tracing started; the harness then finds more than one mousedown event and
+# stops the benchmark ("at most one mousedown event is expected", 07_create10k each time).
+# Chrome uses its last --disable-features argument, so the wrapper takes each one that the
+# harness passes (webdriver-ts/src/puppeteerAccess.ts:112 to 126 at the pin: Translate,
+# PrivacySandboxSettings4, IPH_SidePanelGenericMenuFeature) and passes one merged argument.
+#
 # Two limits of the browsers:
 #   the headless shell   has no performance.measureUserAgentSpecificMemory, so the memory
 #                        benchmarks (21_, 22_, 25_) need a full Chrome (`browser`)
@@ -206,7 +215,23 @@ need_chrome() {
 	fi
 	CHROME=$ROOT/.tmp/jfb/headless-chrome
 	mkdir -p "$ROOT/.tmp/jfb"
-	printf '#!/bin/sh\n# Made by scripts/jfb.sh: the browser, always headless, never with the display or bus of the caller.\nexec env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u XAUTHORITY -u SSH_AUTH_SOCK %q --headless=new "$@"\n' "$BROWSER" > "$CHROME.$$"
+	cat > "$CHROME.$$" <<EOF
+#!/bin/sh
+# Made by scripts/jfb.sh: the browser, always headless, never with the display or bus of the caller,
+# and with SpareRendererForSitePerProcess added to the features that the caller disables.
+f=SpareRendererForSitePerProcess
+n=\$#
+while [ "\$n" -gt 0 ]; do
+	a=\$1
+	shift
+	n=\$((n - 1))
+	case \$a in
+	--disable-features=*) f=\${a#--disable-features=},\$f ;;
+	*) set -- "\$@" "\$a" ;;
+	esac
+done
+exec env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u XAUTHORITY -u SSH_AUTH_SOCK $(printf '%q' "$BROWSER") --headless=new "\$@" --disable-features="\$f"
+EOF
 	chmod +x "$CHROME.$$"
 	mv "$CHROME.$$" "$CHROME"
 	if has_memory && [ ${#TMPDIR} -gt 62 ]; then

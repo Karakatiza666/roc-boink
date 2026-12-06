@@ -519,6 +519,8 @@ The harness server listens on a free port that `scripts/free-port.sh` finds (200
 
 No run opens a window. The harness does not start the browser itself: it starts a wrapper that `scripts/jfb.sh` writes (`.tmp/jfb/headless-chrome`). The wrapper puts `--headless=new` first in the browser's arguments and removes `DISPLAY`, `WAYLAND_DISPLAY`, `DBUS_SESSION_BUS_ADDRESS`, `XAUTHORITY` and `SSH_AUTH_SOCK` from its environment.
 
+The browser runs with the Chrome feature `SpareRendererForSitePerProcess` disabled. With a spare renderer, the trace of a run can contain the page load and the warmup clicks from before the start of the trace, and the harness then stops the benchmark. The wrapper adds the feature to the `--disable-features` list of the harness.
+
 | Benchmark ids | Group | Browser |
 |---|---|---|
 | `01_` to `09_` | CPU: the time from the click to the end of the paint | The headless shell or a full Chrome |

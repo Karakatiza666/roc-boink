@@ -144,6 +144,7 @@ TMPDIR is `.tmp/tmp`; npm's cache goes to `.tmp/npm` (`npm_config_cache`). A gro
 | - | The elm entry's `build-prod` calls `elm-tooling`, which its package.json does not have: `frameworks` installs `elm-tooling@1.15.1` into `.tmp/jfb/tools` | The entry is not changed |
 | Headless by the runner's `--headless` | Also a wrapper around the browser (`.tmp/jfb/headless-chrome`): `--headless=new` first, and no `DISPLAY`, `WAYLAND_DISPLAY`, `DBUS_SESSION_BUS_ADDRESS`, `XAUTHORITY`, `SSH_AUTH_SOCK` | No window, whatever the harness passes |
 | A dirty tree: `--allow-dirty` for `jfb` and `web` | `bench --allow-dirty`; `table` refuses result files of a commit that is not HEAD | The same rule |
+| - | The wrapper adds `SpareRendererForSitePerProcess` to the harness's `--disable-features` | With a spare renderer, a trace held the page load and the warmup clicks from before its start, and the harness stopped the benchmark ("at most one mousedown event is expected": `07_create10k` for all six frameworks, 2026-12-06). With the feature disabled, 45 of 45 probe runs passed |
 | - | A full Chrome needs a `TMPDIR` of 62 characters or less | Its `SingletonSocket` is under `TMPDIR`, and a socket path has 107 characters at most; `jfb.sh` stops with a message |
 
 ## 7. Desktop and DVUI (`perf-record.sh blitz|dvui`)

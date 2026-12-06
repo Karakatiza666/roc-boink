@@ -105,7 +105,7 @@ const head = sh('git', ['rev-parse', 'HEAD']);
 if (commit !== head) fail(`the result files are of commit ${commit.slice(0, 8)}, HEAD is ${head.slice(0, 8)}: run scripts/jfb.sh bench again`);
 const slots = read(path.join(dir, '.boink-slots')).split('\n').filter(Boolean);
 const allSlots = slots.length > 0 && slots.every((n) => n === '6');
-const browsers = [...new Set(read(path.join(dir, '.boink-browser')).split('\n').filter(Boolean))];
+const browsers = [...new Set(read(path.join(dir, '.boink-browser')).split('\n').map((l) => l.trim()).filter(Boolean))];
 if (browsers.length !== 1) fail(`the runs used ${browsers.length} browsers (${browsers.join('; ')}): a table is of one browser; run scripts/jfb.sh bench again`);
 const browser = browsers[0];
 const date = new Date(Math.max(...files.map((f) => fs.statSync(path.join(dir, f)).mtimeMs))).toISOString().slice(0, 10);
@@ -121,7 +121,8 @@ const conditions = [
   ['Date', date],
   ['Commit', commit.slice(0, 8)],
   ['Machine', `${cpuModel}, ${os.cpus().length} threads, ${ram}, Linux ${os.release()}, governor ${governor}`],
-  ['Browser', `${browser}, headless`],
+  // The wrapper of scripts/jfb.sh (need_chrome) makes each start headless and without the spare renderer.
+  ['Browser', `${browser}, headless, feature SpareRendererForSitePerProcess disabled`],
   ['Harness', `krausest/js-framework-benchmark at ${pin.slice(0, 7)}, its Puppeteer runner, 15 runs for each time (25 for the row selection), the median`],
   ['Boink entry', `examples/jsbench_tpl, release build, --opt=speed, roc ${read(path.join(root, '.roc-version'))}`],
   ['Load', slotsText],
@@ -138,7 +139,7 @@ const header = [
   `# commit: ${commit.slice(0, 8)}`,
   `# date: ${date}`,
   `# machine: ${cpuModel}, ${os.cpus().length} threads, ${ram}, kernel ${os.release()}, governor ${governor}; ${slotsText}`,
-  `# browser: ${browser}, headless`,
+  `# browser: ${browser}, headless, feature SpareRendererForSitePerProcess disabled`,
   `# driver: js-framework-benchmark@${pin.slice(0, 7)}, puppeteer runner, 15 runs for each CPU benchmark (25 for 04_select1k), 1 for memory and sizes; warmup as the harness sets it`,
   '# flavor: boink: examples/jsbench_tpl, release-ops, --opt=speed; runtime.js: the release one, comments stripped',
   `# tools: roc ${read(path.join(root, '.roc-version'))}, zig ${sh('tools/zig/zig', ['version'])}, node ${process.version}, boink ${boink}`,
