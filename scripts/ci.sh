@@ -30,7 +30,9 @@
 #   test-roc           zig build test-roc, test-native, test-node: three parts of zig build
 #   test-native        test (CI4: all of it went past the 600 s cap under load): roc expects;
 #   test-node          spec-native, scripted, the Zig unit tests, the allocator driver; keep-test (a
-#                      node harness) and strip-js-test (the release runtime.js's comment stripper)
+#                      node harness) and strip-js-test (the release runtime.js's comment stripper;
+#                      without Playwright its Babel case skips: "skipped (not passed)" in the
+#                      note of test-node, a fail with RELEASE_GATE=1)
 #   e2e-native         zig build e2e-native: the fourth part of zig build test, the TestHost
 #                      programs of tests/native (no browser: await blocks, the await swap test
 #                      and its host mutants, task logic, the raw text build stop and its
@@ -278,7 +280,7 @@
 #                      those bundles from 127.0.0.1. Its window check (the windows example)
 #                      runs on a hidden display (scripts/hidden-display.sh), never the
 #                      caller's; without one it is skipped, and the pass note says "skipped
-#                      (not passed): ..."
+#                      (not passed): ..." (with RELEASE_GATE=1 the step fails)
 #
 # Environment: JOB_TIER (unset by default): heavy or medium runs each step through
 # scripts/job.sh in a slot of that tier (heavy: .tmp/heavy.lock, 16G; medium: one of two
@@ -296,7 +298,10 @@
 # Skipped steps: the end line counts and names them ("[ci] all steps passed; 2 skipped:
 # grammar, dvui-test-window"). With RELEASE_GATE=1 a skipped step fails the run (exit 1), unless
 # it is in SKIP_ALLOWED below; the end line names the allowed skips. A step that --only or
-# --skip leaves out is not run and is not a skipped step.
+# --skip leaves out is not run and is not a skipped step. A step that passes but skipped a part
+# prints "skipped (not passed): ..." in its log (a window step's part, the window check of
+# blitz-release-smoke, the Babel case of test-node's strip-js-test without Playwright): its note
+# names the part, and with RELEASE_GATE=1 the step fails.
 . "$(dirname "$0")/roc-env.sh"
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -468,13 +473,19 @@ capped_jobs() {
 
 # finish NAME CODE: the results line of step NAME, begun at t0, that exited CODE. A pass
 # whose log names a part that did not run ("skipped (not passed): ...", as the last line of
-# package-blitz.sh smoke without a hidden display) carries it in its note.
+# package-blitz.sh smoke without a hidden display, or strip-js-comments.test.mjs of test-node
+# without Playwright) carries it in its note; with RELEASE_GATE=1 it fails the step.
 finish() {
 	name=$1
 	code=$2
 	secs=$(($(now) - t0))
 	if [ $code -eq 0 ]; then
-		record "$name" pass "$secs" "$(grep -m1 -o 'skipped (not passed): .*' "$OUT/$name.log")"
+		note=$(grep -m1 -o 'skipped (not passed): .*' "$OUT/$name.log")
+		if [ -n "$note" ] && [ "${RELEASE_GATE:-}" = 1 ]; then
+			record "$name" fail "$secs" "$note (RELEASE_GATE=1); log .tmp/ci/$name.log"
+		else
+			record "$name" pass "$secs" "$note"
+		fi
 	else
 		note="exit $code"
 		[ $code -eq 124 ] && note="timed out after ${TIMEOUT}s"

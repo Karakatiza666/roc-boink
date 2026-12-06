@@ -75,8 +75,10 @@ test('runtime.js: no added or changed line, the dev start line kept, valid, a fi
 });
 
 // The oracle: Babel's parser, as Playwright (tools/playwright, scripts/fetch-tools.sh) bundles
-// it. Its path is here only. Without Playwright in tools/ the test says so and skips; with it,
-// a bundle that moved or lost babelParse fails the test.
+// it. Its path is here only. Without Playwright in tools/ the test skips and prints the line
+// "skipped (not passed): ...", which scripts/ci.sh puts in the note of the step (test-node) and
+// which fails the step with RELEASE_GATE=1; with it, a bundle that moved or lost babelParse fails
+// the test.
 const PLAYWRIGHT = path.join(root, 'tools/playwright/node_modules/playwright');
 const BABEL = path.join(PLAYWRIGHT, 'lib/transform/babelBundle.js');
 function babel() {
@@ -90,7 +92,7 @@ function babel() {
 test('the comment ranges are Babel\'s', (t) => {
   const parse = babel();
   if (!parse) {
-    console.error('strip-js-comments.test: SKIP the Babel oracle: no Playwright in tools/ (scripts/fetch-tools.sh)');
+    console.error('strip-js-comments.test: skipped (not passed): the Babel oracle case, no Playwright in tools/ (scripts/fetch-tools.sh)');
     return t.skip('no Playwright in tools/');
   }
   const ours = (src) => tokenize(src).filter((x) => x.type === 'comment').map((x) => [x.start, x.end]);
