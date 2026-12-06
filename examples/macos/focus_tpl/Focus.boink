@@ -1,0 +1,49 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# The keyboard focus on the macOS platform (docs/BOINK_MACOS_HANDOVER.md, M6 and M7):
+# 1,000 items in a windowed list (C3), each row with a note field, so the row that holds the
+# focus stays mounted when a scroll takes it out of the window (the `pin` of the schema's
+# `window`: the row sends `focusin` and `focusout`). Two window shortcuts: J alone and
+# Command-J. J alone does not match while a text field or text area has the focus (the
+# text-entry rule), so the field keeps its keys; Command-J matches everywhere.
+Item : { id : U64, note : Str }
+
+Model : { items : List(Item), win : Mac.ListWindow, draft : Str, memo : Str, plain : U64, chord : U64 }
+
+noted : List(Item), U64, Str -> List(Item)
+noted = |items, id, note| items.map(|it| if it.id == id { ..it, note } else it)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	items: (0.U64..<1000).iter().map(|i| { id: i, note: "" }).collect(),
+	win: Mac.list_window(30),
+	draft: "",
+	memo: "",
+	plain: 0,
+	chord: 0,
+}
+</script>
+
+<!-- The draft field is the first view that Tab reaches, so it has the focus at the start. -->
+<hstack spacing={16} padding={All(16)} align={Top}>
+	<vstack spacing={8} align={Fill} width={AtLeast(240)}>
+		<text-field bind:value={draft} aria-label="Draft" width={Fill} />
+		<text-area bind:value={memo} aria-label="Memo" height={AtLeast(80)} />
+		<text>J {plain}</text>
+		<text>Command-J {chord}</text>
+	</vstack>
+	<list opening-height={480} width={AtLeast(280)} height={Fill}>
+		{#each items as it (it.id) window={win}}
+			<row spacing={6}>
+				<text>Item {it.id}</text>
+				<text-field value={it.note} aria-label={"Note ${it.id.to_str()}"} oninput={|e| items = noted(items, it.id, e)} width={Fill} />
+			</row>
+		{/each}
+	</list>
+	<shortcut keys={[Plain(J)]} onkey={|_| plain = plain + 1} />
+	<shortcut keys={[Cmd(J)]} onkey={|_| chord = chord + 1} />
+</hstack>

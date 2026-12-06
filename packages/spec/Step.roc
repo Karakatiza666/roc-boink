@@ -638,13 +638,15 @@ Step := [
 	## `Press` (at the focus: the shortcut matcher of C4, `Meta` is Command, `Alt` is
 	## Option) and `PointerMove` (the hover chain) are read since step M7. `StubHttp`,
 	## `StubHttpReject`, `RunEffect` and `ExpectPendingEffects` (simulated HTTP, the rules of
-	## `Native.roc`: `tasks.zig` of the engine adapter) since step M12. `Focus` and
-	## `Blur` wait for the focus events, `Wait` and `Until` for real time, which the
+	## `Native.roc`: `tasks.zig` of the engine adapter) since step M12. `Focus`, `Blur` and
+	## `ExpectFocused` (the window's first responder, a windowed row's `focusin` and `focusout`)
+	## since M6 and M7's focus specs. `Wait` and `Until` wait for real time, which the
 	## runner has not.
 	macos_runs : Step -> Bool
 	macos_runs = |step|
 		match step {
 			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) | Advance(_) | Press(_) | PointerMove(_) => Bool.True
+			Focus(_) | Blur(_) | ExpectFocused(_) => Bool.True
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Slide(_, _) | Dump => Bool.True
@@ -2790,6 +2792,15 @@ expect {
 		and Step.for_host(primary, Dvui).map_err(Scm.describe) == Err("1:18: press does not run on dvui: the DVUI drivers read a key name only, with no Primary+ and no key option; put it in (only ...) for the other hosts")
 		and [code, composing, altgraph].all(|s| Step.for_host(s, DvuiWalk).is_err())
 		and Step.for_host(spec("(press \"Control+a\")"), DvuiWalk).is_ok()
+}
+## The focus steps run on the native, web and macOS runners (M6, M7); Blitz and the DVUI
+## walk move the focus and read it, and refuse `blur`; the DVUI engine driver has no focus.
+expect {
+	spec = |step| Step.parse("(test \"f\" (steps ${step}))") ?? { name: "", setup: [], steps: [] }
+	steps = ["(focus (css \"a\"))", "(blur (css \"a\"))", "(expect-focused (css \"a\"))"].map(spec)
+	[Native, Web, Macos].all(|h| steps.all(|s| Step.for_host(s, h).is_ok()))
+		and [Blitz, DvuiWalk].all(|h| steps.map(|s| Step.for_host(s, h).is_ok()) == [Bool.True, Bool.False, Bool.True])
+		and steps.all(|s| Step.for_host(s, Dvui).is_err())
 }
 expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
 expect problem_of("(test \"t\" (steps (only blitz (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"

@@ -553,6 +553,11 @@ extension StepRun {
             fputs("boink-macos: surface \(surface.dumpHead)\n\(surface.sceneForms().joined(separator: "\n"))\n", __stderrp)
             try expectStr(surface.sceneText, try text1(args, 0))
             return
+        case "expect-focused":
+            guard args.isEmpty else { throw Stop.bad }
+            fputs("boink-macos: first responder \(StepRun.className(host.window.firstResponder))\n", __stderrp)
+            if !hasFocus(n) { throw fail("it does not have the focus") }
+            return
         case "expect-checked", "expect-disabled":
             guard args.count == 1, args[0] == "true" || args[0] == "false" else { throw Stop.bad }
             let want = args[0] == "true"
@@ -592,6 +597,19 @@ extension StepRun {
             // without the window server, as upstream's `hover` step does.
             guard args.isEmpty else { throw Stop.bad }
             host.hover(host.chain(under: host.shownView(n)), time: Bench.now())
+        case "focus":
+            // The element becomes the window's first responder; one that takes no focus keeps
+            // it where it was (the Linux host's `takesFocus`).
+            guard args.isEmpty else { throw Stop.bad }
+            guard let view = focusView(n), !hasFocus(n) else { return }
+            if !host.window.makeFirstResponder(view) { throw fail("\(StepRun.tag(n)) does not take the focus") }
+            settleFocus()
+        case "blur":
+            // The element leaves the focus to the window when it has it.
+            guard args.isEmpty else { throw Stop.bad }
+            guard hasFocus(n) else { return }
+            _ = host.window.makeFirstResponder(nil)
+            settleFocus()
         case "fill":
             guard args.count == 1 else { throw Stop.bad }
             try send(n, "input", try text1(args, 0))
@@ -728,6 +746,41 @@ extension StepRun {
             fputs("boink-macos: the key monitor did not see \(word): the matcher gets it directly\n", __stderrp)
             _ = host.hear(event)
         }
+    }
+
+    /// The view that takes the keyboard focus for node `n`: an enabled, editable text field, or
+    /// a text area's text view (the views of the key view loop without Full Keyboard Access);
+    /// nil for any other element.
+    func focusView(_ n: Node) -> NSView? {
+        if n.name == Host.elementName("text-field"), let field = n.view as? NSTextField, field.isEditable, field.isEnabled {
+            return field
+        }
+        if n.name == Host.elementName("text-area"), let text = (n.view as? NSScrollView)?.documentView as? NSTextView, text.isEditable {
+            return text
+        }
+        return nil
+    }
+
+    /// Node `n` has the focus: the window's first responder is its text area's text view, or
+    /// the field editor of its text field (mapped back to the field by its delegate).
+    func hasFocus(_ n: Node) -> Bool {
+        var responder: NSResponder? = host.window.firstResponder
+        if let editor = responder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSTextField {
+            responder = field
+        }
+        guard let responder else { return false }
+        if n.name == Host.elementName("text-area") {
+            return responder === (n.view as? NSScrollView)?.documentView
+        }
+        return responder === n.view
+    }
+
+    /// A pass of the run loop, so the lists' first-responder observation (Lists.swift
+    /// `focusMoved`, queued on the main queue) sends `focusin` and `focusout` within the step,
+    /// then the lists report the rows in sight.
+    func settleFocus() {
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        settleLists()
     }
 
     /// Let each windowed list report the rows in sight, as it does once the run loop is idle

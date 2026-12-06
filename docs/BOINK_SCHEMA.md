@@ -1198,7 +1198,7 @@ The choice: a `shortcut` element with a typed attribute `keys` and an event `key
 | Wire | the shortcuts split by a space; one shortcut is its modifiers in the order `ctrl`, `option`, `shift`, `cmd`, each with `+`, then the key name: `cmd+n shift+cmd+z escape` |
 | `key` event | the text is the word of the shortcut that the host heard (`cmd+n`); `Mac.shortcut_word(Cmd(N))` gives the same text for a compare |
 | Prevent rule (host, M7: `platforms/macos/host/Shortcuts.swift`) | the host matches each key event against the listed shortcuts before AppKit sees it, and takes a match: AppKit does not get it. Other keys go to AppKit as usual |
-| Text entry (host, M7) | a shortcut with no Command and no Control key does not match while a text field or text area edits text, so the field keeps its keys (`Plain(Escape)` still matches outside a field) |
+| Text entry (host, M7) | a shortcut with no Command and no Control key does not match while a text field or text area edits text, so the field keeps its keys (`Plain(Escape)` still matches outside a field; spec `examples/macos/focus_tpl/specs/text-entry.scm`) |
 | Place | window-level: the `shortcut` element has no view; each mounted `shortcut` adds its list. The L3 form is `Mac.shortcut(keys, handler)` |
 
 The typed key event of the html schema (section 25) does not apply here: the `key` event of `<shortcut onkey>` is the word of the declared shortcut that fired, which the macOS host matches before AppKit. It is not an `Html.KeyEvent`, and the host key rule of the web and Blitz hosts does not change it. `packages/macos` has no `.event_values`.
