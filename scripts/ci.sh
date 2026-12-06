@@ -5,8 +5,9 @@
 #
 #   scripts/ci.sh [--roc PATH] [--only a,b] [--skip a,b] [--results FILE] [--list]
 #
-# Steps, in order (names for --only/--skip; a name that is not a step, or an empty list, makes
-# ci.sh exit 2 before any step runs):
+# Steps, in order (names for --only/--skip; a repeated flag adds to its list, `--only a --only b`
+# as `--only a,b`; a name that is not a step, or an empty list, makes ci.sh exit 2 before any
+# step runs):
 #   pins               every `roc:` pin in a .roc header (git ls-files), the DVUI host's
 #                      ROC_NIGHTLY and `roc version` equal .roc-version
 #   fmt                `zig fmt --check zig/boink build.zig` (gated: a file not formatted fails
@@ -353,8 +354,9 @@ step_names() {
 while [ $# -gt 0 ]; do
 	case $1 in
 	--roc) ROC=$2; shift 2 ;;
-	--only) step_names --only "${2-}"; ONLY=",$2,"; shift 2 ;;
-	--skip) step_names --skip "${2-}"; SKIP=",$2,"; shift 2 ;;
+	# A repeated flag adds to its list (CI1c; before, the last one held).
+	--only) step_names --only "${2-}"; ONLY="${ONLY:-,}$2,"; shift 2 ;;
+	--skip) step_names --skip "${2-}"; SKIP="${SKIP:-,}$2,"; shift 2 ;;
 	--results) RESULTS=$2; shift 2 ;;
 	--list) LIST=1; shift ;;
 	-h | --help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
