@@ -92,6 +92,8 @@
 #                                      against tests/macos/tab-NAME.out, and in a GitHub job with full
 #                                      keyboard access (AppleKeyboardUIMode 3) against tab-NAME-keyboard.out
 #   scripts/macos.sh tab-mutant APP    the mutant of `tab`: the host without its key view loop lines must fail it
+#   scripts/macos.sh pin-mutant APP    the mutant of the pinned row (MF1): the host whose list does not keep a
+#                                      focused row's view out of sight must fail specs/pin.scm at expect-focused
 #   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
 #                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out, then
 #                                      tests/macos/tabs-NAME.steps (`tabprobe`, test/TabProbe.swift) in two
@@ -764,6 +766,22 @@ tab_mutant() { # app
 	echo "macos: tab-mutant $app: killed ($(grep -m1 '^macos: FAIL tab' "$OUT/$app.tab-mutant.log"))"
 }
 
+# The mutant of the pinned row (MF1): the test host whose list does not keep the view of a
+# focused row that scrolls out of sight (Lists.swift less its `(pin-mutant)` line) must fail
+# the app's pin spec where the row must still have the focus.
+pin_mutant() { # app
+	local app=$1 exe=$ROOT/$OUT/$1.no-pin-keep
+	mutant_exe "$app" Lists.swift '(pin-mutant)' 1 "$exe" || return 1
+	BOINK_EXE=$exe SPEC_TAG=.mutant spec "$app" pin > "$OUT/$app.pin-mutant.log" 2>&1 || true
+	if grep -Eq '^fail [0-9]+ expect-focused label "Note 3"' "$OUT/$app.pin.mutant.verdict" 2> /dev/null; then
+		echo "macos: pin-mutant $app: killed ($(grep -m1 '^fail ' "$OUT/$app.pin.mutant.verdict"))"
+		return 0
+	fi
+	sed 's/^/  /' "$OUT/$app.pin-mutant.log" | tail -30
+	echo "macos: FAIL pin-mutant $app: the pin spec did not fail at expect-focused label \"Note 3\""
+	return 1
+}
+
 keyboard_back() { # value
 	local now
 	if [ -n "$1" ]; then defaults write -g AppleKeyboardUIMode -int "$1"; else defaults delete -g AppleKeyboardUIMode; fi
@@ -825,11 +843,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -965,6 +983,7 @@ ax-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax-mutant APP" >&2; e
 shot) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh shot APP" >&2; exit 2; }; shot "$2" ;;
 tab) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab APP" >&2; exit 2; }; tab "$2" ;;
 tab-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab-mutant APP" >&2; exit 2; }; tab_mutant "$2" ;;
+pin-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh pin-mutant APP" >&2; exit 2; }; pin_mutant "$2" ;;
 keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
 window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;

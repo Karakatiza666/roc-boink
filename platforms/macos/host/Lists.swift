@@ -87,7 +87,13 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private var estimate = 0.0
     /// The row that holds the focus (`focusin` sent, no `focusout` yet).
     private weak var focused: Node?
+    /// The view of the focused row that has the focus: a text field (not its field editor)
+    /// or a text view.
+    private weak var focusedView: NSView?
     private var focusWatch: NSKeyValueObservation?
+    /// The focused row's cell while the table has no row view for it (MF1, `keep`): a view
+    /// of the list outside its bounds, so the cell stays in the window and keeps the focus.
+    private let parking = NSView()
 
     init(host: Host) {
         self.host = host
@@ -218,14 +224,57 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         return nil
     }
 
+    /// The view that has the focus for `responder`: the text field of a field editor, else
+    /// the responder's own view.
+    private func focusTarget(_ responder: NSResponder?) -> NSView? {
+        if let editor = responder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView { return field }
+        return responder as? NSView
+    }
+
     /// The focus moved: the row it left sends `focusout`, the row it entered `focusin`.
     private func focusMoved(_ responder: NSResponder?) {
         guard windowed, !host.applying, !halted else { return }
         let now = row(holding: responder)
-        if now === focused { return }
+        if now === focused {
+            if now != nil { focusedView = focusTarget(responder) }
+            return
+        }
+        if let old = focused, old.parent === owner, keep(old) { return }  // pinned row keeps its view (pin-mutant)
+        unpark()
         if let old = focused, old.parent === owner { host.dispatch("focusout", at: old) }
         focused = now
+        focusedView = now == nil ? nil : focusTarget(responder)
         if let now { host.dispatch("focusin", at: now) }
+    }
+
+    /// MF1: the focus left row `old` only because the row scrolled out of sight. NSTableView
+    /// takes the row view of a row outside `rows(in: visibleRect)` out of the table (the cell
+    /// has no identifier, so no other row reuses it), and when the first responder's view
+    /// leaves the window, NSWindow makes itself the first responder. The engine still holds
+    /// the row (the schema's `pin`), so no `focusout`: the cell moves to `parking`, which is
+    /// in the window, and the view that had the focus takes it again (`makeFirstResponder`).
+    /// The text is the field's `stringValue`, which the engine's `value` keeps. When the row
+    /// comes into sight again, `tableView(_:viewFor:row:)` gives the same cell back and the
+    /// table's row view takes it out of `parking`.
+    private func keep(_ old: Node) -> Bool {
+        guard let cell = cells[ObjectIdentifier(old)]?.cell, let view = focusedView, let window,
+              view.isDescendant(of: cell), cell.window == nil || cell.isHiddenOrHasHiddenAncestor
+        else { return false }
+        if parking.superview !== self { addSubview(parking) }
+        let size = cell.frame.size
+        parking.frame = NSRect(x: -size.width - 10_000, y: 0, width: size.width, height: size.height)
+        cell.removeFromSuperview()
+        cell.frame = parking.bounds
+        parking.addSubview(cell)
+        return window.makeFirstResponder(view)
+    }
+
+    /// Put out of `parking` the cells it holds: the focus left their row, or the engine
+    /// removed the row.
+    private func unpark(keepingHeld: Bool = false) {
+        for v in parking.subviews where !(keepingHeld && cells.values.contains(where: { $0.cell === v })) {
+            v.removeFromSuperview()
+        }
     }
 
     // MARK: Row changes from the command stream
@@ -345,6 +394,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         quiet = true
         walkRuns(owner)
         keepCells(of: owner)
+        unpark(keepingHeld: true)
         if shownTotal != total {
             let reload = shownTotal == 0 || changes > ListBox.bulkLimit
             shownTotal = total
