@@ -605,7 +605,7 @@ Step := [
 	blitz_runs : Step -> Bool
 	blitz_runs = |step|
 		match step {
-			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Press(_) | Focus(_) | PointerMove(_) => Bool.True
+			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Press(_) | Focus(_) | Blur(_) | PointerMove(_) => Bool.True
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Wait(_) => Bool.True
@@ -621,10 +621,12 @@ Step := [
 	## The steps the DVUI driver reads (the engine-only script driver,
 	## `--boink-spec`; docs/BOINK_SPECS.md 6.2). The store and picked files
 	## since ST1b: `files` and `drop` give the node's `on_picked` the setup's files.
+	## The focus steps since FS1: the driver's own focus, with `on_focus` records.
 	dvui_runs : Step -> Bool
 	dvui_runs = |step|
 		match step {
 			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) => Bool.True
+			Focus(_) | Blur(_) | ExpectFocused(_) => Bool.True
 			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
 			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) | Dispatch(_) | ExpectSubs(_) => Bool.True
@@ -666,7 +668,7 @@ Step := [
 	dvui_walk_runs : Step -> Bool
 	dvui_walk_runs = |step|
 		match step {
-			Focus(_) | PointerMove(_) | ExpectFocused(_) | ExpectVisible(_) | Scheme(_) => Bool.True
+			PointerMove(_) | ExpectVisible(_) | Scheme(_) => Bool.True
 			Until({ check, .. }) => Step.dvui_walk_runs(check)
 			_ => Step.dvui_runs(step)
 		}

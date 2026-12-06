@@ -526,6 +526,25 @@ pub fn focus_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
     out
 }
 
+/// Take the focus from node `n` of window `k` when it has it (the spec step `blur`); the
+/// blur events it dispatched. Blitz's `clear_focus` queues blur and focusout.
+pub fn blur_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
+    view::flush();
+    let own = subs_of(k);
+    let v = view::v();
+    let subs = own.as_ref().unwrap_or(&v.dom.subs);
+    let mut out = Vec::new();
+    let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return out };
+    if b.doc.get_focussed_node_id() != Some(n) {
+        return out;
+    }
+    b.doc.clear_focus();
+    let BlitzView { doc, listeners, .. } = b;
+    let r = Router { win: k, listeners, subs, out: &mut out };
+    EventDriver::new(doc, r).flush_pending_events();
+    out
+}
+
 /// Move the focus and show or close the modal dialogs as asked, and record the events it
 /// dispatches (Blitz queues blur, focusout, focus, focusin and a dialog's close on the
 /// document; the driver hands them to the router).

@@ -15,8 +15,9 @@
 //! `dvui-test-walk`) every action goes through DVUI's widgets (`script.Dv.spec`: a click at
 //! the widget's center, keys and text to the focused widget, frames until DVUI settles), host
 //! lines run the walk's verbs (`slide`, `pick`, `expect rects`, `resize`, ...), and the walk
-//! adds focus, pointer-move, expect-focused, expect-visible, every key of `press`, scheme
-//! (docs/BOINK_SPECS.md 6.4). One verb per
+//! adds pointer-move, expect-visible, every key of `press`, scheme (docs/BOINK_SPECS.md
+//! 6.4). focus, blur and expect-focused run on both (FS1): DVUI's focus on the walk, the
+//! engine's own `Run.focus` with `on_focus` events on the engine. One verb per
 //! step: each line is a canonical step (`Emit.step`), read positionally with the script
 //! tokenizer, then ` # L:C`, its place in the `.scm`. The steps it reads are
 //! `Step.dvui_runs`; `Step.refusal` refuses the others before a run. A `(host ...)` line
@@ -411,6 +412,14 @@ const Spec = struct {
         if (nd.live and nd.gen == gen and nd.flags.checked != want) s.fail("the change did not change the checked state", .{});
     }
 
+    /// The engine's focus event (FS1): `focus` with "true" or "false" at node h, when it is
+    /// live and has its own handler (`on_focus` does not bubble).
+    fn focusEvent(s: *Spec, h: u32, data: []const u8) void {
+        const t = s.r.tree;
+        if (h == NONE or !t.node(h).live or t.isLeaving(h) or t.handlerOf(h, "focus") == null) return;
+        s.r.fire(h, "focus", data);
+    }
+
     // ------------------------------------------------------------ steps
 
     fn num(s: *Spec, word: []const u8) ?u64 {
@@ -429,7 +438,7 @@ const Spec = struct {
         const t = s.r.tree;
         const cmd = w[0];
         // A step with a locator first: its locator and the words after it.
-        const located = for ([_][]const u8{ "click", "fill", "check", "uncheck", "select-option", "submit", "expect-text", "expect-attr", "expect-no-attr", "expect-checked", "expect-disabled", "expect-count", "mark-node", "expect-same-node", "focus", "pointer-move", "expect-focused", "expect-visible", "dispatch", "files", "drop" }) |c| {
+        const located = for ([_][]const u8{ "click", "fill", "check", "uncheck", "select-option", "submit", "expect-text", "expect-attr", "expect-no-attr", "expect-checked", "expect-disabled", "expect-count", "mark-node", "expect-same-node", "focus", "blur", "pointer-move", "expect-focused", "expect-visible", "dispatch", "files", "drop" }) |c| {
             if (eq(u8, c, cmd)) break true;
         } else false;
         if (located) {
@@ -455,16 +464,44 @@ const Spec = struct {
                 _ = s.bubble(h, "click", "");
                 return;
             }
-            // The walk's steps (Step.dvui_walk_runs): the engine has no focus, pointer or box.
-            if (eq(u8, cmd, "focus") or eq(u8, cmd, "pointer-move") or eq(u8, cmd, "expect-focused") or eq(u8, cmd, "expect-visible")) {
+            // The focus steps (FS1) on both drivers. The walk moves DVUI's own focus; the
+            // engine moves `Run.focus` and fires `focus` "false" at the old node and "true" at
+            // the new one (`on_focus` does not bubble). The engine's click, fill and submit
+            // set `Run.focus` with no events, as before FS1 (tests/dvui/sched has `on_focus`).
+            if (eq(u8, cmd, "focus") or eq(u8, cmd, "blur") or eq(u8, cmd, "expect-focused")) {
+                if (rest.len != 0) return s.fail("usage: {s} LOC", .{cmd});
+                if (eq(u8, cmd, "expect-focused")) {
+                    const h = s.resolve(l) orelse return;
+                    const has = if (walking) W.isFocused(h) else s.r.focus == h;
+                    if (!has) s.fail("it is not focused", .{});
+                    return;
+                }
+                if (walking) {
+                    if (eq(u8, cmd, "focus")) return W.focusNode(s.r, s.actionable(l) orelse return);
+                    return W.blurNode(s.r, s.resolve(l) orelse return);
+                }
+                if (eq(u8, cmd, "focus")) {
+                    const h = s.actionable(l) orelse return;
+                    // An element that cannot take the focus keeps it where it was.
+                    if (!Tree.focusableKind(t.node(h).kind) or s.r.focus == h) return;
+                    const old = s.r.focus;
+                    s.r.focus = h;
+                    s.focusEvent(old, "false");
+                    if (s.r.failed) return;
+                    return s.focusEvent(h, "true");
+                }
+                const h = s.resolve(l) orelse return;
+                if (s.r.focus != h) return;
+                s.r.focus = NONE;
+                return s.focusEvent(h, "false");
+            }
+            // The walk's steps (Step.dvui_walk_runs): the engine has no pointer or box.
+            if (eq(u8, cmd, "pointer-move") or eq(u8, cmd, "expect-visible")) {
                 if (!walking) return s.fail("a step of the DVUI walk; this driver runs on the engine (Step.dvui_runs and this driver disagree)", .{});
                 if (rest.len != 0) return s.fail("usage: {s} LOC", .{cmd});
-                if (eq(u8, cmd, "focus")) return W.focusNode(s.r, s.actionable(l) orelse return);
                 if (eq(u8, cmd, "pointer-move")) return W.hover(s.r, s.resolve(l) orelse return);
                 const h = s.resolve(l) orelse return;
-                if (eq(u8, cmd, "expect-focused")) {
-                    if (!W.isFocused(h)) s.fail("it is not focused", .{});
-                } else if (!W.shown(h)) s.fail("it is not shown (not walked in the last frame, or an empty box)", .{});
+                if (!W.shown(h)) s.fail("it is not shown (not walked in the last frame, or an empty box)", .{});
                 return;
             }
             if (eq(u8, cmd, "fill")) {

@@ -1,0 +1,15 @@
+test "focus: focus, blur and expect-focused"
+ok 1 expect-text css "#log" "first in 0, first out 0, second in 0, second out 0"
+ok 2 focus css "#first"
+ok 3 expect-focused css "#first"
+ok 4 expect-text css "#log" "first in 1, first out 0, second in 0, second out 0"
+ok 5 focus css "#second"
+ok 6 expect-focused css "#second"
+ok 7 expect-text css "#log" "first in 1, first out 1, second in 1, second out 0"
+ok 8 blur css "#second"
+ok 9 expect-text css "#log" "first in 1, first out 1, second in 1, second out 1"
+ok 10 focus css "#first"
+ok 11 expect-focused css "#first"
+ok 12 expect-text css "#log" "first in 2, first out 1, second in 1, second out 1"
+ok 13 expect-law
+passed 13 of 13

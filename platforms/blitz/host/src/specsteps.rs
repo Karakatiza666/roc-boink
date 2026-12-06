@@ -757,6 +757,15 @@ impl Spec {
                 // An element that cannot take the focus keeps it where it was (as natively).
                 let _ = self.focus(n);
             }
+            "blur" => {
+                let (l, _) = loc(1)?;
+                let n = self.resolve(&l)?;
+                // Only the element that has the focus loses it; else a no-op (as natively).
+                let k = cur();
+                let pending = ui::blur_node(k, n);
+                ui::run(k, pending, &mut self.r.log);
+                self.r.settle();
+            }
             "pointer-move" => {
                 let (l, _) = loc(1)?;
                 let n = self.actionable(&l)?;

@@ -1474,6 +1474,17 @@ pub const Dv = if (!use_dvui) struct {
             finish(r);
         }
 
+        /// The node's widget loses the focus when it has it (the spec step `blur`): DVUI's
+        /// focus goes to no widget; the walk then records `focus` "false" for `on_focus`.
+        pub fn blurNode(r: *Run, h: u32) void {
+            if (!focused(h)) return;
+            begin(r);
+            dvui.focusWidget(null, null, null);
+            settle(r);
+            if (!r.failed and focused(h)) r.fail("node {d} ({s}) did not lose the focus", .{ h, r.tree.tagOf(h) });
+            finish(r);
+        }
+
         pub fn isFocused(h: u32) bool {
             return focused(h);
         }

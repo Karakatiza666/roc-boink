@@ -549,7 +549,7 @@ pub const Tree = struct {
         return null;
     }
 
-    fn focusableKind(k: Kind) bool {
+    pub fn focusableKind(k: Kind) bool {
         return switch (k) {
             .button, .text_input, .text_area, .checkbox, .slider, .select, .radio_group => true,
             // Widgets 3.
