@@ -12,8 +12,11 @@
 #                      ROC_NIGHTLY and `roc version` equal .roc-version
 #   fmt                `zig fmt --check zig/boink build.zig` (gated: a file not formatted fails
 #                      the step, JF5), `roc fmt --check` of packages/macos (gated, FM1), then of
-#                      packages/, platforms/, examples/ (advisory: a failure is reported as
-#                      "warn" and does not fail the run; the rest of the tree is not formatted yet)
+#                      the .roc files of packages/, platforms/, examples/ (advisory: a failure is
+#                      reported as "warn" and does not fail the run; the rest of the tree is not
+#                      formatted yet). Both take the tracked files only (git ls-files), so build
+#                      output (.boink directories, the generated platform flavors) does not
+#                      count (FM1b)
 #   boink-build        tests/ci/boink_build_test.sh (BK1, about a second): boink's one module
 #                      list is addModules in zig/boink/build.zig; no script or workflow builds
 #                      zig/boink sources with its own `--dep`/`-M` list, and every module that
@@ -604,17 +607,23 @@ window_step() {
 	fi
 }
 
+# roc_files [DIR...]: the .roc files of the tree under each DIR (all of them with no DIR), one a
+# line: the tracked ones (git ls-files), so build output is not read. In a copy of the tree that
+# is no checkout (scripts/nightly-compat.sh): every .roc file but build outputs.
+roc_files() {
+	if [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$ROOT" ]; then
+		if [ $# -eq 0 ]; then git ls-files '*.roc'; else git ls-files "${@/%//*.roc}"; fi
+	else
+		find "${@:-.}" \( -path ./.tmp -o -path ./.zig-cache -o -path ./zig-pkg -o -path ./tools -o -path ./zig-out -o -path ./build -o -path ./dist -o -name node_modules -o -name .boink -o -name targets \) -prune -o -name '*.roc' -print
+	fi
+}
+
 # ---------------------------------------------------------------- pins
 pins() {
 	want=$(tr -d ' \n' < .roc-version)
 	bad=""
 	n=0
-	if [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$ROOT" ]; then
-		files=$(git ls-files '*.roc')
-	else
-		# A copy of the tree (scripts/nightly-compat.sh): every .roc file but build outputs.
-		files=$(find . \( -path ./.tmp -o -path ./.zig-cache -o -path ./zig-pkg -o -path ./tools -o -path ./zig-out -o -path ./build -o -path ./dist -o -name node_modules \) -prune -o -name '*.roc' -print)
-	fi
+	files=$(roc_files)
 	for f in $files; do
 		[ -f "$f" ] || continue
 		for p in $(grep -o 'roc: *"[^"]*"' "$f" | sed 's/roc: *"\(.*\)"/\1/'); do
@@ -642,7 +651,8 @@ if wanted fmt; then
 	zig_gated=$?
 	scope 300 "$ROC" fmt --check "$FMT_GATED" > "$OUT/fmt-gated.log" 2>&1
 	gated=$?
-	scope 300 "$ROC" fmt --check packages platforms examples > "$OUT/fmt.log" 2>&1
+	mapfile -t fmt_files < <(roc_files packages platforms examples)
+	scope 300 "$ROC" fmt --check "${fmt_files[@]}" > "$OUT/fmt.log" 2>&1
 	code=$?
 	if [ $zig_gated -ne 0 ]; then
 		record fmt fail $(($(now) - t0)) "zig/boink or build.zig is not formatted: $(grep -o '[^ ]*\.zig' "$OUT/fmt-zig.log" | tr '\n' ' ')(zig fmt FILE); log .tmp/ci/fmt-zig.log"
