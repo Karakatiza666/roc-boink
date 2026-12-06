@@ -42,20 +42,20 @@
         .{ .name = "scroll", .attrs = .{ "opening-height", "spacing", "padding" }, .doc = "an NSScrollView around a vertical stack" },
         // A table element: each child is one NSTableView row, so each item of an `{#each}`
         // in it is one element (`table`; docs/BOINK_SCHEMA.md 21.3).
-        .{ .name = "list", .attrs = .{"opening-height"}, .table = true, .doc = "a view-based NSTableView; each child is one row" },
+        .{ .name = "list", .attrs = .{ "opening-height", "aria-label" }, .table = true, .doc = "a view-based NSTableView; each child is one row" },
         .{ .name = "row", .attrs = .{ "spacing", "padding", "align" }, .doc = "one table row of a list, laid out as a horizontal stack; sends select" },
         .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align" }, .doc = "an NSTextField label of its text" },
-        .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit" }, .doc = "an NSButton titled by its text" },
-        // `aria-label` (text, AX4) is the accessible name of an element that has no text of its own.
+        .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit", "aria-label" }, .doc = "an NSButton titled by its text" },
+        // `aria-label` (text, AX4) is the accessible name; it wins over the text, title or symbol.
         .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size", "aria-label" }, .doc = "an editable NSTextField" },
         .{ .name = "text-area", .attrs = .{ "value", "design", "aria-label" }, .doc = "an NSTextView in an NSScrollView" },
-        .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled", "title-display", "size" }, .doc = "a checkbox NSButton" },
+        .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled", "title-display", "size", "aria-label" }, .doc = "a checkbox NSButton" },
         .{ .name = "slider", .attrs = .{ "min", "max", "value", "enabled", "size", "aria-label" }, .doc = "an NSSlider" },
         .{ .name = "dropdown", .attrs = .{ "choices", "value", "enabled", "size", "aria-label" }, .doc = "an NSPopUpButton" },
         .{ .name = "segmented", .attrs = .{ "choices", "value", "enabled", "size", "aria-label" }, .doc = "an NSSegmentedControl" },
-        .{ .name = "image", .attrs = .{ "symbol", "color", "text-style", "scale" }, .doc = "an NSImageView of an SF Symbol" },
+        .{ .name = "image", .attrs = .{ "symbol", "color", "text-style", "scale", "aria-label" }, .doc = "an NSImageView of an SF Symbol" },
         .{ .name = "asset-image", .attrs = .{ "asset", "aria-label", "scaling" }, .doc = "an image of the app's assets" },
-        .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "size" }, .doc = "an NSProgressIndicator bar" },
+        .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "size", "aria-label" }, .doc = "an NSProgressIndicator bar" },
         .{ .name = "shortcut", .attrs = .{"keys"}, .doc = "window shortcuts (C4): keys, onkey; no view" },
         .{ .name = "divider", .doc = "an NSBox separator" },
         .{ .name = "spacer", .doc = "empty space that grows" },
@@ -69,7 +69,7 @@
         // Picked files (step M13, upstream ui-file-button and ui-drop-zone): each sends `files`
         // with the files the user picked or dropped (`Ctx.picked(ev)`: handles for
         // `Ctx.read_file!` and the rest). `types` is a comma-separated list of extensions.
-        .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
+        .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types", "aria-label" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
         .{ .name = "drop-zone", .attrs = .{ "padding", "types" }, .doc = "a dashed outline around one child that takes dropped files; sends files" },
     },
     // The frame: every element (upstream `frame_attrs`).

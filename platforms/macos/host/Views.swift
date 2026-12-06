@@ -382,7 +382,7 @@ extension Host {
         case (let image as NSImageView, "color"):
             image.contentTintColor = Host.color(value ?? "label")
         case (let image as NSImageView, "symbol"):
-            image.image = value.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: $0) }
+            image.image = value.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: Host.accessibleName(n.attrs["aria-label"]) ?? $0) }
         case (let image as NSImageView, "text-style"), (let image as NSImageView, "scale"):
             image.symbolConfiguration = NSImage.SymbolConfiguration(
                 textStyle: Host.textStyle(n.attrs["text-style"] ?? "body"),
@@ -436,8 +436,21 @@ extension Host {
         // radio group) answer through their cell. A text area's name is its text view's. Empty
         // or removed: nil, no name of our own. The host makes a node's view once (`makeView`)
         // and never replaces a control's cell, so nothing drops the name later.
+        // A button, checkbox and file button (NSButton) take the control case below. An SF
+        // Symbol image (NSImageView, single-celled) takes it on the view and cell, and its image
+        // is made again with the name as its description, so the symbol name is never spoken
+        // over it. A progress bar is a view with no cell. A list's name is its NSTableView's
+        // (the table VoiceOver enters), not its scroll view's.
         case (let scroll as NSScrollView, "aria-label") where n.name == "ui-text-area":
             scroll.documentView?.setAccessibilityLabel(Host.accessibleName(value))
+        case (let list as ListBox, "aria-label"):
+            list.table.setAccessibilityLabel(Host.accessibleName(value))
+        case (let bar as NSProgressIndicator, "aria-label"):
+            bar.setAccessibilityLabel(Host.accessibleName(value))
+        case (let image as NSImageView, "aria-label"):
+            image.setAccessibilityLabel(Host.accessibleName(value))
+            image.cell?.setAccessibilityLabel(Host.accessibleName(value))
+            if n.attrs["symbol"] != nil { applyAttr(n, "symbol", n.attrs["symbol"]) }
         case (let control as NSControl, "aria-label"):
             control.setAccessibilityLabel(Host.accessibleName(value))
             control.cell?.setAccessibilityLabel(Host.accessibleName(value))  // the cell's name (ax-mutant)

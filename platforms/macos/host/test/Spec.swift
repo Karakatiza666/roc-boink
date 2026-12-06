@@ -137,14 +137,17 @@ extension StepRun {
     }
 
     /// The Linux test host's model of an element's accessible name: its `aria-label`, else its
-    /// text nodes, else its `title`. An empty `aria-label` is none, and a placeholder is not a
-    /// name (the `nameOf` twin). For a tag of `axTags` the spec reads the element instead.
+    /// text nodes, else its `title`, else an SF Symbol image's symbol (its NSImage description).
+    /// An empty `aria-label` is none, and a placeholder is not a name (the `nameOf` twin). For a
+    /// tag of `axTags` the spec reads the element instead.
     func accessibleName(_ n: Node) -> String {
         if let name = Host.accessibleName(n.attrs["aria-label"]) { return name }
         var out = ""
         var gap = false
         textWords(n, &out, &gap)
-        return out.isEmpty ? n.attrs["title"] ?? "" : out
+        if !out.isEmpty { return out }
+        if let title = n.attrs["title"] { return title }
+        return StepRun.tag(n) == "image" ? n.attrs["symbol"] ?? "" : ""
     }
 
     func specMatch(_ n: Node, _ l: SpecLoc) -> Bool {
