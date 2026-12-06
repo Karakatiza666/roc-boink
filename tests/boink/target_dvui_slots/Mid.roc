@@ -43,6 +43,7 @@ boink_prop_0_title = |_boink_sc, boink_props| |boink_m, boink_env, boink_d| {
 }
 
 # ---- holes ----
+boink_texts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Mid.boink:13:23 text, also Mid.boink:16:25
@@ -54,6 +55,7 @@ boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
+boink_acts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _, _ -> _
 boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Mid.boink:17:36 click, no list

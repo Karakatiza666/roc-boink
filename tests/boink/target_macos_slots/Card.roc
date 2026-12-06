@@ -36,6 +36,7 @@ boink_flag = |boink_b| if (boink_b) "1" else ""
 boink_over_open = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, open: boink_f(boink_s.open) })
 
 # ---- holes ----
+boink_texts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Card.boink:12:35 text
@@ -52,6 +53,7 @@ boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
+boink_acts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _, _ -> _
 boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Card.boink:11:23 click, no list

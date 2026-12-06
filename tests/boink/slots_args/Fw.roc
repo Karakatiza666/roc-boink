@@ -54,6 +54,7 @@ boink_over_l = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(
 boink_scope_0 = |boink_sc| { get: |boink_m, boink_env, boink_d| (boink_sc.get)(boink_m, boink_env, boink_d).l, over: |boink_m, boink_env, boink_d, boink_f| boink_over_l(boink_sc, boink_m, boink_env, boink_d, boink_f), step: boink_sc.step, modes: boink_sc.modes.bitwise_and(5) }
 
 # ---- holes ----
+boink_texts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _, _ -> _
 boink_texts = |boink_i, boink_sc, _boink_props, boink_cn, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Fw.boink:10:54 text
@@ -81,6 +82,7 @@ boink_texts = |boink_i, boink_sc, _boink_props, boink_cn, boink_m, boink_env, bo
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Fw.boink"
 	}
 
+boink_keys : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _, _ -> _
 boink_keys = |boink_i, boink_sc, _boink_props, boink_cn, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Fw.boink:10:69 {#each item.tags as t, i (t)}
@@ -93,6 +95,7 @@ boink_keys = |boink_i, boink_sc, _boink_props, boink_cn, boink_m, boink_env, boi
 	}
 
 # ---- handlers ----
+boink_acts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _, _, _ -> _
 boink_acts = |boink_i, boink_sc, _boink_props, boink_cn, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Fw.boink:10:243 click, item

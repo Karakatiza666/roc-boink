@@ -7,4 +7,4 @@ Model : { xs : List(Str) }
 Props : { pre : U64 }
 </script>
 
-<p class="ix">{@render list(xs, pre)}<button class="rot" onclick={|_| xs = xs.rev()}>rot</button><button class="cut" onclick|shape={|_| xs = xs.drop_first(1.U64)}>cut</button></p>
+<p class="ix">{@render list(xs, pre)}<button class="rot" onclick={|_| xs = xs.rev()}>rot</button><button class="cut" onclick|shape={|_| xs = xs.drop_first(1)}>cut</button></p>

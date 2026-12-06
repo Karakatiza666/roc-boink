@@ -41,6 +41,7 @@ boink_texts = |boink_i, _boink_sc, _boink_props, _boink_m, _boink_env, _boink_d|
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Child.boink"
 	}
 
+boink_keys : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_keys = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Child.boink:6:5 {#each xs as x (x.id)}

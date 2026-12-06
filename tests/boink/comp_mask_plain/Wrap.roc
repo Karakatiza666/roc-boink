@@ -47,6 +47,7 @@ boink_over_c = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(
 boink_scope_0 = |boink_sc| { get: |boink_m, boink_env, boink_d| (boink_sc.get)(boink_m, boink_env, boink_d).c, over: |boink_m, boink_env, boink_d, boink_f| boink_over_c(boink_sc, boink_m, boink_env, boink_d, boink_f), step: boink_sc.step, modes: boink_sc.modes.bitwise_and(5) }
 
 # ---- holes ----
+boink_texts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Wrap.boink:8:53 text
@@ -57,6 +58,7 @@ boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Wrap.boink"
 	}
 
+boink_keys : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_keys = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Wrap.boink:8:25 {#each c.xs as r (r.id)}

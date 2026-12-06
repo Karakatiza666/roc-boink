@@ -36,6 +36,7 @@ boink_range = |boink_xs, boink_env, boink_at|
 boink_drop_0 = |boink_sc, boink_m, boink_env, boink_d| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, tags: boink_s.tags.drop_at(boink_env.get(boink_d + boink_sc.step) ?? 0) })
 
 # ---- holes ----
+boink_keys : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_keys = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Tags.boink:9:2 {#each tags as t (t)}
@@ -44,6 +45,7 @@ boink_keys = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
+boink_acts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _, _ -> _
 boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Tags.boink:9:52 click, item, drop self

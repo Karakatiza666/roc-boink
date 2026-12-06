@@ -36,6 +36,7 @@ boink_range = |boink_xs, boink_env, boink_at|
 boink_item_0 = |boink_sc, boink_m, boink_env, boink_d| (boink_sc.get)(boink_m, boink_env, boink_d).xs.get(boink_env.get(boink_d + boink_sc.step) ?? 0) ?? crash "boink: stale each index (Child.boink:5:5)"
 
 # ---- holes ----
+boink_texts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Child.boink:5:32 text
@@ -46,6 +47,7 @@ boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Child.boink"
 	}
 
+boink_keys : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_keys = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Child.boink:5:5 {#each xs as x (x.id)}

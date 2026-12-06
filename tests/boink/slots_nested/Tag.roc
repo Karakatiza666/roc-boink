@@ -34,6 +34,7 @@ boink_flag = |boink_b| if (boink_b) "1" else ""
 boink_over_on = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, on: boink_f(boink_s.on) })
 
 # ---- holes ----
+boink_texts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Tag.boink:8:43 text
@@ -50,6 +51,7 @@ boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
+boink_acts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _, _ -> _
 boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Tag.boink:8:32 click, no list

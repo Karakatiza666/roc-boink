@@ -1,0 +1,6 @@
+<script lang="roc">
+import Num
+Model : { num : Num.Model, n : U64 }
+</script>
+
+<main><Num state={num} step={n} /></main>

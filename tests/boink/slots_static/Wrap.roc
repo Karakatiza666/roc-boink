@@ -31,6 +31,7 @@ boink_over_c = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(
 boink_scope_0 = |boink_sc| { get: |boink_m, boink_env, boink_d| (boink_sc.get)(boink_m, boink_env, boink_d).c, over: |boink_m, boink_env, boink_d, boink_f| boink_over_c(boink_sc, boink_m, boink_env, boink_d, boink_f), step: boink_sc.step, modes: boink_sc.modes }
 
 # ---- handlers ----
+boink_acts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _, _, _ -> _
 boink_acts = |boink_i, boink_sc, _boink_props, _boink_cn, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Wrap.boink:8:72 click, no list

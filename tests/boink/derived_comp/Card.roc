@@ -37,6 +37,7 @@ boink_str = |boink_v| boink_v.to_str()
 boink_over_count = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, count: boink_f(boink_s.count) })
 
 # ---- holes ----
+boink_texts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Card.boink:15:6 text
@@ -54,6 +55,7 @@ boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
+boink_acts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _, _ -> _
 boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Card.boink:17:23 click, no list

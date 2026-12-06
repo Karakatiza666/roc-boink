@@ -8395,6 +8395,27 @@ pub const Gen = struct {
         return g.print("boink_i, {s}, {s}, {s}boink_m, {s}", .{ if (g.uses_scope[k]) "boink_sc" else "_boink_sc", if (g.uses_props[k]) "boink_props" else "_boink_props", cn, env });
     }
 
+    /// The annotation of table `name` of a component, with parameters `ps`, when it reads
+    /// the scope (F4): only the scope has a type, that of the state it reads and writes.
+    /// Without it Roc gives a number literal of a write the type `Dec` (`n = n + 1`, `n = 0`),
+    /// and `roc check` fails at the use, where the state has its type.
+    fn scopeSig(g: *Gen, name: []const u8, ps: []const u8) !?[]const u8 {
+        if (!g.component) return null;
+        var o: std.ArrayList(u8) = .empty;
+        var read = false;
+        var it = std.mem.splitSequence(u8, ps, ", ");
+        while (it.next()) |p| {
+            if (o.items.len > 0) try o.appendSlice(g.a, ", ");
+            if (std.mem.eql(u8, p, "boink_sc")) {
+                read = true;
+                try o.print(g.a, "{{ get : _, _, _ -> {s}, over : _, _, _, ({s} -> {s}) -> _, step : _, modes : _ }}", .{ g.model, g.model, g.model });
+            } else try o.append(g.a, '_');
+        }
+        if (!read) return null;
+        try o.print(g.a, " {s} _", .{if (name[name.len - 1] == '!') "=>" else "->"});
+        return o.items;
+    }
+
     fn table_(g: *Gen, o: *Out, name: []const u8, sig: ?[]const u8, ps: []const u8, arms: []const Arm, what: []const u8) !void {
         return g.partTable(o, name, sig, ps, arms, what, null);
     }
@@ -8432,7 +8453,7 @@ pub const Gen = struct {
                 break;
             };
         }
-        if (sig) |s| try o.ln(g.a, 0, try g.print("{s} : {s}", .{ name, s }));
+        if (sig orelse try g.scopeSig(name, ps)) |s| try o.ln(g.a, 0, try g.print("{s} : {s}", .{ name, s }));
         try o.ln(g.a, 0, try g.print("{s} = |{s}|", .{ name, ps }));
         try o.ln(g.a, 1, "match boink_i {");
         try g.emitArms(o, arms, part);

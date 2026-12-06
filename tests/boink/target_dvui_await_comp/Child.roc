@@ -42,6 +42,7 @@ boink_over_n = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(
 boink_over_q = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, q: boink_f(boink_s.q) })
 
 # ---- holes ----
+boink_texts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Child.boink:21:20 text
@@ -59,6 +60,7 @@ boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
+boink_acts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _, _ -> _
 boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Child.boink:20:36 click, no list
@@ -126,6 +128,7 @@ boink_texts_p0 = |boink_i, _boink_sc, boink_props, boink_v0, boink_m, boink_env,
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Child.boink"
 	}
 
+boink_acts_p0 : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _, _, _ -> _
 boink_acts_p0 = |boink_i, boink_sc, _boink_props, _boink_v0, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Child.boink:28:39 click, no list

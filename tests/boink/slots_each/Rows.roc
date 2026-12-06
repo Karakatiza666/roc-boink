@@ -38,6 +38,7 @@ boink_range = |boink_xs, boink_env, boink_at|
 boink_item_0 = |boink_sc, boink_m, boink_env, boink_d| (boink_sc.get)(boink_m, boink_env, boink_d).items.get(boink_env.get(boink_d + boink_sc.step) ?? 0) ?? crash "boink: stale each index (Rows.boink:7:18)"
 
 # ---- holes ----
+boink_texts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Rows.boink:7:18 {#each} outer reads: all
@@ -50,6 +51,7 @@ boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Rows.boink"
 	}
 
+boink_keys : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, _, _, _, _ -> _
 boink_keys = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Rows.boink:7:18 {#each items as it (it)}

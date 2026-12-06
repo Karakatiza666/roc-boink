@@ -1,0 +1,21 @@
+<script lang="roc" component>
+# Number literals in a component (F4): each one takes the type of the state field it meets,
+# with no suffix: in a write that reads the old value (`c = c + 1`), in a plain write
+# (`d = 5`), under an `if`, in a list call (`xs.drop_first(1)`), in a path write, in an item
+# write and in a hole.
+Row : { id : U64, n : U64 }
+Model : { c : U64, d : I32, xs : List(Str), rows : List(Row), p : { q : U8 } }
+
+Props : { step : U64 }
+</script>
+
+<p>
+	<button class="inc" onclick={|_| c = c + 1}>{c + 1}</button>
+	<button class="two" onclick={|_| { c = c + 1; d = 5 }}>{d - 1}</button>
+	<button class="top" onclick={|_| if c > 5 { c = 0 }}>top</button>
+	<button class="cut" onclick={|_| xs = xs.drop_first(1)}>{xs.len()}</button>
+	<button class="q" onclick={|_| p.q = p.q + 2}>{p.q}</button>
+	<button class="st" onclick={|_| c = step + 1}>{step + 1}</button>
+	{#each rows as r (r.id)}<span><i class="row" onclick={|_| r.n = r.n + 1}>{r.n + 3}</i><u class="zero" onclick={|_| r.n = 0}>0</u></span>{/each}
+	{#if c > 3}<b class="big">big</b>{/if}
+</p>
