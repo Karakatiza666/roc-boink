@@ -177,7 +177,8 @@ pub fn Sched(comptime R: type) type {
         free_slots: std.ArrayList(u32) = .empty,
         runq: std.ArrayList(*Task) = .empty,
         runq_head: usize = 0,
-        /// A binary min-heap by (at, tie). Entries of canceled waits stay until popped.
+        /// A binary min-heap by (at, tie). Entries of ended waits stay until popped or
+        /// until `addTimer` compacts the heap (its size stays below twice the tasks plus 16).
         timers: std.ArrayList(Timer) = .empty,
         timer_count: u64 = 0,
         /// Tasks that yielded without budget: runnable at the start of the next turn.
@@ -645,6 +646,8 @@ pub fn Sched(comptime R: type) type {
 
         /// Add a timer that wakes task `id` at `at` if it still waits in wait `seq`.
         pub fn addTimer(s: *Self, tm: Timer) void {
+            // A task has one live timer at most, so more entries than that are stale.
+            if (s.timers.items.len >= 2 * (s.slots.items.len - s.free_slots.items.len) + 16) s.compactTimers();
             s.timers.append(s.gpa, tm) catch oom();
             var i = s.timers.items.len - 1;
             const h = s.timers.items;
@@ -653,6 +656,22 @@ pub fn Sched(comptime R: type) type {
                 if (!before(h[i], h[p])) break;
                 std.mem.swap(Timer, &h[i], &h[p]);
                 i = p;
+            }
+        }
+
+        /// Drop every stale timer and restore the heap order. Amortized O(1) for each add.
+        fn compactTimers(s: *Self) void {
+            var n: usize = 0;
+            for (s.timers.items) |tm| {
+                if (!s.liveTimer(tm)) continue;
+                s.timers.items[n] = tm;
+                n += 1;
+            }
+            s.timers.items.len = n;
+            var i = n / 2;
+            while (i > 0) {
+                i -= 1;
+                s.siftDown(i);
             }
         }
 
@@ -667,8 +686,14 @@ pub fn Sched(comptime R: type) type {
             const top = h[0];
             h[0] = h[h.len - 1];
             s.timers.items.len -= 1;
-            const n = s.timers.items.len;
-            var i: usize = 0;
+            s.siftDown(0);
+            return top;
+        }
+
+        fn siftDown(s: *Self, start: usize) void {
+            const h = s.timers.items;
+            const n = h.len;
+            var i = start;
             while (true) {
                 const l = 2 * i + 1;
                 if (l >= n) break;
@@ -678,7 +703,6 @@ pub fn Sched(comptime R: type) type {
                 std.mem.swap(Timer, &h[i], &h[m]);
                 i = m;
             }
-            return top;
         }
 
         fn liveTimer(s: *Self, tm: Timer) bool {
@@ -1161,6 +1185,40 @@ test "cancel ends the current wait, and every later wait gives canceled at once"
     try testing.expectEqual(@as(usize, 0), sched.live());
     try testing.expect(sched.nextDeadline() == null);
     try testing.expect(sched.idle());
+}
+
+fn timeoutWaiter(ctx: *anyopaque) void {
+    const rounds: *u32 = @ptrCast(@alignCast(ctx));
+    // A wait with a timeout that another event ends first (as an await with a timeout).
+    for (0..rounds.*) |_| {
+        const seq = sched.beginWait().?;
+        sched.timerIn(2000 * std.time.ns_per_ms, seq);
+        _ = sched.endWait();
+    }
+}
+
+fn topSleeper(_: *anyopaque) void {
+    _ = sched.sleepFor(1000 * std.time.ns_per_ms);
+}
+
+test "timers of ended waits do not pile up in the heap" {
+    sched.init(testing.allocator, .{ .stack_size = 256 * 1024, .guard_size = 64 * 1024 });
+    defer sched.deinit();
+    sched.clock = &virtualNow;
+    vclock = 0;
+    var rounds: u32 = 500;
+    // A live timer with an earlier deadline stays on top, so `pruneTimers` cannot pop the stale ones.
+    var dummy: u8 = 0;
+    _ = sched.spawnDetached(.{ .native = .{ .run = &topSleeper, .ctx = &dummy } }, null);
+    const id = sched.spawnDetached(.{ .native = .{ .run = &timeoutWaiter, .ctx = &rounds } }, null);
+    for (1..rounds + 1) |k| {
+        _ = sched.turn();
+        // The wait of round k has token k; wake it before its timeout.
+        sched.wakeIf(id, @intCast(k));
+    }
+    _ = sched.turn();
+    // Two tasks: the sleeper's timer and the waiter's, plus the slack of the compaction.
+    try testing.expect(sched.timers.items.len <= 2 * 2 + 16);
 }
 
 fn yielder(ctx: *anyopaque) void {
