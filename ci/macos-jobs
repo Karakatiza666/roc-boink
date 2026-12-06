@@ -29,6 +29,8 @@
 #   tab APP    (apps job) the Tab order from launch, after a change of the page, plain and with full keyboard
 #              access: tests/macos/tab-<APP less _tpl>.steps against .out (scripts/macos.sh tab); todos_tpl, gallery_tpl
 #   tab-mutant APP  (apps job) the host without its key view loop: the Tab order must fail
+#   pin-mutant APP  (apps job) the host whose list hears focus changes on the main queue:
+#              specs/pin.scm must fail at expect-focused (scripts/macos.sh pin-mutant); focus_tpl
 #   keys APP   (apps job, reported) probes of undo and of the key view loop: tests/macos/keys-<APP less _tpl>.steps
 #              (scripts/macos.sh keys APP); todos_tpl, gallery_tpl
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
@@ -112,7 +114,7 @@ spec host_calls_tpl host_calls
 spec file_inspector_tpl inspect
 spec effects_tpl effects
 spec names_tpl names
-# spec focus_tpl pin: off on the Mac until MF1 (AppKit drops the view of a pinned row that scrolls out of sight; the spec passes on the Linux host)
+spec focus_tpl pin
 spec focus_tpl text-entry
 spec hidden_acts_macos hidden_acts
 spec hidden_tasks_macos hidden_tasks
@@ -127,6 +129,7 @@ window todos_tpl
 tab todos_tpl
 tab gallery_tpl
 tab-mutant todos_tpl
+pin-mutant focus_tpl
 shot counter_tpl
 shot todos_tpl
 shot gallery_tpl

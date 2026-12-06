@@ -204,7 +204,13 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         focusWatch = nil
         guard let window else { return }
         focusWatch = window.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
-            DispatchQueue.main.async { self?.focusMoved(window.firstResponder) }
+            // A run loop block in the common modes, not the main queue (MF1): a step run works
+            // inside applicationDidFinishLaunching, where the main queue is not drained, and
+            // its nested run loop passes (`RunLoop.run`) still run these blocks, as the app's
+            // own loop does.
+            var hop: (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }
+            hop = { RunLoop.main.perform(inModes: [.common], block: $0) }  // (pin-mutant)
+            hop { self?.focusMoved(window.firstResponder) }
         }
     }
 

@@ -237,7 +237,7 @@ Windowed lists (C3, T13b). `Mac.each_window(props, lens, key, win, item)` with `
 | a CLONE of a place | a template with one anchor (no view); the `row` or `list-gap` is the CLONE of a switch branch before it |
 | `scroll` | send "FIRST COUNT": the first row in sight and the number of rows in sight; send it again after the row count changes (A5) |
 | insert or remove outside the window | `noteNumberOfRowsChanged` and a reload of the rows in sight, or `reloadData` above 64 changes (A6) |
-| focus | a row sends `focusin` and `focusout`, so the focused row stays mounted when it scrolls out (spec `examples/macos/focus_tpl/specs/pin.scm`, steps `focus`, `blur`, `expect-focused`) (AppKit: MF1) |
+| focus | a row sends `focusin` and `focusout`, so the focused row stays mounted when it scrolls out (spec `examples/macos/focus_tpl/specs/pin.scm`, steps `focus`, `blur`, `expect-focused`) |
 
 Records of the T13b test (100,000 rows, 30 rows in sight, overscan 4) [measured]:
 
