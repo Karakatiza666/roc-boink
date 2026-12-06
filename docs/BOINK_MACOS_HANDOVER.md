@@ -57,7 +57,7 @@ The states below are those of `macos-ci` at `7445fad` (2026-11-28), read from th
 | Part | Path | State | Commit | Note |
 |---|---|---|---|---|
 | Schema support in boink (T5 to T7) | `zig/boink/src/` | done | `eb61650`, `72bd06c`, `55cd2f4` | |
-| T4 and T4w op-count probes (C1, C5 evidence) | `experiments/boink-targets/macos-ops` | done | `a973ffd` | test 3 fails on the current tree (MC3 of `docs/BOINK_CONSOLIDATE.md`); the adapter tests replace it |
+| T4 and T4w op-count probes (C1, C5 evidence) | `experiments/boink-targets/macos-ops` (removed) | retired | `a973ffd` | removed (MC3 of `docs/BOINK_CONSOLIDATE.md`); the adapter tests in `platforms/macos/engine` replace it |
 | Upstream import | `platforms/macos/UPSTREAM.md` | done, kept up to date | `85b8dbe`; rows added with each step | upstream `1b4142f` is still `main`; CI step `macos-upstream` |
 | Vocabulary and schema | `packages/macos/Mac.roc`, `MacAnim.roc`, `boink.zon` | done | `e4c7295` (T11); `87a6716` (M14, M15 `.engine`, the directives `transition`, `in`, `out`, `animate`); `ddf8466` (M6 `pin`); `273f05b` (M10 `awaits = true`); `f75afa6` (M19 `surface`, `overlay`, the `shader` event); `83129d6` (M20a `media`) | 24 elements; the events `click`, `input`, `change`, `submit`, `select`, `hover`, `key`, `shader` |
 | Roc platform | `platforms/macos/main.roc`, `Host.roc`, `Worker.roc` | done | `b582e68` (T12); `809dd73` (M9 tasks); `b1dd20a` (M12 HTTP, kind 1 of `Host.call!`); `bb4e626` (M18 `Worker.roc`, kind 40) | targets `arm64mac` and `x64glibc` (M0) |

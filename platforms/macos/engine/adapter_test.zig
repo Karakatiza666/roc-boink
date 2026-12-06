@@ -2,7 +2,7 @@
 //!
 //! `Adapter(Fake(Fix))` is the adapter of `adapter.zig` with a fake Roc: a function is a
 //! number, the model is Zig state, op lists are written by hand as `Template.lower`
-//! gives them (as experiments/boink-targets/macos-ops/ops_test.zig, T4). The replayer
+//! gives them (as the retired T4 probe did, see docs/TEMPLATE_TARGETS.md). The replayer
 //! reads only the op buffer, as the Swift applier will: TEMPLATE with its PROTO,
 //! ATTRDEF, HANDLER and SLOT records, then CLONE, the writes, SUB, MOVE, REMOVE. It
 //! builds a retained tree and prints a canonical dump, which the test compares with a
@@ -1069,7 +1069,7 @@ const Plan = struct { len: u64, start: u64, end: u64, stripe: u64, pin: Pin };
 const Role = union(enum) { row: u64, gap: u64, fill };
 
 /// `Mac.each_window` in a vstack with an edit button (a write from the root block): the
-/// T4w fixture (experiments/boink-targets/macos-ops/ops_test.zig) in the table form.
+/// T4w fixture (the retired macos-ops probe, docs/TEMPLATE_TARGETS.md) in the table form.
 /// The `list` has the scroll handler (mode 4); its children are a `list-gap` (its `rows`
 /// hole gives the rows before the window), the fillers (none with `stripe` 1), the
 /// window's places (a switch: a `row`, or a `list-gap` between a pinned row and the
