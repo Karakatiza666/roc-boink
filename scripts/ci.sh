@@ -717,9 +717,9 @@ fi
 # The browser suite starts each test with `roc FILE.roc` (`roc run`), which needs an inotify
 # watcher; on a desktop whose inotify instances are used up that fails ("failed to start
 # filesystem watching"). A shim runs `roc FILE.roc ARGS` as build-then-exec and passes every
-# other command through (it changes nothing that is tested). Written beside it and renamed, so
-# a ci run beside this one in the same tree (two steps in two slots) never runs a half-written
-# shim.
+# other command through (it changes nothing that is tested; tests/ci/roc_shim_test.sh tests its
+# exit rule). Written beside it and renamed, so a ci run beside this one in the same tree (two
+# steps in two slots) never runs a half-written shim.
 SHIM=$OUT/roc-run-shim/roc
 mkdir -p "$(dirname "$SHIM")"
 case $ROC in /*) REAL_ROC=$ROC ;; *) REAL_ROC=$ROOT/$ROC ;; esac
@@ -732,8 +732,12 @@ while [ \$# -gt 0 ] && [[ "\$1" == --* ]]; do opts+=("\$1"); shift; done
 if [ \$# -ge 1 ] && [[ "\$1" == *.roc ]]; then
 	f=\$1; shift
 	exe=$ROOT/.tmp/tmp/ci-run-\$(basename "\$f" .roc)-\$\$
-	log=\$("\$real" build $ROC_LOWER "\${opts[@]}" --output="\$exe" "\$f" 2>&1)
-	[ -x "\$exe" ] || { printf '%s\\n' "\$log" >&2; exit 1; }
+	log=\$("\$real" build $ROC_LOWER "\${opts[@]}" --output="\$exe" "\$f" 2>&1); rc=\$?
+	# roc exits 2 for warnings only (a package warning): the exe runs. On errors roc exits 1 and
+	# still writes an exe that crashes with only "runtime error" (RS2): print the report instead.
+	if { [ \$rc -ne 0 ] && [ \$rc -ne 2 ]; } || [ ! -x "\$exe" ]; then
+		printf '%s\\n' "\$log" >&2; rm -f "\$exe"; exit 1
+	fi
 	"\$exe" "\$@"; rc=\$?; rm -f "\$exe"; exit \$rc
 fi
 exec "\$real" "\${opts[@]}" "\$@"
