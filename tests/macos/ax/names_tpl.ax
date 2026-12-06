@@ -1,4 +1,4 @@
-# ax names_tpl light 360x452
+# ax names_tpl light 360x449
 window.standardwindow "names_tpl" disabled
   # not NSAccessibility: NSAccessibilityReparentingCellProxy
   scrollarea disabled
@@ -16,16 +16,13 @@ window.standardwindow "names_tpl" disabled
     button "No channel"
     image "Favorite"
     image "doc"
-    progressindicator "Upload"
+    progressindicator "Upload" disabled
     checkbox "Task done" value="0"
     button "Unstar"
     button "Attach files"
     scrollarea disabled
       table "Tasks"
-        row.tablerow
-          cell
-            statictext "Write docs"
-        column
+        # not NSAccessibility: NSTableRow NSTableColumn
   button.closebutton
   button.fullscreenbutton
     group disabled
