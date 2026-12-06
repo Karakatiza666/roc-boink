@@ -549,11 +549,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     try Io.File.stdout().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stdout));
     try Io.File.stderr().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stderr));
     if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
-    try sayCrash(ctx, res.term);
-    const code: u8 = switch (res.term) {
-        .exited => |c| c,
-        else => 1,
-    };
+    const code = try rocCode(ctx, res.term);
     if (!std.mem.eql(u8, sub, "run")) return code;
     // roc check exits 2 for warnings only; roc run runs the app then too.
     if (code != 0 and code != 2) return code;
@@ -626,25 +622,24 @@ fn spawnInherit(ctx: *Ctx, argv: []const []const u8) !u8 {
         try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
         return 2;
     };
-    const term = try child.wait(ctx.io);
-    try sayCrash(ctx, term);
-    return switch (term) {
-        .exited => |c| c,
-        else => 1,
-    };
+    return rocCode(ctx, try child.wait(ctx.io));
 }
 
-/// One line when roc died by a signal, or exited 128 + N after its own crash handler (a
-/// SIGSEGV in roc exits 139): `boink dev` reads it (dev.zig `crash_prefix`).
-fn sayCrash(ctx: *Ctx, term: std.process.Child.Term) !void {
+/// The exit code of boink for roc's end, as a shell gives it: roc's exit code, or 128 + N
+/// when a signal killed roc. On a signal, or an exit 128 + N after roc's own crash handler
+/// (a SIGSEGV in roc exits 139), one line names the signal: `boink dev` reads it (dev.zig
+/// `crash_prefix`).
+fn rocCode(ctx: *Ctx, term: std.process.Child.Term) !u8 {
     const sig: u32 = switch (term) {
         .signal => |s| @backingInt(s),
-        .exited => |c| if (c > 128) c - 128 else return,
-        else => return,
+        .exited => |c| if (c > 128) c - 128 else return c,
+        else => return 1,
     };
-    var buf: [64]u8 = undefined;
-    const line = try std.fmt.bufPrint(&buf, "{s}{d}\n", .{ devm.crash_prefix, sig });
+    const name = std.enums.tagName(std.posix.SIG, @fromBackingInt(@intCast(sig))) orelse "?";
+    var buf: [96]u8 = undefined;
+    const line = try std.fmt.bufPrint(&buf, "{s}{d} (SIG{s})\n", .{ devm.crash_prefix, sig, name });
     try Io.File.stderr().writeStreamingAll(ctx.io, line);
+    return @intCast(@min(128 + sig, 255));
 }
 
 fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, kp: ?*KeepPlan) !?Stage {

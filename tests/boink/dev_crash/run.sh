@@ -27,16 +27,16 @@ for mode in crash handler both error; do
 	calls=$(tr '\n' ' ' <"$d/roc-calls.txt" 2>/dev/null)
 	case $mode in
 	crash | handler)
-		case $m in *'"type":"fail"'*'canned check error'*'boink: roc crashed: signal 11'*) ok "$mode: the check report, then the crash line" ;;
+		case $m in *'"type":"fail"'*'canned check error'*'boink: roc was killed by signal 11 (SIGSEGV)'*) ok "$mode: the check report, then the crash line" ;;
 		*) bad "$mode: the fail message: $m" ;; esac
 		[ "$calls" = "build check " ] && ok "$mode: roc build, then roc check" || bad "$mode: roc calls: $calls" ;;
 	both)
-		case $m in *'"type":"fail"'*'boink: roc crashed: signal 11'*) ok "both: the crash line" ;; *) bad "both: the fail message: $m" ;; esac
+		case $m in *'"type":"fail"'*'boink: roc was killed by signal 11 (SIGSEGV)'*) ok "both: the crash line" ;; *) bad "both: the fail message: $m" ;; esac
 		case $m in *canned*) bad "both: a check report" ;; esac
 		[ "$calls" = "build check " ] && ok "both: roc build, then roc check" || bad "both: roc calls: $calls" ;;
 	error)
 		case $m in *'"type":"fail"'*'plain build error'*) ok "error: the build report" ;; *) bad "error: the fail message: $m" ;; esac
-		case $m in *crashed*) bad "error: a crash line" ;; esac
+		case $m in *'killed by signal'*) bad "error: a crash line" ;; esac
 		[ "$calls" = "build " ] && ok "error: no roc check" || bad "error: roc calls: $calls" ;;
 	esac
 	[ $fail = 0 ] || cat "$d/dev.log"

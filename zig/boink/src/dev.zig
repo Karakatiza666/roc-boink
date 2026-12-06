@@ -408,7 +408,7 @@ const Dev = struct {
             return d.post(.{ .reload = .{ .build = d.good, .nokeep = d.nokeep() } });
         }
         var text = if (std.mem.trim(u8, report, " \n\r\t").len > 0) report else "the build made no output";
-        // roc crashed (main.zig `sayCrash`): the report of `boink check`, then the crash line.
+        // roc crashed (main.zig `rocCode`): the report of `boink check`, then the crash line.
         if (std.mem.indexOf(u8, report, crash_prefix)) |at| text = try d.checkReport(a, report[at..]) orelse text;
         try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the {s} keeps the last good build\n", .{ text, d.builds, ms, if (d.host == .web) "page" else "app" });
         return d.post(.{ .fail = text });
@@ -543,8 +543,8 @@ const Dev = struct {
     }
 };
 
-/// The start of boink build's line when roc crashed (main.zig `sayCrash`).
-pub const crash_prefix = "boink: roc crashed: signal ";
+/// The start of boink build's line when roc crashed (main.zig `rocCode`).
+pub const crash_prefix = "boink: roc was killed by signal ";
 
 /// The options of a dev build that `boink check` takes too: --roc=, the dependency
 /// replacements, and the cache and job flags (as main.zig `appendCheckOptions`).
