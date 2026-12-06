@@ -425,8 +425,9 @@ pub fn build(b: *std.Build) void {
     {
         // The deploy tests (scripts/e2e-deploy.sh, BOINK_CONSOLIDATE DP2, DP3): each deploy example
         // built by its script, served by its own server on a free port, its specs on the web
-        // runner. A skip with a warning when .roc-version is not basic-webserver's nightly.
-        const run = b.addSystemCommand(&.{ "scripts/e2e-deploy.sh", "--roc", roc });
+        // runner. A skip (the script's exit 77, mapped to 0 here; scripts/ci.sh checks it first and records a
+        // skip) when .roc-version is not basic-webserver's nightly.
+        const run = b.addSystemCommand(&.{ "sh", "-c", "scripts/e2e-deploy.sh \"$@\"; c=$?; [ $c -eq 77 ] && exit 0; exit $c", "e2e-deploy", "--roc", roc });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         run.step.dependOn(&boink_install.step);

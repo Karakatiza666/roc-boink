@@ -17,7 +17,8 @@
 #                      formatted yet). Both take the tracked files only (git ls-files), so build
 #                      output (.boink directories, the generated platform flavors) does not
 #                      count (FM1b)
-#   boink-build        tests/ci/boink_build_test.sh (BK1, about a second): boink's one module
+#   boink-build        tests/ci/boink_build_test.sh (BK1, about a second) and tests/ci/gate_fixes_test.sh
+#                      (GF1: the heavy steps and the exit 77 of e2e-deploy's skip): boink's one module
 #                      list is addModules in zig/boink/build.zig; no script or workflow builds
 #                      zig/boink sources with its own `--dep`/`-M` list, and every module that
 #                      zig/boink/src imports by name is in that list
@@ -93,8 +94,9 @@
 #   e2e-deploy         zig build e2e-deploy     (scripts/e2e-deploy.sh: scripts/ssr.sh and spa.sh check,
 #                      then examples/ssr and examples/spa built and served per flavor by their
 #                      basic-webserver servers and
-#                      its specs on the web runner; a skip with a warning when .roc-version is not
-#                      the nightly of the basic-webserver release; no Playwright: skip)
+#                      its specs on the web runner; a skip when .roc-version is not
+#                      the nightly of the basic-webserver release (exit 77, a skip: ci.sh checks it
+#                      first with --check-version, and RELEASE_GATE=1 fails it); no Playwright: skip)
 #   e2e-templates-1    zig build e2e-templates-1 to -4 (the template browser tests, scripts/boink-e2e.sh:
 #   e2e-templates-2    part 1 the TodoMVC template, 16 tests; parts 2 to 4 the other 16 apps and
 #   e2e-templates-3    their tests, 5, 4 and 7 (the table APPS of the script); all 30 in one job went
@@ -291,7 +293,7 @@
 # Environment: JOB_TIER (unset by default): heavy or medium runs each step through
 # scripts/job.sh in a slot of that tier (heavy: .tmp/heavy.lock, 16G; medium: one of two
 # slots, 6G), so the caller takes no lock around ci.sh (it would wait on itself); the tier
-# sets the memory cap and CI_MEM is ignored. A step of HEAVY_STEPS (blitz-host, test-roc) takes a heavy
+# sets the memory cap and CI_MEM is ignored. A step of HEAVY_STEPS (blitz-host, test-roc, dvui-test-engine) takes a heavy
 # slot (16G) also with JOB_TIER=medium. Use medium only for steps measured as medium
 # (scripts/job.sh, its table); CI_PEAK=1 adds --peak, so each step's log ends with its
 # memory.peak. CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 600, the most
@@ -448,9 +450,9 @@ capped() {
 
 # HEAVY_STEPS: the steps whose peak is over the 4 GB of a medium job (blitz-host: a cold cargo
 # build of the Blitz host, 5.4 GiB; test-roc: a roc test of tests/unit/main.roc without the cache,
-# 7.2 GiB). With JOB_TIER=medium they take a heavy slot; every other
-# step keeps the tier of the run.
-HEAVY_STEPS=" blitz-host test-roc "
+# 7.2 GiB; dvui-test-engine: zig build dvui-test-engine, 4.5 GiB). With JOB_TIER=medium they take a
+# heavy slot; every other step keeps the tier of the run.
+HEAVY_STEPS=" blitz-host test-roc dvui-test-engine "
 
 # run_capped NAME CMD...: capped, also when NAME is not wanted (a step that a wanted step needs).
 # A step of HEAVY_STEPS runs in a heavy slot (16G) when the run has a JOB_TIER (the assignments
@@ -669,7 +671,7 @@ fi
 Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
-capped boink-build bash tests/ci/boink_build_test.sh
+capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh'
 capped glue env ROC="$ROC" scripts/glue.sh --check
 # The apps once (a rebuild of up-to-date apps takes about 190 s); when this run built them,
 # the e2e-web parts skip that build (-Dprebuilt-apps). A wanted part needs them, so a run of
@@ -793,7 +795,18 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	else
 		capped spec-web-apps "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "${APPS_BUILT[@]}" "${SPEC_WEB_BUILT[@]}" spec-web-apps
 	fi
-	for s in e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4; do
+	# e2e-deploy: scripts/e2e-deploy.sh --check-version exits 77 when .roc-version is not a nightly of
+	# the basic-webserver release; that is a skip (RELEASE_GATE=1 fails it: e2e-deploy is not in
+	# SKIP_ALLOWED). zig build turns any exit but 0 into 1, so the check runs before the build.
+	if wanted e2e-deploy; then
+		scripts/e2e-deploy.sh --check-version > "$OUT/e2e-deploy.log" 2>&1
+		if [ $? -eq 77 ]; then
+			record e2e-deploy skip 0 "$(grep -m1 -o 'skipped: .*' "$OUT/e2e-deploy.log" | cut -c1-120)"
+		else
+			capped e2e-deploy "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ e2e-deploy
+		fi
+	fi
+	for s in e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4; do
 		wanted "$s" && capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "$s"
 	done
 	wanted l3-sets && capped l3-sets "${ported[@]}" 3 auto "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@

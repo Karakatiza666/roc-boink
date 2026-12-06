@@ -6,18 +6,20 @@
 # each spec's verdict lines must equal its golden (scripts/spec-verdict.sh). The server is
 # stopped after each flavor, and on any exit (trap; SIGTERM, then SIGKILL after 5 s).
 #
-# Usage: scripts/e2e-deploy.sh [--roc PATH] [--no-check] [FLAVOR...]
+# Usage: scripts/e2e-deploy.sh [--roc PATH] [--no-check] [--check-version] [FLAVOR...]
 #   --roc PATH    the roc compiler (default tools/roc/roc; ROC also sets it)
 #   --no-check    skip each example's `check` (scripts/ssr.sh check, scripts/spa.sh check: roc
 #                 check and roc test of its Roc modules); a mutant run uses it, so the specs alone must
 #                 kill the mutant
+#   --check-version  only the .roc-version test below: exit 0 when it passes, 77 when it skips
 #   FLAVOR...     only these flavors (default: every flavor of each example)
 # A spec named NAME_check.scm runs on the check flavor only, NAME_release.scm on the
 # release flavor only, every other spec on each flavor. Work files: .tmp/e2e-deploy/.
 #
 # The servers run on basic-webserver, whose release runs on the Roc nightlies listed below. When
 # .roc-version is not one of them (a pin move ahead of basic-webserver), the script prints a
-# warning and exits 0 without building anything (user decision Q1). E2E_DEPLOY_ROC_VERSION
+# warning and exits 77 (the skip code of scripts/ci.sh; RELEASE_GATE=1 fails it) without building
+# anything (user decision Q1). E2E_DEPLOY_ROC_VERSION
 # stands in for .roc-version (the skip path's test).
 . "$(dirname "$0")/roc-env.sh"
 set -u
@@ -25,11 +27,13 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 2
 roc=${ROC:-$root/tools/roc/roc}
 check=1
+check_version=0
 flavors=()
 while [ $# -gt 0 ]; do
 	case $1 in
 	--roc) roc=$2; shift 2 ;;
 	--no-check) check=0; shift ;;
+	--check-version) check_version=1; shift ;;
 	-h | --help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
 	-*) echo "e2e-deploy: unknown argument $1 (--help)" >&2; exit 2 ;;
 	*) flavors+=("$1"); shift ;;
@@ -58,8 +62,9 @@ webserver_nightlies="nightly-2026-11-15-f25da45 nightly-2026-11-30-67e986d"
 ours=${E2E_DEPLOY_ROC_VERSION:-$(tr -d ' \n' <.roc-version)}
 if [[ " $webserver_nightlies " != *" $ours "* ]]; then
 	echo "e2e-deploy: WARNING: skipped: .roc-version is $ours, but basic-webserver ($webserver) runs on $webserver_nightlies only; the deploy tests run again when a basic-webserver release for $ours is in scripts/e2e-deploy.sh and the servers' headers" >&2
-	exit 0
+	exit 77
 fi
+[ "$check_version" = 1 ] && exit 0
 echo "e2e-deploy: servers on basic-webserver $webserver, apps by $("$roc" version)"
 
 pw=$root/tools/playwright/node_modules/.bin
