@@ -609,6 +609,8 @@ const Scope = struct {
     an: *Analyzer,
     tree: Tree,
     at: scopem.At = .{ .names = &.{}, .in_snippet = false, .in_select = false },
+    /// How many slot arguments led to this scope (`argType`); a limit ends a cycle of components.
+    depth: u8 = 0,
 
     fn init(an: *Analyzer, tree: ?Tree, src: []const u8, off: u32) Scope {
         var s: Scope = .{ .an = an, .tree = tree orelse .{ .file = .{ .scripts = &.{}, .nodes = &.{} }, .src = src, .off = off, .stale = false } };
@@ -635,11 +637,34 @@ const Scope = struct {
     /// `{#each}` source, `List(T)`, read with the names bound before it.
     fn typeAt(s: *Scope, k: usize) ?TypeRef {
         const b = s.at.names[k];
+        if (b.kind == .param) return s.argType(b);
         if (b.kind != .item) return null;
         const x = b.each orelse return null;
         const path = leadingPath(s.an.a, x.src.span.text(s.tree.src)) orelse return null;
         const t = s.typeOfPathIn(path, k) orelse return null;
         return s.an.itemType(t);
+    }
+
+    /// The type of a slot argument (JF7), when the component gives a path: the type of
+    /// that path in the component's scope at the render.
+    fn argType(s: *Scope, b: scopem.Binding) ?TypeRef {
+        if (b.comp.len == 0 or s.depth >= 8) return null;
+        const an = s.an;
+        const sa = (slotArg(an, b.comp, b.snippet, b.arg) catch return null) orelse return null;
+        const sp = sa.arg orelse return null;
+        const text = std.mem.trim(u8, sp.text(sa.mod.src), " \t\r\n");
+        const path = leadingPath(an.a, text) orelse return null;
+        if ((std.mem.join(an.a, ".", path) catch return null).len != text.len) return null;
+        var req = an.req;
+        req.path = sa.mod.path;
+        req.text = sa.mod.src;
+        req.good = null;
+        const sub = an.a.create(Analyzer) catch return null;
+        sub.* = Analyzer.init(an.a, an.io, req) catch return null;
+        const off = sp.end - 1;
+        var sc = Scope.init(sub, treeAt(an.a, req.text, null, off), req.text, off);
+        sc.depth = s.depth + 1;
+        return sc.typeOfPath(path);
     }
 
     /// The type of `a.b.c`, from the binding of `a` and the fields after it.
@@ -1350,7 +1375,9 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
         var scope = Scope.init(&an, tree, src, off);
         if (before.path.len == 0 or before.path[0].len > 0) {
             const path = try std.mem.concat(a, []const u8, &.{ before.path, &.{word} });
-            if (scope.typeOfPath(path)) |t| {
+            // A parameter alone has the hover of `paramHover`.
+            const param_name = if (before.path.len == 0) if (scope.find(word)) |b| b.kind == .param else false else false;
+            if (if (param_name) null else scope.typeOfPath(path)) |t| {
                 const shown = try std.mem.join(a, ".", path);
                 try md.print(a, "```roc\n{s} : {s}\n```\n", .{ shown, std.mem.trim(u8, t.text, " \t\r\n") });
                 range = rangeOf(src, before.partial_start - (if (before.path.len > 0) shown.len - word.len else 0), we);
@@ -2194,8 +2221,8 @@ test "lsp_analyze: slots (JF7): the hover of a slot argument and of a slot's ren
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const page = "<script lang=\"roc\">\nimport Items\nModel : { n : U64, it : Items.Model }\n</script>\n<main><Items state={it}>{#snippet row(item, i)}<b>{item}{n}{i}</b>{/snippet}</Items></main>\n{#snippet own(x)}<i>{x}</i>{/snippet}\n";
-    const items = "<script lang=\"roc\" component>\nRow : { id : U64, name : Str }\nModel : { items : List(Row) }\n</script>\n<ul>{#each items as it, k (it.id)}<li>{@render row(it, k + 1)}</li>{/each}{@render children()}</ul>\n";
+    const page = "<script lang=\"roc\">\nimport Items\nModel : { n : U64, it : Items.Model }\n</script>\n<main><Items state={it}>{#snippet row(item, i)}<b>{item}{n}{i}</b><u>{item.name}</u>{#each item.tags as tg}<s>{tg}</s>{/each}{/snippet}</Items></main>\n{#snippet own(x)}<i>{x}</i>{/snippet}\n";
+    const items = "<script lang=\"roc\" component>\nRow : { id : U64, name : Str, tags : List(Str) }\nModel : { items : List(Row) }\n</script>\n<ul>{#each items as it, k (it.id)}<li>{@render row(it, k + 1)}</li>{/each}{@render children()}</ul>\n";
     const req: Request = .{ .op = "hover", .path = "/x/Page.boink", .text = page, .open = &.{.{ .path = "/x/Items.boink", .text = items }} };
     const Case = struct { at: []const u8, want: []const u8 };
     // An argument that is a path in the component has its type; the names around the use are in scope.
@@ -2204,6 +2231,10 @@ test "lsp_analyze: slots (JF7): the hover of a slot argument and of a slot's ren
         .{ .at = "<b>{it", .want = "argument 1 of the slot `row` of `Items`: `it` of `row(it, k + 1)` in Items.boink" },
         .{ .at = "{n}{", .want = "argument 2 of the slot `row` of `Items`: `k + 1` of" },
         .{ .at = "{item}{", .want = "n : U64" },
+        // K2: a field of a slot argument, and an item of an each over one.
+        .{ .at = "<u>{item.na", .want = "item.name : Str" },
+        .{ .at = "<u>{it", .want = "item : Row" },
+        .{ .at = "<s>{t", .want = "tg : Str" },
         .{ .at = "<i>{", .want = "`x`: parameter 1 of `{#snippet own}`" },
     }) |c| {
         var r = req;
@@ -2254,4 +2285,16 @@ test "lsp_analyze: slots (JF7): the hover of a slot argument and of a slot's ren
     try testing.expectEqual(@as(usize, 1), param.len);
     try testing.expectEqualStrings("/x/Page.boink", param[0].path);
     try testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, "<main><Items state={it}>{#snippet row(item", "item").?)), param[0].range.start.character);
+    // K2: a field of a slot argument is the field of the component's type; completion after
+    // the argument gives the fields.
+    d.position = pointAfter(page, "<u>{item.na");
+    const field = try define(a, testing.io, d);
+    try testing.expectEqual(@as(usize, 1), field.len);
+    try testing.expectEqualStrings("/x/Items.boink", field[0].path);
+    try testing.expectEqual(@as(u32, 1), field[0].range.start.line);
+    var c = req;
+    c.op = "complete";
+    c.position = pointAfter(page, "<u>{item.");
+    const fields = try complete(a, testing.io, c);
+    try testing.expect(hasLabel(fields, "name") and hasLabel(fields, "tags"));
 }

@@ -550,6 +550,8 @@ def check_hover(srv):
     P = lambda needle: srv.at("textDocument/hover", page, *pos_of(text, needle))
     expect_hover("hover: a slot argument", P('<b class="nm">{ite'), ["item : { id : U64, name : Str, tags : List(Str) }", "argument 1 of the slot `row` of `Items`: `it` of `row(it)` in Items.boink"])
     expect_hover("hover: a field of the app in the content of a slot", P('<i class="t">{t}{'), ["n : U64"])
+    expect_hover("hover: a field of a slot argument", P('<b class="nm">{item.na'), ["item.name : Str"])
+    expect_hover("hover: an item of an each over a field of a slot argument", P('<i class="t">{'), ["t : Str"])
     srv.close(page)
     items = os.path.join(ROOT, "tests/boink/slots_args/Items.boink")
     text = srv.open(items)
