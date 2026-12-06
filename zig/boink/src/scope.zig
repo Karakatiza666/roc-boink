@@ -12,9 +12,10 @@
 //! a capital letter is the sibling `Tag.boink`), so a server can re-check a component's
 //! users after an edit of it. The generator checks it against the components it lowered.
 //!
-//! `checkUses`: each component use checked against the `Props` of its component
-//! (`componentProps` of the sibling `Tag.boink`): a prop the use does not give is an error,
-//! an attribute that is not a prop a warning. `boink` runs it for every template it
+//! `checkUses`: each component use checked against the `Props` and `Binds` of its component
+//! (`componentDecl` of the sibling `Tag.boink`): a prop or a bind the use does not give is an
+//! error, as is a value for a bindable prop or a `bind:` of a name that is not one; an
+//! attribute that is not a prop a warning. `boink` runs it for every template it
 //! compiles from a file (main.zig); the language server as you type.
 //!
 //! `componentSlots` and `checkSlots` (JF7): the slots of a component (its `{@render name()}`
@@ -243,16 +244,21 @@ pub fn componentsUsed(a: Allocator, src: []const u8, nodes: []const parse.Node) 
     return out.items;
 }
 
+/// What a component declares (`componentDecl`): its value props (`Props`) and its bindable
+/// props (`Binds`, CB1), each none when it declares no such record.
+pub const Decl = struct { props: []const parse.Field, binds: []const parse.Field };
+
 /// A component a template may use: its name (`Counter` for `Counter.boink`) and its
-/// `Props` (`componentProps` of its text).
-pub const Component = struct { name: []const u8, props: []const parse.Field };
+/// declaration (`componentDecl` of its text).
+pub const Component = struct { name: []const u8, props: []const parse.Field, binds: []const parse.Field = &.{} };
 
 /// A finding of `checkUses` about one component use.
 pub const UseDiag = struct {
     use: Use,
-    /// `err`: a prop the component declares and the use does not give (the component
-    /// reads it). `warning`: an attribute the component does not declare (roc's records
-    /// are open, so roc does not object).
+    /// `err`: a prop or bindable prop the component declares and the use does not give (the
+    /// component reads it), a value for a bindable prop, or a `bind:` of a name that is not
+    /// one. `warning`: an attribute the component does not declare (roc's records are open,
+    /// so roc does not object).
     severity: enum { err, warning },
     /// The source range it is about: the attribute's name, or the tag for a missing prop.
     start: u32,
@@ -265,10 +271,11 @@ pub const UseDiag = struct {
     message: []const u8,
 };
 
-/// Each component use of `nodes` checked against the `Props` of its component: a use of
-/// a name not in `comps` is not checked (not a template component, or its `Props` is
-/// not known). `state` is the place, not a prop; handlers, `bind:`, `class:` and `style:`
-/// on a use have their own messages in the generator.
+/// Each component use of `nodes` checked against the `Props` and `Binds` of its component
+/// (CB1, docs/BOINK_LAYERS_AND_TEMPLATES.md 4.3): a use of a name not in `comps` is not
+/// checked (not a template component, or its declaration is not known). Handlers, `class:`
+/// and `style:` on a use, and a `bind:` that is not a path, have their own messages in the
+/// generator.
 pub fn checkUses(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes: []const parse.Node, comps: []const Component) Allocator.Error![]const UseDiag {
     var out: std.ArrayList(UseDiag) = .empty;
     for (try componentsUsed(a, src, nodes)) |u| {
@@ -276,38 +283,64 @@ pub fn checkUses(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes
             if (std.mem.eql(u8, c.name, u.name)) break c;
         } else continue;
         const el = u.el;
-        var list: std.ArrayList(u8) = .empty;
-        for (c.props, 0..) |p, k| try list.print(a, "{s}`{s}`", .{ if (k == 0) "" else ", ", p.name });
-        const declared = if (c.props.len == 0) try std.fmt.allocPrint(a, "`{s}` has no props", .{c.name}) else try std.fmt.allocPrint(a, "the props of `{s}` are {s}", .{ c.name, list.items });
+        const declared = if (c.props.len == 0) try std.fmt.allocPrint(a, "`{s}` has no props", .{c.name}) else try std.fmt.allocPrint(a, "the props of `{s}` are {s}", .{ c.name, try nameList(a, c.props) });
+        const bindable = if (c.binds.len == 0) try std.fmt.allocPrint(a, "`{s}` has no bindable props", .{c.name}) else try std.fmt.allocPrint(a, "its bindable props are {s}", .{try nameList(a, c.binds)});
         for (el.attrs) |at| {
-            if (gen.kindOf(sc, at) != .plain) continue;
-            const name = at.name.text(src);
-            if (std.mem.eql(u8, name, "state")) continue;
-            for (c.props) |p| {
-                if (std.mem.eql(u8, p.name, name)) break;
-            } else try out.append(a, .{
-                .use = u,
-                .severity = .warning,
-                .start = at.name.start,
-                .end = at.name.end,
-                .prop = name,
-                .message = try std.fmt.allocPrint(a, "`{s}` is not a prop of `{s}` ({s}.boink): {s}.", .{ name, c.name, c.name, declared }),
-            });
+            const kind = gen.kindOf(sc, at);
+            if (kind != .plain and kind != .bind) continue;
+            const name = if (kind == .bind) at.arg.text(src) else at.name.text(src);
+            const d: UseDiag = .{ .use = u, .severity = .err, .start = at.name.start, .end = at.name.end, .prop = name, .message = "" };
+            if (kind == .bind) {
+                if (has(c.binds, name)) continue;
+                try out.append(a, withMessage(d, if (has(c.props, name))
+                    try std.fmt.allocPrint(a, "`{s}` is a value prop of `{s}`: write `{s}={{expr}}`.", .{ name, c.name, name })
+                else
+                    try std.fmt.allocPrint(a, "`{s}` is not a bindable prop of `{s}` ({s}.boink): {s}.", .{ name, c.name, c.name, bindable })));
+            } else if (has(c.binds, name)) {
+                try out.append(a, withMessage(d, try std.fmt.allocPrint(a, "`{s}` is a bindable prop of `{s}`: give it a path with `bind:{s}={{path}}`.", .{ name, c.name, name })));
+            } else if (!has(c.props, name)) {
+                var w = withMessage(d, try std.fmt.allocPrint(a, "`{s}` is not a prop of `{s}` ({s}.boink): {s}.", .{ name, c.name, c.name, declared }));
+                w.severity = .warning;
+                try out.append(a, w);
+            }
         }
-        for (c.props) |p| {
+        for ([_]bool{ false, true }) |bind| for (if (bind) c.binds else c.props) |p| {
             for (el.attrs) |at| {
-                if (gen.kindOf(sc, at) == .plain and std.mem.eql(u8, at.name.text(src), p.name)) break;
+                const kind = gen.kindOf(sc, at);
+                if (bind and kind == .bind and std.mem.eql(u8, at.arg.text(src), p.name)) break;
+                if (!bind and kind == .plain and std.mem.eql(u8, at.name.text(src), p.name)) break;
             } else try out.append(a, .{
                 .use = u,
                 .severity = .err,
                 .start = el.tag.start,
                 .end = el.tag.end,
                 .prop = p.name,
-                .message = try std.fmt.allocPrint(a, "`{s}` takes the prop `{s} : {s}` ({s}.boink), and this use does not give it.", .{ c.name, p.name, p.ty, c.name }),
+                .message = if (bind)
+                    try std.fmt.allocPrint(a, "`{s}` takes the bindable prop `{s} : {s}` ({s}.boink): bind it with `bind:{s}={{path}}`.", .{ c.name, p.name, p.ty, c.name, p.name })
+                else
+                    try std.fmt.allocPrint(a, "`{s}` takes the prop `{s} : {s}` ({s}.boink), and this use does not give it.", .{ c.name, p.name, p.ty, c.name }),
             });
-        }
+        };
     }
     return out.items;
+}
+
+fn has(fields: []const parse.Field, name: []const u8) bool {
+    for (fields) |f| if (std.mem.eql(u8, f.name, name)) return true;
+    return false;
+}
+
+fn withMessage(d: UseDiag, message: []const u8) UseDiag {
+    var x = d;
+    x.message = message;
+    return x;
+}
+
+/// `` `a`, `b` `` of the names of `fields`.
+fn nameList(a: Allocator, fields: []const parse.Field) Allocator.Error![]const u8 {
+    var list: std.ArrayList(u8) = .empty;
+    for (fields, 0..) |p, k| try list.print(a, "{s}`{s}`", .{ if (k == 0) "" else ", ", p.name });
+    return list.items;
 }
 
 // ---- focus targets: `ctx.focus!("#id")` (KT4, docs/TEMPLATES_DESIGN.md 7) ----
@@ -533,10 +566,10 @@ fn componentIds(a: Allocator, sc: *const schemam.Schema, name: []const u8, comps
     try idsIn(a, sc, text, file.nodes, comps, ids);
 }
 
-/// The `Props` of a component template (the text of `Tag.boink`): its fields, none when it
-/// declares no `Props`; null when the text is not a component (no `component` script), or
-/// does not parse, or `Props` is not a record.
-pub fn componentProps(a: Allocator, src: []const u8) Allocator.Error!?[]const parse.Field {
+/// The `Props` and `Binds` of a component template (the text of `Tag.boink`): the fields of
+/// each, none when it declares no such record; null when the text is not a component (no
+/// `component` script), or does not parse, or either is not a record.
+pub fn componentDecl(a: Allocator, src: []const u8) Allocator.Error!?Decl {
     const diagm = @import("diag.zig");
     var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
@@ -547,8 +580,12 @@ pub fn componentProps(a: Allocator, src: []const u8) Allocator.Error!?[]const pa
     for (file.scripts) |s| {
         if (s.module or !s.component) continue;
         const info = try parse.scanScript(a, src, s.body);
-        for (info.aliases) |al| if (std.mem.eql(u8, al.name, "Props")) return try parse.recordFields(a, al.body);
-        return &.{};
+        var out: Decl = .{ .props = &.{}, .binds = &.{} };
+        for (info.aliases) |al| {
+            if (std.mem.eql(u8, al.name, "Props")) out.props = try parse.recordFields(a, al.body) orelse return null;
+            if (std.mem.eql(u8, al.name, "Binds")) out.binds = try parse.recordFields(a, al.body) orelse return null;
+        }
+        return out;
     }
     return null;
 }
@@ -1048,7 +1085,7 @@ test "componentsUsed: component tags in elements, blocks and snippets, in order"
         \\<script lang="roc">
         \\Model : { xs : List(U64), on : Bool }
         \\</script>
-        \\<main><Counter state={on} />{#if on}<Panel />{/if}{#each xs as x (x)}<Row />{/each}<b>{@render s()}</b></main>
+        \\<main><Counter bind:on={on} />{#if on}<Panel />{/if}{#each xs as x (x)}<Row />{/each}<b>{@render s()}</b></main>
         \\{#snippet s()}<Counter />{/snippet}
     ;
     var d: diagm.Diag = .{ .gpa = a, .file = "T.boink", .src = src };
@@ -1060,51 +1097,58 @@ test "componentsUsed: component tags in elements, blocks and snippets, in order"
     try std.testing.expectEqualStrings("Panel", uses[1].name);
     try std.testing.expectEqualStrings("Row", uses[2].name);
     try std.testing.expectEqualStrings("Counter", uses[3].name);
-    try std.testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, src, "Counter state").?)), uses[0].at);
+    try std.testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, src, "Counter bind").?)), uses[0].at);
 }
 
-test "checkUses: a missing prop is an error at the tag, an unknown one a warning at its name; state is not a prop" {
+test "checkUses: a missing prop or bind is an error at the tag, an unknown prop a warning at its name; a value for a bind, a bind of a value prop or of no name is an error (CB1)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const diagm = @import("diag.zig");
     const counter =
         \\<script lang="roc" component>
-        \\Model : { count : I64 }
+        \\Binds : { count : I64, seen : Bool }
         \\
         \\Props : { label : Str, step : I64 }
         \\</script>
         \\<b>{label}: {count}</b>
     ;
-    const props = (try componentProps(a, counter)).?;
-    try std.testing.expectEqual(@as(usize, 2), props.len);
-    try std.testing.expectEqualStrings("step", props[1].name);
-    try std.testing.expectEqualStrings("I64", props[1].ty);
-    // Not a component: no props to check against.
-    try std.testing.expect(try componentProps(a, "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>\n") == null);
+    const decl = (try componentDecl(a, counter)).?;
+    try std.testing.expectEqual(@as(usize, 2), decl.props.len);
+    try std.testing.expectEqualStrings("step", decl.props[1].name);
+    try std.testing.expectEqualStrings("I64", decl.props[1].ty);
+    try std.testing.expectEqualStrings("seen", decl.binds[1].name);
+    // Not a component: nothing to check against.
+    try std.testing.expect(try componentDecl(a, "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>\n") == null);
     const src =
         \\<script lang="roc">
-        \\Model : { n : I64, xs : List(I64) }
+        \\Model : { n : I64, s : Bool, xs : List(I64) }
         \\</script>
-        \\<main><Counter state={n} label="a" step={1} />{#each xs as x (x)}<Counter state={x} label="b" colour="red" />{/each}<Other zap={1} /></main>
+        \\<main><Counter bind:count={n} bind:seen={s} label="a" step={1} />{#each xs as x (x)}<Counter bind:count={x} bind:label={s} bind:zap={s} seen={s} label="b" colour="red" />{/each}<Other zap={1} /></main>
     ;
     var d: diagm.Diag = .{ .gpa = a, .file = "T.boink", .src = src };
-    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d, .schema = &schemam.html };
     const file = try ps.parseFile();
     const uses = try componentsUsed(a, src, file.nodes);
     try std.testing.expectEqual(@as(usize, 3), uses.len);
     try std.testing.expectEqualStrings("Counter", uses[1].el.tag.text(src));
     try std.testing.expectEqual(uses[1].at, uses[1].el.tag.start);
-    const ds = try checkUses(a, &schemam.html, src, file.nodes, &.{.{ .name = "Counter", .props = props }});
-    try std.testing.expectEqual(@as(usize, 2), ds.len);
-    try std.testing.expect(ds[0].severity == .warning);
-    try std.testing.expectEqualStrings("colour", ds[0].prop);
-    try std.testing.expectEqualStrings("colour", src[ds[0].start..ds[0].end]);
-    try std.testing.expectEqualStrings("`colour` is not a prop of `Counter` (Counter.boink): the props of `Counter` are `label`, `step`.", ds[0].message);
-    try std.testing.expect(ds[1].severity == .err);
-    try std.testing.expectEqualStrings("step", ds[1].prop);
-    try std.testing.expectEqual(uses[1].at, ds[1].start);
-    try std.testing.expectEqualStrings("`Counter` takes the prop `step : I64` (Counter.boink), and this use does not give it.", ds[1].message);
+    const ds = try checkUses(a, &schemam.html, src, file.nodes, &.{.{ .name = "Counter", .props = decl.props, .binds = decl.binds }});
+    const want = [_]struct { sev: @TypeOf(ds[0].severity), at: []const u8, msg: []const u8 }{
+        .{ .sev = .err, .at = "bind:label", .msg = "`label` is a value prop of `Counter`: write `label={expr}`." },
+        .{ .sev = .err, .at = "bind:zap", .msg = "`zap` is not a bindable prop of `Counter` (Counter.boink): its bindable props are `count`, `seen`." },
+        .{ .sev = .err, .at = "seen", .msg = "`seen` is a bindable prop of `Counter`: give it a path with `bind:seen={path}`." },
+        .{ .sev = .warning, .at = "colour", .msg = "`colour` is not a prop of `Counter` (Counter.boink): the props of `Counter` are `label`, `step`." },
+        .{ .sev = .err, .at = "Counter", .msg = "`Counter` takes the prop `step : I64` (Counter.boink), and this use does not give it." },
+        .{ .sev = .err, .at = "Counter", .msg = "`Counter` takes the bindable prop `seen : Bool` (Counter.boink): bind it with `bind:seen={path}`." },
+    };
+    try std.testing.expectEqual(want.len, ds.len);
+    for (want, ds) |w, x| {
+        try std.testing.expect(w.sev == x.severity);
+        try std.testing.expectEqualStrings(w.at, src[x.start..x.end]);
+        try std.testing.expectEqualStrings(w.msg, x.message);
+        try std.testing.expectEqual(uses[1].at, x.use.at);
+    }
 }
 
 test "componentSlots and checkSlots: slots by their renders; unknown, twice, arguments and roots (JF7)" {

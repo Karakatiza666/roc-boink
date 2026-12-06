@@ -355,12 +355,13 @@ test "label context (LC1): a relative write and read label in a switch branch, a
     try tt.expectEqualSlices(u32, &.{}, writeBy(0, 0));
 }
 
-/// `scope("box w", base("/w", <div on click k>{/box.k} {/w.k} {switch} {await: <p/>} {derive}</div>))`:
-/// a component's use (AW14 D2). The scope (its reads) is `box w`, the write base `w`.
+/// `scope("box w", base("k:/w.k", <div on click k>{/box.k} {/w.k} {switch} {await: <p/>} {derive}</div>))`:
+/// a component's use (AW14 D2) with one bindable prop `k` (CB1). The scope (its reads) is `box w`,
+/// the write base `w.k`: the relative name `k` of the children is the bind's place.
 fn baseOps() [12]TOp {
     return .{
         .{ .code = compile.KEYED, .a = .{ .s = "\x01box w" } },
-        .{ .code = compile.KEYED, .a = .{ .s = "\x02/w" } },
+        .{ .code = compile.KEYED, .a = .{ .s = "\x02k:/w.k" } },
         el("div", 5),
         on("click k"),
         el("p", 1),
@@ -394,13 +395,13 @@ test "write base (AW14 D2): a handler's relative write label in a switch branch,
     try tt.expectEqualSlices(u32, &ks, writeBy(child, 0));
 }
 
-/// `scope("box w", base("/w", <div on click k><i on other /other/> {switch} {await: <p/>}</div>))`:
+/// `scope("box w", base("k:/w.k", <div on click k><i on other /other/> {switch} {await: <p/>}</div>))`:
 /// a component's use with a switch and an await whose children hold a hole that names
 /// nothing. Handler 0 writes `w.k`, handler 1 `/other` (a path outside the scope).
 fn baseEmptyOps() [9]TOp {
     return .{
         .{ .code = compile.KEYED, .a = .{ .s = "\x01box w" } },
-        .{ .code = compile.KEYED, .a = .{ .s = "\x02/w" } },
+        .{ .code = compile.KEYED, .a = .{ .s = "\x02k:/w.k" } },
         el("div", 3),
         on("click k"),
         el("i", 0),
@@ -426,7 +427,7 @@ test "write base (LC1b): a switch branch and a settled await part under a write 
 }
 
 /// A component's use in its parent's op list (AW14b, EM1): the parent's label table
-/// `title mid`, `<main on click /title>{title} scope("mid", base("/mid", ...))</main>`, and
+/// `title mid`, `<main on click /title>{title} scope("mid", base("n:/mid.n", ...))</main>`, and
 /// in the base the component's ops `<p on click n>{n}</p>`, whose hole is the mask `1` (bit
 /// 0). `own`: the component's own label table `n` is its first op, as boink writes it;
 /// else it has none (the peer's mutant M2f of AW14b step 3).
@@ -437,7 +438,7 @@ fn compOps(comptime own: bool) [if (own) 10 else 9]TOp {
         on("click /title"),
         hole("1", F_N),
         .{ .code = compile.KEYED, .n = compile.LABEL_SCOPE, .a = .{ .s = "mid" } },
-        .{ .code = compile.KEYED, .a = .{ .s = "\x02/mid" } },
+        .{ .code = compile.KEYED, .a = .{ .s = "\x02n:/mid.n" } },
     };
     const table = [_]TOp{.{ .code = compile.KEYED, .n = compile.LABEL_TABLE, .a = .{ .s = "n" } }};
     const comp = [_]TOp{ el("p", 1), on("click n"), hole("1", F_K) };
@@ -459,7 +460,7 @@ test "label table (EM1): a component's masks with no table of their own read all
     var ops = compOps(false);
     const report = mountChecked(&ops);
     // Its {n} reruns on any write: the parent's `/title` and the component's `n` (`/mid.n`).
-    // Read against the parent's table, bit 0 would be `title` under the base, `/mid.title`,
+    // Read against the parent's table, bit 0 would be `title` under the base, `/mid.n.title`,
     // which neither handler writes: {n} would stay stale.
     try tt.expectEqualSlices(u32, &.{ F_N, F_K }, writeBy(0, 0));
     try tt.expectEqualSlices(u32, &.{F_K}, writeBy(0, 1));

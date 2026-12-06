@@ -232,7 +232,7 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
 }
 
 /// Each use of a sibling component (`Tag.boink` in the template's directory) checked
-/// against its `Props` (scope.zig `checkUses`): a missing prop is an error (the build
+/// against its `Props` and `Binds` (scope.zig `checkUses`): a missing prop is an error (the build
 /// stops, roc would report it at the generated code), an unknown one a warning. Then the
 /// focus calls' literal ids (scope.zig `checkFocus`), which read the components too.
 fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, path: []const u8, src: []const u8, d: *diagm.Diag) !void {
@@ -250,8 +250,8 @@ fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, path: []const u8, src: []cons
         } else {
             const p = try std.fmt.allocPrint(ctx.a, "{s}/{s}.boink", .{ dir, u.name });
             const csrc = Io.Dir.cwd().readFileAlloc(ctx.io, p, ctx.a, .limited(16 << 20)) catch continue;
-            const props = try scopem.componentProps(ctx.a, csrc) orelse continue;
-            try comps.append(ctx.a, .{ .name = u.name, .props = props });
+            const decl = try scopem.componentDecl(ctx.a, csrc) orelse continue;
+            try comps.append(ctx.a, .{ .name = u.name, .props = decl.props, .binds = decl.binds });
         }
     }
     for (try scopem.checkUses(ctx.a, sc, src, file.nodes, comps.items)) |x| switch (x.severity) {

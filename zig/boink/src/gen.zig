@@ -842,9 +842,9 @@ const CnFrame = struct { top: u32, arg: ?u32 };
 /// A slot argument (C4): content `c` (`boink_cn.a<c>`), parameter `pos` (`.p<pos>`), its name.
 const SlotArg = struct { c: u32, pos: u32, name: []const u8 };
 
-/// What a use reads (C4c): its state place and the bindings of its props. The arguments of
+/// What a use reads (C4c): the places of its binds (CB1) and the bindings of its props. The arguments of
 /// its slots are made from these alone.
-const UseReads = struct { state: ?Place = null, props: []const []const Gen.Bound = &.{} };
+const UseReads = struct { binds: []const Place = &.{}, props: []const []const Gen.Bound = &.{} };
 const n_tables = 6;
 
 const Arm = struct {
@@ -868,6 +868,9 @@ const Arm = struct {
     /// (`boink_texts_p{part}`), whose function takes the values of the part and of the
     /// parts around it. null: the module's tables.
     part: ?u32 = null,
+    /// A component's act: the mask of its write modes, the `modes` of the bindable props it
+    /// writes (`Gen.bindModes`); null: none.
+    modes: ?[]const u8 = null,
 };
 
 /// An `{#await}` block (docs/BOINK_TASK_WRITES.md 4.1, step AW3).
@@ -1285,7 +1288,6 @@ pub const Gen = struct {
     // The op list (5.10): spec lists, switch branch tables, components and plain views in it.
     spec_lists: std.ArrayList([]const []const u8) = .empty,
     branch_tables: std.ArrayList(BranchT) = .empty,
-    comp_ops: std.ArrayList([]const u8) = .empty,
     raw_ops: std.ArrayList([]const u8) = .empty,
     op_cx: bool = false, // the op list uses the Ctx maker
     op_settle: bool = false, // the op list has an await (op 17): the ops take the settle
@@ -1476,7 +1478,7 @@ pub const Gen = struct {
         g.markCn();
         if (!g.component) return "boink_cn, ";
         g.markScope();
-        return "boink_sc, boink_cn, ";
+        return "boink_step, boink_props, boink_cn, ";
     }
     /// The same for the item accessor. The item of an each over a slot argument comes from
     /// `boink_cn` alone (`argRead`), so its accessor takes no scope (C7).
@@ -1505,26 +1507,29 @@ pub const Gen = struct {
         g.uses_ev[k] = false;
     }
 
-    /// `scope, ` before the arguments of an accessor in a component.
+    /// `step, props, ` before the arguments of an accessor in a component: an item reads its
+    /// list through a bindable prop or a prop, and its env index above the use's step.
     fn sargs(g: *Gen) []const u8 {
         if (!g.component) return "";
         g.markScope();
-        return "boink_sc, ";
+        g.markProps();
+        return "boink_step, boink_props, ";
     }
 
-    /// The part the template reads: the model, or `(scope.get)(m, env, d)` in a component.
-    fn rootGet(g: *Gen, mv: []const u8) ![]const u8 {
-        if (!g.component) return mv;
-        g.markScope();
+    /// The read of field `f`: `m.f`, or in a component, where each field is a bindable prop
+    /// (CB1), its `get`: `(props.f.get)(m, env, d)`.
+    fn fieldGet(g: *Gen, mv: []const u8, f: []const u8) ![]const u8 {
+        if (!g.component) return g.print("{s}.{s}", .{ mv, f });
+        g.markProps();
         g.markEnv();
-        return g.print("(boink_sc.get)({s}, boink_env, boink_d)", .{mv});
+        return g.print("(boink_props.{s}.get)({s}, boink_env, boink_d)", .{ f, mv });
     }
 
     fn envIdx(g: *Gen, depth: u32) ![]const u8 {
         g.markEnv();
         if (g.component) {
             g.markScope();
-            return if (depth == 0) "boink_env.get(boink_d + boink_sc.step) ?? 0" else g.print("boink_env.get(boink_d + boink_sc.step + {d}) ?? 0", .{depth});
+            return if (depth == 0) "boink_env.get(boink_d + boink_step) ?? 0" else g.print("boink_env.get(boink_d + boink_step + {d}) ?? 0", .{depth});
         }
         return if (depth == 0) "boink_env.get(boink_d) ?? 0" else g.print("boink_env.get(boink_d + {d}) ?? 0", .{depth});
     }
@@ -1538,17 +1543,31 @@ pub const Gen = struct {
 
     fn tRef(g: *Gen, i: u32) ![]const u8 {
         if (g.texts.items[i].part) |p| return g.print("|boink_m, boink_env, boink_d| boink_texts_p{d}({d}, {s}{s}, boink_m, boink_env, boink_d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
-        return if (g.component) g.print("boink_t(boink_sc, boink_props, {s}{d})", .{ g.cnArg(), i }) else g.print("boink_t({s}{d})", .{ g.cnArg(), i });
+        return if (g.component) g.print("boink_t(boink_step, boink_props, {s}{d})", .{ g.cnArg(), i }) else g.print("boink_t({s}{d})", .{ g.cnArg(), i });
     }
     fn kRef(g: *Gen, i: u32) ![]const u8 {
         if (g.keys.items[i].part) |p| return g.print("|boink_m, boink_env, boink_d| boink_keys_p{d}({d}, {s}{s}, boink_m, boink_env, boink_d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
-        return if (g.component) g.print("boink_k(boink_sc, boink_props, {s}{d})", .{ g.cnArg(), i }) else g.print("boink_k({s}{d})", .{ g.cnArg(), i });
+        return if (g.component) g.print("boink_k(boink_step, boink_props, {s}{d})", .{ g.cnArg(), i }) else g.print("boink_k({s}{d})", .{ g.cnArg(), i });
     }
 
     /// `scope, props, ` before the part values in a component (AW6.3): the part's tables, view,
     /// task and start take them, as the component's own functions do.
     fn partSp(g: *const Gen) []const u8 {
-        return if (g.component) "boink_sc, boink_props, " else "";
+        return if (g.component) "boink_step, boink_props, " else "";
+    }
+
+    /// `step, props, ` at the head of an accessor of a component with body `body`, each `_`
+    /// when the body does not read it (an item of a part value reads no prop).
+    fn compHead(g: *Gen, body: []const u8) ![]const u8 {
+        if (!g.component) return "";
+        return g.print("{s}boink_step, {s}boink_props, ", .{ if (usesWord(body, "boink_step")) "" else "_", if (usesWord(body, "boink_props")) "" else "_" });
+    }
+
+    /// `compHead`, then `boink_cn, ` for an accessor of an each in content for a dynamic slot
+    /// or over a slot argument (`ecn`, C4).
+    fn accHead(g: *Gen, body: []const u8, ecn: bool) ![]const u8 {
+        if (!ecn) return g.compHead(body);
+        return g.print("{s}boink_cn, ", .{try g.compHead(body)});
     }
 
     /// The number of arms of `table` in the module's own tables (not in an await part).
@@ -1690,29 +1709,34 @@ pub const Gen = struct {
     /// set: a place in an argument comes here too (`placeBits`, `watchRead`).
     fn argBits(g: *Gen, k: u32) E!u64 {
         const use = g.arg_uses.items[g.args.items[k].c];
-        var m: u64 = if (use.state) |p| try g.placeBits(p) else 0;
+        var m: u64 = 0;
+        for (use.binds) |p| m |= try g.placeBits(p);
         for (use.props) |bs| m |= try g.boundBits(bs);
         return m;
     }
 
     fn argWatch(g: *Gen, k: u32, pos: u32) E!void {
         const use = g.arg_uses.items[g.args.items[k].c];
-        if (use.state) |p| try g.watchRead(p, pos);
+        for (use.binds) |p| try g.watchRead(p, pos);
         for (use.props) |bs| try g.watchBound(bs, pos);
     }
 
-    /// The reads of the use `el`, for its content (`analyse`). A `state` that is not a
+    /// The reads of the use `el`, for its content (`analyse`). A bind that is not a
     /// place gives its error after the content, in `analyseComponent`.
     fn useReads(g: *Gen, el: *const parse.Element) E!UseReads {
         var use: UseReads = .{};
         var props: std.ArrayList([]const Bound) = .empty;
+        var binds: std.ArrayList(Place) = .empty;
         for (el.attrs) |at| {
-            if (g.attrKind(at) != .plain or at.value != .expr) continue;
+            if (at.value != .expr) continue;
             const e = at.value.expr;
-            if (std.mem.eql(u8, at.name.text(g.src), "state")) {
-                if (try g.asPath(g.src, e.toks)) |pp| use.state = try g.place(pp.root, pp.path);
-            } else try props.append(g.a, try g.bindings(&.{g.exprCode(e)}, null));
+            switch (g.attrKind(at)) {
+                .bind => if (try g.asPath(g.src, e.toks)) |pp| if (try g.place(pp.root, pp.path)) |pl| try binds.append(g.a, pl),
+                .plain => try props.append(g.a, try g.bindings(&.{g.exprCode(e)}, null)),
+                else => {},
+            }
         }
+        use.binds = binds.items;
         use.props = props.items;
         return use;
     }
@@ -1729,9 +1753,10 @@ pub const Gen = struct {
     fn readPlace(g: *Gen, p: Place, mv: []const u8) ![]const u8 {
         var o: std.ArrayList(u8) = .empty;
         switch (p.root) {
-            .field => |fname| try o.print(g.a, "{s}.{s}", .{ try g.rootGet(mv), fname }),
+            .field => |fname| try o.appendSlice(g.a, try g.fieldGet(mv, fname)),
             .item => |k| try o.appendSlice(g.a, try g.itemCall(k, mv)),
-            .model => try o.appendSlice(g.a, try g.rootGet(mv)),
+            // `model` is refused in a component (`noteName`).
+            .model => try o.appendSlice(g.a, mv),
             .part => |k| try o.print(g.a, "boink_v{d}", .{k}),
             .payload => |k| {
                 const pi = &g.pays.items[k];
@@ -2557,8 +2582,11 @@ pub const Gen = struct {
     fn noteName(g: *Gen, name: []const u8, pos: u32, scope_len: usize, each_from: usize) E!void {
         const b = g.resolveIn(name, scope_len) orelse return;
         switch (b) {
-            .model => if (g.each_stack.items.len > each_from)
-                return g.fail(pos, "MODEL IN AN ITEM", "`model` in an `{{#each}}` item reads everything: name the fields it uses.", .{}),
+            .model => {
+                if (g.component) return g.noModel(pos);
+                if (g.each_stack.items.len > each_from)
+                    return g.fail(pos, "MODEL IN AN ITEM", "`model` in an `{{#each}}` item reads everything: name the fields it uses.", .{});
+            },
             .field => |fname| for (g.each_stack.items[@min(each_from, g.each_stack.items.len)..]) |id| {
                 const info = &g.eaches.items[id];
                 if (info.src.root == .field and std.mem.eql(u8, info.src.root.field, fname)) continue;
@@ -2581,6 +2609,14 @@ pub const Gen = struct {
         }
     }
 
+    /// `model` in a component (CB1): a component has no model, only its bindable props.
+    fn noModel(g: *Gen, pos: u32) E {
+        if (g.fields.len == 0) return g.fail(pos, "COMPONENT", "`model` in a component: a component has no model, and this one declares no bindable props (`Binds : {{ ... }}`).", .{});
+        var names: std.ArrayList([]const u8) = .empty;
+        for (g.fields) |fl| try names.append(g.a, try g.print("`{s}`", .{fl.name}));
+        return g.fail(pos, "COMPONENT", "`model` in a component: a component has no model. Read and write its bindable props by name ({s}).", .{try joinAnd(g.a, names.items)});
+    }
+
     fn noteBody(g: *Gen, body: *const Body, pos: u32) E!void {
         for (body.leaves) |lf| switch (lf.kind) {
             .write => |w| {
@@ -2589,7 +2625,10 @@ pub const Gen = struct {
                 try g.noteName(w.target.root, w.target.pos, g.scope.items.len, 0);
                 try g.watchWrite(try g.place(w.target.root, w.target.path), w.target.pos);
             },
-            .model => if (g.each_stack.items.len > 0) return g.fail(lf.pos, "MODEL IN AN ITEM", "`model = ...` in an `{{#each}}` item: write a field or the item.", .{}),
+            .model => {
+                if (g.component) return g.noModel(lf.pos);
+                if (g.each_stack.items.len > 0) return g.fail(lf.pos, "MODEL IN AN ITEM", "`model = ...` in an `{{#each}}` item: write a field or the item.", .{});
+            },
             .drop => |t| {
                 try g.payWrite(t.root, t.pos);
                 try g.partWrite(try g.place(t.root, &.{}), t.pos, "`drop`");
@@ -2876,7 +2915,7 @@ pub const Gen = struct {
                             if (g.attrKind(at.*) == .bind) {
                                 const be = at.value.expr;
                                 if (try g.asPath(g.src, be.toks)) |pp| try g.payWrite(pp.root, be.span.start);
-                                if (try g.asPath(g.src, be.toks)) |pp| try g.partWrite(try g.place(pp.root, pp.path), be.span.start, try g.print("`{s}`", .{at.name.text(g.src)}));
+                                try g.partWrite(try g.bindPlace(at), be.span.start, try g.print("`{s}`", .{at.name.text(g.src)}));
                                 try g.note(g.exprCode(be), be.span.start);
                             }
                             const before = g.scope.items.len;
@@ -3554,16 +3593,32 @@ pub const Gen = struct {
         return scopem.isComponentTag(tag);
     }
 
-    fn componentState(g: *Gen, el: *const parse.Element) E!?Place {
-        for (el.attrs) |at| if (g.attrKind(at) == .plain and std.mem.eql(u8, at.name.text(g.src), "state")) {
-            const e = switch (at.value) {
-                .expr => |e| e,
-                else => return g.fail(at.name.start, "COMPONENT", "`state={{path}}` takes a path in braces.", .{}),
-            };
-            const pp = try g.asPath(g.src, e.toks) orelse return g.fail(e.span.start, "COMPONENT", "`state` takes a path: the part of the model the component reads and writes.", .{});
-            return try g.place(pp.root, pp.path) orelse return g.fail(e.span.start, "COMPONENT", "`{s}` is not a model field or an item.", .{pp.root});
-        };
-        return null;
+    /// A `bind:x={path}` of a component use (CB1): the bindable prop `x`, its place, the attribute.
+    const CompBind = struct { name: []const u8, place: Place, at: *const parse.Attr };
+
+    /// The `bind:` attributes of the component use `el`, each with its place (`bindPlace`).
+    fn componentBinds(g: *Gen, el: *const parse.Element) E![]const CompBind {
+        var out: std.ArrayList(CompBind) = .empty;
+        for (el.attrs) |*at| if (g.attrKind(at.*) == .bind) try out.append(g.a, .{ .name = at.arg.text(g.src), .place = try g.bindPlace(at), .at = at });
+        return out.items;
+    }
+
+    /// The places of the binds of a use (C4c: the read set of its slot arguments).
+    fn placesOf(g: *Gen, binds: []const CompBind) E![]const Place {
+        const out = try g.a.alloc(Place, binds.len);
+        for (binds, out) |b, *o| o.* = b.place;
+        return out;
+    }
+
+    /// The place that `bind:x={path}` reads and writes, on a primitive or a component: a model
+    /// field or an item, with fields after it. Error BIND at the path: not a path, or not a place.
+    fn bindPlace(g: *Gen, at: *const parse.Attr) E!Place {
+        const e = at.value.expr;
+        const bad = "`{s}` takes a path: a model field or an item, with fields after it (`row.c`).";
+        const pp = try g.asPath(g.src, e.toks) orelse return g.fail(e.span.start, "BIND", bad, .{at.name.text(g.src)});
+        const pl = try g.place(pp.root, pp.path) orelse return g.fail(e.span.start, "BIND", bad, .{at.name.text(g.src)});
+        if (pl.root == .model) return g.fail(e.span.start, "BIND", bad, .{at.name.text(g.src)});
+        return pl;
     }
 
     fn analyseComponent(g: *Gen, el: *const parse.Element) E!void {
@@ -3588,90 +3643,115 @@ pub const Gen = struct {
                 g.exitContent(cs);
             };
         }
-        for (el.attrs) |at| {
-            if (g.attrKind(at) != .plain) return g.fail(at.name.start, "COMPONENT", "`{s}` on a component: a component takes `state={{path}}` and props (`name=\"text\"`, `name={{expr}}`).", .{at.name.text(g.src)});
-            const name = at.name.text(g.src);
-            if (std.mem.eql(u8, name, "state")) {
-                const e = switch (at.value) {
-                    .expr => |e| e,
-                    else => return g.fail(at.name.start, "COMPONENT", "`state={{path}}` takes a path in braces.", .{}),
-                };
-                const pp = try g.asPath(g.src, e.toks) orelse return g.fail(e.span.start, "COMPONENT", "`state` takes a path.", .{});
-                try g.noteName(pp.root, e.span.start, g.scope.items.len, 0);
-                // EL1: its holes read the place, and its handlers write it.
-                if (try g.place(pp.root, pp.path)) |sp| try g.watchRead(sp, e.span.start);
-            } else switch (at.value) {
+        for (el.attrs) |*at| switch (g.attrKind(at.*)) {
+            .plain => switch (at.value) {
                 .expr => |e| try g.note(g.exprCode(e), e.span.start),
                 .mixed => return g.fail(at.name.start, "COMPONENT", "A prop is `name=\"text\"` or `name={{expr}}`.", .{}),
                 else => {},
-            }
-        }
-        if (try g.componentState(el)) |pl| try g.partWrite(pl, el.open, "A component's `state=`");
+            },
+            .bind => {
+                const what = at.name.text(g.src);
+                if (at.mods.len > 0 or at.value != .expr) return g.fail(at.name.start, "COMPONENT", "`{s}` on a component takes a path in braces: `bind:{s}={{path}}`.", .{ what, at.arg.text(g.src) });
+                const e = at.value.expr;
+                const pl = try g.bindPlace(at);
+                const pp = (try g.asPath(g.src, e.toks)).?;
+                try g.noteName(pp.root, e.span.start, g.scope.items.len, 0);
+                // EL1: its holes read the place, and its handlers write it.
+                try g.watchRead(pl, e.span.start);
+                try g.partWrite(pl, e.span.start, try g.print("`{s}`", .{what}));
+            },
+            else => return g.fail(at.name.start, "COMPONENT", "`{s}` on a component: a component takes `bind:name={{path}}` and props (`name=\"text\"`, `name={{expr}}`).", .{at.name.text(g.src)}),
+        };
     }
 
-    /// `Child.view(boink_scope_N, { label: boink_prop_N_label })` and the helpers it needs.
+    /// The field of the root model or the bindable prop at the root of place `p` (through the
+    /// lists of its items), or null: a part value.
+    fn rootField(g: *const Gen, p: Place) ?[]const u8 {
+        return switch (p.root) {
+            .field => |f| f,
+            .item => |k| g.rootField(g.eaches.items[k].src),
+            .payload => |k| if (g.pays.items[k].place) |pl| g.rootField(pl) else null,
+            .model, .part, .arg => null,
+        };
+    }
+
     /// A use with content: nodes between its tags other than white space (JF7).
     fn hasContent(src: []const u8, el: *const parse.Element) bool {
         for (el.kids) |k| if (!(k == .text and isWs(k.text.text(src)))) return true;
         return false;
     }
 
+    /// `Child.view(step, { x: boink_bind_N_x, label: boink_prop_N_label })` and the helpers it
+    /// needs (CB1): a `Scope` record `{ get, over, modes }` for each `bind:x={p}`, a function for
+    /// each value prop; `step` is the env entries above the use.
     fn lowerComponent(g: *Gen, el: *const parse.Element) E!VNode {
         const tag = el.tag.text(g.src);
         if (!inList(g.comp_tags.items, tag)) try g.comp_tags.append(g.a, tag);
         const n = g.comp_counter;
         g.comp_counter += 1;
         try g.addImport(try g.print("import {s}", .{tag}));
-        const loc = try g.locStr(el.open);
-        const p = try g.componentState(el);
-        // The scope: get, over, step, modes. The modes are those a handler of
-        // this template could have at the use site (5.6): in an item, only the
-        // `up` bit (an item write is mode 0 or 1); at the root, no quiet bit (only a
-        // `select`'s, mode 3, since W7) when the state holds a list an each shows or a key reads.
+        const binds = try g.componentBinds(el);
         const depth: u32 = @intCast(g.each_stack.items.len);
-        var modes: u8 = 7;
-        if (depth > 0) {
-            modes = 1;
-        } else if (p) |pl| switch (pl.root) {
-            .field => |fname| if (inList(g.source_fields.items, fname) or inList(g.key_fields.items, fname)) {
-                modes = 5;
-            },
-            .model, .payload => modes = 5,
-            .item, .part, .arg => modes = 1,
-        };
-        var t: Buf = .{};
-        const fn_head = if (g.component) "|boink_sc| " else "";
-        try t.f(g.a, "boink_scope_{d} = {s}{{ get: ", .{ n, fn_head });
-        g.table = .helper;
-        if (p) |pl| {
-            g.resetHelper();
-            const body = try g.readPlace(pl, "boink_m");
-            const envs = g.envParams(@backingInt(Table.helper));
-            try t.f(g.a, "|boink_m, {s}| {s}, over: ", .{ envs, body });
-            g.resetHelper();
-            const wbody = try g.overPlace("boink_m", pl);
-            const envs2 = g.envParams(@backingInt(Table.helper));
-            try t.f(g.a, "|boink_m, {s}, boink_f| {s}", .{ envs2, wbody });
-        } else {
-            try t.s(g.a, "|_, _, _| {}, over: |boink_m, _, _, _| boink_m");
-        }
-        // The literal of an app has its type (C8): with no handler, nothing but a component's
-        // mask (`boink_sc.modes.bitwise_and(5)`) uses it, and that does not give it one.
-        const step = if (g.component) (if (depth == 0) "boink_sc.step" else try g.print("boink_sc.step + {d}", .{depth})) else try g.print("{d}", .{depth});
-        const modes_s = if (g.component) (if (modes == 7) "boink_sc.modes" else try g.print("boink_sc.modes.bitwise_and({d})", .{modes})) else try g.print("{d}.U8", .{modes});
-        try t.f(g.a, ", step: {s}, modes: {s} }}", .{ step, modes_s });
-        try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> state", .{ loc, tag }), .text = t });
-        // Props: one function for each.
+        const step = if (g.component) (if (depth == 0) "boink_step" else try g.print("boink_step + {d}", .{depth})) else try g.print("{d}", .{depth});
+        // A helper of a component takes `step, props` (BG2: `_step` or `_props` when its
+        // value does not read it).
+        const args = if (g.component) "(boink_step, boink_props)" else "";
+        // The call maps to the tag: roc reports a type error of a use (a bind whose place has
+        // another type than the bindable prop, a prop of the wrong type) at the call, so it
+        // shows at `<Child` in the .boink.
         var ccall: Buf = .{};
-        try ccall.f(g.a, "{s}.view(boink_scope_{d}{s}, {{", .{ tag, n, if (g.component) "(boink_sc)" else "" });
-        // Its labels (W3): its place (its handlers write only through `state`), the lists
-        // around it, and what its props read (its holes may show them).
-        var reads: u64 = (if (p) |pl| try g.placeBits(pl) else 0) | (try g.enclosingBits(&.{}));
+        try ccall.runs.append(g.a, .{ .at = 0, .src = el.tag.start, .len = @intCast(tag.len) });
+        try ccall.f(g.a, "{s}.view({s}, {{", .{ tag, step });
+        // Its labels (W3): the places of its binds (its handlers write only through them),
+        // the lists around it, and what its props read (its holes may show them).
+        var reads: u64 = try g.enclosingBits(&.{});
         var first = true;
+        for (binds) |b| {
+            // The modes a handler of the component could have at the use site (5.6): in an
+            // item, only the `up` bit (an item write is mode 0 or 1); at the root, no quiet bit
+            // (only a `select`'s, mode 3, since W7) when the place holds a list an each shows
+            // or a key reads. In a component, also those of the bind its place is in.
+            var modes: u8 = 7;
+            if (depth > 0) {
+                modes = 1;
+            } else switch (b.place.root) {
+                .field => |fname| if (inList(g.source_fields.items, fname) or inList(g.key_fields.items, fname)) {
+                    modes = 5;
+                },
+                .model, .payload => modes = 5,
+                .item, .part, .arg => modes = 1,
+            }
+            var t: Buf = .{};
+            g.table = .helper;
+            g.resetHelper();
+            const body = try g.readPlace(b.place, "boink_m");
+            const envs = g.envParams(@backingInt(Table.helper));
+            try t.f(g.a, "{{ get: |boink_m, {s}| {s}, over: ", .{ envs, body });
+            g.resetHelper();
+            const wbody = try g.overPlace("boink_m", b.place);
+            const envs2 = g.envParams(@backingInt(Table.helper));
+            try t.f(g.a, "|boink_m, {s}, boink_f| {s}, modes: ", .{ envs2, wbody });
+            const outer = if (g.component) g.rootField(b.place) else null;
+            if (outer) |f| {
+                if (modes == 7) try t.f(g.a, "boink_props.{s}.modes", .{f}) else try t.f(g.a, "boink_props.{s}.modes.bitwise_and({d})", .{ f, modes });
+            } else try t.f(g.a, "{d}", .{modes});
+            try t.s(g.a, " }");
+            var bt: Buf = .{};
+            try bt.f(g.a, "boink_bind_{d}_{s} = ", .{ n, b.name });
+            if (g.component) try bt.f(g.a, "|{s}boink_step, {s}boink_props| ", .{ if (usesWord(t.text.items, "boink_step")) "" else "_", if (usesWord(t.text.items, "boink_props")) "" else "_" });
+            try bt.buf(g.a, t);
+            try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> bind:{s}", .{ try g.locStr(b.at.name.start), tag, b.name }), .text = bt });
+            // The field maps to the bind's name (as `staticCall`'s argument).
+            try ccall.s(g.a, if (first) " " else ", ");
+            try ccall.runs.append(g.a, .{ .at = @intCast(ccall.text.items.len), .src = b.at.arg.start, .len = b.at.arg.end - b.at.arg.start });
+            try ccall.f(g.a, "{s}: boink_bind_{d}_{s}{s}", .{ b.name, n, b.name, args });
+            first = false;
+            reads |= try g.placeBits(b.place);
+        }
         var prop_bs: std.ArrayList([]const Bound) = .empty;
         for (el.attrs) |at| {
+            if (g.attrKind(at) != .plain) continue;
             const name = at.name.text(g.src);
-            if (std.mem.eql(u8, name, "state")) continue;
             var pv: Buf = .{};
             switch (at.value) {
                 .none => try pv.s(g.a, "|_, _, _| Bool.True"),
@@ -3694,36 +3774,37 @@ pub const Gen = struct {
                 },
                 .mixed => unreachable,
             }
-            // BG2: in a component, `_scope` or `_props` when the prop's value does not read it
-            // (a prop passed on reads only `props`; a constant reads neither).
             var pt: Buf = .{};
             try pt.f(g.a, "boink_prop_{d}_{s} = ", .{ n, name });
             const is_expr = at.value == .expr;
-            if (g.component) try pt.f(g.a, "|{s}boink_sc, {s}boink_props| ", .{ if (is_expr and usesWord(pv.text.items, "boink_sc")) "" else "_", if (is_expr and usesWord(pv.text.items, "boink_props")) "" else "_" });
+            if (g.component) try pt.f(g.a, "|{s}boink_step, {s}boink_props| ", .{ if (is_expr and usesWord(pv.text.items, "boink_step")) "" else "_", if (is_expr and usesWord(pv.text.items, "boink_props")) "" else "_" });
             try pt.buf(g.a, pv);
             try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> {s}", .{ try g.locStr(at.name.start), tag, name }), .text = pt });
-            try ccall.f(g.a, "{s} {s}: boink_prop_{d}_{s}{s}", .{ if (first) "" else ",", name, n, name, if (g.component) "(boink_sc, boink_props)" else "" });
+            try ccall.f(g.a, "{s} {s}: boink_prop_{d}_{s}{s}", .{ if (first) "" else ",", name, n, name, args });
             first = false;
         }
         try ccall.s(g.a, if (first) "})" else " })");
         // The op list: the same arguments, then the Ctx maker, the stubs and the settle of the
         // template's `ops` (AW6.3a: every component's `ops` takes it).
         var ops: Buf = .{};
+        try ops.runs.append(g.a, .{ .at = 0, .src = el.tag.start, .len = @intCast(tag.len) });
         try ops.f(g.a, "{s}.ops{s}", .{ tag, ccall.text.items[tag.len + ".view".len ..] });
         ops.text.items.len -= 1;
-        const give = try g.lowerContent(el, tag, .{ .state = p, .props = prop_bs.items });
+        const give = try g.lowerContent(el, tag, .{ .binds = try g.placesOf(binds), .props = prop_bs.items });
         if (give == null) try ops.s(g.a, ", boink_cx, boink_st, boink_settle!)") else ccall.text.items.len -= 1;
-        const cdeps: u64 = if (g.component or p == null) ALL_FIELDS else reads;
+        const cdeps: u64 = if (g.component or binds.len == 0) ALL_FIELDS else reads;
         try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps });
-        // The write base of the use (AW14 D2): a KEYED with the base mark around the view
-        // (an op 7 with `n` 0 before op 100 in the op list).
+        // The write base of the use (AW14 D2, named CB1): a KEYED with the base mark around
+        // the view (an op 7 with `n` 0 before op 100 in the op list).
         // A use with content in a component (C3): the base has the module's name, so it keeps
-        // a frame that the content's slot mark finds (`\u(2)paths\u(0)Owner`; no paths for
-        // a use of the whole state: the base around it).
-        const wbase = if (give != null and g.component) try g.print("{s}\\u(0){s}", .{ (try g.compBase(p)) orelse "", g.opts.module }) else try g.compBase(p);
+        // a frame that the content's slot mark finds (`\u(2)names\u(0)Owner`; no names for
+        // a use with no bind: the base around it).
+        const wbase = if (give != null and g.component) try g.print("{s}\\u(0){s}", .{ (try g.compBase(binds)) orelse "", g.opts.module }) else try g.compBase(binds);
         if (wbase) |wb| if (give == null) {
             var w: Buf = .{};
-            try w.f(g.a, "Keyed(\"\\u(2){s}\", {s})", .{ wb, ccall.text.items });
+            try w.f(g.a, "Keyed(\"\\u(2){s}\", ", .{wb});
+            try w.buf(g.a, ccall);
+            try w.s(g.a, ")");
             ccall = w;
         };
         return .{ .comp = .{ .view = ccall, .ops = ops, .labels = try g.labelsOf(cdeps), .base = wbase, .give = give } };
@@ -3751,10 +3832,10 @@ pub const Gen = struct {
             try pv.buf(g.a, try g.asExpr(blk));
             const cn = g.uses_cn[kt];
             var pt: Buf = .{};
-            try pt.f(g.a, "boink_arg_{d}_{d} = |{s}boink_sc, {s}boink_props{s}| ", .{ site, k, if (usesWord(pv.text.items, "boink_sc")) "" else "_", if (usesWord(pv.text.items, "boink_props")) "" else "_", if (cn) ", boink_cn" else "" });
+            try pt.f(g.a, "boink_arg_{d}_{d} = |{s}boink_step, {s}boink_props{s}| ", .{ site, k, if (usesWord(pv.text.items, "boink_step")) "" else "_", if (usesWord(pv.text.items, "boink_props")) "" else "_", if (cn) ", boink_cn" else "" });
             try pt.buf(g.a, pv);
             try g.helpers.append(g.a, .{ .comment = try g.print("# {s} slot argument {d}", .{ try g.locStr(pos), k }), .text = pt });
-            try refs.append(g.a, try g.print("boink_arg_{d}_{d}(boink_sc, boink_props{s})", .{ site, k, if (cn) ", boink_cn" else "" }));
+            try refs.append(g.a, try g.print("boink_arg_{d}_{d}(boink_step, boink_props{s})", .{ site, k, if (cn) ", boink_cn" else "" }));
         }
         const top: ?u32 = if (g.cn_stack.items.len > 0) g.cn_stack.items[g.cn_stack.items.len - 1].top else null;
         try g.slot_sites.append(g.a, .{ .idx = idx, .args = refs.items, .depth = @intCast(g.each_stack.items.len), .cn_top = top });
@@ -3768,7 +3849,7 @@ pub const Gen = struct {
         try b.appendSlice(g.a, "{");
         for (st.args, 0..) |r, k| try b.print(g.a, "{s} p{d}: {s}", .{ if (k == 0) "" else ",", k, r });
         try b.appendSlice(g.a, if (st.args.len > 0) " }, " else "}, ");
-        if (st.cn_top) |t| try b.print(g.a, "boink_cn.k + {d}", .{st.depth - t}) else try b.print(g.a, "boink_sc.step + {d}", .{st.depth});
+        if (st.cn_top) |t| try b.print(g.a, "boink_cn.k + {d}", .{st.depth - t}) else try b.print(g.a, "boink_step + {d}", .{st.depth});
         return b.items;
     }
 
@@ -3780,7 +3861,7 @@ pub const Gen = struct {
         try b.appendSlice(g.a, "{");
         for (st.args, 0..) |r, k| try b.print(g.a, "{s} p{d}: {s}", .{ if (k == 0) "" else ",", k, try std.mem.replaceOwned(u8, g.a, r, ", boink_cn)", try g.print(", {s})", .{cn})) });
         try b.appendSlice(g.a, if (st.args.len > 0) " }, " else "}, ");
-        if (st.cn_top) |t| try b.print(g.a, "{s}.k + {d}", .{ cn, st.depth - t }) else try b.print(g.a, "boink_sc.step + {d}", .{st.depth});
+        if (st.cn_top) |t| try b.print(g.a, "{s}.k + {d}", .{ cn, st.depth - t }) else try b.print(g.a, "boink_step + {d}", .{st.depth});
         return b.items;
     }
 
@@ -4719,8 +4800,8 @@ pub const Gen = struct {
             var line: Buf = .{};
             try line.f(g.a, "{s} = ", .{b.name});
             switch (b.kind) {
-                .field => |fname| try line.f(g.a, "{s}.{s}", .{ try g.rootGet(mv), fname }),
-                .model => try line.s(g.a, try g.rootGet(mv)),
+                .field => |fname| try line.s(g.a, try g.fieldGet(mv, fname)),
+                .model => try line.s(g.a, mv),
                 .item => |id| try line.s(g.a, try g.itemCall(id, mv)),
                 .index => |id| try line.s(g.a, try g.eachIdx(id)),
                 .selected => |id| {
@@ -4905,7 +4986,7 @@ pub const Gen = struct {
         }.lt);
         const json = g.opts.explain == .json;
         var o: std.ArrayList(u8) = .empty;
-        if (json) try o.appendSlice(g.a, "[\n") else if (g.component) try o.print(g.a, "{s}: a component: its holes read the paths of its state under the write base of each use (AW14b), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its state under the same base (AW14).\n", .{g.opts.file});
+        if (json) try o.appendSlice(g.a, "[\n") else if (g.component) try o.print(g.a, "{s}: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).\n", .{g.opts.file});
         for (rows.items, 0..) |r, k| {
             const lc = diagm.lineCol(g.src, r.pos);
             const labels = try g.labelsOf(r.deps);
@@ -4970,13 +5051,13 @@ pub const Gen = struct {
     /// Why a set is all.
     fn allWhy(g: *Gen, kind: []const u8) []const u8 {
         if (g.component) {
-            // AW14b: a hole names the paths of its state; one that reads all reads the use's scope.
-            if (std.mem.eql(u8, kind, "hole")) return "in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place";
+            // AW14b: a hole names the paths of its binds; one that reads all reads the use's scope.
+            if (std.mem.eql(u8, kind, "hole")) return "in a component: it reads a prop or an index; it reads the label scope of the use's place";
             if (std.mem.eql(u8, kind, "keys")) return "in a component: the keys read the label scope of the use's place";
             return "in a component; its place gives its labels where it is used";
         }
         if (std.mem.eql(u8, kind, "handler")) return "it writes `model`, or a place boink cannot follow";
-        if (std.mem.eql(u8, kind, "scope")) return "no place (`state`, `at`), or a prop that reads `model`";
+        if (std.mem.eql(u8, kind, "scope")) return "no place (no `bind:`, `at`), or a prop that reads `model`";
         return "it reads all of `model`, a prop, or a value boink cannot follow";
     }
 
@@ -5143,9 +5224,10 @@ pub const Gen = struct {
     /// view lowering and on the op list. The env index changes only with the list's
     /// structure, and the keyed reconcile keeps the item behind it; a write that changes a
     /// field overlaps its path.
-    /// In a component (AW14b) the paths of its state are relative (`n`, `tags`: `g.fields`
-    /// are its Model); the engine joins them to the use's write base (rule R). A prop,
-    /// `model` alone and an index read are all: the use's scope (`boundBits`).
+    /// In a component (AW14b) the paths of its bindable props are relative (`n`, `tags`:
+    /// `g.fields` are its `Binds`, CB1); the engine joins each to the place of its bind in
+    /// the use's write base (rule R). A prop and an index read are all: the use's scope
+    /// (`boundBits`).
     fn readSet(g: *Gen, bs: []const Bound) E!u64 {
         return g.boundBits(bs);
     }
@@ -5154,7 +5236,7 @@ pub const Gen = struct {
     fn writeSet(g: *Gen, leaves: []const Leaf) E!u64 {
         var w: Written = .{};
         try g.written(leaves, &w);
-        if (w.all) return if (g.component) g.stateBits() else ALL_FIELDS;
+        if (w.all) return if (g.component) g.bindBits() else ALL_FIELDS;
         var m: u64 = 0;
         for (w.places.items) |p| m |= if (try g.itemLabel(p)) |l| try g.pathBit(l) else try g.placeBits(p);
         if (w.select) {
@@ -5164,24 +5246,28 @@ pub const Gen = struct {
         return m;
     }
 
-    /// The bits of every field of a component's Model: a write of the whole state (AW14 D2).
-    /// A stateless component (`Model : {}`) has no field: ALL_FIELDS, so `compEvent` gives
-    /// null and its handler's event stays unlabelled (it writes the place, as before AW14).
-    fn stateBits(g: *Gen) E!u64 {
+    /// The bits of every bindable prop of a component (CB1): a write it cannot follow writes
+    /// them all. A component with no `Binds` has none: ALL_FIELDS, so `compEvent` gives null
+    /// and its handler's event stays unlabelled.
+    fn bindBits(g: *Gen) E!u64 {
         var m: u64 = 0;
         for (g.fields) |fl| m |= try g.fieldBit(fl.name);
         return if (m == 0) ALL_FIELDS else m;
     }
 
-    /// The write base of a use with state place `p` (AW14 D2), or null (none: its handlers'
-    /// relative labels join to the place scope, wider): `/rows[].c` (an exact item label),
-    /// `/rows.c`; in a component a path relative to its own base (`sub`), which the engine
-    /// joins to the base around it; none for the whole model or state.
-    fn compBase(g: *Gen, p: ?Place) E!?[]const u8 {
-        const pl = p orelse return null;
-        if (pl.root == .model and pl.path.len == 0) return null;
-        const path = (try g.itemLabel(pl)) orelse (try g.placePath(pl)) orelse return null;
-        return if (g.component) path else try g.print("/{s}", .{path});
+    /// The write base of a use (AW14 D2), named (CB1): a token `name:path` for each bind,
+    /// with the path of its place, `/rows[].c` (an exact item label) or `/rows.c`; in a
+    /// component a path relative to its own base (`x:tally.count`), which the engine joins
+    /// to the base around it. null: no bind, or a place with no path (its handlers' relative
+    /// labels then join to the label scope, wider).
+    fn compBase(g: *Gen, binds: []const CompBind) E!?[]const u8 {
+        if (binds.len == 0) return null;
+        var o: std.ArrayList(u8) = .empty;
+        for (binds, 0..) |b, k| {
+            const path = (try g.itemLabel(b.place)) orelse (try g.placePath(b.place)) orelse return null;
+            try o.print(g.a, "{s}{s}:{s}{s}", .{ if (k == 0) "" else " ", b.name, if (g.component) "" else "/", path });
+        }
+        return o.items;
     }
 
     /// The item label of a write through an item binding (W6, docs/BOINK_WRITES.md
@@ -5288,15 +5374,15 @@ pub const Gen = struct {
         return o;
     }
 
-    /// `{ ..m, f: rhs }`, or through the scope in a component.
+    /// `{ ..m, f: rhs }`, or in a component the `over` of the bindable prop `f`.
     fn rootSet(g: *Gen, mv: []const u8, field: []const u8, rhs: Buf) !Buf {
         var o: Buf = .{};
         if (g.component) {
-            g.markScope();
+            g.markProps();
             g.markEnv();
-            try o.f(g.a, "(boink_sc.over)({s}, boink_env, boink_d, |boink_s| {{ ..boink_s, {s}: ", .{ mv, field });
+            try o.f(g.a, "(boink_props.{s}.over)({s}, boink_env, boink_d, |_| ", .{ field, mv });
             try o.buf(g.a, rhs);
-            try o.s(g.a, " })");
+            try o.s(g.a, ")");
         } else {
             try o.f(g.a, "{{ ..{s}, {s}: ", .{ mv, field });
             try o.buf(g.a, rhs);
@@ -5305,15 +5391,18 @@ pub const Gen = struct {
         return o;
     }
 
-    /// `boink_over_f(m, fun)` (`boink_over_f(scope, m, env, d, fun)` in a component).
+    /// `boink_over_f(m, fun)`; in a component the `over` of the bindable prop `f`:
+    /// `(props.f.over)(m, env, d, fun)`.
     fn overField(g: *Gen, mv: []const u8, field: []const u8, fun: Buf) !Buf {
-        if (!inList(g.over_fields.items, field)) try g.over_fields.append(g.a, field);
         var o: Buf = .{};
         if (g.component) {
-            g.markScope();
+            g.markProps();
             g.markEnv();
-            try o.f(g.a, "boink_over_{s}(boink_sc, {s}, boink_env, boink_d, ", .{ field, mv });
-        } else try o.f(g.a, "boink_over_{s}({s}, ", .{ field, mv });
+            try o.f(g.a, "(boink_props.{s}.over)({s}, boink_env, boink_d, ", .{ field, mv });
+        } else {
+            if (!inList(g.over_fields.items, field)) try g.over_fields.append(g.a, field);
+            try o.f(g.a, "boink_over_{s}({s}, ", .{ field, mv });
+        }
         try o.buf(g.a, fun);
         try o.s(g.a, ")");
         return o;
@@ -5323,16 +5412,8 @@ pub const Gen = struct {
     /// reads the old value by the root's own name (`todos = todos.append(x)`).
     fn writePlace(g: *Gen, mv: []const u8, p: Place, rhs: Buf, rhs_uses_root: bool) E!Buf {
         switch (p.root) {
-            .model => {
-                if (!g.component) return rhs;
-                g.markScope();
-                g.markEnv();
-                var o: Buf = .{};
-                try o.f(g.a, "(boink_sc.over)({s}, boink_env, boink_d, |_| ", .{mv});
-                try o.buf(g.a, rhs);
-                try o.s(g.a, ")");
-                return o;
-            },
+            // `model = ...` is refused in a component (`noteBody`).
+            .model => return rhs,
             // A part value is read-only: the analysis reports a write to it (AW6.4, `partWrite`).
             .part, .arg => unreachable,
             // Through the updater, at the place of the match value; a stale case writes nothing.
@@ -5402,8 +5483,8 @@ pub const Gen = struct {
     fn inplaceRead(g: *Gen, name: []const u8, k: BindKind) E![]const u8 {
         const mv = mvar;
         switch (k) {
-            .field => |fname| return g.print("{s}.{s}", .{ try g.rootGet(mv), fname }),
-            .model => return g.rootGet(mv),
+            .field => |fname| return g.fieldGet(mv, fname),
+            .model => return mv,
             .item => |id| return g.itemCall(id, mv),
             .index => |id| return g.print("({s})", .{try g.eachIdx(id)}),
             .selected => |id| {
@@ -6444,6 +6525,7 @@ pub const Gen = struct {
             return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .writers = ats.tokens, .prevent = prevent, .stop = stop };
         }
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
+        if (mode != 0) g.acts.items[idx].modes = try g.bindModes(deps);
         if (arms != null) {
             g.acts.items[idx].mask = true;
             g.acts.items[idx].pair = g.act_guard;
@@ -6721,6 +6803,32 @@ pub const Gen = struct {
         }
     }
 
+    /// The mask of the write modes of a component's handler with write set `deps` (CB1): the
+    /// `modes` of each bindable prop it writes, ANDed (`boink_props.a.modes`,
+    /// `boink_props.a.modes.bitwise_and(boink_props.b.modes)`); a write of all: every one.
+    /// null: it writes none, or not in a component (no mask).
+    fn bindModes(g: *Gen, deps: u64) E!?[]const u8 {
+        if (!g.component or deps == 0) return null;
+        var o: std.ArrayList(u8) = .empty;
+        for (g.fields) |fl| if (g.writesBind(deps, fl.name)) {
+            if (o.items.len == 0) try o.print(g.a, "boink_props.{s}.modes", .{fl.name}) else try o.print(g.a, ".bitwise_and(boink_props.{s}.modes)", .{fl.name});
+        };
+        return if (o.items.len == 0) null else o.items;
+    }
+
+    /// Write set `deps` has a path of the bindable prop `name` (the path's first segment is
+    /// the name), or a bit past the label table (all).
+    fn writesBind(g: *const Gen, deps: u64, name: []const u8) bool {
+        var x = deps;
+        while (x != 0) : (x &= x - 1) {
+            const k = @ctz(x);
+            if (k >= g.paths.items.len) return true;
+            const q = g.paths.items[k];
+            if (std.mem.eql(u8, q[0 .. std.mem.indexOfAny(u8, q, ".[#") orelse q.len], name)) return true;
+        }
+        return false;
+    }
+
     /// `boink_on("click", 0, 5)`: the attribute of a handler in the view.
     fn hrefText(g: *Gen, h: HRef) ![]const u8 {
         return g.hrefEvent(h, h.event);
@@ -6730,9 +6838,11 @@ pub const Gen = struct {
         const mode = h.mode | @as(u8, if (h.drop_self) 8 else 0) | @as(u8, if (h.window) 16 else 0);
         // The handler modifiers (JF4): mode bits 32 (prevent) and 64 (stop).
         const flags = @as(u8, if (h.prevent) 32 else 0) | @as(u8, if (h.stop) 64 else 0);
-        // In a component (AW6.3) the mode is masked by `scope.modes`, as in `boink_on`. The
-        // modifiers are not write modes: they go past the mask.
-        const masked = if (!g.component) try g.print("{d}", .{mode | flags}) else if (flags == 0) try g.print("U8.bitwise_and({d}, boink_sc.modes)", .{mode}) else try g.print("U8.bitwise_or(U8.bitwise_and({d}, boink_sc.modes), {d})", .{ mode, flags });
+        // In a component (AW6.3) the mode is masked by the `modes` of the bindable props the
+        // handler writes (CB1, `bindModes`); mode 0 needs no mask. The modifiers are not write
+        // modes: they go past the mask.
+        const bm = if (mode == 0) null else try g.bindModes(h.deps);
+        const masked = if (bm) |m| (if (flags == 0) try g.print("U8.bitwise_and({d}, {s})", .{ mode, m }) else try g.print("U8.bitwise_or(U8.bitwise_and({d}, {s}), {d})", .{ mode, m, flags })) else try g.print("{d}", .{mode | flags});
         // A handler in an await part: its table takes the part values (AW3).
         const part = if (h.with) g.acts_with.items[h.idx].part else g.acts.items[h.idx].part;
         if (part) |p| {
@@ -6742,11 +6852,7 @@ pub const Gen = struct {
         }
         const cn = g.cnArg();
         if (h.with) return g.print("boink_on_with({s}\"{s}\", {d}, {d})", .{ cn, event, mode | flags, h.idx });
-        if (g.component) {
-            if (flags == 0) return g.print("boink_on(boink_sc, boink_props, {s}\"{s}\", {d}, {d})", .{ cn, event, mode, h.idx });
-            // `boink_on` masks the whole mode: with a modifier, its `On` in place.
-            return g.print("On(\"{s}\", {s}, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts({d}, boink_sc, boink_props, {s}boink_m, boink_env, boink_d, boink_ev)))", .{ event, masked, h.idx, cn });
-        }
+        if (g.component) return g.print("boink_on(boink_step, boink_props, {s}\"{s}\", {s}, {d})", .{ cn, event, masked, h.idx });
         return g.print("boink_on({s}\"{s}\", {d}, {d})", .{ cn, event, mode | flags, h.idx });
     }
 
@@ -6775,10 +6881,10 @@ pub const Gen = struct {
     }
 
     /// The event of a component's handler `h` with its write labels (AW14 D2): the paths of
-    /// its Model it writes, relative and constant (`click n k`); the engine joins them to the
-    /// use's write base, in a branch or an await part too (LC1). null: none (it writes all
-    /// or nothing, or has writer tokens, or is in a stateless component: `stateBits`), so
-    /// it writes the place, as before. A component's `h.arms` is always "" (`armTokens`
+    /// its bindable props it writes, relative and constant (`click n k`); the engine joins
+    /// each to the place of its bind in the use's write base (CB1), in a branch or an await
+    /// part too (LC1). null: none (it writes all or nothing, or has writer tokens, or the
+    /// component has no `Binds`: `bindBits`), so it writes the label scope of the use. A component's `h.arms` is always "" (`armTokens`
     /// gives none in a component), and the engine takes the write set of an event with
     /// labels from the labels, not from the op's `b`: the spec's `.on` arm passes "" then.
     fn compEvent(g: *Gen, h: HRef) !?[]const u8 {
@@ -7490,7 +7596,7 @@ pub const Gen = struct {
                 break :blk try g.print("boink_d + boink_cn.k + {d}", .{info.depth - t});
             } else if (g.component) blk: {
                 g.markScope();
-                break :blk try g.print("boink_d + boink_sc.step + {d}", .{info.depth});
+                break :blk try g.print("boink_d + boink_step + {d}", .{info.depth});
             } else if (info.depth == 0) "boink_d" else try g.print("boink_d + {d}", .{info.depth});
             try kr.f(g.a, "boink_range({s}, boink_env, {s}).map(|{s}| ", .{ list, at, info.item_name });
             try kr.buf(g.a, try g.wrapped("boink_str", kc));
@@ -8076,7 +8182,7 @@ pub const Gen = struct {
     /// call over the values of the parts around it.
     fn awaitStart(g: *Gen, id: u32) E![]const u8 {
         const aw = g.awaits.items[id];
-        if (aw.outer == null) return if (g.component) g.print("boink_await_{d}(boink_sc, boink_props)", .{id}) else g.print("boink_await_{d}", .{id});
+        if (aw.outer == null) return if (g.component) g.print("boink_await_{d}(boink_step, boink_props)", .{id}) else g.print("boink_await_{d}", .{id});
         return g.startCall(id);
     }
 
@@ -8086,7 +8192,7 @@ pub const Gen = struct {
         const aw = g.awaits.items[id];
         // In a component (AW6.3) the task and the parts take `scope, props` first.
         const vs = try g.partArgs(try g.partChain(aw.outer));
-        const outer = if (g.component) try g.print("boink_sc, boink_props{s}{s}", .{ if (vs.len > 0) ", " else "", vs }) else vs;
+        const outer = if (g.component) try g.print("boink_step, boink_props{s}{s}", .{ if (vs.len > 0) ", " else "", vs }) else vs;
         const task = if (outer.len == 0) try g.print("boink_task_{d}", .{id}) else try g.print("|boink_m, boink_env, boink_d| boink_task_{d}({s}, boink_m, boink_env, boink_d)", .{ id, outer });
         var parts: [2][]const u8 = undefined;
         for ([_]?u32{ aw.then_, aw.catch_ }, 0..) |op, k| parts[k] = if (op) |p|
@@ -8281,9 +8387,9 @@ pub const Gen = struct {
                     return if (usesWord(t, w)) "" else "_";
                 }
             }.f;
-            // In a component (AW6.3) the task reads the component's state and props through
-            // `scope` and `props`.
-            const sp = if (g.component) try g.print("{s}boink_sc, {s}boink_props, ", .{ un(bt, "boink_sc"), un(bt, "boink_props") }) else "";
+            // In a component (AW6.3) the task reads the component's binds and props through
+            // `props`, and its items above `step`.
+            const sp = if (g.component) try g.print("{s}boink_step, {s}boink_props, ", .{ un(bt, "boink_step"), un(bt, "boink_props") }) else "";
             const head = try g.print("boink_task_{d} = |{s}{s}{s}{s}boink_m, {s}boink_env, {s}boink_d|", .{ id, sp, vs, if (vs.len > 0) ", " else "", un(bt, "boink_m"), un(bt, "boink_env"), un(bt, "boink_d") });
             if (aw.task_lines.len == 0) {
                 var b: Buf = .{};
@@ -8301,7 +8407,7 @@ pub const Gen = struct {
             if (aw.outer == null) {
                 try o.ln(a, 0, "");
                 // In a component, a function of `scope, props`: each use has its own start.
-                try o.ln(a, 0, try g.print("boink_await_{d} = {s}{s}", .{ id, if (g.component) "|boink_sc, boink_props| " else "", try g.startCall(@intCast(id)) }));
+                try o.ln(a, 0, try g.print("boink_await_{d} = {s}{s}", .{ id, if (g.component) "|boink_step, boink_props| " else "", try g.startCall(@intCast(id)) }));
             }
         }
         const Tbl = struct { list: []const Arm, name: []const u8, extra: []const u8, what: []const u8 };
@@ -8331,7 +8437,7 @@ pub const Gen = struct {
                 if (n == 0) continue;
                 var ps: std.ArrayList(u8) = .empty;
                 try ps.appendSlice(a, "boink_i, ");
-                if (g.component) for ([_][]const u8{ "boink_sc", "boink_props" }) |w| try ps.print(a, "{s}{s}, ", .{ if (usesWord(text.items, w)) "" else "_", w });
+                if (g.component) for ([_][]const u8{ "boink_step", "boink_props" }) |w| try ps.print(a, "{s}{s}, ", .{ if (usesWord(text.items, w)) "" else "_", w });
                 try ps.appendSlice(a, try g.partParams(chain, text.items));
                 var names = std.mem.splitScalar(u8, "boink_m boink_env boink_d", ' ');
                 while (names.next()) |w| try ps.print(a, ", {s}{s}", .{ if (usesWord(text.items, w)) "" else "_", w });
@@ -8371,7 +8477,7 @@ pub const Gen = struct {
                 try tb.s(a, ")");
             }
             var pp: std.ArrayList(u8) = .empty;
-            if (C) for ([_][]const u8{ "boink_sc", "boink_props" }) |w| try pp.print(a, "{s}{s}, ", .{ if (usesWord(tb.text.items, w)) "" else "_", w });
+            if (C) for ([_][]const u8{ "boink_step", "boink_props" }) |w| try pp.print(a, "{s}{s}, ", .{ if (usesWord(tb.text.items, w)) "" else "_", w });
             try pp.appendSlice(a, try g.partParams(chain, tb.text.items));
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("boink_part_{d} = |{s}|", .{ p, pp.items }));
@@ -8392,23 +8498,27 @@ pub const Gen = struct {
         // C4: `boink_cn` after the props, in a module with content for a dynamic slot.
         const cn: []const u8 = if (!g.cn) "" else if (g.uses_cn[k]) "boink_cn, " else "_boink_cn, ";
         if (!g.component) return g.print("boink_i, {s}boink_m, {s}", .{ cn, env });
-        return g.print("boink_i, {s}, {s}, {s}boink_m, {s}", .{ if (g.uses_scope[k]) "boink_sc" else "_boink_sc", if (g.uses_props[k]) "boink_props" else "_boink_props", cn, env });
+        return g.print("boink_i, {s}, {s}, {s}boink_m, {s}", .{ if (g.uses_scope[k]) "boink_step" else "_boink_step", if (g.uses_props[k]) "boink_props" else "_boink_props", cn, env });
     }
 
     /// The annotation of table `name` of a component, with parameters `ps`, when it reads
-    /// the scope (F4): only the scope has a type, that of the state it reads and writes.
-    /// Without it Roc gives a number literal of a write the type `Dec` (`n = n + 1`, `n = 0`),
-    /// and `roc check` fails at the use, where the state has its type.
+    /// its props (F4, CB1): the props record, each bindable prop a `Scope` of its field's type
+    /// in `Binds`, each value prop `_`. Without it Roc gives a number literal of a write the
+    /// type `Dec` (`n = n + 1`, `n = 0`), and `roc check` fails at the use, where the place
+    /// has its type.
     fn scopeSig(g: *Gen, name: []const u8, ps: []const u8) !?[]const u8 {
-        if (!g.component) return null;
+        if (!g.component or g.fields.len == 0) return null;
         var o: std.ArrayList(u8) = .empty;
         var read = false;
         var it = std.mem.splitSequence(u8, ps, ", ");
         while (it.next()) |p| {
             if (o.items.len > 0) try o.appendSlice(g.a, ", ");
-            if (std.mem.eql(u8, p, "boink_sc")) {
+            if (std.mem.eql(u8, p, "boink_props")) {
                 read = true;
-                try o.print(g.a, "{{ get : _, _, _ -> {s}, over : _, _, _, ({s} -> {s}) -> _, step : _, modes : _ }}", .{ g.model, g.model, g.model });
+                try o.appendSlice(g.a, "{ ");
+                for (g.fields, 0..) |fl, i| try o.print(g.a, "{s}{s} : {{ get : _, _, _ -> {s}, over : _, _, _, ({s} -> {s}) -> _, modes : _ }}", .{ if (i == 0) "" else ", ", fl.name, fl.ty, fl.ty, fl.ty });
+                for (g.props) |pr| try o.print(g.a, ", {s} : _", .{pr.name});
+                try o.appendSlice(g.a, " }");
             } else try o.append(g.a, '_');
         }
         if (!read) return null;
@@ -8440,7 +8550,7 @@ pub const Gen = struct {
         if (part == null and g.parts.items.len > 0) {
             const env: []const u8 = if (usesWord(text.items, "boink_env")) "boink_env, boink_d" else if (usesWord(text.items, "boink_d")) "_boink_env, boink_d" else "_boink_env, _boink_d";
             // In a component (AW6.3) `scope` and `props` too: the part arms mark them.
-            if (g.component) for ([_][]const u8{ "boink_sc", "boink_props" }) |w| {
+            if (g.component) for ([_][]const u8{ "boink_step", "boink_props" }) |w| {
                 const want = try g.print("{s}{s}, ", .{ if (usesWord(text.items, w)) "" else "_", w });
                 for ([_][]const u8{ try g.print("_{s}, ", .{w}), try g.print("{s}, ", .{w}) }) |have| if (std.mem.indexOf(u8, ps, try g.print(", {s}", .{have}))) |at| {
                     ps = try g.print("{s}, {s}{s}", .{ ps[0..at], want, ps[at + 2 + have.len ..] });
@@ -8583,7 +8693,7 @@ pub const Gen = struct {
             try o.ln(a, 0, "");
         }
         if (g.component) {
-            try o.ln(a, 1, "## The component on a part of a root model: `scope` reads and writes the part (`get`, `over`), `step` is the env entries above it, `modes` masks the write modes; `props` holds a function for each prop.");
+            try o.ln(a, 1, "## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.");
         } else try o.ln(a, 1, try g.print("view : View({s})", .{g.model}));
         try o.ln(a, 1, "view = boink_view");
         if (!g.viewLowering()) {
@@ -8680,9 +8790,8 @@ pub const Gen = struct {
             // In content for a dynamic slot (C4) the accessors take `boink_cn`; an annotation
             // leaves its type to Roc (`_`).
             const ecn = g.eachCn(@intCast(id));
-            const sa = if (ecn) (if (g.component) "boink_sc, boink_cn, " else "boink_cn, ") else if (g.component) "boink_sc, " else "";
+            const sa = if (ecn) (if (g.component) "boink_step, boink_props, boink_cn, " else "boink_cn, ") else if (g.component) "boink_step, boink_props, " else "";
             // The item accessor of an each over a slot argument takes no scope (`itemSa`).
-            const isa = if (g.placeArg(info.src)) "boink_cn, " else sa;
             const loc = try g.locStr(info.node.open);
             const crash_ = try g.print("crash \"boink: stale each index ({s})\"", .{loc});
             const idx = try g.eachIdx(@intCast(id));
@@ -8692,25 +8801,29 @@ pub const Gen = struct {
             if (info.used_item) if (g.eachPart(@intCast(id))) |p| {
                 // An each over a part value (AW6.4): the item is read from the value by its env index.
                 // `List.get`, not the method: the value's type is known only where the part is used.
-                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_v{d}, boink_env, boink_d| List.get({s}, {s}) ?? {s}", .{ id, isa, p, try g.listExpr(@intCast(id), "boink_m"), idx, crash_ }));
+                const body = try g.print("List.get({s}, {s}) ?? {s}", .{ try g.listExpr(@intCast(id), "boink_m"), idx, crash_ });
+                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_v{d}, boink_env, boink_d| {s}", .{ id, if (g.placeArg(info.src)) "boink_cn, " else try g.accHead(body, ecn), p, body }));
                 sep = true;
             } else {
                 if (info.item_type != null and !g.component and !ecn) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
-                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_m, boink_env, boink_d| {s}.get({s}) ?? {s}", .{ id, isa, try g.listExpr(@intCast(id), "boink_m"), idx, crash_ }));
+                const body = try g.print("{s}.get({s}) ?? {s}", .{ try g.listExpr(@intCast(id), "boink_m"), idx, crash_ });
+                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_m, boink_env, boink_d| {s}", .{ id, if (g.placeArg(info.src)) "boink_cn, " else try g.accHead(body, ecn), body }));
                 sep = true;
             };
             if (info.used_over) {
                 if (sep) try o.ln(a, 0, "");
                 if (info.item_type != null and !g.component and !ecn) try o.ln(a, 0, try g.print("boink_over_{d} : {s}, List(U64), U64, ({s} -> {s}) -> {s}", .{ id, g.model, info.item_type.?, info.item_type.?, g.model }));
                 const upd = try g.print(".update({s}, boink_f) ?? {s}", .{ idx, crash_ });
-                try o.ln(a, 0, try g.print("boink_over_{d} = |{s}boink_m, boink_env, boink_d, boink_f| {s}", .{ id, sa, try g.listWrite(info, upd) }));
+                const body = try g.listWrite(info, upd);
+                try o.ln(a, 0, try g.print("boink_over_{d} = |{s}boink_m, boink_env, boink_d, boink_f| {s}", .{ id, try g.accHead(body, ecn), body }));
                 sep = true;
             }
             if (info.used_drop) {
                 if (sep) try o.ln(a, 0, "");
                 if (!g.component and !ecn) try o.ln(a, 0, try g.print("boink_drop_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
                 const upd = try g.print(".drop_at({s})", .{idx});
-                try o.ln(a, 0, try g.print("boink_drop_{d} = |{s}boink_m, boink_env, boink_d| {s}", .{ id, sa, try g.listWrite(info, upd) }));
+                const body = try g.listWrite(info, upd);
+                try o.ln(a, 0, try g.print("boink_drop_{d} = |{s}boink_m, boink_env, boink_d| {s}", .{ id, try g.accHead(body, ecn), body }));
                 sep = true;
             }
             if (info.used_sel or info.used_select) {
@@ -8761,12 +8874,8 @@ pub const Gen = struct {
             try o.ln(a, 0, "# ---- root field writes that read the old value ----");
             for (g.over_fields.items, 0..) |fname, i| {
                 if (i > 0) try o.ln(a, 0, "");
-                if (g.component) {
-                    try o.ln(a, 0, try g.print("boink_over_{s} = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| {{ ..boink_s, {s}: boink_f(boink_s.{s}) }})", .{ fname, fname, fname }));
-                } else {
-                    if (g.fieldType(fname)) |t| try o.ln(a, 0, try g.print("boink_over_{s} : {s}, ({s} -> {s}) -> {s}", .{ fname, g.model, t, t, g.model }));
-                    try o.ln(a, 0, try g.print("boink_over_{s} = |boink_m, boink_f| {{ ..boink_m, {s}: boink_f(boink_m.{s}) }}", .{ fname, fname, fname }));
-                }
+                if (g.fieldType(fname)) |t| try o.ln(a, 0, try g.print("boink_over_{s} : {s}, ({s} -> {s}) -> {s}", .{ fname, g.model, t, t, g.model }));
+                try o.ln(a, 0, try g.print("boink_over_{s} = |boink_m, boink_f| {{ ..boink_m, {s}: boink_f(boink_m.{s}) }}", .{ fname, fname, fname }));
             }
         }
 
@@ -8839,15 +8948,15 @@ pub const Gen = struct {
         const cnp: []const u8 = if (g.cn) "boink_cn, " else "";
         if (g.component) {
             if (mainArms(g.texts.items) > 0) {
-                try o.ln(a, 0, try g.print("boink_t = |boink_sc, boink_props, {s}boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_sc, boink_props, {s}boink_m, boink_env, boink_d)", .{ cnp, cnp }));
+                try o.ln(a, 0, try g.print("boink_t = |boink_step, boink_props, {s}boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_step, boink_props, {s}boink_m, boink_env, boink_d)", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.keys.items) > 0) {
-                try o.ln(a, 0, try g.print("boink_k = |boink_sc, boink_props, {s}boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_sc, boink_props, {s}boink_m, boink_env, boink_d)", .{ cnp, cnp }));
+                try o.ln(a, 0, try g.print("boink_k = |boink_step, boink_props, {s}boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_step, boink_props, {s}boink_m, boink_env, boink_d)", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.acts.items) > 0) {
-                try o.ln(a, 0, try g.print("boink_on = |boink_sc, boink_props, {s}boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_sc, boink_props, {s}boink_m, boink_env, boink_d, boink_ev)))", .{ cnp, cnp }));
+                try o.ln(a, 0, try g.print("boink_on = |boink_step, boink_props, {s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, {s}boink_m, boink_env, boink_d, boink_ev)))", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (g.used_scope) {
@@ -8856,7 +8965,7 @@ pub const Gen = struct {
                 try o.ln(a, 0, "boink_scope = |boink_l, boink_v| Keyed(\"\\u(1)${boink_l}\", boink_v)");
                 try o.ln(a, 0, "");
             }
-            try o.ln(a, 0, if (g.own_slots.len > 0) "boink_view = |boink_sc, boink_props, boink_sl|" else "boink_view = |boink_sc, boink_props|");
+            try o.ln(a, 0, if (g.own_slots.len > 0) "boink_view = |boink_step, boink_props, boink_sl|" else "boink_view = |boink_step, boink_props|");
         } else {
             if (mainArms(g.texts.items) > 0) {
                 try o.ln(a, 0, try g.print("boink_t : {s}U64 -> ({s}, List(U64), U64 -> Str)", .{ cs, g.model }));
@@ -9000,7 +9109,7 @@ pub const Gen = struct {
     /// and its slot record when it has slots (C3).
     fn foldArgs(g: *Gen, cn: []const u8) ![]const u8 {
         if (!g.component) return cn;
-        return g.print("boink_sc, boink_props, {s}{s}", .{ cn, if (g.own_slots.len > 0) "boink_sl, " else "" });
+        return g.print("boink_step, boink_props, {s}{s}", .{ cn, if (g.own_slots.len > 0) "boink_sl, " else "" });
     }
 
     /// The op 7 with `n` 2 that gives the label table (docs/BOINK_WRITES.md 3.1).
@@ -9263,18 +9372,18 @@ pub const Gen = struct {
         }
         if (fd.comps.items.len == 0) return;
         // BG4: `_` for a parameter no use reads.
-        var reads_sc = false;
+        var reads_step = false;
         var reads_props = false;
         var reads_sl = false;
         for (fd.comps.items) |c| {
-            reads_sc = reads_sc or usesWord(c, "boink_sc");
+            reads_step = reads_step or usesWord(c, "boink_step");
             reads_props = reads_props or usesWord(c, "boink_props");
             reads_sl = reads_sl or usesWord(c, "boink_sl");
         }
         var reads_cn = false;
         for (fd.comps.items) |c| reads_cn = reads_cn or usesWord(c, "boink_cn");
         const kc_cn: []const u8 = if (!g.cn) "" else if (reads_cn) "boink_cn, " else "_boink_cn, ";
-        const kc_sp = if (g.component) try g.print("{s}boink_sc, {s}boink_props, {s}", .{ if (reads_sc) "" else "_", if (reads_props) "" else "_", kc_cn }) else kc_cn;
+        const kc_sp = if (g.component) try g.print("{s}boink_step, {s}boink_props, {s}", .{ if (reads_step) "" else "_", if (reads_props) "" else "_", kc_cn }) else kc_cn;
         const kc_sl = if (!slotted) "" else if (reads_sl) "boink_sl, " else "_boink_sl, ";
         try o.ln(a, 0, "");
         try o.ln(a, 0, try g.print("{s} = |{s}{s}boink_n, boink_cx, boink_st, boink_settle!|", .{ kc, kc_sp, kc_sl }));
@@ -9302,7 +9411,7 @@ pub const Gen = struct {
             }
             const many = g.slot_sites.items.len > 1;
             var reads: []const u8 = sp;
-            for ([_][]const u8{ "boink_sc", "boink_props", "boink_cn" }) |w| if (!usesWord(body.items, w)) {
+            for ([_][]const u8{ "boink_step", "boink_props", "boink_cn" }) |w| if (!usesWord(body.items, w)) {
                 reads = try std.mem.replaceOwned(u8, a, reads, try g.print("{s}, ", .{w}), try g.print("_{s}, ", .{w}));
             };
             const fbs = blk: {
@@ -9398,6 +9507,13 @@ pub const Gen = struct {
         try o.ln(a, 0, b.items);
     }
 
+    /// Some handler of the component's op list has a mask of its write modes (`Arm.modes`).
+    fn compModes(g: *const Gen) bool {
+        if (!g.component) return false;
+        for (g.acts.items) |arm| if (arm.part == null and arm.modes != null) return true;
+        return false;
+    }
+
     fn emitOps(g: *Gen, o: *Out, root: VNode) !void {
         const a = g.a;
         _ = try g.specList(&.{root});
@@ -9405,7 +9521,7 @@ pub const Gen = struct {
         const M = g.model;
         // C4: `boink_cn` after the props, in a module with content for a dynamic slot; the
         // op list starts with the default `boink_cn0`.
-        const sp = if (C) (if (g.cn) "boink_sc, boink_props, boink_cn, " else "boink_sc, boink_props, ") else if (g.cn) "boink_cn, " else "";
+        const sp = if (C) (if (g.cn) "boink_step, boink_props, boink_cn, " else "boink_step, boink_props, ") else if (g.cn) "boink_cn, " else "";
         const cs: []const u8 = if (g.cn) "_, " else "";
         const cnp: []const u8 = if (g.cn) "boink_cn, " else "";
         const slotted = C and g.own_slots.len > 0;
@@ -9424,8 +9540,8 @@ pub const Gen = struct {
         // The label table (docs/BOINK_WRITES.md 3.1, W1): op 7 with `n` 2 around the
         // root of each template, naming the bits of its masks: the paths the module reads
         // and writes, at their depth since W3, in order of first use.
-        // A component's table names relative paths of its state (AW14b): the engine joins
-        // each to the use's write base (rule R). Without a table a mask is all; a component
+        // A component's table names relative paths of its bindable props (AW14b): the engine
+        // joins each to the place of its bind in the use's write base (rule R, CB1). Without a table a mask is all; a component
         // with no hole of the op list that names a path has none.
         const labelled = g.hasTable();
         if (labelled) {
@@ -9494,10 +9610,10 @@ pub const Gen = struct {
                 var reads_scope = false;
                 var reads_props = false;
                 for (g.comp_ops.items) |c| {
-                    reads_scope = reads_scope or usesWord(c, "boink_sc");
+                    reads_scope = reads_scope or usesWord(c, "boink_step");
                     reads_props = reads_props or usesWord(c, "boink_props");
                 }
-                comp_sp = try g.print("{s}boink_sc, {s}boink_props, {s}", .{ if (reads_scope) "" else "_", if (reads_props) "" else "_", comp_cn });
+                comp_sp = try g.print("{s}boink_step, {s}boink_props, {s}", .{ if (reads_scope) "" else "_", if (reads_props) "" else "_", comp_cn });
             } else comp_sp = comp_cn;
             // A component with slots (C3): a use's content can forward one, so it takes the record.
             var comp_sl: []const u8 = "";
@@ -9556,6 +9672,16 @@ pub const Gen = struct {
                 try o.ln(a, 0, try g.print("boink_ab = |{s}boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))", .{ sp, sp }));
             }
         }
+        // A component's write modes for each handler (CB1, `bindModes`).
+        if (g.compModes()) {
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, "# The mask of each handler's write modes: the `modes` of the bindable props it writes.");
+            try o.ln(a, 0, "boink_modes = |boink_props, boink_i|");
+            try o.ln(a, 1, "match boink_i {");
+            for (g.acts.items, 0..) |arm, k| if (arm.part == null) if (arm.modes) |m| try o.ln(a, 2, try g.print("{d} => {s}", .{ k, m }));
+            try o.ln(a, 2, "_ => 7");
+            try o.ln(a, 1, "}");
+        }
         // One op from its spec.
         const cx = if (any_with or g.acts_mask or g.branch_tables.items.len > 0 or g.op_settle) "boink_cx" else "_boink_cx";
         if (g.op_settle) {
@@ -9566,7 +9692,7 @@ pub const Gen = struct {
             try o.ln(a, 0, "# The start gets the model and the env of the call: a task binds the items it reads there.");
             try o.ln(a, 0, try g.print("boink_aw = |{s}boink_j, boink_cx, boink_settle!| {{", .{try std.mem.replaceOwned(u8, a, sp, "boink_cn, ", "_boink_cn, ")}));
             try o.ln(a, 1, "boink_s = match boink_j {");
-            for (g.awaits.items, 0..) |aw, id| if (aw.outer == null) try o.ln(a, 2, try g.print("{d} => boink_await_{d}{s}", .{ id, id, if (C) "(boink_sc, boink_props)" else "" }));
+            for (g.awaits.items, 0..) |aw, id| if (aw.outer == null) try o.ln(a, 2, try g.print("{d} => boink_await_{d}{s}", .{ id, id, if (C) "(boink_step, boink_props)" else "" }));
             try o.ln(a, 2, try g.print("_ => crash \"boink: no await ${{boink_j.to_str()}} in {s}\"", .{g.opts.file}));
             try o.ln(a, 1, "}");
             try o.ln(a, 1, "Box.box(");
@@ -9623,7 +9749,7 @@ pub const Gen = struct {
             const ab = try g.print("boink_ab({s}boink_o.i{s})", .{ if (g.acts_mask) cnp else sp, if (g.acts_mask) ", boink_cx" else "" });
             const wb = try g.print("Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block))))", .{cnp});
             const act = if (!any_with) ab else if (mainArms(g.acts.items) == 0) wb else try g.print("if (boink_o.j == 1) {s} else {s}", .{ wb, ab });
-            const code = if (C) "if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_sc.modes) else boink_code" else "boink_code";
+            const code = if (g.compModes()) "if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_modes(boink_props, boink_o.i)) else boink_code" else "boink_code";
             try o.ln(a, 2, try g.print("8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => {{ code: {s}, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: {s}, branch: boink_st.branch }}", .{ code, act }));
         }
         try o.ln(a, 2, "_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }");
@@ -9688,7 +9814,7 @@ pub const Gen = struct {
         if (C) {
             // A component's `ops` takes the settle of its parent's `ops` (AW6.3a, D1), `_` when
             // nothing in it settles.
-            try o.ln(a, 0, try g.print("boink_template = |boink_sc, boink_props, {s}boink_cx, boink_st, {s}| boink_list(boink_sc, boink_props, {s}{s}boink_spec_0, boink_cx, boink_st{s})", .{ sl_p, st, if (g.cn) "boink_cn0({}), " else "", sl_p, sx }));
+            try o.ln(a, 0, try g.print("boink_template = |boink_step, boink_props, {s}boink_cx, boink_st, {s}| boink_list(boink_step, boink_props, {s}{s}boink_spec_0, boink_cx, boink_st{s})", .{ sl_p, st, if (g.cn) "boink_cn0({}), " else "", sl_p, sx }));
         } else {
             try o.ln(a, 0, try g.print("boink_template : (U32 -> Ctx({s})), (U32, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
             if (has_raw) {
@@ -9701,23 +9827,25 @@ pub const Gen = struct {
 
     /// The model with the list of `info` changed by `op` (`.update(...)`).
     fn listWrite(g: *Gen, info: EachInfo, op: []const u8) ![]const u8 {
-        const sa = if (g.component) "boink_sc, " else "";
+        const sa = g.sargs();
         switch (info.src.root) {
             .field => |fname| {
-                // { ..m, f: { ..m.f, a: m.f.a<op> } }, through the scope in a component.
-                const base = if (g.component) "boink_s" else "boink_m";
-                var cur = try g.print("{s}.{s}", .{ base, fname });
+                // { ..m, f: { ..m.f, a: m.f.a<op> } }; in a component the `over` of the
+                // bindable prop `f`, on its value: |boink_s| { ..boink_s, a: boink_s.a<op> }.
+                var cur = if (g.component) "boink_s" else try g.print("boink_m.{s}", .{fname});
                 var pre: std.ArrayList(u8) = .empty;
                 var post: std.ArrayList(u8) = .empty;
-                try pre.print(g.a, "{{ ..{s}, {s}: ", .{ base, fname });
-                try post.appendSlice(g.a, " }");
+                if (!g.component) {
+                    try pre.print(g.a, "{{ ..boink_m, {s}: ", .{fname});
+                    try post.appendSlice(g.a, " }");
+                }
                 for (info.src.path) |p| {
                     try pre.print(g.a, "{{ ..{s}, {s}: ", .{ cur, p });
                     try post.appendSlice(g.a, " }");
                     cur = try g.print("{s}.{s}", .{ cur, p });
                 }
                 const body = try g.print("{s}{s}{s}{s}", .{ pre.items, cur, op, post.items });
-                if (g.component) return g.print("(boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| {s})", .{body});
+                if (g.component) return g.print("(boink_props.{s}.over)(boink_m, boink_env, boink_d, |boink_s| {s})", .{ fname, body });
                 return body;
             },
             .item => |j| {
@@ -9751,7 +9879,7 @@ fn hasIdent(text: []const u8, name: []const u8) bool {
     return false;
 }
 
-/// `boink_sc, boink_cn, ` as `_boink_sc, _boink_cn, `: each parameter unused.
+/// `boink_step, boink_cn, ` as `_boink_sc, _boink_cn, `: each parameter unused.
 fn underscored(a: Allocator, ps: []const u8) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
     var it = std.mem.splitSequence(u8, ps, ", ");
@@ -9923,13 +10051,14 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
             g.fields = (try parse.recordFields(a, al.body)) orelse return diag.report(file.scripts[pk].body.start, "MODEL", "`{s}` is not a record type.", .{g.model});
             break;
         }
-    } else return diag.report(file.scripts[pk].body.start, "NO MODEL", "`<script>` has no type alias `{s} : {{ ... }}`.", .{g.model});
+    } else if (!g.component) return diag.report(file.scripts[pk].body.start, "NO MODEL", "`<script>` has no type alias `{s} : {{ ... }}`.", .{g.model});
+    // A component's `Binds` (CB1) is optional: without it, no bindable prop.
     // A field is a local of the generated code (`count = boink_m.count`): it must not be one of its names.
     for (g.fields) |fl| if (g.isReserved(fl.name) or std.mem.startsWith(u8, fl.name, "boink_")) return diag.report(file.scripts[pk].body.start, "NAME CLASH", "The field `{s}` of `{s}` is a name of the generated code: rename the field.", .{ fl.name, g.model });
     if (g.component) for (pinfo.aliases) |al| if (std.mem.eql(u8, al.name, "Props")) {
         g.props = (try parse.recordFields(a, al.body)) orelse return diag.report(file.scripts[pk].body.start, "PROPS", "`Props` is not a record type.", .{});
         for (g.props) |p| if (g.isField(p.name)) return diag.report(file.scripts[pk].body.start, "NAME CLASH", "`{s}` is a field of `{s}` and of `Props`: rename one.", .{ p.name, g.model });
-        // A prop is a local of the generated code too (PM1: `model` read the state, not the prop).
+        // A prop is a local of the generated code too (PM1: `model` is a name of it).
         for (g.props) |p| {
             if (g.isReserved(p.name)) return diag.report(g.fieldPos(p.name), "NAME CLASH", "The prop `{s}` is a name of the generated code ({s}): rename the prop, for example `{s}_value`.", .{ p.name, Gen.reservedRole(p.name), p.name });
             if (std.mem.startsWith(u8, p.name, "boink_")) return diag.report(g.fieldPos(p.name), "NAME CLASH", "Names starting with `boink_` are for the generated code: rename the prop.", .{});
@@ -10339,16 +10468,18 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
             return error.TestUnexpectedResult;
         };
     }
-    // In a component the use's `scope.modes` masks the write modes, not the modifiers: a
-    // handler with one gets its `On` in place, the others keep `boink_on`. In an await part too.
-    const comp = "<script lang=\"roc\" component>\nimport core.Io\nModel : { n : I64, q : Str }\n\nlook! : Str, Io({}) => Try(Str, [Canceled])\nlook! = |q, _io| Ok(q)\n</script>\n<div><b onclick|prevent={|_| n = 1}>a</b><i onclick|shape|stop={|_| n = 2}>b</i><em onclick={|_| n = 3}>c</em>{#await |io| look!(q, io) then got}<p onclick|prevent|stop={|_| q = got}>{got}</p>{/await}</div>";
+    // In a component the `modes` of the binds a handler writes mask its write modes, not the
+    // modifiers (CB1); mode 0 needs no mask. In an await part too.
+    const comp = "<script lang=\"roc\" component>\nimport core.Io\nBinds : { n : I64, q : Str }\n\nlook! : Str, Io({}) => Try(Str, [Canceled])\nlook! = |q, _io| Ok(q)\n</script>\n<div><b onclick|prevent={|_| n = 1}>a</b><i onclick|shape|stop={|_| n = 2}>b</i><em onclick={|_| n = 3}>c</em>{#await |io| look!(q, io) then got}<p onclick|prevent|stop={|_| q = got}>{got}</p>{/await}</div>";
     var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
     const co = try compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &honors }, &dc);
     for ([_][]const u8{
-        "On(\"click n\", U8.bitwise_or(U8.bitwise_and(0, boink_sc.modes), 32), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(0, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))",
-        "On(\"click n\", U8.bitwise_or(U8.bitwise_and(4, boink_sc.modes), 64), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(1, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))",
-        "boink_on(boink_sc, boink_props, \"click n\", 0, 2)",
-        "On(\"click q\", U8.bitwise_or(U8.bitwise_and(0, boink_sc.modes), 96), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(",
+        "boink_on(boink_step, boink_props, \"click n\", 32, 0)",
+        "boink_on(boink_step, boink_props, \"click n\", U8.bitwise_or(U8.bitwise_and(4, boink_props.n.modes), 64), 1)",
+        "boink_on(boink_step, boink_props, \"click n\", 0, 2)",
+        "On(\"click q\", 96, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(",
+        "boink_modes = |boink_props, boink_i|\n\tmatch boink_i {\n\t\t1 => boink_props.n.modes\n\t\t_ => 7\n\t}",
+        "code: if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_modes(boink_props, boink_o.i)) else boink_code",
         "{ c: 20, n: 4, a: \"click n\", b: \"\", i: 0, j: 0 }",
         "{ c: 24, n: 8, a: \"click n\", b: \"\", i: 1, j: 0 }",
     }) |n| if (std.mem.indexOf(u8, co.roc, n) == null) {
@@ -10507,7 +10638,7 @@ test "static directives (D3): the errors, at their places" {
         .{ .body = "<main><p transition:css|global|quiet>x</p></main>", .title = "MODIFIER", .text = "Unknown modifier `|quiet`: the modifiers of `transition:`", .at = "|quiet" },
         .{ .body = "<main><p in:>x</p></main>", .title = "DIRECTIVE", .text = "`in:` needs a kind: `in:name`.", .at = "in:" },
         .{ .body = "<main><p in:css=\"fast\">x</p></main>", .title = "DIRECTIVE", .text = "`in:css` takes its options in braces", .at = "in:css" },
-        .{ .body = "<main><Counter state=n:css /></main>", .title = "COMPONENT", .text = "`state={path}` takes a path in braces.", .at = "state=n" },
+        .{ .body = "<main><Counter bind:n=n /></main>", .title = "COMPONENT", .text = "`bind:n` on a component takes a path in braces: `bind:n={path}`.", .at = "bind:n" },
         // D5: `animate:` only on the root element of a keyed each item.
         .{ .body = "<main><p animate:flip>x</p></main>", .title = "PLACE", .text = "`animate:flip` goes only on the root element of a keyed `{#each}` item", .at = "animate:flip" },
         .{ .body = "<main>{#each xs as x}<p animate:flip>y</p>{/each}</main>", .title = "PLACE", .text = "`animate:flip` goes only", .at = "animate:flip" },
@@ -10801,10 +10932,10 @@ test "bind:group (16.9): the general fields `when`, `prop`, `attr`, `refuse`; `{
         }
     }
     // 6. In a component: `value` reads a prop; the handler stays pure.
-    const comp = "<script lang=\"roc\" component>\nModel : { pick : Str }\n\nProps : { label : Str }\n</script>\n<p><input type=\"radio\" value={label} bind:group={pick} /></p>";
+    const comp = "<script lang=\"roc\" component>\nBinds : { pick : Str }\n\nProps : { label : Str }\n</script>\n<p><input type=\"radio\" value={label} bind:group={pick} /></p>";
     var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
     const outc = try compile(a, comp, .{ .file = "C.boink", .module = "C" }, &dc);
-    for ([_][]const u8{ "label = (boink_props.label)(boink_m, boink_env, boink_d)\n\t\t\tboink_flag(pick == label)", "boink_r1 = (boink_props.label)($boink_m, boink_env, boink_d)", "{ ..boink_s, pick: boink_r1 }" }) |n| if (std.mem.indexOf(u8, outc.roc, n) == null) {
+    for ([_][]const u8{ "label = (boink_props.label)(boink_m, boink_env, boink_d)\n\t\t\tboink_flag(pick == label)", "boink_r1 = (boink_props.label)($boink_m, boink_env, boink_d)", "(boink_props.pick.over)($boink_m, boink_env, boink_d, |_| boink_r1)" }) |n| if (std.mem.indexOf(u8, outc.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, outc.roc });
         return error.TestUnexpectedResult;
     };
@@ -11306,12 +11437,12 @@ test "view lowering (DL): label scopes and handler labels in the DVUI view; no o
     try std.testing.expect(std.mem.indexOf(u8, out.explain, "scope  <window>  reads draft dark (title and theme share it)") != null);
     // A component: relative scopes (AW14b) and relative write labels (AW14 D2): the use's
     // write base joins them.
-    const comp = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<row><label>{n}</label><button onclick={|_| n = n + 1}>+</button></row>";
+    const comp = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<row><label>{n}</label><button onclick={|_| n = n + 1}>+</button></row>";
     var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
     const oc = try compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.dvui }, &dc);
     for ([_][]const u8{ "boink_scope(\"/", "boink_template", "click /" }) |n| try std.testing.expect(std.mem.indexOf(u8, oc.roc, n) == null);
-    try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_scope(\"n\", View.node(\"label\", [], [TextOf(boink_t(boink_sc, boink_props, 0))]))") != null);
-    try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_on(boink_sc, boink_props, \"click n\", 0, 0)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_scope(\"n\", View.node(\"label\", [], [TextOf(boink_t(boink_step, boink_props, 0))]))") != null);
+    try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_on(boink_step, boink_props, \"click n\", 0, 0)") != null);
     // HTML (`ops`): no scope in the view, no labels on its events, the op list.
     const hs = head ++ "<main title={draft}><button onclick={|_| dark = !dark}>t</button></main>";
     var dh: Diag = .{ .gpa = a, .file = "M.boink", .src = hs };
@@ -11764,33 +11895,33 @@ test "component settle (AW6.3a, D1): every component's `ops` takes the settle; t
     defer arena.deinit();
     const a = arena.allocator();
     // A component with no await and no component: it names the settle `_boink_settle!`.
-    const child = "<script lang=\"roc\" component>\nModel : { count : I64 }\n\nProps : { label : Str }\n</script>\n<b>{label}: {count}</b>";
+    const child = "<script lang=\"roc\" component>\nBinds : { count : I64 }\n\nProps : { label : Str }\n</script>\n<b>{label}: {count}</b>";
     var d: Diag = .{ .gpa = a, .file = "Counter.boink", .src = child };
     const c = try compile(a, child, .{ .file = "Counter.boink", .module = "Counter", .schema = &schemam.html }, &d);
-    try std.testing.expect(std.mem.indexOf(u8, c.roc, "boink_template = |boink_sc, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_sc, boink_props, boink_spec_0, boink_cx, boink_st)\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, c.roc, "boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)\n") != null);
     // markup.zig finds a component module by this line start.
-    try std.testing.expect(std.mem.indexOf(u8, c.roc, "\nboink_template = |boink_sc, boink_props") != null);
+    try std.testing.expect(std.mem.indexOf(u8, c.roc, "\nboink_template = |boink_step, boink_props") != null);
     // A template that uses it: its `ops` names the settle and gives it to the component's `ops`.
-    const parent = "<script lang=\"roc\">\nimport Counter\nModel : { total : Counter.Model, n : U64 }\n</script>\n<main><p>{n}</p><Counter state={total} label=\"T\" /></main>";
+    const parent = "<script lang=\"roc\">\nimport Counter\nModel : { total : I64, n : U64 }\n</script>\n<main><p>{n}</p><Counter bind:count={total} label=\"T\" /></main>";
     var d2: Diag = .{ .gpa = a, .file = "P.boink", .src = parent };
     const p = try compile(a, parent, .{ .file = "P.boink", .module = "P", .schema = &schemam.html }, &d2);
     for ([_][]const u8{
         "boink_template = |boink_cx, boink_settle!| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({}), boink_settle!), gates: [] }",
         "boink_comp = |boink_n, boink_cx, boink_st, boink_settle!|",
         "boink_a.concat(boink_comp(boink_o.i, boink_cx, boink_st, boink_settle!))",
-        "0 => Counter.ops(boink_scope_0, { label: boink_prop_0_label }, boink_cx, boink_st, boink_settle!)",
+        "0 => Counter.ops(0, { count: boink_bind_0_count, label: boink_prop_0_label }, boink_cx, boink_st, boink_settle!)",
     }) |n| if (std.mem.indexOf(u8, p.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, p.roc });
         return error.TestUnexpectedResult;
     };
     // A component that uses a component passes the settle of its own `ops` on.
-    const mid = "<script lang=\"roc\" component>\nimport Counter\nModel : { total : Counter.Model }\n</script>\n<div><Counter state={total} label=\"T\" /></div>";
+    const mid = "<script lang=\"roc\" component>\nimport Counter\nBinds : { total : I64 }\n</script>\n<div><Counter bind:count={total} label=\"T\" /></div>";
     var d3: Diag = .{ .gpa = a, .file = "Mid.boink", .src = mid };
     const m = try compile(a, mid, .{ .file = "Mid.boink", .module = "Mid", .schema = &schemam.html }, &d3);
     for ([_][]const u8{
-        "boink_template = |boink_sc, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_sc, boink_props, boink_spec_0, boink_cx, boink_st, boink_settle!)",
-        "boink_comp = |boink_sc, boink_props, boink_n, boink_cx, boink_st, boink_settle!|",
-        "boink_comp(boink_sc, boink_props, boink_o.i, boink_cx, boink_st, boink_settle!)",
+        "boink_template = |boink_step, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st, boink_settle!)",
+        "boink_comp = |boink_step, boink_props, boink_n, boink_cx, boink_st, boink_settle!|",
+        "boink_comp(boink_step, boink_props, boink_o.i, boink_cx, boink_st, boink_settle!)",
         "boink_cx, boink_st, boink_settle!)\n",
     }) |n| if (std.mem.indexOf(u8, m.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, m.roc });
@@ -11803,22 +11934,113 @@ test "component settle (AW6.3a, D1): every component's `ops` takes the settle; t
     try std.testing.expect(std.mem.indexOf(u8, q.roc, "boink_template = |boink_cx, _boink_settle!|") != null);
 }
 
-test "component write labels (AW14 D2): a write of the whole state gives every field; a stateless component's event stays unlabelled" {
+test "component binds (CB1): `model` and `model=` are refused in a component; a handler's labels and write modes come from the binds it writes" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // `model = ...` writes all: in a component, every field of its Model, relative.
-    const full = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<button onclick={|_| model = { n: 0 }}>x</button>";
-    var d: Diag = .{ .gpa = a, .file = "Full.boink", .src = full };
-    const f = try compile(a, full, .{ .file = "Full.boink", .module = "Full", .schema = &schemam.html }, &d);
-    try std.testing.expect(std.mem.indexOf(u8, f.roc, "boink_on(boink_sc, boink_props, \"click n\", ") != null);
-    // A stateless component has no field (`stateBits` gives ALL_FIELDS): no labels, so the
-    // handler writes the use's place, as before AW14.
-    const bare = "<script lang=\"roc\" component>\nModel : {}\n</script>\n<button onclick={|_| model = {}}>x</button>";
+    const Bad = struct { src: []const u8, text: []const u8, at: []const u8 };
+    const binds = "<script lang=\"roc\" component>\nBinds : { n : I64, k : I64 }\n</script>\n";
+    for ([_]Bad{
+        .{ .src = binds ++ "<button onclick={|_| model = { n: 0, k: 0 }}>x</button>", .text = "`model` in a component: a component has no model. Read and write its bindable props by name (`n` and `k`).", .at = "model =" },
+        .{ .src = binds ++ "<p>{model.n}</p>", .text = "`model` in a component: a component has no model. Read and write its bindable props by name (`n` and `k`).", .at = "model.n" },
+        .{ .src = "<script lang=\"roc\" component>\nProps : { label : Str }\n</script>\n<p>{model}</p>", .text = "`model` in a component: a component has no model, and this one declares no bindable props (`Binds : { ... }`).", .at = "model}" },
+        .{ .src = "<script lang=\"roc\" component model=\"M\">\nM : { n : I64 }\n</script>\n<p>{n}</p>", .text = "`model=\"M\"` on a component script: a component has no model. Declare its bindable props in `Binds : { ... }` and read and write them by name.", .at = "<script" },
+    }) |c| {
+        var d: Diag = .{ .gpa = a, .file = "C.boink", .src = c.src };
+        try std.testing.expectError(error.Reported, compile(a, c.src, .{ .file = "C.boink", .module = "C", .schema = &schemam.html }, &d));
+        const m = d.items.items[0];
+        try std.testing.expectEqualStrings("COMPONENT", m.title);
+        try std.testing.expectEqualStrings(c.text, m.body);
+        try std.testing.expectEqual(std.mem.indexOf(u8, c.src, c.at).?, m.pos);
+    }
+    // A handler that writes both binds names both, and its mode is masked by the `modes` of
+    // both; one that writes `k` alone by those of `k`; mode 0 needs no mask.
+    const src = binds ++ "<div><b onclick|shape={|_| n = n + 1; k = k + 1}>a</b><i onclick|shape={|_| k = 2}>b</i><u onclick={|_| n = 3}>c</u></div>";
+    var d: Diag = .{ .gpa = a, .file = "C.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "C.boink", .module = "C", .schema = &schemam.html }, &d);
+    for ([_][]const u8{
+        "boink_on(boink_step, boink_props, \"click n k\", U8.bitwise_and(4, boink_props.n.modes.bitwise_and(boink_props.k.modes)), 0)",
+        "boink_on(boink_step, boink_props, \"click k\", U8.bitwise_and(4, boink_props.k.modes), 1)",
+        "boink_on(boink_step, boink_props, \"click n\", 0, 2)",
+        "\t\t0 => boink_props.n.modes.bitwise_and(boink_props.k.modes)\n\t\t1 => boink_props.k.modes\n\t\t_ => 7\n",
+        "$boink_m = (boink_props.k.over)($boink_m, boink_env, boink_d, |_| 2)",
+        "$boink_m = (boink_props.n.over)($boink_m, boink_env, boink_d, |n| n + 1)",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    // A component without `Binds`: its handler writes nothing it can name, and its event stays
+    // unlabelled.
+    const bare = "<script lang=\"roc\" component>\nProps : { label : Str }\n</script>\n<button onclick={|_| {}}>{label}</button>";
     var d2: Diag = .{ .gpa = a, .file = "Bare.boink", .src = bare };
     const b = try compile(a, bare, .{ .file = "Bare.boink", .module = "Bare", .schema = &schemam.html }, &d2);
-    try std.testing.expect(std.mem.indexOf(u8, b.roc, "boink_on(boink_sc, boink_props, \"click\", ") != null);
     try std.testing.expect(std.mem.indexOf(u8, b.roc, "\"click ") == null);
+}
+
+test "component use (CB1): a `Scope` for each bind, the props record, a named write base; a bind in an item and in a component; the errors of a bind" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nimport core.Io\nimport Field\nRow : { id : U64, name : Str, seen : Bool }\nModel : { draft : Str, seen : Bool, rows : List(Row), q : Str }\n\nlook! : Str, Io({}) => Try(List(Row), [Canceled])\nlook! = |q, _io| Ok([{ id: 1, name: q, seen: Bool.False }])\n</script>\n";
+    const src = head ++ "<main><Field bind:value={draft} bind:touched={seen} label=\"N\" />{#each rows as r (r.id)}<Field bind:value={r.name} bind:touched={r.seen} label=\"R\" />{/each}</main>";
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html }, &d);
+    for ([_][]const u8{
+        "boink_bind_0_value = { get: |boink_m, _boink_env, _boink_d| boink_m.draft, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_draft(boink_m, boink_f), modes: 7 }",
+        "boink_bind_1_touched = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).seen, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |r| { ..r, seen: boink_f(r.seen) }), modes: 1 }",
+        "Keyed(\"\\u(2)value:/draft touched:/seen\", Field.view(0, { value: boink_bind_0_value, touched: boink_bind_0_touched, label: boink_prop_0_label }))",
+        "Keyed(\"\\u(2)value:/rows[].name touched:/rows[].seen\", Field.view(1, { value: boink_bind_1_value, touched: boink_bind_1_touched, label: boink_prop_1_label }))",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    // In a component: the binds of a use are its own binds, the base is relative, the helpers
+    // take `step, props`, and `modes` is that of the bind its place is in.
+    const comp = "<script lang=\"roc\" component>\nimport Field\nRow : { name : Str }\nBinds : { draft : Str, rows : List(Row) }\n</script>\n<div><Field bind:value={draft} />{#each rows as r (r.name)}<Field bind:value={r.name} />{/each}</div>";
+    var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
+    const co = try compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.html }, &dc);
+    for ([_][]const u8{
+        "boink_bind_0_value = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.draft.get)(boink_m, boink_env, boink_d), over: |boink_m, boink_env, boink_d, boink_f| (boink_props.draft.over)(boink_m, boink_env, boink_d, boink_f), modes: boink_props.draft.modes }",
+        "modes: boink_props.rows.modes.bitwise_and(1) }",
+        "Keyed(\"\\u(2)value:draft\", Field.view(boink_step, { value: boink_bind_0_value(boink_step, boink_props) }))",
+        // The key reads `name`, so the token has the plain path, not the item label (IL1).
+        "Keyed(\"\\u(2)value:rows.name\", Field.view(boink_step + 1, { value: boink_bind_1_value(boink_step, boink_props) }))",
+    }) |n| if (std.mem.indexOf(u8, co.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, co.roc });
+        return error.TestUnexpectedResult;
+    };
+    const Bad = struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    for ([_]Bad{
+        .{ .body = "<main><Field bind:value={draft.concat(\"x\")} /></main>", .title = "BIND", .text = "`bind:value` takes a path: a model field or an item, with fields after it (`row.c`).", .at = "draft.concat" },
+        .{ .body = "<main><Field bind:value={look} /></main>", .title = "BIND", .text = "`bind:value` takes a path: a model field or an item, with fields after it (`row.c`).", .at = "look}" },
+        .{ .body = "<main><Field bind:value={model} /></main>", .title = "BIND", .text = "`bind:value` takes a path: a model field or an item, with fields after it (`row.c`).", .at = "model}" },
+        .{ .body = "<main><Field bind:value=\"draft\" /></main>", .title = "COMPONENT", .text = "`bind:value` on a component takes a path in braces: `bind:value={path}`.", .at = "bind:value" },
+        // A modifier on `bind:` is MODIFIER at the parse (`checkMod`), as on a primitive.
+        .{ .body = "<main><Field bind:value|shape={draft} /></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "bind:value|shape" },
+        .{ .body = "<main><Field class:on={seen} /></main>", .title = "COMPONENT", .text = "`class:on` on a component: a component takes `bind:name={path}` and props (`name=\"text\"`, `name={expr}`).", .at = "class:on" },
+        .{ .body = "<main>{#await |io| look!(q, io) then hits}{#each hits as h (h.id)}<Field bind:value={h.name} />{/each}{/await}</main>", .title = "AWAIT EACH", .text = "`bind:value` writes `h`, an item of an `{#each}` over the value of an `{#await}` part", .at = "h.name" },
+    }) |c| {
+        const bsrc = try std.mem.concat(a, u8, &.{ head, c.body });
+        var db: Diag = .{ .gpa = a, .file = "P.boink", .src = bsrc };
+        _ = compile(a, bsrc, .{ .file = "P.boink", .module = "P", .schema = &schemam.html }, &db) catch |e| switch (e) {
+            error.Reported => {
+                const m = db.items.items[0];
+                std.testing.expectEqualStrings(c.title, m.title) catch |x| {
+                    std.debug.print("case {s}: {s}\n", .{ c.body, m.body });
+                    return x;
+                };
+                std.testing.expect(std.mem.startsWith(u8, m.body, c.text)) catch |x| {
+                    std.debug.print("case {s}: {s}\n", .{ c.body, m.body });
+                    return x;
+                };
+                try std.testing.expectEqual(std.mem.indexOf(u8, bsrc, c.at).?, m.pos);
+                continue;
+            },
+            else => return e,
+        };
+        std.debug.print("case {s}: no error\n", .{c.body});
+        return error.TestUnexpectedResult;
+    }
 }
 
 test "await component (AW6.3): a task reads state and a prop; the parts, the start and the tables take `scope, props`; parts read all; dvui too (AW6.3d)" {
@@ -11827,37 +12049,38 @@ test "await component (AW6.3): a task reads state and a prop; the parts, the sta
     const a = arena.allocator();
     // The root reads only `n`; the part reads the prop `label`, the part value and an item of
     // the state list `tags`, and has a pure handler and a drop.
-    const head = "<script lang=\"roc\" component>\nimport core.Io\nModel : { q : Str, n : U64, tags : List(Str) }\n\nProps : { label : Str }\n\nlook! : Str, Str, Io({}) => Try(Str, [Canceled])\nlook! = |q, label, _io| Ok(\"${label}${q}\")\n</script>\n";
+    const head = "<script lang=\"roc\" component>\nimport core.Io\nBinds : { q : Str, n : U64, tags : List(Str) }\n\nProps : { label : Str }\n\nlook! : Str, Str, Io({}) => Try(Str, [Canceled])\nlook! = |q, label, _io| Ok(\"${label}${q}\")\n</script>\n";
     const src = head ++ "<div><b>{n}</b>{#await |io| look!(q, label, io)}<i>wait</i>{:then got}<p>{got} {label}<button onclick={|_| q = \"x\"}>again</button>{#each tags as t (t)}<em onclick={|_| drop(t)}>{t}</em>{/each}{#await |io| look!(got, label, io) then g2}<s>{g2}</s>{/await}</p>{/await}</div>";
     var d: Diag = .{ .gpa = a, .file = "Look.boink", .src = src };
     const out = try compile(a, src, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.html, .explain = .text }, &d);
     for ([_][]const u8{
         // The task binds the state field and the prop at its start; the key has both (U2).
-        "boink_task_0 = |boink_sc, boink_props, boink_m, boink_env, boink_d| {\n\tq = (boink_sc.get)(boink_m, boink_env, boink_d).q\n\tlabel = (boink_props.label)(boink_m, boink_env, boink_d)\n",
+        "boink_task_0 = |_boink_step, boink_props, boink_m, boink_env, boink_d| {\n\tq = (boink_props.q.get)(boink_m, boink_env, boink_d)\n\tlabel = (boink_props.label)(boink_m, boink_env, boink_d)\n",
         "Str.inspect((q, label))",
         // Each use has its own start: a function of `scope, props`.
-        "boink_await_0 = |boink_sc, boink_props| boink_start(|boink_m, boink_env, boink_d| boink_task_0(boink_sc, boink_props, boink_m, boink_env, boink_d), |boink_r| boink_part_0(boink_sc, boink_props, boink_r), |_| View.text(\"\"))",
-        "boink_await_0(boink_sc, boink_props),\n",
+        "boink_await_0 = |boink_step, boink_props| boink_start(|boink_m, boink_env, boink_d| boink_task_0(boink_step, boink_props, boink_m, boink_env, boink_d), |boink_r| boink_part_0(boink_step, boink_props, boink_r), |_| View.text(\"\"))",
+        "boink_await_0(boink_step, boink_props),\n",
         // A nested start in the part: `scope, props` and the outer value.
-        "boink_task_1 = |_boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d| {",
-        "boink_start(|boink_m, boink_env, boink_d| boink_task_1(boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d), |boink_r| boink_part_1(boink_sc, boink_props, boink_v0, boink_r), |_| View.text(\"\"))",
+        "boink_task_1 = |_boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d| {",
+        "boink_start(|boink_m, boink_env, boink_d| boink_task_1(boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d), |boink_r| boink_part_1(boink_step, boink_props, boink_v0, boink_r), |_| View.text(\"\"))",
         // The part's tables and view take them; no `/@part` root (AW14b: the part is bounded
         // under the use's write base, its root is in its await's scope).
-        "boink_texts_p0 = |boink_i, boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d|",
-        "boink_part_0 = |boink_sc, boink_props, boink_v0|\n\tView.el(",
+        "boink_texts_p0 = |boink_i, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d|",
+        "boink_part_0 = |boink_step, boink_props, boink_v0|\n\tView.el(",
         "TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(",
-        // Part handlers are masked by the use's modes; a drop (8) too. Their write labels are
-        // relative (AW14 D2): the engine joins them to the use's write base in the part.
-        "On(\"click q\", U8.bitwise_and(0, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(0, boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d, boink_ev)))",
-        "On(\"click tags\", U8.bitwise_and(8, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(1, boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d, boink_ev)))",
-        // An item in the part is at `d + scope.step` in the env.
-        "boink_range((boink_sc.get)(boink_m, boink_env, boink_d).tags, boink_env, boink_d + boink_sc.step + 0)",
-        "boink_env.get(boink_d + boink_sc.step) ?? 0",
+        // Part handlers are masked by the modes of the binds they write; a drop (8) too; mode 0
+        // needs no mask. Their write labels are relative (AW14 D2): the engine joins them to
+        // the use's write base in the part.
+        "On(\"click q\", 0, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(0, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d, boink_ev)))",
+        "On(\"click tags\", U8.bitwise_and(8, boink_props.tags.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(1, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d, boink_ev)))",
+        // An item in the part is at `d + step` in the env.
+        "boink_range((boink_props.tags.get)(boink_m, boink_env, boink_d), boink_env, boink_d + boink_step + 0)",
+        "boink_env.get(boink_d + boink_step) ?? 0",
         // The op list: op 17 with `scope, props`, the settle of the component's `ops`.
-        "boink_aw = |boink_sc, boink_props, boink_j, boink_cx, boink_settle!| {",
-        "0 => boink_await_0(boink_sc, boink_props)",
-        "act: boink_aw(boink_sc, boink_props, boink_o.j, boink_cx, boink_settle!)",
-        "boink_template = |boink_sc, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_sc, boink_props, boink_spec_0, boink_cx, boink_st, boink_settle!)",
+        "boink_aw = |boink_step, boink_props, boink_j, boink_cx, boink_settle!| {",
+        "0 => boink_await_0(boink_step, boink_props)",
+        "act: boink_aw(boink_step, boink_props, boink_o.j, boink_cx, boink_settle!)",
+        "boink_template = |boink_step, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st, boink_settle!)",
     }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
         return error.TestUnexpectedResult;
@@ -11871,12 +12094,12 @@ test "await component (AW6.3): a task reads state and a prop; the parts, the sta
         std.debug.print("explain:\n{s}\n", .{out.explain});
         return error.TestUnexpectedResult;
     }
-    // With `key={q}` the root table reads no prop, the part does: the rescan of AW3 leaves out
-    // the part arms' marks (`_props`).
-    const ksrc = head ++ "<div><b>{n}</b>{#await |io| look!(q, label, io) key={q}}<i>wait</i>{:then got}<p>{got} {label}</p>{/await}</div>";
+    // With `key={q}` the root table reads no env index, the part does (an item of `tags`): the
+    // rescan of AW3 leaves out the part arms' marks (`_step`).
+    const ksrc = head ++ "<div><b>{n}</b>{#await |io| look!(q, label, io) key={q}}<i>wait</i>{:then got}<p>{got} {label}{#each tags as t (t)}<em>{t}</em>{/each}</p>{/await}</div>";
     var dk: Diag = .{ .gpa = a, .file = "Look.boink", .src = ksrc };
     const kout = try compile(a, ksrc, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.html }, &dk);
-    for ([_][]const u8{ "boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|", "boink_texts_p0 = |boink_i, _boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d|" }) |n| if (std.mem.indexOf(u8, kout.roc, n) == null) {
+    for ([_][]const u8{ "boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|", "boink_texts_p0 = |boink_i, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d|" }) |n| if (std.mem.indexOf(u8, kout.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, kout.roc });
         return error.TestUnexpectedResult;
     };
@@ -11885,7 +12108,7 @@ test "await component (AW6.3): a task reads state and a prop; the parts, the sta
     const dsrc = head ++ "<column>{#await |io| look!(q, label, io) then s}<label>{s}</label>{/await}</column>";
     var d2: Diag = .{ .gpa = a, .file = "Look.boink", .src = dsrc };
     const dout = try compile(a, dsrc, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.dvui }, &d2);
-    for ([_][]const u8{ "boink_await_0 = |boink_sc, boink_props| boink_start(", "boink_await_0(boink_sc, boink_props),\n", "boink_part_0 = |boink_sc, boink_props, boink_v0|\n" }) |n| if (std.mem.indexOf(u8, dout.roc, n) == null) {
+    for ([_][]const u8{ "boink_await_0 = |boink_step, boink_props| boink_start(", "boink_await_0(boink_step, boink_props),\n", "boink_part_0 = |boink_step, boink_props, boink_v0|\n" }) |n| if (std.mem.indexOf(u8, dout.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, dout.roc });
         return error.TestUnexpectedResult;
     };
@@ -11899,7 +12122,7 @@ test "component read labels (AW14b)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const head = "<script lang=\"roc\" component>\nimport core.Io\nModel : { q : Str, n : U64 }\n\nProps : { label : Str }\n\nlook! : Str, Io({}) => Try(Str, [Canceled])\nlook! = |q, _io| Ok(q)\n</script>\n";
+    const head = "<script lang=\"roc\" component>\nimport core.Io\nBinds : { q : Str, n : U64 }\n\nProps : { label : Str }\n\nlook! : Str, Io({}) => Try(Str, [Canceled])\nlook! = |q, _io| Ok(q)\n</script>\n";
     // A state hole, a prop hole, both in one element, a prop hole in a branch, a part value.
     const body = "<column><label>{n}</label><label>{label}</label><label>{label} {n}</label>{#if n > 0}<label>{label}</label>{/if}{#await |io| look!(q, io)}<label>wait</label>{:then got}<label>{got}</label>{/await}</column>";
     const src = head ++ body;
@@ -11907,14 +12130,14 @@ test "component read labels (AW14b)" {
     const out = try compile(a, src, .{ .file = "C.boink", .module = "C", .schema = &schemam.dvui, .explain = .text }, &d);
     for ([_][]const u8{
         // A state hole: a relative scope, which the engine joins to the use's write base.
-        "boink_scope(\"n\", View.node(\"label\", [], [TextOf(boink_t(boink_sc, boink_props, 0))])),",
+        "boink_scope(\"n\", View.node(\"label\", [], [TextOf(boink_t(boink_step, boink_props, 0))])),",
         // A prop hole: no scope (it reads the use's scope).
-        "\t\t\tView.node(\"label\", [], [TextOf(boink_t(boink_sc, boink_props, 1))]),",
+        "\t\t\tView.node(\"label\", [], [TextOf(boink_t(boink_step, boink_props, 1))]),",
         // The prop and the state in one element: the state text has its own scope (SC1a),
         // the element none (the nesting rule).
-        "View.node(\"label\", [], [TextOf(boink_t(boink_sc, boink_props, 1)), View.text(\" \"), boink_scope(\"n\", TextOf(boink_t(boink_sc, boink_props, 0)))]),",
+        "View.node(\"label\", [], [TextOf(boink_t(boink_step, boink_props, 1)), View.text(\" \"), boink_scope(\"n\", TextOf(boink_t(boink_step, boink_props, 0)))]),",
         // The `{#if}` (a show) reads `n`, its child a prop: no scope around it (the rule).
-        "\t\t\tShow(boink_t(boink_sc, boink_props, 2), View.node(\"label\", [], [TextOf(boink_t(boink_sc, boink_props, 1))])),",
+        "\t\t\tShow(boink_t(boink_step, boink_props, 2), View.node(\"label\", [], [TextOf(boink_t(boink_step, boink_props, 1))])),",
         // The await key reads `q`; its part's `{got}` reads only a part value: `/@part`.
         "\"q\",\n\t\t\t\tAwait(",
         "boink_scope(\"/@part\", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(",
@@ -11929,7 +12152,7 @@ test "component read labels (AW14b)" {
         std.debug.print("unexpected {s} in:\n{s}\n", .{ n, out.roc });
         return error.TestUnexpectedResult;
     };
-    if (std.mem.indexOf(u8, out.explain, "hole  text  reads n\n") == null or std.mem.indexOf(u8, out.explain, "a component: its holes read the paths of its state") == null) {
+    if (std.mem.indexOf(u8, out.explain, "hole  text  reads n\n") == null or std.mem.indexOf(u8, out.explain, "a component: its holes read the paths of its bindable props") == null) {
         std.debug.print("explain:\n{s}\n", .{out.explain});
         return error.TestUnexpectedResult;
     }

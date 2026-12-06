@@ -226,7 +226,10 @@ pub const LABEL_MARK: u8 = 1;
 /// own with the label scope (LC1). The label table around it does not (EM1): a base is
 /// where a component's ops start in its parent's op list (op 100 splices them right
 /// after it), and the parent's table does not name the component's mask bits; the
-/// component's own table, its first op, does.
+/// component's own table, its first op, does. A named base (CB1) has a token `name:path` for
+/// each bindable prop of the component (`\x02value:/draft touched:/rows[].seen`): a relative
+/// name joins only to the path of the token whose name is its first segment (`touched.at` is
+/// `rows[].seen.at`), and to every path when no token has that name (wide, never wrong).
 pub const BASE_MARK: u8 = 2;
 
 /// Op KEYED with `n` 0 whose `a` starts with this byte: slot content (JF7; `a` after the byte:
@@ -334,6 +337,32 @@ fn inScope(scope: []const u8, name: []const u8) bool {
         if (t.len == 0) return false;
         if (sameUpTo(name, t) and (name.len == t.len or name[t.len] == '.' or name[t.len] == '[')) return true;
     }
+}
+
+/// The path of token `t` of a write base: after its `:` in a named base (CB1: `name:path`,
+/// the place of a component's bindable prop `name`), else all of `t`.
+fn basePath(t: []const u8) []const u8 {
+    return if (byteAt(t, ':')) |k| t[k + 1 ..] else t;
+}
+
+/// The first segment of a relative name: up to its first `.` or `[` (`tally` of `tally.count`).
+fn firstSeg(name: []const u8) []const u8 {
+    for (name, 0..) |ch, at| if (ch == '.' or ch == '[') return name[0..at];
+    return name;
+}
+
+/// Token `t` of a named base is the one of relative name `name`: its name, before the `:`,
+/// is the whole first segment of `name` (`tally` takes `tally.count`, `tallyX` does not).
+fn nameIs(t: []const u8, name: []const u8) bool {
+    const k = byteAt(t, ':') orelse return false;
+    return std.mem.eql(u8, t[0..k], firstSeg(name));
+}
+
+/// Some token of `sc` is the one of `name` (`nameIs`): then `name` joins to those tokens only.
+fn hasName(sc: []const u8, name: []const u8) bool {
+    var k: usize = 0;
+    while (tokenOf(sc, k).len > 0) : (k += 1) if (nameIs(tokenOf(sc, k), name)) return true;
+    return false;
 }
 
 /// Field `k` of the sets in `b`, or ALL.
@@ -1227,7 +1256,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// a write base (BASE_MARK) a relative name joins to the base instead, for a read as
         /// for a write (AW14b rule R); "" stays the label scope, so under a base a bare ""
         /// (or `=` alone) is the label scope, where AW14 D2's swap in `labelsSet` gave the
-        /// base (boink writes no bare token in a component: `compEvent`).
+        /// base (boink writes no bare token in a component: `compEvent`). In a named base
+        /// (CB1) the name joins to the token of its first segment only (`hasName`).
         fn underScope(c: *Self, name: []const u8, read: bool) u64 {
             // Under a pair, `@local` is its first side and `@shared` its second (an item of an
             // `each_with` writes its item, or the shared state). Without a pair `@shared` is the
@@ -1241,19 +1271,19 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             const sc = if (c.base.len > 0) c.base else c.scope;
             if (sc.len == 0) return pathSet(c.gpa, name, read);
             if (inScope(sc, name)) return pathSet(c.gpa, name, read);
+            // A named base (CB1): only the token of the bind `name` starts with; none: each token.
+            const named = hasName(sc, name);
             var buf: [256]u8 = undefined;
             var m: u64 = 0;
             var k: usize = 0;
             while (true) : (k += 1) {
                 const l = tokenOf(sc, k);
                 if (l.len == 0) break;
-                // An item label (`[].n`, W6) joins with no dot: `rows[].n`.
-                const dot: usize = @intFromBool(name[0] != '[');
-                if (l.len + dot + name.len > buf.len) return ALL;
-                @memcpy(buf[0..l.len], l);
-                buf[l.len] = '.';
-                @memcpy(buf[l.len + dot ..][0..name.len], name);
-                m |= pathSet(c.gpa, buf[0 .. l.len + dot + name.len], read);
+                if (named and !nameIs(l, name)) continue;
+                if (l.len + 1 + name.len > buf.len) return ALL;
+                var at: usize = 0;
+                joinTok(&buf, &at, l, name, named);
+                m |= pathSet(c.gpa, buf[0..at], read);
             }
             return m;
         }
@@ -1276,33 +1306,48 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             var at: usize = 0;
             var j: usize = 0;
             while (tokenOf(inner, j).len > 0) : (j += 1) {
-                const l = tokenOf(inner, j);
+                const t = tokenOf(inner, j);
+                // A named token (CB1, `name:path`) keeps its name; its path joins as a label does.
+                const l = basePath(t);
+                const nm = t[0 .. t.len - l.len];
                 // `/path` is a path from the root; `/` alone is the root: no scope (all).
-                if (l[0] == '/') {
-                    if (l.len == 1) return null;
+                if (l.len == 0 or l[0] == '/') {
+                    if (l.len <= 1) return null;
                     if (at > 0) put(dst, &at, " ");
+                    put(dst, &at, nm);
                     put(dst, &at, l[1..]);
                     continue;
                 }
-                if (outer.len == 0) {
+                if (outer.len == 0 or inScope(outer, l)) {
                     if (at > 0) put(dst, &at, " ");
+                    put(dst, &at, nm);
                     put(dst, &at, l);
                     continue;
                 }
+                // In a named outer base, only the token of the bind `l` starts with (`x:tally.count`
+                // in `tally:/total` is `x:total.count`); none: each token.
+                const named = hasName(outer, l);
                 var k: usize = 0;
                 while (tokenOf(outer, k).len > 0) : (k += 1) {
+                    if (named and !nameIs(tokenOf(outer, k), l)) continue;
                     if (at > 0) put(dst, &at, " ");
-                    if (inScope(outer, l)) {
-                        put(dst, &at, l);
-                        break;
-                    }
-                    put(dst, &at, tokenOf(outer, k));
-                    // An item label (`[].tags`, W6) joins with no dot: `rows[].tags`.
-                    if (l[0] != '[') put(dst, &at, ".");
-                    put(dst, &at, l);
+                    put(dst, &at, nm);
+                    joinTok(dst, &at, tokenOf(outer, k), l, named);
                 }
             }
             return at;
+        }
+
+        /// Token `t` of a base or label scope joined with relative name `name`, into `dst`
+        /// (`put`). `named`: `t` is the token of the bind that `name` starts with (`nameIs`),
+        /// whose path takes the place of that first segment (`tally:rows[].tally` and
+        /// `tally.count` give `rows[].tally.count`); else the path, a dot and `name` (an item
+        /// label, `[].n` of W6, joins with no dot: `rows[].n`).
+        fn joinTok(dst: ?[]u8, at: *usize, t: []const u8, name: []const u8, named: bool) void {
+            put(dst, at, basePath(t));
+            if (named) return put(dst, at, name[firstSeg(name).len..]);
+            if (name[0] != '[') put(dst, at, ".");
+            put(dst, at, name);
         }
 
         /// Write `s` at `at.*` in `dst` (when there is one) and move `at` past it.

@@ -135,7 +135,7 @@ fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: 
 }
 
 /// `diagnose`, and as `boink emit` after a compile: each use of a sibling component
-/// checked against the component's `Props` (scope.zig `checkUses`), and the focus calls'
+/// checked against the component's `Props` and `Binds` (scope.zig `checkUses`), and the focus calls'
 /// literal ids (scope.zig `checkFocus`), the component read from its open buffer, else
 /// its file. These change with the component, so the server
 /// diagnoses a template again after an edit of a component it uses (`uses`).
@@ -154,8 +154,8 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
             try names.append(a, u.name);
             const p = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ an.dir, u.name });
             const csrc = an.read(p) orelse continue;
-            const props = try scopem.componentProps(a, csrc) orelse continue;
-            try comps.append(a, .{ .name = u.name, .props = props });
+            const decl = try scopem.componentDecl(a, csrc) orelse continue;
+            try comps.append(a, .{ .name = u.name, .props = decl.props, .binds = decl.binds });
         }
     }
     r.uses = names.items;
@@ -886,7 +886,8 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
     const sc = an.req.schema;
     if (tag.len > 0 and std.ascii.isUpper(tag[0])) {
         const m = an.module(tag) orelse return;
-        try out.append(a, .{ .label = "state", .kind = K.property, .detail = try std.fmt.allocPrint(a, "the part of the model {s} reads and writes: {s}", .{ tag, m.model }) });
+        // CB1: a `bind:` for each bindable prop (`Binds`, the component's fields), then the props.
+        for (m.fields) |f| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "bind:{s}", .{f.name}), .kind = K.property, .detail = try std.fmt.allocPrint(a, "{s}, a bindable prop of {s}: a path it reads and writes", .{ f.ty, tag }) });
         for (m.props) |p| try out.append(a, .{ .label = p.name, .kind = K.property, .detail = p.ty });
         return;
     }
@@ -1204,9 +1205,8 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
         .attr_name => |t| {
             if (t.tag.len == 0 or !std.ascii.isUpper(t.tag[0])) return out.items;
             const m = an.module(t.tag) orelse return out.items;
-            if (std.mem.eql(u8, word, "state")) {
-                if (aliasNamed(m.aliases, m.model)) |al| if (offsetIn(m.src, al.name)) |o| try out.append(a, locAt(m, o, al.name.len));
-            } else for (m.props) |p| if (std.mem.eql(u8, p.name, word)) {
+            // A prop, or the bindable prop of `bind:name` (its field of `Binds`, CB1).
+            for ([_][]const parse.Field{ m.props, m.fields }) |fs| for (fs) |p| if (std.mem.eql(u8, p.name, word)) {
                 if (offsetIn(m.src, p.name)) |o| try out.append(a, locAt(m, o, p.name.len));
             };
         },
@@ -2076,7 +2076,7 @@ test "lsp_analyze: `selected` in the body of an {#each ... select=}, from scope.
     try testing.expect(std.mem.indexOf(u8, h.contents.value, "selected : Bool") != null);
 }
 
-test "lsp_analyze: a use of a component checked against its Props, from its open buffer" {
+test "lsp_analyze: a use of a component checked against its Props and Binds, from its open buffer" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -2084,14 +2084,15 @@ test "lsp_analyze: a use of a component checked against its Props, from its open
         \\<script lang="roc">
         \\import Counter
         \\
-        \\Model : { total : Counter.Model }
+        \\Model : { total : Counter.Tally }
         \\</script>
         \\
-        \\<main>{#if Bool.true}<Counter state={total} label="Total" />{/if}</main>
+        \\<main>{#if Bool.true}<Counter bind:tally={total} label="Total" />{/if}</main>
         \\
     ;
-    const counter = "<script lang=\"roc\" component>\nModel : { count : I64 }\n\nProps : { label : Str }\n</script>\n\n<b>{label}: {count}</b>\n";
-    const renamed = "<script lang=\"roc\" component>\nModel : { count : I64 }\n\nProps : { title : Str }\n</script>\n\n<b>{title}: {count}</b>\n";
+    const counter = "<script lang=\"roc\" component>\nTally : { count : I64 }\n\nBinds : { tally : Tally }\n\nProps : { label : Str }\n</script>\n\n<b>{label}: {tally.count}</b>\n";
+    const renamed = "<script lang=\"roc\" component>\nTally : { count : I64 }\n\nBinds : { tally : Tally }\n\nProps : { title : Str }\n</script>\n\n<b>{title}: {tally.count}</b>\n";
+    const rebound = "<script lang=\"roc\" component>\nTally : { count : I64 }\n\nBinds : { t : Tally }\n\nProps : { label : Str }\n</script>\n\n<b>{label}: {t.count}</b>\n";
     const req: Request = .{ .op = "diagnose", .path = "/x/Shop.boink", .text = user, .open = &.{.{ .path = "/x/Counter.boink", .text = counter }} };
     const good = try diagnoseUses(a, testing.io, req);
     try testing.expectEqual(@as(usize, 1), good.uses.len);
@@ -2109,6 +2110,14 @@ test "lsp_analyze: a use of a component checked against its Props, from its open
     };
     try testing.expectEqual(@as(usize, 1), errs); // `title` not given
     try testing.expectEqual(@as(usize, 1), warns); // `label` not a prop
+    // CB1: the bindable prop renamed: `bind:tally` binds no bindable prop, and `t` is not bound.
+    r2.open = &.{.{ .path = "/x/Counter.boink", .text = rebound }};
+    var berrs: usize = 0;
+    for ((try diagnoseUses(a, testing.io, r2)).diagnostics) |d| if (std.mem.eql(u8, d.code, "COMPONENT PROP")) {
+        try testing.expectEqual(@as(u8, 1), d.severity);
+        berrs += 1;
+    };
+    try testing.expectEqual(@as(usize, 2), berrs);
 }
 
 test "lsp_analyze: a focus call's unknown literal id (KT4), the ids of a component from its open buffer" {
@@ -2120,13 +2129,13 @@ test "lsp_analyze: a focus call's unknown literal id (KT4), the ids of a compone
         \\import core.Ctx
         \\import Panel
         \\
-        \\Model : { p : Panel.Model }
+        \\Model : { p : I64 }
         \\</script>
         \\
-        \\<main><Panel state={p} /><button onclick={|_| ctx.focus!("#innr")}>f</button></main>
+        \\<main><Panel bind:n={p} /><button onclick={|_| ctx.focus!("#innr")}>f</button></main>
         \\
     ;
-    const panel = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n\n<input id=\"inner\" />\n";
+    const panel = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n\n<input id=\"inner\" />\n";
     const req: Request = .{ .op = "diagnose", .path = "/x/Page.boink", .text = user, .open = &.{.{ .path = "/x/Panel.boink", .text = panel }} };
     const bad = try diagnoseUses(a, testing.io, req);
     var n: usize = 0;

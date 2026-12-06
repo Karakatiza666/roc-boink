@@ -34,7 +34,7 @@ pub const Split = struct {
     lists: []const []const u8,
     spec0: []Op,
     labels: []const u8,
-    /// A component module (`boink_template = |boink_sc, boink_props, ...|`): its ops are part of another list.
+    /// A component module (`boink_template = |boink_step, boink_props, ...|`): its ops are part of another list.
     component: bool,
     /// A component or a plain view in the root list (codes 100 and 101).
     nested: bool,
@@ -139,7 +139,7 @@ pub fn split(a: std.mem.Allocator, text: []const u8) !?Split {
         nested = nested or op.c == 100 or op.c == 101;
         try spec0.append(a, op);
     }
-    var out: Split = .{ .code = code.items, .arms = undefined, .lists = lists.items, .spec0 = spec0.items, .labels = labels, .component = std.mem.indexOf(u8, text, "\nboink_template = |boink_sc, boink_props") != null, .nested = nested, .unread = unread };
+    var out: Split = .{ .code = code.items, .arms = undefined, .lists = lists.items, .spec0 = spec0.items, .labels = labels, .component = std.mem.indexOf(u8, text, "\nboink_template = |boink_step, boink_props") != null, .nested = nested, .unread = unread };
     for (&out.arms, &arms) |*x, *y| x.* = y.items;
     return out;
 }

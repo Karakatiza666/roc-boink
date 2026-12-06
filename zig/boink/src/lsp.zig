@@ -1037,8 +1037,8 @@ test "lsp: an edit of a component diagnoses the open templates that use it again
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const counter = "<script lang=\"roc\" component>\nModel : { count : I64 }\n\nProps : { label : Str }\n</script>\n\n<b>{label}: {count}</b>\n";
-    const shop = "<script lang=\"roc\">\nimport Counter\n\nModel : { total : Counter.Model }\n</script>\n\n<main><Counter state={total} label=\"Total\" /></main>\n";
+    const counter = "<script lang=\"roc\" component>\nBinds : { count : I64 }\n\nProps : { label : Str }\n</script>\n\n<b>{label}: {count}</b>\n";
+    const shop = "<script lang=\"roc\">\nimport Counter\n\nModel : { total : I64 }\n</script>\n\n<main><Counter bind:count={total} label=\"Total\" /></main>\n";
     const open_ = struct {
         fn msg(a: Allocator, uri: []const u8, text: []const u8) ![]const u8 {
             const t = try std.json.Stringify.valueAlloc(a, text, .{});

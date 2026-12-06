@@ -474,36 +474,58 @@ test "a label that starts with / is a path from the root, in any scope; / alone 
     try tt.expectEqual(t2.holes[2].deps, wm(t.handlers[0].deps));
 }
 
-test "a write base (op KEYED, n 0, byte 2): a handler's relative labels join to it, not to the label scope; holes keep the scope; a relative base joins to the base around it, else to the scope (AW14 D2)" {
+test "a write base (op KEYED, n 0, byte 2): a handler's relative labels join to it, not to the label scope; holes keep the scope; a relative base joins to the base around it, else to the scope (AW14 D2, named CB1)" {
     var out = OutS{};
     defer out.deinit();
     defer CS.freePaths(tt.allocator);
     // The read paths: title, rows.c.n, rows.c.k, rows.c.sub.n, rows.x, a.sub.n, a.n.
     const r0 = try CS.compile(tt.allocator, &.{ el("i", 7), op(TEXT_OF, "", "title", 1), op(TEXT_OF, "", "rows.c.n", 2), op(TEXT_OF, "", "rows.c.k", 3), op(TEXT_OF, "", "rows.c.sub.n", 4), op(TEXT_OF, "", "rows.x", 5), op(TEXT_OF, "", "a.sub.n", 6), op(TEXT_OF, "", "a.n", 7) }, &TGATES, &out, OutS.add);
     const rd = out.list.items[r0].holes;
-    // scope("title rows rows.c", base("/rows[].c", div[{""}, b(click n k), base("sub", i(click n)), u(click)]))
-    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), op(KEYED, "\x02/rows[].c", "", 0), el("div", 4), op(TEXT_OF, "", "", 1), el("b", 0), op(ON, "click n k", "", 5), op(KEYED, "\x02sub", "", 0), el("i", 0), op(ON, "click n", "", 6), el("u", 0), op(ON, "click", "", 7) }, &TGATES, &out, OutS.add);
+    // scope("title rows rows.c", base("c:/rows[].c", div[{""}, b(click c.n c.k), base("c:c.sub", i(click c.n)), u(click)]))
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), op(KEYED, "\x02c:/rows[].c", "", 0), el("div", 4), op(TEXT_OF, "", "", 1), el("b", 0), op(ON, "click c.n c.k", "", 5), op(KEYED, "\x02c:c.sub", "", 0), el("i", 0), op(ON, "click c.n", "", 6), el("u", 0), op(ON, "click", "", 7) }, &TGATES, &out, OutS.add);
     const t = out.list.items[r];
     // The hole reads the label scope, as without the base.
     const r1 = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), el("p", 1), op(TEXT_OF, "", "", 1) }, &TGATES, &out, OutS.add);
     try tt.expectEqual(out.list.items[r1].holes[0].deps, t.holes[0].deps);
-    // `click n k` writes `rows[].c.n rows[].c.k` (they also wake `rows` and `rows.c`, the
+    // `click c.n c.k` writes `rows[].c.n rows[].c.k` (they also wake `rows` and `rows.c`, the
     // lists they keep): not `title`, `rows.x` or another use's paths.
     const other = rd[0].deps | rd[4].deps | rd[5].deps | rd[6].deps;
     try tt.expectEqual(rd[1].deps | rd[2].deps, wm(t.handlers[0].deps) & (rd[1].deps | rd[2].deps | rd[3].deps | other));
-    // Under `sub`: `rows[].c.sub.n`.
+    // Under `c:c.sub`: `rows[].c.sub.n`.
     try tt.expectEqual(rd[3].deps, wm(t.handlers[1].deps) & (rd[1].deps | rd[2].deps | rd[3].deps | other));
     // No labels: the label scope, as without a base.
     const r4 = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), el("u", 0), op(ON, "click", "", 7) }, &TGATES, &out, OutS.add);
     try tt.expectEqual(wm(out.list.items[r4].handlers[0].deps), wm(t.handlers[2].deps));
     // A relative base with no base around it joins to the scope: `a.sub`.
-    const r2 = try CS.compile(tt.allocator, &.{ scopeOp("\x01a"), op(KEYED, "\x02sub", "", 0), el("i", 0), op(ON, "click n", "", 6) }, &TGATES, &out, OutS.add);
+    const r2 = try CS.compile(tt.allocator, &.{ scopeOp("\x01a"), op(KEYED, "\x02c:sub", "", 0), el("i", 0), op(ON, "click c.n", "", 6) }, &TGATES, &out, OutS.add);
     try tt.expectEqual(rd[5].deps, wm(out.list.items[r2].handlers[0].deps) & (rd[5].deps | rd[6].deps));
     // Without sets the base is a plain scope.
     var outn = OutN{};
     defer outn.deinit();
-    const r3 = try CN.compile(tt.allocator, &.{ op(KEYED, "\x02/rows[].c", "", 0), el("i", 0), op(ON, "click n", "", 6) }, &TGATES, &outn, OutN.add);
+    const r3 = try CN.compile(tt.allocator, &.{ op(KEYED, "\x02c:/rows[].c", "", 0), el("i", 0), op(ON, "click c.n", "", 6) }, &TGATES, &outn, OutN.add);
     try tt.expectEqual(@as(usize, 0), outn.list.items[r3].slots.len);
+}
+
+test "a named write base (CB1): a name joins to the token of its first segment only, `tally` is not `tallyX`; no token of that name: every token; a nested named base resolves through the outer one" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    // The read paths: items[].tally.count, items[].tallyX.count, items[].tally.zz, items[].tallyX.zz.
+    const r0 = try CS.compile(tt.allocator, &.{ el("i", 4), op(TEXT_OF, "", "items[].tally.count", 1), op(TEXT_OF, "", "items[].tallyX.count", 2), op(TEXT_OF, "", "items[].tally.zz", 3), op(TEXT_OF, "", "items[].tallyX.zz", 4) }, &TGATES, &out, OutS.add);
+    const rd = out.list.items[r0].holes;
+    const all = rd[0].deps | rd[1].deps | rd[2].deps | rd[3].deps;
+    // base("tally:/items[].tally tallyX:/items[].tallyX", div[b(click tally.count), b(click tallyX.count),
+    //   b(click zz), base("x:tallyX.count", i(click x)), base("x:tally y:tallyX", u(click x.count))])
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01items"), op(KEYED, "\x02tally:/items[].tally tallyX:/items[].tallyX", "", 0), el("div", 5), el("b", 0), op(ON, "click tally.count", "", 5), el("b", 0), op(ON, "click tallyX.count", "", 6), el("b", 0), op(ON, "click zz", "", 7), op(KEYED, "\x02x:tallyX.count", "", 0), el("i", 0), op(ON, "click x", "", 8), op(KEYED, "\x02x:tally y:tallyX", "", 0), el("u", 0), op(ON, "click x.count", "", 9) }, &TGATES, &out, OutS.add);
+    const hs = out.list.items[r].handlers;
+    // `tally.count` is `items[].tally.count` alone, and `tallyX.count` `items[].tallyX.count` alone.
+    try tt.expectEqual(rd[0].deps, wm(hs[0].deps) & all);
+    try tt.expectEqual(rd[1].deps, wm(hs[1].deps) & all);
+    // `zz` names no bind: it joins to both paths (wide, never wrong).
+    try tt.expectEqual(rd[2].deps | rd[3].deps, wm(hs[2].deps) & all);
+    // In `x:tallyX.count`, `x` is `items[].tallyX.count`; in `x:tally y:tallyX`, `x.count` is `items[].tally.count`.
+    try tt.expectEqual(rd[1].deps, wm(hs[3].deps) & all);
+    try tt.expectEqual(rd[0].deps, wm(hs[4].deps) & all);
 }
 
 test "under a write base a relative read name joins to the base, not to the label scope: a hole token and a label scope; \"\" stays the label scope (AW14b rule R)" {
@@ -513,13 +535,13 @@ test "under a write base a relative read name joins to the base, not to the labe
     // The read paths: rows[].c.n, rows[].c.k.
     const r0 = try CS.compile(tt.allocator, &.{ el("i", 2), op(TEXT_OF, "", "rows[].c.n", 1), op(TEXT_OF, "", "rows[].c.k", 2) }, &TGATES, &out, OutS.add);
     const rd = out.list.items[r0].holes;
-    // scope("title rows rows.c", base("/rows[].c", div[{n}, scope("n", p[{""}, scope("k", {""})]), {""}]))
-    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), op(KEYED, "\x02/rows[].c", "", 0), el("div", 3), op(TEXT_OF, "", "n", 1), scopeOp("\x01n"), el("p", 2), op(TEXT_OF, "", "", 2), scopeOp("\x01k"), op(TEXT_OF, "", "", 3), op(TEXT_OF, "", "", 4) }, &TGATES, &out, OutS.add);
+    // scope("title rows rows.c", base("c:/rows[].c", div[{c.n}, scope("c.n", p[{""}, scope("c.k", {""})]), {""}]))
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), op(KEYED, "\x02c:/rows[].c", "", 0), el("div", 3), op(TEXT_OF, "", "c.n", 1), scopeOp("\x01c.n"), el("p", 2), op(TEXT_OF, "", "", 2), scopeOp("\x01c.k"), op(TEXT_OF, "", "", 3), op(TEXT_OF, "", "", 4) }, &TGATES, &out, OutS.add);
     const t = out.list.items[r];
-    // The hole token `n` and the label scope `n` read `rows[].c.n` alone.
+    // The hole token `c.n` and the label scope `c.n` read `rows[].c.n` alone.
     try tt.expectEqual(rd[0].deps, t.holes[0].deps);
     try tt.expectEqual(rd[0].deps, t.holes[1].deps);
-    // The label scope `k` in the scope `n` joins to the base too: `rows[].c.k`, not `rows[].c.n.k`.
+    // The label scope `c.k` in the scope `c.n` joins to the base too: `rows[].c.k`, not `rows[].c.n.c.k`.
     try tt.expectEqual(rd[1].deps, t.holes[2].deps);
     // "" is the label scope, as without the base.
     const r1 = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), el("p", 1), op(TEXT_OF, "", "", 1) }, &TGATES, &out, OutS.add);
@@ -565,6 +587,24 @@ test "slot content (op KEYED, n 0, byte 3): a write base with an id keeps a fram
     // Mutant (no mark: a plain scope, as an engine before JF7): `k` joins Mid's base `p.md`.
     const rm = try CS.compile(tt.allocator, &.{ scopeOp("\x01name p"), mark("\x02/p"), mark("\x02md\x00P"), mark(""), el("b", 1), op(ON, "click k", "", 5), op(TEXT_OF, "", "k", 1) }, &TGATES, &out, OutS.add);
     try tt.expectEqual(ps.pmdk, out.list.items[rm].holes[0].deps);
+}
+
+test "slot content under named write bases (CB1): the frame keeps the named base; the slot mark restores it, so a name joins to the token of its first segment only" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const ps = try slotPaths(&out);
+    const all = ps.pk | ps.pmdk | ps.pmdmv | ps.pmdck | ps.pmv;
+    // The app's use of P binds `k:/p.k md:/p.md`; P's use of Mid binds `mv:md.mv c:md.c` (frame P).
+    // In Mid's tree `{mv}`; in P's content `{k}`, `{md.k}` and a click of `md.k`.
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01name p"), mark("\x02k:/p.k md:/p.md"), mark("\x02mv:md.mv c:md.c\x00P"), el("div", 2), op(TEXT_OF, "", "mv", 1), mark("\x03P"), el("b", 2), op(ON, "click md.k", "", 5), op(TEXT_OF, "", "k", 2), op(TEXT_OF, "", "md.k", 3) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    // Mid's `mv` is `p.md.mv` alone (its token, through P's `md`).
+    try tt.expectEqual(ps.pmdmv, t.holes[0].deps & all);
+    // P's content: `k` is `p.k`, `md.k` is `p.md.k`, not joined to Mid's base.
+    try tt.expectEqual(ps.pk, t.holes[1].deps & all);
+    try tt.expectEqual(ps.pmdk, t.holes[2].deps & all);
+    try tt.expectEqual(ps.pmdk, wm(t.handlers[0].deps) & all);
 }
 
 test "slot content: forwarded roots find the nearest frame of their own owner; the mark drops the frames inside it (JF7)" {

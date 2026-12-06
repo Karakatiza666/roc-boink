@@ -137,6 +137,8 @@ pub fn handlerParam(src: []const u8, start: usize, end: usize) ?Param {
 pub const Script = struct {
     body: Span, // between `>` and `</script>`
     module: bool,
+    /// The record type of the fields: `model="Name"`, else `Model`; in a component (which
+    /// takes no `model=`) `Binds`, its bindable props (CB1).
     model: []const u8,
     component: bool,
 };
@@ -260,7 +262,7 @@ pub const Parser = struct {
         const gt = std.mem.indexOfScalarPos(u8, src, ps.p, '>') orelse return ps.fail(open, "UNCLOSED TAG", "`<script` has no `>`.", .{});
         const attrs = src[ps.p + 7 .. gt];
         var module = false;
-        var model: []const u8 = "Model";
+        var model: ?[]const u8 = null;
         var lang_ok = false;
         var component = false;
         var it = std.mem.tokenizeAny(u8, attrs, " \t\r\n");
@@ -268,10 +270,12 @@ pub const Parser = struct {
             if (std.mem.eql(u8, a, "module")) module = true else if (std.mem.eql(u8, a, "component")) component = true else if (std.mem.eql(u8, a, "lang=\"roc\"")) lang_ok = true else if (std.mem.startsWith(u8, a, "model=\"") and a.len > 8) model = a[7 .. a.len - 1] else return ps.fail(open, "SCRIPT", "Unknown attribute `{s}`: a script takes `lang=\"roc\"`, `module`, `component` and `model=\"Name\"`.", .{a});
         }
         if (!lang_ok) return ps.fail(open, "SCRIPT", "A script needs `lang=\"roc\"`.", .{});
+        // CB1: a component keeps no state; its bindable props are the record `Binds`.
+        if (component) if (model) |m| return ps.fail(open, "COMPONENT", "`model=\"{s}\"` on a component script: a component has no model. Declare its bindable props in `Binds : {{ ... }}` and read and write them by name.", .{m});
         const end = std.mem.indexOfPos(u8, src, gt, "</script>") orelse return ps.fail(open, "UNCLOSED TAG", "`<script>` has no `</script>`.", .{});
         for (ps.scripts.items) |s| if (s.module == module)
             return ps.fail(open, "SCRIPT", "A second `<script{s}>`: one of each kind.", .{if (module) " module" else ""});
-        try ps.scripts.append(ps.gpa, .{ .body = .{ .start = @intCast(gt + 1), .end = @intCast(end) }, .module = module, .model = model, .component = component });
+        try ps.scripts.append(ps.gpa, .{ .body = .{ .start = @intCast(gt + 1), .end = @intCast(end) }, .module = module, .model = model orelse if (component) "Binds" else "Model", .component = component });
         ps.p = end + "</script>".len;
     }
 
