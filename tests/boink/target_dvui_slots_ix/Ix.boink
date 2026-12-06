@@ -1,0 +1,8 @@
+<script lang="roc" component>
+# C11, the DVUI schema: an each over a list in a slot argument. `cut` drops the first item
+# with a `|shape` write: no kept item changes, so only the index mark of the each in the
+# content refreshes the index holes of the kept items.
+Model : { xs : List(Str) }
+</script>
+
+<column class="ix">{@render list(xs)}<button class="cut" onclick|shape={|_| xs = xs.drop_first(1.U64)}>cut</button></column>

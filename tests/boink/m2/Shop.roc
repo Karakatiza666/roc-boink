@@ -201,6 +201,11 @@ boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|
 boink_on_with : Str, U8, U64 -> Attr(Model)
 boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, ctx)))
 
+# A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
+# in another does not join; `=` alone is the stored mark of the each after it (W5).
+boink_scope : Str, View(Model) -> View(Model)
+boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
+
 boink_view : View(Model)
 boink_view =
 	View.el(
@@ -216,18 +221,21 @@ boink_view =
 				"ol",
 				[],
 				[
-					Each(
-						boink_k(0),
-						View.el(
-							"li",
-							[Hole(11, "class", boink_t(6))],
-							[
-								TextOf(boink_t(7)),
-								View.text(". "),
-								TextOf(boink_t(8)),
-								View.el("em", [Static("class", "badge")], [TextOf(boink_t(9))]),
-								Keyed("\u(2)/items[].tally", Counter.view(boink_scope_1, { label: boink_prop_1_label })),
-							],
+					boink_scope(
+						"# /items#",
+						Each(
+							boink_k(0),
+							View.el(
+								"li",
+								[Hole(11, "class", boink_t(6))],
+								[
+									TextOf(boink_t(7)),
+									View.text(". "),
+									TextOf(boink_t(8)),
+									View.el("em", [Static("class", "badge")], [TextOf(boink_t(9))]),
+									Keyed("\u(2)/items[].tally", Counter.view(boink_scope_1, { label: boink_prop_1_label })),
+								],
+							),
 						),
 					),
 				],

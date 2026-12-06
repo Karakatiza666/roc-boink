@@ -1,0 +1,13 @@
+<script lang="roc">
+# C11, the DVUI schema: content of a slot with an argument shows the index of an each over
+# the argument (tests/spec/specs/slots_ix.scm).
+import Ix
+
+Model : { ix : Ix.Model }
+</script>
+
+<window title="slots_ix">
+	<column gap="4">
+		<Ix state={ix}>{#snippet list(xs)}{#each xs as x, m (x)}<label class="xm">{m}</label>{/each}{/snippet}</Ix>
+	</column>
+</window>

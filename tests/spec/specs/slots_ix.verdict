@@ -1,0 +1,9 @@
+test "slots_ix: the index in slot content after a shape write"
+ok 1 expect-count text "0" 1
+ok 2 expect-count text "2" 1
+ok 3 click role button "cut"
+ok 4 expect-count text "0" 1
+ok 5 expect-count text "1" 1
+ok 6 expect-count text "2" 0
+ok 7 expect-law
+passed 7 of 7

@@ -78,8 +78,9 @@ expect {
 shape : Template(Model), U64 -> List(Str)
 shape = |t, depth|
 	# boink puts a label table (op 7, `n` 2) around each template root (W1) and label scopes
-	# (op 7, `n` 1) around components, plain views and wide subscriptions (W3); `lower` has none.
-	Template.ops_of(t).keep_if(|o| !(o.code == 7 and o.n != 0)).fold(
+	# (op 7, `n` 1) around components, plain views and wide subscriptions (W3); `lower` has
+	# only the index mark of the view (IX1, C11), as op 7 `n` 0 with the label `\u(1)# ...`.
+	Template.ops_of(t).keep_if(|o| !(o.code == 7 and (o.n != 0 or o.a.starts_with("\u(1)#")))).fold(
 		[],
 		|acc, o| {
 			# `b` of a hole, each, switch or handler: boink puts its read or write sets there (5.11).

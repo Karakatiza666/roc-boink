@@ -111,10 +111,14 @@ boink_k = |boink_sc, boink_props, boink_cn, boink_i| |boink_m, boink_env, boink_
 
 boink_on = |boink_sc, boink_props, boink_cn, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_sc, boink_props, boink_cn, boink_m, boink_env, boink_d, boink_ev)))
 
+# A label scope (AW14b): relative labels, which the engine joins to the use's write
+# base; `/@part` for a node that reads only part values.
+boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
+
 boink_view = |boink_sc, boink_props, boink_sl|
 	{
 		boink_cd = boink_cn0({})
-		Keyed("\u(2)l\u(0)Fw", Items.view(boink_scope_0(boink_sc), {}, { row: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(3)Fw", View.el("em", [Static("class", "fw")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 0))])), Keyed("\u(3)Fw", Each(boink_k(boink_sc, boink_props, boink_cf0, 0), View.el("sub", [Static("class", "fi")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 1))]))), Keyed("\u(3)Fw", EachBy(1, boink_k(boink_sc, boink_props, boink_cf0, 1), boink_t(boink_sc, boink_props, boink_cf0, 2), View.el("q", [Static("class", "ft")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 3))]))), Keyed("\u(3)Fw", Each(boink_k(boink_sc, boink_props, boink_cf0, 2), View.el("button", [Static("class", "fz"), boink_on(boink_sc, boink_props, boink_cf0, "click l.items[].name", 0, 0)], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 4))])))].concat((boink_sl.children)({}, boink_cf0.k + 0)))({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) }))
+		Keyed("\u(2)l\u(0)Fw", Items.view(boink_scope_0(boink_sc), {}, { row: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(3)Fw", View.el("em", [Static("class", "fw")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 0))])), Keyed("\u(3)Fw", boink_scope("# l", Each(boink_k(boink_sc, boink_props, boink_cf0, 0), View.el("sub", [Static("class", "fi")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 1))])))), Keyed("\u(3)Fw", EachBy(1, boink_k(boink_sc, boink_props, boink_cf0, 1), boink_t(boink_sc, boink_props, boink_cf0, 2), View.el("q", [Static("class", "ft")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 3))]))), Keyed("\u(3)Fw", Each(boink_k(boink_sc, boink_props, boink_cf0, 2), View.el("button", [Static("class", "fz"), boink_on(boink_sc, boink_props, boink_cf0, "click l.items[].name", 0, 0)], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 4))])))].concat((boink_sl.children)({}, boink_cf0.k + 0)))({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) }))
 	}
 
 boink_cn0 = |_| { k: 0.U64, a0: { p0: |_, _, _| crash "boink: no slot argument" } }

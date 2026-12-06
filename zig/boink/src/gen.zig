@@ -6793,9 +6793,11 @@ pub const Gen = struct {
     }
 
     /// The index mark (IX1) is in every view, a component's too: its items' index holes are
-    /// stale after a shift without it (in a component the mark is `# /`, all).
+    /// stale after a shift without it (in a component the mark is `# /`, all). Also in the view
+    /// of an ops schema (the web), which TestHost and the server render run (C11).
     fn markLabels(g: *const Gen) bool {
-        return g.viewLowering() or g.part_tree;
+        _ = g;
+        return true;
     }
 
     /// The labels of a scope of the read set `mask` in the view: in a part tree, a node that

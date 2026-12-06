@@ -141,6 +141,11 @@ boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, b
 boink_on : Str, U8, U64 -> Attr(Model)
 boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
+# A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
+# in another does not join; `=` alone is the stored mark of the each after it (W5).
+boink_scope : Str, View(Model) -> View(Model)
+boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
+
 boink_view : View(Model)
 boink_view =
 	View.el(
@@ -153,19 +158,22 @@ boink_view =
 				[
 					View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(1))], []),
 					Each(boink_k(0), View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(2))], [])),
-					EachBy(
-						1,
-						boink_k(1),
-						boink_t(0),
-						Switch(
-							0,
-							boink_t(3),
-							|boink_key|
-								if boink_key == "0" {
-									View.el("p", [Hole(11, "id", boink_t(5)), Static("class", "row"), boink_on("click", 0, 0), boink_on("focusin", 20, 3), boink_on("focusout", 20, 4)], [TextOf(boink_t(6)), View.text(": "), TextOf(boink_t(5)), View.text(" "), TextOf(boink_t(7)), TextOf(boink_t(8)), View.el("button", [Static("class", "drop"), boink_on("click", 0, 1)], [View.text("x")])])
-								} else {
-									View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(4))], [])
-								},
+					boink_scope(
+						"# /rows#",
+						EachBy(
+							1,
+							boink_k(1),
+							boink_t(0),
+							Switch(
+								0,
+								boink_t(3),
+								|boink_key|
+									if boink_key == "0" {
+										View.el("p", [Hole(11, "id", boink_t(5)), Static("class", "row"), boink_on("click", 0, 0), boink_on("focusin", 20, 3), boink_on("focusout", 20, 4)], [TextOf(boink_t(6)), View.text(": "), TextOf(boink_t(5)), View.text(" "), TextOf(boink_t(7)), TextOf(boink_t(8)), View.el("button", [Static("class", "drop"), boink_on("click", 0, 1)], [View.text("x")])])
+									} else {
+										View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(4))], [])
+									},
+							),
 						),
 					),
 					View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(9))], []),

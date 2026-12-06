@@ -194,6 +194,11 @@ boink_k = |boink_cn, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, 
 boink_on : _, Str, U8, U64 -> Attr(Model)
 boink_on = |boink_cn, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_cn, boink_m, boink_env, boink_d, boink_ev)))
 
+# A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
+# in another does not join; `=` alone is the stored mark of the each after it (W5).
+boink_scope : Str, View(Model) -> View(Model)
+boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
+
 boink_view : View(Model)
 boink_view =
 	{
@@ -204,10 +209,10 @@ boink_view =
 			[
 				View.el("button", [Static("class", "inc"), boink_on(boink_cd, "click", 0, 0)], [View.text("+")]),
 				View.el("p", [Static("class", "out")], [TextOf(boink_t(boink_cd, 0))]),
-				Keyed("\u(2)/it", Items.view(boink_scope_0, {}, { row: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(1)/", Keyed("\u(2)/", View.el("b", [Static("class", "nm")], [TextOf(boink_t(boink_cf0, 1))]))), Keyed("\u(1)/", Keyed("\u(2)/", EachBy(1, boink_k(boink_cf0, 0), boink_t(boink_cf0, 2), View.el("i", [Static("class", "t")], [TextOf(boink_t(boink_cf0, 3)), TextOf(boink_t(boink_cf0, 0)), View.el("sup", [Static("class", "ti")], [TextOf(boink_t(boink_cf0, 4))])])))), Keyed("\u(1)/", Keyed("\u(2)/", View.el("button", [Static("class", "up"), boink_on(boink_cf0, "click", 0, 1)], [View.text("up")])))])({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) })),
+				Keyed("\u(2)/it", Items.view(boink_scope_0, {}, { row: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(1)/", Keyed("\u(2)/", View.el("b", [Static("class", "nm")], [TextOf(boink_t(boink_cf0, 1))]))), Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("# /it", EachBy(1, boink_k(boink_cf0, 0), boink_t(boink_cf0, 2), View.el("i", [Static("class", "t")], [TextOf(boink_t(boink_cf0, 3)), TextOf(boink_t(boink_cf0, 0)), View.el("sup", [Static("class", "ti")], [TextOf(boink_t(boink_cf0, 4))])]))))), Keyed("\u(1)/", Keyed("\u(2)/", View.el("button", [Static("class", "up"), boink_on(boink_cf0, "click", 0, 1)], [View.text("up")])))])({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) })),
 				Keyed("\u(2)/two", Two.view(boink_scope_1, {}, { cell: |boink_ar1, boink_dk1| (|boink_cf1| [Keyed("\u(1)/", Keyed("\u(2)/", View.el("u", [Static("class", "x")], [TextOf(boink_t(boink_cf1, 5)), View.text(":"), TextOf(boink_t(boink_cf1, 0))])))])({ ..boink_cd, k: boink_dk1, a1: boink_ar1 }) })),
 				Keyed("\u(2)/fw", Fw.view(boink_scope_2, {}, { children: |_boink_ar2, boink_dk2| (|boink_cf2| [Keyed("\u(1)/", Keyed("\u(2)/", View.el("s", [Static("class", "f")], [TextOf(boink_t(boink_cf2, 0))])))])({ ..boink_cd, k: boink_dk2 }) })),
-				Keyed("\u(2)/ix", Ix.view(boink_scope_3, { pre: boink_prop_3_pre }, { list: |boink_ar3, boink_dk3| (|boink_cf3| [Keyed("\u(1)/", Keyed("\u(2)/", EachBy(1, boink_k(boink_cf3, 1), boink_t(boink_cf3, 6), View.el("i", [Static("class", "xi")], [TextOf(boink_t(boink_cf3, 7)), TextOf(boink_t(boink_cf3, 8))])))), Keyed("\u(1)/", Keyed("\u(2)/", Each(boink_k(boink_cf3, 2), View.el("b", [Static("class", "xm")], [TextOf(boink_t(boink_cf3, 9))])))), Keyed("\u(1)/", Keyed("\u(2)/", View.el("i", [Static("class", "xp")], [TextOf(boink_t(boink_cf3, 10))])))])({ ..boink_cd, k: boink_dk3, a2: boink_ar3 }) })),
+				Keyed("\u(2)/ix", Ix.view(boink_scope_3, { pre: boink_prop_3_pre }, { list: |boink_ar3, boink_dk3| (|boink_cf3| [Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("# /n /ix", EachBy(1, boink_k(boink_cf3, 1), boink_t(boink_cf3, 6), View.el("i", [Static("class", "xi")], [TextOf(boink_t(boink_cf3, 7)), TextOf(boink_t(boink_cf3, 8))]))))), Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("# /n /ix", Each(boink_k(boink_cf3, 2), View.el("b", [Static("class", "xm")], [TextOf(boink_t(boink_cf3, 9))]))))), Keyed("\u(1)/", Keyed("\u(2)/", View.el("i", [Static("class", "xp")], [TextOf(boink_t(boink_cf3, 10))])))])({ ..boink_cd, k: boink_dk3, a2: boink_ar3 }) })),
 				Fix.view(boink_scope_4, {}, { list: |boink_ar4, boink_dk4| (|boink_cf4| [Keyed("\u(1)/", Keyed("\u(2)/", Each(boink_k(boink_cf4, 3), View.el("i", [Static("class", "fx")], [TextOf(boink_t(boink_cf4, 11)), TextOf(boink_t(boink_cf4, 12))]))))])({ ..boink_cd, k: boink_dk4, a3: boink_ar4 }) }),
 			],
 		)
