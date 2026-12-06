@@ -1240,6 +1240,7 @@ pub const Gen = struct {
     imports: std.ArrayList([]const u8) = .empty,
     names: std.ArrayList(NamePos) = .empty, // template names, checked against script names
     script_names: []const []const u8 = &.{}, // the definitions of the `<script>` sections
+    script_module_names: []const []const u8 = &.{}, // the definitions of the `<script module>` sections
     /// The values the scripts' imports bring into scope: `import X exposing [a]`, `import "f" as a : Str`.
     imported: []const []const u8 = &.{},
     /// The names a static directive's arg can be (docs/ANIMATION_ENGINES.md 5.1).
@@ -1412,6 +1413,9 @@ pub const Gen = struct {
             if (g.fieldAfter(buf, pos + 1)) |f| return g.fail(pos, "RESERVED NAME", "`m` is not bound here: the model is `model`. Read the field as `{s}` (or `model.{s}`).", .{ f, f });
             return g.fail(pos, "RESERVED NAME", "`m` is not bound here: the model is `model`, and a field is read by its name.", .{});
         }
+        // MS1: the generated module holds the `<script module>`; the template code is outside it.
+        if (inList(g.script_module_names, name))
+            return g.fail(pos, "NOT IN SCOPE", "`{s}` is a definition of the `<script module>`, which the template does not see: define it in the `<script>` to use it in the template.", .{name});
         if (inList(&unbound, name) or (g.component and inList(&unbound_component, name)))
             return g.fail(pos, "RESERVED NAME", "`{s}` is not bound here: name a field, a `<script>` definition, an item or a `{{@const}}`.", .{name});
         // `scope.draft` in a root template: name the field.
@@ -9891,8 +9895,10 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     };
     // Name clashes (4.4).
     var script_names: std.ArrayList([]const u8) = .empty;
-    for (infos.items) |inf| for (inf.names) |n| try script_names.append(a, n.text(src));
+    var module_script_names: std.ArrayList([]const u8) = .empty;
+    for (file.scripts, infos.items) |s, inf| for (inf.names) |n| try (if (s.module) &module_script_names else &script_names).append(a, n.text(src));
     g.script_names = script_names.items;
+    g.script_module_names = module_script_names.items;
     for (infos.items) |inf| for (inf.names) |n| {
         const name = n.text(src);
         if (g.isField(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a field of `{s}` and a definition in `<script>`: rename one.", .{ name, g.model });
