@@ -774,9 +774,10 @@ extension StepRun {
         f["opacity"] = Double(p.opacity)
         f["sx"] = (Double(t.m11) * Double(t.m11) + Double(t.m12) * Double(t.m12)).squareRoot()
         f["sy"] = (Double(t.m21) * Double(t.m21) + Double(t.m22) * Double(t.m22)).squareRoot()
-        f["rotate"] = atan2(Double(t.m12), Double(t.m11)) * 180 / Double.pi
         let superview = n.view?.superview
         let screenDown: Double = (superview?.isFlipped ?? true) ? 1 : -1
+        // The author's CSS angle: the layer's own angle is negated in a y-up space.
+        f["rotate"] = screenDown * atan2(Double(t.m12), Double(t.m11)) * 180 / Double.pi
         f["m12"] = screenDown * Double(t.m12)
         f["m21"] = screenDown * Double(t.m21)
         if let d = play?.flip {
