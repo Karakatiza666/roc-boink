@@ -61,82 +61,8 @@
 #              Calculator, read by another process (scripts/macos-axprobe.swift) and by System Events; a report
 #   keysprobe  undo, redo and Tab as real keys from outside (System Events) on Todos.app and Gallery.app, with
 #              TextEdit as the control; undo and redo gate (TextEdit wrong: "harness", red), the Tabs are a report
-# The full list; at most 3 Mac runners at once (the waves of the workflow).
-engine
-check
-typecheck
+# short list of the M6/M7 focus check, not for master
 host
-app counter_tpl
-app todos_tpl
-app tasks_tpl
-app about_tpl
-app search_tpl
 spec contacts_tpl search-select
-spec bulk_tpl bulk
-spec counter_tpl counter
-spec counter_tpl increment
-spec counter_tpl reset
-spec ticker_tpl ticker
-spec fade_tpl fade
-spec about_tpl switch
-spec search_tpl search
-bundle about_tpl
-spec gallery_tpl controls
-spec gallery_tpl ranges
-spec gallery_tpl styles-text
-spec gallery_tpl hover
-spec gallery_tpl shortcuts
-spec http_fetch_tpl answer
-spec http_fetch_tpl timeout-cancel
-spec http_fetch_tpl closed-port
-spec http_fetch_tpl superseded
-live http_fetch_tpl
-spec bench_rows_tpl rows
-spec bench_grid_tpl grid
-spec visualizer_tpl scope
-spec visualizer_tpl echo
-spec visualizer_tpl bands
-spec visualizer_tpl shaders
-spec appearance_tpl appearance
-spec workers_tpl cancel
-spec workers_tpl policies
-spec workers_tpl crash
-spec workers_tpl draw
-spec workers_tpl quit
-spec worker_limits_tpl spin
-spec stopwatch_tpl initial
-spec stopwatch_tpl start-stop-reset
-spec stopwatch_tpl reload
-spec host_calls_tpl host_calls
-spec file_inspector_tpl inspect
-spec effects_tpl effects
-spec names_tpl names
 spec focus_tpl pin
 spec focus_tpl text-entry
-spec hidden_acts_macos hidden_acts
-spec hidden_tasks_macos hidden_tasks
-spec target_macos_match match
-spec target_macos_slots slots
-timings
-edit todos_tpl
-edit-mutant todos_tpl
-ax all
-ax-mutant names_tpl
-window todos_tpl
-tab todos_tpl
-tab gallery_tpl
-tab-mutant todos_tpl
-shot counter_tpl
-shot todos_tpl
-shot gallery_tpl
-shot stopwatch_tpl
-release counter_tpl
-release stopwatch_tpl
-release http_fetch_tpl
-release about_tpl
-outside
-safari
-release-sdk
-release-sdk-upload
-release-sdk-clt26
-keysprobe
