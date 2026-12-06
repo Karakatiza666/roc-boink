@@ -74,7 +74,7 @@ The golden is 1.7 KB over the probe. Known differences: the probe remounts the l
 
 Run: `zig build e2e-templates` (`scripts/boink-e2e.sh`): it builds `examples/todomvc_tpl` with the check host into `build/boink-<opt>/todomvc.wasm`, serves it under `/todomvc/`, and runs `examples/todomvc/tests/*_test.roc` one at a time with `TODOMVC_ADD_CALLS=17`.
 
-Parts (CI2, 2026-11-28): the suite has 27 tests and takes more than the 600 s cap of one job, so `scripts/boink-e2e.sh` reads the env `BOINK_E2E_PART`. Part 1 builds `examples/todomvc_tpl` and runs the 16 tests of `examples/todomvc/tests/`; part 2 builds the other 11 template apps and runs their 11 tests under `tests/e2e/`. Each part builds only its apps. With no `BOINK_E2E_PART` the script runs both parts. The build steps are `zig build e2e-templates-1` and `e2e-templates-2`; `e2e-templates` runs all 27 tests as one job and can go past the cap. Run the parts one at a time: they use the same port.
+Parts (CI2, 2026-11-28; CI2b, 2026-12-06): the suite takes more than the 600 s cap of one job, so `scripts/boink-e2e.sh` reads the env `BOINK_E2E_PART`. Part 1 builds `examples/todomvc_tpl` and runs the TodoMVC specs and `examples/todomvc/tests/key_calls_test.roc`; parts 2 to 4 build the other 16 template apps and run their 16 tests under `tests/e2e/`, 5, 4 and 7 a part (the table `APPS` of the script; the 16 in one part took up to 498 s under load). Each part builds only its apps. With no `BOINK_E2E_PART` the script runs all parts. The build steps are `zig build e2e-templates-1` to `e2e-templates-4`; `e2e-templates` runs all tests as one job and can go past the cap. Run the parts one at a time: they use the same port.
 
 Run of 2026-11-21, hand-written golden (design pass 1):
 

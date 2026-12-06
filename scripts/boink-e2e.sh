@@ -27,17 +27,40 @@
 # apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl,plain_await_tpl,comps_tpl,index_tpl,ce_tpl,match_tpl,slots_tpl,slots_nested_tpl,slots_args_tpl}.wasm and
 # served under /todomvc/, ...
 # Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
-# BOINK_E2E_PART selects a part. Each part builds only its own apps:
-#   1: examples/todomvc_tpl, the specs of examples/todomvc/specs/ and key_calls_test
-#      (zig build e2e-templates-1);
-#   2: the other 16 apps and their 16 tests under tests/e2e/ (zig build e2e-templates-2).
-# No BOINK_E2E_PART (or an empty one) runs both parts, as one job.
+# BOINK_E2E_PART selects a part (zig build e2e-templates-1 to -4). Each part builds only its
+# own apps:
+#   1: examples/todomvc_tpl, the specs of examples/todomvc/specs/ and key_calls_test;
+#   2 to 4: the other 16 apps and their 16 tests under tests/e2e/, in the table APPS below
+#      (one part of 16 took 436 to 498 s under load, near the cap; split by
+#      measured time: the builds of parts_tpl and plain_await_tpl take about 90 s each, CI2b).
+# No BOINK_E2E_PART (or an empty one) runs all parts, as one job.
 set -u
 part=${BOINK_E2E_PART:-}
 case $part in
-  ''|1|2) ;;
-  *) echo "BOINK_E2E_PART must be 1, 2 or empty, not '$part'" >&2; exit 2 ;;
+  ''|1|2|3|4) ;;
+  *) echo "BOINK_E2E_PART must be 1 to 4 or empty, not '$part'" >&2; exit 2 ;;
 esac
+# APPS: part, the app's wasm name (its name as `zig build web-apps` gives it, so e2e-web runs
+# the tests too; jsbench and stress are examples/jsbench_tpl and examples/stress_tpl), its
+# directory under examples/, its test.
+APPS="2 jsbench jsbench_tpl tests/e2e/jsbench_test.roc
+2 stress stress_tpl tests/e2e/stress_test.roc
+2 outer_tpl outer_tpl tests/e2e/outer_test.roc
+2 parts_tpl parts_tpl tests/e2e/parts_test.roc
+2 writers_tpl writers_tpl tests/e2e/writers_tpl_test.roc
+3 calc_tpl calc_tpl tests/e2e/calc_tpl_test.roc
+3 search_tpl search_tpl tests/e2e/search_tpl_test.roc
+3 rows_tpl rows_tpl tests/e2e/rows_tpl_test.roc
+3 plain_await_tpl plain_await_tpl tests/e2e/plain_await_tpl_test.roc
+4 comps_tpl comps_tpl tests/e2e/comps_tpl_test.roc
+4 index_tpl index_tpl tests/e2e/index_tpl_test.roc
+4 ce_tpl ce_tpl tests/e2e/ce_tpl_test.roc
+4 match_tpl match_tpl tests/e2e/match_tpl_test.roc
+4 slots_tpl slots_tpl tests/e2e/slots_tpl_test.roc
+4 slots_nested_tpl slots_nested_tpl tests/e2e/slots_nested_tpl_test.roc
+4 slots_args_tpl slots_args_tpl tests/e2e/slots_args_tpl_test.roc"
+# The rows of APPS that this run takes (all with no part, none for part 1).
+mine=$(printf '%s\n' "$APPS" | awk -v p="$part" 'p == "" || $1 == p')
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 opt=$2 port=$3
@@ -52,18 +75,16 @@ if [ ! -x "$pw/playwright" ]; then
   exit 1
 fi
 out=build/$dir
-if [ "$part" != 2 ]; then
+if [ -z "$part" ] || [ "$part" = 1 ]; then
   scripts/roc-build-app.sh "$roc" "$opt" examples/todomvc_tpl/app.roc "$out/todomvc.wasm" || exit 1
 fi
-if [ "$part" != 1 ]; then
-  for app in jsbench stress; do
-    scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "$out/$app.wasm" || exit 1
-  done
-  # Their own names, as `zig build web-apps` gives them, so e2e-web runs the tests too.
-  for app in outer_tpl parts_tpl writers_tpl calc_tpl search_tpl rows_tpl plain_await_tpl comps_tpl index_tpl ce_tpl match_tpl slots_tpl slots_nested_tpl slots_args_tpl; do
-    scripts/roc-build-app.sh "$roc" "$opt" "examples/$app/app.roc" "$out/$app.wasm" || exit 1
-  done
-fi
+while read -r _ name src _; do
+  [ -n "$name" ] || continue
+  t0=$SECONDS
+  scripts/roc-build-app.sh "$roc" "$opt" "examples/$src/app.roc" "$out/$name.wasm" || exit 1
+  echo "built $name.wasm ($((SECONDS - t0)) s)"
+done <<< "$mine"
+
 export PATH="$(dirname "$roc"):$pw:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$dir"
 # The counts that differ from the L3 apps' (the tests' defaults). outer_test and parts_test
@@ -103,7 +124,7 @@ pass=0 fail=0
 # The TodoMVC behavior specs on the template's build, with the goldens of the L3 app's
 # (docs/BOINK_SPECS.md 6.11): spec-web serves build/boink-<opt> on its own server, from the
 # first free port from <port>, and stops it before the server below starts.
-if [ "$part" != 2 ]; then
+if [ -z "$part" ] || [ "$part" = 1 ]; then
   if scripts/spec-web.sh "$roc" "$opt" "$port" --serve-dir "$out" examples/todomvc/specs/*.scm; then
     pass=$((pass + 1)); echo "PASS examples/todomvc/specs (spec-web --serve-dir $out)"
   else
@@ -118,18 +139,14 @@ for _ in $(seq 100); do
   kill -0 $server 2>/dev/null || { echo "dev server exited (port $port in use?)" >&2; exit 1; }
   sleep 0.1
 done
-tests1="examples/todomvc/tests/key_calls_test.roc"
-tests2="tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc tests/e2e/rows_tpl_test.roc tests/e2e/plain_await_tpl_test.roc tests/e2e/comps_tpl_test.roc tests/e2e/index_tpl_test.roc tests/e2e/ce_tpl_test.roc tests/e2e/match_tpl_test.roc tests/e2e/slots_tpl_test.roc tests/e2e/slots_nested_tpl_test.roc tests/e2e/slots_args_tpl_test.roc"
-case $part in
-  1) tests=$tests1 ;;
-  2) tests=$tests2 ;;
-  *) tests="$tests1 $tests2" ;;
-esac
+tests=$(printf '%s\n' "$mine" | awk '{ print $4 }')
+if [ -z "$part" ] || [ "$part" = 1 ]; then tests="examples/todomvc/tests/key_calls_test.roc $tests"; fi
 for t in $tests; do
+  t0=$SECONDS
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then
-    pass=$((pass + 1)); echo "PASS $t"
+    pass=$((pass + 1)); echo "PASS $t ($((SECONDS - t0)) s)"
   else
-    fail=$((fail + 1)); echo "FAIL $t"; printf '%s\n' "$res" | tail -8
+    fail=$((fail + 1)); echo "FAIL $t ($((SECONDS - t0)) s)"; printf '%s\n' "$res" | tail -8
   fi
 done
 echo "boink e2e${part:+ part $part}: passed $pass, failed $fail"

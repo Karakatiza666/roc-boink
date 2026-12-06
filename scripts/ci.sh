@@ -91,9 +91,11 @@
 #                      basic-webserver servers and
 #                      its specs on the web runner; a skip with a warning when .roc-version is not
 #                      the nightly of the basic-webserver release; no Playwright: skip)
-#   e2e-templates-1    zig build e2e-templates-1 (the template browser tests, scripts/boink-e2e.sh:
-#   e2e-templates-2    part 1 the TodoMVC template, 16 tests; part 2 the other 14 apps; all 30 in
-#                      one job went past the 600 s cap, CI2; no Playwright: skip)
+#   e2e-templates-1    zig build e2e-templates-1 to -4 (the template browser tests, scripts/boink-e2e.sh:
+#   e2e-templates-2    part 1 the TodoMVC template, 16 tests; parts 2 to 4 the other 16 apps and
+#   e2e-templates-3    their tests, 5, 4 and 7 (the table APPS of the script); all 30 in one job went
+#   e2e-templates-4    past the 600 s cap, CI2, and the 16 apps in one part took up to 498 s, CI2b;
+#                      no Playwright: skip)
 #   l3-sets            scripts/l3-sets.sh        (the labelled L3 apps on the hosts with read
 #                      and write sets: hole calls against release, and their browser tests on
 #                      the check host; skipped without Playwright)
@@ -312,7 +314,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build glue apps test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build glue apps test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts.
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
@@ -759,7 +761,7 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	else
 		capped spec-web-apps "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "${APPS_BUILT[@]}" "${SPEC_WEB_BUILT[@]}" spec-web-apps
 	fi
-	for s in e2e-deploy e2e-templates-1 e2e-templates-2; do
+	for s in e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4; do
 		wanted "$s" && capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "$s"
 	done
 	wanted l3-sets && capped l3-sets "${ported[@]}" 3 auto "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@
@@ -780,6 +782,8 @@ else
 	skip e2e-deploy "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-1 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-2 "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip e2e-templates-3 "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip e2e-templates-4 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip l3-sets "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip browser-env "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"

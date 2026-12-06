@@ -15,7 +15,8 @@
 //!   zig build boink-test its unit tests, tests/boink/ goldens, roc check of the .boink examples
 //!   zig build boink-lsp-test  the language server `boink lsp` (tests/lsp/)
 //!   zig build boink-lsp-test-1 to -3  its three parts, one CI step each
-//!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
+//!   zig build e2e-templates  the template browser tests (scripts/boink-e2e.sh)
+//!   zig build e2e-templates-1 to -4  its four parts, one CI step each
 //!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build spec-web, spec-web-mutants-1 to -7  the specs on the web runner and its mutants (scripts/spec-web.sh)
@@ -357,9 +358,10 @@ pub fn build(b: *std.Build) void {
     }
     // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
     // check host. e2e-templates runs all 32 tests as one job; it can go past the 600 s cap, so
-    // e2e-templates-1 (TodoMVC template, 16 tests) and e2e-templates-2 (the other 16 apps, 16 tests)
-    // are its two parts (BOINK_E2E_PART). Run them one at a time: they use the same port.
-    for ([_][]const u8{ "", "1", "2" }) |part| {
+    // e2e-templates-1 (TodoMVC template, 16 tests) and e2e-templates-2 to -4 (the other 16 apps
+    // and their tests, 5, 4 and 7; one part of 16 took up to 498 s, CI2b) are its parts
+    // (BOINK_E2E_PART, the table APPS of the script). Run them one at a time: they use the same port.
+    for ([_][]const u8{ "", "1", "2", "3", "4" }) |part| {
         const run = b.addSystemCommand(&.{ "scripts/boink-e2e.sh", roc, opt, e2e_web_port });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
