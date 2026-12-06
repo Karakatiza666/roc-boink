@@ -22,7 +22,10 @@ window.standardwindow "names_tpl" disabled
     button "Attach files"
     scrollarea disabled
       table "Tasks"
-        # not NSAccessibility: NSTableRow NSTableColumn
+        row
+          cell
+            statictext "Write docs"
+        column
   button.closebutton
   button.fullscreenbutton
     group disabled

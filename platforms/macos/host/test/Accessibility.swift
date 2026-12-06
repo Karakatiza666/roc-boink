@@ -1,6 +1,7 @@
 // The accessibility step of the test build's step mode (runner QA item 3): the window's
 // accessibility tree, read in-process through the NSAccessibility protocol of its views and
-// elements (`accessibilityRole()`, `accessibilityChildren()`, ...): method calls in the app's
+// elements (`accessibilityRole()`, `accessibilityChildren()`, ...) and, for an old-style child
+// (NSTableRow, NSTableColumn), `accessibilityAttributeValue(_:)`: method calls in the app's
 // own process, so no TCC permission and no AXUIElement client. The Linux test host has none.
 //
 //     ax                the tree, one line per element, no `=` line:
@@ -109,6 +110,57 @@ extension StepRun {
         }
     }
 
+    /// The accessibility elements of the tree walk: `axLines` reads a node of the NSAccessibility
+    /// protocol and an old-style one (an NSObject of AppKit's informal protocol, as NSTableRow and
+    /// NSTableColumn are) alike. The old style is read with the deprecated
+    /// `accessibilityAttributeValue(_:)`, which VoiceOver reaches through the AX API too.
+    struct AXNode {
+        let proto: NSAccessibilityProtocol?
+        let old: NSObject?
+
+        /// An old-style attribute's value.
+        private func attr(_ a: NSAccessibility.Attribute) -> Any? { old?.accessibilityAttributeValue(a) }
+
+        /// An old-style object counts when it answers a role as text; else it is `not NSAccessibility`.
+        static func oldStyle(_ o: NSObject) -> AXNode? {
+            guard o.accessibilityAttributeValue(.role) is String else { return nil }
+            return AXNode(proto: nil, old: o)
+        }
+
+        var role: String? { proto != nil ? proto!.accessibilityRole()?.rawValue : attr(.role) as? String }
+        var subrole: String? { proto != nil ? proto!.accessibilitySubrole()?.rawValue : attr(.subrole) as? String }
+        var label: String? { proto != nil ? proto!.accessibilityLabel() : attr(.description) as? String }
+        var title: String? { proto != nil ? proto!.accessibilityTitle() : attr(.title) as? String }
+        var value: Any? { proto != nil ? proto!.accessibilityValue() : attr(.value) }
+        var enabled: Bool { proto != nil ? proto!.isAccessibilityEnabled() : (attr(.enabled) as? NSNumber)?.boolValue ?? true }
+        var focused: Bool { proto != nil ? proto!.isAccessibilityFocused() : (attr(.focused) as? NSNumber)?.boolValue ?? false }
+        var selected: Bool { proto != nil ? proto!.isAccessibilitySelected() : (attr(.selected) as? NSNumber)?.boolValue ?? false }
+        var isElement: Bool { proto != nil ? proto!.isAccessibilityElement() : !(old!.accessibilityIsIgnored()) }
+        var children: [Any]? { proto != nil ? proto!.accessibilityChildren() : attr(.children) as? [Any] }
+    }
+
+    /// The elements among `list`, protocol or old-style, as `axElements` finds them: an object
+    /// that is not an element gives its own children (at most 8 levels down). `others` names the
+    /// objects that answer neither API, by class.
+    func axNodes(_ list: [Any]?, _ level: Int, _ found: inout [AXNode], _ others: inout [String]) {
+        for item in list ?? [] {
+            let node: AXNode
+            if let e = item as? NSAccessibilityProtocol {
+                node = AXNode(proto: e, old: nil)
+            } else if let o = item as? NSObject, let n = AXNode.oldStyle(o) {
+                node = n
+            } else {
+                others.append(NSStringFromClass(type(of: item as AnyObject)))
+                continue
+            }
+            if node.isElement {
+                found.append(node)
+            } else if level < 8 {
+                axNodes(node.children, level + 1, &found, &others)
+            }
+        }
+    }
+
     /// `ax`: the tree of the window.
     func axDump() {
         let window = host.window
@@ -116,33 +168,40 @@ extension StepRun {
         out.line("# ax \(ProcessInfo.processInfo.processName) \(dark ? "dark" : "light") \(StepRun.sizeWord(window.contentView?.bounds.size))")
         var budget = StepRun.axMaxElements
         var unnamed = 0
-        axLines(window, 0, &budget, &unnamed)
+        axLines(AXNode(proto: window, old: nil), 0, &budget, &unnamed)
         out.line("# unnamed: \(unnamed)")
     }
 
-    func axLines(_ e: NSAccessibilityProtocol, _ depth: Int, _ budget: inout Int, _ unnamed: inout Int) {
+    func axLines(_ e: AXNode, _ depth: Int, _ budget: inout Int, _ unnamed: inout Int) {
         let indent = String(repeating: "  ", count: depth)
         if budget <= 0 {
             out.line(indent + "# cut: more than \(StepRun.axMaxElements) elements")
             return
         }
         budget -= 1
-        var kids: [NSAccessibilityProtocol] = []
+        var kids: [AXNode] = []
         var others: [String] = []
-        axElements(e.accessibilityChildren(), 0, &kids, &others)
-        let role = StepRun.axWord(e.accessibilityRole()?.rawValue) ?? "none"
-        let subrole = StepRun.axWord(e.accessibilitySubrole()?.rawValue)
-        let name = StepRun.axName(e, role)
+        axNodes(e.children, 0, &kids, &others)
+        let role = StepRun.axWord(e.role) ?? "none"
+        let subrole = StepRun.axWord(e.subrole)
+        var name: String?
+        if let s = e.label, !s.isEmpty {
+            name = s
+        } else if let s = e.title, !s.isEmpty {
+            name = s
+        } else if role == "statictext", let s = StepRun.axText(e.value), !s.isEmpty {
+            name = s
+        }
         if role == "group", subrole == nil, name == nil, kids.count == 1, others.isEmpty {
             axLines(kids[0], depth, &budget, &unnamed)
             return
         }
         var line = indent + role + (subrole.map { "." + $0 } ?? "")
         if let name { line += " " + StepRun.axQuoted(name) }
-        if StepRun.axInputs.contains(role) { line += " value=" + StepRun.axQuoted(StepRun.axText(e.accessibilityValue()) ?? "") }
-        if !e.isAccessibilityEnabled() { line += " disabled" }
-        if e.isAccessibilityFocused() { line += " focused" }
-        if e.isAccessibilitySelected() { line += " selected" }
+        if StepRun.axInputs.contains(role) { line += " value=" + StepRun.axQuoted(StepRun.axText(e.value) ?? "") }
+        if !e.enabled { line += " disabled" }
+        if e.focused { line += " focused" }
+        if e.selected { line += " selected" }
         if name == nil, StepRun.axNamed.contains(role), !StepRun.axSystemSubroles.contains(subrole ?? "") {
             line += " unnamed"
             unnamed += 1
