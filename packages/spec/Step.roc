@@ -2797,14 +2797,12 @@ expect {
 		and [code, composing, altgraph].all(|s| Step.for_host(s, DvuiWalk).is_err())
 		and Step.for_host(spec("(press \"Control+a\")"), DvuiWalk).is_ok()
 }
-## The focus steps run on the native, web and macOS runners (M6, M7); Blitz and the DVUI
-## walk move the focus and read it, and refuse `blur`; the DVUI engine driver has no focus.
+## The focus steps run on every runner (M6, M7 on macOS; FS1 on Blitz, the DVUI engine
+## driver and the DVUI walk).
 expect {
 	spec = |step| Step.parse("(test \"f\" (steps ${step}))") ?? { name: "", setup: [], steps: [] }
 	steps = ["(focus (css \"a\"))", "(blur (css \"a\"))", "(expect-focused (css \"a\"))"].map(spec)
-	[Native, Web, Macos].all(|h| steps.all(|s| Step.for_host(s, h).is_ok()))
-		and [Blitz, DvuiWalk].all(|h| steps.map(|s| Step.for_host(s, h).is_ok()) == [Bool.True, Bool.False, Bool.True])
-		and steps.all(|s| Step.for_host(s, Dvui).is_err())
+	[Native, Web, Macos, Blitz, Dvui, DvuiWalk].all(|h| steps.all(|s| Step.for_host(s, h).is_ok()))
 }
 expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
 expect problem_of("(test \"t\" (steps (only blitz (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
