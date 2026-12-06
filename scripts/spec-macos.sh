@@ -68,10 +68,11 @@ for s in "${specs[@]}"; do
 		run_lines "$exe" "$lines.txt" "$got" || { bad=1; continue; }
 	fi
 	# A spec with steps only the Mac runner has (the layer geometry of `expect-anim`, M16) has the
-	# Linux host's own golden, DIR/NAME.linux.verdict: the lines up to its failed step.
-	golden=${s%.scm}.verdict
-	[ -f "${s%.scm}.linux.verdict" ] && golden=${s%.scm}.linux.verdict
-	if scripts/spec-verdict.sh macos "$s" "$got" "$golden"; then
+	# Linux host's own golden, DIR/NAME.linux.verdict: the lines up to its failed step. Else
+	# spec-verdict.sh picks the golden (DIR/NAME.macos.verdict, then DIR/NAME.verdict).
+	golden=()
+	[ -f "${s%.scm}.linux.verdict" ] && golden=("${s%.scm}.linux.verdict")
+	if scripts/spec-verdict.sh macos "$s" "$got" "${golden[@]}"; then
 		echo "spec-macos: $s ok ($(tail -1 "$got"))"
 	else
 		bad=1
