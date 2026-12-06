@@ -213,7 +213,10 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         pinLog("watching the first responder of the window")
         focusWatch = window.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
             pinLog("KVO: first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
-            DispatchQueue.main.async { self?.focusMoved(window.firstResponder) }
+            // A run loop block, not the main queue: a step run works inside
+            // applicationDidFinishLaunching, where the main queue is not drained, and a
+            // nested pass of the run loop (`RunLoop.run`) still runs these blocks.
+            RunLoop.main.perform(inModes: [.common]) { self?.focusMoved(window.firstResponder) }
         }
     }
 
@@ -321,7 +324,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {
         guard focused != nil else { return }
-        DispatchQueue.main.async { [weak self] in self?.parkFocused() }  // (pin-mutant)
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.parkFocused() }  // (pin-mutant)
     }
 
     /// Put out of `parking` the cells it holds: the focus left their row, or the engine
@@ -566,11 +569,22 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-/// A line of the MF1 trace on stderr in a test build; nothing in a release build.
+#if BOINK_TEST
+/// The MF1 trace of a test build: its last lines, printed only when a step fails
+/// (`dumpPinTrace`, Steps.swift `fail`), so a passing run prints nothing.
+var pinTrace: [String] = []
+func dumpPinTrace() {
+    for line in pinTrace { fputs("boink-macos: pin: \(line)\n", __stderrp) }
+    pinTrace = []
+}
+#endif
+
+/// A line of the MF1 trace in a test build; nothing in a release build.
 @inline(__always)
 func pinLog(_ line: @autoclosure () -> String) {
     #if BOINK_TEST
-    fputs("boink-macos: pin: \(line())\n", __stderrp)
+    pinTrace.append(line())
+    if pinTrace.count > 200 { pinTrace.removeFirst(pinTrace.count - 200) }
     #endif
 }
 
