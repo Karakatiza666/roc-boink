@@ -29,15 +29,19 @@
 #                                   LIST; result files stay in the cache (webdriver-ts/results).
 #                                   Refuses a dirty tree without --allow-dirty, and a framework
 #                                   that is not built
-#   scripts/jfb.sh table [--frameworks LIST] [--readme]
-#                                   the table of the result files in the cache (median total
-#                                   time, memory, sizes) on stdout and in
-#                                   perf/runs/<date>-jfb-<commit7>.tsv with the conditions;
-#                                   --readme also writes it into README.md between the
-#                                   `jfb-table` marks
+#   scripts/jfb.sh table [--frameworks LIST] [--readme] [--from FILE]
+#                                   the tables of the result files in the cache (median total
+#                                   time, memory, sizes) on stdout, and the run file
+#                                   perf/runs/<date>-jfb-<commit7>.tsv with the conditions.
+#                                   --readme also writes the short table into README.md
+#                                   (`jfb-table` marks) and the full table into
+#                                   perf/jfb/README.md (`jfb-full-table` marks).
+#                                   --from FILE makes the tables from the run file FILE, not
+#                                   from the result files: it needs no harness, writes no run
+#                                   file, and takes the frameworks from FILE
 #
 # No subcommand caps itself: run each in a capped job (scripts/job.sh), `bench` one group at
-# a time so that each job stays under 600 s. For a run that goes into README.md, hold every
+# a time so that each job stays under 600 s. For a run that goes into the READMEs, hold every
 # slot, so that no other job of this machine runs beside it:
 #   scripts/job.sh --slots heavy=4,medium=2 --timeout 600 -- scripts/jfb.sh bench 01_
 #

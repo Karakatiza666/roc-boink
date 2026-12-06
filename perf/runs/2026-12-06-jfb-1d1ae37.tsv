@@ -7,6 +7,7 @@
 # driver: js-framework-benchmark@0f4e789, puppeteer runner, 15 runs for each CPU benchmark (25 for 04_select1k), 1 for memory and sizes; warmup as the harness sets it
 # flavor: boink: examples/jsbench_tpl, release-ops, --opt=speed; runtime.js: the release one, comments stripped; app.wasm 112,390 B (39,071 B with Brotli), runtime.js 77,681 B (19,711 B with Brotli)
 # tools: roc nightly-2026-11-30-67e986d, zig 0.17.0, node v26.7.0, boink 0.17.0
+# frameworks: boink 0.17.0, vanillajs, elm 0.19.1-6, leptos 0.7.0, solid 1.9.3, react-hooks 19.2.0
 boink/01_run1k	total.median	59.9	ms
 boink/01_run1k	script.median	13	ms
 boink/01_run1k	paint.median	44.7	ms

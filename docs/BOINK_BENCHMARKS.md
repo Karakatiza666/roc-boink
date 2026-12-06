@@ -74,6 +74,7 @@ Exact equality (tolerance 0): a release build with one compiler and one tree is 
 | `driver` | `bench.mjs` or `js-framework-benchmark@<commit>`, runs, warmup, CPU throttle per group |
 | `flavor` | Platform flavor (`release-ops`, `release`, check) and `--opt` |
 | `tools` | `.roc-version`, `tools/zig/zig version`, `node --version`, boink version |
+| `frameworks` | `jfb` runs only: the frameworks of the run in table order, each with its version when the result files give one |
 
 ## 5. Web times (`perf-record.sh web`)
 
@@ -146,6 +147,9 @@ TMPDIR is `.tmp/tmp`; npm's cache goes to `.tmp/npm` (`npm_config_cache`). A gro
 | A dirty tree: `--allow-dirty` for `jfb` and `web` | `bench --allow-dirty`; `table` refuses result files of a commit that is not HEAD | The same rule |
 | - | The wrapper adds `SpareRendererForSitePerProcess` to the harness's `--disable-features` | With a spare renderer, a trace held the page load and the warmup clicks from before its start, and the harness stopped the benchmark ("at most one mousedown event is expected": `07_create10k` for all six frameworks, 2026-12-06). With the feature disabled, 45 of 45 probe runs passed |
 | - | A full Chrome needs a `TMPDIR` of 62 characters or less | Its `SingletonSocket` is under `TMPDIR`, and a socket path has 107 characters at most; `jfb.sh` stops with a message |
+| The table in README.md | Two tables (JB2, 2026-12-06). README.md, between the `jfb-table` marks: for each framework the geometric mean of the CPU times, the slowdown, the geometric mean of the memory results, and the compressed page size. `perf/jfb/README.md`, between the `jfb-full-table` marks: each row, the means, and the conditions; that file also has the commands and the steps to record a run. `table --readme` writes the two | User decision 2026-12-06: a short section in README.md |
+| - | `scripts/jfb-table.mjs` makes the tables from the text of the run file, and `table --from FILE` reads a run file of `perf/runs/` in place of the result files. The header line `# frameworks:` gives the columns and the versions | The result files of a run are in the cache only. The run file is the record |
+| - | The script computes each mean and slowdown again from the rows as the full table prints them, and stops when one is not in the rounding tolerance | The short table cannot disagree with the full table |
 
 ## 7. Desktop and DVUI (`perf-record.sh blitz|dvui`)
 
