@@ -428,18 +428,25 @@ final class AnimPlayer {
         for k in p.keys { p.layer.removeAnimation(forKey: k) }
     }
 
+    /// +1 when the layer's space (its superlayer's) has y down on screen, -1 when y is up (a
+    /// superview that is not flipped: a layer-backed NSView's layer is y up). The wire is the
+    /// web's (CSS): `translate(x,y)` with y down and `rotate(a)` clockwise. A layer in a y-up
+    /// space takes `dy` and the angle negated. A FLIP's delta and `shift` are in the layer's own
+    /// space (old frame less new, both in the superview's coordinates), so they need no sign.
+    func screenDown(_ layer: CALayer) -> Double { layer.superlayer?.isGeometryFlipped == true ? 1 : -1 }
+
     /// The transform of a frame: scale and rotation about the layer's middle, then the
-    /// translation (`dx + mx * fx`, `dy + my * fy`). `rotate(+a)` turns clockwise on screen, as
-    /// CSS does: the angle is in the superlayer's space, which is y down (the superview is
-    /// flipped, as Stack's is), where `CATransform3DMakeRotation(+a, 0, 0, 1)` is clockwise.
+    /// translation (`dx + mx * fx`, `dy + my * fy`). `rotate(+a)` turns clockwise on screen and
+    /// `dy` moves down, as on the web, in either orientation (`screenDown`).
     /// The test build reads the signs (`m12`, `m21`, `fx`, `fy` of `expect-anim`, Spec.swift).
     private func transform(_ v: [Double], _ flip: (x: Double, y: Double)?, _ layer: CALayer) -> CATransform3D {
         let w = Double(layer.bounds.size.width), h = Double(layer.bounds.size.height)
         let ax = (0.5 - Double(layer.anchorPoint.x)) * w, ay = (0.5 - Double(layer.anchorPoint.y)) * h
-        let tx = v[1] + v[3] * (flip?.x ?? 0), ty = v[2] + v[4] * (flip?.y ?? 0)
+        let down = screenDown(layer)
+        let tx = v[1] + v[3] * (flip?.x ?? 0), ty = down * v[2] + v[4] * (flip?.y ?? 0)
         var m = CATransform3DMakeTranslation(CGFloat(-ax), CGFloat(-ay), 0)
         m = CATransform3DConcat(m, CATransform3DMakeScale(CGFloat(v[5]), CGFloat(v[6]), 1))
-        m = CATransform3DConcat(m, CATransform3DMakeRotation(CGFloat(v[7] * Double.pi / 180), 0, 0, 1))
+        m = CATransform3DConcat(m, CATransform3DMakeRotation(CGFloat(down * v[7] * Double.pi / 180), 0, 0, 1))
         m = CATransform3DConcat(m, CATransform3DMakeTranslation(CGFloat(ax + tx), CGFloat(ay + ty), 0))
         return m
     }
