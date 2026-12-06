@@ -1,6 +1,5 @@
 # ax names_tpl light 360x449
 window.standardwindow "names_tpl" disabled
-  # not NSAccessibility: NSAccessibilityReparentingCellProxy
   scrollarea disabled
     textfield "Name" value=""
     scrollarea disabled
@@ -22,12 +21,13 @@ window.standardwindow "names_tpl" disabled
     button "Attach files"
     scrollarea disabled
       table "Tasks"
-        row
-          cell
+        row.tablerow
+          cell focused
             statictext "Write docs"
         column
   button.closebutton
   button.fullscreenbutton
     group disabled
   button.minimizebutton
+  statictext "names_tpl"
 # unnamed: 0
