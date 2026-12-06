@@ -52,7 +52,8 @@ LAttr(s) := [
 LSel(s) := [NoSel, HasSel(Out.Text(s), Str), AllItems]
 
 # The item template of a mounted `each`, with the identity of the `each` (a step names it).
-EachItem(s) : { id : U64, view : View(s) }
+# `ix`: the each has an index mark (IX1), so a kept item whose index changed refreshes.
+EachItem(s) : { id : U64, view : View(s), ix : Bool }
 
 # What the host keeps for each mounted node.
 Live(s) := [
@@ -571,12 +572,7 @@ mount = |node, model, env, path, st|
 			(lcs, st2) = mount_list(cs, model, env, path, st1)
 			(LEl(st.next, View.tag_of(tag), las, lcs), st2)
 		}
-		Each(keys, item) => mount_each(keys, item, NoSel, model, env, path, st)
-		EachBy(1, keys, _, item) => mount_each(keys, item, AllItems, model, env, path, st)
-		EachBy(_, keys, f, item) => {
-			v = Out.str(f, model, env)
-			mount_each(keys, item, HasSel(f, v), model, env, path, { ..st, evals: st.evals + 1 })
-		}
+		Each(_, _) | EachBy(_, _, _, _) => mount_marked(node, Bool.False, model, env, path, st)
 		Show(f, c) => {
 			st1 = { ..st, evals: st.evals + 1 }
 			if Out.flag(f, model, env) {
@@ -592,6 +588,8 @@ mount = |node, model, env, path, st|
 			(lc, st1) = mount(tmpl, model, env, path, { ..st, evals: st.evals + 1 })
 			(LSwitch(k, branch, [(key, tmpl)], key, lc), st1)
 		}
+		# An index mark (IX1, token 0 is `#`) marks the each after it.
+		Keyed(label, c) if label == "\u(1)#" or label.starts_with("\u(1)# ") => mount_marked(c, Bool.True, model, env, path, st)
 		# A scope (a label scope, a stored mark or any other key) is a plain scope: its child alone.
 		Keyed(_, c) => mount(c, model, env, path, st)
 		Gate(d, c) => {
@@ -615,8 +613,26 @@ mount = |node, model, env, path, st|
 			}
 	}
 
-mount_each : Out.Keys(s), View(s), LSel(s), s, List(U64), List(Step), Stats -> (Live(s), Stats)
-mount_each = |keys, item, lsel, model, env, path, st| {
+# An `each`. `ix` (an index mark before it) goes on through a stored mark or a gate, as on the hosts.
+mount_marked : View(s), Bool, s, List(U64), List(Step), Stats -> (Live(s), Stats)
+mount_marked = |view, ix, model, env, path, st|
+	match view {
+		Each(keys, item) => mount_each(keys, item, ix, NoSel, model, env, path, st)
+		EachBy(1, keys, _, item) => mount_each(keys, item, ix, AllItems, model, env, path, st)
+		EachBy(_, keys, f, item) => {
+			v = Out.str(f, model, env)
+			mount_each(keys, item, ix, HasSel(f, v), model, env, path, { ..st, evals: st.evals + 1 })
+		}
+		Keyed(_, c) => mount_marked(c, ix, model, env, path, st)
+		Gate(d, c) => {
+			(lc, st1) = mount_marked(c, ix, model, env, path, st)
+			(LGate(d, lc), st1)
+		}
+		_ => mount(view, model, env, path, st)
+	}
+
+mount_each : Out.Keys(s), View(s), Bool, LSel(s), s, List(U64), List(Step), Stats -> (Live(s), Stats)
+mount_each = |keys, item, ix, lsel, model, env, path, st| {
 	ks = Out.keys(keys, model, env)
 	id = st.each
 	(items, st1) = ks.fold(
@@ -626,7 +642,7 @@ mount_each = |keys, item, lsel, model, env, path, st| {
 			(acc.append((k, li)), s2)
 		},
 	)
-	(LEach(keys, { id, view: item }, items, lsel), st1)
+	(LEach(keys, { id, view: item, ix }, items, lsel), st1)
 }
 
 # ---- refresh (update rule, 6.6) ----
@@ -873,16 +889,22 @@ refresh_each = |e, olds, model, env, path, origin, g, st| {
 					}
 					# A moved item reads with a new env: gates in it do not apply.
 					ig = if (oi == acc.len()) g else { ..g, on: Bool.False }
-					# Its env index changed: its index holes are stale (an indexed key keeps its index).
-					shifted = View.item_at(k, oi) != View.item_at(k, acc.len())
+					# Its env index changed (an indexed key keeps its index) under an index mark
+					# (IX1): its index holes are stale. As on a host without read sets, the item
+					# refreshes as after a full write.
+					moved = e.item.ix and View.item_at(k, oi) != View.item_at(k, acc.len())
+					iw = if (moved) Full else e.w
 					if e.fan.contains(k) {
-						(li2, s2) = refresh(li, model, ienv, ipath, [], e.w, ig, s1)
+						(li2, s2) = refresh(li, model, ienv, ipath, [], iw, ig, s1)
 						(acc.append((k, li2)), ks1.append(oi), s2)
-					} else if e.hot == Ok(k) or ((e.hot == Err(All) or e.wide) and (shifted or (e.w != Shape and changed(acc.len())))) {
-						# A shape write or a gate skips an item that stays at its env index.
-						(li2, s2) = refresh(li, model, ienv, ipath, origin, e.w, ig, s1)
+					} else if e.hot == Ok(k) or ((e.hot == Err(All) or e.wide) and e.w != Shape and changed(acc.len())) {
+						(li2, s2) = refresh(li, model, ienv, ipath, origin, iw, ig, s1)
+						(acc.append((k, li2)), ks1.append(oi), s2)
+					} else if moved {
+						(li2, s2) = refresh(li, model, ienv, ipath, [], Full, ig, s1)
 						(acc.append((k, li2)), ks1.append(oi), s2)
 					} else {
+						# A shape write or a gate skips the item.
 						(acc.append((k, li)), ks1.append(oi), s1)
 					}
 				}
@@ -1397,17 +1419,48 @@ expect {
 	h.html() == "<div><button></button><p>1</p></div>" and h.lawful()
 }
 
-# A shape write that shifts the kept items (TH1, F3 case b): a kept item whose index
-# changed refreshes, so its index hole shows the new index. Calls: keys, 2 holes of "b", 2 of "c".
+# A shape write that shifts the kept items (TH1, F3 case b). The each has the index mark
+# (TX1, as boink gives it when a hole reads `{i}`): a kept item whose index changed
+# refreshes, so its index hole shows the new index. Calls: keys, 2 holes of "b", 2 of "c".
 expect {
 	cut : Attr({ rows : List(Str) })
 	cut = On("click", 4, Pure(|m, _, _, _| { rows: m.rows.drop_first(1) }))
 	row : View({ rows : List(Str) })
 	row = View.el("i", [], [TextOf(|_, env, _| (env.last() ?? 99).to_str()), TextOf(|m, env, _| m.rows.get(env.last() ?? 99) ?? "?")])
 	view : View({ rows : List(Str) })
-	view = View.el("div", [], [View.el("button", [cut], []), Each(|m, _, _| m.rows, row)])
+	view = View.el("div", [], [View.el("button", [cut], []), Keyed("\u(1)# /rows#", Keyed("\u(1)=", Each(|m, _, _| m.rows, row)))])
 	h = TestHost.start(view, { rows: ["a", "b", "c"] }).fire_on("button", 0, "click", "")
 	h.html() == "<div><button></button><i>0b</i><i>1c</i></div>" and h.lawful() and h.evals() == 5
+}
+
+# TX1: with no index mark, a shape write that shifts the kept items does not refresh them,
+# as on the hosts. An item with no index hole stays right: the keys call only. An item with
+# an index hole and no mark keeps its old index, and the render law tells it.
+expect {
+	cut : Attr({ rows : List(Str) })
+	cut = On("click", 4, Pure(|m, _, _, _| { rows: m.rows.drop_first(1) }))
+	letter : View({ rows : List(Str) })
+	letter = TextOf(|m, env, _| m.rows.get(env.last() ?? 99) ?? "?")
+	plain = View.el("i", [], [letter])
+	indexed = View.el("i", [], [TextOf(|_, env, _| (env.last() ?? 99).to_str()), letter])
+	view = |row| View.el("div", [], [View.el("button", [cut], []), Each(|m, _, _| m.rows, row)])
+	h = TestHost.start(view(plain), { rows: ["a", "b", "c"] }).fire_on("button", 0, "click", "")
+	stale = TestHost.start(view(indexed), { rows: ["a", "b", "c"] }).fire_on("button", 0, "click", "")
+	h.html() == "<div><button></button><i>b</i><i>c</i></div>" and h.lawful() and h.evals() == 1 and stale.html() == "<div><button></button><i>1b</i><i>2c</i></div>" and !stale.lawful()
+}
+
+# TX1: an inner item reads the index of the outer each (`# ^`). A moved outer item
+# refreshes as after a full write, so its inner items refresh too. Calls: outer keys,
+# then inner keys and the inner hole of "b" and of "c".
+expect {
+	cut : Attr({ rows : List(Str) })
+	cut = On("click", 4, Pure(|m, _, _, _| { rows: m.rows.drop_first(1) }))
+	inner : View({ rows : List(Str) })
+	inner = Keyed("\u(1)# ^", Keyed("\u(1)=", Each(|_, _, _| ["x"], View.el("i", [], [TextOf(|_, env, _| (env.first() ?? 99).to_str())]))))
+	view : View({ rows : List(Str) })
+	view = View.el("div", [], [View.el("button", [cut], []), Keyed("\u(1)# /rows#", Keyed("\u(1)=", Each(|m, _, _| m.rows, View.el("p", [], [inner]))))])
+	h = TestHost.start(view, { rows: ["a", "b", "c"] }).fire_on("button", 0, "click", "")
+	h.html() == "<div><button></button><p><i>0</i></p><p><i>1</i></p></div>" and h.lawful() and h.evals() == 5
 }
 
 # A derive of the count of `n` digits, as `View.computed` makes it; its child
