@@ -1623,6 +1623,14 @@ fn expectStr(got: []const u8, want: []const u8) Bad!void {
     if (!std.mem.eql(u8, got, want)) return failf("got \"{s}\"", .{got});
 }
 
+/// The fields of `expect-anim` that read the layer's signed geometry on screen (M16): the
+/// rotation terms `m12`, `m21` and a FLIP's offset `fx`, `fy`. Core Animation has them; this
+/// host has no layer, so it refuses them with a reason (the spec's `NAME.linux.verdict`).
+fn isLayerGeometry(name: []const u8) bool {
+    for ([_][]const u8{ "m12", "m21", "fx", "fy" }) |g| if (std.mem.eql(u8, name, g)) return true;
+    return false;
+}
+
 /// `expect-anim`: each `NAME=NUMBER` of `want` equals the field to 2 decimals; the reason
 /// names every field as it is (`got opacity=0.25`).
 fn expectAnim(v: [anim.N]f64, want: []const u8) Bad!void {
@@ -1632,6 +1640,7 @@ fn expectAnim(v: [anim.N]f64, want: []const u8) Bad!void {
     var it = std.mem.tokenizeScalar(u8, want, ' ');
     while (it.next()) |w| {
         const eqi = std.mem.indexOfScalar(u8, w, '=') orelse return error.BadStep;
+        if (isLayerGeometry(w[0..eqi])) return failf("{s} is the layer's geometry on screen, which only the Mac runner has", .{w[0..eqi]});
         const p = anim.propOf(w[0..eqi]) orelse return error.BadStep;
         const x = std.fmt.parseFloat(f64, w[eqi + 1 ..]) catch return error.BadStep;
         const have = v[@intFromEnum(p)];

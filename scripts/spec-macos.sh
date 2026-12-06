@@ -5,7 +5,8 @@
 # canonical step lines, or the runner's verdict lines when it runs nothing), its `.boink` app
 # is built for x64glibc with boink and linked with the Linux test host
 # (platforms/macos/engine/linux_host.zig, its spec mode), and the verdict lines must equal the
-# spec's golden (DIR/NAME.verdict; scripts/spec-verdict.sh). Then a mutant must fail: the
+# spec's golden (DIR/NAME.verdict, or DIR/NAME.linux.verdict where the Mac runner alone has a step;
+# scripts/spec-verdict.sh). Then a mutant must fail: the
 # counter's app without its +1 on counter.scm.
 #
 # Usage: scripts/spec-macos.sh ROC BOINK ZIG HOSTLIB [--no-mutant]
@@ -66,7 +67,11 @@ for s in "${specs[@]}"; do
 		esac
 		run_lines "$exe" "$lines.txt" "$got" || { bad=1; continue; }
 	fi
-	if scripts/spec-verdict.sh macos "$s" "$got"; then
+	# A spec with steps only the Mac runner has (the layer geometry of `expect-anim`, M16) has the
+	# Linux host's own golden, DIR/NAME.linux.verdict: the lines up to its failed step.
+	golden=${s%.scm}.verdict
+	[ -f "${s%.scm}.linux.verdict" ] && golden=${s%.scm}.linux.verdict
+	if scripts/spec-verdict.sh macos "$s" "$got" "$golden"; then
 		echo "spec-macos: $s ok ($(tail -1 "$got"))"
 	else
 		bad=1
