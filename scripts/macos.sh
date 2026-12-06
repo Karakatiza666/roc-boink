@@ -92,8 +92,8 @@
 #                                      against tests/macos/tab-NAME.out, and in a GitHub job with full
 #                                      keyboard access (AppleKeyboardUIMode 3) against tab-NAME-keyboard.out
 #   scripts/macos.sh tab-mutant APP    the mutant of `tab`: the host without its key view loop lines must fail it
-#   scripts/macos.sh pin-mutant APP    the mutant of the pinned row (MF1): the host whose list does not keep a
-#                                      focused row's view out of sight must fail specs/pin.scm at expect-focused
+#   scripts/macos.sh pin-mutant APP    the mutant of the pinned row (MF1): the host whose focus changes go
+#                                      through the main queue must fail specs/pin.scm at expect-focused
 #   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
 #                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out, then
 #                                      tests/macos/tabs-NAME.steps (`tabprobe`, test/TabProbe.swift) in two
@@ -766,12 +766,13 @@ tab_mutant() { # app
 	echo "macos: tab-mutant $app: killed ($(grep -m1 '^macos: FAIL tab' "$OUT/$app.tab-mutant.log"))"
 }
 
-# The mutant of the pinned row (MF1): the test host whose list does not keep the view of a
-# focused row that scrolls out of sight (Lists.swift less its three `(pin-mutant)` lines) must fail
-# the app's pin spec where the row must still have the focus.
+# The mutant of the pinned row (MF1): the test host whose list hears first-responder changes on
+# the main queue (Lists.swift less its `(pin-mutant)` line), which a step run does not drain, so
+# no `focusin` reaches the engine: it must fail the app's pin spec where the row must still have
+# the focus.
 pin_mutant() { # app
-	local app=$1 exe=$ROOT/$OUT/$1.no-pin-keep
-	mutant_exe "$app" Lists.swift '(pin-mutant)' 3 "$exe" || return 1
+	local app=$1 exe=$ROOT/$OUT/$1.main-queue-focus
+	mutant_exe "$app" Lists.swift '(pin-mutant)' 1 "$exe" || return 1
 	BOINK_EXE=$exe SPEC_TAG=.mutant spec "$app" pin > "$OUT/$app.pin-mutant.log" 2>&1 || true
 	if grep -Eq '^fail [0-9]+ expect-focused label "Note 3"' "$OUT/$app.pin.mutant.verdict" 2> /dev/null; then
 		echo "macos: pin-mutant $app: killed ($(grep -m1 '^fail ' "$OUT/$app.pin.mutant.verdict"))"

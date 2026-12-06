@@ -196,27 +196,8 @@ extension StepRun {
             if k >= found.count { throw fail("\(l.name) \"\(l.arg)\" @\(k): \(found.count) found") }
             return found[k]
         }
-        if found.isEmpty, l.by == .label { labelTrace(l.arg) }
         if found.count != 1 { throw fail("\(l.name) \"\(l.arg)\": \(found.count) found, 1 expected") }
         return found[0]
-    }
-
-    /// MF1 trace: a `label` lookup found nothing; the count of nodes at each filter.
-    func labelTrace(_ arg: String) {
-        var named = 0, withView = 0, inWindow = 0, withAX = 0
-        var axNames: [String] = []
-        host.root.walk { n in
-            guard n.name != nil, Host.accessibleName(n.attrs["aria-label"]) ?? n.attrs["title"] == arg else { return }
-            named += 1
-            guard let v = n.view else { return }
-            withView += 1
-            if v.window != nil { inWindow += 1 }
-            if let e = self.axElement(n) {
-                withAX += 1
-                axNames.append(StepRun.axName(e, StepRun.axRole(e)) ?? "nil")
-            }
-        }
-        fputs("boink-macos: label \"\(arg)\": nodes \(named), with a view \(withView), in the window \(inWindow), with an AX element \(withAX), AX names \(axNames)\n", __stderrp)
     }
 
     func specCount(_ l: SpecLoc) throws -> Int {

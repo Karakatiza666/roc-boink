@@ -87,13 +87,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private var estimate = 0.0
     /// The row that holds the focus (`focusin` sent, no `focusout` yet).
     private weak var focused: Node?
-    /// The view of the focused row that has the focus: a text field (not its field editor)
-    /// or a text view.
-    private weak var focusedView: NSView?
     private var focusWatch: NSKeyValueObservation?
-    /// The focused row's cell while the table has no row view for it (MF1, `keep`): a view
-    /// of the list outside its bounds, so the cell stays in the window and keeps the focus.
-    private let parking = NSView()
 
     init(host: Host) {
         self.host = host
@@ -169,7 +163,6 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// unless it has them (A5); true when it sent them.
     @discardableResult
     func report() -> Bool {
-        parkFocused()  // focused row parked out of sight (pin-mutant)
         guard windowed, let owner, total > 0, !halted else { return false }
         let visible = table.rows(in: table.visibleRect)
         guard visible.length > 0 else { return false }
@@ -210,129 +203,35 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         super.viewDidMoveToWindow()
         focusWatch = nil
         guard let window else { return }
-        pinLog("watching the first responder of the window")
         focusWatch = window.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
-            pinLog("KVO: first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
-            // A run loop block, not the main queue: a step run works inside
-            // applicationDidFinishLaunching, where the main queue is not drained, and a
-            // nested pass of the run loop (`RunLoop.run`) still runs these blocks.
-            RunLoop.main.perform(inModes: [.common]) { self?.focusMoved(window.firstResponder) }
+            // A run loop block in the common modes, not the main queue (MF1): a step run works
+            // inside applicationDidFinishLaunching, where the main queue is not drained, and
+            // its nested run loop passes (`RunLoop.run`) still run these blocks, as the app's
+            // own loop does.
+            var hop: (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }
+            hop = { RunLoop.main.perform(inModes: [.common], block: $0) }  // (pin-mutant)
+            hop { self?.focusMoved(window.firstResponder) }
         }
     }
 
     /// The row whose cell holds `responder`: a view of a cell, or the field editor of one.
-    /// The held row is found by its own view first (`owner`'s children), so a cell missing
-    /// from `cells` does not lose the focus; then by the cell.
     private func row(holding responder: NSResponder?) -> Node? {
-        var view = focusTarget(responder)
-        pinLog("mapped view \(String(describing: view.map { type(of: $0) }))")
+        var view = (responder as? NSTextView)?.delegate as? NSView ?? responder as? NSView
         while let v = view {
-            if let owner, let row = owner.children.first(where: { $0.name != nil && $0.view === v }) {
-                pinLog("row found by its view")
-                return row
-            }
-            if v is NSTableCellView, let row = cells.values.first(where: { $0.cell === v })?.row {
-                pinLog("row found by its cell")
-                return row
-            }
+            if v is NSTableCellView { return cells.values.first(where: { $0.cell === v })?.row }
             view = v.superview
         }
-        pinLog("no row holds the responder")
         return nil
-    }
-
-    /// The view that has the focus for `responder`: the text field of a field editor, else
-    /// the responder's own view.
-    private func focusTarget(_ responder: NSResponder?) -> NSView? {
-        if let editor = responder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView { return field }
-        return responder as? NSView
     }
 
     /// The focus moved: the row it left sends `focusout`, the row it entered `focusin`.
     private func focusMoved(_ responder: NSResponder?) {
-        pinLog("focusMoved: windowed \(windowed), applying \(host.applying), halted \(halted)")
         guard windowed, !host.applying, !halted else { return }
         let now = row(holding: responder)
-        if now === focused {
-            if now != nil { focusedView = focusTarget(responder) }
-            return
-        }
-        if let old = focused, old.parent === owner, keep(old) { return }  // pinned row keeps its view (pin-mutant)
-        unpark()
-        if let old = focused, old.parent === owner {
-            pinLog("focusout sent, row \(ObjectIdentifier(old).hashValue), first responder \(String(describing: responder.map { type(of: $0) }))")
-            host.dispatch("focusout", at: old)
-        }
+        if now === focused { return }
+        if let old = focused, old.parent === owner { host.dispatch("focusout", at: old) }
         focused = now
-        focusedView = now == nil ? nil : focusTarget(responder)
-        if let now {
-            pinLog("focusin sent, row \(ObjectIdentifier(now).hashValue), listener \(host.hasListener("focusin", at: now))")
-            host.dispatch("focusin", at: now)
-        }
-    }
-
-    /// MF1: the focus left row `old` only because the row scrolled out of sight. NSTableView
-    /// takes the row view of a row outside `rows(in: visibleRect)` out of the table (the cell
-    /// has no identifier, so no other row reuses it), and when the first responder's view
-    /// leaves the window, NSWindow makes itself the first responder. The engine still holds
-    /// the row (the schema's `pin`), so no `focusout`: the cell moves to `parking`, which is
-    /// in the window, and the view that had the focus takes it again (`makeFirstResponder`).
-    /// The text is the field's `stringValue`, which the engine's `value` keeps. When the row
-    /// comes into sight again, `tableView(_:viewFor:row:)` gives the same cell back and the
-    /// table's row view takes it out of `parking`.
-    private func keep(_ old: Node) -> Bool {
-        let cell = cells[ObjectIdentifier(old)]?.cell
-        pinLog("keep entered, row \(ObjectIdentifier(old).hashValue), cell \(cell == nil ? "none" : "held"), in window \(cell?.window != nil), hidden \(cell?.isHiddenOrHasHiddenAncestor ?? false), parked \(cell?.superview === parking)")
-        guard let cell, let view = focusedView, let window, view.isDescendant(of: cell) else { return false }
-        if cell.superview !== parking {
-            guard cell.window == nil || cell.isHiddenOrHasHiddenAncestor else { return false }
-            park(cell)
-        }
-        let took = window.makeFirstResponder(view)
-        pinLog("keep: makeFirstResponder \(took), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
-        return took
-    }
-
-    /// Move `cell` into `parking`, outside the list's bounds but in the window and not hidden,
-    /// so it stays an accessibility element and can be the first responder.
-    private func park(_ cell: NSTableCellView) {
-        if parking.superview !== self { addSubview(parking) }
-        let size = cell.frame.size
-        parking.frame = NSRect(x: -size.width - 10_000, y: 0, width: max(size.width, 1), height: max(size.height, 1))
-        cell.removeFromSuperview()
-        cell.frame = parking.bounds
-        parking.addSubview(cell)
-        pinLog("parked, in window \(cell.window != nil)")
-    }
-
-    /// MF1: the focused row's cell is out of the table's rows (its row view was taken out of
-    /// the table or hidden in the table's pool), with or without the first responder moving:
-    /// park it and give its field the focus back. Called after each layout pass of a report
-    /// and from `tableView(_:didRemove:forRow:)`.
-    private func parkFocused() {
-        guard windowed, !halted, let row = focused, row.parent === owner,
-              let cell = cells[ObjectIdentifier(row)]?.cell, cell.superview !== parking,
-              cell.window == nil || cell.isHiddenOrHasHiddenAncestor
-        else { return }
-        pinLog("parkFocused: row \(ObjectIdentifier(row).hashValue) out of the table, in window \(cell.window != nil)")
-        park(cell)
-        if let view = focusedView, view.isDescendant(of: cell), let window {
-            let took = window.makeFirstResponder(view)
-            pinLog("parkFocused: makeFirstResponder \(took), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
-        }
-    }
-
-    func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {
-        guard focused != nil else { return }
-        RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.parkFocused() }  // (pin-mutant)
-    }
-
-    /// Put out of `parking` the cells it holds: the focus left their row, or the engine
-    /// removed the row.
-    private func unpark(keepingHeld: Bool = false) {
-        for v in parking.subviews where !(keepingHeld && cells.values.contains(where: { $0.cell === v })) {
-            v.removeFromSuperview()
-        }
+        if let now { host.dispatch("focusin", at: now) }
     }
 
     // MARK: Row changes from the command stream
@@ -452,7 +351,6 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         quiet = true
         walkRuns(owner)
         keepCells(of: owner)
-        unpark(keepingHeld: true)
         if shownTotal != total {
             let reload = shownTotal == 0 || changes > ListBox.bulkLimit
             shownTotal = total
@@ -569,36 +467,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-#if BOINK_TEST
-/// The MF1 trace of a test build: its last lines, printed only when a step fails
-/// (`dumpPinTrace`, Steps.swift `fail`), so a passing run prints nothing.
-var pinTrace: [String] = []
-func dumpPinTrace() {
-    for line in pinTrace { fputs("boink-macos: pin: \(line)\n", __stderrp) }
-    pinTrace = []
-}
-#endif
-
-/// A line of the MF1 trace in a test build; nothing in a release build.
-@inline(__always)
-func pinLog(_ line: @autoclosure () -> String) {
-    #if BOINK_TEST
-    pinTrace.append(line())
-    if pinTrace.count > 200 { pinTrace.removeFirst(pinTrace.count - 200) }
-    #endif
-}
-
 extension Host {
-    /// Whether a node at or above `target` listens for `type` (the MF1 trace).
-    func hasListener(_ type: String, at target: Node) -> Bool {
-        var cursor: Node? = target
-        while let node = cursor {
-            if node.listeners[type] != nil { return true }
-            cursor = node.parent
-        }
-        return false
-    }
-
     /// Give a list row that has none its views, with every attribute and
     /// text the engine has set on it so far.
     func realize(_ row: Node) {

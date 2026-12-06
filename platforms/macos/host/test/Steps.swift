@@ -424,7 +424,6 @@ final class StepRun {
     /// HANDLER of the node's proto, in the block of its CLONE.
     /// A failed step: in spec mode its reason goes to the verdict line, else a `FAIL:` line.
     func fail(_ message: String) -> Stop {
-        dumpPinTrace()
         if out.spec { reason = message } else { out.line("FAIL: \(message)") }
         return Stop.failed
     }
