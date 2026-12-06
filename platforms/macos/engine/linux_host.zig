@@ -314,9 +314,13 @@ const Sink = struct {
     counts: [TIMER_CANCEL + 1]u32 = @splat(0),
     made: std.ArrayList([2]u32) = .empty,
     calls: u32 = 0,
-    /// The text field with the focus (handle, gen), and its caret (bytes).
+    /// The element with the focus (handle, gen): a text field or a text area, the window's
+    /// first responder of the Swift host. The caret (bytes) is a text field's.
     focus: [2]u32 = .{ NONE, 0 },
     caret: usize = 0,
+    /// The windowed list row that holds the focus (`focusin` sent, no `focusout` yet;
+    /// Lists.swift `focused`).
+    focus_row: [2]u32 = .{ NONE, 0 },
     /// The nodes under the pointer that listen for `hover` (handle, gen), outermost first
     /// (`pointer-move`; Hover.swift's `hovered`).
     hovered: std.ArrayList([2]u32) = .empty,
@@ -1045,6 +1049,17 @@ const Sink = struct {
         for (n.kids.items) |k| s.findAll(k, tag, text, out);
     }
 
+    /// The first element at or under `h`, in the tree's order, that takes the focus; NONE.
+    fn firstFocusable(s: *Sink, h: u32) u32 {
+        const n = s.node(h);
+        if (h != 0 and takesFocus(n)) return h;
+        for (n.kids.items) |k| {
+            const f = s.firstFocusable(k);
+            if (f != NONE) return f;
+        }
+        return NONE;
+    }
+
     /// C5 routing: the block handle and handler index of `event` on node `h`.
     fn route(s: *Sink, h: u32, event: []const u8) ?[2]u32 {
         const n = s.node(h);
@@ -1249,10 +1264,11 @@ fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
 }
 
 /// A key heard (C4): each `shortcut` element that lists the word gets `key` with it. A word
-/// with no Command and no Control key is left to a text field that has the focus.
+/// with no Command and no Control key is left to a text field or text area that has the
+/// focus (the text-entry rule, Shortcuts.swift `hearKey`).
 fn hearKey(s: *Sink, word: []const u8) Bad!void {
     if (std.mem.indexOf(u8, word, "cmd+") == null and std.mem.indexOf(u8, word, "ctrl+") == null and
-        s.focus[0] != NONE and hasFocus(s, s.focus[0])) return;
+        alive(s, s.focus)) return;
     var found: std.ArrayList(u32) = .empty;
     defer found.deinit(gpa);
     s.findAll(0, "shortcut", null, &found);
@@ -1356,17 +1372,75 @@ fn focusField(s: *Sink, h: u32) Bad![]const u8 {
         print("FAIL: {s} (node {d}) is not a text-field\n", .{ n.name, h });
         return error.Failed;
     }
-    const value = Sink.attrOf(n, "value") orelse "";
     if (!hasFocus(s, h)) {
-        s.focus = .{ h, n.gen };
-        s.caret = value.len;
+        try moveFocus(s, h);
+        if (!hasFocus(s, h)) return failf("{s} (node {d}) went away when it got the focus", .{ s.node(h).name, h });
     }
+    const value = Sink.attrOf(s.node(h), "value") orelse "";
     s.caret = @min(s.caret, value.len);
     return value;
 }
 
 fn hasFocus(s: *Sink, h: u32) bool {
-    return s.focus[0] == h and h < s.nodes.items.len and s.nodes.items[h] != null and s.nodes.items[h].?.gen == s.focus[1];
+    return s.focus[0] == h and alive(s, s.focus);
+}
+
+/// An element that takes the keyboard focus: an enabled text field or text area (the views
+/// a window's key view loop reaches without Full Keyboard Access).
+fn takesFocus(n: *const Node) bool {
+    if (n.kind != ops.PROTO_ELEMENT) return false;
+    if (!std.mem.eql(u8, n.name, "text-field") and !std.mem.eql(u8, n.name, "text-area")) return false;
+    const enabled = Sink.attrOf(n, "enabled") orelse "true";
+    return !std.mem.eql(u8, enabled, "false");
+}
+
+/// The row of a windowed list (a `list` with a `list-gap` child, C3) at or above `h`, or NONE.
+fn windowedRow(s: *Sink, h: u32) u32 {
+    var cur = h;
+    while (cur != NONE and cur != 0) {
+        const n = s.node(cur);
+        if (n.parent != NONE and n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "row")) {
+            const list = s.node(n.parent);
+            if (std.mem.eql(u8, list.name, "list")) {
+                for (list.kids.items) |k| {
+                    const c = s.node(k);
+                    if (c.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, c.name, "list-gap")) return cur;
+                }
+                return NONE;
+            }
+        }
+        cur = n.parent;
+    }
+    return NONE;
+}
+
+/// The focus moves to element `to` (NONE: to no element, the window itself). A text field's
+/// caret goes to the end of its value. The windowed list row the focus left gets `focusout`
+/// when it is still mounted, the row it entered `focusin` (Lists.swift `focusMoved`), so the
+/// engine keeps the focused row mounted (the `pin` of the schema's `window`).
+fn moveFocus(s: *Sink, to: u32) Bad!void {
+    if (to == NONE) {
+        s.focus = .{ NONE, 0 };
+    } else {
+        const n = s.node(to);
+        s.focus = .{ to, n.gen };
+        const value: []const u8 = Sink.attrOf(n, "value") orelse "";
+        s.caret = value.len;
+    }
+    const row = if (to == NONE) NONE else windowedRow(s, to);
+    const next: [2]u32 = if (row == NONE) .{ NONE, 0 } else .{ row, s.node(row).gen };
+    if (next[0] == s.focus_row[0] and next[1] == s.focus_row[1]) return;
+    const old = s.focus_row;
+    s.focus_row = next;
+    if (alive(s, old) and windowedRow(s, old[0]) == old[0] and s.route(old[0], "focusout") != null) try send(s, old[0], "focusout", "");
+    if (alive(s, next) and s.route(next[0], "focusin") != null) try send(s, next[0], "focusin", "");
+}
+
+/// After a start: the first element that takes the focus, in the tree's order, gets it, as
+/// the Swift host's `focusFirstKeyView` makes it the window's first responder.
+fn focusFirst(s: *Sink) Bad!void {
+    const h = s.firstFocusable(0);
+    if (h != NONE) try moveFocus(s, h);
 }
 
 /// The host's end of the outros: `boink_engine_left` for each leaving block, or, with `late`,
@@ -1418,6 +1492,7 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         boink_engine_start(flags.ptr, flags.len, if (NOCHECK) 0 else 1);
         s.calls += boink_engine_test_calls();
         s.sync();
+        try focusFirst(s);
         return;
     }
     if (!STARTED) return error.BadStep;
@@ -1785,6 +1860,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         boink_engine_start(SPEC_FLAGS.ptr, SPEC_FLAGS.len, if (NOCHECK) 0 else 1);
         s.calls += boink_engine_test_calls();
         s.sync();
+        try focusFirst(s);
         return;
     }
     if (eq(u8, verb, "expect-storage") or eq(u8, verb, "expect-no-storage")) {
@@ -1954,6 +2030,10 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
     } else if (eq(u8, verb, "expect-anim")) {
         if (args.len != 1) return error.BadStep;
         return expectAnim(s.animValues(h), try text1(args, 0));
+    } else if (eq(u8, verb, "expect-focused")) {
+        if (args.len != 0) return error.BadStep;
+        if (!hasFocus(s, h)) return failf("it does not have the focus", .{});
+        return;
     } else if (eq(u8, verb, "expect-checked") or eq(u8, verb, "expect-disabled")) {
         if (args.len != 1) return error.BadStep;
         const want = if (eq(u8, args[0], "true")) true else if (eq(u8, args[0], "false")) false else return error.BadStep;
@@ -1995,6 +2075,17 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         // The pointer is at the element: the hover chain changes (Hover.swift `hover`).
         if (args.len != 0) return error.BadStep;
         return pointerMove(s, h);
+    } else if (eq(u8, verb, "focus")) {
+        // The element becomes the window's first responder; one that takes no focus keeps it
+        // where it was, as `makeFirstResponder` refuses it.
+        if (args.len != 0) return error.BadStep;
+        if (!takesFocus(n) or hasFocus(s, h)) return;
+        return moveFocus(s, h);
+    } else if (eq(u8, verb, "blur")) {
+        // The element leaves the focus to the window (`makeFirstResponder(nil)`) when it has it.
+        if (args.len != 0) return error.BadStep;
+        if (!hasFocus(s, h)) return;
+        return moveFocus(s, NONE);
     } else if (eq(u8, verb, "check") or eq(u8, verb, "uncheck")) {
         if (args.len != 0) return error.BadStep;
         const want = eq(u8, verb, "check");
@@ -2102,6 +2193,7 @@ fn runSpec(text: []const u8) u8 {
     boink_engine_start(flags.ptr, flags.len, if (NOCHECK) 0 else 1);
     s.calls += boink_engine_test_calls();
     s.sync();
+    focusFirst(&s) catch errPrint("boink-macos: the first focus failed: {s}\n", .{REASON});
     print("test {s}\n", .{name});
     var failed: ?usize = null;
     for (list.items, 1..) |st, k| {

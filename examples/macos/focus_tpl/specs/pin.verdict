@@ -1,0 +1,28 @@
+test "focus: a focused row stays mounted"
+ok 1 expect-focused label "Draft"
+ok 2 expect-rows css "list" 1000
+ok 3 expect-count css "row" 35
+ok 4 focus label "Note 3"
+ok 5 expect-focused label "Note 3"
+ok 6 fill label "Note 3" "kept"
+ok 7 scroll css "list" 500 17
+ok 8 expect-visible text "Item 500"
+ok 9 expect-absent text "Item 4"
+ok 10 expect-focused label "Note 3"
+ok 11 expect-value label "Note 3" "kept"
+ok 12 expect-count css "row" 27
+ok 13 expect-rows css "list" 1000
+ok 14 focus label "Note 505"
+ok 15 expect-focused label "Note 505"
+ok 16 expect-absent label "Note 3"
+ok 17 expect-count css "row" 26
+ok 18 scroll css "list" 0 17
+ok 19 expect-focused label "Note 505"
+ok 20 expect-count css "row" 23
+ok 21 blur label "Note 505"
+ok 22 expect-absent label "Note 505"
+ok 23 expect-count css "row" 22
+ok 24 expect-value label "Note 3" "kept"
+ok 25 expect-rows css "list" 1000
+ok 26 expect-law
+passed 26 of 26
