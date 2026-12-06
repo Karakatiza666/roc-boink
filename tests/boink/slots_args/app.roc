@@ -105,6 +105,14 @@ expect {
 	and h.lawful()
 }
 
+# A `|shape` write that shifts the items (`cut`): only the index mark of the each refreshes
+# the kept items, and the items that read only the index show the new index.
+expect {
+	h = TestHost.start(view, start).fire_on("button.cut", 0, "click", "")
+	h.html().contains("<p class=\"ix\"><i class=\"xi\">0s</i><i class=\"xi\">1t</i><b class=\"xm\">0</b><b class=\"xm\">1</b><i class=\"xp\">0</i>")
+	and h.lawful()
+}
+
 # A use without state and without props: its argument is constant.
 expect {
 	h = TestHost.start(view, start).fire_on("button.inc", 0, "click", "")
