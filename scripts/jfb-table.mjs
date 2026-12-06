@@ -4,13 +4,15 @@
 // files, or reads one with --from. Each table is made from the text of the run file, so the
 // two ways give the same tables.
 //
-//   node scripts/jfb-table.mjs JFB_DIR PIN [--readme] [--from FILE] -- NAME...
+//   node scripts/jfb-table.mjs JFB_DIR PIN [--readme|--check] [--from FILE] -- NAME...
 //
 //   NAME           a name of frameworks/keyed/. Not used with --from: the file names its frameworks
 //   --from FILE    read the run file FILE. The result files are not read, and no file is written
 //                  in perf/runs
 //   --readme       write the short table into README.md between the `jfb-table` marks, and the
 //                  full table into perf/jfb/README.md between the `jfb-full-table` marks
+//   --check        write nothing into the two READMEs: stop when a table between the marks is
+//                  not the table of the run
 //
 // A result file is webdriver-ts/results/NAME[-vVERSION]-keyed_BENCHMARK.json:
 // { framework, benchmark, type, values: { total|script|paint|DEFAULT: { median, ... } } }.
@@ -27,6 +29,7 @@ const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 const [jfb, pin, ...rest] = process.argv.slice(2);
 const opts = rest.slice(0, rest.indexOf('--'));
 const readme = opts.includes('--readme');
+const check = opts.includes('--check');
 const from = opts.includes('--from') ? opts[opts.indexOf('--from') + 1] : undefined;
 const fail = (m) => {
   console.error(`jfb-table: ${m}`);
@@ -270,13 +273,15 @@ const fullBlock = [lead, '', ...fullTable, '', '| Condition | Value |', '|---|--
 const shortBlock = [...shortTable, '', `Conditions: the run of ${date} at commit ${commit}, on one machine (${machine[2]}), in ${browser[1]} (headless), in one session.`].join('\n');
 console.log(`${shortBlock}\n\n${fullBlock}`);
 
-if (readme) {
+if (readme || check) {
   for (const [rel, mark, block] of [['README.md', 'jfb-table', shortBlock], ['perf/jfb/README.md', 'jfb-full-table', fullBlock]]) {
     const file = path.join(root, rel);
     const old = fs.readFileSync(file, 'utf8');
     const re = new RegExp(`(<!-- ${mark}:begin -->\\n)[\\s\\S]*?(<!-- ${mark}:end -->)`);
     if (!re.test(old)) fail(`${rel} has no ${mark} marks`);
-    fs.writeFileSync(file, old.replace(re, (_, a, b) => `${a}${block}\n${b}`));
-    console.error(`[jfb] ${rel}: the table between the ${mark} marks written`);
+    const next = old.replace(re, (_, a, b) => `${a}${block}\n${b}`);
+    if (check && next !== old) fail(`${rel}: the table between the ${mark} marks is not the table of ${name}: run scripts/jfb.sh table --readme${from ? ` --from ${from}` : ''}`);
+    if (!check) fs.writeFileSync(file, next);
+    console.error(`[jfb] ${rel}: the table between the ${mark} marks ${check ? 'is the table of the run' : 'written'}`);
   }
 }

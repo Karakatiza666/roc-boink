@@ -112,7 +112,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build release` (6 s) | 576 MiB | medium |
 | `zig build release-apps` (68 s) | 689 MiB | medium |
 | ci step `browser-env` (`tests/browser-env/run.sh`; 138 to 243 s, four Roc builds) | 996 MiB to 1.0 GiB | medium |
-| ci step `jfb` (`scripts/jfb.sh ci`: the harness fetched, the entry built, `isKeyed` and the smoke run; 45 s with the web hosts and boink built; `scripts/jfb.sh build` alone in a new worktree, which also builds them, 81 s) | 1.1 GiB; 2.4 GiB for the build in a new worktree | medium |
+| ci step `jfb` (`scripts/jfb.sh ci`: the tables of the two READMEs compared with the newest run file, the harness fetched, the entry built, `isKeyed` and the smoke run; 45 s with the web hosts and boink built; `scripts/jfb.sh build` alone in a new worktree, which also builds them, 81 s) | 1.1 GiB; 2.4 GiB for the build in a new worktree | medium |
 | `scripts/jfb.sh table --readme --from FILE` (the tables of a run file; under 1 s) | 16 MiB | medium |
 | `zig build dvui-check` | 395 MiB | medium |
 | `zig build spec-dvui` | 1.3 GiB | medium |

@@ -21,7 +21,8 @@
 #                                   run (--smoketest: each benchmark of SMOKE once, no result
 #                                   files; the memory benchmarks only with a full Chrome).
 #                                   Needs fetch and build
-#   scripts/jfb.sh ci               fetch, build, check on the headless shell of
+#   scripts/jfb.sh ci               `table --check --from` the newest run file of perf/runs,
+#                                   then fetch, build, check on the headless shell of
 #                                   tools/ms-playwright: the ci step `jfb` (one capped job)
 #   scripts/jfb.sh bench [--frameworks LIST] [--allow-dirty] ID...
 #                                   the benchmarks whose id contains an ID (01_ to 09_ CPU;
@@ -29,13 +30,15 @@
 #                                   LIST; result files stay in the cache (webdriver-ts/results).
 #                                   Refuses a dirty tree without --allow-dirty, and a framework
 #                                   that is not built
-#   scripts/jfb.sh table [--frameworks LIST] [--readme] [--from FILE]
+#   scripts/jfb.sh table [--frameworks LIST] [--readme|--check] [--from FILE]
 #                                   the tables of the result files in the cache (median total
 #                                   time, memory, sizes) on stdout, and the run file
 #                                   perf/runs/<date>-jfb-<commit7>.tsv with the conditions.
 #                                   --readme also writes the short table into README.md
 #                                   (`jfb-table` marks) and the full table into
 #                                   perf/jfb/README.md (`jfb-full-table` marks).
+#                                   --check writes nothing into the READMEs: it fails when
+#                                   a table there is not the table of the run.
 #                                   --from FILE makes the tables from the run file FILE, not
 #                                   from the result files: it needs no harness, writes no run
 #                                   file, and takes the frameworks from FILE
@@ -319,6 +322,16 @@ table() {
 	node scripts/jfb-table.mjs "$JFB" "$PIN" ${REST[@]+"${REST[@]}"} -- $FRAMEWORKS
 }
 
+# The tables of the two READMEs are the tables of the newest run file. Needs no harness and no
+# browser, and writes nothing.
+tables() {
+	local run
+	run=$(ls perf/runs/*-jfb-*.tsv 2>/dev/null | tail -1)
+	[ -n "$run" ] || { echo "[jfb] tables: no run file in perf/runs"; return 0; }
+	table --check --from "$run" > /dev/null || die "FAIL the tables of README.md and perf/jfb/README.md are not the tables of $run"
+	echo "[jfb] tables: README.md and perf/jfb/README.md have the tables of $run"
+}
+
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 case $cmd in
@@ -327,7 +340,7 @@ frameworks) frameworks "$@" ;;
 build) build ;;
 check) check ;;
 browser) browser ;;
-ci) JFB_CHROME=$(shell_chrome); need_chrome; fetch; build; check ;;
+ci) tables; JFB_CHROME=$(shell_chrome); need_chrome; fetch; build; check ;;
 bench) bench "$@" ;;
 table) table "$@" ;;
 *) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;

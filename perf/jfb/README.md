@@ -6,7 +6,7 @@ All paths in this file are from the root of the repository.
 
 ## Results
 
-The full table gives the median of the runs of the harness (15 for each CPU benchmark, 25 for the row selection). A smaller number is better. The slowdown is the geometric mean of a framework divided by the geometric mean of the fastest time of each benchmark in the table, as in the result table of jfb; 1.00 is a framework that is the fastest in each benchmark. The compressed page size is the transfer size that the harness measures for all the files of the page. These runs are different from the official jfb runs: the browser is headless, and the startup group is not run. Compare the numbers of one table only with each other. The root `README.md` has the short table: the means, the slowdown and the compressed page size of this table. `scripts/jfb-table.mjs` stops when a mean does not agree with the rows of this table.
+The full table gives the median of the runs of the harness (15 for each CPU benchmark, 25 for the row selection). A smaller number is better. The slowdown is the geometric mean of a framework divided by the geometric mean of the fastest time of each benchmark in the table, as in the result table of jfb; 1.00 is a framework that is the fastest in each benchmark. The compressed page size is the transfer size that the harness measures for all the files of the page. These runs are different from the official jfb runs: the browser is headless, and the startup group is not run. Compare the numbers of one table only with each other. The root `README.md` has the short table: the means, the slowdown and the compressed page size of this table. `scripts/jfb-table.mjs` stops when a mean does not agree with the rows of this table, and the ci step `jfb` fails when one of the two tables is not the table of the newest run file.
 
 <!-- jfb-full-table:begin -->
 The run of 2026-12-06 at commit 1d1ae377:
@@ -59,10 +59,10 @@ The run of 2026-12-06 at commit 1d1ae377:
 | `scripts/jfb.sh frameworks [NAME...]` | `npm ci` and `npm run build-prod` in the harness's entry of each `NAME` (default: `elm`, `leptos`, `solid`, `react-hooks`). Give one `NAME` to a call, so that each build is one capped job |
 | `scripts/jfb.sh build` | `dist/` of the entry |
 | `scripts/jfb.sh check` | The entry in the harness, in a headless browser: `isKeyed` of jfb (the HTML of a row, and keyed behavior for create, remove and swap), then the smoke run of jfb (each benchmark one time, no result files) |
-| `scripts/jfb.sh ci` | `fetch`, `build` and `check` with the headless shell of `tools/ms-playwright`. This is the ci step `jfb` |
+| `scripts/jfb.sh ci` | `table --check --from` the newest run file of `perf/runs/`, then `fetch`, `build` and `check` with the headless shell of `tools/ms-playwright`. This is the ci step `jfb` |
 | `scripts/jfb.sh browser` | The Chromium that the harness pins, in `.tmp/jfb/browsers` (about 400 MB). `bench` uses it when it is there |
 | `scripts/jfb.sh bench [--frameworks LIST] ID...` | The benchmarks whose id contains an `ID`, for each framework of the list. The result files stay in `.tmp/jfb/src/webdriver-ts/results` |
-| `scripts/jfb.sh table [--frameworks LIST] [--readme] [--from FILE]` | The table of the result files, and `perf/runs/<date>-jfb-<commit>.tsv` with the conditions of the run. `--readme` also writes the short table into the root `README.md` and the full table into this file. `--from FILE` makes the tables from the run file `FILE` of `perf/runs/`, not from the result files: it needs no harness and writes no run file |
+| `scripts/jfb.sh table [--frameworks LIST] [--readme\|--check] [--from FILE]` | The table of the result files, and `perf/runs/<date>-jfb-<commit>.tsv` with the conditions of the run. `--readme` also writes the short table into the root `README.md` and the full table into this file. `--from FILE` makes the tables from the run file `FILE` of `perf/runs/`, not from the result files: it needs no harness and writes no run file. `--check` writes nothing into the two files: it fails when a table there is not the table of the run |
 
 `LIST` is names of `frameworks/keyed/` in the harness, with commas between them (`--frameworks boink,vanillajs`). The default list:
 

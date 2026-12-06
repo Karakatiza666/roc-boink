@@ -115,7 +115,9 @@
 #                      against perf/sizes.tsv (docs/BOINK_BENCHMARKS.md 3); fails only when a
 #                      size is over its budget; a size that differs from the record passes and
 #                      prints the line that asks for `scripts/perf-record.sh sizes --update`
-#   jfb                scripts/jfb.sh ci: the js-framework-benchmark entry perf/jfb/boink-keyed
+#   jfb                scripts/jfb.sh ci: the tables of README.md and perf/jfb/README.md are
+#                      the tables of the newest run file of perf/runs; then the
+#                      js-framework-benchmark entry perf/jfb/boink-keyed
 #                      (examples/jsbench_tpl, release, --opt=speed) built and put into the
 #                      harness, which is fetched at its pinned commit into .tmp/jfb (network on
 #                      the first run), then the harness's own checks in the headless shell:
