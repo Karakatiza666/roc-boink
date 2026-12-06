@@ -1,0 +1,20 @@
+test "kinds"
+ok 1 expect-count role img "Favorite" 1
+ok 2 expect-absent role img "star.fill"
+ok 3 expect-count role img "doc" 1
+ok 4 expect-attr role progressbar "Upload" "value" "4"
+ok 5 expect-count role list "Tasks" 1
+ok 6 expect-count label "Tasks" 1
+ok 7 expect-checked role checkbox "Task done" false
+ok 8 expect-absent role checkbox "Done"
+ok 9 expect-absent label "Done"
+ok 10 check label "Task done"
+ok 11 expect-checked role checkbox "Task done" true
+ok 12 expect-count role button "Attach files" 1
+ok 13 expect-absent role button "Attach…"
+ok 14 expect-absent role button "★"
+ok 15 click role button "Unstar"
+ok 16 expect-absent role img "Favorite"
+ok 17 expect-count role img "star.fill" 1
+ok 18 expect-law
+passed 18 of 18

@@ -4,12 +4,14 @@ import core.Ctx
 # A form whose controls have no text of their own: `aria-label` names each one for VoiceOver.
 # The text field has a placeholder too, which is a hint and no name. The channel names the
 # slider, so a hole gives its name; with no channel the slider has none.
-Model : { name : Str, note : Str, gain : I64, fruit : Str, size : Str, channel : Str }
+# The image, progress bar, list, checkbox and buttons below have a text, title or symbol of
+# their own; `aria-label` wins over it. With no star name the image's name is its symbol.
+Model : { name : Str, note : Str, gain : I64, fruit : Str, size : Str, channel : Str, star : Str, done : Bool, files : U64 }
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { name: "", note: "", gain: 40, fruit: "Apple", size: "Small", channel: "Left gain" }
+init! = |_args, _ctx| { name: "", note: "", gain: 40, fruit: "Apple", size: "Small", channel: "Left gain", star: "Favorite", done: Bool.False, files: 0 }
 </script>
 
 <vstack spacing={12} padding={All(16)} align={Fill} width={AtLeast(320)}>
@@ -22,4 +24,19 @@ init! = |_args, _ctx| { name: "", note: "", gain: 40, fruit: "Apple", size: "Sma
 		<button onclick={|_| channel = "Right gain"}>Right</button>
 		<button onclick={|_| channel = ""}>No channel</button>
 	</hstack>
+	<hstack spacing={8}>
+		<image symbol="star.fill" aria-label={star} />
+		<image symbol="doc" />
+		<progress max={10} value="4" aria-label="Upload" width={Fixed(120)} />
+	</hstack>
+	<hstack spacing={8}>
+		<checkbox title="Done" bind:checked={done} aria-label="Task done" />
+		<button onclick={|_| star = ""} aria-label="Unstar">★</button>
+		<file-button onfiles={|e| files = files + Ctx.picked(e).files.len()} aria-label="Attach files">Attach…</file-button>
+	</hstack>
+	<list opening-height={60} width={Fill} aria-label="Tasks">
+		<row spacing={8}>
+			<text>Write docs</text>
+		</row>
+	</list>
 </vstack>

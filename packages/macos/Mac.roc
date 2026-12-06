@@ -427,6 +427,8 @@ Mac :: [].{
 	ListBox := [].{
 		accepts_opening : ListBox -> {}
 		accepts_opening = |_| {}
+		accepts_name : ListBox -> {}
+		accepts_name = |_| {}
 	}
 
 	## The marker of `text`.
@@ -453,6 +455,8 @@ Mac :: [].{
 		accepts_titled = |_| {}
 		accepts_press : Button -> {}
 		accepts_press = |_| {}
+		accepts_name : Button -> {}
+		accepts_name = |_| {}
 	}
 
 	## The marker of `text-field`.
@@ -489,6 +493,8 @@ Mac :: [].{
 		accepts_title_display = |_| {}
 		accepts_check : Checkbox -> {}
 		accepts_check = |_| {}
+		accepts_name : Checkbox -> {}
+		accepts_name = |_| {}
 	}
 
 	## The marker of `slider`.
@@ -521,6 +527,8 @@ Mac :: [].{
 		accepts_ink = |_| {}
 		accepts_symbol : Image -> {}
 		accepts_symbol = |_| {}
+		accepts_name : Image -> {}
+		accepts_name = |_| {}
 	}
 
 	## The marker of `asset-image`.
@@ -537,6 +545,8 @@ Mac :: [].{
 		accepts_size = |_| {}
 		accepts_meter : Progress -> {}
 		accepts_meter = |_| {}
+		accepts_name : Progress -> {}
+		accepts_name = |_| {}
 	}
 
 	# --- Builders: containers ---
@@ -767,8 +777,9 @@ Mac :: [].{
 	placeholder : Str -> Mac.Prop(s, w) where [w.accepts_field : w -> {}]
 	placeholder = |t| Mac.Prop.static("placeholder", t)
 
-	## The accessible name of a control or an asset image, which VoiceOver
-	## speaks. Empty: no name (an asset image is then decorative).
+	## The accessible name of a control, a list or an image, which VoiceOver
+	## speaks. It wins over a button's text, a checkbox's title and an SF
+	## Symbol's name. Empty: no name (an asset image is then decorative).
 	aria_label : Str -> Mac.Prop(s, w) where [w.accepts_name : w -> {}]
 	aria_label = |t| Mac.Prop.static("aria-label", t)
 
@@ -1490,9 +1501,14 @@ expect {
 			Mac.slider(0, 10, [Mac.aria_label("Gain")]),
 			Mac.dropdown(["A"], [Mac.aria_label("Letter")]),
 			Mac.segmented(["A"], [Mac.aria_label_of(|_| "")]),
+			Mac.image("star.fill", [Mac.aria_label("Favorite")]),
+			Mac.progress(10, [Mac.aria_label_of(|m| m.who)]),
+			Mac.list([Mac.aria_label("Items")], []),
+			Mac.button([Mac.aria_label("Add item")], [View.text("+")]),
+			Mac.checkbox("Done", [Mac.aria_label("Item done")]),
 		],
 	)
-	View.render(view, { who: "Name" }) == "<vstack><text-field aria-label=\"Name\" placeholder=\"Ada\"></text-field><text-area aria-label=\"Note\"></text-area><slider min=\"0\" max=\"10\" aria-label=\"Gain\"></slider><dropdown choices=\"A\" aria-label=\"Letter\"></dropdown><segmented choices=\"A\" aria-label=\"\"></segmented></vstack>"
+	View.render(view, { who: "Name" }) == "<vstack><text-field aria-label=\"Name\" placeholder=\"Ada\"></text-field><text-area aria-label=\"Note\"></text-area><slider min=\"0\" max=\"10\" aria-label=\"Gain\"></slider><dropdown choices=\"A\" aria-label=\"Letter\"></dropdown><segmented choices=\"A\" aria-label=\"\"></segmented><image symbol=\"star.fill\" aria-label=\"Favorite\"></image><progress max=\"10\" aria-label=\"Name\"></progress><list aria-label=\"Items\"></list><button aria-label=\"Add item\">+</button><checkbox title=\"Done\" aria-label=\"Item done\"></checkbox></vstack>"
 }
 
 ## Lists, images, bars and shortcuts.

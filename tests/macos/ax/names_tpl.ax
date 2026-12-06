@@ -1,4 +1,4 @@
-# ax names_tpl light 360x315
+# ax names_tpl light 360x452
 window.standardwindow "names_tpl" disabled
   # not NSAccessibility: NSAccessibilityReparentingCellProxy
   scrollarea disabled
@@ -14,6 +14,18 @@ window.standardwindow "names_tpl" disabled
       radiobutton.segment "Large" value="0"
     button "Right"
     button "No channel"
+    image "Favorite"
+    image "doc"
+    progressindicator "Upload"
+    checkbox "Task done" value="0"
+    button "Unstar"
+    button "Attach files"
+    scrollarea disabled
+      table "Tasks"
+        row.tablerow
+          cell
+            statictext "Write docs"
+        column
   button.closebutton
   button.fullscreenbutton
     group disabled
