@@ -2693,16 +2693,16 @@ expect {
 	Step.for_host(spec, Native).map_err(Scm.describe) == Err("2:3: expect-allocs does not run on native: the native runner has no allocator; put it in (only ...) for the other hosts")
 }
 
-## The DVUI walk: the engine driver's steps and its own (focus, pointer, boxes,
+## The DVUI walk: the engine driver's steps and its own (pointer, boxes,
 ## theme); the engine refuses those; a `dvui` host line is a step of the walk.
 expect {
 	text =
-		\\(test "w" (setup (app "a.roc" dvui)) (steps (focus (label "a")) (only dvui-walk (scheme dark) (host slide "#s" 3))))
+		\\(test "w" (setup (app "a.roc" dvui)) (steps (pointer-move (label "a")) (only dvui-walk (scheme dark) (host slide "#s" 3))))
 	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
 	walk = Step.for_host(spec, DvuiWalk).map_ok(|ps| ps.map(|p| p.step))
 	engine = Step.for_host(spec, Dvui).map_err(Scm.describe)
-	walk == Ok([Focus({ by: Label("a"), nth: Unique }), Scheme(Dark), Host({ words: ["slide", "#s", "3"], nth: Unique })])
-		and engine == Err("1:45: focus does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts")
+	walk == Ok([PointerMove({ by: Label("a"), nth: Unique }), Scheme(Dark), Host({ words: ["slide", "#s", "3"], nth: Unique })])
+		and engine == Err("1:45: pointer-move does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts")
 		and Step.view_of(DvuiWalk) == Dvui
 		and Step.app_for({ name: "n", setup: [], steps: [] }, DvuiWalk) == Err("the dvui-walk runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))")
 }

@@ -603,13 +603,13 @@ expect {
 expect {
 	typed = Step.parse("(test \"t\" (steps (only blitz (host expect text \"#a\" \"1\"))))").map_err(Scm.describe)
 	bare = Step.parse("(test \"t\" (steps (host route GET \"/x\" 200 \"\")))").map_err(Scm.describe)
-	walk = Emit.driver("(test \"w\" (setup (app \"a.roc\" dvui)) (steps (focus (label \"a\"))))", Dvui)
-	walked = Emit.driver("(test \"w\" (setup (app \"a.roc\" dvui)) (steps (focus (label \"a\"))))", DvuiWalk)
+	walk = Emit.driver("(test \"w\" (setup (app \"a.roc\" dvui)) (steps (pointer-move (label \"a\"))))", Dvui)
+	walked = Emit.driver("(test \"w\" (setup (app \"a.roc\" dvui)) (steps (pointer-move (label \"a\"))))", DvuiWalk)
 	place = Emit.driver("(test \"l\" (setup (app \"a.roc\") (initial-location \"/a\")) (steps (expect-law)))", Blitz)
 	typed == Err("1:30: host expect has a spec step: write (expect-text ...)")
 		and bare == Err("1:18: host is a host step; put it in (only HOST ...)")
-		and walk == Verdict("test \"w\"\nerror 1:45: focus does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts\n")
-		and walked == Lines("test \"w\"\napp \"a.roc\" dvui\nfocus label \"a\" # 1:45\n")
+		and walk == Verdict("test \"w\"\nerror 1:45: pointer-move does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts\n")
+		and walked == Lines("test \"w\"\napp \"a.roc\" dvui\npointer-move label \"a\" # 1:45\n")
 		and place == Verdict("test \"l\"\nerror 1:1: initial-location does not run on blitz: the Blitz platform has no location\n")
 }
 
