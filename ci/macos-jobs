@@ -62,6 +62,7 @@
 #   keysprobe  undo, redo and Tab as real keys from outside (System Events) on Todos.app and Gallery.app, with
 #              TextEdit as the control; undo and redo gate (TextEdit wrong: "harness", red), the Tabs are a report
 # short list of the M6/M7 focus check, not for master
+typecheck
 host
 spec contacts_tpl search-select
 spec focus_tpl pin
