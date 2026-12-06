@@ -1,25 +1,25 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
-# commit: aaeef5d1
-# date: 2026-12-06T12:37:52Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 2.38 1.93 2.59
+# commit: d9bb10c3
+# date: 2026-12-08T15:26:41Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 3.62 5.70 4.81
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
 # tools: roc nightly-2026-11-30-67e986d, zig 0.17.0, node v26.7.0, boink 0.17.0
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter.wasm	81020	81287
-web/size/jsbench.wasm	102551	103656
-web/size/todomvc.wasm	127970	130333
-web/size/stress.wasm	150115	153241
-web/size/shared.wasm	107580	108700
-web/size/outer_tpl.wasm	76939	80071
-web/size/widgets.wasm	307655	332372
-web/size/jsbench_tpl.wasm	90718	92307
-web/size/todomvc_tpl.wasm	104058	111220
-web/speed/jsbench_tpl.wasm	113213	114359
-web/size/parts_tpl.wasm	114153	-
-web/size/slots_nested_tpl.wasm	104283	-
+web/size/counter.wasm	81070	81287
+web/size/jsbench.wasm	102601	103656
+web/size/todomvc.wasm	128020	130333
+web/size/stress.wasm	150165	153241
+web/size/shared.wasm	107630	108700
+web/size/outer_tpl.wasm	76989	80071
+web/size/widgets.wasm	307705	332372
+web/size/jsbench_tpl.wasm	90768	92307
+web/size/todomvc_tpl.wasm	104108	111220
+web/speed/jsbench_tpl.wasm	113258	114359
+web/size/parts_tpl.wasm	114203	-
+web/size/slots_nested_tpl.wasm	104333	-
 web/runtime.js.raw	77757	77794
 web/runtime.js.br	19751	19764
 dvui/headless/libhost.a	3645828	-

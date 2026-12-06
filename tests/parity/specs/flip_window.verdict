@@ -1,0 +1,22 @@
+test "Parity flip_window: the rows of a windowed each that stay mounted slide after an insert"
+ok 1 size 200 300 1
+ok 2 expect-rect css "#r1" 0 40 100 20
+ok 3 expect-rect css "#r2" 0 60 100 20
+ok 4 expect-count css "#r3" 1
+ok 5 expect-animating false
+ok 6 click css "#ins"
+ok 7 expect-count css "#x" 1
+ok 8 expect-count css "#r3" 0
+ok 9 expect-css css "#r1" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 10 expect-css css "#r2" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 11 expect-css css "#r0" "transform" "none"
+ok 12 advance 100
+ok 13 expect-css css "#r1" "transform" "matrix(1, 0, 0, 1, 0, -10)"
+ok 14 expect-animating true
+ok 15 advance 100
+ok 16 expect-css css "#r1" "transform" "none"
+ok 17 expect-rect css "#r1" 0 60 100 20
+ok 18 expect-rect css "#r2" 0 80 100 20
+ok 19 expect-animating false
+ok 20 expect-law
+passed 20 of 20

@@ -314,6 +314,10 @@ pub fn Engine(comptime H: type) type {
             const child = compileOps(lowered.ops.items()[from..], lowered.gates.items());
             CREATED = null;
             STAT_COMPILES += 1;
+            // MC4c: the FLIP mark of a part counts for the template that holds it, so an each
+            // whose item is a switch (a windowed each's rows) flips. Only FLIP: a local intro or
+            // outro in a part plays only when the part itself mounts or goes.
+            if (FLIP) TMPLS.items[ti].t.anim |= tmpl(child).anim & compile.ANIM_FLIP;
             const id: u32 = FREE_ENTRIES.pop() orelse blk: {
                 SWITCH.append(gpa, .{}) catch H.oom();
                 break :blk @intCast(SWITCH.items.len - 1);
