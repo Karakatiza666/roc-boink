@@ -3,7 +3,9 @@
 ; when the focus leaves it (Lists.swift `focusMoved`; the Linux test host's `moveFocus`), and
 ; the item's root `row` has the schema's `pin` (packages/macos/boink.zon `window`), so the
 ; engine keeps that row between the gaps, one row more than the window (the rows in sight
-; and an overscan of 4: 35 rows at the start, 26 after `scroll 500 17`, 22 after `scroll 0 17`).
+; and an overscan of 5: 22 rows after `scroll 0 17`, 26 after `scroll 500 17`).
+; The first step scrolls to row 0 with 17 rows in sight, so the start is the same on the Swift
+; host (which reports its window's rows) and on the Linux test host (which reports none).
 ; `expect-count (css "row")` counts the mounted rows; `expect-rows` is the table's
 ; `numberOfRows`, the whole list. The draft field is the first view that Tab reaches, so it
 ; has the focus at the start.
@@ -13,7 +15,8 @@
   (steps
     (expect-focused (label "Draft"))
     (only macos (expect-rows (css "list") 1000))
-    (expect-count (css "row") 35)
+    (only macos (scroll (css "list") 0 17))
+    (expect-count (css "row") 22)
     (focus (label "Note 3"))
     (expect-focused (label "Note 3"))
     (fill (label "Note 3") "kept")
