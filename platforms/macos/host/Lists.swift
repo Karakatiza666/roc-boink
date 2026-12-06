@@ -210,18 +210,31 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         super.viewDidMoveToWindow()
         focusWatch = nil
         guard let window else { return }
+        pinLog("watching the first responder of the window")
         focusWatch = window.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
+            pinLog("KVO: first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
             DispatchQueue.main.async { self?.focusMoved(window.firstResponder) }
         }
     }
 
     /// The row whose cell holds `responder`: a view of a cell, or the field editor of one.
+    /// The held row is found by its own view first (`owner`'s children), so a cell missing
+    /// from `cells` does not lose the focus; then by the cell.
     private func row(holding responder: NSResponder?) -> Node? {
-        var view = (responder as? NSTextView)?.delegate as? NSView ?? responder as? NSView
+        var view = focusTarget(responder)
+        pinLog("mapped view \(String(describing: view.map { type(of: $0) }))")
         while let v = view {
-            if v is NSTableCellView { return cells.values.first(where: { $0.cell === v })?.row }
+            if let owner, let row = owner.children.first(where: { $0.name != nil && $0.view === v }) {
+                pinLog("row found by its view")
+                return row
+            }
+            if v is NSTableCellView, let row = cells.values.first(where: { $0.cell === v })?.row {
+                pinLog("row found by its cell")
+                return row
+            }
             view = v.superview
         }
+        pinLog("no row holds the responder")
         return nil
     }
 
@@ -234,6 +247,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     /// The focus moved: the row it left sends `focusout`, the row it entered `focusin`.
     private func focusMoved(_ responder: NSResponder?) {
+        pinLog("focusMoved: windowed \(windowed), applying \(host.applying), halted \(halted)")
         guard windowed, !host.applying, !halted else { return }
         let now = row(holding: responder)
         if now === focused {
@@ -248,7 +262,10 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         }
         focused = now
         focusedView = now == nil ? nil : focusTarget(responder)
-        if let now { host.dispatch("focusin", at: now) }
+        if let now {
+            pinLog("focusin sent, row \(ObjectIdentifier(now).hashValue), listener \(host.hasListener("focusin", at: now))")
+            host.dispatch("focusin", at: now)
+        }
     }
 
     /// MF1: the focus left row `old` only because the row scrolled out of sight. NSTableView
@@ -558,6 +575,16 @@ func pinLog(_ line: @autoclosure () -> String) {
 }
 
 extension Host {
+    /// Whether a node at or above `target` listens for `type` (the MF1 trace).
+    func hasListener(_ type: String, at target: Node) -> Bool {
+        var cursor: Node? = target
+        while let node = cursor {
+            if node.listeners[type] != nil { return true }
+            cursor = node.parent
+        }
+        return false
+    }
+
     /// Give a list row that has none its views, with every attribute and
     /// text the engine has set on it so far.
     func realize(_ row: Node) {
