@@ -534,6 +534,25 @@ Hydration repairs what differs, checks the attributes of adopted elements and ke
 | Mutants | Runner: `release-boot` that releases nothing, `page-script` that runs nothing, `expect-repairs` that ignores its count, `expect-log` that ignores its text, the open that waits for the mount of a held page. Served runtime.js mutants: one per rule (M2, M3, M5, M7, M9 four times, A1, A2, J0, J1, J2 twice, J5, J6, J7), RD1c's (a missing element rebuilt from the next one, killed by `examples/hydrate/specs/hydrate_mangle.scm`), and HT1's (a template's content: the adopted and the rebuilt template in runtime.js, the repair line's path in check-repairs.js), each killed at the failing step of its spec (scripts/spec-web.sh lists them) |
 | Release | `scripts/hold-check.sh` (run by `spec-web`): the files the release flavor is made of (runtime.js and the sources of the release wasm) are byte-identical without the hold's lines (`boinkHold`, `testHold`), so the release runtime.js and wasm are the same with and without it; a mutant that puts `await window.boinkHold` in runtime.js's `mount` fails it (`spec-web-mutants`) |
 
+### 6.19 Raw text (RX1)
+
+The HTML parser reads the content of a raw text element (`style`, `script`, by the ASCII-lowercased name, in HTML) as one text node. Every reader holds to one rule, which the specs `tests/spec/specs/raw_text.scm` (the texts; native, Blitz) and `raw_text_web.scm` (what the stylesheets do, as the web runner reads no text of a `style` or `script`; web, Blitz) keep equal:
+
+| Children | The element's text |
+|---|---|
+| Static text only | The texts in order, each left out when it would end the element with the text before it (`</style`, `</script` in any case, `<!--` in a `script`) |
+| Text, with a hole among them | One text node: the texts in order, with nothing added; left out whole when it would end the element |
+| Any other child (an element, a slot) | None: the view stops (`View.raw_hole`), and the engine refuses the template |
+
+| Reader | Where |
+|---|---|
+| The engine, HTML output (web, Blitz) | `hostlib/engine/compile.zig` `rawGroup` (one anchor, a hole group), `engine.zig` `writeRaw` (one text write; `writeHole` checks it) |
+| The static render | `packages/core/View.roc` `raw_hole`, `raw_join`, `render_at` |
+| The test host (native runner) | `packages/core/TestHost.roc` `printed_in`, `dom_of` |
+| The DVUI dump (its law) | `platforms/dvui/host/tree.zig` `dumpNode` |
+
+boink does not make a hole in a `style` or `script`: `{v}` there is static text (schema `raw_content`).
+
 ## 7. Desktop and DVUI
 
 | Today | `.scm` |

@@ -89,21 +89,38 @@ test "the text of style and script is raw: not escaped, as the HTML parser reads
     try tt.expectEqualStrings("<div><style>a > b { content: \"<&>\" }</style><script>if (a < b && c) {}</script><p>a &lt; b</p></div>", out.list.items[r].html);
 }
 
-test "in style and script, a static text after a hole or slot is checked from that anchor on" {
+test "RX1: in style and script, text children with a hole among them are one anchor, a raw text group" {
     var out = Out{};
     defer out.deinit();
-    const rows = [_]struct { ops: []const TOp, html: []const u8 }{
-        // The anchor's `<!--` is not text of the element: the static text is kept.
-        .{ .ops = &.{ el("script", 2), op(TEXT_OF, "", "", 1), op(TEXT, " /* s */ ", "", 0) }, .html = "<script><!----> /* s */ </script>" },
-        .{ .ops = &.{ el("script", 3), op(TEXT, "a", "", 0), op(TEXT_OF, "", "", 1), op(TEXT, "b", "", 0) }, .html = "<script>a<!---->b</script>" },
-        .{ .ops = &.{ el("script", 2), op(SWITCH, "", "", 3), op(TEXT, " /* s */ ", "", 0) }, .html = "<script><!----> /* s */ </script>" },
-        .{ .ops = &.{ el("style", 2), op(TEXT_OF, "", "", 1), op(TEXT, " /* s */ ", "", 0) }, .html = "<style><!----> /* s */ </style>" },
-        // A static text that would end the element is still not written.
-        .{ .ops = &.{ el("script", 2), op(TEXT_OF, "", "", 1), op(TEXT, "</script><b>", "", 0) }, .html = "<script><!----></script>" },
-        .{ .ops = &.{ el("script", 2), op(TEXT_OF, "", "", 1), op(TEXT, "<!--", "", 0) }, .html = "<script><!----></script>" },
-        .{ .ops = &.{ el("style", 2), op(TEXT_OF, "", "", 1), op(TEXT, "</STYLE><b>", "", 0) }, .html = "<style><!----></style>" },
+    const rows = [_]struct { ops: []const TOp, html: []const u8, at: []const u8 }{
+        .{ .ops = &.{ el("script", 2), op(TEXT_OF, "", "", 1), op(TEXT, " /* s */ ", "", 0) }, .html = "<script><!----></script>", .at = &.{0} },
+        .{ .ops = &.{ el("script", 3), op(TEXT, "a", "", 0), op(TEXT_OF, "", "", 1), op(TEXT, "b", "", 0) }, .html = "<script><!----></script>", .at = &.{1} },
+        .{ .ops = &.{ el("STYLE", 3), op(TEXT_OF, "", "", 1), op(TEXT, "x", "", 0), op(TEXT_OF, "", "", 2) }, .html = "<STYLE><!----></STYLE>", .at = &.{ 0, 2 } },
+        // The engine checks the whole text of a group (`endsRaw`), static text too.
+        .{ .ops = &.{ el("style", 2), op(TEXT_OF, "", "", 1), op(TEXT, "</STYLE><b>", "", 0) }, .html = "<style><!----></style>", .at = &.{0} },
     };
-    for (rows) |row| try tt.expectEqualStrings(row.html, out.list.items[try run(&out, row.ops)].html);
+    for (rows) |row| {
+        const tm = out.list.items[try run(&out, row.ops)];
+        try tt.expectEqualStrings(row.html, tm.html);
+        try tt.expectEqual(row.at.len, tm.holes.len);
+        for (tm.holes, row.at) |h, at| {
+            try tt.expectEqual(@as(u8, @intCast(row.ops.len - 1)), h.raw_n);
+            try tt.expectEqual(at, h.raw_at);
+            try tt.expectEqual(tm.holes[0].ref, h.ref);
+        }
+    }
+    // One hole alone, static text alone, and SVG `style` (escaped text) are no group.
+    const one = out.list.items[try run(&out, &.{ el("style", 1), op(TEXT_OF, "", "", 1) })];
+    try tt.expectEqual(@as(u8, 0), one.holes[0].raw_n);
+    const svg = out.list.items[try run(&out, &.{ el("svg", 1), el("style", 2), op(TEXT, "a", "", 0), op(TEXT_OF, "", "", 1) })];
+    try tt.expectEqualStrings("<svg><style>a<!----></style></svg>", svg.html);
+    try tt.expectEqual(@as(u8, 0), svg.holes[0].raw_n);
+    // Any other child of a raw text element is refused (the host traps on the template, so
+    // what the compile made is not freed: an arena).
+    var arena = std.heap.ArenaAllocator.init(tt.allocator);
+    defer arena.deinit();
+    try tt.expectError(error.OutOfMemory, C.compile(arena.allocator(), &.{ el("script", 2), op(SWITCH, "", "", 3), op(TEXT, " /* s */ ", "", 0) }, &TGATES, &out, Out.add));
+    try tt.expectError(error.OutOfMemory, C.compile(arena.allocator(), &.{ el("style", 1), el("b", 0) }, &TGATES, &out, Out.add));
 }
 
 test "static attributes go in the HTML; a text hole is a comment with a ref" {

@@ -134,7 +134,7 @@ if [ $stripped = 1 ] && { [ -n "$serve" ] || [ $apps = 1 ]; }; then
 	echo "spec-web: SPEC_WEB_RUNTIME=stripped runs the two lists only (no --serve-dir or --apps)" >&2
 	exit 2
 fi
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/keys.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/template_reader.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/match.scm tests/spec/specs/slots.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/task_trap.scm tests/spec/specs/task_trap_window.scm tests/spec/specs/restart.scm tests/spec/specs/restart_view.scm tests/spec/specs/restart_limit.scm tests/spec/specs/restart_mount.scm tests/spec/specs/restart_late.scm tests/spec/specs/restart_task.scm tests/spec/specs/restart_none.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/parity/specs/*.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/keys.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/raw_text_web.scm tests/spec/specs/template_reader.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/match.scm tests/spec/specs/slots.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/task_trap.scm tests/spec/specs/task_trap_window.scm tests/spec/specs/restart.scm tests/spec/specs/restart_view.scm tests/spec/specs/restart_limit.scm tests/spec/specs/restart_mount.scm tests/spec/specs/restart_late.scm tests/spec/specs/restart_task.scm tests/spec/specs/restart_none.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
@@ -668,8 +668,9 @@ EOF
 	# served_mutant WHAT SPEC CHECK FILE OLD NEW: the runner of the specs, on a second server
 	# whose tree links the real one's files but FILE with OLD made NEW (once): a file of
 	# platforms/web/www (test-clock.js, test-ports.js, runtime.js), or the spec's app (built to
-	# its wasm), or a package, or the web host's Zig (platforms/web/host/*.zig: the check host
-	# built from the copy, `web_host`, and the spec's app on it), must fail SPEC first at a CHECK step, or with CHECK `error:TEXT` with an
+	# its wasm), or a package, or the web host's Zig (platforms/web/host/*.zig, or the shared
+	# engine's, hostlib/engine/*.zig: the check host built from the copy, `web_host`, and the
+	# spec's app on it), must fail SPEC first at a CHECK step, or with CHECK `error:TEXT` with an
 	# `error` line that has TEXT (a spec the runner refuses before its steps).
 	served_mutant() {
 		local what=$1 spec=$2 check=$3 file=$4 old=$5 new=$6 name m port2 srv srv_port rc own="" own_name=""
@@ -690,13 +691,13 @@ EOF
 				need_app "$spec" other || exit 1
 				own=$app_wasm own_name=$app_name
 				;;
-			packages/* | platforms/web/host/*)
+			packages/* | platforms/web/host/* | hostlib/engine/*)
 				# The spec's app (one file) with the mutant package or host: copies, as roc follows a link to the real tree.
 				rm "$m/src/packages" "$m/src/platforms"
 				mkdir "$m/src/platforms"
 				cp -r packages "$m/src/packages"
 				cp -r platforms/web "$m/src/platforms/web"
-				ln -s "$root/hostlib" "$m/src/hostlib"
+				case $file in hostlib/*) cp -r hostlib "$m/src/hostlib" ;; *) ln -s "$root/hostlib" "$m/src/hostlib" ;; esac
 				mkdir -p "$m/src/$(dirname "$(app_of "$spec")")"
 				cp "$(app_of "$spec")" "$m/src/$(app_of "$spec")"
 				dst=$m/src/$file
@@ -728,7 +729,7 @@ EOF
 		if [ "$dst" != "$m/$file" ]; then
 			local app src=$dst
 			case $file in
-				platforms/web/host/*)
+				platforms/web/host/* | hostlib/engine/*)
 					web_host "$m/src/platforms/web" "$m/host" >"$work/out/served-$name.host" 2>&1 ||
 						{ cat "$work/out/served-$name.host" >&2; echo "spec-web: the mutant host ($what) did not build" >&2; exit 1; }
 					file=$(app_of "$spec")
@@ -775,7 +776,7 @@ EOF
 		rm -f "$web/targets/wasm32/host.wasm"
 		timeout 300 "${ZIG:-$root/tools/zig/zig}" build-obj --cache-dir "$w/cache" -ffunction-sections -fdata-sections -fcompiler-rt \
 			"${t[@]}" --dep hostlib --dep boink_options -Mroot="$web/host/host.zig" \
-			"${t[@]}" --dep build_options -Mhostlib="$root/hostlib/root.zig" \
+			"${t[@]}" --dep build_options -Mhostlib="$web/../../hostlib/root.zig" \
 			"${t[@]}" -Mbuild_options="$w/build_options.zig" \
 			"${t[@]}" -Mboink_options="$w/boink_options.zig" \
 			--name host -femit-bin="$web/targets/wasm32/host.wasm"
@@ -869,6 +870,13 @@ EOF
 	served_mutant 'the end of the input does not end an end tag' tests/spec/specs/template_reader.scm host platforms/web/www/runtime.js $'stack.pop();\n      i = at(\'>\', i) + 1;' $'stack.pop();\n      i = html.indexOf(\'>\', i) + 1;'
 	served_mutant 'the end of the input does not end the end tag of a raw text' tests/spec/specs/template_reader.scm host platforms/web/www/runtime.js "at('>', end)" "html.indexOf('>', end)"
 	served_mutant 'an end tag with no open element closes the fragment' tests/spec/specs/template_reader.scm host platforms/web/www/runtime.js 'if (top !== frag) stack.pop();' 'stack.pop();'
+	# RX1 (docs/BOINK_SPECS.md "Raw text"): the text children of a raw text element with a hole
+	# among them are one text, written by the engine (compile.zig `rawGroup`, engine.zig
+	# `writeRaw`) in order, after any of its holes changed; the static render's rule for them.
+	served_mutant 'the engine makes no raw text group' tests/spec/specs/raw_text_web.scm 'error:the app did not mount' hostlib/engine/compile.zig 'if (b.raw != .none and try c.rawGroup(b, &cw, p, n)) {}' 'if (b.raw != .none and n > 255 and try c.rawGroup(b, &cw, p, n)) {}'
+	served_mutant 'the engine writes a raw text group without its static text' tests/spec/specs/raw_text_web.scm expect-absent hostlib/engine/engine.zig '} else H.strOf(&o.a);' '} else "";'
+	served_mutant 'the engine writes a raw text group for a change of its first op only' tests/spec/specs/raw_text_web.scm expect-absent hostlib/engine/engine.zig 'RAW_DIRTY = RAW_DIRTY or changed;' 'RAW_DIRTY = RAW_DIRTY or (changed and h.raw_at == 0);'
+	served_mutant 'the static render leaves out one text of a raw text element with a hole' tests/spec/specs/raw_text_web.scm expect-law packages/core/View.roc 'View.raw_join(tag, cs.map(|c| render_raw(c, model, env, mode, kids)), holed)' 'View.raw_join(tag, cs.map(|c| render_raw(c, model, env, mode, kids)), holed and cs.is_empty())'
 	# A form field's name that takes the place of a property of the form: the handlers, the marks
 	# and the parent by name (the walk of the mutant ends after 99 steps), and a read or a write by
 	# name in each part: the template, the insert, the write, the law, the animations, the effects.

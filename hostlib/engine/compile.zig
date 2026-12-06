@@ -475,11 +475,18 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// `deps`: the fields the hole reads (ALL: unknown). `name` points to the `a` of its op
         /// (the engine reads the op's `n` for the reader mark of a derive).
         /// HTML: `raw`, the raw text element of a text hole, whose value the engine does not
-        /// write when it would end the element (`endsRaw`).
+        /// write when it would end the element (`endsRaw`). `raw_n` (not 0): the hole is in
+        /// the raw text group of its element (`rawGroup`), whose `raw_n` child ops are one
+        /// text; `raw_at`, the place of its own op among them.
         pub const Hole = if (html)
-            struct { kind: u8, ref: u32, name: *const S, f: F, deps: Deps = all_deps, raw: Raw = .none }
+            struct { kind: u8, ref: u32, name: *const S, f: F, deps: Deps = all_deps, raw: Raw = .none, raw_n: u8 = 0, raw_at: u8 = 0 }
         else
             struct { kind: u8, ref: u32, name: *const S, f: F, attr: u32, deps: Deps = all_deps };
+
+        // The group mark of a raw text hole takes no bytes: it is in the padding.
+        comptime {
+            if (html) std.debug.assert(@sizeOf(Hole) == @sizeOf(struct { kind: u8, ref: u32, name: *const S, f: F, deps: Deps, raw: Raw }));
+        }
 
         /// All handlers of one element for one event: `acts[off..off+len]`, run in order.
         /// `mode`: MODE_UP when one of them writes the list around its item, MODE_QUIET
@@ -679,6 +686,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             /// in `html` (an anchor's `<!--` is not text; a hole's value is checked alone).
             raw: Raw = .none,
             raw_at: usize = 0,
+            /// In a raw text group (`rawGroup`): its count of child ops (0: none), the ref of
+            /// its one anchor, and the place of the op at hand.
+            group: u8 = 0,
+            group_at: u8 = 0,
+            group_ref: u32 = 0,
             /// The namespace of the place at hand (the children of the open element).
             ns: Ns = .html,
             anim: u8 = 0,
@@ -1596,6 +1608,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     const t = c.str(i, "a");
                     if (t.len == 0) return;
                     if (html) {
+                        // In a raw text group the engine writes it (`rawGroup`).
+                        if (b.group != 0) return;
                         // The HTML parser reads the text of `style` and `script` as it is
                         // (raw text): an escape there would reach the stylesheet as `&lt;`.
                         // A text that would end the element, with the text before it, is not written.
@@ -1618,9 +1632,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 // its place. Tree: a text node with a text cell.
                 TEXT_OF => {
                     if (html) {
-                        const r = try c.here(b, w);
-                        try anchor(gpa, b);
-                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .deps = c.sets(c.str(i, "b"), 0, true), .raw = b.raw });
+                        // In a raw text group: the group's one anchor (`rawGroup`).
+                        const r = if (b.group != 0) b.group_ref else try c.here(b, w);
+                        if (b.group == 0) try anchor(gpa, b);
+                        try b.holes.append(gpa, .{ .kind = HOLE_TEXT, .ref = r, .name = &o.a, .f = o.text, .deps = c.sets(c.str(i, "b"), 0, true), .raw = b.raw, .raw_n = b.group, .raw_at = b.group_at });
                         w.* = .{ .n = w.n + 1 };
                     } else {
                         const r = try c.proto(b, .{ .kind = .hole_text, .parent = w.parent, .name = c.empty, .arg = c.empty });
@@ -1916,12 +1931,40 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             b.raw_at = b.html.items.len;
             b.ns = kidsNs(own, tag);
             var cw = Walk{};
-            for (0..n) |_| try c.node(b, &cw, p);
+            if (b.raw != .none and try c.rawGroup(b, &cw, p, n)) {} else for (0..n) |_| try c.node(b, &cw, p);
             b.raw, b.raw_at, b.ns = was;
             _ = b.path.pop();
             try b.html.appendSlice(gpa, "</");
             try b.html.appendSlice(gpa, tag);
             try b.html.append(gpa, '>');
+        }
+
+        /// HTML: the `n` children at `p.*` of a raw text element, docs/BOINK_SPECS.md "Raw text"
+        /// (RX1). Text only: another child is refused (the host traps on the template). Two
+        /// or more with a hole among them are one text node, as the HTML parser reads them:
+        /// one anchor, and their holes on its ref, a group (`Hole.raw_n`) that the engine
+        /// writes as one text, their texts in order. false: not a group, nothing read.
+        fn rawGroup(c: *Self, b: *Builder, w: *Walk, p: *usize, n: u32) Allocator.Error!bool {
+            var holes: u32 = 0;
+            for (c.ops[p.*..][0..@min(n, c.ops.len - p.*)]) |*o| switch (o.code) {
+                TEXT => {},
+                TEXT_OF => holes += 1,
+                else => {
+                    tell("a child of the raw text element", strOf(&o.a));
+                    return error.OutOfMemory;
+                },
+            };
+            if (holes == 0 or n < 2 or n > std.math.maxInt(u8) or p.* + n > c.ops.len) return false;
+            b.group_ref = try c.here(b, w);
+            try anchor(c.gpa, b);
+            b.group = @intCast(n);
+            defer b.group = 0;
+            for (0..n) |k| {
+                b.group_at = @intCast(k);
+                try c.node(b, w, p);
+            }
+            w.* = .{ .n = 1 };
+            return true;
         }
 
         // The namespace of the place at hand (tree: no HTML is printed, so HTML).

@@ -135,6 +135,40 @@ elif [ $mutant = 1 ] && [ $fail = 0 ] && [ -z "${BLESS:-}" ]; then
   else
     echo "spec-native: mutant (every (hosts ...) spec skipped) killed: $(grep -m1 'hosts.scm' "$m/log")"
   fi
+  # RX1: TestHost's DOM with the children of a raw text element as they are, not one text
+  # without a value that would end it: tests/spec/specs/raw_text.scm, in a copy of the tree
+  # whose packages have the mutant, fails at its XS1 step.
+  m="$(cd "$out" && pwd)/mutant-raw"
+  rm -rf "$m"
+  mkdir -p "$m/platforms" "$m/tests/spec/specs"
+  cp -r packages "$m/packages"
+  cp -r platforms/web platforms/spec "$m/platforms/"
+  cp -r tests/spec/raw_text tests/spec/emit.roc "$m/tests/spec/"
+  cp tests/spec/specs/raw_text.scm tests/spec/specs/raw_text.verdict "$m/tests/spec/specs/"
+  ln -s "$PWD/scripts" "$m/scripts"
+  abs() { case $1 in */*) echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" ;; *) echo "$1" ;; esac; }
+  mroc=$(abs "$roc") mzig=$(abs "$zig")
+  if ! python3 -I - "$m/packages/core/TestHost.roc" <<'PY'; then
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "if own == Html and View.is_raw_text(tag) and texts.len() == lcs.len() {"
+assert s.count(old) == 1, "the raw text mutant does not apply: " + old
+open(p, "w").write(s.replace(old, "if Bool.False {"))
+PY
+    echo "spec-native: the mutant (TestHost's raw text as its children) does not apply (TestHost.roc changed)" >&2
+    fail=1
+  else
+    (cd "$m" && SPECS=tests/spec/specs/raw_text.scm timeout 300 bash platforms/spec/run.sh "$mroc" "$mzig" "$m/out" >"$m/log" 2>&1)
+    # Killed: the spec ran and failed at a step (not a build error).
+    if killed=$(grep -m1 '^fail ' "$m/out/raw_text.native" 2>/dev/null); then
+      echo "spec-native: mutant (TestHost's raw text as its children) killed: $killed"
+    else
+      cat "$m/log" >&2
+      echo "spec-native: the mutant (TestHost's raw text as its children) was not killed at a step" >&2
+      fail=1
+    fi
+  fi
   # The record mutants (RT1c): react.scm's record with one native cell changed, checked
   # against its native output. "add" is `:at-most calls writes`, "plus" exact.
   # record_case WHAT CHECKPOINT KIND D WANT: the record with D added to that cell must give

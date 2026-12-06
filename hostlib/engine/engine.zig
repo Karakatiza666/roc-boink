@@ -1105,6 +1105,31 @@ pub fn Engine(comptime H: type) type {
             H.writeStyle(i, ref, &STYLE_BUF);
         }
 
+        // A hole changed in the current raw text group.
+        var RAW_DIRTY: bool = false;
+
+        /// Write the text of the raw text group of hole `hi`, its last hole: the texts of the
+        /// group's child ops in order, static text from its op, a hole's from its cell
+        /// (compile.zig `rawGroup`; docs/BOINK_SPECS.md "Raw text"). `writeHole` checks the
+        /// whole text (`endsRaw`).
+        fn writeRaw(i: u32, hi: usize) void {
+            const holes = tmpl(blk(i).tmpl).holes;
+            const h = &holes[hi];
+            const own: *const H.Op = @alignCast(@fieldParentPtr("a", h.name));
+            const ops = (@as([*]const H.Op, @ptrCast(own)) - h.raw_at)[0..h.raw_n];
+            var k = hi + 1;
+            for (ops) |*o| k -= @intFromBool(o.code == compile.TEXT_OF);
+            STYLE_BUF.clearRetainingCapacity();
+            for (ops) |*o| {
+                const t = if (o.code == compile.TEXT_OF) cell: {
+                    k += 1;
+                    break :cell blk(i).cells[k - 1].text.items;
+                } else H.strOf(&o.a);
+                STYLE_BUF.appendSlice(gpa, t) catch H.oom();
+            }
+            writeHole(i, h, STYLE_BUF.items, false);
+        }
+
         /// Call a hole and update its cell. `force` writes the output even when the value is the same (mount).
         fn runHole(i: u32, hi: usize, force: bool) void {
             const holes = tmpl(blk(i).tmpl).holes;
@@ -1142,6 +1167,12 @@ pub fn Engine(comptime H: type) type {
                 const last = hi + 1 == holes.len or holes[hi + 1].kind != HOLE_STYLE or holes[hi + 1].ref != h.ref;
                 if (last and STYLE_DIRTY) writeStyle(i, hi);
                 if (last) STYLE_DIRTY = false;
+            } else if (H.output == .html and h.raw_n != 0) {
+                // A raw text group: one text write, after its last hole.
+                RAW_DIRTY = RAW_DIRTY or changed;
+                const last = hi + 1 == holes.len or holes[hi + 1].raw_n == 0 or holes[hi + 1].ref != h.ref;
+                if (last and RAW_DIRTY) writeRaw(i, hi);
+                if (last) RAW_DIRTY = false;
             } else if (changed) {
                 writeHole(i, h, cell.text.items, false);
             }
@@ -2975,6 +3006,7 @@ test "derive child form: the ops that keep its shape for a new table, and its re
 test {
     _ = @import("engine_scope_test.zig");
     _ = @import("engine_style_test.zig");
+    _ = @import("engine_raw_test.zig");
     _ = @import("engine_each_with_test.zig");
     _ = @import("engine_anim_test.zig");
     _ = @import("engine_derive_test.zig");

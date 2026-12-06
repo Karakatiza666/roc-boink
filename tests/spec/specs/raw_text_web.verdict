@@ -1,0 +1,16 @@
+test "raw text: a text hole beside other text children, by its stylesheet"
+ok 1 expect-absent css "#t-a"
+ok 2 expect-absent css "#t-b"
+ok 3 expect-text css "#title" "T none"
+ok 4 expect-text css "#area" "v=none"
+ok 5 expect-law
+ok 6 click css "#next"
+ok 7 expect-visible css "#t-a"
+ok 8 expect-visible css "#t-b"
+ok 9 expect-text css "#title" "T block"
+ok 10 expect-law
+ok 11 click css "#bad"
+ok 12 expect-visible css "#t-a"
+ok 13 expect-count css "#bad-b" 0
+ok 14 expect-law
+passed 14 of 14

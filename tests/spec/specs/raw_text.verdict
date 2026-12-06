@@ -1,0 +1,18 @@
+test "raw text: a text hole beside other text children"
+ok 1 expect-text css "#css-a" "#t-a { display: none }"
+ok 2 expect-text css "#css-b" "#t-b { display: none }"
+ok 3 expect-text css "#js" "/* n=0 */"
+ok 4 expect-text css "#title" "T none"
+ok 5 expect-text css "#area" "v=none"
+ok 6 expect-law
+ok 7 click css "#next"
+ok 8 expect-text css "#css-a" "#t-a { display: block }"
+ok 9 expect-text css "#css-b" "#t-b { display: block }"
+ok 10 expect-text css "#js" "/* n=1 */"
+ok 11 expect-text css "#title" "T block"
+ok 12 expect-law
+ok 13 click css "#bad"
+ok 14 expect-text css "#css-a" ""
+ok 15 expect-count css "#bad-b" 0
+ok 16 expect-law
+passed 16 of 16

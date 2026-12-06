@@ -247,7 +247,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 
 	## The live DOM as a tree: the top nodes of the view, in document order.
 	dom : TestHost(s) -> List(TestHost.Node)
-	dom = |h| dom_of(h.live)
+	dom = |h| dom_of(h.live, Html)
 
 	## Dispatch `event` with data `ev` at the element or subscription `node`, as
 	## the web host does (`runtime.js` `onEvent`): the handlers of the element
@@ -452,8 +452,10 @@ node_of = |chain|
 		Err(_) => U64.highest
 	}
 
-dom_of : Live(s) -> List(TestHost.Node)
-dom_of = |live|
+# The nodes of `live` in a place of namespace `ns`. An HTML raw text element has one text, as the
+# engine writes it (`View.raw_join`, docs/BOINK_SPECS.md "Raw text").
+dom_of : Live(s), [Html, Svg, Math] -> List(TestHost.Node)
+dom_of = |live, ns|
 	match live {
 		LText(t) | LHole(_, t) => [Text(t)]
 		LEl(node, tag, las, lcs) => {
@@ -473,11 +475,27 @@ dom_of = |live|
 						_ => Err(NotProp)
 					},
 			)
-			[El({ node, tag, attrs, props, styles, children: lcs.fold([], |acc, c| acc.concat(dom_of(c))) })]
+			own = View.ns_of(tag, ns)
+			kids = View.kids_ns(own, tag)
+			texts = lcs.keep_oks(
+				|c|
+					match c {
+						LText(t) | LHole(_, t) => Ok(t)
+						_ => Err(NoText)
+					},
+			)
+			children =
+				if own == Html and View.is_raw_text(tag) and texts.len() == lcs.len() {
+					raw = View.raw_join(tag, texts, lcs.any(is_hole))
+					if (raw == "") [] else [Text(raw)]
+				} else {
+					lcs.fold([], |acc, c| acc.concat(dom_of(c, kids)))
+				}
+			[El({ node, tag, attrs, props, styles, children })]
 		}
-		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(dom_of(li)))
-		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(dom_of(c)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => dom_of(lc)
+		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(dom_of(li, ns)))
+		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(dom_of(c, ns)))
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => dom_of(lc, ns)
 		LSub(node, kind, arg, _) => [Sub({ node, kind, arg })]
 	}
 
@@ -947,6 +965,7 @@ printed_in = |live, law, ns, chosen|
 											_ => printed_in(c, law, kids, NoPick)
 										},
 								),
+								lcs.any(is_hole),
 							)
 						} else {
 							lcs.fold("", |acc, c| Str.concat(acc, printed_in(c, law, kids, kid_pick)))
@@ -968,6 +987,13 @@ printed_in = |live, law, ns, chosen|
 				}
 			}
 		LSub(_, _, _, _) => ""
+	}
+
+is_hole : Live(s) -> Bool
+is_hole = |live|
+	match live {
+		LHole(_, _) => Bool.True
+		_ => Bool.False
 	}
 
 # The text of an option's live children: its value when it has no `value` attribute.

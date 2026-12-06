@@ -394,16 +394,35 @@ View(s) := [
 	}
 
 	## The text of a raw text element `tag` from the texts of its children, as they are: a
-	## child's text is left out when it would end the element with the text before it.
-	raw_join : Str, List(Str) -> Str
-	raw_join = |tag, texts|
-		texts.fold(
-			"",
-			|acc, t| {
-				joined = Str.concat(acc, t)
-				if (View.ends_raw(tag, joined)) acc else joined
-			},
-		)
+	## child's text is left out when it would end the element with the text before it. With
+	## a hole among them (`holed`) they are one text hole (docs/BOINK_SPECS.md, "Raw text"), so
+	## their joined text is left out whole when it would end the element.
+	raw_join : Str, List(Str), Bool -> Str
+	raw_join = |tag, texts, holed|
+		if holed {
+			joined = Str.join_with(texts, "")
+			if (View.ends_raw(tag, joined)) "" else joined
+		} else {
+			texts.fold(
+				"",
+				|acc, t| {
+					joined = Str.concat(acc, t)
+					if (View.ends_raw(tag, joined)) acc else joined
+				},
+			)
+		}
+
+	## The rule of the children of a raw text element `tag` (`style`, `script`, by the name
+	## only), docs/BOINK_SPECS.md, "Raw text" (RX1): text only, so any other child (an element,
+	## a slot) stops the render (the engine refuses its template). Whether they are one text
+	## hole: two or more, with a hole among them.
+	raw_hole : Str, List(View(s)) -> Bool
+	raw_hole = |tag, cs|
+		if cs.all(|c| is_text_child(c)) {
+			cs.len() > 1 and cs.any(is_text_of)
+		} else {
+			crash "View: a ${tag} element takes text children only (text, text_of): the HTML parser reads its content as one text"
+		}
 
 	## Whether the HTML parser reads the content of an HTML element `tag` as text (HTML 13.1.2,
 	## 13.2.6.4.7): a comment there is text, so `region` writes no markers in it. The raw text
@@ -606,6 +625,8 @@ render_at = |node, model, env, mode, ns, pick| {
 		El(tag, attrs, cs) => {
 			own = View.ns_of(tag, ns)
 			kids = View.kids_ns(own, tag)
+			# The stop of a child that is not text, in any namespace (`raw_hole`).
+			holed = View.is_raw_text(tag) and View.raw_hole(tag, cs)
 			all = resolve(attrs, texts)
 			field = if (mode.urls and own == Html) View.page_field(tag, all) else { attrs: all, text: NoText, pick: NoPick }
 			# An option group passes its select's value on to its options.
@@ -619,7 +640,7 @@ render_at = |node, model, env, mode, ns, pick| {
 						if View.is_void_in(own, tag) {
 							""
 						} else if own == Html and View.is_raw_text(tag) {
-							View.raw_join(tag, cs.map(|c| render_raw(c, model, env, mode, kids)))
+							View.raw_join(tag, cs.map(|c| render_raw(c, model, env, mode, kids)), holed)
 						} else {
 							cs.fold("", |acc, c| Str.concat(acc, render_at(c, model, env, { ..mode, marks: kid_marks }, kids, kid_pick)))
 						}
@@ -662,6 +683,20 @@ plain_text = |cs, model, env|
 				_ => acc
 			},
 	)
+
+is_text_of : View(s) -> Bool
+is_text_of = |node|
+	match node {
+		TextOf(_) => Bool.True
+		_ => Bool.False
+	}
+
+is_text_child : View(s) -> Bool
+is_text_child = |node|
+	match node {
+		Text(_) | TextOf(_) => Bool.True
+		_ => Bool.False
+	}
 
 # A child of a raw text element (`style`, `script`): its text as it is, since the HTML
 # parser reads raw text with no character references (the engine writes templates so too).
@@ -845,15 +880,26 @@ expect {
 }
 
 # M9: the rows of a table's list go in the tbody with their markers; the options of a select
-# have theirs; no markers in an element whose content the parser reads as text (RCDATA,
-# RAWTEXT); model text cannot write a marker.
+# have theirs; no markers in an element whose content the parser reads as text (RCDATA; a
+# slot in a raw text element stops the view since RX1); model text cannot write a marker.
 expect {
 	row = View.el("tr", [], [View.el("td", [], [View.text_of(|m| m)])])
 	opt = View.el("option", [], [View.text_of(|m| m)])
 	text = View.text_of(|m| m)
-	view = View.el("div", [], [View.el("table", [], [Each(|_, _, _| ["a"], row)]), View.el("select", [], [Each(|_, _, _| ["a"], opt)]), View.el("title", [], [View.show(|_| Bool.True, text)]), View.el("script", [], [View.show(|_| Bool.True, text)]), View.el("p", [Hole(11, "title", View.str_fn(|m| m))], [View.show(|_| Bool.True, text)])])
+	view = View.el("div", [], [View.el("table", [], [Each(|_, _, _| ["a"], row)]), View.el("select", [], [Each(|_, _, _| ["a"], opt)]), View.el("title", [], [View.show(|_| Bool.True, text)]), View.el("p", [Hole(11, "title", View.str_fn(|m| m))], [View.show(|_| Bool.True, text)])])
 	View.render_page(view, "<!--/boink:each-->")
-		== "<div><table><tbody><!--boink:each--><tr><td>&lt;!--/boink:each--&gt;</td></tr><!--/boink:each--></tbody></table><select><!--boink:each--><option>&lt;!--/boink:each--&gt;</option><!--/boink:each--></select><title>&lt;!--/boink:each--&gt;</title><script>&lt;!--/boink:each--&gt;</script><p title=\"&lt;!--/boink:each--&gt;\"><!--boink:show-->&lt;!--/boink:each--&gt;<!--/boink:show--></p></div>"
+		== "<div><table><tbody><!--boink:each--><tr><td>&lt;!--/boink:each--&gt;</td></tr><!--/boink:each--></tbody></table><select><!--boink:each--><option>&lt;!--/boink:each--&gt;</option><!--/boink:each--></select><title>&lt;!--/boink:each--&gt;</title><p title=\"&lt;!--/boink:each--&gt;\"><!--boink:show-->&lt;!--/boink:each--&gt;<!--/boink:show--></p></div>"
+}
+
+# RX1: with a hole among the text children of a raw text element, their joined text is left
+# out whole when it would end the element (they are one text hole); static text alone leaves
+# out the one text. In SVG the text is escaped and kept.
+expect {
+	css = View.el("STYLE", [], [View.text(".x { color: "), View.text_of(|c| c), View.text_of(|c| if (c == "red") "" else ";"), View.text(" }")])
+	View.render(css, "red") == "<STYLE>.x { color: red }</STYLE>"
+		and View.render(css, "</style><b>") == "<STYLE></STYLE>"
+		and View.render(View.el("style", [], [View.text("a"), View.text("</style>"), View.text("b")]), "") == "<style>ab</style>"
+		and View.render(View.el("svg", [], [View.el("style", [], [View.text("a<"), View.text_of(|c| c)])]), "</style>") == "<svg><style>a&lt;&lt;/style&gt;</style></svg>"
 }
 
 # `node` has no HTML rule: the rows of a `table` node get no `tbody`.

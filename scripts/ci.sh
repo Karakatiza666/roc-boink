@@ -33,7 +33,8 @@
 #                      node harness) and strip-js-test (the release runtime.js's comment stripper)
 #   e2e-native         zig build e2e-native: the fourth part of zig build test, the TestHost
 #                      programs of tests/native (no browser: await blocks, the await swap test
-#                      and its host mutants, task logic) against their .expected goldens
+#                      and its host mutants, task logic, the raw text build stop and its
+#                      mutant) against their .expected goldens
 #   boink-lsp-1        zig build boink-lsp-test-1 to -3 (`boink lsp`: tests/lsp/run.sh --part 1/3
 #   boink-lsp-2        to 3/3): each the broken-buffer sweep on every third template; part 1 also
 #   boink-lsp-3        the unit tests, the goldens through the server, completion, definition,

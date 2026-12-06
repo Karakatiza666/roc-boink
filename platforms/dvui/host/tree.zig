@@ -54,6 +54,8 @@ const css_cascade = @import("css/cascade.zig");
 pub const tween = @import("tween.zig");
 
 pub const NONE = compile.NONE;
+/// `dumpNode`: a raw text element whose whole text is checked (a hole among its children).
+const WHOLE = std.math.maxInt(usize);
 
 pub const Kind = enum(u8) {
     root,
@@ -928,14 +930,15 @@ pub const Tree = struct {
 
     /// The tree as `View.render_in` prints the view: an HTML void element (`compile.isVoid`)
     /// has no children, the text of an HTML raw text element (`compile.rawOf`) is as it is,
-    /// without a text that would end it with the text before it (`compile.endsRaw`).
+    /// without a text that would end it with the text before it (`compile.endsRaw`); with a
+    /// hole among its children, without its whole text then (docs/BOINK_SPECS.md "Raw text").
     pub fn dump(t: *const Tree, out: *std.ArrayList(u8)) void {
         var c = t.nodes.items[0].first;
         while (c != NONE) : (c = t.nodes.items[c].next) t.dumpNode(c, out, .html, .none, 0);
     }
 
     /// Node `h` in a place of namespace `ns`; in a raw text element `raw`, whose text starts at
-    /// `raw_at` in `out`.
+    /// `raw_at` in `out` (WHOLE: the element checks its whole text).
     fn dumpNode(t: *const Tree, h: u32, out: *std.ArrayList(u8), ns: compile.Ns, raw: compile.Raw, raw_at: usize) void {
         const gpa = t.gpa;
         const n = &t.nodes.items[h];
@@ -946,7 +949,7 @@ pub const Tree = struct {
                 if (raw == .none) return t.escape(out, s, false);
                 const at = out.items.len;
                 out.appendSlice(gpa, s) catch oom();
-                if (compile.endsRaw(raw, out.items[raw_at..])) out.shrinkRetainingCapacity(at);
+                if (raw_at != WHOLE and compile.endsRaw(raw, out.items[raw_at..])) out.shrinkRetainingCapacity(at);
             },
             .anchor, .sub => {},
             .element => {
@@ -994,8 +997,13 @@ pub const Tree = struct {
                 const own = compile.nsOf(p.name, ns);
                 if (compile.isVoid(own, p.name)) return;
                 const inner = out.items.len;
+                const raw_kids = compile.rawOf(own, p.name);
+                var holed = false;
                 var c = n.first;
-                while (c != NONE) : (c = t.nodes.items[c].next) t.dumpNode(c, out, compile.kidsNs(own, p.name), compile.rawOf(own, p.name), inner);
+                while (raw_kids != .none and c != NONE) : (c = t.nodes.items[c].next) holed = holed or t.nodes.items[c].pkind == .hole_text;
+                c = n.first;
+                while (c != NONE) : (c = t.nodes.items[c].next) t.dumpNode(c, out, compile.kidsNs(own, p.name), raw_kids, if (holed) WHOLE else inner);
+                if (holed and compile.endsRaw(raw_kids, out.items[inner..])) out.shrinkRetainingCapacity(inner);
                 {
                     out.appendSlice(gpa, "</") catch oom();
                     out.appendSlice(gpa, p.name) catch oom();
@@ -1152,6 +1160,26 @@ test "XS1 (d): the dump prints void and raw text elements as View.render_in (row
     const d = try dumped(&t);
     defer tt.allocator.free(d);
     try tt.expectEqualStrings("<div><BR><STYLE></STYLE><Script>if (a < b) {}</Script></div><svg><style>a&lt;b</style><source>x</source><foreignObject><style>a<b</style></foreignObject></svg><math><style>a&lt;/style&gt;&lt;i&gt;x&lt;/i&gt;</style></math>", d);
+}
+
+test "RX1: a raw text element with a hole among its children prints its whole text, or none (docs/BOINK_SPECS.md \"Raw text\")" {
+    var t = try Tree.init(tt.allocator);
+    defer t.deinit();
+    tmpl(&t, 0, &.{
+        desc(.element, NONE, "style", &.{}),
+        desc(.text, 0, "a { color: ", &.{}),
+        desc(.hole_text, 0, "", &.{}), // 2
+        desc(.text, 0, " }", &.{}),
+    });
+    t.clone(0, 1, NONE);
+    t.text(1 + 2, "red");
+    const d = try dumped(&t);
+    defer tt.allocator.free(d);
+    try tt.expectEqualStrings("<style>a { color: red }</style>", d);
+    t.text(1 + 2, "</style><b>");
+    const e = try dumped(&t);
+    defer tt.allocator.free(e);
+    try tt.expectEqualStrings("<style></style>", e);
 }
 
 test "keyed splices: move and remove sibling ranges; selectors; task events" {
