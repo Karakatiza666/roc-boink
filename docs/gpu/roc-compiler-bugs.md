@@ -69,7 +69,7 @@ default).
 | 7 | `roc test` SIGTRAP on an `expect` in the desktop platform's `main.roc` | | Does not reproduce any more |
 | 8 | `roc check` SIGSEGV in `boxy_lowering`: an alias and a nominal type with the same name | compile-time evaluation | Found by improve-A (F4). App code must not reuse a type name. [roc#13285](https://github.com/roc-lang/roc/issues/13285) |
 | 9 | `roc test` panic in `monotype` ("guarded list invalidated"): a top-level expect compares a nominal record constant with `{}` (field defaults) | `roc test`, `--specialize=yes` | f25da45 only; fixed in a520eed, 890d6c8 and `main`. `packages/dvui/Style.roc` compares two built styles instead. Not filed |
-| 10 | `lambda_solve` does not finish: closures that capture a record of closures (a zoom) in a recursive view type with effectful handlers; also a `switch` branch that returns a `focus`, built at run time (repro 14) | `--specialize=yes`, nightly-2026-11-20 and later | Worked around in `Ctx.zoom` (it captures the zoom fields it calls, not the zoom) and in `View.switch_on` (it builds its branches with the switch); `switch` with a `focus` branch still hangs. [roc#13686](https://github.com/roc-lang/roc/issues/13686) |
+| 10 | `lambda_solve` does not finish: closures that capture a record of closures (a zoom) in a recursive view type with effectful handlers; also a `switch` branch that returns a `focus`, built at run time (repro 14) | `--specialize=yes`, nightly-2026-11-20 and later | Worked around in `Ctx.zoom` (it captures the zoom fields it calls, not the zoom) and in `View.switch_on` (it builds its branches with the switch); a `switch` with a `focus` branch builds slowly (repro 14: 129 s, against about 5 s without the `focus` in the branch). [roc#13686](https://github.com/roc-lang/roc/issues/13686) |
 | 11 | Static data panic "an image's type holds a function" (ReleaseFast: SIGTRAP, no output) | `--specialize=no`, nightly-2026-11-27 and later | Avoided: the repo passes `--specialize=yes` to every roc command (`scripts/roc-env.sh`). [roc#13687](https://github.com/roc-lang/roc/issues/13687) |
 | 12 | Boxy panic "a completed function's type table depends on runtime inputs" (ReleaseSafe builds) | `--specialize=no`, nightly-2026-11-27 and later | Avoided the same way. [A repro on roc#13611](https://github.com/roc-lang/roc/issues/13611#issuecomment-7405585175) |
 | 13 | Boxy panic "an edge's 0 literal arguments do not cover its callee's 1 literal requirements" (ReleaseFast: SIGSEGV in `boxy_lowering`) | `--specialize=no`, nightly-2026-11-27 and later | Avoided the same way. [roc#13688](https://github.com/roc-lang/roc/issues/13688) |
@@ -661,7 +661,9 @@ repo's packages and the DVUI platform, x64glibc object, no host). The standalone
 `View.switch_on` (and so `Html.switch_on`, `Dvui.switch_on`) builds every branch when the switch
 is built, not in its closure, so a top-level view's branches are built when the app is compiled;
 examples/dvui/pages builds in 5 s. `switch` (by a key string) cannot know its branches before
-they show: a `switch` branch that returns a `focus` still hangs at `--opt=speed`.
+they show: a `switch` branch that returns a `focus` builds slowly at `--opt=speed`. On 67e986d
+(2026-12-06) the repro finishes in 129 s (peak 194 MiB), against about 5 s with the `focus`
+outside the branch. An earlier "no end after 60 s" came from a limit that was too short.
 
 ## 11. Static data panic "an image's type holds a function": a recursive tag union value nested directly in a function-holding constant
 
