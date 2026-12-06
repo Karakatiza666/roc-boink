@@ -9,8 +9,9 @@ import core.Ctx
 import core.View
 
 # The app of tests/spec/specs/focus.scm (FS1): two fields, each with a focus and a blur
-# handler, and a log of the counts. tests/spec/focus/dvui.roc is the same app in the DVUI
-# vocabulary.
+# handler, and a log of the counts. The Blitz router also gives the `focus` handler "false"
+# on a blur (the DVUI meaning, tests/blitz/m3/focus.scm), so that call does not count.
+# tests/spec/focus/dvui.roc is the same app in the DVUI vocabulary.
 Model : { first_in : U64, first_out : U64, second_in : U64, second_out : U64 }
 
 init! : Str, Ctx(Model) => Model
@@ -25,8 +26,8 @@ view =
 		"div",
 		[],
 		[
-			el("input", [attr("id", "first"), attr("aria-label", "First"), on("focus", |_, m| { ..m, first_in: m.first_in + 1 }), on_blur(|m| { ..m, first_out: m.first_out + 1 })], []),
-			el("input", [attr("id", "second"), attr("aria-label", "Second"), on("focus", |_, m| { ..m, second_in: m.second_in + 1 }), on_blur(|m| { ..m, second_out: m.second_out + 1 })], []),
+			el("input", [attr("id", "first"), attr("aria-label", "First"), on("focus", |d, m| if d == "false" m else { ..m, first_in: m.first_in + 1 }), on_blur(|m| { ..m, first_out: m.first_out + 1 })], []),
+			el("input", [attr("id", "second"), attr("aria-label", "Second"), on("focus", |d, m| if d == "false" m else { ..m, second_in: m.second_in + 1 }), on_blur(|m| { ..m, second_out: m.second_out + 1 })], []),
 			el("p", [attr("id", "log")], [text_of(log)]),
 		],
 	)
