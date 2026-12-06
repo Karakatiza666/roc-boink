@@ -2,8 +2,9 @@
 # zig build e2e-native: build and run each tests/native/*.roc (TestHost programs that
 # need no browser: await blocks, the await swap test with its host mutants, task logic
 # under `Await.scripted`, the build stop of a raw text element) and compare its output
-# with <name>.expected. A program fails when its exit code is not the one of <name>.code
-# (0 without that file: a failed check crashes it) or its output differs, so the
+# with <name>.expected. A program fails when its build has errors, when its exit code is
+# not the one of <name>.code (0 without that file: a failed check crashes it) or when its
+# output differs, so the
 # mutant reports of await_swap (law failures and broken promises per host mutant) are
 # part of its golden. Built with --opt=dev: about 1 s each, where --opt=speed takes 75 s
 # for await_swap and gives the same output. Then one mutant: raw_text_stop on a copy of
@@ -20,10 +21,15 @@ start=$(date +%s)
 fail=0 n=0
 # check NAME SRC EXE: build SRC to EXE, run it, compare with tests/native/NAME.{code,expected}.
 check() {
-  local name=$1 src=$2 exe=$3 log got code want=0
+  local name=$1 src=$2 exe=$3 log rc errs got code want=0
   rm -f "$exe"
   log=$("$roc" build $ROC_LOWER --no-cache --opt=dev --output="$exe" "$src" 2>&1)
-  if [ ! -x "$exe" ]; then
+  rc=$?
+  # roc writes an exe also when the program has errors; it crashes at run time and can exit
+  # with the code of <name>.code. So a build with errors fails: exit 1 (2 is warnings only),
+  # or a count of errors in the summary line ("1 error and 0 warnings found").
+  errs=$(printf '%s\n' "$log" | sed -n 's/^\([0-9][0-9]*\) errors\{0,1\} and .*/\1/p' | tail -n 1)
+  if [ ! -x "$exe" ] || { [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; } || [ "${errs:-0}" -ne 0 ]; then
     printf '%s\n' "$log" >&2
     echo "e2e-native: $name did not build" >&2
     return 1
