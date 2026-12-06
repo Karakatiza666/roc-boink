@@ -297,6 +297,12 @@
 # one at a time themselves). One zig build runs at a time. Logs and results go to
 # .tmp/ci/ (TMPDIR=.tmp/tmp). Run from anywhere; it works in the repo root it lives in.
 #
+# Times: a step's seconds (CLOCK_MONOTONIC) include the wait for a slot. With JOB_TIER, the
+# line of a step also shows its jobs' own time, "(ran N s)": the sum of the "[job] ran N s"
+# lines of scripts/job.sh in its log, the slot wait excluded (CT1: blitz-host showed 602 and
+# 658 s, over the 600 s cap of a job, and its job was not killed). results.tsv keeps the
+# seconds with the wait.
+#
 # Skipped steps: the end line counts and names them ("[ci] all steps passed; 2 skipped:
 # grammar, dvui-test-window"). With RELEASE_GATE=1 a skipped step fails the run (exit 1), unless
 # it is in SKIP_ALLOWED below; the end line names the allowed skips. A step that --only or
@@ -405,9 +411,13 @@ now() { python3 -I -c 'import time; print(int(time.monotonic()))'; }
 SKIP_ALLOWED=" dvui-test-window "
 SKIPPED=()
 
-record() { # name status seconds note
+record() { # name status seconds note [ran: the seconds of its jobs, the slot wait excluded]
 	printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$RESULTS"
-	printf '[ci] %-20s %-5s %5ss  %s\n' "$1" "$2" "$3" "$4"
+	if [ -n "${5:-}" ]; then
+		printf '[ci] %-20s %-5s %5ss (ran %ss)  %s\n' "$1" "$2" "$3" "$5" "$4"
+	else
+		printf '[ci] %-20s %-5s %5ss  %s\n' "$1" "$2" "$3" "$4"
+	fi
 	if [ "$2" = fail ]; then FAILS=$((FAILS + 1)); fi
 	if [ "$2" = skip ]; then SKIPPED+=("$1"); fi
 }
@@ -473,6 +483,12 @@ capped_jobs() {
 	finish "$name" $code
 }
 
+# ran_of NAME: the seconds of the jobs of step NAME without the slot wait, the sum of the
+# "[job] ran N s" lines that scripts/job.sh wrote to its log (JOB_TIER); empty without them.
+ran_of() {
+	[ -f "$OUT/$1.log" ] && awk '/^\[job\] ran [0-9]+ s/ { s += $3; n++ } END { if (n) print s }' "$OUT/$1.log"
+}
+
 # finish NAME CODE: the results line of step NAME, begun at t0, that exited CODE. A pass
 # whose log names a part that did not run ("skipped (not passed): ...", as the last line of
 # package-blitz.sh smoke without a hidden display, or strip-js-comments.test.mjs of test-node
@@ -484,15 +500,15 @@ finish() {
 	if [ $code -eq 0 ]; then
 		note=$(grep -m1 -o 'skipped (not passed): .*' "$OUT/$name.log")
 		if [ -n "$note" ] && [ "${RELEASE_GATE:-}" = 1 ]; then
-			record "$name" fail "$secs" "$note (RELEASE_GATE=1); log .tmp/ci/$name.log"
+			record "$name" fail "$secs" "$note (RELEASE_GATE=1); log .tmp/ci/$name.log" "$(ran_of "$name")"
 		else
-			record "$name" pass "$secs" "$note"
+			record "$name" pass "$secs" "$note" "$(ran_of "$name")"
 		fi
 	else
 		note="exit $code"
 		[ $code -eq 124 ] && note="timed out after ${TIMEOUT}s"
 		[ $code -eq 137 ] && note="killed (memory cap $MEM or timeout)"
-		record "$name" fail "$secs" "$note; log .tmp/ci/$name.log"
+		record "$name" fail "$secs" "$note; log .tmp/ci/$name.log" "$(ran_of "$name")"
 		tail -n 15 "$OUT/$name.log" | sed 's/^/[ci]   /'
 	fi
 }
@@ -507,7 +523,7 @@ cross_step() {
 	scope "$TIMEOUT" env ROC="$ROC" scripts/blitz.sh cross "$2" >> "$OUT/$name.log" 2>&1
 	code=$?
 	if [ $code -eq 77 ]; then
-		record "$name" skip $(($(now) - t0)) "no cross target $2 (rustup target add)"
+		record "$name" skip $(($(now) - t0)) "no cross target $2 (rustup target add)" "$(ran_of "$name")"
 	else
 		finish "$name" $code
 	fi
@@ -568,7 +584,7 @@ window_step() {
 		ROC="$ROC" scripts/blitz.sh "$@" >> "$OUT/$name.log" 2>&1
 	code=$?
 	if [ $code -eq 77 ]; then
-		record "$name" skip $(($(now) - t0)) "$(grep -o 'skip: .*' "$OUT/$name.log" | head -1)"
+		record "$name" skip $(($(now) - t0)) "$(grep -o 'skip: .*' "$OUT/$name.log" | head -1)" "$(ran_of "$name")"
 	elif [ $code -eq 0 ]; then
 		note=
 		[ "$name" != blitz-a11y ] || note=$(grep -o 'AT-SPI: [a-z]* [0-9]* nodes.*windows [0-9]* nodes' "$OUT/$name.log" | head -1)
@@ -576,10 +592,10 @@ window_step() {
 		[ -z "$limits" ] || note="${note:+$note; }limits on Wayland: $limits"
 		skipped=$(grep -E '^\[[a-z0-9-]+\] skip: |^blitz: [a-z0-9 ]+ skipped' "$OUT/$name.log" | head -1 | sed -E 's/^\[[a-z0-9-]+\] skip: //; s/^blitz: //')
 		if [ -n "$skipped" ] && [ "${RELEASE_GATE:-}" = 1 ]; then
-			record "$name" fail $(($(now) - t0)) "skipped (not passed): $skipped (RELEASE_GATE=1); log .tmp/ci/$name.log"
+			record "$name" fail $(($(now) - t0)) "skipped (not passed): $skipped (RELEASE_GATE=1); log .tmp/ci/$name.log" "$(ran_of "$name")"
 		else
 			[ -z "$skipped" ] || note="${note:+$note; }skipped (not passed): $skipped"
-			record "$name" pass $(($(now) - t0)) "$note"
+			record "$name" pass $(($(now) - t0)) "$note" "$(ran_of "$name")"
 		fi
 	else
 		finish "$name" $code
@@ -681,7 +697,7 @@ if wanted grammar; then
 	scope "$TIMEOUT" editors/tree-sitter-boink/test/run.sh >> "$OUT/grammar.log" 2>&1
 	code=$?
 	if [ $code -eq 77 ]; then
-		record grammar skip $(($(now) - t0)) "no tree-sitter CLI (cargo install tree-sitter-cli --locked --root .tmp/tools)"
+		record grammar skip $(($(now) - t0)) "no tree-sitter CLI (cargo install tree-sitter-cli --locked --root .tmp/tools)" "$(ran_of grammar)"
 	else
 		finish grammar $code
 	fi
@@ -817,7 +833,7 @@ if wanted jfb; then
 	scope "$TIMEOUT" env ROC="$ROC" scripts/jfb.sh ci >> "$OUT/jfb.log" 2>&1
 	code=$?
 	if [ $code -eq 77 ]; then
-		record jfb skip $(($(now) - t0)) "no headless shell (scripts/fetch-tools.sh installs it)"
+		record jfb skip $(($(now) - t0)) "no headless shell (scripts/fetch-tools.sh installs it)" "$(ran_of jfb)"
 	else
 		finish jfb $code
 	fi
