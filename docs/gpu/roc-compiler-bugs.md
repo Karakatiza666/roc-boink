@@ -75,6 +75,7 @@ default).
 | 13 | Boxy panic "an edge's 0 literal arguments do not cover its callee's 1 literal requirements" (ReleaseFast: SIGSEGV in `boxy_lowering`) | `--specialize=no`, nightly-2026-11-27 and later | Avoided the same way. [roc#13688](https://github.com/roc-lang/roc/issues/13688) |
 | 14 | `--opt=size` wasm keeps the host's unused Io and task code (about 50 % larger) | `--specialize=no`, nightly-2026-11-18 and later | Avoided the same way. [roc#13690](https://github.com/roc-lang/roc/issues/13690) |
 | 15 | SIGSEGV in `monotype` on a build with a syntax error (a race: not every run) | the web dev flavor (`--replace-dep platforms/web/dev.roc`), the build cache | 67e986d and f25da45. `boink dev` shows a crash in place of the error until DW1 (boink runs `roc check` after a roc killed by a signal). Not filed |
+| 16 | `roc check` and `roc test` SIGTRAP, no output: a type module whose constant is a core `Each` | `--specialize=no` (the `roc check` default) | 67e986d. Avoided: the repo passes `--specialize=yes` to every roc command (`scripts/roc-env.sh`). Not filed |
 
 **Nightlies after f25da45 (RN1 probe, 2026-12-04).** f25da45, the pin until RN1, builds every app of the repo.
 Besides bugs 6 and 8, it crashes on one more input: a top-level constant that reaches, through a function, a call with a
@@ -747,3 +748,31 @@ when roc dies by a signal during a dev rebuild, and shows its report.
 **Repro:** `tests/dvui/compiler-repros/15-dev-flavor-parse-error-monotype/` (`run.sh ROC [rounds]
 [seconds]`; `main.roc` and `Tiny.roc`, 85 lines). Each round has its own fresh cache
 (`XDG_CACHE_HOME`): a copy with `n + 1` builds, then the broken one. Then `roc check`.
+
+## 16. `roc check` SIGTRAP: a type module whose constant is a core `Each`, without `--specialize=yes`
+
+**Upstream:** not filed.
+
+**Compilers:** `nightly-2026-11-30-67e986d` (the pin). Other nightlies were not run.
+
+**Shape:** an app on the web platform imports a type module. The `view` constant of the module is
+`Each(|_, _, _| [], Text("x"))`, an `Each` of `packages/core/View.roc` with its keys function.
+A `TextOf` with a function in place of the `Each` checks.
+
+| Command (a fresh cache each) | Exit | Output |
+|---|---|---|
+| `roc check main.roc` | 133 (SIGTRAP) | none |
+| `roc check --specialize=no main.roc` | 133 (SIGTRAP) | none |
+| `roc check --no-cache main.roc` | 133 (SIGTRAP) | none |
+| `roc check --specialize=yes main.roc` | 0 | `No errors found` |
+
+`roc test main.roc` and `roc check Page.roc` stop in the same way. Each result is the same on every
+run (3 of 3), and the order of the commands on one cache does not change it.
+
+**In this repo:** found with boink's output for a page with a component in a component, where the
+inner component has an `{#each}` (three generated modules, 290 lines), checked without the flag.
+Not hit by the repo: every roc command gets `--specialize=yes` from `scripts/roc-env.sh`.
+
+**Repro:** `tests/dvui/compiler-repros/16-check-view-each-type-module/` (`run.sh ROC [seconds]`;
+`main.roc` and `Page.roc`, 23 lines; `README.md`). Each command has its own fresh cache
+(`XDG_CACHE_HOME`).
