@@ -165,7 +165,8 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	total_writes : TestHost(s) -> U64
 	total_writes = |h| h.stats.done.writes + h.stats.writes
 
-	## Fire pure handler number `n` (document order) with event data `ev`.
+	## Fire pure handler number `n` (document order) with event data `ev`. The
+	## count skips the handlers that take a Ctx: use `fire_on_with!` for them.
 	fire : TestHost(s), U64, Str -> TestHost(s)
 	fire = |h, n, ev| {
 		pure = entries(h.live).keep_if(|e| is_pure(e.act))
@@ -179,6 +180,10 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## A selector is compounds like `tag.class#id`, split by spaces for descendants.
 	## A subscription is an element with its kind as the tag ("every", "window", "key", "port", "url", "media").
 	## Its event is the kind, or the window event.
+	## Only pure handlers run. A handler that takes a Ctx (for example a template
+	## handler with an edit statement, such as `rows = rows.swap(0, 2)`) crashes
+	## with "handler takes a Ctx: use fire_on_with!". The list modes (`remove_if`,
+	## `on_list`, `on_select`) do not run.
 	fire_on : TestHost(s), Str, U64, Str, Str -> TestHost(s)
 	fire_on = |h, selector, nth, event, ev| apply(h, pick(h, selector, nth, event), ev)
 
@@ -1338,7 +1343,9 @@ pick = |h, selector, nth, event| {
 	}
 }
 
-# Run the pure handlers of one element, then refresh from its scope.
+# Run the pure handlers of one element, then refresh from its scope. A handler that takes
+# a Ctx cannot run in a pure step: it stops the test, so that its write is not lost
+# without a word. The list modes (`Noop`) do not run.
 apply : TestHost(s), List(Entry(s)), Str -> TestHost(s)
 apply = |h, es, ev| {
 	next = es.fold(
@@ -1346,7 +1353,8 @@ apply = |h, es, ev| {
 		|m, e|
 			match e.act {
 				Pure(k) => Out.new(k, m, e.env, ev)
-				_ => m
+				WithCtx(_) => crash "handler takes a Ctx: use fire_on_with!"
+				Noop => m
 			},
 	)
 	refresh_all(h, next, es)

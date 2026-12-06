@@ -568,6 +568,8 @@ expect {
 }
 ```
 
+`fire_on` and `fire` run pure handlers only. A handler that takes a Ctx stops the test with "handler takes a Ctx: use fire_on_with!". A template handler with an edit statement on a list that an `{#each}` shows (for example `rows = rows.swap(0, 2)`) is such a handler: it reports its edit with `Ctx.edit!`. An `expect` cannot call `fire_on_with!`, because it is an effect. Run it in a program, as `tests/native/edit_writes.roc` does.
+
 A deploy spec checks the server's raw response and the hydrated page (shortened from `examples/ssr/specs/ssr_items.scm`):
 
 ```scheme

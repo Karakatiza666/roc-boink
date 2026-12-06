@@ -1,0 +1,3 @@
+report 10 swap 0 2
+report 10 append 1
+edit writes: 2 models
