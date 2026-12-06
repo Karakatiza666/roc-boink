@@ -279,7 +279,7 @@ boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, boink_ev, boink_ctx|
 		9 => {
 			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			e = { key: Html.kf_key(boink_ev), code: "", mods: Html.no_mods, repeat: Bool.False }
+			e = Html.key_data(boink_ev)
 			if e.key == "Enter" {
 				$boink_a = $boink_a.bitwise_or(2)
 				boink_r1 = $boink_m.next

@@ -123,7 +123,7 @@ boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 		0 => {
 			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			e = { key: Html.kf_key(boink_ev), code: "", mods: Html.no_mods, repeat: Bool.False }
+			e = Html.key_data(boink_ev)
 			match e.key {
 				"+" => {
 					$boink_a = $boink_a.bitwise_or(2)
@@ -216,7 +216,7 @@ boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, boink_ev, boink_ctx|
 		# Forms.boink:36:32 keydown, no list
 		0 => {
 			var $boink_m = boink_m
-			e = { key: Html.kf_key(boink_ev), code: "", mods: Html.no_mods, repeat: Bool.False }
+			e = Html.key_data(boink_ev)
 			match e.key {
 				"z" => { boink_ctx.after!(10, |s| { ..s, note: "later" }) }
 				_ => {}

@@ -475,36 +475,8 @@ Html :: [].{
 	key_data : Str -> Html.KeyEvent
 	key_data = |ev| {
 		f = key_flags(ev)
-		{ key: Html.kf_key(ev), code: Html.kf_code(ev), mods: mods_of(f), repeat: U64.bitwise_and(f, 16) != 0 }
+		{ key: key_of(ev), code: key_of(ev.drop_first_bytes(key_end(ev) + 1) ?? ""), mods: mods_of(f), repeat: U64.bitwise_and(f, 16) != 0 }
 	}
-
-	## The `key` of the event data. boink binds only the fields a handler reads (B1a).
-	kf_key : Str -> Str
-	kf_key = |ev|
-		match ev.split_first("\t") {
-			Ok(p) => p.before
-			Err(_) => ev
-		}
-
-	## The `code` of the event data.
-	kf_code : Str -> Str
-	kf_code = |ev|
-		match ev.split_first("\t") {
-			Ok(p) =>
-				match p.after.split_first("\t") {
-					Ok(q) => q.before
-					Err(_) => p.after
-				}
-			Err(_) => ""
-		}
-
-	## The `mods` of the event data.
-	kf_mods : Str -> Html.Mods
-	kf_mods = |ev| mods_of(key_flags(ev))
-
-	## The `repeat` of the event data.
-	kf_repeat : Str -> Bool
-	kf_repeat = |ev| U64.bitwise_and(key_flags(ev), 16) != 0
 
 	## A file the user picked in a file input (`Ctx.FileInfo`). Effects refer to it by `id`.
 	FileInfo : Ctx.FileInfo
@@ -604,6 +576,17 @@ key_flags = |ev|
 		_ => 0
 	}
 
+# The text of KE1 up to its first tab: the key. Of the text after that tab, the code.
+key_of : Str -> Str
+key_of = |ev| ev.drop_last_bytes(ev.count_utf8_bytes() - key_end(ev)) ?? ev
+
+# The byte index of the first tab of the text, or its length when it has no tab.
+key_end : Str -> U64
+key_end = |ev| {
+	b = ev.to_utf8()
+	b.find_first_index(|c| c == 9) ?? b.len()
+}
+
 mods_of : U64 -> Html.Mods
 mods_of = |f| { primary: U64.bitwise_and(f, 1) != 0, shift: U64.bitwise_and(f, 2) != 0, alt: U64.bitwise_and(f, 4) != 0, secondary: U64.bitwise_and(f, 8) != 0 }
 
@@ -657,7 +640,10 @@ expect Html.key_data("a\tKeyA\t@") == { key: "a", code: "KeyA", mods: Html.no_mo
 # A text with no tab: the key alone, no code, no flag.
 expect Html.key_data("Enter") == { key: "Enter", code: "", mods: Html.no_mods, repeat: Bool.False }
 # A tab key is the named value "Tab", so a key text holds no tab.
-expect Html.kf_key("Tab\tTab\t@") == "Tab" and Html.kf_code("Tab\tTab\t@") == "Tab" and !Html.kf_repeat("Tab\tTab\t@")
+expect Html.key_data("Tab\tTab\t@") == { key: "Tab", code: "Tab", mods: Html.no_mods, repeat: Bool.False }
+# A key or code of more than one byte, and a text with a code but no flag byte.
+expect Html.key_data("й\tKeyQ\tA") == { key: "й", code: "KeyQ", mods: { ..Html.no_mods, primary: Bool.True }, repeat: Bool.False }
+expect Html.key_data("a\tKeyA") == { key: "a", code: "KeyA", mods: Html.no_mods, repeat: Bool.False }
 expect key_flags("a\tKeyA\tR") == 18 and key_flags("a\tKeyA\tA") == 1 and key_flags("Enter") == 0 and key_flags("a\tKeyA\t5") == 0
 
 # Media subscriptions: the keyword maps to the typed value; an unknown one is the default.

@@ -1536,13 +1536,13 @@ The html schema types the parameter of a key handler. In `onkeydown` and `onkeyu
 | Field | Type | Meaning |
 |---|---|---|
 | `events` | list of event names | the element events that the entry types (`keydown`, `keyup`) |
-| `value` | Roc expression with `{ev}` | the whole value from the event text (`Html.key_data({ev})`), for a bare use of the parameter (`f(e)`) |
+| `value` | Roc expression with `{ev}` | the whole value from the event text (`Html.key_data({ev})`) |
 | `value_type` | Roc type | the type of the parameter (`Html.KeyEvent`): the language server shows it in hover and completion |
 | `import` | Roc import line | the import that the generated module needs when the body reads the parameter (`import html.Html`) |
 | `doc` | text | the meaning, for the language server |
-| `fields` | list of `{ name, value, unread, ty, check, subfields, doc }` | the record fields. `value`: the Roc expression of the field from `{ev}` (`Html.kf_key({ev})`); `unread`: the constant of a field that the body does not read (`""`, `Html.no_mods`, `Bool.False`); `ty`: its type; `check`: string literals compared with the field are key values (25.2); `subfields`: `{ name, ty, doc }` of a record field (`mods`), for completion after `e.mods.` |
+| `fields` | list of `{ name, ty, check, subfields, doc }` | the record fields. `ty`: its type; `check`: string literals compared with the field are key values (25.2); `subfields`: `{ name, ty, doc }` of a record field (`mods`), for completion after `e.mods.` |
 
-The generator binds only the fields that the body reads. A body that reads `e.key` only gets `e = { key: Html.kf_key(boink_ev), code: "", mods: Html.no_mods, repeat: Bool.False }`, so the other decoders are not linked. A bare `e` gets the `value`. Subscriptions (`<boink:...>`) and `bind:` handlers are not typed by this field.
+A handler that reads its parameter gets `e = Html.key_data(boink_ev)`: one decoder for every body (KE2). Subscriptions (`<boink:...>`) and `bind:` handlers are not typed by this field.
 
 The parameter is a record, so a compare with a string is an error. `e == "Enter"`, `e != "Enter"`, `"Enter" == e` and a `match e` with string patterns give the error KEY EVENT with the rewrite: `` `e` is an `Html.KeyEvent`, not a `Str`: compare its key: `e.key == "Enter"`. ``
 

@@ -154,7 +154,7 @@ boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, boink_ev, boink_ctx|
 		0 => {
 			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			key = { key: Html.kf_key(boink_ev), code: "", mods: Html.no_mods, repeat: Bool.False }
+			key = Html.key_data(boink_ev)
 			if key.key == "Enter" {
 				$boink_a = $boink_a.bitwise_or(2)
 				Ctx.edit!(boink_ctx, "append", "1")

@@ -243,10 +243,9 @@
         "fullscreenerror",
     },
     // KE1: the typed event of a handler. The parameter of `onkeydown` and `onkeyup` is an
-    // `Html.KeyEvent`, decoded from the wire KE1 (`value`). boink binds only the fields that the
-    // body reads (`fields`: the reader of each field, and the value of an unread one); a body
-    // that uses the parameter whole gets `value`. A field with `check` is checked against
-    // `key_values`. `subfields`: the fields of a record field, for the language server.
+    // `Html.KeyEvent`, decoded from the wire KE1 by `value` (one decoder for every handler).
+    // `fields`: the record fields, for the checks and the language server. A field with `check`
+    // is checked against `key_values`. `subfields`: the fields of a record field.
     .event_values = .{
         .{
             .events = .{ "keydown", "keyup" },
@@ -255,12 +254,10 @@
             .import = "import html.Html",
             .doc = "the key event: `key`, `code`, `mods` (`primary`, `shift`, `alt`, `secondary`) and `repeat`",
             .fields = .{
-                .{ .name = "key", .value = "Html.kf_key({ev})", .unread = "\"\"", .ty = "Str", .check = true, .doc = "the W3C key value (\"s\", \"Enter\"); a lower-case letter while `primary` or `secondary` is down" },
-                .{ .name = "code", .value = "Html.kf_code({ev})", .unread = "\"\"", .ty = "Str", .doc = "the physical key (\"KeyS\", \"Digit1\")" },
+                .{ .name = "key", .ty = "Str", .check = true, .doc = "the W3C key value (\"s\", \"Enter\"); a lower-case letter while `primary` or `secondary` is down" },
+                .{ .name = "code", .ty = "Str", .doc = "the physical key (\"KeyS\", \"Digit1\")" },
                 .{
                     .name = "mods",
-                    .value = "Html.kf_mods({ev})",
-                    .unread = "Html.no_mods",
                     .ty = "Html.Mods",
                     .doc = "the modifier keys that are down; `e.mods == { ..Html.no_mods, primary: Bool.True }` is exactly Primary",
                     .subfields = .{
@@ -270,7 +267,7 @@
                         .{ .name = "secondary", .ty = "Bool", .doc = "Control on Apple; the Windows, Super or Meta key elsewhere" },
                     },
                 },
-                .{ .name = "repeat", .value = "Html.kf_repeat({ev})", .unread = "Bool.False", .ty = "Bool", .doc = "an auto-repeat keydown" },
+                .{ .name = "repeat", .ty = "Bool", .doc = "an auto-repeat keydown" },
             },
         },
     },

@@ -184,7 +184,7 @@ boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 		1 => {
 			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			e = { key: Html.kf_key(boink_ev), code: "", mods: Html.no_mods, repeat: Bool.False }
+			e = Html.key_data(boink_ev)
 			if e.key == "Enter" and !$boink_m.draft.trim().is_empty() {
 				$boink_a = $boink_a.bitwise_or(2)
 				boink_r1 = $boink_m.next_id
@@ -232,7 +232,7 @@ boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 		7 => {
 			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			e = { key: Html.kf_key(boink_ev), code: "", mods: Html.no_mods, repeat: Bool.False }
+			e = Html.key_data(boink_ev)
 			if e.key == "Enter" {
 				$boink_a = $boink_a.bitwise_or(2)
 				$boink_m = boink_over_0($boink_m, boink_env, boink_d, |todo| commit(todo))
@@ -246,7 +246,7 @@ boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 		8 => {
 			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			e = { key: Html.kf_key(boink_ev), code: "", mods: Html.no_mods, repeat: Bool.False }
+			e = Html.key_data(boink_ev)
 			if e.key == "Enter" and boink_item_0($boink_m, boink_env, boink_d).draft.trim().is_empty() {
 				$boink_a = $boink_a.bitwise_or(2)
 				$boink_m = boink_drop_0($boink_m, boink_env, boink_d)

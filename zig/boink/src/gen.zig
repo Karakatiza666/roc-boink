@@ -5817,7 +5817,7 @@ pub const Gen = struct {
             const k = g.resolve(name).?.event;
             g.uses_ev[@backingInt(g.table)] = true;
             if (g.cur_typed) |t| if (t.import.len > 0) try g.addImport(t.import);
-            const v = if (g.cur_typed) |t| try g.typedParam(t, name, body.uses) else if (k.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, k, "{ev}", "boink_ev");
+            const v = if (g.cur_typed) |t| try std.mem.replaceOwned(u8, g.a, t.value, "{ev}", "boink_ev") else if (k.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, k, "{ev}", "boink_ev");
             try blk.lines.insert(g.a, if (reports) 2 else 1, try Buf.of(g.a, try g.print("{s} = {s}", .{ name, v })));
         }
         try blk.lines.insertSlice(g.a, 0, g.act_consts.items);
@@ -5864,29 +5864,6 @@ pub const Gen = struct {
         const pi = g.pays.items[pid];
         for (g.case_stack.items) |cr| if (cr.match == pi.match and cr.case == pi.case) return true;
         return false;
-    }
-
-    /// KE1 (B1a): the value of a typed parameter `name`: a record of the fields the body reads
-    /// (the first part of each path), each by its reader, and the `unread` value of the others.
-    /// A use of the parameter whole (`f(e)`) decodes the whole value.
-    fn typedParam(g: *Gen, t: *const schemam.EventValue, name: []const u8, used: []const lex.Use) E![]const u8 {
-        var read = try g.a.alloc(bool, t.fields.len);
-        @memset(read, false);
-        for (used) |u| if (std.mem.eql(u8, u.name, name)) {
-            if (u.path.len == 0) return std.mem.replaceOwned(u8, g.a, t.value, "{ev}", "boink_ev");
-            for (t.fields, 0..) |f, i| if (std.mem.eql(u8, u.path[0], f.name)) {
-                read[i] = true;
-            };
-        };
-        var o: std.ArrayList(u8) = .empty;
-        try o.appendSlice(g.a, "{ ");
-        for (t.fields, 0..) |f, i| {
-            if (i > 0) try o.appendSlice(g.a, ", ");
-            const v = if (read[i]) try std.mem.replaceOwned(u8, g.a, f.value, "{ev}", "boink_ev") else f.unread;
-            try o.print(g.a, "{s}: {s}", .{ f.name, v });
-        }
-        try o.appendSlice(g.a, " }");
-        return o.items;
     }
 
     /// KE1: the checks of a handler whose parameter `name` is a typed event `t`, on the tokens

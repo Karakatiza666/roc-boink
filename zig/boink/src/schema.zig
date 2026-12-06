@@ -219,14 +219,13 @@ pub const Sub = struct {
 
 /// KE1: the typed event of an element handler (docs/BOINK_SCHEMA.md 25): the parameter of
 /// `on<event>` for each of `events` is `value_type`, decoded from the event text `{ev}` by
-/// `value`. boink binds only the `fields` that the body reads: the reader of a read field, and
-/// the `unread` value of the others; a body that uses the parameter whole gets `value`.
+/// `value`. The `fields` are for the checks and the language server.
 pub const EventValue = struct {
     events: []const []const u8,
     /// The Roc expression of the whole value, one `{ev}`: `Html.key_data({ev})`.
     value: []const u8,
     value_type: []const u8,
-    /// The import that `value` and the field readers need (`import html.Html`).
+    /// The import that `value` needs (`import html.Html`).
     import: []const u8 = "",
     fields: []const EventField = &.{},
     doc: []const u8 = "",
@@ -240,10 +239,6 @@ pub const EventValue = struct {
 /// A field of an `EventValue`.
 pub const EventField = struct {
     name: []const u8,
-    /// Its reader, one `{ev}`: `Html.kf_key({ev})`.
-    value: []const u8,
-    /// Its value when the body does not read it: `""`, `Html.no_mods`.
-    unread: []const u8,
     ty: []const u8,
     /// A string literal compared with this field must be one of the schema's `key_values`.
     check: bool = false,
