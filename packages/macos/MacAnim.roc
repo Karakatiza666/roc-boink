@@ -39,7 +39,7 @@ MacAnim :: { spec : Str }.{
 	## A state of the layer. Each field defaults to the layer's own value, so a frame names only
 	## what differs and `{}` is the own state. `opacity` 0 to 1 (multiplies); `dx`, `dy` points,
 	## paint only; `mx`, `my` multiples of the FLIP delta (added to `dx`, `dy`); `sx`, `sy` the
-	## scale; `rotate` degrees, counterclockwise. A misspelled field is a `roc check` error at the call.
+	## scale; `rotate` degrees, clockwise on screen (as CSS `rotate`; `expect-anim`'s `m12` is 1 at 90). A misspelled field is a `roc check` error at the call.
 	Frame := { opacity : Dec ?? 1, dx : Dec ?? 0, dy : Dec ?? 0, mx : Dec ?? 0, my : Dec ?? 0, sx : Dec ?? 1, sy : Dec ?? 1, rotate : Dec ?? 0 }
 
 	## The declarations of a frame: only the properties that differ from the own state

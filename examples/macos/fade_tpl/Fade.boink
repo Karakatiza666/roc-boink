@@ -7,8 +7,15 @@ import core.Ctx
 # (tests/macos/fade.steps) counts the INTRO, LEAVE, REVIVE and FLIP records; the Core Animation
 # player (platforms/macos/host/Anim.swift, T18c) plays them, and specs/fade.scm checks its
 # values at fixed times on the fake clock. `rotate` moves the last item of a keyed each to the
-# front: its items play their moves (`animate:flip`, FLIP).
-Model : { open : Bool, items : List(Str) }
+# front: its items play their moves (`animate:flip`, FLIP). `turn` shows a text that comes in
+# turned by 90 degrees (the user kind `spin`): specs/transform.scm checks the sign of the
+# turn and of the FLIP offsets on the Mac.
+Model : { open : Bool, turn : Bool, items : List(Str) }
+
+# A user kind: a function of an options record that gives a MacAnim. The text comes in
+# clockwise on screen (`rotate: 90`), linear for 200 ms.
+spin : {} -> MacAnim
+spin = |{}| MacAnim.keyframes({ duration: 200, easing: Linear, frames: [(0, { rotate: 90 }), (1, {})] })
 
 # The last item first.
 rotate : List(Str) -> List(Str)
@@ -21,7 +28,7 @@ rotate = |xs|
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { open: Bool.False, items: ["a", "b", "c"] }
+init! = |_args, _ctx| { open: Bool.False, turn: Bool.False, items: ["a", "b", "c"] }
 </script>
 
 <vstack spacing={8} padding={All(16)}>
@@ -33,4 +40,8 @@ init! = |_args, _ctx| { open: Bool.False, items: ["a", "b", "c"] }
 	{#each items as t (t)}
 		<text animate:flip={{ duration: 200, easing: Linear }}>{t}</text>
 	{/each}
+	<button onclick={|_| turn = !turn}>turn</button>
+	{#if turn}
+		<text in:spin>turned</text>
+	{/if}
 </vstack>

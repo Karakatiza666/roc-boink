@@ -2445,10 +2445,11 @@ Step := [
 	appkit_counters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue", "ops", "handler"]
 
 	## The values of `expect-anim`: `NAME=NUMBER` words, one space apart, each name once, the
-	## names the frame fields of the macOS animation wire (`MacAnim.Frame`).
+	## names the frame fields of the macOS animation wire (`MacAnim.Frame`) and the signed
+	## layer geometry the Mac runner alone has (`m12`, `m21`, `fx`, `fy`, docs/BOINK_SPECS.md 6.13).
 	anim_values : Str -> Try({}, Str)
 	anim_values = |v| {
-		names = ["opacity", "dx", "dy", "mx", "my", "sx", "sy", "rotate"]
+		names = ["opacity", "dx", "dy", "mx", "my", "sx", "sy", "rotate", "m12", "m21", "fx", "fy"]
 		var $seen = []
 		if v == "" {
 			return Err("expect-anim needs at least one NAME=NUMBER value")
@@ -2854,7 +2855,7 @@ expect steps_of("(test \"s\" (steps (only macos (frame 100) (step-source \"synth
 ## The worker steps (host steps, macOS M18).
 expect steps_of("(test \"s\" (steps (only macos (worker-pool 2) (await-work) (expect-workers :running 1 :timed-out 0))))") == [WorkerPool(2), AwaitWork, ExpectWorkers([{ name: "running", count: 1 }, { name: "timed-out", count: 0 }])]
 expect problem_of("(test \"t\" (steps (only macos (expect-workers :busy 1))))") == "1:52: unknown worker count busy; expected limit, live, running, queued, started, answered, lost, stopped, timed-out, dropped"
-expect problem_of("(test \"t\" (steps (only macos (expect-anim (css \"text\") \"alpha=1\"))))") == "1:56: unknown animated value alpha; expected opacity, dx, dy, mx, my, sx, sy or rotate"
+expect problem_of("(test \"t\" (steps (only macos (expect-anim (css \"text\") \"alpha=1\"))))") == "1:56: unknown animated value alpha; expected opacity, dx, dy, mx, my, sx, sy, rotate, m12, m21, fx or fy"
 expect problem_of("(test \"t\" (steps (only macos (expect-anim (css \"text\") \"opacity=x\"))))") == "1:56: the value of opacity is not a number: x"
 expect problem_of("(test \"t\" (steps (expect-leaving 0)))") == "1:18: expect-leaving is a host step; put it in (only HOST ...)"
 

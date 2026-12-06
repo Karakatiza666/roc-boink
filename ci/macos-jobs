@@ -78,6 +78,7 @@ spec counter_tpl increment
 spec counter_tpl reset
 spec ticker_tpl ticker
 spec fade_tpl fade
+spec fade_tpl transform
 spec about_tpl switch
 spec search_tpl search
 bundle about_tpl

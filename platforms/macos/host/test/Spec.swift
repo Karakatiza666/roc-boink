@@ -802,8 +802,22 @@ extension StepRun {
     /// The fields of node `n`'s layer now, from `presentation()` (the own state when it has
     /// no layer): `opacity`, `dx`, `dy` (the translation), `sx`, `sy`, `rotate`; a FLIP's
     /// translation is `mx`, `my` (multiples of its delta; nil on an axis with no delta).
+    ///
+    /// The signed geometry on screen (M16), which a ratio or a magnitude cannot see:
+    /// - `m12`, `m21`: the off-diagonal terms of the layer's transform, read as CSS reads
+    ///   `matrix(a b c d e f)` in a plane with y down. `rotate(90)` is clockwise on screen
+    ///   (`m12=1 m21=-1`, as `rotate(90deg)` in CSS), the same turn as `fly`'s positive `dy`
+    ///   going down. `CATransform3DMakeRotation(+a, 0, 0, 1)` turns x toward the layer space's
+    ///   +y: clockwise on screen when the superview is flipped (y down), counterclockwise when
+    ///   it is not. The transform is in the superlayer's space, which AppKit gives the
+    ///   superview's `isFlipped` (the `geometryFlipped` of its layer), so the terms are
+    ///   multiplied by `screenDown` (1 for a flipped superview, -1 else).
+    /// - `fx`, `fy`: a FLIP's offset on screen (y down) in multiples of its delta's length per
+    ///   axis (`abs`). The delta is the old place less the new one in the superview's
+    ///   coordinates, and the offset plays from the old place: a row that moved down starts
+    ///   above its new place (`fy=-1`), one that moved up starts below it (`fy=1`).
     func animFields(_ n: Node) throws -> [String: Double?] {
-        var f: [String: Double?] = ["opacity": 1, "dx": 0, "dy": 0, "mx": 0, "my": 0, "sx": 1, "sy": 1, "rotate": 0]
+        var f: [String: Double?] = ["opacity": 1, "dx": 0, "dy": 0, "mx": 0, "my": 0, "sx": 1, "sy": 1, "rotate": 0, "m12": 0, "m21": 0, "fx": 0, "fy": 0]
         guard let layer = n.view?.layer else { return f }
         CATransaction.flush()
         let play = host.anim.play(of: n)
@@ -817,7 +831,13 @@ extension StepRun {
         f["sx"] = (Double(t.m11) * Double(t.m11) + Double(t.m12) * Double(t.m12)).squareRoot()
         f["sy"] = (Double(t.m21) * Double(t.m21) + Double(t.m22) * Double(t.m22)).squareRoot()
         f["rotate"] = atan2(Double(t.m12), Double(t.m11)) * 180 / Double.pi
+        let superview = n.view?.superview
+        let screenDown: Double = (superview?.isFlipped ?? true) ? 1 : -1
+        f["m12"] = screenDown * Double(t.m12)
+        f["m21"] = screenDown * Double(t.m21)
         if let d = play?.flip {
+            f.updateValue(abs(d.x) >= 0.5 ? tx / abs(d.x) : nil, forKey: "fx")
+            f.updateValue(abs(d.y) >= 0.5 ? screenDown * ty / abs(d.y) : nil, forKey: "fy")
             f["dx"] = 0
             f["dy"] = 0
             // `updateValue`: a nil value is kept (a subscript set of nil removes the key).
@@ -827,7 +847,7 @@ extension StepRun {
             f["dx"] = tx
             f["dy"] = ty
         }
-        fputs("boink-macos: anim node \(n.id ?? noHandle): opacity \(Double(p.opacity)) tx \(tx) ty \(ty) delta \(play?.flip.map { "\($0.x) \($0.y)" } ?? "none") progress \(play.map { host.anim.progress($0) } ?? -1) reduced \(host.anim.reduced)\n", __stderrp)
+        fputs("boink-macos: anim node \(n.id ?? noHandle): opacity \(Double(p.opacity)) tx \(tx) ty \(ty) delta \(play?.flip.map { "\($0.x) \($0.y)" } ?? "none") progress \(play.map { host.anim.progress($0) } ?? -1) reduced \(host.anim.reduced) superview flipped \(superview?.isFlipped.description ?? "none") superlayer geometryFlipped \(layer.superlayer?.isGeometryFlipped.description ?? "none") m12 \(Double(t.m12)) m21 \(Double(t.m21))\n", __stderrp)
         return f
     }
 

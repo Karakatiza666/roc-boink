@@ -429,7 +429,10 @@ final class AnimPlayer {
     }
 
     /// The transform of a frame: scale and rotation about the layer's middle, then the
-    /// translation (`dx + mx * fx`, `dy + my * fy`).
+    /// translation (`dx + mx * fx`, `dy + my * fy`). `rotate(+a)` turns clockwise on screen, as
+    /// CSS does: the angle is in the superlayer's space, which is y down (the superview is
+    /// flipped, as Stack's is), where `CATransform3DMakeRotation(+a, 0, 0, 1)` is clockwise.
+    /// The test build reads the signs (`m12`, `m21`, `fx`, `fy` of `expect-anim`, Spec.swift).
     private func transform(_ v: [Double], _ flip: (x: Double, y: Double)?, _ layer: CALayer) -> CATransform3D {
         let w = Double(layer.bounds.size.width), h = Double(layer.bounds.size.height)
         let ax = (0.5 - Double(layer.anchorPoint.x)) * w, ay = (0.5 - Double(layer.anchorPoint.y)) * h

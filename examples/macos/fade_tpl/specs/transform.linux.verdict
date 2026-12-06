@@ -1,0 +1,19 @@
+test "Fade: the rotation turns clockwise, a FLIP plays from the old place"
+ok 1 click role button "turn"
+fail 2 expect-anim text "turned" "rotate=90 m12=1 m21=-1"
+skip 3 advance 100
+skip 4 expect-anim text "turned" "rotate=45 m12=0.71 m21=-0.71"
+skip 5 advance 100
+skip 6 expect-anim text "turned" "rotate=0 m12=0 m21=0"
+skip 7 click role button "rotate"
+skip 8 expect-anim text "c" "fy=1"
+skip 9 expect-anim text "a" "fy=-1"
+skip 10 expect-anim text "b" "fy=-1"
+skip 11 advance 100
+skip 12 expect-anim text "c" "fy=0.5"
+skip 13 expect-anim text "a" "fy=-0.5"
+skip 14 advance 100
+skip 15 expect-anim text "c" "fy=0"
+skip 16 expect-anim text "a" "fy=0"
+skip 17 expect-law
+failed at step 2 of 17
