@@ -11,7 +11,7 @@ The full table gives the median of the runs of the harness (15 for each CPU benc
 <!-- jfb-full-table:begin -->
 The run of 2026-12-06 at commit 1d1ae377:
 
-| Benchmark | boink 0.17.0 | vanillajs | elm 0.19.1-6 | leptos 0.7.0 | solid 1.9.3 | react-hooks 19.2.0 |
+| Benchmark | boink (commit 1d1ae37) | vanillajs | elm 0.19.1-6 | leptos 0.7.0 | solid 1.9.3 | react-hooks 19.2.0 |
 |---|---:|---:|---:|---:|---:|---:|
 | Create 1,000 rows (ms) | 59.9 | 47.7 | 64.9 | 49.4 | 51.5 | 60.1 |
 | Replace all 1,000 rows (ms) | 53.6 | 54.7 | 74.8 | 54.4 | 59.7 | 71.2 |

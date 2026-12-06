@@ -180,7 +180,13 @@ for (const line of text.split('\n')) {
 }
 // part(key, re) = the groups of a header line; a run file without it cannot give the tables.
 const part = (key, re) => re.exec(header[key] ?? '') ?? fail(`${name}: no header line "# ${key}:" of the form ${re}`);
-const titles = part('frameworks', /^\S.*$/)[0].split(', ');
+const runTitles = part('frameworks', /^\S.*$/)[0].split(', ');
+// The label of boink in the full table is its version. A run of another boink version than the
+// one of zig/boink/src/gen.zig (the run file's "# tools:" line) is labeled by its commit.
+const runBoink = /, boink (\S+)$/.exec(header.tools ?? '')?.[1];
+const nowBoink = /^pub const version = "(.*)";/m.exec(read(path.join(root, 'zig/boink/src/gen.zig')))?.[1];
+const runCommit = /^\w+$/.exec(header.commit ?? '')?.[0].slice(0, 7);
+const titles = runTitles.map((t) => (t.startsWith('boink ') && runBoink !== undefined && runBoink !== nowBoink && runCommit ? `boink (commit ${runCommit})` : t));
 const frameworks = titles.map((t) => t.split(' ')[0]);
 const median = (fw, id, key, group) => values[`${fw}/${id}`]?.[metricOf(key, group)];
 const rows = ROWS.filter(([id, , key, , group]) => frameworks.some((fw) => median(fw, id, key, group) !== undefined));

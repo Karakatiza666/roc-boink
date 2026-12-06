@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.1 (DATE)
 
 - BOINK_CONSOLIDATE: the rows JF5, JF7, KE2, HP and NP1 are closed with their commits, and a done CB1 row is added (docs only).
 - CB1: a component declares its bindable props in `Binds`, and a use binds each one with `bind:name={path}` (design `.tmp/design/cb1.md`; README, "Components: bindable props"; docs/TEMPLATES_DESIGN.md 4.6). Each bind is a `Scope` record (`get`, `over`, `modes`) in the props record, and the component takes the env step as its first parameter (`Child.view(step, props)`). The write base of a use names each bind (`\u(2)count:/total.count step:/total.step`), and the engine joins a relative label to the path of its bind, so a write through one bind calls only the holes that read that path. A handler's write mode is masked by the `modes` of the binds it writes. A record bind (`Binds : { c : Counted }`) works on a record as a whole. A parent can store the bound fields with the type `Child.Binds`. Errors (COMPONENT PROP): a `bind:` not in `Binds`, a value prop given with `bind:`, a bindable prop given as a value, a bind missing; a bind of the wrong type is roc's error at the tag of the use (golden err_bind_type). Breaking: `state={path}` and the component's `Model` are gone. Write `Binds : { ... }` in the component, `bind:name={path.name}` for each field at the use, and `Child.Binds` in place of `Child.Model`.
@@ -1181,7 +1181,7 @@ are no aliases and no `shpc` shim. The entries below this one use the old names.
 | Docs `SHPADOINKLE_*.md`, `ROC_SHPADOINKLE_WITH_SIGNALS.md`, `SHPC_DESIGN.md`, `SHPC_TARGETS.md` | `BOINK_*.md`, `BOINK_SIGNALS.md`, `TEMPLATES_DESIGN.md`, `TEMPLATE_TARGETS.md` |
 | Editors: `editors/tree-sitter-shp`, Zed language `Shp` | `editors/tree-sitter-boink`, Zed language `Boink` (extension id `boink`) |
 
-`dist/0.0.1/` keeps the old names. The next release, 0.1.0, is the first Boink release.
+`dist/0.0.1/` keeps the old names.
 The generated Roc and the release wasm change only in their strings: a renamed name is a
 longer or shorter string.
 
@@ -1662,7 +1662,7 @@ The bundles have release names. Directories and the aliases in app headers do no
 
 `scripts/release.sh` (`zig build release`) writes these names in `dist/<version>/urls.txt` (one line per bundle: name, then URL) and in the comment of `dist/<version>/header.roc`. A bundle file is still named by the hash of its content. Effect on apps: none; scripts that read `urls.txt` use the new keys.
 
-## 0.0.1
+### The first release of the Shpadoinkle block platform (before the rename)
 
 The first release of the Shpadoinkle block platform. It ships as three Roc packages, one for each layer of [docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md](docs/SHPADOINKLE_LAYERS_AND_TEMPLATES.md) (3.1). Roc nightly `2026-11-18-a520eed`, target `wasm32`. Every package and the platform pin it in their header (`roc: "nightly-2026-11-18-a520eed"`).
 

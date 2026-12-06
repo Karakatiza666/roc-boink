@@ -11,7 +11,7 @@ const Schema = schemam.Schema;
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.17.0";
+pub const version = "0.0.1";
 
 const E = error{ Reported, OutOfMemory };
 
