@@ -767,11 +767,11 @@ tab_mutant() { # app
 }
 
 # The mutant of the pinned row (MF1): the test host whose list does not keep the view of a
-# focused row that scrolls out of sight (Lists.swift less its `(pin-mutant)` line) must fail
+# focused row that scrolls out of sight (Lists.swift less its three `(pin-mutant)` lines) must fail
 # the app's pin spec where the row must still have the focus.
 pin_mutant() { # app
 	local app=$1 exe=$ROOT/$OUT/$1.no-pin-keep
-	mutant_exe "$app" Lists.swift '(pin-mutant)' 1 "$exe" || return 1
+	mutant_exe "$app" Lists.swift '(pin-mutant)' 3 "$exe" || return 1
 	BOINK_EXE=$exe SPEC_TAG=.mutant spec "$app" pin > "$OUT/$app.pin-mutant.log" 2>&1 || true
 	if grep -Eq '^fail [0-9]+ expect-focused label "Note 3"' "$OUT/$app.pin.mutant.verdict" 2> /dev/null; then
 		echo "macos: pin-mutant $app: killed ($(grep -m1 '^fail ' "$OUT/$app.pin.mutant.verdict"))"

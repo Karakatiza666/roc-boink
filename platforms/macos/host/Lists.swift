@@ -169,6 +169,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// unless it has them (A5); true when it sent them.
     @discardableResult
     func report() -> Bool {
+        parkFocused()  // focused row parked out of sight (pin-mutant)
         guard windowed, let owner, total > 0, !halted else { return false }
         let visible = table.rows(in: table.visibleRect)
         guard visible.length > 0 else { return false }
@@ -241,7 +242,10 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         }
         if let old = focused, old.parent === owner, keep(old) { return }  // pinned row keeps its view (pin-mutant)
         unpark()
-        if let old = focused, old.parent === owner { host.dispatch("focusout", at: old) }
+        if let old = focused, old.parent === owner {
+            pinLog("focusout sent, row \(ObjectIdentifier(old).hashValue), first responder \(String(describing: responder.map { type(of: $0) }))")
+            host.dispatch("focusout", at: old)
+        }
         focused = now
         focusedView = now == nil ? nil : focusTarget(responder)
         if let now { host.dispatch("focusin", at: now) }
@@ -257,16 +261,50 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// comes into sight again, `tableView(_:viewFor:row:)` gives the same cell back and the
     /// table's row view takes it out of `parking`.
     private func keep(_ old: Node) -> Bool {
-        guard let cell = cells[ObjectIdentifier(old)]?.cell, let view = focusedView, let window,
-              view.isDescendant(of: cell), cell.window == nil || cell.isHiddenOrHasHiddenAncestor
-        else { return false }
+        let cell = cells[ObjectIdentifier(old)]?.cell
+        pinLog("keep entered, row \(ObjectIdentifier(old).hashValue), cell \(cell == nil ? "none" : "held"), in window \(cell?.window != nil), hidden \(cell?.isHiddenOrHasHiddenAncestor ?? false), parked \(cell?.superview === parking)")
+        guard let cell, let view = focusedView, let window, view.isDescendant(of: cell) else { return false }
+        if cell.superview !== parking {
+            guard cell.window == nil || cell.isHiddenOrHasHiddenAncestor else { return false }
+            park(cell)
+        }
+        let took = window.makeFirstResponder(view)
+        pinLog("keep: makeFirstResponder \(took), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+        return took
+    }
+
+    /// Move `cell` into `parking`, outside the list's bounds but in the window and not hidden,
+    /// so it stays an accessibility element and can be the first responder.
+    private func park(_ cell: NSTableCellView) {
         if parking.superview !== self { addSubview(parking) }
         let size = cell.frame.size
-        parking.frame = NSRect(x: -size.width - 10_000, y: 0, width: size.width, height: size.height)
+        parking.frame = NSRect(x: -size.width - 10_000, y: 0, width: max(size.width, 1), height: max(size.height, 1))
         cell.removeFromSuperview()
         cell.frame = parking.bounds
         parking.addSubview(cell)
-        return window.makeFirstResponder(view)
+        pinLog("parked, in window \(cell.window != nil)")
+    }
+
+    /// MF1: the focused row's cell is out of the table's rows (its row view was taken out of
+    /// the table or hidden in the table's pool), with or without the first responder moving:
+    /// park it and give its field the focus back. Called after each layout pass of a report
+    /// and from `tableView(_:didRemove:forRow:)`.
+    private func parkFocused() {
+        guard windowed, !halted, let row = focused, row.parent === owner,
+              let cell = cells[ObjectIdentifier(row)]?.cell, cell.superview !== parking,
+              cell.window == nil || cell.isHiddenOrHasHiddenAncestor
+        else { return }
+        pinLog("parkFocused: row \(ObjectIdentifier(row).hashValue) out of the table, in window \(cell.window != nil)")
+        park(cell)
+        if let view = focusedView, view.isDescendant(of: cell), let window {
+            let took = window.makeFirstResponder(view)
+            pinLog("parkFocused: makeFirstResponder \(took), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+        }
+    }
+
+    func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {
+        guard focused != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.parkFocused() }  // (pin-mutant)
     }
 
     /// Put out of `parking` the cells it holds: the focus left their row, or the engine
@@ -509,6 +547,14 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         guard let at = index(of: n) else { return }
         select(row: at)
     }
+}
+
+/// A line of the MF1 trace on stderr in a test build; nothing in a release build.
+@inline(__always)
+func pinLog(_ line: @autoclosure () -> String) {
+    #if BOINK_TEST
+    fputs("boink-macos: pin: \(line())\n", __stderrp)
+    #endif
 }
 
 extension Host {
