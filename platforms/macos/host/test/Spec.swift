@@ -809,7 +809,7 @@ extension StepRun {
     ///   (`m12=1 m21=-1`, as `rotate(90deg)` in CSS), the same turn as `fly`'s positive `dy`
     ///   going down. `CATransform3DMakeRotation(+a, 0, 0, 1)` turns x toward the layer space's
     ///   +y: clockwise on screen when the superview is flipped (y down), counterclockwise when
-    ///   it is not. The transform is in the superlayer's space, which AppKit gives the
+    ///   it is not (the Mac run: it is not, so Anim.swift negates the angle and `dy`). The transform is in the superlayer's space, which AppKit gives the
     ///   superview's `isFlipped` (the `geometryFlipped` of its layer), so the terms are
     ///   multiplied by `screenDown` (1 for a flipped superview, -1 else).
     /// - `fx`, `fy`: a FLIP's offset on screen (y down) in multiples of its delta's length per
@@ -845,7 +845,7 @@ extension StepRun {
             f.updateValue(abs(d.y) >= 0.5 ? ty / d.y : nil, forKey: "my")
         } else {
             f["dx"] = tx
-            f["dy"] = ty
+            f["dy"] = screenDown * ty
         }
         fputs("boink-macos: anim node \(n.id ?? noHandle): opacity \(Double(p.opacity)) tx \(tx) ty \(ty) delta \(play?.flip.map { "\($0.x) \($0.y)" } ?? "none") progress \(play.map { host.anim.progress($0) } ?? -1) reduced \(host.anim.reduced) superview flipped \(superview?.isFlipped.description ?? "none") superlayer geometryFlipped \(layer.superlayer?.isGeometryFlipped.description ?? "none") m12 \(Double(t.m12)) m21 \(Double(t.m21))\n", __stderrp)
         return f
