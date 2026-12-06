@@ -34,4 +34,5 @@ init! = |_flags, _ctx| {
 	<Fix>{#snippet list(xs)}{#each xs as x, k (x)}<i class="fx">{k}{x}</i>{/each}{/snippet}</Fix>
 	<button class="tag" onclick={|_| it.items = it.items.map(|r| if r.id == 1 { ..r, tags: r.tags.append("w") } else r)}>tag</button>
 	<button class="ren" onclick={|_| it.items = it.items.map(|r| if r.id == 2 { ..r, name: "B" } else r)}>ren</button>
+	<button class="swap" onclick={|_| fw = { ..fw, l: { items: fw.l.items.map(|r| { ..r, tags: r.tags.rev() }) } }}>swap</button>
 </main>

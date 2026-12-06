@@ -209,10 +209,10 @@ boink_view =
 			[
 				View.el("button", [Static("class", "inc"), boink_on(boink_cd, "click", 0, 0)], [View.text("+")]),
 				View.el("p", [Static("class", "out")], [TextOf(boink_t(boink_cd, 0))]),
-				Keyed("\u(2)/it", Items.view(boink_scope_0, {}, { row: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(1)/", Keyed("\u(2)/", View.el("b", [Static("class", "nm")], [TextOf(boink_t(boink_cf0, 1))]))), Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("# /it", EachBy(1, boink_k(boink_cf0, 0), boink_t(boink_cf0, 2), View.el("i", [Static("class", "t")], [TextOf(boink_t(boink_cf0, 3)), TextOf(boink_t(boink_cf0, 0)), View.el("sup", [Static("class", "ti")], [TextOf(boink_t(boink_cf0, 4))])]))))), Keyed("\u(1)/", Keyed("\u(2)/", View.el("button", [Static("class", "up"), boink_on(boink_cf0, "click", 0, 1)], [View.text("up")])))])({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) })),
+				Keyed("\u(2)/it", Items.view(boink_scope_0, {}, { row: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(1)/", Keyed("\u(2)/", View.el("b", [Static("class", "nm")], [TextOf(boink_t(boink_cf0, 1))]))), Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("# /item@0.tags#", EachBy(1, boink_k(boink_cf0, 0), boink_t(boink_cf0, 2), View.el("i", [Static("class", "t")], [TextOf(boink_t(boink_cf0, 3)), TextOf(boink_t(boink_cf0, 0)), View.el("sup", [Static("class", "ti")], [TextOf(boink_t(boink_cf0, 4))])]))))), Keyed("\u(1)/", Keyed("\u(2)/", View.el("button", [Static("class", "up"), boink_on(boink_cf0, "click", 0, 1)], [View.text("up")])))])({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) })),
 				Keyed("\u(2)/two", Two.view(boink_scope_1, {}, { cell: |boink_ar1, boink_dk1| (|boink_cf1| [Keyed("\u(1)/", Keyed("\u(2)/", View.el("u", [Static("class", "x")], [TextOf(boink_t(boink_cf1, 5)), View.text(":"), TextOf(boink_t(boink_cf1, 0))])))])({ ..boink_cd, k: boink_dk1, a1: boink_ar1 }) })),
 				Keyed("\u(2)/fw", Fw.view(boink_scope_2, {}, { children: |_boink_ar2, boink_dk2| (|boink_cf2| [Keyed("\u(1)/", Keyed("\u(2)/", View.el("s", [Static("class", "f")], [TextOf(boink_t(boink_cf2, 0))])))])({ ..boink_cd, k: boink_dk2 }) })),
-				Keyed("\u(2)/ix", Ix.view(boink_scope_3, { pre: boink_prop_3_pre }, { list: |boink_ar3, boink_dk3| (|boink_cf3| [Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("# /n /ix", EachBy(1, boink_k(boink_cf3, 1), boink_t(boink_cf3, 6), View.el("i", [Static("class", "xi")], [TextOf(boink_t(boink_cf3, 7)), TextOf(boink_t(boink_cf3, 8))]))))), Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("# /n /ix", Each(boink_k(boink_cf3, 2), View.el("b", [Static("class", "xm")], [TextOf(boink_t(boink_cf3, 9))]))))), Keyed("\u(1)/", Keyed("\u(2)/", View.el("i", [Static("class", "xp")], [TextOf(boink_t(boink_cf3, 10))])))])({ ..boink_cd, k: boink_dk3, a2: boink_ar3 }) })),
+				Keyed("\u(2)/ix", Ix.view(boink_scope_3, { pre: boink_prop_3_pre }, { list: |boink_ar3, boink_dk3| (|boink_cf3| [Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("# /xs@2#", EachBy(1, boink_k(boink_cf3, 1), boink_t(boink_cf3, 6), View.el("i", [Static("class", "xi")], [TextOf(boink_t(boink_cf3, 7)), TextOf(boink_t(boink_cf3, 8))]))))), Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("# /xs@2#", Each(boink_k(boink_cf3, 2), View.el("b", [Static("class", "xm")], [TextOf(boink_t(boink_cf3, 9))]))))), Keyed("\u(1)/", Keyed("\u(2)/", View.el("i", [Static("class", "xp")], [TextOf(boink_t(boink_cf3, 10))])))])({ ..boink_cd, k: boink_dk3, a2: boink_ar3 }) })),
 				Fix.view(boink_scope_4, {}, { list: |boink_ar4, boink_dk4| (|boink_cf4| [Keyed("\u(1)/", Keyed("\u(2)/", Each(boink_k(boink_cf4, 3), View.el("i", [Static("class", "fx")], [TextOf(boink_t(boink_cf4, 11)), TextOf(boink_t(boink_cf4, 12))]))))])({ ..boink_cd, k: boink_dk4, a3: boink_ar4 }) }),
 			],
 		)
@@ -227,7 +227,7 @@ boink_cn0 = |_| { k: 0.U64, a0: { p0: |_, _, _| crash "boink: no slot argument" 
 
 # The names of the mask bits in `b`: paths of the model (a list's items are one path).
 boink_labels : Str
-boink_labels = "n it two fw ix"
+boink_labels = "n it item@0.tags# two fw ix xs@2#"
 
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
@@ -266,7 +266,7 @@ boink_spec_1 = [
 	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
-	{ c: 7, n: 1, a: "# /it", b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "# /item@0.tags#", b: "", i: 0, j: 0 },
 	{ c: 9, n: 1, a: "", b: "2 3", i: 0, j: 2 },
 	{ c: 1, n: 3, a: "i", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "t", i: 0, j: 0 },
@@ -274,7 +274,7 @@ boink_spec_1 = [
 	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "sup", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "ti", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "2", i: 4, j: 0 },
+	{ c: 3, n: 0, a: "", b: "4", i: 4, j: 0 },
 	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
@@ -291,7 +291,7 @@ boink_spec_2 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 3, a: "u", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "x", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "4", i: 5, j: 0 },
+	{ c: 3, n: 0, a: "", b: "8", i: 5, j: 0 },
 	{ c: 2, n: 0, a: ":", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
 ]
@@ -311,26 +311,26 @@ boink_spec_4 = [
 	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
-	{ c: 7, n: 1, a: "# /n /ix", b: "", i: 0, j: 0 },
-	{ c: 9, n: 1, a: "", b: "17 17", i: 1, j: 6 },
+	{ c: 7, n: 1, a: "# /xs@2#", b: "", i: 0, j: 0 },
+	{ c: 9, n: 1, a: "", b: "33 33", i: 1, j: 6 },
 	{ c: 1, n: 2, a: "i", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "xi", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "17", i: 7, j: 0 },
-	{ c: 3, n: 0, a: "", b: "17", i: 8, j: 0 },
+	{ c: 3, n: 0, a: "", b: "64", i: 7, j: 0 },
+	{ c: 3, n: 0, a: "", b: "33", i: 8, j: 0 },
 	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
-	{ c: 7, n: 1, a: "# /n /ix", b: "", i: 0, j: 0 },
-	{ c: 4, n: 0, a: "", b: "17", i: 2, j: 0 },
+	{ c: 7, n: 1, a: "# /xs@2#", b: "", i: 0, j: 0 },
+	{ c: 4, n: 0, a: "", b: "33", i: 2, j: 0 },
 	{ c: 1, n: 1, a: "b", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "xm", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "17", i: 9, j: 0 },
+	{ c: 3, n: 0, a: "", b: "64", i: 9, j: 0 },
 	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "i", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "xp", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "17", i: 10, j: 0 },
+	{ c: 3, n: 0, a: "", b: "33", i: 10, j: 0 },
 ]
 
 boink_spec_5 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })

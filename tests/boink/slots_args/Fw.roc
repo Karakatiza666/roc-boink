@@ -118,7 +118,7 @@ boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 boink_view = |boink_sc, boink_props, boink_sl|
 	{
 		boink_cd = boink_cn0({})
-		Keyed("\u(2)l\u(0)Fw", Items.view(boink_scope_0(boink_sc), {}, { row: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(3)Fw", View.el("em", [Static("class", "fw")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 0))])), Keyed("\u(3)Fw", boink_scope("# l", Each(boink_k(boink_sc, boink_props, boink_cf0, 0), View.el("sub", [Static("class", "fi")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 1))])))), Keyed("\u(3)Fw", EachBy(1, boink_k(boink_sc, boink_props, boink_cf0, 1), boink_t(boink_sc, boink_props, boink_cf0, 2), View.el("q", [Static("class", "ft")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 3))]))), Keyed("\u(3)Fw", Each(boink_k(boink_sc, boink_props, boink_cf0, 2), View.el("button", [Static("class", "fz"), boink_on(boink_sc, boink_props, boink_cf0, "click l.items[].name", 0, 0)], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 4))])))].concat((boink_sl.children)({}, boink_cf0.k + 0)))({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) }))
+		Keyed("\u(2)l\u(0)Fw", Items.view(boink_scope_0(boink_sc), {}, { row: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(3)Fw", View.el("em", [Static("class", "fw")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 0))])), Keyed("\u(3)Fw", boink_scope("# /item@0.tags#", Each(boink_k(boink_sc, boink_props, boink_cf0, 0), View.el("sub", [Static("class", "fi")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 1))])))), Keyed("\u(3)Fw", EachBy(1, boink_k(boink_sc, boink_props, boink_cf0, 1), boink_t(boink_sc, boink_props, boink_cf0, 2), View.el("q", [Static("class", "ft")], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 3))]))), Keyed("\u(3)Fw", Each(boink_k(boink_sc, boink_props, boink_cf0, 2), View.el("button", [Static("class", "fz"), boink_on(boink_sc, boink_props, boink_cf0, "click l.items[].name", 0, 0)], [TextOf(boink_t(boink_sc, boink_props, boink_cf0, 4))])))].concat((boink_sl.children)({}, boink_cf0.k + 0)))({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) }))
 	}
 
 boink_cn0 = |_| { k: 0.U64, a0: { p0: |_, _, _| crash "boink: no slot argument" } }
@@ -130,7 +130,7 @@ boink_cn0 = |_| { k: 0.U64, a0: { p0: |_, _, _| crash "boink: no slot argument" 
 
 # The names of the mask bits in `b`: paths of the model (a list's items are one path).
 boink_labels : Str
-boink_labels = "l l.items[].name l.items.name"
+boink_labels = "l /item@0.tags# l.items[].name l.items.name"
 
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
@@ -148,11 +148,11 @@ boink_spec_1 = [
 	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(3)Fw", b: "", i: 0, j: 0 },
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
-	{ c: 7, n: 1, a: "# l", b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "# /item@0.tags#", b: "", i: 0, j: 0 },
 	{ c: 4, n: 0, a: "", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "sub", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "fi", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "1", i: 1, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 1, j: 0 },
 	{ c: 7, n: 0, a: "\u(3)Fw", b: "", i: 0, j: 0 },
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 9, n: 1, a: "", b: "", i: 1, j: 2 },
@@ -165,7 +165,7 @@ boink_spec_1 = [
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "fz", i: 0, j: 0 },
 	{ c: 20, n: 0, a: "click l.items[].name", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "4", i: 4, j: 0 },
+	{ c: 3, n: 0, a: "", b: "8", i: 4, j: 0 },
 	{ c: 104, n: 0, a: "", b: "", i: 0, j: 0 },
 ]
 

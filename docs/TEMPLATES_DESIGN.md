@@ -384,7 +384,7 @@ A use of a component can give it content, and the component renders the content 
 | In the component's `{#each}` | The each around a slot render refreshes all its items on each write that reaches it |
 | Forwarding | `{@render children()}` in the content of another use gives this component's slot to that component. It is ordinary content of that use |
 | Component uses in content | Allowed, with content of their own. A component cannot use itself (a module cycle) |
-| Read sets | A hole in content reads what it reads next to the use. A hole that reads a slot argument reads the state path of the use and the paths that the props of the use read. So does a hole that reads the index of an `{#each}` over a list in a slot argument (`{#each item.tags as t, i (t)}`). A node of the component that holds a slot render reads the use |
+| Read sets | A hole in content reads what it reads next to the use. A hole that reads a slot argument reads the state path of the use and the paths that the props of the use read. The index of an `{#each}` over a list in a slot argument (`{#each item.tags as t, i (t)}`) has its own path (`item@0.tags#`: the argument, the number of its content, the path of the list). No write overlaps it: a hole that reads only the index is called when its item moves, and not for a write that keeps the item in its place. `boink explain` shows the path. A node of the component that holds a slot render reads the use |
 | Name resolution of `{@render name()}` | A snippet of the template, then a slot (in a component), then a plain Roc view (not in a component) |
 
 | Error (`SLOT`) | Where |

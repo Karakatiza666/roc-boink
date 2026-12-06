@@ -76,7 +76,7 @@ boink_view : View(Model)
 boink_view =
 	{
 		boink_cd = boink_cn0({})
-		View.node("window", [Static("title", "slots_ix")], [View.node("column", [Static("gap", "4")], [boink_scope("/ix", Keyed("\u(2)/ix", Ix.view(boink_scope_0, {}, { list: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("/ix", boink_scope("# /ix", Each(boink_k(boink_cf0, 0), View.node("label", [Static("class", "xm")], [TextOf(boink_t(boink_cf0, 0))]))))))])({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) })))])])
+		View.node("window", [Static("title", "slots_ix")], [View.node("column", [Static("gap", "4")], [boink_scope("/ix", Keyed("\u(2)/ix", Ix.view(boink_scope_0, {}, { list: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("/ix", boink_scope("# /xs@0#", Each(boink_k(boink_cf0, 0), boink_scope("/xs@0#", View.node("label", [Static("class", "xm")], [TextOf(boink_t(boink_cf0, 0))])))))))])({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) })))])])
 	}
 
 boink_cn0 = |_| { k: 0.U64, a0: { p0: |_, _, _| crash "boink: no slot argument" } }

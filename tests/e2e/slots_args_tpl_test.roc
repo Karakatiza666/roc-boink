@@ -8,14 +8,20 @@
 # path does not call it. `cap` writes the items from the component, in the app and in Fw.
 # An each over `marks` (a list of the app) in the content of Items and of Lab has items that
 # read the argument: the each watches what the use reads.
-# The index of an each over a list in a slot argument (C6) reads what the argument reads: the
-# state path of the use (Items: `.ti` in the app, `.fi` in Fw, a component parent), and with
-# it what a prop reads (Ix: `.xi`, the state `ix` and `n`). A use without state and props
-# (Fix: `.fx`) has a constant argument. A write of `n` does not call the index holes of
-# Items and Fw; `rev`, `rot` and `cut` shift the items from the component, and the index
-# holes show the new index. `cut` is a `|shape` write: only the index mark of the each
-# refreshes the items of the each whose items read only the index (`.xm`). `bump` writes
-# `c`, another path of Fw: it does not call the index holes of Fw.
+# The index of an each over a list in a slot argument (C6, F2) has its own path, which no
+# write overlaps (Items: `.ti` in the app, `.fi` in Fw, a component parent; Ix: `.xi`, `.xm`).
+# Only the index pass of an item that moved calls an index hole, and that pass calls no
+# hole that reads the argument alone: each hole gets at most one call for a write. A use
+# without state and props (Fix: `.fx`) has a constant argument. No write of `n`, and no
+# write that keeps the index of an item (`tag`, `ren`, `cap`), calls an index hole; `rev`,
+# `rot` and `cut` shift the items from the component, and the index holes of the items
+# that moved show the new index (`rev`: 2 of 4 in Items, 2 of 2 in Fw; `rot`: 2 of 3 in
+# each each of Ix). `cut` is a `|shape` write: only the index mark of the each refreshes
+# the items of the each whose items read only the index (`.xm`). `bump` writes `c`,
+# another path of Fw: it does not call the index holes of Fw.
+# `swap` is a handler of the app that writes `fw`, the whole state of Fw and so its write
+# base, and shifts the tags. The index path in Fw is stated from the root, so the write
+# does not overlap it: only the index pass calls the index holes of Fw.
 # A second each of Fw over the same list shows its items (C7, `.ft`): in a component parent
 # the item accessor takes the content frame and no scope. `rev` in Fw shifts them; `bump` and
 # a write of `n` do not call their holes.
@@ -36,47 +42,51 @@ main! = |_args| {
 	expect_eq!(page, all_text(".ft"), "g,h", MountShown)?
 	law!(page, LawMount)?
 	page.find(".inc").click!()?
-	expect_eq!(page, counts, "27|6", Inc)?
+	expect_eq!(page, counts, "21|6", Inc)?
 	law!(page, Inc)?
 	expect_eq!(page, all_text(".out, .t, .x, .f, .lq, .lm"), "1,x10,y11,z10,H:1,c1:1,c2:1,c3:1,1,1,1,m1", IncText)?
 	page.find(".up >> nth=1").click!()?
-	expect_eq!(page, counts, "27|6", Up)?
+	expect_eq!(page, counts, "21|6", Up)?
 	law!(page, Up)?
 	page.find(".tag").click!()?
-	expect_eq!(page, counts, "16|6", Tag)?
+	expect_eq!(page, counts, "13|6", Tag)?
 	law!(page, Tag)?
 	expect_eq!(page, all_text(".row"), "amax110y111w112up,bmbz110up,p01gh011,q011", TagText)?
 	page.find(".ren").click!()?
-	expect_eq!(page, counts, "15|6", Ren)?
+	expect_eq!(page, counts, "11|6", Ren)?
 	law!(page, Ren)?
 	expect_eq!(page, all_text(".nm, .mk"), "a,ma,B,mB", RenText)?
 	page.find(".cap >> nth=0").click!()?
-	expect_eq!(page, counts, "15|6", Cap)?
+	expect_eq!(page, counts, "11|6", Cap)?
 	law!(page, Cap)?
 	expect_eq!(page, all_text(".nm, .mk, .fw"), "a!,ma!,B!,mB!,p,q", CapText)?
 	page.find(".cap >> nth=1").click!()?
-	expect_eq!(page, counts, "11|6", CapFw)?
+	expect_eq!(page, counts, "9|6", CapFw)?
 	law!(page, CapFw)?
 	expect_eq!(page, all_text(".nm, .fw"), "a!,B!,p!,q!", CapFwText)?
 	page.find(".rev >> nth=0").click!()?
-	expect_eq!(page, counts, "19|6", Rev)?
+	expect_eq!(page, counts, "13|6", Rev)?
 	law!(page, Rev)?
 	expect_eq!(page, all_text(".t"), "w110,y111,x112,z110", RevText)?
 	page.find(".rev >> nth=1").click!()?
-	expect_eq!(page, counts, "13|6", RevFw)?
+	expect_eq!(page, counts, "11|6", RevFw)?
 	law!(page, RevFw)?
 	expect_eq!(page, all_text(".ti, .fi"), "0,1,2,0,0,1", RevFwText)?
 	expect_eq!(page, all_text(".ft"), "h,g", RevFwShown)?
 	page.find(".rot").click!()?
-	expect_eq!(page, counts, "18|6", Rot)?
+	expect_eq!(page, counts, "10|6", Rot)?
 	law!(page, Rot)?
 	expect_eq!(page, all_text(".xi, .xm, .xp, .fx"), "0t,1s,2r,0,1,2,11,0u,1v", RotText)?
 	page.find(".bump >> nth=0").click!()?
 	expect_eq!(page, counts, "7|6", Bump)?
 	law!(page, Bump)?
 	expect_eq!(page, all_text(".fi, .bump"), "0,1,1,1", BumpText)?
+	page.find(".swap").click!()?
+	expect_eq!(page, counts, "13|6", Swap)?
+	law!(page, Swap)?
+	expect_eq!(page, all_text(".fi, .ft"), "0,1,g,h", SwapText)?
 	page.find(".cut").click!()?
-	expect_eq!(page, counts, "13|4", Cut)?
+	expect_eq!(page, counts, "9|4", Cut)?
 	law!(page, Cut)?
 	expect_eq!(page, all_text(".xi, .xm"), "0s,1r,0,1", CutText)?
 	page.find(".flip").click!()?

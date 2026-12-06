@@ -839,8 +839,8 @@ const Table = enum(u3) { texts, keys, acts, acts_with, helper, none };
 /// `arg`: its number among the contents with arguments (`boink_cn.a<arg>`), or null.
 const CnFrame = struct { top: u32, arg: ?u32 };
 
-/// A slot argument (C4): content `c` (`boink_cn.a<c>`), parameter `pos` (`.p<pos>`).
-const SlotArg = struct { c: u32, pos: u32 };
+/// A slot argument (C4): content `c` (`boink_cn.a<c>`), parameter `pos` (`.p<pos>`), its name.
+const SlotArg = struct { c: u32, pos: u32, name: []const u8 };
 
 /// What a use reads (C4c): its state place and the bindings of its props. The arguments of
 /// its slots are made from these alone.
@@ -3823,7 +3823,7 @@ pub const Gen = struct {
             const id: u32 = for (g.args.items, 0..) |x, i| {
                 if (x.c == c and x.pos == pos) break @intCast(i);
             } else blk: {
-                try g.args.append(g.a, .{ .c = c, .pos = @intCast(pos) });
+                try g.args.append(g.a, .{ .c = c, .pos = @intCast(pos), .name = pname });
                 break :blk @intCast(g.args.items.len - 1);
             };
             try g.scope.append(g.a, .{ .name = pname, .kind = .{ .arg = id } });
@@ -5050,16 +5050,35 @@ pub const Gen = struct {
 
     /// The read bits of the index of each `id` (IX1): its index path (`rows#`, `rows.tags#`).
     /// 0 over a part value: a constant list never shifts. Over a list in a slot argument,
-    /// the read set of the argument (C6): the component makes the list, so its items shift
-    /// only when that set changes; an argument has no index path. All when the list has no
-    /// path (a component reads through its scope).
+    /// its own path (`argIndexPath`), which no write overlaps: the keys of the each read the
+    /// argument (C6), and only the index pass of an item that moved calls its index holes,
+    /// so that pass calls no hole that reads the argument alone (F2). 0 when the argument
+    /// reads nothing: the list is constant. All when the list has no path (a component
+    /// reads through its scope).
     fn indexBits(g: *Gen, id: u32) E!u64 {
         const src = g.eaches.items[id].src;
         if (g.placePart(src) != null) return 0;
-        if (g.argOf(src)) |k| return try g.argBits(k);
+        if (g.argOf(src)) |k| {
+            if (try g.argBits(k) == 0) return 0;
+            // From the root in a component too: a relative label joins to the write base,
+            // and a write of the base overlaps every path under it.
+            return g.pathBit(try g.print("{s}{s}#", .{ if (g.component) "/" else "", try g.argIndexPath(src) }));
+        }
         if (g.component) return ALL_FIELDS;
         const path = (try g.placePath(src)) orelse return ALL_FIELDS;
         return g.pathBit(try g.print("{s}#", .{path}));
+    }
+
+    /// The index path of the list at `p` in a slot argument, without its `#`: the name of
+    /// the argument, `@`, the number of its content, then the path in it (`item@0.tags`).
+    /// No Roc name has `@`, so no model path is equal to it or is its prefix at a dot.
+    fn argIndexPath(g: *Gen, p: Place) E![]const u8 {
+        const base = switch (p.root) {
+            .arg => |k| try g.print("{s}@{d}", .{ g.args.items[k].name, g.args.items[k].c }),
+            .item => |k| try g.argIndexPath(g.eaches.items[k].src),
+            else => unreachable,
+        };
+        return g.joinPath(base, p.path);
     }
 
     /// A node reads the index of each `id` (IX1): that each gets the index mark, and every
@@ -5083,8 +5102,8 @@ pub const Gen = struct {
         var o: std.ArrayList(u8) = .empty;
         try o.append(g.a, '#');
         if (bits != 0) {
-            // Each label from the root; in a component a label is relative to the write base
-            // (an each over a list in a slot argument, C6). No label: all.
+            // Each label from the root; in a component the one label is that of a list in a
+            // slot argument, which has its `/` (`indexBits`). No label: all.
             var it = std.mem.tokenizeScalar(u8, try g.labelsOf(bits), ' ');
             if (it.peek() == null) try o.appendSlice(g.a, " /");
             while (it.next()) |l| try o.print(g.a, " {s}{s}", .{ if (g.component) "" else "/", l });

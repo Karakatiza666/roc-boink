@@ -1,7 +1,7 @@
 <script lang="roc" component>
 # A forward in an each (JF7 C4): Fw's children go into the row of Items, which Items
 # renders in its each. The row content has an each with an index over a list in the argument
-# (C6): in a component parent its index hole reads the state path of the use, `l`.
+# (C6): its index path is stated from the root, also in a component parent (F2).
 # A second each over the same list shows its items (C7).
 # `bump` writes `c`, another path of Fw: it does not call the index holes.
 import Items
