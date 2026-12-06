@@ -105,7 +105,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build spec-web-mutants-1` to `spec-web-mutants-7` (150 to 195 s each with 38 mutants in three parts, SP5e; 220 to 237 s with 43, SP5f; 266 to 279 s with 48, SP5g, then four parts; 314 to 353 s in four parts with 54, JF2, on a busy machine, so five parts since; 212 to 402 s in five parts with 81, XS1 and SA1, on a busy machine, so seven parts since; three mutant runners built at once; with `-Dprebuilt-spec-web` `spec-web-mutants-1` ran 158 s warm with 17 of the 117 mutants, SPW1) | 2.7 to 3.1 GiB | medium |
 | `zig build e2e-web-1` to `e2e-web-7 -Dprebuilt-apps` (98 to 157 s each; `e2e-web-6` and `e2e-web-7` 122 and 119 s alone) | 1.1 to 1.7 GiB (`e2e-web-1` 1.7 GiB) | medium |
 | `zig build web-apps` (ci step `apps`; 200 to 283 s warm, 260 to 318 s in a new worktree, which also builds the web hosts and boink, at a load average of 6 to 16) | 569 to 649 MiB warm; 2.0 to 2.3 GiB in a new worktree | medium |
-| `zig build test-roc` (23 to 35 s; 1 s with roc's cache) | 408 MiB | medium |
+| `zig build test-roc` (23 to 35 s; 1 s with roc's cache). Its largest part is `roc test --no-cache --specialize=yes tests/unit/main.roc`: 6.5 GiB on ad21f4bc, 7.2 GiB with TX1. A warm run that roc's cache answers takes about 1 s and 40 MiB, so a measure after a run is not the peak. `scripts/ci.sh` runs it in a heavy slot also with `JOB_TIER=medium` (`HEAVY_STEPS`, TX1c) | 7.2 GiB cold; 40 MiB warm | heavy |
 | `zig build test-native` (64 to 78 s) | 1.1 GiB | medium |
 | `zig build test-node -Dprebuilt-apps` (22 s; 228 to 335 s when it builds the apps) | 1.2 GiB | medium |
 | `zig build e2e-native` (8 s) | 1.3 GiB | medium |

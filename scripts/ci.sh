@@ -281,7 +281,7 @@
 # Environment: JOB_TIER (unset by default): heavy or medium runs each step through
 # scripts/job.sh in a slot of that tier (heavy: .tmp/heavy.lock, 16G; medium: one of two
 # slots, 6G), so the caller takes no lock around ci.sh (it would wait on itself); the tier
-# sets the memory cap and CI_MEM is ignored. A step of HEAVY_STEPS (blitz-host) takes a heavy
+# sets the memory cap and CI_MEM is ignored. A step of HEAVY_STEPS (blitz-host, test-roc) takes a heavy
 # slot (16G) also with JOB_TIER=medium. Use medium only for steps measured as medium
 # (scripts/job.sh, its table); CI_PEAK=1 adds --peak, so each step's log ends with its
 # memory.peak. CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 600, the most
@@ -423,9 +423,10 @@ capped() {
 }
 
 # HEAVY_STEPS: the steps whose peak is over the 4 GB of a medium job (blitz-host: a cold cargo
-# build of the Blitz host, 5.4 GiB). With JOB_TIER=medium they take a heavy slot; every other
+# build of the Blitz host, 5.4 GiB; test-roc: a roc test of tests/unit/main.roc without the cache,
+# 7.2 GiB). With JOB_TIER=medium they take a heavy slot; every other
 # step keeps the tier of the run.
-HEAVY_STEPS=" blitz-host "
+HEAVY_STEPS=" blitz-host test-roc "
 
 # run_capped NAME CMD...: capped, also when NAME is not wanted (a step that a wanted step needs).
 # A step of HEAVY_STEPS runs in a heavy slot (16G) when the run has a JOB_TIER (the assignments
