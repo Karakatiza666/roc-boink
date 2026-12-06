@@ -537,7 +537,7 @@ To record a run:
 3. Run each group in a job that holds all the job slots, so that no other job of the machine runs at the same time: `scripts/job.sh --slots heavy=4,medium=2 --timeout 600 -- scripts/jfb.sh bench 01_`. Do this for each id from `01_` to `09_`, then for `21_ 22_ 25_`, then for `40_`. One CPU benchmark takes approximately 30 to 50 s for each framework. If a job comes near 600 s, divide the framework list (`--frameworks`) between two jobs: the result files of all jobs of one commit go into one table.
 4. Run `scripts/jfb.sh table --readme`, and commit `README.md` and the new file in `perf/runs/`.
 
-The table gives the median of the runs of the harness (15 for each CPU benchmark, 25 for the row selection). A smaller number is better. These runs are different from the official jfb runs: the browser is headless, and the startup group is not run. Compare the numbers of one table only with each other.
+The table gives the median of the runs of the harness (15 for each CPU benchmark, 25 for the row selection). A smaller number is better. The slowdown is the geometric mean of a framework divided by the geometric mean of the fastest time of each benchmark in the table, as in the result table of jfb; 1.00 is a framework that is the fastest in each benchmark. The compressed page size is the transfer size that the harness measures for all the files of the page. These runs are different from the official jfb runs: the browser is headless, and the startup group is not run. Compare the numbers of one table only with each other.
 
 <!-- jfb-table:begin -->
 <!-- jfb-table:end -->

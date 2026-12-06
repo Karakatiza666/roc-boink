@@ -11,6 +11,7 @@
 // results/.boink-commit, and a line for each run in results/.boink-slots (the job slots it
 // held) and results/.boink-browser (its browser).
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -74,6 +75,12 @@ const geomean = (fw) => {
   return Math.exp(v.reduce((a, x) => a + Math.log(x), 0) / v.length);
 };
 
+// The slowdown of a framework: its geometric mean over the geometric mean of the fastest median
+// of each benchmark (the fastest of the frameworks of this table), as the jfb result table does.
+const best = cpu.map(([id, , key]) => Math.min(...frameworks.map((fw) => median(fw, id, key)).filter((x) => x !== undefined)));
+const bestMean = cpu.length === 0 ? undefined : Math.exp(best.reduce((a, x) => a + Math.log(x), 0) / best.length);
+const slowdown = (fw) => (geomean(fw) === undefined ? undefined : geomean(fw) / bestMean);
+
 const lines = [];
 lines.push(`| Benchmark | ${frameworks.map((fw) => title[fw]).join(' | ')} |`);
 lines.push(`|---|${frameworks.map(() => '---:').join('|')}|`);
@@ -87,7 +94,12 @@ for (const [id, label, key, unit, group] of rows) {
   }
   if (group === 'cpu' && id === cpu[cpu.length - 1][0]) {
     lines.push(`| Geometric mean of the ${cpu.length} times above (ms) | ${frameworks.map((fw) => fmt(geomean(fw), 'ms')).join(' | ')} |`);
-    for (const fw of frameworks) if (geomean(fw) !== undefined) tsv.push([`${fw}/cpu`, 'total.geomean', Number(geomean(fw).toFixed(2)), 'ms']);
+    lines.push(`| Slowdown: that mean against the mean of the fastest time of each benchmark | ${frameworks.map((fw) => (slowdown(fw) === undefined ? '-' : slowdown(fw).toFixed(2))).join(' | ')} |`);
+    for (const fw of frameworks) {
+      if (geomean(fw) === undefined) continue;
+      tsv.push([`${fw}/cpu`, 'total.geomean', Number(geomean(fw).toFixed(2)), 'ms']);
+      tsv.push([`${fw}/cpu`, 'total.slowdown', Number(slowdown(fw).toFixed(3)), 'x']);
+    }
   }
 }
 
@@ -113,6 +125,19 @@ const cpuModel = os.cpus()[0].model.trim();
 const ram = `${Math.round(os.totalmem() / 2 ** 30)} GiB`;
 const governor = read('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor') || 'unknown';
 const boink = /^pub const version = "(.*)";/m.exec(read(path.join(root, 'zig/boink/src/gen.zig')))?.[1] ?? 'unknown';
+const osName = /^PRETTY_NAME="?([^"\n]*)"?$/m.exec(read('/etc/os-release'))?.[1] ?? os.type();
+// The files of the Boink entry (perf/jfb/boink-keyed/dist, built by scripts/jfb.sh build): raw
+// bytes, and Brotli quality 11 as perf/sizes.tsv measures runtime.js.
+const entryFile = (name) => {
+  try {
+    const b = fs.readFileSync(path.join(root, 'perf/jfb/boink-keyed/dist', name));
+    const br = zlib.brotliCompressSync(b, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
+    return `${name} ${b.length.toLocaleString('en-US')} B (${br.toLocaleString('en-US')} B with Brotli)`;
+  } catch {
+    return `${name} not built`;
+  }
+};
+const entryFiles = `${entryFile('app.wasm')}, ${entryFile('runtime.js')}`;
 const slotsText = allSlots
   ? 'each run held all 6 job slots of the machine (scripts/job.sh --slots heavy=4,medium=2)'
   : 'the runs did not hold all 6 job slots of the machine: other jobs could run beside them';
@@ -120,12 +145,13 @@ const slotsText = allSlots
 const conditions = [
   ['Date', date],
   ['Commit', commit.slice(0, 8)],
-  ['Machine', `${cpuModel}, ${os.cpus().length} threads, ${ram}, Linux ${os.release()}, governor ${governor}`],
+  ['Machine', `${cpuModel} (${os.arch()}), ${os.cpus().length} threads, ${ram}, ${osName}, Linux ${os.release()}, governor ${governor}`],
   // The wrapper of scripts/jfb.sh (need_chrome) makes each start headless and without the spare renderer.
   ['Browser', `${browser}, headless, feature SpareRendererForSitePerProcess disabled`],
   ['Harness', `krausest/js-framework-benchmark at ${pin.slice(0, 7)}, its Puppeteer runner, 15 runs for each time (25 for the row selection), the median`],
   ['Boink entry', `examples/jsbench_tpl, release build, --opt=speed, roc ${read(path.join(root, '.roc-version'))}`],
-  ['Load', slotsText],
+  ['Boink files', entryFiles],
+  ['Load', `one session; ${slotsText}`],
 ];
 const lead = `The run of ${date} at commit ${commit.slice(0, 8)}:`;
 const block = [lead, '', ...lines, '', '| Condition | Value |', '|---|---|', ...conditions.map(([k, v]) => `| ${k} | ${v} |`)].join('\n');
@@ -138,10 +164,10 @@ const header = [
   '# columns: case (framework/benchmark), metric, value, unit',
   `# commit: ${commit.slice(0, 8)}`,
   `# date: ${date}`,
-  `# machine: ${cpuModel}, ${os.cpus().length} threads, ${ram}, kernel ${os.release()}, governor ${governor}; ${slotsText}`,
+  `# machine: ${cpuModel} (${os.arch()}), ${os.cpus().length} threads, ${ram}, ${osName}, kernel ${os.release()}, governor ${governor}; ${slotsText}`,
   `# browser: ${browser}, headless, feature SpareRendererForSitePerProcess disabled`,
   `# driver: js-framework-benchmark@${pin.slice(0, 7)}, puppeteer runner, 15 runs for each CPU benchmark (25 for 04_select1k), 1 for memory and sizes; warmup as the harness sets it`,
-  '# flavor: boink: examples/jsbench_tpl, release-ops, --opt=speed; runtime.js: the release one, comments stripped',
+  `# flavor: boink: examples/jsbench_tpl, release-ops, --opt=speed; runtime.js: the release one, comments stripped; ${entryFiles}`,
   `# tools: roc ${read(path.join(root, '.roc-version'))}, zig ${sh('tools/zig/zig', ['version'])}, node ${process.version}, boink ${boink}`,
 ];
 fs.writeFileSync(out, [...header, ...tsv.map((l) => l.join('\t'))].join('\n') + '\n');
