@@ -1,0 +1,46 @@
+test "slots: content, fallbacks, a forward and a slot argument"
+ok 1 expect-count text "h:N" 1
+ok 2 expect-count text "B" 1
+ok 3 expect-count text "N" 1
+ok 4 expect-count text "none" 1
+ok 5 expect-count text "x:N" 1
+ok 6 expect-count text "last" 3
+ok 7 click role button "k"
+ok 8 expect-calls 6
+ok 9 expect-count text "k:1" 1
+ok 10 expect-count text "p1" 1
+ok 11 click role button "name"
+ok 12 expect-calls 5
+ok 13 expect-count text "h:N!" 1
+ok 14 expect-count text "x:N!" 1
+ok 15 expect-count text "z:N!" 1
+ok 16 expect-count text "N!" 1
+ok 17 click role button "m"
+ok 18 expect-calls 4
+ok 19 expect-count text "m:1" 1
+ok 20 click role button "toggle" @0
+ok 21 expect-calls 2
+ok 22 expect-count text "k:1" 0
+ok 23 expect-count text "h:N!" 1
+ok 24 click role button "toggle" @0
+ok 25 expect-calls 3
+ok 26 expect-count text "k:1" 1
+ok 27 click role button "toggle" @1
+ok 28 expect-calls 3
+ok 29 expect-count text "none" 0
+ok 30 click role button "toggle" @2
+ok 31 expect-calls 3
+ok 32 expect-count text "m:1" 0
+ok 33 expect-count text "z:N!" 0
+ok 34 click role button "toggle" @2
+ok 35 expect-calls 5
+ok 36 expect-count text "m:1" 1
+ok 37 expect-count text "z:N!" 1
+ok 38 click role button "up" @1
+ok 39 expect-calls 6
+ok 40 expect-count text "r11" 1
+ok 41 click role button "ren"
+ok 42 expect-calls 9
+ok 43 expect-count text "one'" 1
+ok 44 expect-law
+passed 44 of 44
