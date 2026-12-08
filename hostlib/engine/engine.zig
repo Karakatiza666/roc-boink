@@ -779,43 +779,45 @@ pub fn Engine(comptime H: type) type {
             a: ?[]const u8 = null,
             z: ?[]const u8 = null,
             fn parse(s: []const u8) Edges {
-                var e: Edges = .{};
-                const sp1 = std.mem.indexOfScalar(u8, s, ' ') orelse return e;
-                const sp2 = std.mem.indexOfScalarPos(u8, s, sp1 + 1, ' ') orelse return e;
-                var at = sp2 + 1;
-                const la = std.fmt.parseInt(usize, s[0..sp1], 10) catch null;
-                const lz = std.fmt.parseInt(usize, s[sp1 + 1 .. sp2], 10) catch null;
-                if (la) |n| {
-                    if (at + n > s.len) return .{};
-                    e.a = s[at .. at + n];
-                    at += n + 1;
+                var at: usize = 0;
+                const la = len(s, &at);
+                const lz = len(s, &at);
+                const na = la orelse 0;
+                if (at + na + 1 + (lz orelse 0) > s.len) return .{};
+                const a: ?[]const u8 = if (la != null) s[at .. at + na] else null;
+                at += na + 1;
+                return .{ .a = a, .z = if (lz) |n| s[at .. at + n] else null };
+            }
+            /// A length and its space: null for "-". Plain loops: no `std.fmt` in the wasm.
+            fn len(s: []const u8, at: *usize) ?usize {
+                if (at.* < s.len and s[at.*] == '-') {
+                    at.* += 2;
+                    return null;
                 }
-                if (lz) |n| {
-                    if (at + n > s.len) return .{};
-                    e.z = s[at .. at + n];
-                }
-                return e;
+                var n: usize = 0;
+                while (at.* < s.len and s[at.*] >= '0' and s[at.*] <= '9') : (at.* += 1) n = n * 10 + (s[at.*] - '0');
+                at.* += 1;
+                return n;
             }
             fn is(k: ?[]const u8, key: []const u8) bool {
                 return if (k) |x| std.mem.eql(u8, x, key) else false;
             }
         };
 
-        /// The places that bound the crossers of one refresh (indexes in the list; null: no
-        /// crosser at that edge). A leaver at or after `z_old`, or at or before `a_old`,
-        /// crossed; so did an enterer at or before `a_new`, or at or after `z_new`.
+        /// The places that bound the crossers of one refresh (indexes in the list). A leaver
+        /// before `top_old` (at or before the old index of A') or at or after `bot_old` (Z')
+        /// crossed; so did an enterer before `top_new` (A) or at or after `bot_new` (Z).
+        /// GAP_AT for `bot`: no crosser at that edge; gap places never cross.
         const Cross = struct {
-            a_old: ?u32 = null,
-            z_old: ?u32 = null,
-            a_new: ?u32 = null,
-            z_new: ?u32 = null,
+            top_old: u32 = 0,
+            bot_old: u32 = GAP_AT,
+            top_new: u32 = 0,
+            bot_new: u32 = GAP_AT,
             fn out(c: Cross, at: u32) bool {
-                if (at >= GAP_AT) return false;
-                return (if (c.z_old) |z| at >= z else false) or (if (c.a_old) |a| at <= a else false);
+                return at < c.top_old or (at >= c.bot_old and at < GAP_AT);
             }
             fn in(c: Cross, at: u32) bool {
-                if (at >= GAP_AT) return false;
-                return (if (c.a_new) |a| at <= a else false) or (if (c.z_new) |z| at >= z else false);
+                return at < c.top_new or (at >= c.bot_new and at < GAP_AT);
             }
         };
 
@@ -836,14 +838,14 @@ pub fn Engine(comptime H: type) type {
                 const n = Edges.parse(slice(&s));
                 for (old, 0..) |id, j| if (!plan.used[j]) {
                     const k = blk(id).key.items;
-                    if (Edges.is(n.z, k)) c.z_old = blk(id).index;
-                    if (Edges.is(n.a, k)) c.a_old = blk(id).index;
+                    if (Edges.is(n.z, k)) c.bot_old = blk(id).index;
+                    if (Edges.is(n.a, k)) c.top_old = blk(id).index + 1;
                 };
                 for (plan.m4n, 0..) |m, k| if (m == keyed.NO_MATCH) {
                     var at: u32 = @intCast(k);
                     _ = splitKey(slice(&ks[k]), &at);
-                    if (Edges.is(o.a, new_keys[k])) c.a_new = at;
-                    if (Edges.is(o.z, new_keys[k])) c.z_new = at;
+                    if (Edges.is(o.a, new_keys[k])) c.top_new = at + 1;
+                    if (Edges.is(o.z, new_keys[k])) c.bot_new = at;
                 };
             }
             keepEdges(st, slice(&s));

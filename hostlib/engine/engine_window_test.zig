@@ -453,17 +453,23 @@ fn show(all: []const u8, lo: usize) void {
     NKEYS = end - start;
     const a: ?u8 = if (start > 0) all[start - 1] else null;
     const z: ?u8 = if (end < all.len) all[end] else null;
+    // As `Lift.window_edges`: "<len A> <len Z> A Z", "-" and an empty key for none.
     var n: usize = 0;
     for ([_]?u8{ a, z }) |e| {
         EDGE_BUF[n] = if (e == null) '-' else '1';
         EDGE_BUF[n + 1] = ' ';
         n += 2;
     }
-    for ([_]?u8{ a, z }) |e| if (e) |c| {
-        EDGE_BUF[n] = c;
-        EDGE_BUF[n + 1] = ' ';
-        n += 2;
-    };
+    for ([_]?u8{ a, z }, 0..) |e, j| {
+        if (e) |c| {
+            EDGE_BUF[n] = c;
+            n += 1;
+        }
+        if (j == 0) {
+            EDGE_BUF[n] = ' ';
+            n += 1;
+        }
+    }
     EDGES = EDGE_BUF[0..n];
 }
 

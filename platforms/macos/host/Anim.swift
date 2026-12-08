@@ -22,7 +22,8 @@
 //   the outros into the intros from where they are: progress `p0 = 1 - p` (the rule of
 //   docs/ANIMATION_DESIGN.md 3.5, as the DVUI player), so the layer goes on from its
 //   `presentation()` value. A play over a running one starts at once (no delay).
-// - FLIP: the record keeps the places of the marked items before the anchor (their frames,
+// - FLIP (plain stacks of views only; the rows of a windowed list are NSTableView rows,
+//   which AppKit moves itself): the record keeps the places of the marked items before the anchor (their frames,
 //   with the offset of a running FLIP), before the batch moves anything; after the batch's
 //   layout each item that moved plays its `data-boink-animate` spec as an additive
 //   transform from the old place (`shift(1,1)`: the whole delta) to the new one. One play
