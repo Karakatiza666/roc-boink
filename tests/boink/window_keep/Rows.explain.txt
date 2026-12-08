@@ -2,6 +2,7 @@ Rows.boink:21:3  hole  window top  reads win lo rows
 Rows.boink:21:3  hole  window filler  reads nothing
 Rows.boink:21:3  hole  window place  reads nothing
 Rows.boink:21:3  hole  window gap  reads win
+Rows.boink:21:3  hole  window edges  reads win lo rows
 Rows.boink:21:3  hole  window bottom  reads win lo rows
 Rows.boink:21:3  hole  {#each} {:else}  reads lo rows
 Rows.boink:21:3  keys  window fill  reads win lo rows

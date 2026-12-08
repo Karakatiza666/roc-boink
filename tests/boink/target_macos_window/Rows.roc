@@ -55,8 +55,10 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 			r = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(r)
 		}
+		# Rows.boink:16:3 window edges
+		4 => Lift.window_edges(boink_m.rows, boink_m.win, |r| boink_str(r))
 		# Rows.boink:16:3 window bottom
-		4 => Lift.window_bottom(boink_m.rows, boink_m.win, |r| boink_str(r)).to_str()
+		5 => Lift.window_bottom(boink_m.rows, boink_m.win, |r| boink_str(r)).to_str()
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Rows.boink"
 	}
 
@@ -100,6 +102,11 @@ boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, b
 boink_on : Str, U8, U64 -> Attr(Model)
 boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
+# A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
+# in another does not join; `=` alone is the stored mark of the each after it (W5).
+boink_scope : Str, View(Model) -> View(Model)
+boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
+
 boink_view : View(Model)
 boink_view =
 	View.node(
@@ -112,20 +119,25 @@ boink_view =
 				[boink_on("scroll", 20, 1)],
 				[
 					View.node("list-gap", [Hole(11, "rows", boink_t(0))], []),
-					Each(
-						boink_k(0),
-						Switch(
-							0,
-							boink_t(1),
-							|boink_key|
-								if boink_key == "0" {
-									View.node("row", [boink_on("focusin", 20, 2), boink_on("focusout", 20, 3)], [View.node("text", [], [TextOf(boink_t(3))])])
-								} else {
-									View.node("list-gap", [Hole(11, "rows", boink_t(2))], [])
-								},
+					boink_scope(
+						"~",
+						EachBy(
+							2,
+							boink_k(0),
+							boink_t(4),
+							Switch(
+								0,
+								boink_t(1),
+								|boink_key|
+									if boink_key == "0" {
+										View.node("row", [boink_on("focusin", 20, 2), boink_on("focusout", 20, 3)], [View.node("text", [], [TextOf(boink_t(3))])])
+									} else {
+										View.node("list-gap", [Hole(11, "rows", boink_t(2))], [])
+									},
+							),
 						),
 					),
-					View.node("list-gap", [Hole(11, "rows", boink_t(4))], []),
+					View.node("list-gap", [Hole(11, "rows", boink_t(5))], []),
 				],
 			),
 		],
@@ -151,10 +163,11 @@ boink_spec_0 = [
 	{ c: 24, n: 2, a: "scroll", b: "2", i: 1, j: 0 },
 	{ c: 1, n: 0, a: "list-gap", b: "", i: 0, j: 0 },
 	{ c: 11, n: 0, a: "rows", b: "3", i: 0, j: 0 },
-	{ c: 4, n: 0, a: "", b: "3", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "~", b: "", i: 0, j: 0 },
+	{ c: 4, n: 1, a: "", b: "3", i: 0, j: 4 },
 	{ c: 6, n: 0, a: "", b: "0", i: 1, j: 0 },
 	{ c: 1, n: 0, a: "list-gap", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "rows", b: "3", i: 4, j: 0 },
+	{ c: 11, n: 0, a: "rows", b: "3", i: 5, j: 0 },
 ]
 
 boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
@@ -197,7 +210,7 @@ boink_op = |boink_o, boink_cx, boink_st| {
 	boink_code = boink_o.c
 	match boink_code {
 		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
-		4 => { code: 4, n: 0, a: "", b: boink_o.b, text: boink_st.text, keys: boink_kb(boink_o.i), act: boink_st.act, branch: boink_st.branch }
+		4 => { code: 4, n: 0, a: "", b: boink_o.b, text: if (boink_o.n == 1) boink_tb(boink_o.j) else boink_st.text, keys: boink_kb(boink_o.i), act: boink_st.act, branch: boink_st.branch }
 		9 => { code: 9, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_o.j), keys: boink_kb(boink_o.i), act: boink_st.act, branch: boink_st.branch }
 		6 => { code: 6, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| Template.{ ops: boink_list(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st), gates: [] }) }
 		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_o.i), branch: boink_st.branch }

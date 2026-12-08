@@ -3,6 +3,7 @@ Rows.boink:20:3  hole  window top  reads win rows
 Rows.boink:20:3  hole  window filler  reads nothing
 Rows.boink:20:3  hole  window place  reads nothing
 Rows.boink:20:3  hole  window gap  reads win
+Rows.boink:20:3  hole  window edges  reads win rows
 Rows.boink:20:3  hole  window bottom  reads win rows
 Rows.boink:20:3  hole  {#each} {:else}  reads rows
 Rows.boink:20:3  keys  window fill  reads win rows

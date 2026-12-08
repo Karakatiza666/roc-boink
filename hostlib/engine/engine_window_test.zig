@@ -60,6 +60,10 @@ const F_ACT: u32 = 3;
 /// The place of a windowed row (Lift's `place`: "r", a row) and its branch (`BRANCH`).
 const F_PLACE: u32 = 4;
 const F_BRANCH: u32 = 5;
+/// The edge keys of a windowed each (MC4b): `EDGES`. Each call counts in `NEDGES`.
+const F_EDGES: u32 = 6;
+var EDGES: []const u8 = "- -";
+var NEDGES: usize = 0;
 
 /// The keys the each shows: the rows of the window.
 var KEYS: [8]TS = undefined;
@@ -142,6 +146,10 @@ const H = struct {
             F_KEYS => @as(*KeyList, @ptrCast(@alignCast(out))).* = .{ .elements_ptr = &KEYS, .length = NKEYS, .capacity_or_alloc_ptr = NKEYS },
             F_ITEM => @as(*TS, @ptrCast(@alignCast(out))).* = rocStr("x"),
             F_ACT => {},
+            F_EDGES => {
+                NEDGES += 1;
+                @as(*TS, @ptrCast(@alignCast(out))).* = rocStr(EDGES);
+            },
             else => unused(),
         }
     }
@@ -409,5 +417,177 @@ test "windowed rows with a local transition: the shell gets FLIP only, so a row 
     try tt.expectEqual(@as(usize, 0), count(.leave));
     try tt.expectEqual(@as(usize, 1), count(.remove));
     try tt.expectEqual(@as(u32, 0), E.LEAVING);
+    try unmountRows();
+}
+
+// Crossing rows of a windowed each (MC4b, docs/ANIMATION_DESIGN.md 4.7): a row that leaves
+// or comes into the window only through its edge plays nothing. The fake list is `LIST`,
+// one letter for each key; the window is the 3 places from `LO`. The keys hole gives the
+// indexed keys of the window ("\x01<index> <key>", as `Lift.window_keys`), the edges hole
+// the keys just above and below it (as `Lift.window_edges`).
+
+/// <div [scroll] [click] [focusin: window act] [focusin: plain act]> {~ mark} {#each F_KEYS
+/// edges F_EDGES} <li data-boink-t="css" data-boink-animate="flip">{F_ITEM}</li> {/each} </div>
+const WOPS = [_]TOp{
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "div" } },
+    .{ .code = compile.ON_SHAPE, .n = W, .a = .{ .s = "scroll" }, .act = F_ACT },
+    .{ .code = compile.ON_SHAPE, .a = .{ .s = "click" }, .act = F_ACT },
+    .{ .code = compile.ON_SHAPE, .n = W, .a = .{ .s = "focusin" }, .act = F_ACT },
+    .{ .code = compile.ON_SHAPE, .a = .{ .s = "focusin" }, .act = F_ACT },
+    .{ .code = compile.KEYED, .n = compile.LABEL_SCOPE, .a = .{ .s = "~" } },
+    .{ .code = compile.EACH, .keys = F_KEYS, .text = F_EDGES },
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "li" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-t" }, .b = .{ .s = "css" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-animate" }, .b = .{ .s = "flip" } },
+    .{ .code = compile.TEXT_OF, .text = F_ITEM },
+};
+
+var KEY_BUF: [8][16]u8 = undefined;
+var EDGE_BUF: [16]u8 = undefined;
+
+/// Show list `all` with the window at place `lo` (3 places): set the keys and the edges.
+fn show(all: []const u8, lo: usize) void {
+    const start = @min(lo, all.len);
+    const end = @min(lo + 3, all.len);
+    for (start..end, 0..) |p, n| KEYS[n] = .{ .s = std.fmt.bufPrint(&KEY_BUF[n], "\x01{d} {c}", .{ p, all[p] }) catch unreachable };
+    NKEYS = end - start;
+    const a: ?u8 = if (start > 0) all[start - 1] else null;
+    const z: ?u8 = if (end < all.len) all[end] else null;
+    var n: usize = 0;
+    for ([_]?u8{ a, z }) |e| {
+        EDGE_BUF[n] = if (e == null) '-' else '1';
+        EDGE_BUF[n + 1] = ' ';
+        n += 2;
+    }
+    for ([_]?u8{ a, z }) |e| if (e) |c| {
+        EDGE_BUF[n] = c;
+        EDGE_BUF[n + 1] = ' ';
+        n += 2;
+    };
+    EDGES = EDGE_BUF[0..n];
+}
+
+/// Mount the windowed view with list `all` and the window at `lo`.
+fn mountWindow(ops: *[WOPS.len]TOp, all: []const u8, lo: usize) !void {
+    ops.* = WOPS;
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = ops, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+    show(all, lo);
+    NEDGES = 0;
+    const root = E.addTemplates(view);
+    try tt.expectEqual(@as(u32, 0), E.mountBlock(root, NONE, .root, "", 0, NONE));
+    try tt.expect(E.tmpl(root).slots[0].window);
+}
+
+/// The intros, leaves and immediate removals of the last event.
+fn expectPlays(intro: usize, leave: usize, remove: usize) !void {
+    try tt.expectEqual(intro, count(.intro));
+    try tt.expectEqual(leave, count(.leave));
+    try tt.expectEqual(remove, count(.remove));
+}
+
+/// From `a b c d e f g` with the window on `c d e` (A `b`, Z `f`), a click (a model write)
+/// shows `all` with the window at `lo`: the intros, leaves and immediate removals.
+fn case(all: []const u8, lo: usize, intro: usize, leave: usize, remove: usize) !void {
+    var ops: [WOPS.len]TOp = undefined;
+    try mountWindow(&ops, "abcdefg", 2);
+    show(all, lo);
+    fire(1);
+    try expectPlays(intro, leave, remove);
+    try unmountRows();
+}
+
+test "windowed rows: a row that crosses the window edge plays nothing; a row inserted or removed inside plays (MC4b, cases of design 2.8)" {
+    // 1: insert x at 0, above the window. e is pushed out (the new Z), b comes in (the old A).
+    try case("xabcdefg", 2, 0, 0, 1);
+    // 2: insert x at the top of the full window: x plays its intro, e goes at once.
+    try case("abxcdefg", 2, 1, 0, 1);
+    // 3: insert x just below the window: no row crosses.
+    try case("abcdexfg", 2, 0, 0, 0);
+    // 4: remove a, above: c goes out (the new A), f comes in (the old Z).
+    try case("bcdefg", 2, 0, 0, 1);
+    // 5: remove d, inside: d plays its outro, f comes in with no intro.
+    try case("abcefg", 2, 0, 1, 0);
+    // 6: remove g, below: nothing.
+    try case("abcdef", 2, 0, 0, 0);
+    // 7: a batch: x at 0, d removed, y after c. d leaves, y plays, e and b cross.
+    try case("xabcyefg", 2, 1, 1, 1);
+    // 8c: f moved to place 2, from the edge: f comes in with no intro, e goes at once.
+    try case("abfcdeg", 2, 0, 0, 1);
+    // 10a, 10b: a real removal at the bottom or the top edge plays its outro.
+    try case("abcdfg", 2, 0, 1, 0);
+    try case("abdefg", 2, 0, 1, 0);
+    // 11: insert 3 at the top of the window: c is the new Z, d and e lie beyond it.
+    try case("abxyzcdefg", 2, 3, 0, 3);
+    // 12: remove c d e: they leave; f (the old Z) and g beyond it come in with no intro.
+    try case("abfg", 2, 0, 3, 0);
+    // 13: prepend 2: d (the new Z) and e beyond go at once; b (the old A) and a beyond come in.
+    try case("yzabcdefg", 2, 0, 0, 2);
+}
+
+test "windowed rows: the known differences T1 and T2 of the edge rule (MC4b)" {
+    // 8a (T1): c moved to the end, far away: it plays its outro (the exact rule: none).
+    try case("abdefgc", 2, 0, 1, 0);
+    // 8b (T2): g moved into the window from far away: it plays its intro (the exact rule: none).
+    try case("abgcdef", 2, 1, 0, 1);
+}
+
+test "windowed rows: a scroll keeps the new edges; a scroll and an insert in one event; a write by a refresh (MC4b, 9a to 9c)" {
+    var ops: [WOPS.len]TOp = undefined;
+    // 9a then 5: after a scroll to `d e f` (A c, Z g), remove e: g (the new old Z) comes in quiet.
+    try mountWindow(&ops, "abcdefg", 2);
+    show("abcdefg", 3);
+    fire(0);
+    try expectPlays(0, 0, 1);
+    try tt.expect(!E.WINDOW_MOVE);
+    show("abcdfg", 3);
+    fire(1);
+    try expectPlays(0, 1, 0);
+    try unmountRows();
+    // 9b: a scroll and an insert in one event: c is the new A and goes at once, x plays.
+    try mountWindow(&ops, "abcdefg", 2);
+    show("abcdxefg", 3);
+    fire(2);
+    try expectPlays(1, 0, 1);
+    try unmountRows();
+    // 9c: case 2 by a refresh of every block (a reply, a task write).
+    try mountWindow(&ops, "abcdefg", 2);
+    show("abxcdefg", 2);
+    NLOG = 0;
+    E.refreshAll(.full);
+    try expectPlays(1, 0, 1);
+    try unmountRows();
+}
+
+test "windowed rows: a list shorter than the window, an empty list (MC4b, 16 and 17)" {
+    var ops: [WOPS.len]TOp = undefined;
+    try mountWindow(&ops, "ab", 0);
+    show("xab", 0);
+    fire(1);
+    try expectPlays(1, 0, 0);
+    show("xa", 0);
+    fire(1);
+    try expectPlays(0, 1, 0);
+    show("", 0);
+    fire(1);
+    try expectPlays(0, 2, 0);
+    show("y", 0);
+    fire(1);
+    try expectPlays(1, 0, 0);
+    try unmountRows();
+}
+
+test "windowed rows that cannot animate: no edges call (MC4b, 24)" {
+    var ops: [WOPS.len]TOp = WOPS;
+    // The row without its transition: no intro or outro bits.
+    ops[8] = .{ .code = compile.STATIC, .a = .{ .s = "class" }, .b = .{ .s = "row" } };
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &ops, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+    show("abcdefg", 2);
+    NEDGES = 0;
+    const root = E.addTemplates(view);
+    try tt.expectEqual(@as(u32, 0), E.mountBlock(root, NONE, .root, "", 0, NONE));
+    show("abxcdefg", 2);
+    fire(1);
+    try tt.expectEqual(@as(usize, 0), NEDGES);
+    try expectPlays(0, 0, 1);
     try unmountRows();
 }

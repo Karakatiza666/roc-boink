@@ -1626,7 +1626,11 @@ fn BoinkOutOf(comptime source: []const u8) type {
             var o = TOp{ .code = c, .n = num(row, "n"), .a = .{ .s = field(row, "a") }, .b = .{ .s = field(row, "b") } };
             switch (c) {
                 3, 5, 11, 12, 13, 14 => o.text = K_TEXT + i,
-                4 => o.keys = K_KEYS + i,
+                4 => {
+                    o.keys = K_KEYS + i;
+                    // A windowed each (MC4b): `n` 1, its edges hole in `j`.
+                    if (o.n == 1) o.text = K_TEXT + j;
+                },
                 9 => {
                     o.text = K_TEXT + j;
                     o.keys = K_KEYS + i;
@@ -1749,9 +1753,9 @@ fn BoinkWinOf(comptime Out: type, comptime button: []const u8) type {
             @compileError("Rows.roc: no window keys hole");
         };
 
-        const Part = enum { top, bottom, place, gap, row_text, filler, keys, fill_keys, scroll, pin, unpin, edit };
+        const Part = enum { top, bottom, place, gap, row_text, filler, keys, fill_keys, edges, scroll, pin, unpin, edit };
         fn roleOf(comptime r: []const u8) Part {
-            const names = .{ .{ "window top", .top }, .{ "window bottom", .bottom }, .{ "window place", .place }, .{ "window gap", .gap }, .{ "text", .row_text }, .{ "window filler", .filler }, .{ "window keys", .keys }, .{ "window fill", .fill_keys } };
+            const names = .{ .{ "window top", .top }, .{ "window bottom", .bottom }, .{ "window place", .place }, .{ "window gap", .gap }, .{ "text", .row_text }, .{ "window filler", .filler }, .{ "window keys", .keys }, .{ "window fill", .fill_keys }, .{ "window edges", .edges } };
             inline for (names) |nm| if (comptime std.mem.eql(u8, r, nm[0])) return nm[1];
             if (comptime std.mem.startsWith(u8, r, "scroll,")) return .scroll;
             if (comptime std.mem.startsWith(u8, r, "focusin,")) return .pin;
@@ -1782,6 +1786,13 @@ fn BoinkWinOf(comptime Out: type, comptime button: []const u8) type {
                         return if (isGap(env)) ls[0] else ls[1];
                     },
                     .gap => return size(env[env.len - 1] -| SPACER, a.code),
+                    // `Lift.window_edges` (MC4b): the rows just above and below the window.
+                    .edges => {
+                        const p = plan();
+                        const a_: ?[]const u8 = if (p.start > 0) Win.ROWS.items[src(p.start - 1)] else null;
+                        const z_: ?[]const u8 = if (p.end < p.len) Win.ROWS.items[src(p.end)] else null;
+                        return fmt("{s} {s} {s} {s}", .{ if (a_) |x| fmt("{d}", .{x.len}) else "-", if (z_) |x| fmt("{d}", .{x.len}) else "-", a_ orelse "", z_ orelse "" });
+                    },
                     // A filler (a schema with `fill`): its constant size.
                     .filler => return comptime O.literals(a.code)[0],
                     .row_text => {

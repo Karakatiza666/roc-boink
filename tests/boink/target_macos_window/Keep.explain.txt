@@ -2,6 +2,7 @@ Keep.boink:12:23  handler  click, full  writes lo
 Keep.boink:14:3  hole  window top  reads lo win rows
 Keep.boink:14:3  hole  window place  reads nothing
 Keep.boink:14:3  hole  window gap  reads win
+Keep.boink:14:3  hole  window edges  reads lo win rows
 Keep.boink:14:3  hole  window bottom  reads lo win rows
 Keep.boink:14:3  keys  window keys  reads lo win rows
 Keep.boink:14:57  handler  scroll, window  writes win

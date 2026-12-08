@@ -1,0 +1,27 @@
+test "Parity window_cross: a row that crosses the window edge plays nothing; an insert or a removal inside plays"
+ok 1 size 200 300 1
+ok 2 expect-count css "#box .it" 4
+ok 3 expect-animating false
+ok 4 click css "#ins"
+ok 5 expect-count css "#x" 1
+ok 6 expect-count css "#r3" 0
+ok 7 expect-count css "#box .it" 4
+ok 8 expect-css css "#x" "opacity" "0"
+ok 9 advance 500
+ok 10 expect-css css "#x" "opacity" "0.5"
+ok 11 advance 500
+ok 12 expect-animating false
+ok 13 expect-css css "#x" "opacity" "1"
+ok 14 click css "#del"
+ok 15 expect-count css "#r0" 1
+ok 16 expect-count css "#r3" 1
+ok 17 expect-css css "#r3" "opacity" "1"
+ok 18 advance 500
+ok 19 expect-css css "#r0" "opacity" "0.5"
+ok 20 expect-css css "#r3" "opacity" "1"
+ok 21 advance 500
+ok 22 expect-count css "#r0" 0
+ok 23 expect-count css "#box .it" 4
+ok 24 expect-animating false
+ok 25 expect-law
+passed 25 of 25

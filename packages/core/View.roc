@@ -28,7 +28,9 @@ View(s) := [
 	## the old and the new selected item refresh. Kind 1 (`each_with`): the host
 	## does not call the hole; a write that reaches the list (by the labels of the
 	## pair scope around it, else every write) refreshes all items. One variant
-	## for both: each variant costs code in each lift (docs 7.2).
+	## for both: each variant costs code in each lift (docs 7.2). Kind 2 (the rows
+	## of `Lift.each_window`): a plain each; under a window mark the host calls the
+	## hole for the edge keys (`Lift.window_edges`), else never.
 	EachBy(U8, Out.Keys(s), Out.Text(s), View(s)),
 
 	## Flag hole ("" is false) and the part to show when it is true.

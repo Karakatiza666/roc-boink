@@ -619,6 +619,8 @@ mount_marked = |view, ix, model, env, path, st|
 	match view {
 		Each(keys, item) => mount_each(keys, item, ix, NoSel, model, env, path, st)
 		EachBy(1, keys, _, item) => mount_each(keys, item, ix, AllItems, model, env, path, st)
+		# Kind 2 (the rows of a windowed each): a plain each; the edges hole only drives animation.
+		EachBy(2, keys, _, item) => mount_each(keys, item, ix, NoSel, model, env, path, st)
 		EachBy(_, keys, f, item) => {
 			v = Out.str(f, model, env)
 			mount_each(keys, item, ix, HasSel(f, v), model, env, path, { ..st, evals: st.evals + 1 })

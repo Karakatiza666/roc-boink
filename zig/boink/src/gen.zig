@@ -965,7 +965,8 @@ const VNode = union(enum) {
     /// before it (op 7, `n` 1, `a` "=", W5), so the host applies edit reports to it.
     /// `ix`: the labels of its index mark (IX1: `# /rows#`, `# ^`), "" for none; the mark is a
     /// label scope right before the stored mark (or the each).
-    each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode, stored: bool = false, ix: []const u8 = "" },
+    /// `edges`: a windowed each's edges hole (`Lift.window_edges`), under a window mark (MC4b).
+    each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode, stored: bool = false, ix: []const u8 = "", edges: ?u32 = null },
     switch_: struct { hole: u32, branches: []VNode },
     key: struct { hole: u32, kid: *VNode },
     /// `labels`: the paths it reads and writes at its place (W3), split by a space, for a
@@ -1326,6 +1327,8 @@ pub const Gen = struct {
     /// root); `used_scope`: the view has a scope (`boink_scope`).
     view_scope: []const u8 = "/",
     used_scope: bool = false,
+    /// An op row of a windowed each (op 4 with `n` 1) carries its edges hole in `j` (MC4b).
+    op_window: bool = false,
     /// AW5: the tree of an `{:then}` or `{:catch}` part is being written. The platform lowers
     /// a part from its view at the settle, so boink writes the labels into it, as in the
     /// view lowering: the part root has the scope `/@part` (no field write changes it), each
@@ -7895,7 +7898,9 @@ pub const Gen = struct {
         const sw = try g.a.create(VNode);
         sw.* = .{ .switch_ = .{ .hole = at_place, .branches = branches } };
         try g.indexNote(keys, id);
-        try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = sw, .ix = try g.indexMark(id) } });
+        // The edge keys of the window (MC4b): a row that crosses the window edge plays nothing.
+        const edges = try Plan.hole(g, &g.texts, .texts, "window_edges", "window edges", ea, kb, info.keep, list, wexpr, keyfn, ldeps, false);
+        try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = sw, .ix = try g.indexMark(id), .edges = edges } });
         const bottom = try Plan.hole(g, &g.texts, .texts, "window_bottom", "window bottom", ea, kb, info.keep, list, wexpr, keyfn, ldeps, true);
         try out.append(g.a, try g.spacerNode(sp, bottom));
         try g.ex_leaves.append(g.a, .{ .pos = we.span.start, .kind = "window", .what = try g.print("{s}: scroll box <{s}>, spacer <{s}>", .{ we.span.text(g.src), box.tag.text(g.src), sp.tag }), .deps = wbits });
@@ -8220,6 +8225,18 @@ pub const Gen = struct {
     }
 
     fn eachCall(g: *Gen, o: *Buf, e: @FieldType(VNode, "each")) E!void {
+        // A windowed each (MC4b): the window mark, then `EachBy` with the edges hole (kind 2,
+        // or the kind of its `by`, whose watched hole the engine does not call).
+        if (e.edges) |ed| {
+            g.used_scope = true;
+            var kb: Buf = .{};
+            try g.call(&kb, "EachBy", &.{ try g.print("{d}", .{if (e.by) |by| by.kind else 2}), try g.kRef(e.keys), try g.tRef(ed) }, e.kid.*);
+            try kb.s(g.a, ",");
+            try o.s(g.a, "boink_scope(\n\t\"~\",\n");
+            try g.indentedN(o, kb, 1);
+            try o.s(g.a, ")");
+            return;
+        }
         if (e.by) |by|
             try g.call(o, "EachBy", &.{ try g.print("{d}", .{by.kind}), try g.kRef(e.keys), try g.tRef(by.hole) }, e.kid.*)
         else
@@ -8308,8 +8325,13 @@ pub const Gen = struct {
                     try o.f(g.a, "boink_scope(\"{s}\", ", .{e.ix});
                 }
                 if (mark) try o.s(g.a, "boink_scope(\"=\", ");
-                if (e.by) |by| try o.f(g.a, "EachBy({d}, {s}, {s}, ", .{ by.kind, try g.kRef(e.keys), try g.tRef(by.hole) }) else try o.f(g.a, "Each({s}, ", .{try g.kRef(e.keys)});
+                if (e.edges) |ed| {
+                    // A windowed each (MC4b): the window mark and the edges hole.
+                    g.used_scope = true;
+                    try o.f(g.a, "boink_scope(\"~\", EachBy({d}, {s}, {s}, ", .{ if (e.by) |by| by.kind else 2, try g.kRef(e.keys), try g.tRef(ed) });
+                } else if (e.by) |by| try o.f(g.a, "EachBy({d}, {s}, {s}, ", .{ by.kind, try g.kRef(e.keys), try g.tRef(by.hole) }) else try o.f(g.a, "Each({s}, ", .{try g.kRef(e.keys)});
                 try g.flat(o, e.kid.*);
+                if (e.edges != null) try o.s(g.a, ")");
                 try o.s(g.a, if (mark) "))" else ")");
                 if (ix) try o.s(g.a, ")");
             },
@@ -9250,8 +9272,13 @@ pub const Gen = struct {
                 // The index mark (IX1), then the stored mark: label scopes whose labels are `# ...` and `=` (W5).
                 if (ea.ix.len > 0) try out.append(g.a, try g.spec(7, 1, try g.print("\"{s}\"", .{ea.ix}), e, 0, 0));
                 if (ea.stored) try out.append(g.a, try g.spec(7, 1, "\"=\"", e, 0, 0));
+                // A windowed each (MC4b): the window mark, and the edges hole as the each's text.
+                if (ea.edges != null) try out.append(g.a, try g.spec(7, 1, "\"~\"", e, 0, 0));
                 if (ea.by) |by| {
-                    try out.append(g.a, try g.spec(9, by.kind, e, try g.setsLit(&.{ kd, g.texts.items[by.hole].deps }), ea.keys, by.hole));
+                    try out.append(g.a, try g.spec(9, by.kind, e, try g.setsLit(&.{ kd, g.texts.items[by.hole].deps }), ea.keys, ea.edges orelse by.hole));
+                } else if (ea.edges) |ed| {
+                    g.op_window = true;
+                    try out.append(g.a, try g.spec(4, 1, e, try g.setsLit(&.{kd}), ea.keys, ed));
                 } else try out.append(g.a, try g.spec(4, 0, e, try g.setsLit(&.{kd}), ea.keys, 0));
                 try g.specOf(out, ea.kid.*);
             },
@@ -9743,7 +9770,9 @@ pub const Gen = struct {
         }
         if (mainArms(g.keys.items) > 0) {
             const kb = try g.print("boink_kb({s}boink_o.i)", .{sp});
-            try o.ln(a, 2, try g.print("4 => {{ code: 4, n: 0, a: \"\", b: boink_o.b, text: boink_st.text, keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{kb}));
+            // A windowed each (MC4b): `n` 1, its edges hole in `j`.
+            const et = if (g.op_window) try g.print("if (boink_o.n == 1) boink_tb({s}boink_o.j) else boink_st.text", .{sp}) else "boink_st.text";
+            try o.ln(a, 2, try g.print("4 => {{ code: 4, n: 0, a: \"\", b: boink_o.b, text: {s}, keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ et, kb }));
             // BG3: op 9 (an each with `select=` or outer fields) always adds a text arm, so an
             // each without a text arm never gives op 9, and `boink_tb` does not exist then.
             if (mainArms(g.texts.items) > 0) {

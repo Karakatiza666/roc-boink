@@ -190,7 +190,29 @@ When a reconcile of a slot whose item template has `animate` will insert, remove
 - Transitions read nothing, so they add no read set. A spec hole is an ordinary attribute hole with its own set.
 - A revived block calls every hole, whatever the write set.
 - The frame subscription carries the labels of the motion field, so a frame refreshes only its readers (E2 of the signals doc).
-- `each_window`: a row that a window move mounts or unmounts plays no intro, outro or FLIP (MC4, user decision 2026-11-28). A window move is a handler whose acts all have mode bit 16 (`n` 2 on the op, `compile.WINDOW_N`): the scroll and pin handlers of `Lift.each_window` and of boink's `window=`, which write the window only. The engine then sets `WINDOW_MOVE` for that refresh (`runActs`), and `introOf`, `removeIn` and `flipFirst` skip their records. A row that a model write inserts or removes inside the window plays as in any each (an insert can push the last row out of the window: that row plays its outro too. A documented limit of 0.0.1; the fix is row MC4b, after 0.0.1, with the user's constraint that the engine's state for it is O(1), not O(window); `.tmp/design/mc4b.md`, which keeps the last shown model, was rejected). The rows that a model write keeps mounted slide as in any each (FLIP, MC4c): the row of a windowed each is a switch branch inside the item, and the FLIP mark of a branch also sets `ANIM_FLIP` on the template that holds its switch (`addEntry`). Only the FLIP mark goes up: a local intro or outro in a branch plays only when the branch itself mounts or goes. A host that keeps the rows mounted (DVUI culls them, `platforms/dvui/host/cull.zig`) sees no window move. Tests `hostlib/engine/engine_window_test.zig`, `tests/parity/specs/flip_window.scm`.
+- `each_window`: a row that a window move mounts or unmounts plays no intro, outro or FLIP (MC4, user decision 2026-11-28). A window move is a handler whose acts all have mode bit 16 (`n` 2 on the op, `compile.WINDOW_N`): the scroll and pin handlers of `Lift.each_window` and of boink's `window=`, which write the window only. The engine then sets `WINDOW_MOVE` for that refresh (`runActs`), and `introOf`, `removeIn` and `flipFirst` skip their records. A row that a model write inserts or removes inside the window plays as in any each. A row that leaves or comes into the window only through its edge plays nothing (MC4b, the edge-keys rule, below). The rows that a model write keeps mounted slide as in any each (FLIP, MC4c): the row of a windowed each is a switch branch inside the item, and the FLIP mark of a branch also sets `ANIM_FLIP` on the template that holds its switch (`addEntry`). Only the FLIP mark goes up: a local intro or outro in a branch plays only when the branch itself mounts or goes. A host that keeps the rows mounted (DVUI culls them, `platforms/dvui/host/cull.zig`) sees no window move. macOS: the rows of a windowed list are NSTableView rows. FLIP plays no layer there (the cell view keeps its origin in its row view). AppKit animates a move (moveRow); an insert or a removal does not slide the neighbour rows. Tests `hostlib/engine/engine_window_test.zig`, `tests/parity/specs/flip_window.scm`, `tests/parity/specs/window_cross.scm`.
+
+  The edge-keys rule (MC4b). The edge keys are A, the key of the row just above the window, and Z, the key of the row just below it ("none" at an end of the list). The engine keeps A and Z of the last refresh in the slot's `SlotState.key`: two keys for each windowed each, O(1) in the window and in the list, and no copy of the model. They come from Roc: `Lift.window_edges` (`Lift.window_kept_edges` with `keep_if`) is the watched hole of the rows each (`EachBy` kind 2, op EACH with that hole as its `text`) under a window mark (a label scope whose token 0 is `~`, `compile.WINDOW_MARK`). The engine calls it at each reconcile of the rows each, and at its first mount, only while the rows can animate. At a model write, with A and Z the old edge keys and A' and Z' the new ones:
+
+  | Row | Plays |
+  |---|---|
+  | A leaver that is Z' or lies after it in the old list, or that is A' or lies before it | nothing (it goes at once) |
+  | An enterer that is A or lies before it in the new list, or that is Z or lies after it | nothing (it mounts with no intro; revival still applies) |
+  | Any other leaver (a real removal inside the window) | its outro |
+  | Any other enterer (a new row) | its intro |
+  | Any row at a window move | nothing (MC4); the engine keeps A' and Z' |
+
+  The rule is exact for every single insert, removal and window move, and for batches at one place (k inserts or removals at one place, a prepend). Exact membership of an enterer in the old list needs O(list) state (`.tmp/design/mc4bc.md` 2.2). The known differences from the exact rule:
+
+  | # | Case | Edge rule | Exact rule |
+  |---|---|---|---|
+  | T1 | A row moved from the window to a far place (not the new edge row), or removed and added again far away | its outro | nothing |
+  | T2 | A row moved from a far place (not the old edge row) into the window | its intro | nothing |
+  | T3 | A sort or shuffle of a windowed list with animated rows | outros and intros, except at the edges | nothing; kept rows slide |
+  | T4 | One update inserts new rows on the far side of the old edge row and also pulls that edge row in | the new row beyond the edge row: no intro | its intro |
+  | T5 | One update removes the old edge row and pulls further rows in through that edge | the pulled-in row: its intro | nothing |
+  | T6 | One update pushes rows out and removes a row beyond the new edge row | the removed row: no outro | its outro |
+  | T7 | One update pushes a row out and inserts a new row just outside that edge | the pushed-out row: its outro | nothing |
 - Render law (both check hosts): skip leaving nodes, and ignore the four phase attributes and the host's inline animation style.
 
 ## 5. Hosts

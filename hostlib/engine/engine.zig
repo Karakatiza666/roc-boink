@@ -489,6 +489,7 @@ pub fn Engine(comptime H: type) type {
         const SlotState = struct {
             kids: std.ArrayList(u32) = .empty,
             /// The current key of a switch, or the selected key of an each with a selection.
+            /// A windowed each (`Slot.window`): its edge keys as last shown (MC4b, `Edges`).
             key: std.ArrayList(u8) = .empty,
             /// Leaving blocks of the slot (4.2): removed from `kids`, their nodes still in
             /// place (in no order).
@@ -677,7 +678,7 @@ pub fn Engine(comptime H: type) type {
         /// At a refresh, slot `si` of block `i` (template slot `sl`) gets a new part of
         /// template `ct` at its anchor.
         noinline fn mountPart(i: u32, si: u32, sl: *const Slot, ct: u32, key: []const u8) void {
-            appendKid(i, si, mountNew(ct, i, si, .part, key, 0, anchorOf(i, sl)));
+            appendKid(i, si, mountNew(ct, i, si, .part, key, 0, anchorOf(i, sl), false));
         }
 
         fn removeIn(i: u32, si: u32, kid: u32) void {
@@ -733,7 +734,8 @@ pub fn Engine(comptime H: type) type {
         /// edit report): it plays its intro (4.3), or one of the global intros under it. A
         /// mount in a new parent (`mountSlot`) and the first mount play none. With revival
         /// (4.4), a leaving block of the slot with the same template and key comes back instead.
-        fn mountNew(ti: u32, parent: u32, si: u32, kind: Kind, key: []const u8, index: u32, before: u32) u32 {
+        /// `quiet`: a row that came into a window only through its edge plays no intro (MC4b).
+        fn mountNew(ti: u32, parent: u32, si: u32, kind: Kind, key: []const u8, index: u32, before: u32, quiet: bool) u32 {
             if (REVIVE and LEAVING > 0) if (takeGone(parent, si, ti, key)) |id| {
                 blk(id).index = index;
                 // An item goes to its new place; a part's nodes are before the anchor already.
@@ -741,7 +743,8 @@ pub fn Engine(comptime H: type) type {
                 revive(id);
                 return id;
             };
-            return introOf(mountBlock(ti, parent, kind, key, index, before));
+            const id = mountBlock(ti, parent, kind, key, index, before);
+            return if (quiet) id else introOf(id);
         }
 
         /// Block `id`, mounted by a refresh, plays its intro (4.3), or one of the global
@@ -756,6 +759,100 @@ pub fn Engine(comptime H: type) type {
         /// host records the places of the marked items before its anchor (`H.flip`).
         fn flipFirst(i: u32, sl: *const Slot) void {
             if (FLIP and !WINDOW_MOVE and tmpl(sl.child).anim & compile.ANIM_FLIP != 0) H.flip(anchorOf(i, sl));
+        }
+
+        // -------------------------------------------------------------------
+        // Crossing rows of a windowed each (docs/ANIMATION_DESIGN.md 4.7, MC4b). A row that
+        // leaves or comes into the window only through its edge plays nothing. The state is
+        // the edge keys of the last refresh, A (the row just above the window) and Z (the row
+        // just below), in the slot's `key`. A leaver that is the new edge row, or lies beyond
+        // it, plays no outro; an enterer that is the old edge row, or lies beyond it, plays no
+        // intro. Exact for every single insert, removal and window move, and for batches at
+        // one place; the known differences are in 4.7.
+        // -------------------------------------------------------------------
+
+        /// The env entry of a gap or filler place (`Lift.win_spacer`): never an edge row.
+        const GAP_AT: u32 = 1 << 31;
+
+        /// Edge keys as the edges hole gives them: "<len A> <len Z> A Z", "-" for none.
+        const Edges = struct {
+            a: ?[]const u8 = null,
+            z: ?[]const u8 = null,
+            fn parse(s: []const u8) Edges {
+                var e: Edges = .{};
+                const sp1 = std.mem.indexOfScalar(u8, s, ' ') orelse return e;
+                const sp2 = std.mem.indexOfScalarPos(u8, s, sp1 + 1, ' ') orelse return e;
+                var at = sp2 + 1;
+                const la = std.fmt.parseInt(usize, s[0..sp1], 10) catch null;
+                const lz = std.fmt.parseInt(usize, s[sp1 + 1 .. sp2], 10) catch null;
+                if (la) |n| {
+                    if (at + n > s.len) return .{};
+                    e.a = s[at .. at + n];
+                    at += n + 1;
+                }
+                if (lz) |n| {
+                    if (at + n > s.len) return .{};
+                    e.z = s[at .. at + n];
+                }
+                return e;
+            }
+            fn is(k: ?[]const u8, key: []const u8) bool {
+                return if (k) |x| std.mem.eql(u8, x, key) else false;
+            }
+        };
+
+        /// The places that bound the crossers of one refresh (indexes in the list; null: no
+        /// crosser at that edge). A leaver at or after `z_old`, or at or before `a_old`,
+        /// crossed; so did an enterer at or before `a_new`, or at or after `z_new`.
+        const Cross = struct {
+            a_old: ?u32 = null,
+            z_old: ?u32 = null,
+            a_new: ?u32 = null,
+            z_new: ?u32 = null,
+            fn out(c: Cross, at: u32) bool {
+                if (at >= GAP_AT) return false;
+                return (if (c.z_old) |z| at >= z else false) or (if (c.a_old) |a| at <= a else false);
+            }
+            fn in(c: Cross, at: u32) bool {
+                if (at >= GAP_AT) return false;
+                return (if (c.a_new) |a| at <= a else false) or (if (c.z_new) |z| at >= z else false);
+            }
+        };
+
+        /// The rows of windowed each `sl` can play an intro or an outro: the edges matter.
+        fn rowsAnimate(sl: *const Slot) bool {
+            return ANIM and sl.window and (tmpl(sl.child).anim & (ANIM_IN | ANIM_OUT) != 0 or GLOBAL_ANIM & (compile.ANIM_GLOBAL_IN | compile.ANIM_GLOBAL_OUT) != 0);
+        }
+
+        /// Call the edges hole of windowed each `sl` in slot `si` of block `i` and keep the
+        /// edges; gives the old ones' crossers against them (none after a window move).
+        noinline fn crossers(i: u32, si: u32, sl: *const Slot, old: []const u32, plan: keyed.Plan, ks: []const RocStr, new_keys: []const []const u8) Cross {
+            const s = callText(sl.text, site(.keys, sl.keys_deps));
+            defer H.dropStr(s);
+            const st = &blk(i).slots[si];
+            var c: Cross = .{};
+            if (!WINDOW_MOVE) {
+                const o = Edges.parse(st.key.items);
+                const n = Edges.parse(slice(&s));
+                for (old, 0..) |id, j| if (!plan.used[j]) {
+                    const k = blk(id).key.items;
+                    if (Edges.is(n.z, k)) c.z_old = blk(id).index;
+                    if (Edges.is(n.a, k)) c.a_old = blk(id).index;
+                };
+                for (plan.m4n, 0..) |m, k| if (m == keyed.NO_MATCH) {
+                    var at: u32 = @intCast(k);
+                    _ = splitKey(slice(&ks[k]), &at);
+                    if (Edges.is(o.a, new_keys[k])) c.a_new = at;
+                    if (Edges.is(o.z, new_keys[k])) c.z_new = at;
+                };
+            }
+            keepEdges(st, slice(&s));
+            return c;
+        }
+
+        fn keepEdges(st: *SlotState, e: []const u8) void {
+            st.key.clearRetainingCapacity();
+            st.key.appendSlice(gpa, e) catch H.oom();
         }
 
         /// The plan inserts, removes or moves an item.
@@ -1230,6 +1327,12 @@ pub fn Engine(comptime H: type) type {
                         appendKid(i, si, mountBlock(sl.child, i, .item, key, at, anchor));
                     }
                     H.dropKeys(keys);
+                    // A windowed each keeps its first edges (MC4b), after its rows compiled their bits.
+                    if (rowsAnimate(sl)) {
+                        const e = callText(sl.text, site(.keys, sl.keys_deps));
+                        keepEdges(&blk(i).slots[si], slice(&e));
+                        H.dropStr(e);
+                    }
                     _ = watchChanged(i, si, sl);
                 },
                 SLOT_SHOW => {
@@ -1980,10 +2083,14 @@ pub fn Engine(comptime H: type) type {
             } else null;
             defer if (mask) |m| m.decref(H.roc_host);
 
+            // A windowed each: the rows that crossed its edge play nothing (MC4b).
+            const cross: Cross = if (rowsAnimate(sl)) crossers(i, si, sl, old, plan, ks, new_keys) else .{};
             // FLIP: the places before the first insert, removal or move.
             if (FLIP and tmpl(sl.child).anim & compile.ANIM_FLIP != 0 and reorders(plan)) flipFirst(i, sl);
             for (old, 0..) |o, j| {
-                if (!plan.used[j]) removeIn(i, si, o);
+                if (!plan.used[j]) {
+                    if (cross.out(blk(o).index)) removeBlock(o) else removeIn(i, si, o);
+                }
             }
             const kids = gpa.alloc(u32, ks.len) catch H.oom();
             defer gpa.free(kids);
@@ -1998,7 +2105,7 @@ pub fn Engine(comptime H: type) type {
                 var at: u32 = @intCast(k);
                 _ = splitKey(slice(&ks[k]), &at);
                 if (m == keyed.NO_MATCH) {
-                    id = mountNew(ct, i, si, .item, new_keys[k], at, before);
+                    id = mountNew(ct, i, si, .item, new_keys[k], at, before, cross.in(at));
                 } else {
                     id = old[m];
                     // Every each: only gates and an index mark read it (`Block.moved`).
@@ -2341,7 +2448,7 @@ pub fn Engine(comptime H: type) type {
             for (ks, 0..) |*key, n| {
                 var idx: u32 = @intCast(pos + n);
                 const kk = splitKey(slice(key), &idx);
-                ids[n] = mountNew(sl.child, i, si, .item, kk, idx, before);
+                ids[n] = mountNew(sl.child, i, si, .item, kk, idx, before, false);
             }
             // Insert at `pos`: append, then move the items after `pos` up `k` places. Plain
             // loops: `insertSlice` brings `addManyAt`, about 0.5 KB of wasm (W6).

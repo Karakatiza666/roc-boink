@@ -130,6 +130,13 @@ pub const IX_OUTER: u8 = 2;
 /// `Slot.ix_bit` of an index path that reads all.
 pub const IX_ALL: u8 = 0xFF;
 
+/// `Slot.window` (docs/ANIMATION_DESIGN.md 4.7, MC4b): a window mark, a label scope before
+/// the rows each of a windowed list whose token 0 is `~`. Like the index mark, it has no
+/// scope of its own. The each after it is windowed: its `text` gives the edge keys, the
+/// keys of the rows just above and just below the window (`Lift.window_edges`), which the
+/// engine calls only while the rows can animate. No path starts with `~`.
+pub const WINDOW_MARK: u8 = '~';
+
 // Handler modes (docs/BOINK_SIGNALS.md, 4.6). UP: the origin is
 // the scope of the list around the item. QUIET, only with UP (`on_select`, the
 // select mode): the write is the selection and changes no list an `each` shows, so
@@ -580,6 +587,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// watch, when the each is directly under a pair scope (`rows|shared`, its second
         /// side) or its op's `b` states the set (boink: the outer fields the items read); else
         /// all. A write that overlaps them refreshes every item, an item write too (W4, C2).
+        /// `window`: a window mark is before the each (`WINDOW_MARK`); its `text` gives the edge keys.
         /// `ix`: the IX_SELF and IX_OUTER bits of the index mark before the each (0: none);
         /// `ix_bit` the number of the read bit of its index path (with IX_SELF and sets;
         /// IX_ALL for `/` or for paths of more than one bit; `ixDeps` gives the read bits).
@@ -603,6 +611,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             keys_deps: Deps = all_deps,
             stored: bool = false,
             fold: bool = false,
+            window: bool = false,
             ix: u8 = 0,
             ix_bit: u8 = IX_ALL,
             ctx: Ctx = no_ctx,
@@ -768,6 +777,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// each takes (`Slot.ix`, `Slot.ix_bit`) before its items compile.
         ix_next: u8 = 0,
         ix_next_deps: Deps = if (use_sets) 0 else {},
+        /// A window mark before the next each (MC4b), which that each takes.
+        win_next: bool = false,
         /// The frames of the write bases with an id around the current op (JF7), innermost
         /// first, each `1 id 0 scope 0 base`: the text the label context carries.
         uses: []const u8 = "",
@@ -1550,6 +1561,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 if (c.pair_at == i) c.pair_at = p.*;
                 return c.node(b, w, p);
             }
+            // A window mark (MC4b): token 0 is `~`. The each after it takes it.
+            if (o.code == KEYED and o.n <= LABEL_SCOPE and labels.len == 1 and labels[0] == WINDOW_MARK) {
+                c.win_next = true;
+                if (c.pair_at == i) c.pair_at = p.*;
+                return c.node(b, w, p);
+            }
             if (o.code == KEYED) {
                 // Without sets a label scope is only its child: nothing to keep.
                 if (!use_sets and (o.n == LABEL_SCOPE or marked or based or slotted or o.n == LABEL_TABLE)) return c.node(b, w, p);
@@ -1736,6 +1753,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     const stored = (o.code == EACH or o.code == EACH_SEL) and c.stored_at == i;
                     // The index mark before it, read before the items too: an inner each has its own.
                     const ix = c.takeIndex();
+                    const window = c.win_next and (kind == SLOT_EACH or kind == SLOT_EACH_DEPS);
+                    c.win_next = false;
                     const child = if (o.code == SWITCH or o.code == DERIVE) 0 else try c.template(p, placeNs(b));
                     if (use_sets) c.pair = pair;
                     // The sets: an each has its keys first, then its watched hole; a show or switch its hole.
@@ -1760,6 +1779,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .deps = deps,
                         .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and o.n == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else all_deps,
                         .stored = stored,
+                        .window = window,
                         .ix = ix.bits,
                         .ix_bit = ix.bit,
                         // The child of a switch, await or derive compiles on its own: it keeps

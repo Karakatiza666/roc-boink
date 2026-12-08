@@ -276,9 +276,16 @@ Lift :: [].{
 		row_view = with_attrs(lift(item, item_zoom(lens, Bool.False)), [pin, unpin])
 		gap_px = |s, env, d| "${Lift.window_gap(env, d, win.read(s)).to_str()}px"
 		place = |_, env, d| if (Lift.window_is_gap(env, d)) "g" else "r"
-		rows = Each(
-			|s, _, _| Lift.window_keys(lens.read(s), win.read(s), key),
-			Switch(0, place, |k| if (k == "g") spacer(gap_px) else row_view),
+		# The window mark and the edges hole: a row that crosses the window edge plays
+		# nothing (docs/ANIMATION_DESIGN.md 4.7, MC4b).
+		rows = Keyed(
+			window_mark,
+			EachBy(
+				2,
+				|s, _, _| Lift.window_keys(lens.read(s), win.read(s), key),
+				|s, _, _| Lift.window_edges(lens.read(s), win.read(s), key),
+				Switch(0, place, |k| if (k == "g") spacer(gap_px) else row_view),
+			),
 		)
 		top = |s, _, _| "${Lift.window_top(lens.read(s), win.read(s), key).to_str()}px"
 		# Zero-height elements after the top spacer: with them the top spacer
@@ -307,6 +314,18 @@ Lift :: [].{
 	## a gap's entry is above every index (`window_is_gap`).
 	window_keys : List(a), Lift.Window, (a -> Str) -> List(Str)
 	window_keys = |xs, w, key| win_keys(xs, w, key)
+
+	## The edge keys of the window: the keys of the rows just above and just below
+	## the mounted places, as "<len A> <len Z> A Z" ("-" for no row). The engine
+	## calls it under the window mark, only while the rows can animate: a row that
+	## leaves or comes into the window only through its edge plays nothing
+	## (docs/ANIMATION_DESIGN.md 4.7).
+	window_edges : List(a), Lift.Window, (a -> Str) -> Str
+	window_edges = |xs, w, key| {
+		p = win_plan(xs, w, key)
+		at = |i| xs.get(i).map_ok(key)
+		win_edges(if (p.start > 0) at(p.start - 1) else Err(None), at(p.end))
+	}
 
 	## The keys of the zero-height fillers after the top spacer: as many as keep each
 	## mounted row at the sibling place of its index, modulo `stripe`.
@@ -349,6 +368,32 @@ Lift :: [].{
 				"\u(1)${i.to_str()} ${key(item_at(xs, i))}"
 			},
 		)
+	}
+
+	## `window_edges` over the kept items: the kept items just above and just below
+	## the mounted kept places. One pass.
+	window_kept_edges : List(a), (a -> Bool), Lift.Window, (a -> Str) -> Str
+	window_kept_edges = |xs, keep, w, key| {
+		b = win_bounds(w)
+		scan = xs.fold(
+			{ len: 0, above: Err(None), below: Err(None), last: Err(None) },
+			|s, x|
+				if keep(x) {
+					above = if (s.len + 1 == b.lo) Ok(x) else s.above
+					below = if (s.len == b.hi) Ok(x) else s.below
+					{ len: s.len + 1, above, below, last: Ok(x) }
+				} else {
+					s
+				},
+		)
+		# A window past the end starts at the end: the last kept item is above it.
+		above = if (b.lo > scan.len) scan.last else scan.above
+		key_of = |e|
+			match e {
+				Ok(x) => Ok(key(x))
+				Err(_) => Err(None)
+			}
+		win_edges(key_of(above), key_of(scan.below))
 	}
 
 	## `window_fill_keys` over the kept items.
@@ -498,6 +543,22 @@ win_fill_keys = |n| (0.U64..<n).iter().map(|i| i.to_str()).collect()
 # reads an index as a `u32`, so a list has fewer rows than this.
 win_spacer : U64
 win_spacer = 2147483648
+
+# The window mark (`compile.WINDOW_MARK`): a label scope before the rows each of a
+# windowed list. Its each's watched hole gives the edge keys (`win_edges`).
+window_mark : Str
+window_mark = "\u(1)~"
+
+# The edge keys "<len A> <len Z> A Z", "-" for no row (engine.zig `Edges`).
+win_edges : Try(Str, e), Try(Str, f) -> Str
+win_edges = |a, z| {
+	len = |e|
+		match e {
+			Ok(k) => k.count_utf8_bytes().to_str()
+			Err(_) => "-"
+		}
+	"${len(a)} ${len(z)} ${a ?? ""} ${z ?? ""}"
+}
 
 # The indexed keys of the mounted places (`View.item_at`): "\u(1)<env entry> <key>". A
 # row's key is its key, so a row that moves in the list keeps its block. A gap's key
@@ -1068,6 +1129,24 @@ expect {
 		# The end of the list: rows 8 and 9, no bottom spacer.
 		and Lift.window_keys(xs, { ..w, top: 80 }, k) == ["\u(1)8 i", "\u(1)9 j"]
 		and Lift.window_bottom(xs, { ..w, top: 80 }, k) == 0
+}
+
+# The edge keys: the rows just above and below the window; none at the ends of the
+# list. Over the kept items, the kept items at those places.
+expect {
+	xs = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+	k = |x| x
+	w = { top: 30, height: 20, row: 10, overscan: 0, stripe: 1, focus: "", focus_at: 0 }
+	odd = |x| x != "b" and x != "d" and x != "f" and x != "h" and x != "j"
+	Lift.window_edges(xs, w, k) == "1 1 c g"
+		and Lift.window_edges(xs, { ..w, top: 0 }, k) == "- 1  d"
+		and Lift.window_edges(xs, { ..w, top: 80 }, k) == "1 - h "
+		and Lift.window_edges([], w, k) == "- -  "
+		and Lift.window_edges(xs, { ..w, top: 200 }, k) == "1 - j "
+		# Kept a c e g i: places 3 to 5 are g i, above them e.
+		and Lift.window_kept_edges(xs, odd, w, k) == "1 - e "
+		and Lift.window_kept_edges(xs, odd, { ..w, top: 10 }, k) == "1 1 a i"
+		and Lift.window_kept_edges(xs, odd, { ..w, top: 200 }, k) == "1 - i "
 }
 
 # A pinned row above the window is the first place, then a gap of one row; the top

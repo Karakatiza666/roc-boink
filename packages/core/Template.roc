@@ -173,6 +173,9 @@ lower_node = |roots, pf, st, la| {
 			TextOf(f) => op_with(3, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch })
 			El(tag, _, cs) => op(st, 1, cs.len().to_u32_wrap(), tag, "")
 			Each(keys, _) => op_with(4, "", "", { text: st.text, keys: keys_box(keys), act: st.act, branch: st.branch })
+			# Kind 2: a plain each whose watched hole the engine calls only under a window mark
+			# (`Lift.window_edges`, MC4b): op 4 with that hole as its text (op 9 `n` 2 and up are gates).
+			EachBy(2, keys, edges, _) => op_with(4, "", "", { text: text_box(edges), keys: keys_box(keys), act: st.act, branch: st.branch })
 			EachBy(kind, keys, watch, _) => { code: 9, n: kind.to_u32(), a: "", b: "", text: text_box(watch), keys: keys_box(keys), act: st.act, branch: st.branch }
 			Show(f, _) => op_with(5, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch })
 			# `n` 1 (`View.remount`): the branch does not read the key; the host compiles it one time.

@@ -80,10 +80,12 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 			mark = boink_m.mark
 			boink_str(mark)
 		}
+		# Rows.boink:20:3 window edges
+		9 => Lift.window_edges(boink_m.rows, boink_m.win, |row| boink_str(row.id))
 		# Rows.boink:20:3 window bottom
-		9 => Str.concat(Lift.window_bottom(boink_m.rows, boink_m.win, |row| boink_str(row.id)).to_str(), "px")
+		10 => Str.concat(Lift.window_bottom(boink_m.rows, boink_m.win, |row| boink_str(row.id)).to_str(), "px")
 		# Rows.boink:20:3 {#each} {:else}
-		10 => boink_flag(boink_m.rows.is_empty())
+		11 => boink_flag(boink_m.rows.is_empty())
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Rows.boink"
 	}
 
@@ -160,24 +162,27 @@ boink_view =
 					Each(boink_k(0), View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(2))], [])),
 					boink_scope(
 						"# /rows#",
-						EachBy(
-							1,
-							boink_k(1),
-							boink_t(0),
-							Switch(
-								0,
-								boink_t(3),
-								|boink_key|
-									if boink_key == "0" {
-										View.el("p", [Hole(11, "id", boink_t(5)), Static("class", "row"), boink_on("click", 0, 0), boink_on("focusin", 20, 3), boink_on("focusout", 20, 4)], [TextOf(boink_t(6)), View.text(": "), TextOf(boink_t(5)), View.text(" "), TextOf(boink_t(7)), TextOf(boink_t(8)), View.el("button", [Static("class", "drop"), boink_on("click", 0, 1)], [View.text("x")])])
-									} else {
-										View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(4))], [])
-									},
+						boink_scope(
+							"~",
+							EachBy(
+								1,
+								boink_k(1),
+								boink_t(9),
+								Switch(
+									0,
+									boink_t(3),
+									|boink_key|
+										if boink_key == "0" {
+											View.el("p", [Hole(11, "id", boink_t(5)), Static("class", "row"), boink_on("click", 0, 0), boink_on("focusin", 20, 3), boink_on("focusout", 20, 4)], [TextOf(boink_t(6)), View.text(": "), TextOf(boink_t(5)), View.text(" "), TextOf(boink_t(7)), TextOf(boink_t(8)), View.el("button", [Static("class", "drop"), boink_on("click", 0, 1)], [View.text("x")])])
+										} else {
+											View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(4))], [])
+										},
+								),
 							),
 						),
 					),
-					View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(9))], []),
-					Show(boink_t(10), View.el("p", [Static("class", "none")], [View.text("No rows")])),
+					View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(10))], []),
+					Show(boink_t(11), View.el("p", [Static("class", "none")], [View.text("No rows")])),
 				],
 			),
 			View.el("button", [Static("class", "mark"), boink_on("click", 0, 5)], [View.text("mark")]),
@@ -211,13 +216,14 @@ boink_spec_0 = [
 	{ c: 10, n: 0, a: "aria-hidden", b: "true", i: 0, j: 0 },
 	{ c: 14, n: 0, a: "height", b: "0", i: 2, j: 0 },
 	{ c: 7, n: 1, a: "# /rows#", b: "", i: 0, j: 0 },
-	{ c: 9, n: 1, a: "", b: "6 1", i: 1, j: 0 },
+	{ c: 7, n: 1, a: "~", b: "", i: 0, j: 0 },
+	{ c: 9, n: 1, a: "", b: "6 1", i: 1, j: 9 },
 	{ c: 6, n: 0, a: "", b: "0", i: 3, j: 0 },
 	{ c: 1, n: 0, a: "div", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "boink-spacer", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "aria-hidden", b: "true", i: 0, j: 0 },
-	{ c: 14, n: 0, a: "height", b: "6", i: 9, j: 0 },
-	{ c: 5, n: 0, a: "", b: "4", i: 10, j: 0 },
+	{ c: 14, n: 0, a: "height", b: "6", i: 10, j: 0 },
+	{ c: 5, n: 0, a: "", b: "4", i: 11, j: 0 },
 	{ c: 1, n: 1, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "none", i: 0, j: 0 },
 	{ c: 2, n: 0, a: "No rows", b: "", i: 0, j: 0 },
