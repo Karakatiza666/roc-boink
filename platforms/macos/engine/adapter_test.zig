@@ -110,6 +110,11 @@ fn textOf(f: u32) TOp {
 fn on(event: []const u8, mode: u8, f: u32) TOp {
     return .{ .code = compile.ON + mode, .a = .{ .s = event }, .act = f };
 }
+/// A window act (`Lift.each_window`'s scroll, pin and unpin: Roc mode 16, `n` = compile.WINDOW_N):
+/// the engine takes its event as a window move (MC4), so the rows it mounts or unmounts play nothing.
+fn onWin(event: []const u8, mode: u8, f: u32) TOp {
+    return .{ .code = compile.ON + mode, .n = compile.WINDOW_N, .a = .{ .s = event }, .act = f };
+}
 fn each(keys: u32) TOp {
     return .{ .code = compile.EACH, .keys = keys };
 }
@@ -1162,7 +1167,7 @@ const Win = struct {
         on("click", 0, A_EDIT),
         txt("edit"),
         el("list", 4),
-        on("scroll", SHAPE, A_SCROLL),
+        onWin("scroll", SHAPE, A_SCROLL),
         el("list-gap", 0),
         hole(compile.ATTR, "rows", F_TOP),
         each(F_FILL_KEYS),
@@ -1174,7 +1179,7 @@ const Win = struct {
         hole(compile.ATTR, "rows", F_BOTTOM),
     };
     /// The row: `Mac.row([], [View.text_of(...)])` with Lift's pin and unpin handlers.
-    const ROW = [_]TOp{ el("row", 1), on("focusin", SHAPE, A_PIN), on("focusout", SHAPE, A_UNPIN), textOf(F_ROWTEXT) };
+    const ROW = [_]TOp{ el("row", 1), onWin("focusin", SHAPE, A_PIN), onWin("focusout", SHAPE, A_UNPIN), textOf(F_ROWTEXT) };
     const GAP = [_]TOp{ el("list-gap", 0), hole(compile.ATTR, "rows", F_GAP) };
 
     fn plan() Plan {
@@ -2394,8 +2399,8 @@ fn AnimWin(comptime tag: u8) type {
             static("data-boink-in", Anim.SPEC),
             static("data-boink-out", Anim.SPEC),
             static("data-boink-animate", Anim.FLIP_SPEC),
-            on("focusin", Win.SHAPE, Win.A_PIN),
-            on("focusout", Win.SHAPE, Win.A_UNPIN),
+            onWin("focusin", Win.SHAPE, Win.A_PIN),
+            onWin("focusout", Win.SHAPE, Win.A_UNPIN),
             textOf(Win.F_ROWTEXT),
         };
         pub fn branch(f: u32, key: []const u8) []const TOp {
@@ -2405,9 +2410,9 @@ fn AnimWin(comptime tag: u8) type {
     };
 }
 
-// The row of a windowed each is a part of the each's item (a switch branch), not the item
-// template: its own marks are not local to the item, so a scroll that mounts and unmounts
-// rows plays no intro, outro or FLIP (ANIMATION_DESIGN 4.7). The rows go at once (REMOVE).
+// A scroll of a windowed each is a window move (its acts have `n` WINDOW_N, as Lift gives them):
+// the rows that it mounts and unmounts play no intro, outro or FLIP (MC4, ANIMATION_DESIGN 4.7),
+// also with the row's FLIP mark on the item (MC4c). The rows go at once (REMOVE).
 test "T18a: a windowed each emits no animation record, and its rows go with a REMOVE" {
     const T = Harness(AnimWin(1));
     const R = &T.REPLAY;
