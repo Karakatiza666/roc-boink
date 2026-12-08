@@ -2230,8 +2230,8 @@ test "lsp_analyze: slots (JF7): the hover of a slot argument and of a slot's ren
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const page = "<script lang=\"roc\">\nimport Items\nModel : { n : U64, it : Items.Model }\n</script>\n<main><Items state={it}>{#snippet row(item, i)}<b>{item}{n}{i}</b><u>{item.name}</u>{#each item.tags as tg}<s>{tg}</s>{/each}{/snippet}</Items></main>\n{#snippet own(x)}<i>{x}</i>{/snippet}\n";
-    const items = "<script lang=\"roc\" component>\nRow : { id : U64, name : Str, tags : List(Str) }\nModel : { items : List(Row) }\n</script>\n<ul>{#each items as it, k (it.id)}<li>{@render row(it, k + 1)}</li>{/each}{@render children()}</ul>\n";
+    const page = "<script lang=\"roc\">\nimport Items\nModel : { n : U64, it : Items.Binds }\n</script>\n<main><Items bind:items={it.items}>{#snippet row(item, i)}<b>{item}{n}{i}</b><u>{item.name}</u>{#each item.tags as tg}<s>{tg}</s>{/each}{/snippet}</Items></main>\n{#snippet own(x)}<i>{x}</i>{/snippet}\n";
+    const items = "<script lang=\"roc\" component>\nRow : { id : U64, name : Str, tags : List(Str) }\nBinds : { items : List(Row) }\n</script>\n<ul>{#each items as it, k (it.id)}<li>{@render row(it, k + 1)}</li>{/each}{@render children()}</ul>\n";
     const req: Request = .{ .op = "hover", .path = "/x/Page.boink", .text = page, .open = &.{.{ .path = "/x/Items.boink", .text = items }} };
     const Case = struct { at: []const u8, want: []const u8 };
     // An argument that is a path in the component has its type; the names around the use are in scope.
@@ -2293,7 +2293,7 @@ test "lsp_analyze: slots (JF7): the hover of a slot argument and of a slot's ren
     const param = try define(a, testing.io, d);
     try testing.expectEqual(@as(usize, 1), param.len);
     try testing.expectEqualStrings("/x/Page.boink", param[0].path);
-    try testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, "<main><Items state={it}>{#snippet row(item", "item").?)), param[0].range.start.character);
+    try testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, "<main><Items bind:items={it.items}>{#snippet row(item", "(item").? + 1)), param[0].range.start.character);
     // K2: a field of a slot argument is the field of the component's type; completion after
     // the argument gives the fields.
     d.position = pointAfter(page, "<u>{item.na");

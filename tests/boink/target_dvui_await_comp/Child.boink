@@ -8,7 +8,7 @@ import core.Io
 
 Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
-Model : { q : Str, n : U64 }
+Binds : { q : Str, n : U64 }
 
 Props : { label : Str }
 

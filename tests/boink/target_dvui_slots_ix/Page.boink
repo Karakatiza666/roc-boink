@@ -3,11 +3,11 @@
 # the argument (tests/spec/specs/slots_ix.scm).
 import Ix
 
-Model : { ix : Ix.Model }
+Model : { ix : Ix.Binds }
 </script>
 
 <window title="slots_ix">
 	<column gap="4">
-		<Ix state={ix}>{#snippet list(xs)}{#each xs as x, m (x)}<label class="xm">{m}</label>{/each}{/snippet}</Ix>
+		<Ix bind:xs={ix.xs}>{#snippet list(xs)}{#each xs as x, m (x)}<label class="xm">{m}</label>{/each}{/snippet}</Ix>
 	</column>
 </window>

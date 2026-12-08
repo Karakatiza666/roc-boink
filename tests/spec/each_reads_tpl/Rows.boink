@@ -3,7 +3,7 @@
 # the use computes from the list of its state. In a component, such an each watches all.
 Todo : { id : U64, title : Str, done : Bool }
 
-Model : { rows : List(Todo), filter : Str }
+Binds : { rows : List(Todo), filter : Str }
 
 Props : { label : U64 }
 </script>

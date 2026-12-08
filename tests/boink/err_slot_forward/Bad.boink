@@ -4,7 +4,7 @@ Model : { m : { c : { open : Bool } }, n : I64 }
 
 <!-- JF7: Mid forwards `children` into a slot of Card that takes one root. -->
 <main>
-	<Mid state={m}>
+	<Mid bind:c={m.c}>
 		<p>{n}</p>
 		<button onclick={|_| n = n + 1}>+</button>
 	</Mid>

@@ -1,6 +1,6 @@
-Card.boink: a component: its holes read the paths of its state under the write base of each use (AW14b), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its state under the same base (AW14).
-Card.boink:8:1  function  double  m reads count
-Card.boink:11:1  function  title  m reads note; s reads all (`title` uses `s` whole at Card.boink:11:19)
-Card.boink:15:6  hole  text  reads count
-Card.boink:16:6  hole  text  reads all (in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place)
-Card.boink:17:23  handler  click, no list  writes count
+Card.boink: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
+Card.boink:10:1  function  double  m reads count
+Card.boink:13:1  function  title  m reads note; s reads all (`title` uses `s` whole at Card.boink:13:19)
+Card.boink:17:6  hole  text  reads c.count
+Card.boink:18:6  hole  text  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+Card.boink:19:23  handler  click, no list  writes c.count

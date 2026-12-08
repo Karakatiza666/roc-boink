@@ -751,7 +751,7 @@ The dvui and macos schemas have one refuse row `group` for any element. Its text
 | dvui | `<radio_group bind:selected={p}>`, `<select bind:selected={p}>`, `<checkbox bind:checked={p}>` |
 | macos | `<segmented bind:value={p}>`, `<dropdown bind:value={p}>`, `<checkbox bind:checked={p}>` |
 
-Components. The table describes primitives: a hole kind and a host event. A component binds by its place (`state={path}`, a `Scope` with `get` and `over`), so it declares no rows. `bind:group` inside a component works as in a root template: the path is a field of its `Model`, and `value={label}` can read a prop. Its handler is pure. `bind:group` on a component tag is the error `COMPONENT`. A component that wraps a group takes `state={choice}` and puts `bind:group={choice}` on its own radios.
+Components. The table describes primitives: a hole kind and a host event. A component binds by its place (`bind:name={path}`, a `Scope` with `get`, `over` and `modes`), so it declares no rows: a component's bind table is its `Binds` record. `bind:group` inside a component works as in a root template: the path is a bindable prop of its `Binds`, and `value={label}` can read a prop. Its handler is pure. `bind:group` on a component tag is the error `COMPONENT`. A component that wraps a group takes `bind:choice={choice}` and puts `bind:group={choice}` on its own radios.
 
 The language server gives one `bind:group` completion item and no item for a refuse row. Goldens: `tests/boink/bind_group/` (its `app.roc` passes `roc check`), `err_bind_group_*`, `err_target_bind_group`, `check_map`.
 
@@ -1416,7 +1416,7 @@ The dvui entry is read since step LW5 (mode `host`). gen reads `mode`, `parents`
 |---|---|---|---|
 | `On(Str, U8, h)` mode | bit 32 | bit 64 | gen.zig `hrefEvent` |
 | Op `n` of codes 20 to 27 | bit 4 | bit 8 | gen.zig `handlerSpec`; `Template.lower_attr` (mode / 8) |
-| Component | the use's `scope.modes` masks the write modes only: a handler with a modifier gets `U8.bitwise_or(U8.bitwise_and(MODE, boink_sc.modes), FLAGS)` in place of `boink_on(...)` | same | gen.zig `hrefEvent` |
+| Component | the `modes` of the binds a handler writes mask the write modes only: a handler with a modifier gets `U8.bitwise_or(U8.bitwise_and(MODE, boink_props.x.modes), FLAGS)` in place of `boink_on(...)` | same | gen.zig `hrefEvent` |
 
 A handler with no modifier gives the same Roc as before. Bit 128 of the mode (`n` 16) stays free.
 

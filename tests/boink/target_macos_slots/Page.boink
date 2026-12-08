@@ -6,14 +6,14 @@ import Card
 import Mid
 import Items
 
-Model : { a : Card.Model, b : Card.Model, m : Mid.Model, it : Items.Model, n : U64, name : Str }
+Model : { a : Card.Binds, b : Card.Binds, m : Mid.Binds, it : Items.Binds, n : U64, name : Str }
 </script>
 
 <vstack spacing={4}>
 	<button onclick={|_| n = n + 1}>inc</button>
 	<button onclick={|_| name = "${name}!"}>name</button>
 	<text>n:{n}</text>
-	<Card state={a} title="A">
+	<Card bind:open={a.open} title="A">
 		{#snippet header()}<text>h:{name}</text>{/snippet}
 		<vstack>
 			<button onclick={|_| n = n + 1}>k</button>
@@ -21,9 +21,9 @@ Model : { a : Card.Model, b : Card.Model, m : Mid.Model, it : Items.Model, n : U
 		</vstack>
 		{#snippet extra()}<text>x:{name}</text><text>a:{Str.inspect(model).count_utf8_bytes()}</text>{/snippet}
 	</Card>
-	<Card state={b} title="B" />
-	<Mid state={m} title={name}><text>z:{name}</text></Mid>
-	<Items state={it}>
+	<Card bind:open={b.open} title="B" />
+	<Mid bind:mv={m.mv} bind:c={m.c} title={name}><text>z:{name}</text></Mid>
+	<Items bind:items={it.items}>
 		{#snippet row(item)}<text>{item.name}</text>{#each item.tags as t (t)}<text>{t}{n}</text>{/each}<button onclick={|_| n = n + 10}>up</button>{/snippet}
 	</Items>
 </vstack>

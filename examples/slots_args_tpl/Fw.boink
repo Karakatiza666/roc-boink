@@ -5,7 +5,7 @@
 # A second each over the same list shows its items (C7).
 # `bump` writes `c`, another path of Fw: it does not call the index holes.
 import Items
-Model : { l : Items.Model, c : U64 }
+Binds : { l : Items.Binds, c : U64 }
 </script>
 
-<Items state={l}>{#snippet row(item)}<em class="fw">{item.name}</em>{#each item.tags as t, i (t)}<sub class="fi">{i}</sub>{/each}{#each item.tags as t (t)}<q class="ft">{t}</q>{/each}<button class="bump" onclick={|_| c = c + 1}>{c}</button>{@render children()}{/snippet}</Items>
+<Items bind:items={l.items}>{#snippet row(item)}<em class="fw">{item.name}</em>{#each item.tags as t, i (t)}<sub class="fi">{i}</sub>{/each}{#each item.tags as t (t)}<q class="ft">{t}</q>{/each}<button class="bump" onclick={|_| c = c + 1}>{c}</button>{@render children()}{/snippet}</Items>

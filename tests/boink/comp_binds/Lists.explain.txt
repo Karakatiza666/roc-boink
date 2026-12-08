@@ -1,0 +1,10 @@
+Lists.boink: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
+Lists.boink:9:1  scope  <Rows>  labels all (in a component; its place gives its labels where it is used)
+Lists.boink:9:60  hole  text  reads list
+Lists.boink:9:89  hole  text  reads list
+Lists.boink:9:97  hole  {#each} outer reads: list  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+Lists.boink:9:97  keys  {#each r.tags as t, j (t)}  reads all (in a component: the keys read the label scope of the use's place) (its items read its index, /r@0.tags#: the index mark refreshes them when the items shift)
+Lists.boink:9:137  hole  text  reads list
+Lists.boink:9:140  hole  text  reads /r@0.tags#
+Lists.boink:9:170  hole  text  reads hits
+Lists.boink:9:212  handler  click, no list  writes hits

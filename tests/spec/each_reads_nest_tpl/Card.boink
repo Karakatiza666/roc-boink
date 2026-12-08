@@ -3,7 +3,7 @@
 # outer item, in an inner item.
 Tag : { tid : U64, name : Str }
 
-Model : { id : U64, title : Str, done : Bool, tags : List(Tag) }
+Binds : { id : U64, title : Str, done : Bool, tags : List(Tag) }
 
 Props : { label : U64 }
 </script>

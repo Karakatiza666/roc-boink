@@ -1,7 +1,7 @@
 <script lang="roc" component>
 # A component for GenNames.boink (GN1): `scope` and `props` are the user's names here, as an
 # item, a lambda parameter and a `{@const}`.
-Model : { log : Str, tags : List(Str) }
+Binds : { log : Str, tags : List(Str) }
 </script>
 
 <div class="kidroot">

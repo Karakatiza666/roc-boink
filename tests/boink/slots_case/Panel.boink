@@ -1,7 +1,7 @@
 <script lang="roc" component>
 # Dynamic slots in a `{:case}` (JF7 C4): `head` takes the payload; `row` is in an each in
 # the case and takes the item and the payload.
-Model : { st : [Shut, Open(Str)], rows : List({ id : U64, v : Str }) }
+Binds : { st : [Shut, Open(Str)], rows : List({ id : U64, v : Str }) }
 </script>
 
 <section class="panel">

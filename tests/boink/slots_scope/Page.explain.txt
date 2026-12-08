@@ -1,7 +1,7 @@
 Page.boink:11:35  handler  click, no list  writes n
 Page.boink:12:2  hole  {#each} outer fields: n  reads n
 Page.boink:12:2  keys  {#each groups as g (g.id)}  reads groups
-Page.boink:14:18  scope  <Items>  labels groups groups.it
-Page.boink:14:73  hole  text  reads groups.tag
-Page.boink:14:79  hole  text  reads groups.it
-Page.boink:14:90  hole  text  reads n
+Page.boink:14:18  scope  <Items>  labels groups groups.it.items
+Page.boink:14:84  hole  text  reads groups.tag
+Page.boink:14:90  hole  text  reads groups.it.items
+Page.boink:14:101  hole  text  reads n

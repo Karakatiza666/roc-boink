@@ -17,7 +17,7 @@
  *   {#await t key={k}} {:then v} {:catch e} {/await}   {#await t then v} {/await}
  *   {@const x = e}   {@render name(x)}   {@render Mod.view at path}   {@html e}
  *   {#render name(x)} fallback {/render}    a slot with a fallback
- *   <Counter state={total} label="Total" />   a component
+ *   <Counter bind:count={total} label="Total" />   a component
  *   <boink:port name="ping" on={|e| ...} />     a subscription
  *
  * Tags and block tags are flat siblings, not a tree: an element or a block

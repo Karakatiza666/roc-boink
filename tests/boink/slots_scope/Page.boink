@@ -4,13 +4,13 @@
 # `boink explain` checks that the scope rules of the language server say the same.
 import Items
 
-Model : { n : U64, groups : List({ id : U64, tag : Str, it : Items.Model }) }
+Model : { n : U64, groups : List({ id : U64, tag : Str, it : Items.Binds }) }
 </script>
 
 <main>
 	<button class="inc" onclick={|_| n = n + 1}>+</button>
 	{#each groups as g (g.id)}
 		{@const mark = "${g.tag}:"}
-		<div class="g"><Items state={g.it}>{#snippet row(item)}<b class="nm">{mark}{item.name}{n}</b>{/snippet}</Items></div>
+		<div class="g"><Items bind:items={g.it.items}>{#snippet row(item)}<b class="nm">{mark}{item.name}{n}</b>{/snippet}</Items></div>
 	{/each}
 </main>

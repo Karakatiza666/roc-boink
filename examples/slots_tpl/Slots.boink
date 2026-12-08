@@ -2,7 +2,7 @@
 import core.Ctx
 import Card
 
-Model : { c1 : Card.Model, c2 : Card.Model, n : U64, other : U64, rows : List({ id : U64, label : Str }) }
+Model : { c1 : Card.Binds, c2 : Card.Binds, n : U64, other : U64, rows : List({ id : U64, label : Str }) }
 </script>
 
 <script module lang="roc">
@@ -12,11 +12,11 @@ init! = |_flags, _ctx| { c1: { open: Bool.True }, c2: { open: Bool.True }, n: 0,
 
 <main>
 	<button id="other" onclick={|_| other = other + 1}>{other}</button>
-	<Card state={c1} title="one">
+	<Card bind:open={c1.open} title="one">
 		<p class="n">{n}</p>
 		<button class="inc" onclick={|_| n = n + 1}>+</button>
 		<ul class="rows">{#each rows as row (row.id)}<li><button class="row" onclick={|_| row.label = "${row.label}!"}>{row.label}</button></li>{/each}</ul>
 		{#snippet footer()}<b class="foot">{n}</b>{/snippet}
 	</Card>
-	<Card state={c2} title="two" />
+	<Card bind:open={c2.open} title="two" />
 </main>

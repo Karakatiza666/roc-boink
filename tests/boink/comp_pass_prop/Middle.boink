@@ -4,13 +4,13 @@
 # (`_boink_sc, _boink_props`); its op function reads neither (`_boink_sc, _boink_props`).
 import Inner
 
-Model : { a : Inner.Model, b : Inner.Model, c : Inner.Model, name : Str }
+Binds : { a : Inner.Binds, b : Inner.Binds, c : Inner.Binds, name : Str }
 
 Props : { label : Str }
 </script>
 
 <div class="middle">
-	<Inner state={a} label={label} />
-	<Inner state={b} label={name} />
-	<Inner state={c} label="const" />
+	<Inner bind:n={a.n} label={label} />
+	<Inner bind:n={b.n} label={name} />
+	<Inner bind:n={c.n} label="const" />
 </div>

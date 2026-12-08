@@ -123,20 +123,20 @@ Roc rules that shape the split:
 
 ```roc
 ## How a part reads and writes its place in the root model. A generated
-## component takes one for each bindable prop.
+## component takes one for each bindable prop, in its props record.
 Scope(s, a) : {
 	get : s, List(U64), U64 -> a,
 	over : s, List(U64), U64, (a -> a) -> s,
-	step : U64,
+	modes : U8,
 }
 ```
 
-It is the `Zoom` of signals doc 4.3 without `take!`, `put`, `list`, `drop` and `select`. `Scope.of_lens(lens)` makes one from a `Lens`. L4 makes one for each `{#each}` item and each bindable prop.
+It is the `Zoom` of signals doc 4.3 without `take!`, `put`, `list`, `drop` and `select`. It is a structural record, not a module: there is no `Scope` constructor. L4 writes one for each `{#each}` item and each bindable prop (`<Child bind:x={p}>`). The env step of a use is a separate parameter of the component (`Child.view(step, props)`), because it is the same for all the binds of one use.
 
 | Embed | How |
 |---|---|
 | Plain Roc view `Html(a)` in a template | `{@render Foo.view at path}`: the generator emits `Html.focus(lens_of(path), Foo.view)`. One `lift` instance for that part type |
-| Template component in plain Roc | `TodoItem.view(Scope.of_lens(todos_lens), ...)`. The component is generic in `s`: one instance for each root type |
+| Template component in plain Roc | `TodoItem.view(0, { todos: { get, over, modes }, ... })`: a `Scope` record for each bindable prop. The component is generic in `s`: one instance for each root type |
 | Template component in a template | Direct call with the generated scope |
 
 ## 5. Code size: the "Svelte 5 runtime" question
@@ -304,7 +304,7 @@ visible = |f, t| f == "all" or (f == "active") == !t.done
 | `{:else}` in `each` | `Show` of the empty case after the `Each` | |
 | `{#key e as k}...{/key}` | `Switch(e, \|k\| ...)`; `k` is a constant in the branch, so items can read it | `as k` is an extension |
 | `{#snippet row(p)}...{/snippet}`, `{@render row(path)}` | A Roc function `Scope(s, a) -> View(s)` | One instance for each root type |
-| `<Child prop={path} label="x" />` | `Child.view(scope_of(path), "x")` | Bindable props are paths; other props are values |
+| `<Child bind:x={path} label="x" />` | `Child.view(step, { x: scope_of(path), label: ... })` | Bindable props are paths (`Binds`); other props are values (`Props`) |
 | `{@render Foo.view at path}` | `Html.focus(lens_of(path), Foo.view)` | Embeds plain Roc (4.3) |
 | `<boink:window onkeydown={\|_\| ...} />`, `<boink:every ms={1000} ontick={\|_\| ...} />`, `<boink:port name="x" ...>` | `Sub(...)` | As `<svelte:window>` |
 | `{@const x = e}` | A `let` in each hole after it in the block | |
@@ -399,7 +399,7 @@ Rejected for version 1:
 | Case | Works by |
 |---|---|
 | App root in a template, some parts in plain Roc | `{@render Foo.view at path}` (one `lift` instance) |
-| App root in plain Roc, a template component in it | `Child.view(Scope.of_lens(lens), ...)` |
+| App root in plain Roc, a template component in it | `Child.view(0, { x: { get, over, modes }, ... })` |
 | A template and a plain view of the same part type | Same `View(s)` type, same host |
 | Tests | `TestHost` takes a `View(s)`; generated and plain views use the same expects |
 | Static render, hydration | Same: the meaning is on `View(s)` |

@@ -1,3 +1,3 @@
-Page.boink:11:3  scope  <Ix>  labels ix
-Page.boink:11:37  keys  {#each xs as x, m (x)}  reads ix (its items read its index, xs@0#: the index mark refreshes them when the items shift)
-Page.boink:11:78  hole  text  reads xs@0#
+Page.boink:11:3  scope  <Ix>  labels ix.xs
+Page.boink:11:42  keys  {#each xs as x, m (x)}  reads ix.xs (its items read its index, xs@0#: the index mark refreshes them when the items shift)
+Page.boink:11:83  hole  text  reads xs@0#

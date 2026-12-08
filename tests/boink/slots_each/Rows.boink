@@ -1,7 +1,7 @@
 <script lang="roc" component>
 # A slot in the component's `{#each}` (JF7 C4): the each watches all, so a write of the
 # parent's state refreshes the content in every item.
-Model : { items : List(Str) }
+Binds : { items : List(Str) }
 </script>
 
 <ul class="rows">{#each items as it (it)}<li class="r">{it}:{@render children()}</li>{/each}</ul>

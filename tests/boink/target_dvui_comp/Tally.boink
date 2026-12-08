@@ -8,7 +8,7 @@
 # reads the use's scope. A node that holds a prop hole gets no narrowed scope (the nesting
 # rule): the `{#if}` (a prop hole in its branch) and the `ab` label (a state attribute and
 # a prop text).
-Model : { n : U64, k : U64 }
+Binds : { n : U64, k : U64 }
 
 Props : { label : Str }
 </script>

@@ -1,0 +1,8 @@
+<script lang="roc" component>
+# The component of Bad.boink: two binds and one value prop.
+Binds : { count : I64, step : I64 }
+
+Props : { label : Str }
+</script>
+
+<b>{label}: {count} {step}</b>

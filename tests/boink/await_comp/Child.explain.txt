@@ -1,7 +1,7 @@
-Child.boink: a component: its holes read the paths of its state under the write base of each use (AW14b), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its state under the same base (AW14).
+Child.boink: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
 Child.boink:19:36  handler  click, no list  writes n
 Child.boink:19:57  hole  text  reads n
-Child.boink:20:10  hole  {#await} key (the model names the task reads)  reads all (in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place)
+Child.boink:20:10  hole  {#await} key (the model names the task reads)  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
 Child.boink:21:25  hole  text  reads q
 Child.boink:22:2  scope  {:then} part  reads nothing (its root is in the scope of its `{#await}`: a hole that reads only part values is in `/@part`)
 Child.boink:24:20  hole  text  reads nothing
@@ -11,7 +11,7 @@ Child.boink:29:4  keys  {#each tags as t (t)}  reads all (in a component: the ke
 Child.boink:29:54  handler  click, item, drop self  writes tags
 Child.boink:29:64  hole  text  reads tags
 Child.boink:31:4  scope  {:then} part  reads nothing (its root is in the scope of its `{#await}`: a hole that reads only part values is in `/@part`)
-Child.boink:31:12  hole  {#await} key (the model names the task reads)  reads all (in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place)
+Child.boink:31:12  hole  {#await} key (the model names the task reads)  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
 Child.boink:31:53  hole  text  reads nothing
 Child.boink:33:2  scope  {:catch} part  reads nothing (its root is in the scope of its `{#await}`: a hole that reads only part values is in `/@part`)
 Child.boink:34:19  hole  text  reads nothing

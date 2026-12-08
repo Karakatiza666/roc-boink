@@ -1,0 +1,4 @@
+Page.boink:9:2  scope  <Pair>  labels top memo
+Page.boink:10:2  keys  {#each items as it (it.id)}  reads items
+Page.boink:10:29  scope  <Pair>  labels items items.n items.note
+Page.boink:11:2  scope  <Lists>  labels list hits

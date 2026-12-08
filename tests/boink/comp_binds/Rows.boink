@@ -1,0 +1,7 @@
+<script lang="roc" component>
+# Slot content that reads a named bind (CB1 on JF7): `row` takes an item of the bind
+# `rows`, and the parent's content reads its own field and the item index.
+Binds : { rows : List({ id : U64, name : Str, tags : List(Str) }) }
+</script>
+
+<ul class="rows">{#each rows as r, i (r.id)}<li class="row">{@render row(r, i)}</li>{/each}</ul>

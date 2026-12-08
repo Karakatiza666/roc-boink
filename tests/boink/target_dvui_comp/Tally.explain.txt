@@ -1,13 +1,13 @@
-Tally.boink: a component: its holes read the paths of its state under the write base of each use (AW14b), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its state under the same base (AW14).
-Tally.boink:17:22  hole  text  reads all (in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place)
+Tally.boink: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
+Tally.boink:17:22  hole  text  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
 Tally.boink:18:20  hole  text  reads n
 Tally.boink:19:20  hole  text  reads k
 Tally.boink:20:29  hole  opacity  reads n
-Tally.boink:20:52  hole  text  reads all (in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place)
+Tally.boink:20:52  hole  text  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
 Tally.boink:21:35  handler  click, no list  writes n
 Tally.boink:23:36  handler  click, no list  writes n k
 Tally.boink:23:36  write  n = n + 10.U64  writes n
 Tally.boink:23:52  write  k = k + 1.U64  writes k
 Tally.boink:25:7  hole  {#if}  reads n
 Tally.boink:27:36  handler  click, no list  writes k
-Tally.boink:28:23  hole  text  reads all (in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place)
+Tally.boink:28:23  hole  text  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)

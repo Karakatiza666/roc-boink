@@ -1,7 +1,7 @@
 [
-  {"file": "Card.boink", "line": 8, "col": 1, "kind": "function", "what": "double", "params": [{"name": "m", "reads": ["count"]}], "len": 6},
-  {"file": "Card.boink", "line": 11, "col": 1, "kind": "function", "what": "title", "params": [{"name": "m", "reads": ["note"]}, {"name": "s", "reads": null, "why": "`title` uses `s` whole at Card.boink:11:19"}], "len": 5},
-  {"file": "Card.boink", "line": 15, "col": 6, "kind": "hole", "what": "text", "reads": ["count"]},
-  {"file": "Card.boink", "line": 16, "col": 6, "kind": "hole", "what": "text", "reads": null, "why": "in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place"},
-  {"file": "Card.boink", "line": 17, "col": 23, "kind": "handler", "what": "click, no list", "writes": ["count"]}
+  {"file": "Card.boink", "line": 10, "col": 1, "kind": "function", "what": "double", "params": [{"name": "m", "reads": ["count"]}], "len": 6},
+  {"file": "Card.boink", "line": 13, "col": 1, "kind": "function", "what": "title", "params": [{"name": "m", "reads": ["note"]}, {"name": "s", "reads": null, "why": "`title` uses `s` whole at Card.boink:13:19"}], "len": 5},
+  {"file": "Card.boink", "line": 17, "col": 6, "kind": "hole", "what": "text", "reads": ["c.count"]},
+  {"file": "Card.boink", "line": 18, "col": 6, "kind": "hole", "what": "text", "reads": null, "why": "in a component: it reads a prop or an index; it reads the label scope of the use's place"},
+  {"file": "Card.boink", "line": 19, "col": 23, "kind": "handler", "what": "click, no list", "writes": ["c.count"]}
 ]

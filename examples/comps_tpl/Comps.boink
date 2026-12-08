@@ -2,9 +2,9 @@
 import core.Ctx
 import Look
 
-Row : { id : U64, c : Look.Model }
+Row : { id : U64, c : Look.Binds }
 
-Model : { a : Look.Model, title : Str, rows : List(Row) }
+Model : { a : Look.Binds, title : Str, rows : List(Row) }
 </script>
 
 <script module lang="roc">
@@ -21,12 +21,12 @@ init! = |_flags, _ctx| {
 	<button id="edit-a" onclick={|_| a.q = "${a.q}x"}>edit a</button>
 	<button id="bump-a" onclick={|_| a.n = a.n + 1}>bump a</button>
 	<!-- Use 1: the root field `a`, a constant prop. -->
-	<div id="use1"><Look state={a} label="one" /></div>
+	<div id="use1"><Look bind:q={a.q} bind:n={a.n} bind:tags={a.tags} label="one" /></div>
 	<ul id="rows">
 		{#each rows as r (r.id)}
 			<!-- Use 2: in each item; its prop reads `title`, outside its place. Row 2 is at index 1
 			     in the env, so a start that binds another env binds row 1. -->
-			<li id="row-{r.id}"><Look state={r.c} label={title} /> <button id="drop-{r.id}" onclick={|_| drop(r)}>drop</button></li>
+			<li id="row-{r.id}"><Look bind:q={r.c.q} bind:n={r.c.n} bind:tags={r.c.tags} label={title} /> <button id="drop-{r.id}" onclick={|_| drop(r)}>drop</button></li>
 		{/each}
 	</ul>
 </main>

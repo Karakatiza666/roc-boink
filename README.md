@@ -342,6 +342,34 @@ A match block shows one case for each tag of a tag union. In a `.boink` template
 
 The targets: html (web and Blitz), DVUI and macOS. Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 4.
 
+### Components: bindable props
+
+A component is a `.boink` file with `<script lang="roc" component>`. It declares its bindable props in `Binds` and its value props in `Props`:
+
+```
+<script lang="roc" component>
+Binds : { count : I64, step : I64 }
+Props : { label : Str }
+</script>
+
+<b>{label}: {count}</b><button onclick={|_| count = count + step}>+</button>
+```
+
+A use binds each bindable prop to a path of its own state with `bind:name={path}`, and gives each value prop a value:
+
+```
+<Counter bind:count={total.count} bind:step={total.step} label="Total" />
+{#each items as item (item.id)}<Counter bind:count={item.n} bind:step={step} label={item.name} />{/each}
+```
+
+| Part | Rule |
+|---|---|
+| A bind | A path: a field of the model or of an item, with fields after it. The component reads and writes it by its name. Each bind can come from a different place |
+| A record bind | A component that works on a record as a whole takes one bind of the record type (`Binds : { c : Counted }`, `<Card bind:c={a} />`) |
+| Types | A parent that stores the bound fields together can use the type `Counter.Binds` for them |
+| Writes | A write in the component calls only the holes that read the path of that bind, also in a component in a component and in slot content |
+| Errors (`COMPONENT PROP`) | A `bind:` that is not in `Binds`, a value prop given with `bind:`, a bindable prop given as a value, and a bindable prop that the use does not bind. A bind of the wrong type is roc's type error, at the tag of the use |
+
 ### Component children: slots
 
 A use of a component can give it content. The component shows the content in its slots. In the component, `{@render name()}` is the slot `name`, and `{#render name()}...{/render}` is a slot with a fallback. At the use, the markup between the tags is the slot `children`, and a `{#snippet name()}` between the tags is the slot `name`.
@@ -358,7 +386,7 @@ A use of a component can give it content. The component shows the content in its
 A use of it:
 
 ```
-<Card state={card} title="Tasks">
+<Card bind:open={card.open} title="Tasks">
 	{#snippet header()}<i>{name}</i>{/snippet}
 	<div><button onclick={|_| n = n + 1}>+</button> {n}</div>
 </Card>
@@ -371,7 +399,7 @@ A slot can take arguments. The component gives them in the render, and the snipp
 <ul>{#each items as it (it.id)}<li>{@render row(it)}</li>{/each}</ul>
 
 <!-- a use -->
-<Items state={list}>
+<Items bind:items={list}>
 	{#snippet row(item)}<b>{item.name}</b> {n}{/snippet}
 </Items>
 ```

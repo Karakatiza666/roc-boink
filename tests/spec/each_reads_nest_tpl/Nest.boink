@@ -79,7 +79,7 @@ init! = |_flags, _ctx| {
 	<button id="n3" onclick={|_| oned.rows = []}>o</button>
 	<ol id="nc">
 		{#each nc as t (t.id)}
-			<li>{#each t.tags as tag (tag.tid)}<b><Card state={t} label={1.U64} /><button class="c2" onclick={|_| t.title = "q"}>2</button></b>{/each}</li>
+			<li>{#each t.tags as tag (tag.tid)}<b><Card bind:id={t.id} bind:title={t.title} bind:done={t.done} bind:tags={t.tags} label={1.U64} /><button class="c2" onclick={|_| t.title = "q"}>2</button></b>{/each}</li>
 		{/each}
 	</ol>
 	<ol id="ot">

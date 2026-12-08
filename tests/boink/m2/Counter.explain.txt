@@ -1,6 +1,6 @@
-Counter.boink: a component: its holes read the paths of its state under the write base of each use (AW14b), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its state under the same base (AW14).
+Counter.boink: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
 Counter.boink:10:35  handler  click, no list  writes count
-Counter.boink:11:6  hole  text  reads all (in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place)
+Counter.boink:11:6  hole  text  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
 Counter.boink:11:15  hole  text  reads count
 Counter.boink:12:35  handler  click, no list  writes count
 Counter.boink:13:16  hole  value  reads step

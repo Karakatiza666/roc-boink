@@ -1,7 +1,7 @@
 <script lang="roc" component>
 # JF4: a component's handlers with `|prevent` and `|stop`. `n` counts its clicks, `changes`
 # the changes of its checkbox (a `change` is the default action of a click on it).
-Model : { n : I64, changes : I64, on : Bool }
+Binds : { n : I64, changes : I64, on : Bool }
 </script>
 
 <span>

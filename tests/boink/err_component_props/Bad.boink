@@ -3,5 +3,5 @@ Model : { tally : { count : I64, step : I64 }, name : Str }
 </script>
 
 <main>
-	<Tally state={tally} label={name} colour="red" />
+	<Tally bind:count={tally.count} bind:step={tally.step} label={name} colour="red" />
 </main>

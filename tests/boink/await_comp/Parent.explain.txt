@@ -1,8 +1,8 @@
 Parent.boink:16:37  handler  click, no list  writes title
 Parent.boink:16:59  hole  text  reads title
 Parent.boink:17:38  handler  click, no list  writes a.q
-Parent.boink:19:2  scope  <Child>  labels a
+Parent.boink:19:2  scope  <Child>  labels a.q a.n a.tags
 Parent.boink:21:3  hole  {#each} outer fields: title  reads title
 Parent.boink:21:3  keys  {#each rows as r (r.id)}  reads rows
-Parent.boink:23:8  scope  <Child>  labels title rows rows.c
-Parent.boink:23:78  handler  click, item, drop self  writes rows
+Parent.boink:23:8  scope  <Child>  labels title rows rows.c.q rows.c.n rows.c.tags
+Parent.boink:23:117  handler  click, item, drop self  writes rows

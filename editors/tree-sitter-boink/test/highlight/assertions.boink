@@ -11,7 +11,7 @@
 <!--                 ^ keyword -->
 <!--                    ^ variable.parameter -->
 <!--                          ^ variable.parameter -->
-        <Counter state={total} label="Total" />
+        <Counter total={total} label="Total" />
 <!--     ^ type -->
 <!--             ^ attribute -->
 <!--                                  ^ string -->

@@ -1,5 +1,5 @@
 <script lang="roc" component>
-Model : { xs : List({ id : U64, name : Str }) }
+Binds : { xs : List({ id : U64, name : Str }) }
 </script>
 
 <ul>{#each xs as x (x.id)}<li>{x.id}</li>{/each}</ul>

@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# A component in a component (CB1): one bind; its use in Pair gives a relative named base.
+Binds : { v : U64 }
+</script>
+
+<span class="v">{v}<button class="dbl" onclick={|_| v = v * 2}>x2</button></span>

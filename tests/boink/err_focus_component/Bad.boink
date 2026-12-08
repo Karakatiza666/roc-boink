@@ -2,13 +2,13 @@
 import core.Ctx
 import Menu
 
-Model : { menu : Menu.Model, open : Bool }
+Model : { menu : Menu.Binds, open : Bool }
 </script>
 
 <main>
 	{#if open}
 		<button id="close" onclick={|_| open = Bool.False}>close</button>
 	{/if}
-	<Menu state={menu} />
+	<Menu bind:n={menu.n} />
 	<button onclick={|_| ctx.focus_last!("#items")}>last</button>
 </main>

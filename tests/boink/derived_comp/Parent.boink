@@ -2,7 +2,7 @@
 import core.Ctx
 import Card
 
-Model : { a : Card.Model, name : Str }
+Model : { a : Card.Counted, name : Str }
 
 heading : Model -> Str
 heading = |m| "The ${m.name}"
@@ -16,5 +16,5 @@ init! = |_flags, _ctx| { a: { count: 0, note: "n" }, name: "T" }
 <main>
 	<input bind:value={name} />
 	<!-- The prop reads `name`, so the scope of this use has the labels `name` and `a`. -->
-	<Card state={a} label={heading(model)} />
+	<Card bind:c={a} label={heading(model)} />
 </main>

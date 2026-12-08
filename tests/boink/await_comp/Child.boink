@@ -4,7 +4,7 @@
 # own start and its own key.
 import core.Io
 
-Model : { q : Str, n : U64, tags : List(Str) }
+Binds : { q : Str, n : U64, tags : List(Str) }
 
 Props : { label : Str }
 

@@ -1,7 +1,7 @@
 <script lang="roc" component>
 # A component: it reads and writes a part of the root model, `{ count, step }`,
 # and gets the prop `label`.
-Model : { count : I64, step : I64 }
+Binds : { count : I64, step : I64 }
 
 Props : { label : Str }
 </script>

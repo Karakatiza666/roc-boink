@@ -2,7 +2,7 @@
 import core.Ctx
 import Tags
 
-Model : { a : Tags.Model, title : Str }
+Model : { a : Tags.Binds, title : Str }
 </script>
 
 <script module lang="roc">
@@ -12,5 +12,5 @@ init! = |_flags, _ctx| { a: { tags: ["x", "y"] }, title: "T" }
 
 <main>
 	<h1>{title}</h1>
-	<Tags state={a} />
+	<Tags bind:tags={a.tags} />
 </main>

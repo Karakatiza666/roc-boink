@@ -2,9 +2,9 @@
 import core.Ctx
 import Child
 
-Row : { id : U64, c : Child.Model }
+Row : { id : U64, c : Child.Binds }
 
-Model : { a : Child.Model, title : Str, rows : List(Row) }
+Model : { a : Child.Binds, title : Str, rows : List(Row) }
 </script>
 
 <script module lang="roc">
@@ -16,11 +16,11 @@ init! = |_flags, _ctx| { a: { q: "a", n: 0, tags: ["x"] }, title: "T", rows: [{ 
 	<button class="title" onclick={|_| title = "${title}!"}>{title}</button>
 	<button class="edit-a" onclick={|_| a.q = "${a.q}x"}>edit</button>
 	<!-- Use 1: the root field `a`, a constant prop. -->
-	<Child state={a} label="one" />
+	<Child bind:q={a.q} bind:n={a.n} bind:tags={a.tags} label="one" />
 	<ul>
 		{#each rows as r (r.id)}
 			<!-- Use 2: in an item, its prop reads a field outside its place. -->
-			<li><Child state={r.c} label={title} /> <button class="drop" onclick={|_| drop(r)}>drop</button></li>
+			<li><Child bind:q={r.c.q} bind:n={r.c.n} bind:tags={r.c.tags} label={title} /> <button class="drop" onclick={|_| drop(r)}>drop</button></li>
 		{/each}
 	</ul>
 </main>

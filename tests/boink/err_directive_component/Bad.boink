@@ -4,6 +4,6 @@ Model : { open : Bool, n : I64 }
 
 <main>
 	{#if open}
-		<Counter state={n} in:css />
+		<Counter bind:count={n} in:css />
 	{/if}
 </main>

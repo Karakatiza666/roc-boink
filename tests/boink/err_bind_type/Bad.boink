@@ -1,0 +1,15 @@
+<script lang="roc">
+import core.Ctx
+import Tally
+Model : { n : I64, name : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 0, name: "a" }
+</script>
+
+<!-- A bind of the wrong type: roc's mismatch is reported at the `bind:` of the use. -->
+<main>
+	<Tally bind:count={name} />
+</main>

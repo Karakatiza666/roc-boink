@@ -1,0 +1,35 @@
+── ✗ type mismatch ────────────────────────────────────────────── Bad.boink:14:3
+
+The second argument being passed to this function has the wrong type.
+
+<Tally bind:count={name} />
+ ^
+
+This argument has the type:
+
+    { count: { get: { n: I64, name: Str }, List(U64), U64 -> Str, modes: U8,
+    over: Model, List(U64), U64, (Str -> Str) -> Model } }
+
+But the function needs the second argument to be:
+
+    { count: { get: Model, List(U64), U64 -> I64, modes: U8, over: Model,
+    List(U64), U64, (I64 -> I64) -> Model } }
+
+── ✗ type mismatch ────────────────────────────────────────────── Bad.boink:14:3
+
+The second argument being passed to this function has the wrong type.
+
+<Tally bind:count={name} />
+ ^
+
+This argument has the type:
+
+    { count: { get: { name: I64, .. }, List(U64), U64 -> I64, modes: U8, over:
+    Model, List(U64), U64, (Str -> Str) -> Model } }
+
+But the function needs the second argument to be:
+
+    { count: { get: { name: I64, .. }, List(U64), U64 -> I64, modes: U8, over:
+    Model, List(U64), U64, (I64 -> I64) -> Model } }
+
+── 2 errors and 0 warnings ───────────────────────────────────────────── app.roc

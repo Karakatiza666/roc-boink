@@ -3,7 +3,7 @@ import html.Html
 
 Row : { id : U64, name : Str }
 
-Model : { rows : List(Row), win : Html.ListWindow }
+Binds : { rows : List(Row), win : Html.ListWindow }
 </script>
 
 <div>

@@ -1,5 +1,5 @@
 <script lang="roc" component>
-Model : { count : I64 }
+Binds : { count : I64 }
 </script>
 
 <button onclick={|_| ctx.after!(100, |s| s); count = count + 1}>{count}</button>

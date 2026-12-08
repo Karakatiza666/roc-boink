@@ -11,7 +11,7 @@ Tag : { id : Str, on : Str }
 
 Row : { id : Str, name : Str, tags : List(Tag) }
 
-Model : { sub : Sub, alt : Sub, draft : Str, pick : Str, rows : List(Row), lab : Lab.Model, log : Str }
+Model : { sub : Sub, alt : Sub, draft : Str, pick : Str, rows : List(Row), log : Str }
 
 echo! : Str, Io({}) => Try(Str, [Canceled])
 echo! = |s, _io| Ok(s)
@@ -31,7 +31,6 @@ init! = |_flags, _ctx| {
 		{ id: "r1", name: "R1", tags: [{ id: "t1", on: "r1" }, { id: "t2", on: "" }] },
 		{ id: "r2", name: "R2", tags: [{ id: "t3", on: "r1" }] },
 	],
-	lab: {},
 	log: "",
 }
 </script>
@@ -57,7 +56,7 @@ init! = |_flags, _ctx| {
 	<p class="const">{both}</p>
 {/snippet}
 {#snippet prop(sp, sq)}
-	<div class="prop"><Lab state={lab} label={sp.concat(sq.b)} note={sq.b.concat(sp)} /></div>
+	<div class="prop"><Lab label={sp.concat(sq.b)} note={sq.b.concat(sp)} /></div>
 {/snippet}
 {#snippet task(sp, sq)}
 	{#await |io| echo!(sp.concat(sq.b), io) then v key={sp.concat(sq.b)}}<p class="task">{v}</p>{/await}

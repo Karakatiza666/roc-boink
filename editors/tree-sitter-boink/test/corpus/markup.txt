@@ -158,7 +158,7 @@ handler statements with records, if and strings
 components and subscriptions
 ============================================================
 
-<Counter state={item.tally} label={item.name} />
+<Counter bind:count={item.tally.count} label={item.name} />
 <boink:every ms="1000" on={|e| now = I64.from_str(e) ?? now} />
 <boink:task key={query} on={|_| ctx.run!(|io| search!(query, io))} />
 
@@ -169,6 +169,7 @@ components and subscriptions
     (component_name)
     (attribute
       (attribute_name)
+      (attribute_argument)
       (hole
         (expression)))
     (attribute

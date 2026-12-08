@@ -10,7 +10,7 @@ import Card
 import Mid
 import Items
 
-Model : { a : Card.Model, b : Card.Model, m : Mid.Model, it : Items.Model, n : U64, name : Str }
+Model : { a : Card.Binds, b : Card.Binds, m : Mid.Binds, it : Items.Binds, n : U64, name : Str }
 </script>
 
 <script module lang="roc">
@@ -22,7 +22,7 @@ init! = |_flags, _ctx| { a: { open: Bool.True }, b: { open: Bool.True }, m: { mv
 	<button id="inc" onclick={|_| n = n + 1}>inc</button>
 	<button id="name" onclick={|_| name = "${name}!"}>name</button>
 	<span id="n">n:{n}</span>
-	<Card state={a} title="A">
+	<Card bind:open={a.open} title="A">
 		{#snippet header()}<span class="h">h:{name}</span>{/snippet}
 		<div class="kid">
 			<button class="kinc" onclick={|_| n = n + 1}>k</button>
@@ -30,9 +30,9 @@ init! = |_flags, _ctx| { a: { open: Bool.True }, b: { open: Bool.True }, m: { mv
 		</div>
 		{#snippet extra()}<span class="x1">x:{name}</span><span class="x2">a:{Str.inspect(model).count_utf8_bytes()}</span>{/snippet}
 	</Card>
-	<Card state={b} title="B" />
-	<Mid state={m} title={name}><span class="az">z:{name}</span></Mid>
-	<Items state={it}>
+	<Card bind:open={b.open} title="B" />
+	<Mid bind:mv={m.mv} bind:c={m.c} title={name}><span class="az">z:{name}</span></Mid>
+	<Items bind:items={it.items}>
 		{#snippet row(item)}<span class="nm">{item.name}</span>{#each item.tags as t (t)}<span class="t">{t}{n}</span>{/each}<button class="up" onclick={|_| n = n + 10}>up</button>{/snippet}
 	</Items>
 </main>

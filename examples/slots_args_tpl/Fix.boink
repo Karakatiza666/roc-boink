@@ -1,7 +1,6 @@
 <script lang="roc" component>
 # A slot argument of a use without state and without props (JF7 C6): no write changes it,
 # so an each over it in the content never shifts.
-Model : {}
 </script>
 
 <p class="fix">{@render list(["u", "v"])}</p>

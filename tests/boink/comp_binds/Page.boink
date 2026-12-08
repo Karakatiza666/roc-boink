@@ -1,0 +1,12 @@
+<script lang="roc">
+import Pair
+import Lists
+Item : { id : U64, n : U64, note : Str }
+Model : { top : U64, memo : Str, items : List(Item), list : List({ id : U64, name : Str, tags : List(Str) }), hits : U64 }
+</script>
+
+<main>
+	<Pair bind:n={top} bind:note={memo} label="top" />
+	{#each items as it (it.id)}<Pair bind:n={it.n} bind:note={it.note} label={it.note} />{/each}
+	<Lists bind:list={list} bind:hits={hits} />
+</main>

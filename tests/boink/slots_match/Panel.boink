@@ -1,6 +1,6 @@
 <script lang="roc" component>
 # A slot render in a `{:case}` (JF7): as content in an `{#if}` branch.
-Model : { st : [Shut, Open(Str)] }
+Binds : { st : [Shut, Open(Str)] }
 </script>
 
 <section class="panel">

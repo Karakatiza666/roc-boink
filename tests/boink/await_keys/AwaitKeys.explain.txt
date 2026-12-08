@@ -21,7 +21,7 @@ AwaitKeys.boink:49:55  hole  {#await} key (the model names the task reads)  read
 AwaitKeys.boink:49:84  hole  text  reads nothing
 AwaitKeys.boink:55:5  keys  {#each rows as r (r.id)}  reads rows
 AwaitKeys.boink:55:98  handler  click, item  writes rows[].name
-AwaitKeys.boink:57:1  scope  <Card>  labels card
+AwaitKeys.boink:57:1  scope  <Card>  labels card.b
 AwaitKeys.boink:58:29  handler  click, no list  writes draft sub.b card.b
 AwaitKeys.boink:58:29  write  draft = "e"  writes draft
 AwaitKeys.boink:58:42  write  sub.b = "sc"  writes sub.b

@@ -1,7 +1,5 @@
 <script lang="roc" component>
 # A component for SnippetNames.boink: a snippet parameter with the name of a prop.
-Model : {}
-
 Props : { label : Str, note : Str }
 </script>
 

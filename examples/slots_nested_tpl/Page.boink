@@ -1,8 +1,8 @@
 <script lang="roc">
 import core.Ctx
 import P
-Row : { id : U64, p : P.Model }
-Model : { name : Str, z : U64, p : P.Model, rows : List(Row) }
+Row : { id : U64, p : P.Binds }
+Model : { name : Str, z : U64, p : P.Binds, rows : List(Row) }
 </script>
 
 <script module lang="roc">
@@ -14,6 +14,6 @@ init! = |_flags, _ctx| { name: "N", z: 0, p: { k: 0, md: { mv: 0, c: { open: Boo
 	<button class="name" onclick={|_| name = "M"}>{z}</button>
 	<button class="pk" onclick={|_| p.k = p.k + 100}>pk</button>
 	<button class="z" onclick={|_| z = z + 1}>z</button>
-	<P state={p} label={name}><b class="az">{name}</b></P>
-	{#each rows as row (row.id)}<div><button class="rk" onclick={|_| row.p.k = row.p.k + 100}>rk</button><P state={row.p} label={name}><b class="az">{name}</b></P></div>{/each}
+	<P bind:k={p.k} bind:md={p.md} bind:t={p.t} label={name}><b class="az">{name}</b></P>
+	{#each rows as row (row.id)}<div><button class="rk" onclick={|_| row.p.k = row.p.k + 100}>rk</button><P bind:k={row.p.k} bind:md={row.p.md} bind:t={row.p.t} label={name}><b class="az">{name}</b></P></div>{/each}
 </main>

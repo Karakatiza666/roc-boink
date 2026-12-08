@@ -3,9 +3,9 @@ import core.Ctx
 import Counter
 import Plain
 
-Item : { id : U64, name : Str, tally : Counter.Model }
+Item : { id : U64, name : Str, tally : Counter.Binds }
 
-Model : { items : List(Item), title : Str, total : Counter.Model, plain : Plain.Model, other : I64 }
+Model : { items : List(Item), title : Str, total : Counter.Binds, plain : Plain.Model, other : I64 }
 </script>
 
 <script module lang="roc">
@@ -22,12 +22,12 @@ init! = |_flags, _ctx| {
 <main>
 	<input id="title" value={title} oninput={|e| title = e} />
 	<button id="other" onclick={|_| other = other + 1}>{other}</button>
-	<Counter state={total} label={title} />
+	<Counter bind:count={total.count} bind:step={total.step} label={title} />
 	<ol>
 		{#each items as item (item.id)}
 			<li>
 				<input class="name" value={item.name} oninput={|e| item.name = e} />
-				<Counter state={item.tally} label={item.name} />
+				<Counter bind:count={item.tally.count} bind:step={item.tally.step} label={item.name} />
 			</li>
 		{/each}
 	</ol>

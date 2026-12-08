@@ -1,5 +1,5 @@
 <script lang="roc" component>
-Model : { tags : List(Str) }
+Binds : { tags : List(Str) }
 </script>
 
 <!-- BG3 (docs/BOINK_TASK_WRITES.md "BG3 result"): a component with an `{#each}` and no text

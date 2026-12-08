@@ -1,6 +1,6 @@
 <script lang="roc" component>
 # A card with two slots: `children` in the `{#if}` of its body, `footer` with a fallback.
-Model : { open : Bool }
+Binds : { open : Bool }
 
 Props : { title : Str }
 </script>

@@ -4,14 +4,14 @@
 # children into Card.
 import Card
 
-Model : { mv : U64, c : Card.Model }
+Binds : { mv : U64, c : Card.Binds }
 
 Props : { title : Str }
 </script>
 
 <div class="mid">
 	<span class="mo">o:{mv}</span>
-	<Card state={c} title={title}>
+	<Card bind:open={c.open} title={title}>
 		<div class="mc">
 			<span class="mm">m:{mv}</span>
 			<button class="mi" onclick={|_| mv = mv + 1.U64}>m</button>

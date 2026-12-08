@@ -1,0 +1,41 @@
+── ● COMPONENT PROP ── Bad.boink:8:24
+
+8 | 	<Tally bind:count={n} bind:label={s} bind:zap={s} step={1} />
+    	                      ^
+
+`label` is a value prop of `Tally`: write `label={expr}`.
+
+── ● COMPONENT PROP ── Bad.boink:8:39
+
+8 | 	<Tally bind:count={n} bind:label={s} bind:zap={s} step={1} />
+    	                                     ^
+
+`zap` is not a bindable prop of `Tally` (Tally.boink): its bindable props are `count`, `step`.
+
+── ● COMPONENT PROP ── Bad.boink:8:52
+
+8 | 	<Tally bind:count={n} bind:label={s} bind:zap={s} step={1} />
+    	                                                  ^
+
+`step` is a bindable prop of `Tally`: give it a path with `bind:step={path}`.
+
+── ● COMPONENT PROP ── Bad.boink:8:3
+
+8 | 	<Tally bind:count={n} bind:label={s} bind:zap={s} step={1} />
+    	 ^
+
+`Tally` takes the prop `label : Str` (Tally.boink), and this use does not give it.
+
+── ● COMPONENT PROP ── Bad.boink:8:3
+
+8 | 	<Tally bind:count={n} bind:label={s} bind:zap={s} step={1} />
+    	 ^
+
+`Tally` takes the bindable prop `step : I64` (Tally.boink): bind it with `bind:step={path}`.
+
+── ● COMPONENT PROP ── Bad.boink:9:27
+
+9 | 	{#each rows as r (r.id)}<Tally bind:step={r.c} label="b" />{/each}
+    	                         ^
+
+`Tally` takes the bindable prop `count : I64` (Tally.boink): bind it with `bind:count={path}`.

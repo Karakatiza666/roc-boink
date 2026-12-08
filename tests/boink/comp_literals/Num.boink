@@ -4,7 +4,7 @@
 # (`d = 5`), under an `if`, in a list call (`xs.drop_first(1)`), in a path write, in an item
 # write and in a hole.
 Row : { id : U64, n : U64 }
-Model : { c : U64, d : I32, xs : List(Str), rows : List(Row), p : { q : U8 } }
+Binds : { c : U64, d : I32, xs : List(Str), rows : List(Row), p : { q : U8 } }
 
 Props : { step : U64 }
 </script>

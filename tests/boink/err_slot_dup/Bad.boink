@@ -4,7 +4,7 @@ Model : { card : { open : Bool, items : List(Str) }, name : Str }
 
 <!-- JF7: the content of the use is `children`, and so is the snippet: one slot given twice. -->
 <main>
-	<Card state={card} title={name}>
+	<Card bind:open={card.open} bind:items={card.items} title={name}>
 		<p>{name}</p>
 		{#snippet children()}<p>again</p>{/snippet}
 	</Card>

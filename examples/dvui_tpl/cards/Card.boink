@@ -7,7 +7,7 @@ import core.Io
 # handler that writes the use's state (`city`), which restarts that use's task only.
 Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
-Model : { city : Str, seen : U64 }
+Binds : { city : Str, seen : U64 }
 
 Props : { unit : Str }
 

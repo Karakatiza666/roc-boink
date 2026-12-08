@@ -2,7 +2,7 @@
 # The index of an each over a list in a slot argument (JF7 C6), for a use with state and a
 # prop: the index has its own path, so only a shift of the items calls a hole that reads it (F2).
 # `rot` and `cut` shift the items from the component; `cut` changes no item that stays (`|shape`): only the index mark of the each refreshes the kept items.
-Model : { xs : List(Str) }
+Binds : { xs : List(Str) }
 
 Props : { pre : U64 }
 </script>

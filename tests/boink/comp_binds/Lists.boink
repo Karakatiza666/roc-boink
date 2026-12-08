@@ -1,0 +1,9 @@
+<script lang="roc" component>
+# Slot content in a component parent (CB1 on JF7): the content of the `Rows` use reads the
+# slot argument `r` (an item of the bind `rows`), the index `i`, an each over a list in the argument with its own index `j` (its read path ends in `#`), and this component's own
+# bind `hits`. The use's base keeps a frame (`\u(0)Lists`); the slot mark restores it.
+import Rows
+Binds : { list : List({ id : U64, name : Str, tags : List(Str) }), hits : U64 }
+</script>
+
+<Rows bind:rows={list}>{#snippet row(r, i)}<em class="nm">{r.name}</em><sup class="ix">{i}</sup>{#each r.tags as t, j (t)}<i class="t">{t}{j}</i>{/each}<s class="hits">{hits}</s><button class="hit" onclick={|_| hits = hits + 1}>hit</button>{/snippet}</Rows>

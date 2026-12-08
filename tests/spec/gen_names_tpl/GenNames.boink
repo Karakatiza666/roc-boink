@@ -7,7 +7,7 @@ import Kid
 # `match` pattern, a `for` pattern and a handler parameter.
 Row : { id : Str, n : I64 }
 
-Model : { rows : List(Row), d : Str, log : Str, kid : Kid.Model }
+Model : { rows : List(Row), d : Str, log : Str, kid : Kid.Binds }
 
 env : Str
 env = "E"
@@ -51,5 +51,5 @@ init! = |_flags, _ctx| {
 	{@render pair("p", d)}
 	<button class="loop" onclick={|_| for m in rows { log = log.concat(m.id) }}>l</button>
 	<p class="log">{log}</p>
-	<Kid state={kid} />
+	<Kid bind:log={kid.log} bind:tags={kid.tags} />
 </main>

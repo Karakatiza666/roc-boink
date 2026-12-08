@@ -2,7 +2,7 @@
 import core.Ctx
 import Panel
 
-Model : { panel : Panel.Model, name : Str }
+Model : { panel : Panel.Binds, name : Str }
 </script>
 
 <script module lang="roc">
@@ -11,5 +11,5 @@ init! = |_flags, _ctx| { panel: { status: Waiting, items: [] }, name: "T" }
 </script>
 
 <main>
-	<Panel state={panel} />
+	<Panel bind:status={panel.status} bind:items={panel.items} />
 </main>

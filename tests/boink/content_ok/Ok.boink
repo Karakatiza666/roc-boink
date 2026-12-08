@@ -1,7 +1,7 @@
 <script lang="roc">
 import Rows
 
-Model : { names : List(Str), rows : Rows.Model, on : Bool, title : Str }
+Model : { names : List(Str), rows : Rows.Binds, on : Bool, title : Str }
 </script>
 
 {#snippet cells(a, b)}
@@ -22,7 +22,7 @@ Model : { names : List(Str), rows : Rows.Model, on : Bool, title : Str }
 				<tr><td>more</td></tr>
 			{/if}
 		</tbody>
-		<Rows state={rows} />
+		<Rows bind:total={rows.total} />
 	</table>
 	<ul>
 		{#each names as n (n)}

@@ -4,7 +4,7 @@
 import core.Ctx
 import Row
 
-Model : { row : Row.Model }
+Model : { row : Row.Binds }
 </script>
 
 <script module lang="roc">
@@ -14,6 +14,6 @@ init! = |_flags, _ctx| { row: { n: 1 } }
 
 <main>
 	<p id="top">top</p>
-	<Row state={row} />
+	<Row bind:n={row.n} />
 	<button onclick={|_| ctx.focus!("#row-1")}>row 1</button>
 </main>

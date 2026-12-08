@@ -1,11 +1,11 @@
 <script lang="roc" component>
 # Content of its own for Card, and it forwards its own children into it.
 import Card
-Model : { mv : U64, c : Card.Model }
+Binds : { mv : U64, c : Card.Binds }
 Props : { title : Str }
 </script>
 
 <div class="mid">
-	<Card state={c} title={title}><u class="mm">{mv}</u>{@render children()}</Card>
+	<Card bind:open={c.open} title={title}><u class="mm">{mv}</u>{@render children()}</Card>
 	<button class="mi" onclick={|_| mv = mv + 1.U64}>m</button>
 </div>

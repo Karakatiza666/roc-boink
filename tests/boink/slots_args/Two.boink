@@ -1,6 +1,6 @@
 <script lang="roc" component>
 # A slot at two each depths (JF7 C4): its content reads its argument at either depth.
-Model : { head : Str, groups : List({ id : U64, cs : List(Str) }) }
+Binds : { head : Str, groups : List({ id : U64, cs : List(Str) }) }
 </script>
 
 <div class="two"><p class="hd">{@render cell(head)}</p>{#each groups as gr (gr.id)}<div class="g">{#each gr.cs as c (c)}<span class="c">{@render cell(c)}</span>{/each}</div>{/each}</div>

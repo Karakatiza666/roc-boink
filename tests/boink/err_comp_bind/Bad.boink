@@ -1,0 +1,10 @@
+<script lang="roc">
+# The errors of a component use (CB1): a bind not in `Binds`, a value prop given as a bind,
+# a bind given as a value prop, and a missing bind (at the tag).
+Model : { n : I64, s : Str, rows : List({ id : U64, c : I64 }) }
+</script>
+
+<main>
+	<Tally bind:count={n} bind:label={s} bind:zap={s} step={1} />
+	{#each rows as r (r.id)}<Tally bind:step={r.c} label="b" />{/each}
+</main>

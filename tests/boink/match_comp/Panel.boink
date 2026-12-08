@@ -3,7 +3,7 @@
 # declared type of the value, so Roc reports a missing case once, at the match.
 Status : [Ready(Str), Waiting]
 Item : { id : U64, st : [On(Str), Off] }
-Model : { status : Status, items : List(Item) }
+Binds : { status : Status, items : List(Item) }
 </script>
 
 <section>

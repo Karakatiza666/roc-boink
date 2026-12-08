@@ -3,7 +3,7 @@
 # a state field through a snippet argument.
 import core.Io
 
-Model : { b : Str }
+Binds : { b : Str }
 
 Props : {}
 

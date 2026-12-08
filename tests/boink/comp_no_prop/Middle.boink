@@ -3,12 +3,12 @@
 # reads its prop, but `boink_comp` reads only `boink_sc` (`_boink_props`).
 import Inner
 
-Model : { a : Inner.Model }
+Binds : { a : Inner.Binds }
 
 Props : { label : Str }
 </script>
 
 <div class="middle">
 	<h2>{label}</h2>
-	<Inner state={a} />
+	<Inner bind:n={a.n} />
 </div>

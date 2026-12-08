@@ -2,8 +2,8 @@ Board.boink:13:35  handler  click, no list  writes title
 Board.boink:14:35  handler  click, no list  writes other
 Board.boink:15:18  hole  text  reads other
 Board.boink:17:19  hole  text  reads a.k
-Board.boink:18:3  scope  <Tally>  labels title a
+Board.boink:18:3  scope  <Tally>  labels title a.k a.n
 Board.boink:19:3  hole  {#each} outer fields: title  reads title
 Board.boink:19:3  keys  {#each rows as r (r.id)}  reads rows
 Board.boink:21:23  hole  text  reads rows.x
-Board.boink:22:5  scope  <Tally>  labels title rows rows.c
+Board.boink:22:5  scope  <Tally>  labels title rows rows.c.n rows.c.k

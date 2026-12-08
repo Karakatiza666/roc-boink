@@ -1,4 +1,4 @@
-Items.boink: a component: its holes read the paths of its state under the write base of each use (AW14b), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its state under the same base (AW14).
-Items.boink:7:2  hole  {#each} outer reads: all  reads all (in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place)
+Items.boink: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
+Items.boink:7:2  hole  {#each} outer reads: all  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
 Items.boink:7:2  keys  {#each items as it (it.id)}  reads all (in a component: the keys read the label scope of the use's place)
 Items.boink:10:35  handler  click, full  writes items

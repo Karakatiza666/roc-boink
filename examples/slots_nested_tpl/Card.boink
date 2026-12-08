@@ -1,7 +1,7 @@
 <script lang="roc" component>
 # The inner card: its `children` slot is in a switch branch, which the host compiles at run
 # time from its context.
-Model : { open : Bool }
+Binds : { open : Bool }
 
 Props : { title : Str }
 </script>

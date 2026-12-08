@@ -1,18 +1,20 @@
 <script lang="roc" component>
-# A component: its functions read paths of its state (docs/TEMPLATES_DESIGN.md 5.5, DS1).
-Model : { count : U64, note : Str }
+# A component with one bindable prop `c`, a record: its functions read the record as a whole
+# (docs/TEMPLATES_DESIGN.md 5.5, DS1).
+Counted : { count : U64, note : Str }
+Binds : { c : Counted }
 
 Props : { label : Str }
 
-double : Model -> U64
+double : Counted -> U64
 double = |m| m.count * 2
 
-title : Model, Str -> Str
+title : Counted, Str -> Str
 title = |m, s| "${s}: ${m.note}"
 </script>
 
 <div>
-	<b>{double(model)}</b>
-	<i>{title(model, label)}</i>
-	<button onclick={|_| count = count + 1.U64}>+</button>
+	<b>{double(c)}</b>
+	<i>{title(c, label)}</i>
+	<button onclick={|_| c.count = c.count + 1.U64}>+</button>
 </div>

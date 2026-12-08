@@ -393,9 +393,9 @@ def check_complete(srv):
     shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
     text = srv.open(shop)
     L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
-    expect_labels("complete: component props", srv.at("textDocument/completion", shop, *L('<Counter state={total} ', 0)), ["state", "label"])
+    expect_labels("complete: component props", srv.at("textDocument/completion", shop, *L('<Counter bind:count={total.count} bind:step={total.step} ', 0)), ["bind:count", "bind:step", "label"])
     expect_labels("complete: component names after <", srv.at("textDocument/completion", shop, *L("<Counter", -7)), ["Counter", "boink:port", "boink:effect"])
-    expect_labels("complete: fields of another module's type", srv.at("textDocument/completion", shop, *L("<Counter state={item.tally", -5)), ["id", "name", "tally"])
+    expect_labels("complete: fields of another module's type", srv.at("textDocument/completion", shop, *L("<Counter bind:count={item.tally", -5)), ["id", "name", "tally"])
     expect_labels("complete: snippets in {@render", srv.at("textDocument/completion", shop, *L("{@render field(", -6)), ["field", "badge"])
     expect_labels("complete: a snippet body sees its parameters and the model only", srv.at("textDocument/completion", shop, *L("<label>{label")), ["label", "value", "filter"], ["item", "shown"])
     srv.close(shop)
@@ -493,10 +493,10 @@ def check_define(srv):
     lno = lambda needle: text[:text.index(needle)].count("\n")
     ctext = open(counter, encoding="utf-8").read()
     expect_def("define: a component", srv.at("textDocument/definition", shop, *L("<Coun")), counter, 0)
-    expect_def("define: a component prop", srv.at("textDocument/definition", shop, *L('<Counter state={total} lab')), counter, ctext[:ctext.index("Props :")].count("\n"))
+    expect_def("define: a component prop", srv.at("textDocument/definition", shop, *L('<Counter bind:count={total.count} bind:step={total.step} lab')), counter, ctext[:ctext.index("Props :")].count("\n"))
     expect_def("define: a snippet", srv.at("textDocument/definition", shop, *L("{@render fie")), shop, lno("{#snippet field"))
     expect_def("define: a plain Roc view's module", srv.at("textDocument/definition", shop, *L("{@render Pla")), plain, 0)
-    expect_def("define: a field of an item", srv.at("textDocument/definition", shop, *L("state={item.tal")), shop, lno("Item : {"))
+    expect_def("define: a field of an item", srv.at("textDocument/definition", shop, *L("bind:count={item.tal")), shop, lno("Item : {"))
     srv.close(shop)
     # JF7: the name of a slot's snippet at a use is the slot's render in the component; a slot
     # argument is the snippet's parameter.
@@ -541,7 +541,7 @@ def check_hover(srv):
     srv.close(feat)
     shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
     text = srv.open(shop)
-    expect_hover("hover: a component's label scope", srv.at("textDocument/hover", shop, *pos_of(text, "<Counter state={tot", -12)), ["**label scope of** `<Counter>` reads and writes `total`"])
+    expect_hover("hover: a component's label scope", srv.at("textDocument/hover", shop, *pos_of(text, "<Counter bind:count={tot", -17)), ["**label scope of** `<Counter>` reads and writes `total.count`, `total.step`"])
     srv.close(shop)
     # JF7: a slot argument (its type from the component, where the argument is a path), a
     # name of the app in the content of a slot, and a slot's name in its render.

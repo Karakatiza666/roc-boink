@@ -1,6 +1,6 @@
-── ● COMPONENT ── Bad.boink:7:22
+── ● COMPONENT ── Bad.boink:7:27
 
-7 | 		<Counter state={n} in:css />
-    		                   ^
+7 | 		<Counter bind:count={n} in:css />
+    		                        ^
 
-`in:css` on a component: a component takes `state={path}` and props (`name="text"`, `name={expr}`).
+`in:css` on a component: a component takes `bind:name={path}` and props (`name="text"`, `name={expr}`).

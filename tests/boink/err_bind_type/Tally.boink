@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# The component of Bad.boink: one bind of type I64.
+Binds : { count : I64 }
+</script>
+
+<b>{count}<button onclick={|_| count = count + 1}>+</button></b>

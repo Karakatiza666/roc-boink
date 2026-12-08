@@ -1,6 +1,6 @@
 <script lang="roc" component>
 # A plain component in P's content: a use in content is folded by its own fold.
-Model : { on : Bool }
+Binds : { on : Bool }
 
 Props : { name : Str }
 </script>

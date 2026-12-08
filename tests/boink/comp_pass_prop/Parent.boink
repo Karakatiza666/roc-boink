@@ -2,7 +2,7 @@
 import core.Ctx
 import Middle
 
-Model : { mid : Middle.Model, title : Str }
+Model : { mid : Middle.Binds, title : Str }
 </script>
 
 <script module lang="roc">
@@ -12,5 +12,5 @@ init! = |_flags, _ctx| { mid: { a: { n: 1 }, b: { n: 2 }, c: { n: 3 }, name: "ow
 
 <main>
 	<button class="title" onclick={|_| title = "${title}!"}>{title}</button>
-	<Middle state={mid} label={title} />
+	<Middle bind:a={mid.a} bind:b={mid.b} bind:c={mid.c} bind:name={mid.name} label={title} />
 </main>

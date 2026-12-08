@@ -291,14 +291,14 @@ pub fn checkUses(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes
             const name = if (kind == .bind) at.arg.text(src) else at.name.text(src);
             const d: UseDiag = .{ .use = u, .severity = .err, .start = at.name.start, .end = at.name.end, .prop = name, .message = "" };
             if (kind == .bind) {
-                if (has(c.binds, name)) continue;
-                try out.append(a, withMessage(d, if (has(c.props, name))
+                if (hasField(c.binds, name)) continue;
+                try out.append(a, withMessage(d, if (hasField(c.props, name))
                     try std.fmt.allocPrint(a, "`{s}` is a value prop of `{s}`: write `{s}={{expr}}`.", .{ name, c.name, name })
                 else
                     try std.fmt.allocPrint(a, "`{s}` is not a bindable prop of `{s}` ({s}.boink): {s}.", .{ name, c.name, c.name, bindable })));
-            } else if (has(c.binds, name)) {
+            } else if (hasField(c.binds, name)) {
                 try out.append(a, withMessage(d, try std.fmt.allocPrint(a, "`{s}` is a bindable prop of `{s}`: give it a path with `bind:{s}={{path}}`.", .{ name, c.name, name })));
-            } else if (!has(c.props, name)) {
+            } else if (!hasField(c.props, name)) {
                 var w = withMessage(d, try std.fmt.allocPrint(a, "`{s}` is not a prop of `{s}` ({s}.boink): {s}.", .{ name, c.name, c.name, declared }));
                 w.severity = .warning;
                 try out.append(a, w);
@@ -325,7 +325,7 @@ pub fn checkUses(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes
     return out.items;
 }
 
-fn has(fields: []const parse.Field, name: []const u8) bool {
+fn hasField(fields: []const parse.Field, name: []const u8) bool {
     for (fields) |f| if (std.mem.eql(u8, f.name, name)) return true;
     return false;
 }
@@ -935,8 +935,8 @@ test "componentSlotsWith: a slot forwarded into a one-root slot of another compo
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const card = "<script lang=\"roc\" component>\nModel : { open : Bool }\n</script>\n<section><h2>{@render header()}</h2>{#if open}{@render children()}{/if}</section>\n";
-    const mid = "<script lang=\"roc\" component>\nimport Card\nModel : { c : Card.Model }\n</script>\n<div><Card state={c}>{#snippet header()}{@render top()}{/snippet}{@render children()}</Card><p>{@render foot()}</p></div>\n";
+    const card = "<script lang=\"roc\" component>\nBinds : { open : Bool }\n</script>\n<section><h2>{@render header()}</h2>{#if open}{@render children()}{/if}</section>\n";
+    const mid = "<script lang=\"roc\" component>\nimport Card\nBinds : { c : Card.Binds }\n</script>\n<div><Card bind:open={c.open}>{#snippet header()}{@render top()}{/snippet}{@render children()}</Card><p>{@render foot()}</p></div>\n";
     const R = struct {
         card: []const u8,
         fn read(p: *anyopaque, name: []const u8) ?[]const u8 {
@@ -957,7 +957,7 @@ test "componentSlotsWith: a slot forwarded into a one-root slot of another compo
     // Without the sources, a forward is not followed.
     try std.testing.expect(!(try componentSlots(a, mid)).?[1].root);
     var d: @import("diag.zig").Diag = .{ .gpa = a, .file = "", .src = "" };
-    const use = "<main><Mid state={m}><p>a</p><p>b</p></Mid></main>";
+    const use = "<main><Mid bind:c={m}><p>a</p><p>b</p></Mid></main>";
     d.src = use;
     var ps: parse.Parser = .{ .src = use, .gpa = a, .diag = &d };
     const file = try ps.parseFile();
@@ -971,7 +971,7 @@ test "scopeAt: the content of a slot sees the names around the use and its argum
     defer arena.deinit();
     const a = arena.allocator();
     const diagm = @import("diag.zig");
-    const src = "<ul>{#each rows as r (r.id)}<Items state={r.it}>{#snippet row(item, i)}<b>{item}</b>{/snippet}<p>{r}</p></Items>{/each}</ul>\n{#snippet own(x)}<i>{x}</i>{/snippet}";
+    const src = "<ul>{#each rows as r (r.id)}<Items bind:items={r.it}>{#snippet row(item, i)}<b>{item}</b>{/snippet}<p>{r}</p></Items>{/each}</ul>\n{#snippet own(x)}<i>{x}</i>{/snippet}";
     var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
     const file = try ps.parseFile();
@@ -1161,7 +1161,7 @@ test "componentSlots and checkSlots: slots by their renders; unknown, twice, arg
     // is forwarded in the content of `Other` (C3), at its top (a list, not a root).
     const panel =
         \\<script lang="roc" component>
-        \\Model : { open : Bool, xs : List(Str) }
+        \\Binds : { open : Bool, xs : List(Str) }
         \\</script>
         \\<section>{#snippet row(x)}<b>{x}</b>{/snippet}<header>{#render header()}<b>T</b>{/render}</header>{#if open}{@render children()}{/if}{#each xs as x (x)}<li>{@render item(x)} {@render row(x)}</li>{/each}<Other>{@render inner()}</Other></section>
     ;
@@ -1178,13 +1178,13 @@ test "componentSlots and checkSlots: slots by their renders; unknown, twice, arg
     try std.testing.expect(try componentSlots(a, "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>\n") == null);
     const Case = struct { use: []const u8, want: []const u8 };
     const cases = [_]Case{
-        .{ .use = "<Panel state={p}><p>a</p></Panel>", .want = "" },
-        .{ .use = "<Panel state={p}>{#snippet header()}<i>h</i>{/snippet}{#snippet item(x)}<i>{x}</i>{/snippet}</Panel>", .want = "" },
-        .{ .use = "<Panel state={p}>{#snippet footer()}<i>f</i>{/snippet}</Panel>", .want = "`Panel` has no slot `footer` (Panel.boink): the slots of `Panel` are `header`, `children`, `item`, `inner`." },
-        .{ .use = "<Panel state={p}>{#snippet header()}<i>a</i>{/snippet}{#snippet header()}<i>b</i>{/snippet}</Panel>", .want = "`header` is given twice to `Panel`: a second `{#snippet header}` at this use. Keep one." },
-        .{ .use = "<Panel state={p}><p>a</p>{#snippet children()}<p>b</p>{/snippet}</Panel>", .want = "`children` is given twice to `Panel`: as the content of this use and as a `{#snippet children()}` at this use. Keep one." },
-        .{ .use = "<Panel state={p}>{#snippet item()}<i>i</i>{/snippet}</Panel>", .want = "The slot `item` of `Panel` gives 1 argument(s) (Panel.boink), and this snippet takes 0." },
-        .{ .use = "<Panel state={p}><p>a</p> <p>b</p></Panel>", .want = "The slot `children` of `Panel` is the root of a block (Panel.boink), so its content is one element or block: it has 2 roots. Wrap them in one element, for example `<div>...</div>`." },
+        .{ .use = "<Panel bind:open={p}><p>a</p></Panel>", .want = "" },
+        .{ .use = "<Panel bind:open={p}>{#snippet header()}<i>h</i>{/snippet}{#snippet item(x)}<i>{x}</i>{/snippet}</Panel>", .want = "" },
+        .{ .use = "<Panel bind:open={p}>{#snippet footer()}<i>f</i>{/snippet}</Panel>", .want = "`Panel` has no slot `footer` (Panel.boink): the slots of `Panel` are `header`, `children`, `item`, `inner`." },
+        .{ .use = "<Panel bind:open={p}>{#snippet header()}<i>a</i>{/snippet}{#snippet header()}<i>b</i>{/snippet}</Panel>", .want = "`header` is given twice to `Panel`: a second `{#snippet header}` at this use. Keep one." },
+        .{ .use = "<Panel bind:open={p}><p>a</p>{#snippet children()}<p>b</p>{/snippet}</Panel>", .want = "`children` is given twice to `Panel`: as the content of this use and as a `{#snippet children()}` at this use. Keep one." },
+        .{ .use = "<Panel bind:open={p}>{#snippet item()}<i>i</i>{/snippet}</Panel>", .want = "The slot `item` of `Panel` gives 1 argument(s) (Panel.boink), and this snippet takes 0." },
+        .{ .use = "<Panel bind:open={p}><p>a</p> <p>b</p></Panel>", .want = "The slot `children` of `Panel` is the root of a block (Panel.boink), so its content is one element or block: it has 2 roots. Wrap them in one element, for example `<div>...</div>`." },
     };
     for (cases) |cs| {
         const src = try std.fmt.allocPrint(a, "<script lang=\"roc\">\nModel : {{ p : Str }}\n</script>\n<main>{s}</main>\n", .{cs.use});
@@ -1201,8 +1201,8 @@ test "componentSlots and checkSlots: slots by their renders; unknown, twice, arg
         }
     }
     // A component with no slots: content is an error.
-    const plain = (try componentSlots(a, "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<p>{n}</p>\n")).?;
-    const src = "<script lang=\"roc\">\nModel : { p : Str }\n</script>\n<main><Tally state={p}>x</Tally></main>\n";
+    const plain = (try componentSlots(a, "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<p>{n}</p>\n")).?;
+    const src = "<script lang=\"roc\">\nModel : { p : Str }\n</script>\n<main><Tally bind:n={p}>x</Tally></main>\n";
     var d: diagm.Diag = .{ .gpa = a, .file = "T.boink", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
     const file = try ps.parseFile();
@@ -1232,18 +1232,18 @@ test "checkFocus: a literal id no element has is an error; blocks, snippets and 
         }
     };
     const head = "<script lang=\"roc\">\nModel : { xs : List(U64), on : Bool, id : Str }\n</script>\n";
-    const panel = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<input id=\"inner\" />\n";
+    const panel = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<input id=\"inner\" />\n";
     const all = head ++
         \\<main><button id="save" onclick={|_| ctx.focus!("#name")}>s</button>
         \\{#if on}<input id="name" />{:else}<p id="off">x</p>{/if}
-        \\{#each xs as x (x)}<li id="row">{x}</li>{/each}{@render s()}<Panel state={on} />
+        \\{#each xs as x (x)}<li id="row">{x}</li>{/each}{@render s()}<Panel bind:n={on} />
         \\<button onclick={|_| { ctx.focus!("#row"); ctx.focus_last!("#snip"); Ctx.focus!(ctx, "#inner") }}>f</button>
         \\<button onclick={|_| { ctx.focus!("#${id}"); ctx.focus!("#a .b"); ctx.focus!("main") }}>g</button></main>
         \\{#snippet s()}<b id="snip">s</b>{/snippet}
     ;
     try std.testing.expectEqual(@as(usize, 0), (try Run.of(a, all, panel)).len);
     const bad = head ++
-        \\<main><input id="name" /><button onclick={|_| { ctx.focus!("#nme"); Ctx.focus!(ctx, "#zzz") }}>f</button><Panel state={on} /></main>
+        \\<main><input id="name" /><button onclick={|_| { ctx.focus!("#nme"); Ctx.focus!(ctx, "#zzz") }}>f</button><Panel bind:n={on} /></main>
     ;
     const ds = try Run.of(a, bad, panel);
     try std.testing.expectEqual(@as(usize, 2), ds.len);
@@ -1255,16 +1255,16 @@ test "checkFocus: a literal id no element has is an error; blocks, snippets and 
     const open_forms = [_]struct { []const u8, []const u8 }{
         .{ "<p id={id}>x</p>", panel },
         .{ "<p id=\"a-{id}\">x</p>", panel },
-        .{ "<Panel state={on} />", "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<input id={n.to_str()} />\n" },
+        .{ "<Panel bind:n={on} />", "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<input id={n.to_str()} />\n" },
         .{ "{@render Plain.view at on}", panel },
-        .{ "<Other state={on} />", panel },
+        .{ "<Other bind:n={on} />", panel },
     };
     for (open_forms) |f| {
         const src = try std.fmt.allocPrint(a, "{s}<main>{s}<button onclick={{|_| ctx.focus!(\"#nope\")}}>f</button></main>\n", .{ head, f[0] });
         try std.testing.expectEqual(@as(usize, 0), (try Run.of(a, src, f[1])).len);
     }
     // A component template is open: its focus call may name an id of the page that uses it.
-    const comp = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<p id=\"a\"><button onclick={|_| ctx.focus!(\"#page-field\")}>f</button></p>\n";
+    const comp = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<p id=\"a\"><button onclick={|_| ctx.focus!(\"#page-field\")}>f</button></p>\n";
     try std.testing.expectEqual(@as(usize, 0), (try Run.of(a, comp, panel)).len);
     // The same template, closed: the error.
     const closed = head ++ "<main><p id=\"a\">x</p><button onclick={|_| ctx.focus!(\"#nope\")}>f</button></main>\n";

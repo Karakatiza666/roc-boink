@@ -3,16 +3,16 @@
 # children too, and holds a use of Tag.
 import Mid
 import Tag
-Model : { k : U64, md : Mid.Model, t : Tag.Model }
+Binds : { k : U64, md : Mid.Binds, t : Tag.Binds }
 Props : { label : Str }
 </script>
 
 <article>
 	<i>{k}</i>
-	<Mid state={md} title={label}>
+	<Mid bind:mv={md.mv} bind:c={md.c} title={label}>
 		<p class="kk">{k} {label}</p>
 		<button class="ki" onclick={|_| k = k + 1.U64}>k</button>
-		<Tag state={t} name={label} />
+		<Tag bind:on={t.on} name={label} />
 		{@render children()}
 	</Mid>
 </article>

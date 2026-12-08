@@ -1,6 +1,6 @@
-── ● NAME CLASH ── Bad.boink:6:11
+── ● NAME CLASH ── Bad.boink:4:11
 
-6 | Props : { model : Str }
+4 | Props : { model : Str }
               ^
 
 The prop `model` is a name of the generated code (the model parameter of a handler): rename the prop, for example `model_value`.

@@ -3,9 +3,9 @@
 # with a constant prop, and one use in each item of `rows` whose prop reads `title`.
 import Child
 
-Row : { id : U64, c : Child.Model }
+Row : { id : U64, c : Child.Binds }
 
-Model : { a : Child.Model, title : Str, other : U64, rows : List(Row) }
+Model : { a : Child.Binds, title : Str, other : U64, rows : List(Row) }
 </script>
 
 <window title="comps">
@@ -14,10 +14,10 @@ Model : { a : Child.Model, title : Str, other : U64, rows : List(Row) }
 		<button id="edit-a" onclick={|_| a.q = "${a.q}x"}>edit</button>
 		<button id="other" onclick={|_| other = other + 1}>other</button>
 		<label id="o">{other}</label>
-		<Child state={a} label="one" />
+		<Child bind:q={a.q} bind:n={a.n} label="one" />
 		{#each rows as r (r.id)}
 			<column class="row">
-				<Child state={r.c} label={title} />
+				<Child bind:q={r.c.q} bind:n={r.c.n} label={title} />
 				<button class="drop" onclick={|_| drop(r)}>drop</button>
 			</column>
 		{/each}

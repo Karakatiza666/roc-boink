@@ -81,6 +81,6 @@ init! = |_flags, _ctx| {
 	{@render listed(ks)}
 	<p class="wa">{#each kw as w (w.id)}{@render titled(w)}{/each}</p>
 	{#each kw as o (o.title)}<i class="wb">{o.title}</i>{/each}
-	{#each kc as w (w.id)}<Ttl state={w} />{/each}
+	{#each kc as w (w.id)}<Ttl bind:id={w.id} bind:title={w.title} />{/each}
 	{#each kc as o (o.title)}<i class="cb">{o.title}</i>{/each}
 </main>

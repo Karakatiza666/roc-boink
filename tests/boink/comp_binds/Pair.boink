@@ -1,0 +1,10 @@
+<script lang="roc" component>
+# Two binds (CB1): `n` and `note` are separate paths of the parent. A handler writes `n`
+# only, so its mode is masked by the `modes` of `n` alone. `Inner` is a component in a
+# component: its base is relative to this use's base (`v:n`).
+import Inner
+Binds : { n : U64, note : Str }
+Props : { label : Str }
+</script>
+
+<div class="pair"><b class="n">{label}:{n}</b><i class="note">{note}</i><button class="inc" onclick={|_| n = n + 1}>+</button><Inner bind:v={n} /></div>

@@ -3,7 +3,7 @@
 # `cap` writes the state from the component (C4c): the content shows the new items.
 # `rev` shifts the tags of each item: a hole in the content that reads the index of an each
 # over them shows the new index (C6).
-Model : { items : List({ id : U64, name : Str, tags : List(Str) }) }
+Binds : { items : List({ id : U64, name : Str, tags : List(Str) }) }
 </script>
 
 <ul class="items">{#each items as it (it.id)}<li class="row">{@render row(it)}</li>{/each}<li class="capli"><button class="cap" onclick={|_| items = items.map(|r| { ..r, name: r.name.concat("!") })}>cap</button><button class="rev" onclick={|_| items = items.map(|r| { ..r, tags: r.tags.rev() })}>rev</button></li></ul>

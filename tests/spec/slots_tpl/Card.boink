@@ -2,7 +2,7 @@
 # JF7 C5, the web. A component with three slots: `header` with a fallback among the
 # kids of a row, `children` with a fallback at the root of an `{#if}` (one root), `extra`
 # before a kid of a column.
-Model : { open : Bool }
+Binds : { open : Bool }
 
 Props : { title : Str }
 </script>

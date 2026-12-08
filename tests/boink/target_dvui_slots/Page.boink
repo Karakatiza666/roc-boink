@@ -6,7 +6,7 @@ import Card
 import Mid
 import Items
 
-Model : { a : Card.Model, b : Card.Model, m : Mid.Model, it : Items.Model, n : U64, name : Str }
+Model : { a : Card.Binds, b : Card.Binds, m : Mid.Binds, it : Items.Binds, n : U64, name : Str }
 </script>
 
 <window title="slots">
@@ -14,7 +14,7 @@ Model : { a : Card.Model, b : Card.Model, m : Mid.Model, it : Items.Model, n : U
 		<button id="inc" onclick={|_| n = n + 1}>inc</button>
 		<button id="name" onclick={|_| name = "${name}!"}>name</button>
 		<label id="n">n:{n}</label>
-		<Card state={a} title="A">
+		<Card bind:open={a.open} title="A">
 			{#snippet header()}<label class="h">h:{name}</label>{/snippet}
 			<column class="kid">
 				<button class="kinc" onclick={|_| n = n + 1}>k</button>
@@ -22,9 +22,9 @@ Model : { a : Card.Model, b : Card.Model, m : Mid.Model, it : Items.Model, n : U
 			</column>
 			{#snippet extra()}<label class="x1">x:{name}</label><label class="x2">a:{Str.inspect(model).count_utf8_bytes()}</label>{/snippet}
 		</Card>
-		<Card state={b} title="B" />
-		<Mid state={m} title={name}><label class="az">z:{name}</label></Mid>
-		<Items state={it}>
+		<Card bind:open={b.open} title="B" />
+		<Mid bind:mv={m.mv} bind:c={m.c} title={name}><label class="az">z:{name}</label></Mid>
+		<Items bind:items={it.items}>
 			{#snippet row(item)}<label class="nm">{item.name}</label>{#each item.tags as t (t)}<label class="t">{t}{n}</label>{/each}<button class="up" onclick={|_| n = n + 10}>up</button>{/snippet}
 		</Items>
 	</column>

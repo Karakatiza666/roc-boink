@@ -1,6 +1,6 @@
 <script lang="roc" component>
 # Slot arguments (JF7 C4): `row` takes the item; its content has an each over a list in it.
-Model : { items : List({ id : U64, name : Str, tags : List(Str) }) }
+Binds : { items : List({ id : U64, name : Str, tags : List(Str) }) }
 </script>
 
 <ul class="items">{#each items as it (it.id)}<li class="row">{@render row(it)}</li>{/each}<li class="revli"><button class="rev" onclick={|_| items = items.map(|r| { ..r, tags: r.tags.rev() })}>rev</button></li></ul>

@@ -1,7 +1,7 @@
 <script lang="roc" component>
 # A component of tests/spec/item_label_tpl/Labels.boink: its state is an item, and its handler
 # writes the title, a key of a stored each over the same list (IL1).
-Model : { id : U64, title : Str }
+Binds : { id : U64, title : Str }
 </script>
 
 <button class="ca" onclick={|_| title = title.concat("x")}>w</button>

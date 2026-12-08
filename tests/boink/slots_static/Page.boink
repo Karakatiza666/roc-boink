@@ -1,6 +1,6 @@
 <script lang="roc">
 import Wrap
-Model : { w : Wrap.Model }
+Model : { w : Wrap.Binds }
 </script>
 
-<main><Wrap state={w} /></main>
+<main><Wrap bind:c={w.c} /></main>

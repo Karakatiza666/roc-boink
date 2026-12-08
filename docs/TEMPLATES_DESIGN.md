@@ -117,7 +117,7 @@ M2 adds `examples/jsbench_tpl` (`Bench.boink`, the rows as `{#each rows as row (
 | Model type | The record alias `Model` (or `<script lang="roc" model="Name">`) in `<script>`. boink reads its field names and the type text of each field (for `List(T)` item types) |
 | Exports | Every type alias of `<script>` under its own name, `view : View(Model)`, and everything in `<script module>` |
 | App root | Stays plain Roc: `app.roc` imports `Foo` and sets `Model : Foo.Model`, `init!`, `view = Foo.view` (golden `app.roc`) |
-| Component | `<script lang="roc" component>`: `Model` is the part of the root model the component reads and writes, `Props` (optional record alias) its props. Exports `view = boink_view` with `boink_view = \|boink_sc, boink_props\| ...` (4.6) |
+| Component | `<script lang="roc" component>`: `Binds` (optional record alias) its bindable props, the parts of the root model it reads and writes, and `Props` (optional record alias) its value props. Exports `view = boink_view` with `boink_view = \|boink_step, boink_props\| ...` (4.6) |
 
 ### 4.2 Markup
 
@@ -166,8 +166,8 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `{#key e}...{/key}` | `Switch(1, e, \|_\| ...)` (`View.remount`): remount on change, one template for every key (op 6 with `n` 1; E8 of the signals doc 8.1) | 1 |
 | `{#key e as k}` | `k` is a constant for `e` in the block (a prelude line `k = e`); no fingerprint, since the block remounts when `e` changes | 2 (done) |
 | `{@const x = e}` | a prelude line in each later expression of the block | 1 |
-| `<Child state={p} label="x" />` | `Child.view(boink_scope_N, { label: boink_prop_N_label })`: a structural scope record (4.6) | 2 (done) |
-| `<Child state={p}>content</Child>`, `{#snippet name(a)}` in a use, `{@render name(x)}` and `{#render name(x)}fallback{/render}` in a component | component children (JF7, 4.6 "Children"): the content of a use is the slot `children`, a `{#snippet}` in a use is the slot of that name, and the component renders a slot where it stands. `Child.view(scope, props, { children: [...], name: ... })` in the view, and a slot record of op lists in the template ops | JF7 (done) |
+| `<Child bind:x={p} label="x" />` | `Child.view(step, { x: boink_bind_N_x, label: boink_prop_N_label })`: a structural `Scope` record for each bind (4.6) | 2 (done) |
+| `<Child bind:x={p}>content</Child>`, `{#snippet name(a)}` in a use, `{@render name(x)}` and `{#render name(x)}fallback{/render}` in a component | component children (JF7, 4.6 "Children"): the content of a use is the slot `children`, a `{#snippet}` in a use is the slot of that name, and the component renders a slot where it stands. `Child.view(step, props, { children: [...], name: ... })` in the view, and a slot record of op lists in the template ops | JF7 (done) |
 | `{#snippet name(a, b)}...{/snippet}`, `{@render name(x, y)}` | expanded in place: an argument that is a path is an alias (reads and writes go to the path), any other is a constant (4.6) | 2 (done) |
 | `{@render Mod.view}`, `{@render Mod.view at p}` | the L3 view as it is, or `Lift.focus(Lens.new(...), Mod.view)` on the root field path `p`. At the root of an app template, not in an item or a component | 2 (done) |
 | `onclick={\|_\| ctx.after!(...); flash = "x"}` (an effect statement, or `ctx`) at the root | `On(..., With(...))` through `boink_acts_with!`, `ctx` in scope | 2 (done) |
@@ -209,7 +209,7 @@ The rules of an `{#await}` block, as built (docs/BOINK_TASK_WRITES.md, [AW1 resu
 
 | Limit | Now | Plan row |
 |---|---|---|
-| An await in a component | html (AW6.3): the task, its start, the parts and their tables take `boink_sc, boink_props`; the task may read the state and the props, and the default key has both (`Str.inspect((q, label))`); each use has its own start (`boink_await_K(boink_sc, boink_props)`). A component's part has no `/@part` root: it is bounded under the use's write base (LC1b), so its root is in its await's scope; its nodes have relative scopes, and a node that reads only part values has `/@part` (AW14b); its handlers are masked by `boink_sc.modes`. DVUI (AW6.3d): the same start, task and parts in the component's view, with the same relative scopes (AW14b); golden `tests/boink/target_dvui_await_comp`, example `examples/dvui_tpl/cards`. The error `AWAIT COMPONENT` is gone (macOS has `AWAIT TARGET`) | AW6 |
+| An await in a component | html (AW6.3): the task, its start, the parts and their tables take `boink_step, boink_props`; the task may read the state and the props, and the default key has both (`Str.inspect((q, label))`); each use has its own start (`boink_await_K(boink_step, boink_props)`). A component's part has no `/@part` root: it is bounded under the use's write base (LC1b), so its root is in its await's scope; its nodes have relative scopes, and a node that reads only part values has `/@part` (AW14b); its handlers are masked by the `modes` of the binds they write. DVUI (AW6.3d): the same start, task and parts in the component's view, with the same relative scopes (AW14b); golden `tests/boink/target_dvui_await_comp`, example `examples/dvui_tpl/cards`. The error `AWAIT COMPONENT` is gone (macOS has `AWAIT TARGET`) | AW6 |
 | A task that reads an `{#each}` item, its index or `selected` | Done on html (AW6.2 and AW9.2, docs/BOINK_TASK_WRITES.md "AW6.2 result" and "AW9.2 result"): the task binds the item at its start from the call, the default key has the item paths the task reads (`Str.inspect(row.q)`), a removed item cancels its task. In a `{:then}` or `{:catch}` part too (AW9.2): the platform lowers the part, and the part's start binds the items around the await (`examples/rows_tpl`, a nested `{#await}` in each row's part). The template's `view` starts the same tasks (a test host, `Template.lower`). On DVUI too (AW9.3, docs/BOINK_TASK_WRITES.md "AW9.3 result", golden `tests/boink/target_dvui_await_item`). In a view (DVUI, and a part view on html) the label scope of an item task's default key is the paths its task reads (`/rows.q`), not the list around it, so a write of another field of the item (`rows[].n`) does not call the key hole. The other holes of an item read their bound paths alone (AW13, docs/BOINK_TASK_WRITES.md "AW13 result"), on DVUI and on the op list (html, macOS): `{row.n}` reads `rows.n`, so a write of `rows[].q` does not call it; a whole item reads the list (`rows`). A hole of a `{:then}` or `{:catch}` part in an item is in the scope of what it reads (AW12, docs/BOINK_TASK_WRITES.md "AW12 result"): `/@part` for a hole that reads only part values, `/rows.n` for `{row.n}`, the index path (`/rows#`, IX1) for the index, the list (`/rows`) for the whole item | AW6.2, AW9.2, AW9.3, AW12 (done) |
 | DVUI templates | Done (AW6.1a): the view has `Await` in a scope of its key's read set, and each part view has the AW5 labels (docs/dvui/TEMPLATES.md, golden `tests/boink/target_dvui_await`). An item task compiles on DVUI since AW9.3 (golden `tests/boink/target_dvui_await_item`, script `items.txt`) | AW6.1 (done); AW6.1b: a DVUI example app; AW9.3 (done) |
 | macOS | error `AWAIT TARGET` (AW6.5a): the macOS platform settles nothing and its engine adapter starts no task yet | AW6 |
@@ -247,7 +247,7 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 | `{@const}` names, `{#key e as k}` | its expression | later in its block |
 | `{:then v}`, `{:catch e}`, `{#await t then v}` | the value of the task, or its error: a parameter of the part's function, constant in the part. The task of an await nested in the part can read it; it is not in that await's default key, since a new value mounts the part again | the part, and the awaits nested in it |
 | A snippet parameter | its argument: a path is an alias, any other expression a constant | the snippet body; the body sees no other template names (lexical scope) |
-| In a component: a field of `Model` | `(boink_sc.get)(boink_m, boink_env, boink_d).f` | anywhere |
+| In a component: a bind `x` of `Binds` | `(boink_props.x.get)(boink_m, boink_env, boink_d)` | anywhere |
 | In a component: a field of `Props` | `(boink_props.f)(boink_m, boink_env, boink_d)` | anywhere; props are read only |
 | Any other name | not bound: a `<script>` name, an import, a lambda parameter | |
 
@@ -347,27 +347,30 @@ Two field writes to one item, one after the other (`todo.editing = Bool.False; t
 
 ### 4.6 Components, snippets, plain views (version 2)
 
-A component is a `.boink` file with `<script lang="roc" component>`. It works on a part of a root model it does not know: the use site gives it a scope record, and every function of the component takes it.
+A component is a `.boink` file with `<script lang="roc" component>`. It declares its bindable props in a record alias `Binds` and its value props in `Props`. It works on parts of a root model it does not know: the use site gives one `Scope` record for each bind (`bind:name={path}`), in the props record, and every function of the component takes the env step and the props record.
 
 ```roc
-# Use site (Shop.boink): <Counter state={item.tally} label={item.name} />
-boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).tally, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |item| { ..item, tally: boink_f(item.tally) }), step: 1, modes: 1.U8 }
+# Use site (Shop.boink): <Counter bind:count={item.tally.count} bind:step={item.tally.step} label={item.name} />
+boink_bind_1_count = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).tally.count, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |item| { ..item, tally: { ..item.tally, count: boink_f(item.tally.count) } }), modes: 1.U8 }
 boink_prop_1_label = |boink_m, boink_env, boink_d| { item = boink_item_0(boink_m, boink_env, boink_d); item.name }
-... Counter.view(boink_scope_1, { label: boink_prop_1_label }) ...
+... Keyed("\u(2)count:/items[].tally.count step:/items[].tally.step", Counter.view(1, { count: boink_bind_1_count, step: boink_bind_1_step, label: boink_prop_1_label })) ...
 
-# Component (Counter.roc): reads and writes through the scope, holes take scope and props.
-boink_over_count = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, count: boink_f(boink_s.count) })
-boink_on = |boink_sc, boink_props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(...))
-boink_view = |boink_sc, boink_props| View.el(...)
+# Component (Counter.roc): reads and writes through the binds, holes take step and props.
+$boink_m = (boink_props.count.over)($boink_m, boink_env, boink_d, |count| count + boink_r1)
+boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(...))
+boink_view = |boink_step, boink_props| View.el(...)
 ```
 
-| Field | Meaning |
+| Part | Meaning |
 |---|---|
-| `get`, `over` | read and modify the part, from the root model and the env (the part may be an item, or a field of an item) |
-| `step` | env entries above the component (the depth of the use site, plus the parent's `step`): an `{#each}` in the component reads `env.get(d + scope.step + depth)` |
-| `modes` | a mask on the write modes the component infers for itself (5.6): `7` at the root; `5` (no quiet bit) when the part holds a list an `{#each}` shows or a key reads (since boink 0.14.0 the only quiet bit is a `select`'s, mode 3); `1` in an item, where a handler of the parent would have mode 0 or 1 |
+| `step` | the first parameter: env entries above the component (the depth of the use site, plus the parent's `step`): an `{#each}` in the component reads `env.get(d + boink_step + depth)` |
+| `get`, `over` of a bind | read and modify the part, from the root model and the env (the part may be an item, or a field of an item) |
+| `modes` of a bind | a mask on the write modes the component infers for itself (5.6): `7` at the root; `5` (no quiet bit) when the part holds a list an `{#each}` shows or a key reads (since boink 0.14.0 the only quiet bit is a `select`'s, mode 3); `1` in an item, where a handler of the parent would have mode 0 or 1. A handler's mode is masked by the `modes` of the binds it writes only (`U8.bitwise_and(5, boink_props.count.modes)`) |
+| the write base | one named path for each bind (`\u(2)count:/... step:/...`): the engine joins a relative label to the path of the bind of its first segment (docs/BOINK_WRITES.md 3.1) |
 
-The record is structural, so the component's functions have no type annotations; `roc check` of the use site types them. A component has no `Ctx` handlers in version 2. Props are functions of `(boink_m, boink_env, boink_d)`, so a prop can read an item.
+A bind is one path. A component that works on a record as a whole has one bind of the record type (`Binds : { c : Counted }`, `<Card bind:c={a} />`); a component that reads separate fields has one bind for each field. A parent that stores the part writes the type `Child.Binds` (`total : Counter.Binds`) and binds each field. A component with no binds has no `Binds`. The records are structural, so the component's functions have no annotations on the binds' functions; `roc check` of the use site types them. A component has no `Ctx` handlers in version 2. Props are functions of `(boink_m, boink_env, boink_d)`, so a prop can read an item.
+
+Errors of a use: a `bind:` that is not a field of `Binds`, a value prop given as a bind, a field of `Binds` with no `bind:` (COMPONENT PROP, errors, from the scope check); a `bind:` value that is not a path or not a place, such as a derived value (BIND). A type mismatch of a bind is roc's, at the props record of the use: `boink check` maps it to the tag of the use (golden err_bind_type); roc's text names the field.
 
 #### Children (JF7)
 
@@ -664,7 +667,7 @@ The golden case `check_map` (section 8) checks one report of each kind.
 
 ### 5.10 The op list (M4, release-ops flavor)
 
-Each generated module also exports `ops`, the view as template ops (`Template(Model)`, a list of `Template.Op` in pre-order). A component exports `ops = |boink_sc, boink_props, cx, st, settle!| ...`, a list for its parent. Since AW6.3a the parent gives the component the settle of its own `ops` (`Tag.ops(..., boink_cx, boink_st, boink_settle!)`); a component in which nothing settles (no await, no component) names it `_boink_settle!` (docs/BOINK_TASK_WRITES.md "AW6.3a result"). `Template.lower` makes the same list at run time from the `View`. The flavor `release-ops` of the platform takes `ops` from the app in place of `Template.lower(view)`, and has no static render, so the `View` tree is not built in it. `scripts/roc-build-app.sh <roc> <opt> <app> <out> release-ops` makes the flavor (`platforms/web/release-ops.roc`) from `release.roc`. The app root exposes `ops = Foo.ops` (the other flavors ignore it). The check host keeps `Template.lower(view)`, because the render law needs the `View`.
+Each generated module also exports `ops`, the view as template ops (`Template(Model)`, a list of `Template.Op` in pre-order). A component exports `ops = |boink_step, boink_props, cx, st, settle!| ...`, a list for its parent. Since AW6.3a the parent gives the component the settle of its own `ops` (`Tag.ops(..., boink_cx, boink_st, boink_settle!)`); a component in which nothing settles (no await, no component) names it `_boink_settle!` (docs/BOINK_TASK_WRITES.md "AW6.3a result"). `Template.lower` makes the same list at run time from the `View`. The flavor `release-ops` of the platform takes `ops` from the app in place of `Template.lower(view)`, and has no static render, so the `View` tree is not built in it. `scripts/roc-build-app.sh <roc> <opt> <app> <out> release-ops` makes the flavor (`platforms/web/release-ops.roc`) from `release.roc`. The app root exposes `ops = Foo.ops` (the other flavors ignore it). The check host keeps `Template.lower(view)`, because the render law needs the `View`.
 
 Since boink 0.14.0 (W7) the op list is the only way a template app is built: `scripts/roc-build-app.sh` builds an app directory with `.boink` files on `ops` (check host) when no flavor is given and on `release-ops` for `release` (so `zig build apps`, `e2e-web` and `scripts/boink-e2e.sh` all run the op list). The view flavor (`Template.lower(view)` of the template's `View`, no labels) is gone. The `View` stays for three uses: the render law of the check host (`Law.render(view, model)`), the test-only baseline `release-nosets` of `scripts/boink-ops-diff.sh` (it compares the DOM of the op list with that of `Template.lower(view)` over the steps), and the `roc test` of the golden cases below. A template app has no static render in a release build, so it cannot use a `<!--ssr-->` page (`scripts/prerender.mjs`); no template example has one. Not done: the release bundles (`scripts/release.sh`) have no `ops` flavor of the platform, so a template app built against a bundle URL still gets `Template.lower(view)`, and since boink 0.14.0 it has no quiet hint there.
 

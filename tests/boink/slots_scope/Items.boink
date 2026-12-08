@@ -1,6 +1,6 @@
 <script lang="roc" component>
 # The component of Page.boink: `row` takes the item.
-Model : { items : List({ id : U64, name : Str }) }
+Binds : { items : List({ id : U64, name : Str }) }
 </script>
 
 <ul class="items">{#each items as it (it.id)}<li class="row">{@render row(it)}</li>{/each}</ul>

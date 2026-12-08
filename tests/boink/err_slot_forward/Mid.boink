@@ -4,7 +4,7 @@
 # use of Mid is one root too.
 import Card
 
-Model : { c : Card.Model }
+Binds : { c : Card.Binds }
 </script>
 
-<div class="mid"><Card state={c}>{@render children()}</Card></div>
+<div class="mid"><Card bind:open={c.open}>{@render children()}</Card></div>

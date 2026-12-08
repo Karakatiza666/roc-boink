@@ -1,5 +1,5 @@
 <script lang="roc" component>
-Model : { total : U64 }
+Binds : { total : U64 }
 </script>
 
 <tfoot>

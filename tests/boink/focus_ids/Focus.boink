@@ -9,7 +9,7 @@ import Panel
 
 Row : { id : U64, name : Str }
 
-Model : { on : Bool, rows : List(Row), panel : Panel.Model, target : Str }
+Model : { on : Bool, rows : List(Row), panel : Panel.Binds, target : Str }
 
 load! : Io({}) => Try(Str, [Canceled])
 load! = |_io| Ok("x")
@@ -47,7 +47,7 @@ init! = |_flags, _ctx| { on: Bool.True, rows: [{ id: 1, name: "a" }], panel: { n
 	<button class="to-got" onclick={|_| ctx.focus!("#got")}>got</button>
 	{@render field("Label")}
 	<button class="to-snip" onclick={|_| ctx.focus!("#snip")}>snip</button>
-	<Panel state={panel} />
+	<Panel bind:n={panel.n} />
 	<button class="to-inner" onclick={|_| Ctx.focus!(ctx, "#inner")}>inner</button>
 	<!-- Not one literal id: not checked. -->
 	<button class="computed" onclick={|_| ctx.focus!("#${target}")}>computed</button>

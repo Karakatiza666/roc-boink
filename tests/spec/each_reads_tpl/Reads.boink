@@ -83,7 +83,7 @@ init! = |_flags, _ctx| {
 		{/each}
 	</ol>
 	<button id="l0" onclick={|_| selk = "2"}>o</button>
-	<Rows state={cp} label={cp.rows.keep_if(|x| !x.done).len()} />
+	<Rows bind:rows={cp.rows} bind:filter={cp.filter} label={cp.rows.keep_if(|x| !x.done).len()} />
 	<button id="pf" onclick={|_| flt = if flt == "all" "left" else "all"}>f</button>
 	<ol id="pa">
 		{#each pa as p (p.id)}

@@ -1,6 +1,6 @@
 <script lang="roc">
 import Num
-Model : { num : Num.Model, n : U64 }
+Model : { num : Num.Binds, n : U64 }
 </script>
 
-<main><Num state={num} step={n} /></main>
+<main><Num bind:c={num.c} bind:d={num.d} bind:xs={num.xs} bind:rows={num.rows} bind:p={num.p} step={n} /></main>

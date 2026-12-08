@@ -389,7 +389,7 @@ render block in an element, after a render tag
 component children: snippets at a use, slot parameters, a forward
 ============================================================
 
-<Items state={it} title="A">
+<Items bind:items={it} title="A">
 	{#snippet header()}<b>{name}</b>{/snippet}
 	{#snippet row(item, i)}<i>{item.name}</i>{@render children()}{/snippet}
 	<p>{n}</p>
@@ -402,6 +402,7 @@ component children: snippets at a use, slot parameters, a forward
     (component_name)
     (attribute
       name: (attribute_name)
+      argument: (attribute_argument)
       value: (hole
         expression: (expression)))
     (attribute

@@ -1,9 +1,9 @@
 <script lang="roc">
 import Rows
-Model : { n : U64, rs : Rows.Model }
+Model : { n : U64, rs : Rows.Binds }
 </script>
 
 <main>
 	<button class="inc" onclick={|_| n = n + 1}>+</button>
-	<Rows state={rs}><b class="n">{n}</b><button class="in" onclick={|_| n = n + 10}>in</button></Rows>
+	<Rows bind:items={rs.items}><b class="n">{n}</b><button class="in" onclick={|_| n = n + 10}>in</button></Rows>
 </main>

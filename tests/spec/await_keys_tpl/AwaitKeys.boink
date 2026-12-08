@@ -10,7 +10,7 @@ Sub : { a : Str, b : Str }
 
 Row : { id : Str, name : Str }
 
-Model : { draft : Str, sub : Sub, rows : List(Row), card : Card.Model }
+Model : { draft : Str, sub : Sub, rows : List(Row), card : Card.Binds }
 
 echo! : Str, Io({}) => Try(Str, [Canceled])
 echo! = |s, _io| Ok(s)
@@ -54,6 +54,6 @@ init! = |_flags, _ctx| {
 <!-- A path argument of an item field. -->
 <ul>{#each rows as r (r.id)}<li class="k7">{@render task(r.name)}<button class="w7" onclick={|_| r.name = "m7"}>w</button></li>{/each}</ul>
 <!-- A snippet of a component, with a state field as its argument. -->
-<Card state={card} />
+<Card bind:b={card.b} />
 <button id="w" onclick={|_| draft = "e"; sub.b = "sc"; card.b = "cc"}>write</button>
 </main>

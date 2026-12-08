@@ -1,6 +1,6 @@
 <script lang="roc" component>
 # The inner component: a hole that reads its prop and its state.
-Model : { n : U64 }
+Binds : { n : U64 }
 
 Props : { label : Str }
 </script>

@@ -4,7 +4,7 @@
 # it shows (C7): the item accessor takes the content frame and no scope. Its each over `l.items`,
 # a list of Fw, shows and writes an item: those accessors take the scope and the frame.
 import Items
-Model : { l : Items.Model }
+Binds : { l : Items.Binds }
 </script>
 
-<Items state={l}>{#snippet row(item)}<em class="fw">{item.name}</em>{#each item.tags as t, i (t)}<sub class="fi">{i}</sub>{/each}{#each item.tags as t (t)}<q class="ft">{t}</q>{/each}{#each l.items as r (r.id)}<button class="fz" onclick={|_| r.name = "z"}>{r.name}</button>{/each}{@render children()}{/snippet}</Items>
+<Items bind:items={l.items}>{#snippet row(item)}<em class="fw">{item.name}</em>{#each item.tags as t, i (t)}<sub class="fi">{i}</sub>{/each}{#each item.tags as t (t)}<q class="ft">{t}</q>{/each}{#each l.items as r (r.id)}<button class="fz" onclick={|_| r.name = "z"}>{r.name}</button>{/each}{@render children()}{/snippet}</Items>

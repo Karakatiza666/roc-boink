@@ -3,9 +3,9 @@
 # exact item label: the write base is `/rows[].c`), every use with the prop `label={title}`.
 import Tally
 
-Row : { id : U64, c : Tally.Model, x : U64 }
+Row : { id : U64, c : Tally.Binds, x : U64 }
 
-Model : { a : Tally.Model, title : Str, other : U64, rows : List(Row) }
+Model : { a : Tally.Binds, title : Str, other : U64, rows : List(Row) }
 </script>
 
 <window title="board">
@@ -15,11 +15,11 @@ Model : { a : Tally.Model, title : Str, other : U64, rows : List(Row) }
 		<label id="o">{other}</label>
 		<!-- A parent hole that reads one field of a use's state: a write of `a.k` must name `k`. -->
 		<label id="ak">{a.k}</label>
-		<Tally state={a} label={title} />
+		<Tally bind:n={a.n} bind:k={a.k} label={title} />
 		{#each rows as r (r.id)}
 			<column class="row">
 				<label class="x">{r.x}</label>
-				<Tally state={r.c} label={title} />
+				<Tally bind:n={r.c.n} bind:k={r.c.k} label={title} />
 			</column>
 		{/each}
 	</column>
