@@ -1,0 +1,32 @@
+test "IM2 a composition committed on blur"
+ok 1 click css "#a"
+ok 2 ime preedit "日" 1
+ok 3 press focused "Tab"
+ok 4 expect-focused css "#b"
+ok 5 expect-value css "#a" "日"
+ok 6 expect-text css "#m" "日||1"
+ok 7 host "expect" "composing" "#a" "false"
+ok 8 expect-value css "#b" ""
+ok 9 focus css "#a"
+ok 10 ime preedit "本" 1
+ok 11 click css "#b"
+ok 12 expect-focused css "#b"
+ok 13 expect-value css "#a" "日本"
+ok 14 expect-text css "#m" "日本||2"
+ok 15 host "expect" "composing" "#a" "false"
+ok 16 expect-value css "#b" ""
+ok 17 focus css "#a"
+ok 18 ime preedit "語" 1
+ok 19 focus css "#b"
+ok 20 expect-value css "#a" "日本語"
+ok 21 expect-text css "#m" "日本語||3"
+ok 22 host "expect" "composing" "#a" "false"
+ok 23 focus css "#a"
+ok 24 ime preedit "は" 1
+ok 25 blur css "#a"
+ok 26 expect-value css "#a" "日本語は"
+ok 27 expect-text css "#m" "日本語は||4"
+ok 28 host "expect" "composing" "#a" "false"
+ok 29 expect-value css "#b" ""
+ok 30 expect-law
+passed 30 of 30

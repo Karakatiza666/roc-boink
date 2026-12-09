@@ -99,7 +99,9 @@ pub fn enter_spec_mode() {
 /// `key-composing-kept` (a key of a composition reaches the handlers),
 /// `key-composing-window-kept` (it reaches the window subscriptions), `key-altgraph-kept`
 /// (AltGraph does not clear primary and alt), `key-latin-kept` (a non-Latin letter under
-/// Primary stays), `key-digit-kept` (the digit row under Primary gives the layout's character).
+/// Primary stays), `key-digit-kept` (the digit row under Primary gives the layout's character);
+/// the composition at the blur (IM2, `ui::commit_composition`): `compose-blur-kept` (the blur
+/// does not commit the preedit), `compose-preedit-kept` (the commit keeps the preedit).
 #[cfg(feature = "spec")]
 pub fn mutant(name: &str) -> bool {
     static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();

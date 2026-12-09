@@ -595,6 +595,10 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/blitz/edits/s7-refused-delete-focused-end-of-selection-kept.scm refused-delete-selection-lost "no selection from before a refused forward delete" '^fail 6 host "expect" "selection" "#fix" "2" "3" ' "at the selection after the refused Delete" || exit 1
 		kill_host_mutant tests/blitz/edits/i6-write-then-empty-preedit-then-commit.scm held-shows-at-clear "a held value shown at the cleared preedit" '^fail 5 expect-value css "#no" "ab日" ' "at the value after the commit" || exit 1
 		kill_host_mutant tests/blitz/edits/a2-refused-end.scm no-refused-edit-goes "a refused edit that stays" '^fail 3 expect-value css "#no" "ab" ' "at the value after the refused key" || exit 1
+		# IM2: the composition at the blur (host/src/ui.rs `commit_composition`): a blur that does
+		# not commit the preedit, a commit that keeps the preedit painted.
+		kill_host_mutant tests/blitz/compose/blur.scm compose-blur-kept "a blur that does not commit the preedit" '^fail 5 expect-value css "#a" "日" ' "at the value after the Tab" || exit 1
+		kill_host_mutant tests/blitz/compose/blur.scm compose-preedit-kept "a commit that keeps the preedit" '^fail 7 host "expect" "composing" "#a" "false" ' "at the preedit after the Tab" || exit 1
 		# DF6: show_modal! and close_modal! that do nothing (as before DF6): the JFP probe's spec
 		# fails at the dialog's `open`; close_modal! that closes only a dialog that still has
 		# `open` (TC4: the update removed it first) leaves the dialog modal and the page inert.

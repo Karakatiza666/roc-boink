@@ -55,8 +55,72 @@ fn subs_of(k: usize) -> Option<HashMap<(u32, u32), (String, String)>> {
     Some(v.dom.subs.iter().filter(|((blk, _), _)| block_window(b, *blk) == k).map(|(a, c)| (*a, c.clone())).collect())
 }
 
-/// Hand one event of window `k` to Blitz; what the router recorded (no Roc ran).
+/// Hand one event of window `k` to Blitz; what the router recorded (no Roc ran). A Tab or a
+/// press outside the focused field that composes commits its composition first (IM2,
+/// `commit_composition`).
 pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
+    let mut out = if leaves_field(k, &ev) { commit_composition(k) } else { Vec::new() };
+    out.extend(deliver_one(k, ev));
+    out
+}
+
+/// The text of the IME preedit of window `k`'s focused field, while it composes.
+fn preedit(k: usize) -> Option<String> {
+    let doc = &win(k)?.doc;
+    let t = doc.get_node(doc.get_focussed_node_id()?)?.element_data()?.text_input_data()?;
+    let r = t.editor.raw_compose().clone()?;
+    t.editor.raw_text().get(r).map(str::to_string)
+}
+
+/// Event `ev` may take the focus from a field of window `k` that composes (IM2): a Tab key
+/// (a key of the composition, `is_composing`, moves nothing), or a press whose target is not
+/// in that field.
+fn leaves_field(k: usize, ev: &UiEvent) -> bool {
+    let tab = |e: &blitz_traits::events::BlitzKeyEvent| !e.is_composing && e.key == keyboard_types::Key::Named(keyboard_types::NamedKey::Tab);
+    if !matches!(ev, UiEvent::KeyDown(e) if tab(e)) && !matches!(ev, UiEvent::PointerDown(_)) {
+        return false;
+    }
+    view::flush();
+    let Some(v) = win(k) else { return false };
+    let Some(f) = v.doc.get_focussed_node_id() else { return false };
+    if !v.doc.get_node(f).and_then(|n| n.element_data()).and_then(|e| e.text_input_data()).is_some_and(|t| t.editor.is_composing()) {
+        return false;
+    }
+    let UiEvent::PointerDown(p) = ev else { return true };
+    v.resolve();
+    let mut at = v.doc.hit(p.page_x(), p.page_y()).map(|h| h.node_id);
+    while let Some(n) = at {
+        if n == f {
+            return false;
+        }
+        at = v.doc.get_node(n).and_then(|n| n.parent);
+    }
+    true
+}
+
+/// IM2: the composition of window `k`'s focused field ends as Chromium ends it on blur, before
+/// the focus leaves the field (a Tab, a press elsewhere, `focus_node`, `blur_node`, `Ctx.focus!`):
+/// its preedit is committed as an input method commits it (a cleared preedit and the commit of
+/// its text in one pass, `deliver`: the field's `input`, and the `change` its blur then
+/// fires), and nothing composing stays painted in it. What the router recorded; nothing when
+/// the field does not compose.
+pub fn commit_composition(k: usize) -> Vec<Pending> {
+    view::flush();
+    let Some(text) = preedit(k) else { return Vec::new() };
+    // The spec gate's host mutants: the blur does not commit; the commit keeps the preedit.
+    if crate::store::mutant("compose-blur-kept") {
+        return Vec::new();
+    }
+    let mut out = deliver_one(k, UiEvent::Ime(BlitzImeEvent::Preedit(String::new(), None)));
+    out.extend(deliver_one(k, UiEvent::Ime(BlitzImeEvent::Commit(text.clone()))));
+    if crate::store::mutant("compose-preedit-kept") {
+        out.extend(deliver_one(k, UiEvent::Ime(BlitzImeEvent::Preedit(text, None))));
+    }
+    out
+}
+
+/// One event of window `k` to Blitz (`deliver`).
+fn deliver_one(k: usize, ev: UiEvent) -> Vec<Pending> {
     view::flush();
     let own = subs_of(k);
     let v = view::v();
@@ -511,14 +575,14 @@ pub fn raise_requests() -> Vec<usize> {
 /// it dispatched.
 pub fn focus_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
     view::flush();
+    if win(k).is_none_or(|b| b.doc.get_focussed_node_id() == Some(n)) {
+        return Vec::new();
+    }
+    let mut out = commit_composition(k);
     let own = subs_of(k);
     let v = view::v();
     let subs = own.as_ref().unwrap_or(&v.dom.subs);
-    let mut out = Vec::new();
     let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return out };
-    if b.doc.get_focussed_node_id() == Some(n) {
-        return out;
-    }
     b.doc.set_focus_to(n);
     let BlitzView { doc, listeners, .. } = b;
     let r = Router { win: k, listeners, subs, out: &mut out };
@@ -530,14 +594,14 @@ pub fn focus_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
 /// blur events it dispatched. Blitz's `clear_focus` queues blur and focusout.
 pub fn blur_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
     view::flush();
+    if win(k).is_none_or(|b| b.doc.get_focussed_node_id() != Some(n)) {
+        return Vec::new();
+    }
+    let mut out = commit_composition(k);
     let own = subs_of(k);
     let v = view::v();
     let subs = own.as_ref().unwrap_or(&v.dom.subs);
-    let mut out = Vec::new();
     let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return out };
-    if b.doc.get_focussed_node_id() != Some(n) {
-        return out;
-    }
     b.doc.clear_focus();
     let BlitzView { doc, listeners, .. } = b;
     let r = Router { win: k, listeners, subs, out: &mut out };
@@ -589,6 +653,10 @@ fn apply_after(log: &mut Vec<String>) -> Vec<Pending> {
         if b.doc.get_focussed_node_id() == Some(n) {
             continue;
         }
+        out.extend(commit_composition(k));
+        let v = view::v();
+        let subs = own.as_ref().unwrap_or(&v.dom.subs);
+        let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { continue };
         // Refused (no change, no events) when the target is not a focusable area: a
         // disabled control (Blitz patch 0031, HTML's focusing steps). `Ctx.focus!` has no
         // reply, as `focus()` returns nothing on the web.

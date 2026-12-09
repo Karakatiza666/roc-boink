@@ -74,6 +74,7 @@
 //!                            with `subtree` also its pseudo-elements' and descendants'):
 //!                            Blitz's `get_animations`, as `getAnimations({ subtree })`
 //! expect selection SEL A B   the field's selection (characters; A = B: the caret)
+//! expect composing SEL true|false   the field has an IME preedit (spec host only, IM2)
 //! expect rect SEL X Y W H    the element's border box (client px, to 0.5 px)
 //! expect scroll SEL|viewport X Y   the scroll offset (px, to 0.5 px)
 //! expect rects FILE          the rect golden FILE (next to the script; goldens.rs)
@@ -1325,6 +1326,17 @@ impl Run {
                         })
                         .collect();
                     return Err(format!("animations of {}: {} ({names:?}), expected {want}", w[1], list.len()));
+                }
+            }
+            // `expect composing SEL true|false` (IM2; the spec host only): the field has an IME
+            // preedit, which it paints, or none.
+            #[cfg(feature = "spec")]
+            ("composing", 3) => {
+                let n = self.find(&w[1], nth)?;
+                let Some(input) = b().get(n).element_data().and_then(|e| e.text_input_data()) else { return Err(format!("{} is not a text field", w[1])) };
+                let got = input.editor.is_composing();
+                if got.to_string() != w[2] {
+                    return Err(format!("composing of {}: {got}, expected {} (text {:?})", w[1], w[2], input.editor.raw_text()));
                 }
             }
             ("selection", 4) => {
