@@ -28,6 +28,7 @@ const flavorm = @import("flavor.zig");
 const schemam = @import("schema.zig");
 const labelsm = @import("labels.zig");
 const srcmap = @import("srcmap.zig");
+const pluginm = @import("plugin.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -1282,6 +1283,7 @@ test {
     _ = gen;
     _ = diagm;
     _ = srcmap;
+    _ = pluginm;
     _ = @import("scope.zig");
     _ = @import("schema.zig");
     _ = @import("dev.zig");
