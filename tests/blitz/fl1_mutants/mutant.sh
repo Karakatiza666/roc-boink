@@ -25,6 +25,13 @@ edit() { # file old new
 }
 log=.tmp/mutant-$name.log
 # dev_free on this tree's release host: counter, todos, todomvc_tpl, todos without keep.
+# mutboink: boink built from the mutated sources into .tmp/mutant-boink, and BOINK naming it
+# (blitz.sh boink-bin would take a zig-out/bin/boink of the unmutated tree).
+mutboink() {
+	rm -rf .tmp/mutant-boink
+	tools/zig/zig build --build-file zig/boink/build.zig --prefix .tmp/mutant-boink > /dev/null 2>&1 || return 9
+	export BOINK=$PWD/.tmp/mutant-boink/bin/boink
+}
 devfree() {
 	scripts/blitz.sh host > /dev/null 2>&1 && scripts/package-blitz.sh build host > .tmp/mutant-dist.log 2>&1 || return 9
 	local T=platforms/blitz/targets/x64glibc
@@ -55,13 +62,13 @@ no-dev)
 	edit zig/boink/src/keep.zig '    const l = appLiteral(src) orelse return error.NoAppLiteral;' '    const l = appLiteral(src) orelse return error.NoAppLiteral;
     if (!gen) return a.dupe(u8, src);'
 	edit zig/boink/src/keep.zig '    const fields = if (gen) "dev: {}, keep" else "dev: {}";' '    const fields = "keep";'
-	run() { scripts/blitz.sh dev-specs && BOINK= bash tests/blitz/dev/run.sh --selftest-keep-tpl; } ;;
+	run() { mutboink && scripts/blitz.sh dev-specs && bash tests/blitz/dev/run.sh --selftest-keep-tpl; } ;;
 no-keep)
 	edit zig/boink/src/keep.zig '    const l = appLiteral(src) orelse return error.NoAppLiteral;' '    const l = appLiteral(src) orelse return error.NoAppLiteral;
     const gen = false;
     _ = gen_in;'
 	edit zig/boink/src/keep.zig 'pub fn addDev(a: std.mem.Allocator, src: []const u8, gen: bool, first: *u32) ![]u8 {' 'pub fn addDev(a: std.mem.Allocator, src: []const u8, gen_in: bool, first: *u32) ![]u8 {'
-	run() { bash tests/blitz/dev/run.sh --selftest-keep-tpl; } ;;
+	run() { mutboink && bash tests/blitz/dev/run.sh --selftest-keep-tpl; } ;;
 table-private)
 	edit platforms/blitz/host/src/dev.rs '#[unsafe(no_mangle)]
 pub static BOINK_DEV_TABLE' 'static BOINK_DEV_TABLE'
