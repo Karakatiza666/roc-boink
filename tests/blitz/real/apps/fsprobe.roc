@@ -324,6 +324,10 @@ desktop! = |io| {
 	o = Desktop.open!(io, "https://example.com/doc")
 	n = Desktop.notify!(io, "Saved", "notes.txt")
 	io.print!("open ${if (o == Ok({})) "ok" else "failed"} notify ${if (n == Ok({})) "ok" else "failed"}: ${(File.read_text!(io, "${dir}/../launched.txt") ?? "?").trim().replace_each("\n", " | ")}")
+	# A target with a leading `-` starts nothing (xdg-open would read it as an option); notify-send gets `--`.
+	od = Desktop.open!(io, "--version")
+	nd = Desktop.notify!(io, "-t", "-b")
+	io.print!("dash ${match od { Err(OpenFailed(why)) => "refused: ${why}", _ => "started" }} notify ${if (nd == Ok({})) "ok" else "failed"}: ${(File.read_text!(io, "${dir}/../launched.txt") ?? "?").trim().replace_each("\n", " | ")}")
 	before = Clipboard.text!(io)
 	Clipboard.set_text!(io, "copied")
 	io.print!("clipboard ${if (before == Err(Empty)) "empty" else "?"} then ${Clipboard.text!(io) ?? "?"}")
