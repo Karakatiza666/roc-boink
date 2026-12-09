@@ -672,6 +672,63 @@ ENTRYPOINT ["/server"]
 
 (`GREETS_DB` is the example's own SQLite file for its `/api/greet` count; an app without it needs no volume.)
 
+## Plugins
+
+A plugin turns a file of another format into a template, or makes a module that has no file. This recipe writes a Roc plugin, then an Exe plugin, and adds them to an app. Rules: [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.9a.
+
+### A Roc plugin
+
+A Roc plugin is a package with one type module. Its `plugin` value is a `Plugin(opts, st)` record (`packages/plugin/BoinkPlugin.roc`). `configure` checks the options and names the extensions the plugin claims; `transform` gives the template text and a map from that text to the file, one `Run` per copied piece. The complete example is `examples/plugin_tpl/plugins/upper/Upper.roc`:
+
+```roc
+import plugin.BoinkPlugin exposing [Config, Diag, Env, Input, Output, Plugin, Run]
+
+Upper :: [].{
+	Options : { prefix : Str, strict : Bool }
+
+	plugin : Plugin(Options, Options)
+	plugin = { name: "upper", version: "0.1.0", configure: configure, transform: transform }
+}
+
+configure : Upper.Options, Env -> Try((Config, Upper.Options), Str)
+configure = |opts, _env|
+	if opts.prefix == "" Err("`prefix` is empty.") else Ok(({ claims: [".up"], virtual: [] }, opts))
+```
+
+| Rule | Why |
+|---|---|
+| Give a `version` | A plugin with no version is never cached. Change the version, or the code, when the output changes |
+| Give the same output for the same input | The cache and dev mode depend on it. `boink build --verify-plugins` checks it |
+| Copy text in runs (`Run`: output line and column, source line and column, length) | boink's messages and roc's errors in a hole then point at the line of the plugin's file |
+| Name the other files you read in `deps` | boink gives their bytes in `Input.deps` next time, and a change of one runs the plugin again (and in `boink dev`, a markup swap when the code is the same) |
+| Return `Err([{ line, col, title, text }])` for an error in the file | boink tells it at that place of the file |
+| A module with no file: list it in `virtual` and give `load` | boink calls `load` with the name and compiles the text as `<Name>.boink`. `update` gets the changed files and names the modules to make again |
+
+### An Exe plugin
+
+An Exe plugin is any program. It reads one JSON object per line on stdin and writes one reply line to stdout for each: `configure` (with the options as a JSON object), `transform`, `load`, `update` and `finish`. The message forms are in TEMPLATES_DESIGN.md 5.9a; a complete plugin in POSIX shell and awk is `tests/plugin/exe/banner`. It runs in `.boink/<app>/` with only `PATH` and `BOINK_*` set, and has 10 s to answer each request.
+
+### The app
+
+```roc
+plugins : List(Use)
+plugins = [
+	BoinkPlugin.use(Upper.plugin, { prefix: "made by upper", strict: Bool.True }),
+	Exe({ name: "banner", path: "tools/banner", sha256: "", options: [Str("banner", "hello")] }),
+]
+```
+
+Then run `boink plugin pin app.roc` to write the `sha256` of `tools/banner`, and run it again after each change of that file: boink does not run an Exe plugin whose file changed. `boink build app.roc` and `boink dev app.roc` then work as for an app with `.boink` files.
+
+### With roc-blueprint
+
+A project can use [roc-blueprint](https://github.com/lukewilliamboswell/roc-blueprint) and boink together. The two files do different jobs, and boink never reads `Blueprint.roc`:
+
+| File | Owns |
+|---|---|
+| `Blueprint.roc` | Tools (roc, boink), environments and tasks, for example `Task("build", [Use("dev"), Run(["boink", "build", "app.roc"])])` |
+| `Build.roc` | The template plugins of one app, read by `boink` when the task runs |
+
 ## Outside this repo
 
 The release bundles (README, [Release](../README.md#release)) are `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets` (the components, alias `ui`) and the web platform: `roc-boink-web` (release host) and `roc-boink-web-check` (check host and render law), and for template apps `roc-boink-web-templates` and `roc-boink-web-templates-check`. With them:

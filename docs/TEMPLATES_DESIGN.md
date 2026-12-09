@@ -687,6 +687,42 @@ A plugin claims files by extension; one plugin owns an extension, and no plugin 
 
 The golden case `check_map` (section 8) checks one report of each kind.
 
+### 5.9a Plugins
+
+A plugin gives boink a source format that boink does not read itself (`Post.md`), or a module that has no file (`Routes`). Its output is `.boink` text, which boink compiles as in 5.9. The design is `.tmp/design/pl1-plugins.md`; the code is `zig/boink/src/plugin.zig` (the table and the protocol), `runner.zig` (the runner, Exe plugins, `boink plugin pin`), `main.zig` (stage, cache, virtual modules) and `dev.zig` (the watch).
+
+`Build.roc` in the app directory declares the plugins. It is a Roc app on the boink plugin platform (`platforms/plugin`, API `packages/plugin/BoinkPlugin.roc`) with one export, `plugins : List(Use)`, in hook order:
+
+| Entry | Kind | Runs as |
+|---|---|---|
+| `BoinkPlugin.use(P.plugin, options)` | Roc plugin, a package (a path or a URL) | Inside the runner: boink builds `Build.roc` with roc into `.boink/<app>/runner/<key>/runner`. The key holds `Build.roc`, the roc and boink versions, the target and the `.roc` files of each path package. Pure hooks: no files, no network, no processes |
+| `Exe({ name, path, sha256, options })` | A program of the project | Its own process. boink checks the file against `sha256` (PLUGIN PIN), starts it in `.boink/<app>/` with an environment of `PATH` and `BOINK_*` only, and sends `options` as a JSON object (text) in `configure` |
+| `Builtin({ name, options })` | A plugin in boink | Refused with PLUGIN KIND: boink has no built-in plugins |
+
+Protocol: one JSON object per line on stdin and stdout, the same for the runner and an Exe plugin.
+
+| Request | Reply |
+|---|---|
+| `{"op":"configure","boink","schema","options"}` | `{"ok":true,"plugins":[{"name","version","claims":[".md"],"virtual":["Routes"]}]}` (an Exe plugin lists one), or `{"ok":false,"plugin","error"}` |
+| `{"op":"transform","plugin","file","text","deps":[{"path","text"}]}` | `{"ok":true,"kind":"boink","text","runs":"<map v2>","deps":["a.txt"]}`, or `{"ok":false,"diags":[{"line","col","title","text"}]}` |
+| `{"op":"load","plugin","name"}` | As `transform`, for the virtual module `name` |
+| `{"op":"update","plugin","paths":["Post.md"]}` | `{"ok":true,"modules":["Routes"]}` |
+| `{"op":"finish"}` | `{"ok":true}`, then the process ends |
+
+Each request has a time limit (10 s; `BOINK_PLUGIN_TIMEOUT_MS`) and an output limit (64 MiB). At a limit boink stops the process by its PID (PLUGIN LIMIT). The runner also has a memory limit. A crash is PLUGIN CRASH; a reply that is not a reply is PLUGIN RUNNER; `Err(text)` from `configure` is PLUGIN CONFIG at the plugin's line of `Build.roc`; roc's errors in `Build.roc` or a plugin are roc's report as it is.
+
+| Item | Rule |
+|---|---|
+| Stage order | `update` of each plugin with the claimed files whose input changed since the last run (`.boink/<app>/plugins/<name>/<file>.key`); then `transform` of each claimed file; then `load` of each virtual module |
+| Virtual module | `load` gives its text; boink writes `.boink/<app>/<Name>.boink` and compiles it. Its messages name that file (it has no source). A virtual module with the name of a file module stops the build |
+| Transform cache | `.boink/<app>/plugins/<name>/<key>` holds the reply. Key: the plugin's name, version and code (runner key, or `sha256` and options), the schema, the file name and bytes, and the bytes of each dependency that the last run named (`<file>.deps`). The plugin gets these bytes in `Input.deps`. A plugin with no version is never cached; a module that `update` named is made again |
+| `--no-plugins` | No plugin runs. A file that a plugin claims (by `.boink/<app>/plugins/claims`, the claims of the last run with plugins) fails |
+| `--verify-plugins` | Each transform and load runs two times with no cache; different outputs fail the build |
+| `boink plugin pin [app.roc]` | Writes the `sha256` of each `Exe` file into `Build.roc` |
+| `boink emit --app=app.roc Post.md` | The module of a claimed file, made as `boink build` makes it |
+
+Dev mode (12.1): a claimed file and each file in a `.deps` record count as templates. A change there is level 2 when the code of the new module is the same (`boink emit --app=`), else a build. `Build.roc`, the `.roc` files of a path plugin and an `Exe` file count as code: a change there is a build, which makes a new runner (level 1).
+
 ### 5.10 The op list (M4, release-ops flavor)
 
 Each generated module also exports `ops`, the view as template ops (`Template(Model)`, a list of `Template.Op` in pre-order). A component exports `ops = |boink_step, boink_props, cx, st, settle!| ...`, a list for its parent. Since AW6.3a the parent gives the component the settle of its own `ops` (`Tag.ops(..., boink_cx, boink_st, boink_settle!)`); a component in which nothing settles (no await, no component) names it `_boink_settle!` (docs/BOINK_TASK_WRITES.md "AW6.3a result"). `Template.lower` makes the same list at run time from the `View`. The flavor `release-ops` of the platform takes `ops` from the app in place of `Template.lower(view)`, and has no static render, so the `View` tree is not built in it. `scripts/roc-build-app.sh <roc> <opt> <app> <out> release-ops` makes the flavor (`platforms/web/release-ops.roc`) from `release.roc`. The app root exposes `ops = Foo.ops` (the other flavors ignore it). The check host keeps `Template.lower(view)`, because the render law needs the `View`.

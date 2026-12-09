@@ -428,6 +428,43 @@ A slot can take arguments. The component gives them in the render, and the snipp
 
 The targets: html (web and Blitz), DVUI and macOS. In an editor, the language server gives the type and the source of a slot argument on hover (the component's argument, when it is a path), and goes from the name of a `{#snippet}` at a use to the render of the slot in the component. Examples: `examples/slots_tpl`, `examples/slots_nested_tpl` (forwarding and nested uses), `examples/slots_args_tpl` (arguments). Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 4.6.
 
+### Plugins
+
+A plugin lets an app use a source format that boink does not read itself (markdown, a data file), or make a module that has no file (a route table). The plugin gives boink template text, and boink compiles it as a `.boink` file. Errors in that text, and roc's errors in its holes, are told at the plugin's source file and line.
+
+An app declares its plugins in `Build.roc`, next to `app.roc`. It is a small Roc app on the boink plugin platform, so roc checks the options of each plugin:
+
+```roc
+app [plugins] {
+	pf: platform "../../platforms/plugin/main.roc",
+	plugin: "../../packages/plugin/main.roc",
+	upper: "plugins/upper/main.roc",
+}
+
+import plugin.BoinkPlugin exposing [Use]
+import upper.Upper
+
+plugins : List(Use)
+plugins = [
+	BoinkPlugin.use(Upper.plugin, { prefix: "made by upper", strict: Bool.True }),
+	Exe({ name: "banner", path: "tools/banner", sha256: "...", options: [Str("banner", "hello")] }),
+]
+```
+
+| Kind | What it is | What it can do |
+|---|---|---|
+| Roc plugin (`BoinkPlugin.use`) | A Roc package that exports a `Plugin(opts, st)` record: `configure`, and the optional hooks `transform`, `load` and `update` | Only compute. Its hooks are pure, so it cannot read files, use the network or start processes. boink gives it the bytes it needs |
+| Exe plugin (`Exe`) | Any program of the project that reads and writes one JSON object per line | What the user can do. boink runs it only when its file has the pinned `sha256`, in `.boink/<app>/`, with only `PATH` and `BOINK_*` in its environment. An Exe plugin has the trust of a build dependency |
+
+| Command | Effect |
+|---|---|
+| `boink build app.roc` (also `check`, `test`, `run`, `dev`) | Builds the plugin runner from `Build.roc` when it changed, then runs the plugins before the templates. Outputs are cached under `.boink/<app>/plugins/` |
+| `boink plugin pin app.roc` | Writes the `sha256` of each Exe plugin's file into `Build.roc` |
+| `boink build --no-plugins app.roc` | Runs no plugin; a file that a plugin claims is an error |
+| `boink build --verify-plugins app.roc` | Runs each plugin two times and fails when the outputs differ |
+
+In `boink dev`, a prose edit in a file that a plugin claims is a markup swap with no build, as for a `.boink` file. A change of `Build.roc` or of a plugin's code makes a new runner. Example: `examples/plugin_tpl` (the Roc plugin `Upper` for `.up` files). How to write a plugin: [docs/RECIPES.md](docs/RECIPES.md) "Plugins". Rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 5.9a.
+
 ## Precompiled hole tracking
 
 Precompiled hole tracking is the reactivity model of Boink. It replaces signals. A hole is a dynamic part of a template.

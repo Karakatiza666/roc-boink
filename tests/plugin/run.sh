@@ -21,6 +21,7 @@
 # | spin    | tests/plugin/bad, `spin` in X.bad      | PLUGIN LIMIT (time, BOINK_PLUGIN_TIMEOUT_MS=1500) |
 # | memory  | tests/plugin/bad, `memory` in X.bad    | PLUGIN LIMIT (memory)                         |
 # | virt    | tests/plugin/virt: the virtual module Hello in place of Page.up | the wasm; .boink/app/Hello.boink from `load` |
+# | golden  | the ok, exe, roc and exe-roc cases     | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
 # | exe     | the Exe plugin tests/plugin/exe/banner, Page.up as Page.ex; `boink plugin pin` | the wasm; Page.roc.map names Page.ex; the banner line (so: HOME unset, cwd the staged dir) |
 # | exe-roc | as exe, `{n + "x"}` in Page.ex         | roc's error at Page.ex:15, through the Exe plugin's map |
 # | exe-pin | as exe, a wrong `sha256`               | PLUGIN PIN at Build.roc; the plugin does not run |
@@ -213,6 +214,24 @@ exe_copy exe-opt
 sed -i 's/Str("banner", "made by exe")/Str("banner", "")/' "$out/exe-opt/Build.roc"
 check exe-opt
 expect exe-opt $? "── ● PLUGIN CONFIG ── $out/exe-opt/Build.roc:15:" '`banner` is empty'
+
+# golden: the map composed through each plugin, and boink check's report of roc's error
+# through each map (the check_map case of tests/boink, through a plugin).
+golden() { # NAME FILE
+	local g=tests/plugin/golden/$1
+	[ -n "${UPDATE_GOLDEN:-}" ] && cp "$2" "$g"
+	if diff -u "$g" "$2" > "$out/golden-$1.diff" 2>&1; then
+		say "golden $1 ok"
+	else
+		say "golden $1: differs"
+		sed 's/^/    /' "$out/golden-$1.diff"
+		fail=1
+	fi
+}
+golden upper_Page.roc.map "$out/ok/.boink/app/Page.roc.map"
+golden exe_Page.roc.map "$out/exe/.boink/app/Page.roc.map"
+golden roc_report.txt "$out/roc.log"
+golden exe_roc_report.txt "$out/exe-roc.log"
 
 if [ $fail = 0 ]; then say "all cases passed"; else say "FAILED"; fi
 exit $fail

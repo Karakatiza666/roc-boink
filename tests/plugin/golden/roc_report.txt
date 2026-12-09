@@ -1,0 +1,13 @@
+── ✗ type mismatch ────────────────────────── build/plugin-e2e/roc/Page.up:15:21
+
+This string literal is being used where a non-string type is needed.
+
+<p id="count">{n + "x"}</p>
+                   ^^^
+
+The type was determined to be:
+
+    I64
+
+── 1 error and 0 warnings ───────────────────────── build/plugin-e2e/roc/app.roc
+
