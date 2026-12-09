@@ -39,6 +39,7 @@ const Io = std.Io;
 const markup = @import("markup.zig");
 const flavor = @import("flavor.zig");
 const builtin = @import("builtin");
+const runnerm = @import("runner.zig");
 
 const Opts = struct {
     port: []const u8 = "8788",
@@ -135,7 +136,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     // Level 2 needs the app's op list: a template app builds on the platform's dev flavor.
     // Another platform, or the user's own --replace-dep, stays at level 1.
     var level2 = false;
-    if (hasBoink(io, app_dir) and !has_dep) if (devFlavor(app_src)) |f| {
+    if ((hasBoink(io, app_dir) or hasBuildFile(io, app_dir)) and !has_dep) if (devFlavor(app_src)) |f| {
         if (try findPlatform(a, io, self, f.base.platform, f.base.file)) |dir| {
             if (host == .blitz) try writeFlavors(a, io, dir);
             if (cwd.statFile(io, try std.fs.path.join(a, &.{ dir, f.dev }), .{})) |_| {
@@ -209,21 +210,23 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     defer dev.end();
 
     try dev.build();
-    var app_stamp = stamp(io, app_dir);
-    var www_stamp = stamp(io, www);
+    var app_stamp = stamp(io, app_dir, &dev.watch);
+    var www_stamp = stamp(io, www, &.{});
     const start = now(io);
     while (o.max_seconds == 0 or now(io) - start < o.max_seconds * std.time.ms_per_s) {
         try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
-        var s = stamp(io, app_dir);
+        var s = stamp(io, app_dir, &dev.watch);
         if (!std.meta.eql(s, app_stamp)) {
             // Wait until the files stay the same for one poll (an editor may write in steps).
             while (true) {
                 try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
-                const s2 = stamp(io, app_dir);
+                const s2 = stamp(io, app_dir, &dev.watch);
                 if (std.meta.eql(s2, s)) break;
                 s = s2;
             }
-            // Only .boink files changed: level 2 when the code is the same, else a build.
+            // Only templates changed (.boink files, files a plugin claims, their deps): level 2
+            // when the code is the same, else a build. Build.roc or a plugin's code: a build,
+            // which builds the plugin runner again (level 1).
             const only_boink = s.other == app_stamp.other;
             app_stamp = s;
             if (!(only_boink and try dev.markupOnly())) {
@@ -232,10 +235,12 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                     return 0;
                 }
                 try dev.build();
+                // The build may name other claims, deps or plugin code.
+                app_stamp = stamp(io, app_dir, &dev.watch);
             }
         }
         if (host == .web) {
-            const w = stamp(io, www);
+            const w = stamp(io, www, &.{});
             if (!std.meta.eql(w, www_stamp)) {
                 www_stamp = w;
                 if (dev.good > 0) try dev.post(.{ .reload = .{ .build = dev.good, .nokeep = dev.nokeep() } });
@@ -300,6 +305,9 @@ const Dev = struct {
     /// The modules of the last good build, split (markup.zig), by module name.
     base: std.StringHashMapUnmanaged(markup.Split) = .empty,
     base_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    /// What the plugins of the app make the loop watch, from the last build (`Watch`).
+    watch: Watch = .{},
+    watch_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
 
     /// Level 2 (D2): when each changed module has the same code as the running build, send
     /// the new root spec and run no build. False: a build is needed.
@@ -314,27 +322,34 @@ const Dev = struct {
         const app_src = Io.Dir.cwd().readFileAlloc(io, d.app, a, .limited(1 << 20)) catch return false;
         const root = rootModule(app_src) orelse return false;
         var data: ?[]const u8 = null;
-        const names = try boinkNames(a, io, d.app_dir);
+        const names = try templateNames(a, io, d.app_dir, d.watch.claims);
         if (names.items.len != d.base.count()) return false;
         for (names.items) |f| {
             const mod = std.fs.path.stem(f);
             const old = d.base.get(mod) orelse return false;
+            const file = try std.fs.path.join(a, &.{ d.app_dir, f });
+            // A file a plugin claims: `boink emit --app=` runs its plugin (the stored runner and
+            // the transform cache), then compiles the output.
+            const argv: []const []const u8 = if (std.mem.endsWith(u8, f, ".boink"))
+                &.{ d.self, "emit", file }
+            else
+                &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), file };
             const res = std.process.run(a, io, .{
-                .argv = &.{ d.self, "emit", try std.fs.path.join(a, &.{ d.app_dir, f }) },
+                .argv = argv,
                 .timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } },
             }) catch return false;
             if (!(res.term == .exited and res.term.exited == 0)) return false;
             const new = try markup.split(a, res.stdout) orelse return false;
             if (!std.mem.eql(u8, mod, root)) {
                 if (!markup.same(old, new)) {
-                    try say(io, "boink dev: {s}.boink changed outside the root template: level 1\n", .{mod});
+                    try say(io, "boink dev: {s} changed outside the root template: level 1\n", .{f});
                     return false;
                 }
                 continue;
             }
             switch (try markup.compare(a, old, new)) {
                 .build => |why| {
-                    try say(io, "boink dev: {s}.boink: {s}: level 1\n", .{ mod, why });
+                    try say(io, "boink dev: {s}: {s}: level 1\n", .{ f, why });
                     return false;
                 },
                 .markup => |ops| data = try markup.encode(a, old.spec0, ops),
@@ -353,7 +368,7 @@ const Dev = struct {
         _ = d.base_arena.reset(.free_all);
         if (!d.level2) return;
         const a = d.base_arena.allocator();
-        const names = try boinkNames(a, d.io, d.app_dir);
+        const names = try templateNames(a, d.io, d.app_dir, d.watch.claims);
         for (names.items) |f| {
             const mod = std.fs.path.stem(f);
             const text = Io.Dir.cwd().readFileAlloc(d.io, try std.fs.path.join(a, &.{ d.stage, try std.fmt.allocPrint(a, "{s}.roc", .{mod}) }), a, .limited(16 << 20)) catch continue;
@@ -362,8 +377,19 @@ const Dev = struct {
         }
     }
 
+    /// The `--roc=` of the build options, else `roc`.
+    fn roc(d: *const Dev) []const u8 {
+        for (d.pass) |x| if (std.mem.startsWith(u8, x, "--roc=")) return x["--roc=".len..];
+        return "roc";
+    }
+
     fn build(d: *Dev) !void {
         const io = d.io;
+        // The records of this build (claims, deps) decide what the loop watches next.
+        defer {
+            _ = d.watch_arena.reset(.free_all);
+            d.watch = watchOf(d.watch_arena.allocator(), io, d.app_dir, d.stage) catch .{};
+        }
         // Each build gets its own arena, so a long session does not grow.
         var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena_state.deinit();
@@ -392,6 +418,8 @@ const Dev = struct {
             // Web: the server serves app.wasm. Blitz: `reload` renames it once the old app ended.
             if (d.host == .web) try Io.Dir.cwd().rename(d.next, Io.Dir.cwd(), try std.fs.path.join(a, &.{ d.out, "app.wasm" }), io);
             d.good = d.builds;
+            _ = d.watch_arena.reset(.free_all);
+            d.watch = watchOf(d.watch_arena.allocator(), io, d.app_dir, d.stage) catch .{};
             try d.loadBase();
             // The report of a clean build says nothing; one with warnings goes to the terminal.
             if (std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null and
@@ -654,39 +682,112 @@ pub fn errorsIn(report: []const u8) u64 {
     return n;
 }
 
-/// One number for the names, sizes and times of the `.boink` files in `dir`, one for the other
-/// files (not subdirectories, not dot files); 0 when it is not there. The order of the
-/// entries does not count.
+/// One number for the names, sizes and times of the template files in `dir` (`.boink`, and
+/// the extensions in `w.claims`) with the files in `w.deps`; one for the other files (not
+/// subdirectories, not dot files) with the files in `w.code`. 0 when it is not there. The
+/// order of the entries does not count.
 const Stamp = struct { boink: u64 = 0, other: u64 = 0 };
 
-fn stamp(io: Io, dir_path: []const u8) Stamp {
-    var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return .{};
+/// What the plugins of an app (PL1) add to the dev loop's watch, from the records of the
+/// last build in `<stage>`: the extensions they claim (`plugins/claims`), the files their
+/// transforms named as deps (`plugins/<name>/*.deps`), and their code (each path package of
+/// `Build.roc`'s header and each `Exe` file).
+pub const Watch = struct {
+    claims: []const []const u8 = &.{},
+    deps: []const []const u8 = &.{},
+    code: []const []const u8 = &.{},
+};
+
+pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []const u8) !Watch {
+    var w: Watch = .{};
+    const cwd = Io.Dir.cwd();
+    const build_src = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch return w;
+    var code: std.ArrayList([]const u8) = .empty;
+    for (try runnerm.headerLocations(a, build_src)) |loc| {
+        if (runnerm.isUrl(loc)) continue;
+        const dir = std.fs.path.dirname(try std.fs.path.join(a, &.{ app_dir, loc })) orelse ".";
+        var files: std.ArrayList([]const u8) = .empty;
+        try runnerm.rocFiles(a, io, dir, "", &files);
+        for (files.items) |f| try code.append(a, try std.fs.path.join(a, &.{ dir, f }));
+    }
+    for (try runnerm.pinSites(a, build_src)) |site| try code.append(a, try std.fs.path.join(a, &.{ app_dir, site.path }));
+    w.code = code.items;
+    const pdir = try std.fs.path.join(a, &.{ stage_dir, "plugins" });
+    var claims: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ pdir, "claims" }), a, .limited(1 << 20)) catch "", '\n');
+    while (lines.next()) |l| {
+        const sp = std.mem.indexOfScalar(u8, l, ' ') orelse continue;
+        if (l[0] == '.') try claims.append(a, l[0..sp]);
+    }
+    w.claims = claims.items;
+    var deps: std.ArrayList([]const u8) = .empty;
+    var top = cwd.openDir(io, pdir, .{ .iterate = true }) catch return w;
+    defer top.close(io);
+    var it = top.iterate();
+    while (try it.next(io)) |e| {
+        if (e.kind != .directory) continue;
+        var sub = top.openDir(io, e.name, .{ .iterate = true }) catch continue;
+        defer sub.close(io);
+        var it2 = sub.iterate();
+        while (try it2.next(io)) |f| {
+            if (!std.mem.endsWith(u8, f.name, ".deps")) continue;
+            var ds = std.mem.splitScalar(u8, sub.readFileAlloc(io, f.name, a, .limited(1 << 20)) catch "", '\n');
+            while (ds.next()) |p| if (p.len > 0) try deps.append(a, try std.fs.path.join(a, &.{ app_dir, p }));
+        }
+    }
+    w.deps = deps.items;
+    return w;
+}
+
+fn claimedBy(name: []const u8, claims: []const []const u8) bool {
+    if (std.mem.endsWith(u8, name, ".boink")) return true;
+    const ext = std.fs.path.extension(name);
+    for (claims) |x| if (std.mem.eql(u8, x, ext)) return true;
+    return false;
+}
+
+fn stampFile(io: Io, dir: Io.Dir, name: []const u8) u64 {
+    const st = dir.statFile(io, name, .{}) catch return 0;
+    var h = std.hash.Wyhash.init(0);
+    h.update(name);
+    h.update(std.mem.asBytes(&st.size));
+    h.update(std.mem.asBytes(&st.mtime.nanoseconds));
+    return h.final();
+}
+
+fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
+    var sum: Stamp = .{};
+    for (w.deps) |p| sum.boink +%= stampFile(io, Io.Dir.cwd(), p);
+    for (w.code) |p| sum.other +%= stampFile(io, Io.Dir.cwd(), p);
+    var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return sum;
     defer dir.close(io);
     var it = dir.iterate();
-    var sum: Stamp = .{};
     while (it.next(io) catch null) |e| {
         if (e.name.len == 0 or e.name[0] == '.') continue;
         if (!(e.kind == .file or e.kind == .sym_link)) continue;
-        const st = dir.statFile(io, e.name, .{}) catch continue;
-        var h = std.hash.Wyhash.init(0);
-        h.update(e.name);
-        h.update(std.mem.asBytes(&st.size));
-        h.update(std.mem.asBytes(&st.mtime.nanoseconds));
-        if (std.mem.endsWith(u8, e.name, ".boink")) sum.boink +%= h.final() else sum.other +%= h.final();
+        const h = stampFile(io, dir, e.name);
+        if (claimedBy(e.name, w.claims)) sum.boink +%= h else sum.other +%= h;
     }
     return sum;
 }
 
-/// The names of the `.boink` files in `dir` (not subdirectories).
-fn boinkNames(a: std.mem.Allocator, io: Io, dir_path: []const u8) !std.ArrayList([]const u8) {
+/// The template files of `dir`: `.boink` files and files a plugin claims (not subdirectories).
+fn templateNames(a: std.mem.Allocator, io: Io, dir_path: []const u8, claims: []const []const u8) !std.ArrayList([]const u8) {
     var out: std.ArrayList([]const u8) = .empty;
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return out;
     defer dir.close(io);
     var it = dir.iterate();
     while (it.next(io) catch null) |e| {
-        if ((e.kind == .file or e.kind == .sym_link) and std.mem.endsWith(u8, e.name, ".boink") and e.name[0] != '.') try out.append(a, try a.dupe(u8, e.name));
+        if ((e.kind == .file or e.kind == .sym_link) and e.name[0] != '.' and claimedBy(e.name, claims)) try out.append(a, try a.dupe(u8, e.name));
     }
     return out;
+}
+
+fn hasBuildFile(io: Io, dir_path: []const u8) bool {
+    var dir = Io.Dir.cwd().openDir(io, dir_path, .{}) catch return false;
+    defer dir.close(io);
+    _ = dir.statFile(io, runnerm.build_file, .{}) catch return false;
+    return true;
 }
 
 fn hasBoink(io: Io, dir_path: []const u8) bool {

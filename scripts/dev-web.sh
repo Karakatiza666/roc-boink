@@ -3,7 +3,7 @@
 # tests/e2e/dev_web.mjs edits copies of examples/todomvc (L3) and examples/todomvc_tpl (a
 # template) while `boink dev` serves them, in headless Chromium.
 # Usage: dev-web.sh <roc> <port> (uses <port> and <port>+1). Run from the repo root after
-# zig build host boink (BOINK: another boink; level 2 needs platforms/web/dev.roc). The copies are .tmp/dev-web-l3/ and .tmp/dev-web-boink/:
+# zig build host boink plugin-host (BOINK: another boink; level 2 needs platforms/web/dev.roc). The copies are .tmp/dev-web-l3/ and .tmp/dev-web-boink/:
 # two levels deep, as examples/<app>/, so the relative paths of the app headers hold. The
 # terminal of each `boink dev` is .tmp/dev-web-l3.log and .tmp/dev-web-boink.log (not in the
 # app directory, which boink dev watches).
@@ -61,4 +61,9 @@ for d in "$l3" "$tpl"; do
   fi
 done
 grep -h 'boink dev: build' "$l3.log" "$tpl.log"
+# boink dev with a plugin (PL1): on $port once the L3 session has ended (tests/plugin/dev.sh;
+# it needs the plugin host, zig build plugin-host).
+kill "${pids[0]}" 2>/dev/null
+wait "${pids[0]}" 2>/dev/null
+tests/plugin/dev.sh "$boink" "$roc" "$port" || bad=1
 exit $bad

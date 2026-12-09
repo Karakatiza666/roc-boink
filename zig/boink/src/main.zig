@@ -38,6 +38,7 @@ const usage =
     \\usage: boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
     \\       boink gen [--check] [--target=<target>] <dir or .boink>...
     \\       boink emit [--target=<target>] <file.boink>
+    \\       boink emit --app=<app.roc> [--roc=<roc>] <file a plugin claims>
     \\       boink explain [--json] [--target=<target>] <file.boink>
     \\       boink lsp
     \\       boink plugin pin [app.roc]
@@ -60,6 +61,9 @@ const Ctx = struct {
     /// `--verify-plugins`: each transform runs twice, with no cache, and the outputs must be
     /// the same (design 6).
     verify_plugins: bool = false,
+    /// `boink emit --app=` and `--roc=`: the app whose plugins claim the file.
+    emit_app: ?[]const u8 = null,
+    emit_roc: ?[]const u8 = null,
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -92,6 +96,16 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         var rest: std.ArrayList([:0]const u8) = .empty;
         try rest.appendSlice(ctx.a, args[0..2]);
         for (args[2..]) |x| {
+            // `emit --app=app.roc [--roc=roc] Post.md` (boink dev, PL1 P14): a file that a
+            // plugin of the app claims, through its plugin.
+            if (std.mem.startsWith(u8, x, "--app=")) {
+                ctx.emit_app = x["--app=".len..];
+                continue;
+            }
+            if (std.mem.startsWith(u8, x, "--roc=")) {
+                ctx.emit_roc = x["--roc=".len..];
+                continue;
+            }
             if (!std.mem.startsWith(u8, x, "--target=")) {
                 try rest.append(ctx.a, x);
                 continue;
@@ -125,6 +139,7 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
 /// emit, explain and gen, after `--target`.
 fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "emit") and args.len == 3) {
+        if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, args[2], ".boink")) return emitClaimed(ctx, app, args[2]);
         const r = try compileFile(ctx, args[2]) orelse return 1;
         try Io.File.stdout().writeStreamingAll(ctx.io, r.roc);
         return 0;
@@ -140,6 +155,37 @@ fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
     }
     try ctx.err.appendSlice(ctx.a, usage);
     return 2;
+}
+
+/// `boink emit --app=app.roc Post.md`: the module of a file that a plugin of the app claims,
+/// made as `boink build` makes it (the stored runner, the transform cache, the plugin's map).
+fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8) !u8 {
+    const app_dir = std.fs.path.dirname(app) orelse ".";
+    const name = std.fs.path.stem(app);
+    if (ctx.target == null) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
+        ctx.target = schemam.forApp(app_src);
+    } else |_| {};
+    const loaded = try runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+        .roc = ctx.emit_roc orelse ctx.env.get("ROC") orelse "roc",
+        .app_dir = app_dir,
+        .name = name,
+        .schema = schemaName(ctx, app),
+        .env = ctx.env,
+    }) orelse return 1;
+    defer loaded.finish();
+    ctx.plugins = loaded.plugins;
+    const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
+    const c = for (claimed) |c| {
+        if (std.mem.eql(u8, std.fs.path.basename(c.path), std.fs.path.basename(file))) break c;
+    } else {
+        try ctx.err.print(ctx.a, "boink: no plugin of {s} claims {s}\n", .{ app, file });
+        return 1;
+    };
+    const dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name });
+    try Io.Dir.cwd().createDirPath(ctx.io, dir);
+    const r = try transformClaimed(ctx, dir, app_dir, c) orelse return 1;
+    try Io.File.stdout().writeStreamingAll(ctx.io, r.roc);
+    return 0;
 }
 
 fn genCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {

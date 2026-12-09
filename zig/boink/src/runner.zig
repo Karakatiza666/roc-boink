@@ -57,7 +57,7 @@ pub fn headerLocations(a: std.mem.Allocator, src: []const u8) ![]const []const u
     return out.items;
 }
 
-fn isUrl(loc: []const u8) bool {
+pub fn isUrl(loc: []const u8) bool {
     return std.mem.indexOf(u8, loc, "://") != null;
 }
 
@@ -99,7 +99,7 @@ pub fn key(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const
 
 /// The `.roc` files under `dir` (relative names), and a platform host
 /// (`targets/<target>/libhost.a`). Hidden directories (`.boink`, `.git`) are skipped.
-fn rocFiles(a: std.mem.Allocator, io: Io, root: []const u8, rel: []const u8, out: *std.ArrayList([]const u8)) !void {
+pub fn rocFiles(a: std.mem.Allocator, io: Io, root: []const u8, rel: []const u8, out: *std.ArrayList([]const u8)) !void {
     var d = Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ root, rel }), .{ .iterate = true }) catch return;
     defer d.close(io);
     var it = d.iterate();

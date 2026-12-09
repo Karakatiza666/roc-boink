@@ -864,7 +864,7 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	done
 	wanted l3-sets && capped l3-sets "${ported[@]}" 3 auto "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@
 	capped browser-env tests/browser-env/run.sh "$REAL_ROC"
-	wanted dev-web && capped dev-web "${ported[@]}" 2 auto "$FP" sh -c '"$1" build host boink && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
+	wanted dev-web && capped dev-web "${ported[@]}" 2 auto "$FP" sh -c '"$1" build host boink plugin-host && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
 else
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do skip "$s" "no Playwright (scripts/fetch-tools.sh installs it)"; done
 	skip spec-web-build "no Playwright (scripts/fetch-tools.sh installs it)"
