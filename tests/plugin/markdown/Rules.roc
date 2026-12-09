@@ -25,3 +25,15 @@ expect Rules.boink("<Counter bind:count={count} />\n") == "<article>\n<Counter b
 
 # Copied text is in runs: `Hi` of line 1, column 3, at line 2, column 5 of the output.
 expect Markdown.convert("# Hi\n", { holes: Bool.True, soft: " " }).runs == [{ out_line: 2, out_col: 5, src_line: 1, src_col: 3, len: 2 }]
+
+# Inline HTML, also with holes in its tags, is copied; text around it is escaped.
+expect Rules.boink("Hi <b class={c}>x & y</b>\n") == "<article>\n<p>Hi <b class={c}>x &amp; y</b></p>\n</article>\n"
+
+# A component tag in a paragraph is inline HTML.
+expect Rules.boink("Count: <Counter start={1} /> now\n") == "<article>\n<p>Count: <Counter start={1} /> now</p>\n</article>\n"
+
+# Emphasis, links and code spans; the text of a code span is escaped for boink.
+expect Rules.boink("*a* **b** [c](/d \"e\") `{x}`\n") == "<article>\n<p><em>a</em> <strong>b</strong> <a href=\"/d\" title=\"e\">c</a> <code>&#123;x&#125;</code></p>\n</article>\n"
+
+# A reference link; its definition gives no text.
+expect Rules.boink("[Boink][b]\n\n[b]: https://example.com\n") == "<article>\n<p><a href=\"https://example.com\">Boink</a></p>\n</article>\n"

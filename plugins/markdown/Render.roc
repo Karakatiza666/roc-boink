@@ -2,6 +2,7 @@
 ## (one block per line, `<p>` left out in a tight list). Each written tag has an anchor at
 ## the block's source; copied text goes in runs (Out).
 import Block exposing [Node, Seg]
+import Inline exposing [Inl]
 import Out exposing [Piece, W]
 
 Render :: [].{
@@ -17,16 +18,38 @@ Render :: [].{
 		scripts = nodes.keep_if(|n| is_script(src, n))
 		body = nodes.drop_if(|n| is_script(src, n))
 		at = (body.first() |> Try.map_ok(|n| n.at)) ?? 0
-		blocks(Out.empty, src, scripts, opts, Bool.False)
+		ctx = { holes: opts.holes, soft: opts.soft, refs: collect(src, nodes, Dict.empty()) }
+		blocks(Out.empty, src, scripts, ctx, Bool.False)
 			|> Out.cr
 			|> Out.put_at("<article>", at)
 			|> Out.cr
-			|> blocks(src, body, opts, Bool.False)
+			|> blocks(src, body, ctx, Bool.False)
 			|> Out.cr
 			|> Out.put("</article>")
 			|> Out.cr
 	}
 }
+
+## The context of the blocks: the options and the link reference definitions of the
+## document.
+Ctx : { holes : Bool, soft : Str, refs : Inline.Refs }
+
+## The link reference definitions of the paragraphs of `nodes`; the first of a label wins.
+collect : List(U8), List(Node), Inline.Refs -> Inline.Refs
+collect = |src, nodes, refs|
+	nodes.fold(
+		refs,
+		|acc, n|
+			match n.kind {
+				Para(segs) => {
+					(ds, _) = Inline.defs(segs_piece(src, segs))
+					ds.fold(acc, |a, (k, d)| if (a.contains(k)) a else a.insert(k, d))
+				}
+				Quote(kids) | Item(kids) => collect(src, kids, acc)
+				Lst(_, _, _, items) => collect(src, items, acc)
+				_ => acc
+			},
+	)
 
 ## An HTML block that starts with `<script`.
 is_script : List(U8), Node -> Bool
@@ -40,21 +63,28 @@ is_script = |src, n|
 		_ => Bool.False
 	}
 
-blocks : W, List(U8), List(Node), Render.Opts, Bool -> W
+blocks : W, List(U8), List(Node), Ctx, Bool -> W
 blocks = |w, src, nodes, opts, tight| nodes.fold(w, |acc, n| block(acc, src, n, opts, tight))
 
-block : W, List(U8), Node, Render.Opts, Bool -> W
+block : W, List(U8), Node, Ctx, Bool -> W
 block = |w, src, n, opts, tight|
 	match n.kind {
-		Para(segs) =>
-			if tight {
-				inlines(w, src, segs, opts)
+		Para(segs) => {
+			pc = segs_piece(src, segs)
+			(_, start) = Inline.defs(pc)
+			text = Inline.sub(pc, start, pc.bytes.len())
+			at = pc.pos.get(start) ?? n.at
+			if text.bytes.is_empty() {
+				w
+			} else if tight {
+				inlines(w, text, opts)
 			} else {
-				Out.cr(w) |> Out.put_at("<p>", n.at) |> inlines(src, segs, opts) |> Out.put("</p>") |> Out.cr
+				Out.cr(w) |> Out.put_at("<p>", at) |> inlines(text, opts) |> Out.put("</p>") |> Out.cr
 			}
+		}
 		Heading(level, segs) => {
 			h = level.to_str()
-			Out.cr(w) |> Out.put_at("<h${h}>", n.at) |> inlines(src, segs, opts) |> Out.put("</h${h}>") |> Out.cr
+			Out.cr(w) |> Out.put_at("<h${h}>", n.at) |> inlines(segs_piece(src, segs), opts) |> Out.put("</h${h}>") |> Out.cr
 		}
 		Rule => Out.cr(w) |> Out.put_at("<hr />", n.at) |> Out.cr
 		Code(info, segs) => {
@@ -83,19 +113,85 @@ block = |w, src, n, opts, tight|
 		Item(kids) => blocks(w, src, kids, opts, tight)
 	}
 
-item : W, List(U8), Node, Render.Opts, Bool -> W
+item : W, List(U8), Node, Ctx, Bool -> W
 item = |w, src, n, opts, tight|
 	match n.kind {
 		Item(kids) => Out.cr(w) |> Out.put_at("<li>", n.at) |> blocks(src, kids, opts, tight) |> Out.put("</li>") |> Out.cr
 		_ => block(w, src, n, opts, tight)
 	}
 
-## The text of a paragraph or heading: its lines, the last one without its final white
-## space.
-inlines : W, List(U8), List(Seg), Render.Opts -> W
-inlines = |w, src, segs, _opts| {
-	pc = segs_piece(src, segs)
-	Out.all(w, pc, Text)
+## The inlines of the text of a paragraph or heading.
+inlines : W, Piece, Ctx -> W
+inlines = |w, pc, ctx| inls(w, pc, Inline.parse(pc, ctx.refs, ctx.holes), ctx)
+
+inls : W, Piece, List(Inl), Ctx -> W
+inls = |w, pc, list, ctx| list.fold(w, |acc, i| inl(acc, pc, i, ctx))
+
+inl : W, Piece, Inl, Ctx -> W
+inl = |w, pc, i, ctx| {
+	pos = |at| pc.pos.get(at) ?? Out.gen
+	match i {
+		Text(s, e) => Out.piece(w, pc, s, e, Text)
+		Raw(s, e) => Out.piece(w, pc, s, e, Verbatim)
+		Code(c) => w |> Out.put_at("<code>", c.pos.first() ?? Out.gen) |> Out.all(c, Text) |> Out.put("</code>")
+		Soft(_) => Out.put(w, ctx.soft)
+		Hard(at) => w |> Out.put_at("<br />", pos(at)) |> Out.put("\n")
+		Emph(at, kids) => w |> Out.put_at("<em>", pos(at)) |> inls(pc, kids, ctx) |> Out.put("</em>")
+		Strong(at, kids) => w |> Out.put_at("<strong>", pos(at)) |> inls(pc, kids, ctx) |> Out.put("</strong>")
+		Link(at, d, t, kids) =>
+			w
+				|> Out.put_at("<a href=\"", pos(at))
+				|> Out.all(url(d), Text)
+				|> Out.put("\"")
+				|> title_attr(t)
+				|> Out.put(">")
+				|> inls(pc, kids, ctx)
+				|> Out.put("</a>")
+		Image(at, d, t, kids) =>
+			w
+				|> Out.put_at("<img src=\"", pos(at))
+				|> Out.all(url(d), Text)
+				|> Out.put("\" alt=\"")
+				|> Out.all(Inline.plain(pc, kids), Text)
+				|> Out.put("\"")
+				|> title_attr(t)
+				|> Out.put(" />")
+		Auto(s, e, email) => {
+			w1 = w |> Out.put_at("<a href=\"", pos(s - 1))
+			w2 = if (email) Out.put(w1, "mailto:") else w1
+			w2 |> Out.all(url(Inline.sub(pc, s, e)), Text) |> Out.put("\">") |> Out.piece(pc, s, e, Text) |> Out.put("</a>")
+		}
+		Delim(d) => Out.piece(w, pc, d.s, d.e, Text)
+		Bracket(b) => Out.piece(w, pc, b.at, b.at + if (b.image) 2 else 1, Text)
+	}
+}
+
+title_attr : W, Piece -> W
+title_attr = |w, t| if (t.bytes.is_empty()) w else w |> Out.put(" title=\"") |> Out.all(t, Text) |> Out.put("\"")
+
+## A destination with the bytes that a URL cannot hold percent-encoded (`%XX`); a `%`
+## that starts a valid `%XX` stays.
+url : Piece -> Piece
+url = |d| {
+	hex = |b| (b >= '0' and b <= '9') or (b >= 'a' and b <= 'f') or (b >= 'A' and b <= 'F')
+	digits = "0123456789ABCDEF".to_utf8()
+	d.bytes.fold_with_index(
+		{ bytes: [], pos: [] },
+		|acc, b, i| {
+			keep =
+				(b >= 'a' and b <= 'z')
+					or (b >= 'A' and b <= 'Z')
+					or (b >= '0' and b <= '9')
+					or ";/?:@&=+$,-_.!~*'()#".to_utf8().contains(b)
+					or (b == '%' and hex(d.bytes.get(i + 1) ?? 0) and hex(d.bytes.get(i + 2) ?? 0))
+			if keep {
+				{ bytes: acc.bytes.append(b), pos: acc.pos.append(d.pos.get(i) ?? Out.gen) }
+			} else {
+				enc = ['%', digits.get((b // 16).to_u64()) ?? '0', digits.get((b % 16).to_u64()) ?? '0']
+				{ bytes: acc.bytes.concat(enc), pos: acc.pos.concat([Out.gen, Out.gen, Out.gen]) }
+			}
+		},
+	)
 }
 
 ## The first word of a code block's info string (the language).

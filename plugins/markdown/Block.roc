@@ -11,6 +11,7 @@
 ## Block line rule (boink): with holes on, a line that starts with `{#`, `{:`, `{/` or `{@`
 ## (after at most three spaces) is a boink block line. It is copied as it is, it ends a
 ## paragraph, and the markdown between such lines is parsed as normal.
+import Inline
 import Tag
 
 Block :: [].{
@@ -400,6 +401,22 @@ raw_leaf = |st, k, c, e| {
 	}
 }
 
+## The number of lines at the start of a paragraph that are link reference definitions.
+def_lines : List(U8), List(Seg) -> U64
+def_lines = |src, segs| {
+	bytes = segs.fold([], |acc, sg| acc.concat(src.sublist({ start: sg.at, len: sg.len })).append('\n'))
+	(_, start) = Inline.defs({ bytes, pos: [] })
+	bytes.take_first(start).count_if(|b| b == '\n')
+}
+
+## A paragraph of link reference definitions only: a setext underline after it is text.
+only_defs : List(U8), Leaf -> Bool
+only_defs = |src, leaf|
+	match leaf {
+		Para(p) => def_lines(src, p.segs) == p.segs.len()
+		_ => Bool.False
+	}
+
 ## New blocks that the line opens, then its text.
 starts : St, U64, U64, Cur, U64 -> St
 starts = |st0, k, matched, c0, e| {
@@ -438,7 +455,7 @@ starts = |st0, k, matched, c0, e| {
 			after = at_marker(c)
 			$c = if (is_ws(byte(src, after.off))) advance(src, after, 1) else after
 		} else {
-			match block_start(src, $st.holes, f, e, para, para and all) {
+			match block_start(src, $st.holes, f, e, para, para and all and !only_defs(src, $st.leaf)) {
 				Atx(level, cs, ce) => {
 					st1 = no_list(open_new($st))
 					$st = add(st1, node(f, k, k, Heading(level, if (ce > cs) [{ at: cs, len: ce - cs, pad: 0 }] else [])))
@@ -549,7 +566,16 @@ retitle = |st, level| {
 		match o.kids.last() {
 			Ok(n) =>
 				match n.kind {
-					Para(segs) => { ..o, kids: o.kids.drop_last(1).append(node(n.at, n.first, n.last, Heading(level, segs))) }
+					Para(segs) => {
+						# Link reference definitions before the heading's text stay a paragraph.
+						d = def_lines(st.src, segs)
+						defs = segs.take_first(d)
+						text = segs.drop_first(d)
+						at = (text.first() |> Try.map_ok(|s| s.at)) ?? n.at
+						head = o.kids.drop_last(1)
+						kids = if (d == 0) head else head.append(node(n.at, n.first, n.first + d - 1, Para(defs)))
+						{ ..o, kids: kids.append(node(at, n.first + d, n.last, Heading(level, text))) }
+					}
 					_ => o
 				}
 			Err(_) => o

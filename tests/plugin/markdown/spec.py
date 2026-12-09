@@ -10,18 +10,15 @@ import json
 import sys
 
 # The sections that the tests read (None: all), and the examples skipped there, with why.
-SECTIONS = {
-    "Tabs", "Precedence", "Thematic breaks", "ATX headings", "Setext headings", "Indented code blocks",
-    "Fenced code blocks", "HTML blocks", "Paragraphs", "Blank lines", "Block quotes", "List items", "Lists",
-}
+SECTIONS = None
 SKIPPED = {
-    "inline content (emphasis, code spans, inline HTML): step M2": [56, 66, 80, 81, 82, 121, 138, 145, 148, 152, 155, 167, 168, 176, 177, 187, 188],
-    "escapes and hard breaks: step M3": [65, 76, 102, 106, 226],
-    "link reference definitions: step M2": [317],
+    "backslash escapes: step M3": [12, 14, 15, 16, 24, 65, 66, 76, 102, 106, 194, 437, 440, 449, 452, 493, 515, 529, 545, 550, 563, 592, 593, 606, 632],
+    "entity and numeric character references: step M3": [25, 26, 27, 32, 33, 34, 37, 38, 39, 40, 41, 503, 506],
+    "hard line breaks: step M3": [226, 633, 634, 635, 636, 637, 638, 639],
+    "Unicode case folding of link labels (the plugin folds ASCII only)": [206, 540],
 }
-# Covered: 1-11, 42-55, 57-64, 67-75, 77-79, 83-101, 103-105, 107-120, 122-137, 139-144,
-# 146-147, 149-151, 153-154, 156-166, 169-175, 178-186, 189-191, 219-225, 227-316, 318-326.
-COVERED = 246
+# Covered: the 604 others of the 652.
+COVERED = 604
 
 
 def main():

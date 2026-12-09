@@ -17,6 +17,9 @@ init! = |_flags, _ctx| { n: 0 }
 	<button id="add" onclick={|_| n = n + 1}>Add</button>
 </main>
 
+Press *Add* to count, or read [the guide](https://example.com/guide "Guide").
+The count is <b>{n}</b>.
+
 A list:
 
 - one < two & three
