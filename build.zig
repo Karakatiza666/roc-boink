@@ -276,6 +276,11 @@ pub fn build(b: *std.Build) void {
         const wasm_out = b.fmt("{s}/{s}.wasm", .{ boink_out, app });
         const build_app = addApp(b, &part_end[k].step, host_step, roc, opt, b.fmt("examples/{s}/app.roc", .{app}), wasm_out, boink_flavor);
         build_app.step.dependOn(&part_begin[k].step);
+        // An app with a Build.roc (PL1) runs its plugins through a runner that roc links
+        // against the plugin platform's host, so that host must be built first.
+        if (b.root.root_dir.handle.access(b.graph.io, b.fmt("examples/{s}/Build.roc", .{app}), .{})) |_| {
+            build_app.step.dependOn(plugin_host_step);
+        } else |_| {}
         // A page with the marker <!--ssr--> gets the static render of its app (hydration, docs 11.7).
         const page = b.root.root_dir.handle.readFileAlloc(b.graph.io, b.fmt("examples/{s}/www/index.html", .{app}), b.allocator, .limited(1 << 20)) catch continue;
         if (std.mem.indexOf(u8, page, "<!--ssr-->") == null) continue;
