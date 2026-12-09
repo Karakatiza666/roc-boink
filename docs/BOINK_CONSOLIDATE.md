@@ -2,6 +2,15 @@
 
 Status: design and step plan, revision 2, 2026-11-24. Base: `739a1e4` (S1 to S4 and S6 done; S5 in flight). Revision 2 folds the boink session's review (`.tmp/design/consolidate-review.md`, findings F1 to F22), the user's answers to the questions of revision 1, and the C0 result (section 9). No code is changed by this document.
 
+## 0.0.2 scope (user, 2026-12-09)
+
+| Part | Rows |
+|---|---|
+| Milestone 1 (primary; gates the 0.0.2 tag): one platform URL per platform, released as Roc platform bundles | FL1 (F2 to F6: Blitz, web, DVUI, macOS and the test platforms on `App`, dev and `keep` tree-shaken out of production, one web URL), REL3 (R1: one Blitz bundle for x64 glibc, arm64 glibc and x64 MinGW, run on GitHub's arm64 and Windows runners; R2: one DVUI bundle with both hosts), the macOS `.tbd` stub probe, CI7, the release tooling for URL bundles |
+| Milestone 2: the plugin system | PL1, PL2 (the markdown plugin, plain `<pre><code class="language-X">`), PL3 (the plugin platform as a URL bundle) |
+| Around them (in) | macOS animations (MAA4), the open 4f rows (NT1, WK1b, RL3, RL2b, AR1, JA1, PG1, LN1, WS1, FC1, IM2b) and other after-0.0.1 rows (SE2, DX1, K3, BC1, MV1, ...) |
+| Out | HL1 (code highlighting for different languages); KT1 (keyframe timeline, 0.0.3) |
+
 Evidence labels: [source] read in the named code or doc at path:line; [measured] section 9 or a run named in the row; [inferred] reasoning, not checked.
 
 | Short name | Document |
