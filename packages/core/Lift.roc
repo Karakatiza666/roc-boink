@@ -253,6 +253,8 @@ Lift :: [].{
 	## The row that holds the focus stays mounted (with a gap spacer between it and
 	## the window) when it scrolls out, while its index in the list is unchanged.
 	## The item's handlers read their item in place, as in `each_computed`.
+	## A row plays only its global intro and outro: a local one does not play in a
+	## windowed list (docs/ANIMATION_DESIGN.md 4.7).
 	each_window : Lens(s, List(a)), (a -> Str), Lens(s, Lift.Window), (Out.Text(s) -> View(s)), View(a) -> List(View(s))
 	each_window = |lens, key, win, spacer, item| {
 		# The env entry of a place is set by its indexed key (`window_keys`): a row's index

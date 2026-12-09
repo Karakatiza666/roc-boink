@@ -399,6 +399,8 @@ Html :: [].{
 	## blocks; the focused row stays mounted while it is scrolled out. Rows should
 	## be `win.row` px high (an estimate works: the spacers are then approximate).
 	## The item's root should be an element (it gets the focus handlers).
+	## A row plays only its global intro and outro (`.global()`): a local one does
+	## not play in a windowed list (docs/ANIMATION_DESIGN.md 4.7).
 	each_window : List(Attr(s)), Lens(s, List(a)), (a -> Str), Lens(s, Html.ListWindow), View(a) -> View(s)
 	each_window = |attrs, lens, key, win, item|
 		View.el("div", attrs.append(Html.on_window_scroll(win)), Html.window_rows(lens, key, win, "div", item))
