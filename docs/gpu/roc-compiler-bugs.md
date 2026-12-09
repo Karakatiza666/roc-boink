@@ -76,6 +76,7 @@ default).
 | 14 | `--opt=size` wasm keeps the host's unused Io and task code (about 50 % larger) | `--specialize=no`, nightly-2026-11-18 and later | Avoided the same way. [roc#13690](https://github.com/roc-lang/roc/issues/13690) |
 | 15 | SIGSEGV in `monotype` on a build with a syntax error (a race: not every run) | the web dev flavor (`--replace-dep platforms/web/dev.roc`), the build cache | 67e986d and f25da45. `boink dev` shows a crash in place of the error until DW1 (boink runs `roc check` after a roc killed by a signal). Not filed |
 | 16 | `roc check` and `roc test` SIGTRAP, no output: a type module whose constant is a core `Each` | `--specialize=no` (the `roc check` default) | 67e986d. Avoided: the repo passes `--specialize=yes` to every roc command (`scripts/roc-env.sh`). Not filed |
+| 17 | SIGSEGV in post-check `monotype` on a build (`roc check` passes): an app leaves out a defaulted field (`??`) of a nominal record whose optional field (`?:`) the platform matches with `.?` | `roc build` | 67e986d. Avoided: `App` (`packages/core/App.roc`) has optional fields only (`keep ?:`). Not filed |
 
 **Nightlies after f25da45 (RN1 probe, 2026-12-04).** f25da45, the pin until RN1, builds every app of the repo.
 Besides bugs 6 and 8, it crashes on one more input: a top-level constant that reaches, through a function, a call with a
@@ -778,3 +779,23 @@ Not hit by the repo: every roc command gets `--specialize=yes` from `scripts/roc
 **Repro:** `tests/dvui/compiler-repros/16-check-view-each-type-module/` (`run.sh ROC [seconds]`;
 `main.roc` and `Page.roc`, 23 lines; `README.md`). Each command has its own fresh cache
 (`XDG_CACHE_HOME`).
+
+## 17. SIGSEGV in post-check `monotype`: an app leaves out a defaulted field of a nominal record
+
+**Upstream:** not filed.
+
+**Compilers:** `nightly-2026-11-30-67e986d` (the pin). Other nightlies were not run.
+
+**Shape:** a platform requires `main : App(model)`, a nominal record with a defaulted field
+`keep : Ctx.Keep(model) ?? { save: ..., load: ... }` and an optional field `ops ?: U64 -> Str`. The
+platform calls `main.keep.save` and `main.keep.load` and matches `main.?ops`. An app that builds
+`App.{ init!, view }` (no `keep`, no `ops`) checks, but `roc build` dies with SIGSEGV in post-check
+`monotype`. The same app with `keep` builds. Without the optional `ops` and its match, both build.
+
+**In this repo:** found by the FL1 prototype of one Blitz platform: with `keep ?? default` in
+core's `App`, every app that left `keep` out crashed in the build. `packages/core/App.roc` declares
+`keep ?:` (and `ops ?:`, `dev ?:`), which the platform reads with `main.?keep`.
+
+**Repro:** `tests/dvui/compiler-repros/17-default-field-nominal-monotype/` (`run.sh ROC [seconds]`;
+`main.roc`, `with_keep.roc` and `pf/`, 75 lines, on `packages/core`; `README.md`). Each command has
+its own fresh cache (`XDG_CACHE_HOME`).
