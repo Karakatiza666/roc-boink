@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Blur.boink:7:12
+
+7 | 	<text out:blur>hello</text>
+    	          ^
+
+`out:blur`: the macos target refuses `blur`: the layer of an AppKit view has no blur filter here. Use `fade` or `scale` (opacity and transform).
+

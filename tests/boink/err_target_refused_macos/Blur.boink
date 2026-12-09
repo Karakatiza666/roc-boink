@@ -1,0 +1,8 @@
+<script lang="roc">
+# MAA2b: the macos target refuses `blur`, a kind of the web; the message names the AppKit alternative.
+Model : { n : I64 }
+</script>
+
+<vstack>
+	<text out:blur>hello</text>
+</vstack>

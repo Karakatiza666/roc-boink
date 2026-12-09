@@ -1,0 +1,13 @@
+<script lang="roc">
+import macos.MacAnim
+
+# MAA2b: a `<script>` function named like a refused kind is the app's own: it compiles.
+Model : { n : I64 }
+
+blur : {} -> MacAnim
+blur = |_| MacAnim.fade({ duration: 100 })
+</script>
+
+<vstack>
+	<text in:blur>hello</text>
+</vstack>

@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Css.boink:7:19
+
+7 | 	<text transition:css>hello</text>
+    	                 ^
+
+`transition:css`: the macos target refuses `css`: macOS has no CSS phase attributes: a Core Animation layer plays the transition. Use `fade`, `fly`, `slide`, `scale` or `custom` (MacAnim frames of opacity and transform).
+

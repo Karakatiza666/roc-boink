@@ -3717,6 +3717,12 @@ pub const Gen = struct {
         const dn = at.name.text(g.src);
         if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "DIRECTIVE", "`{s}` needs a kind: `{s}:name`.", .{ dn, at.prefix });
         const what = g.src[at.name.start..at.arg.end];
+        const d = g.opts.schema.directive(at.prefix).?;
+        if (g.opts.schema.refusedOf(at.prefix, at.arg.text(g.src))) |r| {
+            const from = resolveArg(d, at.arg.text(g.src), g.arg_names).from;
+            if (std.mem.eql(u8, from, d.module) or std.mem.eql(u8, from, "schema"))
+                return g.fail(at.arg.start, "REFUSED KIND", "`{s}`: the {s} target refuses `{s}`: {s}", .{ what, g.opts.schema.name, at.arg.text(g.src), r.doc });
+        }
         switch (at.value) {
             .none => {},
             .expr => |e| {

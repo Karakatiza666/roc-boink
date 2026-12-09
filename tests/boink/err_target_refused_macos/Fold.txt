@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Fold.boink:7:19
+
+7 | 	<text transition:fold>hello</text>
+    	                 ^
+
+`transition:fold`: the macos target refuses `fold`: `fold` is the web's dev level 2 spec text, which the macOS platform does not have (docs/BUILD_FLAVORS.md). Use `fade`, `fly`, `slide`, `scale` or `custom`.
+

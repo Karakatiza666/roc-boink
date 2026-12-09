@@ -34,7 +34,9 @@
 //   .effectFade)`. In a windowed list only a model insert or removal inside the window has
 //   a record, so a row that a scroll or an edge crossing mounts or unmounts does not fade.
 // - Reduced motion (`accessibilityDisplayShouldReduceMotion`): a spec without `always`
-//   has duration 0: an intro shows the own state, an outro ends at once.
+//   has duration 0: an intro shows the own state, an outro ends at once. A table row's fade
+//   follows the same rule: under Reduce Motion the table inserts and removes the row with no
+//   animation unless its spec has `always`. The spec mode's `motion reduce` step sets it.
 //
 // A test build's spec mode (test/Spec.swift) runs the plays on the fake clock: each
 // animated layer has `speed = 0` and `timeOffset = t`, `advance` moves `t` and ends the
@@ -315,7 +317,7 @@ final class AnimPlayer {
         for n in tops {
             // A table row: the table fades it in as it inserts it (MA1), as it fades a leaving
             // row out. A window move has no INTRO record, so a scrolled-in row is not here.
-            guard let box = n.parent?.view as? ListBox, !reduced, let s = specFor(n, .intro), n.block == block || s.global else { continue }
+            guard let box = n.parent?.view as? ListBox, let s = specFor(n, .intro), n.block == block || s.global, playsNow(s) else { continue }
             box.fadeIn(n)
         }
         pending.append(.intro(tops, block))
@@ -369,8 +371,9 @@ final class AnimPlayer {
                 var started = false
                 for n in tops where alive(n) {
                     if let box = n.parent?.view as? ListBox {
-                        // A table row: the table fades it out as it removes it.
-                        if !reduced { box.fadeOut(n) }
+                        // A table row: the table fades it out as it removes it; under Reduce Motion
+                        // only with `always`, as a layer play (the Linux host's `tableRow`).
+                        if let s = specFor(n, .outro), n.block == block || s.global, playsNow(s) { box.fadeOut(n) }
                         continue
                     }
                     walk(n) { if self.leaveNode($0, block, own: $0.block == block) { started = true } }

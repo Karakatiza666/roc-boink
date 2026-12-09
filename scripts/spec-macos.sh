@@ -106,4 +106,19 @@ if [ $mutant = 1 ]; then
 	fi
 	echo "spec-macos: mutant (the counter without +1) killed: $(grep -m1 -E '^(fail|error) ' "$work/out/counter.mutant" | sed 's/ # .*//')"
 fi
+if [ $mutant = 1 ]; then
+	# The Linux fallback mutant (MAA2): the test host whose table model's `animatedChange` always
+	# falls through to `noteNumberOfRowsChanged` (BOINK_LINUX_MUTANT=fallback, the Swift bug of MA1)
+	# must fail fade-rows.scm at its first `expect-appkit insertAnimated 1 1`: the model's branch is
+	# reached, and a Mac that falls through fails the same step.
+	s=examples/macos/fade_rows_tpl/specs/fade-rows.scm
+	exe=$work/bin/$(echo examples/macos/fade_rows_tpl/app.roc | tr / _ | sed 's/\.roc$//')
+	BOINK_LINUX_MUTANT=fallback run_lines "$exe" "$work/lines/fade-rows.txt" "$work/out/fade-rows.mutant" || exit 1
+	if ! grep -Eq '^fail [0-9]+ expect-appkit insertAnimated 1 1' "$work/out/fade-rows.mutant"; then
+		sed 's/^/  /' "$work/out/fade-rows.mutant" | head -20 >&2
+		echo "spec-macos: the Linux fallback mutant was not killed at expect-appkit insertAnimated 1 1" >&2
+		exit 1
+	fi
+	echo "spec-macos: Linux fallback mutant killed: $(grep -m1 '^fail ' "$work/out/fade-rows.mutant" | sed 's/ # .*//')"
+fi
 echo "spec-macos: ok"

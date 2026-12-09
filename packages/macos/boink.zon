@@ -181,6 +181,15 @@
             .{ .name = "flip", .doc = "MacAnim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic)" },
         } },
     },
+    // The kinds of the web and Blitz that macOS refuses (MAA2b): a boink error that names the
+    // AppKit alternative, not a `roc check` error on a missing `MacAnim` function.
+    .refused = .{
+        .{ .arg = "crossfade", .doc = "macOS has no crossfade (a send and receive between two places). Give each of the two elements a layer play, `out:fade` on the one that goes and `in:fade` on the one that comes, or let a `<list>` animate its rows." },
+        .{ .arg = "css", .doc = "macOS has no CSS phase attributes: a Core Animation layer plays the transition. Use `fade`, `fly`, `slide`, `scale` or `custom` (MacAnim frames of opacity and transform)." },
+        .{ .arg = "blur", .doc = "the layer of an AppKit view has no blur filter here. Use `fade` or `scale` (opacity and transform)." },
+        .{ .arg = "draw", .doc = "macOS has no SVG stroke to draw. Use `scale` or `fade` on the element, or draw the stroke in a `<surface>` scene." },
+        .{ .arg = "fold", .doc = "`fold` is the web's dev level 2 spec text, which the macOS platform does not have (docs/BUILD_FLAVORS.md). Use `fade`, `fly`, `slide`, `scale` or `custom`." },
+    },
     // Typed attributes (A+): the `*_word` encoders of `Mac.roc`, so `roc check` types each
     // value at its `.boink` line; `words`: the static values of the grammar. An entry with a
     // `tag` is for that element only and wins over the entry without one: `align` is a

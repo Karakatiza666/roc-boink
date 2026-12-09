@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Draw.boink:7:11
+
+7 | 	<text in:draw>hello</text>
+    	         ^
+
+`in:draw`: the macos target refuses `draw`: macOS has no SVG stroke to draw. Use `scale` or `fade` on the element, or draw the stroke in a `<surface>` scene.
+

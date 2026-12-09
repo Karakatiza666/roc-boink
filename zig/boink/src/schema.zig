@@ -113,6 +113,13 @@ pub const Arg = struct {
 };
 pub const ArgSet = struct { name: []const u8, args: []const Arg = &.{} };
 
+/// A kind of a `static` directive that the target refuses (MAA2b): another target's kind
+/// (`crossfade` of the web on macOS). `in:crossfade` is the boink error REFUSED KIND with
+/// `doc`, which names the target's own alternative, in place of a `roc check` error on a
+/// missing engine function. `prefix` empty: every static directive. A `<script>` name, an
+/// import or a qualified name of the same text is the app's own and is not refused.
+pub const Refused = struct { prefix: []const u8 = "", arg: []const u8, doc: []const u8 };
+
 /// Where a `static` directive may stand. `any`: on any element (not on a component or a
 /// `<boink:*>` node). `each_item_root` (D5, `animate:`): only on the root element of a keyed
 /// `{#each}` item, the one element of the item's body; elsewhere it is a boink error.
@@ -510,6 +517,8 @@ pub const Schema = struct {
     subs: []const Sub = &.{},
     /// The known args of `static` directives, by set (`arg_set`).
     arg_sets: []const ArgSet = &.{},
+    /// The kinds of the static directives that the target refuses, with their messages.
+    refused: []const Refused = &.{},
     /// Typed attributes (A+, T7): the encoder of a hole and the words of a static value.
     typed: []const Typed = &.{},
     /// The animation engine of the frontend (docs/ANIMATION_ENGINES.md 2.3): the module that
@@ -685,6 +694,11 @@ pub const Schema = struct {
         for (s.argsOf(d)) |*x| if (eql(x.name, name)) return x;
         return null;
     }
+    /// The refusal of kind `arg` of directive `prefix`, if the target refuses it.
+    pub fn refusedOf(s: *const Schema, prefix: []const u8, arg: []const u8) ?*const Refused {
+        for (s.refused) |*r| if (eql(r.arg, arg) and (r.prefix.len == 0 or eql(r.prefix, prefix))) return r;
+        return null;
+    }
     /// `d` is an animation directive: a `static` directive of the engine module.
     pub fn isEngine(s: *const Schema, d: *const Directive) bool {
         return d.form == .static and s.engine.len > 0 and eql(d.module, s.engine);
@@ -817,6 +831,7 @@ pub fn resolve(comptime s: Schema) Schema {
         r.pass_prefixes = f.pass_prefixes ++ r.pass_prefixes;
         r.subs = f.subs ++ r.subs;
         r.typed = f.typed ++ r.typed;
+        r.refused = f.refused ++ r.refused;
         if (r.holes.attr == 0) r.holes.attr = f.holes.attr;
         if (r.holes.live == 0) r.holes.live = f.holes.live;
         if (r.holes.flag == 0) r.holes.flag = f.holes.flag;

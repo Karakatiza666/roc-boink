@@ -377,6 +377,10 @@ const Sink = struct {
     due_left: std.ArrayList(u32) = .empty,
     /// Reduced motion (the `motion` step): a spec without `always` does not play.
     reduced: bool = false,
+    /// `BOINK_LINUX_MUTANT=fallback` (the Linux fallback mutant, scripts/spec-macos.sh): the
+    /// table model's `animatedChange` always falls through to `noteNumberOfRowsChanged`, the
+    /// Swift bug of MA1 (Lists.swift `animatedChange` returning nil). fade-rows.scm must fail.
+    mutant_fallback: bool = false,
     /// The table of each `list` (Lists.swift `ListBox`), by the list's handle, and the AppKit
     /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
     tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
@@ -395,6 +399,7 @@ const Sink = struct {
         var s = Sink{};
         // `BOINK_APPEARANCE=dark|light`: the system appearance of a run (light without it).
         if (std.c.getenv("BOINK_APPEARANCE")) |v| s.dark = std.mem.eql(u8, std.mem.span(v), "dark");
+        if (std.c.getenv("BOINK_LINUX_MUTANT")) |v| s.mutant_fallback = std.mem.eql(u8, std.mem.span(v), "fallback");
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
     }
@@ -814,11 +819,11 @@ const Sink = struct {
         const t = s.tables.getPtr(list) orelse return;
         const own = n.base == base;
         switch (op) {
-            .intro => if (s.specFor(h, .in)) |sp| if (t.realized and (own or sp.global) and !s.reduced) {
+            .intro => if (s.specFor(h, .in)) |sp| if (t.realized and (own or sp.global) and s.playsNow(sp)) {
                 t.fade_in.append(gpa, .{ h, n.gen }) catch oom();
                 s.ak[@intFromEnum(AK.fadeInMarked)] += 1;
             },
-            .leave => if (s.specFor(h, .out)) |sp| if ((own or sp.global) and !s.reduced) t.fading.append(gpa, .{ h, n.gen }) catch oom(),
+            .leave => if (s.specFor(h, .out)) |sp| if ((own or sp.global) and s.playsNow(sp)) t.fading.append(gpa, .{ h, n.gen }) catch oom(),
             .revive => {},
         }
     }
@@ -960,7 +965,10 @@ const Sink = struct {
         }
         const grew: u64 = if (delta > 0) @intCast(delta) else 0;
         const shrank: u64 = if (delta < 0) @intCast(-delta) else 0;
-        if (delta > 0 and t.faded_out.items.len == 0 and marks == grew) {
+        if (s.mutant_fallback) {
+            s.tick(.animatedChangeNone);
+            s.tick(.rowsChanged);
+        } else if (delta > 0 and t.faded_out.items.len == 0 and marks == grew) {
             s.tick(.insertRows);
             s.tick(.insertAnimated);
         } else if (delta < 0 and t.fade_in.items.len == 0 and t.faded_out.items.len == shrank) {
