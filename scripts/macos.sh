@@ -94,6 +94,9 @@
 #   scripts/macos.sh tab-mutant APP    the mutant of `tab`: the host without its key view loop lines must fail it
 #   scripts/macos.sh pin-mutant APP    the mutant of the pinned row (MF1): the host whose focus changes go
 #                                      through the main queue must fail specs/pin.scm at expect-focused
+#   scripts/macos.sh fade-in-mutant APP  the mutant of the row fade (MA1): the host whose row inserts never animate
+#                                      (`[]` in place of `.effectFade`) must fail specs/fade-rows.scm at its
+#                                      first `expect-appkit insertAnimated`
 #   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
 #                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out, then
 #                                      tests/macos/tabs-NAME.steps (`tabprobe`, test/TabProbe.swift) in two
@@ -783,6 +786,22 @@ pin_mutant() { # app
 	return 1
 }
 
+# The mutant of the row fade (MA1): the test host whose row inserts take no animation (Lists.swift
+# less its `(fade-in-mutant)` line, so `insertAnimation` always gives `[]`): the fade-rows spec
+# must fail where the model insert of a row with an intro is counted as an animated insert.
+fade_in_mutant() { # app
+	local app=$1 exe=$ROOT/$OUT/$1.no-fade-in
+	mutant_exe "$app" Lists.swift '(fade-in-mutant)' 1 "$exe" || return 1
+	BOINK_EXE=$exe SPEC_TAG=.mutant spec "$app" fade-rows > "$OUT/$app.fade-in-mutant.log" 2>&1 || true
+	if grep -Eq '^fail [0-9]+ expect-appkit insertAnimated 1 1' "$OUT/$app.fade-rows.mutant.verdict" 2> /dev/null; then
+		echo "macos: fade-in-mutant $app: killed ($(grep -m1 '^fail ' "$OUT/$app.fade-rows.mutant.verdict"))"
+		return 0
+	fi
+	sed 's/^/  /' "$OUT/$app.fade-in-mutant.log" | tail -30
+	echo "macos: FAIL fade-in-mutant $app: the fade-rows spec did not fail at expect-appkit insertAnimated 1 1"
+	return 1
+}
+
 keyboard_back() { # value
 	local now
 	if [ -n "$1" ]; then defaults write -g AppleKeyboardUIMode -int "$1"; else defaults delete -g AppleKeyboardUIMode; fi
@@ -844,11 +863,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -985,6 +1004,7 @@ shot) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh shot APP" >&2; exit 2; }; 
 tab) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab APP" >&2; exit 2; }; tab "$2" ;;
 tab-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab-mutant APP" >&2; exit 2; }; tab_mutant "$2" ;;
 pin-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh pin-mutant APP" >&2; exit 2; }; pin_mutant "$2" ;;
+fade-in-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh fade-in-mutant APP" >&2; exit 2; }; fade_in_mutant "$2" ;;
 keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
 window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;

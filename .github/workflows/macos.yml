@@ -79,7 +79,7 @@ jobs:
             out host has host
             out probe has probe
             out apps list app
-            out checks lines edit edit-mutant ax ax-mutant shot window keys tab tab-mutant pin-mutant
+            out checks lines edit edit-mutant ax ax-mutant shot window keys tab tab-mutant pin-mutant fade-in-mutant
             out specs list spec
             out bundles list bundle
             out lives list live

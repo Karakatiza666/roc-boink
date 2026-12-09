@@ -249,6 +249,49 @@ const Proto = struct { kind: u32, parent: u32, name: []const u8, attrs: []PAttr 
 const Handler = struct { proto: u32, index: u32, event: []const u8 };
 const Tmpl = struct { protos: []Proto, handlers: []Handler };
 
+/// The AppKit counters that this host models from the table's decisions (Lists.swift), the
+/// diagnostics of the animated change (`animatedChangeNone` and its reasons) included.
+const AK = enum {
+    insertRows,
+    removeRows,
+    moveRow,
+    reload,
+    rowsChanged,
+    insertAnimated,
+    removeAnimated,
+    fadeInMarked,
+    finishWindowed,
+    animatedChangeNone,
+    noneDelta,
+    noneMarks,
+    noneFadedOut,
+};
+
+/// A change that a list queues in its batch (`ListBox.Change`): 0 insert, 1 remove, 2 move; `fade`
+/// is the animation of an insert or a removal.
+const TableChange = struct { kind: u8, fade: bool };
+
+/// The state of a list's table that Lists.swift keeps between its calls, with the same names:
+/// `bulk` and `changes` of the batch, `shown` (`shownTotal`), the marks `fade_in` (`fadingIn`,
+/// handle and gen), `fading` (rows of a LEAVE record), `faded_out` (the table rows a windowed
+/// list's removed fading rows had), the queue, and the window report (`asked`, and the rows in
+/// sight that a scroll set).
+const Table = struct {
+    realized: bool = false,
+    dirty: bool = true,
+    windowed: bool = false,
+    bulk: bool = false,
+    changes: u32 = 0,
+    shown: u64 = 0,
+    fade_in: std.ArrayList([2]u32) = .empty,
+    fading: std.ArrayList([2]u32) = .empty,
+    faded_out: std.ArrayList(u64) = .empty,
+    queue: std.ArrayList(TableChange) = .empty,
+    asked: ?[3]u64 = null,
+    first: u64 = 0,
+    count: u64 = 30,
+};
+
 const Node = struct {
     kind: u32,
     /// The tag (element), the text (text node) or the kind (subscription).
@@ -334,6 +377,10 @@ const Sink = struct {
     due_left: std.ArrayList(u32) = .empty,
     /// Reduced motion (the `motion` step): a spec without `always` does not play.
     reduced: bool = false,
+    /// The table of each `list` (Lists.swift `ListBox`), by the list's handle, and the AppKit
+    /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
+    tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
+    ak: [std.enums.values(AK).len]u64 = @splat(0),
     /// Drawing surfaces (step M19, Drawing.swift): the synthetic sources, the controlled
     /// frame clock (ms; `frame`), the last frame of each display-paced surface (by handle,
     /// with its gen), the shader status each surface last reported, and the surfaces a batch
@@ -521,8 +568,10 @@ const Sink = struct {
                     if (p.kind == ops.PROTO_ELEMENT and !std.mem.eql(u8, p.name, "list-gap"))
                         s.made.append(gpa, .{ h, s.gens.items[h] }) catch oom();
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "surface")) s.surf_dirty.append(gpa, h) catch oom();
+                    if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "list")) s.tables.put(gpa, h, .{ .bulk = true }) catch oom();
                     if (p.parent == NONE) {
                         s.insertBefore(h, op.c);
+                        s.tableInserted(h);
                     } else {
                         s.node(h).parent = op.b + p.parent;
                         s.node(op.b + p.parent).kids.append(gpa, h) catch oom();
@@ -596,13 +645,24 @@ const Sink = struct {
                 }
             },
             ops.MOVE => {
+                const from = s.node(op.a).parent;
                 const range = s.takeRange(op.a, op.b);
                 defer gpa.free(range);
-                for (range) |h| s.insertBefore(h, op.c);
+                for (range) |h| {
+                    s.insertBefore(h, op.c);
+                    if (s.node(h).parent == from) s.tableMoved(from) else {
+                        s.tableRemoved(from, h, 0);
+                        s.tableInserted(h);
+                    }
+                }
             },
             ops.REMOVE => {
+                const from = s.node(op.a).parent;
+                const at = s.rowIndexes(from, op.a, op.b);
+                defer gpa.free(at);
                 const range = s.takeRange(op.a, op.b);
                 defer gpa.free(range);
+                for (range, at) |h, row| s.tableRemoved(from, h, row);
                 for (range) |h| s.drop(h);
             },
             TIMER => s.timers.append(gpa, .{ .id = op.a, .due = s.now + @as(i64, @intCast(@as(u64, op.b) | @as(u64, op.c) << 32)) }) catch oom(),
@@ -631,6 +691,7 @@ const Sink = struct {
         s.counts = @splat(0);
         s.made.clearRetainingCapacity();
         s.calls = 0;
+        s.ak = @splat(0);
     }
 
     /// The `=` line of a step.
@@ -735,12 +796,207 @@ const Sink = struct {
         defer gpa.free(kids);
         var started = false;
         var on = false;
+        const table = std.mem.eql(u8, s.node(p).name, "list");
         for (kids) |h| {
             if (h == first) on = true;
-            if (on) s.animNode(op, block, h, base, &started);
+            // A table row plays no layer: the table fades it (Anim.swift).
+            if (on and table) s.tableRow(op, h, p, base) else if (on) s.animNode(op, block, h, base, &started);
             if (h == last) break;
         }
         return started;
+    }
+
+    /// INTRO and LEAVE of a row of a `list` (Anim.swift `intro`, `leave`): the table fades it, so
+    /// there is no layer play. A mark needs the table to exist (its view, `n.parent?.view`).
+    fn tableRow(s: *Sink, op: AnimOp, h: u32, list: u32, base: u32) void {
+        const n = s.node(h);
+        if (n.kind != ops.PROTO_ELEMENT) return;
+        const t = s.tables.getPtr(list) orelse return;
+        const own = n.base == base;
+        switch (op) {
+            .intro => if (s.specFor(h, .in)) |sp| if (t.realized and (own or sp.global) and !s.reduced) {
+                t.fade_in.append(gpa, .{ h, n.gen }) catch oom();
+                s.ak[@intFromEnum(AK.fadeInMarked)] += 1;
+            },
+            .leave => if (s.specFor(h, .out)) |sp| if ((own or sp.global) and !s.reduced) t.fading.append(gpa, .{ h, n.gen }) catch oom(),
+            .revive => {},
+        }
+    }
+
+    /// The table rows before each of the siblings `first ..= last` of `list` (a `list-gap` is its
+    /// `rows`, a row is one), before they are taken out. Empty rows when `list` has no table.
+    fn rowIndexes(s: *Sink, list: u32, first: u32, last: u32) []u64 {
+        var out: std.ArrayList(u64) = .empty;
+        var at: u64 = 0;
+        var on = false;
+        for (s.node(list).kids.items) |k| {
+            if (k == first) on = true;
+            if (on) out.append(gpa, at) catch oom();
+            const c = s.node(k);
+            at += if (std.mem.eql(u8, c.name, "list-gap")) (std.fmt.parseInt(u64, attrOf(c, "rows") orelse "0", 10) catch 0) else 1;
+            if (k == last) break;
+        }
+        return out.toOwnedSlice(gpa) catch oom();
+    }
+
+    /// `ListBox.begin`: count a change; false once the batch is a reload.
+    fn tableBegin(t: *Table) bool {
+        t.changes += 1;
+        if (t.changes > 64 or t.windowed) t.bulk = true;
+        return !t.bulk;
+    }
+
+    /// `ListBox.inserted`: row `h` went into its parent.
+    fn tableInserted(s: *Sink, h: u32) void {
+        const t = s.tables.getPtr(s.node(h).parent) orelse return;
+        if (!t.realized) return;
+        t.dirty = true;
+        if (std.mem.eql(u8, s.node(h).name, "list-gap")) t.windowed = true;
+        if (!tableBegin(t)) return;
+        var fade = false;
+        for (t.fade_in.items, 0..) |f, i| if (f[0] == h) {
+            fade = true;
+            _ = t.fade_in.orderedRemove(i);
+            break;
+        };
+        // The mark may come after the insert in the batch: it is read at the flush.
+        t.queue.append(gpa, .{ .kind = 0, .fade = fade }) catch oom();
+    }
+
+    /// `ListBox.removed`: row `h`, which was table row `row` of `list`, went.
+    fn tableRemoved(s: *Sink, list: u32, h: u32, row: u64) void {
+        const t = s.tables.getPtr(list) orelse return;
+        if (!t.realized) return;
+        t.dirty = true;
+        var fade = false;
+        for (t.fading.items, 0..) |f, i| if (f[0] == h and s.nodes.items[h] != null and s.nodes.items[h].?.gen == f[1]) {
+            fade = true;
+            _ = t.fading.orderedRemove(i);
+            break;
+        };
+        if (fade and t.windowed) t.faded_out.append(gpa, row) catch oom();
+        if (!tableBegin(t)) return;
+        t.queue.append(gpa, .{ .kind = 1, .fade = fade }) catch oom();
+    }
+
+    fn tableMoved(s: *Sink, list: u32) void {
+        const t = s.tables.getPtr(list) orelse return;
+        if (!t.realized) return;
+        t.dirty = true;
+        if (!tableBegin(t)) return;
+        t.queue.append(gpa, .{ .kind = 2, .fade = false }) catch oom();
+    }
+
+    fn tick(s: *Sink, comptime k: AK) void {
+        s.ak[@intFromEnum(k)] += 1;
+    }
+
+    /// The batch's end for each list it changed (`ListBox.finish`): the queued row updates, or a
+    /// reload; a windowed list's `finishWindowed`.
+    fn finishTables(s: *Sink) void {
+        var keys: std.ArrayList(u32) = .empty;
+        defer keys.deinit(gpa);
+        var it = s.tables.iterator();
+        while (it.next()) |e| if (e.value_ptr.dirty) keys.append(gpa, e.key_ptr.*) catch oom();
+        for (keys.items) |l| {
+            if (l >= s.nodes.items.len or s.nodes.items[l] == null) {
+                _ = s.tables.remove(l);
+                continue;
+            }
+            const t = s.tables.getPtr(l).?;
+            t.dirty = false;
+            var has_gap = false;
+            for (s.node(l).kids.items) |k| if (std.mem.eql(u8, s.node(k).name, "list-gap")) {
+                has_gap = true;
+            };
+            if (t.bulk and !t.windowed and has_gap) t.windowed = true;
+            if (t.bulk) {
+                t.queue.clearRetainingCapacity();
+            } else for (t.queue.items) |c| switch (c.kind) {
+                0 => {
+                    s.tick(.insertRows);
+                    if (c.fade) s.tick(.insertAnimated);
+                },
+                1 => {
+                    s.tick(.removeRows);
+                    if (c.fade) s.tick(.removeAnimated);
+                },
+                else => s.tick(.moveRow),
+            };
+            t.queue.clearRetainingCapacity();
+            if (t.windowed) {
+                s.finishWindowed(l, t);
+            } else if (t.bulk) {
+                s.tick(.reload);
+            }
+            t.realized = true;
+            t.bulk = false;
+            t.changes = 0;
+            t.fade_in.clearRetainingCapacity();
+            t.faded_out.clearRetainingCapacity();
+        }
+    }
+
+    /// `ListBox.finishWindowed`: the row count, and the table's call for it. The reloads of
+    /// `redrawStale` (rows in sight whose view is stale) are not modelled: this host has no views.
+    fn finishWindowed(s: *Sink, l: u32, t: *Table) void {
+        s.tick(.finishWindowed);
+        const total = listRows(s, l);
+        if (t.shown == total) return;
+        const before = t.shown;
+        t.shown = total;
+        if (before == 0 or t.changes > 64) {
+            s.tick(.reload);
+            return;
+        }
+        // `animatedChange`: the rows of the animated insert or removal.
+        const delta: i64 = @as(i64, @intCast(total)) - @as(i64, @intCast(before));
+        var marks: u64 = 0;
+        for (s.node(l).kids.items) |k| {
+            const c = s.node(k);
+            for (t.fade_in.items) |f| if (f[0] == k and f[1] == c.gen) {
+                marks += 1;
+            };
+        }
+        const grew: u64 = if (delta > 0) @intCast(delta) else 0;
+        const shrank: u64 = if (delta < 0) @intCast(-delta) else 0;
+        if (delta > 0 and t.faded_out.items.len == 0 and marks == grew) {
+            s.tick(.insertRows);
+            s.tick(.insertAnimated);
+        } else if (delta < 0 and t.fade_in.items.len == 0 and t.faded_out.items.len == shrank) {
+            s.tick(.removeRows);
+            s.tick(.removeAnimated);
+        } else {
+            s.tick(.animatedChangeNone);
+            if (delta > 0) {
+                if (t.faded_out.items.len != 0) s.tick(.noneFadedOut) else if (marks == 0) s.tick(.noneMarks) else s.tick(.noneDelta);
+            } else {
+                if (t.fade_in.items.len != 0) s.tick(.noneMarks) else if (t.faded_out.items.len == 0) s.tick(.noneFadedOut) else s.tick(.noneDelta);
+            }
+            s.tick(.rowsChanged);
+        }
+    }
+
+    /// The window report of each windowed list (`ListBox.report`, queued when the batch ends):
+    /// the rows in sight, as its own turn, unless the engine has them.
+    fn reportWindows(s: *Sink) void {
+        var keys: std.ArrayList(u32) = .empty;
+        defer keys.deinit(gpa);
+        var it = s.tables.iterator();
+        while (it.next()) |e| if (e.value_ptr.windowed and e.value_ptr.realized) keys.append(gpa, e.key_ptr.*) catch oom();
+        for (keys.items) |l| {
+            if (l >= s.nodes.items.len or s.nodes.items[l] == null) continue;
+            const t = s.tables.getPtr(l).?;
+            const total = listRows(s, l);
+            if (total == 0) continue;
+            const want = [3]u64{ t.first, @min(t.count, total), total };
+            if (t.asked) |a| if (a[0] == want[0] and a[1] == want[1] and a[2] == want[2]) continue;
+            t.asked = want;
+            var buf: [48]u8 = undefined;
+            const ev = std.fmt.bufPrint(&buf, "{d} {d}", .{ want[0], want[1] }) catch continue;
+            if (s.route(l, "scroll") == null) continue;
+            send(s, l, "scroll", ev) catch {};
+        }
     }
 
     fn animNode(s: *Sink, op: AnimOp, block: u32, h: u32, base: u32, started: *bool) void {
@@ -796,6 +1052,7 @@ const Sink = struct {
     /// The batch's end: the moves of the FLIP marks play, then the leaving blocks with
     /// nothing to play are given back (`boink_engine_left`, its batch applied).
     fn afterBatch(s: *Sink) void {
+        s.finishTables();
         const firsts = gpa.dupe(FlipFirst, s.flip_first.items) catch oom();
         defer gpa.free(firsts);
         s.flip_first.clearRetainingCapacity();
@@ -818,6 +1075,7 @@ const Sink = struct {
             const b = s.due_left.orderedRemove(0);
             s.giveBack(b);
         }
+        s.reportWindows();
     }
 
     /// The shader status of each surface the batch wrote (Drawing.swift `updateShaders` on
@@ -1923,9 +2181,9 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         const lo = try num(rest[1]);
         const hi = try num(rest[2]);
         const counter = rest[0];
-        const appkit_only = [_][]const u8{ "makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue" };
+        const appkit_only = [_][]const u8{ "makeView", "constraints", "stringValue" };
         for (appkit_only) |name| if (eq(u8, counter, name)) return;
-        const got: u64 = if (eq(u8, counter, "ops")) writes(s) else if (eq(u8, counter, "handler")) s.counts[ops.HANDLER] else return error.BadStep;
+        const got: u64 = if (std.meta.stringToEnum(AK, counter)) |k| s.ak[@intFromEnum(k)] else if (eq(u8, counter, "ops")) writes(s) else if (eq(u8, counter, "handler")) s.counts[ops.HANDLER] else return error.BadStep;
         errPrint("boink-macos: appkit {s} {d}\n", .{ counter, got });
         if (got < lo or got > hi) return failf("{s}: got {d}", .{ counter, got });
         return;
@@ -2060,7 +2318,15 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         // The list's own report: "FIRST COUNT", the first row in sight and the rows in sight (A5).
         if (args.len != 2) return error.BadStep;
         var buf: [48]u8 = undefined;
-        const ev = std.fmt.bufPrint(&buf, "{d} {d}", .{ try num(args[0]), try num(args[1]) }) catch return error.BadStep;
+        const first = try num(args[0]);
+        const rows = try num(args[1]);
+        const ev = std.fmt.bufPrint(&buf, "{d} {d}", .{ first, rows }) catch return error.BadStep;
+        // The table scrolled to `first` and reports what is in sight (`ListBox.scroll`).
+        if (s.tables.getPtr(h)) |t| {
+            t.first = first;
+            t.count = rows;
+            t.asked = .{ first, rows, listRows(s, h) };
+        }
         return send(s, h, "scroll", ev);
     } else if (eq(u8, verb, "submit")) {
         if (args.len != 0) return error.BadStep;

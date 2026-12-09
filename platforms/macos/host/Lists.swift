@@ -54,6 +54,16 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// Rows of a LEAVE record: their removal fades them out (step M16).
     private var fading = Set<ObjectIdentifier>()
     func fadeOut(_ n: Node) { fading.insert(ObjectIdentifier(n)) }
+    /// Rows of an INTRO record: their insertion fades them in (MA1). A row that a scroll or an
+    /// edge crossing mounts has no INTRO record (MC4, MC4b), so it never comes here.
+    private var fadingIn = Set<ObjectIdentifier>()
+    func fadeIn(_ n: Node) {
+        appkitCount("fadeInMarked")
+        fadingIn.insert(ObjectIdentifier(n))
+    }
+    /// A windowed list's rows of a LEAVE record that the batch removed, by their row in the table
+    /// before the batch: the rows a window move unmounts are not here.
+    private var fadedOut: [Int] = []
     private var queued: [Change] = []
     /// The rows after the batch's changes so far; nil before the first.
     private var next: [Node]?
@@ -271,6 +281,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     func removed(_ n: Node) {
         let fade = fading.remove(ObjectIdentifier(n)) != nil
+        if fade, windowed, let at = index(of: n) { fadedOut.append(at) }
         guard n.name != nil, begin() else { return }
         if next == nil { next = rows }
         guard let at = next?.firstIndex(where: { $0 === n }) else { return }
@@ -299,18 +310,34 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             switch change {
             case let .insert(n, at):
                 rows.insert(n, at: at)
+                let fade = fadingIn.remove(ObjectIdentifier(n)) != nil
                 appkitCount("insertRows")
-                table.insertRows(at: IndexSet(integer: at), withAnimation: [])
+                table.insertRows(at: IndexSet(integer: at), withAnimation: insertAnimation(fade))
             case let .remove(at, fade):
                 rows.remove(at: at)
                 appkitCount("removeRows")
-                table.removeRows(at: IndexSet(integer: at), withAnimation: fade ? .effectFade : [])
+                table.removeRows(at: IndexSet(integer: at), withAnimation: removeAnimation(fade))
             case let .move(from, to):
                 rows.insert(rows.remove(at: from), at: to)
                 appkitCount("moveRow")
                 table.moveRow(at: from, to: to)
             }
         }
+    }
+
+    /// The animation of a row insert: the table fades the row in when it has an intro (MA1).
+    private func insertAnimation(_ fade: Bool) -> NSTableView.AnimationOptions {
+        var options: NSTableView.AnimationOptions = []
+        if fade { options = .effectFade }  // (fade-in-mutant)
+        if !options.isEmpty { appkitCount("insertAnimated") }
+        return options
+    }
+
+    /// The animation of a row removal: the table fades the row out when it has an outro.
+    private func removeAnimation(_ fade: Bool) -> NSTableView.AnimationOptions {
+        let options: NSTableView.AnimationOptions = fade ? .effectFade : []
+        if !options.isEmpty { appkitCount("removeAnimated") }
+        return options
     }
 
     func cleared() { bulk = true }
@@ -341,29 +368,47 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         bulk = false
         changes = 0
         quiet = false
+        fadingIn.removeAll()
+        fadedOut.removeAll()
     }
 
     /// End a windowed list's batch: its runs from the node tree, then the table: a reload
     /// when the list was just mounted or more than `bulkLimit` rows changed, else the new
     /// row count (A6) and a redraw of the rows in sight whose view is not the row's.
     private func finishWindowed(_ owner: Node) {
+        appkitCount("finishWindowed")
         self.owner = owner
         quiet = true
         walkRuns(owner)
         keepCells(of: owner)
         if shownTotal != total {
             let reload = shownTotal == 0 || changes > ListBox.bulkLimit
+            let before = shownTotal
             shownTotal = total
             if reload {
                 appkitCount("reload")
                 table.reloadData()
+            } else if let animated = animatedChange(delta: total - before) {
+                // A model insert or removal inside the window (MA1): the table animates it. A row
+                // that a scroll or an edge crossing mounts or unmounts changes the count only.
+                if animated.insert {
+                    appkitCount("insertRows")
+                    table.insertRows(at: animated.rows, withAnimation: insertAnimation(true))
+                } else {
+                    appkitCount("removeRows")
+                    table.removeRows(at: animated.rows, withAnimation: removeAnimation(true))
+                }
+                redrawStale()
             } else {
+                appkitCount("rowsChanged")
                 table.noteNumberOfRowsChanged()
                 redrawStale()
             }
         } else {
             redrawStale()
         }
+        fadingIn.removeAll()
+        fadedOut.removeAll()
         quiet = false
         bulk = false
         changes = 0
@@ -372,6 +417,29 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             if table.selectedRow == p { DispatchQueue.main.async { [weak self] in self?.host.dispatch("select", at: n) } }
         }
         queueReport()
+    }
+
+    /// The rows of the batch's animated change, when the row count changed by exactly the rows
+    /// that fade in (an insert) or the rows that fade out (a removal), and by nothing else.
+    private func animatedChange(delta: Int) -> (insert: Bool, rows: IndexSet)? {
+        if delta > 0, fadedOut.isEmpty {
+            var at = IndexSet()
+            for run in runs {
+                if let n = run.node, fadingIn.contains(ObjectIdentifier(n)) { at.insert(run.first) }
+            }
+            if at.count == delta { return (true, at) }
+            appkitCount(at.isEmpty ? "noneMarks" : "noneDelta")
+        } else if delta < 0, fadingIn.isEmpty, fadedOut.count == -delta {
+            return (false, IndexSet(fadedOut))
+        } else if delta > 0 {
+            appkitCount("noneFadedOut")
+        } else if !fadingIn.isEmpty {
+            appkitCount("noneMarks")
+        } else {
+            appkitCount(fadedOut.isEmpty ? "noneFadedOut" : "noneDelta")
+        }
+        appkitCount("animatedChangeNone")
+        return nil
     }
 
     /// Redraw the rows the table holds views for (those in sight and the few it prepared

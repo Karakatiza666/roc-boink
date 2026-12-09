@@ -28,8 +28,11 @@
 //   layout each item that moved plays its `data-boink-animate` spec as an additive
 //   transform from the old place (`shift(1,1)`: the whole delta) to the new one. One play
 //   per node: an item that plays an intro or an outro does not FLIP.
-// - Table rows: a LEAVE of rows of a `list` plays no layer: the rows are given back at
-//   once and the table removes them with `removeRows(at:withAnimation: .effectFade)`.
+// - Table rows: an INTRO of rows of a `list` plays no layer: the table inserts them with
+//   `insertRows(at:withAnimation: .effectFade)`. A LEAVE of rows of a `list` plays no layer: the
+//   rows are given back at once and the table removes them with `removeRows(at:withAnimation:
+//   .effectFade)`. In a windowed list only a model insert or removal inside the window has
+//   a record, so a row that a scroll or an edge crossing mounts or unmounts does not fade.
 // - Reduced motion (`accessibilityDisplayShouldReduceMotion`): a spec without `always`
 //   has duration 0: an intro shows the own state, an outro ends at once.
 //
@@ -308,7 +311,14 @@ final class AnimPlayer {
 
     /// INTRO: the range's top nodes (`siblings`), `base` the block's first node.
     func intro(_ tops: [Node], base: UInt32) {
-        pending.append(.intro(tops, host.nodes[base]?.block ?? noHandle))
+        let block = host.nodes[base]?.block ?? noHandle
+        for n in tops {
+            // A table row: the table fades it in as it inserts it (MA1), as it fades a leaving
+            // row out. A window move has no INTRO record, so a scrolled-in row is not here.
+            guard let box = n.parent?.view as? ListBox, !reduced, let s = specFor(n, .intro), n.block == block || s.global else { continue }
+            box.fadeIn(n)
+        }
+        pending.append(.intro(tops, block))
     }
 
     /// LEAVE of block `block`: its nodes stay until it is given back.
@@ -350,7 +360,11 @@ final class AnimPlayer {
         for p in todo {
             switch p {
             case let .intro(tops, block):
-                for n in tops where alive(n) { walk(n) { self.introNode($0, own: $0.block == block) } }
+                for n in tops where alive(n) {
+                    // A table row fades in by the table (`intro`).
+                    if n.parent?.view is ListBox { continue }
+                    walk(n) { self.introNode($0, own: $0.block == block) }
+                }
             case let .leave(tops, block):
                 var started = false
                 for n in tops where alive(n) {

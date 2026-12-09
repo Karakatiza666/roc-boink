@@ -1,0 +1,26 @@
+app [Model, init!, ops, view] {
+	core: "../../../packages/core/main.roc",
+	macos: "../../../packages/macos/main.roc",
+	pf: platform "../../../platforms/macos/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import FadeRows
+
+# A windowed table whose rows fade in and out (MA1, docs/ANIMATION_DESIGN.md 4.7). The twin of
+# fade_tpl for the rows of a `list`: the table fades a row that a model write inserts or removes
+# (`insertRows`, `removeRows` with `.effectFade`), and a row that a scroll or an edge crossing
+# mounts or unmounts does not fade. Its spec counts the animated row updates.
+Model : FadeRows.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |args, ctx| FadeRows.init!(args, ctx)
+
+view : View(Model)
+view = FadeRows.view
+
+# The view as template ops: the macOS platform takes them (decision D7).
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = FadeRows.ops

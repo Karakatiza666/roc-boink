@@ -1,0 +1,34 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# A windowed table of 1,000 rows with `in:fade|global` and `out:fade|global` on its row (MA1). A row of a
+# windowed each is a part of the item, so only a global intro or outro plays when the item mounts or goes. `Add` puts a
+# new row first: the table fades it in, and the row that the window pushes out at the far edge
+# goes with no fade. `Drop` removes the first row: the table fades it out, and the row that the
+# window pulls in at the far edge comes with no fade. A scroll moves the window only: no row fades.
+Model : { items : List(U64), next : U64, win : Mac.ListWindow }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { items: (0.U64..<1000).iter().map(|i| i).collect(), next: 1000, win: Mac.list_window(20) }
+</script>
+
+<vstack spacing={8} padding={All(16)}>
+	<hstack spacing={8}>
+		<button onclick={|_| {
+			items = [next].concat(items)
+			next = next + 1
+		}}>Add</button>
+		<button onclick={|_| items = items.drop_first(1)}>Drop</button>
+	</hstack>
+	<text color={SecondaryLabel}>{items.len()} rows</text>
+	<list opening-height={320} width={Fill} height={Fill}>
+		{#each items as n (n) window={win}}
+			<row spacing={8} in:fade|global={{ duration: 200 }} out:fade|global={{ duration: 200 }}>
+				<text>Row {n}</text>
+			</row>
+		{/each}
+	</list>
+</vstack>
