@@ -22,7 +22,10 @@
 ##   `each_computed` for a computed list. An effectful (`Ctx`) item handler shares its
 ##   item with the list while it runs, so its write copies the parts of the item it
 ##   changes (a list inside it, for an append); a plain handler, a reply and a task
-##   write are in place (`Lift.each`).
+##   write are in place (`Lift.each`). So a write to a list inside the item from an
+##   L3 `Ctx` item handler copies that list once per write. To avoid the copy, do the
+##   effects in the `Ctx` handler and the inner-list write in a plain handler, a reply
+##   (`ctx.after!(0, ...)`) or a template, whose `{#each}` writes the item in place.
 ## - filtered lenses (a list lens whose `get` keeps some items): get-over holds
 ##   for writes that keep the filter true of the kept items; an item that stops
 ##   matching leaves the view, as intended. Through an `each`, a write keeps

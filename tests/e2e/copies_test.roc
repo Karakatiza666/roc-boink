@@ -66,7 +66,25 @@ main! = |_args| {
 
 	law = Browser.law!(page)?
 	browser.close!()?
-	if law == "ok 13" Ok({}) else Err(RenderLaw(law))
+	if law != "ok 13" Err(RenderLaw(law)) else template!({})
+}
+
+# The template twin (examples/copies_tpl, RL2b): a Ctx item handler that appends to the item's
+# list writes it in place, in a plain `{#each}` and in one over a filtered list. The first
+# append grows the list (a new buffer), so the second is the one checked.
+template! = |{}| {
+	{ browser, page } = Browser.open!("copies_tpl", "ol")?
+	page.find("ul > li:nth-child(2) .ctx").click!()?
+	page.find("ul > li:nth-child(2) .ctx").click!()?
+	assert!(page.find("ul > li:nth-child(2) span").has_text("b=50002"))?
+	in_place!(page, TplItemCtx)?
+	page.find("ol > li:nth-child(2) .ctx").click!()?
+	page.find("ol > li:nth-child(2) .ctx").click!()?
+	assert!(page.find("ol > li:nth-child(2) span").has_text("c=50002"))?
+	in_place!(page, TplFilteredItemCtx)?
+	law = Browser.law!(page)?
+	browser.close!()?
+	if law.starts_with("ok ") Ok({}) else Err(RenderLaw(law))
 }
 
 in_place! = |page, label| {

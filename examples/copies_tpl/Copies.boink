@@ -1,0 +1,39 @@
+<script lang="roc">
+import core.Ctx
+
+# The template twin of examples/copies.roc (RL2b, tests/e2e/copies_test.roc): a handler with a
+# Ctx in an item appends to a list inside the item. boink writes the item through its model path
+# after the effects, so the item is not shared while it is written: the append is in place, in a
+# plain `{#each}` and in an `{#each}` over a filtered list.
+Group : { id : Str, xs : List(I64) }
+
+Model : { groups : List(Group) }
+</script>
+
+<script module lang="roc">
+# Lists of 50,000 numbers (400 KB), built at run time (a constant list is static data).
+init! : Str, Ctx(Model) => Model
+init! = |flags, _ctx| {
+	size = 50_000 + flags.count_utf8_bytes()
+	{ groups: ["a", "b", "c"].map(|id| { id, xs: List.repeat(0, size) }) }
+}
+</script>
+
+<main>
+	<ul>
+		{#each groups as g (g.id)}
+			<li>
+				<button class="ctx" onclick={|_| ctx.log!("ctx ${g.id}"); g.xs = g.xs.append(1)}>ctx</button>
+				<span>{g.id}={g.xs.len().to_str()}</span>
+			</li>
+		{/each}
+	</ul>
+	<ol>
+		{#each groups.keep_if(|x| x.id != "a") as h (h.id)}
+			<li>
+				<button class="ctx" onclick={|_| ctx.log!("ctx ${h.id}"); h.xs = h.xs.append(1)}>ctx</button>
+				<span>{h.id}={h.xs.len().to_str()}</span>
+			</li>
+		{/each}
+	</ol>
+</main>

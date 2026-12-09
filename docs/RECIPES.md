@@ -45,6 +45,8 @@ zig-out/bin/boink dev examples/todomvc_tpl/app.roc # build, serve on :8788, rebu
 
 A template item that reads its own list (`{todos.keep_if(|t| !t.done).len()}` in `{#each todos as todo}`) runs in every item when that list's read path changes: a `done` write in a list of 100 items calls 200 holes (each item's `done` hole and its count hole), not 1. A write of another path (a title) still calls 1. To pay once, show the count outside the `{#each}` (docs/TEMPLATES_DESIGN.md 5.5, EL1).
 
+A list inside an item is written in place by a template `{#each}` item handler, also one with a `ctx`. In L3, a write to it from an item handler with a `Ctx` (`Html.on_click_with` in an `Html.each`) copies that list once per write: do the effects in the `Ctx` handler and the inner-list write in a plain handler, a reply (`ctx.after!(0, ...)`) or a template (`packages/core/Lens.roc`, tests/e2e/copies_test.roc).
+
 `boink dev` keeps the model across a reload when the app exposes `keep`, and applies a change of markup only with no build ([TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 12.1).
 
 ### Form fields
