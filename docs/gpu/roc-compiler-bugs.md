@@ -799,3 +799,28 @@ core's `App`, every app that left `keep` out crashed in the build. `packages/cor
 **Repro:** `tests/dvui/compiler-repros/17-default-field-nominal-monotype/` (`run.sh ROC [seconds]`;
 `main.roc`, `with_keep.roc` and `pf/`, 75 lines, on `packages/core`; `README.md`). Each command has
 its own fresh cache (`XDG_CACHE_HOME`).
+
+## 18. `roc test` SIGTRAP: the plugin platform's `main.roc`, without `--specialize=yes`
+
+**Upstream:** not filed.
+
+**Compilers:** `nightly-2026-11-30-67e986d` (the pin). Other nightlies were not run.
+
+**Shape:** `roc test platforms/plugin/main.roc`, the expects of the plugin platform (PL1) and of
+the modules it imports, dies with SIGTRAP and no output. The shell prints only
+`Trace/breakpoint trap (core dumped)`. With `--specialize=yes` the same five expects pass.
+
+| Command (a fresh cache each: `XDG_CACHE_HOME` and `ROC_CACHE_DIR`) | Exit | Output |
+|---|---|---|
+| `roc test platforms/plugin/main.roc` | 133 (SIGTRAP) | none |
+| `roc test --specialize=no platforms/plugin/main.roc` | 133 (SIGTRAP) | none |
+| `roc test --no-cache platforms/plugin/main.roc` | 0 | `All (5) tests passed` |
+| `roc test --specialize=yes platforms/plugin/main.roc` | 0 | `All (5) tests passed` |
+
+Each result is the same on every run (3 of 3). The tree of PL1 (before PL2 changed the platform's
+reply) stops in the same way.
+
+**In this repo:** found by PL2 while it ran the plugin tests by hand. Not hit by the repo: the
+`test-roc` step of `build.zig` runs `roc test --specialize=yes` (`roc_lower`) for this file.
+
+**Repro:** none reduced. The command above, in the repository root, on the plugin platform.
