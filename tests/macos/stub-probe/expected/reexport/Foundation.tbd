@@ -1,0 +1,11 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation'
+exports:
+  - targets:         [ arm64-macos ]
+    symbols:         [ '_$s10Foundation8FakeDataVN',
+                       '_FakeNSLog' ]
+    objc-classes:    [ 'FakeString' ]
+    objc-ivars:      [ 'FakeTimer._fire' ]
+...

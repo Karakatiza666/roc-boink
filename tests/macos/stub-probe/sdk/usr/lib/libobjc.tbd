@@ -1,0 +1,10 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos, arm64e-macos ]
+install-name:    '/usr/lib/libobjc.A.dylib'
+exports:
+  - targets:         [ arm64-macos, arm64e-macos ]
+    symbols:         [ _fake_objc_msgSend, _fake_objc_retain, _fake_objc_unused ]
+    objc-classes:    [ FakeObject, FakeProxy ]
+    objc-eh-types:   [ FakeObject ]
+...

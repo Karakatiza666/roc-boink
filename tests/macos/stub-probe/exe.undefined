@@ -1,0 +1,3 @@
+_fake_malloc
+_fake_free
+_fake_memcpy_unknown

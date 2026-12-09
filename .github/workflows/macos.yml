@@ -9,6 +9,7 @@
 #   wave 4: releases, outside, axprobe
 #   wave 5: keysprobe, release-sdk, probe
 #   wave 6: release-sdk-clt26 (macos-26, the archive of release-sdk)
+# stubprobe (MSP1) needs only select: it starts at once, on its own runner.
 # A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps and specs in wave 3 (5) and to releases in wave 4 (4).
 name: macos
@@ -39,6 +40,7 @@ jobs:
       typecheck: ${{ steps.pick.outputs.typecheck }}
       host: ${{ steps.pick.outputs.host }}
       probe: ${{ steps.pick.outputs.probe }}
+      stubprobe: ${{ steps.pick.outputs.stubprobe }}
       apps: ${{ steps.pick.outputs.apps }}
       checks: ${{ steps.pick.outputs.checks }}
       specs: ${{ steps.pick.outputs.specs }}
@@ -78,6 +80,7 @@ jobs:
             out typecheck has typecheck
             out host has host
             out probe has probe
+            out stubprobe has stubprobe
             out apps list app
             out checks lines edit edit-mutant ax ax-mutant shot window keys tab tab-mutant pin-mutant fade-in-mutant reduce-motion-mutant swap-reduce-mutant swap-edge-mutant disclose-layout-mutant spring-mutant
             out specs list spec
@@ -883,6 +886,49 @@ jobs:
         with:
           name: log-probe
           path: '*.log'
+          retention-days: 7
+
+  # MSP1, the .tbd stub probe (scripts/macos-stub-probe.sh ci; .tmp/design/macos-stub-probe.md): can the
+  # AppKit platform link and run with only stubs we generate (install names and the names our code
+  # references) and roc's own libSystem.tbd? The test host, the stubs from the runner's SDK (read only),
+  # then counter_tpl and swap_tpl built on scratch copies of the platform with no Apple tool in the
+  # environment and their specs run, in three variants (flat and reexport stubs in the inputs, a
+  # scratch macos-sysroot). The summary has the criteria; the stubs are in the artifact as .tbd.txt.
+  stubprobe:
+    needs: select
+    if: needs.select.outputs.stubprobe == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/cache@v6
+        id: libhost
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+      - name: host test
+        if: steps.libhost.outputs.cache-hit != 'true'
+        shell: bash
+        run: scripts/macos.sh host test 2>&1 | tee host.log
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: stub probe
+        shell: bash
+        run: scripts/macos-stub-probe.sh ci 2>&1 | tee stubprobe.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-stubprobe
+          path: |
+            *.log
+            .tmp/stubprobe/artifact/*.txt
+            .tmp/stubprobe/artifact/*.log
+            .tmp/stubprobe/artifact/*.md
+            .tmp/macos/*.verdict
+            .tmp/macos/*.err
           retention-days: 7
 
   # An outside user's build (QA item 6; scripts/macos-outside.sh). The release host is built in the checkout with

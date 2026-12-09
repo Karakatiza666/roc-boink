@@ -1,0 +1,12 @@
+{
+  "tapi_tbd_version": 5,
+  "main_library": {
+    "target_info": [ { "target": "arm64-macos", "min_deployment": "10.9" } ],
+    "install_names": [ { "name": "/usr/lib/swift/libswiftCore.dylib" } ],
+    "exported_symbols": [
+      { "data": { "global": [ "_$sSiN", "_$sSSN" ], "weak": [ "_fake_swift_weak" ] },
+        "text": { "global": [ "_fake_swift_retain", "_fake_swift_release", "_fake_swift_unused" ],
+                  "thread_local": [ "_fake_swift_tlv" ] } }
+    ]
+  }
+}

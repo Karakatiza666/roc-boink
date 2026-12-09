@@ -1,0 +1,2 @@
+libhost.a(engine.o):
+_boink_engine_fake

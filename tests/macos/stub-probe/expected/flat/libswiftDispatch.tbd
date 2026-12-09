@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/usr/lib/swift/libswiftDispatch.dylib'
+exports:
+  - targets:         [ arm64-macos ]
+    symbols:         [ '_$s8Dispatch9FakeQueueCMa' ]
+...
