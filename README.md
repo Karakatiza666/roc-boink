@@ -25,6 +25,8 @@ The platform and `html` depend on `core`. An app depends on all three, with the 
 
 Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, SSR with hydration, desktop with Blitz or DVUI, macOS, tests): [docs/RECIPES.md](docs/RECIPES.md).
 
+The steps of a release (bundles, SDKs, tag, GitHub release, checks): [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Layout
 
 | Path | Content |

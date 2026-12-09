@@ -1,0 +1,189 @@
+# Releasing Boink
+
+This page is for a maintainer who makes a release. VERSION stands for the version, MAJOR.MINOR.PATCH. All commands run from the root of a clean checkout. A release is a GitHub release of the repository Karakatiza666/roc-boink, with the tag VERSION.
+
+The files of a release keep their names. The URLs in `manifest.json` are `base_url` plus the file name, and the SDKs name the bundles by those URLs. A renamed file breaks them.
+
+## What a release holds
+
+| Part | Made by | Output |
+|---|---|---|
+| The Roc bundles, the runtime, the manifest | `scripts/release.sh` | `dist/VERSION/` |
+| The Blitz SDK (Linux x86_64) | `scripts/package-blitz.sh sdk` | `dist/blitz-VERSION/roc-boink-blitz-VERSION-x86_64-linux.tar.gz` |
+| The DVUI SDK (Linux x86_64) | `scripts/package-dvui.sh sdk` | `dist/dvui-VERSION/boink-dvui-sdk-VERSION.tar.gz` |
+| The macOS SDK (Apple silicon) | `scripts/package-macos.sh sdk` | `dist/macos-VERSION/roc-boink-macos-VERSION-arm64-macos.tar.gz` and `manifest-macos.json` |
+
+`dist/VERSION/` holds the eight bundles (`roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`, `roc-boink-appkit`, `roc-boink-web`, `roc-boink-web-check`, `roc-boink-web-templates` and `roc-boink-web-templates-check`, each as `NAME-HASH.tar.zst`), `roc-boink-runtime.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, and `header.roc` and `header-templates.roc` (the app headers of the release).
+
+The license files of `roc-boink-runtime.js` are in the same directory: `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE` and `licenses-joy-README.md`. `scripts/release.sh` copies them from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`). A release page has no directories, so `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle also holds them. Upload them with the rest.
+
+## Running long jobs
+
+The builds below are long and use much memory. On a machine that is shared, run each through `scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND`. It takes a free slot of its tier, caps the memory and sets a time limit. A job is 600 s at most. See "Capped jobs" in `README.md`.
+
+The package scripts already run their own builds in a capped scope. `scripts/package-blitz.sh build STEP` runs one build step as a separate job. When all steps do not fit in one 600 s job, run the steps one by one, then run `sdk` with `SKIP_BUILD=1`.
+
+## 1. Date the CHANGELOG
+
+In `CHANGELOG.md`, change the heading `## VERSION (DATE)` to the day of the tag, `## VERSION (YYYY-MM-DD)`. Change nothing else. Commit it. This commit is the release commit: every later step builds from it, and the tag goes on it.
+
+## 2. The bundles
+
+Check that the tree is clean:
+
+```
+git status --porcelain
+git log -1
+```
+
+The first command prints nothing. The second shows the release commit.
+
+Build the hosts and `boink`, then make the release:
+
+```
+tools/zig/zig build release -Dversion=VERSION
+```
+
+`zig build release` builds the hosts and `boink`, then runs `scripts/release.sh VERSION`. You can also run the script by itself after `tools/zig/zig build`:
+
+```
+scripts/release.sh VERSION [base_url] [out_dir]
+```
+
+The default `base_url` is `https://github.com/Karakatiza666/roc-boink/releases/download/VERSION`. The default `out_dir` is `dist/VERSION`. The script replaces `out_dir` as a whole, and only after every check passed. It refuses an `out_dir` that has files and no `urls.txt`.
+
+The script needs `node`, `python3` and the pinned `roc` (`tools/roc/roc`, or ROC). It stops when `scripts/licenses-check.py` finds that the license files do not agree with the tree.
+
+At its end the script checks the release as an app sees it. It uses an empty home and Roc cache, fills the cache from a local server of the new directory, then runs `roc deps` and `roc check` on apps that name the release URLs.
+
+Check the manifest:
+
+```
+jq -r '.version, .commit' dist/VERSION/manifest.json
+git rev-parse HEAD
+```
+
+The version must be VERSION. The commit must equal `HEAD` and must not end in `-dirty`. The script adds `-dirty` when `git status --porcelain` is not empty. If it is there, commit or remove the changes, and make the release again.
+
+## 3. The three SDKs
+
+Make all three from the release commit.
+
+### Blitz (Linux)
+
+```
+scripts/package-blitz.sh sdk VERSION
+```
+
+It reads `dist/VERSION/manifest.json` first (set RELEASE_DIR for another directory). It fails when the manifest is missing, is of another version, or does not match the bundles. Then it builds the host and `boink` and packs the archive. The output is:
+
+```
+dist/blitz-VERSION/roc-boink-blitz-VERSION-x86_64-linux.tar.gz
+```
+
+`scripts/package-blitz.sh smoke VERSION` also makes the SDK, then builds and runs apps from it in a fresh directory. Run it before the release if you want that check.
+
+### DVUI (Linux)
+
+```
+scripts/package-dvui.sh sdk VERSION
+```
+
+It runs `zig build dvui-release -Ddvui` first, unless SKIP_BUILD is set. The output is:
+
+```
+dist/dvui-VERSION/boink-dvui-sdk-VERSION.tar.gz
+```
+
+`scripts/package-dvui.sh smoke VERSION` makes the SDK and tests it in a fresh directory.
+
+### macOS
+
+Make it on an Apple silicon Mac, or take the output of the macOS workflow. On a Mac:
+
+```
+scripts/macos.sh host
+scripts/package-macos.sh host-check
+scripts/package-macos.sh sdk VERSION
+```
+
+The output is in `dist/macos-VERSION/`: the archive `roc-boink-macos-VERSION-arm64-macos.tar.gz`, the two bundles it names (`roc-boink-core-HASH.tar.zst` and `roc-boink-appkit-HASH.tar.zst`) and `manifest-macos.json`.
+
+With the workflow, a push to the branch `macos-ci` or `macos-ci-*` runs the jobs that are listed in `ci/macos-jobs`. List `release-sdk` and `release-sdk-upload` there. The job `release-sdk` has a `VERSION` in its `env` in `.github/workflows/macos.yml`, and it must be VERSION. The workflow and the list are files of the commit, so change them before the release commit, not after it. The run must be of the release commit, because the check below compares the two commits.
+
+When `release-sdk-upload` is listed, the job uploads the artifact `release-macos`: the archive, the two bundles and `manifest-macos.json`. The artifact is kept for 7 days (`retention-days: 7`). After that it expires, and the run must be made again. Download it:
+
+```
+gh run download RUN -n release-macos -R Karakatiza666/roc-boink -D dist/macos-VERSION
+```
+
+RUN is the id of the workflow run of the release commit (`gh run list -R Karakatiza666/roc-boink --workflow macos`).
+
+Then compare the two halves and add the Mac files to the release directory:
+
+```
+cp dist/macos-VERSION/roc-boink-macos-VERSION-arm64-macos.tar.gz dist/macos-VERSION/manifest-macos.json dist/VERSION/
+scripts/release-check-macos.sh dist/VERSION/manifest.json dist/macos-VERSION/manifest-macos.json dist/VERSION
+```
+
+The check passes when both halves have the same version, the same clean commit, the same roc and the same `base_url`, and `roc-boink-core` and `roc-boink-appkit` have the same file, hash, sha256 and size in both manifests. With the third argument it also checks the files of `manifest-macos.json` in `dist/VERSION`, and it adds the archive and `manifest-macos.json` to `dist/VERSION/SHA256SUMS`.
+
+## 4. The tag
+
+```
+git tag VERSION COMMIT
+git push origin VERSION
+```
+
+COMMIT is the release commit (`git rev-parse HEAD`). Push the branch with the release commit first, so the tag points at a commit that the remote has.
+
+## 5. The GitHub release
+
+Make the notes from the section of `CHANGELOG.md` for VERSION. This prints the lines between its heading and the next one:
+
+```
+mkdir -p .tmp
+awk '/^## /{f = ($2 == "VERSION")} f && !/^## /' CHANGELOG.md > .tmp/notes-VERSION.md
+```
+
+Read the notes, then create the release. Publish it directly, not as a draft. The check in the next step needs the live URLs.
+
+```
+gh release create VERSION -R Karakatiza666/roc-boink \
+  --title "Boink VERSION" --notes-file .tmp/notes-VERSION.md \
+  dist/VERSION/* \
+  dist/blitz-VERSION/roc-boink-blitz-VERSION-x86_64-linux.tar.gz \
+  dist/dvui-VERSION/boink-dvui-sdk-VERSION.tar.gz
+```
+
+`dist/VERSION/*` is every file of the release directory: the bundles, `roc-boink-runtime.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files of the runtime, and the macOS archive and `manifest-macos.json` from step 3. Do not rename a file.
+
+## 6. Check the live release
+
+Every URL of the manifests must answer 200, and the bytes must have the sha256 and the size of the manifest. This loop checks `manifest.json` and `manifest-macos.json` (it needs `jq` and `curl`):
+
+```
+mkdir -p .tmp/live
+for m in dist/VERSION/manifest.json dist/VERSION/manifest-macos.json; do
+  jq -r '.files[] | [.url, .sha256, .bytes] | @tsv' "$m"
+done | while IFS=$'\t' read -r url sha bytes; do
+  code=$(curl -sSL -o .tmp/live/file -w '%{http_code}' "$url")
+  got=$(sha256sum .tmp/live/file | cut -d' ' -f1)
+  size=$(stat -c %s .tmp/live/file)
+  if [ "$code" = 200 ] && [ "$got" = "$sha" ] && [ "$size" = "$bytes" ]; then
+    echo "ok   $url"
+  else
+    echo "FAIL $url (http $code, sha256 $got, $size bytes)"
+  fi
+done
+```
+
+The two Linux SDK archives are in no manifest. Check them against the local files:
+
+```
+for f in dist/blitz-VERSION/roc-boink-blitz-VERSION-x86_64-linux.tar.gz dist/dvui-VERSION/boink-dvui-sdk-VERSION.tar.gz; do
+  curl -sSfL "https://github.com/Karakatiza666/roc-boink/releases/download/VERSION/$(basename "$f")" | cmp - "$f" && echo "ok   $f"
+done
+```
+
+`scripts/release.sh` checks the release only against a local server, even when `base_url` is the real one. To check the real URLs as an app does, take `dist/VERSION/header.roc`, add the lines of an app (`init!` and `view`), and run `roc deps` and `roc check` on it with an empty home and Roc cache (`HOME` and `XDG_CACHE_HOME` set to a new directory). The header names the platform, `core` and `html` by their release URLs, so Roc downloads them from the release. Do the same with `header-templates.roc` for an app with `ops`.
