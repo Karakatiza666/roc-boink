@@ -36,6 +36,10 @@
 #                                       and, on Linux, the glibc start files for `roc build`;
 #                                       on macOS the SDK's .tbd stubs of libobjc and the
 #                                       frameworks (xcrun; M7)
+#   scripts/blitz.sh host-deps          sources, then every dependency of the host as `host`
+#                                       builds them, not the host crate (scripts/cargo-deps.sh):
+#                                       the first of two capped jobs of a cold host (CI7)
+#   scripts/blitz.sh cross-deps TRIPLE  the same for `cross TRIPLE` (exit 77 without the target)
 #   scripts/blitz.sh crt-files          the glibc start files of host alone (Linux; no cargo
 #                                       build), for scripts/package-blitz.sh build crt
 #   scripts/blitz.sh test               host, the engine's Zig unit tests, the Rust unit tests of
@@ -772,6 +776,15 @@ host_build() {
 	Darwin) mac_sdk_stubs "$TARGET" ;;
 	esac
 	echo "blitz: $TARGET ready"
+}
+# The first job of a cold `host` (CI7): the sources and every dependency of the host crate,
+# as host_build's cargo command builds them (scripts/cargo-deps.sh); `cross-deps TRIPLE` the
+# same for a cross build (exit 77 without the rustup target, as `cross`).
+host_deps() { sources && (cd "$PF/host" && "$ROOT/scripts/cargo-deps.sh" "$CARGO" build --release -j6); }
+cross_deps() { # rust target
+	sources || return 1
+	target_installed "$1" || { echo "blitz: cross-deps $1: skipped (rustup target add $1)"; return 77; }
+	(cd "$PF/host" && with_cross "$1" "$ROOT/scripts/cargo-deps.sh" "$CARGO" build --release -j6 --target "$1")
 }
 
 # The .tbd stubs of libobjc, libiconv and the frameworks the host links (rustc
@@ -2061,6 +2074,8 @@ case ${1:-} in
 glue) shift; glue "$@" ;;
 sources) sources ;;
 host) host ;;
+host-deps) with_host_lock host_deps ;;
+cross-deps) cross_deps "${2:?cross-deps TRIPLE}" ;;
 test) test_all ;;
 unit) unit_tests; [ "$UNIT_FAILS" -eq 0 ] ;;
 crt) shift; crt "$@" ;;

@@ -193,7 +193,9 @@
 #                      --only spec-blitz-2 runs blitz-host, then spec-blitz-2), so the build is a
 #                      job of its own and never part of the step's 600 s (SB1); when it fails,
 #                      those steps fail without a run. Always a heavy slot, also with
-#                      JOB_TIER=medium. Only --skip blitz-host leaves the build to each step
+#                      JOB_TIER=medium. Two jobs (CI7): scripts/blitz.sh host-deps (every dependency
+#                      of the host, scripts/cargo-deps.sh), then scripts/blitz.sh host. Only
+#                      --skip blitz-host leaves the build to each step
 #   blitz-test-1       scripts/blitz.sh test in three parts (one step took 514 s, and up to
 #   blitz-test-2       680 s with a host rebuild, against the 600 s cap of a job; CI1, CI2):
 #   blitz-test-3       part 1 runs the sub-commands unit fiberpf scripted net real,
@@ -286,7 +288,9 @@
 #   blitz-cross-macos-arm64  as C compiler and linker (M7), one target a step (a cold build of all
 #   blitz-cross-macos-x64    four does not fit one 600 s job): x86_64-pc-windows-gnullvm,
 #   blitz-cross-linux-arm64  aarch64-apple-darwin, x86_64-apple-darwin, aarch64-unknown-linux-gnu.
-#                      Each: the scheduler's unit tests linked, libhost.a, the counter linked
+#                      Two jobs each (CI7): scripts/blitz.sh cross-deps TRIPLE (every dependency
+#                      of the host for TRIPLE), then cross TRIPLE: the scheduler's unit tests
+#                      linked, libhost.a, the counter linked
 #                      by `roc build --target=` (macOS: up to the SDK's frameworks, every other
 #                      symbol accounted for) and the compiler-rt check; a skip (exit 77) when
 #                      rustup lacks the target. One after the other (they share .tmp/blitz-cross).
@@ -492,9 +496,18 @@ run_capped() {
 # spaces) in its own scope with its own time limit, stopping at the first that fails; one
 # results line for the step, whose seconds are all the jobs'. The log has each job's seconds.
 capped_jobs() {
+	if ! wanted "$1"; then return 0; fi
+	run_jobs "$@"
+}
+# run_jobs NAME JOB...: capped_jobs, also when NAME is not wanted; a step of HEAVY_STEPS in a
+# heavy slot, as run_capped.
+run_jobs() {
+	if [ -n "$TIER" ] && [ "$TIER" != heavy ] && [ "${HEAVY_STEPS#* $1 }" != "$HEAVY_STEPS" ]; then
+		TIER=heavy MEM=16G run_jobs "$@"
+		return
+	fi
 	name=$1
 	shift
-	if ! wanted "$name"; then return 0; fi
 	t0=$(now)
 	echo "[ci] $name: $# jobs" > "$OUT/$name.log"
 	code=0
@@ -538,15 +551,21 @@ finish() {
 	fi
 }
 
-# cross_step NAME TRIPLE: one capped step, the host cross-built for TRIPLE. Exit 77 is a skip
+# cross_step NAME TRIPLE: the host cross-built for TRIPLE, in two capped jobs (CI7): every
+# dependency of the host (blitz.sh cross-deps), then blitz.sh cross. Exit 77 is a skip
 # (rustup lacks the target).
 cross_step() {
 	name=$1
 	if ! wanted "$name"; then return 0; fi
 	t0=$(now)
-	echo "[ci] $name: scripts/blitz.sh cross $2" > "$OUT/$name.log"
-	scope "$TIMEOUT" env ROC="$ROC" scripts/blitz.sh cross "$2" >> "$OUT/$name.log" 2>&1
+	echo "[ci] $name: scripts/blitz.sh cross-deps $2, then cross $2" > "$OUT/$name.log"
+	# Heavy (5.0 GiB cold for aarch64-unknown-linux-gnu, CI7), also with JOB_TIER=medium.
+	TIER=${TIER:+heavy} MEM=16G scope "$TIMEOUT" env ROC="$ROC" scripts/blitz.sh cross-deps "$2" >> "$OUT/$name.log" 2>&1
 	code=$?
+	if [ $code -eq 0 ]; then
+		scope "$TIMEOUT" env ROC="$ROC" scripts/blitz.sh cross "$2" >> "$OUT/$name.log" 2>&1
+		code=$?
+	fi
 	if [ $code -eq 77 ]; then
 		record "$name" skip $(($(now) - t0)) "no cross target $2 (rustup target add)" "$(ran_of "$name")"
 	else
@@ -941,7 +960,8 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	}
 	HOST_FAILED=0
 	if host_needed; then
-		run_capped blitz-host env ROC="$ROC" scripts/blitz.sh host
+		# Two jobs (CI7): every dependency of the host, then the host crate and the engine.
+		run_jobs blitz-host "env ROC=$ROC scripts/blitz.sh host-deps" "env ROC=$ROC scripts/blitz.sh host"
 		[ "$code" -eq 0 ] || HOST_FAILED=1
 	fi
 	# host_ok NAME: false after a failed blitz-host, with a fail line for NAME when it is wanted

@@ -45,7 +45,9 @@
 #       SKIP_BUILD=1 reuses the last build (`build`).
 #   scripts/package-blitz.sh build [STEP...]
 #       the builds sdk packs, each in its own capped scope (600 s), in this order: sources (the
-#       patched Blitz sources), dev-host (the dist profile with the cargo feature `dev`),
+#       patched Blitz sources), host-deps (every dependency of the hosts, dist profile:
+#       scripts/cargo-deps.sh, so no cold build of a host is one job), dev-host (the dist
+#       profile with the cargo feature `dev`),
 #       host (the dist profile), crt (scripts/blitz.sh crt-files: the C runtime files), boink.
 #       No STEP: all of them. When all of them do not fit one 600 s job (a cold target
 #       directory), run the steps as separate jobs, then SKIP_BUILD=1 ... sdk (scripts/ci.sh
@@ -119,14 +121,18 @@ CRT_FILES="Scrt1.o libunwind.a libc_nonshared.a libm.so.6 libpthread.so.0 libdl.
 
 # The builds of the SDK, one capped scope each (`build`). The hosts use the dist profile with
 # source paths remapped, so no build-machine path is in them.
-BUILD_STEPS="sources dev-host host crt boink"
-dist_cargo() { # cargo build options...
-	local remap="--remap-path-prefix=$ROOT=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup"
-	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$remap" | tr ' ' '\037') cap "$CARGO" build --profile dist -j6 "$@" >&2)
+# host-deps: every dependency of the hosts with the same options (scripts/cargo-deps.sh), so a
+# cold build is two jobs (CI7: 102 s, then 143 s for the host crate's fat LTO; 263 s in one).
+BUILD_STEPS="sources host-deps dev-host host crt boink"
+dist_cargo() { # [--deps] cargo build options...
+	local remap="--remap-path-prefix=$ROOT=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" deps=()
+	[ "${1:-}" != --deps ] || { deps=("$ROOT/scripts/cargo-deps.sh"); shift; }
+	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$remap" | tr ' ' '\037') cap ${deps[@]+"${deps[@]}"} "$CARGO" build --profile dist -j6 "$@" >&2)
 }
 build_step() { # step
 	case $1 in
 	sources) cap env CARGO="$CARGO" scripts/blitz.sh sources >&2 ;;
+	host-deps) dist_cargo --deps ;;
 	# The two hosts share target/dist: each is copied out as soon as it is built (the
 	# dev host: the cargo feature `dev`, for ops_dev.roc and ops_keep_dev.roc). The plain one
 	# last, so target/dist/libhost.a is the plain host after a whole build (`sizes`).
