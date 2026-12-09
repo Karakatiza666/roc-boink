@@ -156,17 +156,20 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 `examples/counter.roc`, the smallest app:
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platform/main.roc",
 	core: "../../core/main.roc",
 	html: "../../html/main.roc",
 }
 
 import html.Html exposing [attr, el, on_click, text, text_of]
+import core.App
 import core.View
 import core.Ctx
 
 Model : { count : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { count: 0 }
@@ -624,7 +627,7 @@ The full results, the conditions and the steps to record a run: [perf/jfb/README
 | `roc-boink-html-widgets-<hash>.tar.zst` | The components package (`packages/ui` with `ui.css`, alias `ui`) |
 | `roc-boink-web-<hash>.tar.zst` | The web platform with the release host |
 | `roc-boink-web-check-<hash>.tar.zst` | The web platform with the check host and the render law check, for development, with the files of `boink dev` (`www/dev.mjs`, `www/dev-client.js`, `www/index.html`) |
-| `roc-boink-web-templates-<hash>.tar.zst` | `roc-boink-web` for an app with `.boink` templates (it exposes `ops`) |
+| `roc-boink-web-templates-<hash>.tar.zst` | `roc-boink-web` for an app with `.boink` templates (its `main` gives `ops`) |
 | `roc-boink-web-templates-check-<hash>.tar.zst` | `roc-boink-web-check` for such an app |
 | `roc-boink-runtime.js` | The browser runtime, without its comments: the file a page hosts, for a release build and a check build alike. The same file is `www/runtime.js` of `roc-boink-web` and `roc-boink-web-templates`; the check platforms keep the commented source |
 | `urls.txt` | One line per bundle: name, then URL |
@@ -637,18 +640,21 @@ The release `runtime.js` has its comments stripped: `roc-boink-runtime.js`, `www
 
 A bundle file is `<name>-<hash>.tar.zst`. Roc checks the hash of the content, and takes the rest of the URL as the identity of the package, so the name is the same in every release and holds no version. `roc-boink-html` and the platforms hold the URL of `roc-boink-core`, so a release is for one base URL: `-Drelease-url` moves it, and a new version gives new bundles. The script ends with a check of the release from an empty Roc cache: it serves the bundles on a free port of `127.0.0.1` and runs `roc deps` and `roc check` on apps that name the release URLs. `dist/<version>/` is replaced only when all of this passed. Every header of a release names `roc-boink-core` by its one URL. Before an upload, run `RELEASE_GATE=1 tools/zig/zig build release-apps`: with `RELEASE_GATE=1` a Roc nightly that the basic-webserver release is not built for fails the run, and without it the SSR app is skipped with a warning. Upload its files to the release URL.
 
-To use a release in an app, take the header from `header.roc`:
+To use a release in an app, take the header from `header.roc`. The app is one value, `main = App.{ init!, view }`:
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "<roc-boink-web URL>",   # or roc-boink-web-check while developing
 	core: "<roc-boink-core URL>",
 	html: "<roc-boink-html URL>",
 }
 
 import html.Html exposing [el, text, text_of, on_click]
+import core.App
 import core.View
 import core.Ctx
+
+main = App.{ init!, view }
 ```
 
 ```sh
@@ -657,19 +663,22 @@ roc build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 
 
 `--specialize=yes` picks lambda-set specialization, the `--opt=speed` default. Give it to `roc check`, `roc test` and every `--opt=size` or `--opt=dev` build: there the pinned nightly's default, the Boxy lowering, crashes on some views (roc-lang/roc#13687, #13688) and keeps unused host code in the wasm (roc-lang/roc#13690). boink passes it to roc itself (`boink check`, `boink build`, `boink dev`). A build of an app with `{#await}` parts takes about 90 s at `--opt=size` (`parts_tpl`, `plain_await_tpl`); others take 1 to 4 s.
 
-An app with templates takes the header from `header-templates.roc`, exposes the op list of its template, and runs `boink gen` (`tools/zig/zig build boink` makes `zig-out/bin/boink`) before the same `roc build`:
+An app with templates takes the header from `header-templates.roc`, gives the op list of its template as `ops` in its `main`, and runs `boink gen` (`tools/zig/zig build boink` makes `zig-out/bin/boink`) before the same `roc build`:
 
 ```roc
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "<roc-boink-web-templates URL>",   # or roc-boink-web-templates-check
 	core: "<roc-boink-core URL>",
 	html: "<roc-boink-html URL>",
 }
 
+import core.App
 import core.Ctx
 import core.Template
 import core.View
 import Page
+
+main = App.{ init!, view, ops }
 
 ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = Page.ops

@@ -23,7 +23,7 @@ init! = |flags, ctx| TodoMvc.init!(flags, ctx)
 view : View(Model)
 view = TodoMvc.view
 
-# The op list for the release-ops platform flavor (scripts/roc-build-app.sh).
+# The op list (`main` gives it; the platform runs it in place of lowering `view`).
 ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = TodoMvc.ops
 

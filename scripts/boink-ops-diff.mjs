@@ -1,4 +1,4 @@
-// The release-ops platform flavor against the release flavor (docs/TEMPLATES_DESIGN.md 5.10):
+// The release flavor of a template app (its `ops`) against the release flavor without sets (docs/TEMPLATES_DESIGN.md 5.10):
 // the same actions on both builds of each template app, then the DOM and the host
 // counters (`app.stats`: DOM ops, write bytes, summed over the passes of the step) must be
 // equal after each step. Hole calls

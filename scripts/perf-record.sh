@@ -6,11 +6,11 @@
 # sizes: builds the release wasm of the apps below and measures runtime.js, then checks
 # each against perf/sizes.tsv (lines `<key>\t<bytes>\t<budget>`, after a `# key: value`
 # header of the conditions: commit, date, machine, flavor, tools).
-#   web/size/<app>.wasm    release flavor (release-ops for a template app), --opt=size:
+#   web/size/<app>.wasm    release flavor (a template app runs its `ops`), --opt=size:
 #                          counter, jsbench, todomvc, stress, shared, outer_tpl, widgets
 #                          (the CONSOLIDATE gate word "sizes"), jsbench_tpl, todomvc_tpl
 #   web/speed/jsbench_tpl.wasm   the same at --opt=speed (the jfb entry)
-#   web/size/parts_tpl.wasm   release-ops, --opt=size, recorded only (budget "-", in NOBUDGET):
+#   web/size/parts_tpl.wasm   release, --opt=size, recorded only (budget "-", in NOBUDGET):
 #                          the components app (BOINK_TASK_WRITES "AW6.3a result")
 #   web/size/slots_nested_tpl.wasm   the same: content in component parents, forwarded, with
 #                          a component use in it (JF7, the cost of children)
@@ -81,7 +81,7 @@ cap() {
 	fi
 }
 
-# key  opt  source  (all release flavor; roc-build-app.sh makes a template app release-ops)
+# key  opt  source  (all release flavor; the platform runs a template app's `ops`)
 APPS="web/size/counter.wasm size examples/counter.roc
 web/size/jsbench.wasm size examples/jsbench.roc
 web/size/todomvc.wasm size examples/todomvc/app.roc
@@ -218,7 +218,7 @@ if [ $UPDATE -eq 1 ]; then
 		echo "# machine: $cpu, $(nproc) threads, $ram, kernel $(uname -r), governor $gov, load $load"
 		echo "# browser: - (no browser: sizes only)"
 		echo "# driver: -"
-		echo "# flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with $ROC_LOWER --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib"
+		echo "# flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with $ROC_LOWER --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib"
 		echo "# tools: roc $(tr -d '\n' < .roc-version), zig $("$ZIG" version), node $(node --version), boink $(sed -n 's/^pub const version = "\(.*\)";/\1/p' zig/boink/src/gen.zig)"
 		if [ -n "$HOSTS_LINE" ]; then echo "$HOSTS_LINE"; elif [ -f "$RECORD" ]; then grep '^# hosts:' "$RECORD"; fi
 		while IFS=$'\t' read -r key bytes; do

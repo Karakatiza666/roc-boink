@@ -19,7 +19,7 @@ export TMPDIR="$root/.tmp/tmp"
 mkdir -p "$TMPDIR"
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 base=${2:-8992efc}
-# No subscription, a port, Html.every (two apps), a template app (release-ops).
+# No subscription, a port, Html.every (two apps), a template app (release, its `ops`).
 apps="examples/counter.roc examples/ports.roc examples/time.roc examples/subs.roc examples/todomvc_tpl/app.roc"
 work=.tmp/media-size
 rm -rf "$work"

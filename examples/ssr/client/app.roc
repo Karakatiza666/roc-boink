@@ -16,7 +16,7 @@ import site.Flags
 # (server/main.roc) renders Page.view of Page.init(Flags.decode(flags)) and embeds the
 # flags string; this app builds its model from that same string, so the runtime adopts
 # the server's nodes (mount({ hydrate: true }) in boot.js). `ops` makes this a build
-# of the template's op list (scripts/roc-build-app.sh: check is `ops`, release `release-ops`).
+# of the template's op list (`main` gives `ops`, on the check and the release platform).
 Model : Page.Model
 
 main = App.{ init!, view, ops }

@@ -1,6 +1,6 @@
 # Build flavors of the platforms
 
-The web platform has flavor files; Blitz has one `main.roc` (section 2.2). A flavor file is a platform's `main.roc` with a set of edits. Roc has no optional `requires`
+The web platform has four flavor files (section 2.1); Blitz has one `main.roc` (section 2.2). Both take `main : App(Model)` (FL1, core's `App`) and read the app's optional fields `ops` and `keep` themselves, so `ops` and `keep` are no axes since FL1 F4. A flavor file is a platform's `main.roc` with a set of edits. Roc has no optional `requires`
 (`docs/DEV-MODEL-KEEP.md`), so each real combination of the axes below is a file. This
 document holds the flavor table, the duplication that the review of 2026-11-24 found, the
 design that removes it, and the steps S1 to S8.
@@ -9,15 +9,14 @@ design that removes it, and the steps S1 to S8.
 
 | Axis | Letter | Edit | Platforms |
 |---|---|---|---|
-| ops | O | requires `ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)`; `view_for_host` calls it in place of `Template.lower` (web) or `Template.lower_checked` (desktop). The second argument is the settle of an `{#await}` part: it lowers the part with `Template.settled_await` (web) or `Template.settled_await_checked` (desktop) and calls `settle_for!` (AW3) | web, desktop |
+| ops | O | Gone since FL1 F4: the platform reads `main.?ops`. Before it: requires `ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)`; `view_for_host` calls it in place of `Template.lower` (web) or `Template.lower_checked` (desktop). The second argument is the settle of an `{#await}` part: it lowers the part with `Template.settled_await` (web) or `Template.settled_await_checked` (desktop) and calls `settle_for!` (AW3) | web, desktop |
 | gates | G | Gone since C3 (`docs/BOINK_CONSOLIDATE.md`; `boink flavor` gives `error.UnknownAxis`). It provided `roc_drop_diff` and its stub, with a host in `targets/gates/` | (none) |
-| keep | K | requires `keep : Ctx.Keep(Model)`; the two keep stubs call it | web |
+| keep | K | Gone since FL1 F4: the check and dev flavors read `main.?keep`. Before it: requires `keep : Ctx.Keep(Model)`; the two keep stubs call it | (none) |
 | dev | D | host in `targets/dev/`; web also exports `dev_specs` | web |
-| release | R | release `law`, no debug, stat and keep exports, no keep stubs; host in `targets/release/` | web |
-| nosets | N | the release host without the read and write sets (`targets/nosets-release/`), test only | web |
-| O and R | | `render_for_host` gives `""` (no static render, so `view` is not built) | web |
+| release | R | release `law`, no debug, stat and keep exports, no keep functions (so `keep` is never read); host in `targets/release/`; `render_for_host` and `page_for_host` give `""` when `main.?ops` is `Ok` (no static render of a template app, so its `view` is not built) | web |
+| nosets | N | the release host without the read and write sets (`targets/nosets-release/`), and `view` lowered at run time also for a template app (the baseline of `scripts/boink-ops-diff.sh`), test only | web |
 
-Valid points. Web: D needs O, R excludes K and D (before C3 also: G excludes O). Desktop (before F2 and F3): no
+Valid points. Web since FL1 F4: R excludes D; N needs R. Before F4: D needs O, R excludes K and D (before C3 also: G excludes O). Desktop (before F2 and F3): no
 R (one prebuilt host links every app). So the file count is
 the product of the real axes, and no file can go.
 
@@ -29,8 +28,11 @@ the product of the real axes, and no file can go.
 
 Since S2 and S3, zig build makes every web flavor below with flavor.zig, and
 `scripts/roc-build-app.sh` picks the file with `boink flavor --pick`. Since S4,
-`scripts/release.sh` makes the main.roc of its bundles with `boink flavor`. The table
-keeps the generators before S2, for the record.
+`scripts/release.sh` makes the main.roc of its bundles with `boink flavor`. Since FL1 F4
+the web has four rows: main.roc, release.roc, nosets-release.roc and dev.roc. The four release
+bundles stay until F6 (one URL); the templates bundles hold the release and check flavors too,
+and both headers are `app [Model, main]`. `scripts/migrate-app-main.py` moved the web apps to `main = App.{ ... }`.
+The table keeps the removed rows and the generators before S2, for the record.
 
 | File | Axes | Made by (before S2) | Selected by (before S5; since S5 also `pick`) |
 |---|---|---|---|
@@ -39,14 +41,14 @@ keeps the generators before S2, for the record.
 | release.roc | R | build.zig `platformFlavor` | `scripts/roc-build-app.sh` `release` |
 | gates-release.roc (gone since C3) | G R | build.zig `platformFlavor` | `scripts/roc-build-app.sh` |
 | nosets-release.roc | R N | build.zig `platformFlavorDir` | `scripts/roc-build-app.sh` `release-nosets` |
-| ops.roc | O | sed in `scripts/roc-build-app.sh`, each template app build | `scripts/roc-build-app.sh` (template app) |
-| release-ops.roc | O R | sed in `scripts/roc-build-app.sh` from release.roc | `scripts/roc-build-app.sh` |
-| keep.roc | K | build.zig `keepFlavor` | boink `keepPlan`; since S7 `scripts/roc-build-app.sh` only with its `keep` word (test only) |
+| ops.roc (gone since FL1 F4) | O | sed in `scripts/roc-build-app.sh`, each template app build | `scripts/roc-build-app.sh` (template app) |
+| release-ops.roc (gone since FL1 F4) | O R | sed in `scripts/roc-build-app.sh` from release.roc | `scripts/roc-build-app.sh` |
+| keep.roc (gone since FL1 F4) | K | build.zig `keepFlavor` | boink `keepPlan`; since S7 `scripts/roc-build-app.sh` only with its `keep` word (test only) |
 | gates-keep.roc (gone since C3) | G K | build.zig `keepFlavor(platformFlavor(..))` | `scripts/roc-build-app.sh`, boink `keepPlan` |
-| ops-keep.roc | O K | sed in `scripts/roc-build-app.sh`, each template app build with `keep` | boink `keepPlan`; since S7 `scripts/roc-build-app.sh` only with its `keep` word (test only) |
-| dev.roc | O D | build.zig `devPlatform` | `zig/boink/src/dev.zig` |
-| dev-keep.roc | O D K | build.zig `keepFlavor(devPlatform)` | boink `keepPlan` swap |
-| 4 release bundles: `roc-boink-web`, `roc-boink-web-check`, `roc-boink-web-templates`, `roc-boink-web-templates-check` (one flavor each: Roc enters a URL platform only through main.roc of its bundle) | R; (none); O R; O | `scripts/release.sh` `platform()`, its own edits | `urls.txt` |
+| ops-keep.roc (gone since FL1 F4) | O K | sed in `scripts/roc-build-app.sh`, each template app build with `keep` | boink `keepPlan`; since S7 `scripts/roc-build-app.sh` only with its `keep` word (test only) |
+| dev.roc | D (O D before FL1 F4) | build.zig `devPlatform` | `zig/boink/src/dev.zig` |
+| dev-keep.roc (gone since FL1 F4) | O D K | build.zig `keepFlavor(devPlatform)` | boink `keepPlan` swap |
+| 4 release bundles: `roc-boink-web`, `roc-boink-web-check`, `roc-boink-web-templates`, `roc-boink-web-templates-check` (one flavor each: Roc enters a URL platform only through main.roc of its bundle) | R; (none); R; (none) (before FL1 F4: R; (none); O R; O) | `scripts/release.sh` `platform()`, its own edits | `urls.txt` |
 
 ### 2.2 Desktop (`platforms/blitz/`)
 

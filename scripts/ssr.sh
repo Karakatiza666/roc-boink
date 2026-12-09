@@ -14,7 +14,7 @@
 #
 # The check flavor is the client on the check host with the template's op list (`ops`), the
 # render law, and boot-check.js (check: true and the test hook that records the server's
-# nodes); the release flavor is `release-ops` with boot.js and runtime.js without its comments
+# nodes); the release flavor is `release` (the client gives `ops`) with boot.js and runtime.js without its comments
 # (scripts/strip-js-comments.mjs; the check flavor's runtime.js is the source). `build` needs zig (it runs
 # `zig build host boink`, which also makes the web platform flavors). ROC overrides tools/roc/roc.
 . "$(dirname "$0")/roc-env.sh"

@@ -47,7 +47,7 @@ A template item that reads its own list (`{todos.keep_if(|t| !t.done).len()}` in
 
 A list inside an item is written in place by a template `{#each}` item handler, also one with a `ctx`. In L3, a write to it from an item handler with a `Ctx` (`Html.on_click_with` in an `Html.each`) copies that list once per write: do the effects in the `Ctx` handler and the inner-list write in a plain handler, a reply (`ctx.after!(0, ...)`) or a template (`packages/core/Lens.roc`, tests/e2e/copies_test.roc).
 
-`boink dev` keeps the model across a reload when the app exposes `keep`, and applies a change of markup only with no build ([TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 12.1).
+`boink dev` keeps the model across a reload (with the app's `keep` when `main` gives one, else a generated one), and applies a change of markup only with no build ([TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 12.1).
 
 ### Form fields
 
@@ -171,7 +171,7 @@ python3 -m http.server -d build/site 8080          # or any static file server
 | Item | Rule |
 |---|---|
 | `runtime.js` | The release one has no comments, as `roc-boink-runtime.js` of a release (README, "Release"); a check build may serve the commented source |
-| Flavor | The word `release`: no render law and no debug exports. `roc-build-app.sh` picks the right platform flavor: a template app (a directory with `.boink` files) gets the op list of its templates (`release-ops`), a hand-written app the lowered view |
+| Flavor | The word `release`: no render law and no debug exports. The platform reads the app's `main`: a template app (`main = App.{ init!, view, ops }`) runs the op list of its templates and has no static render, a hand-written app the lowered view |
 | Page | `mount({ wasm, root, flags, check: false })`. `check: true` only with a build without `release` (the check build). `restarts` (default 3) and `onFatal` (default `console.error`): see [Traps and restarts](#traps-and-restarts) |
 | `examples/spa/www` | `index.html` has an empty `<div id="app">` and no inline script; `boot.js` mounts with absolute URLs (`/runtime.js`, `/app.wasm`) and passes `location.pathname` as the flags. Write your own `boot.js` to pass other flags |
 | MIME types | `.js` must be served as `text/javascript` (the browser refuses a module script of another MIME type); serve `.wasm` as `application/wasm` |
@@ -189,7 +189,7 @@ scripts/spa.sh serve release 8080                  # http://127.0.0.1:8080/ and 
 
 ```
 examples/spa/
-  client/app.roc     the web app (Model, init!, view)
+  client/app.roc     the web app (Model, main = App.{ init!, view, ops })
   www/index.html     the page: an empty #app, /boot.js
   www/boot.js        mount({ wasm: '/app.wasm', ..., flags: location.pathname, check: false })
   server/main.roc    the basic-webserver app
@@ -810,6 +810,6 @@ The release bundles (README, [Release](../README.md#release)) are `roc-boink-cor
 | What | How |
 |---|---|
 | A hand-written web app (no `.boink` files) | The app header names the bundle URLs (`header.roc`) in place of the relative paths; build it with `roc build --target=wasm32 ...` as the README shows; host it as in recipe 1 or recipe 2, with `roc-boink-runtime.js` from the release |
-| A template app | The header of `header-templates.roc`; `boink gen .`, then the same `roc build`. The app exposes `ops` (README, Release) |
+| A template app | The header of `header-templates.roc`; `boink gen .`, then the same `roc build`. The app gives `ops` in `main = App.{ init!, view, ops }` (README, Release) |
 | The server of recipe 2 | `examples/spa/server/main.roc` imports only basic-webserver and `http`, so it builds as it is outside the repo |
 | SSR with hydration, recipe 3 | The client's platform is `roc-boink-web-templates`, the server's is basic-webserver. Client, server and the package of the page name the same `roc-boink-core` and `roc-boink-html` URLs; `boink gen --target=html lib` writes the page module, then `roc build` builds the client and the server |
