@@ -131,7 +131,6 @@ const web_text: Text = .{
     .debug_exports = "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", \"render_page\", ",
 };
 
-
 const Edit = union(enum) {
     /// `old` occurs once and becomes `new`.
     swap: struct { old: []const u8, new: []const u8 },
