@@ -41,6 +41,8 @@ pub const TEXT_OF: u8 = 3;
 pub const EACH: u8 = 4;
 pub const SHOW: u8 = 5;
 pub const SWITCH: u8 = 6;
+/// The `n` of a SWITCH that is the place switch of a windowed each (`Slot.wrap`, EI1).
+pub const WRAP_N: u32 = 3;
 pub const KEYED: u8 = 7;
 pub const SUB: u8 = 8;
 pub const EACH_SEL: u8 = 9;
@@ -581,6 +583,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// there (a write set).
         /// `once`: a switch whose branch does not read the key (`Key`, op 6 with `n` 1 or 2):
         /// one template for every key, remounted when the key changes.
+        /// `wrap`: the place switch of a windowed each (op 6 with `n` 3, `Lift.each_window`):
+        /// a wrapper that the library adds, not a block for transitions (EI1,
+        /// docs/ANIMATION_DESIGN.md 4.7). A row's local intro and outro play when its item mounts or goes.
         /// `stored`: the each shows a stored list index for index (a stored mark before its
         /// op, W5): an edit report of a handler that names its list applies to it.
         /// The `deps` of an `each_with` (op 9, `n` 1) on a host with sets: what its items
@@ -612,6 +617,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             stored: bool = false,
             fold: bool = false,
             window: bool = false,
+            wrap: bool = false,
             ix: u8 = 0,
             ix_bit: u8 = IX_ALL,
             ctx: Ctx = no_ctx,
@@ -1775,7 +1781,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         // An await keeps the start of its task here (a slot has no `act`).
                         .branch = if (o.code == AWAIT) o.act else o.branch,
                         .diff = o.branch,
-                        .once = o.code == SWITCH and o.n != 0,
+                        .once = o.code == SWITCH and (o.n == 1 or o.n == 2),
+                        .wrap = o.code == SWITCH and o.n == WRAP_N,
                         .deps = deps,
                         .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and o.n == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else all_deps,
                         .stored = stored,

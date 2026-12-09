@@ -69,7 +69,9 @@ var NEDGES: usize = 0;
 var KEYS: [8]TS = undefined;
 var NKEYS: usize = 0;
 
-const Kind = enum { intro, leave, flip, clone, remove };
+const Kind = enum { intro, leave, revive, flip, clone, remove };
+/// The block that the last intro, leave or revive named.
+var LAST: u32 = NONE;
 var LOG: [64]Kind = undefined;
 var NLOG: usize = 0;
 
@@ -177,11 +179,17 @@ const H = struct {
     pub fn remove(_: u32) void {
         log(.remove);
     }
-    pub fn intro(_: u32) void {
+    pub fn intro(i: u32) void {
+        LAST = i;
         log(.intro);
     }
-    pub fn leave(_: u32) void {
+    pub fn leave(i: u32) void {
+        LAST = i;
         log(.leave);
+    }
+    pub fn revive(i: u32) void {
+        LAST = i;
+        log(.revive);
     }
     pub fn flip(_: u32) void {
         log(.flip);
@@ -402,21 +410,89 @@ test "windowed rows without animate: no flip (MC4c)" {
     try unmountRows();
 }
 
-test "windowed rows with a local transition: the shell gets FLIP only, so a row plays no intro or outro of its own (MC4c)" {
+/// ROWS with the place switch as the wrapper of a windowed each.
+const WRAP_ROWS = blk: {
+    var o = ROWS;
+    o[4].n = compile.WRAP_N;
+    break :blk o;
+};
+
+/// Block `i` is a row (a block of the branch template), not its shell.
+fn isRow(i: u32, shell: u32) bool {
+    return E.blk(i).tmpl != shell and E.blk(E.blk(i).parent).tmpl == shell;
+}
+
+test "windowed rows with a local transition: a model write plays the row's own intro and outro, a scroll none (EI1)" {
     var ops: [ROWS.len]TOp = undefined;
-    const shell = try mountRows(&ops, &ROW_LOCAL);
-    try tt.expectEqual(compile.ANIM_FLIP, E.tmpl(shell).anim);
-    // An insert: the new row's transition is local to its branch, so it plays no intro.
+    BRANCH = &ROW_LOCAL;
+    ops = WRAP_ROWS;
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &ops, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+    setKeys("abc");
+    const root = E.addTemplates(view);
+    // The first mount plays no intro.
+    NLOG = 0;
+    try tt.expectEqual(@as(u32, 0), E.mountBlock(root, NONE, .root, "", 0, NONE));
+    try tt.expectEqual(@as(usize, 0), count(.intro));
+    const shell = E.tmpl(root).slots[0].child;
+    try tt.expect(E.tmpl(shell).slots[0].wrap);
+    // The row's IN and OUT marks go up to the shell, with FLIP.
+    try tt.expectEqual(compile.ANIM_FLIP | compile.ANIM_IN | compile.ANIM_OUT, E.tmpl(shell).anim);
+    // An insert: the new row plays its intro, named by the row (the hosts play the
+    // elements of the clone of the block they get).
     setKeys("axbc");
     fire(1);
     try tt.expectEqual(@as(usize, 1), count(.flip));
-    try tt.expectEqual(@as(usize, 0), count(.intro));
-    // A removal: no outro, the row goes at once.
+    try tt.expectEqual(@as(usize, 1), count(.intro));
+    try tt.expect(isRow(LAST, shell));
+    // A removal: the row plays its outro; the item leaves.
     setKeys("abc");
     fire(1);
-    try tt.expectEqual(@as(usize, 0), count(.leave));
+    try tt.expectEqual(@as(usize, 1), count(.leave));
+    try tt.expectEqual(@as(usize, 0), count(.remove));
+    // The item and its row freeze.
+    try tt.expectEqual(@as(u32, 2), E.LEAVING);
+    const row = LAST;
+    try tt.expect(isRow(row, shell));
+    const item = E.blk(row).parent;
+    try tt.expectEqual(item, E.blk(0).slots[0].gone.items[0]);
+    // The host ends the outro with the row's handle: the item goes.
+    NLOG = 0;
+    try tt.expect(E.left(E.handleOf(row)));
     try tt.expectEqual(@as(usize, 1), count(.remove));
+    try tt.expectEqual(@as(usize, 0), E.blk(0).slots[0].gone.items.len);
+    // A scroll (a window move): rows come and go with no intro or outro (MC4).
+    setKeys("bcd");
+    fire(0);
+    try tt.expectEqual(@as(usize, 0), count(.intro) + count(.leave) + count(.flip));
+    try tt.expectEqual(@as(usize, 1), count(.remove));
+    try unmountRows();
+}
+
+test "windowed rows with a local transition: a leaving row comes back when a write inserts its key again (EI1, revival)" {
+    var ops: [ROWS.len]TOp = undefined;
+    BRANCH = &ROW_LOCAL;
+    ops = WRAP_ROWS;
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &ops, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+    setKeys("abc");
+    const root = E.addTemplates(view);
+    try tt.expectEqual(@as(u32, 0), E.mountBlock(root, NONE, .root, "", 0, NONE));
+    const shell = E.tmpl(root).slots[0].child;
+    setKeys("ac");
+    fire(1);
+    try tt.expectEqual(@as(usize, 1), count(.leave));
+    const row = LAST;
+    const item = E.blk(row).parent;
+    // b again while it leaves: the same item and row come back, the revive names the row.
+    setKeys("abc");
+    fire(1);
+    try tt.expectEqual(@as(usize, 1), count(.revive));
+    try tt.expectEqual(@as(usize, 0), count(.clone) + count(.intro));
+    try tt.expectEqual(row, LAST);
+    try tt.expect(isRow(LAST, shell));
+    try tt.expect(E.blk(item).live and E.blk(row).live);
     try tt.expectEqual(@as(u32, 0), E.LEAVING);
+    // A late end of the old outro does nothing: the row is live.
+    try tt.expect(!E.left(E.handleOf(row)));
     try unmountRows();
 }
 
@@ -442,8 +518,21 @@ const WOPS = [_]TOp{
     .{ .code = compile.TEXT_OF, .text = F_ITEM },
 };
 
+/// WOPS as `Lift.each_window` makes it (EI1): the item is the place switch, a wrapper
+/// (`n` 3), and the row `ROW_LOCAL` is its branch.
+const WOPS_WRAP = blk: {
+    var o: [WOPS.len]TOp = undefined;
+    for (WOPS[0..7], 0..) |x, n| o[n] = x;
+    o[7] = .{ .code = compile.SWITCH, .n = compile.WRAP_N, .text = F_PLACE, .branch = F_BRANCH };
+    break :blk o;
+};
+
 var KEY_BUF: [8][16]u8 = undefined;
 var EDGE_BUF: [16]u8 = undefined;
+
+/// The crossing tests run on the rows of `WOPS` and, set, on the wrapped rows of
+/// `WOPS_WRAP` (EI1: the same plays).
+var WRAPPED = false;
 
 /// Show list `all` with the window at place `lo` (3 places): set the keys and the edges.
 fn show(all: []const u8, lo: usize) void {
@@ -475,8 +564,11 @@ fn show(all: []const u8, lo: usize) void {
 
 /// Mount the windowed view with list `all` and the window at `lo`.
 fn mountWindow(ops: *[WOPS.len]TOp, all: []const u8, lo: usize) !void {
-    ops.* = WOPS;
-    const view: TTemplate = .{ .ops = .{ .elements_ptr = ops, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+    ops.* = if (WRAPPED) WOPS_WRAP else WOPS;
+    BRANCH = &ROW_LOCAL;
+    // The wrapped form has 8 ops, the rest of the array unused.
+    const n: usize = if (WRAPPED) 8 else ops.len;
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = ops, .length = n, .capacity_or_alloc_ptr = n } };
     show(all, lo);
     NEDGES = 0;
     const root = E.addTemplates(view);
@@ -528,6 +620,31 @@ test "windowed rows: a row that crosses the window edge plays nothing; a row ins
     try case("abfg", 2, 0, 3, 0);
     // 13: prepend 2: d (the new Z) and e beyond go at once; b (the old A) and a beyond come in.
     try case("yzabcdefg", 2, 0, 0, 2);
+}
+
+test "windowed rows wrapped as each_window makes them: the row's local transitions play as a plain row's, and edge crossers play nothing (EI1, MC4b)" {
+    WRAPPED = true;
+    defer WRAPPED = false;
+    try case("xabcdefg", 2, 0, 0, 1);
+    try case("abxcdefg", 2, 1, 0, 1);
+    try case("abcdexfg", 2, 0, 0, 0);
+    try case("bcdefg", 2, 0, 0, 1);
+    try case("abcefg", 2, 0, 1, 0);
+    try case("abcdef", 2, 0, 0, 0);
+    try case("xabcyefg", 2, 1, 1, 1);
+    try case("abfcdeg", 2, 0, 0, 1);
+    try case("abcdfg", 2, 0, 1, 0);
+    try case("abdefg", 2, 0, 1, 0);
+    try case("abxyzcdefg", 2, 3, 0, 3);
+    try case("abfg", 2, 0, 3, 0);
+    try case("yzabcdefg", 2, 0, 0, 2);
+    // A scroll: rows come and go with no intro or outro (MC4).
+    var ops: [WOPS.len]TOp = undefined;
+    try mountWindow(&ops, "abcdefg", 2);
+    show("abcdefg", 4);
+    fire(0);
+    try expectPlays(0, 0, 2);
+    try unmountRows();
 }
 
 test "windowed rows: the known differences T1 and T2 of the edge rule (MC4b)" {

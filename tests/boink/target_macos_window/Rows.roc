@@ -126,7 +126,7 @@ boink_view =
 							boink_k(0),
 							boink_t(4),
 							Switch(
-								0,
+								3,
 								boink_t(1),
 								|boink_key|
 									if boink_key == "0" {
@@ -165,7 +165,7 @@ boink_spec_0 = [
 	{ c: 11, n: 0, a: "rows", b: "3", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "~", b: "", i: 0, j: 0 },
 	{ c: 4, n: 1, a: "", b: "3", i: 0, j: 4 },
-	{ c: 6, n: 0, a: "", b: "0", i: 1, j: 0 },
+	{ c: 6, n: 3, a: "", b: "0", i: 1, j: 0 },
 	{ c: 1, n: 0, a: "list-gap", b: "", i: 0, j: 0 },
 	{ c: 11, n: 0, a: "rows", b: "3", i: 5, j: 0 },
 ]

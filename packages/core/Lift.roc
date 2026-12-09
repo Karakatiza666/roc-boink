@@ -253,8 +253,8 @@ Lift :: [].{
 	## The row that holds the focus stays mounted (with a gap spacer between it and
 	## the window) when it scrolls out, while its index in the list is unchanged.
 	## The item's handlers read their item in place, as in `each_computed`.
-	## A row plays only its global intro and outro: a local one does not play in a
-	## windowed list (docs/ANIMATION_DESIGN.md 4.7).
+	## A row plays its intro and outro when a model write inserts or removes it, and
+	## none when a scroll mounts or unmounts it (docs/ANIMATION_DESIGN.md 4.7).
 	each_window : Lens(s, List(a)), (a -> Str), Lens(s, Lift.Window), (Out.Text(s) -> View(s)), View(a) -> List(View(s))
 	each_window = |lens, key, win, spacer, item| {
 		# The env entry of a place is set by its indexed key (`window_keys`): a row's index
@@ -279,14 +279,15 @@ Lift :: [].{
 		gap_px = |s, env, d| "${Lift.window_gap(env, d, win.read(s)).to_str()}px"
 		place = |_, env, d| if (Lift.window_is_gap(env, d)) "g" else "r"
 		# The window mark and the edges hole: a row that crosses the window edge plays
-		# nothing (docs/ANIMATION_DESIGN.md 4.7, MC4b).
+		# nothing (docs/ANIMATION_DESIGN.md 4.7, MC4b). The place switch is kind 3, a
+		# wrapper: the row's own intro and outro play when its item mounts or goes (EI1).
 		rows = Keyed(
 			window_mark,
 			EachBy(
 				2,
 				|s, _, _| Lift.window_keys(lens.read(s), win.read(s), key),
 				|s, _, _| Lift.window_edges(lens.read(s), win.read(s), key),
-				Switch(0, place, |k| if (k == "g") spacer(gap_px) else row_view),
+				Switch(3, place, |k| if (k == "g") spacer(gap_px) else row_view),
 			),
 		)
 		top = |s, _, _| "${Lift.window_top(lens.read(s), win.read(s), key).to_str()}px"

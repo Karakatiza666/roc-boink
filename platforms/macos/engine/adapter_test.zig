@@ -2445,6 +2445,60 @@ test "T18a: a windowed each emits no animation record, and its rows go with a RE
     try T.noReport();
 }
 
+/// `AnimWin` with the place switch as `Lift.each_window` gives it: kind 3, a wrapper (EI1).
+fn AnimWinWrap(comptime tag: u8) type {
+    return struct {
+        const B = AnimWin(tag);
+        const TAG = tag;
+        const OPS = blk: {
+            var o = Win.OPS;
+            for (&o) |*x| if (x.code == compile.SWITCH) {
+                x.n = compile.WRAP_N;
+            };
+            break :blk o;
+        };
+        const text = Win.text;
+        const keys = Win.keys;
+        const act = Win.act;
+        const reply = Win.reply;
+        const render = Win.render;
+        pub const branch = B.branch;
+    };
+}
+
+// EI1 (ANIMATION_DESIGN 4.7): a model write that inserts or removes a row inside the window
+// plays the row's own intro and outro. The records name the row (the branch of the place
+// switch), not its item: the range ends at the row element and `base` is the row's clone,
+// so the host plays the row's own elements. `boink_engine_left` with the LEAVE's handle ends
+// the item's leave. A scroll still plays nothing.
+test "EI1: a windowed row inserted or removed by a model write plays its own intro and outro; LEAVE names the row" {
+    const T = Harness(AnimWinWrap(2));
+    const R = &T.REPLAY;
+    Win.reset(100, .{ .top = 0, .height = 3, .overscan = 2 });
+    T.start();
+    try tt.expectEqual(@as(usize, 0), R.anim.items.len);
+    Edits.AT = 1;
+    try editWith(T, Edits.insertB);
+    try tt.expectEqual(@as(usize, 1), T.count(ops.INTRO));
+    const in = animOf(R, ops.INTRO);
+    try tt.expectEqualStrings("row", R.node(in.b).name);
+    try editWith(T, Edits.removeB);
+    try tt.expectEqual(@as(usize, 1), T.count(ops.LEAVE));
+    try tt.expectEqual(@as(usize, 0), T.count(ops.REMOVE));
+    const lv = animOf(R, ops.LEAVE);
+    // The range of the row's clone: its last node is the row element, not the item's anchor.
+    try tt.expectEqualStrings("row", R.node(lv.c).name);
+    try tt.expectEqual(ops.PROTO_ELEMENT, R.node(lv.c).kind);
+    try tt.expectEqual(@as(u32, 2), T.A.E.LEAVING);
+    try tt.expect(left(T, lv.a));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.REMOVE));
+    try tt.expectEqual(@as(u32, 0), T.A.E.LEAVING);
+    // A scroll: no animation record.
+    try T.fire(winList(R), "scroll", "20 3");
+    try tt.expectEqual(@as(usize, 0), R.anim.items.len);
+    try T.noReport();
+}
+
 test "boink_engine.h: the animation record codes equal ops.zig's, and boink_engine_left is declared" {
     try tt.expectEqual(ops.INTRO, try headerValue("BOINK_OP_INTRO"));
     try tt.expectEqual(ops.LEAVE, try headerValue("BOINK_OP_LEAVE"));

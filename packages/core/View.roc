@@ -41,7 +41,10 @@ View(s) := [
 	## the branch does not read the key, so the host keeps one template and
 	## remounts it when the key changes. Kind 2 (`View.effect`): kind 1 whose branch
 	## is one task node; the task writes in the label scope around the switch (a
-	## branch of kind 0 or 1 compiles alone, at the root). One variant for all, as `EachBy`.
+	## branch of kind 0 or 1 compiles alone, at the root). Kind 3 (`Lift.each_window`'s
+	## place switch): kind 0 that the library adds around a row, not a block for
+	## transitions: the row's own intro and outro play when its item mounts or goes.
+	## One variant for all, as `EachBy`.
 	Switch(U8, Out.Text(s), (Str -> View(s))),
 
 	## A scope. A key that starts with byte 1 is a label scope (`Lift.scope`,

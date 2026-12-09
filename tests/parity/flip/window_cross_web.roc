@@ -16,8 +16,7 @@ import html.Anim
 #
 # `#box` (at 40 px, 60 px high) is an `Html.each_window` over the rows `#r0` to `#r19` (20 px
 # high), with no overscan, so it mounts `#r0` to `#r3`. Each row has a global fade (1 s,
-# linear) as its intro and outro: a row is a part of the windowed item, so only a global
-# transition plays. `#ins` puts the row `#x` at index 0, the top of the full window: `#x`
+# linear) as its intro and outro (window_local_web.roc has the local one). `#ins` puts the row `#x` at index 0, the top of the full window: `#x`
 # plays its intro, and `#r3`, pushed out of the window, goes at once. `#del` removes `#r0`,
 # inside the window: `#r0` plays its outro, and `#r4`, pulled into the window, plays no intro.
 Item : { id : Str }

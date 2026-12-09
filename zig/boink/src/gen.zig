@@ -1009,7 +1009,8 @@ const VNode = union(enum) {
     /// label scope right before the stored mark (or the each).
     /// `edges`: a windowed each's edges hole (`Lift.window_edges`), under a window mark (MC4b).
     each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode, stored: bool = false, ix: []const u8 = "", edges: ?u32 = null },
-    switch_: struct { hole: u32, branches: []VNode },
+    /// `wrap`: the place switch of a windowed each (`Switch` kind 3, EI1).
+    switch_: struct { hole: u32, branches: []VNode, wrap: bool = false },
     key: struct { hole: u32, kid: *VNode },
     /// `labels`: the paths it reads and writes at its place (W3), split by a space, for a
     /// label scope around its ops; "": all.
@@ -8076,7 +8077,7 @@ pub const Gen = struct {
         branches[0] = item;
         branches[1] = try g.spacerNode(sp, gap);
         const sw = try g.a.create(VNode);
-        sw.* = .{ .switch_ = .{ .hole = at_place, .branches = branches } };
+        sw.* = .{ .switch_ = .{ .hole = at_place, .branches = branches, .wrap = true } };
         try g.indexNote(keys, id);
         // The edge keys of the window (MC4b): a row that crosses the window edge plays nothing.
         const edges = try Plan.hole(g, &g.texts, .texts, "window_edges", "window edges", ea, kb, info.keep, list, wexpr, keyfn, ldeps, false);
@@ -8085,6 +8086,12 @@ pub const Gen = struct {
         try out.append(g.a, try g.spacerNode(sp, bottom));
         try g.ex_leaves.append(g.a, .{ .pos = we.span.start, .kind = "window", .what = try g.print("{s}: scroll box <{s}>, spacer <{s}>", .{ we.span.text(g.src), box.tag.text(g.src), sp.tag }), .deps = wbits });
         try g.lowerElse(out, ea, id, pre);
+    }
+
+    /// The kind of a switch op: 3 for the place switch of a windowed each (a wrapper that
+    /// is not a block for transitions, EI1), else 0.
+    fn switchKind(sw: @FieldType(VNode, "switch_")) u32 {
+        return if (sw.wrap) 3 else 0;
     }
 
     fn single(g: *Gen, nodes: []VNode, pos: u32, what: []const u8) E!VNode {
@@ -8190,7 +8197,7 @@ pub const Gen = struct {
                 defer g.key_depth -= 1;
                 // One branch (a `{#match}` with one case): no `if`, the key is not read.
                 if (sw.branches.len == 1) {
-                    try o.f(g.a, "Switch(\n\t0,\n\t{s},\n\t|_{s}|\n", .{ try g.tRef(sw.hole), kn });
+                    try o.f(g.a, "Switch(\n\t{d},\n\t{s},\n\t|_{s}|\n", .{ switchKind(sw), try g.tRef(sw.hole), kn });
                     var kb: Buf = .{};
                     try g.emitBranch(&kb, sw.branches[0]);
                     try kb.s(g.a, ",");
@@ -8198,7 +8205,7 @@ pub const Gen = struct {
                     try o.s(g.a, ")");
                     return;
                 }
-                try o.f(g.a, "Switch(\n\t0,\n\t{s},\n\t|{s}|\n", .{ try g.tRef(sw.hole), kn });
+                try o.f(g.a, "Switch(\n\t{d},\n\t{s},\n\t|{s}|\n", .{ switchKind(sw), try g.tRef(sw.hole), kn });
                 for (sw.branches, 0..) |br, i| {
                     if (i == 0) try o.f(g.a, "\t\tif {s} == \"0\" {{\n", .{kn}) else if (i + 1 < sw.branches.len) try o.f(g.a, "\t\t}} else if {s} == \"{d}\" {{\n", .{ kn, i }) else try o.s(g.a, "\t\t} else {\n");
                     var kb: Buf = .{};
@@ -9472,7 +9479,7 @@ pub const Gen = struct {
                 var ids: std.ArrayList(u32) = .empty;
                 for (sw.branches) |br| try ids.append(g.a, try g.specList(&.{br}));
                 try g.branch_tables.append(g.a, .{ .arms = ids.items });
-                try out.append(g.a, try g.spec(6, 0, e, try g.holeSets(sw.hole), sw.hole, g.branch_tables.items.len - 1));
+                try out.append(g.a, try g.spec(6, switchKind(sw), e, try g.holeSets(sw.hole), sw.hole, g.branch_tables.items.len - 1));
             },
             .sub => |x| if (x.key) |kh| {
                 g.op_cx = true;

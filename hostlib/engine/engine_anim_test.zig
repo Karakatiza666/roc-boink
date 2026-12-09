@@ -1143,3 +1143,67 @@ test "FLIP and devSwap: a swap with a leaving marked item emits no flip, and not
     F.KEYS = .{ .{ .s = "a" }, .{ .s = "b" }, .{ .s = "c" }, .{ .s = "d" } };
     try F.stop(view);
 }
+
+// EI1 (docs/ANIMATION_DESIGN.md 4.7): an item whose template is the author's own show or
+// switch keeps Svelte's local rule: the part mounts and goes with its item, so its local
+// intro and outro do not play. Only the library's wrapper (a switch of `n` 3, the place
+// switch of `each_window`) is not a block for transitions: there the row plays, named by
+// the part (the block whose clone the hosts play).
+
+/// <div> {#each F_KEYS} {#show F_SHOW} <p data-boink-t="css">{F_TEXT}</p> {/show} {/each} </div>
+const EACH_SHOW = [_]TOp{
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "div" } },
+    .{ .code = compile.EACH, .keys = F_KEYS },
+    .{ .code = compile.SHOW, .text = F_SHOW },
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "p" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-t" }, .b = .{ .s = "css" } },
+    .{ .code = compile.TEXT_OF, .text = F_TEXT },
+};
+
+/// <div> {#each F_KEYS} {#switch F_KEY (kind `n`)} BRANCH_P {/switch} {/each} </div>
+fn eachSwitch(comptime n: u32) [3]TOp {
+    return .{
+        .{ .code = compile.EL, .n = 1, .a = .{ .s = "div" } },
+        .{ .code = compile.EACH, .keys = F_KEYS },
+        .{ .code = compile.SWITCH, .n = n, .text = F_KEY, .branch = 7 },
+    };
+}
+
+/// Insert item c, then remove it again: (intros, leaves, whether the intro named a part).
+fn insertRemove(comptime F: type, ops: []const TOp) ![3]u32 {
+    F.KEY = "p";
+    F.SHOW = true;
+    F.NKEYS = 2;
+    const view = try F.start(ops);
+    F.NKEYS = 3;
+    try F.refresh();
+    const intros = F.count(.intro);
+    // 1: the intro named a part (a block whose template is not the each's item).
+    const item_t = F.E.tmpl(F.E.blk(0).tmpl).slots[0].child;
+    const named: u32 = if (F.first(.intro)) |g| @intFromBool(F.E.blk(g.c).tmpl != item_t) else NONE;
+    F.NKEYS = 2;
+    try F.refresh();
+    const leaves = F.count(.leave);
+    if (F.first(.leave)) |g| try tt.expect(F.E.left(g.a));
+    try F.stop(view);
+    return .{ @intCast(intros), @intCast(leaves), named };
+}
+
+test "an author's show or switch in an item: its local intro and outro do not play when the item mounts or goes (EI1, as Svelte)" {
+    const got_show = try insertRemove(Fake(45, false), &EACH_SHOW);
+    try tt.expectEqual(@as(u32, 0), got_show[0]);
+    try tt.expectEqual(@as(u32, 0), got_show[1]);
+    var sw = eachSwitch(0);
+    const got_switch = try insertRemove(Fake(46, false), &sw);
+    try tt.expectEqual(@as(u32, 0), got_switch[0]);
+    try tt.expectEqual(@as(u32, 0), got_switch[1]);
+}
+
+test "the library's wrapper switch in an item (n 3): the part's local intro and outro play, named by the part (EI1)" {
+    const F = Fake(47, false);
+    var sw = eachSwitch(compile.WRAP_N);
+    const got = try insertRemove(F, &sw);
+    try tt.expectEqual(@as(u32, 1), got[0]);
+    try tt.expectEqual(@as(u32, 1), got[1]);
+    try tt.expectEqual(@as(u32, 1), got[2]);
+}

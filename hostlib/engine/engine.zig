@@ -315,9 +315,12 @@ pub fn Engine(comptime H: type) type {
             CREATED = null;
             STAT_COMPILES += 1;
             // MC4c: the FLIP mark of a part counts for the template that holds it, so an each
-            // whose item is a switch (a windowed each's rows) flips. Only FLIP: a local intro or
-            // outro in a part plays only when the part itself mounts or goes.
+            // whose item is a switch (a windowed each's rows) flips. A local intro or outro
+            // in a part plays only when the part itself mounts or goes, but the part of a
+            // wrapper (`Slot.wrap`, EI1) is its item's: its IN and OUT marks go up too, so
+            // `rowsAnimate` keeps the edges.
             if (FLIP) TMPLS.items[ti].t.anim |= tmpl(child).anim & compile.ANIM_FLIP;
+            if (ANIM and tmpl(ti).slots[si].wrap) TMPLS.items[ti].t.anim |= tmpl(child).anim & (ANIM_IN | ANIM_OUT);
             const id: u32 = FREE_ENTRIES.pop() orelse blk: {
                 SWITCH.append(gpa, .{}) catch H.oom();
                 break :blk @intCast(SWITCH.items.len - 1);
@@ -658,6 +661,28 @@ pub fn Engine(comptime H: type) type {
             return false;
         }
 
+        /// The block that plays the transitions of block `i`: `i`, or the part of the
+        /// wrapper that `i` is (`Slot.wrap`, EI1), down to the first block that is not one.
+        /// The hosts play the elements of the clone of the block that INTRO, LEAVE and REVIVE
+        /// name; a leave named by the part ends the leave of its item (`left`).
+        fn ownOf(i: u32) u32 {
+            var o = i;
+            while (true) {
+                const b = blk(o);
+                const t = tmpl(b.tmpl);
+                if (t.slots.len == 0 or !t.slots[0].wrap or b.slots[0].kids.items.len == 0) return o;
+                o = b.slots[0].kids.items[0];
+            }
+        }
+
+        /// The item whose wrapper part `i` is (`ownOf`), or null.
+        fn wrapperOf(i: u32) ?u32 {
+            const p = blk(i).parent;
+            if (p == NONE) return null;
+            const t = tmpl(blk(p).tmpl);
+            return if (t.slots.len > 0 and t.slots[0].wrap) p else null;
+        }
+
         /// Removed block `i` plays an outro: its own, or a global one under it.
         fn hasOutro(i: u32) bool {
             return tmpl(blk(i).tmpl).anim & ANIM_OUT != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_OUT != 0 and hasAnim(i, compile.ANIM_GLOBAL_OUT));
@@ -682,8 +707,8 @@ pub fn Engine(comptime H: type) type {
         }
 
         fn removeIn(i: u32, si: u32, kid: u32) void {
-            if (ANIM and !WINDOW_MOVE and hasOutro(kid)) {
-                H.leave(kid);
+            if (ANIM and !WINDOW_MOVE and hasOutro(ownOf(kid))) {
+                H.leave(ownOf(kid));
                 freeze(kid);
                 blk(i).slots[si].gone.append(gpa, kid) catch H.oom();
                 return;
@@ -720,14 +745,18 @@ pub fn Engine(comptime H: type) type {
         /// leaving one, or a block freed already (with a block around it).
         pub fn left(bh: u32) bool {
             if (!ANIM) @compileError("left: a host without `leave`");
-            const i = bh & IDX_MASK;
-            if (i >= BLOCKS.items.len or handleOf(i) != bh or blk(i).live or blk(i).parent == NONE) return false;
-            for (blk(blk(i).parent).slots) |*s| for (s.gone.items, 0..) |g, n| if (g == i) {
-                _ = s.gone.swapRemove(n);
-                removeBlock(i);
-                return true;
-            };
-            return false;
+            var i = bh & IDX_MASK;
+            if (i >= BLOCKS.items.len or handleOf(i) != bh) return false;
+            // A leave named by the part of a wrapper (`ownOf`) is its item's.
+            while (true) {
+                if (blk(i).live or blk(i).parent == NONE) return false;
+                for (blk(blk(i).parent).slots) |*s| for (s.gone.items, 0..) |g, n| if (g == i) {
+                    _ = s.gone.swapRemove(n);
+                    removeBlock(i);
+                    return true;
+                };
+                i = wrapperOf(i) orelse return false;
+            }
         }
 
         /// A refresh mounts a block in slot `si` of `parent` (`refreshSlot`, `reconcile`, an
@@ -750,7 +779,9 @@ pub fn Engine(comptime H: type) type {
         /// Block `id`, mounted by a refresh, plays its intro (4.3), or one of the global
         /// intros under it.
         fn introOf(id: u32) u32 {
-            if (ANIM and !WINDOW_MOVE and (tmpl(blk(id).tmpl).anim & ANIM_IN != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_IN != 0 and hasAnim(id, compile.ANIM_GLOBAL_IN)))) H.intro(id);
+            if (!ANIM or WINDOW_MOVE) return id;
+            const o = ownOf(id);
+            if (tmpl(blk(o).tmpl).anim & ANIM_IN != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_IN != 0 and hasAnim(o, compile.ANIM_GLOBAL_IN))) H.intro(o);
             return id;
         }
 
@@ -888,7 +919,7 @@ pub fn Engine(comptime H: type) type {
         fn revive(i: u32) void {
             thaw(i);
             refreshEvery(i);
-            H.revive(i);
+            H.revive(ownOf(i));
         }
 
         /// A refresh of block `i` with everything called: no read set, gate, select or shape

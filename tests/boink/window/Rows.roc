@@ -169,7 +169,7 @@ boink_view =
 								boink_k(1),
 								boink_t(9),
 								Switch(
-									0,
+									3,
 									boink_t(3),
 									|boink_key|
 										if boink_key == "0" {
@@ -218,7 +218,7 @@ boink_spec_0 = [
 	{ c: 7, n: 1, a: "# /rows#", b: "", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "~", b: "", i: 0, j: 0 },
 	{ c: 9, n: 1, a: "", b: "6 1", i: 1, j: 9 },
-	{ c: 6, n: 0, a: "", b: "0", i: 3, j: 0 },
+	{ c: 6, n: 3, a: "", b: "0", i: 3, j: 0 },
 	{ c: 1, n: 0, a: "div", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "boink-spacer", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "aria-hidden", b: "true", i: 0, j: 0 },
