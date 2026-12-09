@@ -137,4 +137,9 @@
     (only blitz
       (host expect opened "notify-send" "--" "--help" "-b")
       (host expect link))
+    ; An href the URL parser refuses (LK2): nothing opens, and one line says it was not parsed.
+    (click (css "#bad"))
+    (only blitz
+      (host expect opened)
+      (host expect link "link not opened: https:// (the address could not be parsed)"))
     (expect-law)))

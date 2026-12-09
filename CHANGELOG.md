@@ -26,6 +26,7 @@
 - AX3: on Blitz, an `<a>` with no `href` and a `click` handler is a link named from its text in the accessibility tree, as Chromium and Firefox expose it (it was a nameless `section`, so a screen reader said nothing). Without a handler it stays generic (HTML-AAM); an app's `role`, `aria-label` or `aria-labelledby` wins; the name follows the text.
 - GR1: on Blitz, a window whose surface cannot be configured again after a resize (a swapchain that fails) ends the app with the "no usable GPU" line (`no configured surface for window N`) and exit status 1, as at the start. Before, wgpu panicked (exit 134). anyrender patch 0004 (docs/RECIPES.md, "No usable GPU").
 - KT7b: on Blitz, a text field's undo history stores only what each edit changed, so a key in a very large textarea no longer copies the whole text (in a 1 MiB textarea the history's share of a key fell from about 1 ms to 0.1 ms), and an assistive technology's set-value of a field (AccessKit `SetValue`, now through `with_text_input`) is an undo step of its own instead of ending the history. Blitz patch 0068.
+- LK2: on Blitz, a click (or Enter) on a link whose `href` the URL parser refuses (`https://`) logs one line, `[host] link not opened: https:// (the address could not be parsed)`, with the `href` as written; before, it did nothing and said nothing. A refused scheme keeps its line (`(only http, https and mailto links open)`), so the two cases differ. Blitz patch 0069 (`NavigationProvider::unparsable_link`); nothing opens.
 
 ## 0.0.1 (2026-12-09)
 

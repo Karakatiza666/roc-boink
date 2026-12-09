@@ -10,6 +10,8 @@
 //!   and spaces before it and the tabs and newlines in it are gone, as in a browser.
 //! - **Any other scheme**: refused, with one log line. Any registered scheme can start a
 //!   program (`file:`, `smb:`, `ms-*:`, an app's own), so it is an allow list.
+//! - **An `href` the URL parser refuses** (`https://`, `https://a b/`): one log line, with the
+//!   `href` as written (Blitz patch 0069 calls `unparsable_link`).
 //! - **A URL inside the app** (`/about`: the base URL's scheme, `asset:`): the app has no
 //!   page to go to; one log line. A desktop app changes its model in `on_click`.
 //!
@@ -27,6 +29,13 @@ pub struct Links;
 impl NavigationProvider for Links {
     fn navigate_to(&self, o: NavigationOptions) {
         follow(&o.url);
+    }
+
+    fn unparsable_link(&self, href: &str) {
+        if crate::store::mutant("links-unparsable-silent") {
+            return;
+        }
+        report(format!("link not opened: {} (the address could not be parsed)", written(href)));
     }
 }
 
@@ -49,6 +58,16 @@ fn shown(url: &str) -> String {
         Some(cut) if url.len() > 200 => format!("{cut}..."),
         _ => url.to_string(),
     }
+}
+
+/// An `href` as written, in a log line: the first 200 characters, a control character as its
+/// escape (the line stays one line).
+fn written(href: &str) -> String {
+    let mut out: String = href.chars().take(200).flat_map(|c| if c.is_control() { c.escape_default().collect::<Vec<_>>() } else { vec![c] }).collect();
+    if href.chars().nth(200).is_some() {
+        out.push_str("...");
+    }
+    out
 }
 
 /// One log line, which a spec can check (`expect link LINE`, `expect log LINE`).
@@ -234,11 +253,17 @@ mod tests {
         }
         let long = click(&mut v, a, &format!("data:text/html,{}", "a".repeat(5000)));
         assert!(refused(&long) && long.1[0].len() < 300, "{long:?}");
-        // A fragment of the document scrolls there; a link with no href does nothing; a URL
-        // the parser refuses goes nowhere.
-        for href in ["#end", "#", "#javascript:a", "https://", "https://a b/"] {
+        // A fragment of the document scrolls there; a link with no href does nothing.
+        for href in ["#end", "#", "#javascript:a"] {
             assert_eq!(click(&mut v, a, href), (vec![], vec![]), "{href:?}");
         }
+        // A URL the parser refuses goes nowhere, with one line that says so (LK2).
+        for (href, shown) in [("https://", "https://"), ("https://a b/", "https://a b/"), ("http://[::1", "http://[::1"), ("https://a\u{1}\u{7f}b:99999999/", "https://a\\u{1}\\u{7f}b:99999999/")] {
+            let line = format!("link not opened: {shown} (the address could not be parsed)");
+            assert_eq!(click(&mut v, a, href), (vec![], vec![line]), "{href:?}");
+        }
+        let long = click(&mut v, a, &format!("https://{}", "a ".repeat(500)));
+        assert!(long.0.is_empty() && long.1.len() == 1 && long.1[0].len() < 300 && long.1[0].contains("could not be parsed"), "{long:?}");
     }
 
     /// The spellings of hostlib/test/urls.txt: each `refuse` value is refused, and spells
@@ -256,8 +281,9 @@ mod tests {
                 assert!(refused(&r), "{value:?}: {r:?}");
                 for (scheme, url) in [("http", "http://a/"), ("https", "https://a/"), ("mailto", "mailto:a")] {
                     let tail = value.split_once(':').unwrap().1;
-                    let want = if tail.is_empty() && scheme != "mailto" { (vec![], vec![]) } else { opened(if tail.is_empty() { "mailto:" } else { url }) };
                     let href = respell(value, scheme);
+                    let unparsed = vec![format!("link not opened: {} (the address could not be parsed)", super::written(&href))];
+                    let want = if tail.is_empty() && scheme != "mailto" { (vec![], unparsed) } else { opened(if tail.is_empty() { "mailto:" } else { url }) };
                     assert_eq!(click(&mut v, a, &href), want, "{href:?}");
                 }
                 for scheme in ["file", "smb", "tel", "vbscript", "data", "ms-settings", "my-app"] {

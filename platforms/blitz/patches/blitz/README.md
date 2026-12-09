@@ -198,6 +198,7 @@ and the same 2 failed (`inline_svg_restyle`), with the new test of `text_undo` (
 without 0068, measured 2026-12-09); `cargo test -p blitz-dom --no-default-features --features
 svg,woff,accessibility --lib` 161 passed and the same 1 failed, with 22 of `text_history` (one new).
 Not checked with `rustfmt` (not installed here).
+0069 (BOINK_CONSOLIDATE LK2): not run as a Blitz suite (a default method and one call); the host's `links::tests::every_other_scheme_is_refused` and `tests/blitz/links/links.scm` fail without it.
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
 with the series as commits; step 2 of "Updating the pin" makes one), then `git format-patch --zero-commit --no-signature -o
@@ -348,6 +349,7 @@ context, edits 0056's tests and the caps test of `text_history.rs` and adds one 
 | 0066 | a radio button fires `input` and `change` only when it becomes checked; Space on a checked one does nothing | RC1 | blitz-tests `radio_group_keys` `input_and_change_only_when_the_checkedness_changes` (measured); `parity/radio_checked_click` (measured) | low |
 | 0067 | a table, row group or row child that is not a table part (text, an inline or block box) gets an anonymous cell (and row), CSS 2.1 17.2.1 rule 2 | DF8 | blitz-tests `anonymous_table_cell` (measured); `parity/misplaced`, `parity/misplaced_tpl` step 10 (measured) | medium |
 | 0068 | a text input's history by differences (no copy of the text at each key); an edit through `with_text_input` is an undo step | KT7b | blitz-dom `text_history` (`a_set_value_is_a_step`), blitz-tests `text_undo` `a_set_value_through_with_text_input_is_a_step` (measured); `m3/undo`, `edits/` | medium |
+| 0069 | `NavigationProvider::unparsable_link(href)`, called when a clicked link's `href` does not parse as a URL | LK2 | host `links::tests::every_other_scheme_is_refused`; `links/links` | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).

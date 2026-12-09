@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: boink <boink@localhost>
+Date: Wed, 9 Dec 2026 16:16:12 +0200
+Subject: [PATCH] Tell the navigation provider of a link whose href cannot be
+ parsed
+
+A click on an `a` whose `href` the URL parser refuses (`https://`) went
+nowhere and told nobody (a tracing warning only, when that feature is on).
+NavigationProvider has a new method, unparsable_link(href), which does
+nothing by default; handle_click calls it in that case, with the href as
+written. No navigation, as before.
+---
+ packages/blitz-dom/src/events/pointer.rs | 1 +
+ packages/blitz-traits/src/navigation.rs  | 4 ++++
+ 2 files changed, 5 insertions(+)
+
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 64f4c713..2c67faac 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -860,6 +860,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
+                         } else {
+                             #[cfg(feature = "tracing")]
+                             tracing::warn!("{href} is not parseable as a url. : {:?}", *doc.url);
++                            doc.navigation_provider.unparsable_link(&href);
+                         }
+                         break 'matched true;
+                     } else {
+diff --git a/packages/blitz-traits/src/navigation.rs b/packages/blitz-traits/src/navigation.rs
+index 535ae215..f3f8e9c2 100644
+--- a/packages/blitz-traits/src/navigation.rs
++++ b/packages/blitz-traits/src/navigation.rs
+@@ -9,6 +9,10 @@ use crate::net::{Body, Request};
+ /// or submitting a form.
+ pub trait NavigationProvider: Send + Sync + 'static {
+     fn navigate_to(&self, options: NavigationOptions);
++
++    /// A click on a link whose `href` could not be parsed as a URL (against the document's
++    /// base URL): nothing is navigated to. The default does nothing.
++    fn unparsable_link(&self, _href: &str) {}
+ }
+ 
+ pub struct DummyNavigationProvider;

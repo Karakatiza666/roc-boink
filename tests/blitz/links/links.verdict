@@ -92,5 +92,8 @@ ok 90 click css "#notify"
 ok 91 until 2000 expect-text css "#said" "notify ok"
 ok 92 host "expect" "opened" "notify-send" "--" "--help" "-b"
 ok 93 host "expect" "link"
-ok 94 expect-law
-passed 94 of 94
+ok 94 click css "#bad"
+ok 95 host "expect" "opened"
+ok 96 host "expect" "link" "link not opened: https:// (the address could not be parsed)"
+ok 97 expect-law
+passed 97 of 97

@@ -77,6 +77,6 @@ view =
 			el("button", [attr("id", "guard"), on_click(|m| { ..m, guard: !m.guard })], [text_of(|m| if m.guard "Enter is prevented" else "Enter is not prevented")]),
 			show(|m| m.guard, Html.keyboard("keydown", ["Enter"], True, |_, m| { ..m, said: "Enter" })),
 			el("p", [attr("id", "said")], [text_of(|m| m.said)]),
-			el("p", [attr("id", "end")], [text("end")]),
+			el("p", [attr("id", "end")], [text("end "), el("a", [attr("id", "bad"), attr("href", "https://")], [text("bad")])]),
 		],
 	)
