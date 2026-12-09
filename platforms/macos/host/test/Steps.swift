@@ -142,7 +142,7 @@ final class FakeClock {
 final class StepRun {
     static let maxSteps = 1_000
     /// The AppKit counters `expect-appkit` reads beside `ops` and `handler` (`Step.appkit_counters`).
-    static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue", "insertAnimated", "removeAnimated", "rowsChanged", "fadeInMarked", "finishWindowed", "animatedChangeNone", "noneDelta", "noneMarks", "noneFadedOut"]
+    static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue", "insertAnimated", "removeAnimated", "rowsChanged", "fadeInMarked", "finishWindowed", "animatedChangeNone", "noneDelta", "noneMarks", "noneFadedOut", "insertFade", "insertSlideUp", "insertSlideDown", "insertSlideLeft", "insertSlideRight", "insertGap", "removeFade", "removeSlideUp", "removeSlideDown", "removeSlideLeft", "removeSlideRight", "removeGap"]
     static let maxFires = 10_000
     /// The Mac-only steps, which print their own lines and no `=` line.
     static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
