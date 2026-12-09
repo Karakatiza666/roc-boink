@@ -1,0 +1,7 @@
+> start
+check: remove_if (event "click") is not in an each item (on_select: an each_sel item), so it does nothing
+= TEMPLATE 1 PROTO 5 HANDLER 1 CLONE 1 TEXT 1 | views 3 calls 1 blocks 1
+> click button "go"
+= TEXT 1 | views 0 calls 1 blocks 1
+> click button "go"
+= TEXT 1 | views 0 calls 1 blocks 1

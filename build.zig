@@ -617,21 +617,26 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
     const step = b.step("macos-linux-test", "Build examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl, about_tpl and search_tpl for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
-    const apps = [_]struct { name: []const u8, module: []const u8 }{
+    const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "" }{
         .{ .name = "counter", .module = "Counter" },
         .{ .name = "todos", .module = "Todos" },
         .{ .name = "fade", .module = "Fade" },
         .{ .name = "tasks", .module = "Tasks" },
         .{ .name = "about", .module = "About" },
         .{ .name = "search", .module = "Search" },
+        // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
+        .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
     };
+    // `-Dmacos-only=NAME`: that app alone (scripts/macos-misplaced-mutant.sh).
+    const only = b.option([]const u8, "macos-only", "zig build macos-linux-test: run only this app of tests/macos") orelse "";
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
-        const dir = b.fmt("examples/macos/{s}_tpl", .{app.name});
+        if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
+        const dir = if (app.dir.len > 0) app.dir else b.fmt("examples/macos/{s}_tpl", .{app.name});
         const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("macos-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{dir})));
-        build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ dir, app.module })));
+        if (app.module.len > 0) build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ dir, app.module })));
         for ([_][]const u8{ "main.roc", "Host.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/macos/{s}", .{f})));
         build_app.has_side_effects = true;
         if (boink_step) |s| build_app.step.dependOn(s);

@@ -426,12 +426,24 @@ pub fn Adapter(comptime R: type) type {
             if (STARTED) R.fatal("engine: boink_engine_start twice");
             STARTED = true;
             E.CHECK = check;
+            compile.misplaced = &misplaced;
             E.DBG_EVENT = "init";
             E.MODEL = R.init(flags);
             const root = E.addTemplates(R.view());
             E.EPOCH = 1;
             E.STAT_CALLS = 0;
             _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+        }
+
+        /// An item action outside its list (`compile.MISPLACED`, from the checked lowering,
+        /// MP1): a report line while the check runs (the host adds its `check: ` prefix; the
+        /// text is that of every host).
+        fn misplaced(event: []const u8, what: []const u8) void {
+            if (!E.CHECK) return;
+            E.say(what);
+            E.say(" (event ");
+            E.sayQ(event);
+            E.say(") is not in an each item (on_select: an each_sel item), so it does nothing\n");
         }
 
         /// Run handler `hi` of block handle `bh` with event data `ev`. False when the

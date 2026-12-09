@@ -1,0 +1,6 @@
+# tests/macos/misplaced/app.roc on the Linux test host (zig build macos-linux-test): a
+# `remove_if` outside an `each` is reported once, at the start, with the check on (MP1);
+# no step adds another line.
+start
+click button "go"
+click button "go"

@@ -106,7 +106,7 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## (`remove_if`, `on_list`, `on_select` outside an `each`/`each_sel`): such an
 	## action is op 15 (`a` the event, `b` the function) instead of nothing. The
 	## native platforms use it (Blitz and DVUI through `lower_await_checked`, macOS); the
-	## DVUI and Blitz hosts report the op (macOS: pending). The web platform uses `lower_await`, so its apps carry
+	## DVUI, Blitz and macOS hosts report the op. The web platform uses `lower_await`, so its apps carry
 	## no code for it (an op of its own cost every web app 0.1 to 0.35 KB).
 	lower_checked : View(s), (U32 -> Ctx(s)) -> Template(s)
 	lower_checked = |node, ctx| lower_node([node], { ctx, settle!: |_, _| {} }, stubs({}), lower_attr_checked)
@@ -365,7 +365,7 @@ expect {
 }
 
 # Handlers and subscriptions. A `RemoveIf` outside an `each` gives no op (op 15 with
-# `lower_checked`, which the DVUI and Blitz hosts report); inside, a handler with `n` 1 (drop self:
+# `lower_checked`, which the DVUI, Blitz and macOS hosts report); inside, a handler with `n` 1 (drop self:
 # `each` is a stored list, docs/BOINK_WRITES.md 3.3). `OnList` gives code 21. The
 # each has its stored mark before it: op 7, the label mark and `=` (W5).
 expect {
