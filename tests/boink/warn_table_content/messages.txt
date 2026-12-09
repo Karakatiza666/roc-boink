@@ -3,33 +3,33 @@
 7 | 		Rows:
     		^
 
-Text directly in `<table>` (line 6): the browser's HTML parser moves it out of the table (foster parenting), so the hydration of a server-rendered page falls back to a full mount. On Blitz the text mounts but is not shown: Blitz makes no anonymous table boxes. Put it in a `<td>`, `<th>` or `<caption>`.
+Text directly in `<table>` (line 6): the browser's HTML parser moves it out of the table (foster parenting), so the hydration of a server-rendered page falls back to a full mount. On Blitz the text is shown in an anonymous table cell (and row), as the web shows a table that the DOM API builds. Put it in a `<td>`, `<th>` or `<caption>`.
 
 ── ○ TABLE CONTENT ── Bad.boink:13:7
 
 13 | 					<span>extra</span>
      					 ^
 
-`<span>` directly in `<tr>` (line 11): the browser's HTML parser moves it out of the table (foster parenting), so the hydration of a server-rendered page falls back to a full mount. On Blitz it mounts but is not shown: Blitz makes no anonymous table boxes. In `<tr>` go `<td>`, `<th>`, `<script>`, `<style>` and `<template>`.
+`<span>` directly in `<tr>` (line 11): the browser's HTML parser moves it out of the table (foster parenting), so the hydration of a server-rendered page falls back to a full mount. On Blitz it is shown in an anonymous table cell (and row), as the web shows a table that the DOM API builds. In `<tr>` go `<td>`, `<th>`, `<script>`, `<style>` and `<template>`.
 
 ── ○ TABLE CONTENT ── Bad.boink:16:4
 
 16 | 			{name}
      			^
 
-The text hole `{name}` directly in `<tbody>` (line 9): the browser's HTML parser moves its text out of the table (foster parenting), so the hydration of a server-rendered page falls back to a full mount. On Blitz the text mounts but is not shown: Blitz makes no anonymous table boxes. Put it in a `<td>`, `<th>` or `<caption>`.
+The text hole `{name}` directly in `<tbody>` (line 9): the browser's HTML parser moves its text out of the table (foster parenting), so the hydration of a server-rendered page falls back to a full mount. On Blitz the text is shown in an anonymous table cell (and row), as the web shows a table that the DOM API builds. Put it in a `<td>`, `<th>` or `<caption>`.
 
 ── ○ TABLE CONTENT ── Bad.boink:18:4
 
 18 | 		<div>after</div>
      		 ^
 
-`<div>` directly in `<table>` (line 6): the browser's HTML parser moves it out of the table (foster parenting), so the hydration of a server-rendered page falls back to a full mount. On Blitz it mounts but is not shown: Blitz makes no anonymous table boxes. In `<table>` go `<caption>`, `<colgroup>`, `<col>`, `<thead>`, `<tbody>`, `<tfoot>`, `<tr>`, `<script>`, `<style>` and `<template>`.
+`<div>` directly in `<table>` (line 6): the browser's HTML parser moves it out of the table (foster parenting), so the hydration of a server-rendered page falls back to a full mount. On Blitz it is shown in an anonymous table cell (and row), as the web shows a table that the DOM API builds. In `<table>` go `<caption>`, `<colgroup>`, `<col>`, `<thead>`, `<tbody>`, `<tfoot>`, `<tr>`, `<script>`, `<style>` and `<template>`.
 
 ── ○ TABLE CONTENT ── Bad.boink:19:8
 
 19 | 		<tr><Cells /></tr>
      		     ^
 
-`<Cells>` has a root node that the parser changes here: `<b>` directly in `<tr>`: the browser's HTML parser moves it out of the table (foster parenting), so the hydration of a server-rendered page falls back to a full mount. On Blitz it mounts but is not shown: Blitz makes no anonymous table boxes. In `<tr>` go `<td>`, `<th>`, `<script>`, `<style>` and `<template>`.
+`<Cells>` has a root node that the parser changes here: `<b>` directly in `<tr>`: the browser's HTML parser moves it out of the table (foster parenting), so the hydration of a server-rendered page falls back to a full mount. On Blitz it is shown in an anonymous table cell (and row), as the web shows a table that the DOM API builds. In `<tr>` go `<td>`, `<th>`, `<script>`, `<style>` and `<template>`.
 

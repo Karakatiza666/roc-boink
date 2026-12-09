@@ -119,14 +119,14 @@ const Walk = struct {
                 const p = w.parent() orelse return;
                 if (w.cm.tableOf(w.ancTag(p)) != null) {
                     const lead = raw.len - std.mem.trimStart(u8, raw, " \t\r\n").len;
-                    try w.warn(t.start + @as(u32, @intCast(lead)), t.end, "TABLE CONTENT", "Text directly in `<{s}>`{s}: the browser's HTML parser moves it out of the table (foster parenting), " ++ full_mount ++ ". On Blitz the text mounts but is not shown: Blitz makes no anonymous table boxes. Put it in a `<td>`, `<th>` or `<caption>`.", .{ w.ancTag(p), try w.at(p) });
+                    try w.warn(t.start + @as(u32, @intCast(lead)), t.end, "TABLE CONTENT", "Text directly in `<{s}>`{s}: the browser's HTML parser moves it out of the table (foster parenting), " ++ full_mount ++ ". On Blitz the text is shown in an anonymous table cell (and row), as the web shows a table that the DOM API builds. Put it in a `<td>`, `<th>` or `<caption>`.", .{ w.ancTag(p), try w.at(p) });
                 }
             },
             .expr => |e| {
                 const p = w.parent() orelse return;
                 const tag = w.ancTag(p);
                 if (w.cm.tableOf(tag) != null) {
-                    try w.warn(e.span.start - 1, e.span.end + 1, "TABLE CONTENT", "The text hole `{{{s}}}` directly in `<{s}>`{s}: the browser's HTML parser moves its text out of the table (foster parenting), " ++ full_mount ++ ". On Blitz the text mounts but is not shown: Blitz makes no anonymous table boxes. Put it in a `<td>`, `<th>` or `<caption>`.", .{ w.text[e.span.start..e.span.end], tag, try w.at(p) });
+                    try w.warn(e.span.start - 1, e.span.end + 1, "TABLE CONTENT", "The text hole `{{{s}}}` directly in `<{s}>`{s}: the browser's HTML parser moves its text out of the table (foster parenting), " ++ full_mount ++ ". On Blitz the text is shown in an anonymous table cell (and row), as the web shows a table that the DOM API builds. Put it in a `<td>`, `<th>` or `<caption>`.", .{ w.text[e.span.start..e.span.end], tag, try w.at(p) });
                 } else if (w.textParent() != null and !lone(w.text, siblings)) {
                     try w.warn(e.span.start - 1, e.span.end + 1, "TEXT ELEMENT", "The text hole `{{{s}}}` in `<{s}>`{s} with other content: the browser's HTML parser reads the content of `<{s}>` as text: the markers between the parts show as text, " ++ full_mount ++ ". Make the whole content one text hole: `<{s}>{{\"Hi ${{name}}\"}}</{s}>`.", .{ w.text[e.span.start..e.span.end], tag, try w.at(p), tag, tag, tag });
                 }
@@ -205,7 +205,7 @@ const Walk = struct {
         const known = p != null or !w.open;
         // Table content (foster parenting).
         if (p != null) if (w.cm.tableOf(ptag)) |kids| if (!has(kids, tag))
-            try w.warn(s, e, "TABLE CONTENT", "`<{s}>` directly in `<{s}>`{s}: the browser's HTML parser moves it out of the table (foster parenting), " ++ full_mount ++ ". On Blitz it mounts but is not shown: Blitz makes no anonymous table boxes. In `<{s}>` go {s}.", .{ tag, ptag, try w.at(p.?), ptag, try schemam.listText(w.a, kids, "<", ">") });
+            try w.warn(s, e, "TABLE CONTENT", "`<{s}>` directly in `<{s}>`{s}: the browser's HTML parser moves it out of the table (foster parenting), " ++ full_mount ++ ". On Blitz it is shown in an anonymous table cell (and row), as the web shows a table that the DOM API builds. In `<{s}>` go {s}.", .{ tag, ptag, try w.at(p.?), ptag, try schemam.listText(w.a, kids, "<", ">") });
         // A table part outside its parent.
         if (known) if (w.cm.partOf(tag)) |parents| if (!has(parents, ptag))
             try w.warn(s, e, "TABLE PART", "`<{s}>` {s}: the browser's HTML parser drops the tag `<{s}>` when it is not in {s}, " ++ full_mount ++ ".", .{ tag, if (p) |x| try std.fmt.allocPrint(w.a, "in `<{s}>`{s}", .{ ptag, try w.at(x) }) else "at the root of the page", tag, try orList(w.a, parents) });
