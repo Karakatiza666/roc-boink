@@ -426,7 +426,8 @@ pub fn Adapter(comptime R: type) type {
             if (STARTED) R.fatal("engine: boink_engine_start twice");
             STARTED = true;
             E.CHECK = check;
-            compile.misplaced = &misplaced;
+            // MP1: only the test variant reports it (a release library has 0 B of the hook).
+            if (timed) compile.misplaced = &misplaced;
             E.DBG_EVENT = "init";
             E.MODEL = R.init(flags);
             const root = E.addTemplates(R.view());
