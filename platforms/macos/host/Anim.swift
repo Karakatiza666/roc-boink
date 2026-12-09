@@ -759,6 +759,12 @@ final class AnimPlayer {
     /// progress `p0` (a revive) the group takes the rest of the duration. The play ends when the
     /// group's completion runs (or on the fake clock), so an outro keeps the node until then.
     /// False when the view is not a stack's arranged child (it plays nothing).
+    /// The frame of `v` as 4 Doubles (x, y, width, height), each CGFloat converted at once.
+    static func frameWords(_ v: NSView) -> [Double] {
+        let f = v.frame
+        return [Double(f.origin.x), Double(f.origin.y), Double(f.size.width), Double(f.size.height)]
+    }
+
     private func disclose(_ n: Node, _ view: NSView, _ s: AnimSpec, _ side: AnimPlay.Side, p0: Double, block: UInt32) -> Bool {
         guard let stack = view.superview as? NSStackView, stack.arrangedSubviews.contains(where: { $0 === view }) else { return false }
         stop(n)
@@ -780,10 +786,15 @@ final class AnimPlayer {
             ctx.duration = s.duration * (1 - p0)
             ctx.allowsImplicitAnimation = true
             view.isHidden = !show
-            let before = others.map { $0.frame }
+            // The neighbours' frames as Doubles: an `[NSRect]` (or a CGFloat in any generic or
+            // existential) needs the metadata of CoreGraphics' CGFloat, which the host does not link.
+            var before: [Double] = []
+            for o in others { before += AnimPlayer.frameWords(o) }
             stack.layoutSubtreeIfNeeded()  // (disclose-layout-mutant)
             // The layout in the group moved a neighbour: the stack's change animates.
-            if zip(others, before).contains(where: { $0.0.frame != $0.1 }) { appkitCount("discloseNeighbours") }
+            var after: [Double] = []
+            for o in others { after += AnimPlayer.frameWords(o) }
+            if before != after { appkitCount("discloseNeighbours") }
         }, completionHandler: fake ? nil : { [weak self] in self?.ended(p) })
         return true
     }
