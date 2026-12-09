@@ -2,6 +2,7 @@
 //! a title, `Foo.boink:line:col`, the line, a caret, a sentence.
 
 const std = @import("std");
+const srcmap = @import("srcmap.zig");
 
 pub const LineCol = struct { line: u32, col: u32 };
 
@@ -16,6 +17,16 @@ pub fn lineCol(src: []const u8, pos: usize) LineCol {
         }
     }
     return .{ .line = line, .col = @intCast(pos - start + 1) };
+}
+
+/// The byte offset of 1-based `line` and `col` in `src` (the end of the line or of `src`
+/// when they are past it): the inverse of `lineCol`.
+pub fn posOf(src: []const u8, line: u32, col: u32) usize {
+    var ls: usize = 0;
+    var k: u32 = 1;
+    while (k < line) : (k += 1) ls = (std.mem.indexOfScalarPos(u8, src, ls, '\n') orelse return src.len) + 1;
+    const le = std.mem.indexOfScalarPos(u8, src, ls, '\n') orelse src.len;
+    return @min(ls + (col -| 1), le);
 }
 
 pub const Loc = struct {
@@ -49,27 +60,56 @@ pub const Diag = struct {
     errors: u32 = 0,
     warnings: u32 = 0,
     open_hint: u32 = 0, // offset of the innermost open tag or block, for "unclosed" messages
+    /// PL1: `src` is a plugin's output (`.boink/app/Post.boink`, the `file`); each message is
+    /// told at the plugin's source through the plugin's map, with one line that names the
+    /// plugin. Null: `src` is the template the user wrote.
+    up: ?Upstream = null,
+
+    pub const Upstream = struct {
+        map: *const srcmap.Map,
+        /// The plugin's source as the user names it (`app/Post.md`) and its bytes.
+        file: []const u8,
+        src: []const u8,
+        plugin: []const u8,
+    };
 
     pub fn loc(d: *const Diag, pos: usize) Loc {
         return .{ .file = d.file, .lc = lineCol(d.src, pos) };
     }
 
     fn write(d: *Diag, kind: @FieldType(Message, "kind"), pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) !void {
-        const lc = lineCol(d.src, pos);
+        const here = lineCol(d.src, pos);
         const body = try std.fmt.allocPrint(d.gpa, fmt, args);
+        // The place told: in the plugin's source when its map has one, else in `src`.
+        var file = d.file;
+        var src = d.src;
+        var lc = here;
+        var at = @min(pos, d.src.len);
+        if (d.up) |up| if (up.map.resolve(here.line, here.col)) |p| {
+            file = up.file;
+            src = up.src;
+            lc = .{ .line = p.line, .col = p.col };
+            at = posOf(up.src, p.line, p.col);
+        };
         try d.items.append(d.gpa, .{ .kind = kind, .pos = @intCast(@min(pos, d.src.len)), .line = lc.line, .col = lc.col, .title = title, .body = body });
         const mark = if (kind == .err) "●" else "○";
-        try d.out.print(d.gpa, "── {s} {s} ── {s}:{d}:{d}\n\n", .{ mark, title, d.file, lc.line, lc.col });
-        var ls = pos;
-        while (ls > 0 and d.src[ls - 1] != '\n') ls -= 1;
-        const le = std.mem.indexOfScalarPos(u8, d.src, ls, '\n') orelse d.src.len;
-        try d.out.print(d.gpa, "{d} | {s}\n", .{ lc.line, d.src[ls..le] });
-        var pad: usize = std.fmt.count("{d} | ", .{lc.line});
+        try d.out.print(d.gpa, "── {s} {s} ── {s}:{d}:{d}\n\n", .{ mark, title, file, lc.line, lc.col });
+        var ls = at;
+        while (ls > 0 and src[ls - 1] != '\n') ls -= 1;
+        const le = std.mem.indexOfScalarPos(u8, src, ls, '\n') orelse src.len;
+        try d.out.print(d.gpa, "{d} | {s}\n", .{ lc.line, src[ls..le] });
+        const pad: usize = std.fmt.count("{d} | ", .{lc.line});
         try d.out.appendNTimes(d.gpa, ' ', pad);
-        pad = 0;
-        for (d.src[ls..pos]) |c| try d.out.append(d.gpa, if (c == '\t') '\t' else ' ');
+        for (src[ls..at]) |c| try d.out.append(d.gpa, if (c == '\t') '\t' else ' ');
         try d.out.appendSlice(d.gpa, "^\n\n");
         try d.out.appendSlice(d.gpa, body);
+        if (d.up) |up| {
+            if (src.ptr == up.src.ptr) {
+                try d.out.print(d.gpa, "\n\nThe plugin `{s}` made this text: it is at {s}:{d}:{d} of its output.", .{ up.plugin, d.file, here.line, here.col });
+            } else {
+                try d.out.print(d.gpa, "\n\nThe plugin `{s}` wrote this text of its output for {s}; it has no place in that file.", .{ up.plugin, up.file });
+            }
+        }
         try d.out.appendSlice(d.gpa, "\n\n");
     }
 
@@ -100,4 +140,37 @@ test "messages as data: kind, place, title and body, and the printed form from t
     try std.testing.expectEqualStrings("write `&lt;`", m.body);
     try std.testing.expectEqualStrings("a hint", d.items.items[0].body);
     try std.testing.expect(std.mem.indexOf(u8, d.out.items, "── ● BARE < ── A.boink:2:3") != null);
+}
+
+test "upstream (PL1): a message at the plugin's source, with the plugin named" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Post.boink line 2 is Post.md line 5 from column 3 (a `> ` prefix dropped); line 1 is
+    // text the plugin wrote, with no anchor.
+    const map = (try srcmap.parse(a, "# source Post.md\n2 1 5 3 9\n")).?;
+    const md = "a\nb\nc\nd\n> <p>1 < 2</p>\n";
+    var d: Diag = .{ .gpa = a, .file = ".boink/app/Post.boink", .src = "<main>\n<p>1 < 2</p>\n", .up = .{ .map = &map, .file = "app/Post.md", .src = md, .plugin = "quote" } };
+    try std.testing.expectEqual(error.Reported, d.report(12, "BARE <", "write `&lt;`", .{}));
+    try std.testing.expectEqualStrings(
+        "── ● BARE < ── app/Post.md:5:8\n\n5 | > <p>1 < 2</p>\n           ^\n\nwrite `&lt;`\n\nThe plugin `quote` made this text: it is at .boink/app/Post.boink:2:6 of its output.\n\n",
+        d.out.items,
+    );
+    try std.testing.expectEqual(@as(u32, 5), d.items.items[0].line);
+    try std.testing.expectEqual(@as(u32, 8), d.items.items[0].col);
+    // No place in the source: the plugin's output.
+    d.out.clearRetainingCapacity();
+    try d.warn(1, "HINT", "a hint", .{});
+    try std.testing.expect(std.mem.startsWith(u8, d.out.items, "── ○ HINT ── .boink/app/Post.boink:1:2\n\n1 | <main>\n"));
+    try std.testing.expect(std.mem.indexOf(u8, d.out.items, "The plugin `quote` wrote this text of its output for app/Post.md; it has no place in that file.") != null);
+}
+
+test "posOf is the inverse of lineCol" {
+    const src = "ab\n\tcd\nef";
+    for (0..src.len) |p| {
+        const lc = lineCol(src, p);
+        try std.testing.expectEqual(p, posOf(src, lc.line, lc.col));
+    }
+    try std.testing.expectEqual(@as(usize, 2), posOf(src, 1, 9));
+    try std.testing.expectEqual(src.len, posOf(src, 9, 1));
 }

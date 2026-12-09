@@ -205,28 +205,36 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
         try ctx.err.print(ctx.a, "boink: cannot read {s}: {s}\n", .{ path, @errorName(e) });
         return null;
     };
+    return compileText(ctx, src, path, std.fs.path.dirname(path) orelse ".", explain, null);
+}
+
+/// Compile the template `src`, named `path` (`Foo.boink`, the module name), whose sibling
+/// components are in `dir`. With `up` (PL1), `src` is a plugin's output: the map, the
+/// comments and every message (boink's and the post-compile checks') name the plugin's
+/// source through `up.map`.
+fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, explain: @FieldType(gen.Options, "explain"), up: ?diagm.Diag.Upstream) !?gen.Output {
     const base = std.fs.path.basename(path);
     const module = base[0 .. base.len - ".boink".len];
-    var d: diagm.Diag = .{ .gpa = ctx.a, .file = path, .src = src };
-    const sc = ctx.target orelse try schemam.forFile(ctx.a, ctx.io, path);
+    var d: diagm.Diag = .{ .gpa = ctx.a, .file = path, .src = src, .up = up };
+    const sc = ctx.target orelse try schemam.forFile(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ dir, base }));
     if (module.len == 0 or !std.ascii.isUpper(module[0])) {
-        try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name and must start with a capital letter\n", .{path});
+        try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name and must start with a capital letter\n", .{if (up) |u| u.file else path});
         return null;
     }
     for (module) |c| if (!std.ascii.isAlphanumeric(c)) {
-        try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name: letters and digits only\n", .{path});
+        try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name: letters and digits only\n", .{if (up) |u| u.file else path});
         return null;
     };
-    var sib: Siblings = .{ .ctx = ctx, .dir = std.fs.path.dirname(path) orelse "." };
+    var sib: Siblings = .{ .ctx = ctx, .dir = dir };
     const comps: scopem.Components = .{ .ctx = &sib, .read = Siblings.read };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
         },
         else => return e,
     };
-    try checkUses(ctx, sc, path, src, &d);
+    try checkUses(ctx, sc, dir, src, &d);
     if (d.out.items.len > 0) try ctx.err.appendSlice(ctx.a, d.out.items);
     if (d.errors > 0) return null;
     return r;
@@ -236,14 +244,13 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
 /// against its `Props` and `Binds` (scope.zig `checkUses`): a missing prop is an error (the build
 /// stops, roc would report it at the generated code), an unknown one a warning. Then the
 /// focus calls' literal ids (scope.zig `checkFocus`), which read the components too.
-fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, path: []const u8, src: []const u8, d: *diagm.Diag) !void {
+fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, dir: []const u8, src: []const u8, d: *diagm.Diag) !void {
     var dd: diagm.Diag = .{ .gpa = ctx.a, .file = "", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = ctx.a, .diag = &dd, .schema = sc };
     const file = ps.parseFile() catch |e| switch (e) {
         error.Reported => return,
         else => return e,
     };
-    const dir = std.fs.path.dirname(path) orelse ".";
     var comps: std.ArrayList(scopem.Component) = .empty;
     for (try scopem.componentsUsed(ctx.a, src, file.nodes)) |u| {
         for (comps.items) |c| {
@@ -1170,6 +1177,50 @@ test "deepen: header paths and file imports get ../../, URLs and other strings s
     const got = try deepen(a, src);
     defer a.free(got);
     try std.testing.expectEqualStrings(want, got);
+}
+
+test "compileText with an upstream map (PL1 P3): boink's errors and the post-compile checks at the plugin's source" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ctx: Ctx = .{ .a = a, .io = std.testing.io, .env = undefined, .target = &schemam.html };
+    // The plugin's output, line k is line k + 20 of Post.md, two columns to the right.
+    const out =
+        \\<script lang="roc">
+        \\Model : { n : I64 }
+        \\</script>
+        \\<main>
+        \\<a href="/a">x <a href="/b">y</a></a>
+        \\<div role="buton">z</div>
+        \\<button onclick={|_| ctx.focus!("#nope")}>f</button>
+        \\</main>
+    ;
+    var maptext: std.ArrayList(u8) = .empty;
+    try maptext.appendSlice(a, "# source Post.md\n");
+    var md: std.ArrayList(u8) = .empty;
+    for (0..20) |_| try md.appendSlice(a, "-\n");
+    var line: u32 = 1;
+    var it = std.mem.splitScalar(u8, out, '\n');
+    while (it.next()) |l| : (line += 1) {
+        try maptext.print(a, "{d} 1 {d} 3 {d}\n", .{ line, line + 20, l.len });
+        try md.print(a, "> {s}\n", .{l});
+    }
+    const map = (try srcmap.parse(a, maptext.items)).?;
+    const r = try compileText(&ctx, out, ".boink/app/Post.boink", ".", .none, .{ .map = &map, .file = "app/Post.md", .src = md.items, .plugin = "quote" });
+    // KT4's unknown id is an error: no output.
+    try std.testing.expect(r == null);
+    const e = ctx.err.items;
+    const want = [_][]const u8{
+        "── ○ NESTED ELEMENT ── app/Post.md:25:19\n\n25 | > <a href=\"/a\">x <a href=\"/b\">y</a></a>\n",
+        "── ○ UNKNOWN ROLE ── app/Post.md:26:",
+        "── ● UNKNOWN ID ── app/Post.md:27:",
+        "The plugin `quote` made this text: it is at .boink/app/Post.boink:5:17 of its output.",
+    };
+    for (want) |w| if (std.mem.indexOf(u8, e, w) == null) {
+        std.debug.print("missing: {s}\nin:\n{s}\n", .{ w, e });
+        return error.TestUnexpectedResult;
+    };
+    try std.testing.expect(std.mem.indexOf(u8, e, "── ○ NESTED ELEMENT ── .boink") == null);
 }
 
 test "wroteFor: the comment that names the map's source" {
