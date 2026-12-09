@@ -52,6 +52,9 @@ const Ctx = struct {
     err: std.ArrayList(u8) = .empty,
     /// `--target=<name>`; null: the platform line of the app (schema.zig `forFile`, `forApp`).
     target: ?*const schemam.Schema = null,
+    /// The plugins of the app, in the order of its list (PL1, plugin.zig). A later step reads
+    /// them from `Build.roc`; until then the list is empty and no file is claimed.
+    plugins: []const pluginm.Transformer = &.{},
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -510,7 +513,8 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }
 
     const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
-    if (boinks.items.len == 0 and !dev_keep) {
+    const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
+    if (boinks.items.len == 0 and claimed.len == 0 and !dev_keep) {
         // No templates: plain roc, with the terminal.
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
@@ -523,7 +527,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         ctx.target = schemam.forApp(app_src);
     } else |_| {};
     var kp: ?KeepPlan = if (dev_keep) try keepPlan(ctx, app, app_dir, pass.items) else null;
-    var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, if (kp) |*p| p else null) orelse return 1;
+    var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, claimed, if (kp) |*p| p else null) orelse return 1;
     flushErr(ctx);
     pass.items[app_at.?] = try std.fs.path.join(ctx.a, &.{ st.dir, std.fs.path.basename(app) });
 
@@ -651,7 +655,85 @@ fn rocCode(ctx: *Ctx, term: std.process.Child.Term) !u8 {
     return @intCast(@min(128 + sig, 255));
 }
 
-fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, kp: ?*KeepPlan) !?Stage {
+/// A file of the app directory that a plugin claims (PL1), and the plugin.
+const Claimed = struct { path: []const u8, plugin: *const pluginm.Transformer };
+
+/// The files of the app directory (not its subdirectories) that a plugin claims, sorted;
+/// null after a message: two plugins of one name or one extension (plugin.zig `Table.add`).
+fn claimedFiles(ctx: *Ctx, dir_path: []const u8) !?[]const Claimed {
+    if (ctx.plugins.len == 0) return &.{};
+    var table: pluginm.Table = .{};
+    for (ctx.plugins) |*t| if (try table.add(ctx.a, t.entry)) |msg| {
+        try ctx.err.print(ctx.a, "boink: {s}\n", .{msg});
+        return null;
+    };
+    var out: std.ArrayList(Claimed) = .empty;
+    var dir = Io.Dir.cwd().openDir(ctx.io, dir_path, .{ .iterate = true }) catch {
+        try ctx.err.print(ctx.a, "boink: cannot open {s}\n", .{dir_path});
+        return null;
+    };
+    defer dir.close(ctx.io);
+    var it = dir.iterate();
+    while (try it.next(ctx.io)) |e| {
+        if (!(e.kind == .file or e.kind == .sym_link)) continue;
+        const owner = table.claimant(e.name) orelse continue;
+        const t = for (ctx.plugins) |*t| {
+            if (std.mem.eql(u8, t.entry.name, owner.name)) break t;
+        } else unreachable;
+        const path = if (std.mem.eql(u8, dir_path, ".")) try ctx.a.dupe(u8, e.name) else try std.fs.path.join(ctx.a, &.{ dir_path, e.name });
+        try out.append(ctx.a, .{ .path = path, .plugin = t });
+    }
+    std.mem.sort(Claimed, out.items, {}, struct {
+        fn less(_: void, x: Claimed, y: Claimed) bool {
+            return std.mem.lessThan(u8, x.path, y.path);
+        }
+    }.less);
+    return out.items;
+}
+
+/// A claimed file through its plugin (PL1): the plugin's `.boink` text, written to the copy
+/// as `dir/Post.boink`, compiled with the plugin's map as the upstream map. Null after a
+/// message: the plugin failed, gave diagnostics (told at the file), or its output does not
+/// compile (told at the file through the map).
+fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed) !?gen.Output {
+    const a = ctx.a;
+    const name = c.plugin.entry.name;
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, c.path, a, .limited(16 << 20)) catch |e| {
+        try ctx.err.print(a, "boink: cannot read {s}: {s}\n", .{ c.path, @errorName(e) });
+        return null;
+    };
+    const base = std.fs.path.basename(c.path);
+    const res = c.plugin.transform(c.plugin.ctx, a, .{ .file = base, .text = src }) catch |e| {
+        try ctx.err.print(a, "boink: the plugin `{s}` failed on {s}: {s}\n", .{ name, c.path, @errorName(e) });
+        return null;
+    };
+    if (!res.ok) {
+        // The plugin's own messages, at the file, in the form of boink's.
+        var d: diagm.Diag = .{ .gpa = a, .file = c.path, .src = src };
+        for (res.diags) |x| switch (d.report(diagm.posOf(src, x.line, x.col), x.title, "{s}\n\nThe plugin `{s}` reports this.", .{ x.text, name })) {
+            error.Reported => {},
+            else => |e| return e,
+        };
+        if (res.diags.len == 0) try ctx.err.print(a, "boink: the plugin `{s}` failed on {s} and gave no message\n", .{ name, c.path });
+        try ctx.err.appendSlice(a, d.out.items);
+        return null;
+    }
+    if (!std.mem.eql(u8, res.kind, "boink")) {
+        try ctx.err.print(a, "boink: the plugin `{s}` gave `{s}` output for {s}; a plugin gives `boink` output only\n", .{ name, res.kind, c.path });
+        return null;
+    }
+    var map = try srcmap.parse(a, res.runs) orelse {
+        try ctx.err.print(a, "boink: the plugin `{s}` gave a map for {s} that is not a map: each line is a run (`out_line out_col src_line src_col len`), an anchor (`a out_line out_col src_line src_col`) or a `#` comment\n", .{ name, c.path });
+        return null;
+    };
+    // The map names the file the plugin read.
+    map.source = base;
+    const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, std.fs.path.stem(c.path) });
+    try writeIfChanged(ctx, out_path, res.text);
+    return compileText(ctx, res.text, out_path, app_dir, .none, .{ .map = &map, .file = c.path, .src = src, .plugin = name });
+}
+
+fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, claimed: []const Claimed, kp: ?*KeepPlan) !?Stage {
     const io = ctx.io;
     const cwd = Io.Dir.cwd();
     const top = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink" });
@@ -688,6 +770,32 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
         try keep.put(ctx.a, roc_name, {});
         try keep.put(ctx.a, map_name, {});
         try st.boink.put(ctx.a, roc_name, f);
+    }
+    // Files that a plugin claims (PL1): the plugin's `.boink` output stays in the copy, for
+    // reading and for `boink emit`.
+    for (claimed) |c| {
+        const mod = std.fs.path.stem(c.path);
+        const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
+        const clash = for (boinks) |f| {
+            if (std.mem.eql(u8, std.fs.path.stem(f), mod)) break f;
+        } else st.boink.get(roc_name);
+        if (clash) |other| {
+            try ctx.err.print(ctx.a, "boink: {s} and {s} both make the module `{s}`: rename one of them\n", .{ other, c.path, mod });
+            failed = true;
+            continue;
+        }
+        try st.boink.put(ctx.a, roc_name, c.path);
+        const r = try transformClaimed(ctx, dir, app_dir, c) orelse {
+            failed = true;
+            continue;
+        };
+        const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
+        types +%= hashTypes(r.roc);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
+        try keep.put(ctx.a, roc_name, {});
+        try keep.put(ctx.a, map_name, {});
+        try keep.put(ctx.a, try std.fmt.allocPrint(ctx.a, "{s}.boink", .{mod}), {});
     }
     if (failed) return null;
     var src_dir = try cwd.openDir(io, app_dir, .{ .iterate = true });
@@ -1222,6 +1330,114 @@ test "compileText with an upstream map (PL1 P3): boink's errors and the post-com
         return error.TestUnexpectedResult;
     };
     try std.testing.expect(std.mem.indexOf(u8, e, "── ○ NESTED ELEMENT ── .boink") == null);
+}
+
+fn expectIn(hay: []const u8, needle: []const u8) !void {
+    if (std.mem.indexOf(u8, hay, needle) != null) return;
+    std.debug.print("missing: {s}\nin:\n{s}\n", .{ needle, hay });
+    return error.TestUnexpectedResult;
+}
+
+/// The plugin of the P5 tests: `.q` files are templates with `> ` before each line.
+const QuotePlugin = struct {
+    fn transform(_: *anyopaque, a: std.mem.Allocator, in: pluginm.Input) anyerror!pluginm.Transformed {
+        var text: std.ArrayList(u8) = .empty;
+        var runs: std.ArrayList(u8) = .empty;
+        try runs.appendSlice(a, "# source ignored.q\n");
+        var line: u32 = 1;
+        var it = std.mem.splitScalar(u8, in.text, '\n');
+        while (it.next()) |l| : (line += 1) {
+            if (line > 1) try text.append(a, '\n');
+            if (l.len == 0) continue;
+            if (std.mem.startsWith(u8, l, "FAIL")) return .{ .ok = false, .diags = try a.dupe(pluginm.Diag, &.{.{ .line = line, .col = 3, .title = "QUOTE", .text = "a line that fails" }}) };
+            if (!std.mem.startsWith(u8, l, "> ")) {
+                // A line with no prefix: the plugin writes `<!-- -->` for it, anchored at its start.
+                try runs.print(a, "a {d} 1 {d} 1\n", .{ line, line });
+                try text.appendSlice(a, "<!-- -->");
+                continue;
+            }
+            try runs.print(a, "{d} 1 {d} 3 {d}\n", .{ line, line, l.len - 2 });
+            try text.appendSlice(a, l[2..]);
+        }
+        return .{ .ok = true, .text = text.items, .runs = runs.items };
+    }
+    var dummy: u8 = 0;
+    const plugin: pluginm.Transformer = .{ .entry = .{ .name = "quote", .claims = &.{".q"} }, .ctx = &dummy, .transform = transform };
+};
+
+test "stage with a plugin (PL1 P5): the claimed file through the plugin, the map at the file, errors at the file" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "app [main] { pf: platform \"p/main.roc\" }\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Post.q", .data = "> <script lang=\"roc\">\n> Model : { n : I64 }\n> </script>\nplain\n> <main>{n + 1}</main>\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "notes.txt", .data = "not claimed\n" });
+    var ctx: Ctx = .{ .a = a, .io = io, .env = undefined, .target = &schemam.html, .plugins = &.{QuotePlugin.plugin} };
+    const claimed = (try claimedFiles(&ctx, app_dir)).?;
+    try std.testing.expectEqual(@as(usize, 1), claimed.len);
+    // Each stage call of the test has its own app name: the lock of a stage stays with the
+    // process (`stage`), so a second call of one name would wait for the first.
+    var st = (try stage(&ctx, app_dir, "app", &.{}, claimed, null)).?;
+    const rd = struct {
+        fn f(d: Io.Dir, p: []const u8, al: std.mem.Allocator) ![]u8 {
+            return d.readFileAlloc(std.testing.io, p, al, .limited(1 << 20));
+        }
+    }.f;
+    // The plugin's output in the copy, and the module and map from it.
+    try std.testing.expectEqualStrings("<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<!-- -->\n<main>{n + 1}</main>\n", try rd(tmp.dir, ".boink/app/Post.boink", a));
+    const roc = try rd(tmp.dir, ".boink/app/Post.roc", a);
+    try std.testing.expect(std.mem.indexOf(u8, roc, "Do not edit: edit Post.q.") != null);
+    const map = (try srcmap.parse(a, try rd(tmp.dir, ".boink/app/Post.roc.map", a))).?;
+    try std.testing.expectEqualStrings("Post.q", map.source.?);
+    // `n + 1` is Post.boink 5:8, Post.q 5:10.
+    var hole: ?srcmap.Run = null;
+    for (map.runs) |r| if (r.src_line == 5 and r.src_col == 10) {
+        hole = r;
+    };
+    try std.testing.expect(hole != null);
+    // A report of roc at the hole in the copy is told at Post.q.
+    const report = try std.fmt.allocPrint(a, "── ✗ type mismatch ──────── {s}/Post.roc:{d}:{d}\n\nx\n", .{ st.dir, hole.?.out_line, hole.?.out_col });
+    const told = try translate(&ctx, &st, report);
+    const want = try std.fmt.allocPrint(a, "{s}/Post.q:5:10", .{app_dir});
+    if (std.mem.indexOf(u8, told, want) == null) {
+        std.debug.print("want {s} in:\n{s}\n", .{ want, told });
+        return error.TestUnexpectedResult;
+    }
+    try std.testing.expect(std.mem.indexOf(u8, told, "<main>{n + 1}</main>") != null);
+    try std.testing.expectEqual(@as(usize, 0), ctx.err.items.len);
+
+    // An error of boink in the output: at the file. A plugin's diagnostics: at the file.
+    try tmp.dir.writeFile(io, .{ .sub_path = "Post.q", .data = "> <script lang=\"roc\">\n> Model : { n : I64 }\n> </script>\n> <main>{n + 1}</p>\n" });
+    try std.testing.expect(try stage(&ctx, app_dir, "app2", &.{}, claimed, null) == null);
+    try expectIn(ctx.err.items, try std.fmt.allocPrint(a, " ── {s}/Post.q:4:", .{app_dir}));
+    try expectIn(ctx.err.items, "The plugin `quote` made this text");
+    ctx.err.clearRetainingCapacity();
+    try tmp.dir.writeFile(io, .{ .sub_path = "Post.q", .data = "> <main>\nFAIL\n" });
+    try std.testing.expect(try stage(&ctx, app_dir, "app3", &.{}, claimed, null) == null);
+    try expectIn(ctx.err.items, try std.fmt.allocPrint(a, "── ● QUOTE ── {s}/Post.q:2:3", .{app_dir}));
+    try expectIn(ctx.err.items, "The plugin `quote` reports this.");
+    ctx.err.clearRetainingCapacity();
+    // A template and a claimed file of one module name.
+    try tmp.dir.writeFile(io, .{ .sub_path = "Post.q", .data = "> <main></main>\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Post.boink", .data = "<main></main>\n" });
+    const both = try std.fmt.allocPrint(a, "{s}/Post.boink", .{app_dir});
+    try std.testing.expect(try stage(&ctx, app_dir, "app4", &.{both}, claimed, null) == null);
+    try expectIn(ctx.err.items, "both make the module `Post`");
+}
+
+test "claimedFiles: two plugins that claim one extension stop the run" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var other = QuotePlugin.plugin;
+    other.entry.name = "quote2";
+    var ctx: Ctx = .{ .a = a, .io = std.testing.io, .env = undefined, .plugins = &.{ QuotePlugin.plugin, other } };
+    try std.testing.expect(try claimedFiles(&ctx, ".") == null);
+    try std.testing.expect(std.mem.indexOf(u8, ctx.err.items, "`quote` and `quote2` both claim `.q`") != null);
 }
 
 test "wroteFor: the comment that names the map's source" {

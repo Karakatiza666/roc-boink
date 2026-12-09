@@ -663,6 +663,18 @@ Output is deterministic and uses tabs. The code boink writes does not change und
 
 Lines and columns are 1-based. A column counts bytes; a tab is one column.
 
+A file that a plugin claims (`Post.md`, `zig/boink/src/plugin.zig`) goes through the plugin before boink compiles it. The plugin gives `.boink` text and a map v2 from that text to the file (the upstream map). boink writes the text to the staged copy as `.boink/<app>/Post.boink` and compiles it with the upstream map:
+
+| Output | Through the upstream map |
+|---|---|
+| `Post.roc.map` | Header `# source Post.md`. Each run is split where the upstream runs break (`srcmap.zig` `through`); a piece that the plugin wrote maps from its anchor; a piece with neither is dropped |
+| `# file:line:col what` comments, the script headers, the `Do not edit` line | Name `Post.md` and its lines. A place that the upstream map does not cover stays at `Post.boink` |
+| boink's messages and the post-compile checks (component uses, KT4 ids, content, ARIA) | At `Post.md:line:col` with the line of `Post.md`, then one line: ``The plugin `md` made this text: it is at .boink/app/Post.boink:line:col of its output.`` Text with no place in `Post.md`: at `Post.boink`, with a line that says the plugin wrote it |
+| The plugin's own diagnostics | At `Post.md:line:col`, in the same form, with ``The plugin `md` reports this.`` |
+| roc's report (P9) | No change: the map of `Post.roc` names `Post.md`, so `translate` shows the line of `Post.md` |
+
+A plugin claims files by extension; one plugin owns an extension, and no plugin claims `.boink`, `.roc` or `.map`. A claimed file and a `.boink` file of the same module name stop the build.
+
 `boink check|build|test|run app.roc` (section 6) runs roc on the staged copy of the app and rewrites its report, header by header (`── ✗ title ──── path:line:col`, the dashes adjusted so the line keeps its width):
 
 | Location in the report | Becomes |
@@ -839,7 +851,7 @@ A far jump (a scroll of many rows) mounts every row of the new window: in the we
 |---|---|
 | Source | `zig/boink/` (`lex.zig` P4, `parse.zig` P1 to P3, `gen.zig` P5 to P8, `main.zig` the commands and P9), a native tool built by `zig build boink` into `zig-out/bin/boink`. `zig/boink/build.zig` builds it alone (`zig build`, `zig build test`) |
 | When it runs | boink builds the app: `boink build [--roc=<roc>] [roc build options] app.roc` compiles the templates of the app directory, runs `roc build` and maps the report back (5.9), in one command; `check`, `test` and `run` likewise. `scripts/roc-build-app.sh` builds an app whose directory (not `examples/` itself) has `.boink` files this way, with the same options as for roc. `zig build` makes every app step depend on `boink` and passes its path in `BOINK` |
-| Staged copy | `<app dir>/.boink/<app>/`: the generated `Foo.roc` and `Foo.roc.map` of each `Foo.boink`, and a copy of each other `.roc` file of the app directory (not subdirectories) in which each relative path of the app header and of `import "file"` gets `../../` (the copy is two directories deeper; lines stay). roc runs on the copy from the user's working directory, so `--output`, `--replace-dep` and the default output name mean what they mean for roc. `.boink/.gitignore` ignores the directory, so no `.gitignore` of the user changes. A lock file (`.boink/<app>.lock`) lets one boink at a time use a copy; files are written only when their bytes change, and files of deleted templates or modules are removed. The copy stays after the run, for reading the generated code |
+| Staged copy | `<app dir>/.boink/<app>/`: the generated `Foo.roc` and `Foo.roc.map` of each `Foo.boink` (and of each file that a plugin claims, with the plugin's output `Post.boink`, 5.9), and a copy of each other `.roc` file of the app directory (not subdirectories) in which each relative path of the app header and of `import "file"` gets `../../` (the copy is two directories deeper; lines stay). roc runs on the copy from the user's working directory, so `--output`, `--replace-dep` and the default output name mean what they mean for roc. `.boink/.gitignore` ignores the directory, so no `.gitignore` of the user changes. A lock file (`.boink/<app>.lock`) lets one boink at a time use a copy; files are written only when their bytes change, and files of deleted templates or modules are removed. The copy stays after the run, for reading the generated code |
 | Command options | `--roc=<path>` (else `$ROC`, else `roc`); every other word goes to roc, the app file replaced by its copy. `run` runs `roc check` first (mapped), then `roc run` with the terminal (the app's words after the file). An app directory without `.boink` files: plain roc with the terminal |
 | In place | `boink gen [--check] <dir or .boink>...` writes `Foo.roc` and `Foo.roc.map` next to `Foo.boink` (for an editor or a reader), in a marked block of that directory's `.gitignore` (Q3); it writes only when the output differs; `--check` fails on a stale file and writes nothing. The header's source hash tells a reader which `.boink` made the file. `boink emit <file.boink>` prints the module |
 | As a Talon script | The same two steps, `boink gen .` then `roc build app.roc`, fit a `tln run` script, but roc's errors then point into the generated files (a step has no pipe to map them). `boink build app.roc` is the one step that does both and maps; its `roc` is found on `PATH` (the Talon proxy after `tln setup`) or given with `--roc` |
