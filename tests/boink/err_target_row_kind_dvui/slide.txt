@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Slide.boink:8:13
+
+8 | 		<label in:row_slide out:row_gap>{n}</label>
+    		          ^
+
+`in:row_slide`: the dvui target refuses `row_slide`: `row_slide` is a macOS table row animation (NSTableView); the dvui target has no table rows that animate. Use `fade`, `slide` or `fly`, and `animate:flip` for the moves.
+

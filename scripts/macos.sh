@@ -97,6 +97,9 @@
 #   scripts/macos.sh fade-in-mutant APP  the mutant of the row fade (MA1): the host whose row inserts never animate
 #                                      (`[]` in place of `.effectFade`) must fail specs/fade-rows.scm at its
 #                                      first `expect-appkit insertAnimated`
+#   scripts/macos.sh reduce-motion-mutant APP  the mutant of the Reduce Motion substitution (MAA2): the host
+#                                      whose row slides stay slides under Reduce Motion must fail
+#                                      specs/row-effects.scm at its first expect-appkit insertFade 4 4
 #   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
 #                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out, then
 #                                      tests/macos/tabs-NAME.steps (`tabprobe`, test/TabProbe.swift) in two
@@ -802,6 +805,22 @@ fade_in_mutant() { # app
 	return 1
 }
 
+# The mutant of the Reduce Motion substitution (MAA2): the test host whose row kinds keep their
+# slide or gap under Reduce Motion (Anim.swift less its `(reduce-motion-mutant)` line): the
+# row-effects spec must fail where the reduced Add counts four fades.
+reduce_motion_mutant() { # app
+	local app=$1 exe=$ROOT/$OUT/$1.no-reduce-motion
+	mutant_exe "$app" Anim.swift '(reduce-motion-mutant)' 1 "$exe" || return 1
+	BOINK_EXE=$exe SPEC_TAG=.mutant spec "$app" row-effects > "$OUT/$app.reduce-motion-mutant.log" 2>&1 || true
+	if grep -Eq '^fail [0-9]+ expect-appkit insertFade 4 4' "$OUT/$app.row-effects.mutant.verdict" 2> /dev/null; then
+		echo "macos: reduce-motion-mutant $app: killed ($(grep -m1 '^fail ' "$OUT/$app.row-effects.mutant.verdict"))"
+		return 0
+	fi
+	sed 's/^/  /' "$OUT/$app.reduce-motion-mutant.log" | tail -30
+	echo "macos: FAIL reduce-motion-mutant $app: the row-effects spec did not fail at expect-appkit insertFade 4 4"
+	return 1
+}
+
 keyboard_back() { # value
 	local now
 	if [ -n "$1" ]; then defaults write -g AppleKeyboardUIMode -int "$1"; else defaults delete -g AppleKeyboardUIMode; fi
@@ -863,11 +882,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -1005,6 +1024,7 @@ tab) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab APP" >&2; exit 2; }; ta
 tab-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh tab-mutant APP" >&2; exit 2; }; tab_mutant "$2" ;;
 pin-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh pin-mutant APP" >&2; exit 2; }; pin_mutant "$2" ;;
 fade-in-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh fade-in-mutant APP" >&2; exit 2; }; fade_in_mutant "$2" ;;
+reduce-motion-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh reduce-motion-mutant APP" >&2; exit 2; }; reduce_motion_mutant "$2" ;;
 keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
 window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;

@@ -35,7 +35,53 @@ pub const Spec = struct {
     frames: []Frame,
     always: bool,
     global: bool,
+    /// A table row kind (`row effect=fade|slide|gap [dir=...]`, MAA2): no frames, the table
+    /// animates the row. null: a layer play.
+    row: ?Row = null,
 };
+
+/// A table row kind: the effect and the direction of a slide (`null`: Down for an insert, Up
+/// for a removal).
+pub const Row = struct { effect: RowEffect, dir: ?RowEffect = null };
+
+/// The NSTableView row animations (Lists.swift `RowEffect`).
+pub const RowEffect = enum { fade, slide_up, slide_down, slide_left, slide_right, gap };
+
+/// `row effect=E [dir=D] [always] [global]`.
+fn parseRow(text: []const u8) Parsed {
+    var it = std.mem.tokenizeScalar(u8, text, ' ');
+    _ = it.next();
+    var spec = Spec{ .duration_ms = 0, .delay_ms = 0, .bezier = null, .frames = &.{}, .always = false, .global = false };
+    var row: ?Row = null;
+    var dir: ?RowEffect = null;
+    var slide = false;
+    while (it.next()) |tok| {
+        if (std.mem.eql(u8, tok, "always")) {
+            spec.always = true;
+        } else if (std.mem.eql(u8, tok, "global")) {
+            spec.global = true;
+        } else if (std.mem.startsWith(u8, tok, "effect=")) {
+            const v = tok["effect=".len..];
+            if (std.mem.eql(u8, v, "fade")) row = .{ .effect = .fade } else if (std.mem.eql(u8, v, "gap")) row = .{ .effect = .gap } else if (std.mem.eql(u8, v, "slide")) {
+                row = .{ .effect = .slide_down };
+                slide = true;
+            } else return .{ .bad = "an unknown row effect (fade, slide, gap)" };
+        } else if (std.mem.startsWith(u8, tok, "dir=")) {
+            const v = tok["dir=".len..];
+            dir = if (std.mem.eql(u8, v, "up")) .slide_up else if (std.mem.eql(u8, v, "down")) .slide_down else if (std.mem.eql(u8, v, "left")) .slide_left else if (std.mem.eql(u8, v, "right")) .slide_right else return .{ .bad = "an unknown row direction (up, down, left, right)" };
+        }
+    }
+    var r = row orelse return .{ .bad = "a row spec without effect=" };
+    if (slide) r.dir = dir;
+    spec.row = r;
+    return .{ .ok = spec };
+}
+
+/// The effect a row kind gives a row that comes (`insert`) or goes.
+pub fn rowEffect(r: Row, insert: bool) RowEffect {
+    if (r.effect != .slide_down) return r.effect;
+    return r.dir orelse (if (insert) .slide_down else .slide_up);
+}
 
 pub const Parsed = union(enum) { ok: Spec, bad: []const u8 };
 
@@ -128,6 +174,7 @@ fn fail(why: *[]const u8, msg: []const u8) error{Bad} {
 pub fn parse(text: []const u8, gpa: Allocator) Allocator.Error!Parsed {
     var it = std.mem.tokenizeScalar(u8, text, ' ');
     const kind = it.next() orelse return .{ .bad = "an empty spec" };
+    if (std.mem.eql(u8, kind, "row")) return parseRow(text);
     if (!std.mem.eql(u8, kind, "keyframes")) return .{ .bad = "only keyframes specs play on macOS (macos.MacAnim)" };
     var spec = Spec{ .duration_ms = 400, .delay_ms = 0, .bezier = null, .frames = &.{}, .always = false, .global = false };
     var frames: ?[]Frame = null;
@@ -285,6 +332,12 @@ test "parse: the MacAnim wire, the transform functions, what does not play" {
     try tt.expect((try parse("keyframes easing=bounce frames=0%25{}", tt.allocator)) == .bad);
     try tt.expect((try parse("keyframes frames=0%25{blur:1}", tt.allocator)) == .bad);
     try tt.expect((try parse("keyframes duration=200", tt.allocator)) == .bad);
+    // The table row kinds (MAA2): the slide's direction by side when not given.
+    const slide = (try parse("row effect=slide always global", tt.allocator)).ok;
+    try tt.expect(slide.always and slide.global and rowEffect(slide.row.?, true) == .slide_down and rowEffect(slide.row.?, false) == .slide_up);
+    try tt.expect(rowEffect((try parse("row effect=slide dir=left", tt.allocator)).ok.row.?, false) == .slide_left);
+    try tt.expect(rowEffect((try parse("row effect=gap", tt.allocator)).ok.row.?, true) == .gap);
+    try tt.expect((try parse("row effect=wobble", tt.allocator)) == .bad);
 }
 
 test "values: a linear fade in and out, a FLIP shift, a Bezier" {

@@ -1,0 +1,12 @@
+<script lang="roc">
+# MAA2: out:row_gap is refused: .effectGap opens a gap for a row that comes.
+Model : { items : List(U64) }
+</script>
+
+<vstack>
+	<list>
+		{#each items as n (n)}
+			<row in:row_gap out:row_gap><text>{n}</text></row>
+		{/each}
+	</list>
+</vstack>

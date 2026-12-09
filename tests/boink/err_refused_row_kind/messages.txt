@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Bad.boink:10:10
+
+10 | 		<li in:row_fade>{t.id}</li>
+     		       ^
+
+`in:row_fade`: the html target refuses `row_fade`: `row_fade` is a macOS table row animation (NSTableView); the web and Blitz targets have no table rows that animate. Use `fade`, `slide` or `fly`, and `animate:flip` for the moves.
+

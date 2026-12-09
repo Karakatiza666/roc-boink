@@ -1,0 +1,7 @@
+── ● ROW KIND ── Fly.boink:9:9
+
+9 | 			<row in:fly|global><text>{n}</text></row>
+    			     ^
+
+`in:fly|global` on the row of a table element: the table animates its rows (NSTableView), not their layers. Use `in:row_slide`.
+

@@ -73,8 +73,12 @@ const handler_words = [_][]const u8{ "shape", "full", "prevent", "stop" };
 /// a directive: the schema must know it (a directive or a pass prefix). Then its place
 /// (D5): a `static` directive with `place = each_item_root` only on the root element of a
 /// keyed `{#each}` item. `items`: the nodes are the body of a keyed each.
-fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, items: bool, diag: *Diag) E!void {
-    const root = if (items) itemRoot(src, nodes) else null;
+/// `ctx`: `items`, the nodes are the body of a keyed each; `row`, the body of an each in a table
+/// element (its root element is a table row); `table`, the nodes are the children of a table element.
+const ModCtx = struct { items: bool = false, row: bool = false, table: bool = false };
+
+fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, ctx: ModCtx, diag: *Diag) E!void {
+    const root = if (ctx.items or ctx.row) itemRoot(src, nodes) else null;
     for (nodes, 0..) |n, k| switch (n) {
         .element => |el| {
             try checkEvents(sc, a, src, &el, diag);
@@ -88,8 +92,9 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
                     return diag.report(at.name.start, "UNKNOWN DIRECTIVE", "`{s}`: there is no directive `{s}:`. The directives are {s}.{s}", .{ at.name.text(src), at.prefix, try schemam.listText(a, names.items, "", ":"), try noEngineHint(sc, a, at.prefix) });
                 }
                 if (kindOf(sc, at) == .hole) try checkHoleName(sc.directive(at.prefix).?, src, at, diag);
-                if (kindOf(sc, at) == .static and sc.directive(at.prefix).?.place == .each_item_root and root != k)
+                if (kindOf(sc, at) == .static and sc.directive(at.prefix).?.place == .each_item_root and (root != k or !ctx.items))
                     return diag.report(at.name.start, "PLACE", "`{s}` goes only on the root element of a keyed `{{#each}}` item: the one element of the item's body, in an each with a key (`{{#each xs as x (x.id)}}`).", .{at.name.text(src)});
+                if (kindOf(sc, at) == .static) try checkRowKind(sc, src, sc.directive(at.prefix).?, at, ctx.row and root == k, diag);
             }
             if (sc.isTable(el.tag.text(src))) for (el.kids) |kid| switch (kid) {
                 .each => |x| {
@@ -98,23 +103,23 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
                 },
                 else => {},
             };
-            try checkMods(sc, a, src, el.kids, false, diag);
+            try checkMods(sc, a, src, el.kids, .{ .table = sc.isTable(el.tag.text(src)) }, diag);
         },
         .if_ => |x| {
-            for (x.arms) |arm| try checkMods(sc, a, src, arm.body, false, diag);
-            if (x.else_) |e| try checkMods(sc, a, src, e, false, diag);
+            for (x.arms) |arm| try checkMods(sc, a, src, arm.body, .{}, diag);
+            if (x.else_) |e| try checkMods(sc, a, src, e, .{}, diag);
         },
         .each => |x| {
-            try checkMods(sc, a, src, x.body, x.key != null, diag);
-            if (x.else_) |e| try checkMods(sc, a, src, e, false, diag);
+            try checkMods(sc, a, src, x.body, .{ .items = x.key != null, .row = ctx.table }, diag);
+            if (x.else_) |e| try checkMods(sc, a, src, e, .{}, diag);
         },
-        .key => |x| try checkMods(sc, a, src, x.body, false, diag),
-        .match_ => |x| for (x.cases) |cs| try checkMods(sc, a, src, cs.body, false, diag),
-        .snippet => |x| try checkMods(sc, a, src, x.body, false, diag),
+        .key => |x| try checkMods(sc, a, src, x.body, .{}, diag),
+        .match_ => |x| for (x.cases) |cs| try checkMods(sc, a, src, cs.body, .{}, diag),
+        .snippet => |x| try checkMods(sc, a, src, x.body, .{}, diag),
         .await_ => |x| {
-            try checkMods(sc, a, src, x.pending, false, diag);
-            if (x.then_) |pt| try checkMods(sc, a, src, pt.body, false, diag);
-            if (x.catch_) |pt| try checkMods(sc, a, src, pt.body, false, diag);
+            try checkMods(sc, a, src, x.pending, .{}, diag);
+            if (x.then_) |pt| try checkMods(sc, a, src, pt.body, .{}, diag);
+            if (x.catch_) |pt| try checkMods(sc, a, src, pt.body, .{}, diag);
         },
         .text, .expr, .const_, .render => {},
     };
@@ -174,6 +179,17 @@ fn refusedAttrsIn(sc: *const Schema, src: []const u8, nodes: []const parse.Node,
         },
         .text, .expr, .const_, .render => {},
     };
+}
+
+/// The table row kinds (MAA2): a kind with `place = table_row` (`in:row_fade`) only on the row
+/// of a table element; a layer kind with a `row` (`in:fade`) not on it, with the row kind named.
+/// `on_row`: the element is the root element of an `{#each}` item in a table element.
+fn checkRowKind(sc: *const Schema, src: []const u8, d: *const schemam.Directive, at: parse.Attr, on_row: bool, diag: *Diag) E!void {
+    const x = sc.argOf(d, at.arg.text(src)) orelse return;
+    if (x.place == .table_row and !on_row)
+        return diag.report(at.name.start, "PLACE", "`{s}` goes only on the row of a table element (`<list>`): the root element of an `{{#each}}` item in it. The table animates its rows (NSTableView); on another element use a layer kind such as `fade`.", .{at.name.text(src)});
+    if (x.row.len > 0 and on_row)
+        return diag.report(at.name.start, "ROW KIND", "`{s}` on the row of a table element: the table animates its rows (NSTableView), not their layers. Use `{s}:{s}`.", .{ at.name.text(src), at.prefix, x.row });
 }
 
 /// JU1: on a schema with `script_urls = .refuse` (html), each plain attribute of an element
@@ -10352,7 +10368,7 @@ fn collectSnippets(a: Allocator, src: []const u8, nodes: []const parse.Node, out
 pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = diag, .schema = opts.schema };
     const file = try ps.parseFile();
-    try checkMods(opts.schema, a, src, file.nodes, false, diag);
+    try checkMods(opts.schema, a, src, file.nodes, .{}, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);
     try checkConstPlace(src, file.nodes, diag);
     try checkScriptUrls(opts.schema, a, src, file.nodes, diag);

@@ -1,0 +1,12 @@
+<script lang="roc">
+# MAA2: `row_fade` is a macOS table row kind: the web and Blitz targets refuse it with a message.
+Item : { id : Str }
+
+Model : { items : List(Item) }
+</script>
+
+<ul>
+	{#each items as t (t.id)}
+		<li in:row_fade>{t.id}</li>
+	{/each}
+</ul>

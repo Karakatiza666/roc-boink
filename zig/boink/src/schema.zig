@@ -104,6 +104,12 @@ pub const Arg = struct {
     fold: []const Fold = &.{},
     /// The modifiers that do not change this kind's spec (`always` on `css`).
     inert: []const []const u8 = &.{},
+    /// `table_row` (MAA2, macOS `row_fade`): the kind goes only on the row of a table element,
+    /// the root element of an `{#each}` item in it; elsewhere it is the boink error PLACE.
+    place: Place = .any,
+    /// On the row of a table element this layer kind is the boink error ROW KIND, which names
+    /// this table row kind instead (`fade` names `row_fade`). Empty: the kind plays on a row.
+    row: []const u8 = "",
 
     /// The fold template of `module`.
     pub fn foldFor(x: *const Arg, module: []const u8) ?[]const u8 {
@@ -123,7 +129,9 @@ pub const Refused = struct { prefix: []const u8 = "", arg: []const u8, doc: []co
 /// Where a `static` directive may stand. `any`: on any element (not on a component or a
 /// `<boink:*>` node). `each_item_root` (D5, `animate:`): only on the root element of a keyed
 /// `{#each}` item, the one element of the item's body; elsewhere it is a boink error.
-pub const Place = enum { any, each_item_root };
+/// `table_row` (an arg's place, MAA2): only on the root element of an `{#each}` item in a
+/// table element (`list`), keyed or not.
+pub const Place = enum { any, each_item_root, table_row };
 
 pub const Directive = struct {
     prefix: []const u8,

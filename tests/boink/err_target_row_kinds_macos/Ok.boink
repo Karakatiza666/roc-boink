@@ -1,0 +1,17 @@
+<script lang="roc">
+# MAA2: the row kinds on the rows of a list, with |global and |always, a list of each modifier.
+Model : { items : List(U64) }
+</script>
+
+<vstack>
+	<list>
+		{#each items as n (n)}
+			<row in:row_slide|always|global={{ dir: Left }} out:row_slide|global><text>{n}</text></row>
+		{/each}
+	</list>
+	<list>
+		{#each items as n (n)}
+			<row in:row_gap out:row_fade><text>{n}</text></row>
+		{/each}
+	</list>
+</vstack>

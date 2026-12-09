@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── GapOut.boink:9:24
+
+9 | 			<row in:row_gap out:row_gap><text>{n}</text></row>
+    			                    ^
+
+`out:row_gap`: the macos target refuses `row_gap`: `.effectGap` opens a gap where a row comes, so it is an insert only (`in:row_gap`). For the removal use `out:row_fade` or `out:row_slide`.
+

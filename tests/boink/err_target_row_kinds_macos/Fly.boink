@@ -1,0 +1,12 @@
+<script lang="roc">
+# MAA2: a fly on the row of a list names row_slide.
+Model : { items : List(U64) }
+</script>
+
+<vstack>
+	<list>
+		{#each items as n (n)}
+			<row in:fly|global><text>{n}</text></row>
+		{/each}
+	</list>
+</vstack>

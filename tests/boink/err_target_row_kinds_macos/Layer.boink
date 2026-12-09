@@ -1,0 +1,12 @@
+<script lang="roc">
+# MAA2: a layer kind on the row of a list is the error ROW KIND, which names row_fade.
+Model : { items : List(U64) }
+</script>
+
+<vstack>
+	<list>
+		{#each items as n (n)}
+			<row in:fade|global out:fade|global><text>{n}</text></row>
+		{/each}
+	</list>
+</vstack>

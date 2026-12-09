@@ -1,0 +1,10 @@
+<script lang="roc">
+# MAA2: `row_slide` is a macOS table row kind: the dvui target refuses it with a message.
+Model : { items : List(U64) }
+</script>
+
+<column>
+	{#each items as n (n)}
+		<label in:row_slide out:row_gap>{n}</label>
+	{/each}
+</column>

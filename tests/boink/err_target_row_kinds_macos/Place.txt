@@ -1,0 +1,7 @@
+── ● PLACE ── Place.boink:7:8
+
+7 | 	<text in:row_fade>hello</text>
+    	      ^
+
+`in:row_fade` goes only on the row of a table element (`<list>`): the root element of an `{#each}` item in it. The table animates its rows (NSTableView); on another element use a layer kind such as `fade`.
+

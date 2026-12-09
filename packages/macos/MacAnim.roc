@@ -127,6 +127,37 @@ MacAnim :: { spec : Str }.{
 	flip : Flip -> MacAnim
 	flip = |o| between({ duration: o.duration, delay: o.delay, easing: o.easing, closed: { mx: 1, my: 1 } })
 
+	## The direction of a `row_slide`: `Default` is `Down` for an insert (`in:`) and `Up` for a
+	## removal (`out:`).
+	RowDirection : [Default, Up, Down, Left, Right]
+
+	## The options of `row_slide`.
+	RowSlide := { dir : RowDirection ?? Default }
+
+	## A table row's own kinds (NSTableView row animations, `insertRows`/`removeRows(at:withAnimation:)`):
+	## only on the row of a `list` (`in:row_fade`, boink checks the place). AppKit fixes the
+	## duration and the curve, so they take none. Under Reduce Motion a slide or a gap is a fade,
+	## unless `always`. Wire: `row effect=fade|slide|gap [dir=up|down|left|right] [always] [global]`.
+	row_fade : {} -> MacAnim
+	row_fade = |_| { spec: "row effect=fade" }
+
+	## The row slides in or out (`.slideUp`, `.slideDown`, `.slideLeft`, `.slideRight`).
+	row_slide : RowSlide -> MacAnim
+	row_slide = |o| {
+		dir = match o.dir {
+			Default => ""
+			Up => " dir=up"
+			Down => " dir=down"
+			Left => " dir=left"
+			Right => " dir=right"
+		}
+		{ spec: "row effect=slide${dir}" }
+	}
+
+	## The table opens a gap where the row comes (`.effectGap`). An insert only (`in:`).
+	row_gap : {} -> MacAnim
+	row_gap = |_| { spec: "row effect=gap" }
+
 	## The spec also plays under reduced motion. Once; before `global`.
 	always : MacAnim -> MacAnim
 	always = |a| { spec: AnimSpec.always(a.spec) }
@@ -171,6 +202,12 @@ expect MacAnim.fly({ y: 20 }).text() == "keyframes duration=400 delay=0 easing=c
 expect MacAnim.slide({}).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:scale(1,0)}"
 expect MacAnim.scale({}).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{opacity:0;transform:scale(0,0)}"
 expect MacAnim.flip({}).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:shift(1,1)}"
+
+# The table row kinds: no timing; the direction only when given.
+expect MacAnim.row_fade({}).text() == "row effect=fade"
+expect MacAnim.row_slide({}).text() == "row effect=slide"
+expect [Up, Down, Left, Right].map(|d| MacAnim.row_slide({ dir: d }).text()) == ["row effect=slide dir=up", "row effect=slide dir=down", "row effect=slide dir=left", "row effect=slide dir=right"]
+expect MacAnim.row_gap({}).always().global().text() == "row effect=gap always global"
 
 # The options of each built-in.
 expect MacAnim.fade({ duration: 200, delay: 50, easing: InOutCubic }).text() == "keyframes duration=200 delay=50 easing=cubic-bezier(0.65,0,0.35,1) frames=0%25{opacity:0}"

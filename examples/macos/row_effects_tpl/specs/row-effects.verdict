@@ -1,0 +1,39 @@
+test "row-effects"
+ok 1 expect-visible text "3 rows"
+ok 2 click role button "Add"
+ok 3 expect-visible text "4 rows"
+ok 4 expect-appkit insertRows 5 5
+ok 5 expect-appkit insertAnimated 5 5
+ok 6 expect-appkit insertFade 1 1
+ok 7 expect-appkit insertSlideDown 1 1
+ok 8 expect-appkit insertSlideLeft 1 1
+ok 9 expect-appkit insertGap 1 1
+ok 10 expect-appkit insertSlideUp 1 1
+ok 11 expect-appkit removeAnimated 0 0
+ok 12 click role button "Drop"
+ok 13 expect-visible text "3 rows"
+ok 14 expect-appkit removeRows 5 5
+ok 15 expect-appkit removeAnimated 5 5
+ok 16 expect-appkit removeFade 2 2
+ok 17 expect-appkit removeSlideUp 1 1
+ok 18 expect-appkit removeSlideRight 1 1
+ok 19 expect-appkit removeSlideDown 1 1
+ok 20 expect-appkit insertAnimated 0 0
+ok 21 motion reduce
+ok 22 click role button "Add"
+ok 23 expect-visible text "4 rows"
+ok 24 expect-appkit insertAnimated 5 5
+ok 25 expect-appkit insertFade 4 4
+ok 26 expect-appkit insertSlideUp 1 1
+ok 27 expect-appkit insertSlideDown 0 0
+ok 28 expect-appkit insertSlideLeft 0 0
+ok 29 expect-appkit insertGap 0 0
+ok 30 click role button "Drop"
+ok 31 expect-visible text "3 rows"
+ok 32 expect-appkit removeAnimated 5 5
+ok 33 expect-appkit removeFade 4 4
+ok 34 expect-appkit removeSlideDown 1 1
+ok 35 expect-appkit removeSlideUp 0 0
+ok 36 expect-appkit removeSlideRight 0 0
+ok 37 expect-law
+passed 37 of 37

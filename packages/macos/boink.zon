@@ -171,11 +171,17 @@
     // there are no phase attributes and a layer has no blur here.
     .arg_sets = .{
         .{ .name = "anim", .args = .{
-            .{ .name = "fade", .doc = "MacAnim.fade: opacity from 0; options duration (400), delay (0), easing (Linear)" },
-            .{ .name = "fly", .doc = "MacAnim.fly: from the offset x, y (points, 0) and opacity (0); options duration (400), delay, easing (OutCubic)" },
-            .{ .name = "slide", .doc = "MacAnim.slide: the layer scaled from 0 on the axis (paint only); options axis (Y or X), duration (400), delay, easing (OutCubic)" },
-            .{ .name = "scale", .doc = "MacAnim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, easing (OutCubic)" },
-            .{ .name = "custom", .doc = "MacAnim.custom: your own frames; options frame (t, u -> a MacAnim.Frame, required), duration (400), delay, easing (Linear)" },
+            .{ .name = "fade", .row = "row_fade", .doc = "MacAnim.fade: opacity from 0; options duration (400), delay (0), easing (Linear)" },
+            .{ .name = "fly", .row = "row_slide", .doc = "MacAnim.fly: from the offset x, y (points, 0) and opacity (0); options duration (400), delay, easing (OutCubic)" },
+            .{ .name = "slide", .row = "row_slide", .doc = "MacAnim.slide: the layer scaled from 0 on the axis (paint only); options axis (Y or X), duration (400), delay, easing (OutCubic)" },
+            .{ .name = "scale", .row = "row_fade", .doc = "MacAnim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, easing (OutCubic)" },
+            .{ .name = "custom", .row = "row_fade", .doc = "MacAnim.custom: your own frames; options frame (t, u -> a MacAnim.Frame, required), duration (400), delay, easing (Linear)" },
+            // The table row kinds (MAA2): NSTableView row animations, only on the row of a `list`
+            // (boink's PLACE error elsewhere). AppKit fixes their duration and curve. Under Reduce
+            // Motion a slide or a gap is a fade, unless `|always`.
+            .{ .name = "row_fade", .place = .table_row, .doc = "MacAnim.row_fade: the table fades the row in or out (.effectFade); the row of a list only" },
+            .{ .name = "row_slide", .place = .table_row, .doc = "MacAnim.row_slide: the table slides the row in or out (.slideUp, .slideDown, .slideLeft, .slideRight); option dir (Up, Down, Left, Right; Down for in:, Up for out:); the row of a list only" },
+            .{ .name = "row_gap", .place = .table_row, .doc = "MacAnim.row_gap: the table opens a gap where the row comes (.effectGap); in: only, the row of a list only" },
         } },
         .{ .name = "animate", .args = .{
             .{ .name = "flip", .doc = "MacAnim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic)" },
@@ -184,6 +190,9 @@
     // The kinds of the web and Blitz that macOS refuses (MAA2b): a boink error that names the
     // AppKit alternative, not a `roc check` error on a missing `MacAnim` function.
     .refused = .{
+        // `.effectGap` opens a gap for a row that comes: a removal has no gap.
+        .{ .prefix = "out", .arg = "row_gap", .doc = "`.effectGap` opens a gap where a row comes, so it is an insert only (`in:row_gap`). For the removal use `out:row_fade` or `out:row_slide`." },
+        .{ .prefix = "transition", .arg = "row_gap", .doc = "`.effectGap` opens a gap where a row comes, so it is an insert only. Write `in:row_gap` and, for the removal, `out:row_fade` or `out:row_slide`." },
         .{ .arg = "crossfade", .doc = "macOS has no crossfade (a send and receive between two places). Give each of the two elements a layer play, `out:fade` on the one that goes and `in:fade` on the one that comes, or let a `<list>` animate its rows." },
         .{ .arg = "css", .doc = "macOS has no CSS phase attributes: a Core Animation layer plays the transition. Use `fade`, `fly`, `slide`, `scale` or `custom` (MacAnim frames of opacity and transform)." },
         .{ .arg = "blur", .doc = "the layer of an AppKit view has no blur filter here. Use `fade` or `scale` (opacity and transform)." },

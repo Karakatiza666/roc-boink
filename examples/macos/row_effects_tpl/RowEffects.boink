@@ -1,0 +1,51 @@
+<script lang="roc">
+import core.Ctx
+
+# The table row kinds (MAA2): each list animates its rows with NSTableView's own row animation.
+# `Add` puts a new row first in every list, `Drop` removes the first. A row kind takes no
+# duration or easing: AppKit fixes them. Under Reduce Motion a slide or a gap is a fade, unless
+# `|always`. `|global`: a row is a part of its item, so its intro and outro play when the item
+# mounts or goes.
+Model : { items : List(U64), next : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { items: [0, 1, 2], next: 3 }
+</script>
+
+<vstack spacing={8} padding={All(16)}>
+	<hstack spacing={8}>
+		<button onclick={|_| {
+			items = [next].concat(items)
+			next = next + 1
+		}}>Add</button>
+		<button onclick={|_| items = items.drop_first(1)}>Drop</button>
+	</hstack>
+	<text color={SecondaryLabel}>{items.len()} rows</text>
+	<list opening-height={80} width={Fill} aria-label="Fade">
+		{#each items as n (n)}
+			<row in:row_fade|global out:row_fade|global><text>Fade {n}</text></row>
+		{/each}
+	</list>
+	<list opening-height={80} width={Fill} aria-label="Slide">
+		{#each items as n (n)}
+			<row in:row_slide|global out:row_slide|global><text>Slide {n}</text></row>
+		{/each}
+	</list>
+	<list opening-height={80} width={Fill} aria-label="Sideways">
+		{#each items as n (n)}
+			<row in:row_slide|global={{ dir: Left }} out:row_slide|global={{ dir: Right }}><text>Sideways {n}</text></row>
+		{/each}
+	</list>
+	<list opening-height={80} width={Fill} aria-label="Gap">
+		{#each items as n (n)}
+			<row in:row_gap|global out:row_fade|global><text>Gap {n}</text></row>
+		{/each}
+	</list>
+	<list opening-height={80} width={Fill} aria-label="Always">
+		{#each items as n (n)}
+			<row in:row_slide|always|global={{ dir: Up }} out:row_slide|always|global={{ dir: Down }}><text>Always {n}</text></row>
+		{/each}
+	</list>
+</vstack>

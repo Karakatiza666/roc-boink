@@ -47,23 +47,25 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// A row change of the batch, made at its end (`finish`).
     private enum Change {
         case insert(Node, Int)
-        /// The row index, and whether the row fades out (an outro, Anim.swift).
-        case remove(Int, Bool)
+        /// The row index, and the row's animation as it goes (an outro, Anim.swift); nil: none.
+        case remove(Int, RowEffect?)
         case move(Int, Int)
     }
     /// Rows of a LEAVE record: their removal fades them out (step M16).
-    private var fading = Set<ObjectIdentifier>()
-    func fadeOut(_ n: Node) { fading.insert(ObjectIdentifier(n)) }
+    private var fading: [ObjectIdentifier: RowEffect] = [:]
+    func fadeOut(_ n: Node, _ effect: RowEffect) { fading[ObjectIdentifier(n)] = effect }
     /// Rows of an INTRO record: their insertion fades them in (MA1). A row that a scroll or an
     /// edge crossing mounts has no INTRO record (MC4, MC4b), so it never comes here.
-    private var fadingIn = Set<ObjectIdentifier>()
-    func fadeIn(_ n: Node) {
+    private var fadingIn: [ObjectIdentifier: RowEffect] = [:]
+    func fadeIn(_ n: Node, _ effect: RowEffect) {
         appkitCount("fadeInMarked")
-        fadingIn.insert(ObjectIdentifier(n))
+        fadingIn[ObjectIdentifier(n)] = effect
     }
     /// A windowed list's rows of a LEAVE record that the batch removed, by their row in the table
     /// before the batch: the rows a window move unmounts are not here.
     private var fadedOut: [Int] = []
+    /// The animation of the rows in `fadedOut` (one spec per list).
+    private var outEffect = RowEffect.fade
     private var queued: [Change] = []
     /// The rows after the batch's changes so far; nil before the first.
     private var next: [Node]?
@@ -280,8 +282,11 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func removed(_ n: Node) {
-        let fade = fading.remove(ObjectIdentifier(n)) != nil
-        if fade, windowed, let at = index(of: n) { fadedOut.append(at) }
+        let fade = fading.removeValue(forKey: ObjectIdentifier(n))
+        if let e = fade, windowed, let at = index(of: n) {
+            fadedOut.append(at)
+            outEffect = e
+        }
         guard n.name != nil, begin() else { return }
         if next == nil { next = rows }
         guard let at = next?.firstIndex(where: { $0 === n }) else { return }
@@ -310,7 +315,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             switch change {
             case let .insert(n, at):
                 rows.insert(n, at: at)
-                let fade = fadingIn.remove(ObjectIdentifier(n)) != nil
+                let fade = fadingIn.removeValue(forKey: ObjectIdentifier(n))
                 appkitCount("insertRows")
                 table.insertRows(at: IndexSet(integer: at), withAnimation: insertAnimation(fade))
             case let .remove(at, fade):
@@ -325,19 +330,24 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         }
     }
 
-    /// The animation of a row insert: the table fades the row in when it has an intro (MA1).
-    private func insertAnimation(_ fade: Bool) -> NSTableView.AnimationOptions {
+    /// The animation of a row insert: the row's effect when it has an intro (MA1, MAA2), counted
+    /// as `insertAnimated` and `insert<Effect>` (`insertSlideDown`).
+    private func insertAnimation(_ effect: RowEffect?) -> NSTableView.AnimationOptions {
         var options: NSTableView.AnimationOptions = []
-        if fade { options = .effectFade }  // (fade-in-mutant)
-        if !options.isEmpty { appkitCount("insertAnimated") }
+        if let e = effect { options = e.options }  // (fade-in-mutant)
+        if !options.isEmpty, let e = effect {
+            appkitCount("insertAnimated")
+            appkitCount("insert" + e.counter)
+        }
         return options
     }
 
-    /// The animation of a row removal: the table fades the row out when it has an outro.
-    private func removeAnimation(_ fade: Bool) -> NSTableView.AnimationOptions {
-        let options: NSTableView.AnimationOptions = fade ? .effectFade : []
-        if !options.isEmpty { appkitCount("removeAnimated") }
-        return options
+    /// The animation of a row removal: the row's effect when it has an outro.
+    private func removeAnimation(_ effect: RowEffect?) -> NSTableView.AnimationOptions {
+        guard let e = effect else { return [] }
+        appkitCount("removeAnimated")
+        appkitCount("remove" + e.counter)
+        return e.options
     }
 
     func cleared() { bulk = true }
@@ -393,10 +403,10 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
                 // that a scroll or an edge crossing mounts or unmounts changes the count only.
                 if animated.insert {
                     appkitCount("insertRows")
-                    table.insertRows(at: animated.rows, withAnimation: insertAnimation(true))
+                    table.insertRows(at: animated.rows, withAnimation: insertAnimation(animated.effect))
                 } else {
                     appkitCount("removeRows")
-                    table.removeRows(at: animated.rows, withAnimation: removeAnimation(true))
+                    table.removeRows(at: animated.rows, withAnimation: removeAnimation(animated.effect))
                 }
                 redrawStale()
             } else {
@@ -421,16 +431,20 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     /// The rows of the batch's animated change, when the row count changed by exactly the rows
     /// that fade in (an insert) or the rows that fade out (a removal), and by nothing else.
-    private func animatedChange(delta: Int) -> (insert: Bool, rows: IndexSet)? {
+    private func animatedChange(delta: Int) -> (insert: Bool, rows: IndexSet, effect: RowEffect)? {
         if delta > 0, fadedOut.isEmpty {
             var at = IndexSet()
+            var effect = RowEffect.fade
             for run in runs {
-                if let n = run.node, fadingIn.contains(ObjectIdentifier(n)) { at.insert(run.first) }
+                if let n = run.node, let e = fadingIn[ObjectIdentifier(n)] {
+                    if at.isEmpty { effect = e }
+                    at.insert(run.first)
+                }
             }
-            if at.count == delta { return (true, at) }
+            if at.count == delta { return (true, at, effect) }
             appkitCount(at.isEmpty ? "noneMarks" : "noneDelta")
         } else if delta < 0, fadingIn.isEmpty, fadedOut.count == -delta {
-            return (false, IndexSet(fadedOut))
+            return (false, IndexSet(fadedOut), outEffect)
         } else if delta > 0 {
             appkitCount("noneFadedOut")
         } else if !fadingIn.isEmpty {
@@ -545,5 +559,34 @@ extension Host {
             n.attrs.forEach { applyAttr(n, $0.key, $0.value) }
         }
         row.walk { n in if n.view != nil, n.name != nil { refresh(n) } }
+    }
+}
+
+/// The NSTableView row animation of a table row kind (MAA2, `MacAnim.row_fade`, `row_slide`,
+/// `row_gap`), in the order of the Linux model's `anim.RowEffect`.
+enum RowEffect {
+    case fade, slideUp, slideDown, slideLeft, slideRight, gap
+
+    var options: NSTableView.AnimationOptions {
+        switch self {
+        case .fade: return .effectFade
+        case .slideUp: return .slideUp
+        case .slideDown: return .slideDown
+        case .slideLeft: return .slideLeft
+        case .slideRight: return .slideRight
+        case .gap: return .effectGap
+        }
+    }
+
+    /// The name in the counters `insert<Name>` and `remove<Name>`.
+    var counter: String {
+        switch self {
+        case .fade: return "Fade"
+        case .slideUp: return "SlideUp"
+        case .slideDown: return "SlideDown"
+        case .slideLeft: return "SlideLeft"
+        case .slideRight: return "SlideRight"
+        case .gap: return "Gap"
+        }
     }
 }

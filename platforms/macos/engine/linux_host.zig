@@ -265,11 +265,26 @@ const AK = enum {
     noneDelta,
     noneMarks,
     noneFadedOut,
+    // The effect of each animated insert and removal (MAA2), as Lists.swift counts them, in
+    // `anim.RowEffect` order.
+    insertFade,
+    insertSlideUp,
+    insertSlideDown,
+    insertSlideLeft,
+    insertSlideRight,
+    insertGap,
+    removeFade,
+    removeSlideUp,
+    removeSlideDown,
+    removeSlideLeft,
+    removeSlideRight,
+    removeGap,
 };
 
-/// A change that a list queues in its batch (`ListBox.Change`): 0 insert, 1 remove, 2 move; `fade`
-/// is the animation of an insert or a removal.
-const TableChange = struct { kind: u8, fade: bool };
+/// A change that a list queues in its batch (`ListBox.Change`): 0 insert, 1 remove, 2 move; `effect`
+/// is the animation of a removal (null: none); an insert's is read from the marks at the flush, as
+/// Lists.swift `flush` does, by its row `h`.
+const TableChange = struct { kind: u8, effect: ?anim.RowEffect, h: u32 = NONE };
 
 /// The state of a list's table that Lists.swift keeps between its calls, with the same names:
 /// `bulk` and `changes` of the batch, `shown` (`shownTotal`), the marks `fade_in` (`fadingIn`,
@@ -283,9 +298,12 @@ const Table = struct {
     bulk: bool = false,
     changes: u32 = 0,
     shown: u64 = 0,
-    fade_in: std.ArrayList([2]u32) = .empty,
-    fading: std.ArrayList([2]u32) = .empty,
+    /// A mark: the handle, the gen and the `anim.RowEffect` of the row.
+    fade_in: std.ArrayList([3]u32) = .empty,
+    fading: std.ArrayList([3]u32) = .empty,
     faded_out: std.ArrayList(u64) = .empty,
+    /// The effect of the rows in `faded_out` (one spec per list).
+    out_effect: anim.RowEffect = .fade,
     queue: std.ArrayList(TableChange) = .empty,
     asked: ?[3]u64 = null,
     first: u64 = 0,
@@ -819,13 +837,32 @@ const Sink = struct {
         const t = s.tables.getPtr(list) orelse return;
         const own = n.base == base;
         switch (op) {
-            .intro => if (s.specFor(h, .in)) |sp| if (t.realized and (own or sp.global) and s.playsNow(sp)) {
-                t.fade_in.append(gpa, .{ h, n.gen }) catch oom();
+            .intro => if (s.specFor(h, .in)) |sp| if (t.realized and (own or sp.global)) if (s.rowEffectOf(sp, true)) |e| {
+                t.fade_in.append(gpa, .{ h, n.gen, @intFromEnum(e) }) catch oom();
                 s.ak[@intFromEnum(AK.fadeInMarked)] += 1;
             },
-            .leave => if (s.specFor(h, .out)) |sp| if ((own or sp.global) and s.playsNow(sp)) t.fading.append(gpa, .{ h, n.gen }) catch oom(),
+            .leave => if (s.specFor(h, .out)) |sp| if (own or sp.global) if (s.rowEffectOf(sp, false)) |e| t.fading.append(gpa, .{ h, n.gen, @intFromEnum(e) }) catch oom(),
             .revive => {},
         }
+    }
+
+    /// The table's animation of a row with spec `sp` that comes (`insert`) or goes (Anim.swift
+    /// `rowEffect`): a row kind's effect, where Reduce Motion makes a slide or a gap a fade unless
+    /// `always`; a layer spec (MA1) a fade when it plays. null: no animation.
+    fn rowEffectOf(s: *const Sink, sp: *const anim.Spec, insert: bool) ?anim.RowEffect {
+        if (sp.row) |r| {
+            const e = anim.rowEffect(r, insert);
+            if (e != .fade and s.reduced and !sp.always) return .fade;
+            return e;
+        }
+        return if (s.playsNow(sp)) .fade else null;
+    }
+
+    /// Count an animated insert or removal with effect `e` (Lists.swift `insertAnimation`).
+    fn tickEffect(s: *Sink, insert: bool, e: anim.RowEffect) void {
+        const first: usize = if (insert) @intFromEnum(AK.insertFade) else @intFromEnum(AK.removeFade);
+        s.ak[first + @intFromEnum(e)] += 1;
+        s.ak[@intFromEnum(if (insert) AK.insertAnimated else AK.removeAnimated)] += 1;
     }
 
     /// The table rows before each of the siblings `first ..= last` of `list` (a `list-gap` is its
@@ -858,14 +895,8 @@ const Sink = struct {
         t.dirty = true;
         if (std.mem.eql(u8, s.node(h).name, "list-gap")) t.windowed = true;
         if (!tableBegin(t)) return;
-        var fade = false;
-        for (t.fade_in.items, 0..) |f, i| if (f[0] == h) {
-            fade = true;
-            _ = t.fade_in.orderedRemove(i);
-            break;
-        };
         // The mark may come after the insert in the batch: it is read at the flush.
-        t.queue.append(gpa, .{ .kind = 0, .fade = fade }) catch oom();
+        t.queue.append(gpa, .{ .kind = 0, .effect = null, .h = h }) catch oom();
     }
 
     /// `ListBox.removed`: row `h`, which was table row `row` of `list`, went.
@@ -873,15 +904,18 @@ const Sink = struct {
         const t = s.tables.getPtr(list) orelse return;
         if (!t.realized) return;
         t.dirty = true;
-        var fade = false;
+        var fade: ?anim.RowEffect = null;
         for (t.fading.items, 0..) |f, i| if (f[0] == h and s.nodes.items[h] != null and s.nodes.items[h].?.gen == f[1]) {
-            fade = true;
+            fade = @enumFromInt(f[2]);
             _ = t.fading.orderedRemove(i);
             break;
         };
-        if (fade and t.windowed) t.faded_out.append(gpa, row) catch oom();
+        if (fade != null and t.windowed) {
+            t.faded_out.append(gpa, row) catch oom();
+            t.out_effect = fade.?;
+        }
         if (!tableBegin(t)) return;
-        t.queue.append(gpa, .{ .kind = 1, .fade = fade }) catch oom();
+        t.queue.append(gpa, .{ .kind = 1, .effect = fade }) catch oom();
     }
 
     fn tableMoved(s: *Sink, list: u32) void {
@@ -889,7 +923,7 @@ const Sink = struct {
         if (!t.realized) return;
         t.dirty = true;
         if (!tableBegin(t)) return;
-        t.queue.append(gpa, .{ .kind = 2, .fade = false }) catch oom();
+        t.queue.append(gpa, .{ .kind = 2, .effect = null }) catch oom();
     }
 
     fn tick(s: *Sink, comptime k: AK) void {
@@ -920,11 +954,15 @@ const Sink = struct {
             } else for (t.queue.items) |c| switch (c.kind) {
                 0 => {
                     s.tick(.insertRows);
-                    if (c.fade) s.tick(.insertAnimated);
+                    for (t.fade_in.items, 0..) |f, i| if (f[0] == c.h) {
+                        s.tickEffect(true, @enumFromInt(f[2]));
+                        _ = t.fade_in.orderedRemove(i);
+                        break;
+                    };
                 },
                 1 => {
                     s.tick(.removeRows);
-                    if (c.fade) s.tick(.removeAnimated);
+                    if (c.effect) |e| s.tickEffect(false, e);
                 },
                 else => s.tick(.moveRow),
             };
@@ -957,9 +995,11 @@ const Sink = struct {
         // `animatedChange`: the rows of the animated insert or removal.
         const delta: i64 = @as(i64, @intCast(total)) - @as(i64, @intCast(before));
         var marks: u64 = 0;
+        var in_effect: anim.RowEffect = .fade;
         for (s.node(l).kids.items) |k| {
             const c = s.node(k);
             for (t.fade_in.items) |f| if (f[0] == k and f[1] == c.gen) {
+                if (marks == 0) in_effect = @enumFromInt(f[2]);
                 marks += 1;
             };
         }
@@ -970,10 +1010,10 @@ const Sink = struct {
             s.tick(.rowsChanged);
         } else if (delta > 0 and t.faded_out.items.len == 0 and marks == grew) {
             s.tick(.insertRows);
-            s.tick(.insertAnimated);
+            s.tickEffect(true, in_effect);
         } else if (delta < 0 and t.fade_in.items.len == 0 and t.faded_out.items.len == shrank) {
             s.tick(.removeRows);
-            s.tick(.removeAnimated);
+            s.tickEffect(false, t.out_effect);
         } else {
             s.tick(.animatedChangeNone);
             if (delta > 0) {
@@ -1013,10 +1053,10 @@ const Sink = struct {
             const own = n.base == base;
             const now: f64 = @floatFromInt(s.now);
             switch (op) {
-                .intro => if (s.specFor(h, .in)) |sp| if (own or sp.global) {
+                .intro => if (s.specFor(h, .in)) |sp| if ((own or sp.global) and sp.row == null) {
                     if (s.playsNow(sp)) s.putPlay(.{ .node = h, .gen = n.gen, .spec = sp, .side = .in, .t0 = now }) else s.dropPlay(h);
                 },
-                .leave => if (s.specFor(h, .out)) |sp| if (own or sp.global) {
+                .leave => if (s.specFor(h, .out)) |sp| if ((own or sp.global) and sp.row == null) {
                     if (!s.playsNow(sp)) {
                         s.dropPlay(h);
                     } else {

@@ -7,27 +7,29 @@ ok 5 expect-visible text "1001 rows"
 ok 6 expect-visible text "Row 1000"
 ok 7 expect-appkit insertAnimated 1 1
 ok 8 expect-appkit removeAnimated 0 0
-ok 9 expect-appkit insertRows 1 1
-ok 10 expect-appkit removeRows 0 0
-ok 11 expect-appkit reload 0 0
-ok 12 expect-appkit rowsChanged 0 0
-ok 13 expect-appkit fadeInMarked 1 1
-ok 14 expect-appkit animatedChangeNone 0 0
-ok 15 scroll css "list" 500 20
-ok 16 expect-appkit insertAnimated 0 0
-ok 17 expect-appkit removeAnimated 0 0
-ok 18 scroll css "list" 0 20
-ok 19 expect-appkit insertAnimated 0 0
-ok 20 expect-appkit removeAnimated 0 0
-ok 21 expect-visible text "Row 1000"
-ok 22 click role button "Drop"
-ok 23 expect-visible text "1000 rows"
-ok 24 expect-absent text "Row 1000"
-ok 25 expect-appkit removeAnimated 1 1
-ok 26 expect-appkit insertAnimated 0 0
-ok 27 expect-appkit removeRows 1 1
-ok 28 expect-appkit insertRows 0 0
-ok 29 expect-appkit reload 0 0
-ok 30 expect-appkit animatedChangeNone 0 0
-ok 31 expect-law
-passed 31 of 31
+ok 9 expect-appkit insertFade 1 1
+ok 10 expect-appkit insertRows 1 1
+ok 11 expect-appkit removeRows 0 0
+ok 12 expect-appkit reload 0 0
+ok 13 expect-appkit rowsChanged 0 0
+ok 14 expect-appkit fadeInMarked 1 1
+ok 15 expect-appkit animatedChangeNone 0 0
+ok 16 scroll css "list" 500 20
+ok 17 expect-appkit insertAnimated 0 0
+ok 18 expect-appkit removeAnimated 0 0
+ok 19 scroll css "list" 0 20
+ok 20 expect-appkit insertAnimated 0 0
+ok 21 expect-appkit removeAnimated 0 0
+ok 22 expect-visible text "Row 1000"
+ok 23 click role button "Drop"
+ok 24 expect-visible text "1000 rows"
+ok 25 expect-absent text "Row 1000"
+ok 26 expect-appkit removeAnimated 1 1
+ok 27 expect-appkit removeFade 1 1
+ok 28 expect-appkit insertAnimated 0 0
+ok 29 expect-appkit removeRows 1 1
+ok 30 expect-appkit insertRows 0 0
+ok 31 expect-appkit reload 0 0
+ok 32 expect-appkit animatedChangeNone 0 0
+ok 33 expect-law
+passed 33 of 33

@@ -1,0 +1,8 @@
+<script lang="roc">
+# MAA2: a table row kind on a view that is not the row of a list is the error PLACE.
+Model : { n : I64 }
+</script>
+
+<vstack>
+	<text in:row_fade>hello</text>
+</vstack>

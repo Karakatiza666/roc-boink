@@ -29,9 +29,11 @@
 //   transform from the old place (`shift(1,1)`: the whole delta) to the new one. One play
 //   per node: an item that plays an intro or an outro does not FLIP.
 // - Table rows: an INTRO of rows of a `list` plays no layer: the table inserts them with
-//   `insertRows(at:withAnimation: .effectFade)`. A LEAVE of rows of a `list` plays no layer: the
-//   rows are given back at once and the table removes them with `removeRows(at:withAnimation:
-//   .effectFade)`. In a windowed list only a model insert or removal inside the window has
+//   `insertRows(at:withAnimation:)` and the row kind's effect (`row effect=fade|slide|gap`, MAA2:
+//   `.effectFade`, `.slideUp`, `.slideDown`, `.slideLeft`, `.slideRight`, `.effectGap`). A LEAVE of
+//   rows of a `list` plays no layer: the rows are given back at once and the table removes them
+//   with `removeRows(at:withAnimation:)` and the effect. Under Reduce Motion a slide or a gap is
+//   `.effectFade`, unless the spec has `always`. In a windowed list only a model insert or removal inside the window has
 //   a record, so a row that a scroll or an edge crossing mounts or unmounts does not fade.
 // - Reduced motion (`accessibilityDisplayShouldReduceMotion`): a spec without `always`
 //   has duration 0: an intro shows the own state, an outro ends at once. A table row's fade
@@ -65,6 +67,44 @@ struct AnimSpec {
     var frames: [AnimFrame] = []
     var always = false
     var global = false
+    /// A table row kind (`row effect=fade|slide|gap [dir=...]`, MAA2): the effect, and a slide's
+    /// direction (nil: Down for an insert, Up for a removal). nil: a layer play.
+    var row: (effect: RowEffect, dir: RowEffect?)?
+
+    /// The effect of a row kind for a row that comes (`insert`) or goes.
+    func rowEffect(insert: Bool) -> RowEffect? {
+        guard let r = row else { return nil }
+        if r.effect != .slideDown { return r.effect }
+        return r.dir ?? (insert ? .slideDown : .slideUp)
+    }
+
+    /// `row effect=E [dir=D] [always] [global]`.
+    static func parseRow(_ words: [String]) -> Result<AnimSpec, Bad> {
+        var spec = AnimSpec()
+        spec.duration = 0
+        var effect: RowEffect?
+        var dir: RowEffect?
+        var slide = false
+        for w in words.dropFirst() {
+            switch w {
+            case "always": spec.always = true
+            case "global": spec.global = true
+            case "effect=fade": effect = .fade
+            case "effect=gap": effect = .gap
+            case "effect=slide": effect = .slideDown; slide = true
+            case "dir=up": dir = .slideUp
+            case "dir=down": dir = .slideDown
+            case "dir=left": dir = .slideLeft
+            case "dir=right": dir = .slideRight
+            default:
+                if w.hasPrefix("effect=") { return .failure(.why("an unknown row effect (fade, slide, gap)")) }
+                if w.hasPrefix("dir=") { return .failure(.why("an unknown row direction (up, down, left, right)")) }
+            }
+        }
+        guard let e = effect else { return .failure(.why("a row spec without effect=")) }
+        spec.row = (e, slide ? dir : nil)
+        return .success(spec)
+    }
 
     /// The frames with the own state at 0 and at 1 where they have none, every field set.
     func full() -> [(t: Double, v: [Double])] {
@@ -146,6 +186,7 @@ struct AnimSpec {
     /// Parse a spec text, or say why it does not play.
     static func parse(_ text: String) -> Result<AnimSpec, Bad> {
         let words = text.split(separator: " ").map(String.init)
+        if words.first == "row" { return parseRow(words) }
         guard words.first == "keyframes" else { return .failure(.why("only keyframes specs play on macOS (macos.MacAnim)")) }
         var spec = AnimSpec()
         var sawFrames = false
@@ -309,6 +350,17 @@ final class AnimPlayer {
 
     private func playsNow(_ s: AnimSpec) -> Bool { !reduced || s.always }
 
+    /// The table's animation of a row with spec `s` that comes (`insert`) or goes (MAA2): a row
+    /// kind's effect, where Reduce Motion makes a slide or a gap a fade unless `always`; a layer
+    /// spec (MA1) a fade when it plays. nil: the table inserts or removes the row with no animation.
+    private func rowEffect(_ s: AnimSpec, insert: Bool) -> RowEffect? {
+        if let e = s.rowEffect(insert: insert) {
+            if e != .fade, reduced, !s.always { return .fade }  // (reduce-motion-mutant)
+            return e
+        }
+        return playsNow(s) ? .fade : nil
+    }
+
     // MARK: Records
 
     /// INTRO: the range's top nodes (`siblings`), `base` the block's first node.
@@ -317,8 +369,8 @@ final class AnimPlayer {
         for n in tops {
             // A table row: the table fades it in as it inserts it (MA1), as it fades a leaving
             // row out. A window move has no INTRO record, so a scrolled-in row is not here.
-            guard let box = n.parent?.view as? ListBox, let s = specFor(n, .intro), n.block == block || s.global, playsNow(s) else { continue }
-            box.fadeIn(n)
+            guard let box = n.parent?.view as? ListBox, let s = specFor(n, .intro), n.block == block || s.global, let e = rowEffect(s, insert: true) else { continue }
+            box.fadeIn(n, e)
         }
         pending.append(.intro(tops, block))
     }
@@ -373,7 +425,7 @@ final class AnimPlayer {
                     if let box = n.parent?.view as? ListBox {
                         // A table row: the table fades it out as it removes it; under Reduce Motion
                         // only with `always`, as a layer play (the Linux host's `tableRow`).
-                        if let s = specFor(n, .outro), n.block == block || s.global, playsNow(s) { box.fadeOut(n) }
+                        if let s = specFor(n, .outro), n.block == block || s.global, let e = rowEffect(s, insert: false) { box.fadeOut(n, e) }
                         continue
                     }
                     walk(n) { if self.leaveNode($0, block, own: $0.block == block) { started = true } }
@@ -411,13 +463,13 @@ final class AnimPlayer {
     }
 
     private func introNode(_ n: Node, own: Bool) {
-        guard n.name != nil, let s = specFor(n, .intro), own || s.global else { return }
+        guard n.name != nil, let s = specFor(n, .intro), s.row == nil, own || s.global else { return }
         if !playsNow(s) { stop(n); return }
         start(n, s, .intro, p0: 0, block: noHandle, flip: nil)
     }
 
     private func leaveNode(_ n: Node, _ block: UInt32, own: Bool) -> Bool {
-        guard n.name != nil, let s = specFor(n, .outro), own || s.global else { return false }
+        guard n.name != nil, let s = specFor(n, .outro), s.row == nil, own || s.global else { return false }
         if !playsNow(s) { stop(n); return false }
         var p0 = 0.0
         if let p = plays[ObjectIdentifier(n)], p.side == .intro, p.flip == nil { p0 = 1 - progress(p) }

@@ -2441,12 +2441,12 @@ Step := [
 	## The counters of `expect-appkit` (step M17), counted from the start of the last action:
 	## `makeView` (views made), `constraints` (Auto Layout constraints activated),
 	## `insertRows`, `removeRows`, `moveRow` (the table's row updates), `reload` (its
-	## `reloadData` calls), `stringValue` (text sets on a view), `insertAnimated` and `removeAnimated` (the table's row inserts and removals that animate: a row with an intro or an outro that a model write inserts or removes), `rowsChanged` (`noteNumberOfRowsChanged`), and the diagnostics of a windowed list's animated change: `fadeInMarked` (rows marked by an INTRO record), `finishWindowed`, `animatedChangeNone` (no animated change) with its reason `noneDelta`, `noneMarks` or `noneFadedOut` and, on both hosts, `ops`
+	## `reloadData` calls), `stringValue` (text sets on a view), `insertAnimated` and `removeAnimated` (the table's row inserts and removals that animate: a row with an intro or an outro that a model write inserts or removes), `rowsChanged` (`noteNumberOfRowsChanged`), and the diagnostics of a windowed list's animated change: `fadeInMarked` (rows marked by an INTRO record), `finishWindowed`, `animatedChangeNone` (no animated change) with its reason `noneDelta`, `noneMarks` or `noneFadedOut`, the effect of each animated insert and removal (`insertFade`, `insertSlideUp`, `insertSlideDown`, `insertSlideLeft`, `insertSlideRight`, `insertGap` and the same six `remove` names, the table row kinds `row_fade`, `row_slide` and `row_gap`) and, on both hosts, `ops`
 	## (the batch's tree-writing records) and `handler` (HANDLER records). The Linux test
 	## host has no AppKit: it counts `ops`, `handler` and the table's counters (`insertRows` to
-	## `noneFadedOut`) from a model of Lists.swift, and passes `makeView`, `constraints` and `stringValue`.
+	## `removeGap`) from a model of Lists.swift, and passes `makeView`, `constraints` and `stringValue`.
 	appkit_counters : List(Str)
-	appkit_counters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue", "insertAnimated", "removeAnimated", "rowsChanged", "fadeInMarked", "finishWindowed", "animatedChangeNone", "noneDelta", "noneMarks", "noneFadedOut", "ops", "handler"]
+	appkit_counters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue", "insertAnimated", "removeAnimated", "rowsChanged", "fadeInMarked", "finishWindowed", "animatedChangeNone", "noneDelta", "noneMarks", "noneFadedOut", "insertFade", "insertSlideUp", "insertSlideDown", "insertSlideLeft", "insertSlideRight", "insertGap", "removeFade", "removeSlideUp", "removeSlideDown", "removeSlideLeft", "removeSlideRight", "removeGap", "ops", "handler"]
 
 	## The values of `expect-anim`: `NAME=NUMBER` words, one space apart, each name once, the
 	## names the frame fields of the macOS animation wire (`MacAnim.Frame`) and the signed

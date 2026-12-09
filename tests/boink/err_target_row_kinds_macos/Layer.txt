@@ -1,0 +1,7 @@
+── ● ROW KIND ── Layer.boink:9:9
+
+9 | 			<row in:fade|global out:fade|global><text>{n}</text></row>
+    			     ^
+
+`in:fade|global` on the row of a table element: the table animates its rows (NSTableView), not their layers. Use `in:row_fade`.
+

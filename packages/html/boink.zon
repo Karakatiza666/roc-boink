@@ -452,6 +452,12 @@
     // typed holes, for dev level 2 (schema.zig `Fold`); a test checks each against the
     // module's own expects (markup.zig). `custom` has none: its spec is 26 samples of a Roc
     // function. `slide` has no `axis` hole: `axis: X` changes every frame (dev level 1).
+    // The macOS table row kinds (MAA2): a boink error here, with the kinds of this target.
+    .refused = .{
+        .{ .arg = "row_fade", .doc = "`row_fade` is a macOS table row animation (NSTableView); the web and Blitz targets have no table rows that animate. Use `fade`, `slide` or `fly`, and `animate:flip` for the moves." },
+        .{ .arg = "row_slide", .doc = "`row_slide` is a macOS table row animation (NSTableView); the web and Blitz targets have no table rows that animate. Use `fade`, `slide` or `fly`, and `animate:flip` for the moves." },
+        .{ .arg = "row_gap", .doc = "`row_gap` is a macOS table row animation (NSTableView); the web and Blitz targets have no table rows that animate. Use `fade`, `slide` or `fly`, and `animate:flip` for the moves." },
+    },
     .arg_sets = .{
         .{ .name = "anim", .args = .{
             .{ .name = "css", .doc = "Anim.css: the app's CSS does the motion (Headless UI phase attributes: data-closed, data-enter, data-leave)", .inert = .{"always"}, .fold = .{ .{ .module = "html.Anim", .spec = "css" } } },
