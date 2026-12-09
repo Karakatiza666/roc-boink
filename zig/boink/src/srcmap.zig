@@ -89,6 +89,36 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) !?Map {
     return m;
 }
 
+/// A run of a downstream map (boink's `Foo.roc.map`) whose source is the output of an
+/// upstream map (a plugin's map of `Post.boink` from `Post.md`), told in the upstream
+/// map's source: one run for each piece that the upstream map copies, in order. A piece
+/// that no upstream run covers (text the plugin wrote) maps from the anchor before it,
+/// with the length of the piece; a piece with no anchor either is dropped.
+pub fn through(a: std.mem.Allocator, up: Map, r: Run) ![]Run {
+    var out: std.ArrayList(Run) = .empty;
+    var k: u32 = 0;
+    while (k < r.len) {
+        const col = r.src_col + k;
+        if (up.run(r.src_line, col)) |p| {
+            // As many columns as the upstream run still covers.
+            var n: u32 = 1;
+            while (k + n < r.len) : (n += 1) {
+                const q = up.run(r.src_line, col + n) orelse break;
+                if (q.line != p.line or q.col != p.col + n) break;
+            }
+            try out.append(a, .{ .out_line = r.out_line, .out_col = r.out_col + k, .src_line = p.line, .src_col = p.col, .len = n });
+            k += n;
+            continue;
+        }
+        var n: u32 = 1;
+        while (k + n < r.len and up.run(r.src_line, col + n) == null) n += 1;
+        if (up.anchor(r.src_line, col)) |p|
+            try out.append(a, .{ .out_line = r.out_line, .out_col = r.out_col + k, .src_line = p.line, .src_col = p.col, .len = n });
+        k += n;
+    }
+    return out.toOwnedSlice(a);
+}
+
 test "parse: a version 2 map with its source, runs and anchors" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -128,4 +158,25 @@ test "parse: a bad line gives null" {
     try std.testing.expect(try parse(a, "1 2 3 4\n") == null);
     try std.testing.expect(try parse(a, "a 1 2 3 4 5\n") == null);
     try std.testing.expect(try parse(a, "1 2 x 4 5\n") == null);
+}
+
+test "through: a run of boink's map told in the plugin's source" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Post.boink line 1 is `<main>` (written, anchor at Post.md 1:1) then `Hello {x}`
+    // copied from Post.md 1:1; line 2 has `&#123;` (written for `{` at Post.md 2:3) between
+    // two copied runs.
+    const up = (try parse(a, "# source Post.md\na 1 1 1 1\n1 7 1 1 9\n2 1 2 1 2\na 2 3 2 3\n2 9 2 4 3\n")).?;
+    // `{x}` of Post.boink 1:13: one piece at Post.md 1:7.
+    try std.testing.expectEqualSlices(Run, &.{.{ .out_line = 5, .out_col = 4, .src_line = 1, .src_col = 7, .len = 3 }}, try through(a, up, .{ .out_line = 5, .out_col = 4, .src_line = 1, .src_col = 13, .len = 3 }));
+    // All of Post.boink line 2 (11 bytes): copied, written (from the anchor), copied.
+    try std.testing.expectEqualSlices(Run, &.{
+        .{ .out_line = 9, .out_col = 2, .src_line = 2, .src_col = 1, .len = 2 },
+        .{ .out_line = 9, .out_col = 4, .src_line = 2, .src_col = 3, .len = 6 },
+        .{ .out_line = 9, .out_col = 10, .src_line = 2, .src_col = 4, .len = 3 },
+    }, try through(a, up, .{ .out_line = 9, .out_col = 2, .src_line = 2, .src_col = 1, .len = 11 }));
+    // No run and no anchor: nothing.
+    const bare = (try parse(a, "1 5 1 1 2\n")).?;
+    try std.testing.expectEqual(@as(usize, 0), (try through(a, bare, .{ .out_line = 1, .out_col = 1, .src_line = 1, .src_col = 1, .len = 4 })).len);
 }

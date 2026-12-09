@@ -947,7 +947,7 @@ fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
         // comment above it names the template part it was written for.
         var wrote: ?[]const u8 = null;
         const p = map.run(gl, h.col) orelse blk: {
-            const c = wroteFor(gen_src, gl) orelse {
+            const c = wroteFor(gen_src, gl, map.source orelse std.fs.path.basename(boink)) orelse {
                 try o.appendSlice(ctx.a, line);
                 try o.print(ctx.a, "\n\nIn code that boink wrote for {s}, not text of the template: an boink bug, or an error the template caused there. The generated module is {s}.", .{ boink, try shown(ctx, st, abs, rel) });
                 continue;
@@ -998,9 +998,9 @@ fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
     return dedupe(ctx.a, try o.toOwnedSlice(ctx.a));
 }
 
-/// The `# Foo.boink:L:C what` comment above line `n` of a generated module, in
-/// the same top-level definition.
-fn wroteFor(gen_src: []const u8, n: u32) ?struct { line: u32, col: u32, what: []const u8 } {
+/// The `# Foo.boink:L:C what` comment above line `n` of a generated module, in the same
+/// top-level definition; `source` is the file it names (the map's `# source`, PL1).
+fn wroteFor(gen_src: []const u8, n: u32, source: []const u8) ?struct { line: u32, col: u32, what: []const u8 } {
     var k = n;
     while (k > 1) {
         k -= 1;
@@ -1009,8 +1009,8 @@ fn wroteFor(gen_src: []const u8, n: u32) ?struct { line: u32, col: u32, what: []
         if (std.mem.startsWith(u8, t, "# ")) {
             const sp = std.mem.indexOfScalarPos(u8, t, 2, ' ') orelse t.len;
             const loc = t[2..sp];
-            const at = std.mem.indexOf(u8, loc, ".boink:") orelse continue;
-            var nums = std.mem.tokenizeScalar(u8, loc[at + ".boink:".len ..], ':');
+            if (!std.mem.startsWith(u8, loc, source) or loc.len <= source.len or loc[source.len] != ':') continue;
+            var nums = std.mem.tokenizeScalar(u8, loc[source.len + 1 ..], ':');
             const line = std.fmt.parseInt(u32, nums.next() orelse continue, 10) catch continue;
             const col = std.fmt.parseInt(u32, nums.next() orelse continue, 10) catch continue;
             return .{ .line = line, .col = col, .what = std.mem.trim(u8, t[sp..], " \r") };
@@ -1170,6 +1170,17 @@ test "deepen: header paths and file imports get ../../, URLs and other strings s
     const got = try deepen(a, src);
     defer a.free(got);
     try std.testing.expectEqualStrings(want, got);
+}
+
+test "wroteFor: the comment that names the map's source" {
+    const gen_src = "x =\n\t# Post.md:3:5 <input> bind:checked\n\tboink_f(1)\n\t# Other.boink:1:1 y\n";
+    const c = wroteFor(gen_src, 3, "Post.md").?;
+    try std.testing.expectEqual(@as(u32, 3), c.line);
+    try std.testing.expectEqual(@as(u32, 5), c.col);
+    try std.testing.expectEqualStrings("<input> bind:checked", c.what);
+    // A comment that names another file is not the place.
+    try std.testing.expect(wroteFor(gen_src, 3, "Post.boink") == null);
+    try std.testing.expect(wroteFor("x =\n\t# Post.mdx:3:5 y\n\tz\n", 3, "Post.md") == null);
 }
 
 test "header and reheader keep the width" {
