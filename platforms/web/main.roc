@@ -1,8 +1,7 @@
 # Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.
 platform ""
 	requires {
-		[Model : model] for init! : Str, Ctx(model) => model,
-		view : View(Model)
+		[Model : model] for main : App(model)
 	}
 	exposes [Task, WebSocket]
 	packages {
@@ -67,6 +66,7 @@ import core.Ctx
 import core.Out
 import core.Await
 import core.Template
+import core.App
 import Host
 import Task
 import WebSocket
@@ -78,7 +78,10 @@ import WebSocket
 
 # The root block has handle 0, so replies of `init!` go to the root.
 init_for_host! : Str => Box(Model)
-init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
+init_for_host! = |flags| Box.box(app_init!(flags, ctx_for(0)))
+
+app_init! : Str, Ctx(Model) => Model
+app_init! = main.init!
 
 # The Ctx of a block: the hosted functions. A reply carries the block handle.
 # The host calls the boxed reply with the model, the env of the block at reply
@@ -138,8 +141,13 @@ after_task : Out.Reply(Model) -> ({ model : Box(Model), env : List(U64) } -> Box
 after_task = |reply| |r| apply(r.model, reply, r.env)
 
 ## The view as template ops. The host compiles them (platforms/web/host/compile.zig).
+## A template app gives `ops` (boink's op list); a plain app's `view` is lowered here.
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)
+view_for_host = |{}|
+	match main.?ops {
+		Ok(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))
+		Err(MissingField) => Template.lower_await(main.view, ctx_for, settle_for!, Law.settle_roots)
+	}
 
 # The end of an await task (BOINK_TASK_WRITES 4.3): the table of the settled part goes to
 # the host, which swaps it in for the pending part of the await whose block is `block`.
@@ -148,23 +156,30 @@ settle_for! = |block, table| Host.settle!(block, Box.box(table))
 
 ## The static render of the model, for the render law check. "" in a release build.
 render_for_host : Box(Model) -> Str
-render_for_host = |b| Law.render(view, Box.unbox(b))
+render_for_host = |b| Law.render(main.view, Box.unbox(b))
 
 ## The page render of the model (`Html.render`, with the region markers of hydration), for
 ## scripts/prerender.mjs. "" in a release build; only the check host exports it (`render_page`).
 page_for_host : Box(Model) -> Str
-page_for_host = |b| Law.page(view, Box.unbox(b))
+page_for_host = |b| Law.page(main.view, Box.unbox(b))
 
-# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. This
-# flavor has no `keep`, so both say so; the `keep` flavor (keep.roc, made from this file
-# by build.zig) calls the app's `keep`. The check flavors provide them,
-# as the check host calls them; the release flavors (build.zig) leave them out, so a
-# release wasm does not change.
+# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild, through the
+# app's `keep` when `main` has it, else "no keep" both ways. The check and dev flavors
+# provide them, as the check host calls them; the release flavors (zig/boink/src/flavor.zig)
+# leave them out, so a release wasm never reads `keep` and is the same without it.
 keep_save_for_host : Box(Model) -> Try(Str, Str)
-keep_save_for_host = |_| Err("no keep")
+keep_save_for_host = |b|
+	match main.?keep {
+		Ok(keep) => (keep.save)(Box.unbox(b))
+		Err(MissingField) => Err("no keep")
+	}
 
 keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
-keep_load_for_host = |_, _| Err("no keep")
+keep_load_for_host = |text, b|
+	match main.?keep {
+		Ok(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))
+		Err(MissingField) => Err("no keep")
+	}
 
 # Apply a reply. The model box is consumed, so the write is in place.
 apply : Box(Model), Out.Reply(Model), List(U64) -> Box(Model)
