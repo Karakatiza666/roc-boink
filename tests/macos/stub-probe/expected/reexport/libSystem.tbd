@@ -7,7 +7,8 @@ reexported-libraries:
     libraries:       [ '/usr/lib/system/libsystem_c.dylib' ]
 exports:
   - targets:         [ arm64-macos ]
-    symbols:         [ '_fake_libsystem_own' ]
+    symbols:         [ '_fake_libsystem_own',
+                       'dyld_stub_binder' ]
 --- !tapi-tbd
 tbd-version:     4
 targets:         [ arm64-macos ]

@@ -167,6 +167,8 @@ ci() {
 			--undefined "$W/libhost.undefined" --defined "$W/libhost.defined" > "$W/gen-$f.log" 2>&1 ||
 			{ cat "$W/gen-$f.log"; say "generator FAILED ($f)"; return 1; }
 	done
+	# The variants and the coverage below read gen-flat: the first run.
+	cp -R "$W/gen-flat-1" "$W/gen-flat"
 	if diff -r "$W/gen-flat-1" "$W/gen-flat-2" > "$W/determinism.log" 2>&1; then
 		say "determinism: two flat runs byte-identical ($(cd "$W/gen-flat-1" && shasum -a 256 *.tbd | shasum -a 256 | cut -c1-16))"
 	else

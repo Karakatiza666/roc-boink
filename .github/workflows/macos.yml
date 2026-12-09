@@ -1101,7 +1101,7 @@ jobs:
   # ubuntu (no Mac minutes) and fails the run only for a real failure.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-sdk, release-sdk-clt26, axprobe, keysprobe, probe, outside, safari]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-sdk, release-sdk-clt26, axprobe, keysprobe, probe, stubprobe, outside, safari]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

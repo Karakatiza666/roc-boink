@@ -20,7 +20,8 @@ Usage:
                the re-exported libraries that define referenced symbols, each as another
                document of the same file under its own install name
   --libsystem  write libSystem.tbd too (install name /usr/lib/libSystem.B.dylib), for a
-               targets/macos-sysroot; otherwise libSystem's symbols are left to roc's own stub
+               targets/macos-sysroot, with the fixed names of LIBSYSTEM_FIXED
+               (dyld_stub_binder); otherwise libSystem's symbols are left to roc's own stub
   --scan       a referenced symbol that no root exports (and that is not the app's: _roc_...)
                is looked up in every other .tbd of the SDK, whose library then becomes a root
 
@@ -51,6 +52,10 @@ ROOTS = [
     ("AppKit.tbd", "System/Library/Frameworks/AppKit.framework/AppKit.tbd"),
 ]
 TARGETS = {"arm64-macos", "arm64e-macos"}
+# Names a generated libSystem.tbd always has: the link needs them though no object references them
+# by an undefined symbol (lld's lazy binding of the stubs calls dyld_stub_binder; roc's own
+# libSystem.tbd has it, and a sysroot's libSystem.tbd replaces that stub).
+LIBSYSTEM_FIXED = ["dyld_stub_binder"]
 KINDS = ["symbols", "weak-symbols", "thread-local-symbols", "objc-classes", "objc-eh-types", "objc-ivars"]
 V5_KINDS = {"global": "symbols", "weak": "weak-symbols", "thread_local": "thread-local-symbols",
             "objc_class": "objc-classes", "objc_eh_type": "objc-eh-types", "objc_ivar": "objc-ivars"}
@@ -258,6 +263,10 @@ def main():
         return got, left
 
     got, left = assign()
+    if a.libsystem:
+        for s in LIBSYSTEM_FIXED:
+            if s not in got:
+                got[s] = ("libSystem.tbd", roots[0][1], ("symbols", s, roots[0][1]))
     extra = []
     if a.scan and [s for s in left if not s.startswith("_roc")]:
         want = set(s for s in left if not s.startswith("_roc"))
@@ -278,6 +287,10 @@ def main():
             if not want:
                 break
         got, left = assign()
+        if a.libsystem:
+            for s in LIBSYSTEM_FIXED:
+                if s not in got:
+                    got[s] = ("libSystem.tbd", roots[0][1], ("symbols", s, roots[0][1]))
 
     os.makedirs(a.out, exist_ok=True)
     report = ["# MSP1 stubs: layout %s, %d referenced symbols, %d in stubs" % (a.layout, len(need), len(got))]
