@@ -398,10 +398,13 @@ fn action(win: usize, req: &ActionRequest) -> Vec<Pending> {
             if !is_field {
                 return Vec::new();
             }
-            {
-                let mut m = view.doc.mutate();
-                m.set_attribute(n, blitz_dom::QualName::new(None, blitz_dom::ns!(), blitz_dom::LocalName::from("value")), text);
-            }
+            // An edit of the field's text (KT7b): Blitz patch 0068 records it as one undo step,
+            // where a write of the `value` attribute would end the field's history
+            view.doc.with_text_input(n, |mut d| {
+                d.select_all();
+                d.insert_or_replace_selection(text);
+            });
+            view.doc.mark_accessibility_node(n);
             let ev = DomEventData::Input(blitz_traits::events::BlitzInputEvent { value: text.to_string() });
             ui::deliver_dom(win, DomEvent::new(n, ev, EventDispatchSource::UserAgent))
         }

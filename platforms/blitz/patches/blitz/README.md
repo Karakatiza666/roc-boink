@@ -193,6 +193,10 @@ with no code warnings.
 0067 (BOINK_CONSOLIDATE DF8), the same way: `cargo test -p blitz-tests --test all` 661 passed and
 the same 2 failed (`inline_svg_restyle`), with the 5 new tests of `anonymous_table_cell` (4 fail
 with its wrapping off, measured 2026-12-09; the fifth, white space alone, guards rule 1).
+0068 (BOINK_CONSOLIDATE KT7b), the same way: `cargo test -p blitz-tests --test all` 662 passed
+and the same 2 failed (`inline_svg_restyle`), with the new test of `text_undo` (it fails
+without 0068, measured 2026-12-09); `cargo test -p blitz-dom --no-default-features --features
+svg,woff,accessibility --lib` 161 passed and the same 1 failed, with 22 of `text_history` (one new).
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -275,6 +279,10 @@ dialog).
 0066 edits 0002's `input` and `change` lines in the radio arm of `handle_click` (0062's
 `check_radio` call as context) and 0009's `handle_activation_key` (one flag and the keyup arm),
 and adds a test and a `click` helper to 0062's `radio_group_keys.rs`.
+0068 rewrites 0056's `TextHistory` (`record`, `answer`, `step`; `Snapshot` goes) and its
+callers in `node/text.rs` (`set_text`, `edit`, `undo_or_redo`), with 0059's lines in `edit` as
+context, edits 0056's tests and the caps test of `text_history.rs` and adds one at the end of
+0060's `text_undo.rs`. Drop or rebase it with 0056.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -339,6 +347,7 @@ and adds a test and a `click` helper to 0062's `radio_group_keys.rs`.
 | 0065 | `<select>`: HTML's selectedness, the box with its label and arrow, Chromium's keys and typeahead, the list asked of the embedder, the accessible combo box; popovers in the top layer | DF1 | blitz-tests `select_element` (measured), blitz-dom `select::tests`; `parity/select`, `blitz/select/mount`, `blitz/select/refused` (measured); `blitz-a11y` keys | medium |
 | 0066 | a radio button fires `input` and `change` only when it becomes checked; Space on a checked one does nothing | RC1 | blitz-tests `radio_group_keys` `input_and_change_only_when_the_checkedness_changes` (measured); `parity/radio_checked_click` (measured) | low |
 | 0067 | a table, row group or row child that is not a table part (text, an inline or block box) gets an anonymous cell (and row), CSS 2.1 17.2.1 rule 2 | DF8 | blitz-tests `anonymous_table_cell` (measured); `parity/misplaced`, `parity/misplaced_tpl` step 10 (measured) | medium |
+| 0068 | a text input's history by differences (no copy of the text at each key); an edit through `with_text_input` is an undo step | KT7b | blitz-dom `text_history` (`a_set_value_is_a_step`), blitz-tests `text_undo` `a_set_value_through_with_text_input_is_a_step` (measured); `m3/undo`, `edits/` | medium |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2224,9 +2233,9 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `begin_answer` in mind then: a history that does not know the app's answers gives texts
   nobody wrote.
 - **Look for:** `undo` in `blitz-dom` or parley's `PlainEditor`.
-- **Limits:** Blitz edits a `readonly` field by typing (as before). A program's edit through
-  `with_text_input` is not recorded; a step it moved away from its text ends the history. No
-  `undo:` or `redo:` selector of macOS is handled.
+- **Limits:** Blitz edits a `readonly` field by typing (as before). No `undo:` or `redo:`
+  selector of macOS is handled. (A program's edit through `with_text_input` was not recorded,
+  and each key copied the whole text: 0068.)
 
 ### 0057 Copy, cut and paste under caps lock
 
@@ -2742,6 +2751,46 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   table boxes.
 - **Look for:** "anonymous table" in `layout/table.rs` or `construct.rs` (the comment near the
   table arm that says Blitz does not yet generate them gone).
+
+### 0068 Keep a text input's history by differences, and record edits through with_text_input
+
+- **File:** `0068-Keep-a-text-input-s-history-by-differences-and-recor.patch` (+266 −123, 4 files).
+- **Milestone:** BOINK_CONSOLIDATE KT7b. **Patch rule:** follows 0056 (its cost and a gap in it).
+- **What / why:** 0056 copied the field's whole text before each edit to find what changed,
+  copied it again to join an edit to the top step, and compared the two texts character by
+  character: about 1 ms of each key in a 1 MiB textarea (measured, release). Now the history
+  keeps one copy of the field's text, where the top undo and redo steps meet
+  (`TextHistory::text`, made at the first edit), and patches it in place with each step. An
+  edit compares it with the new text in 64-byte chunks from both ends (`common_prefix`,
+  `common_suffix`); joining an edit to the top step (`Step::then`) reads only the range the
+  two cover; undo and redo apply the step to the copy and set the field's text from it. A
+  step is still the range with its old and new text and the selections; the grouping by kind
+  of edit and the rules for writes of the value (`begin_answer`, `end_answer`, `end_history`)
+  are 0056's. The copy costs one more text per edited field; the caps (1000 steps, 1 MiB of
+  steps) do not count it. If the field's text is not the copy at an undo, the history ends
+  (as 0056's check of the step's text did). `BaseDocument::with_text_input` (a program's edit,
+  for example an assistive technology's set-value) runs through
+  `TextInputData::program_edit`: a change of the text is an undo step of its own; a change of
+  the selection alone is none; during a composition the change joins the composition's step.
+  A separate patch, not a new 0056: 0057 to 0067 keep their context, and 0056 stays the
+  reviewed UR1 patch.
+- **Without it:** each key in a large field copies the text; Ctrl+Z after a set-value through
+  `with_text_input` ends the history (0056's limit).
+- **Touches:** `node/text_history.rs` (`Step`, `TextHistory`), `node/text.rs` (`set_text`,
+  `edit`, `program_edit`, `undo_or_redo`), `document.rs` (`with_text_input`),
+  `tests/blitz-tests/tests/text_undo.rs`.
+- **Covered by:** blitz-dom `text_history` (`steps_are_the_differing_range` with `then` and the
+  chunks, `a_set_value_is_a_step`, and 0056's tests), blitz-tests `text_undo`
+  `a_set_value_through_with_text_input_is_a_step` (fails without 0068). Mutants (KT7b): the
+  set-value not recorded, undo at an offset one byte early, undo that does not restore the
+  removed text; each fails these tests.
+- **Rebase risk:** medium (with 0056). **Drop when:** upstream has an undo history (with 0056).
+- **Look for:** as 0056.
+- **Limits:** an edit still compares the whole text once (memcmp speed; about 0.1 ms a key at
+  1 MiB, parley's own layout of the key about 110 ms). The host's AccessKit `SetValue` of a
+  text field goes through `with_text_input` (`platforms/blitz/host/src/a11y.rs`), so an
+  assistive technology's set-value is one undo step too (covered by `tests/blitz/a11y/check.py`
+  `check_keys`: SetTextContents, then Ctrl+Z restores the text).
 
 ## Not patched
 

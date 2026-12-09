@@ -25,6 +25,7 @@
 - DF8: on Blitz, text or an element that is not a table part directly in a `table`, `thead`, `tbody`, `tfoot` or `tr` is shown in an anonymous table cell (and row), as CSS 2.1 17.2.1 says and as the web shows it (Blitz patch 0067; BOINK_CONSOLIDATE DF8, done). Tests: blitz-tests `anonymous_table_cell`, `tests/parity/specs/misplaced.scm` and `misplaced_tpl.scm`.
 - AX3: on Blitz, an `<a>` with no `href` and a `click` handler is a link named from its text in the accessibility tree, as Chromium and Firefox expose it (it was a nameless `section`, so a screen reader said nothing). Without a handler it stays generic (HTML-AAM); an app's `role`, `aria-label` or `aria-labelledby` wins; the name follows the text.
 - GR1: on Blitz, a window whose surface cannot be configured again after a resize (a swapchain that fails) ends the app with the "no usable GPU" line (`no configured surface for window N`) and exit status 1, as at the start. Before, wgpu panicked (exit 134). anyrender patch 0004 (docs/RECIPES.md, "No usable GPU").
+- KT7b: on Blitz, a text field's undo history stores only what each edit changed, so a key in a very large textarea no longer copies the whole text (in a 1 MiB textarea the history's share of a key fell from about 1 ms to 0.1 ms), and an assistive technology's set-value of a field (AccessKit `SetValue`, now through `with_text_input`) is an undo step of its own instead of ending the history. Blitz patch 0068.
 
 ## 0.0.1 (2026-12-09)
 

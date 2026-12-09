@@ -1,0 +1,623 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Wed, 9 Dec 2026 16:12:56 +0200
+Subject: [PATCH] Keep a text input's history by differences, and record edits
+ through with_text_input
+
+The history keeps its own copy of the field's text, where the top undo
+and redo steps meet, and patches it in place with each step. An edit
+compares that copy with the field's new text (in chunks, as memcmp)
+instead of copying the whole text first; joining an edit to the top
+step reads only the range the two cover. Undo and redo apply the step
+to the copy and set the field's text from it.
+
+An edit of a program through BaseDocument::with_text_input (for example
+an assistive technology's set-value) that changes the text is an undo
+step of its own. Before, it was not recorded, and the next undo found
+the step away from its text and ended the history.
+---
+ packages/blitz-dom/src/document.rs          |   5 +-
+ packages/blitz-dom/src/node/text.rs         |  78 ++++--
+ packages/blitz-dom/src/node/text_history.rs | 286 +++++++++++++-------
+ tests/blitz-tests/tests/text_undo.rs        |  20 ++
+ 4 files changed, 266 insertions(+), 123 deletions(-)
+
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 87f16734..33aa42b7 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -2952,9 +2952,8 @@ impl BaseDocument {
+             .and_then(|el| el.text_input_data_mut())
+         {
+             let mut font_ctx = self.font_ctx.lock().unwrap();
+-            let layout_ctx = &mut self.layout_ctx;
+-            let driver = text_input.editor.driver(&mut font_ctx, layout_ctx);
+-            cb(driver)
++            // A change of the text is an undo step of its own
++            text_input.program_edit(&mut font_ctx, &mut self.layout_ctx, cb);
+         }
+     }
+ 
+diff --git a/packages/blitz-dom/src/node/text.rs b/packages/blitz-dom/src/node/text.rs
+index df19fffa..4224464b 100644
+--- a/packages/blitz-dom/src/node/text.rs
++++ b/packages/blitz-dom/src/node/text.rs
+@@ -4,9 +4,9 @@ use blitz_traits::{
+     shell::ShellProvider,
+ };
+ use keyboard_types::{Key, Modifiers, NamedKey};
+-use parley::{ContentWidths, FontContext, InlineBoxKind, LayoutContext};
++use parley::{ContentWidths, FontContext, InlineBoxKind, LayoutContext, PlainEditorDriver};
+ 
+-use super::text_history::{EditKind, Sel, Snapshot, TextHistory};
++use super::text_history::{EditKind, Sel, TextHistory};
+ use crate::util::{ACTION_MOD, shortcut_letter};
+ 
+ #[derive(Debug, Clone, Copy, Default, PartialEq)]
+@@ -149,15 +149,14 @@ impl TextInputData {
+         if self.editor.text() != text {
+             self.end_composition();
+             let answer = self.history.as_ref().is_some_and(|h| h.answering) && !self.editor.is_composing();
+-            let before = answer.then(|| self.editor.raw_text().to_string());
+             self.editor.set_text(text);
+             self.editor.driver(font_ctx, layout_ctx).refresh_layout();
+             let sel = self.selection();
+             if let Some(history) = &mut self.history {
+                 history.composition = None;
+-                match before {
+-                    Some(before) => history.answer(&before, text, sel),
+-                    None => history.clear(),
++                match answer {
++                    true => history.answer(text, sel),
++                    false => history.rewrite(text),
+                 }
+             }
+         }
+@@ -232,10 +231,9 @@ impl TextInputData {
+         }
+         let composition = self.history.as_mut().and_then(|h| h.composition.take());
+         let kind = if composition.is_some() { EditKind::Other } else { kind };
+-        let before = composition.unwrap_or_else(|| Snapshot {
+-            text: self.editor.raw_text().to_string(),
+-            sel: self.selection(),
+-        });
++        let before = composition.unwrap_or_else(|| self.selection());
++        // The text before the edit is the history's; a field with no history yet copies it
++        let first = self.history.is_none().then(|| self.editor.raw_text().to_string());
+         let was_composing = self.editor.is_composing();
+         let mut event = edit(self);
+         // A composition that ended with no commit (an empty preedit, the IME disabled) leaves
+@@ -245,12 +243,12 @@ impl TextInputData {
+         if was_composing
+             && !self.editor.is_composing()
+             && matches!(event, Some(GeneratedTextInputEvent::PreEditChange))
+-            && before.text != self.editor.raw_text()
++            && self.text_before(&first) != self.editor.raw_text()
+         {
+             event = Some(GeneratedTextInputEvent::Input);
+         }
+         if self.editor.is_composing() || ime == Some(true) {
+-            self.history.get_or_insert_default().composition = Some(before);
++            self.history_from(first).composition = Some(before);
+             return event;
+         }
+         if matches!(event, Some(GeneratedTextInputEvent::Select))
+@@ -258,14 +256,55 @@ impl TextInputData {
+         {
+             history.close();
+         }
+-        if before.text != self.editor.raw_text() {
++        if self.text_before(&first) != self.editor.raw_text() {
+             let sel = self.selection();
+-            let history = self.history.get_or_insert_default();
+-            history.record(kind, before, self.editor.raw_text(), sel);
++            self.history_from(first);
++            if let Some(history) = &mut self.history {
++                history.record(kind, before, self.editor.raw_text(), sel);
++            }
+         }
+         event
+     }
+ 
++    /// The text before an edit: `first`, the copy of a field with no history, or the history's
++    fn text_before<'a>(&'a self, first: &'a Option<String>) -> &'a str {
++        match (first, &self.history) {
++            (Some(text), _) => text,
++            (None, Some(history)) => &history.text,
++            (None, None) => "",
++        }
++    }
++
++    /// The field's history, made with the text `first` if it has none
++    pub(crate) fn history_from(&mut self, first: Option<String>) -> &mut TextHistory {
++        self.history
++            .get_or_insert_with(|| Box::new(TextHistory::new(first.unwrap_or_default())))
++    }
++
++    /// An edit of a program through parley's driver
++    /// ([`BaseDocument::with_text_input`](crate::BaseDocument::with_text_input), for example an
++    /// assistive technology's set-value): a change of the text is an undo step of its own. During
++    /// a composition it joins the composition's step.
++    pub(crate) fn program_edit(
++        &mut self,
++        font_ctx: &mut FontContext,
++        layout_ctx: &mut LayoutContext<TextBrush>,
++        cb: impl FnOnce(PlainEditorDriver<TextBrush>),
++    ) {
++        let first = self.history.is_none().then(|| self.editor.raw_text().to_string());
++        let before = self.selection();
++        cb(self.editor.driver(font_ctx, layout_ctx));
++        let composing = self.history.as_ref().is_some_and(|h| h.composition.is_some());
++        if composing || self.editor.is_composing() || first.as_deref() == Some(self.editor.raw_text()) {
++            return;
++        }
++        let sel = self.selection();
++        self.history_from(first);
++        if let Some(history) = &mut self.history {
++            history.record(EditKind::Other, before, self.editor.raw_text(), sel);
++        }
++    }
++
+     /// Undo or redo a step (`BaseDocument::undo_or_redo_text_input`): true when the text
+     /// changed. Nothing while composing.
+     pub(crate) fn undo_or_redo(
+@@ -281,10 +320,15 @@ impl TextInputData {
+         let Some(history) = &mut self.history else {
+             return false;
+         };
+-        let Some((text, (anchor, focus))) = history.step(self.editor.raw_text(), redo) else {
++        // A step applies only to the text it ends at; else the history ends
++        if history.text != self.editor.raw_text() {
++            history.rewrite(self.editor.raw_text());
++            return false;
++        }
++        let Some((anchor, focus)) = history.step(redo) else {
+             return false;
+         };
+-        self.editor.set_text(&text);
++        self.editor.set_text(&history.text);
+         self.editor
+             .driver(font_ctx, layout_ctx)
+             .select_byte_range(anchor, focus);
+diff --git a/packages/blitz-dom/src/node/text_history.rs b/packages/blitz-dom/src/node/text_history.rs
+index 12d6433f..fde3862d 100644
+--- a/packages/blitz-dom/src/node/text_history.rs
++++ b/packages/blitz-dom/src/node/text_history.rs
+@@ -4,9 +4,9 @@
+ //! and the new text and the selection before and after. The top undo step ends at the field's
+ //! text and the top redo step starts at it: a write of the value from outside the field either
+ //! ends the history ([`TextHistory::clear`]) or moves the field's text under both tops
+-//! ([`TextHistory::answer`]).
++//! ([`TextHistory::answer`]). The history keeps its own copy of the field's text, patched by
++//! each step in place, so an edit costs a comparison with that copy, not a copy of the text.
+ 
+-use std::ops::Range;
+ 
+ use blitz_traits::events::BlitzKeyEvent;
+ use keyboard_types::{Key, Modifiers, NamedKey};
+@@ -69,13 +69,31 @@ pub(crate) fn undo_key(event: &BlitzKeyEvent) -> Option<bool> {
+ /// A selection as byte indices: the anchor and the focus
+ pub(crate) type Sel = (usize, usize);
+ 
+-/// A field's text and selection
+-pub(crate) struct Snapshot {
+-    pub(crate) text: String,
+-    pub(crate) sel: Sel,
++/// The length of the common prefix of `a` and `b` in bytes (compared in chunks, as memcmp)
++fn common_prefix(a: &[u8], b: &[u8]) -> usize {
++    const CHUNK: usize = 64;
++    let n = a.len().min(b.len());
++    let mut i = 0;
++    while i + CHUNK <= n && a[i..i + CHUNK] == b[i..i + CHUNK] {
++        i += CHUNK;
++    }
++    i + a[i..n].iter().zip(&b[i..n]).take_while(|(x, y)| x == y).count()
++}
++
++/// The length of the common suffix of `a` and `b` in bytes
++fn common_suffix(a: &[u8], b: &[u8]) -> usize {
++    const CHUNK: usize = 64;
++    let n = a.len().min(b.len());
++    let (a, b) = (&a[a.len() - n..], &b[b.len() - n..]);
++    let mut i = 0;
++    while i + CHUNK <= n && a[n - i - CHUNK..n - i] == b[n - i - CHUNK..n - i] {
++        i += CHUNK;
++    }
++    let (a, b) = (&a[..n - i], &b[..n - i]);
++    i + a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count()
+ }
+ 
+-#[derive(Debug)]
++#[derive(Debug, Clone)]
+ struct Step {
+     /// Where the text differs
+     start: usize,
+@@ -88,19 +106,16 @@ struct Step {
+ impl Step {
+     /// The step from `old` to `new`
+     fn between(old: &str, new: &str, before: Sel, after: Sel) -> Self {
+-        let start = old
+-            .char_indices()
+-            .zip(new.chars())
+-            .find(|((_, a), b)| a != b)
+-            .map_or(old.len().min(new.len()), |((i, _), _)| i);
++        let mut start = common_prefix(old.as_bytes(), new.as_bytes());
++        // The bytes before `start` are equal, so a boundary in `old` is one in `new`
++        while !old.is_char_boundary(start) {
++            start -= 1;
++        }
+         let (old, new) = (&old[start..], &new[start..]);
+-        let same_end: usize = old
+-            .chars()
+-            .rev()
+-            .zip(new.chars().rev())
+-            .take_while(|(a, b)| a == b)
+-            .map(|(a, _)| a.len_utf8())
+-            .sum();
++        let mut same_end = common_suffix(old.as_bytes(), new.as_bytes());
++        while !old.is_char_boundary(old.len() - same_end) {
++            same_end -= 1;
++        }
+         Self {
+             start,
+             old: old[..old.len() - same_end].into(),
+@@ -118,43 +133,68 @@ impl Step {
+         self.old.len() + self.new.len()
+     }
+ 
+-    /// `text` with `from` at the step's place replaced by `to`, if it has `from` there
+-    fn replace(&self, text: &str, from: &str, to: &str) -> Option<String> {
+-        let range: Range<usize> = self.start..self.start + from.len();
+-        if text.get(range.clone()) != Some(from) {
+-            return None;
+-        }
+-        let mut text = text.to_string();
+-        text.replace_range(range, to);
+-        Some(text)
++    /// Put the step's new text in place of its old one in `text`, which has the old one there
++    fn apply(&self, text: &mut String) {
++        text.replace_range(self.start..self.start + self.old.len(), &self.new);
+     }
+ 
+-    fn undone(&self, text: &str) -> Option<String> {
+-        self.replace(text, &self.new, &self.old)
++    /// The step back: from the new text to the old one
++    fn inverse(&self) -> Self {
++        Self {
++            start: self.start,
++            old: self.new.clone(),
++            new: self.old.clone(),
++            before: self.after,
++            after: self.before,
++        }
+     }
+ 
+-    fn redone(&self, text: &str) -> Option<String> {
+-        self.replace(text, &self.old, &self.new)
++    /// This step, which ends at `mid`, and then `next`, which starts at `mid`, as one step. Only
++    /// the range of `mid` that the two steps cover is read.
++    fn then(&self, mid: &str, next: &Step) -> Self {
++        let end = self.start + self.new.len();
++        let next_end = next.start + next.old.len();
++        let lo = self.start.min(next.start);
++        let hi = end.max(next_end);
++        let old = [&mid[lo..self.start], &self.old, &mid[end..hi]].concat();
++        let new = [&mid[lo..next.start], &next.new, &mid[next_end..hi]].concat();
++        let mut step = Self::between(&old, &new, self.before, next.after);
++        step.start += lo;
++        step
+     }
+ }
+ 
+ /// The undo and redo steps of a text input
+-#[derive(Default)]
+ pub(crate) struct TextHistory {
++    /// The field's text where the top steps meet (while a composition is in progress, the text
++    /// before it)
++    pub(crate) text: String,
+     undo: Vec<Step>,
+     redo: Vec<Step>,
+     /// The kind of the last step while an adjacent edit of that kind can join it
+     group: Option<EditKind>,
+-    /// What the field was before the IME composition in progress (or one that an empty
+-    /// preedit ended, until the commit or the next edit)
+-    pub(crate) composition: Option<Snapshot>,
++    /// The selection before the IME composition in progress (or one that an empty preedit
++    /// ended, until the commit or the next edit); the text before it is [`Self::text`]
++    pub(crate) composition: Option<Sel>,
+     /// Writes of the value answer the field's own edit now
+     /// ([`TextInputData::begin_answer`](super::TextInputData::begin_answer))
+     pub(crate) answering: bool,
+ }
+ 
+ impl TextHistory {
+-    /// Forget the steps
++    /// The history of a field with the text `text`
++    pub(crate) fn new(text: String) -> Self {
++        Self {
++            text,
++            undo: Vec::new(),
++            redo: Vec::new(),
++            group: None,
++            composition: None,
++            answering: false,
++        }
++    }
++
++    /// Forget the steps (the text stays)
+     pub(crate) fn clear(&mut self) {
+         self.undo.clear();
+         self.redo.clear();
+@@ -166,25 +206,23 @@ impl TextHistory {
+         self.group = None;
+     }
+ 
+-    /// The user's edit made the field `text` with selection `sel` from `before`
+-    pub(crate) fn record(&mut self, kind: EditKind, before: Snapshot, text: &str, sel: Sel) {
+-        if before.text == text {
++    /// The user's edit made the field `text` with selection `sel` from [`Self::text`] with
++    /// selection `before`
++    pub(crate) fn record(&mut self, kind: EditKind, before: Sel, text: &str, sel: Sel) {
++        let edit = Step::between(&self.text, text, before, sel);
++        if edit.is_empty() {
+             return;
+         }
+         self.redo.clear();
+-        let selected = before.sel.0 != before.sel.1;
++        let selected = before.0 != before.1;
+         let joined = self
+             .undo
+-            .pop_if(|s| !selected && self.group == Some(kind) && s.after == before.sel);
+-        let step = match joined.map(|s| (s.undone(&before.text), s.before)) {
+-            Some((Some(base), at)) => Step::between(&base, text, at, sel),
+-            // The text changed without the history
+-            Some((None, _)) => {
+-                self.undo.clear();
+-                Step::between(&before.text, text, before.sel, sel)
+-            }
+-            None => Step::between(&before.text, text, before.sel, sel),
++            .pop_if(|s| !selected && self.group == Some(kind) && s.after == before);
++        let step = match joined {
++            Some(top) => top.then(&self.text, &edit),
++            None => edit.clone(),
+         };
++        edit.apply(&mut self.text);
+         // The deletion of a selection is a step of its own
+         let alone = kind == EditKind::Other || (selected && kind != EditKind::Typing);
+         self.group = (!alone && !step.is_empty()).then_some(kind);
+@@ -194,40 +232,41 @@ impl TextHistory {
+         self.trim();
+     }
+ 
++    /// A write of the value from outside the field that answers nothing: the steps end, and the
++    /// text is `text`
++    pub(crate) fn rewrite(&mut self, text: &str) {
++        self.clear();
++        self.text.clear();
++        self.text.push_str(text);
++    }
++
+     /// A write that answers the field's own edit (or undo, or redo) made the field `text` with
+-    /// selection `sel` from `before`: the text between the top steps is that one now, so one
+-    /// undo takes the edit and its answer away, and the steps below and the redo steps stay.
+-    /// `sel`, the selection the write left, is the selection after the top step.
+-    pub(crate) fn answer(&mut self, before: &str, text: &str, sel: Sel) {
+-        if let Some(step) = self.undo.pop() {
+-            match step.undone(before) {
+-                Some(base) => {
+-                    let step = Step::between(&base, text, step.before, sel);
+-                    if step.is_empty() {
+-                        self.group = None;
+-                    } else {
+-                        self.undo.push(step);
+-                    }
+-                }
+-                None => return self.clear(),
++    /// selection `sel`: the text between the top steps is that one now, so one undo takes the
++    /// edit and its answer away, and the steps below and the redo steps stay. `sel`, the
++    /// selection the write left, is the selection after the top step.
++    pub(crate) fn answer(&mut self, text: &str, sel: Sel) {
++        let write = Step::between(&self.text, text, sel, sel);
++        if let Some(top) = self.undo.pop() {
++            let step = top.then(&self.text, &write);
++            if step.is_empty() {
++                self.group = None;
++            } else {
++                self.undo.push(step);
+             }
+         }
+-        if let Some(step) = self.redo.pop() {
+-            match step.redone(before) {
+-                Some(target) => {
+-                    let step = Step::between(text, &target, sel, step.after);
+-                    if !step.is_empty() {
+-                        self.redo.push(step);
+-                    }
+-                }
+-                None => return self.clear(),
++        if let Some(top) = self.redo.pop() {
++            let step = write.inverse().then(&self.text, &top);
++            if !step.is_empty() {
++                self.redo.push(step);
+             }
+         }
++        write.apply(&mut self.text);
+         self.trim();
+     }
+ 
+-    /// Undo (or redo) a step of the field with the text `text`: its new text and selection
+-    pub(crate) fn step(&mut self, text: &str, redo: bool) -> Option<(String, Sel)> {
++    /// Undo (or redo) a step of the field, whose text is [`Self::text`]: the selection after
++    /// it; [`Self::text`] is then the field's new text
++    pub(crate) fn step(&mut self, redo: bool) -> Option<Sel> {
+         self.group = None;
+         let (from, to) = if redo {
+             (&mut self.redo, &mut self.undo)
+@@ -235,16 +274,15 @@ impl TextHistory {
+             (&mut self.undo, &mut self.redo)
+         };
+         let step = from.pop()?;
+-        let (text, sel) = if redo {
+-            (step.redone(text), step.after)
++        let sel = if redo {
++            step.apply(&mut self.text);
++            step.after
+         } else {
+-            (step.undone(text), step.before)
++            step.inverse().apply(&mut self.text);
++            step.before
+         };
+         to.push(step);
+-        if text.is_none() {
+-            self.clear();
+-        }
+-        Some((text?, sel))
++        Some(sel)
+     }
+ 
+     /// Keep the steps under the caps: the oldest undo steps go first
+@@ -429,7 +467,15 @@ mod tests {
+         }
+ 
+         fn history(&mut self) -> &mut TextHistory {
+-            self.input.history.get_or_insert_default()
++            self.input.history_from(Some(String::new()))
++        }
++
++        /// A program's edit through parley's driver, as an assistive technology's set-value
++        fn set_value(&mut self, text: &str) {
++            self.input.program_edit(&mut self.fonts, &mut self.layouts, |mut driver| {
++                driver.select_all();
++                driver.insert_or_replace_selection(text);
++            });
+         }
+     }
+ 
+@@ -437,14 +483,56 @@ mod tests {
+     fn steps_are_the_differing_range() {
+         let s = Step::between("añb", "aéb", (0, 0), (1, 1));
+         assert_eq!((s.start, &*s.old, &*s.new), (1, "ñ", "é"));
+-        assert_eq!(s.undone("aéb").as_deref(), Some("añb"));
+-        assert_eq!(s.redone("añb").as_deref(), Some("aéb"));
+-        assert_eq!(s.undone("a"), None);
+-        // Only where its new text stands
+-        assert_eq!(s.undone("axy"), None);
++        let mut text = "añb".to_string();
++        s.apply(&mut text);
++        assert_eq!(text, "aéb");
++        s.inverse().apply(&mut text);
++        assert_eq!(text, "añb");
+         let s = Step::between("aa", "aaa", (2, 2), (3, 3));
+         assert_eq!((s.start, &*s.old, &*s.new), (2, "", "a"));
+         assert!(Step::between("x", "x", (0, 0), (0, 0)).is_empty());
++        // Past the chunks of the comparison, and a character of several bytes at both ends
++        let long = "é".repeat(100);
++        let (old, new) = (format!("{long}ñ{long}"), format!("{long}éé{long}"));
++        let s = Step::between(&old, &new, (0, 0), (0, 0));
++        assert_eq!((s.start, &*s.old, &*s.new), (200, "ñ", "éé"));
++        // Two steps as one: what the first step covers of the text between them is all it reads
++        let (a, b, c) = ("xxabyy", "xxaZbyy", "xxaZWyy");
++        let first = Step::between(a, b, (3, 3), (4, 4));
++        let next = Step::between(b, c, (5, 5), (5, 5));
++        let both = first.then(b, &next);
++        assert_eq!((both.start, &*both.old, &*both.new, both.before, both.after), (3, "b", "ZW", (3, 3), (5, 5)));
++        let mut text = a.to_string();
++        both.apply(&mut text);
++        assert_eq!(text, c);
++    }
++
++    #[test]
++    fn a_set_value_is_a_step() {
++        let mut f = field(true);
++        f.type_text("ab");
++        f.set_value("hello");
++        f.type_text("!");
++        assert_eq!(f.state().0, "hello!");
++        assert!(f.undo());
++        assert_eq!(f.state().0, "hello");
++        assert!(f.undo());
++        assert_eq!(f.state().0, "ab");
++        assert!(f.undo());
++        assert_eq!(f.state().0, "");
++        assert!(!f.undo());
++        for text in ["ab", "hello", "hello!"] {
++            assert!(f.redo());
++            assert_eq!(f.state().0, text);
++        }
++        // In a field nobody edited yet; a set-value of the text the field has is no step
++        let mut f = field(false);
++        f.set_value("x");
++        f.set_value("x");
++        f.input.program_edit(&mut f.fonts, &mut f.layouts, |mut d| d.select_byte_range(0, 0));
++        assert!(f.undo());
++        assert_eq!(f.state().0, "");
++        assert!(!f.undo());
+     }
+ 
+     #[test]
+@@ -931,22 +1019,14 @@ mod tests {
+     fn the_caps() {
+         let mut f = field(false);
+         for _ in 0..MAX_STEPS + 5 {
+-            f.history().record(
+-                EditKind::Other,
+-                Snapshot { text: "".into(), sel: (0, 0) },
+-                "a",
+-                (1, 1),
+-            );
++            f.history().text.clear();
++            f.history().record(EditKind::Other, (0, 0), "a", (1, 1));
+         }
+         assert_eq!(f.history().undo.len(), MAX_STEPS);
+         let big = "b".repeat(MAX_BYTES / 2 + 1);
+         for _ in 0..3 {
+-            f.history().record(
+-                EditKind::Other,
+-                Snapshot { text: "".into(), sel: (0, 0) },
+-                &big,
+-                (1, 1),
+-            );
++            f.history().text.clear();
++            f.history().record(EditKind::Other, (0, 0), &big, (1, 1));
+         }
+         // The largest step is not counted
+         assert_eq!(f.history().undo.len(), 2);
+@@ -955,8 +1035,8 @@ mod tests {
+         let huge = "b".repeat(MAX_BYTES + 1);
+         let mut record = |before: &str, text: &str| {
+             let sel = (text.len(), text.len());
+-            let before = Snapshot { text: before.into(), sel: (before.len(), before.len()) };
+-            f.history().record(EditKind::Other, before, text, sel);
++            f.history().text = before.into();
++            f.history().record(EditKind::Other, (before.len(), before.len()), text, sel);
+             f.history().undo.len()
+         };
+         assert_eq!(record("", "a"), 1);
+diff --git a/tests/blitz-tests/tests/text_undo.rs b/tests/blitz-tests/tests/text_undo.rs
+index 20a903e4..ce575acd 100644
+--- a/tests/blitz-tests/tests/text_undo.rs
++++ b/tests/blitz-tests/tests/text_undo.rs
+@@ -147,3 +147,23 @@ fn end_history_forgets_the_steps() {
+     undo(&mut harness);
+     assert_eq!(text(&harness, "#a"), "ab");
+ }
++
++#[test]
++fn a_set_value_through_with_text_input_is_a_step() {
++    let mut harness = Harness::from_html(HTML);
++    let node = harness.node("#a");
++    harness.click("#a");
++    harness.type_text("ab");
++    // As an assistive technology's set-value
++    harness.base_mut().with_text_input(node, |mut driver| {
++        driver.select_all();
++        driver.insert_or_replace_selection("hello");
++    });
++    harness.type_text("!");
++    undo(&mut harness);
++    assert_eq!(text(&harness, "#a"), "hello");
++    undo(&mut harness);
++    assert_eq!(text(&harness, "#a"), "ab");
++    undo(&mut harness);
++    assert_eq!(text(&harness, "#a"), "");
++}

@@ -517,6 +517,23 @@ def check_keys(bin_dir, tmp):
             nodes, ok = until(a.app, lambda ns: "name x size" in doc_text(ns))
             if not ok:
                 return fail(f"keys: the first key: document text {doc_text(nodes)!r}, want 'name x size none'")
+            # KT7b: a set-value of an assistive technology is one undo step; Ctrl+Z restores
+            # the text from before it
+            try:
+                Atspi.EditableText.set_text_contents(find(nodes, "entry", "Name"), "set")
+            except Exception as e:  # noqa: BLE001
+                return fail(f"keys: Name: no EditableText ({e})")
+            nodes, ok = until(a.app, lambda ns: "name set size" in doc_text(ns))
+            if not ok:
+                return fail(f"keys: Name after SetTextContents: document text {doc_text(nodes)!r}, want 'name set size ...'")
+            keys.send("Control_L", True)
+            try:
+                keys.press("z")
+            finally:
+                keys.send("Control_L", False)
+            nodes, ok = until(a.app, lambda ns: "name x size" in doc_text(ns) and A.text_of(find(ns, "entry", "Name")) == "x")
+            if not ok:
+                return fail(f"keys: Ctrl+Z after a set-value: document text {doc_text(nodes)!r}, Name {A.text_of(find(nodes, 'entry', 'Name'))!r}; want 'name x size ...' and 'x'")
             small = need(nodes, "radio button", "Small", "keys: ")
             if small is None:
                 return
