@@ -40,6 +40,14 @@
 //   and another comes) plays one `CATransition` on its layer, of the spec's type and edge, at the
 //   batch's end. The container's own intro and outro play nothing. Under Reduce Motion a push, a
 //   move-in or a reveal is a fade, unless the spec has `always`.
+// - Disclosures (MAA4a, `disclose duration=D`, `in:disclose` and `out:disclose` on a stack child):
+//   the child shows or hides with its `NSStackView`'s layout animated: `isHidden` changes in an
+//   `NSAnimationContext` group with `allowsImplicitAnimation`, and the stack lays out in the group
+//   (`layoutSubtreeIfNeeded`), so it opens or closes the child's place and the neighbours move. An
+//   intro first hides the child at once (the batch laid it out shown). An outro keeps the node
+//   until the group's duration ends, as a layer outro does. A stack with such a child is
+//   arranged by NSStackView, never framed (Frames.swift). Under Reduce Motion it does not play,
+//   unless `always`: the child shows at once, and goes at once.
 // - Reduced motion (`accessibilityDisplayShouldReduceMotion`): a spec without `always`
 //   has duration 0: an intro shows the own state, an outro ends at once. A table row's fade
 //   follows the same rule: under Reduce Motion the table inserts and removes the row with no
@@ -78,6 +86,33 @@ struct AnimSpec {
     /// A swap (`swap kind=fade|push|movein|reveal [edge=...] duration=D`, MAA3): the
     /// `CATransition` the container's layer plays when a batch swaps its children. nil: not a swap.
     var swap: (kind: SwapKind, edge: SwapEdge)?
+    /// A disclosure (`disclose duration=D`, MAA4a): no frames, the stack animates the child's
+    /// `isHidden` and its layout for `duration`.
+    var disclose = false
+
+    /// `disclose duration=D [always] [global]`.
+    static func parseDisclose(_ words: [String]) -> Result<AnimSpec, Bad> {
+        var spec = AnimSpec()
+        spec.duration = 0.25
+        spec.disclose = true
+        for w in words.dropFirst() {
+            switch w {
+            case "always": spec.always = true
+            case "global": spec.global = true
+            default:
+                if w.hasPrefix("duration=") {
+                    guard let ms = UInt32(w.dropFirst("duration=".count)) else { return .failure(.why("a bad duration")) }
+                    spec.duration = Double(ms) / 1000
+                }
+            }
+        }
+        return .success(spec)
+    }
+
+    /// Whether node `n` discloses (a `disclose` spec on either side): its stack is not framed.
+    static func discloses(_ n: Node) -> Bool {
+        ["data-boink-in", "data-boink-out", "data-boink-t"].contains { n.attrs[$0]?.hasPrefix("disclose") == true }
+    }
 
     /// `swap kind=K [edge=E] duration=D [always] [global]`.
     static func parseSwap(_ words: [String]) -> Result<AnimSpec, Bad> {
@@ -228,6 +263,7 @@ struct AnimSpec {
         let words = text.split(separator: " ").map(String.init)
         if words.first == "row" { return parseRow(words) }
         if words.first == "swap" { return parseSwap(words) }
+        if words.first == "disclose" { return parseDisclose(words) }
         guard words.first == "keyframes" else { return .failure(.why("only keyframes specs play on macOS (macos.MacAnim)")) }
         var spec = AnimSpec()
         var sawFrames = false
@@ -588,6 +624,8 @@ final class AnimPlayer {
     private func stop(_ n: Node) {
         guard let p = plays.removeValue(forKey: ObjectIdentifier(n)) else { return }
         for k in p.keys { p.layer.removeAnimation(forKey: k) }
+        // A disclosure that stops ends shown (a hide that a revive under Reduce Motion stops).
+        if p.spec.disclose { n.view?.isHidden = false }
     }
 
     /// +1 when the layer's space (its superlayer's) has y down on screen, -1 when y is up (a
@@ -618,6 +656,7 @@ final class AnimPlayer {
     @discardableResult
     private func start(_ n: Node, _ s: AnimSpec, _ side: AnimPlay.Side, p0: Double, block: UInt32, flip: (x: Double, y: Double)?) -> Bool {
         guard let view = n.view else { return false }
+        if s.disclose { return disclose(n, view, s, side, p0: p0, block: block) }
         stop(n)
         view.wantsLayer = true
         guard let layer = view.layer else { return false }
@@ -677,6 +716,40 @@ final class AnimPlayer {
         if made.isEmpty, !fake {
             DispatchQueue.main.asyncAfter(deadline: .now() + (p.end - t)) { [weak self] in self?.tickReal() }
         }
+        return true
+    }
+
+    /// A disclosure (MAA4a) of `view`, an arranged child of a stack: it shows (`intro`) or hides
+    /// in an `NSAnimationContext` group in which the stack lays out, so the neighbours move. From
+    /// progress `p0` (a revive) the group takes the rest of the duration. The play ends when the
+    /// group's completion runs (or on the fake clock), so an outro keeps the node until then.
+    /// False when the view is not a stack's arranged child (it plays nothing).
+    private func disclose(_ n: Node, _ view: NSView, _ s: AnimSpec, _ side: AnimPlay.Side, p0: Double, block: UInt32) -> Bool {
+        guard let stack = view.superview as? NSStackView, stack.arrangedSubviews.contains(where: { $0 === view }) else { return false }
+        stop(n)
+        view.wantsLayer = true
+        guard let layer = view.layer else { return false }
+        let t = now()
+        let begin = p0 > 0 ? t - s.delay - p0 * s.duration : t
+        let p = AnimPlay(node: n, layer: layer, spec: s, side: side, begin: begin, block: block, flip: nil)
+        plays[ObjectIdentifier(n)] = p
+        let show = side == .intro
+        if show, p0 == 0 {
+            // The batch laid the child out shown: hidden at once, so the group opens its place.
+            view.isHidden = true
+            stack.layoutSubtreeIfNeeded()
+        }
+        appkitCount(show ? "discloseShow" : "discloseHide")
+        let others = stack.arrangedSubviews.filter { $0 !== view }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = s.duration * (1 - p0)
+            ctx.allowsImplicitAnimation = true
+            view.isHidden = !show
+            let before = others.map { $0.frame }
+            stack.layoutSubtreeIfNeeded()  // (disclose-layout-mutant)
+            // The layout in the group moved a neighbour: the stack's change animates.
+            if zip(others, before).contains(where: { $0.0.frame != $0.1 }) { appkitCount("discloseNeighbours") }
+        }, completionHandler: fake ? nil : { [weak self] in self?.ended(p) })
         return true
     }
 

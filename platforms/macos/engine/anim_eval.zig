@@ -41,7 +41,28 @@ pub const Spec = struct {
     /// A swap (`swap kind=... [edge=...] duration=D`, MAA3): no frames, the container's layer
     /// plays a `CATransition` when a batch swaps its children. null: not a swap.
     swap: ?Swap = null,
+    /// A disclosure (`disclose duration=D`, MAA4a): no frames, the stack animates the child's
+    /// `isHidden` and its layout. The play lasts `duration_ms`; an outro keeps the node till then.
+    disclose: bool = false,
 };
+
+/// `disclose duration=D [always] [global]`.
+fn parseDisclose(text: []const u8) Parsed {
+    var it = std.mem.tokenizeScalar(u8, text, ' ');
+    _ = it.next();
+    var spec = Spec{ .duration_ms = 250, .delay_ms = 0, .bezier = null, .frames = &.{}, .always = false, .global = false, .disclose = true };
+    while (it.next()) |tok| {
+        if (std.mem.eql(u8, tok, "always")) {
+            spec.always = true;
+        } else if (std.mem.eql(u8, tok, "global")) {
+            spec.global = true;
+        } else if (std.mem.startsWith(u8, tok, "duration=")) {
+            const ms = std.fmt.parseInt(u32, tok[9..], 10) catch return .{ .bad = "a bad duration" };
+            spec.duration_ms = @floatFromInt(ms);
+        }
+    }
+    return .{ .ok = spec };
+}
 
 /// The `CATransition` types (Anim.swift `SwapKind`), in the order of the counters
 /// `transitionFade` .. `transitionReveal`.
@@ -213,6 +234,7 @@ pub fn parse(text: []const u8, gpa: Allocator) Allocator.Error!Parsed {
     const kind = it.next() orelse return .{ .bad = "an empty spec" };
     if (std.mem.eql(u8, kind, "row")) return parseRow(text);
     if (std.mem.eql(u8, kind, "swap")) return parseSwap(text);
+    if (std.mem.eql(u8, kind, "disclose")) return parseDisclose(text);
     if (!std.mem.eql(u8, kind, "keyframes")) return .{ .bad = "only keyframes specs play on macOS (macos.MacAnim)" };
     var spec = Spec{ .duration_ms = 400, .delay_ms = 0, .bezier = null, .frames = &.{}, .always = false, .global = false };
     var frames: ?[]Frame = null;
@@ -324,6 +346,8 @@ pub const Side = enum { in, out };
 
 /// The fields at linear progress `p` (0 to 1) of a play on side `side`.
 pub fn values(spec: *const Spec, side: Side, p: f64) [N]f64 {
+    // A play with no frames (a disclosure) leaves the layer in its own state.
+    if (spec.frames.len == 0) return OWN;
     const e = ease(spec, p);
     const pos = if (side == .in) e else 1 - e;
     var v: [N]f64 = undefined;
@@ -383,6 +407,12 @@ test "parse: the MacAnim wire, the transform functions, what does not play" {
     try tt.expect((try parse("swap kind=fade duration=250", tt.allocator)).ok.swap.?.kind == .fade);
     try tt.expect((try parse("swap kind=spin duration=250", tt.allocator)) == .bad);
     try tt.expect((try parse("swap duration=250", tt.allocator)) == .bad);
+    // The disclosure (MAA4a): a duration, no frames, the layer in its own state.
+    const d = (try parse("disclose duration=300 always", tt.allocator)).ok;
+    try tt.expect(d.disclose and d.duration_ms == 300 and d.always and d.frames.len == 0);
+    try tt.expect((try parse("disclose", tt.allocator)).ok.duration_ms == 250);
+    try tt.expect((try parse("disclose duration=x", tt.allocator)) == .bad);
+    try tt.expectEqual(OWN, values(&d, .out, 0.5));
 }
 
 test "values: a linear fade in and out, a FLIP shift, a Bezier" {

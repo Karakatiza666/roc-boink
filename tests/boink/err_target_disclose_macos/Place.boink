@@ -1,0 +1,13 @@
+<script lang="roc">
+# MAA4a: a disclosure on a child of an element that is not a vstack or hstack is the error PLACE,
+# which names the parent.
+Model : { on : Bool }
+</script>
+
+<vstack>
+	<box>
+		{#if on}
+			<text in:disclose>on</text>
+		{/if}
+	</box>
+</vstack>

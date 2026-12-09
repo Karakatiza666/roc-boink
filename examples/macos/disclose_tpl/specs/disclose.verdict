@@ -1,0 +1,44 @@
+test "disclose"
+ok 1 expect-absent text "Details"
+ok 2 click role button "Toggle"
+ok 3 expect-visible text "Details"
+ok 4 expect-visible text "Badge"
+ok 5 expect-appkit discloseShow 2 2
+ok 6 expect-appkit discloseHide 0 0
+ok 7 expect-appkit discloseNeighbours 2 2
+ok 8 advance 250
+ok 9 click role button "Toggle"
+ok 10 expect-appkit discloseHide 2 2
+ok 11 expect-appkit discloseShow 0 0
+ok 12 expect-appkit discloseNeighbours 2 2
+ok 13 expect-leaving 2
+ok 14 advance 250
+ok 15 expect-leaving 1
+ok 16 advance 50
+ok 17 expect-leaving 0
+ok 18 expect-absent text "Details"
+ok 19 click role button "Toggle"
+ok 20 advance 250
+ok 21 click role button "Toggle"
+ok 22 expect-leaving 2
+ok 23 advance 100
+ok 24 click role button "Toggle"
+ok 25 expect-leaving 0
+ok 26 expect-appkit discloseShow 2 2
+ok 27 expect-appkit discloseNeighbours 2 2
+ok 28 expect-count text "Details" 1
+ok 29 advance 250
+ok 30 motion reduce
+ok 31 click role button "Toggle"
+ok 32 expect-appkit discloseHide 1 1
+ok 33 expect-appkit discloseNeighbours 1 1
+ok 34 expect-leaving 1
+ok 35 expect-absent text "Details"
+ok 36 advance 250
+ok 37 expect-leaving 0
+ok 38 click role button "Toggle"
+ok 39 expect-visible text "Details"
+ok 40 expect-appkit discloseShow 1 1
+ok 41 expect-appkit discloseHide 0 0
+ok 42 expect-law
+passed 42 of 42

@@ -292,6 +292,12 @@ const AK = enum {
     transitionFromTop,
     transitionFromBottom,
     swapLayerFlipped,
+    // The disclosures of stack children (MAA4a, Anim.swift `disclose`): an animated show and an
+    // animated hide, and the disclosures whose animated layout moved a neighbour (a later
+    // element child of the stack).
+    discloseShow,
+    discloseHide,
+    discloseNeighbours,
 };
 
 /// Whether a swap container's layer is geometry-flipped, the fact Anim.swift maps the edge by. An
@@ -1123,10 +1129,10 @@ const Sink = struct {
             const now: f64 = @floatFromInt(s.now);
             switch (op) {
                 .intro => if (s.specFor(h, .in)) |sp| if ((own or sp.global) and sp.row == null and sp.swap == null) {
-                    if (s.playsNow(sp)) s.putPlay(.{ .node = h, .gen = n.gen, .spec = sp, .side = .in, .t0 = now }) else s.dropPlay(h);
+                    if (s.playsNow(sp) and s.discloses(h, sp, true)) s.putPlay(.{ .node = h, .gen = n.gen, .spec = sp, .side = .in, .t0 = now }) else s.dropPlay(h);
                 },
                 .leave => if (s.specFor(h, .out)) |sp| if ((own or sp.global) and sp.row == null and sp.swap == null) {
-                    if (!s.playsNow(sp)) {
+                    if (!s.playsNow(sp) or !s.discloses(h, sp, false)) {
                         s.dropPlay(h);
                     } else {
                         // Over a running intro: on from where it is (p0 = 1 - p), at once.
@@ -1140,7 +1146,7 @@ const Sink = struct {
                 },
                 .revive => if (s.playOf(h)) |pl| if (pl.side == .out and pl.block == block) {
                     const si = s.specFor(h, .in);
-                    if (si != null and (own or si.?.global) and s.playsNow(si.?)) {
+                    if (si != null and (own or si.?.global) and s.playsNow(si.?) and s.discloses(h, si.?, true)) {
                         const p0 = 1 - s.progress(pl);
                         s.putPlay(.{ .node = h, .gen = n.gen, .spec = si.?, .side = .in, .t0 = now - si.?.delay_ms - p0 * si.?.duration_ms });
                     } else s.dropPlay(h);
@@ -1150,6 +1156,29 @@ const Sink = struct {
         const kids = gpa.dupe(u32, n.kids.items) catch oom();
         defer gpa.free(kids);
         for (kids) |c| s.animNode(op, block, c, base, started);
+    }
+
+    /// A play of spec `sp` on node `h` that shows (`show`) or hides: true for a layer play; for a
+    /// disclosure (MAA4a, Anim.swift `disclose`), true when `h`'s parent is a stack, whose
+    /// animated layout it plays, with the counters: `discloseShow` or `discloseHide`, and
+    /// `discloseNeighbours` when a later child of the stack (an element) moves with it.
+    fn discloses(s: *Sink, h: u32, sp: *const anim.Spec, show: bool) bool {
+        if (!sp.disclose) return true;
+        const p = s.node(h).parent;
+        if (p == NONE) return false;
+        const stack = s.node(p);
+        const stacks = [_][]const u8{ "vstack", "hstack", "form" };
+        const is_stack = for (stacks) |w| {
+            if (std.mem.eql(u8, stack.name, w)) break true;
+        } else false;
+        if (!is_stack) return false;
+        if (show) s.tick(.discloseShow) else s.tick(.discloseHide);
+        const at = s.indexIn(p, h);
+        for (stack.kids.items[at + 1 ..]) |k| if (s.node(k).kind == ops.PROTO_ELEMENT) {
+            s.tick(.discloseNeighbours);
+            break;
+        };
+        return true;
     }
 
     /// FLIP: the places (indexes) of the marked nodes before `anchor`, kept for the batch's end.

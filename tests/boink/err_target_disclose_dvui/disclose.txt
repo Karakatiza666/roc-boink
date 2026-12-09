@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Disclose.boink:8:13
+
+8 | 		<label in:disclose>on</label>
+    		          ^
+
+`in:disclose`: the dvui target refuses `disclose`: `disclose` is a macOS stack disclosure (an NSStackView animates the child's isHidden in its layout); the dvui target has no such animation. Use `slide`, whose layout changes on this target.
+

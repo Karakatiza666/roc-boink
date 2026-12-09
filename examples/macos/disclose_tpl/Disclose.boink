@@ -1,0 +1,31 @@
+<script lang="roc">
+import core.Ctx
+
+# The stack disclosure (MAA4a): `Details` opens its place in the vertical stack and `Footer`
+# moves down; `Badge` opens its place in the horizontal stack and `Right` moves along. The
+# stack (NSStackView) animates the child's `isHidden` in its layout. The intro takes 250 ms
+# (the default), the outro 300 ms; the badge's `|always` plays it under Reduce Motion too.
+Model : { open : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.False }
+</script>
+
+<vstack spacing={8} padding={All(16)}>
+	<button onclick={|_| open = !open}>Toggle</button>
+	<vstack spacing={4}>
+		<text>Header</text>
+		{#if open}
+			<text in:disclose out:disclose={{ duration: 300 }}>Details</text>
+		{/if}
+		<text>Footer</text>
+	</vstack>
+	<hstack spacing={4}>
+		{#if open}
+			<text transition:disclose|always>Badge</text>
+		{/if}
+		<text>Right</text>
+	</hstack>
+</vstack>

@@ -75,7 +75,9 @@ const handler_words = [_][]const u8{ "shape", "full", "prevent", "stop" };
 /// keyed `{#each}` item. `items`: the nodes are the body of a keyed each.
 /// `ctx`: `items`, the nodes are the body of a keyed each; `row`, the body of an each in a table
 /// element (its root element is a table row); `table`, the nodes are the children of a table element.
-const ModCtx = struct { items: bool = false, row: bool = false, table: bool = false };
+/// `parent`: the tag of the nearest element around the nodes (blocks between them), "" at a
+/// template's or a snippet's top.
+const ModCtx = struct { items: bool = false, row: bool = false, table: bool = false, parent: []const u8 = "" };
 
 fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, ctx: ModCtx, diag: *Diag) E!void {
     const root = if (ctx.items or ctx.row) itemRoot(src, nodes) else null;
@@ -96,6 +98,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
                     return diag.report(at.name.start, "PLACE", "`{s}` goes only on the root element of a keyed `{{#each}}` item: the one element of the item's body, in an each with a key (`{{#each xs as x (x.id)}}`).", .{at.name.text(src)});
                 if (kindOf(sc, at) == .static) try checkRowKind(sc, src, sc.directive(at.prefix).?, at, ctx.row and root == k, diag);
                 if (kindOf(sc, at) == .static) try checkSwapKind(sc, a, src, sc.directive(at.prefix).?, at, &el, diag);
+                if (kindOf(sc, at) == .static) try checkDiscloseKind(sc, src, sc.directive(at.prefix).?, at, ctx.parent, diag);
             }
             if (sc.isTable(el.tag.text(src))) for (el.kids) |kid| switch (kid) {
                 .each => |x| {
@@ -104,23 +107,23 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
                 },
                 else => {},
             };
-            try checkMods(sc, a, src, el.kids, .{ .table = sc.isTable(el.tag.text(src)) }, diag);
+            try checkMods(sc, a, src, el.kids, .{ .table = sc.isTable(el.tag.text(src)), .parent = el.tag.text(src) }, diag);
         },
         .if_ => |x| {
-            for (x.arms) |arm| try checkMods(sc, a, src, arm.body, .{}, diag);
-            if (x.else_) |e| try checkMods(sc, a, src, e, .{}, diag);
+            for (x.arms) |arm| try checkMods(sc, a, src, arm.body, .{ .parent = ctx.parent }, diag);
+            if (x.else_) |e| try checkMods(sc, a, src, e, .{ .parent = ctx.parent }, diag);
         },
         .each => |x| {
-            try checkMods(sc, a, src, x.body, .{ .items = x.key != null, .row = ctx.table }, diag);
-            if (x.else_) |e| try checkMods(sc, a, src, e, .{}, diag);
+            try checkMods(sc, a, src, x.body, .{ .items = x.key != null, .row = ctx.table, .parent = ctx.parent }, diag);
+            if (x.else_) |e| try checkMods(sc, a, src, e, .{ .parent = ctx.parent }, diag);
         },
-        .key => |x| try checkMods(sc, a, src, x.body, .{}, diag),
-        .match_ => |x| for (x.cases) |cs| try checkMods(sc, a, src, cs.body, .{}, diag),
+        .key => |x| try checkMods(sc, a, src, x.body, .{ .parent = ctx.parent }, diag),
+        .match_ => |x| for (x.cases) |cs| try checkMods(sc, a, src, cs.body, .{ .parent = ctx.parent }, diag),
         .snippet => |x| try checkMods(sc, a, src, x.body, .{}, diag),
         .await_ => |x| {
-            try checkMods(sc, a, src, x.pending, .{}, diag);
-            if (x.then_) |pt| try checkMods(sc, a, src, pt.body, .{}, diag);
-            if (x.catch_) |pt| try checkMods(sc, a, src, pt.body, .{}, diag);
+            try checkMods(sc, a, src, x.pending, .{ .parent = ctx.parent }, diag);
+            if (x.then_) |pt| try checkMods(sc, a, src, pt.body, .{ .parent = ctx.parent }, diag);
+            if (x.catch_) |pt| try checkMods(sc, a, src, pt.body, .{ .parent = ctx.parent }, diag);
         },
         .text, .expr, .const_, .render => {},
     };
@@ -208,6 +211,18 @@ fn checkSwapKind(sc: *const Schema, a: Allocator, src: []const u8, d: *const sch
     } else false;
     if (!branches)
         return diag.report(at.name.start, "PLACE", "`{s}` on `<{s}>`, which has no `{{#if}}`, `{{#match}}` or `{{#key}}` child: a swap plays when a batch takes the children of one branch out and puts another's in. Put the branches in this `<{s}>`.", .{ at.name.text(src), tag, tag });
+}
+
+/// The disclosure kind (MAA4a): a kind with `place = stack_child` (`in:disclose`) only on an
+/// element whose parent element (`parent`, blocks between them) is one with `disclose`, whose
+/// NSStackView animates the child's hide and show. A refused prefix is left to the refusal.
+fn checkDiscloseKind(sc: *const Schema, src: []const u8, d: *const schemam.Directive, at: parse.Attr, parent: []const u8, diag: *Diag) E!void {
+    const x = sc.argOf(d, at.arg.text(src)) orelse return;
+    if (x.place != .stack_child or sc.refusedOf(at.prefix, at.arg.text(src)) != null) return;
+    if (parent.len == 0)
+        return diag.report(at.name.start, "PLACE", "`{s}` goes only on a direct child of a `<vstack>` or `<hstack>`, whose NSStackView animates the child's place; this element has no parent element in this template. Put it in the stack here, around its `{{#if}}`.", .{at.name.text(src)});
+    if (!sc.isDisclose(parent))
+        return diag.report(at.name.start, "PLACE", "`{s}` goes only on a direct child of a `<vstack>` or `<hstack>`, whose NSStackView animates the child's place. Its parent is `<{s}>`; put the element (or its `{{#if}}`) directly in a `<vstack>`, or use a layer kind such as `fade`.", .{ at.name.text(src), parent });
 }
 
 /// JU1: on a schema with `script_urls = .refuse` (html), each plain attribute of an element

@@ -1,0 +1,10 @@
+<script lang="roc">
+# MAA4a: `disclose` is a macOS stack disclosure: the web and Blitz targets refuse it with a message.
+Model : { on : Bool }
+</script>
+
+<div>
+	{#if on}
+		<p in:disclose>on</p>
+	{/if}
+</div>

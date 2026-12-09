@@ -35,8 +35,8 @@
     // Each element of the host, with its attributes besides `attributes` (the frame). The
     // attributes are those that upstream `platform/Ui.roc` sends for the element.
     .elements = .{
-        .{ .name = "vstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .swap = true, .doc = "a vertical NSStackView" },
-        .{ .name = "hstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .swap = true, .doc = "a horizontal NSStackView" },
+        .{ .name = "vstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .swap = true, .disclose = true, .doc = "a vertical NSStackView" },
+        .{ .name = "hstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .swap = true, .disclose = true, .doc = "a horizontal NSStackView" },
         .{ .name = "form", .attrs = .{ "spacing", "padding", "align" }, .swap = true, .doc = "a vertical stack; Return or its submit button sends submit" },
         .{ .name = "box", .attrs = .{ "fill", "border", "radius", "padding" }, .doc = "a rounded fill and border around one child" },
         .{ .name = "scroll", .attrs = .{ "opening-height", "spacing", "padding" }, .doc = "an NSScrollView around a vertical stack" },
@@ -173,7 +173,7 @@
         .{ .name = "anim", .args = .{
             .{ .name = "fade", .row = "row_fade", .doc = "MacAnim.fade: opacity from 0; options duration (400), delay (0), easing (Linear)" },
             .{ .name = "fly", .row = "row_slide", .doc = "MacAnim.fly: from the offset x, y (points, 0) and opacity (0); options duration (400), delay, easing (OutCubic)" },
-            .{ .name = "slide", .row = "row_slide", .doc = "MacAnim.slide: the layer scaled from 0 on the axis (paint only); options axis (Y or X), duration (400), delay, easing (OutCubic)" },
+            .{ .name = "slide", .row = "row_slide", .doc = "MacAnim.slide: the layer scaled from 0 on the axis, paint only: the layout keeps the element's place (for a stack child whose place opens and closes, `disclose`); options axis (Y or X), duration (400), delay, easing (OutCubic)" },
             .{ .name = "scale", .row = "row_fade", .doc = "MacAnim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, easing (OutCubic)" },
             .{ .name = "custom", .row = "row_fade", .doc = "MacAnim.custom: your own frames; options frame (t, u -> a MacAnim.Frame, required), duration (400), delay, easing (Linear)" },
             // The table row kinds (MAA2): NSTableView row animations, only on the row of a `list`
@@ -187,6 +187,11 @@
             // such a child (boink's PLACE error elsewhere). Under Reduce Motion a push, a move-in or
             // a reveal is a fade, unless `|always`.
             .{ .name = "swap", .place = .swap_container, .doc = "MacAnim.swap: the children a batch swaps go and come as one CATransition on the stack's layer; options kind (Fade, Push(edge), MoveIn(edge), Reveal(edge); edge Left, Right, Top, Bottom), duration (250); transition: only, on a vstack, hstack or form whose child is an {#if}, {#match} or {#key}" },
+            // The disclosure (MAA4a): a stack child shows and hides with the NSStackView's layout
+            // animated, so its neighbours move; only on a direct child of a vstack or hstack
+            // (boink's PLACE error elsewhere). Under Reduce Motion it shows and goes at once,
+            // unless `|always`.
+            .{ .name = "disclose", .place = .stack_child, .doc = "MacAnim.disclose: the stack opens or closes the element's place, its isHidden animated in the NSStackView's layout (NSAnimationContext, layoutSubtreeIfNeeded), so the neighbours move; option duration (250); a direct child of a vstack or hstack only" },
         } },
         .{ .name = "animate", .args = .{
             .{ .name = "flip", .doc = "MacAnim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic)" },

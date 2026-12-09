@@ -1,0 +1,10 @@
+<script lang="roc">
+# MAA4a: `disclose` is a macOS stack disclosure: the dvui target refuses it with a message.
+Model : { on : Bool }
+</script>
+
+<column>
+	{#if on}
+		<label in:disclose>on</label>
+	{/if}
+</column>

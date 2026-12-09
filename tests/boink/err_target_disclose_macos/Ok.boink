@@ -1,0 +1,17 @@
+<script lang="roc">
+# MAA4a: the disclosure kind on direct children of the stacks, through an {#if} and a keyed
+# {#each}, with |always, options, and transition:.
+Model : { on : Bool, items : List(Str) }
+</script>
+
+<vstack>
+	{#if on}
+		<text in:disclose out:disclose|always={{ duration: 300 }}>on</text>
+	{/if}
+	<hstack>
+		{#each items as t (t)}
+			<text transition:disclose>{t}</text>
+		{/each}
+		<text>end</text>
+	</hstack>
+</vstack>

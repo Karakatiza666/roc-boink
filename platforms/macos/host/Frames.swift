@@ -198,6 +198,8 @@ extension Host {
             case .element: break
             }
             guard let shown = shownNode(child), let view = shown.view, !view.isHidden, !(view is Box), shown.name != "ui-spacer" else { return nil }
+            // A child that discloses (MAA4a): NSStackView animates its hide, so it arranges.
+            if AnimSpec.discloses(shown) { return nil }
             if let inner = view as? Stack, inner.framed {
                 widths.append(inner.framedWidth)
                 heights.append(inner.framedHeight)

@@ -132,8 +132,10 @@ pub const Refused = struct { prefix: []const u8 = "", arg: []const u8, doc: []co
 /// `table_row` (an arg's place, MAA2): only on the root element of an `{#each}` item in a
 /// table element (`list`), keyed or not. `swap_container` (an arg's place, MAA3): only on an
 /// element with `swap` (macOS `vstack`, `hstack`, `form`) that has an `{#if}`, `{#match}` or
-/// `{#key}` child, whose branches the batch swaps.
-pub const Place = enum { any, each_item_root, table_row, swap_container };
+/// `{#key}` child, whose branches the batch swaps. `stack_child` (an arg's place, MAA4a): only on
+/// an element whose parent element is one with `disclose` (macOS `vstack`, `hstack`), with
+/// `{#if}`, `{#each}` and the other blocks between them.
+pub const Place = enum { any, each_item_root, table_row, swap_container, stack_child };
 
 pub const Directive = struct {
     prefix: []const u8,
@@ -290,6 +292,9 @@ pub const Element = struct {
     /// A container whose children a swap transition changes (MAA3, macOS `transition:swap`: a
     /// stack, whose layer plays the `CATransition`).
     swap: bool = false,
+    /// A stack whose direct children may disclose (MAA4a, macOS `in:disclose`: an NSStackView,
+    /// which animates a child's hide and show in its layout).
+    disclose: bool = false,
     doc: []const u8 = "",
 };
 
@@ -691,6 +696,10 @@ pub const Schema = struct {
     pub fn isTable(s: *const Schema, tag: []const u8) bool {
         const e = s.element(tag) orelse return false;
         return e.table;
+    }
+    pub fn isDisclose(s: *const Schema, tag: []const u8) bool {
+        const e = s.element(tag) orelse return false;
+        return e.disclose;
     }
     pub fn isSwap(s: *const Schema, tag: []const u8) bool {
         const e = s.element(tag) orelse return false;

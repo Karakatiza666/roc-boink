@@ -106,6 +106,9 @@
 #   scripts/macos.sh swap-edge-mutant APP  the mutant of the swap's edge mapping (MAA3): the host that passes
 #                                      top and bottom unswapped in a y-up layer must fail specs/swap.scm at
 #                                      expect-appkit transitionFromBottom 2 2
+#   scripts/macos.sh disclose-layout-mutant APP  the mutant of the disclosure's animated layout (MAA4a): the
+#                                      host that does not lay the stack out in the animation group must fail
+#                                      specs/disclose.scm at expect-appkit discloseNeighbours 2 2
 #   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
 #                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out, then
 #                                      tests/macos/tabs-NAME.steps (`tabprobe`, test/TabProbe.swift) in two
@@ -859,6 +862,23 @@ swap_edge_mutant() { # app
 	return 1
 }
 
+# The mutant of the disclosure's animated layout (MAA4a): the test host whose animation group
+# changes `isHidden` and does not lay the stack out (Anim.swift less its `(disclose-layout-mutant)`
+# line): no neighbour moves in the group, so the disclose spec must fail at its first
+# `discloseNeighbours`.
+disclose_layout_mutant() { # app
+	local app=$1 exe=$ROOT/$OUT/$1.no-disclose-layout
+	mutant_exe "$app" Anim.swift '(disclose-layout-mutant)' 1 "$exe" || return 1
+	BOINK_EXE=$exe SPEC_TAG=.mutant spec "$app" disclose > "$OUT/$app.disclose-layout-mutant.log" 2>&1 || true
+	if grep -Eq '^fail [0-9]+ expect-appkit discloseNeighbours 2 2' "$OUT/$app.disclose.mutant.verdict" 2> /dev/null; then
+		echo "macos: disclose-layout-mutant $app: killed ($(grep -m1 '^fail ' "$OUT/$app.disclose.mutant.verdict"))"
+		return 0
+	fi
+	sed 's/^/  /' "$OUT/$app.disclose-layout-mutant.log" | tail -30
+	echo "macos: FAIL disclose-layout-mutant $app: the disclose spec did not fail at expect-appkit discloseNeighbours 2 2"
+	return 1
+}
+
 keyboard_back() { # value
 	local now
 	if [ -n "$1" ]; then defaults write -g AppleKeyboardUIMode -int "$1"; else defaults delete -g AppleKeyboardUIMode; fi
@@ -920,11 +940,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant | gated/disclose-layout-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant | report/disclose-layout-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -1065,6 +1085,7 @@ fade-in-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh fade-in-mutant A
 reduce-motion-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh reduce-motion-mutant APP" >&2; exit 2; }; reduce_motion_mutant "$2" ;;
 swap-reduce-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh swap-reduce-mutant APP" >&2; exit 2; }; swap_reduce_mutant "$2" ;;
 swap-edge-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh swap-edge-mutant APP" >&2; exit 2; }; swap_edge_mutant "$2" ;;
+disclose-layout-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh disclose-layout-mutant APP" >&2; exit 2; }; disclose_layout_mutant "$2" ;;
 keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
 window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;

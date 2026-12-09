@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Bad.boink:8:9
+
+8 | 		<p in:disclose>on</p>
+    		      ^
+
+`in:disclose`: the html target refuses `disclose`: `disclose` is a macOS stack disclosure (an NSStackView animates the child's isHidden in its layout); the web and Blitz targets have no such animation. Use `slide` (its height changes) or `fade`.
+

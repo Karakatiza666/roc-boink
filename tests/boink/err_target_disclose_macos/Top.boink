@@ -1,0 +1,8 @@
+<script lang="roc">
+# MAA4a: a disclosure on a template's top element (no parent element here) is the error PLACE.
+Model : { on : Bool }
+</script>
+
+{#if on}
+	<text out:disclose>on</text>
+{/if}

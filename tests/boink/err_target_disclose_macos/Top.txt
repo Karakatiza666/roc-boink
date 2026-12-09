@@ -1,0 +1,7 @@
+── ● PLACE ── Top.boink:7:8
+
+7 | 	<text out:disclose>on</text>
+    	      ^
+
+`out:disclose` goes only on a direct child of a `<vstack>` or `<hstack>`, whose NSStackView animates the child's place; this element has no parent element in this template. Put it in the stack here, around its `{#if}`.
+

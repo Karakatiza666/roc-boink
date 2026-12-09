@@ -1,0 +1,7 @@
+── ● PLACE ── Place.boink:10:10
+
+10 | 			<text in:disclose>on</text>
+     			      ^
+
+`in:disclose` goes only on a direct child of a `<vstack>` or `<hstack>`, whose NSStackView animates the child's place. Its parent is `<box>`; put the element (or its `{#if}`) directly in a `<vstack>`, or use a layer kind such as `fade`.
+

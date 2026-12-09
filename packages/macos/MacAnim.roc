@@ -100,8 +100,9 @@ MacAnim :: { spec : Str }.{
 	## The options of `slide`: `axis` `Y` (the height, the default) or `X` (the width).
 	Slide := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic, axis : [X, Y] ?? Y }
 
-	## The layer scaled from 0 on one axis (Svelte's `slide`). A layer animates paint only, so the
-	## layout does not change (the DVUI `slide` changes it).
+	## The layer scaled from 0 on one axis (Svelte's `slide`). A layer play is paint only: the
+	## layout does not change, so the neighbours keep their places (the DVUI `slide` changes it).
+	## For a stack child whose place opens and closes, use `disclose`.
 	slide : Slide -> MacAnim
 	slide = |o| {
 		# The branches are record literals of different fields: the annotation makes both a Frame.
@@ -196,6 +197,21 @@ MacAnim :: { spec : Str }.{
 			Bottom => " edge=bottom"
 		}
 
+	## The options of `disclose`: the duration (ms) of the stack's animated layout.
+	Disclose := { duration : U64 ?? 250 }
+
+	## A stack child that shows and hides with its stack's layout animated (`in:disclose`,
+	## `out:disclose`, `transition:disclose`): the child's `isHidden` changes in an
+	## `NSAnimationContext` group with `allowsImplicitAnimation`, and the stack lays out in it
+	## (`layoutSubtreeIfNeeded`), so the `NSStackView` opens or closes the child's place and its
+	## neighbours move. An outro keeps the child until its hide ends. Only on a direct child of a
+	## `vstack` or `hstack` (boink checks the place). Under Reduce Motion the child shows and hides
+	## at once, unless `always`. `slide` scales the layer and leaves the layout as it is; `disclose`
+	## is the one that changes it.
+	## Wire: `disclose duration=D [always] [global]`.
+	disclose : Disclose -> MacAnim
+	disclose = |o| { spec: "disclose duration=${o.duration.to_str()}" }
+
 	## The spec also plays under reduced motion. Once; before `global`.
 	always : MacAnim -> MacAnim
 	always = |a| { spec: AnimSpec.always(a.spec) }
@@ -252,6 +268,10 @@ expect MacAnim.swap({}).text() == "swap kind=fade duration=250"
 expect MacAnim.swap({ kind: Push(Left) }).text() == "swap kind=push edge=left duration=250"
 expect [MoveIn(Top), Reveal(Bottom), Push(Right)].map(|k| MacAnim.swap({ kind: k, duration: 400 }).text()) == ["swap kind=movein edge=top duration=400", "swap kind=reveal edge=bottom duration=400", "swap kind=push edge=right duration=400"]
 expect MacAnim.swap({ kind: Fade }).always().text() == "swap kind=fade duration=250 always"
+
+# disclose: the duration only; 250 ms by default.
+expect MacAnim.disclose({}).text() == "disclose duration=250"
+expect MacAnim.disclose({ duration: 400 }).always().global().text() == "disclose duration=400 always global"
 
 # The options of each built-in.
 expect MacAnim.fade({ duration: 200, delay: 50, easing: InOutCubic }).text() == "keyframes duration=200 delay=50 easing=cubic-bezier(0.65,0,0.35,1) frames=0%25{opacity:0}"

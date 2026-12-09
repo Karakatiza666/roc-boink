@@ -42,6 +42,9 @@
 #   swap-edge-mutant APP  (apps job) the host that passes top and bottom unswapped in a y-up layer:
 #              specs/swap.scm must fail at expect-appkit transitionFromBottom 2 2 (scripts/macos.sh
 #              swap-edge-mutant); swap_tpl
+#   disclose-layout-mutant APP  (apps job) the host whose disclosure does not lay the stack out in its
+#              animation group: specs/disclose.scm must fail at expect-appkit discloseNeighbours 2 2
+#              (scripts/macos.sh disclose-layout-mutant); disclose_tpl
 #   keys APP   (apps job, reported) probes of undo and of the key view loop: tests/macos/keys-<APP less _tpl>.steps
 #              (scripts/macos.sh keys APP); todos_tpl, gallery_tpl
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
@@ -130,6 +133,7 @@ spec focus_tpl text-entry
 spec fade_rows_tpl fade-rows
 spec row_effects_tpl row-effects
 spec swap_tpl swap
+spec disclose_tpl disclose
 spec hidden_acts_macos hidden_acts
 spec hidden_tasks_macos hidden_tasks
 spec target_macos_match match
@@ -148,6 +152,7 @@ fade-in-mutant fade_rows_tpl
 reduce-motion-mutant row_effects_tpl
 swap-reduce-mutant swap_tpl
 swap-edge-mutant swap_tpl
+disclose-layout-mutant disclose_tpl
 shot counter_tpl
 shot todos_tpl
 shot gallery_tpl
