@@ -4,8 +4,8 @@ import core.Ctx
 # The table row kinds (MAA2): each list animates its rows with NSTableView's own row animation.
 # `Add` puts a new row first in every list, `Drop` removes the first. A row kind takes no
 # duration or easing: AppKit fixes them. Under Reduce Motion a slide or a gap is a fade, unless
-# `|always`. `|global`: a row is a part of its item, so its intro and outro play when the item
-# mounts or goes.
+# `|always`. The fade and the always lists write their kinds `|global`, the others local: both
+# forms play when a model write inserts or removes the item.
 Model : { items : List(U64), next : U64 }
 </script>
 
@@ -30,17 +30,17 @@ init! = |_args, _ctx| { items: [0, 1, 2], next: 3 }
 	</list>
 	<list opening-height={80} width={Fill} aria-label="Slide">
 		{#each items as n (n)}
-			<row in:row_slide|global out:row_slide|global><text>Slide {n}</text></row>
+			<row in:row_slide out:row_slide><text>Slide {n}</text></row>
 		{/each}
 	</list>
 	<list opening-height={80} width={Fill} aria-label="Sideways">
 		{#each items as n (n)}
-			<row in:row_slide|global={{ dir: Left }} out:row_slide|global={{ dir: Right }}><text>Sideways {n}</text></row>
+			<row in:row_slide={{ dir: Left }} out:row_slide={{ dir: Right }}><text>Sideways {n}</text></row>
 		{/each}
 	</list>
 	<list opening-height={80} width={Fill} aria-label="Gap">
 		{#each items as n (n)}
-			<row in:row_gap|global out:row_fade|global><text>Gap {n}</text></row>
+			<row in:row_gap out:row_fade><text>Gap {n}</text></row>
 		{/each}
 	</list>
 	<list opening-height={80} width={Fill} aria-label="Always">

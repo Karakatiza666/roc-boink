@@ -1,5 +1,5 @@
 ; MA1, MAA2 (docs/ANIMATION_DESIGN.md 4.7): the rows of a windowed list fade by the table. A row has
-; `in:row_fade|global` and `out:row_fade|global`. `expect-appkit insertAnimated` and `removeAnimated` count the table's
+; `in:row_fade` and `out:row_fade`, local (EI1). `expect-appkit insertAnimated` and `removeAnimated` count the table's
 ; row inserts and removals that animate (`.effectFade`); the Mac runner counts them, the Linux
 ; test host passes them.
 ; - Add: a model insert inside the window fades the new row in (1 animated insert). The row that
