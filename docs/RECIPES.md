@@ -731,6 +731,78 @@ A project can use [roc-blueprint](https://github.com/lukewilliamboswell/roc-blue
 | `Blueprint.roc` | Tools (roc, boink), environments and tasks, for example `Task("build", [Use("dev"), Run(["boink", "build", "app.roc"])])` |
 | `Build.roc` | The template plugins of one app, read by `boink` when the task runs |
 
+## Markdown pages
+
+The markdown plugin (`plugins/markdown`) makes each `.md` file of an app a component. The complete example is `examples/docs_md`: three pages and a template that shows them. Rules: README, "The markdown plugin".
+
+### The plugin
+
+`Build.roc`, next to `app.roc`:
+
+```roc
+app [plugins] {
+	md: "../../plugins/markdown/main.roc",
+	pf: platform "../../platforms/plugin/main.roc",
+	plugin: "../../packages/plugin/main.roc",
+}
+
+import plugin.BoinkPlugin exposing [Use]
+import md.Markdown
+
+plugins : List(Use)
+plugins = [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })]
+```
+
+### A page
+
+`Intro.md` is the module `Intro`. The front matter becomes `Intro.meta`:
+
+```markdown
+---
+title: Introduction
+tags: [docs, markdown]
+---
+
+# Markdown pages
+
+The *markdown plugin* gives boink this page. A brace in the text is `\{`.
+```
+
+A page with no `<script lang="roc">` is a component with no props. Use it in a template as `<Intro />`, and read its front matter as `Intro.meta.title`.
+
+### A page with state
+
+Give the page an instance script with `component` and its `Binds`. Holes and block lines then work as in a `.boink` file:
+
+```markdown
+<script lang="roc" component>
+Binds : { count : U64 }
+</script>
+
+The count is {count}.
+
+<button id="add" onclick={|_| count = count + 1}>Add one</button>
+
+{#if count > 2}
+You clicked *more than two* times.
+{/if}
+```
+
+The parent gives the prop: `<Counter bind:count={count} />`.
+
+### Tables, ids and code
+
+| Write | Gives |
+|---|---|
+| A table: a header row, a row such as `\|:--\|:-:\|--:\|`, then rows | `<table>`, each column aligned left, center or right; `\|` is a pipe in a cell, and a hole may be in a cell |
+| `## Forms` | `<h2 id="forms">`; a second `## Forms` gets `forms-1` |
+| `# Guide {#guide}` | `<h1 id="guide">`; a link `[the guide](#guide)` goes to it |
+| A fenced code block with `roc` after the fence | `<pre><code class="language-roc">`, with no highlight. Braces in code are text, not holes |
+
+### Errors
+
+boink tells each error at the `.md` file: `Intro.md:3:8` for a front matter value that is not in the subset (FRONT MATTER), the place of a `{` with no `}` (UNCLOSED HOLE), and boink's and roc's errors in a hole at its line and column. In `boink dev`, a change of prose is a markup swap with no build; a change of a hole is a build.
+
 ## Outside this repo
 
 The release bundles (README, [Release](../README.md#release)) are `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets` (the components, alias `ui`) and the web platform: `roc-boink-web` (release host) and `roc-boink-web-check` (check host and render law), and for template apps `roc-boink-web-templates` and `roc-boink-web-templates-check`. With them:

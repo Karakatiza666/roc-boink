@@ -43,3 +43,4 @@
 1 tests/e2e/slots_tpl_test.roc
 2 tests/e2e/slots_nested_tpl_test.roc
 3 tests/e2e/slots_args_tpl_test.roc
+2 tests/e2e/docs_md_test.roc

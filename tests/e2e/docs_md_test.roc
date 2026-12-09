@@ -1,0 +1,55 @@
+# Pages in markdown (examples/docs_md, PL2): the markdown plugin gives boink the template text
+# of Intro.md, Guide.md and Counter.md, and each page is a component of Docs.boink.
+# - The titles of the buttons come from the front matter of each page (`meta.title`).
+# - Intro: a heading with its slug id, emphasis, a code span, a literal brace.
+# - Guide: a table with alignment and an escaped pipe, a code block with its language, and
+#   two headings with the same text (`code`, `code-1`); `{#guide}` sets an id.
+# - Counter: a hole in prose reads the bound count; the button writes it, and the parent
+#   sees the write; the `{#if}` block line shows its markdown after the third click.
+# - The render law holds.
+app [main!] {
+	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
+	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
+}
+
+import Browser
+
+main! = |_args| {
+	{ browser, page } = Browser.open!("docs_md", "#to-guide")?
+
+	# The titles of the front matter, and the intro page.
+	expect_eq!(page, "${text_of("#to-intro")} + '|' + ${text_of("#to-guide")} + '|' + ${text_of("#to-counter")} + '|' + ${text_of("#title")}", "Introduction|Guide|Counter|Introduction", Titles)?
+	expect_eq!(page, "document.querySelector('article h1').id + '|' + ${text_of("article h1")} + '|' + ${text_of("article p em")} + '|' + ${text_of("article p code")}", "markdown-pages|Markdown pages|markdown plugin|.md", Intro)?
+	expect_eq!(page, "document.querySelectorAll('article p')[1].textContent", "A literal brace is written \\{ in prose: { like this }.", Brace)?
+
+	# The guide: a table, a code block and the heading ids.
+	page.find("#to-guide").click!()?
+	expect_eq!(page, text_of("#title"), "Guide", GuideTitle)?
+	expect_eq!(page, "[...document.querySelectorAll('article h1, article h2')].map(h => h.id).join(',')", "guide,forms,code,code-1", Ids)?
+	expect_eq!(page, "[...document.querySelectorAll('article th')].map(c => c.textContent + ':' + c.style.textAlign).join(',')", "Form:left,Gives:center,Note:right", Head)?
+	expect_eq!(page, "[...document.querySelectorAll('article tbody tr')].map(r => [...r.children].map(c => c.textContent).join('/')).join(',')", "*a*/emphasis/inline,{e}/a hole/prose,a | b/a pipe/escaped", Rows)?
+	expect_eq!(page, "document.querySelector('article pre code').className + '|' + document.querySelector('article pre code').textContent", "language-roc|main = |_| { x: 1 }\n", Code)?
+
+	# The counter: a hole in prose, a write of the bound prop, a block line.
+	page.find("#to-counter").click!()?
+	expect_eq!(page, "${text_of("article p")} + '|' + ${text_of("#total")}", "The count is 0.|Clicks: 0", Count0)?
+	page.find("#add").click!()?
+	page.find("#add").click!()?
+	page.find("#add").click!()?
+	expect_eq!(page, "${text_of("article p")} + '|' + ${text_of("#total")} + '|' + ${text_of("article p em")}", "The count is 3.|Clicks: 3|more than two", Count3)?
+
+	law = Browser.law!(page)?
+	if (!(law.starts_with("ok "))) {
+		Err(RenderLaw(law))
+	}?
+	browser.close!()?
+	Ok({})
+}
+
+# The JS for the text of the first element of a selector.
+text_of = |sel| "document.querySelector('${sel}').textContent"
+
+expect_eq! = |page, js, want, label| {
+	got = Browser.eval!(page, js)?
+	if (got == want) Ok({}) else Err(Mismatch(label, got, want))
+}

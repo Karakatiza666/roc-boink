@@ -24,13 +24,13 @@
 # the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the
 # debug check verifies each skipped hole. The view flavor (`Template.lower(view)`) is gone.
 # Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
-# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl,plain_await_tpl,comps_tpl,index_tpl,ce_tpl,match_tpl,slots_tpl,slots_nested_tpl,slots_args_tpl}.wasm and
+# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl,plain_await_tpl,comps_tpl,index_tpl,ce_tpl,match_tpl,slots_tpl,slots_nested_tpl,slots_args_tpl,docs_md}.wasm and
 # served under /todomvc/, ...
 # Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
 # BOINK_E2E_PART selects a part (zig build e2e-templates-1 to -4). Each part builds only its
 # own apps:
 #   1: examples/todomvc_tpl, the specs of examples/todomvc/specs/ and key_calls_test;
-#   2 to 4: the other 16 apps and their 16 tests under tests/e2e/, in the table APPS below
+#   2 to 4: the other 17 apps and their 17 tests under tests/e2e/, in the table APPS below
 #      (one part of 16 took 436 to 498 s under load, near the cap; split by
 #      measured time: the builds of parts_tpl and plain_await_tpl take about 90 s each, CI2b).
 # No BOINK_E2E_PART (or an empty one) runs all parts, as one job.
@@ -52,6 +52,7 @@ APPS="2 jsbench jsbench_tpl tests/e2e/jsbench_test.roc
 3 search_tpl search_tpl tests/e2e/search_tpl_test.roc
 3 rows_tpl rows_tpl tests/e2e/rows_tpl_test.roc
 3 plain_await_tpl plain_await_tpl tests/e2e/plain_await_tpl_test.roc
+3 docs_md docs_md tests/e2e/docs_md_test.roc
 4 comps_tpl comps_tpl tests/e2e/comps_tpl_test.roc
 4 index_tpl index_tpl tests/e2e/index_tpl_test.roc
 4 ce_tpl ce_tpl tests/e2e/ce_tpl_test.roc

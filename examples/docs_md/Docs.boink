@@ -1,0 +1,34 @@
+<script lang="roc">
+import core.Ctx
+import Intro
+import Guide
+import Counter
+
+Model : { page : U64, count : U64 }
+
+# The title of each page, from its front matter.
+titles : List(Str)
+titles = [Intro.meta.title, Guide.meta.title, Counter.meta.title]
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { page: 0, count: 0 }
+</script>
+
+<main>
+	<nav>
+		<button id="to-intro" onclick={|_| page = 0}>{Intro.meta.title}</button>
+		<button id="to-guide" onclick={|_| page = 1}>{Guide.meta.title}</button>
+		<button id="to-counter" onclick={|_| page = 2}>{Counter.meta.title}</button>
+	</nav>
+	<p id="title">{titles.get(page) ?? ""}</p>
+	{#if page == 0}
+		<Intro />
+	{:else if page == 1}
+		<Guide />
+	{:else}
+		<Counter bind:count={count} />
+	{/if}
+	<p id="total">Clicks: {count}</p>
+</main>

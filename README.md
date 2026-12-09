@@ -66,6 +66,8 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-30-67e986d (from .ro
 | `tools/zig/zig build release` | Bundles `roc-boink-core` (`packages/core`), `roc-boink-html` (`packages/html`), `roc-boink-html-widgets` (`packages/ui`) and `roc-boink-web*` (the web platform, four flavors) into `dist/<version>/` (see [Release](#release)) |
 | `tools/zig/zig build release-apps` | Bundles a release into `.tmp/release-apps/dist`, then builds apps that use only its bundles (a hand-written SPA, a template SPA, SSR with hydration) and runs them in headless Chromium |
 
+The markdown tests of `test-roc` get the CommonMark spec (https://spec.commonmark.org/0.31.2/spec.json, sha256 checked) on their first run and keep it in `.tmp/commonmark`, so they need network access once for each new checkout.
+
 | Option | Default | Effect |
 |---|---|---|
 | `-Dopt=speed\|size\|dev` | `speed` | Roc optimization level for apps |
@@ -464,6 +466,41 @@ plugins = [
 | `boink build --verify-plugins app.roc` | Runs each plugin two times and fails when the outputs differ |
 
 In `boink dev`, a prose edit in a file that a plugin claims is a markup swap with no build, as for a `.boink` file. A change of `Build.roc` or of a plugin's code makes a new runner. Example: `examples/plugin_tpl` (the Roc plugin `Upper` for `.up` files). How to write a plugin: [docs/RECIPES.md](docs/RECIPES.md) "Plugins". Rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 5.9a.
+
+#### The markdown plugin
+
+The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file of an app a template. Add it to `Build.roc`:
+
+```roc
+md: "../../plugins/markdown/main.roc",
+```
+
+```roc
+plugins = [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })]
+```
+
+| Item | Rule |
+|---|---|
+| Markdown | CommonMark 0.31.2, and the GFM pipe tables (alignment, `\|` for a pipe in a cell). All the blocks go in one `<article>` |
+| Holes (`holes: Bool.True`) | `{expr}` in prose, in a link and in a tag is a boink hole. A line that starts with `{#`, `{:`, `{/` or `{@` is a block line (`{#if}`, `{#each}`). `\{` is a brace in the text |
+| HTML and scripts | Inline and block HTML go into the template. `<script lang="roc">` and `<script module lang="roc">` go into the template as they are |
+| A page with no instance script | A component with `Binds : {}`. A parent uses it as `<Intro />` |
+| Front matter | A YAML subset between two `---` lines at the start of the file. It becomes the record `meta` of the module (`Intro.meta.title`); the table is in `plugins/markdown/Front.roc` |
+| Heading ids | The slug of the heading's text (lower case, `-` for a space, no other punctuation); a slug used before gets `-1`, `-2`. `# Title {#name}` sets the id |
+| Code blocks | `<pre><code class="language-roc">`, with no highlight |
+| Errors | The plugin's errors (FRONT MATTER, UNCLOSED HOLE), boink's errors and roc's errors in a hole are told at the line and column of the `.md` file |
+
+The front matter subset:
+
+| Form | Type of the field |
+|---|---|
+| `title: Guide`, `title: "Guide"`, `title: 'Guide'` | `Str` |
+| `draft: true`, `draft: false` | `Bool` |
+| `order: 12`, `order: -3` | `I64` |
+| `weight: 1.5` | `Dec` |
+| `tags: [a, "b c"]`, or `tags:` and then one `- a` line for each item | `List(Str)` |
+
+A key is a lower-case Roc name. Blank lines and `#` comments are allowed. Any other form (a nested map, `null`, a block scalar, an anchor) is the error FRONT MATTER at its line. Example: `examples/docs_md`. Recipe: [docs/RECIPES.md](docs/RECIPES.md) "Markdown pages".
 
 ## Precompiled hole tracking
 

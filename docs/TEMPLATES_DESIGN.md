@@ -723,6 +723,18 @@ Each request has a time limit (10 s; `BOINK_PLUGIN_TIMEOUT_MS`) and an output li
 
 Dev mode (12.1): a claimed file and each file in a `.deps` record count as templates. A change there is level 2 when the code of the new module is the same (`boink emit --app=`), else a build. `Build.roc`, the `.roc` files of a path plugin and an `Exe` file count as code: a change there is a build, which makes a new runner (level 1).
 
+The markdown plugin (`plugins/markdown`, design `.tmp/design/pl2-markdown.md`) is a Roc plugin that claims `.md` files. It writes `.boink` text, so boink makes the read and write sets, runs all the template checks and tells errors at the `.md` file:
+
+| Part | Rule |
+|---|---|
+| Blocks and inlines | CommonMark 0.31.2 (`Block.roc`, `Inline.roc`; `tests/plugin/markdown/Spec.roc` runs the spec's examples, which `spec.sh` downloads with a pinned sha256) and GFM pipe tables. The blocks go in one `<article>` root |
+| Holes | With `holes: Bool.True`: `{e}` in text, a link destination and a tag is a hole; a line that starts with `{#`, `{:`, `{/` or `{@` is a block line; `\{` is a brace. Code spans and code blocks have no holes |
+| Scripts | `<script lang="roc">` and `<script module lang="roc">` blocks go before the `<article>`, as they are. With no instance script, the plugin writes `<script lang="roc" component>` with `Binds : {}` |
+| Front matter | `Front.roc`: a YAML subset (strings, `true`/`false`, integers, decimals, lists of strings) between `---` lines at the start. Its fields are `meta : { ... }` and `meta = { ... }` in the module script (the user's, or one the plugin writes). Any other form is FRONT MATTER at its line |
+| Heading ids | The slug of the text (ASCII letters in lower case; digits, `-`, `_` kept; space as `-`; other ASCII left out; other UTF-8 kept), `-1`, `-2` for a slug used before; `{#name}` at the end sets the id; a heading with a hole gets none |
+| Map | Copied text is a run of the map; written tags are anchors at their source. Runs break at escapes and character references |
+| Code blocks | `<pre><code class="language-X">`, with no highlight |
+
 ### 5.10 The op list (M4, release-ops flavor)
 
 Each generated module also exports `ops`, the view as template ops (`Template(Model)`, a list of `Template.Op` in pre-order). A component exports `ops = |boink_step, boink_props, cx, st, settle!| ...`, a list for its parent. Since AW6.3a the parent gives the component the settle of its own `ops` (`Tag.ops(..., boink_cx, boink_st, boink_settle!)`); a component in which nothing settles (no await, no component) names it `_boink_settle!` (docs/BOINK_TASK_WRITES.md "AW6.3a result"). `Template.lower` makes the same list at run time from the `View`. The flavor `release-ops` of the platform takes `ops` from the app in place of `Template.lower(view)`, and has no static render, so the `View` tree is not built in it. `scripts/roc-build-app.sh <roc> <opt> <app> <out> release-ops` makes the flavor (`platforms/web/release-ops.roc`) from `release.roc`. The app root exposes `ops = Foo.ops` (the other flavors ignore it). The check host keeps `Template.lower(view)`, because the render law needs the `View`.
