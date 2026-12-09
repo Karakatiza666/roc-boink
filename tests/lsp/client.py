@@ -512,6 +512,17 @@ def check_define(srv):
     expect_def("define: a constant of a block", srv.at("textDocument/definition", feat, *L("<i>{tag_count", -2)), feat, lno("{@const tag_count"))
     expect_def("define: a type alias in the script", srv.at("textDocument/definition", feat, *L("tags : List(Tag", -1)), feat, lno("Tag : {"))
     srv.close(feat)
+    # DS3: the name of a script function shows its `function` row (`boink explain`): what it reads of
+    # each parameter. In `<script>`, in `<script module>` (named `Derived.left`), and not on a later line.
+    todo = os.path.join(ROOT, "examples/todomvc_tpl/TodoMvc.boink")
+    text = srv.open(todo)
+    expect_hover("hover: a script function's name shows what it reads", srv.at("textDocument/hover", todo, *pos_of(text, "\nleft = ", -5)), ["**function** `left`", "`m` reads `todos.done`"])
+    expect_hover("hover: not in a function's body", srv.at("textDocument/hover", todo, *pos_of(text, "left = |m| m.todos.keep_if(|t| !t.d", 0)), [], ["**function**"])
+    srv.close(todo)
+    der = os.path.join(ROOT, "tests/boink/derived_module/Derived.boink")
+    text = srv.open(der)
+    expect_hover("hover: a `<script module>` item's name shows what it reads", srv.at("textDocument/hover", der, *pos_of(text, "\nleft = ", -5)), ["**function** `Derived.left`", "`m` reads `todos.done`"])
+    srv.close(der)
     shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
     counter = os.path.join(ROOT, "tests/boink/m2/Counter.boink")
     plain = os.path.join(ROOT, "tests/boink/m2/Plain.roc")

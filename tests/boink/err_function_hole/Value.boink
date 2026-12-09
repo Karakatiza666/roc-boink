@@ -1,0 +1,16 @@
+<script lang="roc">
+# A value of the script (not a function) and a function in a handler stay legal.
+Todo : { id : U64, done : Bool }
+
+Model : { todos : List(Todo), n : U64 }
+
+title = "Tasks"
+
+bump : U64 -> U64
+bump = |n| n + 1
+</script>
+
+<main>
+	<h1>{title}</h1>
+	<button onclick={|_| n = bump(n)}>{n}</button>
+</main>

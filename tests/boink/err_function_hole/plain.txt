@@ -1,0 +1,7 @@
+── ● FUNCTION HOLE ── Plain.boink:12:12
+
+12 | 	<p title={left}>count</p>
+     	          ^
+
+`left` is a function of the script: call it, `{left(model)}`.
+

@@ -638,6 +638,8 @@ boink emits the call as `TodoMvc.left(model)` (the module name of `TodoMvc.boink
 | A plain `.roc` module | `{Todos.left(todos)}`: pass the field | `todos` |
 | A plain `.roc` module | `{Todos.left(model)}` | everything: boink does not read other modules, so the hole runs on every change |
 
+A function is called in the hole: `{left(model)}`. `{left}` alone is the error FUNCTION HOLE. In an editor, the hover of the function's name shows what it reads (`m` reads `todos.done`). `{#each shown(model) as t}` is an EACH SOURCE error: filter the list, `{#each todos.keep_if(|t| visible(model, t)) as t (t.id)}`.
+
 `{@const}` is not for a value of the whole template. It names a value inside a block (`{#if}`, `{#each}`, `{#await}` part, `{#key}`, `{#snippet}`, `{:case}` body, the content of a component use), for the rest of that block. At the root, or in an element outside a block, `{@const}` is the error CONST PLACE, which points to a script function.
 
 ## Hosting

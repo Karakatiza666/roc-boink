@@ -1,0 +1,7 @@
+── ● EACH SOURCE ── Qual.boink:13:9
+
+13 | 	{#each Qual.shown(model) as t (t.id)}
+     	       ^
+
+`{#each Qual.shown(model)}`: the source must be a field path, so a write can find the item, or a path with `.keep_if(f)`. To show a part of a list and keep its items writable, filter the list: `{#each todos.keep_if(|t| visible(model, t)) as t (t.id)}`.
+

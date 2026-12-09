@@ -1,0 +1,13 @@
+<script lang="roc">
+# A plain attribute value is a hole too.
+Todo : { id : U64, done : Bool }
+
+Model : { todos : List(Todo) }
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+</script>
+
+<main>
+	<p title={left}>count</p>
+</main>

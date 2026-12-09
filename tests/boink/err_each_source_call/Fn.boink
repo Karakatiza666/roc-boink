@@ -1,0 +1,15 @@
+<script lang="roc">
+# DS3: an `{#each}` over a call of a script function: the source is not a field path.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), filter : Str }
+
+shown : Model -> List(Todo)
+shown = |m| m.todos.keep_if(|t| t.done == (m.filter == "done"))
+</script>
+
+<main>
+	{#each shown(model) as t (t.id)}
+		<p>{t.title}</p>
+	{/each}
+</main>

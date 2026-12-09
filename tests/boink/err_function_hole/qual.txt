@@ -1,0 +1,7 @@
+── ● FUNCTION HOLE ── Qual.boink:13:6
+
+13 | 	<p>{Qual.left}</p>
+     	    ^
+
+`Qual.left` is a function of the script: call it, `{Qual.left(model)}`.
+

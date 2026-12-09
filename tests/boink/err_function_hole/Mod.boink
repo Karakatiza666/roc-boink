@@ -1,0 +1,14 @@
+<script lang="roc">
+Todo : { id : U64, done : Bool }
+
+Model : { todos : List(Todo) }
+</script>
+
+<script module lang="roc">
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+</script>
+
+<main>
+	<p>{left}</p>
+</main>

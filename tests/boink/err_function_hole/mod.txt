@@ -1,0 +1,7 @@
+── ● FUNCTION HOLE ── Mod.boink:13:6
+
+13 | 	<p>{left}</p>
+     	    ^
+
+`left` is a function of the script: call it, `{left(model)}`.
+

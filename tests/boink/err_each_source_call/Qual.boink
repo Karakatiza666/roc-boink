@@ -1,0 +1,16 @@
+<script lang="roc">
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), filter : Str }
+</script>
+
+<script module lang="roc">
+shown : Model -> List(Todo)
+shown = |m| m.todos.keep_if(|t| t.done == (m.filter == "done"))
+</script>
+
+<main>
+	{#each Qual.shown(model) as t (t.id)}
+		<p>{t.title}</p>
+	{/each}
+</main>

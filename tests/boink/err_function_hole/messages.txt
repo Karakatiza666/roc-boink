@@ -1,0 +1,7 @@
+── ● FUNCTION HOLE ── Bare.boink:12:6
+
+12 | 	<p>{left}</p>
+     	    ^
+
+`left` is a function of the script: call it, `{left(model)}`.
+

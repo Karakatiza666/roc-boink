@@ -1,0 +1,12 @@
+<script lang="roc">
+# A call of a Roc function that is no script function: the message of master, with no hint.
+Todo : { id : U64, title : Str }
+
+Model : { todos : List(Todo) }
+</script>
+
+<main>
+	{#each List.reverse(todos) as t (t.id)}
+		<p>{t.title}</p>
+	{/each}
+</main>

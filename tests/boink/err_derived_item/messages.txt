@@ -3,5 +3,5 @@
 20 | 		<p>{t.title} {f(model)}</p>
      		                ^
 
-`model` in an `{#each}` item reads everything: name the fields it uses.
+`model` in an `{#each}` item reads everything: name the fields it uses. Here the call reads all (`f` uses `m` whole at Err.boink:10:21).
 

@@ -1336,7 +1336,11 @@ const Explained = struct {
     why: ?[]const u8 = null,
     /// The length of a leaf's or an arm's text (`write`, `arm` rows, R1, V2): the part ends there.
     len: ?u32 = null,
+    /// A `function` row: what the function reads of each parameter (DS3).
+    params: ?[]const FnParam = null,
 };
+
+const FnParam = struct { name: []const u8, reads: ?[]const []const u8 = null, why: ?[]const u8 = null };
 
 pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     var an = try Analyzer.init(a, io, req);
@@ -1558,6 +1562,26 @@ fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Er
         error.Reported => return null, // boink rejects the text: its diagnostic says why
     };
     const rows = std.json.parseFromSliceLeaky([]const Explained, a, out.explain, .{ .ignore_unknown_fields = true }) catch return null;
+    // DS3: on the name of a script function (in `<script>` or `<script module>`), its `function`
+    // row: what it reads of each parameter.
+    for (rows) |r| {
+        if (!std.mem.eql(u8, r.kind, "function")) continue;
+        const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
+        if (off < start or off > start + (r.len orelse 0)) continue;
+        var line: std.ArrayList(u8) = .empty;
+        try line.print(a, "**function** `{s}`", .{r.what});
+        if (r.params) |ps| {
+            for (ps, 0..) |p, k| {
+                try line.print(a, "{s} `{s}` reads ", .{ if (k == 0) ":" else ";", p.name });
+                if (p.reads) |paths| {
+                    if (paths.len == 0) try line.appendSlice(a, "nothing of it");
+                    for (paths, 0..) |q, i| try line.print(a, "{s}`{s}`", .{ if (i == 0) "" else ", ", q });
+                } else try line.print(a, "all ({s})", .{p.why orelse "no reason"});
+            }
+        } else try line.print(a, ": not followed ({s})", .{r.why orelse "no reason"});
+        try line.appendSlice(a, "\n\n_boink explain_");
+        return line.items;
+    }
     // The innermost part: the latest start before the point whose text holds it.
     var best: ?u32 = null;
     for (rows) |r| {

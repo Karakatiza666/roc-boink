@@ -1299,6 +1299,8 @@ pub const Gen = struct {
     imported: []const []const u8 = &.{},
     /// The names a static directive's arg can be (docs/ANIMATION_ENGINES.md 5.1).
     arg_names: ArgNames = .{},
+    /// Why the last call of a script function on `model` in an item is not a field read (DS3).
+    item_why: []const u8 = "",
     table: Table = .none,
     uses_env: [n_tables]bool = @splat(false),
     /// `d` without `env` (`Ctx.zoom(boink_ctx, boink_zoom_K, d)`): the parameters are `_env, d`.
@@ -2617,13 +2619,17 @@ pub const Gen = struct {
     /// but not the each's own list, which it watches at its paths (EL1, `watchCode`).
     /// false: not such a use.
     fn noteModel(g: *Gen, c: Code, us: []const lex.Use, u: lex.Use, pos: u32, scope_len: usize, each_from: usize) E!bool {
+        g.item_why = "";
         if (g.each_stack.items.len <= each_from or !g.model_calls) return false;
         const b = g.resolveIn(u.name, scope_len) orelse return false;
         if (b != .model) return false;
         const at = tokAt(c.toks, u.start) orelse return false;
         if (!try g.groupAccounted(c, u.name, scope_len)) return false;
         const r = try g.argReads(c, us, at, at + 1 + 2 * u.path.len, u.path, scope_len) orelse return false;
-        for (r.paths) |q| if (q.len == 0 or !g.isField(q[0])) return false;
+        for (r.paths) |q| if (q.len == 0 or !g.isField(q[0])) {
+            g.item_why = r.why;
+            return false;
+        };
         for (g.each_stack.items[each_from..]) |id| for (r.paths) |q| {
             const info = &g.eaches.items[id];
             // Its own list, as in `noteName`: the each watches the paths (EL1, `watchCode`).
@@ -2640,8 +2646,11 @@ pub const Gen = struct {
         switch (b) {
             .model => {
                 if (g.component) return g.noModel(pos);
-                if (g.each_stack.items.len > each_from)
+                if (g.each_stack.items.len > each_from) {
+                    // DS3: an argument of a script function that boink could not follow says why.
+                    if (g.item_why.len > 0) return g.fail(pos, "MODEL IN AN ITEM", "`model` in an `{{#each}}` item reads everything: name the fields it uses. Here the call reads all ({s}).", .{g.item_why});
                     return g.fail(pos, "MODEL IN AN ITEM", "`model` in an `{{#each}}` item reads everything: name the fields it uses.", .{});
+                }
             },
             .field => |fname| for (g.each_stack.items[@min(each_from, g.each_stack.items.len)..]) |id| {
                 const info = &g.eaches.items[id];
@@ -2719,6 +2728,27 @@ pub const Gen = struct {
         try g.names.append(g.a, .{ .name = name, .pos = pos });
     }
 
+    const each_call_hint = "To show a part of a list and keep its items writable, filter the list: `{{#each todos.keep_if(|t| visible(model, t)) as t (t.id)}}`.";
+
+    /// `toks` is one call of a function of the script, `shown(model)` or `T.shown(model)` (DS3).
+    fn isFnCall(g: *Gen, toks: []const lex.Tok) bool {
+        var k: usize = 0;
+        var module = false;
+        if (toks.len > 3 and toks[0].kind == .upper and toks[1].kind == .dot) {
+            if (!std.mem.eql(u8, g.src[toks[0].start..toks[0].end], g.arg_names.module[0 .. g.arg_names.module.len - 1])) return false;
+            k = 2;
+            module = true;
+        }
+        if (k + 2 >= toks.len or toks[k].kind != .lower or toks[k + 1].kind != .lparen or lex.matching(toks, k + 1) != toks.len - 1) return false;
+        const name = g.src[toks[k].start..toks[k].end];
+        if (!module) if (g.resolve(name)) |b| {
+            if (b != .module_item) return false;
+            module = true;
+        };
+        for (g.fns) |*f| if (f.lambda and f.module == module and std.mem.eql(u8, f.name, name)) return true;
+        return false;
+    }
+
     fn pushEach(g: *Gen, ea: *const parse.Each) E!u32 {
         const id = g.each_counter;
         g.each_counter += 1;
@@ -2740,7 +2770,10 @@ pub const Gen = struct {
                 }
             }
         }
-        const sp = try g.asPath(g.src, src_toks) orelse return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
+        const sp = try g.asPath(g.src, src_toks) orelse {
+            if (g.isFnCall(src_toks)) return g.fail(ea.src.span.start, "EACH SOURCE", bad ++ " " ++ each_call_hint, .{ea.src.span.text(g.src)});
+            return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
+        };
         // A part value (AW6.4): a read-only list, constant in its part.
         const part_src: ?Place = if (g.resolve(sp.root)) |b| switch (b) {
             .part => |k| Place{ .root = .{ .part = k }, .path = sp.path },
@@ -4406,6 +4439,8 @@ pub const Gen = struct {
         /// An item of `<script module>` (DS4): called as `T.name(` or bare where `name`
         /// resolves to it; its `function` row names it `T.name`.
         module: bool = false,
+        /// The definition is a lambda (a function, not a value): `{left}` shows nothing.
+        lambda: bool = false,
 
         const Param = struct {
             toks: []const lex.Tok,
@@ -4516,6 +4551,7 @@ pub const Gen = struct {
         var ps: std.ArrayList(ScriptFn.Param) = .empty;
         const close = try splitParams(g.a, toks, &ps) orelse return "not a lambda";
         f.params = ps.items;
+        f.lambda = true;
         if (close + 1 >= toks.len) return "does not lex";
         if (annotation) |t| {
             const tys = try annTypes(g.a, t) orelse return "an effect";
@@ -5436,6 +5472,30 @@ pub const Gen = struct {
         g.next_deps = try g.readSet(bs);
         g.next_why = boundWhy(bs);
         return g.addArm(&g.texts, true, loc, what, lines, result);
+    }
+
+    /// FUNCTION HOLE (DS3): the whole code of a text hole or a plain attribute value is one
+    /// function of the script: `{left}`, or `{T.left}` for one of `<script module>`. It has
+    /// no template name. Roc would report "missing method to_str" there.
+    fn checkFunctionHole(g: *Gen, e: parse.Expr) E!void {
+        const t = e.toks;
+        var name: []const u8 = "";
+        var qual = false;
+        if (t.len == 1 and t[0].kind == .lower) {
+            name = g.src[t[0].start..t[0].end];
+        } else if (t.len == 3 and t[0].kind == .upper and t[1].kind == .dot and t[2].kind == .lower and
+            std.mem.eql(u8, g.src[t[0].start..t[0].end], g.arg_names.module[0 .. g.arg_names.module.len - 1]))
+        {
+            name = g.src[t[2].start..t[2].end];
+            qual = true;
+        } else return;
+        const bare = if (qual) null else g.resolve(name);
+        const module = qual or (bare != null and bare.? == .module_item);
+        if (!qual and bare != null and !module) return;
+        for (g.fns) |*f| if (f.lambda and f.module == module and std.mem.eql(u8, f.name, name)) {
+            const q = if (qual) g.arg_names.module else "";
+            return g.fail(e.span.start, "FUNCTION HOLE", "`{s}{s}` is a function of the script: call it, `{{{s}{s}(model)}}`.", .{ q, name, q, name });
+        };
     }
 
     fn simpleHole(g: *Gen, loc: u32, what: []const u8, w: []const u8, e: parse.Expr) E!u32 {
@@ -7337,6 +7397,7 @@ pub const Gen = struct {
                         .expr => |e| {
                             // A `bind:` entry reads it as `{attr}` (16.9): not a DOM attribute.
                             if (try g.bindReads(el, name)) continue;
+                            try g.checkFunctionHole(e);
                             var kind: u8 = sc.holes.attr;
                             var w: []const u8 = "boink_str";
                             if (sc.isLive(tag, name)) {
@@ -7555,6 +7616,7 @@ pub const Gen = struct {
                 try out.append(g.a, .{ .text = try g.strLit(s) });
             },
             .expr => |e| {
+                try g.checkFunctionHole(e);
                 const h = try g.simpleHole(e.span.start, "text", "boink_str", e);
                 try out.append(g.a, .{ .text_of = h });
             },

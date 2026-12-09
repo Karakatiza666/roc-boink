@@ -1,0 +1,13 @@
+<script lang="roc">
+# DS3: a function of the script is not a value to show: `{left}` is the error FUNCTION HOLE.
+Todo : { id : U64, done : Bool }
+
+Model : { todos : List(Todo) }
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+</script>
+
+<main>
+	<p>{left}</p>
+</main>
