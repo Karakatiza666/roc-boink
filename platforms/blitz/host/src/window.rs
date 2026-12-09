@@ -341,7 +341,9 @@ impl App {
         }
         let Some(v) = ui::win(k) else { return };
         let mut attrs = v.attrs.clone();
-        let mut size = if k == 0 { v.window_size.or(self.opts.size).unwrap_or((800.0, 600.0)) } else { attrs.size.unwrap_or(DEFAULT_CHILD_SIZE) };
+        // The element's attributes as the batches so far left them: a dynamic `size`
+        // (`attr_of`) is written after the clone that opened the window (WS1).
+        let mut size = attrs.size.or(if k == 0 { self.opts.size } else { None }).unwrap_or(if k == 0 { (800.0, 600.0) } else { DEFAULT_CHILD_SIZE });
         // Dev mode (dev.rs): the place this window had in the last build. The applied
         // attributes stay the element's, so only a change of them moves the window again.
         let restore = crate::dev::restored_window(&crate::dev::key_of(ui::all(), k));

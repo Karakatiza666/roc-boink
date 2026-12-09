@@ -47,6 +47,7 @@
 - PG1: a golden pins DVUI's `picked` event (`tests/boink/target_dvui_picked`: `onpicked` on a button, as `Dvui.file_button` makes it, with `Ctx.picked`); it fails when `picked` is dropped from `.events` in packages/dvui/boink.zon (BOINK_CONSOLIDATE PG1, done).
 - RL2b: no opt-in for an in-place item write in L3 (user decision). A template `{#each}` already writes a list inside an item in place from a handler with a `ctx` (measured: 40 B a write); in L3 such a write from a `Ctx` item handler copies the list once per write, and the `Lens.roc` header and docs/RECIPES.md say how to avoid it. `tests/e2e/copies_test.roc` checks the template case (`examples/copies_tpl`).
 - RL3: the zoom of an `each` item takes its item with `shared_take` of its `get` and puts it back with `over_put` of its `over` (`item_over`, in `packages/core/Lift.roc`), in place of RL2's separate `item_read` and `item_write`. The writes are the same (in place, at the item's index); web/size/todomvc.wasm is 136 B smaller (129,959 B) and stress 23 B (152,485 B).
+- WS1: on Blitz the main window opens at the size of a dynamic `size` attribute (`Html.attr_of("size", ...)`), not at 800x600 until its first change (BOINK_CONSOLIDATE WS1, done).
 
 ## 0.0.1 (2026-12-09)
 

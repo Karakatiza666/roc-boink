@@ -611,8 +611,6 @@ pub struct BlitzView {
     pub el: Option<(usize, NodeId)>,
     /// What the element asks for.
     pub attrs: WinAttrs,
-    /// The window size the app asked for at creation (the main window's, M2).
-    pub window_size: Option<(f64, f64)>,
     /// Ops were applied since the last `take_dirty`.
     dirty: bool,
     /// The dev mode's error overlay (`set_overlay`): an element after `<body>`.
@@ -702,7 +700,6 @@ impl BlitzView {
             protos: HashMap::new(),
             el: None,
             attrs: WinAttrs { resizable: true, ..Default::default() },
-            window_size: None,
             dirty: true,
             overlay: None,
             list: None,
@@ -1763,8 +1760,6 @@ impl Blitz {
             self.win_of_el.insert((0, el), 0);
             self.main().el = Some((0, el));
             self.read_window_attrs(0);
-            let a = self.main().attrs.clone();
-            self.main().window_size = a.size;
             return;
         }
         let Some(parent) = self.win(d) else { return };
@@ -1778,7 +1773,6 @@ impl Blitz {
         view.set_keyframes(&self.anim.rules);
         view.doc.viewport_mut().color_scheme = scheme;
         view.el = Some((d, el));
-        view.window_size = attrs.size;
         if let Some(t) = &attrs.title {
             view.shell.set_title(t);
         }

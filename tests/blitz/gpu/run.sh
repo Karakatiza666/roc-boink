@@ -4,7 +4,8 @@
 # or a blank window. later.roc in real windows on this display (X11 or Wayland): with no Vulkan driver, with one
 # that goes away between two windows, with a WGPU_ADAPTER_NAME that names none, and with a
 # Vulkan layer (fail_layer.c) that makes one call of the driver fail, for the first window and
-# for a later one, and the swapchain of a resize (GR1).
+# for a later one, and the swapchain of a resize (GR1); the first window opens at the size of
+# its `attr_of("size")` (WS1).
 #
 #   tests/blitz/gpu/run.sh LATER_BIN FAIL_LAYER_SO
 #
@@ -68,6 +69,11 @@ line() { echo "[host] no usable GPU: $1 for window $2. A window needs a Vulkan d
 # The controls: lavapipe, alone and through the layer that fails nothing.
 runs "control" $(drivers $lvp) -- both
 runs "control with the layer" $(drivers $lvp) "${layer[@]}" -- both
+# WS1: the first window's `size` is an `attr_of`, written after the clone that opens the
+# window: it opens at that size (300x200), not at the default 800x600.
+name="dynamic size at open"
+grep -qF '[host] window 0: opened "First" ' "$tmp/log" && grep -F '[host] window 0: opened "First" ' "$tmp/log" | grep -qF '(logical 300x200)' || fail "window 0 did not open at the size of its attr_of (logical 300x200)"
+[ $bad -ne 0 ] || echo "[gpu] ok $name: window 0 opened at 300x200"
 
 # The first window. No Vulkan driver: wgpu's GL has no surface to present to; with no GL either
 # (or not allowed to use it), no surface can be made.
