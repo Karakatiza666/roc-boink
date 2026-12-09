@@ -474,8 +474,13 @@ Html :: [].{
 	## A text with no tab is a key with no code and no modifier.
 	key_data : Str -> Html.KeyEvent
 	key_data = |ev| {
-		f = key_flags(ev)
-		{ key: key_of(ev), code: key_of(ev.drop_first_bytes(key_end(ev) + 1) ?? ""), mods: mods_of(f), repeat: U64.bitwise_and(f, 16) != 0 }
+		w = key_wire(ev)
+		{
+			key: ev.drop_last_bytes(w.len - w.key_end) ?? ev,
+			code: (ev.drop_last_bytes(w.len - w.code_end) ?? ev).drop_first_bytes(w.key_end + 1) ?? "",
+			mods: mods_of(w.flags),
+			repeat: U64.bitwise_and(w.flags, 16) != 0,
+		}
 	}
 
 	## A file the user picked in a file input (`Ctx.FileInfo`). Effects refer to it by `id`.
@@ -567,25 +572,37 @@ Html :: [].{
 	render = |view, model| View.render_page(view, model)
 }
 
-# The flags of KE1 `key\tcode\tF`: the one byte after the last tab, '@' (64) plus the
-# bits; 0 for a text with no such byte.
-key_flags : Str -> U64
-key_flags = |ev|
-	match ev.to_utf8() {
-		[.., 9, b] if b >= 64 and b < 96 => (b - 64).to_u64()
-		_ => 0
+# One pass over the bytes of KE1 `key\tcode\tF` (`iter_utf8` does not allocate, unlike
+# `to_utf8` of a small string): the byte index of the first tab (the end of the key) and of
+# the second (the end of the code), each the length when there is none; and the flags, the
+# byte after the last tab when it is the last byte, '@' (64) plus the bits, else 0.
+key_wire : Str -> { len : U64, key_end : U64, code_end : U64, flags : U64 }
+key_wire = |ev| {
+	len = ev.count_utf8_bytes()
+	var $i = 0
+	var $key_end = len
+	var $code_end = len
+	var $prev = 0
+	var $last = 0
+	for b in ev.iter_utf8() {
+		if b == 9 and $key_end == len {
+			$key_end = $i
+		} else if b == 9 and $code_end == len {
+			$code_end = $i
+		}
+		$prev = $last
+		$last = b
+		$i = $i + 1
 	}
-
-# The text of KE1 up to its first tab: the key. Of the text after that tab, the code.
-key_of : Str -> Str
-key_of = |ev| ev.drop_last_bytes(ev.count_utf8_bytes() - key_end(ev)) ?? ev
-
-# The byte index of the first tab of the text, or its length when it has no tab.
-key_end : Str -> U64
-key_end = |ev| {
-	b = ev.to_utf8()
-	b.find_first_index(|c| c == 9) ?? b.len()
+	flags = if $prev == 9 and $last >= 64 and $last < 96 ($last - 64).to_u64() else 0
+	{ len, key_end: $key_end, code_end: $code_end, flags }
 }
+
+expect key_wire("a\tKeyA\tR") == { len: 8, key_end: 1, code_end: 6, flags: 18 }
+expect key_wire("Enter") == { len: 5, key_end: 5, code_end: 5, flags: 0 }
+expect key_wire("") == { len: 0, key_end: 0, code_end: 0, flags: 0 }
+expect key_wire("й\tKeyQ") == { len: 7, key_end: 2, code_end: 7, flags: 0 }
+expect key_wire("a\tKeyA\t5").flags == 0 and key_wire("\tA").flags == 1 and key_wire("a\tR").flags == 18
 
 mods_of : U64 -> Html.Mods
 mods_of = |f| { primary: U64.bitwise_and(f, 1) != 0, shift: U64.bitwise_and(f, 2) != 0, alt: U64.bitwise_and(f, 4) != 0, secondary: U64.bitwise_and(f, 8) != 0 }
@@ -644,7 +661,6 @@ expect Html.key_data("Tab\tTab\t@") == { key: "Tab", code: "Tab", mods: Html.no_
 # A key or code of more than one byte, and a text with a code but no flag byte.
 expect Html.key_data("й\tKeyQ\tA") == { key: "й", code: "KeyQ", mods: { ..Html.no_mods, primary: Bool.True }, repeat: Bool.False }
 expect Html.key_data("a\tKeyA") == { key: "a", code: "KeyA", mods: Html.no_mods, repeat: Bool.False }
-expect key_flags("a\tKeyA\tR") == 18 and key_flags("a\tKeyA\tA") == 1 and key_flags("Enter") == 0 and key_flags("a\tKeyA\t5") == 0
 
 # Media subscriptions: the keyword maps to the typed value; an unknown one is the default.
 expect {
