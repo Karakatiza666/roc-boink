@@ -3356,7 +3356,7 @@ agent was stopped mid-way; its uncommitted work was reviewed, kept where sound a
 - **Loud checks.** (1) *An item action outside its list* (`remove_if`, `on_list`, `on_select` outside an
   `each`/`each_sel`): `Template.lower_checked` (the desktop platform's `view_for_host`, also for `switch`
   branches) lowers it to op 15 (`a` the event, `b` the function); `compile.zig` calls `compile.misplaced`,
-  and the engine reports `check: remove_if (event "click") is not in an each item ...` in every build
+  and the engine reports `remove_if (event "click") is not in an each item ...` in every build
   (checked by hand: `--script` fails the mount with it, `--run` prints it). `Template.lower` (the web) emits
   nothing: the attribute lowerer is a parameter of `lower_node` (`LowerAttr`), so the web apps carry no code for
   it; measured, an op of its own in `lower` cost every web app 95 to 340 B, and the web check host's report 150 B

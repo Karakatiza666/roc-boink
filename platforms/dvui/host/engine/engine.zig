@@ -610,7 +610,6 @@ pub fn Engine(comptime Sink: type) type {
         /// startup (or when a switch branch first shows), in every build.
         fn misplaced(event: []const u8, what: []const u8) void {
             if (!Core.CHECK) return;
-            Core.say("check: ");
             Core.say(what);
             Core.say(" (event ");
             Core.sayQ(event);

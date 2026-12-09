@@ -463,7 +463,6 @@ export fn boink_engine_init(roc_host: *abi.RocHost, flags: u32) void {
 /// line while the check runs, the text of every host (the DVUI engine's `misplaced`).
 fn misplaced(event: []const u8, what: []const u8) void {
     if (!E.CHECK) return;
-    E.say("check: ");
     E.say(what);
     E.say(" (event ");
     E.sayQ(event);
