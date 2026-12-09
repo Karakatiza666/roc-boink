@@ -10,8 +10,8 @@ import Out exposing [Piece, W]
 Render :: [].{
 
 	## `holes`: boink's `{e}` and block lines are on. `soft`: the text of a soft line break.
-	## `page`: the forms of a boink page (the front matter, the component default);
-	## `Bool.False` gives the CommonMark spec's form, for its tests.
+	## `page`: the forms of a boink page (the front matter, the component default, heading
+	## ids, tables); `Bool.False` gives the CommonMark spec's form, for its tests.
 	Opts : { holes : Bool, soft : Str, page : Bool }
 
 	## The markup of the blocks of `src`. boink's markup has one root element, so the
@@ -24,7 +24,9 @@ Render :: [].{
 		scripts = nodes.keep_if(|n| is_script(src, n))
 		body = nodes.drop_if(|n| is_script(src, n))
 		at = (body.first() |> Try.map_ok(|n| n.at)) ?? 0
-		ctx = { holes: opts.holes, soft: opts.soft, refs: collect(src, nodes, Dict.empty()) }
+		refs = collect(src, nodes, Dict.empty())
+		ids = if (opts.page) heading_ids(src, nodes, refs, opts.holes) else Dict.empty()
+		ctx = { holes: opts.holes, soft: opts.soft, page: opts.page, refs, ids }
 		component = opts.page and !scripts.any(|n| !is_module(src, n))
 		has_module = scripts.any(|n| is_module(src, n))
 		w0 = if (component) Out.put(Out.empty, "<script lang=\"roc\" component>\nBinds : {}\n</script>\n") else Out.empty
@@ -92,9 +94,208 @@ is_module = |src, n|
 		_ => Bool.False
 	}
 
-## The context of the blocks: the options and the link reference definitions of the
-## document.
-Ctx : { holes : Bool, soft : Str, refs : Inline.Refs }
+## The context of the blocks: the options, the link reference definitions of the document
+## and the id of each heading (by its offset).
+Ctx : { holes : Bool, soft : Str, page : Bool, refs : Inline.Refs, ids : Dict(U64, Str) }
+
+# ---- heading ids ----
+
+## The id of each heading of the document, by its offset. `{#id}` at the end of a heading
+## sets it. Else the id is the slug of the heading's text (`slug`); a slug that an earlier
+## heading or a `{#id}` has gets `-1`, `-2`, ... A heading with a hole in its text, or an
+## empty slug, gets no id.
+heading_ids : List(U8), List(Node), Inline.Refs, Bool -> Dict(U64, Str)
+heading_ids = |src, nodes, refs, holes| {
+	heads = headings(nodes)
+	explicit = heads.keep_oks(|n| explicit_id(segs_piece(src, head_segs(n))).1)
+	var $used = Set.from_list(explicit)
+	var $ids = Dict.empty()
+	for n in heads {
+		(text, ex) = explicit_id(segs_piece(src, head_segs(n)))
+		match ex {
+			Ok(id) => {
+				$ids = $ids.insert(n.at, id)
+			}
+			Err(_) => {
+				inls = Inline.parse(text, refs, holes)
+				base = slug(text_of(text, inls))
+				if !has_hole(text, inls) and !base.is_empty() {
+					var $id = base
+					var $k = 1.U64
+					while $used.contains($id) {
+						$id = "${base}-${$k.to_str()}"
+						$k = $k + 1
+					}
+					$used = $used.insert($id)
+					$ids = $ids.insert(n.at, $id)
+				}
+			}
+		}
+	}
+	$ids
+}
+
+## The headings of the blocks, in document order.
+headings : List(Node) -> List(Node)
+headings = |nodes|
+	nodes.fold(
+		[],
+		|acc, n|
+			match n.kind {
+				Heading(_, _) => acc.append(n)
+				Quote(kids) | Item(kids) => acc.concat(headings(kids))
+				Lst(_, _, _, items) => acc.concat(headings(items))
+				_ => acc
+			},
+	)
+
+head_segs : Node -> List(Seg)
+head_segs = |n|
+	match n.kind {
+		Heading(_, segs) => segs
+		_ => []
+	}
+
+## The text of a heading without a `{#id}` at its end, and that id: a letter, then letters,
+## digits, `-` and `_`, after white space (or alone).
+explicit_id : Piece -> (Piece, Try(Str, [No]))
+explicit_id = |pc| {
+	b = pc.bytes
+	n = b.len()
+	open = find_open(b)
+	match open {
+		Ok(p) if b.last() == Ok('}') => {
+			name = b.sublist({ start: p + 2, len: n - p - 3 })
+			ok_name =
+				match name {
+					[c, .. as rest] => is_alpha(c) and rest.all(|x| is_alpha(x) or (x >= '0' and x <= '9') or x == '-' or x == '_')
+					[] => Bool.False
+				}
+			if ok_name and (p == 0 or is_ws(b.get(p - 1) ?? 0)) {
+				var $e = p
+				while $e > 0 and is_ws(b.get($e - 1) ?? 0) {
+					$e = $e - 1
+				}
+				(Inline.sub(pc, 0, $e), Ok(Str.from_utf8_lossy(name)))
+			} else {
+				(pc, Err(No))
+			}
+		}
+		_ => (pc, Err(No))
+	}
+}
+
+## The offset of the last `{#` of the bytes.
+find_open : List(U8) -> Try(U64, [No])
+find_open = |b| {
+	var $i = b.len()
+	var $res = Err(No)
+	while $i >= 2 {
+		if b.get($i - 2) == Ok('{') and b.get($i - 1) == Ok('#') {
+			$res = Ok($i - 2)
+			break
+		}
+		$i = $i - 1
+	}
+	$res
+}
+
+is_alpha : U8 -> Bool
+is_alpha = |c| (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
+
+## A hole (or a `{` with no `}`) in the inlines.
+has_hole : Piece, List(Inl) -> Bool
+has_hole = |pc, inls|
+	inls.any(
+		|i|
+			match i {
+				Raw(s, _) => pc.bytes.get(s) == Ok('{')
+				Unclosed(_) => Bool.True
+				Emph(_, kids) | Strong(_, kids) => has_hole(pc, kids)
+				Link(_, _, _, kids) | Image(_, _, _, kids) => has_hole(pc, kids)
+				_ => Bool.False
+			},
+	)
+
+## The text of the inlines, as a reader sees it: no tags, references decoded.
+text_of : Piece, List(Inl) -> List(U8)
+text_of = |pc, inls|
+	inls.fold(
+		[],
+		|acc, i|
+			match i {
+				Text(s, e) | Auto(s, e, _) => acc.concat(Inline.sub(pc, s, e).bytes)
+				Lit(_, bytes) => acc.concat(bytes)
+				Code(c) => acc.concat(c.bytes)
+				Soft(_) | Hard(_) => acc.append(' ')
+				Emph(_, kids) | Strong(_, kids) => acc.concat(text_of(pc, kids))
+				Link(_, _, _, kids) | Image(_, _, _, kids) => acc.concat(text_of(pc, kids))
+				Delim(d) => acc.concat(Inline.sub(pc, d.s, d.e).bytes)
+				Bracket(b) => acc.concat(Inline.sub(pc, b.at, b.at + if (b.image) 2 else 1).bytes)
+				Raw(_, _) | Unclosed(_) => acc
+			},
+	)
+
+## The slug of a heading's text (the rule of GitHub's heading anchors, for ASCII): ASCII
+## letters in lower case; digits, `-` and `_` kept; each space, tab or line end a `-`; other
+## ASCII characters left out; bytes of other characters (UTF-8) kept as they are.
+slug : List(U8) -> Str
+slug = |bytes| {
+	out = bytes.fold(
+		[],
+		|acc, c|
+			if c >= 'A' and c <= 'Z' {
+				acc.append(c + 32)
+			} else if (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-' or c == '_' or c >= 128 {
+				acc.append(c)
+			} else if c == ' ' or c == '\t' or c == '\n' {
+				acc.append('-')
+			} else {
+				acc
+			},
+	)
+	Str.from_utf8_lossy(out)
+}
+
+# ---- tables ----
+
+## A row of a table: a cell for each column (an empty one when the row has fewer cells).
+row : W, List(U8), Seg, List(Block.Align), Str, Ctx -> W
+row = |w, src, r, aligns, tag, ctx| {
+	cs = Block.cells(src, r.at, r.at + r.len, ctx.holes)
+	w1 = w |> Out.put_at("<tr>", r.at) |> Out.put("\n")
+	w2 =
+		aligns.fold_with_index(
+			w1,
+			|acc, a, i| {
+				style =
+					match a {
+						Plain => ""
+						Left => " style=\"text-align: left\""
+						Center => " style=\"text-align: center\""
+						Right => " style=\"text-align: right\""
+					}
+				match cs.get(i) {
+					Ok(c) => acc |> Out.put_at("<${tag}${style}>", c.at) |> inlines(unpipe(seg_piece(src, c)), ctx) |> Out.put("</${tag}>\n")
+					Err(_) => acc |> Out.put("<${tag}${style}></${tag}>\n")
+				}
+			},
+		)
+	w2 |> Out.put("</tr>\n")
+}
+
+## A cell's text with each `\|` as `|`.
+unpipe : Piece -> Piece
+unpipe = |pc|
+	pc.bytes.fold_with_index(
+		{ bytes: [], pos: [] },
+		|acc, b, i|
+			if b == '\\' and pc.bytes.get(i + 1) == Ok('|') {
+				acc
+			} else {
+				{ bytes: acc.bytes.append(b), pos: acc.pos.append(pc.pos.get(i) ?? Out.gen) }
+			},
+	)
 
 ## The link reference definitions of the paragraphs of `nodes`; the first of a label wins.
 collect : List(U8), List(Node), Inline.Refs -> Inline.Refs
@@ -146,7 +347,19 @@ block = |w, src, n, opts, tight|
 		}
 		Heading(level, segs) => {
 			h = level.to_str()
-			Out.cr(w) |> Out.put_at("<h${h}>", n.at) |> inlines(segs_piece(src, segs), opts) |> Out.put("</h${h}>") |> Out.cr
+			pc = segs_piece(src, segs)
+			text = if (opts.page) explicit_id(pc).0 else pc
+			open =
+				match opts.ids.get(n.at) {
+					Ok(id) => "<h${h} id=\"${id}\">"
+					Err(_) => "<h${h}>"
+				}
+			Out.cr(w) |> Out.put_at(open, n.at) |> inlines(text, opts) |> Out.put("</h${h}>") |> Out.cr
+		}
+		Table(aligns, head, rows) => {
+			w1 = Out.cr(w) |> Out.put_at("<table>", n.at) |> Out.put("\n<thead>\n") |> row(src, head, aligns, "th", opts) |> Out.put("</thead>\n")
+			w2 = if (rows.is_empty()) w1 else rows.fold(Out.put(w1, "<tbody>\n"), |acc, r| row(acc, src, r, aligns, "td", opts)) |> Out.put("</tbody>\n")
+			w2 |> Out.put("</table>") |> Out.cr
 		}
 		Rule => Out.cr(w) |> Out.put_at("<hr />", n.at) |> Out.cr
 		Code(info, segs) => {

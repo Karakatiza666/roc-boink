@@ -28,7 +28,7 @@ Markdown :: [].{
 	convert = |text, opts| {
 		src = text.to_utf8()
 		front = if (opts.page) Front.read(src) else { found: Bool.False, fields: [], end: 0, errs: [] }
-		w = Render.doc(src, Block.parse(src, front.end, opts.holes), front, opts)
+		w = Render.doc(src, Block.parse(src, front.end, opts.holes, opts.page), front, opts)
 		starts = line_starts(src)
 		runs = w.runs.map(
 			|r| {

@@ -9,7 +9,7 @@ init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0 }
 </script>
 <article>
-<h1>Counter</h1>
+<h1 id="counter">Counter</h1>
 <main>
 	<p id="count">{n}</p>
 	<button id="add" onclick={|_| n = n + 1}>Add</button>

@@ -43,6 +43,27 @@ expect Rules.errors("---\ntitle: Notes\nTags: x\nn: 0x1F\n---\n") == [(3, 1, "FR
 # No closing `---`: an error at line 1.
 expect Rules.errors("---\ntitle: Notes\n") == [(1, 1, "FRONT MATTER")]
 
+# Heading ids: the slug of the text (lower case, spaces as `-`, other ASCII punctuation left
+# out); a slug used before gets `-1`, `-2`.
+expect Rules.article("# Hello, World!\n\n## Hello World\n\n## Hello World\n") == "<article>\n<h1 id=\"hello-world\">Hello, World!</h1>\n<h2 id=\"hello-world-1\">Hello World</h2>\n<h2 id=\"hello-world-2\">Hello World</h2>\n</article>\n"
+
+# `{#id}` sets an id, which a slug then avoids; a heading with a hole gets no id; the slug
+# is of the text, without markup.
+expect Rules.article("# Top\n\n# Start {#top}\n\n# Count {n}\n\n## The *b* `c` &amp; d\n") == "<article>\n<h1 id=\"top-1\">Top</h1>\n<h1 id=\"top\">Start</h1>\n<h1>Count {n}</h1>\n<h2 id=\"the-b-c--d\">The <em>b</em> <code>c</code> &amp; d</h2>\n</article>\n"
+
+# A pipe table: alignment, inlines and holes in cells, an escaped pipe, a short row.
+expect
+	Rules.article("| A | B |\n|:--|--:|\n| *x* | {f(|v| v)} |\n| a \\| b |\n")
+		== "<article>\n<table>\n<thead>\n<tr>\n<th style=\"text-align: left\">A</th>\n<th style=\"text-align: right\">B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td style=\"text-align: left\"><em>x</em></td>\n<td style=\"text-align: right\">{f(|v| v)}</td>\n</tr>\n<tr>\n<td style=\"text-align: left\">a | b</td>\n<td style=\"text-align: right\"></td>\n</tr>\n</tbody>\n</table>\n</article>\n"
+
+# The lines before the header row stay a paragraph; a blank line ends the table; a row
+# with more cells drops the rest.
+expect Rules.article("Intro\nA | B\n--|--\n1 | 2 | 3\n\nafter\n") == "<article>\n<p>Intro</p>\n<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n<p>after</p>\n</article>\n"
+
+# Not a table: the delimiter row has another number of cells; and in the spec's form.
+expect Rules.article("A | B\n--|--|--\n") == "<article>\n<p>A | B --|--|--</p>\n</article>\n"
+expect Markdown.convert("a|b\n-|-\n", { holes: Bool.True, soft: " ", page: Bool.False }).text == "<article>\n<p>a|b -|-</p>\n</article>\n"
+
 # The blocks go in one root, `<article>`; a block line is copied and ends a paragraph.
 expect Rules.article("{#if x}\nA b\n{:else}\nc\n{/if}\n") == "<article>\n{#if x}\n<p>A b</p>\n{:else}\n<p>c</p>\n{/if}\n</article>\n"
 
@@ -51,7 +72,7 @@ expect Rules.article("    {#if x}\n") == "<article>\n<pre><code>&#123;#if x&#125
 expect Markdown.convert("{#if x}\n", { holes: Bool.False, soft: " ", page: Bool.False }).text == "<article>\n<p>&#123;#if x&#125;</p>\n</article>\n"
 
 # A `<script>` block of the top level goes before the root: boink reads scripts there.
-expect Rules.boink("# T\n\n<script lang=\"roc\">\nM : {}\n</script>\n") == "<script lang=\"roc\">\nM : {}\n</script>\n<article>\n<h1>T</h1>\n</article>\n"
+expect Rules.boink("# T\n\n<script lang=\"roc\">\nM : {}\n</script>\n") == "<script lang=\"roc\">\nM : {}\n</script>\n<article>\n<h1 id=\"t\">T</h1>\n</article>\n"
 
 # A component tag with holes is an HTML block (type 7) and is copied as it is.
 expect Rules.article("<Counter bind:count={count} />\n") == "<article>\n<Counter bind:count={count} />\n</article>\n"

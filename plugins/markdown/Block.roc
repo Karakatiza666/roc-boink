@@ -8,9 +8,17 @@
 ## HTML block). Each line first continues the open containers it can, then may open new
 ## blocks, then goes to the leaf: as in the CommonMark spec, appendix A.
 ##
+## Tables (with `tables` on): the pipe tables of the GFM spec's extension. A paragraph line
+## (the header row) and, under it, a delimiter row with the same number of cells (`---`,
+## `:---`, `---:`, `:---:`, at least one `|` in the row) start a table; the lines before the
+## header row stay a paragraph. Each next line is a row, until a blank line or the start of
+## another block. Cells are split at each `|` that is not escaped (`\|`) and, with holes on,
+## not in a hole.
+##
 ## Block line rule (boink): with holes on, a line that starts with `{#`, `{:`, `{/` or `{@`
 ## (after at most three spaces) is a boink block line. It is copied as it is, it ends a
 ## paragraph, and the markdown between such lines is parsed as normal.
+import Hole
 import Inline
 import Tag
 
@@ -19,6 +27,9 @@ Block :: [].{
 	## A piece of one source line: the byte offset of its start, its length, and the
 	## number of spaces before it that come from a tab only in part.
 	Seg : { at : U64, len : U64, pad : U64 }
+
+	## The alignment of a table column.
+	Align : [Plain, Left, Center, Right]
 
 	## A block: the byte offset of its start (for the map), its first and last source line
 	## (0-based; the list rule of 5.3 compares them), and what it is.
@@ -36,15 +47,16 @@ Block :: [].{
 			Quote(List(Node)),
 			Lst(Bool, U64, Bool, List(Node)),
 			Item(List(Node)),
+			Table(List(Align), Seg, List(Seg)),
 		],
 	}
 
 	## The blocks of a file from the byte offset `start` (after its front matter). `holes`:
-	## boink block lines are on.
-	parse : List(U8), U64, Bool -> List(Node)
-	parse = |src, start, holes| {
+	## boink block lines are on. `tables`: pipe tables are on.
+	parse : List(U8), U64, Bool, Bool -> List(Node)
+	parse = |src, start, holes, tables| {
 		ranges = lines(src).keep_if(|r| r.s >= start)
-		var $st = { src, holes, stack: [doc], leaf: NoLeaf }
+		var $st = { src, holes, tables, stack: [doc], leaf: NoLeaf }
 		var $k = 0
 		while $k < ranges.len() {
 			r = ranges.get($k) ?? { s: 0, e: 0 }
@@ -52,6 +64,38 @@ Block :: [].{
 			$k = $k + 1
 		}
 		finish($st)
+	}
+
+	## The cells of a table row `s..e`: each `|` that is not escaped, and with `holes` not in
+	## a hole, ends a cell; a `|` at the start and at the end of the row is not a cell. Each
+	## cell is trimmed of white space.
+	cells : List(U8), U64, U64, Bool -> List(Seg)
+	cells = |src, s, e0, holes| {
+		e = trim_end(src, s, e0)
+		first = nonspace(src, s, e)
+		var $i = if (first < e and byte(src, first) == '|') first + 1 else first
+		var $start = $i
+		var $out = []
+		while $i < e {
+			b = byte(src, $i)
+			if b == '\\' {
+				$i = $i + 2
+			} else if holes and b == '{' {
+				$i =
+					match Hole.close(src, $i + 1, e) {
+						Ok(c) => c + 1
+						Err(_) => $i + 1
+					}
+			} else if b == '|' {
+				$out = $out.append(trim_seg(src, $start, $i))
+				$i = $i + 1
+				$start = $i
+			} else {
+				$i = $i + 1
+			}
+		}
+		last = trim_seg(src, $start, e)
+		if (last.len > 0 or $start == first) $out.append(last) else $out
 	}
 }
 
@@ -67,9 +111,10 @@ Leaf : [
 	Fence({ at : U64, first : U64, last : U64, ch : U8, n : U64, indent : U64, info : Seg, segs : List(Seg) }),
 	Indented({ at : U64, first : U64, last : U64, segs : List(Seg), blanks : List(Seg) }),
 	Html({ at : U64, first : U64, last : U64, end : U8, segs : List(Seg) }),
+	Table({ at : U64, first : U64, last : U64, aligns : List(Block.Align), head : Seg, rows : List(Seg) }),
 ]
 
-St : { src : List(U8), holes : Bool, stack : List(Open), leaf : Leaf }
+St : { src : List(U8), holes : Bool, tables : Bool, stack : List(Open), leaf : Leaf }
 
 ## A place in a line: the byte offset, its visual column, and the spaces left of a tab
 ## that a container took only in part.
@@ -210,6 +255,7 @@ close_leaf = |st| {
 		Fence(f) => add(st0, node(f.at, f.first, f.last, Code(f.info, f.segs)))
 		Indented(c) => add(st0, node(c.at, c.first, c.last, Code({ at: c.at, len: 0, pad: 0 }, c.segs)))
 		Html(h) => add(st0, node(h.at, h.first, h.last, Html(h.segs)))
+		Table(t) => add(st0, node(t.at, t.first, t.last, Table(t.aligns, t.head, t.rows)))
 	}
 }
 
@@ -434,13 +480,15 @@ starts = |st0, k, matched, c0, e| {
 		f = nonspace(src, c.off, e)
 		b = byte(src, f)
 		para = !$opened and is_para($st.leaf)
+		table = !$opened and is_table($st.leaf)
+		header = if (para and all and $st.tables and ind < 4) table_start($st, f, e) else Err(No)
 		# Close the containers that the line did not continue, once, before a new block.
 		open_new = |st| if ($opened) st else close_to(st, matched)
 		at_marker = |cc| step(skip_ws(src, cc, e))
 		if f == e {
 			$go = Bool.False
 		} else if ind >= 4 {
-			if para {
+			if para or table {
 				$go = Bool.False
 			} else {
 				st1 = no_list(open_new($st))
@@ -449,6 +497,10 @@ starts = |st0, k, matched, c0, e| {
 				$done = Bool.True
 				$go = Bool.False
 			}
+		} else if header.is_ok() {
+			$st = to_table($st, k, header ?? [])
+			$done = Bool.True
+			$go = Bool.False
 		} else if b == '>' {
 			st1 = no_list(open_new($st))
 			$st = { ..st1, stack: st1.stack.append({ kind: Quote, at: f, first: k, last: k, kids: [] }) }
@@ -543,6 +595,7 @@ starts = |st0, k, matched, c0, e| {
 			para_seg = { at: f, len: e - f, pad: 0 }
 			match $st.leaf {
 				Para(p) if !$opened => { ..$st, leaf: Para({ ..p, last: k, segs: p.segs.append(para_seg) }) }
+				Table(t) if !$opened and all => { ..$st, leaf: Table({ ..t, last: k, rows: t.rows.append(para_seg) }) }
 				_ => {
 					st1 = no_list(if ($opened) $st else close_to($st, matched))
 					{ ..st1, leaf: Para({ at: f, first: k, last: k, segs: [para_seg] }) }
@@ -557,6 +610,77 @@ is_para = |l|
 	match l {
 		Para(_) => Bool.True
 		_ => Bool.False
+	}
+
+is_table : Leaf -> Bool
+is_table = |l|
+	match l {
+		Table(_) => Bool.True
+		_ => Bool.False
+	}
+
+## The cell `s..e` trimmed of white space.
+trim_seg : List(U8), U64, U64 -> Seg
+trim_seg = |src, s, e| {
+	a = nonspace(src, s, e)
+	{ at: a, len: trim_end(src, a, e) - a, pad: 0 }
+}
+
+## A delimiter row of a table at `f..e`: the alignment of each cell.
+delim_row : List(U8), U64, U64 -> Try(List(Block.Align), [No])
+delim_row = |src, f, e| {
+	row = src.sublist({ start: f, len: e - f })
+	cs = Block.cells(src, f, e, Bool.False)
+	aligns = cs.map(
+		|c| {
+			t = src.sublist({ start: c.at, len: c.len })
+			left = t.first() == Ok(':')
+			right = t.len() > 1 and t.last() == Ok(':')
+			dashes = t.drop_first(if (left) 1 else 0).drop_last(if (right) 1 else 0)
+			if dashes.is_empty() or !dashes.all(|x| x == '-') {
+				Err(No)
+			} else if left and right {
+				Ok(Center)
+			} else if left {
+				Ok(Left)
+			} else if right {
+				Ok(Right)
+			} else {
+				Ok(Plain)
+			}
+		},
+	)
+	if (row.contains('|') and !cs.is_empty() and aligns.all(|a| a.is_ok())) Ok(aligns.keep_oks(|a| a)) else Err(No)
+}
+
+## The last line of the open paragraph is a table's header row, and the line `f..e` its
+## delimiter row with as many cells: the alignments.
+table_start : St, U64, U64 -> Try(List(Block.Align), [No])
+table_start = |st, f, e|
+	match st.leaf {
+		Para(p) =>
+			match (p.segs.last(), delim_row(st.src, f, e)) {
+				(Ok(h), Ok(aligns)) if Block.cells(st.src, h.at, h.at + h.len, st.holes).len() == aligns.len() => Ok(aligns)
+				_ => Err(No)
+			}
+		_ => Err(No)
+	}
+
+## The open paragraph's last line becomes the header row of a table; the lines before it
+## stay a paragraph.
+to_table : St, U64, List(Block.Align) -> St
+to_table = |st, k, aligns|
+	match st.leaf {
+		Para(p) =>
+			match p.segs.last() {
+				Ok(head) => {
+					before = p.segs.drop_last(1)
+					st1 = if (before.is_empty()) { ..st, leaf: NoLeaf } else close_leaf({ ..st, leaf: Para({ ..p, last: k - 2, segs: before }) })
+					{ ..st1, leaf: Table({ at: head.at, first: k - 1, last: k, aligns, head, rows: [] }) }
+				}
+				Err(_) => st
+			}
+		_ => st
 	}
 
 ## The paragraph that `close_leaf` just added becomes a setext heading.
@@ -830,3 +954,7 @@ expect lines("a\r\nb\n\nc".to_utf8()) == [{ s: 0, e: 1 }, { s: 3, e: 4 }, { s: 5
 expect advance("\tx".to_utf8(), { off: 0, col: 1, pad: 0 }, 1) == { off: 1, col: 2, pad: 2 }
 expect atx("## a ##".to_utf8(), 0, 7) == Ok((2, 3, 4))
 expect thematic(" - - -".to_utf8(), 1, 6)
+expect Block.cells("| a | b \\| c |".to_utf8(), 0, 14, Bool.False) == [{ at: 2, len: 1, pad: 0 }, { at: 6, len: 6, pad: 0 }]
+expect Block.cells("a|{x | y}|".to_utf8(), 0, 10, Bool.True) == [{ at: 0, len: 1, pad: 0 }, { at: 2, len: 7, pad: 0 }]
+expect delim_row("|:--|:-:|--:|---|".to_utf8(), 0, 17) == Ok([Left, Center, Right, Plain])
+expect delim_row("---".to_utf8(), 0, 3) == Err(No)
