@@ -12,6 +12,7 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | The package `roc-boink-html-widgets` | none of its own (an app with it uses the two packages above) |
 | The package `roc-boink-appkit` (the macOS controls) | none of its own (an app with it uses `roc-boink-core`) |
 | The tree-sitter grammar for `.boink` | tree-sitter (generated parser and its headers) |
+| The markdown plugin (`plugins/markdown`) | the WHATWG HTML Standard (the table of named character references in `Entity.roc`) |
 | The examples and tests | Joy (`licenses/joy/README.md` lists the files) |
 | A desktop SDK | Joy (the shared host library and the packages), and see `THIRD_PARTY_LICENSES.md` in the SDK archive |
 | The macOS platform | Joy (the shared host library and the packages), roc-native-macos (`platforms/macos/LICENSE-UPL`, `platforms/macos/UPSTREAM.md`) |
@@ -146,3 +147,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## WHATWG HTML Standard (CC BY 4.0)
+
+https://html.spec.whatwg.org/, Copyright WHATWG (Apple, Google, Mozilla, Microsoft), under the Creative Commons Attribution 4.0 International license (https://creativecommons.org/licenses/by/4.0/). `plugins/markdown/Entity.roc` holds the table of named character references of the standard (https://html.spec.whatwg.org/multipage/named-characters.html): each name with `;` and its code points. The table was changed: it is in another form, taken as Python's `html.entities.html5` gives it. The file says so in a comment.

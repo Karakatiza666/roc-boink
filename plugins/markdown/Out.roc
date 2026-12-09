@@ -13,9 +13,13 @@ Out :: [].{
 
 	Anchor : { line : U64, col : U64, at : U64 }
 
+	## An error at a source byte offset.
+	Err : { at : U64, title : Str, text : Str }
+
 	## The writer: the output so far, the position after it (1-based), the runs and anchors
-	## (source byte offsets), and the source offset that would make the last run longer.
-	W : { out : List(U8), line : U64, col : U64, runs : List(Run), anchors : List(Anchor), next : U64 }
+	## (source byte offsets), the source offset that would make the last run longer, and the
+	## errors found while writing.
+	W : { out : List(U8), line : U64, col : U64, runs : List(Run), anchors : List(Anchor), next : U64, errs : List(Err) }
 
 	## How a piece is written: `Text` escapes `< > & " { }` as entities; `Verbatim` copies.
 	Mode : [Text, Verbatim]
@@ -25,7 +29,11 @@ Out :: [].{
 	gen = 18446744073709551615
 
 	empty : W
-	empty = { out: [], line: 1, col: 1, runs: [], anchors: [], next: Out.gen }
+	empty = { out: [], line: 1, col: 1, runs: [], anchors: [], next: Out.gen, errs: [] }
+
+	## An error at the source offset `at`.
+	err : W, U64, Str, Str -> W
+	err = |w, at, title, msg| { ..w, errs: w.errs.append({ at, title, text: msg }) }
 
 	## Text that the plugin writes.
 	put : W, Str -> W

@@ -18,7 +18,7 @@ init! = |_flags, _ctx| { n: 0 }
 </main>
 
 Press *Add* to count, or read [the guide](https://example.com/guide "Guide").
-The count is <b>{n}</b>.
+The count is <b>{n}</b>, twice that is {n * 2}; a brace: \{.
 
 A list:
 

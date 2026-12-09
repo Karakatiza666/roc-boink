@@ -37,3 +37,22 @@ expect Rules.boink("*a* **b** [c](/d \"e\") `{x}`\n") == "<article>\n<p><em>a</e
 
 # A reference link; its definition gives no text.
 expect Rules.boink("[Boink][b]\n\n[b]: https://example.com\n") == "<article>\n<p><a href=\"https://example.com\">Boink</a></p>\n</article>\n"
+
+# A hole in text is copied, with its braces balanced as boink's lexer balances them; `\{`
+# is a literal brace.
+expect Rules.boink("Count: {f({ a: 1 })}, \\{not a hole}\n") == "<article>\n<p>Count: {f({ a: 1 })}, &#123;not a hole&#125;</p>\n</article>\n"
+
+# A hole in a link destination is copied; an escaped brace there is percent-encoded.
+expect Rules.boink("[Item]({url}/x) [B](/\\{a})\n") == "<article>\n<p><a href=\"{url}/x\">Item</a> <a href=\"/%7Ba%7D\">B</a></p>\n</article>\n"
+
+# A `{` that no `}` closes in its paragraph is an error at its line and column.
+expect {
+	got = Markdown.convert("# T\n\nA {b\n\nc}\n", { holes: Bool.True, soft: " " })
+	got.diags.map(|d| (d.line, d.col, d.title)) == [(3, 3, "UNCLOSED HOLE")]
+}
+
+# Character references are decoded, then escaped for boink; a hard break is `<br />`.
+expect Rules.boink("&copy; &#123;&lt;\\\na  \nb\n") == "<article>\n<p>© &#123;&lt;<br />\na<br />\nb</p>\n</article>\n"
+
+# The language of a code block, with an escape in it, is escaped for boink.
+expect Rules.boink("``` a\\{b\nx\n```\n") == "<article>\n<pre><code class=\"language-a&#123;b\">x\n</code></pre>\n</article>\n"

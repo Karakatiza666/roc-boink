@@ -12,13 +12,10 @@ import sys
 # The sections that the tests read (None: all), and the examples skipped there, with why.
 SECTIONS = None
 SKIPPED = {
-    "backslash escapes: step M3": [12, 14, 15, 16, 24, 65, 66, 76, 102, 106, 194, 437, 440, 449, 452, 493, 515, 529, 545, 550, 563, 592, 593, 606, 632],
-    "entity and numeric character references: step M3": [25, 26, 27, 32, 33, 34, 37, 38, 39, 40, 41, 503, 506],
-    "hard line breaks: step M3": [226, 633, 634, 635, 636, 637, 638, 639],
     "Unicode case folding of link labels (the plugin folds ASCII only)": [206, 540],
 }
-# Covered: the 604 others of the 652.
-COVERED = 604
+# Covered: 1-205, 207-539, 541-652 (650 of 652).
+COVERED = 650
 
 
 def main():

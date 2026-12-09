@@ -14,7 +14,7 @@ init! = |_flags, _ctx| { n: 0 }
 	<p id="count">{n}</p>
 	<button id="add" onclick={|_| n = n + 1}>Add</button>
 </main>
-<p>Press <em>Add</em> to count, or read <a href="https://example.com/guide" title="Guide">the guide</a>. The count is <b>&#123;n&#125;</b>.</p>
+<p>Press <em>Add</em> to count, or read <a href="https://example.com/guide" title="Guide">the guide</a>. The count is <b>{n}</b>, twice that is {n * 2}; a brace: &#123;.</p>
 <p>A list:</p>
 <ul>
 <li>one &lt; two &amp; three</li>

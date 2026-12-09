@@ -1,6 +1,7 @@
 ## The markdown plugin (PL2): it claims `.md` files and gives boink `.boink` text, with a map
-## from that text to the `.md` file: CommonMark 0.31.2, and a line that starts with `{#`,
-## `{:`, `{/` or `{@` is a boink block line.
+## from that text to the `.md` file: CommonMark 0.31.2 with boink's holes. `{e}` in text is a
+## hole, `\{` a literal brace, and a line that starts with `{#`, `{:`, `{/` or `{@` is a
+## boink block line.
 import plugin.BoinkPlugin exposing [Config, Diag, Env, Input, Output, Plugin, Run]
 import Block
 import Out
@@ -8,8 +9,8 @@ import Render
 
 Markdown :: [].{
 
-	## `holes`: boink's block lines and holes in tags are on (`Bool.False`: a plain document,
-	## every brace is text).
+	## `holes`: boink's holes are on: `{e}` in text, in a link destination and in a tag, and
+	## block lines (`Bool.False`: a plain document, every brace is text).
 	Options : { holes : Bool }
 
 	plugin : Plugin(Options, Options)
@@ -21,7 +22,7 @@ Markdown :: [].{
 	}
 
 	## The `.boink` text of a markdown text, and the map of its copied runs.
-	convert : Str, Render.Opts -> { text : Str, runs : List(Run) }
+	convert : Str, Render.Opts -> { text : Str, runs : List(Run), diags : List(Diag) }
 	convert = |text, opts| {
 		src = text.to_utf8()
 		w = Render.doc(src, Block.parse(src, opts.holes), opts)
@@ -32,7 +33,13 @@ Markdown :: [].{
 				{ out_line: r.line.to_u32_wrap(), out_col: r.col.to_u32_wrap(), src_line: sl.to_u32_wrap(), src_col: sc.to_u32_wrap(), len: r.len.to_u32_wrap() }
 			},
 		)
-		{ text: Out.text(w), runs }
+		diags = w.errs.map(
+			|e| {
+				(sl, sc) = place(starts, e.at)
+				{ line: sl.to_u32_wrap(), col: sc.to_u32_wrap(), title: e.title, text: e.text }
+			},
+		)
+		{ text: Out.text(w), runs, diags }
 	}
 }
 
@@ -42,7 +49,7 @@ configure = |opts, _env| Ok(({ claims: [".md"], virtual: [] }, opts))
 transform : Markdown.Options, Input -> Try(Output, List(Diag))
 transform = |opts, input| {
 	got = Markdown.convert(input.text, { holes: opts.holes, soft: " " })
-	Ok({ kind: Boink, text: got.text, runs: got.runs, deps: [] })
+	if (got.diags.is_empty()) Ok({ kind: Boink, text: got.text, runs: got.runs, deps: [] }) else Err(got.diags)
 }
 
 ## The byte offset of the start of each line.

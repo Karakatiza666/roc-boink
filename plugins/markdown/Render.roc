@@ -2,6 +2,7 @@
 ## (one block per line, `<p>` left out in a tight list). Each written tag has an anchor at
 ## the block's source; copied text goes in runs (Out).
 import Block exposing [Node, Seg]
+import Hole
 import Inline exposing [Inl]
 import Out exposing [Piece, W]
 
@@ -133,6 +134,10 @@ inl = |w, pc, i, ctx| {
 	match i {
 		Text(s, e) => Out.piece(w, pc, s, e, Text)
 		Raw(s, e) => Out.piece(w, pc, s, e, Verbatim)
+		Lit(at, bytes) => w |> Out.put_at("", pos(at)) |> Out.all({ bytes, pos: bytes.map(|_| Out.gen) }, Text)
+		Unclosed(at) =>
+			Out.piece(w, pc, at, at + 1, Text)
+				|> Out.err(pos(at), "UNCLOSED HOLE", "This `{` starts a hole, but no `}` closes it in this paragraph. Write `\\{` for a brace in the text.")
 		Code(c) => w |> Out.put_at("<code>", c.pos.first() ?? Out.gen) |> Out.all(c, Text) |> Out.put("</code>")
 		Soft(_) => Out.put(w, ctx.soft)
 		Hard(at) => w |> Out.put_at("<br />", pos(at)) |> Out.put("\n")
@@ -141,7 +146,7 @@ inl = |w, pc, i, ctx| {
 		Link(at, d, t, kids) =>
 			w
 				|> Out.put_at("<a href=\"", pos(at))
-				|> Out.all(url(d), Text)
+				|> href(d, ctx.holes)
 				|> Out.put("\"")
 				|> title_attr(t)
 				|> Out.put(">")
@@ -150,7 +155,7 @@ inl = |w, pc, i, ctx| {
 		Image(at, d, t, kids) =>
 			w
 				|> Out.put_at("<img src=\"", pos(at))
-				|> Out.all(url(d), Text)
+				|> href(d, ctx.holes)
 				|> Out.put("\" alt=\"")
 				|> Out.all(Inline.plain(pc, kids), Text)
 				|> Out.put("\"")
@@ -168,6 +173,33 @@ inl = |w, pc, i, ctx| {
 
 title_attr : W, Piece -> W
 title_attr = |w, t| if (t.bytes.is_empty()) w else w |> Out.put(" title=\"") |> Out.all(t, Text) |> Out.put("\"")
+
+## A destination: percent-encoded and escaped, and with holes on, each hole `{e}` in it
+## copied as it is.
+href : W, Piece, Bool -> W
+href = |w, d, holes| {
+	n = d.bytes.len()
+	var $w = w
+	var $s = 0
+	var $i = 0
+	while $i < n {
+		if holes and d.bytes.get($i) == Ok('{') {
+			match Hole.close(d.bytes, $i + 1, n) {
+				Ok(c) => {
+					$w = Out.all($w, url(Inline.sub(d, $s, $i)), Text) |> Out.piece(d, $i, c + 1, Verbatim)
+					$i = c + 1
+					$s = c + 1
+				}
+				Err(_) => {
+					$i = $i + 1
+				}
+			}
+		} else {
+			$i = $i + 1
+		}
+	}
+	Out.all($w, url(Inline.sub(d, $s, n)), Text)
+}
 
 ## A destination with the bytes that a URL cannot hold percent-encoded (`%XX`); a `%`
 ## that starts a valid `%XX` stays.
@@ -194,12 +226,13 @@ url = |d| {
 	)
 }
 
-## The first word of a code block's info string (the language).
+## The first word of a code block's info string (the language), with its escapes and
+## character references decoded.
 info_word : List(U8), Seg -> Piece
 info_word = |src, info| {
 	p = seg_piece(src, info)
 	n = p.bytes.find_first_index(|b| b == ' ' or b == '\t') ?? p.bytes.len()
-	{ bytes: p.bytes.take_first(n), pos: p.pos.take_first(n) }
+	Inline.decode(p, 0, n, Bool.False)
 }
 
 ## A piece of one line: its pad as written spaces, then its bytes.

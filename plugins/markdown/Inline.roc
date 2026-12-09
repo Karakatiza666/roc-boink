@@ -6,16 +6,20 @@
 ## The input is a `Piece`: the text of a paragraph or a heading, with the source offset of
 ## each byte. The output keeps offsets into it, so the renderer copies text in runs.
 import Out exposing [Piece]
+import Entity
 import Hole
 import Tag
 
 Inline :: [].{
 
 	## An inline. `Text(s, e)` and `Raw(s, e)` are bytes of the piece: text is escaped,
-	## raw (HTML) is copied. Positions are offsets into the piece.
+	## raw (HTML, a hole) is copied. `Lit(at, bytes)` is the text of a character reference
+	## at `at`. `Unclosed(at)` is a `{` with no `}`. Positions are offsets into the piece.
 	Inl := [
 		Text(U64, U64),
 		Raw(U64, U64),
+		Lit(U64, List(U8)),
+		Unclosed(U64),
 		Code(Piece),
 		Soft(U64),
 		Hard(U64),
@@ -67,6 +71,8 @@ Inline :: [].{
 				match i {
 					Text(s, e) => join(acc, sub(pc, s, e))
 					Raw(s, e) => join(acc, sub(pc, s, e))
+					Lit(_, bytes) => join(acc, { bytes, pos: bytes.map(|_| Out.gen) })
+					Unclosed(p) => join(acc, sub(pc, p, p + 1))
 					Code(c) => join(acc, c)
 					Soft(p) | Hard(p) => join(acc, { bytes: ['\n'], pos: [pos_at(pc, p)] })
 					Emph(_, kids) | Strong(_, kids) => join(acc, plain(pc, kids))
@@ -76,6 +82,77 @@ Inline :: [].{
 					Bracket(b) => join(acc, sub(pc, b.at, b.at + if (b.image) 2 else 1))
 				},
 		)
+
+	## The character reference at `i` (2.5): its UTF-8 bytes and the offset after it.
+	char_ref : Piece, U64 -> Try((List(U8), U64), [No])
+	char_ref = |pc, i| {
+		n = pc.bytes.len()
+		if byte(pc, i + 1) == '#' {
+			hex = byte(pc, i + 2) == 'x' or byte(pc, i + 2) == 'X'
+			s = if (hex) i + 3 else i + 2
+			var $q = s
+			var $v = 0
+			while $q < n and (is_digit(byte(pc, $q)) or (hex and is_hex(byte(pc, $q)))) and $q - s < 8 {
+				$v = $v * (if (hex) 16 else 10) + Entity.hex([byte(pc, $q)])
+				$q = $q + 1
+			}
+			len = $q - s
+			if len == 0 or len > (if (hex) 6 else 7) or byte(pc, $q) != ';' {
+				Err(No)
+			} else {
+				ok = $v != 0 and $v <= 0x10FFFF and !($v >= 0xD800 and $v <= 0xDFFF)
+				Ok((utf8(if (ok) $v else 0xFFFD), $q + 1))
+			}
+		} else {
+			var $q = i + 1
+			while $q < n and (is_alpha(byte(pc, $q)) or is_digit(byte(pc, $q))) and $q - i < 40 {
+				$q = $q + 1
+			}
+			if $q == i + 1 or byte(pc, $q) != ';' {
+				Err(No)
+			} else {
+				cps = Entity.lookup(Str.from_utf8_lossy(pc.bytes.sublist({ start: i + 1, len: $q - i })))
+				if (cps.is_empty()) Err(No) else Ok((cps.fold([], |acc, c| acc.concat(utf8(c))), $q + 1))
+			}
+		}
+	}
+
+	## The bytes `s..e` with backslash escapes (2.4) and character references (2.5) as
+	## their characters. With holes on, an escaped brace is `%7B` or `%7D`: a destination
+	## keeps a hole `{e}` as it is, and an escaped brace is a literal one.
+	decode : Piece, U64, U64, Bool -> Piece
+	decode = |pc, s, e, holes| {
+		var $out = { bytes: [], pos: [] }
+		var $q = s
+		while $q < e {
+			b = byte(pc, $q)
+			nb = byte(pc, $q + 1)
+			if b == '\\' and is_punct(nb) and $q + 1 < e {
+				$out =
+					if holes and (nb == '{' or nb == '}') {
+						join($out, { bytes: if (nb == '{') "%7B".to_utf8() else "%7D".to_utf8(), pos: [Out.gen, Out.gen, Out.gen] })
+					} else {
+						join($out, Inline.sub(pc, $q + 1, $q + 2))
+					}
+				$q = $q + 2
+			} else if b == '&' {
+				match Inline.char_ref(Inline.sub(pc, 0, e), $q) {
+					Ok((bytes, end)) => {
+						$out = join($out, { bytes, pos: bytes.map(|_| Out.gen) })
+						$q = end
+					}
+					Err(_) => {
+						$out = join($out, Inline.sub(pc, $q, $q + 1))
+						$q = $q + 1
+					}
+				}
+			} else {
+				$out = join($out, Inline.sub(pc, $q, $q + 1))
+				$q = $q + 1
+			}
+		}
+		$out
+	}
 
 	## The bytes `s..e` of a piece.
 	sub : Piece, U64, U64 -> Piece
@@ -119,6 +196,24 @@ is_alpha = |b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z')
 is_digit : U8 -> Bool
 is_digit = |b| b >= '0' and b <= '9'
 
+is_hex : U8 -> Bool
+is_hex = |b| is_digit(b) or (b >= 'a' and b <= 'f') or (b >= 'A' and b <= 'F')
+
+## The UTF-8 bytes of a code point.
+utf8 : U32 -> List(U8)
+utf8 = |c| {
+	b = |v| v.to_u8_wrap()
+	if c < 0x80 {
+		[b(c)]
+	} else if c < 0x800 {
+		[b(0xC0 + c // 64), b(0x80 + c % 64)]
+	} else if c < 0x10000 {
+		[b(0xE0 + c // 4096), b(0x80 + (c // 64) % 64), b(0x80 + c % 64)]
+	} else {
+		[b(0xF0 + c // 262144), b(0x80 + (c // 4096) % 64), b(0x80 + (c // 64) % 64), b(0x80 + c % 64)]
+	}
+}
+
 is_punct : U8 -> Bool
 is_punct = |b| (b >= '!' and b <= '/') or (b >= ':' and b <= '@') or (b >= '[' and b <= '`') or (b >= '{' and b <= '~')
 
@@ -145,7 +240,13 @@ scan = |pc, refs, holes| {
 		i = $st.i
 		b = byte(pc, i)
 		$st =
-			if b == '`' {
+			if b == '\\' {
+				backslash($st)
+			} else if b == '&' {
+				reference($st)
+			} else if b == '{' and holes {
+				hole($st)
+			} else if b == '`' {
 				code_span($st)
 			} else if b == '*' or b == '_' {
 				delim($st)
@@ -166,7 +267,8 @@ scan = |pc, refs, holes| {
 	flush($st, n).toks
 }
 
-## A line end in a paragraph: a soft break; the spaces before it go.
+## A line end in a paragraph: a soft break, or a hard break after two spaces or more
+## (6.7); the spaces before it go.
 line_end : St -> St
 line_end = |st| {
 	i = st.i
@@ -175,8 +277,40 @@ line_end = |st| {
 		$s = $s - 1
 	}
 	s1 = flush(st, $s)
-	{ ..s1, toks: s1.toks.append(Soft(i)), i: i + 1, text: i + 1 }
+	brk = if (i - $s >= 2) Hard(i) else Soft(i)
+	{ ..s1, toks: s1.toks.append(brk), i: i + 1, text: i + 1 }
 }
+
+## `\\`: a backslash escape (2.4), a hard break before a line end (6.7), or text.
+backslash : St -> St
+backslash = |st| {
+	i = st.i
+	nb = byte(st.pc, i + 1)
+	if nb == '\n' and i + 1 < st.pc.bytes.len() {
+		token(st, Hard(i), i + 2)
+	} else if is_punct(nb) {
+		token(st, Text(i + 1, i + 2), i + 2)
+	} else {
+		{ ..st, i: i + 1 }
+	}
+}
+
+## `&`: an entity or numeric character reference (2.5), or text.
+reference : St -> St
+reference = |st|
+	match Inline.char_ref(st.pc, st.i) {
+		Ok((bytes, end)) => token(st, Lit(st.i, bytes), end)
+		Err(_) => { ..st, i: st.i + 1 }
+	}
+
+## `{` with holes on: a boink hole, to its balanced `}` (the scan of zig/boink/src/lex.zig),
+## copied as it is.
+hole : St -> St
+hole = |st|
+	match Hole.close(st.pc.bytes, st.i + 1, st.pc.bytes.len()) {
+		Ok(c) => token(st, Raw(st.i, c + 1), c + 1)
+		Err(_) => token(st, Unclosed(st.i), st.i + 1)
+	}
 
 ## A code span (6.1), or a backtick run as text.
 code_span : St -> St
@@ -543,7 +677,7 @@ dest = |pc, i, n, holes|
 				$q = $q + 1
 			}
 		}
-		if ($bad or $q >= n) Err(No) else Ok((unescape(pc, i + 1, $q), $q + 1))
+		if ($bad or $q >= n) Err(No) else Ok((Inline.decode(pc, i + 1, $q, holes), $q + 1))
 	} else {
 		var $q = i
 		var $depth = 0
@@ -577,7 +711,7 @@ dest = |pc, i, n, holes|
 				$q = $q + 1
 			}
 		}
-		if ($depth != 0 or ($q == i and byte(pc, $q) != ')')) Err(No) else Ok((unescape(pc, i, $q), $q))
+		if ($depth != 0 or ($q == i and byte(pc, $q) != ')')) Err(No) else Ok((Inline.decode(pc, i, $q, holes), $q))
 	}
 
 ## A link title at `i` (6.3): `"..."`, `'...'` or `(...)`; its text and the offset after it.
@@ -600,26 +734,8 @@ title = |pc, i, n| {
 				$q = $q + 1
 			}
 		}
-		if ($bad or $q >= n) Err(No) else Ok((unescape(pc, i + 1, $q), $q + 1))
+		if ($bad or $q >= n) Err(No) else Ok((Inline.decode(pc, i + 1, $q, Bool.False), $q + 1))
 	}
-}
-
-## The bytes `s..e` with the backslash of each backslash escape (2.4) removed.
-unescape : Piece, U64, U64 -> Piece
-unescape = |pc, s, e| {
-	var $out = { bytes: [], pos: [] }
-	var $q = s
-	while $q < e {
-		b = byte(pc, $q)
-		if b == '\\' and is_punct(byte(pc, $q + 1)) and $q + 1 < e {
-			$out = join($out, Inline.sub(pc, $q + 1, $q + 2))
-			$q = $q + 2
-		} else {
-			$out = join($out, Inline.sub(pc, $q, $q + 1))
-			$q = $q + 1
-		}
-	}
-	$out
 }
 
 ## A link reference definition at `at` (4.7): its normalized label, its destination and
