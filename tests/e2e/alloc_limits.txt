@@ -57,7 +57,12 @@ boink-speed/todomvc.add 8 320
 boink-speed/todomvc.toggle 10 424
 boink-speed/jsbench.select 6 136
 boink-speed/jsbench.swap 2 12056
-boink-speed/jsbench.append 3003 154132
+# RC gate (2026-12-08, 4f's finding, .tmp/evidence/alloc-mc4b): jsbench.append 3003 154132 ->
+# 3004 142156 (boink-speed), heap layout, not a bug. With every realloc counted, f19bced2 and
+# master both give 3004 142156: the Roc requests are the same, and only a realloc that moves
+# instead of growing in place differs, because the counter counts moved reallocs only.
+# Recorded from KE3's tree (2330800), which gives the same numbers. BOINK_CONSOLIDATE AR1.
+boink-speed/jsbench.append 3004 142156
 boink-speed/outer.note 11 166074
 boink-speed/stress.add 25 1024
 boink-speed/stress.inc 9 328
