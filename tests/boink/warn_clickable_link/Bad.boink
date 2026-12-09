@@ -1,0 +1,15 @@
+<script lang="roc">
+Model : { n : I64, url : Str }
+</script>
+
+<main>
+	<a onclick={|_| n = n + 1}>add</a>
+	<a onclick|prevent={|_| n = n + 1}>prevent</a>
+	<a class="x" onclick={|_| n = n + 1}>{n}</a>
+	<a href="/x" onclick={|_| n = n + 1}>link</a>
+	<a href={url} onclick={|_| n = n + 1}>link</a>
+	<a role="button" onclick={|_| n = n + 1}>role</a>
+	<a onmouseover={|_| n = n + 1}>hover</a>
+	<a class="x">plain</a>
+	<button onclick={|_| n = n + 1}>button</button>
+</main>

@@ -49,6 +49,7 @@
 - RL3: the zoom of an `each` item takes its item with `shared_take` of its `get` and puts it back with `over_put` of its `over` (`item_over`, in `packages/core/Lift.roc`), in place of RL2's separate `item_read` and `item_write`. The writes are the same (in place, at the item's index); web/size/todomvc.wasm is 136 B smaller (129,959 B) and stress 23 B (152,485 B).
 - WS1: on Blitz the main window opens at the size of a dynamic `size` attribute (`Html.attr_of("size", ...)`), not at 800x600 until its first change (BOINK_CONSOLIDATE WS1, done).
 - FC1: on Blitz a text field focused from code before any layout (`Ctx.focus!` as a document's first focus) fires its `change` at the blur when its value differs, as on the web (BOINK_CONSOLIDATE FC1, done).
+- LN1: boink warns CLICKABLE LINK for an `<a>` with a click handler and no `href` and no `role` (BOINK_CONSOLIDATE LN1, done; docs/TEMPLATES_DESIGN.md 7): since AX3 such an `<a>` is a link named from its text, but it is not followed with Enter on every host and it is not listed among a document's links; use `<button>` for an action, or `<a href>` for navigation. A warning, in `boink` and in the language server. Golden: `warn_clickable_link`.
 
 ## 0.0.1 (2026-12-09)
 

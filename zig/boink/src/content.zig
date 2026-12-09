@@ -239,6 +239,8 @@ const Walk = struct {
             if (raw.len > 0 and (raw[0] == '\n' or (raw.len > 1 and raw[0] == '\r' and raw[1] == '\n')))
                 try w.warn(s, e, "LEADING NEWLINE", "`<{s}>` starts with a newline: the browser's HTML parser drops the first newline of a `<{s}>`, " ++ full_mount ++ ". Start the content on the line of `<{s}>`.", .{ tag, tag, tag });
         }
+        if (w.via == null and !in_foreign and std.mem.eql(u8, tag, "a") and w.clickableAnchor(el))
+            try w.warn(s, e, "CLICKABLE LINK", "`<a>` has a click handler and no `href`. A browser gives it a link named from its text, and so do the web runtime and Blitz (AX3), but it is not followed with Enter on every host, and it is not listed among the links of a document. Use a `<button>` for an action, or an `<a href>` for navigation.", .{});
         if (w.via != null) return; // a component's inner elements: in its own file
         try w.stack.append(w.a, el);
         try w.fstack.append(w.a, in_foreign);
@@ -282,6 +284,22 @@ const Walk = struct {
                 break;
             }
         }
+    }
+
+    /// LN1: an `<a>` with a click handler (`onclick`, `onclick|once`), no `href` and no `role`.
+    fn clickableAnchor(w: *Walk, el: *const parse.Element) bool {
+        var click = false;
+        for (el.attrs) |at_| switch (at_.form) {
+            .plain => {
+                const name = at_.name.text(w.text);
+                if (std.ascii.eqlIgnoreCase(name, "href") or std.ascii.eqlIgnoreCase(name, "role")) return false;
+            },
+            .on => if (std.mem.eql(u8, at_.arg.text(w.text), "click")) {
+                click = true;
+            },
+            .directive => {},
+        };
+        return click;
     }
 
     /// boink joins the plain attributes of this name (`class`): not a duplicate.
