@@ -168,7 +168,7 @@ jobs:
           retention-days: 7
 
   # The host: libhost.a (the Zig engine adapter and the Swift host, cached on the hash of
-  # its inputs), its Swift overlay check (scripts/macos-overlay-check.sh), then counter_tpl
+  # its inputs), its Swift symbol check against the stubs (scripts/macos-overlay-check.sh), then counter_tpl
   # linked against it, then the symbol check of the app.
   # The app is not started (the apps job starts the test build's).
   host:
@@ -189,11 +189,11 @@ jobs:
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
         run: scripts/macos.sh host 2>&1 | tee host.log
-      # No symbol of a Swift overlay (CoreGraphics, Foundation, AppKit, QuartzCore): they are no
-      # link inputs (docs/BOINK_MACOS_HANDOVER.md 1.6).
+      # Each Swift symbol libhost.a leaves undefined is exported by a .tbd stub of the link
+      # inputs, which `scripts/macos.sh host` copies next to it (docs/BOINK_MACOS_HANDOVER.md 1.6).
       - name: overlay check
         shell: bash
-        run: scripts/macos-overlay-check.sh platforms/macos/targets/arm64mac/libhost.a 2>&1 | tee overlay-check.log
+        run: scripts/macos-overlay-check.sh platforms/macos/targets/arm64mac/libhost.a platforms/macos/targets/arm64mac 2>&1 | tee overlay-check.log
       - name: build boink
         shell: bash
         run: tools/zig/zig build boink 2>&1 | tee boink-build.log

@@ -1,0 +1,27 @@
+--- !tapi-tbd
+# A fixture of the Foundation stub (TAPI v4): the Swift overlay is a re-exported library,
+# inlined as a second document, as in the macOS SDK.
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos ]
+install-name:    '/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation'
+current-version: 1
+reexported-libraries:
+  - targets:         [ x86_64-macos, arm64-macos ]
+    libraries:       [ '/usr/lib/swift/libswiftFoundation.dylib', '/usr/lib/libNotHere.dylib' ]
+exports:
+  - targets:         [ x86_64-macos, arm64-macos ]
+    symbols:         [ _NSLog, _NSFoundationVersionNumber ]
+    objc-classes:    [ NSString, NSURL ]
+undefineds:
+  - targets:         [ arm64-macos ]
+    symbols:         [ '_$s12CoreGraphics7CGFloatVMn' ]
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos ]
+install-name:    '/usr/lib/swift/libswiftFoundation.dylib'
+exports:
+  - targets:         [ x86_64-macos, arm64-macos ]
+    symbols:         [ '_$s10Foundation10URLRequestVMn', '_$s10Foundation12NotificationVMn',
+                       '_$s10Foundation12CharacterSetVMn' ]
+    weak-symbols:    [ '_$s10Foundation4DataVMn' ]
+...

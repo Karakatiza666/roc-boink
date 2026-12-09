@@ -1,0 +1,8 @@
+libhost.a(Anim.o):
+_$s10Foundation10URLRequestVMn
+_$s10Foundation4DataVMn
+_$s8Dispatch0A5QueueC5asyncyyyycFTj
+_OBJC_CLASS_$_NSString
+_swift_retain
+_$s5boink4HostCMn
+

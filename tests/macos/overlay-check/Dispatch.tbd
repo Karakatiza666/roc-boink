@@ -1,0 +1,8 @@
+{
+  "tapi_tbd_version": 5,
+  "main_library": {
+    "target_info": [ { "target": "arm64-macos" } ],
+    "install_names": [ { "name": "/usr/lib/swift/libswiftDispatch.dylib" } ],
+    "exported_symbols": [ { "text": { "global": [ "_$s8Dispatch0A5QueueC5asyncyyyycFTj" ] }, "data": { "objc_class": [ "OS_dispatch_queue" ] } } ]
+  }
+}
