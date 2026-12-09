@@ -102,7 +102,10 @@
 #                                      specs/row-effects.scm at its first expect-appkit insertFade 4 4
 #   scripts/macos.sh swap-reduce-mutant APP  the mutant of the swap's Reduce Motion substitution (MAA3): the
 #                                      host whose pushes, move-ins and reveals stay so under Reduce Motion must
-#                                      fail specs/swap.scm at expect-appkit transitionFade 4 4
+#                                      fail specs/swap.scm at expect-appkit transitionFade 5 5
+#   scripts/macos.sh swap-edge-mutant APP  the mutant of the swap's edge mapping (MAA3): the host that passes
+#                                      top and bottom unswapped in a y-up layer must fail specs/swap.scm at
+#                                      expect-appkit transitionFromBottom 2 2
 #   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
 #                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out, then
 #                                      tests/macos/tabs-NAME.steps (`tabprobe`, test/TabProbe.swift) in two
@@ -826,17 +829,33 @@ reduce_motion_mutant() { # app
 
 # The mutant of the swap's Reduce Motion substitution (MAA3): the test host whose swaps keep their
 # push, move-in or reveal under Reduce Motion (Anim.swift less its `(swap-reduce-mutant)` line): the
-# swap spec must fail where the reduced Flip counts four fades.
+# swap spec must fail where the reduced Flip counts five fades.
 swap_reduce_mutant() { # app
 	local app=$1 exe=$ROOT/$OUT/$1.no-swap-reduce
 	mutant_exe "$app" Anim.swift '(swap-reduce-mutant)' 1 "$exe" || return 1
 	BOINK_EXE=$exe SPEC_TAG=.mutant spec "$app" swap > "$OUT/$app.swap-reduce-mutant.log" 2>&1 || true
-	if grep -Eq '^fail [0-9]+ expect-appkit transitionFade 4 4' "$OUT/$app.swap.mutant.verdict" 2> /dev/null; then
+	if grep -Eq '^fail [0-9]+ expect-appkit transitionFade 5 5' "$OUT/$app.swap.mutant.verdict" 2> /dev/null; then
 		echo "macos: swap-reduce-mutant $app: killed ($(grep -m1 '^fail ' "$OUT/$app.swap.mutant.verdict"))"
 		return 0
 	fi
 	sed 's/^/  /' "$OUT/$app.swap-reduce-mutant.log" | tail -30
-	echo "macos: FAIL swap-reduce-mutant $app: the swap spec did not fail at expect-appkit transitionFade 4 4"
+	echo "macos: FAIL swap-reduce-mutant $app: the swap spec did not fail at expect-appkit transitionFade 5 5"
+	return 1
+}
+
+# The mutant of the swap's edge mapping (MAA3): the test host that passes `.fromTop` for a swap
+# from the top in a y-up layer (Anim.swift less its `(swap-edge-mutant)` line): the swap spec must
+# fail where it counts two swaps from the top as `.fromBottom`.
+swap_edge_mutant() { # app
+	local app=$1 exe=$ROOT/$OUT/$1.no-swap-edge
+	mutant_exe "$app" Anim.swift '(swap-edge-mutant)' 1 "$exe" || return 1
+	BOINK_EXE=$exe SPEC_TAG=.mutant spec "$app" swap > "$OUT/$app.swap-edge-mutant.log" 2>&1 || true
+	if grep -Eq '^fail [0-9]+ expect-appkit transitionFromBottom 2 2' "$OUT/$app.swap.mutant.verdict" 2> /dev/null; then
+		echo "macos: swap-edge-mutant $app: killed ($(grep -m1 '^fail ' "$OUT/$app.swap.mutant.verdict"))"
+		return 0
+	fi
+	sed 's/^/  /' "$OUT/$app.swap-edge-mutant.log" | tail -30
+	echo "macos: FAIL swap-edge-mutant $app: the swap spec did not fail at expect-appkit transitionFromBottom 2 2"
 	return 1
 }
 
@@ -901,11 +920,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -1045,6 +1064,7 @@ pin-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh pin-mutant APP" >&2;
 fade-in-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh fade-in-mutant APP" >&2; exit 2; }; fade_in_mutant "$2" ;;
 reduce-motion-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh reduce-motion-mutant APP" >&2; exit 2; }; reduce_motion_mutant "$2" ;;
 swap-reduce-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh swap-reduce-mutant APP" >&2; exit 2; }; swap_reduce_mutant "$2" ;;
+swap-edge-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh swap-edge-mutant APP" >&2; exit 2; }; swap_edge_mutant "$2" ;;
 keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
 window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;

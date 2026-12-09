@@ -4,7 +4,8 @@ import core.Ctx
 # The content swap (MAA3): each stack plays one CATransition when its `{#if}` branch changes, the
 # old text going and the new coming together. `Flip` changes every branch at once. A swap takes a
 # kind and a duration, no easing. Under Reduce Motion a push, a move-in or a reveal is a fade,
-# unless `|always`.
+# unless `|always`. Two stacks come in from the top and one from the bottom, so the subtypes
+# counted show the mapping of top and bottom in the layer's space.
 Model : { detail : Bool }
 </script>
 
@@ -48,6 +49,13 @@ init! = |_args, _ctx| { detail: Bool.False }
 			<text>Always detail</text>
 		{:else}
 			<text>Always master</text>
+		{/if}
+	</vstack>
+	<vstack transition:swap={{ kind: Push(Top) }}>
+		{#if detail}
+			<text>Top detail</text>
+		{:else}
+			<text>Top master</text>
 		{/if}
 	</vstack>
 	<vstack transition:swap>

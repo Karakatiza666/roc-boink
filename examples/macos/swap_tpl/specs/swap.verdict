@@ -3,22 +3,29 @@ ok 1 expect-visible text "Fade master"
 ok 2 click role button "Flip"
 ok 3 expect-visible text "Fade detail"
 ok 4 expect-visible text "Shown"
-ok 5 expect-appkit transitionFade 1 1
-ok 6 expect-appkit transitionPush 2 2
-ok 7 expect-appkit transitionMoveIn 1 1
-ok 8 expect-appkit transitionReveal 1 1
-ok 9 click role button "Flip"
-ok 10 expect-visible text "Reveal master"
-ok 11 expect-appkit transitionFade 1 1
-ok 12 expect-appkit transitionPush 2 2
-ok 13 expect-appkit transitionMoveIn 1 1
-ok 14 expect-appkit transitionReveal 1 1
-ok 15 motion reduce
-ok 16 click role button "Flip"
-ok 17 expect-visible text "Push detail"
-ok 18 expect-appkit transitionFade 4 4
-ok 19 expect-appkit transitionPush 1 1
-ok 20 expect-appkit transitionMoveIn 0 0
-ok 21 expect-appkit transitionReveal 0 0
-ok 22 expect-law
-passed 22 of 22
+ok 5 expect-appkit swapLayerFlipped 0 0
+ok 6 expect-appkit transitionFromBottom 2 2
+ok 7 expect-appkit transitionFromTop 1 1
+ok 8 expect-appkit transitionFromLeft 1 1
+ok 9 expect-appkit transitionFromRight 1 1
+ok 10 expect-appkit transitionFade 1 1
+ok 11 expect-appkit transitionPush 3 3
+ok 12 expect-appkit transitionMoveIn 1 1
+ok 13 expect-appkit transitionReveal 1 1
+ok 14 click role button "Flip"
+ok 15 expect-visible text "Reveal master"
+ok 16 expect-appkit transitionFade 1 1
+ok 17 expect-appkit transitionPush 3 3
+ok 18 expect-appkit transitionMoveIn 1 1
+ok 19 expect-appkit transitionReveal 1 1
+ok 20 motion reduce
+ok 21 click role button "Flip"
+ok 22 expect-visible text "Push detail"
+ok 23 expect-appkit transitionFade 5 5
+ok 24 expect-appkit transitionPush 1 1
+ok 25 expect-appkit transitionMoveIn 0 0
+ok 26 expect-appkit transitionReveal 0 0
+ok 27 expect-appkit transitionFromRight 1 1
+ok 28 expect-appkit transitionFromBottom 0 0
+ok 29 expect-law
+passed 29 of 29

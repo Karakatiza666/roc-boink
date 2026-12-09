@@ -37,8 +37,11 @@
 #              specs/row-effects.scm must fail at expect-appkit insertFade 4 4 (scripts/macos.sh
 #              reduce-motion-mutant); row_effects_tpl
 #   swap-reduce-mutant APP  (apps job) the host whose swaps stay pushes, move-ins and reveals under Reduce
-#              Motion: specs/swap.scm must fail at expect-appkit transitionFade 4 4 (scripts/macos.sh
+#              Motion: specs/swap.scm must fail at expect-appkit transitionFade 5 5 (scripts/macos.sh
 #              swap-reduce-mutant); swap_tpl
+#   swap-edge-mutant APP  (apps job) the host that passes top and bottom unswapped in a y-up layer:
+#              specs/swap.scm must fail at expect-appkit transitionFromBottom 2 2 (scripts/macos.sh
+#              swap-edge-mutant); swap_tpl
 #   keys APP   (apps job, reported) probes of undo and of the key view loop: tests/macos/keys-<APP less _tpl>.steps
 #              (scripts/macos.sh keys APP); todos_tpl, gallery_tpl
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
@@ -144,6 +147,7 @@ pin-mutant focus_tpl
 fade-in-mutant fade_rows_tpl
 reduce-motion-mutant row_effects_tpl
 swap-reduce-mutant swap_tpl
+swap-edge-mutant swap_tpl
 shot counter_tpl
 shot todos_tpl
 shot gallery_tpl

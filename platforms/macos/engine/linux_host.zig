@@ -285,7 +285,20 @@ const AK = enum {
     transitionPush,
     transitionMoveIn,
     transitionReveal,
+    // The subtype each swap passed (MAA3), in `anim.Edge` order, and the swaps whose layer was
+    // geometry-flipped (`SWAP_LAYER_FLIPPED`).
+    transitionFromLeft,
+    transitionFromRight,
+    transitionFromTop,
+    transitionFromBottom,
+    swapLayerFlipped,
 };
+
+/// Whether a swap container's layer is geometry-flipped, the fact Anim.swift maps the edge by. An
+/// NSView's backing layer keeps Core Animation's y-up space (`isGeometryFlipped` false): AppKit
+/// flips the drawing of a flipped view, not its layer's geometry. The spec checks it on the Mac
+/// (`expect-appkit swapLayerFlipped 0 0`).
+const SWAP_LAYER_FLIPPED = false;
 
 /// A container with a swap spec that the batch changed (Anim.swift `Swapping`): the gen of the
 /// node, and whether the batch removed children of it and inserted others.
@@ -968,6 +981,16 @@ const Sink = struct {
             const sw = sp.swap orelse continue;
             const kind: anim.SwapKind = if (s.reduced and !sp.always) .fade else sw.kind;
             s.ak[@intFromEnum(AK.transitionFade) + @intFromEnum(kind)] += 1;
+            if (SWAP_LAYER_FLIPPED) s.ak[@intFromEnum(AK.swapLayerFlipped)] += 1;
+            if (kind != .fade) {
+                // Anim.swift `SwapEdge.subtype`: in a y-up layer top and bottom swap.
+                const edge: anim.Edge = if (SWAP_LAYER_FLIPPED) sw.edge else switch (sw.edge) {
+                    .top => .bottom,
+                    .bottom => .top,
+                    else => sw.edge,
+                };
+                s.ak[@intFromEnum(AK.transitionFromLeft) + @intFromEnum(edge)] += 1;
+            }
         }
         s.swaps.clearRetainingCapacity();
     }
@@ -2276,7 +2299,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         const lo = try num(rest[1]);
         const hi = try num(rest[2]);
         const counter = rest[0];
-        const appkit_only = [_][]const u8{ "makeView", "constraints", "stringValue" };
+        const appkit_only = [_][]const u8{ "makeView", "constraints", "stringValue", "swapViewFlipped" };
         for (appkit_only) |name| if (eq(u8, counter, name)) return;
         const got: u64 = if (std.meta.stringToEnum(AK, counter)) |k| s.ak[@intFromEnum(k)] else if (eq(u8, counter, "ops")) writes(s) else if (eq(u8, counter, "handler")) s.counts[ops.HANDLER] else return error.BadStep;
         errPrint("boink-macos: appkit {s} {d}\n", .{ counter, got });

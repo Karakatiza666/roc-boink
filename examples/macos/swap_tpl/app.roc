@@ -9,9 +9,9 @@ import core.Ctx
 import core.Template
 import Swaps
 
-# The content swap (MAA3, docs/ANIMATION_DESIGN.md 4.7): five stacks whose `{#if}` branches swap
-# with `transition:swap`, one kind each (`Fade`, `Push`, `MoveIn`, `Reveal`, and a push with
-# `|always`), and a stack whose `{#if}` has no `{:else}`, so a flip only inserts or only removes.
+# The content swap (MAA3, docs/ANIMATION_DESIGN.md 4.7): six stacks whose `{#if}` branches swap
+# with `transition:swap`, one kind each (`Fade`, `Push`, `MoveIn`, `Reveal`, a push with `|always`,
+# and a push from the top), and a stack whose `{#if}` has no `{:else}`, so a flip only inserts or only removes.
 # Its spec counts the CATransition each swap plays, also under Reduce Motion, where a push, a
 # move-in or a reveal is a fade unless `|always`.
 Model : Swaps.Model

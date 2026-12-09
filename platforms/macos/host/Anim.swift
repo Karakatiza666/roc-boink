@@ -438,7 +438,15 @@ final class AnimPlayer {
             guard let layer = view.layer else { continue }
             let t = CATransition()
             t.type = kind.type
-            if kind != .fade { t.subtype = edge.subtype(flipped: layer.isGeometryFlipped) }
+            if kind != .fade {
+                let sub = edge.subtype(flipped: layer.isGeometryFlipped)
+                t.subtype = sub
+                appkitCount("transition" + SwapEdge.counter(sub))
+            }
+            // Which space the subtype was mapped in (a step-readable fact, MAA3): the layer's
+            // `isGeometryFlipped`, the one the mapping reads, and the view's `isFlipped`.
+            if layer.isGeometryFlipped { appkitCount("swapLayerFlipped") }
+            if view.isFlipped { appkitCount("swapViewFlipped") }
             t.duration = s.duration
             t.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             layer.add(t, forKey: "boink.swap")
@@ -730,14 +738,35 @@ enum SwapKind {
 enum SwapEdge {
     case left, right, top, bottom
 
-    /// The `CATransition.subtype`. Its top and bottom are in the layer's space: in a layer that
-    /// is not geometry-flipped (an NSView's, y up) the screen's top is the space's bottom.
-    func subtype(flipped: Bool) -> CATransitionSubtype {
+    /// The same edge with top and bottom swapped.
+    var yUp: SwapEdge {
         switch self {
+        case .top: return .bottom
+        case .bottom: return .top
+        default: return self
+        }
+    }
+
+    /// The `CATransition.subtype`. Its top and bottom are in the layer's space: in a layer that
+    /// is not geometry-flipped (y up) the screen's top is the space's bottom.
+    func subtype(flipped: Bool) -> CATransitionSubtype {
+        var e = self
+        if !flipped { e = e.yUp }  // (swap-edge-mutant)
+        switch e {
         case .left: return .fromLeft
         case .right: return .fromRight
-        case .top: return flipped ? .fromTop : .fromBottom
-        case .bottom: return flipped ? .fromBottom : .fromTop
+        case .top: return .fromTop
+        case .bottom: return .fromBottom
+        }
+    }
+
+    /// The name in the counters `transition<Name>` of a subtype played.
+    static func counter(_ s: CATransitionSubtype) -> String {
+        switch s {
+        case .fromLeft: return "FromLeft"
+        case .fromRight: return "FromRight"
+        case .fromTop: return "FromTop"
+        default: return "FromBottom"
         }
     }
 }
