@@ -1,0 +1,10 @@
+<script lang="roc">
+# MAA3: `swap` is a macOS content swap: the dvui target refuses it with a message.
+Model : { on : Bool }
+</script>
+
+<column transition:swap>
+	{#if on}
+		<label>on</label>
+	{/if}
+</column>

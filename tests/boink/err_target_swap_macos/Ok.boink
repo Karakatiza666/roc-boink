@@ -1,0 +1,27 @@
+<script lang="roc">
+# MAA3: the swap kinds on the stacks, around an {#if}, a {#match} and a {#key}, with |always.
+Model : { on : Bool, page : [One, Two], n : I64 }
+</script>
+
+<vstack>
+	<vstack transition:swap>
+		{#if on}
+			<text>on</text>
+		{:else}
+			<text>off</text>
+		{/if}
+	</vstack>
+	<hstack transition:swap|always={{ kind: Push(Left), duration: 300 }}>
+		{#match page}
+			{:case One}
+				<text>one</text>
+			{:case Two}
+				<text>two</text>
+		{/match}
+	</hstack>
+	<form transition:swap={{ kind: Reveal(Bottom) }}>
+		{#key n}
+			<text>{n}</text>
+		{/key}
+	</form>
+</vstack>

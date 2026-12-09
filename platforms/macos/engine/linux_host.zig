@@ -279,7 +279,17 @@ const AK = enum {
     removeSlideLeft,
     removeSlideRight,
     removeGap,
+    // The swaps of a container (MAA3), one `CATransition` each, by the type it plays (after
+    // the Reduce Motion substitution), in `anim.SwapKind` order (Anim.swift `swapped`).
+    transitionFade,
+    transitionPush,
+    transitionMoveIn,
+    transitionReveal,
 };
+
+/// A container with a swap spec that the batch changed (Anim.swift `Swapping`): the gen of the
+/// node, and whether the batch removed children of it and inserted others.
+const Swapping = struct { gen: u32, removed: bool = false, inserted: bool = false };
 
 /// A change that a list queues in its batch (`ListBox.Change`): 0 insert, 1 remove, 2 move; `effect`
 /// is the animation of a removal (null: none); an insert's is read from the marks at the flush, as
@@ -403,6 +413,9 @@ const Sink = struct {
     /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
     tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
     ak: [std.enums.values(AK).len]u64 = @splat(0),
+    /// The containers with a `data-boink-t` that the batch changed, by handle (MAA3): those with
+    /// a removal and an insertion play a swap at the batch's end (`finishSwaps`).
+    swaps: std.AutoHashMapUnmanaged(u32, Swapping) = .empty,
     /// Drawing surfaces (step M19, Drawing.swift): the synthetic sources, the controlled
     /// frame clock (ms; `frame`), the last frame of each display-paced surface (by handle,
     /// with its gen), the shader status each surface last reported, and the surfaces a batch
@@ -595,6 +608,7 @@ const Sink = struct {
                     if (p.parent == NONE) {
                         s.insertBefore(h, op.c);
                         s.tableInserted(h);
+                        s.swapMark(s.node(h).parent, true);
                     } else {
                         s.node(h).parent = op.b + p.parent;
                         s.node(op.b + p.parent).kids.append(gpa, h) catch oom();
@@ -687,6 +701,7 @@ const Sink = struct {
                 defer gpa.free(range);
                 for (range, at) |h, row| s.tableRemoved(from, h, row);
                 for (range) |h| s.drop(h);
+                s.swapMark(from, false);
             },
             TIMER => s.timers.append(gpa, .{ .id = op.a, .due = s.now + @as(i64, @intCast(@as(u64, op.b) | @as(u64, op.c) << 32)) }) catch oom(),
             TIMER_CANCEL => {
@@ -926,6 +941,37 @@ const Sink = struct {
         t.queue.append(gpa, .{ .kind = 2, .effect = null }) catch oom();
     }
 
+    /// A child of container `p` came (`insert`) or went (Applier.swift `clone`, `remove`): kept
+    /// when `p` has a `data-boink-t`, which may be a swap. Spec mode only (`afterBatch`).
+    fn swapMark(s: *Sink, p: u32, insert: bool) void {
+        if (!s.anim_on or p == NONE or p == 0) return;
+        const n = s.node(p);
+        if (attrOf(n, "data-boink-t") == null) return;
+        const e = s.swaps.getOrPut(gpa, p) catch oom();
+        if (!e.found_existing or e.value_ptr.gen != n.gen) e.value_ptr.* = .{ .gen = n.gen };
+        if (insert) e.value_ptr.inserted = true else e.value_ptr.removed = true;
+    }
+
+    /// The batch's swaps (Anim.swift `finish`): a container with a swap spec whose children the
+    /// batch removed and inserted plays one `CATransition`; under Reduce Motion a push, a move-in
+    /// or a reveal is a fade, unless `always`.
+    fn finishSwaps(s: *Sink) void {
+        var it = s.swaps.iterator();
+        while (it.next()) |e| {
+            const h = e.key_ptr.*;
+            const w = e.value_ptr.*;
+            if (!w.removed or !w.inserted) continue;
+            if (h >= s.nodes.items.len or s.nodes.items[h] == null or s.nodes.items[h].?.gen != w.gen) continue;
+            const n = s.node(h);
+            const v = attrOf(n, "data-boink-t") orelse continue;
+            const sp = s.specOf(n.name, "data-boink-t", v) orelse continue;
+            const sw = sp.swap orelse continue;
+            const kind: anim.SwapKind = if (s.reduced and !sp.always) .fade else sw.kind;
+            s.ak[@intFromEnum(AK.transitionFade) + @intFromEnum(kind)] += 1;
+        }
+        s.swaps.clearRetainingCapacity();
+    }
+
     fn tick(s: *Sink, comptime k: AK) void {
         s.ak[@intFromEnum(k)] += 1;
     }
@@ -1053,10 +1099,10 @@ const Sink = struct {
             const own = n.base == base;
             const now: f64 = @floatFromInt(s.now);
             switch (op) {
-                .intro => if (s.specFor(h, .in)) |sp| if ((own or sp.global) and sp.row == null) {
+                .intro => if (s.specFor(h, .in)) |sp| if ((own or sp.global) and sp.row == null and sp.swap == null) {
                     if (s.playsNow(sp)) s.putPlay(.{ .node = h, .gen = n.gen, .spec = sp, .side = .in, .t0 = now }) else s.dropPlay(h);
                 },
-                .leave => if (s.specFor(h, .out)) |sp| if ((own or sp.global) and sp.row == null) {
+                .leave => if (s.specFor(h, .out)) |sp| if ((own or sp.global) and sp.row == null and sp.swap == null) {
                     if (!s.playsNow(sp)) {
                         s.dropPlay(h);
                     } else {
@@ -1101,6 +1147,7 @@ const Sink = struct {
     /// nothing to play are given back (`boink_engine_left`, its batch applied).
     fn afterBatch(s: *Sink) void {
         s.finishTables();
+        s.finishSwaps();
         const firsts = gpa.dupe(FlipFirst, s.flip_first.items) catch oom();
         defer gpa.free(firsts);
         s.flip_first.clearRetainingCapacity();

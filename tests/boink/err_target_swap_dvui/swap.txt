@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Swap.boink:6:20
+
+6 | <column transition:swap>
+                       ^
+
+`transition:swap`: the dvui target refuses `swap`: `swap` is a macOS content swap (a CATransition on a stack's layer); the dvui target has no such transition. Give each branch's element its own `transition:fade` (or `in:` and `out:`).
+

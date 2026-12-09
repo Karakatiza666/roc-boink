@@ -1,0 +1,7 @@
+── ● PLACE ── Branchless.boink:6:9
+
+6 | <vstack transition:swap={{ kind: Push(Left) }}>
+            ^
+
+`transition:swap` on `<vstack>`, which has no `{#if}`, `{#match}` or `{#key}` child: a swap plays when a batch takes the children of one branch out and puts another's in. Put the branches in this `<vstack>`.
+

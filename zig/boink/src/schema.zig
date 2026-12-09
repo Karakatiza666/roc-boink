@@ -130,8 +130,10 @@ pub const Refused = struct { prefix: []const u8 = "", arg: []const u8, doc: []co
 /// `<boink:*>` node). `each_item_root` (D5, `animate:`): only on the root element of a keyed
 /// `{#each}` item, the one element of the item's body; elsewhere it is a boink error.
 /// `table_row` (an arg's place, MAA2): only on the root element of an `{#each}` item in a
-/// table element (`list`), keyed or not.
-pub const Place = enum { any, each_item_root, table_row };
+/// table element (`list`), keyed or not. `swap_container` (an arg's place, MAA3): only on an
+/// element with `swap` (macOS `vstack`, `hstack`, `form`) that has an `{#if}`, `{#match}` or
+/// `{#key}` child, whose branches the batch swaps.
+pub const Place = enum { any, each_item_root, table_row, swap_container };
 
 pub const Directive = struct {
     prefix: []const u8,
@@ -285,6 +287,9 @@ pub const Element = struct {
     /// A table element (macOS `list`, an NSTableView): each child is one table row, so each
     /// item of an `{#each}` in it must be one element (docs/BOINK_SCHEMA.md 21.3).
     table: bool = false,
+    /// A container whose children a swap transition changes (MAA3, macOS `transition:swap`: a
+    /// stack, whose layer plays the `CATransition`).
+    swap: bool = false,
     doc: []const u8 = "",
 };
 
@@ -686,6 +691,25 @@ pub const Schema = struct {
     pub fn isTable(s: *const Schema, tag: []const u8) bool {
         const e = s.element(tag) orelse return false;
         return e.table;
+    }
+    pub fn isSwap(s: *const Schema, tag: []const u8) bool {
+        const e = s.element(tag) orelse return false;
+        return e.swap;
+    }
+    /// The names of the elements with `swap`, for a message.
+    pub fn swapNames(s: *const Schema, a: std.mem.Allocator) error{OutOfMemory}![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        var n: usize = 0;
+        for (s.elements) |e| if (e.swap) {
+            n += 1;
+        };
+        var i: usize = 0;
+        for (s.elements) |e| if (e.swap) {
+            if (i > 0) try out.appendSlice(a, if (i + 1 == n) " or " else ", ");
+            try out.print(a, "`<{s}>`", .{e.name});
+            i += 1;
+        };
+        return out.items;
     }
     /// The subscription of tag `<boink:<w>>`.
     pub fn sub(s: *const Schema, w: []const u8) ?*const Sub {

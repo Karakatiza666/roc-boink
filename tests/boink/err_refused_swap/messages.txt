@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Bad.boink:6:17
+
+6 | <div transition:swap>
+                    ^
+
+`transition:swap`: the html target refuses `swap`: `swap` is a macOS content swap (a CATransition on a stack's layer); the web and Blitz targets have no such transition. Give each branch's element its own `transition:fade` (or `in:` and `out:`).
+

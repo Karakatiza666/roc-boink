@@ -1,0 +1,7 @@
+── ● PLACE ── Place.boink:7:7
+
+7 | 	<box transition:swap>
+    	     ^
+
+`transition:swap` goes only on a stack element, `<vstack>`, `<hstack>` or `<form>`, around the `{#if}` whose branches it swaps: the stack's layer plays the transition (CATransition). `<box>` is not one; put the `{#if}` in a `<vstack>` and the swap on it.
+

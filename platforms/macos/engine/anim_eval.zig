@@ -38,7 +38,44 @@ pub const Spec = struct {
     /// A table row kind (`row effect=fade|slide|gap [dir=...]`, MAA2): no frames, the table
     /// animates the row. null: a layer play.
     row: ?Row = null,
+    /// A swap (`swap kind=... [edge=...] duration=D`, MAA3): no frames, the container's layer
+    /// plays a `CATransition` when a batch swaps its children. null: not a swap.
+    swap: ?Swap = null,
 };
+
+/// The `CATransition` types (Anim.swift `SwapKind`), in the order of the counters
+/// `transitionFade` .. `transitionReveal`.
+pub const SwapKind = enum { fade, push, move_in, reveal };
+
+/// The edge the new content comes in from (`CATransition.subtype`).
+pub const Edge = enum { left, right, top, bottom };
+
+pub const Swap = struct { kind: SwapKind, edge: Edge = .left };
+
+/// `swap kind=K [edge=E] duration=D [always] [global]`.
+fn parseSwap(text: []const u8) Parsed {
+    var it = std.mem.tokenizeScalar(u8, text, ' ');
+    _ = it.next();
+    var spec = Spec{ .duration_ms = 250, .delay_ms = 0, .bezier = null, .frames = &.{}, .always = false, .global = false };
+    var kind: ?SwapKind = null;
+    var edge: Edge = .left;
+    while (it.next()) |tok| {
+        if (std.mem.eql(u8, tok, "always")) {
+            spec.always = true;
+        } else if (std.mem.eql(u8, tok, "global")) {
+            spec.global = true;
+        } else if (std.mem.startsWith(u8, tok, "kind=")) {
+            kind = std.meta.stringToEnum(SwapKind, if (std.mem.eql(u8, tok[5..], "movein")) "move_in" else tok[5..]) orelse return .{ .bad = "an unknown swap kind (fade, push, movein, reveal)" };
+        } else if (std.mem.startsWith(u8, tok, "edge=")) {
+            edge = std.meta.stringToEnum(Edge, tok[5..]) orelse return .{ .bad = "an unknown swap edge (left, right, top, bottom)" };
+        } else if (std.mem.startsWith(u8, tok, "duration=")) {
+            const ms = std.fmt.parseInt(u32, tok[9..], 10) catch return .{ .bad = "a bad duration" };
+            spec.duration_ms = @floatFromInt(ms);
+        }
+    }
+    spec.swap = .{ .kind = kind orelse return .{ .bad = "a swap spec without kind=" }, .edge = edge };
+    return .{ .ok = spec };
+}
 
 /// A table row kind: the effect and the direction of a slide (`null`: Down for an insert, Up
 /// for a removal).
@@ -175,6 +212,7 @@ pub fn parse(text: []const u8, gpa: Allocator) Allocator.Error!Parsed {
     var it = std.mem.tokenizeScalar(u8, text, ' ');
     const kind = it.next() orelse return .{ .bad = "an empty spec" };
     if (std.mem.eql(u8, kind, "row")) return parseRow(text);
+    if (std.mem.eql(u8, kind, "swap")) return parseSwap(text);
     if (!std.mem.eql(u8, kind, "keyframes")) return .{ .bad = "only keyframes specs play on macOS (macos.MacAnim)" };
     var spec = Spec{ .duration_ms = 400, .delay_ms = 0, .bezier = null, .frames = &.{}, .always = false, .global = false };
     var frames: ?[]Frame = null;
@@ -338,6 +376,13 @@ test "parse: the MacAnim wire, the transform functions, what does not play" {
     try tt.expect(rowEffect((try parse("row effect=slide dir=left", tt.allocator)).ok.row.?, false) == .slide_left);
     try tt.expect(rowEffect((try parse("row effect=gap", tt.allocator)).ok.row.?, true) == .gap);
     try tt.expect((try parse("row effect=wobble", tt.allocator)) == .bad);
+    // The swap kinds (MAA3).
+    const push = (try parse("swap kind=push edge=top duration=300 always", tt.allocator)).ok;
+    try tt.expect(push.swap.?.kind == .push and push.swap.?.edge == .top and push.duration_ms == 300 and push.always);
+    try tt.expect((try parse("swap kind=movein edge=right duration=250", tt.allocator)).ok.swap.?.kind == .move_in);
+    try tt.expect((try parse("swap kind=fade duration=250", tt.allocator)).ok.swap.?.kind == .fade);
+    try tt.expect((try parse("swap kind=spin duration=250", tt.allocator)) == .bad);
+    try tt.expect((try parse("swap duration=250", tt.allocator)) == .bad);
 }
 
 test "values: a linear fade in and out, a FLIP shift, a Bezier" {

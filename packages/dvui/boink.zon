@@ -207,10 +207,11 @@
     // finds a wrong one; a `<script>` name or an import comes first). No `fold`: DVUI has no
     // dev level 2 (docs/BUILD_FLAVORS.md). No `css` and no `inert`: DVUI has no phase
     // attributes. No `scale` and no `blur`: `in:scale` is a `roc check` error at the arg.
-    // The macOS table row kinds (MAA2): a boink error here, with the kinds of this target.
+    // The macOS table row kinds (MAA2) and swap (MAA3): a boink error here, with the kinds of this target.
     .refused = .{
         .{ .arg = "row_fade", .doc = "`row_fade` is a macOS table row animation (NSTableView); the dvui target has no table rows that animate. Use `fade`, `slide` or `fly`, and `animate:flip` for the moves." },
         .{ .arg = "row_slide", .doc = "`row_slide` is a macOS table row animation (NSTableView); the dvui target has no table rows that animate. Use `fade`, `slide` or `fly`, and `animate:flip` for the moves." },
+        .{ .arg = "swap", .doc = "`swap` is a macOS content swap (a CATransition on a stack's layer); the dvui target has no such transition. Give each branch's element its own `transition:fade` (or `in:` and `out:`)." },
         .{ .arg = "row_gap", .doc = "`row_gap` is a macOS table row animation (NSTableView); the dvui target has no table rows that animate. Use `fade`, `slide` or `fly`, and `animate:flip` for the moves." },
     },
     .arg_sets = .{

@@ -3,5 +3,5 @@
 7 | 	<text in:crossfade>hello</text>
     	         ^
 
-`in:crossfade`: the macos target refuses `crossfade`: macOS has no crossfade (a send and receive between two places). Give each of the two elements a layer play, `out:fade` on the one that goes and `in:fade` on the one that comes, or let a `<list>` animate its rows.
+`in:crossfade`: the macos target refuses `crossfade`: macOS has no crossfade (a send and receive between two places). Give each of the two elements a layer play, `out:fade` on the one that goes and `in:fade` on the one that comes; for content that changes in place, `transition:swap` on its stack; or let a `<list>` animate its rows.
 

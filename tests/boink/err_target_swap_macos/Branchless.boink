@@ -1,0 +1,8 @@
+<script lang="roc">
+# MAA3: a swap on a stack with no {#if}, {#match} or {#key} child is the error PLACE.
+Model : { n : I64 }
+</script>
+
+<vstack transition:swap={{ kind: Push(Left) }}>
+	<text>{n}</text>
+</vstack>

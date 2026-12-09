@@ -35,6 +35,11 @@
 //   with `removeRows(at:withAnimation:)` and the effect. Under Reduce Motion a slide or a gap is
 //   `.effectFade`, unless the spec has `always`. In a windowed list only a model insert or removal inside the window has
 //   a record, so a row that a scroll or an edge crossing mounts or unmounts does not fade.
+// - Swaps (MAA3, `swap kind=fade|push|movein|reveal [edge=...] duration=D`, `transition:swap` on
+//   a stack): a container whose children a batch removes and inserts (a branch of an `{#if}` goes
+//   and another comes) plays one `CATransition` on its layer, of the spec's type and edge, at the
+//   batch's end. The container's own intro and outro play nothing. Under Reduce Motion a push, a
+//   move-in or a reveal is a fade, unless the spec has `always`.
 // - Reduced motion (`accessibilityDisplayShouldReduceMotion`): a spec without `always`
 //   has duration 0: an intro shows the own state, an outro ends at once. A table row's fade
 //   follows the same rule: under Reduce Motion the table inserts and removes the row with no
@@ -70,6 +75,41 @@ struct AnimSpec {
     /// A table row kind (`row effect=fade|slide|gap [dir=...]`, MAA2): the effect, and a slide's
     /// direction (nil: Down for an insert, Up for a removal). nil: a layer play.
     var row: (effect: RowEffect, dir: RowEffect?)?
+    /// A swap (`swap kind=fade|push|movein|reveal [edge=...] duration=D`, MAA3): the
+    /// `CATransition` the container's layer plays when a batch swaps its children. nil: not a swap.
+    var swap: (kind: SwapKind, edge: SwapEdge)?
+
+    /// `swap kind=K [edge=E] duration=D [always] [global]`.
+    static func parseSwap(_ words: [String]) -> Result<AnimSpec, Bad> {
+        var spec = AnimSpec()
+        spec.duration = 0.25
+        var kind: SwapKind?
+        var edge = SwapEdge.left
+        for w in words.dropFirst() {
+            switch w {
+            case "always": spec.always = true
+            case "global": spec.global = true
+            case "kind=fade": kind = .fade
+            case "kind=push": kind = .push
+            case "kind=movein": kind = .moveIn
+            case "kind=reveal": kind = .reveal
+            case "edge=left": edge = .left
+            case "edge=right": edge = .right
+            case "edge=top": edge = .top
+            case "edge=bottom": edge = .bottom
+            default:
+                if w.hasPrefix("kind=") { return .failure(.why("an unknown swap kind (fade, push, movein, reveal)")) }
+                if w.hasPrefix("edge=") { return .failure(.why("an unknown swap edge (left, right, top, bottom)")) }
+                if w.hasPrefix("duration=") {
+                    guard let ms = UInt32(w.dropFirst("duration=".count)) else { return .failure(.why("a bad duration")) }
+                    spec.duration = Double(ms) / 1000
+                }
+            }
+        }
+        guard let k = kind else { return .failure(.why("a swap spec without kind=")) }
+        spec.swap = (k, edge)
+        return .success(spec)
+    }
 
     /// The effect of a row kind for a row that comes (`insert`) or goes.
     func rowEffect(insert: Bool) -> RowEffect? {
@@ -187,6 +227,7 @@ struct AnimSpec {
     static func parse(_ text: String) -> Result<AnimSpec, Bad> {
         let words = text.split(separator: " ").map(String.init)
         if words.first == "row" { return parseRow(words) }
+        if words.first == "swap" { return parseSwap(words) }
         guard words.first == "keyframes" else { return .failure(.why("only keyframes specs play on macOS (macos.MacAnim)")) }
         var spec = AnimSpec()
         var sawFrames = false
@@ -281,6 +322,9 @@ final class AnimPlayer {
     private var firsts: [(node: Node, x: Double, y: Double)] = []
     /// Leaving blocks to give back after the batch.
     private var due: [UInt32] = []
+    /// The containers with a `data-boink-t` whose children the batch changed (MAA3): those with a
+    /// removal and an insertion play their swap at the batch's end.
+    private var swapping: [ObjectIdentifier: (node: Node, removed: Bool, inserted: Bool)] = [:]
 
     #if BOINK_TEST
     /// The spec mode's fake time (seconds) and its reduced-motion switch (`motion`).
@@ -361,7 +405,46 @@ final class AnimPlayer {
         return playsNow(s) ? .fade : nil
     }
 
+    /// The `CATransition` type a swap spec plays now: under Reduce Motion a push, a move-in or
+    /// a reveal is a fade, unless `always`.
+    private func swapKind(_ s: AnimSpec) -> SwapKind? {
+        guard let w = s.swap else { return nil }
+        if w.kind != .fade, reduced, !s.always { return .fade }  // (swap-reduce-mutant)
+        return w.kind
+    }
+
     // MARK: Records
+
+    /// A child of `container` came (`insert`, a CLONE's top node) or went (REMOVE): kept when the
+    /// container has a view and a `data-boink-t` (Applier.swift).
+    func swapped(_ container: Node, insert: Bool) {
+        guard container.view != nil, container.attrs["data-boink-t"] != nil else { return }
+        let k = ObjectIdentifier(container)
+        var e = swapping[k] ?? (node: container, removed: false, inserted: false)
+        if insert { e.inserted = true } else { e.removed = true }
+        swapping[k] = e
+    }
+
+    /// The batch's swaps (MAA3): a container with a swap spec whose children the batch removed
+    /// and inserted plays one `CATransition` on its layer. The batch changed its subviews in this
+    /// Core Animation transaction, so the transition goes from what was drawn to the new children.
+    private func playSwaps() {
+        let todo = swapping
+        swapping = [:]
+        for (_, e) in todo where e.removed && e.inserted && alive(e.node) {
+            guard let view = e.node.view, let text = e.node.attrs["data-boink-t"],
+                  let s = spec(text, e.node.name ?? "", "data-boink-t"), let kind = swapKind(s), let edge = s.swap?.edge else { continue }
+            view.wantsLayer = true
+            guard let layer = view.layer else { continue }
+            let t = CATransition()
+            t.type = kind.type
+            if kind != .fade { t.subtype = edge.subtype(flipped: layer.isGeometryFlipped) }
+            t.duration = s.duration
+            t.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer.add(t, forKey: "boink.swap")
+            appkitCount("transition" + kind.counter)
+        }
+    }
 
     /// INTRO: the range's top nodes (`siblings`), `base` the block's first node.
     func intro(_ tops: [Node], base: UInt32) {
@@ -409,6 +492,7 @@ final class AnimPlayer {
     /// The batch's end, after its layout: the records' plays start, the moves play, and the
     /// blocks with nothing to play are returned (the caller gives them back).
     func finish() -> [UInt32] {
+        playSwaps()
         let todo = pending
         pending = []
         for p in todo {
@@ -463,13 +547,13 @@ final class AnimPlayer {
     }
 
     private func introNode(_ n: Node, own: Bool) {
-        guard n.name != nil, let s = specFor(n, .intro), s.row == nil, own || s.global else { return }
+        guard n.name != nil, let s = specFor(n, .intro), s.row == nil, s.swap == nil, own || s.global else { return }
         if !playsNow(s) { stop(n); return }
         start(n, s, .intro, p0: 0, block: noHandle, flip: nil)
     }
 
     private func leaveNode(_ n: Node, _ block: UInt32, own: Bool) -> Bool {
-        guard n.name != nil, let s = specFor(n, .outro), s.row == nil, own || s.global else { return false }
+        guard n.name != nil, let s = specFor(n, .outro), s.row == nil, s.swap == nil, own || s.global else { return false }
         if !playsNow(s) { stop(n); return false }
         var p0 = 0.0
         if let p = plays[ObjectIdentifier(n)], p.side == .intro, p.flip == nil { p0 = 1 - progress(p) }
@@ -617,4 +701,43 @@ final class AnimPlayer {
         for p in plays.values.sorted(by: { $0.end < $1.end }) where p.end <= t + 1e-9 { ended(p) }
     }
     #endif
+}
+
+/// The `CATransition` types of a swap (MAA3), and their names in the counters `transition<Name>`.
+enum SwapKind {
+    case fade, push, moveIn, reveal
+
+    var type: CATransitionType {
+        switch self {
+        case .fade: return .fade
+        case .push: return .push
+        case .moveIn: return .moveIn
+        case .reveal: return .reveal
+        }
+    }
+
+    var counter: String {
+        switch self {
+        case .fade: return "Fade"
+        case .push: return "Push"
+        case .moveIn: return "MoveIn"
+        case .reveal: return "Reveal"
+        }
+    }
+}
+
+/// The edge of the container that a swap's new content comes in from.
+enum SwapEdge {
+    case left, right, top, bottom
+
+    /// The `CATransition.subtype`. Its top and bottom are in the layer's space: in a layer that
+    /// is not geometry-flipped (an NSView's, y up) the screen's top is the space's bottom.
+    func subtype(flipped: Bool) -> CATransitionSubtype {
+        switch self {
+        case .left: return .fromLeft
+        case .right: return .fromRight
+        case .top: return flipped ? .fromTop : .fromBottom
+        case .bottom: return flipped ? .fromBottom : .fromTop
+        }
+    }
 }

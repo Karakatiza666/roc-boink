@@ -1,0 +1,14 @@
+<script lang="roc">
+# MAA3: a swap on an element that is not a stack is the error PLACE, which names the stacks.
+Model : { on : Bool }
+</script>
+
+<vstack>
+	<box transition:swap>
+		{#if on}
+			<text>on</text>
+		{:else}
+			<text>off</text>
+		{/if}
+	</box>
+</vstack>

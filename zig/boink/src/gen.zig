@@ -95,6 +95,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
                 if (kindOf(sc, at) == .static and sc.directive(at.prefix).?.place == .each_item_root and (root != k or !ctx.items))
                     return diag.report(at.name.start, "PLACE", "`{s}` goes only on the root element of a keyed `{{#each}}` item: the one element of the item's body, in an each with a key (`{{#each xs as x (x.id)}}`).", .{at.name.text(src)});
                 if (kindOf(sc, at) == .static) try checkRowKind(sc, src, sc.directive(at.prefix).?, at, ctx.row and root == k, diag);
+                if (kindOf(sc, at) == .static) try checkSwapKind(sc, a, src, sc.directive(at.prefix).?, at, &el, diag);
             }
             if (sc.isTable(el.tag.text(src))) for (el.kids) |kid| switch (kid) {
                 .each => |x| {
@@ -190,6 +191,23 @@ fn checkRowKind(sc: *const Schema, src: []const u8, d: *const schemam.Directive,
         return diag.report(at.name.start, "PLACE", "`{s}` goes only on the row of a table element (`<list>`): the root element of an `{{#each}}` item in it. The table animates its rows (NSTableView); on another element use a layer kind such as `fade`.", .{at.name.text(src)});
     if (x.row.len > 0 and on_row)
         return diag.report(at.name.start, "ROW KIND", "`{s}` on the row of a table element: the table animates its rows (NSTableView), not their layers. Use `{s}:{s}`.", .{ at.name.text(src), at.prefix, x.row });
+}
+
+/// The swap kind (MAA3): a kind with `place = swap_container` (`transition:swap`) only on an
+/// element with `swap` (a stack) that has a branch child, `{#if}`, `{#match}` or `{#key}`, whose
+/// children a batch swaps. A refused prefix (`in:swap`) is left to the refusal, which says why.
+fn checkSwapKind(sc: *const Schema, a: Allocator, src: []const u8, d: *const schemam.Directive, at: parse.Attr, el: *const parse.Element, diag: *Diag) E!void {
+    const x = sc.argOf(d, at.arg.text(src)) orelse return;
+    if (x.place != .swap_container or sc.refusedOf(at.prefix, at.arg.text(src)) != null) return;
+    const tag = el.tag.text(src);
+    if (!sc.isSwap(tag))
+        return diag.report(at.name.start, "PLACE", "`{s}` goes only on a stack element, {s}, around the `{{#if}}` whose branches it swaps: the stack's layer plays the transition (CATransition). `<{s}>` is not one; put the `{{#if}}` in a `<vstack>` and the swap on it.", .{ at.name.text(src), try sc.swapNames(a), tag });
+    const branches = for (el.kids) |kid| switch (kid) {
+        .if_, .match_, .key => break true,
+        else => {},
+    } else false;
+    if (!branches)
+        return diag.report(at.name.start, "PLACE", "`{s}` on `<{s}>`, which has no `{{#if}}`, `{{#match}}` or `{{#key}}` child: a swap plays when a batch takes the children of one branch out and puts another's in. Put the branches in this `<{s}>`.", .{ at.name.text(src), tag, tag });
 }
 
 /// JU1: on a schema with `script_urls = .refuse` (html), each plain attribute of an element

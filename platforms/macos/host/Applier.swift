@@ -307,6 +307,7 @@ extension Host {
                 }
                 into.insert(n, before: before)
                 (into.view as? ListBox)?.inserted(n, in: into)
+                anim.swapped(into, insert: true)
                 markChildren(into)
                 fresh.append(n)
             } else {
@@ -364,6 +365,7 @@ extension Host {
         if let list = parent.view as? ListBox { for n in gone { list.removed(n) } }
         parent.removeChildren(range)
         for n in gone { forget(n) }
+        anim.swapped(parent, insert: false)
         markChildren(parent)
     }
 

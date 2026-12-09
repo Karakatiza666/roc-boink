@@ -35,9 +35,9 @@
     // Each element of the host, with its attributes besides `attributes` (the frame). The
     // attributes are those that upstream `platform/Ui.roc` sends for the element.
     .elements = .{
-        .{ .name = "vstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .doc = "a vertical NSStackView" },
-        .{ .name = "hstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .doc = "a horizontal NSStackView" },
-        .{ .name = "form", .attrs = .{ "spacing", "padding", "align" }, .doc = "a vertical stack; Return or its submit button sends submit" },
+        .{ .name = "vstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .swap = true, .doc = "a vertical NSStackView" },
+        .{ .name = "hstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .swap = true, .doc = "a horizontal NSStackView" },
+        .{ .name = "form", .attrs = .{ "spacing", "padding", "align" }, .swap = true, .doc = "a vertical stack; Return or its submit button sends submit" },
         .{ .name = "box", .attrs = .{ "fill", "border", "radius", "padding" }, .doc = "a rounded fill and border around one child" },
         .{ .name = "scroll", .attrs = .{ "opening-height", "spacing", "padding" }, .doc = "an NSScrollView around a vertical stack" },
         // A table element: each child is one NSTableView row, so each item of an `{#each}`
@@ -182,6 +182,11 @@
             .{ .name = "row_fade", .place = .table_row, .doc = "MacAnim.row_fade: the table fades the row in or out (.effectFade); the row of a list only" },
             .{ .name = "row_slide", .place = .table_row, .doc = "MacAnim.row_slide: the table slides the row in or out (.slideUp, .slideDown, .slideLeft, .slideRight); option dir (Up, Down, Left, Right; Down for in:, Up for out:); the row of a list only" },
             .{ .name = "row_gap", .place = .table_row, .doc = "MacAnim.row_gap: the table opens a gap where the row comes (.effectGap); in: only, the row of a list only" },
+            // The swap (MAA3): a CATransition on a stack whose children a batch swaps (an
+            // `{#if}`/`{:else}` branch, a `{#key}`), only `transition:swap` on a stack element with
+            // such a child (boink's PLACE error elsewhere). Under Reduce Motion a push, a move-in or
+            // a reveal is a fade, unless `|always`.
+            .{ .name = "swap", .place = .swap_container, .doc = "MacAnim.swap: the children a batch swaps go and come as one CATransition on the stack's layer; options kind (Fade, Push(edge), MoveIn(edge), Reveal(edge); edge Left, Right, Top, Bottom), duration (250); transition: only, on a vstack, hstack or form whose child is an {#if}, {#match} or {#key}" },
         } },
         .{ .name = "animate", .args = .{
             .{ .name = "flip", .doc = "MacAnim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic)" },
@@ -193,7 +198,10 @@
         // `.effectGap` opens a gap for a row that comes: a removal has no gap.
         .{ .prefix = "out", .arg = "row_gap", .doc = "`.effectGap` opens a gap where a row comes, so it is an insert only (`in:row_gap`). For the removal use `out:row_fade` or `out:row_slide`." },
         .{ .prefix = "transition", .arg = "row_gap", .doc = "`.effectGap` opens a gap where a row comes, so it is an insert only. Write `in:row_gap` and, for the removal, `out:row_fade` or `out:row_slide`." },
-        .{ .arg = "crossfade", .doc = "macOS has no crossfade (a send and receive between two places). Give each of the two elements a layer play, `out:fade` on the one that goes and `in:fade` on the one that comes, or let a `<list>` animate its rows." },
+        // A swap is one transition between two sets of children, not an intro or an outro.
+        .{ .prefix = "in", .arg = "swap", .doc = "a swap is one CATransition between the children that go and those that come, so it is `transition:swap` on their stack, not an intro. Write `transition:swap` on the `<vstack>`, `<hstack>` or `<form>` around the `{#if}`." },
+        .{ .prefix = "out", .arg = "swap", .doc = "a swap is one CATransition between the children that go and those that come, so it is `transition:swap` on their stack, not an outro. Write `transition:swap` on the `<vstack>`, `<hstack>` or `<form>` around the `{#if}`." },
+        .{ .arg = "crossfade", .doc = "macOS has no crossfade (a send and receive between two places). Give each of the two elements a layer play, `out:fade` on the one that goes and `in:fade` on the one that comes; for content that changes in place, `transition:swap` on its stack; or let a `<list>` animate its rows." },
         .{ .arg = "css", .doc = "macOS has no CSS phase attributes: a Core Animation layer plays the transition. Use `fade`, `fly`, `slide`, `scale` or `custom` (MacAnim frames of opacity and transform)." },
         .{ .arg = "blur", .doc = "the layer of an AppKit view has no blur filter here. Use `fade` or `scale` (opacity and transform)." },
         .{ .arg = "draw", .doc = "macOS has no SVG stroke to draw. Use `scale` or `fade` on the element, or draw the stroke in a `<surface>` scene." },

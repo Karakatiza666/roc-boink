@@ -1,0 +1,58 @@
+<script lang="roc">
+import core.Ctx
+
+# The content swap (MAA3): each stack plays one CATransition when its `{#if}` branch changes, the
+# old text going and the new coming together. `Flip` changes every branch at once. A swap takes a
+# kind and a duration, no easing. Under Reduce Motion a push, a move-in or a reveal is a fade,
+# unless `|always`.
+Model : { detail : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { detail: Bool.False }
+</script>
+
+<vstack spacing={8} padding={All(16)}>
+	<button onclick={|_| detail = !detail}>Flip</button>
+	<vstack transition:swap>
+		{#if detail}
+			<text>Fade detail</text>
+		{:else}
+			<text>Fade master</text>
+		{/if}
+	</vstack>
+	<hstack transition:swap={{ kind: Push(Left) }}>
+		{#if detail}
+			<text>Push detail</text>
+		{:else}
+			<text>Push master</text>
+		{/if}
+	</hstack>
+	<vstack transition:swap={{ kind: MoveIn(Top), duration: 400 }}>
+		{#if detail}
+			<text>MoveIn detail</text>
+		{:else}
+			<text>MoveIn master</text>
+		{/if}
+	</vstack>
+	<form transition:swap={{ kind: Reveal(Bottom) }}>
+		{#if detail}
+			<text>Reveal detail</text>
+		{:else}
+			<text>Reveal master</text>
+		{/if}
+	</form>
+	<vstack transition:swap|always={{ kind: Push(Right) }}>
+		{#if detail}
+			<text>Always detail</text>
+		{:else}
+			<text>Always master</text>
+		{/if}
+	</vstack>
+	<vstack transition:swap>
+		{#if detail}
+			<text>Shown</text>
+		{/if}
+	</vstack>
+</vstack>

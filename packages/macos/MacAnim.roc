@@ -158,6 +158,44 @@ MacAnim :: { spec : Str }.{
 	row_gap : {} -> MacAnim
 	row_gap = |_| { spec: "row effect=gap" }
 
+	## The edge of a container that the new content of a swap comes in from (`CATransition`'s
+	## `subtype`: `.fromLeft`, `.fromRight`, `.fromTop`, `.fromBottom`).
+	Edge : [Left, Right, Top, Bottom]
+
+	## The motion of a swap (`CATransition`'s `type`): the old content fades out as the new
+	## fades in (`.fade`); the new pushes the old out (`.push`); the new slides in over the old
+	## (`.moveIn`); the old slides away and shows the new under it (`.reveal`).
+	SwapKind : [Fade, Push(Edge), MoveIn(Edge), Reveal(Edge)]
+
+	## The options of `swap`: the kind and the duration (ms).
+	Swap := { kind : SwapKind ?? Fade, duration : U64 ?? 250 }
+
+	## A content swap of a container (`transition:swap`): when a batch removes children of the
+	## container and inserts others (an `{#if}`/`{:else}` branch changes, a `{#key}` changes), the
+	## old children go and the new come as one `CATransition` on the container's layer. Only on a
+	## stack element (`vstack`, `hstack`, `form`; boink checks the place). Under Reduce Motion a
+	## push, a move-in or a reveal is a fade, unless `always`.
+	## Wire: `swap kind=fade|push|movein|reveal [edge=left|right|top|bottom] duration=D [always] [global]`.
+	swap : Swap -> MacAnim
+	swap = |o| {
+		(kind, edge) = match o.kind {
+			Fade => ("fade", "")
+			Push(e) => ("push", edge_word(e))
+			MoveIn(e) => ("movein", edge_word(e))
+			Reveal(e) => ("reveal", edge_word(e))
+		}
+		{ spec: "swap kind=${kind}${edge} duration=${o.duration.to_str()}" }
+	}
+
+	edge_word : Edge -> Str
+	edge_word = |e|
+		match e {
+			Left => " edge=left"
+			Right => " edge=right"
+			Top => " edge=top"
+			Bottom => " edge=bottom"
+		}
+
 	## The spec also plays under reduced motion. Once; before `global`.
 	always : MacAnim -> MacAnim
 	always = |a| { spec: AnimSpec.always(a.spec) }
@@ -208,6 +246,12 @@ expect MacAnim.row_fade({}).text() == "row effect=fade"
 expect MacAnim.row_slide({}).text() == "row effect=slide"
 expect [Up, Down, Left, Right].map(|d| MacAnim.row_slide({ dir: d }).text()) == ["row effect=slide dir=up", "row effect=slide dir=down", "row effect=slide dir=left", "row effect=slide dir=right"]
 expect MacAnim.row_gap({}).always().global().text() == "row effect=gap always global"
+
+# The swap kinds: the edge for the moving kinds only; 250 ms by default.
+expect MacAnim.swap({}).text() == "swap kind=fade duration=250"
+expect MacAnim.swap({ kind: Push(Left) }).text() == "swap kind=push edge=left duration=250"
+expect [MoveIn(Top), Reveal(Bottom), Push(Right)].map(|k| MacAnim.swap({ kind: k, duration: 400 }).text()) == ["swap kind=movein edge=top duration=400", "swap kind=reveal edge=bottom duration=400", "swap kind=push edge=right duration=400"]
+expect MacAnim.swap({ kind: Fade }).always().text() == "swap kind=fade duration=250 always"
 
 # The options of each built-in.
 expect MacAnim.fade({ duration: 200, delay: 50, easing: InOutCubic }).text() == "keyframes duration=200 delay=50 easing=cubic-bezier(0.65,0,0.35,1) frames=0%25{opacity:0}"

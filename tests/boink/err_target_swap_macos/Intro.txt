@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Intro.boink:6:12
+
+6 | <vstack in:swap>
+               ^
+
+`in:swap`: the macos target refuses `swap`: a swap is one CATransition between the children that go and those that come, so it is `transition:swap` on their stack, not an intro. Write `transition:swap` on the `<vstack>`, `<hstack>` or `<form>` around the `{#if}`.
+

@@ -1,0 +1,10 @@
+<script lang="roc">
+# MAA3: a swap is one transition, so `in:swap` is the error REFUSED KIND.
+Model : { on : Bool }
+</script>
+
+<vstack in:swap>
+	{#if on}
+		<text>on</text>
+	{/if}
+</vstack>
