@@ -17,7 +17,8 @@ spawn scope end: child gone
 every 5 ticks on time
 debounce ran 1
 env HOME unset
-open ok notify ok: https://example.com/doc | Saved notes.txt
+open ok notify ok: https://example.com/doc | -- Saved notes.txt
+dash refused: a target with a leading - is not opened (xdg-open reads it as an option) notify ok: https://example.com/doc | -- Saved notes.txt | -- -t -b
 clipboard empty then copied
 chooser /picked/file.txt
 restrict denied: 30, denied: 50, denied: 1, denied: 19

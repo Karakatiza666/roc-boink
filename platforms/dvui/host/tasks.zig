@@ -3432,10 +3432,36 @@ pub const spec_run = struct {
     }
 };
 
-/// Kinds 45 (open) and 46 (notify): `xdg-open URL`, `notify-send TITLE BODY` (a `run`).
+/// The command of kind 45 (`xdg-open TARGET`) or 46 (`notify-send -- TITLE BODY`), each text one
+/// argument, no shell. A target with a leading `-` is refused (the reason is the error): xdg-open
+/// 1.2.1 reads any leading `-` as an option and refuses `--`. `notify-send` takes `--`.
+fn launchArgv(kind: u32, f: []const []const u8, out: *[4][]const u8) error{LeadingDash}![]const []const u8 {
+    if (kind == 45) {
+        if (f[0].len > 0 and f[0][0] == '-') return error.LeadingDash;
+        out[0] = "xdg-open";
+        out[1] = f[0];
+        return out[0..2];
+    }
+    out[0] = "notify-send";
+    out[1] = "--";
+    out[2] = f[0];
+    out[3] = if (f.len > 1) f[1] else "";
+    return out[0..4];
+}
+
+const dash_why = "a target with a leading - is not opened (xdg-open reads it as an option)";
+
+/// Kinds 45 (open) and 46 (notify): `xdg-open URL`, `notify-send -- TITLE BODY` (a `run`).
+/// An open of a target with a leading `-` starts nothing: status 6 with the reason (`OpenFailed`),
+/// in the simulation too.
 fn launch(i: *Info, kind: u32, a: *Args) Answer {
     var fb: [3][]const u8 = undefined;
     const f = fields(a.text(), &fb);
+    var ab: [4][]const u8 = undefined;
+    const argv = launchArgv(kind, f, &ab) catch {
+        a.release();
+        return answer(6, 0, dash_why, "");
+    };
     if (mode == .sim) {
         note("t{d} {s} {s}", .{ i.serial, if (kind == 45) "open" else "notify", a.text() });
         a.release();
@@ -3446,7 +3472,6 @@ fn launch(i: *Info, kind: u32, a: *Args) Answer {
         return canceledAnswer();
     }
     const j = newJob(.run, "", "", 64 * 1024);
-    const argv: []const []const u8 = if (kind == 45) &.{ "xdg-open", f[0] } else &.{ "notify-send", f[0], if (f.len > 1) f[1] else "" };
     j.argv = gpa.alloc([:0]u8, argv.len) catch oom();
     for (argv, 0..) |s, k| j.argv[k] = gpa.dupeSentinel(u8, s, 0) catch oom();
     return jobWait(i, j, a, if (kind == 45) "open" else "notify");

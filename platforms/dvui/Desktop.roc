@@ -27,7 +27,8 @@ Desktop :: [].{
 	}
 
 	## Open `target` (a URL, or a file path) in its default app (`xdg-open`).
-	## Waits until the opener has handed it over.
+	## Waits until the opener has handed it over. A target that starts with `-` is not opened:
+	## `OpenFailed`, as `xdg-open` would read it as an option (write `./-name` for such a file).
 	open! : Io(s), Str => Try({}, [OpenFailed(Str), Canceled])
 	open! = |io, target| launched(io.op!(45, 0, target, []))
 

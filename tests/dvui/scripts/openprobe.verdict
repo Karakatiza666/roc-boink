@@ -1,0 +1,12 @@
+test "DVUI scripts/openprobe"
+ok 1 host "sim"
+ok 2 click css "#option"
+ok 3 advance 1
+ok 4 expect-text css "#status" "open failed: a target with a leading - is not opened (xdg-open reads it as an option)"
+ok 5 click css "#url"
+ok 6 advance 1
+ok 7 expect-text css "#status" "open ok"
+ok 8 click css "#notify"
+ok 9 advance 1
+ok 10 expect-text css "#status" "notify ok"
+passed 10 of 10
