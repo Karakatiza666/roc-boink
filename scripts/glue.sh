@@ -4,7 +4,7 @@
 # the compiler's commit). The generator is the source of truth; a hand edit of a glue file
 # is drift, and --check fails on it.
 #
-#   scripts/glue.sh [--check] [PLATFORM...]   PLATFORM: blitz, macos, web, dvui (default: all)
+#   scripts/glue.sh [--check] [PLATFORM...]   PLATFORM: blitz, macos, web, dvui, plugin (default: all)
 #
 # Without --check the glue files are written; with --check each is compared with the
 # generator's output (diff -u) and the run fails when one is stale. Used by
@@ -26,13 +26,14 @@ TABLE="blitz ZigGlue.roc platforms/blitz/engine/roc_platform_abi.zig
 blitz RustGlue.roc platforms/blitz/host/src/roc_platform_abi.rs
 macos ZigGlue.roc platforms/macos/engine/roc_platform_abi.zig
 web ZigGlue.roc platforms/web/host/roc_platform_abi.zig
-dvui ZigGlue.roc platforms/dvui/host/roc_platform_abi.zig"
+dvui ZigGlue.roc platforms/dvui/host/roc_platform_abi.zig
+plugin ZigGlue.roc platforms/plugin/host/roc_platform_abi.zig"
 
 CHECK=0
 if [ "${1:-}" = --check ]; then CHECK=1; shift; fi
-WANT=" ${*:-blitz macos web dvui} "
+WANT=" ${*:-blitz macos web dvui plugin} "
 for p in $WANT; do
-	case $p in blitz | macos | web | dvui) ;; *) echo "glue: unknown platform $p (blitz, macos, web, dvui)" >&2; exit 2 ;; esac
+	case $p in blitz | macos | web | dvui | plugin) ;; *) echo "glue: unknown platform $p (blitz, macos, web, dvui, plugin)" >&2; exit 2 ;; esac
 done
 
 STALE=0

@@ -15,6 +15,8 @@ platforms/blitz/targets/
 platforms/blitz/host/target/
 # The macOS host and the SDK stubs (scripts/macos.sh host on the Mac, T14)
 platforms/macos/targets/
+# The plugin platform's host (zig build plugin-host)
+platforms/plugin/targets/
 # The web platform flavors: zig build makes them (zig/boink/src/flavor.zig, docs/BUILD_FLAVORS.md)
 platforms/web/release.roc
 platforms/web/release-ops.roc

@@ -162,6 +162,26 @@ pub fn build(b: *std.Build) void {
     // The default install prefix: the scripts run from the repo root.
     boink_path = "zig-out/bin/boink";
     b.step("boink", "Build the template compiler into zig-out/bin/boink").dependOn(&boink_install.step);
+    // The boink plugin platform's host (PL1, platforms/plugin): a static library with no C
+    // library, so `roc build` of an app's Build.roc links the plugin runner from it and the
+    // app alone (platforms/plugin/main.roc `targets`). x86_64 Linux in version 1.
+    const plugin_host = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/plugin/host/main.zig"),
+        .target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .none }),
+        .optimize = .ReleaseSafe,
+        .pic = true,
+        .strip = true,
+    }) });
+    plugin_host.bundle_compiler_rt = true;
+    const place_plugin = b.addUpdateSourceFiles();
+    place_plugin.addCopyFileToSource(plugin_host.getEmittedBin(), "platforms/plugin/targets/x64glibc/libhost.a");
+    const plugin_host_step = b.step("plugin-host", "Build the plugin platform's host into platforms/plugin/targets/x64glibc/libhost.a");
+    plugin_host_step.dependOn(&place_plugin.step);
+    {
+        const t = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("platforms/plugin/host/main.zig"), .target = b.graph.host }) });
+        plugin_host_step.dependOn(&b.addRunArtifact(t).step);
+    }
+    b.getInstallStep().dependOn(plugin_host_step);
     {
         // Unit tests (scanner, markup, script scan), then tests/boink/ (golden outputs,
         // messages) and `roc check` of the .boink examples.
@@ -277,6 +297,12 @@ pub fn build(b: *std.Build) void {
     const roc_test_core = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
+    // The plugin platform (PL1): its reply lines.
+    for ([_][]const u8{ "platforms/plugin/main.roc" }) |f| {
+        const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
+        t.has_side_effects = true;
+        test_roc.dependOn(&t.step);
+    }
     // The components package (packages/ui, the Blitz platform's milestone M5; web too).
     const roc_test_ui = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
