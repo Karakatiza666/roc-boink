@@ -128,11 +128,28 @@ pub const Runner = struct {
     app_dir: []const u8,
     /// The runner ended or was stopped: no more requests.
     dead: bool = false,
+    /// The process in the messages: the plugin runner, or an Exe plugin's program.
+    who: []const u8 = "plugin runner",
+
+    /// How an Exe plugin starts (design 7): its working directory is the staged directory,
+    /// and its environment is empty except `PATH` and `BOINK_*`.
+    pub const Spawn = struct { cwd: ?[]const u8 = null, env: ?*const std.process.Environ.Map = null };
 
     /// Start the runner (`argv`). The Runner must not move after this (the reader points
     /// into it).
     pub fn start(r: *Runner, argv: []const []const u8) !void {
-        r.child = try std.process.spawn(r.io, .{ .argv = argv, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
+        return r.startWith(argv, .{});
+    }
+
+    pub fn startWith(r: *Runner, argv: []const []const u8, sp: Spawn) !void {
+        r.child = try std.process.spawn(r.io, .{
+            .argv = argv,
+            .stdin = .pipe,
+            .stdout = .pipe,
+            .stderr = .pipe,
+            .cwd = if (sp.cwd) |c| .{ .path = c } else .inherit,
+            .environ_map = sp.env,
+        });
         r.mr.init(r.a, r.io, r.mr_buf.toStreams(), &.{ r.child.stdout.?, r.child.stderr.? });
     }
 
@@ -166,20 +183,20 @@ pub const Runner = struct {
             }
             if (have.len > r.limits.out_max) {
                 r.stop();
-                try r.tell(what, "PLUGIN LIMIT", "The plugin `{s}` gave more than {d} MiB for `{s}`, the output limit of one request. boink stopped the plugin runner.", .{ plugin, r.limits.out_max >> 20, what.hook });
+                try r.tell(what, "PLUGIN LIMIT", "The plugin `{s}` gave more than {d} MiB for `{s}`, the output limit of one request. boink stopped the {s}.", .{ plugin, r.limits.out_max >> 20, what.hook, r.who });
                 return null;
             }
             r.mr.fill(64 << 10, deadline) catch |e| switch (e) {
                 error.Timeout => {
                     r.stop();
-                    try r.tell(what, "PLUGIN LIMIT", "The plugin `{s}` did not answer `{s}` within {d} ms, the time limit of one request. boink stopped the plugin runner.", .{ plugin, what.hook, r.limits.time_ms });
+                    try r.tell(what, "PLUGIN LIMIT", "The plugin `{s}` did not answer `{s}` within {d} ms, the time limit of one request. boink stopped the {s}.", .{ plugin, what.hook, r.limits.time_ms, r.who });
                     return null;
                 },
                 error.EndOfStream => {
                     r.dead = true;
                     const term = r.child.wait(r.io) catch null;
                     const how = if (term) |t| try std.fmt.allocPrint(r.a, "{f}", .{t}) else "it ended";
-                    try r.tell(what, "PLUGIN CRASH", "The plugin runner ended in `{s}` of the plugin `{s}` with no reply ({s}).{s}", .{ what.hook, plugin, how, try r.stderrNote() });
+                    try r.tell(what, "PLUGIN CRASH", "The {s} ended in `{s}` of the plugin `{s}` with no reply ({s}).{s}", .{ r.who, what.hook, plugin, how, try r.stderrNote() });
                     return null;
                 },
                 else => return e,
@@ -191,7 +208,7 @@ pub const Runner = struct {
     fn stderrNote(r: *Runner) ![]const u8 {
         const s = std.mem.trim(u8, r.mr.reader(1).buffered(), " \n");
         if (s.len == 0) return "";
-        return std.fmt.allocPrint(r.a, " The runner wrote:\n\n{s}", .{s});
+        return std.fmt.allocPrint(r.a, " The {s} wrote:\n\n{s}", .{ r.who, s });
     }
 
     /// A failure reply of the runner (`crash`, `limit`, `error`): told, and true. False: the
@@ -200,7 +217,7 @@ pub const Runner = struct {
         const F = struct { ok: bool = true, crash: ?[]const u8 = null, limit: ?[]const u8 = null, @"error": ?[]const u8 = null };
         const f = std.json.parseFromSliceLeaky(F, r.a, reply, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch {
             r.stop();
-            try r.tell(what, "PLUGIN RUNNER", "The plugin runner gave a reply to `{s}` that is not a JSON object:\n\n    {s}", .{ what.hook, reply[0..@min(reply.len, 200)] });
+            try r.tell(what, "PLUGIN RUNNER", "The {s} gave a reply to `{s}` that is not a JSON object:\n\n    {s}", .{ r.who, what.hook, reply[0..@min(reply.len, 200)] });
             return true;
         };
         if (f.ok) return false;
@@ -213,7 +230,7 @@ pub const Runner = struct {
         if (f.limit) |text| {
             r.dead = true;
             _ = r.child.wait(r.io) catch {};
-            try r.tell(what, "PLUGIN LIMIT", "The plugin `{s}` reached the {s} limit of the plugin runner in `{s}`.", .{ plugin, text, what.hook });
+            try r.tell(what, "PLUGIN LIMIT", "The plugin `{s}` reached the {s} limit of the {s} in `{s}`.", .{ plugin, text, r.who, what.hook });
             return true;
         }
         if (f.@"error") |text| {
@@ -250,7 +267,7 @@ const Bound = struct {
         const reply = try r.request(line, b.name, what) orelse return error.PluginReported;
         if (try r.failure(reply, b.name, what)) return error.PluginReported;
         return pluginm.decode(pluginm.Transformed, a, reply) catch {
-            try r.tell(what, "PLUGIN RUNNER", "The plugin runner gave a reply to `transform` that is not a transform reply:\n\n    {s}", .{reply[0..@min(reply.len, 200)]});
+            try r.tell(what, "PLUGIN RUNNER", "The {s} gave a reply to `transform` that is not a transform reply:\n\n    {s}", .{ r.who, reply[0..@min(reply.len, 200)] });
             return error.PluginReported;
         };
     }
@@ -259,7 +276,15 @@ const Bound = struct {
 pub const Loaded = struct {
     /// Null: the app has no `Build.roc`.
     runner: ?*Runner,
+    /// One process per Exe plugin, in the order of the list.
+    exes: []const *Runner = &.{},
     plugins: []const pluginm.Transformer,
+
+    /// `finish` to the runner and to each Exe plugin.
+    pub fn finish(l: Loaded) void {
+        if (l.runner) |r| r.finish();
+        for (l.exes) |r| r.finish();
+    }
 };
 
 pub const Options = struct {
@@ -269,10 +294,12 @@ pub const Options = struct {
     name: []const u8,
     schema: []const u8,
     limits: Limits = .{},
+    /// boink's environment: an Exe plugin gets its `PATH` and `BOINK_*` only.
+    env: ?*const std.process.Environ.Map = null,
 };
 
 /// The plugins of the app in `o.app_dir`: none when it has no `Build.roc`; null after a
-/// message (the runner did not build, or `configure` failed).
+/// message (the runner did not build, `configure` failed, or an Exe plugin cannot start).
 pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Loaded {
     const build_path = try std.fs.path.join(a, &.{ o.app_dir, build_file });
     const build_src = Io.Dir.cwd().readFileAlloc(io, build_path, a, .limited(16 << 20)) catch |e| switch (e) {
@@ -296,21 +323,32 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
     };
     if (!c.ok) {
         if (c.plugin) |name| {
-            var d: diagm.Diag = .{ .gpa = a, .file = build_path, .src = build_src };
-            if (d.report(useAt(build_src, name), "PLUGIN CONFIG", "The plugin `{s}` refused its options:\n\n    {s}", .{ name, c.@"error" orelse "" }) == error.OutOfMemory) return error.OutOfMemory;
-            try err.appendSlice(a, d.out.items);
+            try configError(a, err, build_path, build_src, name, c.@"error" orelse "");
         } else _ = try r.failure(reply, "", what);
         r.finish();
         return null;
     }
     var list: std.ArrayList(pluginm.Transformer) = .empty;
+    var exes: std.ArrayList(*Runner) = .empty;
+    var loaded: Loaded = .{ .runner = r, .plugins = &.{} };
     for (c.plugins) |info| {
-        if (!std.mem.eql(u8, info.kind, "roc")) {
+        if (std.mem.eql(u8, info.kind, "builtin")) {
             var d: diagm.Diag = .{ .gpa = a, .file = build_path, .src = build_src };
-            if (d.report(useAt(build_src, info.name), "PLUGIN KIND", "The plugin `{s}` is a `{s}` plugin. This version of boink runs Roc plugins only (`BoinkPlugin.use`).", .{ info.name, if (std.mem.eql(u8, info.kind, "exe")) "Exe" else "Builtin" }) == error.OutOfMemory) return error.OutOfMemory;
+            if (d.report(useAt(build_src, info.name), "PLUGIN KIND", "The plugin `{s}` is a `Builtin` plugin. boink has no built-in plugins yet, so no `Builtin` entry can run. Use a Roc plugin (`BoinkPlugin.use`) or an `Exe` plugin.", .{info.name}) == error.OutOfMemory) return error.OutOfMemory;
             try err.appendSlice(a, d.out.items);
-            r.finish();
+            loaded.exes = exes.items;
+            loaded.finish();
             return null;
+        }
+        if (std.mem.eql(u8, info.kind, "exe")) {
+            const x = try startExe(a, io, err, o, build_path, build_src, info) orelse {
+                loaded.exes = exes.items;
+                loaded.finish();
+                return null;
+            };
+            try exes.append(a, x.runner);
+            try list.append(a, x.plugin);
+            continue;
         }
         const b = try a.create(Bound);
         b.* = .{ .runner = r, .name = info.name };
@@ -320,7 +358,154 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
             .transform = Bound.transform,
         });
     }
-    return .{ .runner = r, .plugins = list.items };
+    loaded.exes = exes.items;
+    loaded.plugins = list.items;
+    return loaded;
+}
+
+fn configError(a: std.mem.Allocator, err: *std.ArrayList(u8), build_path: []const u8, build_src: []const u8, name: []const u8, text: []const u8) !void {
+    var d: diagm.Diag = .{ .gpa = a, .file = build_path, .src = build_src };
+    if (d.report(useAt(build_src, name), "PLUGIN CONFIG", "The plugin `{s}` refused its options:\n\n    {s}", .{ name, text }) == error.OutOfMemory) return error.OutOfMemory;
+    try err.appendSlice(a, d.out.items);
+}
+
+/// The `sha256` of a file as lowercase hex; null when it cannot be read.
+pub fn sha256Hex(a: std.mem.Allocator, io: Io, path: []const u8) !?[]const u8 {
+    const bytes = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 30)) catch return null;
+    var sum: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &sum, .{});
+    return try std.fmt.allocPrint(a, "{x}", .{&sum});
+}
+
+/// The environment of an Exe plugin (design 7): `PATH` and the `BOINK_*` variables only.
+fn exeEnv(a: std.mem.Allocator, from: ?*const std.process.Environ.Map) !*std.process.Environ.Map {
+    const m = try a.create(std.process.Environ.Map);
+    m.* = .init(a);
+    const src = from orelse return m;
+    var it = src.iterator();
+    while (it.next()) |e| {
+        if (std.mem.eql(u8, e.key_ptr.*, "PATH") or std.mem.startsWith(u8, e.key_ptr.*, "BOINK_"))
+            try m.put(e.key_ptr.*, e.value_ptr.*);
+    }
+    return m;
+}
+
+/// An Exe plugin of `Build.roc` (P12): its file checked against its pin, started in the
+/// staged directory with the small environment, and configured with its options. Null after
+/// a message.
+fn startExe(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, build_path: []const u8, build_src: []const u8, info: pluginm.Info) !?struct { runner: *Runner, plugin: pluginm.Transformer } {
+    const at = useAt(build_src, info.name);
+    const cwd_abs = try std.process.currentPathAlloc(io, a);
+    const path = try std.fs.path.resolveAlloc(a, &.{ cwd_abs, o.app_dir, info.path });
+    const got = try sha256Hex(a, io, path) orelse {
+        var d: diagm.Diag = .{ .gpa = a, .file = build_path, .src = build_src };
+        if (d.report(at, "PLUGIN EXE", "The Exe plugin `{s}` has no file `{s}` (from the app directory).", .{ info.name, info.path }) == error.OutOfMemory) return error.OutOfMemory;
+        try err.appendSlice(a, d.out.items);
+        return null;
+    };
+    if (!std.ascii.eqlIgnoreCase(got, info.sha256)) {
+        var d: diagm.Diag = .{ .gpa = a, .file = build_path, .src = build_src };
+        if (d.report(at, "PLUGIN PIN", "The Exe plugin `{s}` (`{s}`) does not have its pinned `sha256`:\n\n    pinned  {s}\n    file    {s}\n\nboink does not run it. When the change of the file is yours, run `boink plugin pin` to write the new hash into {s}.", .{ info.name, info.path, if (info.sha256.len > 0) info.sha256 else "(none)", got, build_file }) == error.OutOfMemory) return error.OutOfMemory;
+        try err.appendSlice(a, d.out.items);
+        return null;
+    }
+    // The working directory: the staged directory of the app.
+    const stage_dir = try std.fs.path.resolveAlloc(a, &.{ cwd_abs, o.app_dir, ".boink", o.name });
+    try Io.Dir.cwd().createDirPath(io, stage_dir);
+    const r = try a.create(Runner);
+    r.* = .{ .a = a, .io = io, .err = err, .child = undefined, .limits = o.limits, .app_dir = o.app_dir, .who = try std.fmt.allocPrint(a, "Exe plugin `{s}`", .{info.name}) };
+    r.startWith(&.{path}, .{ .cwd = stage_dir, .env = try exeEnv(a, o.env) }) catch |e| {
+        try err.print(a, "boink: cannot start the Exe plugin `{s}` ({s}): {s}\n", .{ info.name, path, @errorName(e) });
+        return null;
+    };
+    const what: What = .{ .hook = "configure", .file = build_path, .src = build_src };
+    const line = try pluginm.encode(a, pluginm.ConfigureRequest{ .boink = gen.version, .schema = o.schema, .options = info.options });
+    const reply = try r.request(line, info.name, what) orelse return null;
+    const c = pluginm.decode(pluginm.Configured, a, reply) catch {
+        if (!try r.failure(reply, info.name, what)) try r.tell(what, "PLUGIN RUNNER", "The {s} gave a reply to `configure` that is not a configure reply:\n\n    {s}", .{ r.who, reply[0..@min(reply.len, 200)] });
+        r.finish();
+        return null;
+    };
+    if (!c.ok or c.plugins.len != 1) {
+        if (!c.ok) {
+            try configError(a, err, build_path, build_src, info.name, c.@"error" orelse "");
+        } else try r.tell(what, "PLUGIN RUNNER", "The {s} listed {d} plugins in its reply to `configure`; an Exe plugin lists one.", .{ r.who, c.plugins.len });
+        r.finish();
+        return null;
+    }
+    const me = c.plugins[0];
+    const b = try a.create(Bound);
+    // Requests name the plugin of `Build.roc`; the program's own name is not used.
+    b.* = .{ .runner = r, .name = info.name };
+    return .{ .runner = r, .plugin = .{
+        .entry = .{ .name = info.name, .version = me.version, .kind = .exe, .claims = me.claims, .virtual = me.virtual },
+        .ctx = b,
+        .transform = Bound.transform,
+    } };
+}
+
+/// An `Exe` entry of `Build.roc` as text: its `path` value, and the place of its `sha256`
+/// value (between the quotes).
+pub const PinSite = struct { path: []const u8, sha_start: usize, sha_end: usize };
+
+/// The `Exe` entries of `Build.roc` text (`boink plugin pin`): each `Exe(` up to the next
+/// entry, with its `path: "..."` and `sha256: "..."`. An entry without both is skipped.
+pub fn pinSites(a: std.mem.Allocator, src: []const u8) ![]const PinSite {
+    var out: std.ArrayList(PinSite) = .empty;
+    var p: usize = 0;
+    while (std.mem.indexOfPos(u8, src, p, "Exe(")) |at| {
+        if (at > 0 and (std.ascii.isAlphanumeric(src[at - 1]) or src[at - 1] == '_')) {
+            p = at + 4;
+            continue;
+        }
+        var end = src.len;
+        for ([_][]const u8{ "Exe(", "Builtin(", "use(" }) |next| if (std.mem.indexOfPos(u8, src, at + 4, next)) |n| {
+            end = @min(end, n);
+        };
+        const body = src[at..end];
+        p = end;
+        const path = quoted(body, "path:") orelse continue;
+        const sha = quoted(body, "sha256:") orelse continue;
+        try out.append(a, .{ .path = body[path[0]..path[1]], .sha_start = at + sha[0], .sha_end = at + sha[1] });
+    }
+    return out.items;
+}
+
+/// The span between the quotes of `key "value"` in `body`.
+fn quoted(body: []const u8, name: []const u8) ?[2]usize {
+    const k = std.mem.indexOf(u8, body, name) orelse return null;
+    const q0 = std.mem.indexOfScalarPos(u8, body, k + name.len, '"') orelse return null;
+    if (std.mem.trim(u8, body[k + name.len .. q0], " \t\n").len != 0) return null;
+    const q1 = std.mem.indexOfScalarPos(u8, body, q0 + 1, '"') orelse return null;
+    return .{ q0 + 1, q1 };
+}
+
+/// `boink plugin pin`: write the `sha256` of each `Exe` plugin's file into `Build.roc` of
+/// `app_dir`. 0 when done, 1 after a message.
+pub fn pin(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), out: *std.ArrayList(u8), app_dir: []const u8) !u8 {
+    const build_path = try std.fs.path.join(a, &.{ app_dir, build_file });
+    const src = Io.Dir.cwd().readFileAlloc(io, build_path, a, .limited(16 << 20)) catch |e| {
+        try err.print(a, "boink plugin pin: cannot read {s}: {s}\n", .{ build_path, @errorName(e) });
+        return 1;
+    };
+    var text: std.ArrayList(u8) = .empty;
+    var from: usize = 0;
+    const sites = try pinSites(a, src);
+    for (sites) |site| {
+        const file = try std.fs.path.join(a, &.{ app_dir, site.path });
+        const h = try sha256Hex(a, io, file) orelse {
+            try err.print(a, "boink plugin pin: {s}: no file {s} for an Exe plugin\n", .{ build_path, file });
+            return 1;
+        };
+        try text.appendSlice(a, src[from..site.sha_start]);
+        try text.appendSlice(a, h);
+        from = site.sha_end;
+        try out.print(a, "{s}  {s}\n", .{ h, site.path });
+    }
+    try text.appendSlice(a, src[from..]);
+    if (sites.len == 0) try out.print(a, "boink plugin pin: {s} has no Exe plugin\n", .{build_path});
+    if (!std.mem.eql(u8, text.items, src)) try Io.Dir.cwd().writeFile(io, .{ .sub_path = build_path, .data = text.items });
+    return 0;
 }
 
 /// The place of plugin `name` in `Build.roc`: the first line that has `use(` and the name
@@ -331,6 +516,9 @@ fn useAt(src: []const u8, name: []const u8) usize {
     var lines = std.mem.splitScalar(u8, src, '\n');
     while (lines.next()) |l| : (at += l.len + 1) {
         if (std.mem.indexOf(u8, l, "use(") != null and std.ascii.findIgnoreCase(l, name) != null)
+            return at + (std.mem.indexOfNone(u8, l, " \t") orelse 0);
+        // An `Exe` or `Builtin` entry: the line of `name: "<name>"`.
+        if (std.mem.indexOf(u8, l, "name:") != null) if (std.mem.indexOf(u8, l, name)) |k| if (k > 0 and l[k - 1] == '"' and k + name.len < l.len and l[k + name.len] == '"')
             return at + (std.mem.indexOfNone(u8, l, " \t") orelse 0);
         if (fallback == 0 and std.mem.startsWith(u8, l, "plugins =")) fallback = at;
     }
@@ -399,6 +587,24 @@ test "headerLocations: the platform and the packages of an app header" {
     try std.testing.expectEqualStrings("plugins/up/main.roc", got[1]);
     try std.testing.expect(isUrl(got[2]));
     try std.testing.expectEqual(@as(usize, 0), (try headerLocations(a, "x = 1\n")).len);
+}
+
+test "pinSites: the path and the sha256 place of each Exe entry" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "plugins = [\n\tBoinkPlugin.use(Upper.plugin, {}),\n\tExe({ name: \"x\", path: \"tools/x.sh\", sha256: \"old\", options: [] }),\n\tExe(\n\t\t{\n\t\t\tname: \"y\",\n\t\t\tpath: \"y\",\n\t\t\tsha256: \"\",\n\t\t},\n\t),\n\tMyExe({ path: \"no\", sha256: \"no\" }),\n]\n";
+    const got = try pinSites(a, src);
+    try std.testing.expectEqual(@as(usize, 2), got.len);
+    try std.testing.expectEqualStrings("tools/x.sh", got[0].path);
+    try std.testing.expectEqualStrings("old", src[got[0].sha_start..got[0].sha_end]);
+    try std.testing.expectEqualStrings("y", got[1].path);
+    try std.testing.expectEqual(got[1].sha_start, got[1].sha_end);
+}
+
+test "useAt: an Exe entry at its name line" {
+    const src = "plugins = [\n\tExe(\n\t\t{\n\t\t\tname: \"icons\",\n\t\t\tpath: \"icons-x\",\n";
+    try std.testing.expectEqual(std.mem.indexOf(u8, src, "name: \"icons\"").?, useAt(src, "icons"));
 }
 
 test "useAt: the line of the plugin's use, else the list" {

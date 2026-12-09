@@ -40,6 +40,7 @@ const usage =
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink explain [--json] [--target=<target>] <file.boink>
     \\       boink lsp
+    \\       boink plugin pin [app.roc]
     \\       boink flavor --platform=web|blitz --axes=ops,keep [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web|blitz [--axes=...]
     \\       boink dev [--host=web|blitz] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
@@ -101,6 +102,14 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     }
     for ([_][]const u8{ "check", "build", "test", "run" }) |sub| {
         if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
+    }
+    // `boink plugin pin [app.roc]`: the sha256 of each Exe plugin into Build.roc (PL1 P12).
+    if (std.mem.eql(u8, cmd, "plugin") and args.len >= 3 and std.mem.eql(u8, args[2], "pin") and args.len <= 4) {
+        const app_dir = if (args.len == 4) std.fs.path.dirname(args[3]) orelse "." else ".";
+        var out: std.ArrayList(u8) = .empty;
+        const code = try runnerm.pin(ctx.a, ctx.io, &ctx.err, &out, app_dir);
+        try Io.File.stdout().writeStreamingAll(ctx.io, out.items);
+        return code;
     }
     if (std.mem.eql(u8, cmd, "lsp")) return @import("lsp.zig").main(ctx.io, ctx.env, args[2..]);
     // Platform flavors (docs/BUILD_FLAVORS.md).
@@ -523,8 +532,9 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         .name = std.fs.path.stem(app),
         .schema = schemaName(ctx, app),
         .limits = limits,
+        .env = ctx.env,
     }) orelse return 1;
-    defer if (loaded.runner) |r| r.finish();
+    defer loaded.finish();
     ctx.plugins = loaded.plugins;
     const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
     if (boinks.items.len == 0 and claimed.len == 0 and !dev_keep) {

@@ -85,6 +85,11 @@ pub const Info = struct {
     kind: []const u8 = "roc",
     claims: []const []const u8 = &.{},
     virtual: []const []const u8 = &.{},
+    /// An `Exe` entry: its file (from the app directory), its pinned `sha256` (hex), and its
+    /// options as a JSON object (text) for its own `configure`.
+    path: []const u8 = "",
+    sha256: []const u8 = "",
+    options: []const u8 = "",
 };
 
 /// The reply to `configure`.

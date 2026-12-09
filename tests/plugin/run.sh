@@ -17,6 +17,10 @@
 # | crash   | tests/plugin/bad, `crash` in X.bad     | PLUGIN CRASH at X.bad with the crash text     |
 # | spin    | tests/plugin/bad, `spin` in X.bad      | PLUGIN LIMIT (time, BOINK_PLUGIN_TIMEOUT_MS=1500) |
 # | memory  | tests/plugin/bad, `memory` in X.bad    | PLUGIN LIMIT (memory)                         |
+# | exe     | the Exe plugin tests/plugin/exe/banner, Page.up as Page.ex; `boink plugin pin` | the wasm; Page.roc.map names Page.ex; the banner line (so: HOME unset, cwd the staged dir) |
+# | exe-roc | as exe, `{n + "x"}` in Page.ex         | roc's error at Page.ex:15, through the Exe plugin's map |
+# | exe-pin | as exe, a wrong `sha256`               | PLUGIN PIN at Build.roc; the plugin does not run |
+# | exe-opt | as exe, `banner` empty                 | PLUGIN CONFIG at the Exe entry of Build.roc    |
 set -u
 boink=$1 roc=$2
 out=build/plugin-e2e
@@ -142,6 +146,43 @@ expect spin $rc "── ● PLUGIN LIMIT ── $out/spin/X.bad:1:1" "within 150
 [ $took -lt 60 ] || bad "spin: boink took $took s" spin
 check memory
 expect memory $? "── ● PLUGIN LIMIT ── $out/memory/X.bad:1:1" "the memory limit"
+
+# exe: an Exe plugin (P12) next to the Roc plugin. Page.up is Page.ex, so the Exe plugin
+# makes the module Page. HOME is set here: the plugin fails when boink passes it on.
+exe_copy() {
+	copy "$1"
+	mv "$out/$1/Page.up" "$out/$1/Page.ex"
+	sed -i 's|^\tBoinkPlugin.use(Upper.plugin, .*|&\n\tExe({ name: "banner", path: "../../../tests/plugin/exe/banner", sha256: "", options: [Str("banner", "made by exe")] }),|' "$out/$1/Build.roc"
+	if ! "$boink" plugin pin "$out/$1/app.roc" > "$out/$1.pin" 2>&1; then
+		bad "$1: boink plugin pin failed" "$1"
+	elif ! grep -qF "  ../../../tests/plugin/exe/banner" "$out/$1.pin" || ! grep -qF "sha256: \"$(sha256sum tests/plugin/exe/banner | cut -c1-64)\"" "$out/$1/Build.roc"; then
+		bad "$1: boink plugin pin did not write the hash" "$1"
+	fi
+}
+export HOME=${HOME:-/nonexistent}
+exe_copy exe
+if ! build exe || [ ! -s "$out/exe.wasm" ]; then
+	bad "exe: boink build failed" exe
+elif ! head -1 "$out/exe/.boink/app/Page.roc.map" | grep -qx '# source Page.ex'; then
+	bad "exe: Page.roc.map does not name Page.ex" exe
+elif ! grep -qF '<!-- made by exe -->' "$out/exe/.boink/app/Page.boink"; then
+	bad "exe: the copy has no Exe plugin output (Page.boink)" exe
+else
+	say "exe ok (the wasm, the map at Page.ex, PATH and BOINK_* only, the staged directory)"
+fi
+exe_copy exe-roc
+sed -i 's/{n}/{n + "x"}/' "$out/exe-roc/Page.ex"
+check exe-roc
+expect exe-roc $? "$out/exe-roc/Page.ex:15:"
+exe_copy exe-pin
+sed -i 's/sha256: "[0-9a-f]*"/sha256: "00ff"/' "$out/exe-pin/Build.roc"
+check exe-pin
+expect exe-pin $? "── ● PLUGIN PIN ── $out/exe-pin/Build.roc:15:" "pinned  00ff" "boink plugin pin"
+[ -d "$out/exe-pin/.boink/app" ] && [ -n "$(ls "$out/exe-pin/.boink/app"/*.boink 2> /dev/null)" ] && bad "exe-pin: a template was made" exe-pin
+exe_copy exe-opt
+sed -i 's/Str("banner", "made by exe")/Str("banner", "")/' "$out/exe-opt/Build.roc"
+check exe-opt
+expect exe-opt $? "── ● PLUGIN CONFIG ── $out/exe-opt/Build.roc:15:" '`banner` is empty'
 
 if [ $fail = 0 ]; then say "all cases passed"; else say "FAILED"; fi
 exit $fail

@@ -1,0 +1,88 @@
+#!/bin/sh
+# The Exe test plugin (PL1 P12): `.ex` files are boink markup; the plugin puts a comment
+# line `<!-- BANNER -->` before them (BANNER: the option `banner`). One JSON object per line
+# on stdin and stdout (zig/boink/src/plugin.zig). No network, no files.
+#
+# It also checks what boink gives an Exe plugin (design 7): `configure` fails when HOME is
+# set (the environment is PATH and BOINK_* only) or when the working directory is not the
+# staged directory `.boink/<app>`.
+if [ -n "${HOME:-}" ]; then
+	env_error="HOME is set: the environment is not empty"
+elif [ -z "${PATH:-}" ]; then
+	env_error="PATH is not set"
+else
+	case $PWD in
+	*/.boink/*) env_error="" ;;
+	*) env_error="the working directory $PWD is not the staged directory" ;;
+	esac
+fi
+# One awk per line: an awk that reads the pipe itself may wait for a full buffer (mawk).
+export env_error
+prog='
+function str(line, key,   at, i, c, out) {
+	at = index(line, "\"" key "\":\"")
+	if (at == 0) return ""
+	i = at + length(key) + 4
+	out = ""
+	while (i <= length(line)) {
+		c = substr(line, i, 1)
+		if (c == "\\") { out = out c substr(line, i + 1, 1); i += 2; continue }
+		if (c == "\"") break
+		out = out c
+		i++
+	}
+	return out
+}
+# The runs of escaped JSON text: one per line, output line k+1 from input line k.
+function runs(t,   i, c, n, line, len, r) {
+	line = 1; len = 0; r = ""
+	n = length(t)
+	for (i = 1; i <= n; i++) {
+		c = substr(t, i, 1)
+		if (c == "\\") {
+			if (substr(t, i + 1, 1) == "n") {
+				if (len > 0) r = r (line + 1) " 1 " line " 1 " len "\\n"
+				line++; len = 0; i++; continue
+			}
+			i++
+		}
+		len++
+	}
+	if (len > 0) r = r (line + 1) " 1 " line " 1 " len "\\n"
+	return r
+}
+{
+	if (index($0, "\"op\":\"configure\"")) {
+		if (ENVIRON["env_error"] != "") { print "{\"ok\":false,\"plugin\":\"banner\",\"error\":\"" ENVIRON["env_error"] "\"}"; fflush(); next }
+		if (banner == "") { print "{\"ok\":false,\"plugin\":\"banner\",\"error\":\"`banner` is empty\"}"; fflush(); next }
+		print "{\"ok\":true,\"plugins\":[{\"name\":\"banner\",\"version\":\"0.1.0\",\"claims\":[\".ex\"],\"virtual\":[]}]}"
+	} else if (index($0, "\"op\":\"transform\"")) {
+		t = str($0, "text")
+		if (t == "") {
+			print "{\"ok\":false,\"diags\":[{\"line\":1,\"col\":1,\"title\":\"EMPTY EX\",\"text\":\"The file is empty.\"}]}"
+		} else {
+			print "{\"ok\":true,\"kind\":\"boink\",\"text\":\"<!-- " banner " -->\\n" t "\",\"runs\":\"# source " str($0, "file") "\\n" runs(t) "\",\"deps\":[]}"
+		}
+	} else if (index($0, "\"op\":\"finish\"")) {
+		print "{\"ok\":true}"
+	} else {
+		print "{\"ok\":false,\"error\":\"the banner plugin has no such request\"}"
+	}
+	fflush()
+}'
+banner=BANNER
+while IFS= read -r line; do
+	case $line in
+	*'"op":"configure"'*)
+		# The option `banner` of the options text (`{\"banner\":\"...\"}` in the request).
+		case $line in
+		*'\"banner\":\"'*)
+			banner=${line#*'\"banner\":\"'}
+			banner=${banner%%'\"'*}
+			;;
+		esac
+		;;
+	esac
+	printf '%s\n' "$line" | awk -v banner="$banner" "$prog"
+	case $line in *'"op":"finish"'*) exit 0 ;; esac
+done

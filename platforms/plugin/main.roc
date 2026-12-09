@@ -25,7 +25,7 @@ platform ""
 		},
 	}
 
-import plugin.BoinkPlugin exposing [Diag, Env, Input, Output, Started, Use]
+import plugin.BoinkPlugin exposing [Diag, Env, Input, Opt, Output, Started, Use]
 import Host
 
 # The boink plugin platform (PL1): an app's `Build.roc` is `app [plugins]` on it, and boink
@@ -41,8 +41,9 @@ ConfigureRequest : { boink : Str, schema : Str }
 
 TransformRequest : { plugin : Str, file : Str, text : Str, deps : List({ path : Str, text : Str }) }
 
-## A plugin as the reply to `configure` lists it.
-Info : { name : Str, version : Str, kind : Str, claims : List(Str), virtual : List(Str) }
+## A plugin as the reply to `configure` lists it. An `Exe` entry also has its file, its
+## pinned `sha256` and its options as a JSON object (text); boink runs it itself.
+Info : { name : Str, version : Str, kind : Str, claims : List(Str), virtual : List(Str), path : Str, sha256 : Str, options : Str }
 
 main_for_host! : U32 => I32
 main_for_host! = |_version| {
@@ -104,17 +105,17 @@ configure = |line| {
 							match start(env) {
 								Ok(s) => {
 									$started = $started.append(s)
-									$infos = $infos.append({ name: s.name, version: s.version, kind: "roc", claims: s.config.claims, virtual: s.config.virtual })
+									$infos = $infos.append({ name: s.name, version: s.version, kind: "roc", claims: s.config.claims, virtual: s.config.virtual, path: "", sha256: "", options: "" })
 								}
 								Err(text) => {
 									$error = Encoding.Json.to_str({ ok: Bool.False, plugin: name, error: text })
 								}
 							}
-						Builtin({ name, .. }) => {
-							$infos = $infos.append({ name, version: "", kind: "builtin", claims: [], virtual: [] })
+						Builtin({ name, options }) => {
+							$infos = $infos.append({ name, version: "", kind: "builtin", claims: [], virtual: [], path: "", sha256: "", options: options_text(options) })
 						}
-						Exe({ name, .. }) => {
-							$infos = $infos.append({ name, version: "", kind: "exe", claims: [], virtual: [] })
+						Exe({ name, path, sha256, options }) => {
+							$infos = $infos.append({ name, version: "", kind: "exe", claims: [], virtual: [], path, sha256, options: options_text(options) })
 						}
 					}
 				}
@@ -127,6 +128,23 @@ configure = |line| {
 		}
 	}
 }
+
+## The options of a built-in or an `Exe` entry as one JSON object (text), for its `configure`.
+options_text : List(Opt) -> Str
+options_text = |opts| {
+	fields = opts.map(
+		|o|
+			match o {
+				Str(k, v) => "${Encoding.Json.to_str(k)}:${Encoding.Json.to_str(v)}"
+				Num(k, n) => "${Encoding.Json.to_str(k)}:${n.to_str()}"
+				Bool(k, b) => "${Encoding.Json.to_str(k)}:${if b "true" else "false"}"
+			},
+	)
+	"{${Str.join_with(fields, ",")}}"
+}
+
+expect options_text([Str("set", "a\"b"), Num("n", -3), Bool("on", Bool.True)]) == "{\"set\":\"a\\\"b\",\"n\":-3,\"on\":true}"
+expect options_text([]) == "{}"
 
 ## `transform` of the plugin the request names.
 transform : List(Started), Str -> Str
