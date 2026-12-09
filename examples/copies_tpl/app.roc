@@ -1,7 +1,7 @@
-app [Model, init!, view, ops] {
-	pf: platform "../../platforms/web/main.roc",
+app [Model, init!, ops, view] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.View

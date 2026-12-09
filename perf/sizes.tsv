@@ -10,8 +10,8 @@
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
 web/size/counter.wasm	83256	83787
 web/size/jsbench.wasm	104817	104974
-web/size/todomvc.wasm	130095	130333
-web/size/stress.wasm	152508	153241
+web/size/todomvc.wasm	129959	130333
+web/size/stress.wasm	152485	153241
 web/size/shared.wasm	109863	110038
 web/size/outer_tpl.wasm	79168	80071
 web/size/widgets.wasm	312050	332372

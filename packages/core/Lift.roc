@@ -68,12 +68,12 @@ Lift :: [].{
 		z = {
 			get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
 			over: |s, env, d, f| {
-				s1 = lens.modify(s, |xs| update_at(xs, item_at(env, d), f))
+				s1 = item_over(lens)(s, env, d, f)
 				policy(key_at(s1, env, d), s1)
 			},
-			take!: item_read(lens),
+			take!: shared_take(|s, env, d| item_at(lens.read(s), item_at(env, d))),
 			put: |s, env, d, a| {
-				s1 = item_write(lens)(s, env, d, a)
+				s1 = item_over(lens)(s, env, d, |_| a)
 				policy(key_at(s1, env, d), s1)
 			},
 			step: 1,
@@ -604,7 +604,7 @@ with_attrs = |v, extra|
 # `take!` gives the part to an effectful handler, `put` writes it back.
 # `take!` passes the part to a function, not in a tuple: a destructured
 # tuple keeps its fields shared, so a write to the part would copy it.
-# For an `each` item see `item_read` and `item_write`.
+# For an `each` item see `item_over`.
 # `list` writes the list with the index of the item, `drop` removes the item
 # when a test is true, only for `each`. `select` writes the selection of an `each_sel`.
 Zoom(s, a) : Ctx.Zoom(s, a)
@@ -623,15 +623,19 @@ each_of = |lens, key, item, is_stored| Each(|s, env, d| range_of(lens.read(s), e
 # The zoom of the item at index `env[d]` of the list behind `lens` (`each`, `each_window`).
 item_zoom : Lens(s, List(a)), Bool -> Zoom(s, a)
 item_zoom = |lens, is_stored| {
-	get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
-	over: |s, env, d, f| lens.modify(s, |xs| update_at(xs, item_at(env, d), f)),
-	take!: item_read(lens),
-	put: item_write(lens),
-	step: 1,
-	list: Ok(|s, env, d, f| lens.modify(s, |xs| f(item_at(env, d), xs))),
-	drop: Ok(|s, env, d, p| lens.modify(s, |xs| drop_if(xs, item_at(env, d), p))),
-	select: Err(Pass),
-	drop_self: is_stored,
+	get = |s, env, d| item_at(lens.read(s), item_at(env, d))
+	over = item_over(lens)
+	{
+		get,
+		over,
+		take!: shared_take(get),
+		put: over_put(over),
+		step: 1,
+		list: Ok(|s, env, d, f| lens.modify(s, |xs| f(item_at(env, d), xs))),
+		drop: Ok(|s, env, d, p| lens.modify(s, |xs| drop_if(xs, item_at(env, d), p))),
+		select: Err(Pass),
+		drop_self: is_stored,
+	}
 }
 
 # The stored mark (W5, docs/BOINK_WRITES.md 3.3): a label scope whose labels are
@@ -662,7 +666,7 @@ sel_zoom = |lens, key, sel| {
 			lens.modify(s, |xs| update_at(xs, item_at(env, d), |x| f(wrap(x, sk)).item))
 		},
 		take!: shared_take(get),
-		put: |s, env, d, w| item_write(lens)(s, env, d, w.item),
+		put: |s, env, d, w| item_over(lens)(s, env, d, |_| w.item),
 		step: 1,
 		# No `on_list` in an item of an `each_sel`: use the selection.
 		list: Err(Pass),
@@ -780,18 +784,17 @@ is_writer = |a|
 gate_list : Lens(s, List(a)), View(s) -> View(s) where [a.is_eq : a, a -> Bool]
 gate_list = |lens, each| Gate(|old, new, _, _, map| diff_lists(lens.read(old), lens.read(new), map), each)
 
-# The take and put of an item for an effectful (`Ctx`) handler: the item is read and
-# written at its index, so the list keeps its length and order through the lens, and any
-# lawful lens round-trips, also one that computes its list (a filter): no other item of the
-# stored list changes or moves (RL2, docs/BOINK_CONSOLIDATE.md; F1, docs/gpu/improve-A-model.md
-# 4.1). The item is shared with the list while the handler runs, so a handler that writes it
-# copies the parts it writes (an append to a list inside the item copies that list). A
-# handler that only starts a task gives the item back unchanged.
-item_read : Lens(s, List(a)) -> (s, List(U64), U64, (s, a => s) => s)
-item_read = |lens| |s, env, d, k!| k!(s, item_at(lens.read(s), item_at(env, d)))
-
-item_write : Lens(s, List(a)) -> (s, List(U64), U64, a -> s)
-item_write = |lens| |s, env, d, a| lens.modify(s, |xs| update_at(xs, item_at(env, d), |_| a))
+# The write of the item at index `env[d]` (the `over` of an `each` item). An `each` zoom
+# takes its item with `shared_take` of its `get` and puts it back with `over_put` of this, so
+# an effectful (`Ctx`) handler reads and writes the item at its index: the list keeps its
+# length and order through the lens, and any lawful lens round-trips, also one that computes
+# its list (a filter); no other item of the stored list changes or moves (RL2,
+# docs/BOINK_CONSOLIDATE.md; F1, docs/gpu/improve-A-model.md 4.1). The item is shared with the
+# list while the handler runs, so a handler that writes it copies the parts it writes (an
+# append to a list inside the item copies that list). A handler that only starts a task gives
+# the item back unchanged. No separate take and put: RL3.
+item_over : Lens(s, List(a)) -> (s, List(U64), U64, (a -> a) -> s)
+item_over = |lens| |s, env, d, f| lens.modify(s, |xs| update_at(xs, item_at(env, d), f))
 
 # The gate of an `each_eq`. With no map: [] when the lists are equal. With a
 # map (the old index of each new item): True for each new item that is new
@@ -1015,9 +1018,10 @@ expect {
 	)
 	m = [{ id: "a", on: Bool.False }, { id: "b", on: Bool.True }, { id: "c", on: Bool.True }, { id: "d", on: Bool.False }]
 	ids = |xs| Str.join_with(xs.map(|x| x.id), "")
-	same = [0, 1].all(|i| item_write(positional)(m, [i], 0, item_at(vis(m), i)) == m)
-	edited = item_write(positional)(m, [1], 0, { id: "z", on: Bool.True })
-	same and ids(edited) == "abzd" and ids(item_write(positional)(m, [0], 0, { id: "x", on: Bool.True })) == "axcd"
+	put = item_zoom(positional, Bool.False).put
+	same = [0, 1].all(|i| put(m, [i], 0, item_at(vis(m), i)) == m)
+	edited = put(m, [1], 0, { id: "z", on: Bool.True })
+	same and ids(edited) == "abzd" and ids(put(m, [0], 0, { id: "x", on: Bool.True })) == "axcd"
 }
 
 # RL2: the stored model after an item write through a lens that hides items. `put` is what
