@@ -31,6 +31,7 @@
 # | md-cell | as md, `{n + "y"}` in a table cell      | roc's error at Page.md:43:15 (golden md_cell_report.txt) |
 # | md-boink | as md, `{nope}` in a paragraph         | boink's NOT IN SCOPE at Page.md:25:18 (golden md_boink_report.txt) |
 # | md-meta | as md, a control character in a front matter value | roc's error at its line and column in Page.md (4:9; golden md_meta_report.txt) |
+# | md-block | as md, `{#if n}` in a table cell    | BLOCK LINE IN TABLE CELL at Page.md:43:10 (golden md_block_report.txt) |
 # | md-hole | as md, a `{` with no `}` in a paragraph | the plugin's error UNCLOSED HOLE at Page.md:46:3 |
 set -u
 boink=$1 roc=$2
@@ -268,6 +269,12 @@ sed -i 's/^tags: .*/&\nnote: "a\x01b"/' "$out/md-meta/Page.md"
 check md-meta
 expect md-meta $? "$out/md-meta/Page.md:4:9" "nonprintable"
 
+# md-block: a block line in a table cell, the plugin's error at the `{` in its cell.
+md_copy md-block
+sed -i 's/{n + 1}/{#if n}/' "$out/md-block/Page.md"
+check md-block
+expect md-block $? "BLOCK LINE IN TABLE CELL" "$out/md-block/Page.md:43:10" "cannot be in a table cell"
+
 # golden: the map composed through each plugin, and boink check's report of roc's error
 # through each map (the check_map case of tests/boink, through a plugin).
 golden() { # NAME FILE
@@ -291,6 +298,7 @@ golden md_roc_report.txt "$out/md-roc.log"
 golden md_cell_report.txt "$out/md-cell.log"
 golden md_boink_report.txt "$out/md-boink.log"
 golden md_meta_report.txt "$out/md-meta.log"
+golden md_block_report.txt "$out/md-block.log"
 
 if [ $fail = 0 ]; then say "all cases passed"; else say "FAILED"; fi
 exit $fail

@@ -1,0 +1,9 @@
+── ● BLOCK LINE IN TABLE CELL ── build/plugin-e2e/md-block/Page.md:43:10
+
+43 | | next | {#if n} |
+              ^
+
+A block line such as `{#if}`, `{:else}` or `{/if}` cannot be in a table cell. Use a hole `{...}` in the cell, or move the block out of the table.
+
+The plugin `markdown` reports this.
+

@@ -281,13 +281,47 @@ row = |w, src, r, aligns, tag, ctx| {
 						Right => " style=\"text-align: right\""
 					}
 				match cs.get(i) {
-					Ok(c) => acc |> Out.put_at("<${tag}${style}>", c.at) |> inlines(unpipe(seg_piece(src, c)), ctx) |> Out.put("</${tag}>\n")
+					Ok(c) => acc |> Out.put_at("<${tag}${style}>", c.at) |> cell(unpipe(seg_piece(src, c)), ctx) |> Out.put("</${tag}>\n")
 					Err(_) => acc |> Out.put("<${tag}${style}></${tag}>\n")
 				}
 			},
 		)
 	w2 |> Out.put("</tr>\n")
 }
+
+## The content of a cell. A block line (`{#if}`, `{:else}`, `{/if}`, `{@...}`) is not allowed
+## in a cell: it is the error BLOCK LINE IN TABLE CELL at its `{`, and the cell has no content.
+cell : W, Piece, Ctx -> W
+cell = |w, pc, ctx| {
+	list = Inline.parse(pc, ctx.refs, ctx.holes)
+	match block_hole(pc, list) {
+		Ok(at) =>
+			Out.err(w, pc.pos.get(at) ?? Out.gen, "BLOCK LINE IN TABLE CELL", "A block line such as `{#if}`, `{:else}` or `{/if}` cannot be in a table cell. Use a hole `{...}` in the cell, or move the block out of the table.")
+
+		Err(_) => inls(w, pc, list, ctx)
+	}
+}
+
+## The offset of the first `{` of a block line in the inlines (a hole whose first byte is
+## `#`, `:`, `/` or `@`; `{#` also gives an unclosed hole, as `#` starts a comment).
+block_hole : Piece, List(Inl) -> Try(U64, [None])
+block_hole = |pc, inls_|
+	inls_.fold(
+		Err(None),
+		|acc, i| {
+			at =
+				match i {
+					Raw(s, _) | Unclosed(s) => if (pc.bytes.get(s) == Ok('{') and Block.is_block_mark(pc.bytes.get(s + 1) ?? 0)) Ok(s) else Err(None)
+					Emph(_, kids) | Strong(_, kids) => block_hole(pc, kids)
+					Link(_, _, _, kids) | Image(_, _, _, kids) => block_hole(pc, kids)
+					_ => Err(None)
+				}
+			match acc {
+				Ok(_) => acc
+				Err(_) => at
+			}
+		},
+	)
 
 ## A cell's text with each `\|` as `|`.
 unpipe : Piece -> Piece

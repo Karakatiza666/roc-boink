@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- PL2b 2: a block line (`{#if}`, `{:else}`, `{/if}`, `{@...}`) in a table cell of a markdown page is the plugin's error BLOCK LINE IN TABLE CELL at its `{`, with the text that a block line cannot be in a table cell and that a hole or a block outside the table can be used. It was UNCLOSED HOLE. New plugin-e2e case md-block.
 - PL2b 1: the markdown plugin writes each field of `meta` on a line of its own (in the type and in the value), each with an anchor at its key, so a roc error in a front matter field is told at its line and column in the `.md` file, not at the first line of the front matter. New plugin-e2e case md-meta.
 - PL2 M9: the example `examples/docs_md`: three markdown pages (front matter, a table, a code block, a page with a hole and a bindable count) shown by a `.boink` template, with its browser test. README "The markdown plugin" and RECIPES "Markdown pages" describe the plugin.
 - PL2 M8: tests of the markdown plugin through boink: roc's errors in a hole of a paragraph and of a table cell, and boink's own errors, are told at the line and column of the `.md` file; under `boink dev`, a prose change of a `.md` page is a level 2 update with no build.

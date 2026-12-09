@@ -66,6 +66,10 @@ Block :: [].{
 		finish($st)
 	}
 
+	## The byte after `{` that makes a block line (`{#if}`, `{:else}`, `{/if}`, `{@...}`).
+	is_block_mark : U8 -> Bool
+	is_block_mark = |b| b == '#' or b == ':' or b == '/' or b == '@'
+
 	## The cells of a table row `s..e`: each `|` that is not escaped, and with `holes` not in
 	## a hole, ends a cell; a `|` at the start and at the end of the row is not a cell. Each
 	## cell is trimmed of white space.
@@ -740,7 +744,7 @@ block_start = |src, holes, f, e, para, setext| {
 						}
 					}
 					Err(_) =>
-						if holes and b == '{' and is_block_mark(byte(src, f + 1)) {
+						if holes and b == '{' and Block.is_block_mark(byte(src, f + 1)) {
 							BlockLine
 						} else {
 							NoStart
@@ -749,9 +753,6 @@ block_start = |src, holes, f, e, para, setext| {
 			}
 	}
 }
-
-is_block_mark : U8 -> Bool
-is_block_mark = |b| b == '#' or b == ':' or b == '/' or b == '@'
 
 ## An ATX heading (4.2): its level and the byte range of its content.
 atx : List(U8), U64, U64 -> Try((U64, U64, U64), [No])
