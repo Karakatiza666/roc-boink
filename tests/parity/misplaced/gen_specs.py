@@ -29,12 +29,9 @@ def spec(title, app, note):
         for p, s, after in texts(n):
             L.append(f'    (expect-text (css "#r-{p}") "{MOVED[k].replace("S", s)}{after}")')
         if k == "a":
-            L.append("    ; The span is in the DOM, but Blitz's table layout gives no box to a table child")
-            L.append("    ; that is not a table part (no CSS anonymous table objects, row DF8): #go, not")
-            L.append("    ; #t-plain.")
-            L.append('    (click (css "#go"))')
-        else:
-            L.append('    (click (css "#t-plain"))')
+            L.append("    ; The span is a table child that is not a table part: Blitz shows it in an")
+            L.append("    ; anonymous row and cell (CSS 2.1 17.2.1, row DF8), so the click hits it.")
+        L.append('    (click (css "#t-plain"))')
         n += 1
         for p, s, after in texts(n):
             L.append(f'    (expect-text (css "#r-{p}") "{MOVED[k].replace("S", s)}{after}")')

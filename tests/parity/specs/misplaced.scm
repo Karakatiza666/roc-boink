@@ -22,10 +22,9 @@
     (expect-text (css "#r-if") "SC")
     (expect-text (css "#r-await") "SC")
     (expect-text (css "#r-fn") "SC")
-    ; The span is in the DOM, but Blitz's table layout gives no box to a table child
-    ; that is not a table part (no CSS anonymous table objects, row DF8): #go, not
-    ; #t-plain.
-    (click (css "#go"))
+    ; The span is a table child that is not a table part: Blitz shows it in an
+    ; anonymous row and cell (CSS 2.1 17.2.1, row DF8), so the click hits it.
+    (click (css "#t-plain"))
     (expect-text (css "#r-plain") "S?C!")
     (expect-text (css "#r-each") "S?S?")
     (expect-text (css "#r-if") "S?C!")

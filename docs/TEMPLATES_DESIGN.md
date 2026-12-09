@@ -907,7 +907,7 @@ The content-model warnings (MW1, `content.zig`; boink gives them after a compile
 
 | Title | Rule (parent or ancestor, child) |
 |---|---|
-| TABLE CONTENT | Text that is not white space, a text hole, or an element other than the table parts, `script`, `style` and `template`, directly in `table`, `tbody`, `thead`, `tfoot` or `tr` (foster parenting). On Blitz it mounts but is not shown: Blitz makes no CSS anonymous table boxes (a limit until row DF8) |
+| TABLE CONTENT | Text that is not white space, a text hole, or an element other than the table parts, `script`, `style` and `template`, directly in `table`, `tbody`, `thead`, `tfoot` or `tr` (foster parenting). On Blitz it mounts and is shown in an anonymous table cell, as on the web when the DOM API builds the table |
 | TABLE PART | `tr` not in `table`, `tbody`, `thead` or `tfoot`; `td` or `th` not in `tr`; `tbody`, `thead`, `tfoot`, `caption` or `colgroup` not in `table`; `col` not in `colgroup` or `table` |
 | IMPLIED END | A block (`div`, `ul`, `table`, `p`, ... the list of HTML 13.2.6.4.7) in a `p`, up to a `button`, a table cell or another scope boundary: the parser ends the `p`, and its `</p>` makes an empty `p` |
 | NESTED ELEMENT | `a` in `a`, `button` in `button`, `nobr` in `nobr`, `form` in `form`, `select` in `select`; `li` in `li` and `dd` or `dt` in `dd` or `dt` with no list between; `option` or `optgroup` directly in `option`, `optgroup` in `optgroup`, `h1` to `h6` directly in `h1` to `h6` |

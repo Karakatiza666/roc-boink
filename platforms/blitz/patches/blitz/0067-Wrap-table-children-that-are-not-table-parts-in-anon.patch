@@ -1,0 +1,455 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Wed, 9 Dec 2026 13:22:16 +0200
+Subject: [PATCH] Wrap table children that are not table parts in anonymous
+ cells
+
+CSS 2.1 17.2.1 rule 2: a run of children of a table, a row group or a
+row that are not table parts (text, inline-level and block-level boxes)
+goes into one anonymous table cell, in an anonymous row when the parent
+is a table or a row group. Blitz gave them no box, so they were in the
+DOM but not shown. The cell is an anonymous block that the table lays
+out as a cell and owns; a run of white space alone is still dropped
+(rule 1). An anonymous box of a row or a row group takes its style from
+that part on a restyle, not from its owner.
+---
+ packages/blitz-dom/src/layout/construct.rs    |   9 +-
+ packages/blitz-dom/src/layout/damage.rs       |  18 +++
+ packages/blitz-dom/src/layout/table.rs        | 130 +++++++++++++++--
+ tests/blitz-tests/tests/all.rs                |   1 +
+ .../blitz-tests/tests/anonymous_table_cell.rs | 136 ++++++++++++++++++
+ 5 files changed, 284 insertions(+), 10 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/anonymous_table_cell.rs
+
+diff --git a/packages/blitz-dom/src/layout/construct.rs b/packages/blitz-dom/src/layout/construct.rs
+index afdb8b99..8095d316 100644
+--- a/packages/blitz-dom/src/layout/construct.rs
++++ b/packages/blitz-dom/src/layout/construct.rs
+@@ -126,7 +126,11 @@ impl LayoutChildren {
+             .push(child_id);
+     }
+ 
+-    fn create_anonymous_block(&mut self, container_node_id: NodeId, doc: &mut BaseDocument) {
++    pub(crate) fn create_anonymous_block(
++        &mut self,
++        container_node_id: NodeId,
++        doc: &mut BaseDocument,
++    ) {
+         use style::selector_parser::PseudoElement;
+ 
+         const NAME: QualName = QualName {
+@@ -579,7 +583,8 @@ fn collect_layout_children_with_wrap(
+         }
+ 
+         DisplayInside::Table => {
+-            let (table_context, tlayout_children) = build_table_context(doc, container_node_id);
++            let (table_context, tlayout_children) =
++                build_table_context(doc, container_node_id, &mut out.anonymous_blocks);
+             #[allow(clippy::arc_with_non_send_sync)]
+             let data = SpecialElementData::TableRoot(Arc::new(table_context));
+             doc.nodes[container_node_id]
+diff --git a/packages/blitz-dom/src/layout/damage.rs b/packages/blitz-dom/src/layout/damage.rs
+index c71274a6..86adabff 100644
+--- a/packages/blitz-dom/src/layout/damage.rs
++++ b/packages/blitz-dom/src/layout/damage.rs
+@@ -221,6 +221,24 @@ impl BaseDocument {
+         let anonymous_blocks = std::mem::take(&mut self.nodes[node_id].anonymous_blocks);
+         let mut damage_for_parent = RestyleDamage::empty();
+         for &anonymous_id in &anonymous_blocks {
++            // An anonymous table cell of a row or a row group inherits from that part, not
++            // from the table that owns it (`table::wrap_in_anonymous_cells`)
++            let parent_id = self.nodes.get(anonymous_id).and_then(|node| node.parent);
++            let style = match parent_id {
++                Some(parent_id) if parent_id != node_id => {
++                    let Some(parent_style) = self.nodes[parent_id].primary_styles() else {
++                        continue;
++                    };
++                    let read_guard = self.guard.read();
++                    let guards = StylesheetGuards::same(&read_guard);
++                    self.stylist.style_for_anonymous::<BlitzNode>(
++                        &guards,
++                        &PseudoElement::ServoAnonymousBox,
++                        &parent_style,
++                    )
++                }
++                _ => style.clone(),
++            };
+             let (mut damage, changed) = {
+                 // Skip boxes whose node, style data, or previous style is unavailable.
+                 let Some(node) = self.nodes.get_mut(anonymous_id) else {
+diff --git a/packages/blitz-dom/src/layout/table.rs b/packages/blitz-dom/src/layout/table.rs
+index 50ae6f01..82b8ad08 100644
+--- a/packages/blitz-dom/src/layout/table.rs
++++ b/packages/blitz-dom/src/layout/table.rs
+@@ -28,8 +28,10 @@ use taffy::{
+ use crate::BaseDocument;
+ use crate::layout::LayoutPassState;
+ 
++use super::construct::LayoutChildren;
+ use super::damage::{CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC};
+ use super::resolve_calc_value;
++use thin_vec::ThinVec;
+ 
+ pub struct TableTreeWrapper<'a, 'doc> {
+     pub(crate) doc: &'a mut LayoutPassState<'doc>,
+@@ -203,6 +205,7 @@ fn percent_plus_length(
+ pub(crate) fn build_table_context(
+     doc: &mut BaseDocument,
+     table_root_node_id: NodeId,
++    anonymous_blocks: &mut ThinVec<NodeId>,
+ ) -> (TableContext, Vec<NodeId>) {
+     let mut cells: Vec<TableCell> = Vec::new();
+     let mut oof_children: Vec<(NodeId, taffy::Position)> = Vec::new();
+@@ -269,11 +272,15 @@ pub(crate) fn build_table_context(
+             _ => 1,
+         }
+     };
++    let items = wrap_in_anonymous_cells(doc, table_root_node_id, &children, anonymous_blocks);
+     for order in 0..3 {
+-        for child_id in children.iter().copied() {
++        for (child_id, is_anonymous) in items.iter().copied() {
+             if row_group_order(doc, child_id) != order {
+                 continue;
+             }
++            if is_anonymous {
++                start_anonymous_row(child_id, &mut row, &mut cursor, &mut rows);
++            }
+             collect_table_cells(
+                 doc,
+                 child_id,
+@@ -288,6 +295,7 @@ pub(crate) fn build_table_context(
+                 &mut column_sizes,
+                 &mut first_cell_border,
+                 &mut percent_columns,
++                anonymous_blocks,
+             );
+         }
+     }
+@@ -526,10 +534,13 @@ fn collect_table_cells(
+     columns: &mut Vec<TrackSizingFunction>,
+     first_cell_border: &mut Option<ServoArc<Border>>,
+     percent_columns: &mut Vec<(u16, f32, f32)>,
++    anonymous_blocks: &mut ThinVec<NodeId>,
+ ) {
+     let node = &mut doc.nodes[node_id];
+ 
+-    if !node.is_element() {
++    // An anonymous block here is an anonymous table cell (`wrap_in_anonymous_cells`)
++    let is_anonymous_cell = node.is_anonymous();
++    if !node.is_element() && !is_anonymous_cell {
+         return;
+     }
+ 
+@@ -552,16 +563,32 @@ fn collect_table_cells(
+         return;
+     }
+ 
+-    match display.inside() {
++    let inside = if is_anonymous_cell {
++        DisplayInside::TableCell
++    } else {
++        display.inside()
++    };
++    match inside {
+         DisplayInside::TableRowGroup
+         | DisplayInside::TableHeaderGroup
+         | DisplayInside::TableFooterGroup
+         | DisplayInside::Contents => {
+             let first_row = rows.len();
+             let children = std::mem::take(&mut doc.nodes[node_id].children);
+-            for child_id in children.iter().copied() {
+-                doc.nodes[child_id]
+-                    .remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
++            // A `display: contents` child of a table part is transparent; its children are
++            // not wrapped
++            let items = if inside == DisplayInside::Contents {
++                children.iter().map(|id| (*id, false)).collect()
++            } else {
++                wrap_in_anonymous_cells(doc, node_id, &children, anonymous_blocks)
++            };
++            for (child_id, is_anonymous) in items {
++                if is_anonymous {
++                    start_anonymous_row(child_id, row, cursor, rows);
++                } else {
++                    doc.nodes[child_id]
++                        .remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
++                }
+                 collect_table_cells(
+                     doc,
+                     child_id,
+@@ -576,10 +603,11 @@ fn collect_table_cells(
+                     columns,
+                     first_cell_border,
+                     percent_columns,
++                    anonymous_blocks,
+                 );
+             }
+             doc.nodes[node_id].children = children;
+-            if display.inside() != DisplayInside::Contents {
++            if inside != DisplayInside::Contents {
+                 for row in &mut rows[first_row..] {
+                     row.group.get_or_insert(node_id);
+                 }
+@@ -602,7 +630,8 @@ fn collect_table_cells(
+             });
+ 
+             let children = std::mem::take(&mut doc.nodes[node_id].children);
+-            for child_id in children.iter().copied() {
++            let items = wrap_in_anonymous_cells(doc, node_id, &children, anonymous_blocks);
++            for (child_id, _) in items {
+                 collect_table_cells(
+                     doc,
+                     child_id,
+@@ -617,6 +646,7 @@ fn collect_table_cells(
+                     columns,
+                     first_cell_border,
+                     percent_columns,
++                    anonymous_blocks,
+                 );
+             }
+             doc.nodes[node_id].children = children;
+@@ -759,6 +789,90 @@ fn collect_table_cells(
+     }
+ }
+ 
++/// CSS 2.1 17.2.1 rule 2 (generate missing child wrappers): `children`, the children of a
++/// table, a row group or a row, in order, with each run of consecutive children that are
++/// not table parts (text, inline-level and block-level boxes) put in one anonymous table
++/// cell, which is marked `true`. A run of collapsible white space alone is left out (rule 1,
++/// remove irrelevant boxes), as before. The cells are anonymous blocks: the table lays them out
++/// as cells and lists them in its `anonymous_blocks`, which frees them when it is constructed
++/// again.
++fn wrap_in_anonymous_cells(
++    doc: &mut BaseDocument,
++    parent_id: NodeId,
++    children: &[NodeId],
++    anonymous_blocks: &mut ThinVec<NodeId>,
++) -> Vec<(NodeId, bool)> {
++    // Some(true): goes in a cell; Some(false): a table part, which ends a run; None: no box in
++    // the table's flow (a comment, `display: none`, out of flow), which does not end a run
++    let is_wrapped = |doc: &BaseDocument, node_id: NodeId| {
++        let node = &doc.nodes[node_id];
++        if node.is_text_node() {
++            return Some(true);
++        }
++        let display = node.display_style().filter(|_| node.is_element())?;
++        let out_of_flow = node
++            .primary_styles()
++            .is_none_or(|style| style.clone_position().is_absolutely_positioned());
++        match display.outside() {
++            DisplayOutside::None => None,
++            _ if out_of_flow => None,
++            DisplayOutside::Inline | DisplayOutside::Block => Some(true),
++            _ => Some(false),
++        }
++    };
++    let mut items = Vec::with_capacity(children.len());
++    let mut run: Vec<NodeId> = Vec::new();
++    let mut flush =
++        |doc: &mut BaseDocument, run: &mut Vec<NodeId>, items: &mut Vec<(NodeId, bool)>| {
++            if run.is_empty() {
++                return;
++            }
++            if run
++                .iter()
++                .all(|id| doc.nodes[*id].is_collapsible_whitespace_node())
++            {
++                items.extend(run.drain(..).map(|id| (id, false)));
++                return;
++            }
++            let mut wrapper = LayoutChildren::default();
++            wrapper.create_anonymous_block(parent_id, doc);
++            let cell_id = wrapper.anonymous_block_id.unwrap();
++            doc.nodes[cell_id].children = run.drain(..).collect();
++            anonymous_blocks.push(cell_id);
++            items.push((cell_id, true));
++        };
++    for child_id in children.iter().copied() {
++        match is_wrapped(doc, child_id) {
++            Some(true) => run.push(child_id),
++            Some(false) => {
++                flush(doc, &mut run, &mut items);
++                items.push((child_id, false));
++            }
++            None => items.push((child_id, false)),
++        }
++    }
++    flush(doc, &mut run, &mut items);
++    items
++}
++
++/// The anonymous table row around an anonymous cell that is a child of a table or a row
++/// group (CSS 2.1 17.2.1 rule 2). The cell stands for the row, which has no box of its own.
++fn start_anonymous_row(
++    cell_id: NodeId,
++    row: &mut u16,
++    cursor: &mut ColumnCursor,
++    rows: &mut Vec<TableRow>,
++) {
++    *row += 1;
++    cursor.start_row();
++    rows.push(TableRow {
++        node_id: cell_id,
++        group: None,
++        height: None,
++        is_constrained: false,
++    });
++}
++
+ pub struct RangeIter(Range<usize>);
+ 
+ impl Iterator for RangeIter {
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 2bb62daa..59020e0d 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -13,6 +13,7 @@ mod anonymous_block_leak;
+ mod anonymous_block_percentage_height;
+ mod anonymous_block_restyle;
+ mod anonymous_block_transform;
++mod anonymous_table_cell;
+ mod autofocus_attribute;
+ mod background_size;
+ mod br_trailing_line;
+diff --git a/tests/blitz-tests/tests/anonymous_table_cell.rs b/tests/blitz-tests/tests/anonymous_table_cell.rs
+new file mode 100644
+index 00000000..13ba6b3d
+--- /dev/null
++++ b/tests/blitz-tests/tests/anonymous_table_cell.rs
+@@ -0,0 +1,136 @@
++//! CSS 2.1 17.2.1 (anonymous table objects), rule 2: the children of a table or a row group
++//! that are not table parts (text, inline and block boxes) go into an anonymous cell in an
++//! anonymous row, and those of a row into an anonymous cell, one per run of such siblings.
++//! Before, Blitz gave them no box: they were in the DOM but not shown.
++
++use blitz_dom::{DocumentConfig, NodeId, QualName, local_name, ns};
++use blitz_html::{HtmlDocument, HtmlProvider};
++use blitz_traits::shell::{ColorScheme, Viewport};
++use std::sync::Arc;
++
++fn make_doc(body: &str) -> HtmlDocument {
++    let html = format!(
++        r#"<!DOCTYPE html><html><body style="margin:0;font-size:20px;line-height:1">
++        <div id="root" style="width:300px">{body}</div></body></html>"#
++    );
++    let mut doc = HtmlDocument::from_html(
++        &html,
++        DocumentConfig {
++            viewport: Some(Viewport::new(400, 300, 1.0, ColorScheme::Light)),
++            html_parser_provider: Some(Arc::new(HtmlProvider) as _),
++            ..Default::default()
++        },
++    );
++    doc.set_incremental_layout(true);
++    doc.resolve(0.0);
++    doc
++}
++
++fn node_id(doc: &HtmlDocument, selector: &str) -> NodeId {
++    doc.query_selector(selector).unwrap().expect(selector)
++}
++
++/// (x, y, width, height) of the node's border box
++fn rect(doc: &HtmlDocument, id: NodeId) -> (f64, f64, f64, f64) {
++    let r = doc.get_client_bounding_rect(id).expect("a box");
++    (r.x, r.y, r.width, r.height)
++}
++
++fn rect_of(doc: &HtmlDocument, selector: &str) -> (f64, f64, f64, f64) {
++    rect(doc, node_id(doc, selector))
++}
++
++#[test]
++fn inline_in_a_table_gets_an_anonymous_row_and_cell() {
++    let doc = make_doc(
++        r#"<div id="t" style="display:table"><span id="s">AB</span><div style="display:table-row"><div id="c" style="display:table-cell">c</div></div></div>"#,
++    );
++    let (x, y, w, h) = rect_of(&doc, "#s");
++    assert!(w > 0.0 && h > 0.0, "span {w}x{h}");
++    assert_eq!((x, y), (0.0, 0.0));
++    // The anonymous row comes first, then the row: the cell is under the span
++    let (cx, cy, _, _) = rect_of(&doc, "#c");
++    assert_eq!((cx, cy), (0.0, h));
++    assert_eq!(rect_of(&doc, "#t").3, 2.0 * h);
++}
++
++#[test]
++fn text_in_a_row_gets_an_anonymous_cell() {
++    let doc = make_doc(
++        r#"<div style="display:table"><div id="r" style="display:table-row">X<span id="s">Y</span><div id="c" style="display:table-cell">c</div></div></div>"#,
++    );
++    // The text and the span share one anonymous cell, in the first column
++    let (x, y, w, h) = rect_of(&doc, "#s");
++    assert!(x > 0.0 && w > 0.0 && h > 0.0, "span at {x}, {w}x{h}");
++    assert_eq!(y, 0.0);
++    let (cx, cy, _, _) = rect_of(&doc, "#c");
++    assert_eq!((cx, cy), (x + w, 0.0));
++}
++
++#[test]
++fn a_block_between_rows_gets_its_own_row() {
++    let doc = make_doc(
++        r#"<div style="display:table"><div style="display:table-row"><div id="a" style="display:table-cell">a</div></div><div id="b">block</div><div style="display:table-row"><div id="c" style="display:table-cell">c</div></div></div>"#,
++    );
++    let (_, ay, _, h) = rect_of(&doc, "#a");
++    let (bx, by, bw, bh) = rect_of(&doc, "#b");
++    assert!(bw > 0.0 && bh > 0.0, "block {bw}x{bh}");
++    assert_eq!((ay, bx, by), (0.0, 0.0, h));
++    assert_eq!(rect_of(&doc, "#c").1, 2.0 * h);
++}
++
++#[test]
++fn white_space_alone_gets_no_cell() {
++    let doc = make_doc(
++        "<div id=\"t\" style=\"display:table\">\n  <div style=\"display:table-row\">\n    <div id=\"c\" style=\"display:table-cell\">c</div>\n  </div>\n</div>",
++    );
++    let (cx, cy, _, h) = rect_of(&doc, "#c");
++    assert_eq!((cx, cy), (0.0, 0.0));
++    assert_eq!(rect_of(&doc, "#t").3, h);
++}
++
++/// `<table><span>` and `<tr>` text as a DOM API makes them (an HTML parser moves them out)
++#[test]
++fn span_in_a_table_element_and_text_in_a_tr_have_boxes() {
++    let mut doc = make_doc("");
++    let root = node_id(&doc, "#root");
++    let name = |local| QualName::new(None, ns!(html), local);
++    let id_attr = |id: &str| blitz_dom::Attribute {
++        name: QualName::new(None, ns!(), local_name!("id")),
++        value: id.into(),
++    };
++    let mut m = doc.mutate();
++    let table = m.create_element(name(local_name!("table")), vec![id_attr("t")]);
++    let span = m.create_element(name(local_name!("span")), vec![id_attr("s")]);
++    let span_text = m.create_text_node("in table");
++    m.append_children(span, &[span_text]);
++    let tr = m.create_element(name(local_name!("tr")), vec![]);
++    let tr_text = m.create_text_node("in tr");
++    let td = m.create_element(name(local_name!("td")), vec![id_attr("c")]);
++    let td_text = m.create_text_node("c");
++    m.append_children(td, &[td_text]);
++    m.append_children(tr, &[tr_text, td]);
++    m.append_children(table, &[span, tr]);
++    m.append_children(root, &[table]);
++    drop(m);
++    doc.resolve(0.0);
++
++    let (_, sy, sw, sh) = rect(&doc, span);
++    assert!(sw > 0.0 && sh > 0.0, "span {sw}x{sh}");
++    let (cx, cy, _, _) = rect(&doc, td);
++    // The td is in the second row (the span's anonymous row is the first), after the
++    // anonymous cell of the tr's text
++    assert!(cy > sy + sh, "td at y {cy}, span at y {sy} height {sh}");
++    assert!(cx > sw / 2.0, "td at x {cx}");
++
++    // A text update reaches the anonymous cell: the td moves right
++    doc.mutate().set_node_text(tr_text, "in a longer tr");
++    doc.resolve(0.0);
++    let (cx2, cy2, _, _) = rect(&doc, td);
++    assert!(cx2 > cx, "td at x {cx2}, was {cx}");
++    assert_eq!(cy2, cy);
++    // Removed, the span's row goes: the td moves up
++    doc.mutate().remove_node(span);
++    doc.resolve(0.0);
++    assert!(rect(&doc, td).1 < cy);
++}

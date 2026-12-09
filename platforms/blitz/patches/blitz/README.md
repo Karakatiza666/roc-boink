@@ -190,6 +190,9 @@ tests of `select_element` (none builds on the series to 0064, which has no selec
 `select::tests`) and the same 1 failed; `cargo check` of `blitz-dom` (default features and
 `autofocus,writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell` and `dioxus-native-dom`
 with no code warnings.
+0067 (BOINK_CONSOLIDATE DF8), the same way: `cargo test -p blitz-tests --test all` 661 passed and
+the same 2 failed (`inline_svg_restyle`), with the 5 new tests of `anonymous_table_cell` (4 fail
+with its wrapping off, measured 2026-12-09; the fifth, white space alone, guards rule 1).
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -335,6 +338,7 @@ and adds a test and a `click` helper to 0062's `radio_group_keys.rs`.
 | 0064 | modal dialogs: `showModal` and `close`, a top layer painted and hit-tested above the document, the page inert, Escape's `cancel`, the dialog form, `:modal`, `::backdrop`'s colour | DF6 | blitz-tests `modal_dialog` (measured); `parity/modal_dialog`, `parity/modal_jfp`, `modal` (measured); `blitz-a11y` dialog | medium |
 | 0065 | `<select>`: HTML's selectedness, the box with its label and arrow, Chromium's keys and typeahead, the list asked of the embedder, the accessible combo box; popovers in the top layer | DF1 | blitz-tests `select_element` (measured), blitz-dom `select::tests`; `parity/select`, `blitz/select/mount`, `blitz/select/refused` (measured); `blitz-a11y` keys | medium |
 | 0066 | a radio button fires `input` and `change` only when it becomes checked; Space on a checked one does nothing | RC1 | blitz-tests `radio_group_keys` `input_and_change_only_when_the_checkedness_changes` (measured); `parity/radio_checked_click` (measured) | low |
+| 0067 | a table, row group or row child that is not a table part (text, an inline or block box) gets an anonymous cell (and row), CSS 2.1 17.2.1 rule 2 | DF8 | blitz-tests `anonymous_table_cell` (measured); `parity/misplaced`, `parity/misplaced_tpl` step 10 (measured) | medium |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2708,6 +2712,36 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   and leaves a checked one alone on Space.
 - **Look for:** the TODO gone from the radio arm of `handle_click`. If upstream fixed it and this
   patch stays, nothing doubles: the patch only drops events.
+
+### 0067 Wrap table children that are not table parts in anonymous cells
+
+- **File:** `0067-Wrap-table-children-that-are-not-table-parts-in-anon.patch` (+284 −10, 5 files;
+  the code +148 −10).
+- **Milestone:** BOINK_CONSOLIDATE DF8. **Patch rule:** missing feature (CSS 2.1 17.2.1,
+  anonymous table objects).
+- **What / why:** a run of children of a table, a row group or a row that are not table parts
+  (text, inline-level and block-level boxes, `display: table` included) goes into one anonymous
+  cell; a run in a table or a row group also gets an anonymous row (the cell stands for it, with
+  no box of its own). The cell is an anonymous block (`LayoutChildren::create_anonymous_block`)
+  that `collect_table_cells` lays out as a cell; the table lists it in its `anonymous_blocks`.
+  A comment, a `display: none` or an out-of-flow child does not end a run; a run of collapsible
+  white space alone gets no cell (rule 1). `refresh_anonymous_block_styles` restyles an
+  anonymous box from its parent when that is not its owner (a cell of a row inherits from the row).
+- **Covered by 17.2.1:** rule 1 for white-space-only runs; rule 2, the cell around a row's
+  non-cell children and the row and cell around a table's or row group's non-row children.
+  **Left out:** rule 2's row around a `table-cell` directly in a table or row group (Blitz places
+  it as before), rule 3 (missing parents: a row or cell outside a table, an anonymous table
+  around them), whitespace removal next to table parts inside a run, captions (still ignored),
+  and a `display: contents` child of a table part (its children are not wrapped).
+- **Without it:** such children are in the DOM with no box: not painted, not hit.
+- **Touches:** `blitz-dom/src/layout/table.rs` (`build_table_context`, `collect_table_cells`,
+  `wrap_in_anonymous_cells`, `start_anonymous_row`), `layout/construct.rs` (the table arm passes
+  `anonymous_blocks`; `create_anonymous_block` is `pub(crate)`), `layout/damage.rs`
+  (`refresh_anonymous_block_styles`), `tests/blitz-tests/tests/anonymous_table_cell.rs`, `all.rs`.
+- **Rebase risk:** medium (upstream's table code moves). **Drop when:** upstream makes anonymous
+  table boxes.
+- **Look for:** "anonymous table" in `layout/table.rs` or `construct.rs` (the comment near the
+  table arm that says Blitz does not yet generate them gone).
 
 ## Not patched
 
