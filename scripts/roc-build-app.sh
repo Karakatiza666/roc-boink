@@ -30,13 +30,14 @@ set -u
 roc=$1 opt=$2 src=$3 out=$4 flavor=${5:-}
 extra=()
 app_dir=$(dirname "$src")
-# A template app (an app directory with .boink files) is always built the ops way (W7):
+# A template app (an app directory with .boink files, or with a Build.roc whose plugins
+# make them, PL1) is always built the ops way (W7):
 # no flavor is `ops`, `release` is `release-ops`. Its view is lowered only in the
 # test-only `release-nosets` flavor (the baseline of scripts/boink-ops-diff.sh) and
 # for the render law of the check host. A template app has no static render in a
 # release build, so no `<!--ssr-->` page (scripts/prerender.mjs).
 template=0
-if [ "$app_dir" != examples ] && compgen -G "$app_dir/*.boink" >/dev/null; then
+if [ "$app_dir" != examples ] && { compgen -G "$app_dir/*.boink" >/dev/null || [ -f "$app_dir/Build.roc" ]; }; then
   template=1
   case $flavor in
   "") flavor=ops ;;
