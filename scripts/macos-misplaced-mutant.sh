@@ -44,7 +44,7 @@ python3 -I - "$m/platforms/macos/engine/adapter.zig" <<'PY' || exit 1
 import sys
 p = sys.argv[1]
 s = open(p).read()
-old = "            compile.misplaced = &misplaced;\n"
+old = "            if (timed) compile.misplaced = &misplaced;\n"
 assert s.count(old) == 1, "the mutant does not apply (adapter.zig changed)"
 open(p, "w").write(s.replace(old, ""))
 PY
