@@ -10,6 +10,9 @@
 # |---------|----------------------------------------|-----------------------------------------------|
 # | ok      | none                                   | the wasm; Page.roc.map names Page.up; a second build reuses the runner |
 # | key     | a comment in plugins/upper/Upper.roc   | a second runner (a new key)                   |
+# | cache   | the ok copy again                      | a stored transform under .boink/app/plugins/upper/ |
+# | noplug  | `boink check --no-plugins`             | Page.up fails: claimed, and no plugin runs     |
+# | verify  | `boink check --verify-plugins`         | passes (Upper is deterministic)                |
 # | roc     | `{n + "x"}` in Page.up                 | roc's error at Page.up:15                     |
 # | config  | `prefix: ""`                           | PLUGIN CONFIG at Build.roc:14                 |
 # | diags   | an empty Page.up                       | the plugin's EMPTY FILE at Page.up:1:1        |
@@ -100,6 +103,19 @@ else
 		bad "key: a change of Upper.roc did not build a second runner ($(runners ok))" ok
 	else
 		say "key ok"
+	fi
+	# cache: the transform of Page.up is stored (P13).
+	if [ -z "$(find "$out/ok/.boink/app/plugins/upper" -maxdepth 1 -type f -name '[0-9a-f]*[0-9a-f]' 2> /dev/null)" ]; then
+		bad "cache: no stored transform under .boink/app/plugins/upper" ok
+	else
+		say "cache ok"
+	fi
+	timeout 300 "$boink" check --roc="$roc" --no-plugins "$out/ok/app.roc" > "$out/noplug.log" 2>&1
+	expect noplug $? "Page.up: the plugin \`upper\` claims this file, and --no-plugins runs no plugin"
+	if timeout 300 "$boink" check --roc="$roc" --verify-plugins "$out/ok/app.roc" > "$out/verify.log" 2>&1; then
+		say "verify ok"
+	else
+		bad "verify: boink check --verify-plugins failed" verify
 	fi
 fi
 

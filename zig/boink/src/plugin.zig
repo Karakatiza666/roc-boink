@@ -30,6 +30,9 @@ pub const Entry = struct {
     claims: []const []const u8 = &.{},
     /// Modules with no file (`Routes`); `load` gives their text (a later step).
     virtual: []const []const u8 = &.{},
+    /// What the plugin's code is, for the transform cache (design 6): the runner key of a
+    /// Roc plugin, the `sha256` and the options of an Exe plugin.
+    ident: []const u8 = "",
 };
 
 /// The extensions boink owns itself: no plugin claims them.
