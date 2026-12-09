@@ -2,14 +2,14 @@
 ; web, Blitz and macOS (tests/spec/Hidden.roc). Each row of four lists starts a task that
 ; writes its item at once and again at 1000 ms: +1 (`Lens.filtered` in an `each`), +10 (in an
 ; `each_eq`), +100 (a hand-written lens that writes back by position) and +1000 (by key). The
-; first text is the stored model in model order. Native mounts task nodes and starts none
-; (NT1).
+; first text is the stored model in model order. Native mounts task nodes and starts none:
+; it refuses the spec with one line (NT1, hidden_tasks.native.verdict).
 (test "Hidden items: a task start leaves the stored list in its order"
   (setup
     (app "tests/spec/hidden_tasks.roc")
     (app "tests/spec/hidden_tasks_macos.roc" macos)
     (seed 1)
-    (hosts web blitz macos))
+    (hosts native web blitz macos))
   (steps
     (expect-text (css "text" :nth 0) "a1111 b0 c1111 d0 /0")
     (advance 1000)

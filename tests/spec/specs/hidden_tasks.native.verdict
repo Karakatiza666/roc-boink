@@ -1,0 +1,2 @@
+test "Hidden items: a task start leaves the stored list in its order"
+error 14:5: expect-text does not run on native: the native runner mounts task nodes and starts none ("tick " and 7 more mounted): it runs a task to its end at once, so a task that waits for virtual time cannot give the other hosts' values; give the spec (hosts ...) without native

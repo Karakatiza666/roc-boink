@@ -104,6 +104,7 @@ Native := [].{
 		# The counts before the last action step (`expect-react`'s window; the mount first).
 		var $base = React.zero
 		for p in placed {
+			refusal = if ($out.failed == 0) task_refusal($st, p) else Err(NoTasks)
 			if $out.failed == 0 and Step.is_action(p.step) {
 				$base = react_counts($st)
 			}
@@ -122,6 +123,12 @@ Native := [].{
 						Err(Halt(call)) => verdict($out, p, Err("a handler of ${call.event} takes a Ctx; Native.check runs pure handlers only, Native.run! on the spec platform runs them (docs/BOINK_SPECS.md 16)"))
 					}
 				_ => verdict($out, p, Ok({}))
+			}
+			if $out.failed != 0 {
+				match refusal {
+					Ok(line) => return { ok: Bool.False, lines: [head, line] }
+					Err(NoTasks) => {}
+				}
 			}
 		}
 		report($out, placed.len())
@@ -157,6 +164,7 @@ Native := [].{
 		# The counts before the last action step (`expect-react`'s window; the mount first).
 		var $base = React.zero
 		for p in placed {
+			refusal = if ($out.failed == 0) task_refusal($st, p) else Err(NoTasks)
 			if $out.failed == 0 and Step.is_action(p.step) {
 				$base = react_counts($st)
 			}
@@ -205,6 +213,12 @@ Native := [].{
 			} else {
 				$out = verdict($out, p, Ok({}))
 			}
+			if $out.failed != 0 {
+				match refusal {
+					Ok(line) => return { ok: Bool.False, lines: [head, line] }
+					Err(NoTasks) => {}
+				}
+			}
 		}
 		report($out, placed.len())
 	}
@@ -237,6 +251,24 @@ initial_location = |spec|
 				_ => acc
 			},
 	)
+
+# NT1: a step that fails while a task node (`View.task`, `View.effect`,
+# `<boink:effect>`) was mounted before it refuses the spec with one `error`
+# line, as a static refusal does (`Step.for_runner`); a spec whose steps pass
+# with task nodes mounted (they check nothing a task writes) still runs. The
+# native runner runs a task to its end at once (`run_tasks!`, a sleep answered
+# at once), so it cannot start a task node that waits for virtual time as the
+# web, Blitz, DVUI and macOS task layers do, and the failure would have no reason.
+task_refusal : State(s), Step.Placed -> Try(Str, [NoTasks])
+task_refusal = |st, p|
+	match TestHost.tasks(st.host) {
+		[] => Err(NoTasks)
+		[first, .. as rest] => {
+			more = if (rest.is_empty()) "" else " and ${rest.len().to_str()} more"
+			why = "the native runner mounts task nodes and starts none (\"${first}\"${more} mounted): it runs a task to its end at once, so a task that waits for virtual time cannot give the other hosts' values; give the spec (hosts ...) without native"
+			Ok("error ${Scm.describe({ pos: p.pos, message: "${Step.name(p.step)} does not run on native: ${why}" })}")
+		}
+	}
 
 # The line of step `p` (number: the lines so far): ok, fail with its reason, or skip after a failure.
 verdict : Lines, Step.Placed, Try({}, Str) -> Lines
