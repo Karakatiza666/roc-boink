@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 	pf: platform "../../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.Lens
@@ -24,6 +25,8 @@ Check : [Unchecked, Checking, Valid, Invalid(Str)]
 Field : { name : Str, url : Str, value : Str, check : Check }
 
 Model : { api : Str, fields : List(Field), submit : [Idle, Waiting, Posting, Sent, Error(Str)] }
+
+main = App.{ init!, view }
 
 ## The first argument is the API base URL (tests point it at a local server).
 init! : Str, Ctx(Model) => Model

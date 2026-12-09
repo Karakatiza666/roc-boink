@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -17,6 +18,8 @@ import core.Template
 # (`Html.focus_keyed`, removed in W6) and its engine path (removed in C1,
 # docs/BOINK_CONSOLIDATE.md) are gone.
 Model : { count : U64 }
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { count: 0 }

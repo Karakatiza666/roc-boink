@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, text]
 import core.View
 import core.Ctx
@@ -12,6 +13,8 @@ import pf.Window
 # AX1: the window nodes' names (check.py check_titles). The main window has no title; the
 # second one's title is the model's, and its content never changes, so only the title does.
 Model : { renames : U64, clear : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { renames: 0, clear: Bool.False }

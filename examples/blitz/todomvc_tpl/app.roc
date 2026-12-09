@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -20,6 +21,8 @@ import TodoMvc
 # platform takes `view` and ignores `ops` (docs/gpu/blitz-design.md 12, "Sets and
 # dev mode").
 Model : TodoMvc.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| TodoMvc.init!(flags, ctx)

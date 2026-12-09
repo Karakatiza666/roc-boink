@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/blitz/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, each, on_click, text, text_of]
 import core.View
 import core.Lens
@@ -21,6 +22,8 @@ import core.Ctx
 Row : { i : U64, v : U64 }
 
 Model : { n : U64, rows : List(Row) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0, rows: [] }

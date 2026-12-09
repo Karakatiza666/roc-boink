@@ -1,10 +1,11 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 	pf: platform "../../../../platforms/blitz/main.roc",
 	ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -34,6 +35,8 @@ import pf.WebSocket
 # programs on PATH, the clipboard, a headless chooser), `Io.restrict`, and HTTP `max_bytes`.
 # Arguments: a scratch directory (empty), the HTTP base URL. Each step prints one line.
 Model : { dir : Str, base : Str, changes : List(Str), debounced : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { dir: Args.first_or(args, ".tmp/fsprobe"), base: Args.get(args, 1) ?? "", changes: [], debounced: 0 }

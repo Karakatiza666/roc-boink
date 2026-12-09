@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -14,6 +15,8 @@ import core.Ctx
 # (Blitz patch 0031). A field disabled while it has the focus loses it, with `change` and
 # `blur`, HTML's focus fixup (0032; focus.txt).
 Model : { off : Bool, log : List(Str) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { off: False, log: [] }

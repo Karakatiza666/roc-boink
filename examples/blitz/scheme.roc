@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, show, text, text_of]
 import core.View
 import core.Ctx
@@ -17,6 +18,8 @@ import core.Ctx
 # `#log` lists each turn; `#hide` removes the two subscriptions; `#renew` replaces them
 # with new ones in one update.
 Model : { scheme : [Light, Dark], reduce : Bool, log : List(Str), shown : Bool, gen : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { scheme: Light, reduce: Bool.False, log: [], shown: Bool.True, gen: 0 }

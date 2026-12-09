@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of, on_click, show]
 import core.View
 import core.Ctx
@@ -20,6 +21,8 @@ import html.Anim
 # - `#outer` counts the `transitionend` events that reach it: the events of a leaving
 #   block reach no handler (it is inert), so a leave adds none.
 Model : { a : Bool, b : Bool, g : Bool, ends : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { a: Bool.False, b: Bool.False, g: Bool.False, ends: 0 }

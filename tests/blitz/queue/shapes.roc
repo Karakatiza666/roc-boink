@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -17,6 +18,8 @@ import core.Ctx
 # (patch 0020). Q2: disabled controls get no click (patch 0022), also inside a clickable
 # card and on the control's own text.
 Model : { layer : Bool, centred : Bool, log : List(Str) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { layer: False, centred: False, log: [] }

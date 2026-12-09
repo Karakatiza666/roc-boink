@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -15,6 +16,8 @@ import core.Motion
 # subscription is in a `show` on `moving()`, so it goes when the value settled. Nothing is
 # injected.
 Model : { bar : Motion.Tween }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { bar: Motion.tween({ duration: 1000 }).to(1.0) }

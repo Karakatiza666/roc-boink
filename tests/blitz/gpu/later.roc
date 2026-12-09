@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, show, text]
 import core.View
 import core.Ctx
@@ -16,6 +17,8 @@ import pf.Window
 # opens it; a failure's status must win. `grows`: the first window grows to 400x300 instead
 # (GR1: a resize whose swapchain fails).
 Model : { second : Bool, soon : Bool, quits : Bool, grows : Bool, big : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { second: args.contains("both"), soon: args.contains("soon"), quits: args.contains("quits"), grows: args.contains("grows"), big: Bool.False }

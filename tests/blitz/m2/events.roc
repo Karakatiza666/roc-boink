@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -17,6 +18,8 @@ import pf.Desktop
 # an `every` timer that unsubscribes itself after three ticks, a window `resize`, and a
 # `<link>`ed stylesheet served from the embedded assets.
 Model : { log : List(Str), name : Str, ticks : U64, scrolled : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {

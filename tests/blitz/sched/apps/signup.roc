@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../../platforms/blitz/main.roc",
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import pf.Args
 import core.View
@@ -15,6 +16,8 @@ import core.Io
 # type=range (the value as text), select -> select with options, checkbox with a text ->
 # label with the input and the text, styles dropped.
 Model : { api : Str, name : Str, email : Str, age : F64, country : Str, agree : Bool, status : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { api: Args.first_or(args, "https://api.example.com"), name: "", email: "", age: 30, country: "ua", agree: False, status: "" }

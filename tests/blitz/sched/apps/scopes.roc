@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 	pf: platform "../../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, el, text, text_of]
 import core.View
 import core.Ctx
@@ -25,6 +26,8 @@ import pf.Task
 Job : { name : Str, status : Str }
 
 Model : { log : List(Str), depth : U64, jobs : List(Job) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { log: [], depth: 100_000_000, jobs: [] }

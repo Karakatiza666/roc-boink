@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, el, text, text_of]
 import core.View
 import core.Lens
@@ -15,6 +16,8 @@ import core.Ctx
 Item : { id : Str, name : Str, done : Bool }
 
 Model : { items : List(Item), draft : Str, mode : Str, next : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { items: [item(0, "milk"), item(1, "eggs")], draft: "", mode: "list", next: 2 }

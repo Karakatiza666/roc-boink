@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 	pf: platform "../../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -16,6 +17,8 @@ import html.Html exposing [el, text_of]
 # stdio: each line of standard input goes into the model and back to
 # standard output upper-cased, while the window stays live.
 Model : { lines : List(Str), eof : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { lines: [], eof: False }

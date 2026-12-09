@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text_of]
 import core.View
 import core.Ctx
@@ -39,6 +40,8 @@ Model : {
 	lw : Str,
 	open : Bool,
 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { no: "", ta: "", up: "", strip: "", late: "", mute: "", free: "", wrap: "", gone: "", shown: True, a: "", pair: "", locked: False, b1: False, b2: False, b3: False, b4: False, b6: False, pick: "r1", other: "s1", rows: 0, fix: "abc", slow: "", num: 0, count: 0, lw: "", open: False }

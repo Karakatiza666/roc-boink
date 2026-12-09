@@ -1,9 +1,10 @@
-app [Model, init!, view, keep] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text_of]
 import core.View
 import core.Ctx
@@ -14,6 +15,8 @@ import core.Ctx
 # itself in `boots` from a task; the button counts clicks. After a kept reload `boots` is
 # the saved count plus one and `count` is the saved one.
 Model : { count : U64, boots : U64 }
+
+main = App.{ init!, view, keep }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, ctx| {

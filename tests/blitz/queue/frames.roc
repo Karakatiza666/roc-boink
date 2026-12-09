@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of, on_click]
 import core.View
 import core.Ctx
@@ -14,6 +15,8 @@ import core.Ctx
 # frame), its 3rd mounts `c` (which waits for the next frame), its 4th unmounts `a` itself.
 # `c` unmounts itself at its first fire.
 Model : { a : Bool, b : Bool, c : Bool, n : U64, log : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { a: Bool.False, b: Bool.False, c: Bool.False, n: 0, log: "" }

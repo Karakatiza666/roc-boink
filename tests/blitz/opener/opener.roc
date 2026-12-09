@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import core.Ctx
 import core.Io
 import core.View
@@ -16,6 +17,8 @@ import pf.Process
 # is one call, whose answer goes to the log. With the argument `exit` the app opens one and
 # exits (R17) while it waits for the answer.
 Model : { page : Str, log : List(Str) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| {

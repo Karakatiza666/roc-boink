@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.Ctx
 import core.View
@@ -12,6 +13,8 @@ import core.View
 # line in the host's log at its first call, whatever calls it (`init!`, two handlers, two
 # ports).
 Model : { n : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, ctx| {

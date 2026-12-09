@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, el, text, text_of]
 import core.View
 import core.Ctx
@@ -19,6 +20,8 @@ import core.Lens
 # The stylesheet is a `<style>` element with child combinators (`>`): its text is raw text,
 # written by the engine with no escapes (the M3 raw-text fix).
 Model : { tab : Str, menu : Bool, picked : Str, dialog : Bool, dark : Bool, rows : List(Str), scrolled : U64, resized : U64, saves : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {

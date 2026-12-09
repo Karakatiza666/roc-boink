@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../../platforms/blitz/main.roc",
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 }
 
+import core.App
 import core.Ctx
 import core.Io
 import html.Html exposing [attr, el, on_click, text, text_of]
@@ -15,6 +16,8 @@ import html.Html exposing [attr, el, on_click, text, text_of]
 # while its task runs. The await in the second `show` is hidden while its task runs, and
 # that task ends `Ok` though its wait answered `Canceled` (TC3). HTTP is the script's routes.
 Model : { key : Str, shown : Bool, late : Bool, count : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { key: "a", shown: Bool.False, late: Bool.False, count: 0 }

@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -16,6 +17,8 @@ import TodoMvc
 # holes that changed. The debug check (--boink-check) must report a broken read set.
 # scripts/blitz.sh builds it next to a copy of examples/blitz/todomvc_tpl/TodoMvc.boink.
 Model : TodoMvc.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| TodoMvc.init!(flags, ctx)

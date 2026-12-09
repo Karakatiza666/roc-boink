@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text]
 import core.Attr
 import core.View
@@ -23,6 +24,8 @@ import "../../../examples/blitz/tw.css" as tw : Str
 # inputs' own background transparent: the accent is the opaque pink of red over white
 # (the blue does not show through), so the tick and the gap are black.
 Model : {}
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {}

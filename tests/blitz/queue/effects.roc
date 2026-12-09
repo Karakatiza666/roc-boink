@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text]
 import core.View
 import core.Ctx
@@ -13,6 +14,8 @@ import core.Ctx
 # 0028), and `overflow: clip` on one axis clips that axis only (0030); effects.txt, a
 # pixel golden.
 Model : {}
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {}

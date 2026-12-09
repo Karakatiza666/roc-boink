@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -22,6 +23,8 @@ import core.Ctx
 # - a z-indexed box in a static box that clips: clipped by it;
 # - an absolute box in a positioned box that clips (its containing block): clipped by it.
 Model : { layer : Bool, log : List(Str) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { layer: False, log: [] }

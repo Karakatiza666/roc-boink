@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -15,6 +16,8 @@ import core.Ctx
 # DF1: the select is a combo box; Space opens its list (a list box of list items, the chosen one
 # selected), Down moves the selection, Return chooses it, and the model follows.
 Model : { name : Str, size : Str, volume : Str, fruit : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { name: "", size: "none", volume: "4", fruit: "cherry" }

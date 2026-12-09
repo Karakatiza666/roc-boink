@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text]
 import core.View
 import core.Lens
@@ -18,6 +19,8 @@ import core.Ctx
 Shape : { k : Str, d : Str }
 
 Model : { paths : List(Shape), next : U64, mode : Str, fo : Bool, inner : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {

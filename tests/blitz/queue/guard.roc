@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, show]
 import core.View
 import core.Ctx
@@ -16,6 +17,8 @@ import html.Anim
 # paused animation, which never ends and draws no frames, so only the guard ends the leave.
 # After the task no timer runs. Nothing is injected.
 Model : { b : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { b: Bool.True }

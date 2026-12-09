@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, remove_if, text, text_of]
 import core.View
 import core.Ctx
@@ -13,6 +14,8 @@ import core.Ctx
 # reports it once with the check on (tests/blitz/m0/misplaced.txt). The button's own click
 # handler still works: the action does nothing, and nothing else changes.
 Model : { n : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { n: 0 }

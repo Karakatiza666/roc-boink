@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of, on_click, show]
 import core.View
 import core.Ctx
@@ -19,6 +20,8 @@ import html.Anim
 # - The part has a task node (`Html.task`): it counts its starts in `starts`, then waits.
 #   A task node is a subscription: it stops at the leave and starts again at the revival.
 Model : { open : Bool, done : U64, starts : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { open: Bool.False, done: 0, starts: 0 }

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 	pf: platform "../../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -17,6 +18,8 @@ import pf.Args
 # and the local keys. A second start (`read`) finds the key in `<data dir>/boink-storage.json`
 # and no session key.
 Model : { mode : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { mode: Args.first_or(args, "read") }

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, on_click]
 import core.View
 import core.Lens
@@ -20,6 +21,8 @@ import pf.Window
 Item : { id : Str }
 
 Model : { side : Bool, ms : List(Item), ws : List(Item) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { side: Bool.False, ms: [{ id: "m1" }, { id: "m2" }], ws: [{ id: "w1" }, { id: "w2" }, { id: "w3" }] }

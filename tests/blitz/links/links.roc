@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, attr_of, el, on_click, show, text, text_of]
 import core.Ctx
 import core.Io
@@ -15,6 +16,8 @@ import pf.Desktop
 # enter.scm presses Enter on them (LK1);
 # check.py clicks some in a real window with a fake `xdg-open` (scripts/blitz.sh window).
 Model : { clicks : U64, dyn : Str, guard : Bool, said : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { clicks: 0, dyn: "/start", guard: False, said: "nothing" }

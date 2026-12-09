@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, text, text_of]
 import core.View
 import core.Ctx
@@ -11,6 +12,8 @@ import core.Ctx
 # The smallest desktop app, written against `packages/html` (the web's frontend):
 # one hole, two handlers. Milestone M0 runs it headless (`scripts/blitz.sh test`).
 Model : { count : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }

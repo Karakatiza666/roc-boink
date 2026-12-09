@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text]
 import core.Io
 import core.View
@@ -16,6 +17,8 @@ import pf.Desktop
 # `asset:NAME`). Image bytes the app gets at run time (its own HTTP call, a file) are shown
 # the same way: a task adds them as an asset, then points the `src` at it.
 Model : { src : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { src: "" }

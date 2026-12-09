@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 	pf: platform "../../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -17,6 +18,8 @@ import pf.Task
 # Tool mode: the same sliding window (Rust's `buffered(8)`),
 # with a flat `await!` and an `exit!` when the input is done.
 Model : { read : U64, done : U64, failed : U64, last : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { read: 0, done: 0, failed: 0, last: "" }

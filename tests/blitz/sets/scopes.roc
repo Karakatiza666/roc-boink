@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -28,6 +29,8 @@ import core.Attr
 Item : { id : Str, title : Str, done : Bool }
 
 Model : { draft : Str, items : List(Item), next_id : U64, count : U64, status : Str, loads : U64, busy : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { draft: "", items: [], next_id: 0, count: 0, status: "idle", loads: 0, busy: False }

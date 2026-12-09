@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 	pf: platform "../../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -14,6 +15,8 @@ import pf.Desktop
 # with no window (`--boink-run`) and fake `xdg-open` and `notify-send` on PATH that write down
 # their arguments: each text is one argument, never an option and never read by a shell.
 Model : {}
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {}

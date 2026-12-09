@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/blitz/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import BigList
@@ -14,6 +15,8 @@ import "tw.css" as tw : Str
 # gives the row count, and `plain` mounts every row (no culling: the measurement's baseline). Tests: tests/blitz/m5/biglist*.scm.
 # Run it: `scripts/blitz.sh run examples/biglist/blitz.roc`.
 Model : BigList.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| {

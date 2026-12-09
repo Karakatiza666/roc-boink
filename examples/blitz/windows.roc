@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -28,6 +29,8 @@ Model : {
 	raised : Str,
 	wide : Bool,
 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { prefs: args.contains("prefs"), bare: args.contains("bare"), main_open: Bool.True, name: "", main_saves: 0, child_saves: 0, prefs_closes: 0, closes: 0, raised: "", wide: Bool.False }

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../../platforms/blitz/main.roc",
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, el, text, text_of]
 import core.View
 import core.Ctx
@@ -17,6 +18,8 @@ import core.Lens
 Item : { id : Str, title : Str, rank : U64, done : Bool }
 
 Model : { items : List(Item), filter : Str, query : Str, sync : Bool, ticks : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {

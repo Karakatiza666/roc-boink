@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text_of]
 import core.View
 import core.Ctx
@@ -22,6 +23,8 @@ Model : {
 	ta : Str,
 	inputs : U64,
 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { text: "", search: "", password: "", email: "", tel: "", url: "", number: "", ta: "", inputs: 0 }

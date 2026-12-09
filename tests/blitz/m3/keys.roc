@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -15,6 +16,8 @@ import core.Attr
 # suite's search (tests/dvui/sched/search.scm: typing restarts a debounced task, in real
 # time here) in `packages/html`.
 Model : { saves : U64, f2 : U64, log : List(Str), query : Str, results : Str, runs : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { saves: 0, f2: 0, log: [], query: "", results: "", runs: 0 }

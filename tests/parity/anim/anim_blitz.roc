@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of, class_of, on_click, show]
 import core.View
 import core.Ctx
@@ -39,6 +40,8 @@ import "anim_tw.css" as tw : Str
 # anim_tw.css is Tailwind v4.3.5's output for this app (scripts/tailwind.sh -i
 # tests/parity/anim/anim_tw_in.css -o tests/parity/anim/anim_tw.css).
 Model : { on : Bool, shown : Bool, mix : Bool, log : List(Str), all : List(Str) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { on: Bool.False, shown: Bool.False, mix: Bool.False, log: [], all: [] }

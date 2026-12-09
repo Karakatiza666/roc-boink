@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../../platforms/blitz/main.roc",
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 }
 
+import core.App
 import core.Ctx
 import core.Io
 import core.Lens
@@ -16,6 +17,8 @@ import html.Html exposing [attr, el, on_click, on_click_with, scope, text, text_
 # examples/writers.roc. Each `next` lets the task make one write, and each write wakes only
 # the holes of its writer's paths.
 Model : { hits : Str, busy : Str, error : Str, other : Str, step : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { hits: "", busy: "", error: "", other: "", step: 0 }

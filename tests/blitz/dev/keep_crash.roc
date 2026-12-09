@@ -1,9 +1,10 @@
-app [Model, init!, view, keep] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -16,6 +17,8 @@ import core.Ctx
 # the model saved with it; "overflow" overflows the load's stack (a guard hit on the
 # fiber).
 Model : { count : U64, boom : Str }
+
+main = App.{ init!, view, keep }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0, boom: "" }

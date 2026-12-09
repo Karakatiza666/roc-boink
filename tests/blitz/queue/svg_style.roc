@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text]
 import core.Attr
 import core.View
@@ -14,6 +15,8 @@ import core.Ctx
 # for Stylo. In `bad`, each square is 20x20 (400 px of ink); with the stroke that its value
 # would set it is 30x30. In `good`, the pixel golden holds what styles draw.
 Model : { on : Bool, hidden : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { on: True, hidden: False }

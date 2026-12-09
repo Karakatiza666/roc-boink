@@ -1,10 +1,11 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	ui: "../../packages/ui/main.roc",
 	pf: platform "../../platforms/blitz/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import Widgets
@@ -13,6 +14,8 @@ import Widgets
 # with the web app (app.roc). The argument gives the table's row count (default 1,000).
 # Tests: tests/blitz/m5/ui-*.scm. Run it: `scripts/blitz.sh run examples/widgets/blitz.roc`.
 Model : Widgets.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| Widgets.init(U64.from_str(args.trim()) ?? 1000)

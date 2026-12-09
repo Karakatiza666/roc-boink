@@ -1,9 +1,10 @@
-app [Model, init!, keep, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/blitz/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, el, text, text_of]
 import core.View
 import core.Ctx
@@ -38,6 +39,8 @@ import "tw.css" as tw : Str
 Todo : { id : Str, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool, system_dark : Bool }
+
+main = App.{ init!, view, keep }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| {
