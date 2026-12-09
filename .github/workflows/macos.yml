@@ -893,7 +893,8 @@ jobs:
   # references) and roc's own libSystem.tbd? The test host, the stubs from the runner's SDK (read only),
   # then counter_tpl and swap_tpl built on scratch copies of the platform with no Apple tool in the
   # environment and their specs run, in three variants (flat and reexport stubs in the inputs, a
-  # scratch macos-sysroot). The summary has the criteria; the stubs are in the artifact as .tbd.txt.
+  # scratch macos-sysroot). The summary has the criteria. The artifact has the per-stub summaries and
+  # the logs, never the stubs (publishing them needs the user's word).
   stubprobe:
     needs: select
     if: needs.select.outputs.stubprobe == 'true'
@@ -924,7 +925,7 @@ jobs:
           name: log-stubprobe
           path: |
             *.log
-            .tmp/stubprobe/artifact/*.txt
+            .tmp/stubprobe/artifact/*-stubs.txt
             .tmp/stubprobe/artifact/*.log
             .tmp/stubprobe/artifact/*.md
             .tmp/macos/*.verdict

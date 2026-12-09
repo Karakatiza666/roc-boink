@@ -24,7 +24,7 @@
 #                                                          targets/macos-sysroot (with a generated
 #                                                          libSystem.tbd), the rest in the inputs
 #                                                  Everything goes to .tmp/stubprobe/ (summary.md,
-#                                                  *.log, the stubs as *.tbd.txt for the artifact)
+#                                                  *.log, the per-stub summaries; never the stubs)
 set -uo pipefail
 export LC_ALL=C
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -233,11 +233,11 @@ ci() {
 		variant sysroot
 	fi
 
-	# The artifact: the stubs as text (the upload check allows no .tbd), and the logs.
+	# The artifact: the per-stub summaries (install name, bytes, counts by kind, documents, sha256)
+	# and the logs. Never the stubs themselves: publishing them needs the user's word, and no log
+	# prints their symbol lists (only counts, and the names a failed link reports).
 	for v in flat reexport sysroot; do
-		for f in "$W/gen-$v"/*.tbd "$W/gen-$v"/stubs.txt; do
-			[ -f "$f" ] && cp "$f" "$W/artifact/$v-$(basename "$f").txt"
-		done
+		[ -f "$W/gen-$v/stubs.txt" ] && cp "$W/gen-$v/stubs.txt" "$W/artifact/$v-stubs.txt"
 	done
 	cp "$W"/*.log "$W/summary.md" "$W/artifact/" 2> /dev/null
 	say ""
