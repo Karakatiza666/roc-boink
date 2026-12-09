@@ -120,6 +120,62 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
     };
 }
 
+/// NV1b: on a schema with `refused_attrs` (Blitz), each plain attribute of the listed element
+/// with a literal value that the host cannot show is the error REFUSED ATTRIBUTE, at its name:
+/// a flag or text for an entry with no `over`; a whole number over `over` for the others (a
+/// `size` of `2`). A hole or mixed value is the runtime's. All are reported, then the compile
+/// stops.
+fn checkRefusedAttrs(sc: *const Schema, src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
+    if (sc.refused_attrs.len == 0) return;
+    const before = diag.errors;
+    try refusedAttrsIn(sc, src, nodes, diag);
+    if (diag.errors > before) return error.Reported;
+}
+
+fn refusedAttrsIn(sc: *const Schema, src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
+    for (nodes) |n| switch (n) {
+        .element => |el| {
+            const tag = el.tag.text(src);
+            for (sc.refused_attrs) |r| if (std.mem.eql(u8, r.tag, tag)) for (el.attrs) |at| {
+                if (kindOf(sc, at) != .plain or !std.mem.eql(u8, at.name.text(src), r.attr)) continue;
+                if (r.over) |over| {
+                    const text = switch (at.value) {
+                        .text => |t| t.text(src),
+                        else => continue,
+                    };
+                    const num = std.fmt.parseInt(u32, std.mem.trim(u8, text, " \t\r\n"), 10) catch continue;
+                    if (num <= over) continue;
+                } else switch (at.value) {
+                    .none, .text => {},
+                    .expr, .mixed => continue,
+                }
+                switch (diag.report(at.name.start, "REFUSED ATTRIBUTE", "`<{s} {s}>`: {s}", .{ tag, r.attr, r.doc })) {
+                    error.Reported => {},
+                    else => |e| return e,
+                }
+            };
+            try refusedAttrsIn(sc, src, el.kids, diag);
+        },
+        .if_ => |x| {
+            for (x.arms) |arm| try refusedAttrsIn(sc, src, arm.body, diag);
+            if (x.else_) |e| try refusedAttrsIn(sc, src, e, diag);
+        },
+        .each => |x| {
+            try refusedAttrsIn(sc, src, x.body, diag);
+            if (x.else_) |e| try refusedAttrsIn(sc, src, e, diag);
+        },
+        .key => |x| try refusedAttrsIn(sc, src, x.body, diag),
+        .match_ => |x| for (x.cases) |cs| try refusedAttrsIn(sc, src, cs.body, diag),
+        .snippet => |x| try refusedAttrsIn(sc, src, x.body, diag),
+        .await_ => |x| {
+            try refusedAttrsIn(sc, src, x.pending, diag);
+            if (x.then_) |pt| try refusedAttrsIn(sc, src, pt.body, diag);
+            if (x.catch_) |pt| try refusedAttrsIn(sc, src, pt.body, diag);
+        },
+        .text, .expr, .const_, .render => {},
+    };
+}
+
 /// JU1: on a schema with `script_urls = .refuse` (html), each plain attribute of an element
 /// whose literal value the web hosts drop (hostlib/urls.zig `refuses`, after boink's entity
 /// decoding) is the error SCRIPT URL, at its name. A mixed value counts when its static
@@ -4103,7 +4159,10 @@ pub const Gen = struct {
         const sub = sc.sub(tag["boink:".len..]) orelse {
             var names: std.ArrayList([]const u8) = .empty;
             for (sc.subs) |*x| try names.append(g.a, x.word());
-            return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are {s}.", .{ tag, try schemam.listText(g.a, names.items, "<boink:", ">") });
+            const list = try schemam.listText(g.a, names.items, "<boink:", ">");
+            if (sc.refusedSub(tag["boink:".len..])) |why|
+                return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: {s} The subscriptions are {s}.", .{ tag, why, list });
+            return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are {s}.", .{ tag, list });
         };
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
@@ -10291,6 +10350,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);
     try checkConstPlace(src, file.nodes, diag);
     try checkScriptUrls(opts.schema, a, src, file.nodes, diag);
+    try checkRefusedAttrs(opts.schema, src, file.nodes, diag);
     var g: Gen = .{ .a = a, .src = src, .opts = opts, .diag = diag };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
@@ -10817,6 +10877,34 @@ test "SCRIPT URL (JU1): every literal is reported, a mixed value by its static s
     const lit = try std.mem.concat(a, u8, &.{ head, "<main><a href=\"javascript:go()\">a</a></main>" });
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = lit };
     _ = try compile(a, lit, .{ .file = "M.boink", .module = "M", .schema = &sc }, &d3);
+}
+
+test "Blitz target (NV1b): port, url, a literal select multiple and size over 1 are refused; the web is not" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { u : Str, b : Bool }\n</script>\n";
+    const bad = [_]struct { body: []const u8, title: []const u8, text: []const u8 }{
+        .{ .body = "<main><boink:port name=\"p\" on={|e| u = e} /></main>", .title = "SUBSCRIPTION", .text = "`<boink:port>`: Blitz has no ports" },
+        .{ .body = "<main><boink:url on={|e| u = e} /></main>", .title = "SUBSCRIPTION", .text = "`<boink:url>`: Blitz has no URL bar" },
+        .{ .body = "<main><select multiple><option>a</option></select></main>", .title = "REFUSED ATTRIBUTE", .text = "`<select multiple>`: Blitz draws" },
+        .{ .body = "<main><select size=\"3\"></select></main>", .title = "REFUSED ATTRIBUTE", .text = "`<select size>`: Blitz draws" },
+        .{ .body = "<main>{#if b}<select multiple=\"multiple\"></select>{/if}</main>", .title = "REFUSED ATTRIBUTE", .text = "`<select multiple>`" },
+    };
+    for (bad) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.blitz }, &d));
+        try std.testing.expectEqualStrings(c.title, d.items.items[0].title);
+        try std.testing.expect(std.mem.startsWith(u8, d.items.items[0].body, c.text));
+        // The web takes the same template.
+        var dw: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        _ = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &dw);
+    }
+    // A hole, `size` of 1, a `size` that is not a number, and another element: no error.
+    const ok = try std.mem.concat(a, u8, &.{ head, "<main><select multiple={b} size=\"1\"></select><select size=\"x\"></select><input size=\"20\" multiple /><boink:every ms=\"10\" on={|_| b = !b} /></main>" });
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
+    _ = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &schemam.blitz }, &d2);
 }
 
 test "directives from the schema (D2): an unknown prefix is an error at its place" {

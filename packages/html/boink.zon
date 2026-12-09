@@ -4,8 +4,10 @@
     .name = "html",
     // Target selection (docs/BOINK_SCHEMA.md 17.1): an app whose platform file is in one of
     // these directories, or whose platform URL names one of these releases, gets this
-    // schema. HTML is also the target when no schema claims the platform.
-    .platforms = .{ "platforms/web", "platforms/blitz" },
+    // schema. HTML is also the target when no schema claims the platform. Blitz is its own
+    // target (zig/boink/src/schema.zig `blitz`, NV1b): this schema less the kinds and attributes
+    // that its host cannot do.
+    .platforms = .{"platforms/web"},
     .releases = .{ "boink-signals", "boink-signals-check" },
     .include = .{"core"},
     // The animation engine (docs/ANIMATION_ENGINES.md 2.3, 9): the module of `transition:`,

@@ -1,0 +1,14 @@
+── ● REFUSED ATTRIBUTE ── Select.boink:7:28
+
+7 | 	<select bind:value={pick} multiple>
+    	                          ^
+
+`<select multiple>`: Blitz draws a `<select>` as a drop-down list of one choice, so `multiple` does nothing there. Use checkboxes for a choice of many (docs/RECIPES.md, "Desktop on Blitz").
+
+── ● REFUSED ATTRIBUTE ── Select.boink:10:10
+
+10 | 	<select size="4"><option>B</option></select>
+     	        ^
+
+`<select size>`: Blitz draws a `<select>` as a drop-down list of one choice, so a `size` over 1 does nothing there. Remove `size`, or use radio buttons (docs/RECIPES.md, "Desktop on Blitz").
+

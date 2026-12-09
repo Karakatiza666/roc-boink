@@ -1,0 +1,7 @@
+── ● SUBSCRIPTION ── Bad.boink:8:2
+
+8 | 	<boink:port name="ping" on={|msg| last = msg} />
+    	^
+
+`<boink:port>`: Blitz has no ports: a desktop app has no page to send them. Keep the state in the model, and call the OS through `pf.Desktop`, `pf.File` and `pf.Process` (docs/RECIPES.md, "Desktop on Blitz"). The subscriptions are `<boink:every>`, `<boink:window>`, `<boink:effect>`, `<boink:media>` and `<boink:frame>`.
+

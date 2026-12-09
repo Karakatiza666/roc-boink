@@ -217,6 +217,15 @@ pub const Sub = struct {
     }
 };
 
+/// NV1b: a `<boink:...>` kind that the target has no host for. The tag is an error with
+/// `doc` as its reason (no `Sub` entry: the kind is not in `subs`).
+pub const RefusedSub = struct { kind: []const u8, doc: []const u8 };
+
+/// NV1b: a literal attribute that the target's host cannot show. `over` null: the attribute
+/// as a flag or with any literal value (`multiple`); else a literal whole number over `over`
+/// (`size` over 1). A hole value is the runtime's, not checked. `doc` is the reason.
+pub const RefusedAttr = struct { tag: []const u8, attr: []const u8, over: ?u32 = null, doc: []const u8 };
+
 /// KE1: the typed event of an element handler (docs/BOINK_SCHEMA.md 25): the parameter of
 /// `on<event>` for each of `events` is `value_type`, decoded from the event text `{ev}` by
 /// `value`. The `fields` are for the checks and the language server.
@@ -535,10 +544,22 @@ pub const Schema = struct {
     /// JU1: `refuse`: a literal attribute value that the web hosts drop (hostlib/urls.zig
     /// `refuses`: a `javascript:` URL) is the error SCRIPT URL. The frontend's own.
     script_urls: enum { keep, refuse } = .keep,
+    /// NV1b: the `<boink:...>` kinds that the target refuses with a reason, in place of the
+    /// list of its subscriptions alone. The frontend's own.
+    refused_subs: []const RefusedSub = &.{},
+    /// NV1b: the literal attributes that the target refuses: the error REFUSED ATTRIBUTE at
+    /// the attribute's name. The frontend's own.
+    refused_attrs: []const RefusedAttr = &.{},
     /// MW1: the content model of the HTML parser; null: no content warnings. The frontend's own.
     content: ?Content = null,
     /// KT5: the WAI-ARIA tables; null: no ARIA warnings. The frontend's own.
     aria: ?Aria = null,
+
+    /// The reason that the target refuses `<boink:<w>>`; null: it is not a refused kind.
+    pub fn refusedSub(s: *const Schema, w: []const u8) ?[]const u8 {
+        for (s.refused_subs) |x| if (eql(x.kind, w)) return x.doc;
+        return null;
+    }
 
     /// The reason of the MODIFIER error for the handler modifier `word`.
     pub fn handlerModDoc(s: *const Schema, word: []const u8) []const u8 {
@@ -729,12 +750,43 @@ const files = [_]struct { name: []const u8, s: Schema }{
 
 /// The core schema, alone (every frontend includes it).
 pub const core: Schema = resolve(core_file);
-/// The HTML schema with core: the web and the Blitz host.
+/// The HTML schema with core: the web.
 pub const html: Schema = resolve(html_file);
 /// The DVUI schema with core (`packages/dvui/boink.zon`): a closed vocabulary.
 pub const dvui: Schema = resolve(dvui_file);
 /// The macOS schema with core (`packages/macos/boink.zon`): a closed vocabulary, the op list.
 pub const macos: Schema = resolve(macos_file);
+
+/// The Blitz target (NV1b): the html schema less what the Blitz host cannot do. A desktop
+/// app has no URL and no ports (`<boink:url>`, `<boink:port>`), and a `<select>` with
+/// `multiple` or a `size` over 1 is drawn as a drop-down list of one choice. The web keeps
+/// them: this is a copy of `html` that names `platforms/blitz`, so a change of `html` is a
+/// change of Blitz too.
+pub const blitz: Schema = blk: {
+    var s = html;
+    s.name = "blitz";
+    s.platforms = &.{"platforms/blitz"};
+    s.releases = &.{};
+    const gone = [_][]const u8{ "port", "url" };
+    var kept: [html.subs.len]Sub = undefined;
+    var n: usize = 0;
+    for (html.subs) |x| {
+        if (has(&gone, x.word())) continue;
+        kept[n] = x;
+        n += 1;
+    }
+    const subs = kept[0..n].*;
+    s.subs = &subs;
+    s.refused_subs = &.{
+        .{ .kind = "port", .doc = "Blitz has no ports: a desktop app has no page to send them. Keep the state in the model, and call the OS through `pf.Desktop`, `pf.File` and `pf.Process` (docs/RECIPES.md, \"Desktop on Blitz\")." },
+        .{ .kind = "url", .doc = "Blitz has no URL bar and no address: a desktop app has no URL to follow. Keep the place in the model (docs/RECIPES.md, \"Desktop on Blitz\")." },
+    };
+    s.refused_attrs = &.{
+        .{ .tag = "select", .attr = "multiple", .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so `multiple` does nothing there. Use checkboxes for a choice of many (docs/RECIPES.md, \"Desktop on Blitz\")." },
+        .{ .tag = "select", .attr = "size", .over = 1, .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so a `size` over 1 does nothing there. Remove `size`, or use radio buttons (docs/RECIPES.md, \"Desktop on Blitz\")." },
+    };
+    break :blk s;
+};
 
 /// `s` with its includes: the lists of the included schemas first, then its own; the
 /// subscriptions sorted by `order`. Duplicate names are a compile error.
@@ -913,7 +965,7 @@ pub fn isTagChar(c: u8) bool {
 // ---- target selection (decision D6 of docs/TEMPLATE_TARGETS.md; docs/BOINK_SCHEMA.md 17.1) ----
 
 /// The targets. An app whose platform no target claims gets the first, HTML.
-pub const targets = [_]*const Schema{ &html, &dvui, &macos };
+pub const targets = [_]*const Schema{ &html, &dvui, &macos, &blitz };
 
 /// The target named `name` (`--target=dvui`).
 pub fn named(name: []const u8) ?*const Schema {
@@ -921,7 +973,7 @@ pub fn named(name: []const u8) ?*const Schema {
     return null;
 }
 
-/// The names of the targets, for a message: `` `html`, `dvui` and `macos` ``.
+/// The names of the targets, for a message: `` `html`, `dvui`, `macos` and `blitz` ``.
 pub fn targetNames(a: std.mem.Allocator) ![]const u8 {
     var names: [targets.len][]const u8 = undefined;
     for (targets, &names) |t, *n| n.* = t.name;
@@ -1200,7 +1252,7 @@ test "schema: target selection from the platform line (D6)" {
     try std.testing.expectEqualStrings("dvui", forPlatform("platforms/dvui/main.roc").name);
     try std.testing.expectEqualStrings("dvui", forPlatform("/abs/x/platforms/dvui/ops.roc").name);
     try std.testing.expectEqualStrings("html", forPlatform("../platforms/web/release.roc").name);
-    try std.testing.expectEqualStrings("html", forPlatform("../../platforms/blitz/main.roc").name);
+    try std.testing.expectEqualStrings("blitz", forPlatform("../../platforms/blitz/main.roc").name);
     // No match: HTML (a test platform, a file in another directory, no header).
     try std.testing.expectEqualStrings("html", forPlatform("./pf/main.roc").name);
     try std.testing.expectEqualStrings("html", forPlatform("../xplatforms/dvui/main.roc").name);
@@ -1213,6 +1265,10 @@ test "schema: target selection from the platform line (D6)" {
     // `--target=<name>`.
     try std.testing.expect(named("dvui") == &dvui and named("html") == &html);
     try std.testing.expect(named("core") == null and named("x64glibc") == null);
+    // NV1b: Blitz is html less `port` and `url`; the web keeps them.
+    try std.testing.expect(named("blitz") == &blitz and blitz.sub("port") == null and blitz.sub("url") == null and blitz.sub("every") != null);
+    try std.testing.expect(html.sub("port") != null and html.sub("url") != null and html.refused_attrs.len == 0);
+    try std.testing.expectEqual(html.subs.len - 2, blitz.subs.len);
     try std.testing.expect(targets[0] == &html);
 }
 

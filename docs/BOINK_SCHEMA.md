@@ -771,7 +771,8 @@ Step T6 of docs/TEMPLATE_TARGETS.md: target selection (decision D6) and the DVUI
 | Platform string | Target |
 |---|---|
 | `../../../platforms/dvui/main.roc` | dvui |
-| `../platforms/web/release.roc`, `../../platforms/blitz/main.roc` | html |
+| `../platforms/web/release.roc` | html |
+| `../../platforms/blitz/main.roc` | blitz (NV1b) |
 | `./pf/main.roc`, `https://.../<hash>.tar.zst`, no `app.roc` | html (no match) |
 | `https://.../boink-signals.tar.zst` | html (release name) |
 
@@ -791,7 +792,7 @@ The schema API for the language server (T9): `schema.forFile(a, io, path)` for a
 
 `include` merges `elements` and `attributes` (the included first). `builder`, `closed`, `platforms` and `releases` are the schema's own. Compile errors (`resolve`): two elements with one name; a tag name with a character that is not a tag character; a `rows` rule with an empty name; in a closed schema, no `elements`, or a live value, flag, `bind:` entry or void or raw element that is not in its vocabulary, or a `bind:` event that is not in `events`.
 
-The HTML schema gets `platforms = .{ "platforms/web", "platforms/blitz" }`, `releases = .{ "boink-signals", "boink-signals-check" }` and `builder = .{ .call = "View.el", .rows = .{ .parent = "table", .row = "tr", .group = "tbody" } }`. It stays open.
+The HTML schema gets `platforms = .{"platforms/web"}`, `releases = .{ "boink-signals", "boink-signals-check" }` and `builder = .{ .call = "View.el", .rows = .{ .parent = "table", .row = "tr", .group = "tbody" } }`. It stays open.
 
 ### 17.3 Code changes
 
@@ -986,7 +987,7 @@ Step E5 of docs/ANIMATION_ENGINES.md (sections 5, 6 and 14 there). Section 12 is
 | Field or entry | `core` (`packages/core/boink.zon`) | `html` (`packages/html/boink.zon`) | `dvui` (`packages/dvui/boink.zon`) | Section |
 |---|---|---|---|---|
 | `include` | - | `core` | `core` | 4 |
-| `platforms`, `releases` | - | `platforms/web`, `platforms/blitz`; `boink-signals`, `boink-signals-check` | `platforms/dvui`; none | 17.1 |
+| `platforms`, `releases` | - | `platforms/web`; `boink-signals`, `boink-signals-check` | `platforms/dvui`; none | 17.1 |
 | `builder` | - | `View.el`, rows `table`, `tr`, `tbody` | `View.node` | 17.2 |
 | `closed` | - | false | true (`elements`, `attributes`) | 17.2, 17.4 |
 | `custom_events` (CE1) | - | true | false | 11.2 |
@@ -1431,7 +1432,7 @@ Both are the frontend's own: an included schema cannot set them (a compile error
 
 | Target | `handler_mods` | `handler_mods_doc` |
 |---|---|---|
-| html (web and Blitz) | `prevent`, `stop` (23.5) | none |
+| html, blitz | `prevent`, `stop` (23.5) | none |
 | dvui | empty, for good | `prevent`: its host sends an event to one handler and has no default action to prevent; `stop`: its host sends an event to one handler only |
 | macos | `stop` (JF4m, user decision 2026-12-04): its host sends an event to the nearest node with a handler only (Host.swift `dispatch`), so the event already stops there. The engine reads the flag (`n` 8) into `Handler.stop`, and the macOS adapter does not send it; no host code changes | `prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Refused for good |
 

@@ -1,0 +1,9 @@
+<script lang="roc">
+# NV1b: the Blitz host runs no port, so its schema has no `<boink:port>`.
+Model : { last : Str }
+</script>
+
+<main>
+	<p>{last}</p>
+	<boink:port name="ping" on={|msg| last = msg} />
+</main>

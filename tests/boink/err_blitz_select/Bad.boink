@@ -1,0 +1,11 @@
+<script lang="roc">
+# NV1b: Blitz draws a select as a drop-down list of one choice (the language server shows the same messages).
+Model : { pick : Str }
+</script>
+
+<main>
+	<select bind:value={pick} multiple>
+		<option value="a">A</option>
+	</select>
+	<select size="4"><option>B</option></select>
+</main>

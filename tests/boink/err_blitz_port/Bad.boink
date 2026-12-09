@@ -1,0 +1,9 @@
+<script lang="roc">
+# NV1b: Blitz has no ports (the language server shows the same message).
+Model : { last : Str }
+</script>
+
+<main>
+	<p>{last}</p>
+	<boink:port name="ping" on={|msg| last = msg} />
+</main>

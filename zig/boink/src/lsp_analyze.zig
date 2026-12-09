@@ -1669,7 +1669,11 @@ fn partEnd(src: []const u8, start: u32) ?u32 {
 
 /// The answer to `req` as the JSON of its result: diagnostics, completion
 /// items or locations, with positions of the protocol.
-pub fn answer(a: Allocator, io: Io, req: Request) Allocator.Error![]const u8 {
+pub fn answer(a: Allocator, io: Io, request: Request) Allocator.Error![]const u8 {
+    // NV1b: the target of the template, from the platform line of its app (as `boink emit`):
+    // a Blitz app has no `<boink:port>`, and a DVUI or macOS app has its closed vocabulary.
+    var req = request;
+    req.schema = schemam.forFile(a, io, request.path) catch &schemam.html;
     var w: Io.Writer.Allocating = .init(a);
     const opts: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
     const json = &w.writer;

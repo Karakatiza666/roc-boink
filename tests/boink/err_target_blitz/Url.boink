@@ -1,0 +1,9 @@
+<script lang="roc">
+# NV1b: the Blitz host has no URL, so its schema has no `<boink:url>`.
+Model : { url : Str }
+</script>
+
+<main>
+	<p>{url}</p>
+	<boink:url on={|u| url = u} />
+</main>
