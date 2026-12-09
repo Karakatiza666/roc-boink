@@ -1,0 +1,13 @@
+> start
+  TEMPLATE t0 refs=[0.0 0.1.0 0] html="<div><button id=\"go\">go</button><span id=\"n\"><!----></span></div>"
+  CLONE t0 base=#1 before=end
+  TEXT #2 "0"
+  ON #1 click block=0 handler=0
+  check: check: remove_if (event "click") is not in an each item (on_select: an each_sel item), so it does nothing
+> click #go
+  TEXT #2 "1"
+> expect text #n "1"
+> click #go
+  TEXT #2 "2"
+> expect text #n "2"
+> exit: blocks 1, live Roc allocations after deinit 0

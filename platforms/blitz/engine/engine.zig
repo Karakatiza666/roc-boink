@@ -184,6 +184,8 @@ const Native = struct {
     /// Dev mode level 2 (`devSwap`): only the dev host (cargo feature `dev`).
     pub const dev = options.dev;
     pub const debug = true;
+    /// The HTML compiler tells `misplaced` for an item action outside its list (MP1).
+    pub const misplaced_report = true;
     /// The reactivity counters (RT1a): the spec host only (cargo feature `spec`), so a
     /// release or check host has none of their code.
     pub const counters = options.counters;
@@ -453,7 +455,19 @@ export fn boink_engine_init(roc_host: *abi.RocHost, flags: u32) void {
     ROC_HOST = roc_host;
     Native.roc_host = roc_host;
     E.CHECK = flags & FLAG_CHECK != 0;
+    compile.misplaced = &misplaced;
     INIT = true;
+}
+
+/// An item action outside its list (`compile.MISPLACED`, from the checked lowering): a report
+/// line while the check runs, the text of every host (the DVUI engine's `misplaced`).
+fn misplaced(event: []const u8, what: []const u8) void {
+    if (!E.CHECK) return;
+    E.say("check: ");
+    E.say(what);
+    E.say(" (event ");
+    E.sayQ(event);
+    E.say(") is not in an each item (on_select: an each_sel item), so it does nothing\n");
 }
 
 /// `roc_init` with the flags, the kept model in its place when dev mode has one

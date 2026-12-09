@@ -85,11 +85,11 @@ pub const READER_MIN: u32 = 256;
 pub const AWAIT: u8 = 17;
 /// An item action outside its list (`remove_if`, `on_list`, `on_select` outside an
 /// `each`/`each_sel`, from `Template.lower_checked`): `a` the event, `b` the function. It does nothing; the
-/// tree compiler tells `misplaced` (set by the host) one time per op, in every build.
-/// The HTML compiler ignores it.
+/// compilers tell `misplaced` (set by the host) one time per op: the tree compiler in every
+/// build, the HTML compiler when the host asks (`Options.misplaced`; the web has no such op).
 pub const MISPLACED: u8 = 15;
 
-/// Called for each MISPLACED op (`.tree` output): the event and the function name.
+/// Called for each MISPLACED op: the event and the function name.
 pub var misplaced: ?*const fn (event: []const u8, what: []const u8) void = null;
 
 /// Told, in a debug engine, what the HTML output leaves out: a name (names.zig: `what` says of
@@ -497,6 +497,9 @@ pub const Options = struct {
     /// Count the masks read with no label table around them (`NO_TABLE`), which the
     /// engine's debug check reports (EM1). A DEBUG engine only: 0 B in release.
     debug: bool = false,
+    /// The HTML output tells `misplaced` for each MISPLACED op (Blitz, `H.misplaced_report`).
+    /// false (the web, whose apps carry no such op): the call is not compiled in, 0 B.
+    misplaced: bool = false,
 };
 
 /// `Op` has the fields code, n, a, b (type `S`) and text, keys, act, branch (type `F`).
@@ -1856,6 +1859,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 for (attrs.start..attrs.end) |k| {
                     const a = &c.ops[k];
                     const name = c.str(k, "a");
+                    if (opts.misplaced and a.code == MISPLACED) {
+                        if (misplaced) |f| f(name, c.str(k, "b"));
+                        continue;
+                    }
                     // Style holes have a rule of their own (style.zig).
                     if (a.code >= STATIC and a.code <= BOOL and !names.isName(name)) {
                         tell("the attribute name", name);

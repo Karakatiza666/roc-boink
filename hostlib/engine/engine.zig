@@ -112,7 +112,7 @@ pub fn Engine(comptime H: type) type {
         const REVIVE = ANIM and @hasDecl(H, "revive");
         /// FLIP (docs/ANIMATION_DESIGN.md 4.5): a host with the hook `flip`.
         const FLIP = @hasDecl(H, "flip");
-        pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS, .debug = DEBUG });
+        pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS, .debug = DEBUG, .misplaced = @hasDecl(H, "misplaced_report") });
         pub const Tmpl = Compiler.Template;
         pub const Hole = Compiler.Hole;
         pub const Slot = Compiler.Slot;

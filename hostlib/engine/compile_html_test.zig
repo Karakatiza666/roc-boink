@@ -18,6 +18,7 @@ const ATTR = compile.ATTR;
 const BOOL = compile.BOOL;
 const STYLE = compile.STYLE;
 const ON = compile.ON;
+const MISPLACED = compile.MISPLACED;
 const ON_UP = compile.ON_UP;
 const ON_AT = compile.ON_AT;
 const ON_SELECT = compile.ON_SELECT;
@@ -49,6 +50,7 @@ fn tstr(s: *const TS) []const u8 {
     return s.s;
 }
 const C = Compiler(TOp, TS, u32, tstr, .{ .output = .html, .gates = true });
+const CD = Compiler(TOp, TS, u32, tstr, .{ .output = .html, .gates = true, .misplaced = true });
 const CN = Compiler(TOp, TS, u32, tstr, .{ .output = .html, .gates = false });
 
 fn OutOf(comptime K: type) type {
@@ -70,6 +72,7 @@ fn OutOf(comptime K: type) type {
 }
 const Out = OutOf(C);
 const OutN = OutOf(CN);
+const OutD = OutOf(CD);
 
 fn el(tag: []const u8, n: u32) TOp {
     return .{ .code = EL, .a = .{ .s = tag }, .n = n };
@@ -136,6 +139,35 @@ test "static attributes go in the HTML; a text hole is a comment with a ref" {
     try tt.expectEqual(@as(u32, 1), tm.first);
     try tt.expectEqual(@as(u32, 1), tm.last);
     try tt.expectEqual(@as(u32, 0), tm.lead);
+}
+
+var t_misplaced: [64]u8 = undefined;
+var t_misplaced_len: usize = 0;
+var t_misplaced_calls: usize = 0;
+fn tMisplaced(event: []const u8, what: []const u8) void {
+    const s = std.fmt.bufPrint(&t_misplaced, "{s} {s}", .{ what, event }) catch unreachable;
+    t_misplaced_len = s.len;
+    t_misplaced_calls += 1;
+}
+
+test "an item action outside its list is no attribute; a compile with `misplaced` tells the host hook once (MP1)" {
+    const ops = [_]TOp{ el("button", 0), op(MISPLACED, "click", "remove_if", 0), op(ON, "click", "", 2) };
+    t_misplaced_calls = 0;
+    compile.misplaced = &tMisplaced;
+    defer compile.misplaced = null;
+    var out = OutD{};
+    defer out.deinit();
+    const r = try CD.compile(tt.allocator, &ops, &TGATES, &out, OutD.add);
+    try tt.expectEqualStrings("<button></button>", out.list.items[r].html);
+    try tt.expectEqualStrings("remove_if click", t_misplaced[0..t_misplaced_len]);
+    try tt.expectEqual(@as(usize, 1), t_misplaced_calls);
+    try tt.expectEqual(@as(usize, 1), out.list.items[r].handlers.len);
+    // Not asked for (the web): no call.
+    t_misplaced_calls = 0;
+    var plain = Out{};
+    defer plain.deinit();
+    _ = try run(&plain, &ops);
+    try tt.expectEqual(@as(usize, 0), t_misplaced_calls);
 }
 
 test "adjacent static texts are one DOM node, so the hole after them is node 1" {

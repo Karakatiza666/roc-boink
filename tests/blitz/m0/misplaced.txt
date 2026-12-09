@@ -1,0 +1,6 @@
+# MP1: misplaced.roc, headless with --boink-check. The report line of the `remove_if` outside
+# an `each` is in misplaced.expected once (after the start), and no step adds another.
+click #go
+expect text #n "1"
+click #go
+expect text #n "2"

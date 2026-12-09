@@ -258,6 +258,7 @@ APPS=(
 	"examples/blitz/counter.roc tests/blitz/m0/counter.txt tests/blitz/m0/counter.expected"
 	"tests/blitz/m0/lists.roc tests/blitz/m0/lists.txt tests/blitz/m0/lists.expected"
 	"tests/blitz/queue/leave.roc tests/blitz/m0/leave.txt tests/blitz/m0/leave.expected"
+	"tests/blitz/m0/misplaced.roc tests/blitz/m0/misplaced.txt tests/blitz/m0/misplaced.expected"
 )
 
 # The Blitz scripts (the headless harness, `--boink-ui`): DIR/NAME and the app source; the
