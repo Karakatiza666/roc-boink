@@ -12,7 +12,7 @@
 #                      ROC_NIGHTLY and `roc version` equal .roc-version
 #   fmt                `zig fmt --check zig/boink build.zig` (gated: a file not formatted fails
 #                      the step, JF5), `roc fmt --check` of packages/macos (gated, FM1), then of
-#                      the .roc files of packages/, platforms/, examples/ (advisory: a failure is
+#                      the .roc files of packages/, platforms/, examples/, plugins/ (advisory: a failure is
 #                      reported as "warn" and does not fail the run; the rest of the tree is not
 #                      formatted yet). Both take the tracked files only (git ls-files), so build
 #                      output (.boink directories, the generated platform flavors) does not
@@ -690,7 +690,7 @@ if wanted fmt; then
 	zig_gated=$?
 	scope 300 "$ROC" fmt --check "$FMT_GATED" > "$OUT/fmt-gated.log" 2>&1
 	gated=$?
-	mapfile -t fmt_files < <(roc_files packages platforms examples)
+	mapfile -t fmt_files < <(roc_files packages platforms examples plugins)
 	scope 300 "$ROC" fmt --check "${fmt_files[@]}" > "$OUT/fmt.log" 2>&1
 	code=$?
 	if [ $zig_gated -ne 0 ]; then

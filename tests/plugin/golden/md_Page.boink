@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+
+# A template in markdown: the markdown plugin of Build.roc gives boink its `.boink` text.
+Model : { n : I64 }
+</script>
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 0 }
+</script>
+<article>
+<h1>Counter</h1>
+<main>
+	<p id="count">{n}</p>
+	<button id="add" onclick={|_| n = n + 1}>Add</button>
+</main>
+<p>A list:</p>
+<ul>
+<li>one &lt; two &amp; three</li>
+<li>four</li>
+</ul>
+<blockquote>
+<p>A quote.</p>
+</blockquote>
+<pre><code class="language-roc">x = &#123; a: 1 &#125;
+</code></pre>
+</article>

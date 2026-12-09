@@ -26,6 +26,7 @@
 # | exe-roc | as exe, `{n + "x"}` in Page.ex         | roc's error at Page.ex:15, through the Exe plugin's map |
 # | exe-pin | as exe, a wrong `sha256`               | PLUGIN PIN at Build.roc; the plugin does not run |
 # | exe-opt | as exe, `banner` empty                 | PLUGIN CONFIG at the Exe entry of Build.roc    |
+# | md      | the markdown plugin (plugins/markdown) in place of upper; tests/plugin/markdown/Page.md as Page.md | the wasm; Page.boink equals its golden |
 set -u
 boink=$1 roc=$2
 out=build/plugin-e2e
@@ -215,6 +216,19 @@ sed -i 's/Str("banner", "made by exe")/Str("banner", "")/' "$out/exe-opt/Build.r
 check exe-opt
 expect exe-opt $? "── ● PLUGIN CONFIG ── $out/exe-opt/Build.roc:15:" '`banner` is empty'
 
+# md: the markdown plugin (PL2). Page.md has the scripts and markup of Page.up, and markdown.
+copy md
+sed -i 's|^\tupper: "plugins/upper/main.roc",|\tmd: "../../../plugins/markdown/main.roc",|; s|^import upper.Upper|import md.Markdown|; s|BoinkPlugin.use(Upper.plugin, .*|BoinkPlugin.use(Markdown.plugin, { holes: Bool.True }),|' "$out/md/Build.roc"
+rm "$out/md/Page.up"
+cp tests/plugin/markdown/Page.md "$out/md/Page.md"
+if ! build md || [ ! -s "$out/md.wasm" ]; then
+	bad "md: boink build failed" md
+elif ! head -1 "$out/md/.boink/app/Page.roc.map" | grep -qx '# source Page.md'; then
+	bad "md: Page.roc.map does not name Page.md" md
+else
+	say "md ok (the wasm, the map at Page.md)"
+fi
+
 # golden: the map composed through each plugin, and boink check's report of roc's error
 # through each map (the check_map case of tests/boink, through a plugin).
 golden() { # NAME FILE
@@ -232,6 +246,7 @@ golden upper_Page.roc.map "$out/ok/.boink/app/Page.roc.map"
 golden exe_Page.roc.map "$out/exe/.boink/app/Page.roc.map"
 golden roc_report.txt "$out/roc.log"
 golden exe_roc_report.txt "$out/exe-roc.log"
+golden md_Page.boink "$out/md/.boink/app/Page.boink"
 
 if [ $fail = 0 ]; then say "all cases passed"; else say "FAILED"; fi
 exit $fail

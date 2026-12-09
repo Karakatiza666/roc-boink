@@ -1,0 +1,70 @@
+## The markdown plugin (PL2): it claims `.md` files and gives boink `.boink` text, with a map
+## from that text to the `.md` file: CommonMark 0.31.2, and a line that starts with `{#`,
+## `{:`, `{/` or `{@` is a boink block line.
+import plugin.BoinkPlugin exposing [Config, Diag, Env, Input, Output, Plugin, Run]
+import Block
+import Out
+import Render
+
+Markdown :: [].{
+
+	## `holes`: boink's block lines and holes in tags are on (`Bool.False`: a plain document,
+	## every brace is text).
+	Options : { holes : Bool }
+
+	plugin : Plugin(Options, Options)
+	plugin = {
+		name: "markdown",
+		version: "0.1.0",
+		configure: configure,
+		transform: transform,
+	}
+
+	## The `.boink` text of a markdown text, and the map of its copied runs.
+	convert : Str, Render.Opts -> { text : Str, runs : List(Run) }
+	convert = |text, opts| {
+		src = text.to_utf8()
+		w = Render.doc(src, Block.parse(src, opts.holes), opts)
+		starts = line_starts(src)
+		runs = w.runs.map(
+			|r| {
+				(sl, sc) = place(starts, r.at)
+				{ out_line: r.line.to_u32_wrap(), out_col: r.col.to_u32_wrap(), src_line: sl.to_u32_wrap(), src_col: sc.to_u32_wrap(), len: r.len.to_u32_wrap() }
+			},
+		)
+		{ text: Out.text(w), runs }
+	}
+}
+
+configure : Markdown.Options, Env -> Try((Config, Markdown.Options), Str)
+configure = |opts, _env| Ok(({ claims: [".md"], virtual: [] }, opts))
+
+transform : Markdown.Options, Input -> Try(Output, List(Diag))
+transform = |opts, input| {
+	got = Markdown.convert(input.text, { holes: opts.holes, soft: " " })
+	Ok({ kind: Boink, text: got.text, runs: got.runs, deps: [] })
+}
+
+## The byte offset of the start of each line.
+line_starts : List(U8) -> List(U64)
+line_starts = |src| src.fold_with_index([0], |acc, b, i| if (b == '\n') acc.append(i + 1) else acc)
+
+## The 1-based line and column (in bytes) of a byte offset.
+place : List(U64), U64 -> (U64, U64)
+place = |starts, at| {
+	var $lo = 0
+	var $hi = starts.len()
+	# The last start at or before `at`: binary search in [lo, hi).
+	while $hi - $lo > 1 {
+		mid = ($lo + $hi) // 2
+		if (starts.get(mid) ?? 0) <= at {
+			$lo = mid
+		} else {
+			$hi = mid
+		}
+	}
+	(($lo + 1), at - (starts.get($lo) ?? 0) + 1)
+}
+
+expect place(line_starts("ab\ncd\n".to_utf8()), 4) == (2, 2)
+expect place(line_starts("ab".to_utf8()), 0) == (1, 1)

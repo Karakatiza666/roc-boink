@@ -34,3 +34,5 @@ platforms/web/dev-keep.roc
 dist/
 # Python bytecode (the two tracked .pyc under tests/dvui predate this; scripts run python3 -B)
 __pycache__/
+# The CommonMark examples, made at test time by tests/plugin/markdown/spec.sh
+tests/plugin/markdown/commonmark.txt

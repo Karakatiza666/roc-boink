@@ -307,10 +307,16 @@ pub fn build(b: *std.Build) void {
     const roc_test_core = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
-    // The plugin platform (PL1): its reply lines; the example plugin and the test plugin.
-    for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin_tpl/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc" }) |f| {
+    // The plugin platform (PL1): its reply lines; the example plugin and the test plugins;
+    // the markdown plugin (PL2) and its tests, CommonMark spec examples among them.
+    // The data of the CommonMark tests: spec.sh downloads the pinned spec once (into
+    // .tmp/commonmark, checked by its sha256) and writes tests/plugin/markdown/commonmark.txt.
+    const md_spec = b.addSystemCommand(&.{ "sh", "tests/plugin/markdown/spec.sh" });
+    md_spec.has_side_effects = true;
+    for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin_tpl/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc", "plugins/markdown/main.roc", "tests/plugin/markdown/main.roc" }) |f| {
         const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
         t.has_side_effects = true;
+        if (std.mem.eql(u8, f, "tests/plugin/markdown/main.roc")) t.step.dependOn(&md_spec.step);
         test_roc.dependOn(&t.step);
     }
     // The components package (packages/ui, the Blitz platform's milestone M5; web too).
