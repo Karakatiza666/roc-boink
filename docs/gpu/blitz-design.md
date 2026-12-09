@@ -3,6 +3,14 @@
 Status: design, 2026-11-21. Implementation agents build from this file. Measurements are in
 `blitz-spike.md` (the spike is under `.tmp/blitz-spike/`).
 
+Current form (2026-12-09): the platform is one file, `platforms/blitz/main.roc`, with `main : App(Model)`.
+An app writes `main = App.{ init!, view }`, adding `ops` and `keep` when it has them. The
+platform reads `main.?ops`, `main.?keep` and `main.?dev`, and dev mode is in the one host
+(`host/src/devimpl.rs`), linked only when `main` has the field `dev` (`boink dev` writes it).
+The `ops.roc`, `keep.roc`, `ops_keep.roc`, `ops_dev.roc` and `ops_keep_dev.roc` flavor files,
+the dev host, `BOINK_FLAVOR`, `BOINK_DEV_KEEP` and `BOINK_DEV_HOST` described below are the
+history of the design; see `docs/BUILD_FLAVORS.md` 2.2.
+
 Evidence labels: **[measured]** run here; **[source]** read in the named code or docs;
 **[inferred]** reasoning, not checked; **[decided]** a decision by the user.
 

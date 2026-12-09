@@ -1,10 +1,10 @@
 args "3"
 # The read and write sets on the Blitz host (docs/gpu/blitz-design.md 12, "Sets and dev
-# mode"): TodoMVC from a template (examples/blitz/todomvc_tpl), run on the `ops` flavor
-# (the op list boink generates, with the sets) and on the plain platform (`view`, every set
+# mode"): TodoMVC from a template (examples/blitz/todomvc_tpl), run with its `ops`
+# (the op list boink generates, with the sets) and as a copy without them (`view` lowered, every set
 # "all") by scripts/blitz.sh sets, which compares the DOM after each step and sums the
 # hole calls. Under --boink-check the debug check verifies each update that skipped a hole.
-# `allocs NAME`: the allocation gate, per flavor (tests/blitz/alloc_limits.txt).
+# `allocs NAME`: the allocation gate, with and without ops (tests/blitz/alloc_limits.txt).
 expect count ".todo-list li" 3
 type .new-todo "milk"
 key Enter

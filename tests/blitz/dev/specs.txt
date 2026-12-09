@@ -1,6 +1,6 @@
 args "0"
 # Dev mode level 2 (docs/gpu/blitz-design.md 12, D3; scripts/blitz.sh specs_test): a copy
-# of examples/blitz/todomvc_tpl on the dev host (`ops_dev`). At each `mark specs*` line
+# of examples/blitz/todomvc_tpl, its dev build (`dev: {}`). At each `mark specs*` line
 # the driver writes `dev-specs` next to the state file, as `boink dev` will: the `specs`
 # line and the bytes of boink's `markup.encode`. Swap 1: the h1 text "todos" is now "my
 # todos". Swap 2: only the header's class is "header big" (encoded against the build's

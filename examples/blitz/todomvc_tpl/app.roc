@@ -16,10 +16,9 @@ import TodoMvc
 # change to either template goes to both; the Blitz tests (tests/blitz/sets/
 # todomvc.txt, its hole call sums and tests/blitz/alloc_limits.txt) run this copy.
 # `scripts/blitz.sh run examples/blitz/todomvc_tpl/app.roc` builds it with boink
-# and the `ops` flavor of the platform, which takes `ops` (the op list with the read
-# and write sets of the template) in place of `Template.lower(view)`; the plain
-# platform takes `view` and ignores `ops` (docs/gpu/blitz-design.md 12, "Sets and
-# dev mode").
+# and names `ops` (the op list with the read and write sets of the template) in the
+# `App.{ ... }` literal; the platform then uses it in place of `Template.lower(view)`
+# (docs/gpu/blitz-design.md 12, "Sets and dev mode").
 Model : TodoMvc.Model
 
 main = App.{ init!, view, ops }
@@ -30,7 +29,7 @@ init! = |flags, ctx| TodoMvc.init!(flags, ctx)
 view : View(Model)
 view = TodoMvc.view
 
-# The op list for the `ops` flavor (scripts/blitz.sh).
+# The op list that boink generates; `main` names it.
 ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = TodoMvc.ops
 

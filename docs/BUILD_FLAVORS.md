@@ -1,6 +1,6 @@
 # Build flavors of the platforms
 
-A flavor file is a platform's `main.roc` with a set of edits. Roc has no optional `requires`
+The web platform has flavor files; Blitz has one `main.roc` (section 2.2). A flavor file is a platform's `main.roc` with a set of edits. Roc has no optional `requires`
 (`docs/DEV-MODEL-KEEP.md`), so each real combination of the axes below is a file. This
 document holds the flavor table, the duplication that the review of 2026-11-24 found, the
 design that removes it, and the steps S1 to S8.
@@ -11,13 +11,13 @@ design that removes it, and the steps S1 to S8.
 |---|---|---|---|
 | ops | O | requires `ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)`; `view_for_host` calls it in place of `Template.lower` (web) or `Template.lower_checked` (desktop). The second argument is the settle of an `{#await}` part: it lowers the part with `Template.settled_await` (web) or `Template.settled_await_checked` (desktop) and calls `settle_for!` (AW3) | web, desktop |
 | gates | G | Gone since C3 (`docs/BOINK_CONSOLIDATE.md`; `boink flavor` gives `error.UnknownAxis`). It provided `roc_drop_diff` and its stub, with a host in `targets/gates/` | (none) |
-| keep | K | requires `keep : Ctx.Keep(Model)`; the two keep stubs call it | web, desktop |
-| dev | D | host in `targets/dev/`; web also exports `dev_specs` | web, desktop |
+| keep | K | requires `keep : Ctx.Keep(Model)`; the two keep stubs call it | web |
+| dev | D | host in `targets/dev/`; web also exports `dev_specs` | web |
 | release | R | release `law`, no debug, stat and keep exports, no keep stubs; host in `targets/release/` | web |
 | nosets | N | the release host without the read and write sets (`targets/nosets-release/`), test only | web |
 | O and R | | `render_for_host` gives `""` (no static render, so `view` is not built) | web |
 
-Valid points. Web: D needs O, R excludes K and D (before C3 also: G excludes O). Desktop: no
+Valid points. Web: D needs O, R excludes K and D (before C3 also: G excludes O). Desktop (before F2 and F3): no
 R (one prebuilt host links every app). So the file count is
 the product of the real axes, and no file can go.
 
@@ -50,12 +50,16 @@ keeps the generators before S2, for the record.
 
 ### 2.2 Desktop (`platforms/blitz/`)
 
-| File | Axes | Made by (today) | Selected by (today) |
-|---|---|---|---|
-| main.roc | (none; `roc_drop_diff` always) | by hand | the app header |
-| ops.roc, keep.roc, ops_keep.roc | O, K, O K | `scripts/blitz.sh` `flavor` (`boink flavor` since S6) | `scripts/blitz.sh` `flavor_of` (K only with `BOINK_DEV_KEEP=1` since S7); boink `keepPlan`; SDK `boink-build` (K only with `BOINK_DEV_KEEP=1` since S7) |
-| ops_dev.roc, ops_keep_dev.roc | O D, O K D | `scripts/blitz.sh` `flavor` | `scripts/blitz.sh` `build_app` with `BOINK_DEV_HOST=1` |
-| edits_mutant.roc | test mutant | `scripts/blitz.sh` (own python) | edits test only |
+Blitz has no flavors. `platforms/blitz/main.roc` is the one platform file, with `main : App(Model)` (core's `App`). An app writes `app [Model, main] { ... }` and `main = App.{ init!, view }`, and adds `ops` (a template app: boink generates the op list, and the app names it in the literal) and `keep` (the dev mode level 3 codec) when it has them: `main = App.{ init!, view, ops, keep }`. The platform reads the optional fields with `main.?ops`, `main.?keep` and `main.?dev`, and the compiler drops the code for a field that is not given.
+
+Dev mode (level 1 state, overlay and quit file; level 2 markup swap through `dev-specs`; level 3 kept model) is in the one host (`host/src/devimpl.rs`) behind a table of function pointers in `host/src/dev.rs`. Only the exported `roc_dev` (the hosted `Host.dev!`) fills the table, and the platform calls `Host.dev!` only when `main` has the field `dev`. `boink dev` (and `BOINK_DEV=1 scripts/blitz.sh build`, `BOINK_DEV=1 bin/boink-build` in the SDK) writes `dev: {}` into the `App.{ ... }` literal of the staged copy (`.boink/<app>/`), and a generated `keep` when the app gives none. A record update `App.{ ..main, dev: {} }` is refused by roc for a nominal type, so boink edits the literal; if `main` is not an `App.{ ... }` literal, boink says so and the build has no dev mode.
+
+A production build never names `roc_dev`, so the linker (`--gc-sections`) drops all of dev mode, and `keep` is read only under `main.?dev`, so production drops `keep` and its JSON codec too (todos with `keep` is byte-identical in size to todos without). `BOINK_DEV_STATE` does nothing in a production executable. The state file `.boink/<app>.keep` says `on main` for a Blitz dev build. `scripts/package-blitz.sh smoke` checks this (`dev_free`: no `devimpl`, `dev_swap` or `roc_dev` symbol and no `dev: ` text in the production counter, todos and todomvc_tpl; stripped sizes within `tests/blitz/release-sizes.txt`; todos equal to todos without `keep`). The SDK ships one host. `scripts/migrate-app-main.py` rewrites an old header `app [Model, init!, view(, ops)(, keep)]` to this form.
+
+| File | Use |
+|---|---|
+| main.roc | the platform, for every app and build |
+| edits_mutant.roc | test mutant (`scripts/blitz.sh`, own python), edits test only |
 
 ## 3. Duplication found (review of 2026-11-24)
 

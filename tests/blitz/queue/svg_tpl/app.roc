@@ -10,7 +10,7 @@ import core.Ctx
 import core.Template
 import Pic
 
-# Desktop work queue Q0 in a template app (Pic.boink, built by boink on the `ops` flavor):
+# Desktop work queue Q0 in a template app (Pic.boink, built by boink; `main` names `ops`):
 # tests/blitz/queue/svg_tpl.scm.
 Model : Pic.Model
 

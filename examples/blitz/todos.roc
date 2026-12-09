@@ -51,10 +51,10 @@ init! = |args, _ctx| {
 }
 
 # Dev mode level 3 (docs/DEV-MODEL-KEEP.md): the model kept over a rebuild with the
-# compiler's derived JSON codec. scripts/blitz.sh builds an app that exposes `keep` on
-# the `keep` flavor of the platform, which saves the model when `boink dev` ends the app and
-# loads it after `init!` in the next build; the plain platform ignores it. (`boink dev` will
-# write these two lines into its build copy of an app that has none.)
+# compiler's derived JSON codec. The platform reads `keep` only in a dev build: the dev
+# host saves the model when `boink dev` ends the app and loads it after `init!` in the
+# next build; a production build drops `keep` and its codec. (`boink dev` writes these
+# two lines into its build copy of an app that has none.)
 keep : Ctx.Keep(Model)
 keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }
 
