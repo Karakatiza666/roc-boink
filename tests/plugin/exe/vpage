@@ -1,0 +1,31 @@
+#!/bin/sh
+# The Exe test plugin of a virtual module that reads a file (PL1b): it claims no extension,
+# and its virtual module `Hello` is the text of `hello.txt` in the app directory, which
+# `load` names as a dependency. boink loads Hello again when that file changes, and boink
+# dev compares its markup as for a template (tests/plugin/dev.sh). One JSON object per line
+# on stdin and stdout (zig/boink/src/plugin.zig); the working directory is `.boink/<app>`.
+# The text of `../../hello.txt` as a JSON string body.
+text() {
+	awk 'BEGIN { ORS = "" } {
+		gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t")
+		print $0 "\\n"
+	}' ../../hello.txt
+}
+while IFS= read -r line; do
+	case $line in
+	*'"op":"configure"'*) printf '%s\n' '{"ok":true,"plugins":[{"name":"vpage","version":"0.1.0","claims":[],"virtual":["Hello"]}]}' ;;
+	*'"op":"load"'*)
+		if [ -f ../../hello.txt ]; then
+			printf '{"ok":true,"kind":"boink","text":"%s","runs":"","deps":["hello.txt"]}\n' "$(text)"
+		else
+			printf '%s\n' '{"ok":false,"diags":[{"line":1,"col":1,"title":"NO FILE","text":"hello.txt is not in the app directory."}]}'
+		fi
+		;;
+	*'"op":"update"'*) printf '%s\n' '{"ok":true,"modules":[]}' ;;
+	*'"op":"finish"'*)
+		printf '%s\n' '{"ok":true}'
+		exit 0
+		;;
+	*) printf '%s\n' '{"ok":false,"error":"the vpage plugin has no such request"}' ;;
+	esac
+done

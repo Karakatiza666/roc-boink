@@ -13,6 +13,9 @@
 # | then, the markdown plugin (PL2) and tests/plugin/markdown/Page.md in place of Page.up: |
 # | prose of Page.md (a list item's text)   | level 2: `markup 1 with no build`, no build 2    |
 # | a table cell of Page.md (`{n + 1}` to `{n + 2}`) | level 1: build 2                       |
+# | then, the Exe plugin tests/plugin/exe/vpage: the virtual module Hello is hello.txt (PL1b): |
+# | markup of hello.txt (the button's text) | level 2: `markup 1 with no build`, no build 2    |
+# | code of hello.txt (`n + 1` to `n + 2`)  | level 1: build 2                                |
 set -u
 boink=$1 roc=$2 port=$3
 d=.tmp/dev-plugin
@@ -71,6 +74,29 @@ if wait_for "build 1 ok" 180; then
 	fi
 	sed -i 's/{n + 1}/{n + 2}/' "$d/Page.md"
 	wait_for "build 2 ok" 120 && say "md code ok (level 1)"
+fi
+kill "$pid" 2> /dev/null
+wait "$pid" 2> /dev/null
+
+# A virtual module (PL1b): the Exe plugin vpage gives the module Hello, the text of hello.txt,
+# which its `load` names as a dep. The app's module is Hello, which no file makes.
+rm -rf "$d"
+cp -r examples/plugin_tpl "$d"
+rm -rf "$d/.boink"
+mv "$d/Page.up" "$d/hello.txt"
+sed -i 's|^\tBoinkPlugin.use(Upper.plugin, .*|&\n\tExe({ name: "vpage", path: "../../tests/plugin/exe/vpage", sha256: "", options: [] }),|' "$d/Build.roc"
+sed -i 's/^import Page$/import Hello/; s/Page\./Hello./g' "$d/app.roc"
+"$boink" plugin pin "$d/app.roc" > "$log" 2>&1 || { say "vpage: boink plugin pin failed"; sed 's/^/    /' "$log"; fail=1; }
+"$boink" dev --roc="$roc" --port="$port" --max-seconds=200 "$d/app.roc" > "$log" 2>&1 &
+pid=$!
+if wait_for "build 1 ok" 180; then
+	sleep 0.5
+	sed -i 's/>Add</>Add one</' "$d/hello.txt"
+	if wait_for "markup 1 with no build (level 2)" 60; then
+		if grep -qF "build 2" "$log"; then say "virtual prose: a build ran"; fail=1; else say "virtual prose ok (level 2)"; fi
+	fi
+	sed -i 's/n = n + 1/n = n + 2/' "$d/hello.txt"
+	wait_for "build 2 ok" 120 && say "virtual code ok (level 1)"
 fi
 kill "$pid" 2> /dev/null
 wait "$pid" 2> /dev/null

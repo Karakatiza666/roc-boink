@@ -38,7 +38,7 @@ const usage =
     \\usage: boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
     \\       boink gen [--check] [--target=<target>] <dir or .boink>...
     \\       boink emit [--target=<target>] <file.boink>
-    \\       boink emit --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
+    \\       boink emit --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims, or a virtual module>
     \\       boink explain [--json] [--target=<target>] <file.boink>
     \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
     \\       boink lsp
@@ -74,7 +74,7 @@ const Ctx = struct {
     /// The claimed file's text when it is not the file's (`--stdin`).
     text: ?[]const u8 = null,
     /// A stage records what the next run compares with: each claimed file's key and deps,
-    /// and the plugin's `.boink` output in the copy. `boink emit
+    /// each virtual module's deps, and the plugin's `.boink` output in the copy. `boink emit
     /// --app=` and `boink explain --app=` (boink dev's level 2, the language server) only
     /// read: false.
     record: bool = true,
@@ -186,7 +186,9 @@ fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
 /// `boink emit --app=app.roc Post.md`: the module of a file that a plugin of the app claims,
 /// made as `boink build` makes it (the stored runner, the transform cache, the plugin's map);
 /// `boink explain --app=app.roc Post.md`: its explain report, each row at `Post.md` through
-/// the map (PL1b). Nothing is recorded (`Ctx.record`). Exit 3: `--no-build` and the runner is not stored;
+/// the map (PL1b). `Hello` with no extension: the virtual module `Hello` of a plugin (boink
+/// dev's level 2), after `update` with the claimed files that changed since the last stage.
+/// Nothing is recorded (`Ctx.record`). Exit 3: `--no-build` and the runner is not stored;
 /// exit 4: no plugin of the app claims the file (the language server shows nothing then).
 fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType(gen.Options, "explain")) !u8 {
     const app_dir = std.fs.path.dirname(app) orelse ".";
@@ -219,6 +221,13 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     try Io.Dir.cwd().createDirPath(ctx.io, dir);
     const base = std.fs.path.basename(file);
     const owner = table.claimant(base) orelse {
+        if (std.fs.path.extension(base).len == 0) for (ctx.plugins) |*t| for (t.entry.virtual) |mod| if (std.mem.eql(u8, mod, base)) {
+            const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
+            if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) return 1;
+            const r = try loadVirtual(ctx, dir, app_dir, t, mod, explain) orelse return 1;
+            try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else r.explain);
+            return 0;
+        };
         try ctx.err.print(ctx.a, "boink: no plugin of {s} claims {s}\n", .{ app, file });
         return 4;
     };
@@ -945,7 +954,7 @@ fn transformKey(e: pluginm.Entry, schema: []const u8, file: []const u8, text: []
 /// and the cache key over them and the file.
 const ClaimInput = struct { pdir: []const u8, deps: []const pluginm.Dep, key: u64 };
 
-fn claimInput(ctx: *Ctx, dir: []const u8, app_dir: []const u8, e: pluginm.Entry, base: []const u8, src: []const u8) !ClaimInput {
+fn claimInput(ctx: *Ctx, dir: []const u8, app_dir: []const u8, e: pluginm.Entry, base: []const u8, key_name: []const u8, src: []const u8) !ClaimInput {
     const a = ctx.a;
     const io = ctx.io;
     const pdir = try std.fs.path.join(a, &.{ dir, "plugins", e.name });
@@ -957,7 +966,7 @@ fn claimInput(ctx: *Ctx, dir: []const u8, app_dir: []const u8, e: pluginm.Entry,
         .text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, p }), a, .limited(16 << 20)) catch "",
     });
     const schema = if (ctx.target) |t| t.name else schemam.html.name;
-    return .{ .pdir = pdir, .deps = deps.items, .key = transformKey(e, schema, base, src, deps.items) };
+    return .{ .pdir = pdir, .deps = deps.items, .key = transformKey(e, schema, key_name, src, deps.items) };
 }
 
 /// The claimed files whose input changed since the last run (by the key it recorded), as
@@ -967,7 +976,7 @@ fn changedClaims(ctx: *Ctx, dir: []const u8, app_dir: []const u8, claimed: []con
     for (claimed) |c| {
         const base = std.fs.path.basename(c.path);
         const src = Io.Dir.cwd().readFileAlloc(ctx.io, c.path, ctx.a, .limited(16 << 20)) catch continue;
-        const in = try claimInput(ctx, dir, app_dir, c.plugin.entry, base, src);
+        const in = try claimInput(ctx, dir, app_dir, c.plugin.entry, base, base, src);
         const last = Io.Dir.cwd().readFileAlloc(ctx.io, try std.fmt.allocPrint(ctx.a, "{s}/{s}.key", .{ in.pdir, base }), ctx.a, .limited(64)) catch "";
         if (!std.mem.eql(u8, last, try std.fmt.allocPrint(ctx.a, "{x:0>16}", .{in.key}))) try out.append(ctx.a, base);
     }
@@ -1001,7 +1010,7 @@ fn isForced(ctx: *Ctx, name: []const u8) bool {
 fn transformCached(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed, base: []const u8, src: []const u8) !pluginm.Transformed {
     const a = ctx.a;
     const e = c.plugin.entry;
-    const in = try claimInput(ctx, dir, app_dir, e, base, src);
+    const in = try claimInput(ctx, dir, app_dir, e, base, base, src);
     const key_hex = try std.fmt.allocPrint(a, "{x:0>16}", .{in.key});
     if (ctx.record) try writeIfChanged(ctx, try std.fmt.allocPrint(a, "{s}/{s}.key", .{ in.pdir, base }), key_hex);
     const input: pluginm.Input = .{ .file = base, .text = src, .deps = in.deps };
@@ -1048,8 +1057,10 @@ fn cached(ctx: *Ctx, e: pluginm.Entry, entry_path: []const u8, forced: bool, wha
 
 /// A virtual module of a plugin (design 2): `load` gives its `.boink` text, written to the
 /// copy as `dir/<Name>.boink` and compiled from there (it has no source file, so its
-/// messages name that copy). Null after a message.
-fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const pluginm.Transformer, name: []const u8) !?gen.Output {
+/// messages name that copy). The deps its last `load` named (`<Name>.virtual.deps` beside
+/// the claimed files' deps, PL1b) are in the cache key with their bytes, so a change of one
+/// loads it again, and boink dev watches them. Null after a message.
+fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const pluginm.Transformer, name: []const u8, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
     const a = ctx.a;
     const e = t.entry;
     const valid = name.len > 0 and std.ascii.isUpper(name[0]) and for (name) |ch| {
@@ -1063,11 +1074,9 @@ fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const plugin
         try ctx.err.print(a, "boink: the plugin `{s}` declares the virtual module `{s}` and has no `load`\n", .{ e.name, name });
         return null;
     }
-    const pdir = try std.fs.path.join(a, &.{ dir, "plugins", e.name });
-    try Io.Dir.cwd().createDirPath(ctx.io, pdir);
-    const schema = if (ctx.target) |x| x.name else schemam.html.name;
     const vname = try std.fmt.allocPrint(a, "virtual {s}", .{name});
-    const entry_path = try std.fmt.allocPrint(a, "{s}/{x:0>16}", .{ pdir, transformKey(e, schema, vname, "", &.{}) });
+    const in = try claimInput(ctx, dir, app_dir, e, try std.fmt.allocPrint(a, "{s}.virtual", .{name}), vname, "");
+    const entry_path = try std.fmt.allocPrint(a, "{s}/{x:0>16}", .{ in.pdir, in.key });
     const res = cached(ctx, e, entry_path, isForced(ctx, name), vname, .{ .t = t, .name = name }) catch |err| {
         if (err == error.PluginReported) return null;
         try ctx.err.print(a, "boink: the plugin `{s}` failed to load `{s}`: {s}\n", .{ e.name, name, @errorName(err) });
@@ -1082,9 +1091,10 @@ fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const plugin
         try ctx.err.print(a, "boink: the plugin `{s}` gave `{s}` output for `{s}`; a plugin gives `boink` output only\n", .{ e.name, res.kind, name });
         return null;
     }
+    if (ctx.record) try writeIfChanged(ctx, try std.fmt.allocPrint(a, "{s}/{s}.virtual.deps", .{ in.pdir, name }), try std.mem.join(a, "\n", res.deps));
     const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, name });
-    try writeIfChanged(ctx, out_path, res.text);
-    return compileText(ctx, res.text, out_path, app_dir, .none, null);
+    if (ctx.record) try writeIfChanged(ctx, out_path, res.text);
+    return compileText(ctx, res.text, out_path, app_dir, explain, null);
 }
 
 /// A claimed file through its plugin (PL1): the plugin's `.boink` text, written to the copy
@@ -1224,7 +1234,7 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
         }
         const vfile = try std.fmt.allocPrint(ctx.a, "{s}.boink", .{mod});
         try st.boink.put(ctx.a, roc_name, try std.fs.path.join(ctx.a, &.{ dir, vfile }));
-        const r = try loadVirtual(ctx, dir, app_dir, t, mod) orelse {
+        const r = try loadVirtual(ctx, dir, app_dir, t, mod, .none) orelse {
             failed = true;
             continue;
         };
