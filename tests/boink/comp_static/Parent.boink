@@ -1,0 +1,17 @@
+<script lang="roc">
+import core.Ctx
+import Page
+
+Model : { n : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 0 }
+</script>
+
+<main>
+	<p class="title">{Page.meta.title}</p>
+	<button onclick={|_| n = n + 1}>{n}</button>
+	<Page />
+</main>

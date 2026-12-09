@@ -1,66 +1,99 @@
 ## The boink rules of the markdown plugin, with holes on (the default) and a soft line break
-## as a space: the `<article>` root, the `<script>` blocks before it, block lines, and the
-## map of the copied text.
+## as a space: the `<article>` root, the `<script>` blocks before it, the component default,
+## the front matter, block lines, and the map of the copied text.
 import md.Markdown
 
 Rules :: [].{
 
 	## The `.boink` text of a markdown text, as the plugin gives it.
 	boink : Str -> Str
-	boink = |text| Markdown.convert(text, { holes: Bool.True, soft: " " }).text
+	boink = |text| Markdown.convert(text, { holes: Bool.True, soft: " ", page: Bool.True }).text
+
+	## The text of the root `<article>` and after it.
+	article : Str -> Str
+	article = |text| {
+		out = Rules.boink(text)
+		match out.split_first("<article>") {
+			Ok(parts) => "<article>${parts.after}"
+			Err(_) => out
+		}
+	}
+
+	## The line, column and title of each error of the plugin.
+	errors : Str -> List((U32, U32, Str))
+	errors = |text| Markdown.convert(text, { holes: Bool.True, soft: " ", page: Bool.True }).diags.map(|d| (d.line, d.col, d.title))
 }
 
+# A page with no instance script is a component with no bindable props.
+expect Rules.boink("Hi\n") == "<script lang=\"roc\" component>\nBinds : {}\n</script>\n<article>\n<p>Hi</p>\n</article>\n"
+
+# The front matter is `meta`, a typed record in the module script.
+expect
+	Rules.boink("---\ntitle: Notes # a comment\ntags: [a, \"b c\"]\nn: 3\n---\n\nHi\n")
+		== "<script lang=\"roc\" component>\nBinds : {}\n</script>\n<script module lang=\"roc\">\nmeta : { title : Str, tags : List(Str), n : I64 }\nmeta = { title: \"Notes\", tags: [\"a\", \"b c\"], n: 3 }\n</script>\n<article>\n<p>Hi</p>\n</article>\n"
+
+# With a module script in the page, `meta` goes first in it; an instance script is kept.
+expect
+	Rules.boink("---\ndraft: true\n---\n<script lang=\"roc\">\nModel : {}\n</script>\n\n<script module lang=\"roc\">\nx = 1\n</script>\n")
+		== "<script lang=\"roc\">\nModel : {}\n</script>\n<script module lang=\"roc\">\nmeta : { draft : Bool }\nmeta = { draft: Bool.True }\nx = 1\n</script>\n<article>\n</article>\n"
+
+# A form that the front matter does not read is an error at its line and column.
+expect Rules.errors("---\ntitle: Notes\nTags: x\nn: 0x1F\n---\n") == [(3, 1, "FRONT MATTER"), (4, 4, "FRONT MATTER")]
+
+# No closing `---`: an error at line 1.
+expect Rules.errors("---\ntitle: Notes\n") == [(1, 1, "FRONT MATTER")]
+
 # The blocks go in one root, `<article>`; a block line is copied and ends a paragraph.
-expect Rules.boink("{#if x}\nA b\n{:else}\nc\n{/if}\n") == "<article>\n{#if x}\n<p>A b</p>\n{:else}\n<p>c</p>\n{/if}\n</article>\n"
+expect Rules.article("{#if x}\nA b\n{:else}\nc\n{/if}\n") == "<article>\n{#if x}\n<p>A b</p>\n{:else}\n<p>c</p>\n{/if}\n</article>\n"
 
 # Indented four columns, a block line is code; with holes off it is text.
-expect Rules.boink("    {#if x}\n") == "<article>\n<pre><code>&#123;#if x&#125;\n</code></pre>\n</article>\n"
-expect Markdown.convert("{#if x}\n", { holes: Bool.False, soft: " " }).text == "<article>\n<p>&#123;#if x&#125;</p>\n</article>\n"
+expect Rules.article("    {#if x}\n") == "<article>\n<pre><code>&#123;#if x&#125;\n</code></pre>\n</article>\n"
+expect Markdown.convert("{#if x}\n", { holes: Bool.False, soft: " ", page: Bool.False }).text == "<article>\n<p>&#123;#if x&#125;</p>\n</article>\n"
 
 # A `<script>` block of the top level goes before the root: boink reads scripts there.
 expect Rules.boink("# T\n\n<script lang=\"roc\">\nM : {}\n</script>\n") == "<script lang=\"roc\">\nM : {}\n</script>\n<article>\n<h1>T</h1>\n</article>\n"
 
 # A component tag with holes is an HTML block (type 7) and is copied as it is.
-expect Rules.boink("<Counter bind:count={count} />\n") == "<article>\n<Counter bind:count={count} />\n</article>\n"
+expect Rules.article("<Counter bind:count={count} />\n") == "<article>\n<Counter bind:count={count} />\n</article>\n"
 
 # Copied text is in runs: `Hi` of line 1, column 3, at line 2, column 5 of the output.
-expect Markdown.convert("# Hi\n", { holes: Bool.True, soft: " " }).runs == [{ out_line: 2, out_col: 5, src_line: 1, src_col: 3, len: 2 }]
+expect Markdown.convert("# Hi\n", { holes: Bool.True, soft: " ", page: Bool.False }).runs == [{ out_line: 2, out_col: 5, src_line: 1, src_col: 3, len: 2 }]
 
 # Inline HTML, also with holes in its tags, is copied; text around it is escaped.
-expect Rules.boink("Hi <b class={c}>x & y</b>\n") == "<article>\n<p>Hi <b class={c}>x &amp; y</b></p>\n</article>\n"
+expect Rules.article("Hi <b class={c}>x & y</b>\n") == "<article>\n<p>Hi <b class={c}>x &amp; y</b></p>\n</article>\n"
 
 # A component tag in a paragraph is inline HTML.
-expect Rules.boink("Count: <Counter start={1} /> now\n") == "<article>\n<p>Count: <Counter start={1} /> now</p>\n</article>\n"
+expect Rules.article("Count: <Counter start={1} /> now\n") == "<article>\n<p>Count: <Counter start={1} /> now</p>\n</article>\n"
 
 # Emphasis, links and code spans; the text of a code span is escaped for boink.
-expect Rules.boink("*a* **b** [c](/d \"e\") `{x}`\n") == "<article>\n<p><em>a</em> <strong>b</strong> <a href=\"/d\" title=\"e\">c</a> <code>&#123;x&#125;</code></p>\n</article>\n"
+expect Rules.article("*a* **b** [c](/d \"e\") `{x}`\n") == "<article>\n<p><em>a</em> <strong>b</strong> <a href=\"/d\" title=\"e\">c</a> <code>&#123;x&#125;</code></p>\n</article>\n"
 
 # A reference link; its definition gives no text.
-expect Rules.boink("[Boink][b]\n\n[b]: https://example.com\n") == "<article>\n<p><a href=\"https://example.com\">Boink</a></p>\n</article>\n"
+expect Rules.article("[Boink][b]\n\n[b]: https://example.com\n") == "<article>\n<p><a href=\"https://example.com\">Boink</a></p>\n</article>\n"
 
 # A hole in text is copied, with its braces balanced as boink's lexer balances them; `\{`
 # is a literal brace.
-expect Rules.boink("Count: {f({ a: 1 })}, \\{not a hole}\n") == "<article>\n<p>Count: {f({ a: 1 })}, &#123;not a hole&#125;</p>\n</article>\n"
+expect Rules.article("Count: {f({ a: 1 })}, \\{not a hole}\n") == "<article>\n<p>Count: {f({ a: 1 })}, &#123;not a hole&#125;</p>\n</article>\n"
 
 # A hole in a link destination is copied; an escaped brace there is percent-encoded.
-expect Rules.boink("[Item]({url}/x) [B](/\\{a})\n") == "<article>\n<p><a href=\"{url}/x\">Item</a> <a href=\"/%7Ba%7D\">B</a></p>\n</article>\n"
+expect Rules.article("[Item]({url}/x) [B](/\\{a})\n") == "<article>\n<p><a href=\"{url}/x\">Item</a> <a href=\"/%7Ba%7D\">B</a></p>\n</article>\n"
 
 # A `{` that no `}` closes in its paragraph is an error at its line and column.
 expect {
-	got = Markdown.convert("# T\n\nA {b\n\nc}\n", { holes: Bool.True, soft: " " })
+	got = Markdown.convert("# T\n\nA {b\n\nc}\n", { holes: Bool.True, soft: " ", page: Bool.False })
 	got.diags.map(|d| (d.line, d.col, d.title)) == [(3, 3, "UNCLOSED HOLE")]
 }
 
 # Character references are decoded, then escaped for boink; a hard break is `<br />`.
-expect Rules.boink("&copy; &#123;&lt;\\\na  \nb\n") == "<article>\n<p>© &#123;&lt;<br />\na<br />\nb</p>\n</article>\n"
+expect Rules.article("&copy; &#123;&lt;\\\na  \nb\n") == "<article>\n<p>© &#123;&lt;<br />\na<br />\nb</p>\n</article>\n"
 
 # The language of a code block, with an escape in it, is escaped for boink.
-expect Rules.boink("``` a\\{b\nx\n```\n") == "<article>\n<pre><code class=\"language-a&#123;b\">x\n</code></pre>\n</article>\n"
+expect Rules.article("``` a\\{b\nx\n```\n") == "<article>\n<pre><code class=\"language-a&#123;b\">x\n</code></pre>\n</article>\n"
 
 # The map: an anchor for each tag and escape that the plugin writes, and runs of copied text,
 # broken at the escape.
 expect {
-	got = Markdown.convert("a & b\n", { holes: Bool.True, soft: " " })
+	got = Markdown.convert("a & b\n", { holes: Bool.True, soft: " ", page: Bool.False })
 	got.anchors
 		== [
 			{ out_line: 1, out_col: 1, src_line: 1, src_col: 1 },

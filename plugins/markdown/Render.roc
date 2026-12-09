@@ -2,6 +2,7 @@
 ## (one block per line, `<p>` left out in a tight list). Each written tag has an anchor at
 ## the block's source; copied text goes in runs (Out).
 import Block exposing [Node, Seg]
+import Front
 import Hole
 import Inline exposing [Inl]
 import Out exposing [Piece, W]
@@ -9,18 +10,36 @@ import Out exposing [Piece, W]
 Render :: [].{
 
 	## `holes`: boink's `{e}` and block lines are on. `soft`: the text of a soft line break.
-	Opts : { holes : Bool, soft : Str }
+	## `page`: the forms of a boink page (the front matter, the component default);
+	## `Bool.False` gives the CommonMark spec's form, for its tests.
+	Opts : { holes : Bool, soft : Str, page : Bool }
 
 	## The markup of the blocks of `src`. boink's markup has one root element, so the
 	## blocks go in an `<article>`; a `<script>` block of the top level goes before it, as
-	## boink wants scripts at the top level of the file.
-	doc : List(U8), List(Node), Opts -> W
-	doc = |src, nodes, opts| {
+	## boink wants scripts at the top level of the file. With `page`, a file with no
+	## instance script (a `<script>` without `module`) is a component with no bindable
+	## props, and the fields of the front matter are `meta`, in the module script.
+	doc : List(U8), List(Node), Front.Read, Opts -> W
+	doc = |src, nodes, front, opts| {
 		scripts = nodes.keep_if(|n| is_script(src, n))
 		body = nodes.drop_if(|n| is_script(src, n))
 		at = (body.first() |> Try.map_ok(|n| n.at)) ?? 0
 		ctx = { holes: opts.holes, soft: opts.soft, refs: collect(src, nodes, Dict.empty()) }
-		blocks(Out.empty, src, scripts, ctx, Bool.False)
+		component = opts.page and !scripts.any(|n| !is_module(src, n))
+		has_module = scripts.any(|n| is_module(src, n))
+		w0 = if (component) Out.put(Out.empty, "<script lang=\"roc\" component>\nBinds : {}\n</script>\n") else Out.empty
+		w1 =
+			scripts.fold(
+				w0,
+				|acc, n|
+					if front.found and is_module(src, n) {
+						module_meta(acc, src, n, front)
+					} else {
+						block(acc, src, n, ctx, Bool.False)
+					},
+			)
+		w2 = if (front.found and !has_module) Out.cr(w1) |> Out.put("<script module lang=\"roc\">\n") |> meta(front) |> Out.put("</script>\n") else w1
+		w2
 			|> Out.cr
 			|> Out.put_at("<article>", at)
 			|> Out.cr
@@ -30,6 +49,48 @@ Render :: [].{
 			|> Out.cr
 	}
 }
+
+## The lines of `meta`: its type, then its value, each field anchored at its key.
+meta : W, Front.Read -> W
+meta = |w, front| {
+	w1 = w |> Out.put_at(Front.type_line(front.fields), 0) |> Out.put("\n") |> Out.put_at("meta = {", 0)
+	w2 = front.fields.fold_with_index(w1, |acc, f, i| acc |> Out.put(if (i == 0) " " else ", ") |> Out.put_at(Front.value(f), f.at))
+	w2 |> Out.put(if (front.fields.is_empty()) "}\n" else " }\n")
+}
+
+## The module script of the file, with `meta` first in it.
+module_meta : W, List(U8), Node, Front.Read -> W
+module_meta = |w, src, n, front|
+	match n.kind {
+		Html(segs) =>
+			match segs {
+				[first, .. as rest] => {
+					p = seg_piece(src, first)
+					gt = (p.bytes.find_first_index(|b| b == '>') |> Try.map_ok(|i| i + 1)) ?? p.bytes.len()
+					w1 = Out.cr(w) |> Out.piece(p, 0, gt, Verbatim) |> Out.put("\n") |> meta(front)
+					w2 = if (gt < p.bytes.len()) Out.piece(w1, p, gt, p.bytes.len(), Verbatim) |> Out.put("\n") else w1
+					rest.fold(w2, |acc, s| Out.all(acc, seg_piece(src, s), Verbatim) |> Out.put("\n"))
+				}
+				[] => w
+			}
+		_ => w
+	}
+
+## A `<script>` block whose tag has the attribute `module`.
+is_module : List(U8), Node -> Bool
+is_module = |src, n|
+	match n.kind {
+		Html(segs) =>
+			match segs.first() {
+				Ok(s) => {
+					p = seg_piece(src, s)
+					gt = p.bytes.find_first_index(|b| b == '>') ?? p.bytes.len()
+					p.bytes.take_first(gt).split_on(' ').any(|word| word == "module".to_utf8())
+				}
+				Err(_) => Bool.False
+			}
+		_ => Bool.False
+	}
 
 ## The context of the blocks: the options and the link reference definitions of the
 ## document.

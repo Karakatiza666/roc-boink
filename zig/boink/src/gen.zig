@@ -9328,7 +9328,11 @@ pub const Gen = struct {
                 try o.ln(a, 0, "boink_scope = |boink_l, boink_v| Keyed(\"\\u(1)${boink_l}\", boink_v)");
                 try o.ln(a, 0, "");
             }
-            try o.ln(a, 0, if (g.own_slots.len > 0) "boink_view = |boink_step, boink_props, boink_sl|" else "boink_view = |boink_step, boink_props|");
+            // A static component (a markdown page with no `Binds` fields, PL2) reads neither:
+            // `_` names keep roc from warning about unused variables.
+            const step_p: []const u8 = if (usesWord(tb.text.items, "boink_step")) "boink_step" else "_boink_step";
+            const props_p: []const u8 = if (usesWord(tb.text.items, "boink_props")) "boink_props" else "_boink_props";
+            try o.ln(a, 0, try g.print("boink_view = |{s}, {s}{s}|", .{ step_p, props_p, if (g.own_slots.len > 0) ", boink_sl" else "" }));
         } else {
             if (mainArms(g.texts.items) > 0) {
                 try o.ln(a, 0, try g.print("boink_t : {s}U64 -> ({s}, List(U64), U64 -> Str)", .{ cs, g.model }));

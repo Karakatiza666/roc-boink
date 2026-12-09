@@ -1,0 +1,15 @@
+<script lang="roc" component>
+# PL2: a static page, as the markdown plugin writes a `.md` file with no script: a component
+# with no bindable props. Its view reads no step and no props (`_boink_step`, `_boink_props`).
+Binds : {}
+</script>
+
+<script module lang="roc">
+meta : { title : Str }
+meta = { title: "Static" }
+</script>
+
+<article>
+<h1 id="static">Static</h1>
+<p>No state.</p>
+</article>

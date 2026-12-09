@@ -39,10 +39,11 @@ Block :: [].{
 		],
 	}
 
-	## The blocks of a file. `holes`: boink block lines are on.
-	parse : List(U8), Bool -> List(Node)
-	parse = |src, holes| {
-		ranges = lines(src)
+	## The blocks of a file from the byte offset `start` (after its front matter). `holes`:
+	## boink block lines are on.
+	parse : List(U8), U64, Bool -> List(Node)
+	parse = |src, start, holes| {
+		ranges = lines(src).keep_if(|r| r.s >= start)
 		var $st = { src, holes, stack: [doc], leaf: NoLeaf }
 		var $k = 0
 		while $k < ranges.len() {

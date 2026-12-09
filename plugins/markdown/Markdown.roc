@@ -4,6 +4,7 @@
 ## boink block line.
 import plugin.BoinkPlugin exposing [Anchor, Config, Diag, Env, Input, Output, Plugin, Run]
 import Block
+import Front
 import Out
 import Render
 
@@ -26,7 +27,8 @@ Markdown :: [].{
 	convert : Str, Render.Opts -> { text : Str, runs : List(Run), anchors : List(Anchor), diags : List(Diag) }
 	convert = |text, opts| {
 		src = text.to_utf8()
-		w = Render.doc(src, Block.parse(src, opts.holes), opts)
+		front = if (opts.page) Front.read(src) else { found: Bool.False, fields: [], end: 0, errs: [] }
+		w = Render.doc(src, Block.parse(src, front.end, opts.holes), front, opts)
 		starts = line_starts(src)
 		runs = w.runs.map(
 			|r| {
@@ -40,7 +42,7 @@ Markdown :: [].{
 				{ out_line: x.line.to_u32_wrap(), out_col: x.col.to_u32_wrap(), src_line: sl.to_u32_wrap(), src_col: sc.to_u32_wrap() }
 			},
 		)
-		diags = w.errs.map(
+		diags = front.errs.concat(w.errs).map(
 			|e| {
 				(sl, sc) = place(starts, e.at)
 				{ line: sl.to_u32_wrap(), col: sc.to_u32_wrap(), title: e.title, text: e.text }
@@ -55,7 +57,7 @@ configure = |opts, _env| Ok(({ claims: [".md"], virtual: [] }, opts))
 
 transform : Markdown.Options, Input -> Try(Output, List(Diag))
 transform = |opts, input| {
-	got = Markdown.convert(input.text, { holes: opts.holes, soft: " " })
+	got = Markdown.convert(input.text, { holes: opts.holes, soft: " ", page: Bool.True })
 	if (got.diags.is_empty()) Ok({ kind: Boink, text: got.text, runs: got.runs, anchors: got.anchors, deps: [] }) else Err(got.diags)
 }
 

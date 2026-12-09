@@ -29,7 +29,7 @@ Spec :: [].{
 	## The HTML of the plugin for a markdown text, in the spec's form.
 	html : Str -> Str
 	html = |text|
-		Markdown.convert(text, { holes: Bool.False, soft: "\n" }).text
+		Markdown.convert(text, { holes: Bool.False, soft: "\n", page: Bool.False }).text
 			|> Str.replace_first("<article>\n", "")
 			|> Str.drop_suffix("</article>\n")
 			|> Str.replace_each("&#123;", "{")

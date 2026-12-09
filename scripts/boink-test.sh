@@ -3,7 +3,7 @@
 #
 # tests/boink/<case>/ holds .boink files (or links to them) and either
 #   Foo.roc and Foo.roc.map for each Foo.boink: the output, compared byte for byte
-#   (then, with an app.roc, `roc check`, with no warning for a slots* case, and `roc test`
+#   (then, with an app.roc, `roc check`, with no warning for a slots* case and comp_static, and `roc test`
 #   when it has expects), or
 #   messages.txt: boink gives exactly these messages on the (one) .boink, and fails (exit 1)
 #   when one is an error (`●`); with warnings (`○`) only, or none (an empty file), it
@@ -120,7 +120,7 @@ for case in tests/boink/*/; do
     [ $ok = 1 ] || continue
     # A case with an app.roc: the checked-in output compiles, and its expects pass.
     if [ -f "$case/app.roc" ]; then
-      case $name in slots*) roc_check_clean "$case/app.roc" ;; *) roc_check "$case/app.roc" ;; esac
+      case $name in slots*|comp_static) roc_check_clean "$case/app.roc" ;; *) roc_check "$case/app.roc" ;; esac
       roc_test "$case/app.roc"
     fi
   fi
