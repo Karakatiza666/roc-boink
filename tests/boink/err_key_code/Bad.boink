@@ -1,0 +1,6 @@
+<script lang="roc">
+Model : { sent : I64 }
+</script>
+
+<!-- KE4: a code literal is a W3C code value; the message names the nearest one. -->
+<input onkeydown={|e| if e.code == "KeyQQ" { sent = sent + 1 }} />

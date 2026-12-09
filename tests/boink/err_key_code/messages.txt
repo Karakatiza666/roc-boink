@@ -1,0 +1,7 @@
+── ● KEY CODE ── Bad.boink:6:36
+
+6 | <input onkeydown={|e| if e.code == "KeyQQ" { sent = sent + 1 }} />
+                                       ^
+
+`"KeyQQ"` is not a code value; did you mean `"KeyQ"`? The `code` of a key event is a code value of the W3C key codes (UI Events KeyboardEvent code Values).
+

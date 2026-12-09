@@ -1,0 +1,17 @@
+<script lang="roc">
+Model : { sent : I64 }
+</script>
+
+<!-- KE4: a code literal that is a W3C code value (`KeyQ`, `Space`, `ArrowLeft`, `F13`) compiles,
+     in a comparison and in the arms of a match; `e.key` and `e.code` are checked on their own. -->
+<input onkeydown={|e|
+	if e.code == "KeyQ" and e.key != "Enter" {
+		sent = sent + 1
+	}
+	match e.code {
+		"Space" | "ArrowLeft" => { sent = sent + 2 }
+		"F13" => { sent = sent + 3 }
+		_ => {}
+	}
+}
+/>

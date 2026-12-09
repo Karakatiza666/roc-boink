@@ -245,7 +245,8 @@
     // KE1: the typed event of a handler. The parameter of `onkeydown` and `onkeyup` is an
     // `Html.KeyEvent`, decoded from the wire KE1 by `value` (one decoder for every handler).
     // `fields`: the record fields, for the checks and the language server. A field with `check`
-    // is checked against `key_values`. `subfields`: the fields of a record field.
+    // is checked against `key_values` (`.key_value`) or `key_codes` (`.key_code`).
+    // `subfields`: the fields of a record field.
     .event_values = .{
         .{
             .events = .{ "keydown", "keyup" },
@@ -254,8 +255,8 @@
             .import = "import html.Html",
             .doc = "the key event: `key`, `code`, `mods` (`primary`, `shift`, `alt`, `secondary`) and `repeat`",
             .fields = .{
-                .{ .name = "key", .ty = "Str", .check = true, .doc = "the W3C key value (\"s\", \"Enter\"); a lower-case letter while `primary` or `secondary` is down" },
-                .{ .name = "code", .ty = "Str", .doc = "the physical key (\"KeyS\", \"Digit1\")" },
+                .{ .name = "key", .ty = "Str", .check = .key_value, .doc = "the W3C key value (\"s\", \"Enter\"); a lower-case letter while `primary` or `secondary` is down" },
+                .{ .name = "code", .ty = "Str", .check = .key_code, .doc = "the physical key (\"KeyS\", \"Digit1\")" },
                 .{
                     .name = "mods",
                     .ty = "Html.Mods",
@@ -324,6 +325,35 @@
         "RcLowBattery", "RecordSpeedNext", "RfBypass", "ScanChannelsToggle", "ScreenModeNext",
         "Settings", "SplitScreenToggle", "STBInput", "STBPower", "Subtitle", "Teletext",
         "VideoModeNext", "Wink", "ZoomToggle",
+    },
+    // KE4: the code values of the W3C Recommendation "UI Events KeyboardEvent code Values",
+    // 22 April 2025 (https://www.w3.org/TR/2025/REC-uievents-code-20250422/), written by
+    // scripts/gen-key-values.py from a saved copy of that page. A string literal compared with
+    // `e.code` in a key handler must be one of them, or `F` and digits.
+    .key_codes = .{
+        "Backquote", "Backslash", "BracketLeft", "BracketRight", "Comma", "Digit0", "Digit1",
+        "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Equal",
+        "IntlBackslash", "IntlRo", "IntlYen", "KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF",
+        "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ",
+        "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ", "Minus", "Period",
+        "Quote", "Semicolon", "Slash", "AltLeft", "AltRight", "Backspace", "CapsLock",
+        "ContextMenu", "ControlLeft", "ControlRight", "Enter", "MetaLeft", "MetaRight", "ShiftLeft",
+        "ShiftRight", "Space", "Tab", "Convert", "KanaMode", "Lang1", "Lang2", "Lang3", "Lang4",
+        "Lang5", "NonConvert", "Delete", "End", "Help", "Home", "Insert", "PageDown", "PageUp",
+        "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp", "NumLock", "Numpad0", "Numpad1",
+        "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9",
+        "NumpadAdd", "NumpadBackspace", "NumpadClear", "NumpadClearEntry", "NumpadComma",
+        "NumpadDecimal", "NumpadDivide", "NumpadEnter", "NumpadEqual", "NumpadHash",
+        "NumpadMemoryAdd", "NumpadMemoryClear", "NumpadMemoryRecall", "NumpadMemoryStore",
+        "NumpadMemorySubtract", "NumpadMultiply", "NumpadParenLeft", "NumpadParenRight",
+        "NumpadStar", "NumpadSubtract", "Escape", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8",
+        "F9", "F10", "F11", "F12", "Fn", "FnLock", "PrintScreen", "ScrollLock", "Pause",
+        "BrowserBack", "BrowserFavorites", "BrowserForward", "BrowserHome", "BrowserRefresh",
+        "BrowserSearch", "BrowserStop", "Eject", "LaunchApp1", "LaunchApp2", "LaunchMail",
+        "MediaPlayPause", "MediaSelect", "MediaStop", "MediaTrackNext", "MediaTrackPrevious",
+        "Power", "Sleep", "AudioVolumeDown", "AudioVolumeMute", "AudioVolumeUp", "WakeUp", "Hyper",
+        "Super", "Turbo", "Abort", "Resume", "Suspend", "Again", "Copy", "Cut", "Find", "Open",
+        "Paste", "Props", "Select", "Undo", "Hiragana", "Katakana", "Unidentified",
     },
     // `bind:<name>={path}`: a hole of kind `hole` with the Roc expression `value` of the path,
     // and a handler on `event` that writes `decode` of the event text `{ev}` (empty: the text).

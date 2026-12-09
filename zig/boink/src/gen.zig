@@ -6015,7 +6015,8 @@ pub const Gen = struct {
     /// with string arms) is the error KEY EVENT, with the field to compare. A literal of more
     /// than one character compared with a `check` field (`e.key == "Entr"`, an arm of
     /// `match e.key`) must be a key value of the schema: else the error KEY VALUE, with the
-    /// nearest key value.
+    /// nearest key value. A literal compared with `e.code` must be a code value (KE4): else
+    /// the error KEY CODE, with the nearest code value.
     fn checkTyped(g: *Gen, t: *const schemam.EventValue, name: []const u8, toks: []const lex.Tok) E!void {
         const src = g.src;
         const isLit = struct {
@@ -6031,7 +6032,7 @@ pub const Gen = struct {
             }
         }.f;
         var checked: ?[]const u8 = null;
-        for (t.fields) |f| if (f.check) {
+        for (t.fields) |f| if (f.check == .key_value) {
             checked = f.name;
         };
         var k: usize = 0;
@@ -6041,11 +6042,15 @@ pub const Gen = struct {
             // The parameter alone, or `name.field` of the checked field: its end and its kind.
             var end = k + 1;
             var field = false;
+            var check: schemam.FieldCheck = .none;
             if (end + 1 < toks.len and toks[end].kind == .dot and toks[end + 1].kind == .lower) {
-                if (checked == null or !std.mem.eql(u8, src[toks[end + 1].start..toks[end + 1].end], checked.?)) continue;
+                const fname = src[toks[end + 1].start..toks[end + 1].end];
+                const fd = t.field(fname) orelse continue;
+                if (fd.check == .none) continue;
                 if (end + 2 < toks.len and toks[end + 2].kind == .dot) continue;
                 end += 2;
                 field = true;
+                check = fd.check;
             }
             // The literals it is compared with: `x == "L"`, `"L" == x`, or the arms of `match x { ... }`.
             var lits: std.ArrayList(lex.Tok) = .empty;
@@ -6074,22 +6079,33 @@ pub const Gen = struct {
                 }
                 const text = lit[1 .. lit.len - 1];
                 if (std.mem.indexOfScalar(u8, text, '\\') != null) continue;
+                if (check == .key_code) {
+                    if (g.opts.schema.isKeyCode(text)) continue;
+                    const best = nearest(g.opts.schema.key_codes, text);
+                    return g.fail(l.start, "KEY CODE", "`{s}` is not a code value; did you mean `\"{s}\"`? The `code` of a key event is a code value of the W3C key codes (UI Events KeyboardEvent code Values).", .{ lit, best });
+                }
                 // One Unicode scalar: a character, not checked.
                 var scalars: usize = 0;
                 for (text) |c| scalars += @intFromBool(c & 0xC0 != 0x80);
                 if (scalars <= 1 or g.opts.schema.isKeyValue(text)) continue;
-                var best: []const u8 = "";
-                var best_d: usize = std.math.maxInt(usize);
-                for (g.opts.schema.key_values) |n| {
-                    const d = editDistance(n, text);
-                    if (d < best_d) {
-                        best = n;
-                        best_d = d;
-                    }
-                }
+                const best = nearest(g.opts.schema.key_values, text);
                 return g.fail(l.start, "KEY VALUE", "`{s}` is not a key value; did you mean `\"{s}\"`? A key value of more than one character is a named key of the W3C key values (UI Events KeyboardEvent key Values).", .{ lit, best });
             }
         }
+    }
+
+    /// The name of `names` with the least edit distance to `text`.
+    fn nearest(names: []const []const u8, text: []const u8) []const u8 {
+        var best: []const u8 = "";
+        var best_d: usize = std.math.maxInt(usize);
+        for (names) |n| {
+            const d = editDistance(n, text);
+            if (d < best_d) {
+                best = n;
+                best_d = d;
+            }
+        }
+        return best;
     }
 
     /// A handler that gets a `Ctx`: a `name!` call anywhere in it (also in one `match`

@@ -236,12 +236,16 @@ pub const EventValue = struct {
     }
 };
 
+/// What a string literal compared with an event field is checked against (KE1, KE4).
+pub const FieldCheck = enum { none, key_value, key_code };
+
 /// A field of an `EventValue`.
 pub const EventField = struct {
     name: []const u8,
     ty: []const u8,
-    /// A string literal compared with this field must be one of the schema's `key_values`.
-    check: bool = false,
+    /// A string literal compared with this field must be one of the schema's `key_values`
+    /// (`.key_value`) or `key_codes` (`.key_code`).
+    check: FieldCheck = .none,
     /// The fields of a record field (the language server completes them).
     subfields: []const EventSubfield = &.{},
     doc: []const u8 = "",
@@ -488,6 +492,8 @@ pub const Schema = struct {
     event_values: []const EventValue = &.{},
     /// KE1: the named key values (W3C UI Events key values) of a field with `check`.
     key_values: []const []const u8 = &.{},
+    /// KE4: the W3C code values, for a field with `check = .key_code`.
+    key_codes: []const []const u8 = &.{},
     bind: []const Bind = &.{},
     directives: []const Directive = &.{},
     /// Prefixes that stay plain attributes (`xlink:href`); any other unknown prefix is an error.
@@ -585,6 +591,18 @@ pub const Schema = struct {
                 if (!std.ascii.isDigit(c)) break;
             } else return true;
         };
+        return false;
+    }
+    /// `name` is a code value of `key_codes`, or of the open family `F<digits>` (browsers
+    /// send `F13` to `F24`; the W3C list names F1 to F12).
+    pub fn isKeyCode(s: *const Schema, name: []const u8) bool {
+        if (has(s.key_codes, name)) return true;
+        if (std.mem.startsWith(u8, name, "F") and name.len > 1) {
+            for (name[1..]) |c| {
+                if (!std.ascii.isDigit(c)) return false;
+            }
+            return true;
+        }
         return false;
     }
     /// `on<event>` is known: open and closed schemas alike (XS1).
@@ -738,6 +756,7 @@ pub fn resolve(comptime s: Schema) Schema {
         r.events = f.events ++ r.events;
         r.event_values = f.event_values ++ r.event_values;
         r.key_values = f.key_values ++ r.key_values;
+        r.key_codes = f.key_codes ++ r.key_codes;
         r.bind = f.bind ++ r.bind;
         // A frontend's own directives first, then the included (core) ones: the order of
         // messages and completion.
@@ -1000,11 +1019,14 @@ test "schema: html includes core; the lookups" {
     const kv = s.eventValue("keyup").?;
     try std.testing.expectEqualStrings("Html.KeyEvent", kv.value_type);
     try std.testing.expect(kv == s.eventValue("keydown").? and s.eventValue("click") == null and s.eventValue("keypress") == null);
-    try std.testing.expect(kv.field("key").?.check and !kv.field("code").?.check and kv.field("mods").?.subfields.len == 4);
+    try std.testing.expect(kv.field("key").?.check == .key_value and kv.field("code").?.check == .key_code and kv.field("mods").?.subfields.len == 4);
     try std.testing.expectEqual(@as(usize, 284), s.key_values.len);
     try std.testing.expect(s.isKeyValue("Enter") and s.isKeyValue("F12") and s.isKeyValue("F24") and s.isKeyValue("Soft9") and s.isKeyValue("Process"));
     try std.testing.expect(!s.isKeyValue("Entr") and !s.isKeyValue("F") and !s.isKeyValue("F1a") and !s.isKeyValue("enter"));
-    try std.testing.expect(dvui.eventValue("keydown") == null and dvui.key_values.len == 0);
+    try std.testing.expectEqual(@as(usize, 172), s.key_codes.len);
+    try std.testing.expect(s.isKeyCode("KeyQ") and s.isKeyCode("Space") and s.isKeyCode("ArrowLeft") and s.isKeyCode("F13"));
+    try std.testing.expect(!s.isKeyCode("KeyQQ") and !s.isKeyCode("F") and !s.isKeyCode("F1a") and !s.isKeyCode("keyq"));
+    try std.testing.expect(dvui.eventValue("keydown") == null and dvui.key_values.len == 0 and dvui.key_codes.len == 0);
     const v = s.bindOf("input", "value", &.{}).?;
     try std.testing.expect(v.hole == 12 and eql(v.event, "input") and eql(v.value, "boink_str({value})") and v.decode.len == 0);
     const c = s.bindOf("input", "checked", &.{}).?;

@@ -152,7 +152,7 @@ The web and Blitz hosts make the event with one rule, so a shortcut works on eve
 - While an input method composes, its key events do not reach handlers or key subscriptions.
 - AltGr off Apple is not `primary` and not `alt`: AltGr+Q on a German layout gives `"@"` with no modifier.
 
-A string compared with `e.key` that has more than one character must be a W3C key name: boink gives an error for `e.key == "Entr"`, with the hint `"Enter"`. `e == "Enter"` is an error too, with the hint `e.key == "Enter"`.
+A string compared with `e.key` that has more than one character must be a W3C key name: boink gives an error for `e.key == "Entr"`, with the hint `"Enter"`. A string compared with `e.code` must be a W3C code value (`"KeyQ"`, `"Space"`, `"ArrowLeft"`, `"F13"`): boink gives an error for `e.code == "KeyQQ"`, with the hint `"KeyQ"`. This holds for a `match e.code` arm too. `e == "Enter"` is an error too, with the hint `e.key == "Enter"`.
 
 In Roc, `Html.on_key(|e, m| ...)` and `Html.on_key_with(|e, m, ctx| ...)` take the same event on an element, and `Html.keyboard` and `Html.on_key_down` on the document. `Html.on("keydown", ...)` stops the view with a message that names them. DVUI and macOS have their own key events: DVUI's `key` subscription, and macOS's `<shortcut>` (docs/BOINK_SCHEMA.md 21.2).
 
