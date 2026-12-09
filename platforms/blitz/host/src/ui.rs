@@ -59,9 +59,43 @@ fn subs_of(k: usize) -> Option<HashMap<(u32, u32), (String, String)>> {
 /// press outside the focused field that composes commits its composition first (IM2,
 /// `commit_composition`).
 pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
+    if late_commit(k, &ev) {
+        return Vec::new();
+    }
     let mut out = if leaves_field(k, &ev) { commit_composition(k) } else { Vec::new() };
     out.extend(deliver_one(k, ev));
     out
+}
+
+/// IM2b: what IM2 committed at the last blur (window, field, text), while no other key or IME
+/// event came after it.
+static BLUR_COMMIT: std::sync::Mutex<Option<(usize, blitz_dom::NodeId, String)>> = std::sync::Mutex::new(None);
+
+/// IM2b: event `ev` of window `k` is the late commit of a composition that IM2 already committed
+/// at the blur, so it is dropped. On Windows, IMM/TSF can send a composition's result after the
+/// focus moved (the field's IME is disabled on blur), and it reaches the field focused by then.
+/// Dropped: exactly one `Commit` of the same text, in the same window, at a field other than the
+/// one IM2 committed into, before any other key or IME event (a cleared preedit, an IME enable
+/// or disable do not count: an IME can send them around its commit). Any other key, paste,
+/// preedit or commit ends the wait, so a bare commit with no preedit (dictation, some Linux
+/// IMEs) always inserts.
+fn late_commit(k: usize, ev: &UiEvent) -> bool {
+    let mut held = BLUR_COMMIT.lock().unwrap();
+    match ev {
+        UiEvent::KeyDown(_) | UiEvent::Paste(_) => *held = None,
+        UiEvent::Ime(BlitzImeEvent::Preedit(t, _)) if !t.is_empty() => *held = None,
+        UiEvent::Ime(BlitzImeEvent::Commit(t)) => {
+            let Some((w, from, text)) = held.take() else { return false };
+            // The spec gate's host mutant: the late commit is not dropped.
+            if crate::store::mutant("compose-late-commit-kept") {
+                return false;
+            }
+            let at = win(k).and_then(|v| v.doc.get_focussed_node_id());
+            return w == k && *t == text && at.is_some_and(|f| f != from);
+        }
+        _ => {}
+    }
+    false
 }
 
 /// The text of the IME preedit of window `k`'s focused field, while it composes.
@@ -110,6 +144,9 @@ pub fn commit_composition(k: usize) -> Vec<Pending> {
     // The spec gate's host mutants: the blur does not commit; the commit keeps the preedit.
     if crate::store::mutant("compose-blur-kept") {
         return Vec::new();
+    }
+    if let Some(f) = win(k).and_then(|v| v.doc.get_focussed_node_id()) {
+        *BLUR_COMMIT.lock().unwrap() = Some((k, f, text.clone()));
     }
     let mut out = deliver_one(k, UiEvent::Ime(BlitzImeEvent::Preedit(String::new(), None)));
     out.extend(deliver_one(k, UiEvent::Ime(BlitzImeEvent::Commit(text.clone()))));

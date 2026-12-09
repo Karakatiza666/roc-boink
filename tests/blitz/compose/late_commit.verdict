@@ -1,0 +1,22 @@
+test "IM2b a late commit after the blur"
+ok 1 focus css "#a"
+ok 2 ime preedit "日" 1
+ok 3 press focused "Tab"
+ok 4 expect-focused css "#b"
+ok 5 ime commit "日"
+ok 6 expect-value css "#b" ""
+ok 7 expect-value css "#a" "日"
+ok 8 expect-text css "#m" "日||1"
+ok 9 ime commit "x"
+ok 10 expect-value css "#b" "x"
+ok 11 expect-text css "#m" "日|x|1"
+ok 12 focus css "#a"
+ok 13 ime preedit "本" 1
+ok 14 press focused "Tab"
+ok 15 expect-focused css "#b"
+ok 16 ime commit "語"
+ok 17 expect-value css "#a" "日本"
+ok 18 expect-value css "#b" "x語"
+ok 19 expect-text css "#m" "日本|x語|3"
+ok 20 expect-law
+passed 20 of 20

@@ -609,6 +609,8 @@ if [ $mutant = 1 ]; then
 		# not commit the preedit, a commit that keeps the preedit painted.
 		kill_host_mutant tests/blitz/compose/blur.scm compose-blur-kept "a blur that does not commit the preedit" '^fail 5 expect-value css "#a" "日" ' "at the value after the Tab" || exit 1
 		kill_host_mutant tests/blitz/compose/blur.scm compose-preedit-kept "a commit that keeps the preedit" '^fail 7 host "expect" "composing" "#a" "false" ' "at the preedit after the Tab" || exit 1
+		# IM2b: the late commit after the blur (host/src/ui.rs `late_commit`) that is not dropped.
+		kill_host_mutant tests/blitz/compose/late_commit.scm compose-late-commit-kept "a late commit after the blur that is not dropped" '^fail 6 expect-value css "#b" "" ' "at the field focused by the Tab" || exit 1
 		# DF6: show_modal! and close_modal! that do nothing (as before DF6): the JFP probe's spec
 		# fails at the dialog's `open`; close_modal! that closes only a dialog that still has
 		# `open` (TC4: the update removed it first) leaves the dialog modal and the page inert.
