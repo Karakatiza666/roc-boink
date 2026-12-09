@@ -38,6 +38,12 @@
 # memory cap killed it, from the scope's memory.events). --peak prints the scope's
 # memory.peak at the end, read inside the scope from /sys/fs/cgroup/<cgroup>/memory.peak.
 #
+# The whole scope is stopped: `timeout` signals only its own process group, so a child in
+# another group (a setsid child, or one that ignores SIGTERM) would live on after the time
+# limit or after the command ends. When the command ends, or the time limit fires, or the
+# wrapper gets INT, TERM or HUP, the wrapper sends SIGKILL to EVERY process in the scope
+# (`systemctl --user kill`), so no process of the job outlives it and none keeps a slot.
+#
 # Several slots (--slots): a job that needs more than 16G, such as a zig build of the Roc
 # compiler, takes N heavy and M medium slots, and its MemoryMax is their sum (16G each heavy,
 # 6G each medium) or a smaller --mem (whole gigabytes, `38G`). Such jobs gather their slots one
@@ -214,6 +220,16 @@ elif [[ " ${JOB_SLOT_TIER:-} " != *" $tier "* ]]; then
 	export JOB_SLOT_TIER=$tier JOB_SLOT=$lockdir/$got
 fi
 
-exec systemd-run --user --scope --quiet --expand-environment=no \
+unit=job-$$-$RANDOM.scope
+# stop_scope: SIGKILL every process left in the scope (the error when the scope is gone is fine)
+stop_scope() { systemctl --user kill --signal=SIGKILL "$unit" 2>/dev/null; }
+systemd-run --user --scope --quiet --expand-environment=no --unit="${unit%.scope}" \
 	-p MemoryMax="$mem" -p MemorySwapMax=0 -p OOMPolicy=continue \
-	bash "$self" --inner "$peak" "$mem" "$tmo" -- "$@"
+	bash "$self" --inner "$peak" "$mem" "$tmo" -- "$@" <&0 &
+pid=$!
+trap 'stop_scope; wait "$pid"; exit 130' INT TERM HUP
+wait "$pid"
+rc=$?
+trap - INT TERM HUP
+stop_scope
+exit $rc
