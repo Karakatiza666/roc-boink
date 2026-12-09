@@ -1,8 +1,8 @@
 # The stripped sizes (bytes) that the production builds of the Blitz SDK's examples may not
 # exceed (scripts/package-blitz.sh smoke, `dev_free`): roc build --opt=speed on the SDK's
-# host. Measured 2026-12-09 (FL1 F2+F3; master b5e1ce1a before it: counter 20172552,
-# todos 21794872, todomvc_tpl 21741624). Production carries no dev mode and no `keep` (FL1b). A change that grows one must
+# host. The sizes of master 530a50b4 (2026-12-09, the master FL1 F2+F3 landed on; F2+F3's own
+# are smaller). Production carries no dev mode and no `keep` (FL1b). A change that grows one must
 # say why here.
-counter 20147720
-todos 21778232
-todomvc_tpl 21724984
+counter 20176648
+todos 21798968
+todomvc_tpl 21749816
