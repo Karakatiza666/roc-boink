@@ -6,7 +6,7 @@ after scripts/blitz.sh sources).
     blitz-licenses.py --check [SOURCES]   write nothing; SOURCES replaces sources.tsv (the test)
     blitz-licenses.py --objects FILE...   only look for the names of LGPL protocols in the files
 
-The crates are those of `cargo tree --locked` (the host with its dev feature, x86_64 Linux, normal
+The crates are those of `cargo tree --locked` (the host, x86_64 Linux, normal
 and build dependencies, proc macros too), from the sources cargo builds, our patched ones included.
 A crate without a license text, an embedded font that is not in FONTS, a crate of FORBIDDEN, a row of
 sources.tsv that no crate needs, and a libhost.a of the stage with a name of KDE's Wayland protocols
@@ -84,7 +84,7 @@ def font_text(path):
 
 def graph():
     """[(package of cargo metadata, 'linked' or 'build')], by name."""
-    common = ["--locked", "--offline", "--features", "dev"]
+    common = ["--locked", "--offline"]
     tree = [cargo, "tree", *common, "--target", TARGET, "--prefix", "none", "--no-dedupe", "--format", "{p}"]
 
     def keys(edges):
