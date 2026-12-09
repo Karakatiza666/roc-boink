@@ -583,7 +583,7 @@ pub fn focus_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
     let v = view::v();
     let subs = own.as_ref().unwrap_or(&v.dom.subs);
     let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return out };
-    b.doc.set_focus_to(n);
+    b.focus(n);
     let BlitzView { doc, listeners, .. } = b;
     let r = Router { win: k, listeners, subs, out: &mut out };
     EventDriver::new(doc, r).flush_pending_events();
@@ -660,7 +660,7 @@ fn apply_after(log: &mut Vec<String>) -> Vec<Pending> {
         // Refused (no change, no events) when the target is not a focusable area: a
         // disabled control (Blitz patch 0031, HTML's focusing steps). `Ctx.focus!` has no
         // reply, as `focus()` returns nothing on the web.
-        b.doc.set_focus_to(n);
+        b.focus(n);
         let BlitzView { doc, listeners, .. } = b;
         let r = Router { win: k, listeners, subs, out: &mut out };
         EventDriver::new(doc, r).flush_pending_events();

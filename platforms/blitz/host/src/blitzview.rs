@@ -907,6 +907,16 @@ impl BlitzView {
         }
     }
 
+    /// Give `n` the focus from code (an AccessKit Focus action, `Ctx.focus!`, the spec step
+    /// `focus`); false when it is not a focusable area. Style and layout are resolved first: a
+    /// text field gets its editor at layout, and the focus records the editor's value for the
+    /// `change` at the blur, so a field focused before any layout (a document's first focus,
+    /// from code) would fire no `change` (FC1). A click resolved already, for its hit test.
+    pub fn focus(&mut self, n: NodeId) -> bool {
+        self.resolve();
+        self.doc.set_focus_to(n)
+    }
+
     /// DF10: each file input with chosen files draws their text elided to its width
     /// (`fileinput::fit`); true when one changed, for another layout. The text depends on the
     /// input's width and the start of its text, which it does not change, so a second layout

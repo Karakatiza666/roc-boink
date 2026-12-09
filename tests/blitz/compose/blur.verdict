@@ -1,5 +1,5 @@
 test "IM2 a composition committed on blur"
-ok 1 click css "#a"
+ok 1 focus css "#a"
 ok 2 ime preedit "日" 1
 ok 3 press focused "Tab"
 ok 4 expect-focused css "#b"

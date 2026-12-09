@@ -2,14 +2,14 @@
 ; the focus leaves a field with a preedit, by Tab, by a click on another field, by a focus from
 ; code or by a blur, the preedit is committed into the field's value as an input method commits
 ; it (its `input`, then one `change` at the blur), no preedit stays in the field, and the field
-; that takes the focus is empty. The first focus is a click: a first focus from code gives Blitz
-; no value to compare a later `change` with (a separate finding of IM2).
+; that takes the focus is empty. The first focus is from code, before any layout: the field
+; still records its value for the `change` at the blur (FC1).
 (test "IM2 a composition committed on blur"
   (setup
     (app "tests/blitz/compose/blur/app.roc")
     (hosts blitz))
   (steps
-    (click (css "#a"))
+    (focus (css "#a"))
     (only blitz (ime preedit "日" 1))
     (press "Tab")
     (expect-focused (css "#b"))
