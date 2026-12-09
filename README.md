@@ -98,6 +98,9 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `roc check packages/core/main.roc` | 125 MiB | medium |
 | `roc test packages/core/main.roc` (and `packages/html`) | 16 MiB | medium |
 | `zig build boink-test` | 668 MiB | medium |
+| `zig build plugin-host` (the plugin platform's host, cold 19 s) | 444 MiB | medium |
+| ci step `plugin-e2e` (`zig build plugin-e2e`: the boink build, then tests/plugin/run.sh, about 20 s with boink built) | 1.6 GiB | medium |
+| `boink check` of an app with a `Build.roc` (examples/plugin_tpl): the plugin runner build, cold 2.8 s (an empty roc cache), 3.1 s (a new key, roc cache warm); a stored runner 0.18 s, 80 MiB | 155 MiB | medium |
 | `zig build boink-lsp-test` (all of `tests/lsp/run.sh`) | 236 MiB | medium |
 | `zig build boink-lsp-test-1` to `-3` (ci steps `boink-lsp-1` to `-3`, `--only boink-lsp` names the three: the broken-buffer sweep on every third template each, part 1 also the other checks of `tests/lsp/`; 35, 29 and 31 s at a load average of 7 to 9, where the one step took 472 to 547 s, LS1) | 160 MiB (part 1), 44 MiB (part 3) | medium |
 | `zig build spec-native` | 457 MiB | medium |
