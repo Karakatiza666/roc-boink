@@ -2,7 +2,8 @@ Sets.boink:34:2  keys  {#each todos as todo (todo.id)}  reads todos
 Sets.boink:35:24  handler  click, item  writes todos[].title
 Sets.boink:35:43  hole  text  reads todos.title
 Sets.boink:37:17  hole  text  reads todos
-Sets.boink:39:17  hole  text  reads todos
-Sets.boink:40:17  hole  text  reads todos.done
-Sets.boink:41:15  hole  text  reads bag
-Sets.boink:42:34  handler  click, no list  writes bag.bonus
+Sets.boink:38:7  hole  {#if}  reads nothing
+Sets.boink:40:17  hole  text  reads todos
+Sets.boink:42:17  hole  text  reads todos.done
+Sets.boink:43:15  hole  text  reads bag
+Sets.boink:44:34  handler  click, no list  writes bag.bonus

@@ -46,8 +46,10 @@ init! = |_flags, _ctx| {
 		{#each rows as m (m.id)}<li class="item" title={m.id}>{m.n.to_str()}</li>{/each}
 	</ul>
 	<button class="handler" onclick={|ev| log = log.concat(match ev { _ => "h" })}>h</button>
-	{@const ev = d.concat("!")}
-	<p class="const">{ev}</p>
+	{#if True}
+		{@const ev = d.concat("!")}
+		<p class="const">{ev}</p>
+	{/if}
 	{@render pair("p", d)}
 	<button class="loop" onclick={|_| for m in rows { log = log.concat(m.id) }}>l</button>
 	<p class="log">{log}</p>

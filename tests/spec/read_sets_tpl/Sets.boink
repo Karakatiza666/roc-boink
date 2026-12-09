@@ -35,8 +35,10 @@ init! = |_flags, _ctx| {
 		<button onclick={|_| todo.title = "Z"}>{todo.title}</button>
 	{/each}
 	<p id="first">{(todos.find_first(|t| t.done) ?? none).title}</p>
+	{#if True}
 	{@const done_list = todos.keep_if(|t| t.done)}
 	<p id="names">{Str.join_with(done_list.map(|t| t.title), ",")}</p>
+	{/if}
 	<p id="count">{todos.keep_if(|t| t.done).len()}</p>
 	<p id="any">{if bag.any(|t| t.on) "yes" else "no"}</p>
 	<button id="bonus" onclick={|_| bag.bonus = 2}>bonus</button>

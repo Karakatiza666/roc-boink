@@ -237,6 +237,32 @@ def check_messages(srv):
             ok(f"messages {case}")
 
 
+def check_const_place(srv):
+    """DS2: a `{@const}` outside a block is the error CONST PLACE, at the `{@const}`; the fix clears it."""
+    feat = os.path.join(ROOT, "tests/boink/features/Features.boink")
+    good = open(feat, encoding="utf-8").read()
+    at = good.index(">\n", good.index("<main ")) + 2
+    bad = good[:at] + "\t{@const rows_n = rows.len()}\n" + good[at:]
+    ln = bad[:bad.index("{@const")].count("\n")
+    srv.open(feat, bad)
+    ds = srv.diagnostics(uri(feat), 10)
+    hits = [d for d in ds or [] if d.get("code") == "CONST PLACE" and d.get("source") == "boink"]
+    if len(hits) == 1 and hits[0]["severity"] == 1 and hits[0]["range"]["start"] == {"line": ln, "character": 1} and "script function" in hits[0]["message"]:
+        ok("const place: a `{@const}` in the root element is an error at the `{@const}`")
+    else:
+        fail("const place: a `{@const}` in the root element is an error at the `{@const}`", f"want CONST PLACE at line {ln + 1}, got {ds}")
+    srv.change(feat, good, 3)
+    ds = srv.diagnostics(uri(feat), 10)
+    if ds is not None and not any(d.get("code") == "CONST PLACE" for d in ds):
+        ok("const place: moved into a block (the saved text), it clears")
+    else:
+        fail("const place: moved into a block (the saved text), it clears", f"got {ds}")
+    srv.close(feat)
+    srv.diagnostics(uri(feat), 5)
+    srv.drain(0.3)
+    srv.notes.clear()
+
+
 # ---- report.txt: roc's report blocks, written back from the save diagnostics ----
 
 DASHES = re.compile("─{2,}")
@@ -336,10 +362,10 @@ def check_complete(srv):
     expect_labels("complete: item fields after a dot", srv.at("textDocument/completion", feat, *L("<span>{row.")), ["id", "label", "tags", "count"], ["page"])
     expect_labels("complete: nested item fields", srv.at("textDocument/completion", feat, *L("/>{tag.")), ["name", "on"], ["id"])
     expect_labels("complete: names in an inner each", srv.at("textDocument/completion", feat, *L("/>{tag.name", -8)),
-                  ["tag", "row", "total", "rows", "page", "color", "size", "note", "model", "bump"], ["event", "ctx"])
+                  ["tag", "tag_count", "row", "total", "rows", "page", "color", "size", "note", "model", "bump"], ["event", "ctx"])
     expect_labels("complete: a handler has ctx; `|_|` binds no name (no implicit event)", srv.at("textDocument/completion", feat, *L("onclick={|_| size = ")), ["ctx", "size", "bump", "model"], ["row", "event"])
     expect_labels("complete: item handler can drop", srv.at("textDocument/completion", feat, *L("<button onclick={|_| row.count = ")), ["row", "drop"], ["event"])
-    expect_labels("complete: model fields through `model.`", srv.at("textDocument/completion", feat, *L("{@const total = ")), ["rows", "page"])
+    expect_labels("complete: model fields through `model.`", srv.at("textDocument/completion", feat, *L("{@const tag_count = ")), ["rows", "page"])
     # Typed, broken buffers: an unclosed hole and a block tag being written.
     ln, col = L("<span>{row.label} ({row.count})</span>")
     srv.edit(feat, (ln, col), (ln, col), "{row.", 2)
@@ -482,7 +508,8 @@ def check_define(srv):
     expect_def("define: an each item", srv.at("textDocument/definition", feat, *L("<span>{row", -1)), feat, lno("{#each rows as row"))
     expect_def("define: a field of the item's type", srv.at("textDocument/definition", feat, *L("<span>{row.label", -2)), feat, lno("Row : {"))
     expect_def("define: a model field", srv.at("textDocument/definition", feat, *L("style:color={color", -2)), feat, lno("Model : {"))
-    expect_def("define: a constant", srv.at("textDocument/definition", feat, *L("tags: {total", -2)), feat, lno("{@const total"))
+    expect_def("define: a script function used as a derived value", srv.at("textDocument/definition", feat, *L("tags: {total", -2)), feat, lno("total : Model"))
+    expect_def("define: a constant of a block", srv.at("textDocument/definition", feat, *L("<i>{tag_count", -2)), feat, lno("{@const tag_count"))
     expect_def("define: a type alias in the script", srv.at("textDocument/definition", feat, *L("tags : List(Tag", -1)), feat, lno("Tag : {"))
     srv.close(feat)
     shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
@@ -758,6 +785,7 @@ def main():
     srv = Server(cmd, {"roc": roc} if roc else {})
     if want("messages"):
         check_messages(srv)
+        check_const_place(srv)
     if want("complete"):
         check_complete(srv)
     if want("define"):

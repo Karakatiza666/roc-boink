@@ -175,6 +175,45 @@ fn scriptUrlsIn(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const
     };
 }
 
+/// DS2: a `{@const}` names a value inside a block: an `{#if}` arm or its `{:else}`, an `{#each}`
+/// body or its `{:else}`, an `{#await}` part, a `{#key}` body, a `{#snippet}` body, a `{:case}`
+/// body, or the content of a component use (its children and its `{#snippet}`s, and the
+/// fallback of a slot). An element is no block. Elsewhere it is the error CONST PLACE; all are
+/// reported, then the compile stops.
+fn checkConstPlace(src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
+    const before = diag.errors;
+    try constPlaceIn(src, nodes, false, diag);
+    if (diag.errors > before) return error.Reported;
+}
+
+fn constPlaceIn(src: []const u8, nodes: []const parse.Node, in_block: bool, diag: *Diag) E!void {
+    for (nodes) |n| switch (n) {
+        .const_ => |c| if (!in_block) switch (diag.report(c.open, "CONST PLACE", "`{{@const}}` names a value inside a block (`{{#if}}`, `{{#each}}`, `{{#await}}` part, `{{#key}}`, `{{#snippet}}`, `{{:case}}` body, the content of a component use). For a value of the whole template, write a script function, `total : Model -> U64`, `total = |m| m.rows.len()`, and read it as `{{total(model)}}`.", .{})) {
+            error.Reported => {},
+            else => |e| return e,
+        },
+        .element => |el| try constPlaceIn(src, el.kids, in_block or scopem.isComponentTag(el.tag.text(src)), diag),
+        .if_ => |x| {
+            for (x.arms) |arm| try constPlaceIn(src, arm.body, true, diag);
+            if (x.else_) |e| try constPlaceIn(src, e, true, diag);
+        },
+        .each => |x| {
+            try constPlaceIn(src, x.body, true, diag);
+            if (x.else_) |e| try constPlaceIn(src, e, true, diag);
+        },
+        .key => |x| try constPlaceIn(src, x.body, true, diag),
+        .match_ => |x| for (x.cases) |cs| try constPlaceIn(src, cs.body, true, diag),
+        .snippet => |x| try constPlaceIn(src, x.body, true, diag),
+        .await_ => |x| {
+            try constPlaceIn(src, x.pending, true, diag);
+            if (x.then_) |pt| try constPlaceIn(src, pt.body, true, diag);
+            if (x.catch_) |pt| try constPlaceIn(src, pt.body, true, diag);
+        },
+        .render => |r| if (r.fallback) |f| try constPlaceIn(src, f, true, diag),
+        .text, .expr => {},
+    };
+}
+
 /// The source range of a part of a mixed attribute value: an expression with its braces.
 fn partStart(p: parse.Part) u32 {
     return switch (p) {
@@ -10092,6 +10131,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     const file = try ps.parseFile();
     try checkMods(opts.schema, a, src, file.nodes, false, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);
+    try checkConstPlace(src, file.nodes, diag);
     try checkScriptUrls(opts.schema, a, src, file.nodes, diag);
     var g: Gen = .{ .a = a, .src = src, .opts = opts, .diag = diag };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
@@ -11119,7 +11159,7 @@ test "GN1: `m`, `env`, `d`, `ev` (`scope`, `props` in a component) read with no 
         .{ "<script lang=\"roc\">\nModel : { d : I64 }\n</script>\n", "<p>{d}</p>" },
         .{ "<script lang=\"roc\">\nModel : { n : I64 }\n\nenv : Str\nenv = \"e\"\n</script>\n", "<p>{env}</p>" },
         .{ head, "<ul>{#each rows as m (m)}<li>{m}</li>{/each}</ul>" },
-        .{ head, "<div>{@const ev = s}<p>{ev}</p></div>" },
+        .{ head, "<div>{#if True}{@const ev = s}<p>{ev}</p>{/if}</div>" },
         .{ head, "{#snippet sn(env)}<i>{env}</i>{/snippet}<p>{@render sn(s)}</p>" },
         .{ head, "<p>{rows.map(|m| m + 1).len()}</p>" },
         .{ head, "<p>{match rows.first() { Ok(d) => d.to_str() Err(_) => \"\" }}</p>" },
@@ -12814,7 +12854,7 @@ test "snippet names (SN1): a name of the snippet and the same name of its caller
             .roc = &.{"boink_c_boink_r1 = |boink_mm| {"},
         },
         .{
-            .src = "<main>{@const n = rows.map(|e| e.id)}{@const c = Str.join_with(n, \",\")}<input oninput={|e| draft = e.concat(c)} /></main>",
+            .src = "<main>{#if True}{@const n = rows.map(|e| e.id)}{@const c = Str.join_with(n, \",\")}<input oninput={|e| draft = e.concat(c)} />{/if}</main>",
             .roc = &.{"boink_c_boink_r1 = |boink_mm| {"},
         },
         // A parameter with the name of one list, for another: not a write of the first.

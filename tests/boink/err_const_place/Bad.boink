@@ -1,0 +1,15 @@
+<script lang="roc">
+# DS2: a `{@const}` in the root element, and in a plain element there, is CONST PLACE.
+Row : { id : U64, label : Str }
+
+Model : { rows : List(Row) }
+</script>
+
+<main>
+	{@const total = rows.len()}
+	<p>{total}</p>
+	<div>
+		{@const first = rows.len()}
+		<p>{first}</p>
+	</div>
+</main>

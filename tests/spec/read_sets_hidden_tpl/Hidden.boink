@@ -40,11 +40,13 @@ init! = |_flags, _ctx| { todos: [{ id: 1, title: "A", done: Bool.False }, { id: 
 		False =>
 			todos.len().to_str() True => names(todos)
 	}}">a</p>
+	{#if True}
 	{@const hid = match draft.is_empty() {
 		False =>
 			todos.len().to_str() True => names(todos)
 	}}
 	<p id="const" title="{todos.count_if(|t| t.done)} {hid}">a</p>
+	{/if}
 	<p id="model">{model.filter.concat(match model.filter.is_empty() {
 		True =>
 			model.draft False => names(model.todos)

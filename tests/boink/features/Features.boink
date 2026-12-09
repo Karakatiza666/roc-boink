@@ -9,6 +9,9 @@ Model : { rows : List(Row), page : Str, color : Str, size : U64, note : Str }
 
 bump : U64 -> U64
 bump = |n| n + 1
+
+total : Model -> U64
+total = |m| m.rows.len()
 </script>
 
 <script module lang="roc">
@@ -17,8 +20,7 @@ init! = |_flags, _ctx| { rows: [], page: "home", color: "red", size: 3, note: ""
 </script>
 
 <main class="app" data-size="n{size} px" style:color={color}>
-	{@const total = rows.len()}
-	<h1>Rows &amp; tags: {total}</h1>
+	<h1>Rows &amp; tags: {total(model)}</h1>
 	<p>Hello, <b>{page}</b> <i>page</i>!</p>
 	{#if page == "home"}
 		<p>Home</p>
@@ -38,6 +40,8 @@ init! = |_flags, _ctx| { rows: [], page: "home", color: "red", size: 3, note: ""
 				<span>{row.label} ({row.count})</span>
 				<button onclick={|_| row.count = row.count + 1}>+</button>
 				<button onclick={|_| rows = rows.drop_if(|r| r.id == row.id)}>x</button>
+				{@const tag_count = row.tags.len()}
+				<i>{tag_count} tags</i>
 				<ol>
 					{#each row.tags as tag (tag.name)}
 						<li><label><input type="checkbox" bind:checked={tag.on} />{tag.name}</label></li>

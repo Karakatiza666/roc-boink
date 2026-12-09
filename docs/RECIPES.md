@@ -591,6 +591,36 @@ A deploy spec checks the server's raw response and the hydrated page (shortened 
 
 `scripts/e2e-deploy.sh` runs a spec named `NAME_check.scm` on the check flavor only, `NAME_release.scm` on the release flavor only, and the others on each flavor. `expect-hydrated` (the server's nodes, one by one) needs the check flavor's test hook; `expect-adopted` works on a release page. The format and every step: [docs/BOINK_SPECS.md](BOINK_SPECS.md).
 
+## Derived values
+
+A value that follows from the model (the number of open todos, a total, a label) is a function in the `<script>` of the template. The template calls it in a hole, and boink reads what the function reads, so the hole runs again only after a write of a field that the function reads.
+
+```
+<script lang="roc">
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str }
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+
+expect left({ todos: [{ id: 1, title: "a", done: Bool.False }, { id: 2, title: "b", done: Bool.True }], draft: "" }) == 1
+</script>
+
+<p>{left(model)} left</p>
+```
+
+| Step | What to do |
+|---|---|
+| Write the function | A top-level definition of the `<script>` with a type annotation: `left : Model -> U64`. It takes the model, or a field (`left : List(Todo) -> U64`, called as `{left(todos)}`) |
+| Test it | An `expect` beside it in the `<script>`: `roc test` runs it on a plain value, with no view and no host |
+| Call it | `{left(model)}` in a text, an attribute, a key or an `{#each}` source. Pass the field when the function needs only that field, so the hole reads only that field |
+| Read the result | `boink explain` lists the function and what it reads for each parameter. A call that boink cannot follow reads the whole model: `explain` gives the reason |
+
+The function is called by each hole that uses it, and again only when a field it reads changes. There is no cache.
+
+`{@const}` is not for a value of the whole template. It names a value inside a block (`{#if}`, `{#each}`, `{#await}` part, `{#key}`, `{#snippet}`, `{:case}` body, the content of a component use), for the rest of that block. At the root, or in an element outside a block, `{@const}` is the error CONST PLACE, which points to a script function.
+
 ## Hosting
 
 For the servers of recipes 2 and 3.

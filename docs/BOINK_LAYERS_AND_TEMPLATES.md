@@ -307,7 +307,7 @@ visible = |f, t| f == "all" or (f == "active") == !t.done
 | `<Child bind:x={path} label="x" />` | `Child.view(step, { x: scope_of(path), label: ... })` | Bindable props are paths (`Binds`); other props are values (`Props`) |
 | `{@render Foo.view at path}` | `Html.focus(lens_of(path), Foo.view)` | Embeds plain Roc (4.3) |
 | `<boink:window onkeydown={\|_\| ...} />`, `<boink:every ms={1000} ontick={\|_\| ...} />`, `<boink:port name="x" ...>` | `Sub(...)` | As `<svelte:window>` |
-| `{@const x = e}` | A `let` in each hole after it in the block | |
+| `{@const x = e}` | A `let` in each hole after it in the block. It stands only in a block (`{#if}`, `{#each}`, `{#await}` part, `{#key}`, `{#snippet}`, `{:case}` body, the content of a component use); elsewhere it is the error CONST PLACE | |
 | `{#await t}...{:then v}...{:catch e}...{/await}` | `Await(key, pending, start)` (`View.await`) | Added in step AW3 (2026-11-27). Rules: `docs/TEMPLATES_DESIGN.md` 4.3 |
 | `{@html e}` | Not in version 1 | Needs a raw HTML hole in L1 |
 

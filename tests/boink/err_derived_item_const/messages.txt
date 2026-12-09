@@ -1,6 +1,6 @@
 ── ● MODEL IN AN ITEM ── Err.boink:21:55
 
-21 | }}<ul>{#each todos as todo (todo.id)}<li title="{left(model)} {hc}">a</li>{/each}</ul></div>
+21 | }}<ul>{#each todos as todo (todo.id)}<li title="{left(model)} {hc}">a</li>{/each}</ul>{/if}</div>
                                                            ^
 
 `model` in an `{#each}` item reads everything: name the fields it uses.

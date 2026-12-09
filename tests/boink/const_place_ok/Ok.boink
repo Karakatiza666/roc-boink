@@ -1,0 +1,31 @@
+<script lang="roc">
+# DS2: where a `{@const}` is accepted. It is in a block: an element inside an `{#each}` body, a
+# `{#snippet}` body, a `{:case}` body, and the content of a component use (children and a snippet).
+import Panel
+
+Row : { id : U64, label : Str }
+
+Model : { rows : List(Row), st : [Shut, Open(Str)], panel : Panel.Binds }
+</script>
+
+{#snippet line(r)}
+	{@const text = r.label.concat("!")}
+	<b>{text}</b>
+{/snippet}
+
+<main>
+	<ul>
+		{#each rows as row (row.id)}
+			<li><span>{@const n = row.id}{n}</span>{@render line(row)}</li>
+		{/each}
+	</ul>
+	{#match st}
+		{:case Shut}<i>shut</i>
+		{:case Open(t)}{@const u = t.concat("?")}<u>{u}</u>
+	{/match}
+	<Panel bind:open={panel.open}>
+		{@const c = "content"}
+		<p>{c}</p>
+		{#snippet extra(v)}{@const w = v.concat("!")}<em>{w}</em>{/snippet}
+	</Panel>
+</main>

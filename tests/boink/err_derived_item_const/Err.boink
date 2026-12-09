@@ -15,7 +15,7 @@ init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all", on: Bool.False }
 </script>
 
-<div>{@const hc = match on {
+<div>{#if True}{@const hc = match on {
 	True =>
 		left(model) False => model.filter
-}}<ul>{#each todos as todo (todo.id)}<li title="{left(model)} {hc}">a</li>{/each}</ul></div>
+}}<ul>{#each todos as todo (todo.id)}<li title="{left(model)} {hc}">a</li>{/each}</ul>{/if}</div>

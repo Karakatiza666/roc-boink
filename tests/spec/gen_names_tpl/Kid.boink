@@ -9,8 +9,10 @@ Binds : { log : Str, tags : List(Str) }
 		{#each tags as scope (scope)}<li class="scope" title={scope}>{Str.join_with(tags.map(|props| props.concat(scope)), ",")}</li>{/each}
 	</ul>
 	<div>
-		{@const props = tags.len().to_str()}
-		<p class="props">{props}</p>
+		{#if True}
+			{@const props = tags.len().to_str()}
+			<p class="props">{props}</p>
+		{/if}
 	</div>
 	<button class="kidev" onclick={|ev| log = log.concat(match ev { _ => "k" })}>k</button>
 	<p class="kidlog">{log}</p>

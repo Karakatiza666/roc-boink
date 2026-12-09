@@ -46,7 +46,7 @@ init! = |_flags, _ctx| {
 <!-- A path argument passed on by another snippet. -->
 <div class="k3">{@render outer(draft)}</div>
 <!-- A `{@const}` of a field. -->
-<div class="k4">{@const c = draft.concat("!")}{#await |io| echo!(c, io) then v}<p>{v}</p>{/await}</div>
+<div class="k4">{#if True}{@const c = draft.concat("!")}{#await |io| echo!(c, io) then v}<p>{v}</p>{/await}{/if}</div>
 <!-- A snippet argument that is not a path. -->
 <div class="k5">{@render task(draft.concat("?"))}</div>
 <!-- A `{@const}` in the snippet, of its path argument. -->

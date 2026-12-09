@@ -16,9 +16,10 @@ AwaitKeys.boink:30:39  hole  text  reads nothing
 AwaitKeys.boink:39:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
 AwaitKeys.boink:39:10  hole  {#await} key (the model names the task reads)  reads sub.b
 AwaitKeys.boink:39:39  hole  text  reads nothing
-AwaitKeys.boink:49:47  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-AwaitKeys.boink:49:55  hole  {#await} key (the model names the task reads)  reads draft
-AwaitKeys.boink:49:84  hole  text  reads nothing
+AwaitKeys.boink:49:22  hole  {#if}  reads nothing
+AwaitKeys.boink:49:57  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+AwaitKeys.boink:49:65  hole  {#await} key (the model names the task reads)  reads draft
+AwaitKeys.boink:49:94  hole  text  reads nothing
 AwaitKeys.boink:55:5  keys  {#each rows as r (r.id)}  reads rows
 AwaitKeys.boink:55:98  handler  click, item  writes rows[].name
 AwaitKeys.boink:57:1  scope  <Card>  labels card.b

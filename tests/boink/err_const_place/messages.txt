@@ -1,0 +1,14 @@
+── ● CONST PLACE ── Bad.boink:9:2
+
+9 | 	{@const total = rows.len()}
+    	^
+
+`{@const}` names a value inside a block (`{#if}`, `{#each}`, `{#await}` part, `{#key}`, `{#snippet}`, `{:case}` body, the content of a component use). For a value of the whole template, write a script function, `total : Model -> U64`, `total = |m| m.rows.len()`, and read it as `{total(model)}`.
+
+── ● CONST PLACE ── Bad.boink:12:3
+
+12 | 		{@const first = rows.len()}
+     		^
+
+`{@const}` names a value inside a block (`{#if}`, `{#each}`, `{#await}` part, `{#key}`, `{#snippet}`, `{:case}` body, the content of a component use). For a value of the whole template, write a script function, `total : Model -> U64`, `total = |m| m.rows.len()`, and read it as `{total(model)}`.
+

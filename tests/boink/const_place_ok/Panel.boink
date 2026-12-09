@@ -1,0 +1,9 @@
+<script lang="roc" component>
+# The component of Ok.boink: a default slot and a named one.
+Binds : { open : Bool }
+</script>
+
+<section class="panel">
+	<button onclick={|_| open = !open}>toggle</button>
+	{#if open}{@render children()}{@render extra("x")}{/if}
+</section>
