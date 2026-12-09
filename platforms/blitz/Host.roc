@@ -34,6 +34,10 @@ Host :: [].{
 	## debounce timer with that key).
 	cancel_key! : U32, Str => {}
 
+	## Dev mode level 2 on (`boink dev`, host `dev.rs`): only an app whose `main` has `dev`
+	## calls it, so only such an app links the host's level-2 code.
+	dev! : {} => {}
+
 	## An edit report of the running handler (`Ctx.edit!`, `say!` kind 10, W5): its name
 	## (`append`, `remove`, ...) and its numbers split by a space. The host passes it to
 	## the engine during the handler (outside one, the engine ignores it).

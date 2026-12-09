@@ -2233,6 +2233,10 @@ unsafe extern "C" {
     ///     unsafe { arg1.decref(roc_host); }
     pub fn roc_cancel_key(arg0: u32, arg1: RocStr);
 
+    /// Hosted symbol for Host.dev!
+    /// Roc signature: {} => {}
+    pub fn roc_dev();
+
     /// Hosted symbol for Host.edit!
     /// Roc signature: Str, Str => {}
     /// Owned arguments. Release each exactly once before returning, unless it is

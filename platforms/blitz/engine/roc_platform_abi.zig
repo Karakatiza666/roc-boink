@@ -1532,6 +1532,10 @@ pub extern fn roc_call(arg0: u32, arg1: u64, arg2: RocStr, arg3: RocListWith(u8,
 ///     arg1.decref(roc_host);
 pub extern fn roc_cancel_key(arg0: u32, arg1: RocStr) callconv(.c) void;
 
+/// Hosted symbol for Host.dev!
+/// Roc signature: {} => {}
+pub extern fn roc_dev() callconv(.c) void;
+
 /// Hosted symbol for Host.edit!
 /// Roc signature: Str, Str => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
