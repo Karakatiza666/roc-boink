@@ -5,8 +5,14 @@ import core.Ctx
 Model : { n : I64 }
 </script>
 <script module lang="roc">
-meta : { title : Str, tags : List(Str) }
-meta = { title: "Counter", tags: ["count", "demo"] }
+meta : {
+title : Str,
+tags : List(Str),
+}
+meta = {
+title: "Counter",
+tags: ["count", "demo"],
+}
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0 }
 </script>

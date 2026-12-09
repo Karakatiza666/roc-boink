@@ -488,7 +488,7 @@ plugins = [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })]
 | Front matter | A YAML subset between two `---` lines at the start of the file. It becomes the record `meta` of the module (`Intro.meta.title`); the table is in `plugins/markdown/Front.roc` |
 | Heading ids | The slug of the heading's text (lower case, `-` for a space, no other punctuation); a slug used before gets `-1`, `-2`. `# Title {#name}` sets the id |
 | Code blocks | `<pre><code class="language-roc">`, with no highlight |
-| Errors | The plugin's errors (FRONT MATTER, UNCLOSED HOLE), boink's errors and roc's errors in a hole are told at the line and column of the `.md` file |
+| Errors | The plugin's errors (FRONT MATTER, UNCLOSED HOLE), boink's errors and roc's errors in a hole or in a front matter field are told at the line and column of the `.md` file |
 
 The front matter subset:
 

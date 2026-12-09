@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- PL2b 1: the markdown plugin writes each field of `meta` on a line of its own (in the type and in the value), each with an anchor at its key, so a roc error in a front matter field is told at its line and column in the `.md` file, not at the first line of the front matter. New plugin-e2e case md-meta.
 - PL2 M9: the example `examples/docs_md`: three markdown pages (front matter, a table, a code block, a page with a hole and a bindable count) shown by a `.boink` template, with its browser test. README "The markdown plugin" and RECIPES "Markdown pages" describe the plugin.
 - PL2 M8: tests of the markdown plugin through boink: roc's errors in a hole of a paragraph and of a table cell, and boink's own errors, are told at the line and column of the `.md` file; under `boink dev`, a prose change of a `.md` page is a level 2 update with no build.
 - PL2 M6: heading ids and tables in markdown pages. Each heading gets an `id`, the slug of its text (ASCII letters in lower case, spaces as `-`, other ASCII punctuation left out, other characters kept); a slug used before gets `-1`, `-2`, and so on. `# Title {#name}` sets the id; a heading with a hole gets no automatic id. GFM pipe tables: a header row, a delimiter row (`---`, `:--`, `--:`, `:-:`), and rows to a blank line or another block, written as `<table>` with `<thead>` and `<tbody>`; alignment is `style="text-align: ..."`, `\|` is a pipe in a cell, and a `|` in a hole does not split a cell.

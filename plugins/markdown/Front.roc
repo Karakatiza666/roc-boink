@@ -56,13 +56,6 @@ Front :: [].{
 		}
 	}
 
-	## The type line of `meta`.
-	type_line : List(Field) -> Str
-	type_line = |fields| {
-		inner = fields.map(|f| "${f.key} : ${f.type}") |> Str.join_with(", ")
-		if (fields.is_empty()) "meta : {}" else "meta : { ${inner} }"
-	}
-
 	## A field in the value of `meta`: `key: value`.
 	value : Field -> Str
 	value = |f| "${f.key}: ${f.value}"
@@ -529,7 +522,6 @@ expect fields("---\ntitle: Counter notes # a comment\n---\n# T\n") == [("title",
 expect fm("---\ntitle: a\n---\n# T\n").end == 17
 expect fields("---\na: \"x \\\"y\\\" $z\"\nb: 'it''s'\nc: true\nd: -12\ne: 1.50\n---\n") == [("a", "Str", "\"x \\\"y\\\" \\$z\""), ("b", "Str", "\"it's\""), ("c", "Bool", "Bool.True"), ("d", "I64", "-12"), ("e", "Dec", "1.5")]
 expect fields("---\ntags: [a, \"b c\"]\nnone: []\nmore:\n  - x\n- 'y'\n\n# c\n---\n") == [("tags", "List(Str)", "[\"a\", \"b c\"]"), ("none", "List(Str)", "[]"), ("more", "List(Str)", "[\"x\", \"y\"]")]
-expect Front.type_line([{ key: "a", at: 0, type: "Str", value: "\"x\"" }, { key: "n", at: 0, type: "I64", value: "1" }]) == "meta : { a : Str, n : I64 }"
 expect errs("---\na: b\n") == [0]
 expect errs("---\nTitle: x\n---\n") == [4]
 expect errs("---\na: 1\na: 2\n---\n") == [9]

@@ -5,5 +5,5 @@
 
 Nothing is named `nope` here: name a field, a `<script>` definition, a value of an import, an item or a `{@const}`.
 
-The plugin `markdown` made this text: it is at build/plugin-e2e/md-boink/.boink/app/Page.boink:19:123 of its output.
+The plugin `markdown` made this text: it is at build/plugin-e2e/md-boink/.boink/app/Page.boink:25:123 of its output.
 

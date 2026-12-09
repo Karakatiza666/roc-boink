@@ -30,6 +30,7 @@
 # | md-roc  | as md, `{n * "x"}` in a paragraph       | roc's error at Page.md:25:45, through the plugin's map (golden md_roc_report.txt) |
 # | md-cell | as md, `{n + "y"}` in a table cell      | roc's error at Page.md:43:15 (golden md_cell_report.txt) |
 # | md-boink | as md, `{nope}` in a paragraph         | boink's NOT IN SCOPE at Page.md:25:18 (golden md_boink_report.txt) |
+# | md-meta | as md, a control character in a front matter value | roc's error at its line and column in Page.md (4:9; golden md_meta_report.txt) |
 # | md-hole | as md, a `{` with no `}` in a paragraph | the plugin's error UNCLOSED HOLE at Page.md:46:3 |
 set -u
 boink=$1 roc=$2
@@ -260,6 +261,13 @@ printf '\nA {broken hole.\n' >> "$out/md-hole/Page.md"
 check md-hole
 expect md-hole $? "UNCLOSED HOLE" "$out/md-hole/Page.md:46:3"
 
+# md-meta: roc's error in a field of `meta`, at the line and column in the front matter of
+# Page.md (each field is a line of its own in Page.boink, with an anchor at its key).
+md_copy md-meta
+sed -i 's/^tags: .*/&\nnote: "a\x01b"/' "$out/md-meta/Page.md"
+check md-meta
+expect md-meta $? "$out/md-meta/Page.md:4:9" "nonprintable"
+
 # golden: the map composed through each plugin, and boink check's report of roc's error
 # through each map (the check_map case of tests/boink, through a plugin).
 golden() { # NAME FILE
@@ -282,6 +290,7 @@ golden md_Page.roc.map "$out/md/.boink/app/Page.roc.map"
 golden md_roc_report.txt "$out/md-roc.log"
 golden md_cell_report.txt "$out/md-cell.log"
 golden md_boink_report.txt "$out/md-boink.log"
+golden md_meta_report.txt "$out/md-meta.log"
 
 if [ $fail = 0 ]; then say "all cases passed"; else say "FAILED"; fi
 exit $fail

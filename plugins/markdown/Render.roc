@@ -52,12 +52,17 @@ Render :: [].{
 	}
 }
 
-## The lines of `meta`: its type, then its value, each field anchored at its key.
+## The lines of `meta`: its type, then its value. Each field is a line of its own with an
+## anchor at its key, so boink's map (one run for each generated line) tells an error in a
+## field at the line and column of that key in the `.md` file.
 meta : W, Front.Read -> W
 meta = |w, front| {
-	w1 = w |> Out.put_at(Front.type_line(front.fields), 0) |> Out.put("\n") |> Out.put_at("meta = {", 0)
-	w2 = front.fields.fold_with_index(w1, |acc, f, i| acc |> Out.put(if (i == 0) " " else ", ") |> Out.put_at(Front.value(f), f.at))
-	w2 |> Out.put(if (front.fields.is_empty()) "}\n" else " }\n")
+	fs = front.fields
+	w1 = w |> Out.put_at("meta : {", 0) |> Out.put("\n")
+	w2 = fs.fold(w1, |acc, f| acc |> Out.put_at("${f.key} : ${f.type},", f.at) |> Out.put("\n"))
+	w3 = w2 |> Out.put_at("}\n", 0) |> Out.put_at("meta = {", 0) |> Out.put("\n")
+	w4 = fs.fold(w3, |acc, f| acc |> Out.put_at("${Front.value(f)},", f.at) |> Out.put("\n"))
+	Out.put_at(w4, "}\n", 0)
 }
 
 ## The module script of the file, with `meta` first in it.

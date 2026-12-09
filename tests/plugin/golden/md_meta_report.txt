@@ -1,0 +1,9 @@
+── ✗ nonprintable unicode in string literal ─────────────── build/plugin-e2e/md-meta/Page.md:4:9
+
+Non-printable Unicode characters are not allowed in string-like literals.
+
+note: "ab"
+        ^
+
+── 1 error and 0 warnings ───────────────────── build/plugin-e2e/md-meta/app.roc
+
