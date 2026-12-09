@@ -1334,6 +1334,14 @@ pub const Dv = if (!use_dvui) struct {
         clean(r);
     }
 
+    /// The end of `advance`: `finish` with the plays' clock held, as the rounds' frames take
+    /// no time of their own (the step's time went in its frames, WK1b).
+    fn finishTimed(r: *Run) void {
+        holdBegin();
+        defer holdEnd();
+        finish(r);
+    }
+
     fn dirty(t: *const Tree) bool {
         if (t.dirty) return true;
         for (t.nodes.items) |n| if (n.live and @as(u8, @bitCast(n.dirty)) != 0) return true;
@@ -1570,8 +1578,7 @@ pub const Dv = if (!use_dvui) struct {
                 settle(r);
                 holdEnd();
             }
-            r.events += walker.ran.items.len;
-            r.afterStep();
+            finishTimed(r);
         }
     };
 
@@ -1584,6 +1591,14 @@ pub const Dv = if (!use_dvui) struct {
         defer if (!timed) holdEnd();
         if (B2a.step(r, w, nth)) return true;
         if (W3.step(r, w, nth)) return true;
+        // WK1b: the task layer's setup lines (`sim`, `file`) end as an event does: the tasks
+        // they start or wake run, then DVUI walks what they wrote, then the checks.
+        if (eq(u8, cmd, "sim") or eq(u8, cmd, "file")) {
+            begin(r);
+            if (!tasks.command(r.tree, w)) return false;
+            finish(r);
+            return true;
+        }
         // CSS M1: `cascade SEL [@n]` prints the cascade of the node (matched winners by
         // property with their source, custom properties, font size): devtools' Computed pane.
         // CSS M1: `css_stats`: the cascade's last update on stderr (timing differs per run).
@@ -1900,8 +1915,7 @@ pub const Dv = if (!use_dvui) struct {
                     r.fail("DVUI frame failed: {s}", .{@errorName(err)});
                     return true;
                 };
-                r.events += walker.ran.items.len;
-                r.afterStep();
+                finishTimed(r);
                 return true;
             }
             if (eq(u8, cmd, "frames")) {

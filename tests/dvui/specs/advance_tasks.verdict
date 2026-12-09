@@ -1,0 +1,10 @@
+test "Advance: a task a frame's handler wakes writes before the step ends"
+ok 1 expect-visible css "#booted"
+ok 2 expect-text css "#state" "focused false done false"
+ok 3 expect-count css "#done" 0
+ok 4 click role button "Later"
+ok 5 advance 500
+ok 6 expect-text css "#state" "focused true done true"
+ok 7 expect-visible css "#done"
+ok 8 expect-law
+passed 8 of 8
