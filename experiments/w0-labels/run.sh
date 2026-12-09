@@ -23,8 +23,8 @@ for app in todomvc stress; do
   src=examples/stress.roc
   [ $app = todomvc ] && src=examples/todomvc/app.roc
   scripts/roc-build-app.sh "$roc" size "$src" build/w0-rel-size/$app.wasm release || exit 1
-  scripts/roc-build-app.sh "$roc" size experiments/w0-labels/$app/app.roc build/w0-ops-size/$app.wasm release-ops || exit 1
-  scripts/roc-build-app.sh "$roc" size experiments/w0-labels/$app/app.roc build/w0-chk-size/$app.wasm ops || exit 1
+  scripts/roc-build-app.sh "$roc" size experiments/w0-labels/$app/app.roc build/w0-ops-size/$app.wasm release || exit 1
+  scripts/roc-build-app.sh "$roc" size experiments/w0-labels/$app/app.roc build/w0-chk-size/$app.wasm || exit 1
 done
 pw=$root/tools/playwright/node_modules
 export PLAYWRIGHT_BROWSERS_PATH=$root/tools/ms-playwright BOINK_PLAYWRIGHT=$pw/playwright/index.mjs

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The release-ops flavor against the release flavor without the read and write sets
+# The release flavor of a template app (its `ops`) against the release flavor without the read and write sets
 # (`release-nosets`, the test-only host of docs/BOINK_WRITES.md W6) for the template apps
 # (docs/TEMPLATES_DESIGN.md 5.10): builds examples/{todomvc,jsbench,stress}_tpl both ways
 # into build/boink-rel-<opt>/ and build/boink-ops-<opt>/, serves each on its own port
@@ -16,7 +16,7 @@ pw="$root/tools/playwright/node_modules"
 [ -d "$pw/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
 for app in todomvc jsbench stress; do
   scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "build/boink-rel-$opt/$app.wasm" release-nosets || exit 1
-  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "build/boink-ops-$opt/$app.wasm" release-ops || exit 1
+  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "build/boink-ops-$opt/$app.wasm" release || exit 1
 done
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" BOINK_PLAYWRIGHT="$pw/playwright/index.mjs"
 node platforms/web/www/serve.mjs "$port" "boink-rel-$opt" >/dev/null 2>&1 9>&- &

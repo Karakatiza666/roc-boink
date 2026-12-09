@@ -2,10 +2,10 @@
 # `boink flavor` (zig/boink/src/flavor.zig, docs/BUILD_FLAVORS.md). Usage: run.sh <boink> <roc> <work>
 # 1. Golden: for each flavor of `boink flavor --list`, the output from <platform>/main.roc
 #    (a snapshot) without its header line, as a diff against that main.roc, equals
-#    <platform>/<flavor>.diff. The diffs were made from the files of the old generators
-#    (build.zig, scripts/roc-build-app.sh, scripts/blitz.sh `flavor`) at master 3ae849d.
+#    <platform>/<flavor>.diff. Four web rows since FL1 F4 (main, release, nosets-release,
+#    dev): `ops` and `keep` are fields of the app's `main : App(Model)`, not axes.
 # 2. Live: every flavor of platforms/<platform>/main.roc is made (each edit finds its text).
-# 3. The Blitz platform has no flavor.
+# 3. The Blitz platform has no flavor, and `ops` and `keep` are no axes.
 # To take a new snapshot after a main.roc edit: copy main.roc here, make each diff again
 # with `diff -u --label main.roc --label <file> main.roc <boink output without line 1>`,
 # and review the diffs.
@@ -44,5 +44,8 @@ for p in web; do
 done
 # The Blitz platform has no flavors (one main.roc, `main : App(Model)`).
 [ -z "$(timeout 10 "$boink" flavor --list --platform=blitz)" ] || { echo "FAIL flavor --list blitz: not empty"; fail=1; }
-! timeout 10 "$boink" flavor --pick --platform=blitz --axes=ops > /dev/null 2>&1 || { echo "FAIL flavor --pick blitz ops: a file"; fail=1; }
+! timeout 10 "$boink" flavor --pick --platform=blitz --axes=release > /dev/null 2>&1 || { echo "FAIL flavor --pick blitz release: a file"; fail=1; }
+for x in ops keep; do
+  ! timeout 10 "$boink" flavor --pick --platform=web --axes=$x > /dev/null 2>&1 || { echo "FAIL flavor --pick web $x: a file"; fail=1; }
+done
 exit $fail

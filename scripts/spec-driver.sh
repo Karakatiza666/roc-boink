@@ -29,7 +29,7 @@
 # DVUI drivers (`(hosts dvui dvui-walk)` or `(hosts dvui-walk)`: the Blitz host skips them), those
 # of tests/blitz/DIR/ (the Blitz harness suites, SP4c, `(hosts blitz)`) on the Blitz host,
 # their apps on the Blitz platform (`--replace-dep` of platforms/blitz/main.roc with the spec
-# host's spec.roc; a web app through spec_web.roc, a .boink directory built by boink).
+# host's spec.roc; a web app in place of platforms/web/main.roc, a .boink directory built by boink).
 # The task specs of tests/dvui/sched (SP4e, `(hosts blitz dvui)`: one spec per app, its
 # Blitz app beside its DVUI one) run at seeds 0 to 20 with a trace golden (`sweep`).
 #
@@ -141,7 +141,7 @@ for d in $(for s in "${specs[@]}"; do dirname "$s"; done | sort -u); do
 	"$work/emit" --host "$host" --driver --out "$work/lines/${d//\//_}" "${group[@]}" || { echo "spec-$host: emit failed" >&2; exit 1; }
 done
 
-pf= pf_web= pf_web_ops= boink=
+pf= boink=
 if [ "$host" = blitz ]; then
 	pf=$(scripts/blitz.sh spec-host) || { echo "spec-blitz: the spec host did not build" >&2; exit 1; }
 	pf=./${pf#"$root"/}
@@ -154,21 +154,14 @@ build_app() {
 	rm -f "$exe" "$exe.a"
 	if [ "$host" = blitz ]; then
 		# An html app linked with the spec host (spec.roc's inputs): a Blitz one (tests/blitz,
-		# examples/blitz; SP4c; its `main : App(Model)` says whether it has `ops`) or a web
-		# app (the parity and spec apps), by the platform its header names. A web app has the
-		# web platform's header (`init!`, `view`, and `ops` when it exposes it): it links
-		# spec_web.roc or spec_web_ops.roc (scripts/blitz.sh spec-web), which make `main` of
-		# them. An app in a directory of .boink templates is built by boink (as
-		# scripts/blitz.sh build does with the plain host).
+		# examples/blitz; SP4c) or a web app (the parity and spec apps), by the platform its
+		# header names. Both take `main : App(Model)` (FL1), which says whether the app has
+		# `ops`, so a web app links spec.roc in place of the web platform. An app in a
+		# directory of .boink templates is built by boink (as scripts/blitz.sh build does with
+		# the plain host).
 		local dep=./platforms/web/main.roc with=$pf cmd=("$roc" build $ROC_LOWER --opt="$opt")
 		if grep -q 'platform "[./]*platforms/blitz/main\.roc"' "$dir/$src"; then
 			dep=./platforms/blitz/main.roc
-		elif grep -qE '^app \[([^]]*[ ,])?ops[],]' "$dir/$src"; then
-			[ -n "$pf_web_ops" ] || pf_web_ops=$(scripts/blitz.sh spec-web ops) || { echo "spec-blitz: spec_web_ops.roc was not made" >&2; return 1; }
-			with=./${pf_web_ops#"$root"/}
-		else
-			[ -n "$pf_web" ] || pf_web=$(scripts/blitz.sh spec-web) || { echo "spec-blitz: spec_web.roc was not made" >&2; return 1; }
-			with=./${pf_web#"$root"/}
 		fi
 		if compgen -G "$dir/$(dirname "$src")/*.boink" >/dev/null; then
 			[ -n "$boink" ] || boink=$(scripts/blitz.sh boink-bin) || { echo "spec-blitz: no boink" >&2; return 1; }

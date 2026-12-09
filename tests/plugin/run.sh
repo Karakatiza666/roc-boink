@@ -56,10 +56,9 @@ copy() {
 	find "$out/$1" -name '*.roc' -exec sed -i 's|"\.\./|"../../|' {} +
 }
 
-# build CASE: boink build of the copy to wasm (the ops flavor, as scripts/roc-build-app.sh).
+# build CASE: boink build of the copy to wasm on the check platform (it reads the app's `ops`).
 build() {
 	timeout 300 "$boink" build --roc="$roc" --opt=dev --target=wasm32 --wasm-stack-size=1048576 \
-		--replace-dep ./platforms/web/main.roc ./platforms/web/ops.roc \
 		--output="$out/$1.wasm" "$out/$1/app.roc" > "$out/$1.log" 2>&1
 }
 

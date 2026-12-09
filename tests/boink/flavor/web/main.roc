@@ -1,7 +1,7 @@
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.
 platform ""
 	requires {
-		[Model : model] for init! : Str, Ctx(model) => model,
-		view : View(Model)
+		[Model : model] for main : App(model)
 	}
 	exposes [Task, WebSocket]
 	packages {
@@ -32,10 +32,9 @@ platform ""
 	}
 	hosted {
 		"roc_access": Host.access!,
+		"roc_call": Host.call!,
 		"roc_cancel": Host.cancel!,
 		"roc_close_modal": Host.close_modal!,
-		"roc_digest": Host.digest!,
-		"roc_digest_file": Host.digest_file!,
 		"roc_edit": Host.edit!,
 		"roc_http": Host.http!,
 		"roc_http_file": Host.http_file!,
@@ -44,12 +43,12 @@ platform ""
 		"roc_port": Host.port!,
 		"roc_push_url": Host.push_url!,
 		"roc_replace_url": Host.replace_url!,
+		"roc_settle": Host.settle!,
 		"roc_show_modal": Host.show_modal!,
 		"roc_spawn": Host.spawn!,
 		"roc_take": Host.take!,
 		"roc_task": Host.task!,
 		"roc_timer": Host.timer!,
-		"roc_url": Host.url!,
 		"roc_wait": Host.wait!,
 	}
 	targets: {
@@ -57,7 +56,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "anchor_kinds"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "anchor_kinds"],
 		},
 	}
 
@@ -67,6 +66,7 @@ import core.Ctx
 import core.Out
 import core.Await
 import core.Template
+import core.App
 import Host
 import Task
 import WebSocket
@@ -78,7 +78,10 @@ import WebSocket
 
 # The root block has handle 0, so replies of `init!` go to the root.
 init_for_host! : Str => Box(Model)
-init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
+init_for_host! = |flags| Box.box(app_init!(flags, ctx_for(0)))
+
+app_init! : Str, Ctx(Model) => Model
+app_init! = main.init!
 
 # The Ctx of a block: the hosted functions. A reply carries the block handle.
 # The host calls the boxed reply with the model, the env of the block at reply
@@ -94,9 +97,7 @@ ctx_for = |block| {
 					Http(m, u, h, b, t) => Host.http!(block, m, u, h, b, t, r)
 					HttpFile(m, u, h, f) => Host.http_file!(block, m, u, h, f, r)
 					Timer(k, ms) => Host.timer!(block, k, ms, r)
-					Digest(alg, b) => Host.digest!(block, alg, b, r)
-					DigestFile(alg, f) => Host.digest_file!(block, alg, f, r)
-					Url => Host.url!(block, r)
+					Call(k, n, t, b) => Host.call!(block, k, n, t, b, r)
 				}
 			}
 			# Experimental: the task runs in a JSPI call and gives the reply.
@@ -140,28 +141,45 @@ after_task : Out.Reply(Model) -> ({ model : Box(Model), env : List(U64) } -> Box
 after_task = |reply| |r| apply(r.model, reply, r.env)
 
 ## The view as template ops. The host compiles them (platforms/web/host/compile.zig).
+## A template app gives `ops` (boink's op list); a plain app's `view` is lowered here.
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)
+view_for_host = |{}|
+	match main.?ops {
+		Ok(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))
+		Err(MissingField) => Template.lower_await(main.view, ctx_for, settle_for!, Law.settle_roots)
+	}
+
+# The end of an await task (BOINK_TASK_WRITES 4.3): the table of the settled part goes to
+# the host, which swaps it in for the pending part of the await whose block is `block`.
+settle_for! : U32, Template(Model) => {}
+settle_for! = |block, table| Host.settle!(block, Box.box(table))
 
 ## The static render of the model, for the render law check. "" in a release build.
 render_for_host : Box(Model) -> Str
-render_for_host = |b| Law.render(view, Box.unbox(b))
+render_for_host = |b| Law.render(main.view, Box.unbox(b))
 
 ## The page render of the model (`Html.render`, with the region markers of hydration), for
 ## scripts/prerender.mjs. "" in a release build; only the check host exports it (`render_page`).
 page_for_host : Box(Model) -> Str
-page_for_host = |b| Law.page(view, Box.unbox(b))
+page_for_host = |b| Law.page(main.view, Box.unbox(b))
 
-# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. This
-# flavor has no `keep`, so both say so; the `keep` flavor (keep.roc, made from this file
-# by build.zig) calls the app's `keep`. The check flavors provide them,
-# as the check host calls them; the release flavors (build.zig) leave them out, so a
-# release wasm does not change.
+# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild, through the
+# app's `keep` when `main` has it, else "no keep" both ways. The check and dev flavors
+# provide them, as the check host calls them; the release flavors (zig/boink/src/flavor.zig)
+# leave them out, so a release wasm never reads `keep` and is the same without it.
 keep_save_for_host : Box(Model) -> Try(Str, Str)
-keep_save_for_host = |_| Err("no keep")
+keep_save_for_host = |b|
+	match main.?keep {
+		Ok(keep) => (keep.save)(Box.unbox(b))
+		Err(MissingField) => Err("no keep")
+	}
 
 keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
-keep_load_for_host = |_, _| Err("no keep")
+keep_load_for_host = |text, b|
+	match main.?keep {
+		Ok(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))
+		Err(MissingField) => Err("no keep")
+	}
 
 # Apply a reply. The model box is consumed, so the write is in place.
 apply : Box(Model), Out.Reply(Model), List(U64) -> Box(Model)
@@ -179,8 +197,3 @@ drop_model_for_host = |_| {}
 # The host does not call it. Its type makes the glue emit the layout of `Template.Call`.
 drop_hole_for_host : Box((Template.Call(Model) -> Str)) -> {}
 drop_hole_for_host = |_| {}
-
-# The host does not call it. Its type makes the glue emit the layout of `Template.Pair` (a gate
-# call). Only in the gates flavor (gates.roc, made by build.zig), whose host has the gate engine;
-# the glue (host/roc_platform_abi.zig) is the one of that flavor.
-# drop_diff_for_host (gates flavor)

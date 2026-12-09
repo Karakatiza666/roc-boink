@@ -43,7 +43,7 @@ const usage =
     \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
     \\       boink lsp
     \\       boink plugin pin [app.roc]
-    \\       boink flavor --platform=web --axes=ops,keep [-o out.roc] main.roc
+    \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
     \\       boink dev [--host=web|blitz] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
     \\
@@ -480,51 +480,31 @@ const Stage = struct {
 
 /// `--dev-keep` (only `boink dev` passes it): dev mode level 3 in the copy
 /// (docs/DEV-MODEL-KEEP.md 7.1, keep.zig). Its state goes to `<app dir>/.boink/<app>.keep`,
-/// one line: `on <flavor>` (Blitz: `on main`) or `off <hash> <reason>` (hash: the type text a
-/// codec failed for, 0 for the other reasons). The web host's line per reload (D4d) reads the
-/// reason there. On the Blitz platform it is the dev build: the copy's `App.{ ... }` literal
-/// gets `dev: {}` and `keep` (keep.zig `addDev`), and roc gets no flavor.
+/// one line: `on main` or `off <hash> <reason>` (hash: the type text a codec failed for, 0 for
+/// the other reasons). The web host's line per reload (D4d) reads the reason there. Both
+/// platforms take `main : App(Model)` (FL1), so roc gets no keep flavor: the copy's
+/// `App.{ ... }` literal gets `keep` when it has none (keep.zig `addDev`), and on the Blitz
+/// platform also `dev: {}` (its dev build; the web's dev host is the dev flavor, dev.zig).
 const KeepPlan = struct {
     status: []const u8,
     /// boink may add the generated `keep` to the app copy (`app_file`).
     gen: bool = false,
     app_file: []const u8 = "",
-    /// `keep` is exposed in the copy: roc gets the flavor, `--replace-dep from to`, or
-    /// `to` in place of the target at `swap` in the options (the dev flavor dev.roc).
+    /// `keep` is in the copy's `App.{ ... }` literal.
     on: bool = false,
-    from: []const u8 = "",
-    to: []const u8 = "",
-    swap: ?usize = null,
     off: []const u8 = "",
     hash: u64 = 0,
     /// With `gen`: the first added line of the copy, and the copy without the lines.
     first: u32 = 0,
     plain: []const u8 = "",
     app_abs: []const u8 = "",
-    /// Blitz: the copy's `App.{ ... }` literal gets `dev: {}` (and `keep` with `gen`).
-    blitz: bool = false,
+    /// The copy's `App.{ ... }` literal gets `dev: {}` (the Blitz dev build).
+    dev: bool = false,
+    /// `main` is an `App.{ ... }` literal: the copy is edited.
+    literal: bool = false,
 };
 
-/// The dev build of a Blitz app (one platform, FL1): no flavor; `dev: {}` and `keep` go into
-/// the `App.{ ... }` literal of the copy.
-fn blitzKeepPlan(ctx: *Ctx, p: *KeepPlan, src: []const u8) !void {
-    if (keepm.appLiteral(src) == null) {
-        p.off = "`main` is not an `App.{ ... }` literal";
-        try ctx.err.print(ctx.a, "boink: `main` of {s} is not an `App.{{ ... }}` literal: the build has no dev mode\n", .{p.app_file});
-        return;
-    }
-    p.blitz = true;
-    p.to = "main";
-    if (keepm.literalHas(src, "keep")) {
-        p.on = true; // the app's own `keep`
-    } else if (keepm.defines(src, "keep")) {
-        p.off = "the app defines `keep` and does not give it to `App`";
-    } else if (!keepm.defines(src, "Model")) {
-        p.off = "the app has no `Model` type";
-    } else p.gen = true;
-}
-
-fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8, pass: []const []const u8) !KeepPlan {
+fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
     const a = ctx.a;
     var p: KeepPlan = .{
         .status = try std.fmt.allocPrint(a, "{s}/.boink/{s}.keep", .{ app_dir, std.fs.path.stem(app) }),
@@ -534,76 +514,30 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8, pass: []const []con
         p.off = "cannot read the app";
         return p;
     };
-    // The flavor comes from one table (flavor.zig `pick`): the axes of the app's platform
-    // line (or of the flavor that --replace-dep puts in its place), `ops` when the app
-    // exposes it, and `keep`.
     const base = flavorm.appPlatform(src) orelse {
-        p.off = "the platform of the app has no keep flavor";
+        p.off = "the platform of the app has no dev mode";
         return p;
     };
-    if (base.platform == .blitz) {
-        try blitzKeepPlan(ctx, &p, src);
+    if (keepm.appLiteral(src) == null) {
+        p.off = "`main` is not an `App.{ ... }` literal";
+        try ctx.err.print(ctx.a, "boink: `main` of {s} is not an `App.{{ ... }}` literal: the build has no dev mode\n", .{p.app_file});
         return p;
     }
-    var axes = base.axes;
-    if (keepm.exposesName(src, "ops")) axes.ops = true;
-    var dir: ?[]const u8 = null;
-    var k: usize = 0;
-    while (k + 2 < pass.len) : (k += 1) {
-        if (!std.mem.eql(u8, pass[k], "--replace-dep")) continue;
-        if (flavorm.rowOf(base.platform, std.fs.path.basename(pass[k + 2]))) |r| {
-            // A flavor of the platform (dev.zig, level 2: dev.roc): its keep flavor.
-            p.from = pass[k + 1];
-            p.swap = k + 2;
-            dir = std.fs.path.dirname(pass[k + 2]) orelse ".";
-            axes = r.axes;
-        } else if (std.mem.eql(u8, std.fs.path.basename(pass[k + 1]), base.file)) {
-            p.off = "the platform is replaced (--replace-dep)";
-            return p;
-        }
-    }
-    axes.keep = true;
-    const to_file = flavorm.pick(base.platform, axes) orelse {
-        p.off = try std.fmt.allocPrint(ctx.a, "the {s} platform has no flavor with the axes {f}", .{ @tagName(base.platform), axes });
-        return p;
-    };
-    const hint = "zig build";
-    if (dir == null) {
-        const self = try std.process.executablePathAlloc(ctx.io, a);
-        dir = try devm.findPlatform(a, ctx.io, self, base.platform, to_file) orelse {
-            p.off = try std.fmt.allocPrint(a, "no platforms/{s}/{s} (run {s})", .{ @tagName(base.platform), to_file, hint });
-            return p;
-        };
-        p.from = try std.fs.path.join(a, &.{ dir.?, base.file });
-    }
-    p.to = try std.fs.path.join(a, &.{ dir.?, to_file });
-    if (Io.Dir.cwd().statFile(ctx.io, p.to, .{})) |_| {} else |_| {
-        p.off = try std.fmt.allocPrint(a, "no {s} (run {s})", .{ p.to, hint });
-        return p;
-    }
-    if (keepm.exposes(src)) {
-        p.on = true; // the app's own `keep`: the copy is the app
+    p.literal = true;
+    p.dev = base.platform == .blitz;
+    if (keepm.literalHas(src, "keep")) {
+        p.on = true; // the app's own `keep`
     } else if (keepm.defines(src, "keep")) {
-        p.off = "the app defines `keep` and does not expose it";
+        p.off = "the app defines `keep` and does not give it to `App`";
     } else if (!keepm.defines(src, "Model")) {
         p.off = "the app has no `Model` type";
     } else p.gen = true;
     return p;
 }
 
-/// Roc's options with the keep flavor when `keep` is exposed in the copy.
-fn keepPass(ctx: *Ctx, kp: *const KeepPlan, pass: []const []const u8) ![]const []const u8 {
-    if (!kp.on or kp.blitz) return pass;
-    var out: std.ArrayList([]const u8) = .empty;
-    if (kp.swap == null) try out.appendSlice(ctx.a, &.{ "--replace-dep", kp.from, kp.to });
-    try out.appendSlice(ctx.a, pass);
-    if (kp.swap) |at| out.items[at] = kp.to;
-    return out.items;
-}
-
 fn writeKeepStatus(ctx: *Ctx, kp: *const KeepPlan) !void {
     const text = if (kp.on)
-        try std.fmt.allocPrint(ctx.a, "on {s}\n", .{kp.to})
+        try std.fmt.allocPrint(ctx.a, "on main\n", .{})
     else
         try std.fmt.allocPrint(ctx.a, "off {x} {s}\n", .{ kp.hash, kp.off });
     try writeIfChanged(ctx, kp.status, text);
@@ -711,18 +645,18 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (ctx.target == null) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
         ctx.target = schemam.forApp(app_src);
     } else |_| {};
-    var kp: ?KeepPlan = if (dev_keep) try keepPlan(ctx, app, app_dir, pass.items) else null;
+    var kp: ?KeepPlan = if (dev_keep) try keepPlan(ctx, app, app_dir) else null;
     var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, claimed, if (kp) |*p| p else null) orelse return 1;
     flushErr(ctx);
     pass.items[app_at.?] = try std.fs.path.join(ctx.a, &.{ st.dir, std.fs.path.basename(app) });
 
     // `run`: check first, so the errors are mapped; then roc runs the app with the terminal.
     const first = if (std.mem.eql(u8, sub, "run")) "check" else sub;
-    var res = try runRoc(ctx, roc, first, sub, if (kp) |*p| try keepPass(ctx, p, pass.items) else pass.items) orelse return 2;
+    var res = try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
     var keep_line: []const u8 = "";
     if (kp) |*p| if (p.gen and p.on) {
         // The generated lines do not check (a model with no codec): the copy without them,
-        // the plain flavor, and one line that names the type, once for this type text.
+        // and one line that names the type, once for this type text.
         // Errors there and in the app, or a crash of roc: the same without the line, so
         // the report is the app's. (Roc nightly 2026-11-15 crashed in `monotype` on a
         // template with a type error when the generated `keep` was there. The pinned
@@ -752,7 +686,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // roc check exits 2 for warnings only; roc run runs the app then too.
     if (code != 0 and code != 2) return code;
     var run_argv = try rocArgv(ctx, roc, "run");
-    try run_argv.appendSlice(ctx.a, if (kp) |*p| try keepPass(ctx, p, pass.items) else pass.items);
+    try run_argv.appendSlice(ctx.a, pass.items);
     try run_argv.appendSlice(ctx.a, tail);
     return spawnInherit(ctx, run_argv.items);
 }
@@ -1278,15 +1212,11 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
         var text = c.text;
         if (kp) |p| if (std.mem.eql(u8, c.name, p.app_file)) {
             p.app_abs = try std.fs.path.join(ctx.a, &.{ st.abs, c.name });
-            if (p.blitz) {
-                // The dev build: `dev: {}` always; `keep` and its lines with `gen`.
-                p.plain = try keepm.addDev(ctx.a, text, false, &p.first);
-                text = if (p.gen) try keepm.addDev(ctx.a, text, true, &p.first) else p.plain;
+            if (p.literal) {
+                // Blitz: `dev: {}` always; `keep` and its lines with `gen` (both platforms).
+                p.plain = if (p.dev) try keepm.addDev(ctx.a, text, true, false, &p.first) else text;
+                text = if (p.gen) try keepm.addDev(ctx.a, text, p.dev, true, &p.first) else p.plain;
                 if (p.gen) p.on = true;
-            } else if (p.gen) {
-                p.plain = text;
-                text = try keepm.add(ctx.a, text, &p.first);
-                p.on = true;
             }
         };
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, c.name }), text);

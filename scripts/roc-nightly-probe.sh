@@ -61,15 +61,17 @@ mkdir -p "$W/tree/platforms/web"
 cp -r platforms/web/targets "$W/tree/platforms/web/" || exit 2
 find "$W/tree" -name '*.roc' -exec sed -i "s/roc: *\"nightly-[0-9a-z-]*\"/roc: \"$version\"/" {} +
 cat > "$W/tree/examples/reduced.roc" <<'E'
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 import html.Html exposing [attr, attr_of, class, class_of, each, el, on_click, show, text, text_of]
+import core.App
 import core.Lens
 Row : { id : Str, n : I64 }
 Model : { rows : List(Row), next : U64, nest : Bool }
+main = App.{ init!, view }
 init! = |_, _| { rows: [], next: 3, nest: False }
 rows_lens = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 row_view =

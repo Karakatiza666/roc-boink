@@ -296,7 +296,7 @@ sdk() {
 	rm -rf "$stage"
 	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/examples/blitz/todomvc_tpl" "$stage/examples/widgets" "$stage/bin"
 	# The platform's .roc files, exactly: its tracked modules (one main.roc for every app);
-	# test files left in $PF (spec.roc, spec_web*.roc, edits_mutant.roc) stay out.
+	# test files left in $PF (spec.roc, edits_mutant.roc) stay out.
 	local mods f
 	mods=$(git ls-files -- ":(glob)$PF/*.roc")
 	[ -n "$mods" ] || { echo "package-blitz: no tracked $PF/*.roc (git ls-files)" >&2; exit 1; }

@@ -30,10 +30,10 @@
 //! `addDev`); `dev` makes the platform call `Host.dev!`, which links and turns on the host's
 //! dev mode level 2, and read `keep`. A production build has neither.
 //! Level 2: a template app on the web builds on the platform's dev flavor (`pick` of its
-//! platform line's axes with `ops` and `dev`: dev.roc); on Blitz the dev build has it. When
+//! platform line's axes with `dev`: dev.roc); on Blitz the dev build has it. When
 //! only `.boink` files changed and the code is the same as in the running build (markup.zig),
 //! boink sends `specs` (`markup.encode` against the build's own spec) and runs no build.
-//! Level 3: `--dev-keep` stages the app with `keep` (web: the keep flavor; main.zig
+//! Level 3: `--dev-keep` stages the app with `keep` in its `App.{ ... }` literal (main.zig
 //! `keepPlan`); the build's keep state is in `.boink/<app>.keep`. The release build is the
 //! same with or without dev mode.
 
@@ -118,7 +118,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         // --wasm-memory, so Roc sizes the initial memory from the data segments and the stack.
         try pass.appendSlice(a, &.{ "--target=wasm32", "--wasm-stack-size=1048576" });
     }
-    // Level 3: the copy gets `keep`, the build the keep flavor (main.zig `keepPlan`).
+    // Level 3: the copy's `App.{ ... }` gets `keep` (main.zig `keepPlan`).
     try pass.append(a, "--dev-keep");
 
     const app_dir = std.fs.path.dirname(app_path) orelse ".";
@@ -813,12 +813,11 @@ fn hasBoink(io: Io, dir_path: []const u8) bool {
 }
 
 /// The dev flavor of a template web app (level 2): the platform's flavor with the axes of
-/// the app's platform line, `ops` and `dev` (flavor.zig `pick`). Null: the platform has
+/// the app's platform line and `dev` (flavor.zig `pick`). Null: the platform has
 /// none (another platform): level 1.
 fn devFlavor(app_src: []const u8) ?struct { base: flavor.Row, dev: []const u8 } {
     const base = flavor.appPlatform(app_src) orelse return null;
     var x = base.axes;
-    x.ops = true;
     x.dev = true;
     return .{ .base = base, .dev = flavor.pick(base.platform, x) orelse return null };
 }

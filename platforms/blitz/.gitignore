@@ -2,7 +2,3 @@
 edits_mutant.roc
 # The platform of the spec host (scripts/blitz.sh spec-host: inputs in targets/spec/).
 spec.roc
-# spec.roc for apps on the web platform's header (scripts/blitz.sh spec-web: the specs of web
-# apps on the Blitz host).
-spec_web.roc
-spec_web_ops.roc

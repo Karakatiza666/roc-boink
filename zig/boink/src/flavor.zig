@@ -1,20 +1,22 @@
 //! Platform flavors of the web platform (docs/BUILD_FLAVORS.md): a flavor file is the
 //! platform's main.roc with the edits of a set of axes. Each axis edit is defined once here;
-//! `Text` holds the text it finds. `table` maps (platform, axes) to the file name. The Blitz
-//! platform has no flavors: its one main.roc takes `main : App(Model)` and reads the optional
-//! fields `ops`, `keep` and `dev` itself.
+//! `Text` holds the text it finds. `table` maps (platform, axes) to the file name. Both
+//! platforms take `main : App(Model)` (FL1) and read its optional fields `ops` and `keep`
+//! themselves, so neither has an `ops` or a `keep` flavor; the Blitz platform has no flavors.
+//! The web keeps three, for what a platform file cannot switch on: the host (targets/), the
+//! law package and the export list.
 //!
-//!   boink flavor --platform=web --axes=ops,keep [-o out.roc] main.roc
-//!   boink flavor --pick --platform=web --axes=ops,keep       prints the file name
-//!   boink flavor --list --platform=web                       prints "file axes" rows
+//!   boink flavor --platform=web --axes=release [-o out.roc] main.roc
+//!   boink flavor --pick --platform=web --axes=release      prints the file name
+//!   boink flavor --list --platform=web                     prints "file axes" rows
 //!
 //! | Axis    | Edit                                                                      |
 //! |---------|---------------------------------------------------------------------------|
-//! | ops     | requires `ops`; `view_for_host` calls it in place of `Template.lower*`    |
-//! | keep    | requires `keep`; the two keep stubs call it                               |
 //! | dev     | the dev host (targets/dev/) and the `dev_specs` export                    |
-//! | release | release law, no debug, stat and keep exports, no keep stubs              |
-//! | nosets  | the release host without the read and write sets (test only)              |
+//! | release | release law, no debug, stat and keep exports, no keep functions, and no   |
+//! |         | static render of a template app (`main.?ops` is `Ok`)                     |
+//! | nosets  | the release host without the read and write sets, and the view lowered at |
+//! |         | run time also for a template app (test only, scripts/boink-ops-diff.sh)   |
 //!
 //! Only std here: build.zig imports this file.
 
@@ -23,8 +25,6 @@ const std = @import("std");
 pub const Platform = enum { web, blitz };
 
 pub const Axes = struct {
-    ops: bool = false,
-    keep: bool = false,
     dev: bool = false,
     release: bool = false,
     nosets: bool = false,
@@ -33,7 +33,7 @@ pub const Axes = struct {
         return std.meta.eql(x, y);
     }
 
-    /// From "ops,keep" (any order; "" is no axis).
+    /// From "release,nosets" (any order; "" is no axis).
     pub fn parse(text: []const u8) !Axes {
         var x: Axes = .{};
         var it = std.mem.tokenizeAny(u8, text, ", ");
@@ -49,7 +49,7 @@ pub const Axes = struct {
         return x;
     }
 
-    /// "ops keep dev": the axes in field order, space separated.
+    /// "release nosets": the axes in field order, space separated.
     pub fn format(x: Axes, w: *std.Io.Writer) std.Io.Writer.Error!void {
         var first = true;
         inline for (comptime std.meta.fieldNames(Axes)) |name| {
@@ -64,18 +64,13 @@ pub const Axes = struct {
 
 pub const Row = struct { platform: Platform, axes: Axes, file: []const u8 };
 
-/// Every valid flavor. The empty axes are main.roc itself. dev needs ops; release excludes
-/// keep and dev. The Blitz platform has none but main.roc (`appPlatform`).
+/// Every valid flavor. The empty axes are main.roc itself (the check platform); release
+/// excludes dev. The Blitz platform has none but main.roc (`appPlatform`).
 pub const table = [_]Row{
     .{ .platform = .web, .axes = .{}, .file = "main.roc" },
     .{ .platform = .web, .axes = .{ .release = true }, .file = "release.roc" },
     .{ .platform = .web, .axes = .{ .release = true, .nosets = true }, .file = "nosets-release.roc" },
-    .{ .platform = .web, .axes = .{ .ops = true }, .file = "ops.roc" },
-    .{ .platform = .web, .axes = .{ .ops = true, .release = true }, .file = "release-ops.roc" },
-    .{ .platform = .web, .axes = .{ .keep = true }, .file = "keep.roc" },
-    .{ .platform = .web, .axes = .{ .ops = true, .keep = true }, .file = "ops-keep.roc" },
-    .{ .platform = .web, .axes = .{ .ops = true, .dev = true }, .file = "dev.roc" },
-    .{ .platform = .web, .axes = .{ .ops = true, .keep = true, .dev = true }, .file = "dev-keep.roc" },
+    .{ .platform = .web, .axes = .{ .dev = true }, .file = "dev.roc" },
 };
 
 /// The flavor file name of (platform, axes), or null when the platform has no such flavor.
@@ -110,32 +105,39 @@ pub fn appPlatform(src: []const u8) ?Row {
 
 /// The text of the web main.roc that an edit finds.
 const Text = struct {
-    /// keep: the `requires` line that `keep` follows; null puts `keep` last.
-    keep_after: ?[]const u8,
-    /// ops: the view of the plain flavor.
-    lower: []const u8,
-    /// ops: the view of the ops flavor. Its second argument is the settle of an await
-    /// (boink's op 17, step AW3): it lowers the settled part and hands the host its table.
-    ops: []const u8,
     /// dev: the export that `dev_specs` goes before.
-    dev_export: ?[]const u8,
+    dev_export: []const u8,
     /// release: the debug, stat and keep exports.
-    debug_exports: ?[]const u8,
+    debug_exports: []const u8,
+    /// release: the provides of the two keep functions.
+    keep_provides: []const u8,
+    /// release: the first and the last line of the two keep functions.
+    keep_first: []const u8,
+    keep_last: []const u8,
+    /// release: the static render and the page render of the check platform.
+    render: []const u8,
+    page: []const u8,
+    /// nosets: the view of the check platform, `ops` when the app gives it.
+    view: []const u8,
+    /// nosets: the view lowered at run time, also for a template app.
+    lowered: []const u8,
 };
 
 const web_text: Text = .{
-    .keep_after = "\t\t[Model : model] for init! : Str, Ctx(model) => model,\n",
-    .lower = "view_for_host = |{}| Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)\n",
-    .ops = "view_for_host = |{}| ops(ctx_for, |block, part| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))\n",
     .dev_export = "\"start\", ",
     .debug_exports = "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", \"render_page\", ",
+    .keep_provides = "\t\t\"roc_keep_load\": keep_load_for_host,\n\t\t\"roc_keep_save\": keep_save_for_host,\n",
+    .keep_first = "keep_save_for_host : ",
+    .keep_last = "\t\tOk(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))\n\t\tErr(MissingField) => Err(\"no keep\")\n\t}\n",
+    .render = "render_for_host = |b| Law.render(main.view, Box.unbox(b))\n",
+    .page = "page_for_host = |b| Law.page(main.view, Box.unbox(b))\n",
+    .view = "view_for_host = |{}|\n\tmatch main.?ops {\n\t\tOk(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))\n\t\tErr(MissingField) => Template.lower_await(main.view, ctx_for, settle_for!, Law.settle_roots)\n\t}\n",
+    .lowered = "view_for_host = |{}| Template.lower_await(main.view, ctx_for, settle_for!, Law.settle_roots)\n",
 };
 
 const Edit = union(enum) {
     /// `old` occurs once and becomes `new`.
     swap: struct { old: []const u8, new: []const u8 },
-    /// A new entry of `requires { ... }`: after the line `after` (with a comma), or last.
-    require: struct { entry: []const u8, after: ?[]const u8 },
     /// The lines `first` to `last` (each once) go, with the comment lines above `first`
     /// and the blank line above them.
     cut: struct { first: []const u8, last: []const u8 },
@@ -143,12 +145,14 @@ const Edit = union(enum) {
 
 const Step = struct { axis: []const u8, edit: Edit };
 
-/// The `requires` entry of the ops axis: `ops` gets the Ctx maker and the settle of an
-/// await part (step AW3).
-pub const ops_entry = "ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)";
-
-const keep_save_stub = "keep_save_for_host = |_| Err(\"no keep\")\n";
-const keep_load_stub = "keep_load_for_host = |_, _| Err(\"no keep\")\n";
+/// The release form of the render line `line` (`name = |b| call\n`): "" for a template app
+/// (`main.?ops` is `Ok`), so a template app's `view` is not built in a release wasm.
+fn noTemplateRender(a: std.mem.Allocator, line: []const u8) ![]const u8 {
+    const sep = " = |b| ";
+    const eq = std.mem.indexOf(u8, line, sep).?;
+    const call = line[eq + sep.len .. line.len - 1];
+    return std.fmt.allocPrint(a, "{s} = |b|\n\tmatch main.?ops {{\n\t\tOk(_) => \"\"\n\t\tErr(MissingField) => {s}\n\t}}\n", .{ line[0..eq], call });
+}
 
 /// The edits of `x` on the web platform, in order. Each axis edit is written once here.
 fn steps(a: std.mem.Allocator, x: Axes) ![]Step {
@@ -157,29 +161,17 @@ fn steps(a: std.mem.Allocator, x: Axes) ![]Step {
     // The host directory: one edit, its value from the axes.
     const dir: []const u8 = if (x.nosets) "nosets-release/" else if (x.dev) "dev/" else if (x.release) "release/" else "";
     if (dir.len > 0) try s.append(a, .{ .axis = "targets", .edit = .{ .swap = .{ .old = "inputs_dir: \"targets/\"", .new = try std.fmt.allocPrint(a, "inputs_dir: \"targets/{s}\"", .{dir}) } } });
-    if (x.ops) {
-        try s.append(a, .{ .axis = "ops", .edit = .{ .require = .{ .entry = ops_entry, .after = null } } });
-        try s.append(a, .{ .axis = "ops", .edit = .{ .swap = .{ .old = t.lower, .new = t.ops } } });
-    }
-    if (x.keep) {
-        try s.append(a, .{ .axis = "keep", .edit = .{ .require = .{ .entry = "keep : Ctx.Keep(Model)", .after = t.keep_after } } });
-        try s.append(a, .{ .axis = "keep", .edit = .{ .swap = .{ .old = keep_save_stub, .new = "keep_save_for_host = |b| (keep.save)(Box.unbox(b))\n" } } });
-        try s.append(a, .{ .axis = "keep", .edit = .{ .swap = .{ .old = keep_load_stub, .new = "keep_load_for_host = |text, b| (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))\n" } } });
-    }
-    if (x.dev) if (t.dev_export) |e| {
-        try s.append(a, .{ .axis = "dev", .edit = .{ .swap = .{ .old = e, .new = try std.mem.concat(a, u8, &.{ "\"dev_specs\", ", e }) } } });
-    };
+    if (x.dev) try s.append(a, .{ .axis = "dev", .edit = .{ .swap = .{ .old = t.dev_export, .new = try std.mem.concat(a, u8, &.{ "\"dev_specs\", ", t.dev_export }) } } });
     if (x.release) {
         try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = "law: \"./law/check/main.roc\"", .new = "law: \"./law/release/main.roc\"" } } });
-        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.debug_exports orelse return error.NoSuchFlavor, .new = "" } } });
-        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = "\t\t\"roc_keep_load\": keep_load_for_host,\n\t\t\"roc_keep_save\": keep_save_for_host,\n", .new = "" } } });
-        try s.append(a, .{ .axis = "release", .edit = .{ .cut = .{ .first = "keep_save_for_host : ", .last = keep_load_stub } } });
+        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.debug_exports, .new = "" } } });
+        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.keep_provides, .new = "" } } });
+        try s.append(a, .{ .axis = "release", .edit = .{ .cut = .{ .first = t.keep_first, .last = t.keep_last } } });
+        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.render, .new = try noTemplateRender(a, t.render) } } });
+        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.page, .new = try noTemplateRender(a, t.page) } } });
     }
-    if (x.ops and x.release) {
-        // No static render in a release build, so the app's `view` is not built.
-        try s.append(a, .{ .axis = "ops release", .edit = .{ .swap = .{ .old = "render_for_host = |b| Law.render(view, Box.unbox(b))\n", .new = "render_for_host = |_b| \"\"\n" } } });
-        try s.append(a, .{ .axis = "ops release", .edit = .{ .swap = .{ .old = "page_for_host = |b| Law.page(view, Box.unbox(b))\n", .new = "page_for_host = |_b| \"\"\n" } } });
-    }
+    // The baseline of scripts/boink-ops-diff.sh: a template app's view lowered at run time.
+    if (x.nosets) try s.append(a, .{ .axis = "nosets", .edit = .{ .swap = .{ .old = t.view, .new = t.lowered } } });
     return s.toOwnedSlice(a);
 }
 
@@ -201,19 +193,6 @@ fn apply(a: std.mem.Allocator, src: []const u8, st: Step, fail: *Fail) ![]const 
         .swap => |e| {
             const i = try once(src, e.old, st.axis, fail);
             return std.mem.concat(a, u8, &.{ src[0..i], e.new, src[i + e.old.len ..] });
-        },
-        .require => |e| {
-            if (e.after) |line| {
-                const i = try once(src, line, st.axis, fail) + line.len;
-                return std.mem.concat(a, u8, &.{ src[0..i], "\t\t", e.entry, ",\n", src[i..] });
-            }
-            const head = "\trequires {\n";
-            const r = try once(src, head, st.axis, fail);
-            const i = std.mem.indexOfPos(u8, src, r, "\n\t}") orelse {
-                fail.* = .{ .axis = st.axis, .text = "\n\t}" };
-                return error.Anchor;
-            };
-            return std.mem.concat(a, u8, &.{ src[0..i], ",\n\t\t", e.entry, src[i..] });
         },
         .cut => |e| {
             var i = try once(src, e.first, st.axis, fail);
@@ -250,10 +229,10 @@ pub fn make(a: std.mem.Allocator, p: Platform, src: []const u8, from: []const u8
 }
 
 const usage =
-    \\usage: boink flavor --platform=web --axes=ops,keep [-o out.roc] main.roc
-    \\       boink flavor --pick --platform=web --axes=ops,keep
+    \\usage: boink flavor --platform=web --axes=release [-o out.roc] main.roc
+    \\       boink flavor --pick --platform=web --axes=release
     \\       boink flavor --list --platform=web
-    \\axes: ops keep dev release nosets
+    \\axes: dev release nosets
     \\
 ;
 
@@ -370,39 +349,59 @@ pub fn writeOut(a: std.mem.Allocator, io: std.Io, dest: []const u8, text: []cons
     };
 }
 
+/// A cut-down web main.roc with every anchor of `web_text`.
 const test_main = "platform \"\"\n" ++
-    "\trequires {\n" ++
-    "\t\t[Model : model] for init! : Str, Ctx(model) => model,\n" ++
-    "\t\tview : View(Model)\n" ++
+    "\tprovides {\n" ++
+    "\t\t\"roc_init\": init_for_host!,\n" ++
+    web_text.keep_provides ++
+    "\t}\n" ++
+    "\tpackages {\n" ++
+    "\t\tlaw: \"./law/check/main.roc\",\n" ++
     "\t}\n" ++
     "\ttargets: {\n" ++
     "\t\tinputs_dir: \"targets/\",\n" ++
+    "\t\twasm32: { exports: [" ++ web_text.debug_exports ++ "\"start\", \"dispatch\"] },\n" ++
     "\t}\n" ++
     "\n" ++
-    "view_for_host = |{}| Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)\n" ++
+    web_text.view ++
     "\n" ++
-    "# The stubs.\n" ++
+    web_text.render ++
+    "\n" ++
+    web_text.page ++
+    "\n" ++
+    "# The keep functions.\n" ++
     "keep_save_for_host : Box(Model) -> Try(Str, Str)\n" ++
-    "keep_save_for_host = |_| Err(\"no keep\")\n" ++
+    "keep_save_for_host = |b|\n" ++
+    "\tmatch main.?keep {\n" ++
+    "\t\tOk(keep) => (keep.save)(Box.unbox(b))\n" ++
+    "\t\tErr(MissingField) => Err(\"no keep\")\n" ++
+    "\t}\n" ++
     "\n" ++
     "keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)\n" ++
-    "keep_load_for_host = |_, _| Err(\"no keep\")\n" ++
-    "\n";
+    "keep_load_for_host = |text, b|\n" ++
+    "\tmatch main.?keep {\n" ++
+    web_text.keep_last ++
+    "\n" ++
+    "apply = 1\n";
 
 test "pick: the table and the invalid points" {
-    try std.testing.expectEqualStrings("dev-keep.roc", pick(.web, .{ .ops = true, .keep = true, .dev = true }).?);
-    // The Blitz platform has no flavors (one main.roc, `main : App(Model)`).
-    try std.testing.expect(pick(.blitz, try Axes.parse("ops")) == null);
-    try std.testing.expect(appPlatform("app [Model] { pf: platform \"../platforms/blitz/ops.roc\" }") == null);
+    // Four web rows (FL1 F4): `ops` and `keep` are fields of `main`, not axes.
+    try std.testing.expectEqual(@as(usize, 4), table.len);
+    try std.testing.expectEqualStrings("dev.roc", pick(.web, .{ .dev = true }).?);
     try std.testing.expectEqualStrings("nosets-release.roc", pick(.web, try Axes.parse("release,nosets")).?);
-    try std.testing.expect(pick(.web, .{ .release = true, .keep = true }) == null);
-    try std.testing.expectError(error.UnknownAxis, Axes.parse("ops,kep"));
-    // The gates axis is gone (docs/BOINK_CONSOLIDATE.md C3).
+    try std.testing.expect(pick(.web, .{ .release = true, .dev = true }) == null);
+    try std.testing.expectError(error.UnknownAxis, Axes.parse("ops"));
+    try std.testing.expectError(error.UnknownAxis, Axes.parse("keep"));
     try std.testing.expectError(error.UnknownAxis, Axes.parse("gates"));
+    // The Blitz platform has no flavors (one main.roc, `main : App(Model)`).
+    try std.testing.expect(pick(.blitz, try Axes.parse("dev")) == null);
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"../platforms/blitz/ops.roc\" }") == null);
     // The platform line of an app header.
-    const web = appPlatform("app [Model] {\n\tpf: platform \"../../platforms/web/release.roc\",\n}\n").?;
+    const web = appPlatform("app [Model, main] {\n\tpf: platform \"../../platforms/web/release.roc\",\n}\n").?;
     try std.testing.expect(web.platform == .web and web.axes.eql(.{ .release = true }));
-    try std.testing.expect(appPlatform("app [Model] { pf: platform \"../platforms/web/gates.roc\" }") == null);
+    // The removed flavors are no platform.
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"../platforms/web/release-ops.roc\" }") == null);
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"../platforms/web/ops-keep.roc\" }") == null);
     const desk = appPlatform("app [Model] { pf: platform \"../platforms/blitz/main.roc\" }").?;
     try std.testing.expect(desk.platform == .blitz and desk.axes.eql(.{}));
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"https://x/y.tar.zst\" }") == null);
@@ -411,19 +410,42 @@ test "pick: the table and the invalid points" {
     for (table, 0..) |r, i| for (table[i + 1 ..]) |q| try std.testing.expect(!(r.platform == q.platform and r.axes.eql(q.axes)));
 }
 
+test "make: release reads no keep and renders no template app" {
+    const a = std.testing.allocator;
+    var fail: Fail = .{};
+    const out = try make(a, .web, test_main, "main.roc", .{ .release = true }, &fail);
+    defer a.free(out);
+    try std.testing.expect(std.mem.indexOf(u8, out, "keep") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "law/release/main.roc") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "inputs_dir: \"targets/release/\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"debug_on\"") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "render_for_host = |b|\n\tmatch main.?ops {\n\t\tOk(_) => \"\"\n\t\tErr(MissingField) => Law.render(main.view, Box.unbox(b))\n\t}\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "page_for_host = |b|\n\tmatch main.?ops {\n\t\tOk(_) => \"\"\n\t\tErr(MissingField) => Law.page(main.view, Box.unbox(b))\n\t}\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, web_text.view) != null);
+    const nosets = try make(a, .web, test_main, "main.roc", .{ .release = true, .nosets = true }, &fail);
+    defer a.free(nosets);
+    try std.testing.expect(std.mem.indexOf(u8, nosets, web_text.lowered) != null and std.mem.indexOf(u8, nosets, "targets/nosets-release/") != null);
+    // The keep functions go with their comment and one blank line.
+    try std.testing.expect(std.mem.endsWith(u8, out, "\t}\n\napply = 1\n"));
+    const dev = try make(a, .web, test_main, "main.roc", .{ .dev = true }, &fail);
+    defer a.free(dev);
+    try std.testing.expect(std.mem.indexOf(u8, dev, "\"dev_specs\", \"start\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, dev, "inputs_dir: \"targets/dev/\"") != null);
+    // The dev host runs the render law: the check render stays.
+    try std.testing.expect(std.mem.indexOf(u8, dev, web_text.render) != null);
+}
+
 test "make: the Blitz platform has no flavors" {
     const a = std.testing.allocator;
     var fail: Fail = .{};
-    try std.testing.expectError(error.NoSuchFlavor, make(a, .blitz, test_main, "main.roc", .{ .ops = true }, &fail));
-    try std.testing.expectError(error.NoSuchFlavor, make(a, .blitz, test_main, "main.roc", .{ .ops = true, .keep = true, .dev = true }, &fail));
+    try std.testing.expectError(error.NoSuchFlavor, make(a, .blitz, test_main, "main.roc", .{ .release = true }, &fail));
+    try std.testing.expectError(error.NoSuchFlavor, make(a, .blitz, test_main, "main.roc", .{ .dev = true }, &fail));
 }
 
 test "make: a missing anchor names the axis" {
     const a = std.testing.allocator;
     var fail: Fail = .{};
-    // The web text has `Template.lower_await(view, ...)`, not the Blitz host's `lower_await_checked`.
-    try std.testing.expectError(error.Anchor, make(a, .web, test_main, "main.roc", .{ .ops = true }, &fail));
-    try std.testing.expectEqualStrings("ops", fail.axis);
+    try std.testing.expectError(error.Anchor, make(a, .web, "platform \"\"\n", "main.roc", .{ .dev = true }, &fail));
+    try std.testing.expectEqualStrings("targets", fail.axis);
     try std.testing.expectEqual(@as(usize, 0), fail.count);
-    try std.testing.expectError(error.NoSuchFlavor, make(a, .blitz, test_main, "main.roc", .{ .release = true }, &fail));
 }

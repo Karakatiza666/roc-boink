@@ -11,9 +11,9 @@
 #                                  check (the debug build of an app; runtime `check: true`),
 #                                  and the files of `boink dev` (dev.mjs, dev-client.js, the
 #                                  default page)
-#   roc-boink-web-templates        roc-boink-web for an app that exposes `ops`, the op list of
-#                                  a .boink template (docs/BUILD_FLAVORS.md: axes ops, release)
-#   roc-boink-web-templates-check  roc-boink-web-check for such an app (axis ops)
+#   roc-boink-web-templates        roc-boink-web under a second name, for a template app (its `main`
+#                                  gives `ops`, FL1 F4; one URL is F6)
+#   roc-boink-web-templates-check  roc-boink-web-check under a second name (FL1 F4; one URL is F6)
 # Apps keep short header aliases (`pf`, `core`, `html`, `ui`): Roc aliases cannot contain `-`.
 # The runtime.js of roc-boink-web, roc-boink-web-templates and roc-boink-runtime.js (the file a
 # page hosts, for a check build too) has no comments (scripts/strip-js-comments.mjs, SJ1); the
@@ -197,8 +197,10 @@ platform() { # NAME AXES
 }
 web=$(platform roc-boink-web release)
 web_check=$(platform roc-boink-web-check "")
-web_tpl=$(platform roc-boink-web-templates ops,release)
-web_tpl_check=$(platform roc-boink-web-templates-check ops)
+# The templates bundles hold the same flavors as the two above: the platform reads `main.?ops`
+# (FL1 F4), so there is no `ops` axis. One web URL is FL1 step F6.
+web_tpl=$(platform roc-boink-web-templates release)
+web_tpl_check=$(platform roc-boink-web-templates-check "")
 
 # The runtime a page hosts, the release's: without comments, also for a check build's page.
 strip_runtime "$new/roc-boink-runtime.js"
@@ -219,17 +221,18 @@ roc-boink-web-templates $base/$web_tpl
 roc-boink-web-templates-check $base/$web_tpl_check
 TXT
 cat >"$new/header.roc" <<ROC
-# A hand-written app on Boink $version. While developing: roc-boink-web-check (urls.txt).
-# The components: ui: "$ui_url"
-app [Model, init!, view] {
+# A hand-written app on Boink $version: \`main = App.{ init!, view }\`. While developing:
+# roc-boink-web-check (urls.txt). The components: ui: "$ui_url"
+app [Model, main] {
 	pf: platform "$base/$web",
 	core: "$core_url",
 	html: "$html_url",
 }
 ROC
 cat >"$new/header-templates.roc" <<ROC
-# An app with .boink templates on Boink $version. While developing: roc-boink-web-templates-check.
-app [Model, init!, view, ops] {
+# An app with .boink templates on Boink $version: \`main = App.{ init!, view, ops }\`. While
+# developing: roc-boink-web-templates-check.
+app [Model, main] {
 	pf: platform "$base/$web_tpl",
 	core: "$core_url",
 	html: "$html_url",
@@ -275,6 +278,7 @@ new_home "$check_home"
 fetch_all "$check_home" "$stage" "$new"
 mkdir "$stage/check"
 body='
+import core.App
 import core.View
 import core.Ctx
 import html.Html
@@ -288,8 +292,13 @@ init! = |_flags, _ctx| { n: 0 }
 view : View(Model)
 view = Html.el("button", [Anim.transition(Anim.fade({})), Html.on_click(|m| { n: m.n + 1 })], [Html.text_of(|m| m.n.to_str())])
 '
+plain='
+main = App.{ init!, view }
+'
 ops='
 import core.Template
+
+main = App.{ init!, view, ops }
 
 ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = |cx, _settle!| Template.lower(view, cx)
@@ -309,23 +318,16 @@ check_app() { # NAME HEADER EXTRA
   fi
   echo "ok   $1: roc deps and roc check of an app" >&2
 }
-check_app roc-boink-web header.roc ""
+check_app roc-boink-web header.roc "$plain"
 # The same app with the components, beside html and core.
 sed -i "s|^\thtml: |\tui: \"$ui_url\",\n&|" "$stage/check/roc-boink-web.roc"
 printf 'import ui.Ui\n\nlabel : View(Model)\nlabel = Html.el("style", [], [Html.text(Ui.css)])\n' >>"$stage/check/roc-boink-web.roc"
 log=$(roc_in "$check_home" check $ROC_LOWER "$stage/check/roc-boink-web.roc" 2>&1) || true
 grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on roc-boink-html-widgets failed"; }
 echo "ok   roc-boink-html-widgets: roc check of an app" >&2
-check_app roc-boink-web-check header.roc ""
+check_app roc-boink-web-check header.roc "$plain"
 check_app roc-boink-web-templates header-templates.roc "$ops"
 check_app roc-boink-web-templates-check header-templates.roc "$ops"
-# A template platform requires `ops` (with the wrong flavor in the bundle, the checks above pass).
-for name in roc-boink-web-templates roc-boink-web-templates-check; do
-  if (check_app "$name" header.roc "") >"$stage/check.log" 2>&1; then
-    die "an app without ops passes roc check on $name"
-  fi
-  grep -q 'ops' <(grep -v 'release.sh' "$stage/check.log") || { cat "$stage/check.log" >&2; die "roc check of an app without ops on $name failed for another reason"; }
-done
 (cd "$new" && sha256sum --quiet -c SHA256SUMS) || die "SHA256SUMS does not match"
 
 mkdir -p "$(dirname "$out")"

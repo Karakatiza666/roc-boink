@@ -18,7 +18,7 @@ rm -rf "$work"
 for c in check plain run; do
 	d=$work/$c
 	mkdir -p "$d"
-	printf 'app [Model, init!, view] {\n\tpf: platform "%s/platforms/web/main.roc",\n\tcore: "%s/packages/core/main.roc",\n\thtml: "%s/packages/html/main.roc",\n}\n\nimport T\n\nModel : T.Model\ninit! = T.init!\nview = T.view\n' \
+	printf 'app [Model, main] {\n\tpf: platform "%s/platforms/web/main.roc",\n\tcore: "%s/packages/core/main.roc",\n\thtml: "%s/packages/html/main.roc",\n}\n\nimport core.App\nimport T\n\nModel : T.Model\nmain = App.{ init!, view }\ninit! = T.init!\nview = T.view\n' \
 		"$root" "$root" "$root" >"$d/app.roc"
 	[ $c = plain ] || printf '<script lang="roc">\nimport core.Ctx\n\nModel : { n : U64 }\n</script>\n\n<script module lang="roc">\ninit! : Str, Ctx(Model) => Model\ninit! = |_flags, _ctx| { n: 1 }\n</script>\n\n<p>{n}</p>\n' >"$d/T.boink"
 	sub=check die=check
