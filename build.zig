@@ -183,6 +183,16 @@ pub fn build(b: *std.Build) void {
     }
     b.getInstallStep().dependOn(plugin_host_step);
     {
+        // The plugin e2e test (PL1 P10): examples/plugin_tpl through `boink build`, and the
+        // plugin errors in copies of it (tests/plugin/run.sh).
+        const run = b.addSystemCommand(&.{ "tests/plugin/run.sh", boink_path, roc });
+        run.has_side_effects = true;
+        run.step.dependOn(&boink_install.step);
+        run.step.dependOn(host_step);
+        run.step.dependOn(plugin_host_step);
+        b.step("plugin-e2e", "The plugin e2e test: examples/plugin_tpl through boink build, and the plugin errors (tests/plugin/run.sh)").dependOn(&run.step);
+    }
+    {
         // Unit tests (scanner, markup, script scan), then tests/boink/ (golden outputs,
         // messages) and `roc check` of the .boink examples.
         const boink_unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/boink/src/main.zig"), .target = b.graph.host }) });
@@ -297,8 +307,8 @@ pub fn build(b: *std.Build) void {
     const roc_test_core = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
-    // The plugin platform (PL1): its reply lines; the test plugin.
-    for ([_][]const u8{ "platforms/plugin/main.roc", "tests/plugin/bad/main.roc" }) |f| {
+    // The plugin platform (PL1): its reply lines; the example plugin and the test plugin.
+    for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin_tpl/plugins/upper/main.roc", "tests/plugin/bad/main.roc" }) |f| {
         const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
         t.has_side_effects = true;
         test_roc.dependOn(&t.step);
