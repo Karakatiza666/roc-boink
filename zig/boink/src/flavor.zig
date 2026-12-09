@@ -1,18 +1,20 @@
-//! Platform flavors (docs/BUILD_FLAVORS.md): a flavor file is the platform's main.roc with
-//! the edits of a set of axes. Each axis edit is defined once here; `Text` holds the
-//! per-platform text it finds. `table` maps (platform, axes) to the file name.
+//! Platform flavors of the web platform (docs/BUILD_FLAVORS.md): a flavor file is the
+//! platform's main.roc with the edits of a set of axes. Each axis edit is defined once here;
+//! `Text` holds the text it finds. `table` maps (platform, axes) to the file name. The Blitz
+//! platform has no flavors: its one main.roc takes `main : App(Model)` and reads the optional
+//! fields `ops`, `keep` and `dev` itself.
 //!
-//!   boink flavor --platform=web|blitz --axes=ops,keep [-o out.roc] main.roc
-//!   boink flavor --pick --platform=web|blitz --axes=ops,keep       prints the file name
-//!   boink flavor --list --platform=web|blitz                       prints "file axes" rows
+//!   boink flavor --platform=web --axes=ops,keep [-o out.roc] main.roc
+//!   boink flavor --pick --platform=web --axes=ops,keep       prints the file name
+//!   boink flavor --list --platform=web                       prints "file axes" rows
 //!
 //! | Axis    | Edit                                                                      |
 //! |---------|---------------------------------------------------------------------------|
 //! | ops     | requires `ops`; `view_for_host` calls it in place of `Template.lower*`    |
 //! | keep    | requires `keep`; the two keep stubs call it                               |
-//! | dev     | the dev host (targets/dev/); web: the `dev_specs` export                  |
-//! | release | release law, no debug, stat and keep exports, no keep stubs (web)         |
-//! | nosets  | the release host without the read and write sets (web, test only)         |
+//! | dev     | the dev host (targets/dev/) and the `dev_specs` export                    |
+//! | release | release law, no debug, stat and keep exports, no keep stubs              |
+//! | nosets  | the release host without the read and write sets (test only)              |
 //!
 //! Only std here: build.zig imports this file.
 
@@ -62,8 +64,8 @@ pub const Axes = struct {
 
 pub const Row = struct { platform: Platform, axes: Axes, file: []const u8 };
 
-/// Every valid flavor. The empty axes are main.roc itself. Web: dev needs ops; release
-/// excludes keep and dev. Blitz: no release axis (one host links every app).
+/// Every valid flavor. The empty axes are main.roc itself. dev needs ops; release excludes
+/// keep and dev. The Blitz platform has none but main.roc (`appPlatform`).
 pub const table = [_]Row{
     .{ .platform = .web, .axes = .{}, .file = "main.roc" },
     .{ .platform = .web, .axes = .{ .release = true }, .file = "release.roc" },
@@ -74,12 +76,6 @@ pub const table = [_]Row{
     .{ .platform = .web, .axes = .{ .ops = true, .keep = true }, .file = "ops-keep.roc" },
     .{ .platform = .web, .axes = .{ .ops = true, .dev = true }, .file = "dev.roc" },
     .{ .platform = .web, .axes = .{ .ops = true, .keep = true, .dev = true }, .file = "dev-keep.roc" },
-    .{ .platform = .blitz, .axes = .{}, .file = "main.roc" },
-    .{ .platform = .blitz, .axes = .{ .ops = true }, .file = "ops.roc" },
-    .{ .platform = .blitz, .axes = .{ .keep = true }, .file = "keep.roc" },
-    .{ .platform = .blitz, .axes = .{ .ops = true, .keep = true }, .file = "ops_keep.roc" },
-    .{ .platform = .blitz, .axes = .{ .ops = true, .dev = true }, .file = "ops_dev.roc" },
-    .{ .platform = .blitz, .axes = .{ .ops = true, .keep = true, .dev = true }, .file = "ops_keep_dev.roc" },
 };
 
 /// The flavor file name of (platform, axes), or null when the platform has no such flavor.
@@ -95,8 +91,8 @@ pub fn rowOf(p: Platform, file: []const u8) ?Row {
 }
 
 /// The flavor that an app header names: its `platform "..."` path ends in
-/// `platforms/web/<file>` or `platforms/blitz/<file>` with a file of `table`.
-/// Null: another platform (a URL, a test platform).
+/// `platforms/web/<file>` with a file of `table`, or `platforms/blitz/main.roc` (the Blitz
+/// platform, no axes). Null: another platform (a URL, a test platform).
 pub fn appPlatform(src: []const u8) ?Row {
     const key = "platform \"";
     const at = std.mem.indexOf(u8, src, key) orelse return null;
@@ -108,10 +104,11 @@ pub fn appPlatform(src: []const u8) ?Row {
     const top = std.fs.path.dirnamePosix(dir) orelse return null;
     if (!std.mem.eql(u8, std.fs.path.basenamePosix(top), "platforms")) return null;
     const p = std.meta.stringToEnum(Platform, std.fs.path.basenamePosix(dir)) orelse return null;
+    if (p == .blitz) return if (std.mem.eql(u8, file, "main.roc")) .{ .platform = .blitz, .axes = .{}, .file = "main.roc" } else null;
     return rowOf(p, file);
 }
 
-/// The text of main.roc that an edit finds, per platform. Null: the platform has no such text.
+/// The text of the web main.roc that an edit finds.
 const Text = struct {
     /// keep: the `requires` line that `keep` follows; null puts `keep` last.
     keep_after: ?[]const u8,
@@ -134,20 +131,6 @@ const web_text: Text = .{
     .debug_exports = "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", \"render_page\", ",
 };
 
-const blitz_text: Text = .{
-    .keep_after = null,
-    .lower = "view_for_host = |{}| Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)\n",
-    .ops = "view_for_host = |{}| ops(ctx_for, |block, part| settle_for!(block, Template.settled_await_checked(part, ctx_for, settle_for!, settle_roots)))\n",
-    .dev_export = null,
-    .debug_exports = null,
-};
-
-fn textOf(p: Platform) Text {
-    return switch (p) {
-        .web => web_text,
-        .blitz => blitz_text,
-    };
-}
 
 const Edit = union(enum) {
     /// `old` occurs once and becomes `new`.
@@ -168,9 +151,9 @@ pub const ops_entry = "ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Te
 const keep_save_stub = "keep_save_for_host = |_| Err(\"no keep\")\n";
 const keep_load_stub = "keep_load_for_host = |_, _| Err(\"no keep\")\n";
 
-/// The edits of `x` on platform `p`, in order. Each axis edit is written once here.
-fn steps(a: std.mem.Allocator, p: Platform, x: Axes) ![]Step {
-    const t = textOf(p);
+/// The edits of `x` on the web platform, in order. Each axis edit is written once here.
+fn steps(a: std.mem.Allocator, x: Axes) ![]Step {
+    const t = web_text;
     var s: std.ArrayList(Step) = .empty;
     // The host directory: one edit, its value from the axes.
     const dir: []const u8 = if (x.nosets) "nosets-release/" else if (x.dev) "dev/" else if (x.release) "release/" else "";
@@ -262,15 +245,15 @@ pub fn make(a: std.mem.Allocator, p: Platform, src: []const u8, from: []const u8
     defer arena.deinit();
     const ta = arena.allocator();
     var out: []const u8 = src;
-    for (try steps(ta, p, x)) |st| out = try apply(ta, out, st, fail);
+    for (try steps(ta, x)) |st| out = try apply(ta, out, st, fail);
     // `fail.text` is an anchor, and every anchor is static, so it outlives the arena.
     return std.fmt.allocPrint(a, "# Generated by boink flavor from {s} (axes: {f}). Do not edit.\n{s}", .{ from, x, out });
 }
 
 const usage =
-    \\usage: boink flavor --platform=web|blitz --axes=ops,keep [-o out.roc] main.roc
-    \\       boink flavor --pick --platform=web|blitz --axes=ops,keep
-    \\       boink flavor --list --platform=web|blitz
+    \\usage: boink flavor --platform=web --axes=ops,keep [-o out.roc] main.roc
+    \\       boink flavor --pick --platform=web --axes=ops,keep
+    \\       boink flavor --list --platform=web
     \\axes: ops keep dev release nosets
     \\
 ;
@@ -409,7 +392,9 @@ const test_main = "platform \"\"\n" ++
 
 test "pick: the table and the invalid points" {
     try std.testing.expectEqualStrings("dev-keep.roc", pick(.web, .{ .ops = true, .keep = true, .dev = true }).?);
-    try std.testing.expectEqualStrings("ops_keep_dev.roc", pick(.blitz, try Axes.parse("dev,keep,ops")).?);
+    // The Blitz platform has no flavors (one main.roc, `main : App(Model)`).
+    try std.testing.expect(pick(.blitz, try Axes.parse("ops")) == null);
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"../platforms/blitz/ops.roc\" }") == null);
     try std.testing.expectEqualStrings("nosets-release.roc", pick(.web, try Axes.parse("release,nosets")).?);
     try std.testing.expect(pick(.web, .{ .release = true, .keep = true }) == null);
     try std.testing.expectError(error.UnknownAxis, Axes.parse("ops,kep"));
@@ -427,16 +412,11 @@ test "pick: the table and the invalid points" {
     for (table, 0..) |r, i| for (table[i + 1 ..]) |q| try std.testing.expect(!(r.platform == q.platform and r.axes.eql(q.axes)));
 }
 
-test "make: blitz ops, keep and dev in one requires block" {
+test "make: the Blitz platform has no flavors" {
     const a = std.testing.allocator;
     var fail: Fail = .{};
-    const got = try make(a, .blitz, test_main, "main.roc", .{ .ops = true, .keep = true, .dev = true }, &fail);
-    defer a.free(got);
-    try std.testing.expect(std.mem.startsWith(u8, got, "# Generated by boink flavor from main.roc (axes: ops keep dev). Do not edit.\n"));
-    try std.testing.expect(std.mem.indexOf(u8, got, "\t\tview : View(Model),\n\t\t" ++ ops_entry ++ ",\n\t\tkeep : Ctx.Keep(Model)\n\t}\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, got, "inputs_dir: \"targets/dev/\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, got, blitz_text.ops) != null);
-    try std.testing.expect(std.mem.indexOf(u8, got, "Err(\"no keep\")") == null);
+    try std.testing.expectError(error.NoSuchFlavor, make(a, .blitz, test_main, "main.roc", .{ .ops = true }, &fail));
+    try std.testing.expectError(error.NoSuchFlavor, make(a, .blitz, test_main, "main.roc", .{ .ops = true, .keep = true, .dev = true }, &fail));
 }
 
 test "make: a missing anchor names the axis" {

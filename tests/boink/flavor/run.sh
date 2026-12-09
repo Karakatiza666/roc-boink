@@ -5,6 +5,7 @@
 #    <platform>/<flavor>.diff. The diffs were made from the files of the old generators
 #    (build.zig, scripts/roc-build-app.sh, scripts/blitz.sh `flavor`) at master 3ae849d.
 # 2. Live: every flavor of platforms/<platform>/main.roc is made (each edit finds its text).
+# 3. The Blitz platform has no flavor.
 # To take a new snapshot after a main.roc edit: copy main.roc here, make each diff again
 # with `diff -u --label main.roc --label <file> main.roc <boink output without line 1>`,
 # and review the diffs.
@@ -13,7 +14,7 @@ boink=$1 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$work"
 fail=0
-for p in web blitz; do
+for p in web; do
   rows=$(timeout 10 "$boink" flavor --list --platform=$p) || { echo "FAIL flavor --list $p"; exit 1; }
   while read -r file axes; do
     [ -n "$axes" ] || continue
@@ -41,4 +42,7 @@ for p in web blitz; do
     grep -q "^$(basename "$d" .diff)\.roc " <<< "$rows" || { echo "FAIL flavor: $d has no row in the table"; fail=1; }
   done
 done
+# The Blitz platform has no flavors (one main.roc, `main : App(Model)`).
+[ -z "$(timeout 10 "$boink" flavor --list --platform=blitz)" ] || { echo "FAIL flavor --list blitz: not empty"; fail=1; }
+! timeout 10 "$boink" flavor --pick --platform=blitz --axes=ops > /dev/null 2>&1 || { echo "FAIL flavor --pick blitz ops: a file"; fail=1; }
 exit $fail

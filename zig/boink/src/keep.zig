@@ -1,11 +1,19 @@
 //! Dev mode level 3 in boink's copy of the app (docs/DEV-MODEL-KEEP.md 7.1, step D4b).
 //!
+//! Web (an app that exposes `init!` and `view`):
+//!
 //! | App                                  | boink dev does                                        |
 //! |--------------------------------------|-------------------------------------------------------|
 //! | exposes `keep`                       | nothing to the source; the `keep` flavor              |
 //! | no `keep`, has `Model`               | adds `generated` and exposes `keep`; the `keep` flavor |
 //! | the generated lines do not check     | builds without them; one line names the type          |
 //! | defines `keep`, does not expose it   | nothing; no `keep` flavor                             |
+//!
+//! Blitz (one platform, `main = App.{ ... }`, FL1): no flavor. The copy's `App.{ ... }` literal
+//! gets `dev: {}` (the platform then turns on the host's dev mode and reads `keep`), and
+//! `keep` when the literal has none, with the generated lines at the end (`addDev`). A
+//! record update (`App.{ ..main, dev: {} }`) is refused by roc for a nominal type, so the
+//! literal itself is edited. When `main` is no such literal, the build has no dev mode.
 //!
 //! The functions here read and edit source text only; main.zig `rocCmd` runs roc.
 
@@ -91,6 +99,92 @@ pub fn add(a: std.mem.Allocator, src: []const u8, first: *u32) ![]u8 {
         try o.appendSlice(a, ", keep");
     }
     try o.appendSlice(a, src[at..]);
+    if (o.items.len > 0 and o.items[o.items.len - 1] != '\n') try o.append(a, '\n');
+    first.* = @intCast(std.mem.count(u8, o.items, "\n") + 2);
+    try o.append(a, '\n');
+    try o.appendSlice(a, mark);
+    try o.appendSlice(a, if (importsCtx(src)) sig_ctx else sig_plain);
+    try o.appendSlice(a, body);
+    return o.toOwnedSlice(a);
+}
+
+/// The `App.{ ... }` literal of `main` (a line that starts with `main = App.{`): the offsets of
+/// its `{` and of its matching `}`. Null: `main` is not such a literal.
+pub fn appLiteral(src: []const u8) ?struct { open: usize, close: usize } {
+    const key = "main = App.{";
+    var at: usize = 0;
+    const start = while (std.mem.indexOfPos(u8, src, at, key)) |i| {
+        if (i == 0 or src[i - 1] == '\n') break i;
+        at = i + 1;
+    } else return null;
+    const open = start + key.len - 1;
+    var depth: usize = 0;
+    var k = open;
+    var in_str = false;
+    while (k < src.len) : (k += 1) {
+        const c = src[k];
+        if (in_str) {
+            if (c == '\\') k += 1 else if (c == '"') in_str = false;
+            continue;
+        }
+        switch (c) {
+            '"' => in_str = true,
+            '#' => k = std.mem.indexOfScalarPos(u8, src, k, '\n') orelse src.len,
+            '{', '(', '[' => depth += 1,
+            '}', ')', ']' => {
+                depth -= 1;
+                if (depth == 0) return if (c == '}') .{ .open = open, .close = k } else null;
+            },
+            else => {},
+        }
+    }
+    return null;
+}
+
+/// `name` is a field of the `App.{ ... }` literal of `main` (`keep` or `keep: k`).
+pub fn literalHas(src: []const u8, name: []const u8) bool {
+    const l = appLiteral(src) orelse return false;
+    const inner = src[l.open + 1 .. l.close];
+    var depth: usize = 0;
+    var field_start: usize = 0;
+    var k: usize = 0;
+    while (k <= inner.len) : (k += 1) {
+        const c: u8 = if (k < inner.len) inner[k] else ',';
+        switch (c) {
+            '{', '(', '[' => depth += 1,
+            '}', ')', ']' => depth -|= 1,
+            ',' => if (depth == 0) {
+                const f = std.mem.trim(u8, inner[field_start..k], " \t\r\n");
+                const e = std.mem.indexOfAny(u8, f, ": \t") orelse f.len;
+                if (std.mem.eql(u8, f[0..e], name)) return true;
+                field_start = k + 1;
+            },
+            else => {},
+        }
+    }
+    return false;
+}
+
+/// The copy of a Blitz app for a dev build: `dev: {}` in its `App.{ ... }` literal, and with
+/// `gen` also `keep` there and the generated lines at the end (`first` gets the line number
+/// of the first added line). The fields go before the literal's `}` on its own line, so every
+/// line of the app keeps its number and roc's locations hold for the user's file.
+pub fn addDev(a: std.mem.Allocator, src: []const u8, gen: bool, first: *u32) ![]u8 {
+    const l = appLiteral(src) orelse return error.NoAppLiteral;
+    var at = l.close;
+    while (at > l.open + 1 and std.ascii.isWhitespace(src[at - 1])) at -= 1;
+    var o: std.ArrayList(u8) = .empty;
+    try o.appendSlice(a, src[0..at]);
+    const fields = if (gen) "dev: {}, keep" else "dev: {}";
+    if (at == l.open + 1) {
+        try o.print(a, " {s} ", .{fields});
+    } else if (src[at - 1] == ',') {
+        try o.print(a, " {s},", .{fields});
+    } else {
+        try o.print(a, ", {s}", .{fields});
+    }
+    try o.appendSlice(a, src[at..]);
+    if (!gen) return o.toOwnedSlice(a);
     if (o.items.len > 0 and o.items[o.items.len - 1] != '\n') try o.append(a, '\n');
     first.* = @intCast(std.mem.count(u8, o.items, "\n") + 2);
     try o.append(a, '\n');
@@ -206,6 +300,33 @@ fn lineAt(text: []const u8, n: u32) []const u8 {
     var k: u32 = 1;
     while (it.next()) |l| : (k += 1) if (k == n) return l;
     return "";
+}
+
+test "addDev writes dev (and keep) into the App literal, the lines stay" {
+    const a = std.testing.allocator;
+    var first: u32 = 0;
+    const src = "app [Model, main] {\n\tpf: platform \"x\",\n}\n\nimport core.Ctx\n\nModel : {}\n\nmain = App.{ init!, view }\n\ninit! = |_, _| {}\n";
+    try std.testing.expect(literalHas(src, "view") and !literalHas(src, "keep") and !literalHas(src, "dev"));
+    const got = try addDev(a, src, false, &first);
+    defer a.free(got);
+    try std.testing.expect(std.mem.indexOf(u8, got, "main = App.{ init!, view, dev: {} }\n\ninit!") != null);
+    try std.testing.expect(literalHas(got, "dev"));
+    const got2 = try addDev(a, src, true, &first);
+    defer a.free(got2);
+    try std.testing.expect(std.mem.indexOf(u8, got2, "main = App.{ init!, view, dev: {}, keep }\n") != null);
+    try std.testing.expect(std.mem.endsWith(u8, got2, "init! = |_, _| {}\n\n" ++ mark ++ sig_ctx ++ body));
+    try std.testing.expectEqualStrings("keep : Ctx.Keep(Model)", lineAt(got2, first + 1));
+    try std.testing.expect(literalHas(got2, "keep"));
+    // Over lines with a trailing comma, a field with a value and nested braces.
+    const src3 = "main = App.{\n\tinit!,\n\tview: v({ a: 1 }),\n\tkeep: k,\n}\n";
+    try std.testing.expect(literalHas(src3, "keep") and literalHas(src3, "view") and !literalHas(src3, "a"));
+    const got3 = try addDev(a, src3, false, &first);
+    defer a.free(got3);
+    try std.testing.expectEqualStrings("main = App.{\n\tinit!,\n\tview: v({ a: 1 }),\n\tkeep: k, dev: {},\n}\n", got3);
+    // Not a literal: no edit.
+    try std.testing.expect(appLiteral("main = make_app(1)\n") == null);
+    try std.testing.expect(appLiteral("  main = App.{ init!, view }\n") == null);
+    try std.testing.expectError(error.NoAppLiteral, addDev(a, "x = 1\n", false, &first));
 }
 
 test "defines finds a top-level name only" {

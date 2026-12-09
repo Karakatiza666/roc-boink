@@ -68,8 +68,8 @@
 #                                       or todos; a failing pixel golden leaves the actual image
 #                                       in .tmp/blitz/ui/actual/
 #   scripts/blitz.sh sets               the read and write sets on the Blitz host: the TodoMVC
-#                                       template (examples/blitz/todomvc_tpl) on the `ops`
-#                                       flavor and on the plain platform, the same DOM after
+#                                       template (examples/blitz/todomvc_tpl) with its `ops`
+#                                       and a copy without them (`view` lowered), the same DOM after
 #                                       each step of tests/blitz/sets/todomvc.txt, fewer hole
 #                                       calls with the sets, and the mutant with wrong read
 #                                       sets caught by the debug check (the item label mutant
@@ -94,16 +94,12 @@
 #                                       update, and sets); this runs them with ALLOC_RECORD=1
 #                                       and prints the measured lines (`alloc-limit KEY CALLS
 #                                       BYTES`)
-#   scripts/blitz.sh ops                write platforms/blitz/ops.roc (the `ops` flavor)
-#                                       and print its path
-#   scripts/blitz.sh flavors            write every flavor of `boink flavor --list` (5 files)
-#                                       and print their paths (scripts/package-blitz.sh)
 #   scripts/blitz.sh dev [--window]     dev mode levels 1 and 3 (host/src/dev.rs), headless: the
 #                                       state round trip, SIGTERM, the quit file, the error overlay
 #                                       (tests/blitz/dev/*.txt) and the loop of `boink dev`
 #                                       imitated (tests/blitz/dev/run.sh --selftest); the kept
-#                                       model (keep-*.txt: todos, a field rename, an app without
-#                                       keep, init!'s tasks, TodoMVC on ops_keep) and the loop
+#                                       model (keep-*.txt: todos, a field rename, todos' production
+#                                       build, init!'s tasks, TodoMVC with keep) and the loop
 #                                       with it (run.sh --selftest-keep, SIGTERM and quit file;
 #                                       --selftest-keep-tpl: template TodoMVC through
 #                                       `boink dev --host=blitz`);
@@ -111,27 +107,24 @@
 #                                       --window: the loop in real windows (needs a display),
 #                                       then the kept model in a real window (keep_window) and
 #                                       level 2 in a real window (specs_window)
-#   scripts/blitz.sh dev-host           the dev host (cargo feature `dev`: dev mode level 2) in
-#                                       platforms/blitz/targets/dev/<rt>/ for the `ops_dev` and
-#                                       `ops_keep_dev` flavors (BOINK_DEV_HOST=1 build)
 #   scripts/blitz.sh spec-host          the spec host (cargo feature `spec`: the spec driver,
 #                                       `--boink-spec`, docs/BOINK_SPECS.md 6.2) in
 #                                       platforms/blitz/targets/spec/<rt>/ and spec.roc, the
 #                                       platform that links it; prints spec.roc's path
-#   scripts/blitz.sh spec-ops           the `ops` flavor of the spec host (spec_ops.roc, from
-#                                       spec.roc by boink flavor) for the specs whose app
-#                                       exposes `ops` (SP4c); prints its path
+#   scripts/blitz.sh spec-web [ops]     spec_web.roc (spec_web_ops.roc with `ops`): spec.roc for
+#                                       an app on the web platform's header (`init!`, `view`
+#                                       and `ops` required, `main` made of them), for the specs
+#                                       of web apps on the Blitz host; prints its path
 #   scripts/blitz.sh boink-bin          the boink binary scripts/blitz.sh uses (BOINK, else
 #                                       zig-out/bin/boink, else built); prints its path
 #   scripts/blitz.sh dev-specs [--window]     dev mode level 2 alone (part of dev): new markup
 #                                       from dev-specs swapped with no build (specs_test)
 #   scripts/blitz.sh run APP.roc [ARGS...]     build APP and run it in a window
 #   scripts/blitz.sh build APP.roc      build APP and print the binary's path; an app in a
-#                                       directory with .boink templates is built by boink, and
-#                                       with the `ops` flavor of the platform when it exposes
-#                                       `ops` (BOINK_FLAVOR=view: the plain platform); with
-#                                       BOINK_DEV_KEEP=1 also `keep` when it exposes `keep` (dev
-#                                       mode level 3: `keep`, `ops_keep`; as boink dev chooses)
+#                                       directory with .boink templates is built by boink.
+#                                       BOINK_DEV=1: the dev build, as `boink dev` makes it
+#                                       (`boink build --dev-keep`: `dev: {}` and `keep` in the
+#                                       copy's `App.{ ... }`), into .tmp/blitz/bin/dev/
 #   scripts/blitz.sh window [APP.roc]   the window smoke check on this display: APP (default
 #                                       examples/blitz/todos.roc) opens, paints, stays idle for
 #                                       3 s (CPU and frames reported) and closes itself; a
@@ -670,30 +663,12 @@ windows_bundle() {
 	echo "blitz: windows-bundle: $(ls "$b/bin" | wc -l | tr -d ' ') executables, $(wc -l < "$b/ui.list" | tr -d ' ') harness scripts: $OUT/roc-boink-blitz-windows-tests.zip ($(du -m "$OUT/roc-boink-blitz-windows-tests.zip" | cut -f1) MB)"
 }
 
-# The dev host (dev mode level 2, docs/gpu/blitz-design.md 12, D3): the host with cargo
-# feature `dev` (the engine's `devSwap`, the `dev-specs` watch) in $PF/targets/dev/<rt>/
-# with the C runtime of `host`, for the `ops_dev` and `ops_keep_dev` flavors. The same
-# target directory as `host` (only the host crate and its engine build again); then the
-# plain build again, so target/release/libhost.a stays the plain host.
-dev_host() {
-	host > /dev/null || return 1
-	local dir=$PF/targets/dev/$RT
-	(cd "$PF/host" && "$CARGO" build --release -j6 --features dev) >&2 || return 1
-	mkdir -p "$dir"
-	cp "$CARGO_TARGET_DIR/release/libhost.a" "$dir/libhost.a.tmp"
-	(cd "$PF/host" && "$CARGO" build --release -j6) >&2 || return 1
-	cmp -s "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a" || { echo "blitz: dev-host: the plain libhost.a changed after the dev build" >&2; return 1; }
-	local f
-	for f in "$TARGET"/*; do [ "$(basename "$f")" = libhost.a ] || cp -p "$f" "$dir/"; done
-	if cmp -s "$dir/libhost.a.tmp" "$dir/libhost.a"; then rm -f "$dir/libhost.a.tmp"; else mv "$dir/libhost.a.tmp" "$dir/libhost.a"; fi
-	echo "$ROOT/$dir/libhost.a"
-}
-
 # The spec host (docs/BOINK_SPECS.md 6.2, SP3): the host with cargo feature `spec` (the spec
 # driver, `--boink-spec FILE`) in $PF/targets/spec/<rt>/ with the C runtime of `host`, and
 # $PF/spec.roc, main.roc with that inputs_dir (`--replace-dep` of a spec's app;
-# scripts/spec-driver.sh). As `dev_host`: the same target directory, then the plain build
-# again, so target/release/libhost.a stays the plain host (its size is the release row).
+# scripts/spec-driver.sh). The same target directory as `host` (only the host crate and its
+# engine build again), then the plain build again, so target/release/libhost.a stays the
+# plain host (its size is the release row).
 spec_host() {
 	host > /dev/null || return 1
 	local dir=$PF/targets/spec/$RT
@@ -713,20 +688,32 @@ spec_host() {
 	echo "$ROOT/$PF/spec.roc"
 }
 
-# The `ops` flavor of the spec host (SP4c): `boink flavor` of $PF/spec.roc, so an app that
-# exposes `ops` (a template directory, or ops by hand) links the spec host as `ops.roc` links
-# the plain one. Prints its path; scripts/spec-driver.sh asks for it when a spec's app needs it.
-spec_ops() {
-	local b axes
+# The spec host for an app on the web platform's header (`app [Model, init!, view(, ops)]`:
+# the parity and spec apps that the specs also run on Blitz, scripts/spec-driver.sh): spec.roc
+# that requires `init!` and `view` (and `ops` with the argument `ops`) and makes `main` of
+# them, so the app links as on the web. The web platform keeps that header until it takes
+# `main : App(Model)` too. Prints its path (spec_web.roc, spec_web_ops.roc).
+spec_web() { # [ops]
+	local name=spec_web${1:+_$1}
 	spec_host > /dev/null || return 1
-	b=$(boink_bin) || return 1
-	axes=$("$b" flavor --list --platform=blitz | awk '$1 == "ops.roc" { $1 = ""; print }' | tr -s ' ' ',' | sed 's/^,//; s/,$//') || return 1
-	[ -n "$axes" ] || { echo "blitz: no flavor ops.roc in boink flavor --list --platform=blitz" >&2; return 1; }
-	"$b" flavor --platform=blitz --axes="$axes" -o "$PF/spec_ops.roc.$$" "$PF/spec.roc" || { echo "blitz: boink flavor did not make $PF/spec_ops.roc" >&2; return 1; }
-	grep -q 'inputs_dir: "targets/spec/"' "$PF/spec_ops.roc.$$" || { echo "blitz: spec-ops: $PF/spec_ops.roc lost the spec host's inputs_dir" >&2; return 1; }
-	put "$PF/spec_ops.roc.$$" "$PF/spec_ops.roc"
-	rm -f "$PF/spec_ops.roc.$$"
-	echo "$ROOT/$PF/spec_ops.roc"
+	python3 -I - "$PF/spec.roc" "$PF/$name.roc.$$" "${1:-}" <<-'PY' || return 1
+		import sys
+		src, dst, ops = sys.argv[1], sys.argv[2], sys.argv[3] == "ops"
+		s = open(src).read()
+		old = "\t\t[Model : model] for main : App(model)\n"
+		if s.count(old) != 1:
+		    sys.exit("blitz: spec-web: platforms/blitz/main.roc changed: no `main : App(model)` in its requires")
+		req = "\t\t[Model : model] for init! : Str, Ctx(model) => model,\n\t\tview : View(Model)"
+		if ops:
+		    req += ",\n\t\tops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)"
+		fields = "init!, view, ops" if ops else "init!, view"
+		s = s.replace(old, req + "\n")
+		s += "\n# The app's values as one `App` (scripts/blitz.sh spec_web).\nmain : App(Model)\nmain = App.{ %s }\n" % fields
+		open(dst, "w").write("# Generated by scripts/blitz.sh spec-web from spec.roc. Do not edit.\n" + s)
+	PY
+	put "$PF/$name.roc.$$" "$PF/$name.roc"
+	rm -f "$PF/$name.roc.$$"
+	echo "$ROOT/$PF/$name.roc"
 }
 
 # put SRC DST: DST becomes a copy of SRC, by a rename and only when they differ, so a link
@@ -738,7 +725,7 @@ put() {
 
 # with_host_lock CMD...: CMD holding .tmp/blitz/host.lock, so two jobs of this tree (the
 # spec-blitz-mutants parts, blitz-host or blitz-test-N beside spec-blitz) do not
-# build the host's cargo flavors over each other: the plain, spec and dev builds write the
+# build the host's cargo flavors over each other: the plain and spec builds write the
 # same target/release/libhost.a, and boink-bin may build boink into $OUT/boink. Re-entrant
 # (HOST_LOCKED, exported for the commands CMD runs): a second flock on a second open of the
 # file would wait on its own holder. The lock is let go when CMD ends, so a test that runs
@@ -799,54 +786,6 @@ mac_sdk_stubs() { # dir
 	done
 }
 
-# The flavors of the platform, made from main.roc by `boink flavor` (zig/boink/src/flavor.zig,
-# docs/BUILD_FLAVORS.md; gitignored; made again when main.roc changes). The table of
-# `boink flavor --list --platform=blitz` gives each file its axes. Each axis requires one
-# more value from the app or changes the host:
-# - `ops` (docs/gpu/blitz-design.md 12, "Sets and dev mode"): the op list the app's template
-#   module emits (`ops`, with the read and write sets of the template, docs/TEMPLATES_DESIGN.md
-#   5.10, 5.11) in place of `Template.lower_checked(view)`. The render law and the debug check
-#   stay, so `--boink-check` verifies each update that skipped a hole.
-# - `keep` (dev mode level 3, docs/DEV-MODEL-KEEP.md 7.1): requires `keep = { save, load }` and
-#   calls it from `roc_keep_save` and `roc_keep_load`, which the plain platform stubs.
-# - `dev` (dev mode level 2, docs/gpu/blitz-design.md 12, D3): links the dev host in
-#   targets/dev/ (`dev_host`). Only with `ops`: ops_dev.roc, ops_keep_dev.roc.
-flavor() { # file name without .roc: ops | keep | ops_keep | ops_dev | ops_keep_dev
-	local b axes
-	b=$(boink_bin) || return 1
-	axes=$("$b" flavor --list --platform=blitz | awk -v f="$1.roc" '$1 == f { $1 = ""; print }') || return 1
-	axes=$(echo $axes | tr ' ' ,)
-	[ -n "$axes" ] || { echo "blitz: no flavor $1 in boink flavor --list --platform=blitz" >&2; return 1; }
-	"$b" flavor --platform=blitz --axes="$axes" -o "$PF/$1.roc" "$PF/main.roc" || { echo "blitz: boink flavor did not make $PF/$1.roc" >&2; return 1; }
-}
-ops_flavor() { flavor ops; }
-# Every flavor of the table (main.roc, the row without axes, is the platform itself).
-flavors() {
-	local b f axes
-	b=$(boink_bin) || return 1
-	"$b" flavor --list --platform=blitz | while read -r f axes; do
-		[ -n "$axes" ] || continue
-		flavor "${f%.roc}" && echo "$ROOT/$PF/$f" || return 1
-	done
-}
-
-# The flavor an app needs (`boink flavor --pick`, without .roc; nothing for the plain
-# platform), from the values its header exposes: `ops`; `keep` only with BOINK_DEV_KEEP=1
-# (the tests of dev mode level 3: a plain build does not choose keep, docs/BUILD_FLAVORS.md
-# S7; `boink dev` stages keep itself). With `dev`: that axis too.
-# BOINK_FLAVOR=view: the plain platform for every app.
-flavor_of() { # src [dev]
-	local axes= b f
-	[ "${BOINK_FLAVOR:-ops}" = ops ] || return 0
-	grep -qE '^app \[([^]]*[ ,])?ops[],]' "$1" && axes=ops
-	if [ "${BOINK_DEV_KEEP:-}" = 1 ] && grep -qE '^app \[([^]]*[ ,])?keep[],]' "$1"; then axes=${axes:+$axes,}keep; fi
-	[ -n "$axes" ] || return 0
-	[ "${2:-}" != dev ] || axes=$axes,dev
-	b=$(boink_bin) || return 1
-	f=$("$b" flavor --pick --platform=blitz --axes="$axes") || return 1
-	echo "${f%.roc}"
-}
-
 # boink (zig/boink): $BOINK, else the repository's zig-out/bin/boink, else built by
 # zig/boink/build.zig (its module list, BK1) into $OUT/boink (its own cache; nothing in the tree).
 boink_bin() {
@@ -858,54 +797,42 @@ boink_bin() {
 }
 
 # The binary of an app: NAME for NAME.roc, DIR-NAME for an app of a template directory;
-# NAME-view or DIR-NAME-view for an app with `ops` built with BOINK_FLAVOR=view; -dev
-# for an app with `ops` built with BOINK_DEV_HOST=1.
+# with BOINK_DEV=1 (the dev build) in $OUT/bin/dev/.
 exe_of() { # src
-	local src=$1 dir view=
+	local src=$1 dir bin=$OUT/bin
 	dir=$(dirname "$src")
-	[ "${BOINK_FLAVOR:-ops}" = ops ] || ! grep -qE '^app \[([^]]*[ ,])?ops[],]' "$src" || view=-view
-	[ "${BOINK_DEV_HOST:-}" != 1 ] || [ -n "$view" ] || ! grep -qE '^app \[([^]]*[ ,])?ops[],]' "$src" || view=-dev
+	[ "${BOINK_DEV:-}" != 1 ] || bin=$OUT/bin/dev
 	if compgen -G "$dir/*.boink" > /dev/null; then
-		echo "$OUT/bin/$(basename "$dir")-$(basename "$src" .roc)$view"
+		echo "$bin/$(basename "$dir")-$(basename "$src" .roc)"
 	else
-		echo "$OUT/bin/$(basename "$src" .roc)$view"
+		echo "$bin/$(basename "$src" .roc)"
 	fi
 }
 
-# Build an app. A directory with .boink templates is built by boink (docs/TEMPLATES_DESIGN.md 6);
-# an app that exposes `ops` (a template app, or ops written by hand) gets the `ops` flavor,
-# unless BOINK_FLAVOR=view (the plain platform: `Template.lower_checked(view)`, every set "all").
-# BOINK_DEV_KEEP=1: an app that exposes `keep` gets `keep` or `ops_keep` (flavor_of).
-# BOINK_DEV_HOST=1: an app with `ops` gets `ops_dev` (`ops_keep_dev` with BOINK_DEV_KEEP=1).
+# Build an app. A directory with .boink templates is built by boink (docs/TEMPLATES_DESIGN.md 6).
+# The platform reads what the app's `main` gives: `ops` (a template app, or ops written by
+# hand) in place of lowering `view`. BOINK_DEV=1: the dev build, as `boink dev` makes it
+# (`boink build --dev-keep`: `dev: {}` in the copy's `App.{ ... }`, so the platform turns on
+# the host's dev mode level 2 and reads `keep`; a generated `keep` when the app gives none).
 build_app() { # src -> prints the binary path
-	local src=$1 exe log cmd=() extra=()
+	local src=$1 exe log cmd=()
 	exe=$(exe_of "$src")
-	log=$OUT/build-$(basename "$exe").log
-	mkdir -p "$OUT/bin"
+	log=$OUT/build-$(basename "$(dirname "$exe")")-$(basename "$exe").log
+	mkdir -p "$(dirname "$exe")"
 	rm -f "$exe"
 	cmd=("$ROC" build $ROC_LOWER)
-	if compgen -G "$(dirname "$src")/*.boink" > /dev/null; then
+	if [ "${BOINK_DEV:-}" = 1 ]; then
+		cmd=("$(boink_bin)" build --roc="$ROC" --dev-keep)
+	elif compgen -G "$(dirname "$src")/*.boink" > /dev/null; then
 		cmd=("$(boink_bin)" build --roc="$ROC")
 	fi
-	local f
-	f=$(flavor_of "$src") || return 1
-	case "${BOINK_DEV_HOST:-}-$f" in
-	1-ops | 1-ops_keep)
-		f=$(flavor_of "$src" dev) || return 1
-		dev_host > /dev/null || return 1
-		;;
-	esac
-	if [ -n "$f" ]; then
-		flavor "$f" || return 1
-		extra=(--replace-dep ./platforms/blitz/main.roc "./platforms/blitz/$f.roc")
-	fi
-	"${cmd[@]}" ${extra[@]+"${extra[@]}"} --output="$exe" "$src" > "$log" 2>&1 || { cat "$log" >&2; return 1; }
+	"${cmd[@]}" --output="$exe" "$src" > "$log" 2>&1 || { cat "$log" >&2; return 1; }
 	[ -x "$exe" ] || { cat "$log" >&2; echo "blitz: $src: no binary" >&2; return 1; }
 	echo "$exe"
 }
 
 # The Zig engine the plain host links: its build script's out dir, as cargo names it (the
-# `dev` and `spec` hosts have their own, so the newest engine need not be the plain host's).
+# `spec` host has its own, so the newest engine need not be the plain host's).
 plain_engine() {
 	(cd "$PF/host" && "$CARGO" build --release -j6 --message-format=json 2> /dev/null) | python3 -I -c 'import json, os, sys
 dirs = [m["out_dir"] for m in map(json.loads, sys.stdin) if m.get("reason") == "build-script-executed" and "#roc-boink-blitz-host@" in m["package_id"]]
@@ -1153,9 +1080,9 @@ ui() { # names (default: all); BLESS=1 writes the expected outputs and the golde
 }
 
 # The read and write sets on the Blitz host (docs/gpu/blitz-design.md 12, "Sets and dev mode"):
-# TodoMVC from a template (examples/blitz/todomvc_tpl) on the `ops` flavor (the op list
-# with the sets) and on the plain platform (BOINK_FLAVOR=view: `Template.lower_checked(view)`,
-# every set "all"), both under the debug check with tests/blitz/sets/todomvc.txt. The DOM
+# TodoMVC from a template (examples/blitz/todomvc_tpl): the app with `ops` (the op list with
+# the sets) and a copy whose `main` leaves `ops` out (`Template.lower_checked(view)`, every set
+# "all"), both under the debug check with tests/blitz/sets/todomvc.txt. The DOM
 # after each step must be the same, the hole calls with the sets fewer; then the mutant
 # (tests/blitz/sets/mutant.roc: every hole claims to read only field 0) must fail with a
 # broken read set. Then scopes and edits. The label scope probe (tests/blitz/sets/
@@ -1164,18 +1091,29 @@ ui() { # names (default: all); BLESS=1 writes the expected outputs and the golde
 sets() {
 	local dir=$OUT/sets app=examples/blitz/todomvc_tpl/app.roc script=tests/blitz/sets/todomvc.txt fails=0 f exe code
 	mkdir -p "$dir"
+	# The copy without `ops`, as deep as the app (its relative paths hold).
+	local v=$OUT/sets-view
+	rm -rf "$v"
+	mkdir -p "$v"
+	cp examples/blitz/todomvc_tpl/TodoMvc.boink "$v/"
+	sed 's/^main = App\.{ init!, view, ops }$/main = App.{ init!, view }/' "$app" > "$v/app.roc"
+	grep -qx 'main = App.{ init!, view }' "$v/app.roc" || { echo "blitz: FAIL sets: no copy without ops ($app changed)"; return 1; }
 	for f in ops view; do
-		exe=$(BOINK_FLAVOR=$f build_app "$app") || { echo "blitz: FAIL sets: $app did not build ($f)"; return 1; }
+		if [ $f = ops ]; then
+			exe=$(build_app "$app") || { echo "blitz: FAIL sets: $app did not build"; return 1; }
+		else
+			exe=$(build_app "$v/app.roc") || { echo "blitz: FAIL sets: the copy without ops did not build"; return 1; }
+		fi
 		code=0
 		BOINK_ALLOC_TAG=$f BOINK_UI_TRACE="$dir/$f.trace" timeout 120 "$exe" --boink-check --boink-ui "$script" > "$dir/$f.out" 2> "$dir/$f.err" || code=$?
 		if [ $code -ne 0 ]; then
-			echo "blitz: FAIL sets: the $f flavor (exit $code)"
+			echo "blitz: FAIL sets: the app $([ $f = ops ] && echo with || echo without) ops (exit $code)"
 			grep -A3 FAIL "$dir/$f.out" | head -20
 			fails=$((fails + 1))
 		fi
 	done
 	if ! diff <(grep -v '^calls ' "$dir/view.trace") <(grep -v '^calls ' "$dir/ops.trace") > "$dir/dom.diff"; then
-		echo "blitz: FAIL sets: the DOM differs between the flavors after a step"
+		echo "blitz: FAIL sets: the DOM differs with and without ops after a step"
 		head -20 "$dir/dom.diff"
 		fails=$((fails + 1))
 	fi
@@ -1396,7 +1334,7 @@ allocs() {
 # `boink dev` imitated (tests/blitz/dev/run.sh --selftest).
 dev_test() {
 	local dir=$OUT/dev exe code fails=0 state t
-	exe=$(build_app examples/blitz/windows.roc) || { echo "blitz: FAIL dev: the windows example did not build"; return 1; }
+	exe=$(BOINK_DEV=1 build_app examples/blitz/windows.roc) || { echo "blitz: FAIL dev: the dev build of the windows example failed"; return 1; }
 	rm -rf "$dir"
 	mkdir -p "$dir"
 	state=$dir/app/.boink/windows/dev-state
@@ -1467,7 +1405,8 @@ dev_test() {
 # boink's half is not there yet, so the files come from tests/blitz/dev/specs.zig (boink's
 # own markup.zig: split, compare, encode) on `boink emit` of an edited template.
 # specs_app DIR: a copy of examples/blitz/todomvc_tpl in DIR (4 levels below the
-# repository), built with BOINK_DEV_HOST=1, and three edits made into dev-specs files:
+# repository), its dev build (BOINK_DEV=1: `dev: {}` in its `App.{ ... }`, so it calls
+# `Host.dev!` and links level 2), and three edits made into dev-specs files:
 # DIR/specs1 (the h1 text "my todos"), DIR/same (the h1 text "MY todos": the length of
 # specs1) and DIR/specs2 (only the header's class "header big"), all for build 1;
 # DIR/stale is specs1 for build 9; DIR/misplaced (XS1d: the h1 made `<p><p>my todos</p></p>`,
@@ -1479,7 +1418,8 @@ specs_app() { # dir [keep]
 	cp examples/blitz/todomvc_tpl/TodoMvc.boink "$d/app/"
 	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todomvc_tpl/app.roc > "$d/app/app.roc"
 	if [ "${2:-}" = keep ]; then
-		sed 's/^app \[Model, init!, ops, view\]/app [Model, init!, ops, view, keep]/' "$d/app/app.roc" > "$d/app.roc.tmp" && mv "$d/app.roc.tmp" "$d/app/app.roc"
+		sed 's/^main = App\.{ init!, view, ops }$/main = App.{ init!, view, ops, keep }/' "$d/app/app.roc" > "$d/app.roc.tmp" && mv "$d/app.roc.tmp" "$d/app/app.roc"
+		grep -qx 'main = App.{ init!, view, ops, keep }' "$d/app/app.roc" || { echo "blitz: FAIL dev specs: the copy has no keep (examples/blitz/todomvc_tpl/app.roc changed)" >&2; return 1; }
 		printf '%s\n' '' 'keep : Ctx.Keep(Model)' \
 			'keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }' >> "$d/app/app.roc"
 	fi
@@ -1488,10 +1428,8 @@ specs_app() { # dir [keep]
 	sed 's#<h1>todos</h1>#<h1>MY todos</h1>#' "$d/app/TodoMvc.boink" > "$d/e3/TodoMvc.boink"
 	sed 's#<h1>todos</h1>#<p><p>my todos</p></p>#' "$d/app/TodoMvc.boink" > "$d/e4/TodoMvc.boink"
 	for e in e1 e2 e3 e4; do cmp -s "$d/app/TodoMvc.boink" "$d/$e/TodoMvc.boink" && { echo "blitz: FAIL dev specs: edit $e was not made (TodoMvc.boink changed)" >&2; return 1; }; done
-	local dk=
-	[ "${2:-}" = keep ] && dk=1
-	exe=$(BOINK_DEV_HOST=1 BOINK_DEV_KEEP=$dk build_app "$d/app/app.roc") || { echo "blitz: FAIL dev specs: the TodoMVC copy did not build on the dev host" >&2; return 1; }
-	case $exe in *-dev) ;; *) echo "blitz: FAIL dev specs: $exe is not a dev build" >&2; return 1 ;; esac
+	exe=$(BOINK_DEV=1 build_app "$d/app/app.roc") || { echo "blitz: FAIL dev specs: the dev build of the TodoMVC copy failed" >&2; return 1; }
+	grep -q 'dev: {}' "$d/app/.boink/app/app.roc" || { echo "blitz: FAIL dev specs: the copy of $d/app/app.roc has no \`dev: {}\`" >&2; return 1; }
 	# markup.zig imports boink's modules (the frontend schemas): zig/boink/build.zig wires them.
 	ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" tools/zig/zig build specs-tool --build-file "$ROOT/zig/boink/build.zig" \
 		--prefix "$OUT/dev-specs-tool" --cache-dir "$OUT/zig-cache" >&2 || return 1
@@ -1567,7 +1505,7 @@ misplaced_swap() { # exe dir
 
 # In a real window (dev --window): the window loop takes both swaps and the stale file, an
 # idle dev window asks for no frame while it polls dev-specs, and SIGTERM after the swaps
-# writes the window's place and the model (`ops_keep_dev`). Prints the save-to-paint time
+# writes the window's place and the model (a dev build with `keep`). Prints the save-to-paint time
 # of each swap (the host's `painted` line: from the mtime of dev-specs to the frame).
 specs_window() {
 	local d=$OUT/dev-specs-window exe st pid code t fails=0
@@ -1604,21 +1542,22 @@ specs_window() {
 
 # Dev mode level 3 on the Blitz host (docs/DEV-MODEL-KEEP.md, D4a and D4c; docs/gpu/
 # blitz-design.md 12, "Dev mode level 3"), headless (tests/blitz/dev/keep-*.txt):
-# - todos (examples/blitz/todos.roc, the `keep` flavor): keep-save.txt writes the model
+# - todos (examples/blitz/todos.roc, which gives `keep`; its dev build): keep-save.txt writes the model
 #   (dev-state.model, `model N` in the state file), keep-load.txt finds it after `init!`
 #   (and fails without the file); a copy whose Model renames `draft` to `entry` starts
 #   fresh with the reason on stderr and the notice over the window (keep-fresh.txt);
-# - an app without `keep` (the windows example, plain flavor): a model file left there is
-#   "not kept: no keep", its save writes no model file and no `model` record;
+# - todos' production build (no `dev`): no dev mode, a model file there is not read and
+#   nothing is written;
 # - init!'s tasks (tests/blitz/dev/keep_init.roc): their writes reach the kept model;
-# - TodoMVC (a copy of examples/blitz/todomvc_tpl with `keep`, built by boink on the
-#   `ops_keep` flavor): its model through roc_keep_save and roc_keep_load;
+# - TodoMVC (a copy of examples/blitz/todomvc_tpl with `keep`, its dev build by boink):
+#   its model through roc_keep_save and roc_keep_load;
 # - D4c-1 (tests/blitz/dev/keep_crash.roc): a `keep.save` that crashes still writes the
 #   state file and exits 0; a `keep.load` that crashes or overflows its stack starts fresh;
 # then the loop of `boink dev` imitated on todos (tests/blitz/dev/run.sh --selftest-keep),
 # with SIGTERM and with the quit file, and the template TodoMVC through `boink dev
-# --host=blitz` (--selftest-keep-tpl, D4e). Builds use BOINK_DEV_KEEP=1, as a plain
-# build does not choose keep (S7). Every run is under --boink-check: the render law, the
+# --host=blitz` (--selftest-keep-tpl, D4e). The builds with `keep` are dev builds
+# (BOINK_DEV=1), as a production build reads no `keep`: todos, a production build, says
+# "no keep" too. Every run is under --boink-check: the render law, the
 # exit check of live Roc allocations and the engine's heap.
 keep_test() {
 	local dir=$OUT/dev-keep exe code fails=0 st n
@@ -1634,13 +1573,21 @@ keep_test() {
 		grep -h '\[host\] dev:\|live\|exit check' "$dir/$2.err" 2> /dev/null | head -8
 		fails=$((fails + 1))
 	}
-	# 1. todos: save, then load.
-	# A plain build does not choose keep (S7): only BOINK_DEV_KEEP=1 (boink dev stages its own).
-	[ -z "$(BOINK_DEV_KEEP='' flavor_of examples/blitz/todos.roc)" ] || { echo "blitz: FAIL dev keep: a plain build of todos chooses $(BOINK_DEV_KEEP='' flavor_of examples/blitz/todos.roc)"; return 1; }
-	[ "$(BOINK_DEV_KEEP=1 flavor_of examples/blitz/todos.roc)" = keep ] || { echo "blitz: FAIL dev keep: BOINK_DEV_KEEP=1 does not choose keep for todos"; return 1; }
-	local BOINK_DEV_KEEP=1
-	export BOINK_DEV_KEEP
+	# 0. A production build of todos (it gives `keep`) has no dev mode: with BOINK_DEV_STATE
+	# set and a model file there, nothing is loaded, said or written.
 	exe=$(build_app examples/blitz/todos.roc) || { echo "blitz: FAIL dev keep: todos did not build"; return 1; }
+	mkdir -p "$dir/prod"
+	printf '%s\n' 'model 2' > "$dir/prod/dev-state"
+	printf '{}' > "$dir/prod/dev-state.model"
+	code=0
+	BOINK_DEV_STATE="$dir/prod/dev-state" timeout 60 "$exe" --boink-check --boink-ui tests/blitz/dev/keep-save.txt > "$dir/prod.out" 2> "$dir/prod.err" || code=$?
+	if grep -q '\[host\] dev:' "$dir/prod.err" || ! grep -q 'FAIL dev save: BOINK_DEV_STATE is not set' "$dir/prod.out" || [ "$(cat "$dir/prod/dev-state")" != 'model 2' ]; then
+		echo "blitz: FAIL dev keep: the production build of todos ran dev mode (exit $code)"; grep '\[host\] dev:' "$dir/prod.err"; ls "$dir/prod"; fails=$((fails + 1))
+	fi
+	# 1. todos: save, then load (the dev build).
+	local BOINK_DEV=1
+	export BOINK_DEV
+	exe=$(build_app examples/blitz/todos.roc) || { echo "blitz: FAIL dev keep: the dev build of todos failed"; return 1; }
 	st=$dir/todos/dev-state
 	run_keep "$exe" keep-save "$st"
 	n=$(wc -c < "$st.model" 2> /dev/null | tr -d ' ')
@@ -1669,33 +1616,21 @@ keep_test() {
 	fi
 	local why
 	why=$(grep -m1 'model not kept' "$dir/keep-fresh.err" | sed 's/^\[host\] dev: //')
-	# 3. An app without `keep` (the windows example, plain flavor) and a model file there.
-	# BOINK_DEV_KEEP=1 changes nothing for it.
-	exe=$(build_app examples/blitz/windows.roc) || { echo "blitz: FAIL dev keep: the windows example did not build"; return 1; }
-	mkdir -p "$dir/nokeep"
-	cp "$st" "$st.model" "$dir/nokeep/"
-	code=0
-	BOINK_DEV_STATE="$dir/nokeep/dev-state" timeout 60 "$exe" --boink-check --boink-ui tests/blitz/dev/state-save.txt > "$dir/nokeep.out" 2> "$dir/nokeep.err" || code=$?
-	if [ $code -ne 0 ] || ! grep -q '^\[host\] dev: model not kept: no keep$' "$dir/nokeep.err" || ! grep -q '^\[host\] dev: model not saved: no keep$' "$dir/nokeep.err" \
-		|| [ -e "$dir/nokeep/dev-state.model" ] || grep -q '^model ' "$dir/nokeep/dev-state"; then
-		echo "blitz: FAIL dev keep: the app without keep (exit $code)"; grep '\[host\] dev:' "$dir/nokeep.err"; ls "$dir/nokeep"; fails=$((fails + 1))
-	fi
 	# 4. init!'s tasks write to the kept model.
 	exe=$(build_app tests/blitz/dev/keep_init.roc) || { echo "blitz: FAIL dev keep: keep_init did not build"; return 1; }
 	run_keep "$exe" keep-init-save "$dir/init/dev-state"
 	[ $code -eq 0 ] && [ -s "$dir/init/dev-state.model" ] || keep_fail "keep-init-save (exit $code)" keep-init-save
 	run_keep "$exe" keep-init-load "$dir/init/dev-state"
 	[ $code -eq 0 ] && grep -q 'dev: model kept' "$dir/keep-init-load.err" || keep_fail "keep-init-load (exit $code)" keep-init-load
-	# 5. TodoMVC from its template on the ops_keep flavor: a copy one directory deeper.
+	# 5. TodoMVC from its template with `keep`: a copy one directory deeper, its dev build.
 	local t=$dir/todomvc_keep
 	mkdir -p "$t"
 	cp examples/blitz/todomvc_tpl/TodoMvc.boink "$t/"
-	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' -e 's/^app \[Model, init!, ops, view\]/app [Model, init!, ops, view, keep]/' examples/blitz/todomvc_tpl/app.roc > "$t/app.roc"
+	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' -e 's/^main = App\.{ init!, view, ops }$/main = App.{ init!, view, ops, keep }/' examples/blitz/todomvc_tpl/app.roc > "$t/app.roc"
 	printf '%s\n' '' '# Dev mode level 3 (scripts/blitz.sh dev): the derived JSON codec.' \
 		'keep : Ctx.Keep(Model)' \
 		'keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }' >> "$t/app.roc"
-	grep -q '^app \[Model, init!, ops, view, keep\]' "$t/app.roc" || { echo "blitz: FAIL dev keep: the TodoMVC copy has no keep (examples/blitz/todomvc_tpl/app.roc changed)"; return 1; }
-	[ "$(flavor_of "$t/app.roc")" = ops_keep ] || { echo "blitz: FAIL dev keep: the TodoMVC copy does not get the ops_keep flavor"; return 1; }
+	grep -qx 'main = App.{ init!, view, ops, keep }' "$t/app.roc" || { echo "blitz: FAIL dev keep: the TodoMVC copy has no keep (examples/blitz/todomvc_tpl/app.roc changed)"; return 1; }
 	exe=$(build_app "$t/app.roc") || { echo "blitz: FAIL dev keep: the TodoMVC copy did not build"; return 1; }
 	run_keep "$exe" keep-todomvc-save "$dir/todomvc/dev-state"
 	[ $code -eq 0 ] && grep -q '"filter":"active"' "$dir/todomvc/dev-state.model" 2> /dev/null || keep_fail "keep-todomvc-save (exit $code)" keep-todomvc-save
@@ -1723,7 +1658,7 @@ keep_test() {
 			keep_fail "keep-crash-load, $boom (exit $code)" keep-crash-load
 		fi
 	done
-	[ $fails -eq 0 ] && echo "blitz: dev keep: todos kept ($n bytes) and fresh after a field rename ($why), an app without keep, init!'s task on the kept model, TodoMVC on ops_keep, a crashing save and load (crash, stack overflow): pass"
+	[ $fails -eq 0 ] && echo "blitz: dev keep: todos kept ($n bytes) and fresh after a field rename ($why), its production build has no dev mode, init!'s task on the kept model, TodoMVC with keep, a crashing save and load (crash, stack overflow): pass"
 	local lp
 	for lp in sigterm quit-file; do
 		if [ $lp = sigterm ]; then
@@ -1745,7 +1680,7 @@ keep_test() {
 
 # Dev mode level 3 in a real window (CI step blitz-dev-window, after the loop of
 # run.sh --selftest --window). Nothing is injected, so the model changes by the app's
-# arguments: todos (the `keep` flavor) starts with 3 todos from them; SIGTERM after the first
+# arguments: todos (its dev build) starts with 3 todos from them; SIGTERM after the first
 # frame saves the model and the window's place through the window loop's turn. The next run,
 # with no arguments, opens as "Todos (3)" (the kept model; fresh it would be "Todos (0)") at
 # the saved size. A copy whose Model renames `draft` to `entry` opens as "Todos (0)", says
@@ -1755,8 +1690,8 @@ keep_window() {
 	local dir=$OUT/dev-keep-window exe exe2 st code pid t fails=0
 	rm -rf "$dir"
 	mkdir -p "$dir/app"
-	local BOINK_DEV_KEEP=1
-	export BOINK_DEV_KEEP
+	local BOINK_DEV=1
+	export BOINK_DEV
 	exe=$(build_app examples/blitz/todos.roc) || { echo "blitz: FAIL dev keep window: todos did not build"; return 1; }
 	sed -e 's#"\.\./\.\./#"../../../../#g' -e 's/draft/entry/g' examples/blitz/todos.roc > "$dir/app/todos_entry.roc"
 	cp examples/blitz/tw.css "$dir/app/"
@@ -2089,17 +2024,14 @@ ui) shift; host > /dev/null; ui "$@" ;;
 perf) host > /dev/null; tests/blitz/perf/run.sh; ROC="$ROC" tests/blitz/perf/biglist.sh ;;
 run) shift; host > /dev/null; run_app "$@" ;;
 build) shift; host > /dev/null; build_app "$@" ;;
-dev-host) with_host_lock dev_host ;;
 spec-host) with_host_lock spec_host ;;
-spec-ops) with_host_lock spec_ops ;;
+spec-web) shift; with_host_lock spec_web "$@" ;;
 boink-bin) with_host_lock boink_bin ;;
 dev-specs) shift; host > /dev/null; if [ "${1:-}" = --window ]; then specs_window; else specs_test; fi ;;
 sets) host > /dev/null; sets ;;
 scopes) host > /dev/null; scopes ;;
 edits) host > /dev/null; edits ;;
 allocs) host > /dev/null; allocs ;;
-ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
-flavors) flavors ;;
 dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then windowed dev_window; else dev_test; fi ;;
 window) shift; host > /dev/null; windowed window_all "$@" ;;
 gpu) host > /dev/null; gpu_check ;;

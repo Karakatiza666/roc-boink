@@ -21,23 +21,27 @@
 //! Web: dev.mjs (Node) serves `<app dir>/.boink/<app>/web/app.wasm`; a change in
 //! `<app dir>/www/` reloads the page with no build; the page keeps the model (D4d).
 //! Blitz (`--host=blitz`, also the default for an app on `platforms/blitz/`): the exe
-//! is `<app dir>/.boink/<app>/blitz/<app>` (`<app>-dev` on the dev host). Each start gets
+//! is `<app dir>/.boink/<app>/blitz/<app>`. Each start gets
 //! `BOINK_DEV_STATE=<app dir>/.boink/<app>/dev-state` and `BOINK_DEV_BUILD=<good build>`;
 //! the app's output (the host's `[host] dev:` lines) goes to this terminal. Before the first
-//! build boink writes the Blitz flavors (flavor.zig) and runs `scripts/blitz.sh dev-host`
-//! (a template app) or `host` (`--no-host-build`: the host library is already there).
-//! Level 2: a template app builds on the platform's dev flavor (`pick` of its platform
-//! line's axes with `ops` and `dev`: web dev.roc, blitz ops_dev.roc). When only `.boink`
-//! files changed and the code is the same as in the running build (markup.zig), boink sends
-//! `specs` (`markup.encode` against the build's own spec) and runs no build.
-//! Level 3: `--dev-keep` stages the app and picks the keep flavor (main.zig `keepPlan`); the
-//! build's keep state is in `.boink/<app>.keep`. The release build is the same with or
-//! without dev mode.
+//! build boink runs `scripts/blitz.sh host` (`--no-host-build`: the host library is already
+//! there). The one platform has no flavors: `--dev-keep` writes `dev: {}` (and `keep` when the
+//! app gives none) into the `App.{ ... }` literal of the copy (main.zig `keepPlan`, keep.zig
+//! `addDev`); `dev` makes the platform call `Host.dev!`, which links and turns on the host's
+//! dev mode level 2, and read `keep`. A production build has neither.
+//! Level 2: a template app on the web builds on the platform's dev flavor (`pick` of its
+//! platform line's axes with `ops` and `dev`: dev.roc); on Blitz the dev build has it. When
+//! only `.boink` files changed and the code is the same as in the running build (markup.zig),
+//! boink sends `specs` (`markup.encode` against the build's own spec) and runs no build.
+//! Level 3: `--dev-keep` stages the app with `keep` (web: the keep flavor; main.zig
+//! `keepPlan`); the build's keep state is in `.boink/<app>.keep`. The release build is the
+//! same with or without dev mode.
 
 const std = @import("std");
 const Io = std.Io;
 const markup = @import("markup.zig");
 const flavor = @import("flavor.zig");
+const keepm = @import("keep.zig");
 const builtin = @import("builtin");
 const runnerm = @import("runner.zig");
 
@@ -51,7 +55,7 @@ const Opts = struct {
     max_builds: u32 = 0,
     server: ?[]const u8 = null,
     host: ?Host = null,
-    /// Blitz: do not run `scripts/blitz.sh dev-host` (or `host`) first.
+    /// Blitz: do not run `scripts/blitz.sh host` first.
     no_host_build: bool = false,
 };
 
@@ -104,7 +108,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     // The host: --host, else the platform line of the app (web when it names neither).
     const host: Host = o.host orelse if (plat != null and plat.?.platform == .blitz) .blitz else .web;
     if (host == .blitz and (plat == null or plat.?.platform != .blitz)) {
-        try say(io, "boink dev: --host=blitz needs an app on platforms/blitz/<flavor>.roc\n", .{});
+        try say(io, "boink dev: --host=blitz needs an app on platforms/blitz/main.roc\n", .{});
         return 2;
     }
     if (host == .web) {
@@ -133,12 +137,13 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const next = try std.fs.path.join(a, &.{ out_abs, if (host == .web) "next.wasm" else "next" });
     const self = try std.process.executablePathAlloc(io, a);
 
-    // Level 2 needs the app's op list: a template app builds on the platform's dev flavor.
+    // Level 2 needs the app's op list: a template app. On the web it builds on the platform's
+    // dev flavor; on Blitz the dev build (`dev: {}` in the copy's `App.{ ... }`) has it.
     // Another platform, or the user's own --replace-dep, stays at level 1.
     var level2 = false;
-    if ((hasBoink(io, app_dir) or hasBuildFile(io, app_dir)) and !has_dep) if (devFlavor(app_src)) |f| {
+    if (host == .blitz and (hasBoink(io, app_dir) or hasBuildFile(io, app_dir)) and !has_dep and keepm.appLiteral(app_src) != null) level2 = true;
+    if (host == .web and (hasBoink(io, app_dir) or hasBuildFile(io, app_dir)) and !has_dep) if (devFlavor(app_src)) |f| {
         if (try findPlatform(a, io, self, f.base.platform, f.base.file)) |dir| {
-            if (host == .blitz) try writeFlavors(a, io, dir);
             if (cwd.statFile(io, try std.fs.path.join(a, &.{ dir, f.dev }), .{})) |_| {
                 try pass.appendSlice(a, &.{ "--replace-dep", try std.fs.path.join(a, &.{ dir, f.base.file }), try std.fs.path.join(a, &.{ dir, f.dev }) });
                 level2 = true;
@@ -178,12 +183,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             try say(io, "boink dev: cannot find platforms/blitz/main.roc\n", .{});
             return 2;
         };
-        // The keep flavors too (keepPlan picks them); each is written only when it changes.
-        try writeFlavors(a, io, dir);
         if (!o.no_host_build) {
-            // The host library the build links: the dev host (cargo feature `dev`) for level 2.
+            // The host library the build links (one host: its dev mode is linked by `dev`).
             const script = try std.fs.path.resolveAlloc(a, &.{ dir, "..", "..", "scripts", "blitz.sh" });
-            const what = if (level2) "dev-host" else "host";
+            const what = "host";
             try say(io, "boink dev: scripts/blitz.sh {s}\n", .{what});
             var child = std.process.spawn(io, .{ .argv = &.{ script, what }, .stdout = .ignore }) catch |e| {
                 try say(io, "boink dev: cannot run {s}: {s}\n", .{ script, @errorName(e) });
@@ -199,7 +202,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         dev.desk = .{
             .env = env,
             .args = app_args.items,
-            .exe = try std.fs.path.join(a, &.{ out_abs, if (level2) try std.fmt.allocPrint(a, "{s}-dev", .{name}) else name }),
+            .exe = try std.fs.path.join(a, &.{ out_abs, name }),
             .state = try std.fs.path.join(a, &.{ sdir, "dev-state" }),
             .err = try std.fs.path.join(a, &.{ sdir, "dev-error" }),
             .specs = try std.fs.path.join(a, &.{ sdir, "dev-specs" }),
@@ -652,22 +655,6 @@ fn noColours(text: []const u8) []const u8 {
     return S.buf[0..n];
 }
 
-/// Every Blitz flavor of `table` in `dir` (platforms/blitz), from its main.roc; each
-/// file is written only when it changes (as `boink flavor -o` and `scripts/blitz.sh flavors`).
-fn writeFlavors(a: std.mem.Allocator, io: Io, dir: []const u8) !void {
-    const main_path = try std.fs.path.join(a, &.{ dir, "main.roc" });
-    const src = try Io.Dir.cwd().readFileAlloc(io, main_path, a, .limited(16 << 20));
-    for (flavor.table) |r| {
-        if (r.platform != .blitz or r.axes.eql(.{})) continue;
-        var fail: flavor.Fail = .{};
-        const text = flavor.make(a, .blitz, src, "main.roc", r.axes, &fail) catch |e| {
-            try say(io, "boink dev: {s} changed: the {s} edit of flavor.zig does not fit ({s})\n", .{ main_path, fail.axis, @errorName(e) });
-            return e;
-        };
-        try flavor.writeOut(a, io, try std.fs.path.join(a, &.{ dir, r.file }), text);
-    }
-}
-
 /// The number of errors in roc's summary line (`N errors and M warnings`), 0 without one.
 pub fn errorsIn(report: []const u8) u64 {
     var n: u64 = 0;
@@ -800,7 +787,7 @@ fn hasBoink(io: Io, dir_path: []const u8) bool {
     return false;
 }
 
-/// The dev flavor of a template app (level 2): the platform's flavor with the axes of
+/// The dev flavor of a template web app (level 2): the platform's flavor with the axes of
 /// the app's platform line, `ops` and `dev` (flavor.zig `pick`). Null: the platform has
 /// none (another platform): level 1.
 fn devFlavor(app_src: []const u8) ?struct { base: flavor.Row, dev: []const u8 } {

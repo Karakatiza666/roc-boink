@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # `boink dev --host=blitz` (docs/TEMPLATES_DESIGN.md 12.1, "D3 boink side result"), headless:
 # a copy of examples/blitz/todomvc_tpl in .tmp/dev-blitz/app/ (three levels deep, as the
-# example, so the header's paths hold) runs on the dev host with a harness script
+# example, so the header's paths hold) runs as its dev build (`dev: {}` in the copy's
+# `App.{ ... }`) with a harness script
 # (`--boink-check --boink-ui`, no window). The script is outside the app directory, so its
 # rewrites start no build.
 #
 # | Step | Edit                                   | Want                                                     |
 # |------|----------------------------------------|----------------------------------------------------------|
-# | 1    | none: build 1, 3 todos typed           | the copy gets `keep`: `on .../ops_keep_dev.roc`          |
+# | 1    | none: build 1, 3 todos typed           | the copy gets `dev` and `keep`: `on main`                |
 # | 2    | h1 text and the animate:flip value in  | no build; `dev-specs` starts `specs 1 1`; the host swaps;|
 # |      | TodoMvc.boink (markup)                 | the items get the new `data-boink-animate` spec          |
 # | 3    | a handler in TodoMvc.boink (code)      | build 2; build 1 ends (exit 0); dev-specs deleted;       |
@@ -18,8 +19,8 @@
 # The host never prints `markup N is for build M` (a stale or wrong build number).
 #
 # Usage: scripts/dev-blitz.sh <roc> [--mutant=build|nodelete] [--no-host-build]
-# Run from anywhere, after `zig build boink` (BOINK: another boink). The first run builds the
-# dev host (scripts/blitz.sh dev-host, through boink dev). --mutant: a boink with a fault
+# Run from anywhere, after `zig build boink` (BOINK: another boink). boink dev builds the host
+# first (scripts/blitz.sh host) unless --no-host-build. --mutant: a boink with a fault
 # (build: dev-specs names build+1; nodelete: dev-specs stays when an app starts), made in
 # .tmp/dev-blitz-mutant/; the run must fail. Exit 0 when every check holds.
 set -u
@@ -97,8 +98,8 @@ t0=$(date +%s)
 timeout 500 "$boink" dev --host=blitz --roc="$roc" --max-builds=2 --max-seconds=400 ${hostbuild[@]+"${hostbuild[@]}"} "$app" \
 	-- --boink-check --boink-ui "$ka" >"$log" 2>&1 &
 pid=$!
-step 420 '^> mark ready1' "1: build 1 runs on the dev host, 3 todos typed"
-grep -q "^on .*/platforms/blitz/ops_keep_dev.roc$" "$w/app/.boink/app.keep" && ok "1: keep state on ops_keep_dev.roc (keep added to the copy)" || bad "1: keep state $(cat "$w/app/.boink/app.keep" 2>&1)"
+step 420 '^> mark ready1' "1: build 1 runs as the dev build, 3 todos typed"
+grep -qx "on main" "$w/app/.boink/app.keep" && grep -qx 'main = App.{ init!, view, ops, dev: {}, keep }' "$w/app/.boink/app/app.roc" && ok "1: keep state on main (dev and keep added to the copy)" || bad "1: keep state $(cat "$w/app/.boink/app.keep" 2>&1)"
 grep -q 'markup from .*dev-specs (build 1)' "$log" && ok "1: the app has BOINK_DEV_BUILD=1" || bad "1: no BOINK_DEV_BUILD=1 line"
 
 # Step 2: markup only.

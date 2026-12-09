@@ -8,9 +8,9 @@
 #   tests/blitz/dev/run.sh --selftest-keep [--quit-file]
 #   tests/blitz/dev/run.sh --selftest-keep-tpl
 #
-# The loop: build APP (scripts/blitz.sh build with BOINK_DEV_KEEP=1: boink for a template
-# directory, the `ops` flavor when the app exposes `ops`, `keep` when it exposes `keep`, as
-# `boink dev` chooses; it adds no `keep`). A failed build writes its report, without colours,
+# The loop: build APP (scripts/blitz.sh build with BOINK_DEV=1: the dev build, as `boink dev`
+# makes it: `dev: {}` and `keep` in the copy's `App.{ ... }`, a generated `keep` when the app
+# gives none). A failed build writes its report, without colours,
 # to <app dir>/.boink/<app>/dev-error and the running app (the last good build) stays. A
 # good build empties dev-error, sends SIGTERM to the running app, waits at most 5 s (then
 # SIGKILL), and starts the new executable (a copy, so the next build does not touch it)
@@ -21,7 +21,7 @@
 # (dev-state.quit next to the state file, what `boink dev` does on Windows, which has no
 # SIGTERM) in place of SIGTERM; the host writes its state and deletes the file; 5 s, then
 # SIGKILL. The end of the loop still sends SIGTERM.
-# The app's output goes to <app dir>/.boink/<app>/app.log, the loop's lines to stdout.
+# The app's output goes to <app dir>/.boink/<app>/dev-app.log (`dev-` files stay when boink stages the copy there), the loop's lines to stdout.
 #
 # --selftest: the loop on a copy of examples/blitz/windows.roc in .tmp/blitz/dev-loop/,
 # headless (the app runs a harness script that waits; its window sizes are its documents')
@@ -97,17 +97,17 @@ loop() {
 			builds=$((builds + 1))
 			log "build $builds of $src"
 			local out exe
-			if out=$(BOINK_DEV_KEEP=1 scripts/blitz.sh build "$src" 2> "$sdir/build.log") && exe=$(printf '%s\n' "$out" | tail -1) && [ -x "$exe" ]; then
+			if out=$(BOINK_DEV=1 scripts/blitz.sh build "$src" 2> "$sdir/dev-build.log") && exe=$(printf '%s\n' "$out" | tail -1) && [ -x "$exe" ]; then
 				n=$((n + 1))
-				cp "$exe" "$sdir/app.$n"
+				cp "$exe" "$sdir/dev-app.$n"
 				: > "$err"
 				if [ $quit_file = 1 ]; then stop_app file; else stop_app; fi
 				log "start build $n"
-				BOINK_DEV_STATE=$state "$sdir/app.$n" "$@" >> "$sdir/app.log" 2>&1 &
+				BOINK_DEV_STATE=$state "$sdir/dev-app.$n" "$@" >> "$sdir/dev-app.log" 2>&1 &
 				pid=$!
-				rm -f "$sdir/app.$((n - 1))"
+				rm -f "$sdir/dev-app.$((n - 1))"
 			else
-				sed 's/\x1b\[[0-9;]*m//g' "$sdir/build.log" > "$err.tmp"
+				sed 's/\x1b\[[0-9;]*m//g' "$sdir/dev-build.log" > "$err.tmp"
 				mv "$err.tmp" "$err"
 				log "build failed: the report is in $err ($(wc -l < "$err" | tr -d ' ') lines); the last good build keeps running"
 			fi
@@ -165,14 +165,14 @@ selftest() {
 	[ $window = 1 ] && qf=(--quit-file)
 	loop --max-builds 3 --max-seconds 240 ${qf[@]+"${qf[@]}"} "$app" "${args[@]}" > "$looplog" 2>&1 &
 	local lp=$!
-	wait_for "$sdir/app.log" 120 '\[host\] dev: state' || fails=$((fails + 1))
-	[ $window = 1 ] && { wait_for "$sdir/app.log" 30 'first frame' || fails=$((fails + 1)); }
+	wait_for "$sdir/dev-app.log" 120 '\[host\] dev: state' || fails=$((fails + 1))
+	[ $window = 1 ] && { wait_for "$sdir/dev-app.log" 30 'first frame' || fails=$((fails + 1)); }
 	sleep 1
 	# 1. A build error: the report goes to dev-error, the running app shows it.
 	cp "$app" "$w/good.roc"
 	printf '\nthis is not roc\n' >> "$app"
 	wait_for "$looplog" 120 'build failed' || fails=$((fails + 1))
-	wait_for "$sdir/app.log" 10 'dev: error overlay shown' || fails=$((fails + 1))
+	wait_for "$sdir/dev-app.log" 10 'dev: error overlay shown' || fails=$((fails + 1))
 	[ -s "$sdir/dev-error" ] || { echo "[dev] FAIL: dev-error is empty after a failed build"; fails=$((fails + 1)); }
 	# 2. The fix: a good build; the old app writes its state and exits 0; the new one
 	#    restores the windows; dev-error is empty, so no overlay.
@@ -181,20 +181,20 @@ selftest() {
 	wait_for "$looplog" 10 'ended \(exit 0\)' || fails=$((fails + 1))
 	if [ $window = 1 ]; then
 		wait_for "$looplog" 10 'ended on the quit file and deleted it' || fails=$((fails + 1))
-		wait_for "$sdir/app.log" 10 'dev: .*dev-state.quit appeared' || fails=$((fails + 1))
+		wait_for "$sdir/dev-app.log" 10 'dev: .*dev-state.quit appeared' || fails=$((fails + 1))
 	fi
-	wait_for "$sdir/app.log" 30 'dev: window main_window restored' || fails=$((fails + 1))
-	wait_for "$sdir/app.log" 10 'dev: window prefs restored' || fails=$((fails + 1))
+	wait_for "$sdir/dev-app.log" 30 'dev: window main_window restored' || fails=$((fails + 1))
+	wait_for "$sdir/dev-app.log" 10 'dev: window prefs restored' || fails=$((fails + 1))
 	[ -s "$sdir/dev-error" ] && { echo "[dev] FAIL: dev-error is not empty after a good build"; fails=$((fails + 1)); }
 	grep -q '^window main_window ' "$sdir/dev-state" || { echo "[dev] FAIL: no main_window record in dev-state"; fails=$((fails + 1)); }
 	if [ $window = 0 ]; then
 		grep -q '^window main_window - - 500 400$' "$sdir/dev-state" || { echo "[dev] FAIL: dev-state does not keep the 500x400 main window"; fails=$((fails + 1)); }
-		grep -q 'dev: window main_window restored at 500x400' "$sdir/app.log" || { echo "[dev] FAIL: the main window did not come back at 500x400"; fails=$((fails + 1)); }
+		grep -q 'dev: window main_window restored at 500x400' "$sdir/dev-app.log" || { echo "[dev] FAIL: the main window did not come back at 500x400"; fails=$((fails + 1)); }
 	else
 		# The OS windows had the restored sizes (positions: `-` on Wayland, numbers on X11).
 		grep -qE '^window main_window [-0-9.]+ [-0-9.]+ 520 380$' "$sdir/dev-state" || { echo "[dev] FAIL: the main window did not open at 520x380"; fails=$((fails + 1)); }
 		grep -qE '^window prefs [-0-9.]+ [-0-9.]+ 330 210$' "$sdir/dev-state" || { echo "[dev] FAIL: the preferences window did not open at 330x210"; fails=$((fails + 1)); }
-		grep -q 'dev: window main_window restored at 520x380' "$sdir/app.log" || { echo "[dev] FAIL: the second app did not restore 520x380"; fails=$((fails + 1)); }
+		grep -q 'dev: window main_window restored at 520x380' "$sdir/dev-app.log" || { echo "[dev] FAIL: the second app did not restore 520x380"; fails=$((fails + 1)); }
 	fi
 	# 3. The next change ends the loop (--max-builds 3), which ends the app.
 	cp "$w/good.roc" "$app"
@@ -203,7 +203,7 @@ selftest() {
 	echo "[dev] the loop:"
 	sed 's/^/[dev]   /' "$looplog"
 	echo "[dev] the app's lines:"
-	grep '\[host\] dev:' "$sdir/app.log" | sed 's/^/[dev]   /'
+	grep '\[host\] dev:' "$sdir/dev-app.log" | sed 's/^/[dev]   /'
 	echo "[dev] dev-state:"
 	sed 's/^/[dev]   /' "$sdir/dev-state"
 	if [ $fails -eq 0 ]; then
@@ -240,41 +240,41 @@ selftest_keep() {
 	loop --max-builds 3 --max-seconds 300 ${qf[@]+"${qf[@]}"} "$app" --boink-check --boink-ui "$ka" > "$looplog" 2>&1 &
 	local lp=$!
 	# The harness prints a step's line after the step: `> expect law` is out when the wait starts.
-	wait_for "$sdir/app.log" 120 '^> expect law' || fails=$((fails + 1))
+	wait_for "$sdir/dev-app.log" 120 '^> expect law' || fails=$((fails + 1))
 	# Edit 1: a class in the view; the next app finds the model.
 	printf '%s\n' 'expect count "#list > div" 3' 'expect text #left "3 left"' 'expect text "#list > div:nth-child(3) span" "bread"' \
 		'expect count #boink-dev-notice 0' 'expect law' 'wait 60000' > "$ka"
 	sed -i 's/^column = "flex flex-col h-screen p-4 gap-2/column = "flex flex-col h-screen p-3 gap-2/' "$app"
 	grep -q 'h-screen p-3' "$app" || { echo "[dev] FAIL: the class edit was not made"; fails=$((fails + 1)); }
 	wait_for "$looplog" 120 'start build 2' || fails=$((fails + 1))
-	wait_for "$sdir/app.log" 30 '\[host\] dev: model kept \([0-9]+ bytes\)' || fails=$((fails + 1))
-	wait_for "$sdir/app.log" 10 'dev: window main restored at 500x400' || fails=$((fails + 1))
+	wait_for "$sdir/dev-app.log" 30 '\[host\] dev: model kept \([0-9]+ bytes\)' || fails=$((fails + 1))
+	wait_for "$sdir/dev-app.log" 10 'dev: window main restored at 500x400' || fails=$((fails + 1))
 	local t=0
-	while [ "$(grep -c '^> expect law' "$sdir/app.log")" -lt 2 ] && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
-	[ "$(grep -c '^> expect law' "$sdir/app.log")" = 2 ] || { echo "[dev] FAIL: build 2 did not reach its wait"; fails=$((fails + 1)); }
+	while [ "$(grep -c '^> expect law' "$sdir/dev-app.log")" -lt 2 ] && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
+	[ "$(grep -c '^> expect law' "$sdir/dev-app.log")" = 2 ] || { echo "[dev] FAIL: build 2 did not reach its wait"; fails=$((fails + 1)); }
 	# Edit 2: Model renames a field; the saved text cannot be read: a fresh start.
 	printf '%s\n' 'expect count "#list > div" 0' 'expect count #boink-dev-notice 1' 'expect law' 'wait 60000' > "$ka"
 	sed -i 's/draft/entry/g' "$app"
 	wait_for "$looplog" 120 'start build 3' || fails=$((fails + 1))
-	wait_for "$sdir/app.log" 30 '\[host\] dev: model not kept: .*entry' || fails=$((fails + 1))
-	wait_for "$sdir/app.log" 10 'dev: notice shown' || fails=$((fails + 1))
+	wait_for "$sdir/dev-app.log" 30 '\[host\] dev: model not kept: .*entry' || fails=$((fails + 1))
+	wait_for "$sdir/dev-app.log" 10 'dev: notice shown' || fails=$((fails + 1))
 	t=0
-	while [ "$(grep -c '^> expect law' "$sdir/app.log")" -lt 3 ] && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
-	[ "$(grep -c '^> expect law' "$sdir/app.log")" = 3 ] || { echo "[dev] FAIL: build 3 did not reach its wait"; fails=$((fails + 1)); }
+	while [ "$(grep -c '^> expect law' "$sdir/dev-app.log")" -lt 3 ] && [ $t -lt 300 ]; do sleep 0.1; t=$((t + 1)); done
+	[ "$(grep -c '^> expect law' "$sdir/dev-app.log")" = 3 ] || { echo "[dev] FAIL: build 3 did not reach its wait"; fails=$((fails + 1)); }
 	# The next change ends the loop (--max-builds 3), which ends the app.
 	touch "$app"
 	wait "$lp"
 	grep -c 'ended (exit 0)' "$looplog" | grep -qx 3 || { echo "[dev] FAIL: not every app ended with exit 0 (a failed expectation, or the state not written)"; fails=$((fails + 1)); }
-	grep -q '^FAIL\|^\[host\] FAIL' "$sdir/app.log" && { echo "[dev] FAIL: the app's log has FAIL lines:"; grep -A2 'FAIL' "$sdir/app.log" | head -20; fails=$((fails + 1)); }
+	grep -q '^FAIL\|^\[host\] FAIL' "$sdir/dev-app.log" && { echo "[dev] FAIL: the app's log has FAIL lines:"; grep -A2 'FAIL' "$sdir/dev-app.log" | head -20; fails=$((fails + 1)); }
 	if [ ${#qf[@]} -gt 0 ]; then
 		[ "$(grep -c 'ended on the quit file and deleted it' "$looplog")" = 2 ] || { echo "[dev] FAIL: the restarts did not end on the quit file"; fails=$((fails + 1)); }
 	fi
 	echo "[dev] the loop:"
 	sed 's/^/[dev]   /' "$looplog"
 	echo "[dev] the app's lines:"
-	grep '\[host\] dev:' "$sdir/app.log" | sed 's/^/[dev]   /'
+	grep '\[host\] dev:' "$sdir/dev-app.log" | sed 's/^/[dev]   /'
 	if [ $fails -eq 0 ]; then
-		echo "[dev] selftest-keep ($([ ${#qf[@]} -gt 0 ] && echo 'quit file' || echo SIGTERM)): pass: 3 todos kept over a class edit, the window at 500x400; a field rename starts fresh ($(grep -m1 -o 'model not kept: .*' "$sdir/app.log"))"
+		echo "[dev] selftest-keep ($([ ${#qf[@]} -gt 0 ] && echo 'quit file' || echo SIGTERM)): pass: 3 todos kept over a class edit, the window at 500x400; a field rename starts fresh ($(grep -m1 -o 'model not kept: .*' "$sdir/dev-app.log"))"
 	else
 		echo "[dev] selftest-keep: $fails failed (logs in $w)"
 	fi
@@ -283,7 +283,7 @@ selftest_keep() {
 
 # --selftest-keep-tpl: D4e on the Blitz host, headless, through `boink dev --host=blitz` (the
 # app's output goes to its log): a copy of examples/blitz/todomvc_tpl (no `keep`; boink
-# stages it: `on .../ops_keep_dev.roc`) in .tmp/blitz/dev-keep-tpl/app/. The harness script
+# stages it with `dev: {}` in the copy's `App.{ ... }`: `on main`) in .tmp/blitz/dev-keep-tpl/app/. The harness script
 # is outside the app directory, so its rewrites start no build.
 #
 # | Step | Edit                                          | Want                                            |
@@ -314,7 +314,7 @@ selftest_keep_tpl() {
 	tpl=$w/app/TodoMvc.boink
 	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todomvc_tpl/app.roc > "$app"
 	cp examples/blitz/todomvc_tpl/TodoMvc.boink "$tpl"
-	grep -q '^app \[Model, init!, ops, view\]' "$app" || { echo "[dev] FAIL: examples/blitz/todomvc_tpl/app.roc changed (header)"; return 1; }
+	grep -qx 'main = App.{ init!, view, ops }' "$app" || { echo "[dev] FAIL: examples/blitz/todomvc_tpl/app.roc changed (its main)"; return 1; }
 	cp "$app" "$w/app.orig"
 	sdir=$w/app/.boink/app
 	log=$w/dev.log
@@ -335,7 +335,8 @@ selftest_keep_tpl() {
 	timeout 900 "$boink" dev --host=blitz --roc="$roc" --max-builds=3 --max-seconds=800 "$app" -- --boink-check --boink-ui "$ka" > "$log" 2>&1 &
 	pid=$!
 	step 600 '^> mark ready1'
-	grep -q "^on .*/platforms/blitz/ops_keep_dev.roc$" "$w/app/.boink/app.keep" 2> /dev/null || bad "keep state: $(cat "$w/app/.boink/app.keep" 2>&1)"
+	grep -qx "on main" "$w/app/.boink/app.keep" 2> /dev/null || bad "keep state: $(cat "$w/app/.boink/app.keep" 2>&1)"
+	grep -qx 'main = App.{ init!, view, ops, dev: {}, keep }' "$sdir/app.roc" || bad "the copy's main: $(grep '^main = ' "$sdir/app.roc" 2>&1)"
 	# Step 2: markup only (the handler text too): a swap with no build.
 	edit 's#<h1>todos</h1>#<h1>my todos</h1>#; s#onclick={|_| filter = "all"}#onclick={|_| filter = "completed"}#' 'onclick={|_| filter = "completed"}'
 	step 30 'boink dev: markup 1 with no build'

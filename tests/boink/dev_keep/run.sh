@@ -10,15 +10,15 @@
 # | 2    | examples/jsbench.roc                 | no `keep`; one line names `Random.Seed`, and    |
 # |      |                                      | a second run says nothing (the same types)      |
 # | 3    | examples/todomvc with its own `keep` | the copy is the app; its `keep` saves           |
-# | 4    | examples/blitz/todos.roc (`keep`)  | `on .../platforms/blitz/keep.roc`; with       |
-# |      |                                      | `--replace-dep main.roc ops_dev.roc`:           |
-# |      |                                      | `on .../ops_keep_dev.roc`                       |
-# | 5    | examples/blitz/todomvc_tpl (`ops`) | `keep` in the copy, `on .../ops_keep.roc`       |
+# | 4    | examples/blitz/todos.roc (`keep`)  | `on main`; `dev: {}` in the copy's `App.{ ... }`  |
+# | 5    | examples/blitz/todomvc_tpl (`ops`) | `on main`; `dev: {}, keep` in the copy's        |
+# |      |                                      | `App.{ ... }` and the generated `keep`          |
+# | 6    | a Blitz app whose `main` is no       | `off`, the reason; the copy is the app          |
+# |      | `App.{ ... }` literal                |                                                 |
 # Cases 1 and 2 also read the `reload` message (server.mjs logs it): `nokeep` is "" for
 # todomvc and names `Random.Seed` for jsbench (dev.zig `sendReload`, the D4d page reads it).
-# Cases 4 and 5 (the Blitz rows of flavor.zig's `table`, S5) run `boink check --dev-keep`,
-# which stages the app, chooses the flavor and checks it (no host needed). The Blitz
-# flavor files come from `scripts/blitz.sh flavors` (`boink flavor -o`: only a change).
+# Cases 4 to 6 (the one Blitz platform, FL1) run `boink check --dev-keep`, which stages the
+# app with `dev` and `keep` in its `App.{ ... }` literal and checks it (no host needed).
 set -u
 boink=$1 roc=$2 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
@@ -76,29 +76,30 @@ if dev "$work/own/app.roc" "$work/own.log"; then
 	s=$(save "$work/own/.boink/app/web/app.wasm")
 	[ "$s" = "1 own" ] && ok "3 own: the app's keep saves" || bad "3 own: keep_save gave: $s"
 fi
-# 4 and 5. The Blitz rows of the flavor table (S5).
-pf=$(pwd)/platforms/blitz
-BOINK=$boink timeout 120 scripts/blitz.sh flavors >"$work/flavors.log" 2>&1 || { bad "4: scripts/blitz.sh flavors"; cat "$work/flavors.log"; }
+# 4 to 6. The one Blitz platform: the dev build's `App.{ ... }` literal (FL1).
 check() { # app.roc log [roc options]: boink check --dev-keep, with a time limit
 	local app=$1 log=$2
 	shift 2
 	timeout 300 "$boink" check --roc="$roc" --dev-keep "$@" "$app" >"$log" 2>&1
 }
-mkdir -p "$work/blitz" "$work/blitz_dev" "$work/blitz_tpl"
-for d in blitz blitz_dev; do
-	sed 's#"\.\./\.\./#"../../../../#g' examples/blitz/todos.roc >"$work/$d/todos.roc"
-	cp examples/blitz/tw.css "$work/$d/"
-done
+mkdir -p "$work/blitz" "$work/blitz_tpl" "$work/blitz_nolit"
+sed 's#"\.\./\.\./#"../../../../#g' examples/blitz/todos.roc >"$work/blitz/todos.roc"
+cp examples/blitz/tw.css "$work/blitz/"
 sed 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todomvc_tpl/app.roc >"$work/blitz_tpl/app.roc"
 cp examples/blitz/todomvc_tpl/TodoMvc.boink "$work/blitz_tpl/"
 check "$work/blitz/todos.roc" "$work/blitz.log"
-grep -qx "on $pf/keep.roc" "$work/blitz/.boink/todos.keep" && ok "4 Blitz todos: keep state on keep.roc" || { bad "4 Blitz todos: keep state $(cat "$work/blitz/.boink/todos.keep" 2>&1)"; tail -20 "$work/blitz.log"; }
-grep -q '^No errors found' "$work/blitz.log" && ok "4 Blitz todos: the keep flavor checks" || { bad "4 Blitz todos: roc check"; tail -20 "$work/blitz.log"; }
-# todos has no `ops`, so roc check fails on ops_keep_dev: only the choice is checked here.
-check "$work/blitz_dev/todos.roc" "$work/blitz_dev.log" --replace-dep "$pf/main.roc" "$pf/ops_dev.roc"
-grep -qx "on $pf/ops_keep_dev.roc" "$work/blitz_dev/.boink/todos.keep" && ok "4 Blitz todos: the dev flavor gives ops_keep_dev" || bad "4 Blitz todos dev: keep state $(cat "$work/blitz_dev/.boink/todos.keep" 2>&1)"
+grep -qx "on main" "$work/blitz/.boink/todos.keep" && ok "4 Blitz todos: keep state on main" || { bad "4 Blitz todos: keep state $(cat "$work/blitz/.boink/todos.keep" 2>&1)"; tail -20 "$work/blitz.log"; }
+grep -qx 'main = App.{ init!, view, keep, dev: {} }' "$work/blitz/.boink/todos/todos.roc" && ok "4 Blitz todos: dev in the copy's App literal" || { bad "4 Blitz todos: the copy's main: $(grep '^main = ' "$work/blitz/.boink/todos/todos.roc")"; }
+grep -q '^No errors found' "$work/blitz.log" && ok "4 Blitz todos: the dev build checks" || { bad "4 Blitz todos: roc check"; tail -20 "$work/blitz.log"; }
 check "$work/blitz_tpl/app.roc" "$work/blitz_tpl.log"
-grep -qx "on $pf/ops_keep.roc" "$work/blitz_tpl/.boink/app.keep" && ok "5 blitz todomvc_tpl: keep state on ops_keep.roc" || { bad "5 blitz todomvc_tpl: keep state $(cat "$work/blitz_tpl/.boink/app.keep" 2>&1)"; tail -20 "$work/blitz_tpl.log"; }
-grep -q '^keep = { save: |m| Json.to_str_try(m)' "$work/blitz_tpl/.boink/app/app.roc" && grep -q '^No errors found' "$work/blitz_tpl.log" \
-	&& ok "5 blitz todomvc_tpl: the copy gets keep and checks" || { bad "5 blitz todomvc_tpl: no keep in the copy, or roc check"; tail -20 "$work/blitz_tpl.log"; }
+grep -qx "on main" "$work/blitz_tpl/.boink/app.keep" && ok "5 blitz todomvc_tpl: keep state on main" || { bad "5 blitz todomvc_tpl: keep state $(cat "$work/blitz_tpl/.boink/app.keep" 2>&1)"; tail -20 "$work/blitz_tpl.log"; }
+grep -qx 'main = App.{ init!, view, ops, dev: {}, keep }' "$work/blitz_tpl/.boink/app/app.roc" && grep -q '^keep = { save: |m| Json.to_str_try(m)' "$work/blitz_tpl/.boink/app/app.roc" && grep -q '^No errors found' "$work/blitz_tpl.log" \
+	&& ok "5 blitz todomvc_tpl: the copy gets dev and keep and checks" || { bad "5 blitz todomvc_tpl: no dev or keep in the copy, or roc check"; tail -20 "$work/blitz_tpl.log"; }
+# 6. `main` is not an `App.{ ... }` literal: no dev build, with the reason.
+sed -e 's#"\.\./\.\./#"../../../../#g' -e 's/^main = App\.{ init!, view, keep }$/main = the_app\n\nthe_app = App.{ init!, view, keep }/' examples/blitz/todos.roc >"$work/blitz_nolit/todos.roc"
+cp examples/blitz/tw.css "$work/blitz_nolit/"
+check "$work/blitz_nolit/todos.roc" "$work/blitz_nolit.log"
+grep -q '^off 0 `main` is not an `App.{ ... }` literal$' "$work/blitz_nolit/.boink/todos.keep" && grep -q 'is not an `App.{ ... }` literal: the build has no dev mode' "$work/blitz_nolit.log" \
+	&& ok "6 Blitz main not a literal: off, said" || { bad "6 Blitz main not a literal: $(cat "$work/blitz_nolit/.boink/todos.keep" 2>&1)"; tail -20 "$work/blitz_nolit.log"; }
+grep -q 'dev: {}' "$work/blitz_nolit/.boink/todos/todos.roc" && bad "6 Blitz main not a literal: the copy has dev" || ok "6 Blitz main not a literal: the copy has no dev"
 exit $fail
