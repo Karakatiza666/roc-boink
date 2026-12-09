@@ -297,8 +297,8 @@ pub fn build(b: *std.Build) void {
     const roc_test_core = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
-    // The plugin platform (PL1): its reply lines.
-    for ([_][]const u8{ "platforms/plugin/main.roc" }) |f| {
+    // The plugin platform (PL1): its reply lines; the test plugin.
+    for ([_][]const u8{ "platforms/plugin/main.roc", "tests/plugin/bad/main.roc" }) |f| {
         const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
         t.has_side_effects = true;
         test_roc.dependOn(&t.step);

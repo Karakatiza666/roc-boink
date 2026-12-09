@@ -429,3 +429,62 @@ test "key: changes with Build.roc, roc, and a plugin's .roc file; not with other
     try std.testing.expect(k0 != try key(a, io, dir, src, "roc 1"));
 }
 
+/// A runner of the tests: `sh -c SCRIPT` in place of a built runner.
+fn testRunner(a: std.mem.Allocator, err: *std.ArrayList(u8), script: []const u8, time_ms: i64) !*Runner {
+    const r = try a.create(Runner);
+    r.* = .{ .a = a, .io = std.testing.io, .err = err, .child = undefined, .limits = .{ .time_ms = time_ms }, .app_dir = "app" };
+    try r.start(&.{ "/bin/sh", "-c", script });
+    return r;
+}
+
+test "runner errors (P9): a crash reply, an end with no reply, the time limit, a bad reply" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var err: std.ArrayList(u8) = .empty;
+    const what: What = .{ .hook = "transform", .file = "app/Post.up", .src = "line one\n" };
+    const line = "{\"op\":\"transform\"}\n";
+    // A crash reply: told at the file with the crash text; the runner is done.
+    {
+        const r = try testRunner(a, &err, "read l; echo '{\"ok\":false,\"crash\":\"boom\"}'", 10_000);
+        const reply = (try r.request(line, "upper", what)).?;
+        try std.testing.expect(try r.failure(reply, "upper", what));
+        try std.testing.expect(r.dead);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "── ● PLUGIN CRASH ── app/Post.up:1:1") != null);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "The plugin `upper` crashed in `transform`:\n\n    boom") != null);
+        r.finish();
+    }
+    // The runner ends with no reply: a crash, with its exit and its stderr.
+    err.clearRetainingCapacity();
+    {
+        const r = try testRunner(a, &err, "read l; echo 'host: gone' >&2; exit 7", 10_000);
+        try std.testing.expect(try r.request(line, "upper", what) == null);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "── ● PLUGIN CRASH ── app/Post.up:1:1") != null);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "with no reply") != null);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "host: gone") != null);
+    }
+    // No reply within the time limit: a limit; boink stops the runner by its PID.
+    err.clearRetainingCapacity();
+    {
+        const r = try testRunner(a, &err, "read l; exec sleep 30", 300);
+        try std.testing.expect(try r.request(line, "upper", what) == null);
+        try std.testing.expect(r.dead);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "── ● PLUGIN LIMIT ── app/Post.up:1:1") != null);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "within 300 ms") != null);
+    }
+    // A memory limit reply, and a reply that is not JSON.
+    err.clearRetainingCapacity();
+    {
+        const r = try testRunner(a, &err, "read l; echo '{\"ok\":false,\"limit\":\"memory\"}'", 10_000);
+        try std.testing.expect(try r.failure((try r.request(line, "upper", what)).?, "upper", what));
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "reached the memory limit") != null);
+    }
+    err.clearRetainingCapacity();
+    {
+        const r = try testRunner(a, &err, "read l; echo 'not json'; exec sleep 30", 10_000);
+        try std.testing.expect(try r.failure((try r.request(line, "upper", what)).?, "upper", what));
+        try std.testing.expect(r.dead);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "── ● PLUGIN RUNNER ── app/Post.up:1:1") != null);
+    }
+}
