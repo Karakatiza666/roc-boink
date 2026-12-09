@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, on_click]
 import core.Ctx
 import core.Io
@@ -21,6 +22,8 @@ import core.View
 # - `#ticker` (in the same `show`): a task node that sleeps for a minute. The hide cancels
 #   it, and its end writes nothing: the hide is one update (TC3).
 Model : { shown : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { shown: Bool.False }

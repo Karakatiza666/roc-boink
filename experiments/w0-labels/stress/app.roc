@@ -1,9 +1,10 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, focus_keyed, on_click, on_click_at, on_click_await, on_click_list, on_click_remove, on_click_select, on_click_with, on_input_at, on_port, show, switch, text, text_of]
 import core.View
 import core.Lens
@@ -19,6 +20,8 @@ import core.Template
 Row : { id : Str, n : I64, tags : List(Str), tn : U64, open : Bool, pings : U64 }
 
 Model : { rows : List(Row), sel : Str, next : U64, on : Bool, mode : Str, a : I64, b : I64, note : Str }
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [0, 1, 2].map(new_row), sel: "", next: 3, on: True, mode: "a", a: 0, b: 0, note: "" }

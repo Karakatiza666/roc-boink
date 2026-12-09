@@ -1,9 +1,10 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -14,6 +15,8 @@ import Comps
 # its own task, bound to its own state and props, and its part reads all at its place. Run
 # with tests/e2e/comps_tpl_test.roc.
 Model : Comps.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Comps.init!(flags, ctx)

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -13,6 +14,8 @@ import Params
 # (scripts/boink-test.sh runs `roc check` and `roc test`). HP: each handler's parameter
 # gets the event data; `|_|` gets none.
 Model : Params.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Params.init!(flags, ctx)

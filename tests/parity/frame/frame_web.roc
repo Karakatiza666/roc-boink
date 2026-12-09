@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, attr_of, el, text, text_of, on_click]
 import core.View
 import core.Ctx
@@ -20,6 +21,8 @@ import core.Motion
 # `#other`. The texts are the values in thousandths. The buttons: `#go` (bar to 1),
 # `#back` (bar to 0), `#stop` (bar stays where it is), `#kick` (spring to 100), `#inc` (`other` + 1).
 Model : { bar : Motion.Tween, spring : Motion.Spring, other : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { bar: Motion.tween({ duration: 200 }), spring: Motion.spring({ stiffness: 100.0, damping: 20.0 }), other: 0 }

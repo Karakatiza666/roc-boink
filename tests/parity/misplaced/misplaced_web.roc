@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of, on_click]
 import core.View
 import core.Attr
@@ -28,6 +29,8 @@ Model : { key : Str, on : Bool, s : Str, c : Str, rows : List(Row) }
 
 keys : List(Str)
 keys = ["a", "b1", "b2", "d", "e", "g", "h", "j", "k"]
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { key: "a", on: Bool.True, s: "S", c: "C", rows: [{ k: "r", s: "S" }] }

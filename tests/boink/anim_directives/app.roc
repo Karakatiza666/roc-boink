@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, on_click, show]
 import core.View
 import core.Ctx
@@ -14,6 +15,8 @@ import Dialog
 # Compile check of the golden Dialog.roc: the animation directives of the html schema
 # (packages/html/boink.zon, docs/BOINK_SCHEMA.md 12 and 19), and their L3 twin below.
 Model : Dialog.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Dialog.init!(flags, ctx)

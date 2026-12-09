@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import Sheet
@@ -12,6 +13,8 @@ import Sheet
 # 12): a kind that Anim.roc does not have, at the kind, and a value of the wrong type, at the
 # value. The call is in the view and in the op list, so roc reports each one two times.
 Model : Sheet.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Sheet.init!(flags, ctx)

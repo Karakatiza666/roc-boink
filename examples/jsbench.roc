@@ -1,10 +1,11 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	random: "https://github.com/niclas-ahden/roc-prng/releases/download/0.4.0/C3JpBYoPwC9SN5aweoh1Dux2K3iy4vfMTdAsWooE1HF5.tar.zst",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, class_of, each_sel, el, on_click, on_click_remove, on_click_select, on_edit, text, text_of]
 import core.View
 import core.Attr
@@ -23,6 +24,8 @@ import random.Random
 Row : { id : U64, label : Str }
 
 Model : { rows : List(Row), selected : Str, next_id : U64, seed : Random.Seed }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [], selected: "", next_id: 1, seed: Random.seed(42) }

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import "../../../hostlib/test/markup.txt" as table : Str
 import html.Html exposing [attr, class, el, on_click, show, text, text_of]
 import core.View
@@ -27,6 +28,8 @@ import core.Ctx
 # The page mounts with none of the three: each is made by its button (`#show-one`, `#show-fx`,
 # `#show-rows`), so a host that reads them otherwise mounts all the same, and the spec fails at a step.
 Model : { n : U64, one : Bool, fx : Bool, rows : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0, one: Bool.False, fx: Bool.False, rows: Bool.False }

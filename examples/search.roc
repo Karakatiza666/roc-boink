@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, each, el, on_click, on_click_latest, on_click_remove, on_click_run, on_input_latest, on_submit_run, prop_of, show, text, text_of]
 import core.View
 import core.Attr
@@ -34,6 +35,8 @@ Model : {
 	clicks : U64,
 	latest : Str,
 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html
 import core.View
 import core.Ctx
@@ -14,6 +15,8 @@ import Media
 # Compile check of the golden Media.roc (`<boink:media>`, docs/COLOR_SCHEME_DESIGN.md M3), and
 # expects on the test host (scripts/boink-test.sh runs `roc check` and `roc test`).
 Model : Media.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Media.init!(flags, ctx)

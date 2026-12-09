@@ -1,9 +1,10 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -13,6 +14,8 @@ import Parent
 # roc check of the goldens Parent.roc and Panel.roc: a `{#match}` in a component, at its root
 # and in its items (JF5), and expects on the test host.
 Model : Parent.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Parent.init!(flags, ctx)

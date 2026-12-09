@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import "../../../hostlib/test/urls.txt" as table : Str
 import html.Html exposing [attr, attr_of, bool_of, class, computed, el, on_click, on_click_with, prop_of, show, text]
 import core.View
@@ -18,6 +19,8 @@ import core.Ctx
 # `#links`: one place of each way that a URL runs or is followed. The URL names the place in
 # the title of the page.
 Model : { bad : Bool, frame : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { bad: Bool.False, frame: Bool.False }

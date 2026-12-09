@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, text, text_of]
 import core.Ctx
 import core.Io
@@ -18,6 +19,8 @@ import core.View
 # canceled by the click). tests/dvui/apps/spec_react.roc is the same app in the DVUI
 # vocabulary.
 Model : { count : U64, items : List(Str), next : U64, q : Str, on : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { count: 0, items: ["a", "b"], next: 0, q: "x", on: Bool.True }

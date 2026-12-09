@@ -1,9 +1,10 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -13,6 +14,8 @@ import Stress
 # compiled by boink (zig/boink/) to Stress.roc (docs/TEMPLATES_DESIGN.md). Run with
 # tests/e2e/stress_test.roc by `zig build e2e-templates`.
 Model : Stress.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Stress.init!(flags, ctx)

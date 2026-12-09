@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Anim
 import html.Html exposing [attr, attr_of, bool_of, class, class_of, each, el, on_click, on_click_with, on_submit, on_with, prop_of, show, style_of, switch, text, text_of]
 import core.View
@@ -18,6 +19,8 @@ import core.Ctx
 Form : { id : Str, hot : Bool, rows : List(Str) }
 
 Model : { name : Str, forms : List(Form), shown : Bool, sent : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| {

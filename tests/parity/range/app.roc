@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -15,6 +16,8 @@ import core.Ctx
 # disabled element), `#dr` is dragged. Each range is on a line of
 # its own, at the left edge, so the pointer meets it at the same point on both hosts.
 Model : { vol : Str, log : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { vol: "3", log: "" }

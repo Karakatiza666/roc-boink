@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, attr_of, bool_of, el, on_click, on_file, text, text_of]
 import core.View
 import core.Ctx
@@ -11,6 +12,8 @@ import core.Ctx
 # The app of tests/blitz/specs/file_input.scm (DF7): file inputs with no label, with a label,
 # disabled by the model, and with a `style` from the model.
 Model : { name : Str, locked : Bool, pad : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { name: "none", locked: Bool.False, pad: 0 }

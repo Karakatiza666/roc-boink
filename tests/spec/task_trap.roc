@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, on_click_with, text, text_of]
 import core.View
 import core.Attr
@@ -14,6 +15,8 @@ import pf.Task
 # TW1: a trap in one task ends that task only (tests/spec/specs/task_trap.scm and
 # task_trap_window.scm). Each task writes a line of the log; a task that traps writes none.
 Model : { go : Bool, go2 : Bool, log : List(Str) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { go: Bool.False, go2: Bool.False, log: [] }

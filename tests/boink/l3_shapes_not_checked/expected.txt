@@ -1,34 +1,34 @@
-── ○ NOT CHECKED ── app.roc:27:14
+── ○ NOT CHECKED ── app.roc:30:14
 
-27 | todos_lens = Lens.new(|m| m.todos, set_todos)
+30 | todos_lens = Lens.new(|m| m.todos, set_todos)
                   ^
 
 boink check reads a lens of the form `Lens.new(|m| m.f, |m, g| { ..m, f: g(m.f) })`. This lens has another form, so it is not checked.
 
-── ○ NOT CHECKED ── app.roc:33:45
+── ○ NOT CHECKED ── app.roc:36:45
 
-33 | counter = el("button", [on_click(|c| { ..c, n: c.n + 1 })], [text("+")])
+36 | counter = el("button", [on_click(|c| { ..c, n: c.n + 1 })], [text("+")])
                                                  ^
 
 The handler writes `n`, and no path of `Model` ends with it: the part at this place is not one that boink check can find. The write is not checked.
 
-── ○ NOT CHECKED ── app.roc:42:45
+── ○ NOT CHECKED ── app.roc:45:45
 
-42 | 			framed(el("button", [on_click(|m| { ..m, draft: "" })], [text("clear")])),
+45 | 			framed(el("button", [on_click(|m| { ..m, draft: "" })], [text("clear")])),
      			                                         ^
 
 The handler is in a call of `framed`, which makes a label scope that boink check does not follow. The write is not checked.
 
-── ○ NOT CHECKED ── app.roc:43:38
+── ○ NOT CHECKED ── app.roc:46:38
 
-43 | 			el("button", [on_click(|m| { ..m, todos: m.todos.map(|t| { ..t, title: "" }) }).writes("todos.title")], [text("blank")]),
+46 | 			el("button", [on_click(|m| { ..m, todos: m.todos.map(|t| { ..t, title: "" }) }).writes("todos.title")], [text("blank")]),
      			                                  ^
 
 The handler writes `todos` as a whole value, and the labels name parts of it (`todos[].title`). boink check cannot tell which parts change, so the write is not checked.
 
-── ○ NOT CHECKED ── app.roc:44:30
+── ○ NOT CHECKED ── app.roc:47:30
 
-44 | 			scope("draft", Html.focus(Lens.new(|_m| { n: 0 }, |m, _c| m), counter)),
+47 | 			scope("draft", Html.focus(Lens.new(|_m| { n: 0 }, |m, _c| m), counter)),
      			                          ^
 
 boink check reads a lens of the form `Lens.new(|m| m.f, |m, g| { ..m, f: g(m.f) })`. This lens has another form, so it is not checked.

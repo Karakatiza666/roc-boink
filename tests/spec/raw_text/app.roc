@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, text, text_of]
 import core.Ctx
 import core.View
@@ -18,6 +19,8 @@ import core.View
 # elements with static text and a hole, which were not broken. `#bad` writes a value that would
 # end the `style`: the whole text of `#css-a` is empty, so `#t-a` shows.
 Model : { a : Str, b : Str, n : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { a: "none", b: "none", n: 0 }

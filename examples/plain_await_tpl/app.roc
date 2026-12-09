@@ -1,9 +1,10 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -13,6 +14,8 @@ import Page
 # places the plain view Lookup.roc at `look`; its await settles through the settle of the
 # template's `ops`. Run with tests/e2e/plain_await_tpl_test.roc.
 Model : Page.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Page.init!(flags, ctx)

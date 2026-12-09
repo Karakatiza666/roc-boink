@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import "../../../hostlib/test/names.txt" as table : Str
 import html.Html exposing [attr, attr_of, bool_of, class, el, on_click, prop_of, switch, text, text_of]
 import core.View
@@ -16,6 +17,8 @@ import core.Ctx
 # engine to `View.keeps_tag` and `View.keeps_name` on every one of them; the class of a row
 # (keep, refuse) holds both to the table. The markup of `#places` writes the title of the page.
 Model : { n : U64, name : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0, name: "good" }

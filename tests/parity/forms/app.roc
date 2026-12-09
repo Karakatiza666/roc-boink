@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -14,6 +15,8 @@ import Forms
 # hole and a `change` handler on each radio (radio_checked.scm, web and Blitz), and `bind:group`
 # on a radio group and a checkbox group (bind_group.scm, web and Blitz; DF4).
 Model : Forms.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Forms.init!(flags, ctx)

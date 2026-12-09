@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -12,6 +13,8 @@ import Tags
 # Compile check of the golden Tags.roc (BG3: an app template with an `{#each}` and no text
 # hole), and expects on the test host (scripts/boink-test.sh runs `roc check` and `roc test`).
 Model : Tags.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Tags.init!(flags, ctx)

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -14,6 +15,8 @@ import Users
 # task reads the outer value), and the test host mounts each pending part with its key.
 # The tasks and settles run in the browser test of examples/search_tpl.
 Model : Users.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Users.init!(flags, ctx)

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.Ctx
 import core.Io
@@ -15,6 +16,8 @@ import core.View
 # key cancels the running task and starts one for the new key; the host keeps one template
 # for every key. tests/e2e/effect_test.roc counts the compiles, the starts and the cancels.
 Model : { on : Bool, key : Str, started : U64, ended : U64, seen : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { on: Bool.False, key: "a", started: 0, ended: 0, seen: "" }

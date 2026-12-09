@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [el, each, scope, text_of]
 import core.View
 import core.Lens
@@ -14,6 +15,8 @@ import core.Ctx
 Todo : { id : Str, title : Str }
 
 Model : { todos : List(Todo), done : List(Todo) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], done: [] }

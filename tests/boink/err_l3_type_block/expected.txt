@@ -1,6 +1,6 @@
-── ● WRITE OUTSIDE SCOPE ── app.roc:19:84
+── ● WRITE OUTSIDE SCOPE ── app.roc:20:84
 
-19 | 	title_view = scope("title", el("input", [on_input(|v, m| { ..m, left: { ..m.left, note: v } })], []))
+20 | 	title_view = scope("title", el("input", [on_input(|v, m| { ..m, left: { ..m.left, note: v } })], []))
      	                                                                                  ^
 
 The handler writes `left.note`, which is not under the label scope around it (`title`), and the handler has no `.writes(...)`. Add a write label, or correct the scope label.

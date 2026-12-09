@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/web/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -13,6 +14,8 @@ import Page
 # Build.roc (plugins/upper) claims `.up` files and gives boink their template text, which
 # boink compiles to the module `Page`. tests/plugin/run.sh builds this app with `boink build`.
 Model : Page.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Page.init!(flags, ctx)

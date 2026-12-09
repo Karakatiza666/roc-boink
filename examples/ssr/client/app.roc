@@ -1,10 +1,11 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	site: "../lib/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -17,6 +18,8 @@ import site.Flags
 # the server's nodes (mount({ hydrate: true }) in boot.js). `ops` makes this a build
 # of the template's op list (scripts/roc-build-app.sh: check is `ops`, release `release-ops`).
 Model : Page.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| Page.init(Flags.decode(flags))

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [el, on_port_with, show, text, text_of]
 import core.View
 import core.Ctx
@@ -13,6 +14,8 @@ import core.Ctx
 # logs and sends the level to the JS handler of port "level" (`app.onPort`).
 # At level 3 the `show` branch with the subscription hides, so later sends do nothing.
 Model : I64
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, ctx| {

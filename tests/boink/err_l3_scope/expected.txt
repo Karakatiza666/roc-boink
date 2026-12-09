@@ -1,6 +1,6 @@
-── ● UNKNOWN LABEL ── app.roc:27:11
+── ● UNKNOWN LABEL ── app.roc:30:11
 
-27 | 			scope("todo", text_of(|m| m.todos.len().to_str())),
+30 | 			scope("todo", text_of(|m| m.todos.len().to_str())),
      			       ^
 
 The label scope `todo` is not a path of `Model`: the model `Model` has no field `todo`. Did you mean `todos`?

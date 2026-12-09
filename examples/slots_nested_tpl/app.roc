@@ -1,9 +1,10 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -14,6 +15,8 @@ import Page
 # only the holes that read it, as if the content were written next to the use. Run with
 # tests/e2e/slots_nested_tpl_test.roc.
 Model : Page.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Page.init!(flags, ctx)

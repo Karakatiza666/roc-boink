@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, show, text, text_of]
 import core.View
 import core.Ctx
@@ -14,6 +15,8 @@ import core.Ctx
 # place and size, so the scroll offsets are the same on both hosts: the page is 4000 px
 # tall in a body with 8 px margins.
 Model : { box : Str, buttons : Str, guard : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { box: "0", buttons: "0", guard: Bool.False }

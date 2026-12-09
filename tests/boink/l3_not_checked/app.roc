@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [el, each, on_click, on_input, scope, text, text_of]
 import core.View
 import core.Lens
@@ -22,6 +23,8 @@ Filter := [All, Active, Done].{
 }
 
 Model : { filter : Filter, draft : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { filter: All, draft: "" }

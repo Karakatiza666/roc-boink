@@ -1,6 +1,6 @@
-── ● LENS OUTSIDE SCOPE ── app.roc:25:42
+── ● LENS OUTSIDE SCOPE ── app.roc:28:42
 
-25 | view = el("ul", [], [scope("todos", each(done_lens, |t| t.id, el("li", [], [text_of(|t| t.title)])))])
+28 | view = el("ul", [], [scope("todos", each(done_lens, |t| t.id, el("li", [], [text_of(|t| t.title)])))])
                                               ^
 
 The lens `done_lens` reads `done`, which is not under the label scope around it (`todos`). Correct the scope label, or move the lens into a scope of its field.

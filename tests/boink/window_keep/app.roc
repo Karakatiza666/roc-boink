@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Lens
@@ -17,6 +18,8 @@ import Plain
 # items, `{#each rows.keep_if(|r| r.n >= lo) as row (row.id) window={win}}`
 # (docs/TEMPLATES_DESIGN.md 5.13, step LW6). The window counts kept rows only.
 Model : Rows.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Rows.init!(flags, ctx)

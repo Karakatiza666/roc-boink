@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, attr_of, class, class_of, each, el, focus, on_click, on_input, prop_of, scope, show, style_of, switch, text, text_of]
 import core.View
 import core.Lens
@@ -17,6 +18,8 @@ import core.Ctx
 Point : { id : Str, x : I64, y : I64, r : I64 }
 
 Model : { points : List(Point), next : U64, line : Bool, grad : Bool, shape : Str, name : Str, a : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { points: [0, 1, 2].map(new_point), next: 3, line: True, grad: True, shape: "circle", name: "Ada", a: 0 }

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on, on_blur, text_of]
 import core.Ctx
 import core.View
@@ -13,6 +14,8 @@ import core.View
 # on a blur (the DVUI meaning, tests/blitz/m3/focus.scm), so that call does not count.
 # tests/spec/focus/dvui.roc is the same app in the DVUI vocabulary.
 Model : { first_in : U64, first_out : U64, second_in : U64, second_out : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { first_in: 0, first_out: 0, second_in: 0, second_out: 0 }

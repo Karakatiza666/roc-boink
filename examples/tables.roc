@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, attr_of, class, class_of, each, el, on_click, show, text, text_of]
 import core.View
 import core.Lens
@@ -16,6 +17,8 @@ import core.Ctx
 Row : { id : Str, n : I64 }
 
 Model : { rows : List(Row), next : U64, nest : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| { rows: [0, 1, 2].map(|i| new_row(i, flags)), next: 3, nest: False }

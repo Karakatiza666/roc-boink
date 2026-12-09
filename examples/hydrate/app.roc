@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, attr_of, bool_of, class, class_of, each, el, every, focus, on_click, on_click_with, on_input, prop_of, scope, show, style_of, switch, text, text_of]
 import core.View
 import core.Lens
@@ -17,6 +18,8 @@ import core.Ctx
 Item : { id : Str, n : I64, tags : List(Str) }
 
 Model : { name : Str, empty : Str, items : List(Item), next : U64, on : Bool, mode : Str, a : I64, ticks : I64, link : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {

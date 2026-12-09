@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, each, el, on_click_with, on_file, show, text, text_of]
 import core.View
 import core.Lens
@@ -19,6 +20,8 @@ import core.Ctx
 Row : { info : Ctx.FileInfo, inspected : Bool, sha : Str, starts : Str, url : Str, saved : Str }
 
 Model : { rows : List(Row) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [] }

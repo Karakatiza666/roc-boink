@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of, on_click]
 import core.Ctx
 import core.Io
@@ -20,6 +21,8 @@ import core.View
 #   `items`: tasks of 0.1 s. The settled part of `#lang` has no handler, so a settle with
 #   the same text (a new key back to "en") uses the part compiled before (AW2c).
 Model : { key : Str, shown : Bool, count : U64, prefs : { lang : Str }, items : List(Str) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { key: "a", shown: Bool.False, count: 0, prefs: { lang: "en" }, items: ["x", "y"] }

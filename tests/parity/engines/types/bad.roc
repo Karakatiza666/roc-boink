@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 	pf: platform "../../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [el]
 import html.Anim
 import Tween
@@ -14,6 +15,8 @@ import core.Ctx
 # Each call in `view` passes one engine's value to the other engine (`html.Anim` and `Tween`,
 # Tween.roc): `roc check` gives 3 type mismatches, one at each argument.
 Model : {}
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {}

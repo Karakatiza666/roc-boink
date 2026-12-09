@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import BigList
@@ -13,6 +14,8 @@ import "tw.css" as tw : Str
 # docs/gpu/blitz-design.md 8.4): BigList.roc, shared with the desktop app (blitz.roc).
 # The flags give the row count ("" for 100,000). Tests: tests/e2e/biglist_test.roc.
 Model : BigList.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| BigList.init(U64.from_str(flags) ?? 100000, Bool.False)

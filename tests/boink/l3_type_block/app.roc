@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [el, focus, on_input, scope]
 import core.View
 import core.Lens
@@ -18,6 +19,8 @@ Header :: [].{
 	title_view : View(Model)
 	title_view = scope("title", el("input", [on_input(|v, m| { ..m, title: v })], []))
 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { left: { count: 0, note: "" }, right: { count: 0, note: "" }, title: "" }

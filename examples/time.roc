@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, each, el, every, on_click, show, text, text_of]
 import core.View
 import core.Lens
@@ -15,6 +16,8 @@ import core.Ctx
 Moment : { id : Str, level : I64, at : I64 }
 
 Model : { level : I64, now : I64, moments : List(Moment), paused : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { level: 0, now: 0, moments: [], paused: False }

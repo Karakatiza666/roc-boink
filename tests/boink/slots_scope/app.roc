@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -15,6 +16,8 @@ Model : Page.Model
 
 start : Model
 start = { n: 0, groups: [{ id: 1, tag: "a", it: { items: [{ id: 1, name: "x" }, { id: 2, name: "y" }] } }, { id: 2, tag: "b", it: { items: [{ id: 3, name: "z" }] } }] }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| start

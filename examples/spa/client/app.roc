@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, text, text_of]
 import core.View
 import core.Ctx
@@ -18,6 +19,8 @@ Model : { path : Str, count : I64 }
 ## The model of the flags, the browser's `location.pathname` (an empty string is `/`).
 start : Str -> Model
 start = |flags| { path: if flags == "" "/" else flags, count: 0 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| start(flags)

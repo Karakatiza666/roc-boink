@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, show, text, text_of]
 import core.View
 import core.Ctx
@@ -13,6 +14,8 @@ import core.Ctx
 # handler runs (`#seen`; the Blitz host also runs it with "false" at the blur); `#more` shows a
 # third one, which then takes no focus.
 Model : { more : Bool, seen : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { more: Bool.False, seen: 0 }

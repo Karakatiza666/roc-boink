@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -12,6 +13,8 @@ import Edits
 # Compile check of the golden Edits.roc (scripts/boink-test.sh): handler statements that
 # edit a list and report it (W5), and the stored mark before the each of `rows`.
 Model : Edits.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Edits.init!(flags, ctx)

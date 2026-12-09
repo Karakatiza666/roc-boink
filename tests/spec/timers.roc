@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click_with, task, text, text_of]
 import core.View
 import core.Ctx
@@ -16,6 +17,8 @@ import core.Io
 # tests/dvui/specs/tasks.scm and tests/dvui/specs/real.scm (Blitz and DVUI);
 # tests/dvui/apps/spec_timers.roc is the same app in the DVUI vocabulary.
 Model : { count : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { count: 0 }

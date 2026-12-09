@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click_with, text, text_of]
 import core.View
 import core.Ctx
@@ -12,6 +13,8 @@ import core.Ctx
 # plus a POST with headers, a request that does not complete, and a timeout.
 # The dev server (platforms/web/www/serve.mjs) answers /quote, /echo and /slow.
 Model : { state : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { state: "nothing yet" }

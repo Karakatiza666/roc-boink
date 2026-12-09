@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, on_click]
 import core.View
 import core.Lens
@@ -43,6 +44,8 @@ Item : { id : Str }
 SizeItem : { id : Str, class : Str }
 
 Model : { items : List(Item), xs : List(Item), ys : List(Item), ss : List(SizeItem), ps : List(Item), os : List(Item) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { items: all, xs: xs_all, ys: ys_all, ss: ss_all, ps: [{ id: "p1" }, { id: "p2" }], os: [{ id: "o1" }, { id: "o2" }] }

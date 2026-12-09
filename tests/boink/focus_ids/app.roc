@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -13,6 +14,8 @@ import Focus
 # that the template or its component has, so boink accepts the template. The focus moves
 # in the browser; the test host runs pure handlers only.
 Model : Focus.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Focus.init!(flags, ctx)

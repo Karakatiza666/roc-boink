@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, bool_of, el, on, on_click, on_click_with, show, text, text_of]
 import core.View
 import core.Ctx
@@ -17,6 +18,8 @@ import core.Ctx
 # model, so the static render has the live DOM's `open` (the render law). `#j` is the JFP
 # probe's dialog (tests/parity/specs/modal_jfp.scm).
 Model : { log : Str, d : Bool, e : Bool, t : Bool, j : Bool, under : U64, after : U64, hold : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { log: "", d: Bool.False, e: Bool.False, t: Bool.False, j: Bool.False, under: 0, after: 0, hold: Bool.False }

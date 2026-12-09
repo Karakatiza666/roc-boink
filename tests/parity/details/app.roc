@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, show, text, text_of]
 import core.View
 import core.Ctx
@@ -13,6 +14,8 @@ import core.Ctx
 # summary toggle `open`, which the law does not compare. The summary's click handler re-renders
 # the view.
 Model : { clicks : U64, guard : Bool, said : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { clicks: 0, guard: Bool.False, said: "nothing" }

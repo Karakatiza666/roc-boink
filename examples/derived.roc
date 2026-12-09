@@ -1,9 +1,10 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -17,6 +18,8 @@ import core.Template
 # and that a write of `title` does not run the derive. `view` is the same page, for the
 # render law. scripts/roc-build-app.sh builds an app that exposes `ops` the ops way.
 Model : { n : U64, title : Str }
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0, title: "t" }

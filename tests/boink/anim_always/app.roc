@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, on_click, show]
 import core.View
 import core.Ctx
@@ -15,6 +16,8 @@ import Sheet
 # `|always` before or after `|global`, and the kind `custom` with a script constant, against the
 # L3 twin below.
 Model : Sheet.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Sheet.init!(flags, ctx)

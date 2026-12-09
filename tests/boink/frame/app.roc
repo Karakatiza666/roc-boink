@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, attr_of, el, text, text_of, on_click]
 import core.View
 import core.Ctx
@@ -15,6 +16,8 @@ import Frame
 # Compile check of the golden Frame.roc (`<boink:frame>`, step A9, docs/ANIMATION_DESIGN.md 8.7),
 # and expects on the test host (scripts/boink-test.sh runs `roc check` and `roc test`).
 Model : Frame.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Frame.init!(flags, ctx)

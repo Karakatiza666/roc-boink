@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr_of, el, text, text_of, on_click]
 import core.View
 import core.Ctx
@@ -15,6 +16,8 @@ import Rows
 # Compile check of the golden Rows.roc (step D5, docs/ANIMATION_DESIGN.md 8.6): `animate:flip` with
 # options and with `|always` on the root element of a keyed each item, against the L3 twin below.
 Model : Rows.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Rows.init!(flags, ctx)

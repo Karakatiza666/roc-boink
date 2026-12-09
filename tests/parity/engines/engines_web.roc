@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, on_click, show]
 import html.Anim
 import core.View
@@ -29,6 +30,8 @@ import core.Lens
 Item : { id : Str }
 
 Model : { open : Bool, open2 : Bool, open3 : Bool, open5 : Bool, items : List(Item) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { open: Bool.False, open2: Bool.False, open3: Bool.False, open5: Bool.False, items: all }

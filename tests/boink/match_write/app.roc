@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -12,6 +13,8 @@ import Lists
 # Compile check of the golden Lists.roc (`{#match}`, JF5), and expects on the test host
 # (scripts/boink-test.sh runs `roc check` and `roc test`).
 Model : Lists.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Lists.init!(flags, ctx)

@@ -1,10 +1,11 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 	url: "https://github.com/niclas-ahden/roc-url/releases/download/0.7.0/DCKNTirZCLugy1ZydPLrYpefR71RYq1HFUpgQVSNvaFy.tar.zst",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click_with, on_url_change, on_with, text, text_of]
 import core.View
 import core.Ctx
@@ -15,6 +16,8 @@ import url.Uri
 # page load), and `on_url_change` for Back and Forward. `init!` reads the
 # query from `current_url!`.
 Model : Str
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, ctx| {

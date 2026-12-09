@@ -6,12 +6,13 @@
 # `each` item. In this file, one handler or a U64 result builds. examples/tasks.roc
 # crashes the same way; there a U64 result alone is not enough, and no small
 # workaround was found. Not yet reported upstream.
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [each, el, on_click_await, text, text_of]
 import core.View
 import core.Lens
@@ -21,6 +22,8 @@ import core.Await
 Row : { id : Str, text : Str }
 
 Model : { rows : List(Row) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_, _| { rows: [{ id: "r0", text: "r0" }] }

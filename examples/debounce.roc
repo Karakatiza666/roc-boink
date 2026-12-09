@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click_with, on_with, text, text_of]
 import core.View
 import core.Ctx
@@ -12,6 +13,8 @@ import core.Ctx
 # Each key press starts the "search" timer again, so the search runs one
 # time, 200 ms after the typing stops, with the last text. Cancel drops the timer.
 Model : { typed : Str, searched : Str, searches : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { typed: "", searched: "", searches: 0 }

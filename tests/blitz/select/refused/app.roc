@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 	pf: platform "../../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -13,6 +14,8 @@ import core.Ctx
 # "c" for any choice, `#free` has no handler and no value hole, and `#wrap`'s handler is on the
 # element around it (it refuses too, but does not answer the select's edit).
 Model : { keep : Str, fix : Str, wrap : Str, log : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { keep: "a", fix: "a", wrap: "a", log: "" }

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, el, focus, on_click, on_click_with, on_input, prop_of, scope, text, text_of]
 import core.View
 import core.Ctx
@@ -36,6 +37,8 @@ Shared : { auth : Auth.State, cart : Cart.State, currency : Str }
 Product : { id : Str, name : Str, cents : U64, qty : U64, auto : Bool }
 
 Model : { shared : Shared, products : List(Product), profile : { note : Str } }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {

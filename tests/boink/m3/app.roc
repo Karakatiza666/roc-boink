@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -14,6 +15,8 @@ import Clock
 # (scripts/boink-test.sh runs `roc check` and `roc test`). The handlers with a
 # `Ctx` cannot run in an `expect`: the browser tests cover them (stress).
 Model : Clock.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Clock.init!(flags, ctx)

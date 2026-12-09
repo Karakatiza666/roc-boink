@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 	pf: platform "../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, each, el, on_click, on_edit, on_with, text, text_of]
 import core.View
 import core.Attr
@@ -24,6 +25,8 @@ Row : { id : U64, label : Str, tags : List(Str) }
 
 new_row : U64 -> Row
 new_row = |id| { id, label: "r${id.to_str()}", tags: ["a", "b", "c"].map(|t| "${t}${id.to_str()}") }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [1, 2, 3, 4, 5].map(new_row), next: 6, clicks: 0, eq: [1, 2, 3] }

@@ -1,10 +1,11 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 	spec: "../packages/spec/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, text, text_of]
 import core.View
 import core.Ctx
@@ -13,6 +14,8 @@ import "counter/specs/counter.scm" as counter_spec : Str
 
 # The smallest app on the block host: one hole, two handlers.
 Model : { count : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { count: 0 }

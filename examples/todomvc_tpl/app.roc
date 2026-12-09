@@ -1,9 +1,10 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -13,6 +14,8 @@ import TodoMvc
 # TodoMvc.roc next to it (docs/TEMPLATES_DESIGN.md). scripts/roc-build-app.sh runs
 # boink first. The app root stays plain Roc: boink makes a module, not an app.
 Model : TodoMvc.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| TodoMvc.init!(flags, ctx)

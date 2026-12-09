@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_input, prop_of, text, text_of]
 import core.View
 import core.Ctx
@@ -14,6 +15,8 @@ import core.Ctx
 # chosen option. examples/hydrate_fields/specs/hydrate_fields.scm reads what the browser
 # parsed from the server's HTML, before the runtime starts (www/index.html).
 Model : { note : Str, lead : Str, markup : Str, cr : Str, empty : Str, fruit : Str, none : Str, pie : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { note: "hello world", lead: "\nlead", markup: "<b>&</textarea>", cr: "\rcr", empty: "", fruit: "kiwi", none: "grape", pie: "kiwi pie" }

@@ -1,9 +1,10 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -16,6 +17,8 @@ import Parts
 # (its place and what its props read), so on a host with sets a write elsewhere skips
 # their holes, and a write of a prop's field does not.
 Model : Parts.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Parts.init!(flags, ctx)

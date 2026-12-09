@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, on_click, on_click_select, on_click_with, scope, text, text_of]
 import core.View
 import core.Lens
@@ -16,6 +17,8 @@ import core.Ctx
 Group : { id : Str, xs : List(I64) }
 
 Model : { big : List(I64), groups : List(Group), picks : List(Group), sel : Str, extra : List(Group) }
+
+main = App.{ init!, view }
 
 # The size depends on the flags, so the lists are built at run time. A
 # constant list is static data, and its first write copies it.

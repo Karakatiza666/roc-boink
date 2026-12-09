@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
@@ -15,6 +16,8 @@ import core.Ctx
 # line of its own. (`bind:value` over `{#each}` options in a template, in either mount order:
 # tests/blitz/select/mount.scm.)
 Model : { fruit : Str, none : Str, log : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { fruit: "a", none: "zz", log: "" }

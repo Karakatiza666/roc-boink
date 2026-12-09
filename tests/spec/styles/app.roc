@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import "../../../hostlib/test/styles.txt" as table : Str
 import html.Html exposing [attr, class, el, on_click, style_of, text]
 import core.View
@@ -18,6 +19,8 @@ import core.Ctx
 #
 # `#places`: values that try to set the width of their element, which is 100 px.
 Model : { bad : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { bad: Bool.False }

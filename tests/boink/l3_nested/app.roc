@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [el, each, on_click, on_input, scope, text, text_of]
 import core.View
 import core.Lens
@@ -16,6 +17,8 @@ Todo : { id : Str, title : Str, done : Bool, tags : List(Str) }
 Settings : { theme : { dark : Bool, accent : Str }, lang : Str }
 
 Model : { todos : List(Todo), draft : Str, settings : Settings }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", settings: { theme: { dark: False, accent: "blue" }, lang: "en" } }

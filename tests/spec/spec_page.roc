@@ -1,10 +1,11 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	spec: "../../packages/spec/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, every, on, on_click, on_file, on_input, on_submit, on_url_change, text, text_of]
 import core.View
 import core.Ctx
@@ -28,6 +29,8 @@ Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : St
 
 start : Model
 start = { clicks: 0, name: "", ticks: 0, at: 0, path: "", size: "", sent: "", downs: 0, ups: 0, taps: 0, doubles: 0, agrees: 0, picked: "", drops: 0, keys: "" }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| start

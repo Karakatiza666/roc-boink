@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -13,6 +14,8 @@ import Page
 # parents, forwarding through two components, a component use in content), and expects on
 # the test host for the view form (the slot marks as `Keyed`).
 Model : Page.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Page.init!(flags, ctx)

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, text]
 import core.View
 import core.Lens
@@ -24,6 +25,8 @@ import html.Anim
 Item : { id : Str }
 
 Model : { rows : List(Item), win : Html.ListWindow }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { rows: all, win: { ..Html.list_window(20, 60), overscan: 0 } }

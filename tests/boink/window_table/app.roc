@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Lens
@@ -15,6 +16,8 @@ import Table
 # a `tbody` (docs/TEMPLATES_DESIGN.md 5.13). Its spacers are `tr`s; the scroll handler is
 # on the `div` around the table.
 Model : Table.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| start

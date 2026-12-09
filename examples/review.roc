@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, focus_try, on_blur, on_click, on_click_select, on_click_with, on_list, scope, show, text, text_of]
 import core.View
 import core.Lens
@@ -41,6 +42,8 @@ Late : { id : Str, n : I64 }
 # 6. A form in a `show` closes itself on send and starts a timer. The reply
 #    writes the model around the form, which is still there.
 Model : { groups : List(Group), sel : Str, names : List(Name), box_blurs : U64, r : Try(I64, [None]), left : List(Late), right : List(Late), flip : Bool, form : Bool, saved : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { groups: ["g1", "g2", "g3"].map(new_group), sel: "g3", names: [("n1", "a"), ("n2", "b"), ("n3", "c")].map(|(id, name)| { id, name, blurs: 0 }), box_blurs: 0, r: Ok(5), left: [{ id: "a", n: 0 }], right: [], flip: False, form: True, saved: 0 }

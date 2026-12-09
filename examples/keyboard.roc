@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, keyboard, on_click, on_key, on_key_down, show, text, text_of]
 import core.View
 import core.Ctx
@@ -12,6 +13,8 @@ import core.Ctx
 # Three document key subscriptions live in `show` branches: "Stop listening"
 # hides them, so their blocks and listeners go away.
 Model : { last_key : Str, keys_seen : U64, escapes : U64, input_key : Str, submits : U64, listening : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { last_key: "", keys_seen: 0, escapes: 0, input_key: "", submits: 0, listening: True }

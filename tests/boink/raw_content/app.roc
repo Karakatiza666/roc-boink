@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -13,6 +14,8 @@ import Raw
 # Compile check of the golden Raw.roc: the contents of `<style>` and of a `<script>` in an
 # element are static text, verbatim (the schema's `raw_content`, docs/BOINK_SCHEMA.md 13).
 Model : Raw.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Raw.init!(flags, ctx)

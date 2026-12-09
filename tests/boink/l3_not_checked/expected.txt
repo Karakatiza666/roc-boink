@@ -1,13 +1,13 @@
-── ○ NOT CHECKED ── app.roc:38:11
+── ○ NOT CHECKED ── app.roc:41:11
 
-38 | 			scope("filter.kind", text_of(|m| m.filter.name())),
+41 | 			scope("filter.kind", text_of(|m| m.filter.name())),
      			       ^
 
 The label scope `filter.kind` is under `filter` (`Filter`): an opaque or nominal type, which boink check does not open. The label is not checked.
 
-── ○ NOT CHECKED ── app.roc:39:58
+── ○ NOT CHECKED ── app.roc:42:58
 
-39 | 			el("button", [on_click(|m| { ..m, draft: "" }).writes(field)], [text("clear")]),
+42 | 			el("button", [on_click(|m| { ..m, draft: "" }).writes(field)], [text("clear")]),
      			                                                      ^
 
 The write label is not a string literal, so boink check does not check it.

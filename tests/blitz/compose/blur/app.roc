@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 	pf: platform "../../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text_of]
 import core.View
 import core.Ctx
@@ -11,6 +12,8 @@ import core.Ctx
 # IM2 (tests/blitz/compose/blur.scm): a composition ends when the focus leaves its field. Each
 # field writes its text on `input`; the element around it counts its `change` events.
 Model : { a : Str, b : Str, changes : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { a: "", b: "", changes: 0 }

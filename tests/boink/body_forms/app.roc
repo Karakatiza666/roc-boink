@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -15,6 +16,8 @@ import Forms
 # (the effect in a `match` branch, the edits in a loop) are checked by the golden text:
 # the test host runs pure handlers only.
 Model : Forms.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Forms.init!(flags, ctx)

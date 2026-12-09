@@ -1,10 +1,11 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "@CORE@",
 	html: "@HTML@",
 	pf: platform "@PLATFORM@",
 	ui: "@UI@",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, on_input, prop_of, text, text_of]
 import core.Ctx
 import core.Lens
@@ -30,6 +31,8 @@ seat = |m|
 	} else {
 		{ ..m, name: "", guests: m.guests.append({ seat: m.guests.len() + 1, name: m.name }), news: Ui.toast(m.news, "${m.name} sits down") }
 	}
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| start(flags)

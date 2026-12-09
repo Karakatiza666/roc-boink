@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, bool_of, el, on, on_click_with, text, text_of]
 import core.View
 import core.Ctx
@@ -14,6 +15,8 @@ import core.Ctx
 # live DOM (the render law). The browser can close the dialog itself: Escape, or
 # a button of a `<form method="dialog">`. The `close` event tells the model.
 Model : { opened : U64, confirmed : U64, closed : U64, open : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { opened: 0, confirmed: 0, closed: 0, open: False }

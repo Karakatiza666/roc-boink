@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import "../../../hostlib/test/urls.txt" as table : Str
 import html.Html exposing [attr, attr_of, class, computed, el, on_click, prop_of, show, text]
 import core.View
@@ -19,6 +20,8 @@ import core.Ctx
 # `#table`: each row of hostlib/test/urls.txt with a tag, as a hole, a property and a static
 # attribute; `#svg-table`: the rows of `set` and `animate` in SVG (the render law holds runtime.js to `View.refuses`).
 Model : { bad : Bool, late : Bool, prefix : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { bad: Bool.False, late: Bool.False, prefix: Bool.False }

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -16,6 +17,8 @@ import Parent
 # pending part with its own key. The tasks and settles run in the browser test of
 # examples/comps_tpl (tests/e2e/comps_tpl_test.roc).
 Model : Parent.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Parent.init!(flags, ctx)

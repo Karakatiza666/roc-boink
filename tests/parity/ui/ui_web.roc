@@ -1,10 +1,11 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	ui: "../../../packages/ui/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, el, text]
 import ui.Ui
 import core.View
@@ -20,6 +21,8 @@ import core.Lens
 # sets the times and easings with the `--ui-*` properties: 200 ms in and 100 ms out, linear,
 # so the values half way are exact on both hosts.
 Model : { fruit : Ui.Select, menu : Ui.Menu, dialog : Ui.Dialog, toasts : Ui.Toasts, log : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { fruit: Ui.select_state("pear"), menu: Ui.menu_state, dialog: Ui.dialog_state, toasts: Ui.toasts_state, log: "" }

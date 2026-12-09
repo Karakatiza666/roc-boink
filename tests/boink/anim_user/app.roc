@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, text_of, on_click, show]
 import core.View
 import core.Ctx
@@ -19,6 +20,8 @@ import User
 # import's name (`in:twirl`), else the engine's built-in (`out:fly`). The L3 twin below calls
 # the same functions.
 Model : User.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| User.init!(flags, ctx)

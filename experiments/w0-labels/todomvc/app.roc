@@ -1,9 +1,10 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html
 import core.View
 import core.Lens
@@ -16,6 +17,8 @@ import core.Template
 Todo : { id : Str, title : Str, done : Bool, editing : Bool, draft : Str }
 
 Model : { todos : List(Todo), draft : Str, filter : Str, next_id : U64 }
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| {

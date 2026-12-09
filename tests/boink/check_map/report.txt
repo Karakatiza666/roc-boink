@@ -1,4 +1,4 @@
-── ✗ too many args ─────────────────────────────────────────────── app.roc:19:22
+── ✗ too many args ─────────────────────────────────────────────── app.roc:22:22
 
 This function expects 2 arguments, but it got 3 instead.
 

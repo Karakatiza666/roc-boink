@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, on_click_with, text, text_of]
 import core.View
 import core.Attr
@@ -14,6 +15,8 @@ import core.Io
 # up to the mount option `restarts` (tests/spec/specs/restart*.scm). Each crash depends on
 # the model or the URL, so the compiler cannot see it coming.
 Model : { count : U64, bad : Bool }
+
+main = App.{ init!, view }
 
 # A mount after `#arm` (the URL holds "boom") traps in the reply of `current_url!`, during
 # the mount.

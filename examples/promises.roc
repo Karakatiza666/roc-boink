@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, each, el, focus, on_click, on_click_shape, on_click_with, scope, text, text_of]
 import core.View
 import core.Lens
@@ -21,6 +22,8 @@ Row : { name : Str, tags : List(Str) }
 Group : { title : Str, inner : { names : List(Str) } }
 
 Model : { items : List(Str), a : I64, log : List(Str), first : Str, rows : List(Row), groups : List(Group), motto : Str, held : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| {

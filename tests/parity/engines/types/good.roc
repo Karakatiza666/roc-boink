@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	html: "../../../../packages/html/main.roc",
 	pf: platform "../../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [el]
 import html.Anim
 import Tween
@@ -15,6 +16,8 @@ import core.Ctx
 # distinct nominal types. Each attach function takes its own engine's value: `roc check` gives
 # no error. bad.roc mixes them: `roc check` gives a type mismatch at each mixed call.
 Model : {}
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {}

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Anim
 import html.Html exposing [attr, attr_of, each, el, on_click, text, text_of]
 import core.View
@@ -14,6 +15,8 @@ import core.Ctx
 # (tests/spec/specs/clobber_walk.scm): the field is that property of its form, and the form is
 # the parent of the field, so a walk by the property never ends.
 Model : { rows : List(Str) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: ["a", "b", "c"] }

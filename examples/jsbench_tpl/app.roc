@@ -1,10 +1,11 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	random: "https://github.com/niclas-ahden/roc-prng/releases/download/0.4.0/C3JpBYoPwC9SN5aweoh1Dux2K3iy4vfMTdAsWooE1HF5.tar.zst",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -15,6 +16,8 @@ import Bench
 # Bench.boink, compiled by boink (zig/boink/) to Bench.roc (docs/TEMPLATES_DESIGN.md).
 # The rows are `{#each ... select={selected}}`, the `each_sel` of layer 3.
 Model : Bench.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [], selected: "", next_id: 1, seed: Random.seed(42) }

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, text, on_click, show]
 import core.View
 import core.Ctx
@@ -22,6 +23,8 @@ import "dialog_tw.css" as tw : Str
 # dialog_tw.css is Tailwind v4.3.5's output for this app (scripts/tailwind.sh -i
 # dialog_tw_in.css -o dialog_tw.css, in this directory).
 Model : { open : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { open: Bool.False }

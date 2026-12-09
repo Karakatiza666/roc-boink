@@ -1,10 +1,11 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 	ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -33,6 +34,8 @@ Model : {
 	chat : Link,
 	presence : Link,
 }
+
+main = App.{ init!, view }
 
 ## The flags are the chat server's base URL; "" is the page's own server.
 init! : Str, Ctx(Model) => Model

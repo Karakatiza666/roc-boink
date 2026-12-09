@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -12,6 +13,8 @@ import Page
 # Compile check of the goldens Page.roc and Panel.roc (JF7: a slot render and a fallback in
 # a `{:case}` of a component's `{#match}`), and expects on the test host.
 Model : Page.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| start

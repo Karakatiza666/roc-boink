@@ -1,10 +1,11 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	ui: "../../packages/ui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import Widgets
@@ -13,6 +14,8 @@ import Widgets
 # shared with blitz.roc. The flags give the table's row count ("" for 1,000).
 # Tests: examples/widgets/specs/widgets.scm.
 Model : Widgets.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| Widgets.init(U64.from_str(flags) ?? 1000)

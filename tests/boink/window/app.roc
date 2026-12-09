@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Lens
@@ -16,6 +17,8 @@ import Plain
 # (scripts/boink-test.sh runs `roc check` and `roc test`): a windowed list,
 # `{#each rows as row, i (row.id) window={win}}` (docs/TEMPLATES_DESIGN.md 5.13).
 Model : Rows.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Rows.init!(flags, ctx)

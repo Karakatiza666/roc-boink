@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, each, el, on_click, on_click_await, on_click_with, text, text_of]
 import core.View
 import core.Lens
@@ -17,6 +18,8 @@ import core.Await
 Item : { id : Str, text : Str }
 
 Model : { count : I64, status : Str, quote : Str, chain : Str, nap : Str, items : List(Item) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { count: 0, status: "idle", quote: "", chain: "", nap: "", items: [{ id: "i0", text: "i0" }, { id: "i1", text: "i1" }] }

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -14,6 +15,8 @@ import Picks
 # (`{h.name}`, `{h.id}`, `h.id == picked`) type-check, and the test host mounts the pending
 # part with its key.
 Model : Picks.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Picks.init!(flags, ctx)

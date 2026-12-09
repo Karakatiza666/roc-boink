@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, each, el, every, on_click, on_click_remove, show, switch, text, text_of]
 import core.View
 import core.Lens
@@ -15,6 +16,8 @@ import core.Ctx
 Item : { id : Str, ticks : U64 }
 
 Model : { items : List(Item), on : Bool, mode : Str, shown : U64, branch : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { items: [{ id: "a", ticks: 0 }, { id: "b", ticks: 0 }], on: True, mode: "a", shown: 0, branch: 0 }

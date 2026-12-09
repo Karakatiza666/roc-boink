@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 	pf: platform "../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html
 import core.View
 import core.Lens
@@ -19,6 +20,8 @@ import html.Anim
 Todo : { id : Str, title : Str, done : Bool, editing : Bool, draft : Str }
 
 Model : { todos : List(Todo), draft : Str, filter : Str, next_id : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| {

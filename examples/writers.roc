@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 	pf: platform "../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, on_click_with, scope, text, text_of]
 import core.Ctx
 import core.Io
@@ -19,6 +20,8 @@ import core.Writer
 # (tests/e2e/writers_test.roc counts them); the task's own set is empty, so its start and
 # its end wake nothing, and the defer of `busy` writes `busy` only.
 Model : { hits : Str, busy : Str, error : Str, other : Str, step : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { hits: "", busy: "", error: "", other: "", step: 0 }

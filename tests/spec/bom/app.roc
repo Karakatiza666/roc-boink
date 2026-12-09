@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, attr_of, el, on_click, prop_of, show, style_of, text, text_of]
 import core.View
 import core.Ctx
@@ -11,6 +12,8 @@ import core.Ctx
 # A string that starts with U+FEFF keeps it in a page (tests/spec/specs/bom.scm): in a text, a
 # value, the name of an attribute and of a style property. A name without it is another name.
 Model : { on : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { on: Bool.False }

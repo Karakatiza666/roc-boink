@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, bool_of, el, on_click, show, text, text_of]
 import core.View
 import core.Ctx
@@ -12,6 +13,8 @@ import core.Ctx
 # (tests/parity/specs/file_keys.scm, on the web and Blitz hosts). A key subscription that
 # prevents the keys stops the click; a file input that the model disables takes no keys.
 Model : { clicks : U64, maybe : U64, guard : Bool, locked : Bool, said : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { clicks: 0, maybe: 0, guard: Bool.False, locked: Bool.False, said: "nothing" }

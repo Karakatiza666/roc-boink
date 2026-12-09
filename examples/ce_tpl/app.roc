@@ -1,9 +1,10 @@
-app [Model, init!, view, ops] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -13,6 +14,8 @@ import Ce
 # custom element and on a wrapper `div`, `ondone` (no hyphen) on a custom element, a
 # handler modifier, and an element with a shadow root. Run with tests/e2e/ce_tpl_test.roc.
 Model : Ce.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Ce.init!(flags, ctx)

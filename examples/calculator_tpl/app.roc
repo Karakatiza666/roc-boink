@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [el, text, text_of, prop_of, attr, on, on_input, on_click_with, focus]
 import core.View
 import core.Lens
@@ -56,6 +57,8 @@ apply_op = |op, l, r|
 		Sub => l - r
 		Mul => l * r
 	}
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { op: Add, left: 0, right: 0, fetched: "" }

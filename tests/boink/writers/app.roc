@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -14,6 +15,8 @@ import Writers
 # task's writers is a type error (the mutant of the X2 report). The writes themselves run
 # in the browser test of examples/writers_tpl.
 Model : Writers.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Writers.init!(flags, ctx)

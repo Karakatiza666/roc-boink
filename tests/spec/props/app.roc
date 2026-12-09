@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 	pf: platform "../../../platforms/web/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, bool_of, el, on_click, prop_of, text]
 import core.View
 import core.Ctx
@@ -12,6 +13,8 @@ import core.Ctx
 # `bool_of` write the state of a control, and no property that makes markup or script. The
 # markup names the place in the title of the page.
 Model : { bad : Bool, value : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { bad: Bool.False, value: "a" }

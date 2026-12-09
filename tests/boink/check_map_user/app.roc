@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import Sheet
@@ -14,6 +15,8 @@ import Sheet
 # not exist, at the arg; a `<script>` function of another engine's type (a local `Tween` on
 # the html.Anim engine), a type mismatch at the arg.
 Model : Sheet.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Sheet.init!(flags, ctx)

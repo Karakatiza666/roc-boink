@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -14,6 +15,8 @@ import Board
 # (scripts/boink-test.sh runs `roc check` and `roc test`): an `{#each}` over a
 # derived index list (docs/TEMPLATES_DESIGN.md 5.12).
 Model : Board.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Board.init!(flags, ctx)

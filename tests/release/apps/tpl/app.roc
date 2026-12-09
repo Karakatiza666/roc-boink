@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "@CORE@",
 	html: "@HTML@",
 	pf: platform "@PLATFORM@",
 }
 
+import core.App
 import core.Ctx
 import core.Template
 import core.TestHost
@@ -13,6 +14,8 @@ import Pantry
 # A pantry list from a template, Pantry.boink (`boink gen` writes Pantry.roc). `ops` is the op
 # list of the template; the roc-boink-web-templates platforms run it.
 Model : Pantry.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| Pantry.start

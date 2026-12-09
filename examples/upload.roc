@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click_with, on_file_with, text, text_of]
 import core.View
 import core.Ctx
@@ -14,6 +15,8 @@ import core.Ctx
 # `save_copy!` saves the picked file again and `save_file!` saves bytes from the model
 # (the browser's download of a `blob:` URL).
 Model : { file : [NoFile, Picked(Html.FileInfo)], hash : Str, upload : Str, text_hash : Str, saved : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { file: NoFile, hash: "", upload: "", text_hash: "", saved: "" }

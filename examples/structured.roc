@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, class, each, el, on_click, on_click_latest, on_click_remove, on_click_run, show, text, text_of]
 import core.View
 import core.Attr
@@ -40,6 +41,8 @@ Model : {
 	stubborn : Bool,
 	rows : List(Row),
 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {

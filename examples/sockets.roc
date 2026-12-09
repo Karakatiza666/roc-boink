@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../platforms/web/main.roc",
 	core: "../packages/core/main.roc",
 	html: "../packages/html/main.roc",
 }
 
+import core.App
 import html.Html exposing [attr, el, on_click, on_click_run, on_click_with, show, text, text_of]
 import core.View
 import core.Attr
@@ -28,6 +29,8 @@ Model : {
 	link : Link,
 	scoped : Str,
 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { steps: [], open: Bool.False, panel: "", echoes: [], link: Offline, scoped: "" }
