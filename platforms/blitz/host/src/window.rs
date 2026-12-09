@@ -344,12 +344,11 @@ impl App {
         let mut size = if k == 0 { v.window_size.or(self.opts.size).unwrap_or((800.0, 600.0)) } else { attrs.size.unwrap_or(DEFAULT_CHILD_SIZE) };
         // Dev mode (dev.rs): the place this window had in the last build. The applied
         // attributes stay the element's, so only a change of them moves the window again.
-        let restore = crate::dev::restored(&crate::dev::key_of(ui::all(), k));
+        let restore = crate::dev::restored_window(&crate::dev::key_of(ui::all(), k));
         let mut maximized = false;
         if let Some(g) = &restore {
             size = g.size;
             maximized = g.maximized;
-            eprintln!("[host] dev: window {} restored at {}x{}{}", g.key, g.size.0, g.size.1, g.pos.map_or(String::new(), |(x, y)| format!(" +{x}+{y}")));
         }
         let v = ui::win(k).expect("the window's document");
         // Hidden until the AccessKit adapter exists (macOS and Windows need that order).
@@ -573,7 +572,6 @@ impl App {
         }
         b.doc.clear_changes();
         // Level 2: the first frame after a swap gives its save-to-paint time.
-        #[cfg(feature = "dev")]
         crate::dev::painted();
         w.a11y_stale = false;
         w.frames += 1;
@@ -685,17 +683,14 @@ impl App {
         // Dev mode (dev.rs): SIGTERM from `boink dev` writes the windows' places and ends
         // the app through the normal shutdown, exit 0.
         if crate::dev::take_term() {
-            if let Err(e) = crate::dev::save(&self.dev_geos()) {
-                eprintln!("[host] dev: cannot write the state: {e}");
-            }
+            crate::dev::save_term(&self.dev_geos());
             self.exit = Some(0);
             el.exit();
             return;
         }
         crate::dev::apply_error();
         crate::dev::apply_notice();
-        // Level 2 (the dev host): new markup from boink, the window and the model kept.
-        #[cfg(feature = "dev")]
+        // Level 2 (an app built by `boink dev`): new markup from boink, the window and the model kept.
         crate::dev::apply_specs();
         // The app-level quit (Cmd+Q on macOS, quit.rs): the main window's close.
         if crate::quit::take() {

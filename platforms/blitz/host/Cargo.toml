@@ -20,10 +20,7 @@ name = "host"
 path = "src/lib.rs"
 crate-type = ["staticlib"]
 
-# Dev mode level 2 (docs/gpu/blitz-design.md 12, D3): the engine's `devSwap` and the
-# host's `dev-specs` watch. Only the dev host (`scripts/blitz.sh dev-host`) has it.
 [features]
-dev = []
 # The spec driver (docs/BOINK_SPECS.md 6.2, SP3): `--boink-spec FILE` reads the canonical step
 # lines of a `.scm` spec. Test-only: only the spec host (`scripts/blitz.sh spec-host`) has it.
 spec = []

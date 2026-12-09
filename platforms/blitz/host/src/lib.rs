@@ -56,6 +56,7 @@ pub mod anim;
 pub mod blitzview;
 pub mod completion;
 pub mod dev;
+pub mod devimpl;
 pub mod engine;
 /// What a form field shows after the user edits it (JF1d).
 pub mod fields;
@@ -139,7 +140,7 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
         let check = args.iter().any(|a| a == "--boink-check");
         // Dev mode (`BOINK_DEV_STATE`, dev.rs): the harness and the window only; the other
         // modes keep SIGTERM's default.
-        dev::init();
+        dev::arm();
         return uiscript::run(path, check);
     }
     // The headless real runner (M4): `--boink-run` anywhere, or `--run` first (DVUI's
@@ -152,7 +153,7 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
     if args.iter().any(|a| a == "--boink-script" || a == "--boink-headless") {
         return headless::run(args.into_iter().filter(|a| a != "--boink-headless").collect());
     }
-    dev::init();
+    dev::arm();
     // The window: the host's options, the rest are the app's flags.
     let mut opts = window::Options::default();
     let mut check = false;

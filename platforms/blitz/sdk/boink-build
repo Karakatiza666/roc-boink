@@ -1,22 +1,17 @@
 #!/bin/sh
 # boink-build APP.roc [roc build options]: build a Boink desktop app with the SDK
-# (scripts/package-blitz.sh puts this file in the SDK's bin/; docs/gpu/blitz-design.md
-# 12, "Allocation gate, patch tests, SDK ops flavor, dev quit file").
+# (scripts/package-blitz.sh puts this file in the SDK's bin/; docs/gpu/blitz-design.md 12).
 #
 # What scripts/blitz.sh build does in the repository, with the SDK's files:
 # - an app whose directory has .boink templates is built by the SDK's bin/boink (the
 #   template compiler: it writes the templates' Roc modules into APP_DIR/.boink/ and runs
 #   roc on that copy, its errors reported at the .boink lines);
-# - an app whose header exposes `ops` (a template app, or ops written by hand) gets the
-#   `ops` flavor of the platform: platforms/blitz/ops.roc in place of main.roc (the op
-#   list with the template's read and write sets, in place of Template.lower_checked);
-# - with BOINK_DEV_KEEP=1, an app whose header exposes `keep` gets the `keep` flavor
-#   (platforms/blitz/keep.roc: dev mode keeps its model over a rebuild with the app's
-#   `keep.save` and `keep.load`, docs/DEV-MODEL-KEEP.md), and one that exposes both gets
-#   ops_keep.roc. Without it the app builds on the plain platform, which ignores `keep`
-#   (docs/BUILD_FLAVORS.md S7: only `boink dev` chooses keep);
-#   BOINK_FLAVOR=view builds any of them on the plain platform;
 # - anything else is `roc build`.
+# The platform has one main.roc: it reads what the app's `main = App.{ ... }` gives (`ops`
+# in place of lowering `view`). BOINK_DEV=1 makes the dev build, as `boink dev` does: bin/boink
+# writes `dev: {}` (and a generated `keep` when the app gives none) into the `App.{ ... }` of
+# its copy, so the executable has the host's dev mode (docs/DEV-MODEL-KEEP.md). A production
+# build has neither.
 # The binary goes next to the app (APP_DIR/NAME) unless an --output= option is given.
 # Needs roc on PATH (or ROC=path) and nothing else: only shell builtins are used here.
 set -eu
@@ -35,22 +30,8 @@ for a in "$@"; do
 	case $a in --output=*) out=1 ;; esac
 done
 [ -n "$out" ] || set -- "$@" --output="$dir/$name"
-# The header's exposes list: `app [Model, init!, ops, view, keep] {`.
-ops=
-keep=
-while IFS= read -r line || [ -n "$line" ]; do
-	case $line in
-	"app ["*)
-		case ${line%%]*}] in *"[ops,"* | *" ops,"* | *" ops]"* | *"[ops]"*) ops=ops ;; esac
-		[ "${BOINK_DEV_KEEP:-}" = 1 ] || break
-		case ${line%%]*}] in *"[keep,"* | *" keep,"* | *" keep]"* | *"[keep]"*) keep=keep ;; esac
-		break
-		;;
-	esac
-done < "$dir/$name.roc"
-flavor=$ops${ops:+${keep:+_}}$keep
-if [ -n "$flavor" ] && [ "${BOINK_FLAVOR:-ops}" = ops ]; then
-	set -- --replace-dep "$sdk/platforms/blitz/main.roc" "$sdk/platforms/blitz/$flavor.roc" "$@"
+if [ "${BOINK_DEV:-}" = 1 ]; then
+	exec "$sdk/bin/boink" build --roc="$ROC" --dev-keep "$@" "$dir/$name.roc"
 fi
 boink=
 for f in "$dir"/*.boink; do

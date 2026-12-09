@@ -685,15 +685,8 @@ impl Run {
     /// (after the turn); else it waited for the next timer or task wake, at most 50 ms.
     fn pump(&mut self, until: Instant) -> bool {
         // Dev mode (dev.rs): a new build error, and SIGTERM, which ends the script.
-        if crate::dev::apply_error() {
-            self.say("  dev: the error overlay changed");
-        }
-        if crate::dev::apply_notice() {
-            self.say("  dev: the notice changed");
-        }
-        #[cfg(feature = "dev")]
-        if crate::dev::apply_specs() {
-            self.say("  dev: new markup swapped in");
+        for line in crate::dev::harness_turn() {
+            self.say(&line);
         }
         if crate::dev::term_pending() {
             return false;
@@ -1533,13 +1526,13 @@ pub fn run(path: &str, check: bool) -> i32 {
     r.settle();
     // Dev mode (dev.rs): the main window's size from the state file (after the first
     // ops, which name the main window's element), the watch thread.
-    if crate::dev::restore_doc(0) {
-        r.say(&format!("  dev: main window restored at {}x{}", b().logical_size().0, b().logical_size().1));
+    if let Some(line) = crate::dev::harness_restore() {
+        r.say(&line);
     }
     crate::dev::watch(std::sync::Arc::new(|| {}));
     // Dev mode level 3: the "model not kept" notice of the start.
-    if crate::dev::apply_notice() {
-        r.say("  dev: the notice changed");
+    if let Some(line) = crate::dev::harness_notice() {
+        r.say(&line);
     }
     // `BOINK_UI_TRACE=FILE` (the sets test, tests/blitz/sets): after the start and after
     // each step, the canonical DOM and the hole and keys calls of the step.

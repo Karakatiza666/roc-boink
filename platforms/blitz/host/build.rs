@@ -13,9 +13,10 @@
 //! - `BOINK_ENGINE_GATES`: `1` builds the engine with its gates. Off by default: the gated
 //!   `Lift` forms compile as their child (no compare, no kept model), as on the web; no
 //!   desktop app uses a gate (docs/BOINK_CONSOLIDATE.md C3). Written into `engine_options` too.
-//! - Cargo feature `dev`: the engine with `dev = true` (`devSwap`, dev mode level 2,
-//!   docs/gpu/blitz-design.md 12, D3), named `boink_engine_dev`. Off by default, so a
-//!   release or check host has none of it (`scripts/blitz.sh dev-host` builds it).
+//! - The engine always has `dev = true` (`devSwap`, dev mode level 2, docs/gpu/blitz-design.md
+//!   12, D3) and is built with function and data sections: only `roc_dev` (`Host.dev!`, which
+//!   only an app built by `boink dev` calls) reaches the swap, so the linker drops it from every
+//!   other executable (src/dev.rs, "Level 2").
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
@@ -49,17 +50,17 @@ fn main() {
     let crt = if target.contains("macos") { "-fno-compiler-rt" } else { "-fcompiler-rt" };
     let sets = env::var("BOINK_ENGINE_SETS").map_or(true, |v| v != "0");
     let gates = env::var("BOINK_ENGINE_GATES").is_ok_and(|v| v == "1");
-    let dev = env::var_os("CARGO_FEATURE_DEV").is_some();
+    let dev = true;
     // The engine's reactivity counters (RT1a): the spec host only (cargo feature `spec`).
     let counters = env::var_os("CARGO_FEATURE_SPEC").is_some();
-    let name = if dev { "boink_engine_dev" } else { "boink_engine" };
+    let name = "boink_engine";
     let options = out.join("engine_options.zig");
     let text = format!("//! Written by host/build.rs.\npub const sets = {sets};\npub const gates = {gates};\npub const dev = {dev};\npub const counters = {counters};\n");
     if std::fs::read_to_string(&options).ok().as_deref() != Some(text.as_str()) {
         std::fs::write(&options, text).expect("engine_options.zig");
     }
     let status = Command::new(&zig)
-        .args(["build-lib", "-static", "-fPIC", crt, "-fno-ubsan-rt", "-lc"])
+        .args(["build-lib", "-static", "-fPIC", crt, "-fno-ubsan-rt", "-lc", "-ffunction-sections", "-fdata-sections"])
         .arg(format!("-O{mode}"))
         .args(["-target", &target])
         .args(["--name", name])

@@ -181,7 +181,7 @@ const Native = struct {
     /// from `Template.lower` has "" (all) everywhere, so only an app built with its
     /// generated `ops` (the Blitz `ops` flavor, scripts/blitz.sh) skips holes.
     pub const sets = options.sets;
-    /// Dev mode level 2 (`devSwap`): only the dev host (cargo feature `dev`).
+    /// Dev mode level 2 (`devSwap`): on in the host's build; linked only where `roc_dev` is.
     pub const dev = options.dev;
     pub const debug = true;
     /// The HTML compiler tells `misplaced` for an item action outside its list (MP1).
@@ -867,7 +867,9 @@ export fn boink_engine_deinit() void {
     // the free lists and the hash buckets (the shared engine, E8). The Roc op lists are ours.
     E.freeAllTemplates();
     // The last swap's op list, its strings and its view (it leaves LOWERED by `dropLowered`).
-    if (DEV) E.devDeinit();
+    // Only after a swap: the pointer is the one reference to `devDeinit`.
+    if (boink_engine_dev_deinit) |f| f();
+    boink_engine_dev_deinit = null;
     for (LOWERED.items) |t| t.decref(ROC_HOST);
     LOWERED.deinit(gpa);
     E.BLOCKS.deinit(gpa);
@@ -896,11 +898,20 @@ export fn boink_engine_deinit() void {
 }
 
 // ---------------------------------------------------------------------------
-// Dev mode level 2 (docs/gpu/blitz-design.md 12, D3): only with the cargo feature `dev`
-// (`options.dev`); a release or check host has none of this code.
+// Dev mode level 2 (docs/gpu/blitz-design.md 12, D3). The host builds the engine with
+// `options.dev` and with function and data sections; the host's `roc_dev` (dev.rs) is the
+// only way to `boink_engine_dev_swap`, so an executable whose app has no `dev` field links
+// none of this code.
 // ---------------------------------------------------------------------------
 
 const DEV = options.dev;
+/// `devDeinit` once a swap ran, for `boink_engine_deinit`. Exported, so the compiler cannot
+/// tell that only a swap sets it: the deinit's call through it is no reference to
+/// `devDeinit`, which goes with the swap when the linker drops that.
+export var boink_engine_dev_deinit: ?*const fn () callconv(.c) void = null;
+fn devDeinitEntry() callconv(.c) void {
+    E.devDeinit();
+}
 /// New markup from `boink dev` (`<state dir>/dev-specs` after its first line, the bytes of
 /// zig/boink/src/markup.zig `encode`): a new root op list of this build from `roc_view`,
 /// the specs compiled with its functions, the root mounted again with the model. 1 when
@@ -909,6 +920,7 @@ fn devSwapEntry(ptr: [*]const u8, len: usize) callconv(.c) u32 {
     enter("boink_engine_dev_swap");
     defer leave();
     E.DBG_EVENT = "dev swap";
+    if (DEV) boink_engine_dev_deinit = &devDeinitEntry;
     const view = abi.roc_view();
     const ok = E.devSwap(ptr[0..len], view);
     if (!ok) {
