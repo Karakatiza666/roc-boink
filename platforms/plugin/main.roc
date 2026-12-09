@@ -1,0 +1,170 @@
+platform ""
+	requires {
+		plugins : List(Use)
+	}
+	exposes []
+	packages {
+		# The plugin API (`BoinkPlugin`); `Build.roc` and each plugin package name it too.
+		plugin: "../../packages/plugin/main.roc",
+		roc: "nightly-2026-11-30-67e986d",
+	}
+	provides {
+		"roc_plugin_main": main_for_host!,
+	}
+	hosted {
+		"roc_read_line": Host.read_line!,
+		"roc_write_line": Host.write_line!,
+	}
+	targets: {
+		inputs_dir: "targets/",
+		# The host (`libhost.a`, `zig build plugin-host`): no C library, its own start code,
+		# so the runner is one static executable.
+		x64glibc: {
+			inputs: ["libhost.a", app],
+			output: Exe,
+		},
+	}
+
+import plugin.BoinkPlugin exposing [Diag, Env, Input, Output, Started, Use]
+import Host
+
+# The boink plugin platform (PL1): an app's `Build.roc` is `app [plugins]` on it, and boink
+# builds it into the runner. The runner answers boink's requests, one JSON object per line
+# (zig/boink/src/plugin.zig), until `finish` or the end of the input. Every hook is pure; the
+# host only moves the lines. A crash in a hook ends the runner with a `crash` reply (the
+# host's `roc_crashed`).
+
+## The `op` of every request.
+Request : { op : Str }
+
+ConfigureRequest : { boink : Str, schema : Str }
+
+TransformRequest : { plugin : Str, file : Str, text : Str, deps : List({ path : Str, text : Str }) }
+
+## A plugin as the reply to `configure` lists it.
+Info : { name : Str, version : Str, kind : Str, claims : List(Str), virtual : List(Str) }
+
+main_for_host! : U32 => I32
+main_for_host! = |_version| {
+	none : List(Started)
+	none = []
+	var $started = none
+	var $done = Bool.False
+	while !$done {
+		line = Host.read_line!({})
+		if line == "" {
+			$done = Bool.True
+		} else {
+			req : Try(Request, _)
+			req = Encoding.Json.parse(line)
+			match req {
+				Ok({ op: "configure" }) => {
+					(reply, started) = configure(line)
+					$started = started
+					Host.write_line!(reply)
+				}
+				Ok({ op: "transform" }) => Host.write_line!(transform($started, line))
+				Ok({ op: "finish" }) => {
+					Host.write_line!(Encoding.Json.to_str({ ok: Bool.True }))
+					$done = Bool.True
+				}
+				Ok({ op }) => Host.write_line!(failed("The plugin runner has no request `${op}`."))
+				Err(_) => Host.write_line!(failed("The plugin runner cannot read the request: it is not a JSON object with an `op`."))
+			}
+		}
+	}
+	0
+}
+
+failed : Str -> Str
+failed = |text| Encoding.Json.to_str({ ok: Bool.False, error: text })
+
+## `configure` of every plugin of the list, in order: the reply, and the started plugins.
+## The first plugin whose `configure` fails stops it.
+configure : Str -> (Str, List(Started))
+configure = |line| {
+	none : List(Started)
+	none = []
+	parsed : Try(ConfigureRequest, _)
+	parsed = Encoding.Json.parse(line)
+	match parsed {
+		Err(_) => (failed("The plugin runner cannot read the `configure` request."), none)
+		Ok(req) => {
+			env : Env
+			env = { boink: req.boink, schema: req.schema }
+			infos : List(Info)
+			infos = []
+			var $infos = infos
+			var $started = none
+			var $error = ""
+			for u in plugins {
+				if $error == "" {
+					match u {
+						Roc({ name, start }) =>
+							match start(env) {
+								Ok(s) => {
+									$started = $started.append(s)
+									$infos = $infos.append({ name: s.name, version: s.version, kind: "roc", claims: s.config.claims, virtual: s.config.virtual })
+								}
+								Err(text) => {
+									$error = Encoding.Json.to_str({ ok: Bool.False, plugin: name, error: text })
+								}
+							}
+						Builtin({ name, .. }) => {
+							$infos = $infos.append({ name, version: "", kind: "builtin", claims: [], virtual: [] })
+						}
+						Exe({ name, .. }) => {
+							$infos = $infos.append({ name, version: "", kind: "exe", claims: [], virtual: [] })
+						}
+					}
+				}
+			}
+			if $error == "" {
+				(Encoding.Json.to_str({ ok: Bool.True, plugins: $infos }), $started)
+			} else {
+				($error, none)
+			}
+		}
+	}
+}
+
+## `transform` of the plugin the request names.
+transform : List(Started), Str -> Str
+transform = |started, line| {
+	parsed : Try(TransformRequest, _)
+	parsed = Encoding.Json.parse(line)
+	match parsed {
+		Err(_) => failed("The plugin runner cannot read the `transform` request.")
+		Ok(req) =>
+			match started.find_first(|s| s.name == req.plugin) {
+				Err(_) => failed("The plugin runner has no started plugin `${req.plugin}`.")
+				Ok(s) => {
+					input : Input
+					input = { file: req.file, text: req.text, deps: req.deps }
+					reply(req.file, (s.transform)(input))
+				}
+			}
+	}
+}
+
+## The reply line of a `transform` (or `load`): the output with its map as text, or the
+## plugin's messages.
+reply : Str, Try(Output, List(Diag)) -> Str
+reply = |file, got|
+	match got {
+		Ok(out) => {
+			kind = match out.kind {
+				Boink => "boink"
+				Roc => "roc"
+			}
+			runs = out.runs.fold(
+				"# source ${file}\n",
+				|acc, r| "${acc}${r.out_line.to_str()} ${r.out_col.to_str()} ${r.src_line.to_str()} ${r.src_col.to_str()} ${r.len.to_str()}\n",
+			)
+			Encoding.Json.to_str({ ok: Bool.True, kind, text: out.text, runs, deps: out.deps })
+		}
+		Err(diags) => Encoding.Json.to_str({ ok: Bool.False, diags })
+	}
+
+expect reply("P.up", Ok({ kind: Boink, text: "<p>A</p>", runs: [{ out_line: 1, out_col: 4, src_line: 1, src_col: 1, len: 1 }], deps: ["a.txt"] })) == "{\"deps\":[\"a.txt\"],\"kind\":\"boink\",\"ok\":true,\"runs\":\"# source P.up\\n1 4 1 1 1\\n\",\"text\":\"<p>A</p>\"}"
+expect reply("P.up", Err([{ line: 2, col: 3, title: "EMPTY", text: "x" }])) == "{\"diags\":[{\"col\":3,\"line\":2,\"text\":\"x\",\"title\":\"EMPTY\"}],\"ok\":false}"
