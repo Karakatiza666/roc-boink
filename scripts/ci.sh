@@ -25,13 +25,17 @@
 #   glue               scripts/glue.sh --check: every platform's committed glue (Blitz Zig and
 #                      Rust, macOS, web, DVUI) equals the output of platforms/blitz/glue/ on
 #                      its main.roc
-#   apps               zig build web-apps: every app to wasm; when it passes, the e2e-web
+#   apps-1             zig build web-apps-1 to -3: every app to wasm, in three parts (CI6: all
+#   apps-2             apps in one job took 544 s of the 600 s cap; app i of the sorted list is in
+#   apps-3             part i mod 3 + 1); `apps` names the three in --only and --skip. The last
+#                      part also writes build/<opt>/web-apps.stamp (zig build web-apps-stamp) when
+#                      the parts before it passed in this run. When all three pass, the e2e-web
 #                      parts run with -Dprebuilt-apps and do not build them again (each
 #                      rebuild of the up-to-date apps took about 190 s of a part's time).
-#                      It also runs when a part or spec-web-apps is wanted without it (--only
-#                      e2e-web-2 runs apps, then e2e-web-2), so the build is a job of its own;
-#                      after a failed build spec-web-apps fails without a run (SPW2); only
-#                      --skip apps leaves the build to each part
+#                      They also run when a part or spec-web-apps is wanted without them (--only
+#                      e2e-web-2 runs apps-1 to -3, then e2e-web-2), so the build is jobs of its
+#                      own; after a failed build spec-web-apps fails without a run (SPW2); only
+#                      --skip apps (or of one of its parts) leaves the build to each part
 #   test-roc           zig build test-roc, test-native, test-node: three parts of zig build
 #   test-native        test (CI4: all of it went past the 600 s cap under load): roc expects;
 #   test-node          spec-native, scripted, the Zig unit tests, the allocator driver; keep-test (a
@@ -329,14 +333,15 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build glue apps test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build glue apps-1 apps-2 apps-3 test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
-# its three parts; spec-dvui the group of its four parts.
+# its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
+APPS_STEPS=apps-1,apps-2,apps-3
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
 LSP_STEPS=boink-lsp-1,boink-lsp-2,boink-lsp-3
 DVUI_SPEC_STEPS=spec-dvui-1,spec-dvui-2,spec-dvui-3,spec-dvui-mutants
 # step_names FLAG LIST: exit 2 unless every name of the comma-separated LIST is a step of STEPS
-# or a group (blitz-cross, boink-lsp, spec-dvui), before any step runs (CI1b: `--only boink-test`, not a step, ran
+# or a group (blitz-cross, boink-lsp, spec-dvui, apps), before any step runs (CI1b: `--only boink-test`, not a step, ran
 # nothing and passed). Empty names between commas are ignored; a LIST with no name fails.
 step_names() {
 	local rest=$2, n bad="" any=0
@@ -347,7 +352,7 @@ step_names() {
 		any=1
 		case $n in
 		*[!a-z0-9-]*) bad="$bad $n" ;;
-		*) case " $STEPS blitz-cross boink-lsp spec-dvui " in *" $n "*) ;; *) bad="$bad $n" ;; esac ;;
+		*) case " $STEPS blitz-cross boink-lsp spec-dvui apps " in *" $n "*) ;; *) bad="$bad $n" ;; esac ;;
 		esac
 	done
 	if [ $any -eq 0 ]; then
@@ -355,7 +360,7 @@ step_names() {
 		exit 2
 	fi
 	if [ -n "$bad" ]; then
-		echo "ci.sh: $1: not a step:$bad (scripts/ci.sh --list names the steps; blitz-cross names the four cross steps, boink-lsp the three parts of boink-lsp, spec-dvui the four parts of spec-dvui)" >&2
+		echo "ci.sh: $1: not a step:$bad (scripts/ci.sh --list names the steps; blitz-cross names the four cross steps, boink-lsp the three parts of boink-lsp, spec-dvui the four parts of spec-dvui, apps the three parts of apps)" >&2
 		exit 2
 	fi
 }
@@ -401,6 +406,8 @@ ONLY=${ONLY/,boink-lsp,/,$LSP_STEPS,}
 SKIP=${SKIP/,boink-lsp,/,$LSP_STEPS,}
 ONLY=${ONLY/,spec-dvui,/,$DVUI_SPEC_STEPS,}
 SKIP=${SKIP/,spec-dvui,/,$DVUI_SPEC_STEPS,}
+ONLY=${ONLY/,apps,/,$APPS_STEPS,}
+SKIP=${SKIP/,apps,/,$APPS_STEPS,}
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -676,27 +683,37 @@ Z=("$ZIG" build -Droc="$ROC")
 
 capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh'
 capped glue env ROC="$ROC" scripts/glue.sh --check
-# The apps once (a rebuild of up-to-date apps takes about 190 s); when this run built them,
-# the e2e-web parts skip that build (-Dprebuilt-apps). A wanted part needs them, so a run of
-# parts without the step apps (`--only e2e-web-2`) runs it too, a job of its own before them:
-# a part that built the apps in its own job reached the 600 s cap under load (ET1). spec-web-apps
-# runs on them too, and fails without a run after a failed build (SPW2). Only `--skip apps`
-# leaves the build to each step.
-apps_needed() {
-	wanted apps && return 0
+# The apps once, in three parts apps-1 to -3 (a rebuild of up-to-date apps takes about 190 s);
+# when this run built all three, the e2e-web parts skip that build (-Dprebuilt-apps). A wanted
+# part needs them, so a run of parts without the step apps (`--only e2e-web-2`) runs all three
+# too, jobs of their own before them: a part that built the apps in its own job reached the 600 s
+# cap under load (ET1). spec-web-apps runs on them too, and fails without a run after a failed
+# build (SPW2). Only `--skip apps` (or of one of its parts) leaves the build to each step. The
+# last part writes web-apps.stamp (web-apps-stamp) only when the parts before it passed in this
+# run, so the stamp means every app of this tree is built.
+apps_for_web() {
 	[ -x tools/playwright/node_modules/.bin/playwright ] || return 1
-	[ -z "$SKIP" ] || [ "${SKIP#*,apps,}" = "$SKIP" ] || return 1
+	for s in ${APPS_STEPS//,/ }; do
+		[ -z "$SKIP" ] || [ "${SKIP#*,$s,}" = "$SKIP" ] || return 1
+	done
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-apps; do
 		wanted "$s" && return 0
 	done
 	return 1
 }
 APPS_BUILT=()
-APPS_FAILED=0
-if apps_needed; then
-	run_capped apps "${Z[@]}" web-apps
-	if [ "$code" -eq 0 ]; then APPS_BUILT=(-Dprebuilt-apps); else APPS_FAILED=1; fi
-fi
+APPS_FAILED=""
+APPS_ALL=0
+apps_for_web && APPS_ALL=1
+apps_ran=0
+for s in ${APPS_STEPS//,/ }; do
+	[ $APPS_ALL -eq 1 ] || wanted "$s" || continue
+	targets=("web-apps-${s#apps-}")
+	[ "$s" = apps-3 ] && [ $apps_ran -eq 2 ] && targets+=(web-apps-stamp)
+	run_capped "$s" "${Z[@]}" "${targets[@]}"
+	if [ "$code" -eq 0 ]; then apps_ran=$((apps_ran + 1)); else APPS_FAILED="${APPS_FAILED:-$s}"; fi
+done
+[ $APPS_ALL -eq 1 ] && [ -z "$APPS_FAILED" ] && APPS_BUILT=(-Dprebuilt-apps)
 capped test-roc "${Z[@]}" test-roc
 capped test-native "${Z[@]}" test-native
 capped test-node "${Z[@]}" test-node
@@ -791,8 +808,8 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	# spec-web-apps: the apps of the step apps and the runner of spec-web-build (SPW2).
 	if ! wanted spec-web-apps; then
 		:
-	elif [ $APPS_FAILED -ne 0 ]; then
-		record spec-web-apps fail 0 "not run: apps failed (log .tmp/ci/apps.log)"
+	elif [ -n "$APPS_FAILED" ]; then
+		record spec-web-apps fail 0 "not run: $APPS_FAILED failed (log .tmp/ci/$APPS_FAILED.log)"
 	elif [ $SPEC_WEB_FAILED -ne 0 ]; then
 		record spec-web-apps fail 0 "not run: spec-web-build failed (log .tmp/ci/spec-web-build.log)"
 	else

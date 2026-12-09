@@ -2,6 +2,7 @@
 //! packages/html (layers 2 and 3), examples/, tests/ (unit, e2e). Steps:
 //!   zig build           build the Zig web hosts into platforms/web/targets/
 //!   zig build web-apps  build every app of examples/ to wasm into build/<opt>/
+//!   zig build web-apps-1..3  a third of them each (ci.sh's steps apps-1..3); web-apps-stamp after them
 //!   zig build release   bundle roc-boink-core (packages/core), roc-boink-html (packages/html) and
 //!                       roc-boink-web* (the web platform) into dist/<version>/ (scripts/release.sh)
 //!   zig build release-apps   bundle a release into .tmp/release-apps/dist, then build and run apps
@@ -203,30 +204,55 @@ pub fn build(b: *std.Build) void {
     // Boink examples: examples/*.roc and examples/<name>/app.roc.
     const web_apps_step = b.step("web-apps", "Build the Boink examples to wasm (build/<opt>/)");
     const boink_out = b.fmt("build/{s}", .{opt});
-    // The stamp of the apps (scripts/build-stamp.sh and the flavor), so that a run on them can
-    // tell they are the tree's (spec-web-apps, SPW2): taken and its old file removed before the
-    // first app is built, and put in place (build/<opt>/web-apps.stamp) after the last.
-    const stamp_begin = b.addSystemCommand(&.{ "sh", "-c", "rm -f \"$1/web-apps.stamp\" && mkdir -p \"$1\" && { scripts/build-stamp.sh \"$2\" \"$3\" && echo \"flavor $4\"; } > \"$1/web-apps.stamp.new\"", "stamp", boink_out, roc, opt, if (boink_release) "release" else "check" });
-    stamp_begin.has_side_effects = true;
-    const stamp_end = b.addSystemCommand(&.{ "mv", b.fmt("{s}/web-apps.stamp.new", .{boink_out}), b.fmt("{s}/web-apps.stamp", .{boink_out}) });
-    stamp_end.has_side_effects = true;
-    web_apps_step.dependOn(&stamp_end.step);
+    const flavor_name = if (boink_release) "release" else "check";
+    // Its parts web-apps-1 to -N, one ci step each (CI6: all apps in one job took 544 s of the
+    // 600 s cap under load): app i of the sorted list (examples/*.roc, then examples/*/app.roc)
+    // is in part i mod N + 1. Each part builds its apps (and the prerender of their <!--ssr-->
+    // pages) between its stamp's begin and end (scripts/web-apps-stamp.sh): begin removes
+    // build/<opt>/web-apps.stamp and the part's own stamp, end puts the part stamp in place.
+    // web-apps-stamp writes build/<opt>/web-apps.stamp, the stamp that spec-web-apps checks
+    // (SPW2), only when every part stamp equals the stamp of the tree now; web-apps (all) runs
+    // every part, then it.
+    const web_app_parts = 3;
+    const stamp_all_args = [_][]const u8{ "scripts/web-apps-stamp.sh", "all", boink_out, roc, opt, flavor_name, b.fmt("{d}", .{web_app_parts}) };
+    const stamp_only = b.addSystemCommand(&stamp_all_args);
+    stamp_only.has_side_effects = true;
+    b.step("web-apps-stamp", "Write build/<opt>/web-apps.stamp when every part web-apps-N was built from this tree (fails otherwise; builds nothing)").dependOn(&stamp_only.step);
+    const stamp_all = b.addSystemCommand(&stamp_all_args);
+    stamp_all.has_side_effects = true;
+    web_apps_step.dependOn(&stamp_all.step);
+    var part_begin: [web_app_parts]*std.Build.Step.Run = undefined;
+    var part_end: [web_app_parts]*std.Build.Step.Run = undefined;
+    for (0..web_app_parts) |k| {
+        const part = b.fmt("{d}", .{k + 1});
+        part_begin[k] = b.addSystemCommand(&.{ "scripts/web-apps-stamp.sh", "begin", boink_out, roc, opt, flavor_name, part });
+        part_begin[k].has_side_effects = true;
+        part_end[k] = b.addSystemCommand(&.{ "scripts/web-apps-stamp.sh", "end", boink_out, part });
+        part_end[k].has_side_effects = true;
+        stamp_all.step.dependOn(&part_end[k].step);
+        b.step(b.fmt("web-apps-{s}", .{part}), b.fmt("Part {s} of web-apps: the apps i of the sorted list with i mod {d} = {d} (writes no web-apps.stamp: web-apps-stamp after all parts)", .{ part, web_app_parts, k })).dependOn(&part_end[k].step);
+    }
+    var app_index: usize = 0;
     for (rocFiles(b, "examples")) |name| {
+        const k = app_index % web_app_parts;
+        app_index += 1;
         const stem = name[0 .. name.len - ".roc".len];
-        const build_app = addApp(b, &stamp_end.step, host_step, roc, opt, b.fmt("examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ boink_out, stem }), boink_flavor);
-        build_app.step.dependOn(&stamp_begin.step);
+        const build_app = addApp(b, &part_end[k].step, host_step, roc, opt, b.fmt("examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ boink_out, stem }), boink_flavor);
+        build_app.step.dependOn(&part_begin[k].step);
     }
     for (subDirs(b, "examples")) |app| {
+        const k = app_index % web_app_parts;
+        app_index += 1;
         const wasm_out = b.fmt("{s}/{s}.wasm", .{ boink_out, app });
-        const build_app = addApp(b, &stamp_end.step, host_step, roc, opt, b.fmt("examples/{s}/app.roc", .{app}), wasm_out, boink_flavor);
-        build_app.step.dependOn(&stamp_begin.step);
+        const build_app = addApp(b, &part_end[k].step, host_step, roc, opt, b.fmt("examples/{s}/app.roc", .{app}), wasm_out, boink_flavor);
+        build_app.step.dependOn(&part_begin[k].step);
         // A page with the marker <!--ssr--> gets the static render of its app (hydration, docs 11.7).
         const page = b.root.root_dir.handle.readFileAlloc(b.graph.io, b.fmt("examples/{s}/www/index.html", .{app}), b.allocator, .limited(1 << 20)) catch continue;
         if (std.mem.indexOf(u8, page, "<!--ssr-->") == null) continue;
         const prerender = b.addSystemCommand(&.{ "node", "scripts/prerender.mjs", wasm_out, b.fmt("{s}/{s}.html", .{ boink_out, app }) });
         prerender.has_side_effects = true;
         prerender.step.dependOn(&build_app.step);
-        stamp_end.step.dependOn(&prerender.step);
+        part_end[k].step.dependOn(&prerender.step);
     }
 
     // Tests: roc expects of the platforms and packages, native runs, the node harness of keep.

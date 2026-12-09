@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The step names of scripts/ci.sh --only and --skip (CI1b): a name that is not a step, or an
 # empty list, makes ci.sh exit 2 with a message that names the word and points to --list,
-# before any step runs; step names, the groups blitz-cross, boink-lsp and spec-dvui, comma lists and
+# before any step runs; step names, the groups blitz-cross, boink-lsp, spec-dvui and apps, comma lists and
 # repeated flags pass.
 # Repeated flags add to the list (CI1c).
 # The skip rule (TS1): a skipped step is named in the end line, and with RELEASE_GATE=1 it fails
@@ -53,6 +53,8 @@ check "the group blitz-cross passes" 0 "blitz-cross-windows" --only blitz-cross 
 check "the group boink-lsp passes" 0 "boink-lsp-1" --only boink-lsp --skip boink-lsp --list
 check "a part of boink-lsp passes" 0 "boink-lsp-3" --only boink-lsp-3 --list
 check "the group spec-dvui passes" 0 "spec-dvui-mutants" --only spec-dvui --skip spec-dvui --list
+check "the group apps passes" 0 "apps-1" --only apps --skip apps --list
+check "a part of apps passes" 0 "apps-2" --only apps-2 --list
 check "a part of spec-dvui passes" 0 "spec-dvui-2" --only spec-dvui-2 --list
 check "every name of --list passes" 0 "pins" --only "$("$CI" --list | paste -sd,)" --list
 # skip NAME WANT-EXIT WANT-TEXT ENV-ARGS... -- ARGS...: ci.sh ARGS with `env ENV-ARGS` and no
