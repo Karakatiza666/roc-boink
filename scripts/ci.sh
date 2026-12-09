@@ -115,7 +115,10 @@
 #                      shows over it, markup edits of the template need no build and keep the
 #                      todos; skipped without Playwright)
 #   release            zig build release into .tmp/ci/release (a staged dist/<version>/ is not
-#                      touched), with its check of the bundles from an empty Roc cache
+#                      touched), with its check of the bundles from an empty Roc cache, then
+#                      the test of the release notes (tests/release/release_notes_test.py:
+#                      scripts/release-notes.py on a committed fixture, the 125,000-character
+#                      cap of a GitHub release body, a mutant without the cap check)
 #   release-apps       zig build release-apps   (scripts/release-apps.sh: a hand-written SPA, a
 #                      template SPA and an SSR app on the release bundles alone, outside the
 #                      tree, in headless Chromium; the SSR app is skipped with a warning when
@@ -833,7 +836,7 @@ else
 	skip browser-env "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
-capped release "${Z[@]}" release -Drelease-out=.tmp/ci/release
+capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "python3 -I tests/release/release_notes_test.py"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	capped release-apps "${Z[@]}" release-apps
 else

@@ -1,0 +1,12 @@
+{
+  "version": "9.9.9",
+  "commit": "0000000000000000000000000000000000000000",
+  "run": "",
+  "roc": "nightly-2000-01-01-abcdef0",
+  "base_url": "https://github.com/example/repo/releases/download/9.9.9",
+  "files": [
+    {"name": "fake-core", "hash": "AAAA", "file": "fake-core-AAAA.tar.zst", "url": "https://github.com/example/repo/releases/download/9.9.9/fake-core-AAAA.tar.zst", "sha256": "00", "bytes": 1},
+    {"name": "fake-web", "hash": "BBBB", "file": "fake-web-BBBB.tar.zst", "url": "https://github.com/example/repo/releases/download/9.9.9/fake-web-BBBB.tar.zst", "sha256": "00", "bytes": 1},
+    {"name": "roc-boink-runtime.js", "hash": "", "file": "roc-boink-runtime.js", "url": "https://github.com/example/repo/releases/download/9.9.9/roc-boink-runtime.js", "sha256": "00", "bytes": 1}
+  ]
+}

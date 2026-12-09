@@ -139,12 +139,13 @@ COMMIT is the release commit (`git rev-parse HEAD`). Push the branch with the re
 
 ## 5. The GitHub release
 
-Make the notes from the section of `CHANGELOG.md` for VERSION. This prints the lines between its heading and the next one:
+The notes are short: the release in one line, a link to `CHANGELOG.md` at the tag, the app headers, the downloads (the bundle names of `manifest.json`, the runtime and its license files, the three SDKs) and the sha256 of the two Linux SDKs, which `SHA256SUMS` does not cover. `scripts/release-notes.py` makes them from `dist/` and writes `.tmp/notes-VERSION.md`:
 
 ```
-mkdir -p .tmp
-awk '/^## /{f = ($2 == "VERSION")} f && !/^## /' CHANGELOG.md > .tmp/notes-VERSION.md
+python3 -I scripts/release-notes.py VERSION
 ```
+
+The whole section of `CHANGELOG.md` is not the body of the release: GitHub refuses a release body over 125,000 characters, and a section of a first release is longer. The script fails with a message when the notes are over the cap. To check a notes file that you wrote by hand, run `python3 -I scripts/release-notes.py --check FILE`. The test is `tests/release/release_notes_test.py` (ci step `release`).
 
 Read the notes, then create the release. Publish it directly, not as a draft. The check in the next step needs the live URLs.
 

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - MA1: on macOS the table fades a row of a `list` in when a model write inserts it and its template has an intro (`insertRows` with `.effectFade`), as it fades a row out when the template has an outro. In a windowed list only a model insert or removal inside the window animates; a row that a scroll or an edge crossing mounts or unmounts does not fade. Fix: a row removal in a windowed list never faded on macOS, even with an outro, because windowed lists only reloaded or took the new row count; they now make the row insert or removal of the animated rows. FLIP is still not on rows. The row of a windowed each is a part of its item, so its intro and outro are `in:fade|global` and `out:fade|global`. `expect-appkit` has the counters `insertAnimated` and `removeAnimated`; the app `examples/macos/fade_rows_tpl` and its spec `fade-rows.scm` check them, with the revert check `scripts/macos.sh fade-in-mutant` (docs/ANIMATION_DESIGN.md 4.7).
+- REL2: the notes of a GitHub release are short and made by `scripts/release-notes.py VERSION` (docs/RELEASING.md, step 5), which fails over GitHub's 125,000-character cap of a release body; `--check FILE` checks a notes file. Test: `tests/release/release_notes_test.py` (ci step `release`).
 
 ## 0.0.1 (2026-12-09)
 

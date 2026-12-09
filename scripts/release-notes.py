@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""The notes of a GitHub release (docs/RELEASING.md, step 5), made from the release directories.
+
+  python3 -I scripts/release-notes.py VERSION [DIST_DIR [OUT]]   write the notes (DIST_DIR dist, OUT .tmp/notes-VERSION.md)
+  python3 -I scripts/release-notes.py --check FILE               check a notes file
+
+The notes are short: the release in one line, a link to CHANGELOG.md at the tag, the app headers, the
+downloads (the bundle names of dist/VERSION/manifest.json, the runtime and its license files, the
+three SDKs) and the sha256 of the two Linux SDKs, which SHA256SUMS does not cover. GitHub refuses a
+release body over 125,000 characters; both forms fail with a message when the notes are over it."""
+import hashlib
+import json
+import os
+import sys
+
+CAP = 125000
+
+
+def check(text, where):
+    if len(text) > CAP:
+        sys.exit(f"release-notes: {where} is {len(text)} characters, over the {CAP} of a GitHub release body; make it shorter")
+
+
+def sha256(path):
+    if not os.path.isfile(path):
+        sys.exit(f"release-notes: {path} is missing (steps 2 and 3 of docs/RELEASING.md make it)")
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def notes(version, dist):
+    rel = os.path.join(dist, version)
+    manifest_path = os.path.join(rel, "manifest.json")
+    if not os.path.isfile(manifest_path):
+        sys.exit(f"release-notes: {manifest_path} is missing (step 2 of docs/RELEASING.md makes it)")
+    with open(manifest_path) as f:
+        m = json.load(f)
+    if m.get("version") != version:
+        sys.exit(f"release-notes: {manifest_path} is for version {m.get('version')!r}, not {version!r}")
+    base = m["base_url"]
+    suffix = f"/releases/download/{version}"
+    if not base.endswith(suffix):
+        sys.exit(f"release-notes: base_url {base!r} does not end with {suffix!r}")
+    repo = base[: -len(suffix)]
+    bundles = [x["name"] for x in m["files"] if not x["name"].endswith(".js")]
+    blitz = f"roc-boink-blitz-{version}-x86_64-linux.tar.gz"
+    dvui = f"boink-dvui-sdk-{version}.tar.gz"
+    macos = f"roc-boink-macos-{version}-arm64-macos.tar.gz"
+    sums = [(sha256(os.path.join(dist, f"blitz-{version}", blitz)), blitz), (sha256(os.path.join(dist, f"dvui-{version}", dvui)), dvui)]
+    names = ", ".join(f"`{b}`" for b in bundles)
+    lines = [
+        f"Boink {version}, the Shpadoinkle architecture in Roc (roc {m['roc']}).",
+        "",
+        f"The full list of changes is in [CHANGELOG.md]({repo}/blob/{version}/CHANGELOG.md).",
+        "",
+        "## App headers",
+        "",
+        "- `header.roc`: a hand-written web app (platform `roc-boink-web`, packages `roc-boink-core` and `roc-boink-html`).",
+        "- `header-templates.roc`: an app with `.boink` templates (platform `roc-boink-web-templates`).",
+        "- `urls.txt` lists the URL of every bundle; `manifest.json` and `manifest-macos.json` give their sha256 and size.",
+        "",
+        "## Downloads",
+        "",
+        f"- Roc bundles (`NAME-HASH.tar.zst`): {names}.",
+        "- `roc-boink-runtime.js`: the browser runtime, with `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE` and `licenses-joy-README.md`.",
+        f"- SDKs: `{blitz}` (Blitz, Linux x86_64), `{dvui}` (DVUI, Linux x86_64), `{macos}` (macOS, Apple silicon).",
+        "- `SHA256SUMS` covers every file of the release except the two Linux SDKs; their sha256 are below.",
+        "",
+        "```",
+        *[f"{h}  {n}" for h, n in sums],
+        "```",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv):
+    if len(argv) == 3 and argv[1] == "--check":
+        with open(argv[2], encoding="utf-8") as f:
+            text = f.read()
+        check(text, argv[2])
+        print(f"release-notes: {argv[2]} is {len(text)} characters, within {CAP}")
+        return
+    if not 2 <= len(argv) <= 4 or argv[1].startswith("-"):
+        sys.exit(__doc__)
+    version = argv[1]
+    dist = argv[2] if len(argv) > 2 else "dist"
+    out = argv[3] if len(argv) > 3 else f".tmp/notes-{version}.md"
+    text = notes(version, dist)
+    check(text, "the notes")
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(text)
+    print(f"release-notes: {out}, {len(text)} characters")
+
+
+main(sys.argv)

@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""scripts/release-notes.py makes short notes under GitHub's cap and fails over it.
+Run from the repo root: python3 -I tests/release/release_notes_test.py [SCRIPT]
+The input is the fixture tests/release/notes-fixture (a fake manifest and two fake SDK files). Without
+SCRIPT it also runs the mutant that has no cap check, and wants that run to fail."""
+import hashlib
+import os
+import subprocess
+import sys
+
+ROOT = os.getcwd()
+FIXTURE = os.path.join(ROOT, "tests/release/notes-fixture/release-dirs")
+WORK = os.path.join(ROOT, ".tmp/release-notes-test")
+CAP = 125000
+fails = 0
+
+
+def check(name, ok, detail=""):
+    global fails
+    fails += not ok
+    print(f"[release-notes-test] {'ok' if ok else 'FAIL'}: {name}" + ("" if ok else f": {detail}"))
+
+
+def sha(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def run(script, *args):
+    return subprocess.run([sys.executable, "-I", script, *args], cwd=ROOT, capture_output=True, text=True, timeout=60)
+
+
+def suite(script):
+    os.makedirs(WORK, exist_ok=True)
+    out = os.path.join(WORK, "notes.md")
+    if os.path.exists(out):
+        os.remove(out)
+    r = run(script, "9.9.9", FIXTURE, out)
+    check("the notes are made from the fixture", r.returncode == 0 and os.path.isfile(out), r.stderr.strip())
+    if not os.path.isfile(out):
+        return
+    text = open(out, encoding="utf-8").read()
+    check("the notes are short", 0 < len(text) < 5000 and len(text) < CAP, str(len(text)))
+    blitz = os.path.join(FIXTURE, "blitz-9.9.9/roc-boink-blitz-9.9.9-x86_64-linux.tar.gz")
+    dvui = os.path.join(FIXTURE, "dvui-9.9.9/boink-dvui-sdk-9.9.9.tar.gz")
+    want = [
+        "Boink 9.9.9",
+        "roc nightly-2000-01-01-abcdef0",
+        "https://github.com/example/repo/blob/9.9.9/CHANGELOG.md",
+        "`header.roc`",
+        "`header-templates.roc`",
+        "`fake-core`, `fake-web`",
+        "`roc-boink-runtime.js`",
+        "`roc-boink-blitz-9.9.9-x86_64-linux.tar.gz`",
+        "`boink-dvui-sdk-9.9.9.tar.gz`",
+        "`roc-boink-macos-9.9.9-arm64-macos.tar.gz`",
+        f"{sha(blitz)}  roc-boink-blitz-9.9.9-x86_64-linux.tar.gz",
+        f"{sha(dvui)}  boink-dvui-sdk-9.9.9.tar.gz",
+    ]
+    for w in want:
+        check(f"the notes hold {w[:50]!r}", w in text, "missing")
+    bundles = [l for l in text.splitlines() if l.startswith("- Roc bundles")][0]
+    check("the runtime is not a bundle name", "runtime" not in bundles, bundles)
+    r = run(script, "--check", out)
+    check("--check passes the notes", r.returncode == 0, r.stderr.strip())
+    big = os.path.join(WORK, "big.md")
+    open(big, "w", encoding="utf-8").write("x" * (CAP + 1))
+    r = run(script, "--check", big)
+    check("--check fails a notes file over the cap", r.returncode != 0 and str(CAP) in r.stderr, f"exit {r.returncode}, {r.stderr.strip()!r}")
+    edge = os.path.join(WORK, "edge.md")
+    open(edge, "w", encoding="utf-8").write("x" * CAP)
+    check("--check passes a notes file of exactly the cap", run(script, "--check", edge).returncode == 0)
+    r = run(script, "9.9.8", FIXTURE, out)
+    check("a version without a release directory fails", r.returncode != 0 and "missing" in r.stderr, r.stderr.strip())
+
+
+if len(sys.argv) > 1:
+    suite(sys.argv[1])
+else:
+    suite("scripts/release-notes.py")
+    src = open(os.path.join(ROOT, "scripts/release-notes.py")).read()
+    guard = "    if len(text) > CAP:\n"
+    assert guard in src
+    mutant = os.path.join(WORK, "release-notes-nocap.py")
+    open(mutant, "w").write(src.replace(guard, "    if False:\n"))
+    r = subprocess.run([sys.executable, "-I", __file__, mutant], cwd=ROOT, capture_output=True, text=True, timeout=120)
+    check("the mutant without the cap check fails this test", r.returncode != 0, "it passed")
+print(f"[release-notes-test] {'pass' if fails == 0 else f'fail: {fails}'}")
+sys.exit(1 if fails else 0)
