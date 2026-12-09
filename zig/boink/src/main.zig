@@ -29,6 +29,7 @@ const schemam = @import("schema.zig");
 const labelsm = @import("labels.zig");
 const srcmap = @import("srcmap.zig");
 const pluginm = @import("plugin.zig");
+const runnerm = @import("runner.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -52,8 +53,8 @@ const Ctx = struct {
     err: std.ArrayList(u8) = .empty,
     /// `--target=<name>`; null: the platform line of the app (schema.zig `forFile`, `forApp`).
     target: ?*const schemam.Schema = null,
-    /// The plugins of the app, in the order of its list (PL1, plugin.zig). A later step reads
-    /// them from `Build.roc`; until then the list is empty and no file is claimed.
+    /// The plugins of the app, in the order of its list (PL1, plugin.zig): from the runner of
+    /// its `Build.roc` (runner.zig); empty when it has none.
     plugins: []const pluginm.Transformer = &.{},
 };
 
@@ -513,6 +514,18 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }
 
     const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
+    // The plugins of `Build.roc` (PL1): its runner is built when its key is new, started,
+    // and configured; it ends after the stage.
+    const limits: runnerm.Limits = .{ .time_ms = if (ctx.env.get("BOINK_PLUGIN_TIMEOUT_MS")) |t| std.fmt.parseInt(i64, t, 10) catch 10_000 else 10_000 };
+    const loaded = try runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+        .roc = roc,
+        .app_dir = app_dir,
+        .name = std.fs.path.stem(app),
+        .schema = schemaName(ctx, app),
+        .limits = limits,
+    }) orelse return 1;
+    defer if (loaded.runner) |r| r.finish();
+    ctx.plugins = loaded.plugins;
     const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
     if (boinks.items.len == 0 and claimed.len == 0 and !dev_keep) {
         // No templates: plain roc, with the terminal.
@@ -655,6 +668,14 @@ fn rocCode(ctx: *Ctx, term: std.process.Child.Term) !u8 {
     return @intCast(@min(128 + sig, 255));
 }
 
+/// The schema name for the plugins' `configure` (`html`, `dvui`): `--target=`, else the
+/// platform line of the app.
+fn schemaName(ctx: *Ctx, app: []const u8) []const u8 {
+    if (ctx.target) |t| return t.name;
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return schemam.html.name;
+    return schemam.forApp(src).name;
+}
+
 /// A file of the app directory that a plugin claims (PL1), and the plugin.
 const Claimed = struct { path: []const u8, plugin: *const pluginm.Transformer };
 
@@ -704,6 +725,8 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed)
     };
     const base = std.fs.path.basename(c.path);
     const res = c.plugin.transform(c.plugin.ctx, a, .{ .file = base, .text = src }) catch |e| {
+        // The runner told it already (runner.zig: a crash, a limit).
+        if (e == error.PluginReported) return null;
         try ctx.err.print(a, "boink: the plugin `{s}` failed on {s}: {s}\n", .{ name, c.path, @errorName(e) });
         return null;
     };
@@ -805,6 +828,8 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
     var copies: std.ArrayList(Copy) = .empty;
     while (try it.next(io)) |e| {
         if (!(e.kind == .file or e.kind == .sym_link) or !std.mem.endsWith(u8, e.name, ".roc")) continue;
+        // The plugin declaration (PL1) is not a module of the app.
+        if (std.mem.eql(u8, e.name, runnerm.build_file)) continue;
         // `Foo.roc` next to `Foo.boink` is an old `boink gen` output: the copy has the fresh one.
         if (st.boink.contains(e.name)) continue;
         const name_copy = try ctx.a.dupe(u8, e.name);
@@ -1500,6 +1525,7 @@ test {
     _ = diagm;
     _ = srcmap;
     _ = pluginm;
+    _ = runnerm;
     _ = @import("scope.zig");
     _ = @import("schema.zig");
     _ = @import("dev.zig");

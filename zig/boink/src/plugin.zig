@@ -81,6 +81,8 @@ pub const Diag = struct { line: u32 = 1, col: u32 = 1, title: []const u8 = "", t
 pub const Info = struct {
     name: []const u8,
     version: []const u8 = "",
+    /// `roc`, `builtin` or `exe` (the kind of `Build.roc`'s entry).
+    kind: []const u8 = "roc",
     claims: []const []const u8 = &.{},
     virtual: []const []const u8 = &.{},
 };

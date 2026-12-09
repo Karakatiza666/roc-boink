@@ -641,7 +641,7 @@ fn writeFlavors(a: std.mem.Allocator, io: Io, dir: []const u8) !void {
 }
 
 /// The number of errors in roc's summary line (`N errors and M warnings`), 0 without one.
-fn errorsIn(report: []const u8) u64 {
+pub fn errorsIn(report: []const u8) u64 {
     var n: u64 = 0;
     var lines = std.mem.splitScalar(u8, report, '\n');
     while (lines.next()) |l| {
