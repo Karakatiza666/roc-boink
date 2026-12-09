@@ -14,6 +14,14 @@
 //!   - diagnostics on save: `boink check` of the app directory in a child process
 //!     with a time limit, roc's report mapped to the `.boink` lines (5.9), published
 //!     for each file it names; typing never waits for it;
+//!   - a file that a plugin claims (PL1b: `Post.md` in an app directory with a
+//!     `Build.roc`): as you type, `boink emit --app= --stdin --no-build` on the
+//!     buffer in a child process (the stored runner, as `boink build` keys it), its
+//!     messages at the claimed file's lines through the plugin's map; on save, the
+//!     `boink check` above, roc's report mapped to the claimed file. A runner that is
+//!     not stored yet gives one Information diagnostic ("building the plugin
+//!     runner"), and one build runs in the background; the file's diagnostics come
+//!     when it ends. Typing never waits for a plugin;
 //!   - completion (model and item fields after a dot, names in scope, block and
 //!     directive names, components and their props), go to definition, and hover
 //!     (the type P3 knows; the read or write set from `boink explain`) (lsp_analyze.zig).
@@ -54,6 +62,8 @@ pub const Config = struct {
     check_timeout_ms: i64 = 180_000,
     /// Tests: wait for the reader at the end (the real server exits the process).
     await_reader: bool = false,
+    /// boink's environment, for the children that run plugins (null: inherit).
+    env: ?*const std.process.Environ.Map = null,
     /// $BOINK_LSP_TRACE: a log line for each message and each worker run.
     trace: bool = false,
 };
@@ -63,7 +73,7 @@ pub fn main(io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !
     const gpa = std.heap.smp_allocator;
     for (args) |x| if (std.mem.eql(u8, x, "--worker")) return worker(gpa, io);
     const self_exe = try std.process.executablePathAlloc(io, gpa);
-    var cfg: Config = .{ .boink = env.get("BOINK") orelse self_exe, .self_exe = self_exe, .roc = env.get("ROC"), .trace = env.get("BOINK_LSP_TRACE") != null };
+    var cfg: Config = .{ .boink = env.get("BOINK") orelse self_exe, .self_exe = self_exe, .roc = env.get("ROC"), .trace = env.get("BOINK_LSP_TRACE") != null, .env = env };
     for (args) |x| {
         if (std.mem.eql(u8, x, "--in-process")) cfg.in_process = true;
         if (std.mem.startsWith(u8, x, "--debounce=")) cfg.debounce_ms = std.fmt.parseInt(i64, x[11..], 10) catch cfg.debounce_ms;
@@ -106,13 +116,19 @@ fn worker(gpa: Allocator, io: Io) !u8 {
 
 // ---- a child process with a time limit ----
 
-const Ran = struct { stdout: []u8, term: ?std.process.Child.Term, timed_out: bool };
+/// `stdout`: stdout, then stderr; `stderr`: stderr only.
+const Ran = struct { stdout: []u8, stderr: []u8 = "", term: ?std.process.Child.Term, timed_out: bool };
 
-/// Run `argv` (in `cwd`), give it `input` on stdin, and read its stdout until
-/// it ends or `timeout_ms` pass; past that it is killed.
+/// Run `argv` (in `cwd`, with `env` when it is not null), give it `input` on stdin, and
+/// read its stdout until it ends or `timeout_ms` pass; past that it is killed.
 fn runChild(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8, input: ?[]const u8, timeout_ms: i64) !Ran {
+    return runChildEnv(a, io, argv, cwd, input, timeout_ms, null);
+}
+
+fn runChildEnv(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8, input: ?[]const u8, timeout_ms: i64, env: ?*const std.process.Environ.Map) !Ran {
     var child = try std.process.spawn(io, .{
         .argv = argv,
+        .environ_map = env,
         .cwd = if (cwd) |c| .{ .path = c } else .inherit,
         .stdin = if (input != null) .pipe else .ignore,
         .stdout = .pipe,
@@ -142,7 +158,7 @@ fn runChild(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8, in
     const stdout = try mr.toOwnedSlice(0);
     const stderr = try mr.toOwnedSlice(1);
     // `boink check` prints roc's report on both streams.
-    return .{ .stdout = try std.mem.concat(a, u8, &.{ stdout, stderr }), .term = term, .timed_out = false };
+    return .{ .stdout = try std.mem.concat(a, u8, &.{ stdout, stderr }), .stderr = stderr, .term = term, .timed_out = false };
 }
 
 // ---- the server ----
@@ -150,8 +166,15 @@ fn runChild(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8, in
 const Event = union(enum) {
     message: []u8, // owned by the server's gpa
     checked: Checked,
+    claimed: ClaimedRun,
     eof,
 };
+
+/// The end of a run of `boink emit --app=` on a claimed document's text (`seq`: the run's
+/// number; a result older than the document's last run is not shown). `build`: the run
+/// may build the plugin runner. `code`: boink's exit status; 255: no status (a time
+/// limit, or it did not start). All owned by the server's gpa.
+const ClaimedRun = struct { uri: []u8, app: []u8, seq: u64, build: bool, code: u8, report: []u8 };
 
 const Checked = struct { app_dir: []u8, report: []u8, status: []u8 };
 
@@ -244,6 +267,13 @@ const Document = struct {
     typing: []u8,
     /// The components (sibling modules) its last text that parsed uses.
     uses: [][]u8 = &.{},
+    /// PL1b: a file a plugin may claim (not `.boink` or `.roc`, beside a `Build.roc` and an
+    /// app file): the app file. Its typing diagnostics are boink's, through the plugin.
+    app: ?[]u8 = null,
+    /// The number of its last plugin run; the state of its runs (one at a time: an edit
+    /// during a run gives one more run after it).
+    seq: u64 = 0,
+    run: enum { idle, running, again } = .idle,
 
     fn freeUses(d: *Document, gpa: Allocator) void {
         for (d.uses) |u| gpa.free(u);
@@ -272,6 +302,10 @@ const Server = struct {
     /// The app directories with a check running, and those saved again meanwhile.
     running: std.StringHashMapUnmanaged(bool) = .empty,
     checks: std.ArrayList(Io.Future(void)) = .empty,
+    /// PL1b: the plugin runs not ended yet, and the app directories whose runner is building,
+    /// or whose last build (its report) did not give a runner.
+    claimed_runs: u32 = 0,
+    runners: std.StringHashMapUnmanaged(RunnerState) = .empty,
     inbox: *Inbox,
     shutdown: bool = false,
 
@@ -282,9 +316,19 @@ const Server = struct {
             s.gpa.free(d.text);
             s.gpa.free(d.typing);
             if (d.good) |g| s.gpa.free(g);
+            if (d.app) |x| s.gpa.free(x);
             d.freeUses(s.gpa);
         }
         s.docs.deinit(s.gpa);
+        var rn = s.runners.iterator();
+        while (rn.next()) |e| {
+            s.gpa.free(e.key_ptr.*);
+            switch (e.value_ptr.*) {
+                .building => {},
+                .tried => |r| s.gpa.free(r),
+            }
+        }
+        s.runners.deinit(s.gpa);
         var it = s.checked.iterator();
         while (it.next()) |e| {
             s.gpa.free(e.key_ptr.*);
@@ -407,6 +451,7 @@ const Server = struct {
 
     fn diagnoseDoc(s: *Server, a: Allocator, d: *Document) void {
         d.due = null;
+        if (d.app != null) return s.startClaimed(d, false);
         const answer = s.ask(a, .{ .op = "diagnose", .path = d.path, .text = d.text, .open = s.siblingDocs(a, d) });
         var typing: []const u8 = "[]";
         if (answer) |json| {
@@ -550,6 +595,7 @@ const Server = struct {
             .text = try s.gpa.dupe(u8, p.textDocument.text),
             .typing = try s.gpa.dupe(u8, "[]"),
             .due = s.now(),
+            .app = claimedApp(s.gpa, s.io, path),
         });
         // Its buffer may differ from its file, which its users read until now.
         s.dueUsers(path, s.now());
@@ -592,6 +638,7 @@ const Server = struct {
             s.gpa.free(gone.text);
             s.gpa.free(gone.typing);
             if (gone.good) |g| s.gpa.free(g);
+            if (gone.app) |x| s.gpa.free(x);
             gone.freeUses(s.gpa);
             return;
         };
@@ -603,8 +650,9 @@ const Server = struct {
         const P = struct { changes: []const struct { uri: []const u8 } };
         const p = try std.json.parseFromValueLeaky(P, a, params, .{ .ignore_unknown_fields = true });
         for (p.changes) |c| {
-            if (s.find(c.uri) != null) continue; // its buffer wins over the file
             const path = pathOf(a, c.uri) catch continue;
+            s.forgetRunners();
+            if (s.find(c.uri) != null) continue; // its buffer wins over the file
             s.dueUsers(path, s.now() + @as(i96, s.cfg.debounce_ms) * std.time.ns_per_ms);
         }
     }
@@ -636,9 +684,96 @@ const Server = struct {
         const P = struct { textDocument: TextDocument };
         const p = try std.json.parseFromValueLeaky(P, a, params, .{ .ignore_unknown_fields = true });
         const path = try pathOf(a, p.textDocument.uri);
-        if (!std.mem.endsWith(u8, path, ".boink")) return;
+        s.forgetRunners();
+        // A claimed file is checked as a template is: roc's report through the plugin's map.
+        const claimed = if (s.find(p.textDocument.uri)) |d| d.app != null else false;
+        if (!std.mem.endsWith(u8, path, ".boink") and !claimed) return;
         const dir = std.fs.path.dirname(path) orelse return;
         try s.startCheck(dir);
+    }
+
+    // -- a file a plugin claims (PL1b) --
+
+    /// A run of the plugin on `d`'s text, in the background; one at a time for a document.
+    fn startClaimed(s: *Server, d: *Document, build: bool) void {
+        if (d.run != .idle) {
+            d.run = .again;
+            return;
+        }
+        d.seq += 1;
+        const job: ClaimedJob = .{
+            .uri = s.gpa.dupe(u8, d.uri) catch return,
+            .path = s.gpa.dupe(u8, d.path) catch return,
+            .app = s.gpa.dupe(u8, d.app.?) catch return,
+            .text = s.gpa.dupe(u8, d.text) catch return,
+            .seq = d.seq,
+            .build = build,
+        };
+        d.run = .running;
+        s.claimed_runs += 1;
+        const fut = s.io.concurrent(claimedTask, .{ s.io, s.gpa, s.cfg, job, s.inbox }) catch {
+            claimedTask(s.io, s.gpa, s.cfg, job, s.inbox);
+            return;
+        };
+        s.checks.append(s.gpa, fut) catch {};
+    }
+
+    fn claimed_(s: *Server, a: Allocator, r: ClaimedRun) void {
+        defer {
+            s.gpa.free(r.uri);
+            s.gpa.free(r.app);
+            s.gpa.free(r.report);
+        }
+        s.claimed_runs -= 1;
+        const app_dir = std.fs.path.dirname(r.app) orelse ".";
+        if (r.build) {
+            // The build ended: its report stands for the runner until a file changes; the
+            // other documents of the app run again.
+            const rep_ = s.gpa.dupe(u8, r.report) catch return;
+            if (s.runners.getPtr(app_dir)) |st| {
+                if (st.* == .tried) s.gpa.free(st.tried);
+                st.* = .{ .tried = rep_ };
+            } else s.runners.put(s.gpa, s.gpa.dupe(u8, app_dir) catch return, .{ .tried = rep_ }) catch {};
+            for (s.docs.items) |*o| if (o.app) |x| if (std.mem.eql(u8, x, r.app) and !std.mem.eql(u8, o.uri, r.uri)) {
+                o.due = s.now();
+            };
+        }
+        const d = s.find(r.uri) orelse return;
+        const stale = r.seq != d.seq or d.run == .again;
+        d.run = .idle;
+        if (stale) {
+            d.due = s.now();
+            return;
+        }
+        var typing: []const u8 = "[]";
+        if (r.code == 3) {
+            if (s.runners.get(app_dir)) |st| switch (st) {
+                .building => typing = building_json,
+                // A build ran and the runner is still not there: its report.
+                .tried => |rep_| typing = claimedJson(a, rep_, 1, d.path, d.text) catch "[]",
+            } else {
+                s.runners.put(s.gpa, s.gpa.dupe(u8, app_dir) catch return, .building) catch return;
+                typing = building_json;
+                s.startClaimed(d, true);
+            }
+        } else if (r.code != 4) typing = claimedJson(a, r.report, r.code, d.path, d.text) catch "[]";
+        s.gpa.free(d.typing);
+        d.typing = s.gpa.dupe(u8, typing) catch return;
+        s.publish(a, d.uri);
+    }
+
+    /// A file was saved or changed: a run that does not find the runner builds it again
+    /// (the key may be new: `Build.roc`, a plugin's module, roc).
+    fn forgetRunners(s: *Server) void {
+        while (true) {
+            var it = s.runners.iterator();
+            const key = while (it.next()) |e| {
+                if (e.value_ptr.* == .tried) break e.key_ptr.*;
+            } else return;
+            const kv = s.runners.fetchRemove(key).?;
+            s.gpa.free(kv.value.tried);
+            s.gpa.free(kv.key);
+        }
     }
 
     fn startCheck(s: *Server, dir: []const u8) !void {
@@ -696,7 +831,7 @@ const Server = struct {
         var it = by.iterator();
         while (it.next()) |e| {
             const uri = uriOf(s.gpa, e.key_ptr.*) catch continue;
-            const json = diagnosticsJson(a, e.value_ptr.items, s.textOf(e.key_ptr.*)) catch continue;
+            const json = diagnosticsJson(a, e.value_ptr.items, s.textOf(e.key_ptr.*), "boink check") catch continue;
             if (s.checked.fetchRemove(uri)) |old| {
                 s.gpa.free(old.key);
                 s.gpa.free(old.value);
@@ -733,6 +868,88 @@ fn dupeAll(gpa: Allocator, xs: []const []const u8) ![][]u8 {
         n += 1;
     }
     return out;
+}
+
+const RunnerState = union(enum) { building, tried: []u8 };
+
+const building_json =
+    \\[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"severity":3,"code":"BOINK PLUGIN","source":"boink","message":"building the plugin runner from Build.roc (once for each change of the plugins); the diagnostics of this file come when it is built"}]
+;
+
+/// The app of a file that a plugin may claim: not `.boink` or `.roc`, in a directory with a
+/// `Build.roc` and an app file. Null: not such a file.
+fn claimedApp(gpa: Allocator, io: Io, path: []const u8) ?[]u8 {
+    const ext = std.fs.path.extension(path);
+    if (ext.len < 2 or std.mem.eql(u8, ext, ".boink") or std.mem.eql(u8, ext, ".roc")) return null;
+    const dir = std.fs.path.dirname(path) orelse return null;
+    var buf: [4096]u8 = undefined;
+    const build = std.fmt.bufPrint(&buf, "{s}/Build.roc", .{dir}) catch return null;
+    Io.Dir.cwd().access(io, build, .{}) catch return null;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const app = findApp(arena.allocator(), io, dir) orelse return null;
+    return std.fs.path.join(gpa, &.{ dir, app }) catch null;
+}
+
+/// A run of the plugin on a claimed document (Server.startClaimed). Owned by the task.
+const ClaimedJob = struct { uri: []u8, path: []u8, app: []u8, text: []u8, seq: u64, build: bool };
+
+/// `boink emit --app=<app> --stdin [--no-build] <path>` on the document's text, its report
+/// (stderr) posted to the inbox. Without `--no-build` it may build the runner: the time
+/// limit of a check; else that of the worker, and each plugin request has less.
+fn claimedTask(io: Io, gpa: Allocator, cfg: Config, job: ClaimedJob, inbox: *Inbox) void {
+    defer {
+        gpa.free(job.path);
+        gpa.free(job.text);
+    }
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var argv: std.ArrayList([]const u8) = .empty;
+    argv.appendSlice(a, &.{ cfg.boink, "emit", std.fmt.allocPrint(a, "--app={s}", .{job.app}) catch "", "--stdin" }) catch {};
+    if (cfg.roc) |r| argv.append(a, std.fmt.allocPrint(a, "--roc={s}", .{r}) catch "") catch {};
+    if (!job.build) argv.append(a, "--no-build") catch {};
+    argv.append(a, job.path) catch {};
+    const timeout = if (job.build) cfg.check_timeout_ms else cfg.worker_timeout_ms;
+    var env: ?std.process.Environ.Map = if (cfg.env) |e| e.clone(a) catch null else null;
+    if (env) |*e| if (!job.build) e.put("BOINK_PLUGIN_TIMEOUT_MS", std.fmt.allocPrint(a, "{d}", .{@max(100, timeout - 500)}) catch "2500") catch {};
+    var code: u8 = 255;
+    var report: []const u8 = "";
+    if (runChildEnv(a, io, argv.items, null, job.text, timeout, if (env) |*e| e else null)) |ran| {
+        if (ran.timed_out) {
+            report = std.fmt.allocPrint(a, "boink: the plugin gave no output for this text in {d} ms: stopped.", .{timeout}) catch "";
+        } else {
+            report = ran.stderr;
+            if (ran.term) |t| if (t == .exited) {
+                code = t.exited;
+            };
+        }
+    } else |e| report = std.fmt.allocPrint(a, "boink: cannot run `{s} emit`: {s}", .{ cfg.boink, @errorName(e) }) catch "";
+    inbox.put(io, .{ .claimed = .{ .uri = job.uri, .app = job.app, .seq = job.seq, .build = job.build, .code = code, .report = gpa.dupe(u8, report) catch @constCast(&[_]u8{}) } });
+}
+
+/// The diagnostics of a claimed document from boink's report on it: a message at the
+/// document where it is; one at another file (`Build.roc`: CONFIG, KIND, PIN) at 1:1 with
+/// its place; a failure with no message (`boink: ...` lines) as one diagnostic at 1:1.
+fn claimedJson(a: Allocator, report: []const u8, code: u8, path: []const u8, text: []const u8) ![]const u8 {
+    var fds: std.ArrayList(FileDiag) = .empty;
+    for (try reportDiagnostics(a, report)) |fd| {
+        if (std.mem.eql(u8, try std.fs.path.resolve(a, &.{fd.file}), path)) {
+            try fds.append(a, fd);
+        } else {
+            var o = fd;
+            o.body = try std.fmt.allocPrint(a, "At {s}:{d}:{d}:\n{s}", .{ fd.file, fd.line, fd.col, fd.body });
+            o.line = 1;
+            o.col = 1;
+            o.len = 0;
+            try fds.append(a, o);
+        }
+    }
+    if (fds.items.len == 0 and code != 0) {
+        const t = std.mem.trim(u8, report, " \t\r\n");
+        try fds.append(a, .{ .file = path, .line = 1, .col = 1, .len = 0, .severity = 1, .title = "BOINK PLUGIN", .body = if (t.len > 0) t else "boink stopped on this file with no message." });
+    }
+    return diagnosticsJson(a, fds.items, text, "boink");
 }
 
 fn pathOfOrEmpty(a: Allocator, uri: []const u8) []const u8 {
@@ -864,7 +1081,7 @@ fn parseHeader(line: []const u8) ?Header {
     };
 }
 
-fn diagnosticsJson(a: Allocator, fds: []const FileDiag, text: ?[]const u8) ![]const u8 {
+fn diagnosticsJson(a: Allocator, fds: []const FileDiag, text: ?[]const u8, source: []const u8) ![]const u8 {
     const out = try a.alloc(analyze.Diagnostic, fds.len);
     for (fds, out) |fd, *o| {
         const line = fd.line -| 1;
@@ -878,7 +1095,7 @@ fn diagnosticsJson(a: Allocator, fds: []const FileDiag, text: ?[]const u8) ![]co
             .range = .{ .start = start, .end = .{ .line = start.line, .character = start.character + fd.len } },
             .severity = fd.severity,
             .code = fd.title,
-            .source = "boink check",
+            .source = source,
             .message = fd.body,
         };
     }
@@ -944,13 +1161,14 @@ pub fn serve(gpa: Allocator, io: Io, cfg: Config, input: *Io.Reader, output: *Io
                     }
                 },
                 .checked => |c| s.checked_(a, c),
+                .claimed => |r| s.claimed_(a, r),
                 .eof => eof = true,
             }
             // What is due runs between messages too: a burst read at once still debounces.
             wait = s.runDue(a);
         }
         wait = s.runDue(a);
-        if (eof and wait == null and s.running.count() == 0) break :loop 1;
+        if (eof and wait == null and s.running.count() == 0 and s.claimed_runs == 0) break :loop 1;
         if (eof and wait == null) wait = 50 * std.time.ns_per_ms; // a check still runs
     };
     if (cfg.await_reader or eof) reader.await(io);
@@ -963,6 +1181,11 @@ pub fn serve(gpa: Allocator, io: Io, cfg: Config, input: *Io.Reader, output: *Io
             gpa.free(c.app_dir);
             gpa.free(c.report);
             gpa.free(c.status);
+        },
+        .claimed => |r| {
+            gpa.free(r.uri);
+            gpa.free(r.app);
+            gpa.free(r.report);
         },
         .eof => {},
     };
@@ -987,6 +1210,26 @@ test "lsp: URIs and report headers" {
     // `●`: a Roc warning, or a boink error.
     try std.testing.expectEqual(@as(u8, 2), parseHeader("── ● redundant pattern ───── Bad.boink:22:9").?.severity);
     try std.testing.expectEqual(@as(u8, 1), parseHeader("── ● MATCH WRITE ── Bad.boink:18:22").?.severity);
+}
+
+test "lsp: a claimed file's report (PL1b): at the file, another file at 1:1, a bare failure" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = "a\nb {x\n";
+    const report = "── ● UNCLOSED HOLE ── /x/Post.md:2:3\n\n2 | b {x\n      ^\n\nNo `}`.\n\n── ● PLUGIN CONFIG ── /x/Build.roc:4:2\n\nBad option.\n";
+    const json = try claimedJson(a, report, 1, "/x/Post.md", text);
+    const ds = try std.json.parseFromSliceLeaky([]const analyze.Diagnostic, a, json, .{});
+    try std.testing.expectEqual(@as(usize, 2), ds.len);
+    try std.testing.expectEqualStrings("UNCLOSED HOLE", ds[0].code);
+    try std.testing.expectEqual(@as(u32, 1), ds[0].range.start.line);
+    try std.testing.expectEqual(@as(u32, 2), ds[0].range.start.character);
+    try std.testing.expectEqual(@as(u32, 0), ds[1].range.start.line);
+    try std.testing.expect(std.mem.startsWith(u8, ds[1].message, "At /x/Build.roc:4:2:\n"));
+    const bare = try std.json.parseFromSliceLeaky([]const analyze.Diagnostic, a, try claimedJson(a, "boink: the runner did not build\n", 1, "/x/Post.md", text), .{});
+    try std.testing.expectEqualStrings("BOINK PLUGIN", bare[0].code);
+    try std.testing.expectEqualStrings("boink: the runner did not build", bare[0].message);
+    try std.testing.expectEqualStrings("[]", try claimedJson(a, "", 0, "/x/Post.md", text));
 }
 
 test {

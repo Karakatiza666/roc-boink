@@ -211,7 +211,7 @@ pub fn build(b: *std.Build) void {
         // definition, hover, broken buffers). boink-lsp-test runs it all; boink-lsp-test-1 to
         // -3 (`--part 1/3` to `3/3`) the broken-buffer sweep on every third template each, and
         // part 1 also the unit tests and every other check (LS1: in one job it reached the
-        // 600 s cap under load).
+        // 600 s cap under load), the file a plugin claims (PL1b) among them.
         const lsp_unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/boink/src/lsp.zig"), .target = b.graph.host }) });
         addSchemas(b, lsp_unit.root_module);
         const lsp_unit_run = b.addRunArtifact(lsp_unit);
@@ -221,7 +221,11 @@ pub fn build(b: *std.Build) void {
             lsp_run.addArgs(&.{ boink_path, roc });
             lsp_run.has_side_effects = true;
             lsp_run.step.dependOn(&boink_install.step);
-            if (part.len == 0 or std.mem.eql(u8, part, "1")) lsp_run.step.dependOn(&lsp_unit_run.step);
+            if (part.len == 0 or std.mem.eql(u8, part, "1")) {
+                lsp_run.step.dependOn(&lsp_unit_run.step);
+                // The `plugin` check builds a plugin runner (PL1b): the plugin platform's host.
+                lsp_run.step.dependOn(plugin_host_step);
+            }
             if (part.len == 0) {
                 b.step("boink-lsp-test", "boink lsp unit tests and tests/lsp/ (goldens through the server, completion, definition, hover, broken buffers)").dependOn(&lsp_run.step);
             } else {

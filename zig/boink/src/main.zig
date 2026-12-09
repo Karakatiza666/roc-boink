@@ -38,8 +38,9 @@ const usage =
     \\usage: boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
     \\       boink gen [--check] [--target=<target>] <dir or .boink>...
     \\       boink emit [--target=<target>] <file.boink>
-    \\       boink emit --app=<app.roc> [--roc=<roc>] <file a plugin claims>
+    \\       boink emit --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
     \\       boink explain [--json] [--target=<target>] <file.boink>
+    \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
     \\       boink lsp
     \\       boink plugin pin [app.roc]
     \\       boink flavor --platform=web --axes=ops,keep [-o out.roc] main.roc
@@ -64,6 +65,19 @@ const Ctx = struct {
     /// `boink emit --app=` and `--roc=`: the app whose plugins claim the file.
     emit_app: ?[]const u8 = null,
     emit_roc: ?[]const u8 = null,
+    /// `--stdin` (emit and explain with `--app=`, the language server): the claimed file's
+    /// text is stdin, the editor's buffer, not the file.
+    stdin: bool = false,
+    /// `--no-build` (the language server): a plugin runner that is not stored is not built;
+    /// boink exits 3.
+    no_build: bool = false,
+    /// The claimed file's text when it is not the file's (`--stdin`).
+    text: ?[]const u8 = null,
+    /// A stage records what the next run compares with: each claimed file's key and deps,
+    /// and the plugin's `.boink` output in the copy. `boink emit
+    /// --app=` and `boink explain --app=` (boink dev's level 2, the language server) only
+    /// read: false.
+    record: bool = true,
     /// Modules that a plugin's `update` named in this run: made again with no cache.
     forced: std.StringHashMapUnmanaged(void) = .empty,
 };
@@ -108,6 +122,14 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
                 ctx.emit_roc = x["--roc=".len..];
                 continue;
             }
+            if (std.mem.eql(u8, x, "--stdin")) {
+                ctx.stdin = true;
+                continue;
+            }
+            if (std.mem.eql(u8, x, "--no-build")) {
+                ctx.no_build = true;
+                continue;
+            }
             if (!std.mem.startsWith(u8, x, "--target=")) {
                 try rest.append(ctx.a, x);
                 continue;
@@ -141,7 +163,7 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
 /// emit, explain and gen, after `--target`.
 fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "emit") and args.len == 3) {
-        if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, args[2], ".boink")) return emitClaimed(ctx, app, args[2]);
+        if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, args[2], ".boink")) return emitClaimed(ctx, app, args[2], .none);
         const r = try compileFile(ctx, args[2]) orelse return 1;
         try Io.File.stdout().writeStreamingAll(ctx.io, r.roc);
         return 0;
@@ -151,7 +173,9 @@ fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
     // gives them as data (the language server's hover).
     if (std.mem.eql(u8, cmd, "explain") and (args.len == 3 or (args.len == 4 and std.mem.eql(u8, args[2], "--json")))) {
         const json = args.len == 4;
-        const r = try compileFileWith(ctx, args[args.len - 1], if (json) .json else .text) orelse return 1;
+        const file = args[args.len - 1];
+        if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, file, ".boink")) return emitClaimed(ctx, app, file, if (json) .json else .text);
+        const r = try compileFileWith(ctx, file, if (json) .json else .text) orelse return 1;
         try Io.File.stdout().writeStreamingAll(ctx.io, r.explain);
         return 0;
     }
@@ -160,34 +184,67 @@ fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
 }
 
 /// `boink emit --app=app.roc Post.md`: the module of a file that a plugin of the app claims,
-/// made as `boink build` makes it (the stored runner, the transform cache, the plugin's map).
-fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8) !u8 {
+/// made as `boink build` makes it (the stored runner, the transform cache, the plugin's map);
+/// `boink explain --app=app.roc Post.md`: its explain report, each row at `Post.md` through
+/// the map (PL1b). Nothing is recorded (`Ctx.record`). Exit 3: `--no-build` and the runner is not stored;
+/// exit 4: no plugin of the app claims the file (the language server shows nothing then).
+fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType(gen.Options, "explain")) !u8 {
     const app_dir = std.fs.path.dirname(app) orelse ".";
     const name = std.fs.path.stem(app);
+    ctx.record = false;
+    if (ctx.stdin) {
+        var buf: [64 << 10]u8 = undefined;
+        var in = Io.File.stdin().readerStreaming(ctx.io, &buf);
+        ctx.text = try in.interface.allocRemaining(ctx.a, .limited(16 << 20));
+    }
     if (ctx.target == null) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
         ctx.target = schemam.forApp(app_src);
     } else |_| {};
-    const loaded = try runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+    const loaded = (runnerm.load(ctx.a, ctx.io, &ctx.err, .{
         .roc = ctx.emit_roc orelse ctx.env.get("ROC") orelse "roc",
         .app_dir = app_dir,
         .name = name,
         .schema = schemaName(ctx, app),
+        .limits = pluginLimits(ctx),
         .env = ctx.env,
+        .build = !ctx.no_build,
+    }) catch |e| switch (e) {
+        error.RunnerNotBuilt => return 3,
+        else => return e,
     }) orelse return 1;
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
-    const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
-    const c = for (claimed) |c| {
-        if (std.mem.eql(u8, std.fs.path.basename(c.path), std.fs.path.basename(file))) break c;
-    } else {
-        try ctx.err.print(ctx.a, "boink: no plugin of {s} claims {s}\n", .{ app, file });
-        return 1;
-    };
+    var table = try pluginTable(ctx) orelse return 1;
     const dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name });
     try Io.Dir.cwd().createDirPath(ctx.io, dir);
-    const r = try transformClaimed(ctx, dir, app_dir, c) orelse return 1;
-    try Io.File.stdout().writeStreamingAll(ctx.io, r.roc);
+    const base = std.fs.path.basename(file);
+    const owner = table.claimant(base) orelse {
+        try ctx.err.print(ctx.a, "boink: no plugin of {s} claims {s}\n", .{ app, file });
+        return 4;
+    };
+    const t = for (ctx.plugins) |*t| {
+        if (std.mem.eql(u8, t.entry.name, owner.name)) break t;
+    } else unreachable;
+    const c: Claimed = .{ .path = if (std.mem.eql(u8, app_dir, ".")) base else try std.fs.path.join(ctx.a, &.{ app_dir, base }), .plugin = t };
+    const r = try transformClaimed(ctx, dir, app_dir, c, explain) orelse return 1;
+    try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else r.explain);
     return 0;
+}
+
+/// The time limit of one plugin request: `BOINK_PLUGIN_TIMEOUT_MS`, else 10 s.
+fn pluginLimits(ctx: *Ctx) runnerm.Limits {
+    return .{ .time_ms = if (ctx.env.get("BOINK_PLUGIN_TIMEOUT_MS")) |t| std.fmt.parseInt(i64, t, 10) catch 10_000 else 10_000 };
+}
+
+/// The claims of `ctx.plugins` as a table; null after a message: two plugins of one name or
+/// one extension (plugin.zig `Table.add`).
+fn pluginTable(ctx: *Ctx) !?pluginm.Table {
+    var table: pluginm.Table = .{};
+    for (ctx.plugins) |*t| if (try table.add(ctx.a, t.entry)) |msg| {
+        try ctx.err.print(ctx.a, "boink: {s}\n", .{msg});
+        return null;
+    };
+    return table;
 }
 
 fn genCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
@@ -612,7 +669,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
     // The plugins of `Build.roc` (PL1): its runner is built when its key is new, started,
     // and configured; it ends after the stage.
-    const limits: runnerm.Limits = .{ .time_ms = if (ctx.env.get("BOINK_PLUGIN_TIMEOUT_MS")) |t| std.fmt.parseInt(i64, t, 10) catch 10_000 else 10_000 };
+    const limits = pluginLimits(ctx);
     const claims_path = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", std.fs.path.stem(app), "plugins", "claims" });
     // `--no-plugins` (design 7): no plugin runs, and a file that a plugin claims fails.
     if (no_plugins) {
@@ -789,11 +846,7 @@ const Claimed = struct { path: []const u8, plugin: *const pluginm.Transformer };
 /// null after a message: two plugins of one name or one extension (plugin.zig `Table.add`).
 fn claimedFiles(ctx: *Ctx, dir_path: []const u8) !?[]const Claimed {
     if (ctx.plugins.len == 0) return &.{};
-    var table: pluginm.Table = .{};
-    for (ctx.plugins) |*t| if (try table.add(ctx.a, t.entry)) |msg| {
-        try ctx.err.print(ctx.a, "boink: {s}\n", .{msg});
-        return null;
-    };
+    var table = try pluginTable(ctx) orelse return null;
     var out: std.ArrayList(Claimed) = .empty;
     var dir = Io.Dir.cwd().openDir(ctx.io, dir_path, .{ .iterate = true }) catch {
         try ctx.err.print(ctx.a, "boink: cannot open {s}\n", .{dir_path});
@@ -950,10 +1003,10 @@ fn transformCached(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed, 
     const e = c.plugin.entry;
     const in = try claimInput(ctx, dir, app_dir, e, base, src);
     const key_hex = try std.fmt.allocPrint(a, "{x:0>16}", .{in.key});
-    try writeIfChanged(ctx, try std.fmt.allocPrint(a, "{s}/{s}.key", .{ in.pdir, base }), key_hex);
+    if (ctx.record) try writeIfChanged(ctx, try std.fmt.allocPrint(a, "{s}/{s}.key", .{ in.pdir, base }), key_hex);
     const input: pluginm.Input = .{ .file = base, .text = src, .deps = in.deps };
     const res = try cached(ctx, e, try std.fs.path.join(a, &.{ in.pdir, key_hex }), isForced(ctx, base), c.path, Call{ .t = c.plugin, .in = input });
-    if (res.ok) try writeIfChanged(ctx, try std.fmt.allocPrint(a, "{s}/{s}.deps", .{ in.pdir, base }), try std.mem.join(a, "\n", res.deps));
+    if (res.ok and ctx.record) try writeIfChanged(ctx, try std.fmt.allocPrint(a, "{s}/{s}.deps", .{ in.pdir, base }), try std.mem.join(a, "\n", res.deps));
     return res;
 }
 
@@ -989,7 +1042,7 @@ fn cached(ctx: *Ctx, e: pluginm.Entry, entry_path: []const u8, forced: bool, wha
             return error.PluginReported;
         }
     }
-    if (res.ok and e.version.len > 0) try Io.Dir.cwd().writeFile(io, .{ .sub_path = entry_path, .data = try std.json.Stringify.valueAlloc(a, res, .{}) });
+    if (res.ok and e.version.len > 0 and ctx.text == null) try Io.Dir.cwd().writeFile(io, .{ .sub_path = entry_path, .data = try std.json.Stringify.valueAlloc(a, res, .{}) });
     return res;
 }
 
@@ -1038,10 +1091,10 @@ fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const plugin
 /// as `dir/Post.boink`, compiled with the plugin's map as the upstream map. Null after a
 /// message: the plugin failed, gave diagnostics (told at the file), or its output does not
 /// compile (told at the file through the map).
-fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed) !?gen.Output {
+fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
     const a = ctx.a;
     const name = c.plugin.entry.name;
-    const src = Io.Dir.cwd().readFileAlloc(ctx.io, c.path, a, .limited(16 << 20)) catch |e| {
+    const src = ctx.text orelse Io.Dir.cwd().readFileAlloc(ctx.io, c.path, a, .limited(16 << 20)) catch |e| {
         try ctx.err.print(a, "boink: cannot read {s}: {s}\n", .{ c.path, @errorName(e) });
         return null;
     };
@@ -1074,8 +1127,8 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed)
     // The map names the file the plugin read.
     map.source = base;
     const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, std.fs.path.stem(c.path) });
-    try writeIfChanged(ctx, out_path, res.text);
-    return compileText(ctx, res.text, out_path, app_dir, .none, .{ .map = &map, .file = c.path, .src = src, .plugin = name });
+    if (ctx.record) try writeIfChanged(ctx, out_path, res.text);
+    return compileText(ctx, res.text, out_path, app_dir, explain, .{ .map = &map, .file = c.path, .src = src, .plugin = name });
 }
 
 /// The stage locks this process holds, by path (a lock file of the process stays open
@@ -1147,7 +1200,7 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
             continue;
         }
         try st.boink.put(ctx.a, roc_name, c.path);
-        const r = try transformClaimed(ctx, dir, app_dir, c) orelse {
+        const r = try transformClaimed(ctx, dir, app_dir, c, .none) orelse {
             failed = true;
             continue;
         };

@@ -1520,6 +1520,17 @@ pub const Gen = struct {
         return g.print("{s}:{d}:{d}", .{ g.opts.file, lc.line, lc.col });
     }
 
+    const ExplainAt = struct { file: []const u8, lc: diagm.LineCol };
+
+    /// The place of a row of `boink explain`: through the upstream map (PL1b), the plugin's
+    /// source (`Post.md:25:18`); a place it does not map stays at the output, as `locStr`.
+    fn explainAt(g: *const Gen, pos: usize) ExplainAt {
+        const lc = diagm.lineCol(g.src, pos);
+        if (g.opts.upstream) |up| if (up.resolve(lc.line, lc.col)) |p|
+            return .{ .file = up.source orelse g.opts.file, .lc = .{ .line = p.line, .col = p.col } };
+        return .{ .file = g.opts.file, .lc = lc };
+    }
+
     /// The file a reader edits: the plugin's source, else the template.
     fn sourceName(g: *const Gen) []const u8 {
         if (g.opts.upstream) |up| if (up.source) |n| return n;
@@ -5006,15 +5017,16 @@ pub const Gen = struct {
     }
 
     /// The `function` row of `boink explain`: what `f` reads of each parameter.
-    fn explainFn(g: *Gen, o: *std.ArrayList(u8), f: *ScriptFn, lc: diagm.LineCol, json: bool, more: bool) E!void {
+    fn explainFn(g: *Gen, o: *std.ArrayList(u8), f: *ScriptFn, at: ExplainAt, json: bool, more: bool) E!void {
+        const lc = at.lc;
         if (json) {
-            try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"function\", \"what\": \"{s}{s}\", ", .{ g.opts.file, lc.line, lc.col, if (f.module) g.arg_names.module else "", f.name });
+            try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"function\", \"what\": \"{s}{s}\", ", .{ at.file, lc.line, lc.col, if (f.module) g.arg_names.module else "", f.name });
             if (f.why.len > 0) {
                 try o.appendSlice(g.a, "\"why\": ");
                 try jsonStr(g.a, o, f.why);
             } else try o.appendSlice(g.a, "\"params\": [");
         } else {
-            try o.print(g.a, "{s}:{d}:{d}  function  {s}{s}  ", .{ g.opts.file, lc.line, lc.col, if (f.module) g.arg_names.module else "", f.name });
+            try o.print(g.a, "{s}:{d}:{d}  function  {s}{s}  ", .{ at.file, lc.line, lc.col, if (f.module) g.arg_names.module else "", f.name });
             if (f.why.len > 0) try o.print(g.a, "not followed ({s})", .{f.why});
         }
         for (if (f.why.len > 0) f.params[0..0] else f.params, 0..) |p, k| {
@@ -5275,20 +5287,22 @@ pub const Gen = struct {
         }.lt);
         const json = g.opts.explain == .json;
         var o: std.ArrayList(u8) = .empty;
-        if (json) try o.appendSlice(g.a, "[\n") else if (g.component) try o.print(g.a, "{s}: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).\n", .{g.opts.file});
+        if (json) try o.appendSlice(g.a, "[\n") else if (g.component) try o.print(g.a, "{s}: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).\n", .{g.sourceName()});
         for (rows.items, 0..) |r, k| {
-            const lc = diagm.lineCol(g.src, r.pos);
+            const at = g.explainAt(r.pos);
+            const lc = at.lc;
+            const file = at.file;
             const labels = try g.labelsOf(r.deps);
             const writes = isWriteKind(r.kind);
             const verb = if (r.verb.len > 0) r.verb else if (writes) "writes" else if (std.mem.eql(u8, r.kind, "scope")) "labels" else "reads";
             const why_kind = if (r.verb.len > 0) "hole" else if (writes) "handler" else r.kind;
             if (r.fun) |f| {
-                try g.explainFn(&o, f, lc, json, k + 1 < rows.items.len);
+                try g.explainFn(&o, f, at, json, k + 1 < rows.items.len);
                 continue;
             }
             const why = if (r.why.len == 0) g.allWhy(why_kind) else if (g.component) try g.print("{s}; it reads the label scope of the use's place", .{r.why}) else r.why;
             if (json) {
-                try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"{s}\", \"what\": ", .{ g.opts.file, lc.line, lc.col, r.kind });
+                try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"{s}\", \"what\": ", .{ file, lc.line, lc.col, r.kind });
                 try jsonStr(g.a, &o, r.what);
                 try o.print(g.a, ", \"{s}\": ", .{verb});
                 if (r.deps == 0) {
@@ -5316,11 +5330,11 @@ pub const Gen = struct {
             } else {
                 // `arm 0  writes ...`, `rest  writes ...` (BOINK_RUN_WRITES 3.2).
                 if (std.mem.eql(u8, r.kind, "arm"))
-                    try o.print(g.a, "{s}:{d}:{d}  arm {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.what, verb })
+                    try o.print(g.a, "{s}:{d}:{d}  arm {s}  {s} ", .{ file, lc.line, lc.col, r.what, verb })
                 else if (r.what.len == 0)
-                    try o.print(g.a, "{s}:{d}:{d}  {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.kind, verb })
+                    try o.print(g.a, "{s}:{d}:{d}  {s}  {s} ", .{ file, lc.line, lc.col, r.kind, verb })
                 else
-                    try o.print(g.a, "{s}:{d}:{d}  {s}  {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.kind, r.what, verb });
+                    try o.print(g.a, "{s}:{d}:{d}  {s}  {s}  {s} ", .{ file, lc.line, lc.col, r.kind, r.what, verb });
                 if (r.deps == 0) {
                     try o.appendSlice(g.a, "nothing");
                 } else if (labels.len == 0) try o.print(g.a, "all ({s})", .{why}) else try o.appendSlice(g.a, labels);
@@ -11034,6 +11048,15 @@ test "upstream map (PL1): map lines, comments and the header name the plugin's s
     const plain = try compile(a, src, .{ .file = "Post.boink", .module = "Post" }, &d2);
     try std.testing.expect(std.mem.startsWith(u8, plain.map, "# source Post.boink\n"));
     try std.testing.expect(std.mem.indexOf(u8, plain.roc, "# Post.boink:5:38 bind:checked") != null);
+    // `boink explain` through the map (PL1b): each row at Post.md, in text and in JSON.
+    var d3: Diag = .{ .gpa = a, .file = "Post.boink", .src = src };
+    const ex = try compile(a, src, .{ .file = "Post.boink", .module = "Post", .upstream = &up, .explain = .text }, &d3);
+    try std.testing.expect(std.mem.indexOf(u8, ex.explain, "Post.md:14:10  hole  text  reads n\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, ex.explain, "Post.md:15:40  hole  bind:checked  reads on\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, ex.explain, "Post.boink:") == null);
+    var d4: Diag = .{ .gpa = a, .file = "Post.boink", .src = src };
+    const exj = try compile(a, src, .{ .file = "Post.boink", .module = "Post", .upstream = &up, .explain = .json }, &d4);
+    try std.testing.expect(std.mem.indexOf(u8, exj.explain, "{\"file\": \"Post.md\", \"line\": 14, \"col\": 10, \"kind\": \"hole\"") != null);
 }
 
 test "static directives (D3): the call in the view and the op list, the modifiers, the import, the map" {

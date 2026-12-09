@@ -19,6 +19,11 @@ Checks, against the server over stdio:
   crossfile an edit of a component's props that breaks a template using it shows a
             diagnostic in that template; the fix clears it
   unblocked a completion answers while the save check (roc) still runs
+  plugin    a file a plugin claims (PL1b): Page.md of the markdown plugin in a copy of
+            examples/plugin_tpl. The runner is not built: an Information diagnostic, then
+            the file's diagnostics when it is; as you type, the plugin's UNCLOSED HOLE and
+            boink's NOT IN SCOPE at Page.md's lines, an edit that clears them; on save,
+            roc's error in a hole at its place in Page.md
 
 Every wait has a time limit, and the whole run has one (alarm), so a hung server
 fails the test instead of growing memory. Writes only under .tmp/lsp-test/.
@@ -768,6 +773,84 @@ def check_unblocked(srv_cmd, roc):
         fail("unblocked", f"completion took {answered:.2f} s, got {labels(r)}")
 
 
+def plugin_copy(case):
+    """A copy of examples/plugin_tpl with the markdown plugin and tests/plugin/markdown/Page.md
+    (as tests/plugin/run.sh md_copy), as deep as build/plugin-e2e/<case>: each relative path
+    of a header gets one more `../`."""
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, "examples/plugin_tpl"), case, ignore=shutil.ignore_patterns(".boink"))
+    for d, _, files in os.walk(case):
+        for f in files:
+            if f.endswith(".roc"):
+                p = os.path.join(d, f)
+                t = open(p, encoding="utf-8").read().replace('"../', '"../../')
+                open(p, "w", encoding="utf-8").write(t)
+    build = os.path.join(case, "Build.roc")
+    t = open(build, encoding="utf-8").read()
+    t = re.sub(r'^\tupper: "plugins/upper/main.roc",', '\tmd: "../../../plugins/markdown/main.roc",', t, flags=re.M)
+    t = t.replace("import upper.Upper", "import md.Markdown")
+    t = re.sub(r"BoinkPlugin\.use\(Upper\.plugin, .*", "BoinkPlugin.use(Markdown.plugin, { holes: Bool.True }),", t)
+    open(build, "w", encoding="utf-8").write(t)
+    os.remove(os.path.join(case, "Page.up"))
+    page = os.path.join(case, "Page.md")
+    shutil.copy(os.path.join(ROOT, "tests/plugin/markdown/Page.md"), page)
+    return page
+
+
+def check_plugin(srv_cmd, roc):
+    page = plugin_copy(os.path.join(WORK, "plugin-md"))
+    u = uri(page)
+    at = lambda ds, code, src="boink": [(d["range"]["start"]["line"], d["range"]["start"]["character"]) for d in ds or [] if d.get("code") == code and d.get("source") == src]
+    srv = Server(srv_cmd, {"roc": roc})
+    t0 = time.monotonic()
+    text = srv.open(page)
+    # The runner of the copy is not built: first the note, then the diagnostics of the text.
+    first = srv.diagnostics(u, 30)
+    t_first = time.monotonic() - t0
+    then = srv.diagnostics(u, 300)
+    t_built = time.monotonic() - t0
+    if first is not None and [d.get("severity") for d in first] == [3] and "building the plugin runner" in first[0]["message"] and then == []:
+        ok(f"plugin: cold runner, the note in {t_first * 1000:.0f} ms, the diagnostics when it is built ({t_built:.1f} s)")
+    else:
+        fail("plugin: cold runner", f"first {first} after {t_first:.1f} s, then {then} after {t_built:.1f} s")
+    # As you type: the plugin's message at Page.md (tests/plugin/run.sh md-hole: 46:3).
+    t0 = time.monotonic()
+    srv.change(page, text + "\nA {broken hole.\n", 3)
+    ds = srv.diagnostics(u, 20)
+    if at(ds, "UNCLOSED HOLE") == [(45, 2)] and all(d["severity"] == 1 for d in ds):
+        ok(f"plugin: the plugin's UNCLOSED HOLE at Page.md:46:3 as you type ({(time.monotonic() - t0) * 1000:.0f} ms)")
+    else:
+        fail("plugin: the plugin's UNCLOSED HOLE at Page.md:46:3", f"got {ds}")
+    # boink's own message through the plugin's map (md-boink: 25:18), then the fix clears it.
+    srv.change(page, text.replace("The count is <b>{n}</b>", "The count is <b>{nope}</b>"), 4)
+    ds = srv.diagnostics(u, 20)
+    if at(ds, "NOT IN SCOPE") == [(24, 17)]:
+        ok("plugin: boink's NOT IN SCOPE at Page.md:25:18 as you type")
+    else:
+        fail("plugin: boink's NOT IN SCOPE at Page.md:25:18", f"got {ds}")
+    srv.change(page, text, 5)
+    ds = srv.diagnostics(u, 20)
+    if ds == []:
+        ok("plugin: the edit that fixes it clears the diagnostics")
+    else:
+        fail("plugin: the edit that fixes it clears the diagnostics", f"got {ds}")
+    # On save: roc's error in a hole, at its place in Page.md (md-roc: 25:45).
+    bad = text.replace("{n * 2}", '{n * "x"}')
+    open(page, "w", encoding="utf-8").write(bad)
+    srv.change(page, bad, 6)
+    srv.notify("textDocument/didSave", {"textDocument": {"uri": u}})
+    t0 = time.monotonic()
+    ds = srv.diagnostics(u, 300, source="boink check")
+    roc_at = [(d["range"]["start"]["line"], d["range"]["start"]["character"]) for d in ds or [] if d.get("source") == "boink check"]
+    if (24, 44) in roc_at:
+        ok(f"plugin: roc's error in a hole at Page.md:25:45 on save ({time.monotonic() - t0:.1f} s)")
+    else:
+        fail("plugin: roc's error in a hole at Page.md:25:45 on save", f"got {ds}")
+    code = srv.stop()
+    if code != 0:
+        fail("plugin: exit", f"status {code} after shutdown and exit, want 0")
+
+
 def main():
     args = sys.argv[1:]
     roc = None
@@ -819,6 +902,8 @@ def main():
         check_report(cmd, roc)
     if roc and want("unblocked"):
         check_unblocked(cmd, roc)
+    if roc and want("plugin"):
+        check_plugin(cmd, roc)
     print(f"{'FAIL' if failures else 'PASS'} lsp: {len(failures)} failed")
     sys.exit(1 if failures else 0)
 

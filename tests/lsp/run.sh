@@ -7,7 +7,7 @@
 #   <boink>    the boink to test: the server is `<boink> lsp`, and its save check runs `<boink> check`
 #   <roc>     roc for the save check; without it the report and unblocked checks are skipped
 #
-# tests/lsp/client.py drives the server: the messages.txt and report.txt goldens through
+# tests/lsp/client.py drives the server: a file a plugin claims (PL1b), the messages.txt and report.txt goldens through
 # it, completion, definition and hover against tests/boink/features and m2, broken buffers,
 # debounce (the editors' 150 ms), diagnostics across files (an edit of a component shows in
 # its users), and a completion during a save check. It runs twice: with the worker (the

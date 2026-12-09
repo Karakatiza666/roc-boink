@@ -33,6 +33,7 @@
 # | md-meta | as md, a control character in a front matter value | roc's error at its line and column in Page.md (4:9; golden md_meta_report.txt) |
 # | md-block | as md, `{#if n}` in a table cell    | BLOCK LINE IN TABLE CELL at Page.md:43:10 (golden md_block_report.txt) |
 # | md-hole | as md, a `{` with no `}` in a paragraph | the plugin's error UNCLOSED HOLE at Page.md:46:3 |
+# | md-explain | `boink explain --app=` of md's Page.md; `emit --stdin --no-build` of a buffer with an unclosed hole | rows at Page.md:25:18; UNCLOSED HOLE at Page.md:46:3, the stage unchanged |
 set -u
 boink=$1 roc=$2
 out=build/plugin-e2e
@@ -274,6 +275,16 @@ md_copy md-block
 sed -i 's/{n + 1}/{#if n}/' "$out/md-block/Page.md"
 check md-block
 expect md-block $? "BLOCK LINE IN TABLE CELL" "$out/md-block/Page.md:43:10" "cannot be in a table cell"
+
+# md-explain (PL1b): `boink explain --app=` of Page.md in the md copy, each row at Page.md
+# through the plugin's map; `--stdin --no-build` (the language server) on a buffer with an
+# unclosed hole: the plugin's message at Page.md, and the stage as it was.
+cp "$out/md/.boink/app/Page.boink" "$out/md-explain.before"
+timeout 60 "$boink" explain --app="$out/md/app.roc" --roc="$roc" "$out/md/Page.md" > "$out/md-explain.log" 2>&1
+grep -qx 'Page.md:25:18  hole  text  reads n' "$out/md-explain.log" || bad "md-explain: no row at Page.md:25:18" md-explain
+{ cat "$out/md/Page.md"; printf '\nA {broken hole.\n'; } | timeout 60 "$boink" emit --app="$out/md/app.roc" --roc="$roc" --stdin --no-build "$out/md/Page.md" > "$out/md-explain.log" 2>&1
+expect md-explain $? "── ● UNCLOSED HOLE ── $out/md/Page.md:46:3"
+cmp -s "$out/md-explain.before" "$out/md/.boink/app/Page.boink" || bad "md-explain: --stdin changed the stage" md-explain
 
 # golden: the map composed through each plugin, and boink check's report of roc's error
 # through each map (the check_map case of tests/boink, through a plugin).

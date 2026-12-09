@@ -321,10 +321,14 @@ pub const Options = struct {
     limits: Limits = .{},
     /// boink's environment: an Exe plugin gets its `PATH` and `BOINK_*` only.
     env: ?*const std.process.Environ.Map = null,
+    /// False (`--no-build`, the language server): a runner that is not in the store is not
+    /// built; `load` returns `error.RunnerNotBuilt` after one line.
+    build: bool = true,
 };
 
 /// The plugins of the app in `o.app_dir`: none when it has no `Build.roc`; null after a
 /// message (the runner did not build, `configure` failed, or an Exe plugin cannot start).
+/// `error.RunnerNotBuilt`: `o.build` is false and the store has no runner for the key.
 pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Loaded {
     const build_path = try std.fs.path.join(a, &.{ o.app_dir, build_file });
     const build_src = Io.Dir.cwd().readFileAlloc(io, build_path, a, .limited(16 << 20)) catch |e| switch (e) {
@@ -575,6 +579,10 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
     const dir = try std.fmt.allocPrint(a, "{s}/.boink/{s}/runner/{x:0>16}", .{ o.app_dir, o.name, k });
     const exe = try std.fs.path.join(a, &.{ dir, "runner" });
     if (Io.Dir.cwd().access(io, exe, .{})) |_| return exe else |_| {}
+    if (!o.build) {
+        try err.print(a, "boink: the plugin runner of {s} is not built yet (the key {x:0>16} is new)\n", .{ build_path, k });
+        return error.RunnerNotBuilt;
+    }
     try Io.Dir.cwd().createDirPath(io, dir);
     // One build of a key at a time: a second boink waits here, then finds the runner. The
     // lock goes with the process (as the stage lock, main.zig `stage`).
