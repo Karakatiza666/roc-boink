@@ -22,10 +22,10 @@ transform = |{}, input|
 	if input.text.starts_with("crash") {
 		crash "the bad plugin crashes on purpose"
 	} else if input.text.starts_with("spin") {
-		Ok({ kind: Boink, text: spin(input.text.count_utf8_bytes()).to_str(), runs: [], deps: [] })
+		Ok({ kind: Boink, text: spin(input.text.count_utf8_bytes()).to_str(), runs: [], anchors: [], deps: [] })
 	} else if input.text.starts_with("memory") {
 		big = List.repeat(0.U8, 4_000_000_000)
-		Ok({ kind: Boink, text: big.len().to_str(), runs: [], deps: [] })
+		Ok({ kind: Boink, text: big.len().to_str(), runs: [], anchors: [], deps: [] })
 	} else {
-		Ok({ kind: Boink, text: input.text, runs: [], deps: [] })
+		Ok({ kind: Boink, text: input.text, runs: [], anchors: [], deps: [] })
 	}

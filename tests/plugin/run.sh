@@ -21,12 +21,14 @@
 # | spin    | tests/plugin/bad, `spin` in X.bad      | PLUGIN LIMIT (time, BOINK_PLUGIN_TIMEOUT_MS=1500) |
 # | memory  | tests/plugin/bad, `memory` in X.bad    | PLUGIN LIMIT (memory)                         |
 # | virt    | tests/plugin/virt: the virtual module Hello in place of Page.up | the wasm; .boink/app/Hello.boink from `load` |
-# | golden  | the ok, exe, roc and exe-roc cases     | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
+# | golden  | the ok, exe, roc, exe-roc, md and md-roc cases | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
 # | exe     | the Exe plugin tests/plugin/exe/banner, Page.up as Page.ex; `boink plugin pin` | the wasm; Page.roc.map names Page.ex; the banner line (so: HOME unset, cwd the staged dir) |
 # | exe-roc | as exe, `{n + "x"}` in Page.ex         | roc's error at Page.ex:15, through the Exe plugin's map |
 # | exe-pin | as exe, a wrong `sha256`               | PLUGIN PIN at Build.roc; the plugin does not run |
 # | exe-opt | as exe, `banner` empty                 | PLUGIN CONFIG at the Exe entry of Build.roc    |
-# | md      | the markdown plugin (plugins/markdown) in place of upper; tests/plugin/markdown/Page.md as Page.md | the wasm; Page.boink equals its golden |
+# | md      | the markdown plugin (plugins/markdown) in place of upper; tests/plugin/markdown/Page.md as Page.md | the wasm; Page.boink and Page.roc.map equal their goldens |
+# | md-roc  | as md, `{n * "x"}` in a paragraph       | roc's error at Page.md:21, through the plugin's map (golden md_roc_report.txt) |
+# | md-hole | as md, a `{` with no `}` in a paragraph | the plugin's error UNCLOSED HOLE at Page.md:34:3 |
 set -u
 boink=$1 roc=$2
 out=build/plugin-e2e
@@ -217,10 +219,13 @@ check exe-opt
 expect exe-opt $? "── ● PLUGIN CONFIG ── $out/exe-opt/Build.roc:15:" '`banner` is empty'
 
 # md: the markdown plugin (PL2). Page.md has the scripts and markup of Page.up, and markdown.
-copy md
-sed -i 's|^\tupper: "plugins/upper/main.roc",|\tmd: "../../../plugins/markdown/main.roc",|; s|^import upper.Upper|import md.Markdown|; s|BoinkPlugin.use(Upper.plugin, .*|BoinkPlugin.use(Markdown.plugin, { holes: Bool.True }),|' "$out/md/Build.roc"
-rm "$out/md/Page.up"
-cp tests/plugin/markdown/Page.md "$out/md/Page.md"
+md_copy() { # CASE: the ok case with the markdown plugin and tests/plugin/markdown/Page.md
+	copy "$1"
+	sed -i 's|^\tupper: "plugins/upper/main.roc",|\tmd: "../../../plugins/markdown/main.roc",|; s|^import upper.Upper|import md.Markdown|; s|BoinkPlugin.use(Upper.plugin, .*|BoinkPlugin.use(Markdown.plugin, { holes: Bool.True }),|' "$out/$1/Build.roc"
+	rm "$out/$1/Page.up"
+	cp tests/plugin/markdown/Page.md "$out/$1/Page.md"
+}
+md_copy md
 if ! build md || [ ! -s "$out/md.wasm" ]; then
 	bad "md: boink build failed" md
 elif ! head -1 "$out/md/.boink/app/Page.roc.map" | grep -qx '# source Page.md'; then
@@ -228,6 +233,18 @@ elif ! head -1 "$out/md/.boink/app/Page.roc.map" | grep -qx '# source Page.md'; 
 else
 	say "md ok (the wasm, the map at Page.md)"
 fi
+
+# md-roc: roc's type error in a hole of a markdown paragraph, told at Page.md.
+md_copy md-roc
+sed -i 's/{n \* 2}/{n * "x"}/' "$out/md-roc/Page.md"
+check md-roc
+expect md-roc $? "$out/md-roc/Page.md:21:"
+
+# md-hole: a `{` with no `}` in its paragraph, the plugin's error at Page.md.
+md_copy md-hole
+printf '\nA {broken hole.\n' >> "$out/md-hole/Page.md"
+check md-hole
+expect md-hole $? "UNCLOSED HOLE" "$out/md-hole/Page.md:34:3"
 
 # golden: the map composed through each plugin, and boink check's report of roc's error
 # through each map (the check_map case of tests/boink, through a plugin).
@@ -247,6 +264,8 @@ golden exe_Page.roc.map "$out/exe/.boink/app/Page.roc.map"
 golden roc_report.txt "$out/roc.log"
 golden exe_roc_report.txt "$out/exe-roc.log"
 golden md_Page.boink "$out/md/.boink/app/Page.boink"
+golden md_Page.roc.map "$out/md/.boink/app/Page.roc.map"
+golden md_roc_report.txt "$out/md-roc.log"
 
 if [ $fail = 0 ]; then say "all cases passed"; else say "FAILED"; fi
 exit $fail

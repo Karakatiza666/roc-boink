@@ -217,14 +217,18 @@ reply = |file, got|
 				Boink => "boink"
 				Roc => "roc"
 			}
-			runs = out.runs.fold(
+			lines = out.runs.fold(
 				"# source ${file}\n",
 				|acc, r| "${acc}${r.out_line.to_str()} ${r.out_col.to_str()} ${r.src_line.to_str()} ${r.src_col.to_str()} ${r.len.to_str()}\n",
+			)
+			runs = out.anchors.fold(
+				lines,
+				|acc, x| "${acc}a ${x.out_line.to_str()} ${x.out_col.to_str()} ${x.src_line.to_str()} ${x.src_col.to_str()}\n",
 			)
 			Encoding.Json.to_str({ ok: Bool.True, kind, text: out.text, runs, deps: out.deps })
 		}
 		Err(diags) => Encoding.Json.to_str({ ok: Bool.False, diags })
 	}
 
-expect reply("P.up", Ok({ kind: Boink, text: "<p>A</p>", runs: [{ out_line: 1, out_col: 4, src_line: 1, src_col: 1, len: 1 }], deps: ["a.txt"] })) == "{\"deps\":[\"a.txt\"],\"kind\":\"boink\",\"ok\":true,\"runs\":\"# source P.up\\n1 4 1 1 1\\n\",\"text\":\"<p>A</p>\"}"
+expect reply("P.up", Ok({ kind: Boink, text: "<p>A</p>", runs: [{ out_line: 1, out_col: 4, src_line: 1, src_col: 1, len: 1 }], anchors: [{ out_line: 1, out_col: 1, src_line: 1, src_col: 1 }], deps: ["a.txt"] })) == "{\"deps\":[\"a.txt\"],\"kind\":\"boink\",\"ok\":true,\"runs\":\"# source P.up\\n1 4 1 1 1\\na 1 1 1 1\\n\",\"text\":\"<p>A</p>\"}"
 expect reply("P.up", Err([{ line: 2, col: 3, title: "EMPTY", text: "x" }])) == "{\"diags\":[{\"col\":3,\"line\":2,\"text\":\"x\",\"title\":\"EMPTY\"}],\"ok\":false}"

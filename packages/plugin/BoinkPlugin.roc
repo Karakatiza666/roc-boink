@@ -9,8 +9,13 @@ BoinkPlugin :: [].{
 	## One copied run: output position, input position, length (map v2).
 	Run : { out_line : U32, out_col : U32, src_line : U32, src_col : U32, len : U32 }
 
+	## A place in the output that the plugin wrote (a tag, an escape), and the input position
+	## it comes from: boink maps a position that no run covers to the last anchor at or
+	## before it (map v2).
+	Anchor : { out_line : U32, out_col : U32, src_line : U32, src_col : U32 }
+
 	## What `transform` and `load` give. Version 1: boink takes `Boink` output only.
-	Output : { kind : [Boink, Roc], text : Str, runs : List(Run), deps : List(Str) }
+	Output : { kind : [Boink, Roc], text : Str, runs : List(Run), anchors : List(Anchor), deps : List(Str) }
 
 	## What `configure` gives besides the state: the extensions the plugin claims (`.md`)
 	## and the modules with no file that it makes.

@@ -1,0 +1,13 @@
+── ✗ type mismatch ─────────────────────── build/plugin-e2e/md-roc/Page.md:21:45
+
+This string literal is being used where a non-string type is needed.
+
+The count is <b>{n}</b>, twice that is {n * "x"}; a brace: \{.
+                                            ^^^
+
+The type was determined to be:
+
+    I64
+
+── 1 error and 0 warnings ────────────────────── build/plugin-e2e/md-roc/app.roc
+

@@ -37,7 +37,7 @@ load = |opts, name|
 			\\	<p id="count">{n}</p>
 			\\</main>
 			\\
-		Ok({ kind: Boink, text: text.replace_each("GREETING", opts.greeting), runs: [], deps: [] })
+		Ok({ kind: Boink, text: text.replace_each("GREETING", opts.greeting), runs: [], anchors: [], deps: [] })
 	} else {
 		Err([{ line: 1, col: 1, title: "NO MODULE", text: "The plugin `virt` has no module `${name}`." }])
 	}

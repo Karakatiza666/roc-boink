@@ -33,7 +33,7 @@ transform = |opts, input|
 		lines = input.text.split_on("\n")
 		runs : List(Run)
 		runs = lines.map_with_index(|l, k| { out_line: k.to_u32_wrap() + 2, out_col: 1, src_line: k.to_u32_wrap() + 1, src_col: 1, len: l.count_utf8_bytes().to_u32_wrap() })
-		Ok({ kind: Boink, text: "<!-- ${opts.prefix.with_ascii_uppercased()} -->\n${input.text}", runs: runs.keep_if(|r| r.len > 0), deps: [] })
+		Ok({ kind: Boink, text: "<!-- ${opts.prefix.with_ascii_uppercased()} -->\n${input.text}", runs: runs.keep_if(|r| r.len > 0), anchors: [], deps: [] })
 	}
 
 expect transform({ prefix: "x", strict: Bool.True }, { file: "A.up", text: " \n", deps: [] }).is_err()

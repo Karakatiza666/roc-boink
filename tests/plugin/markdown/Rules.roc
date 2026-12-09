@@ -56,3 +56,20 @@ expect Rules.boink("&copy; &#123;&lt;\\\na  \nb\n") == "<article>\n<p>© &#123;&
 
 # The language of a code block, with an escape in it, is escaped for boink.
 expect Rules.boink("``` a\\{b\nx\n```\n") == "<article>\n<pre><code class=\"language-a&#123;b\">x\n</code></pre>\n</article>\n"
+
+# The map: an anchor for each tag and escape that the plugin writes, and runs of copied text,
+# broken at the escape.
+expect {
+	got = Markdown.convert("a & b\n", { holes: Bool.True, soft: " " })
+	got.anchors
+		== [
+			{ out_line: 1, out_col: 1, src_line: 1, src_col: 1 },
+			{ out_line: 2, out_col: 1, src_line: 1, src_col: 1 },
+			{ out_line: 2, out_col: 6, src_line: 1, src_col: 3 },
+		]
+		and got.runs
+			== [
+				{ out_line: 2, out_col: 4, src_line: 1, src_col: 1, len: 2 },
+				{ out_line: 2, out_col: 11, src_line: 1, src_col: 4, len: 2 },
+			]
+}
