@@ -28,7 +28,7 @@
 #   apps-1             zig build web-apps-1 to -3: every app to wasm, in three parts (CI6: all
 #   apps-2             apps in one job took 544 s of the 600 s cap; app i of the sorted list is in
 #   apps-3             part i mod 3 + 1); `apps` names the three in --only and --skip. The last
-#                      part also writes build/<opt>/web-apps.stamp (zig build web-apps-stamp) when
+#                      part also writes build/<opt>/web-apps.stamp (then zig build web-apps-stamp) when
 #                      the parts before it passed in this run. When all three pass, the e2e-web
 #                      parts run with -Dprebuilt-apps and do not build them again (each
 #                      rebuild of the up-to-date apps took about 190 s of a part's time).
@@ -708,9 +708,13 @@ apps_for_web && APPS_ALL=1
 apps_ran=0
 for s in ${APPS_STEPS//,/ }; do
 	[ $APPS_ALL -eq 1 ] || wanted "$s" || continue
-	targets=("web-apps-${s#apps-}")
-	[ "$s" = apps-3 ] && [ $apps_ran -eq 2 ] && targets+=(web-apps-stamp)
-	run_capped "$s" "${Z[@]}" "${targets[@]}"
+	# The stamp after the part, in a second zig build of the same job: web-apps-stamp has no
+	# dependency on the parts (it must not build them), so in one zig build it would run beside them.
+	if [ "$s" = apps-3 ] && [ $apps_ran -eq 2 ]; then
+		run_capped "$s" bash -c '"$@" web-apps-3 && "$@" web-apps-stamp' apps "${Z[@]}"
+	else
+		run_capped "$s" "${Z[@]}" "web-apps-${s#apps-}"
+	fi
 	if [ "$code" -eq 0 ]; then apps_ran=$((apps_ran + 1)); else APPS_FAILED="${APPS_FAILED:-$s}"; fi
 done
 [ $APPS_ALL -eq 1 ] && [ -z "$APPS_FAILED" ] && APPS_BUILT=(-Dprebuilt-apps)
