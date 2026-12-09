@@ -1,0 +1,33 @@
+<script lang="roc">
+import core.Ctx
+
+# A handler body reads a `<script module>` item in place (DS4): `BareHandler.label(...)`; a
+# punned `{ n: 1, total }` gets `total: BareHandler.total`.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+note : { n : U64, total : U64 } -> Str
+note = |r| (r.n + r.total).to_str()
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+
+total : U64
+total = 3
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+
+label : Model -> Str
+label = |m| if left(m) == 1 "item" else "items"
+</script>
+
+<main>
+	<button onclick={|_| draft = label(model)}>Label</button>
+	<button onclick={|_| todos = todos.map(|left| { ..left, done: Bool.True })}>All</button>
+	<button onclick={|_| draft = note({ n: 1, total })}>Total</button>
+	<p>{draft}</p>
+</main>

@@ -1,0 +1,4 @@
+ModDupPrivate.boink:10:1  function  left  m reads draft
+ModDupPrivate.boink:18:1  function  ModDupPrivate.left  m reads todos.done
+ModDupPrivate.boink:21:8  hole  text  reads draft
+ModDupPrivate.boink:21:22  hole  text  reads todos.done

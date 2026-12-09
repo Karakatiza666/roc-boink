@@ -1,0 +1,2 @@
+PrivBareMod.boink:10:1  function  label  m reads all (`label` uses `m` whole at PrivBareMod.boink:10:18)
+PrivBareMod.boink:21:8  hole  text  reads all (`label` uses `m` whole at PrivBareMod.boink:10:18)

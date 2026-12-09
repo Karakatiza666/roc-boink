@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+
+# DS4: `left` in both scripts: the template code reads the `<script>` one, bare.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+left : Model -> U64
+left = |m| m.draft.count_utf8_bytes()
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+</script>
+
+<main>{left(model)} {ModDupPrivate.left(model)}</main>

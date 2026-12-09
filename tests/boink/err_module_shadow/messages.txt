@@ -1,0 +1,7 @@
+── ● NAME CLASH ── Bad.boink:13:30
+
+13 | <p>{left(model) + todos.map(|left| left.id).len()}</p>
+                                  ^
+
+`left` is bound here by Roc (a `match` pattern, a `for` pattern, a lambda parameter or a local) and is an item of `<script module>` that this code also uses: rename the binder, or write `Bad.left`.
+

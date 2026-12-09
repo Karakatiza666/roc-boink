@@ -619,6 +619,25 @@ expect left({ todos: [{ id: 1, title: "a", done: Bool.False }, { id: 2, title: "
 
 The function is called by each hole that uses it, and again only when a field it reads changes. There is no cache.
 
+A function of the template's own `<script module>` is called in the same way, and boink reads what it reads:
+
+```
+<script module lang="roc">
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+</script>
+
+<p>{left(model)} left</p>
+```
+
+boink emits the call as `TodoMvc.left(model)` (the module name of `TodoMvc.boink`), because in Roc the items of `<script module>` are in the module's type block. `{TodoMvc.left(model)}` also works.
+
+| Where the function is | Write | The hole reads |
+|---|---|---|
+| `<script>` or the own `<script module>` | `{left(model)}` | what `left` reads (`todos.done`) |
+| A plain `.roc` module | `{Todos.left(todos)}`: pass the field | `todos` |
+| A plain `.roc` module | `{Todos.left(model)}` | everything: boink does not read other modules, so the hole runs on every change |
+
 `{@const}` is not for a value of the whole template. It names a value inside a block (`{#if}`, `{#each}`, `{#await}` part, `{#key}`, `{#snippet}`, `{:case}` body, the content of a component use), for the rest of that block. At the root, or in an element outside a block, `{@const}` is the error CONST PLACE, which points to a script function.
 
 ## Hosting

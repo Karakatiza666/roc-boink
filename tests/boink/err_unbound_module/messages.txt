@@ -1,6 +1,0 @@
-── ● NOT IN SCOPE ── Bad.boink:13:5
-
-13 | <p>{cup_name(cup)}</p>
-         ^
-
-`cup_name` is a definition of the `<script module>`, which the template does not see: define it in the `<script>` to use it in the template.

@@ -1,0 +1,15 @@
+Bare.boink:19:1  function  Bare.left  m reads todos.done
+Bare.boink:25:1  function  Bare.label  m reads todos.done
+Bare.boink:32:21  hole  bind:value  reads draft
+Bare.boink:32:21  handler  bind:value (input), no list  writes draft
+Bare.boink:33:12  hole  title  reads todos.done
+Bare.boink:33:27  hole  text  reads todos.done
+Bare.boink:33:41  hole  text  reads nothing
+Bare.boink:34:19  hole  data-total  reads nothing
+Bare.boink:34:37  hole  text  reads nothing
+Bare.boink:35:6  hole  text  reads todos.done
+Bare.boink:36:6  hole  text  reads todos.title
+Bare.boink:37:2  keys  {#each todos.keep_if(|t| open(t)) as t (t.id)}  reads todos
+Bare.boink:38:7  hole  text  reads todos.title
+Bare.boink:40:7  hole  {#if}  reads draft
+Bare.boink:43:8  hole  text  reads todos.done

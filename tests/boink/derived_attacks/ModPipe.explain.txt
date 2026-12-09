@@ -1,0 +1,1 @@
+ModPipe.boink:18:8  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)

@@ -1,0 +1,15 @@
+<script lang="roc">
+import core.Ctx
+
+# DS4: a bare `init!` in a hole gets `init! = T.init!` (Roc rejects the effect in a pure hole).
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{Str.inspect(init!)}</main>

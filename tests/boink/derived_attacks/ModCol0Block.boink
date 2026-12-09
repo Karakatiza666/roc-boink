@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+
+# DS4: in `<script module>`, a column-0 definition in a block cuts the text: it does not lex, all.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+
+g : Model -> Str
+g = |m| {
+n = m.draft
+n
+}
+</script>
+
+<main>{g(model)}</main>

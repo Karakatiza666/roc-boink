@@ -1,0 +1,13 @@
+<script lang="roc">
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo) }
+</script>
+
+<script module lang="roc">
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+</script>
+
+<!-- DS4: a Roc binder `left` in code that also uses the `<script module>` item `left`. -->
+<p>{left(model) + todos.map(|left| left.id).len()}</p>

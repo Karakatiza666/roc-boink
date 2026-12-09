@@ -1,0 +1,52 @@
+<script lang="roc">
+import core.Ctx
+
+# Read sets through the functions of `<script module>` (docs/TEMPLATES_DESIGN.md 5.5, DS4):
+# called as `Derived.left(model)` or bare, as a `<script>` function.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+count_done : List(Todo) -> U64
+count_done = |ts| ts.count_if(|t| t.done)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+
+# A bare call of another item of the block.
+label : Model -> Str
+label = |m| if left(m) == 1 "item" else "items"
+
+label_q : Model -> Str
+label_q = |m| if Derived.left(m) == 1 "item" else "items"
+
+# A call of a `<script>` function.
+done_of : Model -> U64
+done_of = |m| count_done(m.todos)
+
+vis : Model, Todo -> Bool
+vis = |m, t|
+	if m.filter == "all"
+		Bool.True
+	else
+		(m.filter == "active") == !t.done
+</script>
+
+<main>
+	<input bind:value={draft} />
+	<p>{Derived.left(model)}</p>
+	<p>{left(model)}</p>
+	<p>{Derived.label(model)}</p>
+	<p>{label_q(model)}</p>
+	<p>{Derived.done_of(model)}</p>
+	{#each todos.keep_if(|t| Derived.vis(model, t)) as t (t.id)}
+		<div>
+			<b>{t.title} of {Derived.left(model)}</b>
+		</div>
+	{/each}
+</main>

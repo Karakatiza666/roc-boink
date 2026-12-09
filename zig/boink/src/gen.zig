@@ -775,6 +775,9 @@ const BindKind = union(enum) {
     /// content's functions read it from `boink_cn`, and a hole that reads it reads what its use
     /// reads (`argBits`).
     arg: u32,
+    /// An item of the template's `<script module>` (DS4): a constant of the module's type
+    /// block, read as `T.name` (`T` is the module). It reads no model field.
+    module_item: []const u8,
     /// The start of a snippet body: names below it are not visible (lexical scope).
     barrier,
 };
@@ -1466,9 +1469,6 @@ pub const Gen = struct {
             if (g.fieldAfter(buf, pos + 1)) |f| return g.fail(pos, "RESERVED NAME", "`m` is not bound here: the model is `model`. Read the field as `{s}` (or `model.{s}`).", .{ f, f });
             return g.fail(pos, "RESERVED NAME", "`m` is not bound here: the model is `model`, and a field is read by its name.", .{});
         }
-        // MS1: the generated module holds the `<script module>`; the template code is outside it.
-        if (inList(g.script_module_names, name))
-            return g.fail(pos, "NOT IN SCOPE", "`{s}` is a definition of the `<script module>`, which the template does not see: define it in the `<script>` to use it in the template.", .{name});
         if (inList(&unbound, name) or (g.component and inList(&unbound_component, name)))
             return g.fail(pos, "RESERVED NAME", "`{s}` is not bound here: name a field, a `<script>` definition, an item or a `{{@const}}`.", .{name});
         // `scope.draft` in a root template: name the field.
@@ -1655,6 +1655,8 @@ pub const Gen = struct {
         if (std.mem.eql(u8, name, "model")) return .model;
         if (g.isField(name)) return .{ .field = name };
         if (g.isProp(name)) return .{ .prop = name };
+        // DS4: a name of `<script module>`, after a `<script>` name of the same spelling.
+        if (inList(g.script_module_names, name) and !inList(g.script_names, name)) return .{ .module_item = name };
         return null;
     }
 
@@ -2195,6 +2197,8 @@ pub const Gen = struct {
         if (g.isReserved(name)) return "a name of the generated code";
         const b = g.resolve(name) orelse return null;
         return switch (b) {
+            // A Roc binder binds its own name; boink does not rewrite a bound use (DS4).
+            .module_item => null,
             .event => "the parameter of this handler",
             .ctx => "the handler's `Ctx`",
             .item => "an `{#each}` item",
@@ -2389,7 +2393,7 @@ pub const Gen = struct {
         if (g.isField(name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a field of `{s}` ({f}): {s}.", .{ name, g.model, g.diag.loc(g.fieldPos(name)), what });
         if (g.isProp(name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a prop ({f}): {s}.", .{ name, g.diag.loc(g.fieldPos(name)), what });
         if (g.isReserved(name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a name of the generated code ({s}): {s}, for example `{s}_arg`.", .{ name, reservedRole(name), what, name });
-        if (g.resolve(name) != null) {
+        if (g.resolve(name)) |b| if (b != .module_item) {
             var k = g.names.items.len;
             while (k > 0) {
                 k -= 1;
@@ -2397,7 +2401,7 @@ pub const Gen = struct {
                 if (std.mem.eql(u8, np.name, name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a name of the template ({f}): {s}.", .{ name, g.diag.loc(np.pos), what });
             }
             return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and is already bound here: {s}.", .{ name, what });
-        }
+        };
         try g.names.append(g.a, .{ .name = name, .pos = pos });
     }
 
@@ -2583,7 +2587,7 @@ pub const Gen = struct {
                 },
                 .const_ => |c| if (g.payPlaced(c)) try g.watchRead(.{ .root = .{ .payload = c.pay.? }, .path = q }, pos),
                 // An index: the index mark (IX1). A constant's reads are in the list.
-                .index, .event, .ctx, .part, .barrier => {},
+                .index, .event, .ctx, .part, .module_item, .barrier => {},
                 .arg => |k| try g.argWatch(k, pos),
             };
         }
@@ -3482,7 +3486,7 @@ pub const Gen = struct {
         // in scope here: `AWAIT TASK` is a guard.
         var item = false;
         for (try g.flatBound(bs)) |b| switch (b.kind) {
-            .field, .model, .part, .const_, .arg => {},
+            .field, .model, .part, .const_, .arg, .module_item => {},
             // A path argument has a place (`pushSnippet`).
             .alias => |al| if ((try g.placeIn(al.root, al.path, al.scope_len)).?.root == .item) {
                 item = true;
@@ -4227,6 +4231,7 @@ pub const Gen = struct {
     fn addBound(g: *Gen, out: *std.ArrayList(Bound), codes: *std.ArrayList(UsesOf), c: Code, scope_len: usize, at: usize, exclude: ?[]const u8) E!void {
         const us = try g.uses(c);
         try codes.append(g.a, .{ .c = c, .us = us });
+        try g.moduleShadow(c, us, scope_len);
         for (us) |u| {
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             const b = g.resolveIn(u.name, scope_len) orelse continue;
@@ -4248,6 +4253,28 @@ pub const Gen = struct {
                 try bound.paths.appendSlice(g.a, r.paths);
                 try out.append(g.a, bound);
             }
+        }
+    }
+
+    /// DS4: code that uses a `<script module>` item `left` free gets the prelude line
+    /// `left = T.left`; a Roc binder `left` in the same code would redeclare it (Roc's
+    /// "duplicate definition"). A binder alone, with no free use, gets no line.
+    fn moduleShadow(g: *Gen, c: Code, us: []const lex.Use, scope_len: usize) E!void {
+        var any = false;
+        for (us) |u| if (g.resolveIn(u.name, scope_len)) |b| if (b == .module_item) {
+            any = true;
+        };
+        if (!any) return;
+        var binders: std.ArrayList(lex.Use) = .empty;
+        _ = lex.freeUsesBinders(g.a, c.buf, c.toks, &binders) catch return error.OutOfMemory;
+        for (binders.items) |b| {
+            const k = g.resolveIn(b.name, scope_len) orelse continue;
+            if (k != .module_item) continue;
+            for (us) |u| {
+                if (std.mem.eql(u8, u.name, b.name)) break;
+            } else continue;
+            const pos = if (c.mapped) b.start else c.srcAt(b.start) orelse c.start;
+            return g.fail(pos, "NAME CLASH", "`{s}` is bound here by Roc (a `match` pattern, a `for` pattern, a lambda parameter or a local) and is an item of `<script module>` that this code also uses: rename the binder, or write `{s}{s}`.", .{ b.name, g.arg_names.module, b.name });
         }
     }
 
@@ -4376,6 +4403,9 @@ pub const Gen = struct {
         uses: []lex.Use = &.{},
         /// A call of it was looked at: it has a `function` row in `boink explain`.
         called: bool = false,
+        /// An item of `<script module>` (DS4): called as `T.name(` or bare where `name`
+        /// resolves to it; its `function` row names it `T.name`.
+        module: bool = false,
 
         const Param = struct {
             toks: []const lex.Tok,
@@ -4422,8 +4452,13 @@ pub const Gen = struct {
     /// (`emitCopy`), so what a function reads there is what the program reads. The text of a
     /// definition goes to the next column-0 line that starts a definition, an annotation, a
     /// type, an `expect` or an `import`; a text that does not lex is not followed.
-    fn scanFns(g: *Gen, copy: parse.Span, scripts: []const parse.Script) E!void {
+    /// `module`: the text is the `<script module>`'s (DS4); its entries join the same table.
+    /// boink scans it in the `.boink` source, where its lines start at column 0, not in the
+    /// emitted text, which has one tab before each line.
+    fn scanFns(g: *Gen, copy: parse.Span, scripts: []const parse.Script, module: bool) E!void {
         var out: std.ArrayList(ScriptFn) = .empty;
+        try out.appendSlice(g.a, g.fns);
+        const first = out.items.len;
         const src = g.src;
         const end: usize = copy.end;
         const exposed = try exposedIn(g.a, src, scripts);
@@ -4445,7 +4480,7 @@ pub const Gen = struct {
                 .def => |name| {
                     const eq = std.mem.indexOfScalarPos(u8, src, at + name.len, '=').?;
                     const of: ?[]const u8 = if (ann) |x| (if (std.mem.eql(u8, x.name, name)) x.text else null) else null;
-                    var f: ScriptFn = .{ .name = name, .pos = @intCast(at) };
+                    var f: ScriptFn = .{ .name = name, .pos = @intCast(at), .module = module };
                     f.why = try g.readFn(&f, eq + 1, p, of);
                     ann = null;
                     if (inList(exposed, name)) f.why = "an imported name";
@@ -4455,7 +4490,7 @@ pub const Gen = struct {
         }
         // A name defined two times, in any place of the script (a local, an indented line,
         // `left` and `= ...` on two lines): which one a call means is not known.
-        for (out.items) |*f| {
+        for (out.items[first..]) |*f| {
             var n: usize = 0;
             for (defs.items) |d| if (std.mem.eql(u8, d, f.name)) {
                 n += 1;
@@ -4748,23 +4783,43 @@ pub const Gen = struct {
         if (t[i].kind != .lparen or t[i].virtual or i == 0) return null;
         const callee = t[i - 1];
         if (callee.kind != .lower or callee.effect or callee.end != t[i].start) return null;
-        if (i >= 2) {
+        // DS4: `T.left(model)`, with `T` the template's own module: an item of `<script module>`.
+        const qual = i >= 3 and t[i - 2].kind == .dot and t[i - 3].kind == .upper and t[i - 3].end == t[i - 2].start and t[i - 2].end == callee.start;
+        if (qual and !std.mem.eql(u8, c.buf[t[i - 3].start..t[i - 3].end], g.opts.module)) return null;
+        // The token before the callee, or before `T` (`X.T.left(model)`).
+        const before: usize = if (qual) 4 else 2;
+        if (i >= before) {
             // `x |> f(model)`, `x->f(model)`: `model` is the second argument. (`x.f(model)`:
             // `f` is a method, not a free use, below.)
-            const b = t[i - 2];
+            const b = t[i - before];
+            if (qual and b.kind == .dot) return null;
             if (b.kind == .op and (std.mem.eql(u8, c.buf[b.start..b.end], "|>") or std.mem.eql(u8, c.buf[b.start..b.end], "->"))) return null;
         }
         const name = c.buf[callee.start..callee.end];
+        // The function around `c`, when `c` is a body of the table.
+        const around: ?*ScriptFn = for (g.fns) |*h| {
+            if (h.why.len == 0 and h.body.toks.ptr == t.ptr) break h;
+        } else null;
+        // Which script's `name`: after `T.`, the `<script module>`'s; bare, the `<script>`'s,
+        // or the `<script module>`'s where the name resolves to its item (in template code,
+        // and in a body of the `<script module>`, whose items see each other bare).
+        var module = qual;
+        if (!qual) {
+            // Another thing of that name: a template name, a parameter of the function around, a
+            // local. A local that the scan of free names does not see (`{ f } = r`) is a token
+            // of the name with no call on it.
+            if (g.resolveIn(name, scope_len)) |k| {
+                if (k != .module_item) return null;
+                if (around) |h| if (!h.module) return null;
+                module = true;
+            }
+            if (around) |h| for (h.params) |p| for (p.toks) |tk| if (isWord(c.buf, tk, name)) return null;
+            for (us) |u| {
+                if (u.start == callee.start) break;
+            } else return null;
+        }
         const f = for (g.fns) |*x| {
-            if (std.mem.eql(u8, x.name, name)) break x;
-        } else return null;
-        // Another thing of that name: a template name, a parameter of the function around, a
-        // local. A local that the scan of free names does not see (`{ f } = r`) is a token
-        // of the name with no call on it.
-        if (g.resolveIn(name, scope_len) != null) return null;
-        for (g.fns) |*h| if (h.why.len == 0 and h.body.toks.ptr == t.ptr) for (h.params) |p| for (p.toks) |tk| if (isWord(c.buf, tk, name)) return null;
-        for (us) |u| {
-            if (u.start == callee.start) break;
+            if (x.module == module and std.mem.eql(u8, x.name, name)) break x;
         } else return null;
         for (t, 0..) |tk, k| if (isWord(c.buf, tk, name) and !(k > 0 and t[k - 1].kind == .dot) and !(k + 1 < t.len and t[k + 1].kind == .lparen and t[k + 1].start == tk.end)) return null;
         f.called = true;
@@ -4779,13 +4834,13 @@ pub const Gen = struct {
     /// The `function` row of `boink explain`: what `f` reads of each parameter.
     fn explainFn(g: *Gen, o: *std.ArrayList(u8), f: *ScriptFn, lc: diagm.LineCol, json: bool, more: bool) E!void {
         if (json) {
-            try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"function\", \"what\": \"{s}\", ", .{ g.opts.file, lc.line, lc.col, f.name });
+            try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"function\", \"what\": \"{s}{s}\", ", .{ g.opts.file, lc.line, lc.col, if (f.module) g.arg_names.module else "", f.name });
             if (f.why.len > 0) {
                 try o.appendSlice(g.a, "\"why\": ");
                 try jsonStr(g.a, o, f.why);
             } else try o.appendSlice(g.a, "\"params\": [");
         } else {
-            try o.print(g.a, "{s}:{d}:{d}  function  {s}  ", .{ g.opts.file, lc.line, lc.col, f.name });
+            try o.print(g.a, "{s}:{d}:{d}  function  {s}{s}  ", .{ g.opts.file, lc.line, lc.col, if (f.module) g.arg_names.module else "", f.name });
             if (f.why.len > 0) try o.print(g.a, "not followed ({s})", .{f.why});
         }
         for (if (f.why.len > 0) f.params[0..0] else f.params, 0..) |p, k| {
@@ -4898,6 +4953,7 @@ pub const Gen = struct {
                 },
                 .part => |p| try line.f(g.a, "boink_v{d}", .{p}),
                 .arg => |k| try line.s(g.a, try g.argRead(k, mv)),
+                .module_item => |name| try line.f(g.a, "{s}{s}", .{ g.arg_names.module, name }),
                 .barrier => unreachable,
             }
             try out.append(g.a, line);
@@ -5271,7 +5327,9 @@ pub const Gen = struct {
                 .const_ => |c| if (g.payPlaced(c)) try g.placeBits(.{ .root = .{ .payload = c.pay.? }, .path = q }) else 0,
                 // A constant's own reads are in the list, or in its `own` (`addBound`).
                 // A part's value is constant in its table (AW3).
-                .event, .ctx, .part, .barrier => 0,
+                // A `<script module>` item is a constant of the module (DS4): the arguments of
+                // a call of it carry the reads.
+                .event, .ctx, .part, .module_item, .barrier => 0,
                 .arg => |k| try g.argBits(k),
             };
         }
@@ -5576,6 +5634,7 @@ pub const Gen = struct {
             },
             .part => |p| return g.print("boink_v{d}", .{p}),
             .arg => |ai| return g.argRead(ai, mv),
+            .module_item => |mname| return g.print("{s}{s}", .{ g.arg_names.module, mname }),
             .const_, .barrier => unreachable,
         }
     }
@@ -5636,10 +5695,14 @@ pub const Gen = struct {
             if (u.start < c.start or u.start >= c.end) continue;
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             const k = g.resolve(u.name) orelse continue;
-            const rep = try g.readOf(u.name, k, hoist, h);
+            const rep_ = try g.readOf(u.name, k, hoist, h);
             try b.code(g.a, c, last, u.start);
+            // A `<script module>` item (DS4): `T.` is not mapped, the name maps to its use.
+            const pre = if (k == .module_item) g.arg_names.module else "";
+            const rep = rep_[pre.len..];
             // A record pun `{ zz: 1, q }` names the field too: `{ zz: 1, q: <read> }` (PN1).
             if (isPun(c, u.start)) try b.f(g.a, "{s}: ", .{u.name});
+            try b.s(g.a, pre);
             // The read maps to the name it stands for.
             if (c.srcAt(u.start)) |at| try b.runs.append(g.a, .{ .at = @intCast(b.text.items.len), .src = at, .len = @intCast(@min(rep.len, u.name.len)) });
             try b.s(g.a, rep);
@@ -10147,7 +10210,8 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     const pk = private orelse return diag.report(0, "NO MODEL", "There is no `<script lang=\"roc\">` with the model type `Model`.", .{});
     const pinfo = infos.items[pk];
     g.aliases = pinfo.aliases;
-    try g.scanFns(pinfo.copy, file.scripts);
+    try g.scanFns(pinfo.copy, file.scripts, false);
+    for (file.scripts, infos.items) |s, inf| if (s.module) try g.scanFns(inf.copy, file.scripts, true);
     for (pinfo.aliases) |al| {
         if (std.mem.eql(u8, al.name, g.model)) {
             g.fields = (try parse.recordFields(a, al.body)) orelse return diag.report(file.scripts[pk].body.start, "MODEL", "`{s}` is not a record type.", .{g.model});
@@ -10258,7 +10322,7 @@ fn testFns(a: Allocator, d: *Diag, src: []const u8) !Gen {
     var g: Gen = .{ .a = a, .src = src, .opts = .{ .file = "T.boink", .module = "T" }, .diag = d };
     const info = try parse.scanScript(a, src, .{ .start = 0, .end = @intCast(src.len) });
     g.aliases = info.aliases;
-    try g.scanFns(info.copy, &.{.{ .module = false, .component = false, .model = "Model", .body = .{ .start = 0, .end = @intCast(src.len) } }});
+    try g.scanFns(info.copy, &.{.{ .module = false, .component = false, .model = "Model", .body = .{ .start = 0, .end = @intCast(src.len) } }}, false);
     return g;
 }
 

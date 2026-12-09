@@ -3,7 +3,8 @@ import core.Ctx
 
 # The template of tests/spec/specs/derived.scm (docs/TEMPLATES_DESIGN.md 5.5, DS1): derived values
 # are functions of `<script>`. `left(model)` and `label(model)`, also in an item, read
-# `todos.done`; `first_title(model)` returns a field of an item, so it reads `todos`.
+# `todos.done`; `first_title(model)` returns a field of an item, so it reads `todos`. DS4:
+# `open_count` of `<script module>`, called as `Derived.open_count(model)` and bare, reads `todos.done`.
 Todo : { id : U64, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str }
@@ -27,11 +28,15 @@ init! = |_flags, _ctx| {
 	todos: [{ id: 1, title: "A", done: Bool.False }, { id: 2, title: "B", done: Bool.False }],
 	draft: "",
 }
+
+open_count : Model -> U64
+open_count = |m| m.todos.count_if(|t| !t.done)
 </script>
 
 <main>
 	<input id="draft" bind:value={draft} />
 	<p id="left">{left(model)} {label(model)}</p>
+	<p id="open">{Derived.open_count(model)} {open_count(model)}</p>
 	<p id="first">{first_title(model)}</p>
 	{#each todos as todo (todo.id)}
 		<div>

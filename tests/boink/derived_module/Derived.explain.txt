@@ -1,0 +1,17 @@
+Derived.boink:11:1  function  count_done  ts reads done
+Derived.boink:19:1  function  Derived.left  m reads todos.done
+Derived.boink:23:1  function  Derived.label  m reads todos.done
+Derived.boink:26:1  function  Derived.label_q  m reads todos.done
+Derived.boink:30:1  function  Derived.done_of  m reads todos.done
+Derived.boink:33:1  function  Derived.vis  m reads filter; t reads done
+Derived.boink:41:21  hole  bind:value  reads draft
+Derived.boink:41:21  handler  bind:value (input), no list  writes draft
+Derived.boink:42:6  hole  text  reads todos.done
+Derived.boink:43:6  hole  text  reads todos.done
+Derived.boink:44:6  hole  text  reads todos.done
+Derived.boink:45:6  hole  text  reads todos.done
+Derived.boink:46:6  hole  text  reads todos.done
+Derived.boink:47:2  hole  {#each} outer reads: todos.done  reads todos.done
+Derived.boink:47:2  keys  {#each todos.keep_if(|t| Derived.vis(model, t)) as t (t.id)}  reads filter todos
+Derived.boink:49:8  hole  text  reads todos.title
+Derived.boink:49:21  hole  text  reads todos.done

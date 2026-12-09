@@ -1,0 +1,46 @@
+<script lang="roc">
+import core.Ctx
+
+# Template code reads a function or value of `<script module>` by its bare name (DS4):
+# boink emits `left = Bare.left` before the code.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+show : { n : U64, total : U64 } -> Str
+show = |r| (r.n + r.total).to_str()
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+
+total : U64
+total = 3
+
+label : Model -> Str
+label = |m| if left(m) == 1 "item" else "items"
+
+open : Todo -> Bool
+open = |t| !t.done
+</script>
+
+<main>
+	<input bind:value={draft} />
+	<p title={label(model)}>{left(model)} {total}</p>
+	<p data-total="${total.to_str()}">{show({ n: 1, total })}</p>
+	<p>{Bare.left(model)}</p>
+	<p>{todos.map(|left| left.title).len() + total}</p>
+	{#each todos.keep_if(|t| open(t)) as t (t.id)}
+		<i>{t.title}</i>
+	{/each}
+	{#if draft == ""}
+		<div>
+			{@const n = left(model)}
+			<b>{n}</b>
+		</div>
+	{/if}
+</main>

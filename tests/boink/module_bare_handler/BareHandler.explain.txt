@@ -1,0 +1,4 @@
+BareHandler.boink:29:23  handler  click, no list  writes draft
+BareHandler.boink:30:23  handler  click, no list  writes todos
+BareHandler.boink:31:23  handler  click, no list  writes draft
+BareHandler.boink:32:6  hole  text  reads draft
