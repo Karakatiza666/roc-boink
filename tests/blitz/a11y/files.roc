@@ -10,7 +10,8 @@ import core.Ctx
 
 # DF7: the file inputs' role, name, description, states and action (check.py check_files, which
 # answers the file chooser with BOINK_CHOOSER). KB1: Enter and Space on the focused one pick
-# again; `picks` counts the picks.
+# again; `picks` counts the picks. AX3: an `<a>` with no `href` and a click handler is a link
+# named from its text, as in Chromium and Firefox; its name follows its text.
 Model : { name : Str, picks : U64 }
 
 init! : Str, Ctx(Model) => Model
@@ -26,6 +27,7 @@ view =
 			el("label", [attr("for", "resume")], [text("Resume")]),
 			el("input", [attr("type", "file"), attr("id", "resume")], []),
 			el("input", [attr("type", "file"), attr("aria-label", "Locked"), attr("disabled", "")], []),
+			el("a", [attr("tabindex", "0"), Html.on("click", |_, m| { ..m, name: "menu" })], [text_of(|m| if (m.name == "menu") "Close menu" else "Open menu")]),
 			el("p", [], [text_of(|m| "picked ${m.name} ${m.picks.to_str()}")]),
 		],
 	)

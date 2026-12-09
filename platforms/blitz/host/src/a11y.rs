@@ -7,7 +7,9 @@
 //! - the window node's name is the window's title, as the host last set it
 //!   (`HostShell::title`; winit does not tell it on X11);
 //! - a node with a `click` handler (any element the app made clickable, not only the
-//!   roles Blitz knows) offers the Click action.
+//!   roles Blitz knows) offers the Click action;
+//! - an `<a>` with no `href` and a `click` handler is a link named from its content
+//!   (`clickable_anchor`), as Chromium and Firefox expose it (AX3).
 //!
 //! The adapter stays dormant until an assistive technology asks for the tree
 //! (`InitialTreeRequested`, the whole tree); from then on the window loop sends, after a
@@ -184,6 +186,14 @@ pub fn tree(view: &BlitzView) -> TreeUpdate {
 /// The nodes of a window's document that changed since the last update (all of them the
 /// first time), `complete`d; with the window node when `retitled`. None: no change.
 pub fn update_tree(view: &mut BlitzView, retitled: bool) -> Option<TreeUpdate> {
+    // Blitz sends a generic `<a>` again when its own attributes change, not when its text
+    // does: with changes to send, each clickable anchor goes along, so its name follows.
+    if view.doc.has_accessibility_changes() {
+        let anchors: Vec<NodeId> = view.listeners.keys().copied().filter(|&n| clickable_anchor(view, n)).collect();
+        for n in anchors {
+            view.doc.mark_accessibility_node(n);
+        }
+    }
     let mut t = view.doc.accessibility_update();
     if retitled && !t.as_ref().is_some_and(|t| t.nodes.iter().any(|(id, _)| id.0 == u64::MAX)) {
         let t = t.get_or_insert_with(|| TreeUpdate { nodes: Vec::new(), tree: None, tree_id: accesskit::TreeId::ROOT, focus: AkId(view.doc.get_focussed_node_id().map_or(u64::MAX, |n| n.as_u64())) });
@@ -213,6 +223,9 @@ fn complete(view: &BlitzView, t: &mut TreeUpdate) {
         if clickable && !node.is_disabled() && !node.supports_action(Action::Click) {
             node.add_action(Action::Click);
         }
+        if clickable && clickable_anchor(view, n) {
+            anchor_link(view, n, node);
+        }
         if crate::router::is_file_input(&view.doc, n) {
             file_input(view, n, node);
         }
@@ -220,6 +233,32 @@ fn complete(view: &BlitzView, t: &mut TreeUpdate) {
         if text_field && !node.is_disabled() {
             node.add_action(Action::SetValue);
         }
+    }
+}
+
+/// An `<a>` with no `href` and no `role` that has a `click` handler. HTML-AAM maps an `a`
+/// with no `href` to `generic` (which Blitz does), but Chromium (`AXNodeObject::NativeRoleIgnoringAria`:
+/// a mouse button listener) and Firefox (`HTMLMarkupMap.h`: a click listener) both expose it
+/// as a link, so a screen reader announces it.
+fn clickable_anchor(view: &BlitzView, n: NodeId) -> bool {
+    let Some(e) = view.doc.get_node(n).and_then(|d| d.element_data()) else { return false };
+    &*e.name.local == "a"
+        && e.attr(blitz_dom::local_name!("href")).is_none()
+        && e.attr(blitz_dom::local_name!("role")).is_none()
+        && view.listeners.get(&n).is_some_and(|ls| ls.iter().any(|(ev, ..)| ev == "click"))
+}
+
+/// A clickable anchor is a link, named from its content (a link's name, accname 2F) unless
+/// the app names it (`aria-label`, `aria-labelledby`); with no text, Blitz's name stays.
+fn anchor_link(view: &BlitzView, n: NodeId, node: &mut accesskit::Node) {
+    node.set_role(accesskit::Role::Link);
+    if ["aria-label", "aria-labelledby"].iter().any(|a| view.attr(n, a).is_some_and(|l| !l.trim().is_empty())) {
+        return;
+    }
+    let text = view.doc.get_node(n).unwrap().text_content();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !text.is_empty() {
+        node.set_label(text);
     }
 }
 
@@ -454,6 +493,40 @@ mod tests {
         let t = u.frame(b.main(), false).expect("the pick is sent");
         let n = node(&b, &t, 0).expect("the input is sent");
         assert_eq!((n.label(), n.description(), n.value()), (Some("Choose file"), Some("hello.txt"), Some("hello.txt")));
+    }
+
+    /// AX3: an `<a>` with no `href` and a `click` handler is a link named from its content,
+    /// as Chromium and Firefox expose it; without a handler it stays generic (HTML-AAM), and
+    /// its name follows its text.
+    #[test]
+    fn a_clickable_anchor_is_a_link() {
+        let mut b = Blitz::new(400, 300, 1.0, Fonts::Bundled);
+        let html = "<a tabindex=\"0\">Open <b>menu</b></a><a tabindex=\"0\">Plain</a><a tabindex=\"0\" aria-label=\"Shut\">x</a><a tabindex=\"0\" role=\"button\">Act</a>";
+        b.apply_all(&[
+            Op::Template { id: 0, html: html.into(), refs: vec![vec![0], vec![1], vec![2], vec![3], vec![0, 0]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+            Op::On { h: 0, event: "click".into(), block: 0, handler: 1, flags: 0 },
+            Op::On { h: 2, event: "click".into(), block: 0, handler: 2, flags: 0 },
+            Op::On { h: 3, event: "click".into(), block: 0, handler: 3, flags: 0 },
+        ]);
+        let node = |b: &Blitz, t: &TreeUpdate, h: u32| {
+            let id = AkId(b.node_of(h).unwrap().1.as_u64());
+            t.nodes.iter().find(|(i, _)| *i == id).map(|(_, n)| (n.role(), n.label().map(String::from)))
+        };
+        let mut u = Updates::default();
+        b.main().resolve();
+        let t = u.whole(b.main()).unwrap();
+        use accesskit::Role::{Button, GenericContainer, Link};
+        assert_eq!(node(&b, &t, 0), Some((Link, Some("Open menu".into()))));
+        assert_eq!(node(&b, &t, 1).map(|n| n.0), Some(GenericContainer), "no handler");
+        assert_eq!(node(&b, &t, 2), Some((Link, Some("Shut".into()))), "the app's name");
+        assert_eq!(node(&b, &t, 3).map(|n| n.0), Some(Button), "the app's role");
+        b.main().doc.clear_changes();
+        b.apply_all(&[Op::Text { h: 4, value: "Close ".into() }]);
+        let v = b.main();
+        v.resolve();
+        let t = u.frame(v, false).expect("the text change is sent");
+        assert_eq!(node(&b, &t, 0), Some((Link, Some("Close menu".into()))), "the name follows the text");
     }
 
     fn title(b: &mut Blitz, h: u32, t: &str) {

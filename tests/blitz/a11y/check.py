@@ -430,6 +430,7 @@ def check_files(bin_dir, tmp):
             actions = [Atspi.Action.get_action_name(acc, i) for i in range(Atspi.Action.get_n_actions(acc))] if acc.get_action_iface() else []
             if ("click" in actions) == locked:
                 fail(f"files: {n}: actions {actions}, want {'no click' if locked else 'click'}")
+        anchor_link(a, nodes)
         if "Choose file" in files:
             A.press(files["Choose file"], FAILS, "Choose file")
             nodes, ok = until(a.app, lambda ns: find(ns, "push button", "Choose file").get_description() == "hello.txt" and "picked hello.txt 1" in doc_text(ns))
@@ -440,6 +441,20 @@ def check_files(bin_dir, tmp):
                 file_keys(a, files["Choose file"])
     finally:
         a.close()
+
+
+def anchor_link(a, nodes):
+    """AX3: an `<a tabindex=0>` with no `href` and a click handler is a link named from its text,
+    as Chromium and Firefox expose it (HTML-AAM's `generic` has no name); a press runs the
+    handler, and the name follows the new text."""
+    link = find(nodes, "link", "Open menu")
+    if link is None:
+        got = [(r, n) for _, _, r, n in nodes if "menu" in n or r in ("section", "link")]
+        return fail(f"files: no link named 'Open menu' for the clickable <a> with no href; got {got}")
+    A.press(link, FAILS, "Open menu")
+    nodes, ok = until(a.app, lambda ns: find(ns, "link", "Close menu") is not None and "picked menu 0" in doc_text(ns))
+    if not ok:
+        fail(f"files: pressing Open menu: document text {doc_text(nodes)!r}, links {[n for _, _, r, n in nodes if r == 'link']}; want 'picked menu 0' and a link 'Close menu'")
 
 
 def file_keys(a, acc):
