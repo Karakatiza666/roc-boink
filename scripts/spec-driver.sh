@@ -539,6 +539,9 @@ if [ $mutant = 1 ]; then
 		# killed by the golden after the picks. DF2: a bound textarea whose editor Blitz makes
 		# from the text in it (`textarea_editor`): empty at its first layout.
 		kill_host_mutant tests/blitz/specs/file_input.scm files-unshown "a file input that does not show its files" '^fail 11 host "expect" "pixels" ' "at the golden after the picks" || exit 1
+		# DF10: a long file name not elided to the input's width (fileinput.rs `fit`), killed by
+		# the same golden (the Styled input's name ends in an ellipsis).
+		kill_host_mutant tests/blitz/specs/file_input.scm files-unelided "a long file name that is not elided" '^fail 11 host "expect" "pixels" ' "at the golden after the picks" || exit 1
 		kill_host_mutant tests/parity/specs/textarea_mount.scm textarea-from-content "a textarea's editor made from its content" '^fail 2 expect-value ' "at the first value" || exit 1
 		# DF3: router.rs `value_of` giving a range's raw `value` attribute (Blitz patch 0063
 		# sanitizes it): a range with no value is "", not the middle of its bounds.

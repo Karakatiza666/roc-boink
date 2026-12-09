@@ -56,6 +56,11 @@ smol_str = "0.3"
 png = "0.18"
 # No pkg-config or fontconfig headers needed: libfontconfig.so.1 is dlopened at run time.
 fontique = { version = "0.13.0", features = ["fontconfig-dlopen"] }
+# DF10: a file input elides a long file name (`fileinput.rs`): the glyph run of its laid-out
+# text (parley, Blitz's) and the advances of its font (skrifa, parley's), the versions Blitz
+# already brings (no new crate).
+parley = { version = "0.13.0", default-features = false }
+skrifa = { version = "0.49", default-features = false }
 # Milestone M4: real IO on threads, no tokio (blitz-design.md 6). HTTP(S): ureq 3 on
 # rustls with ring (builds with cc only); roots from the system (rustls-native-certs),
 # webpki-root-certs when the system has none, plus BOINK_CA_FILE.

@@ -905,6 +905,35 @@ impl BlitzView {
     pub fn resolve(&mut self) {
         self.doc.handle_messages();
         self.doc.resolve(crate::anim::now());
+        if self.fit_files() {
+            self.doc.resolve(crate::anim::now());
+        }
+    }
+
+    /// DF10: each file input with chosen files draws their text elided to its width
+    /// (`fileinput::fit`); true when one changed, for another layout. The text depends on the
+    /// input's width and the start of its text, which it does not change, so a second layout
+    /// changes nothing.
+    fn fit_files(&mut self) -> bool {
+        let changed: Vec<(NodeId, String)> = self
+            .files
+            .iter()
+            .filter_map(|(&n, c)| crate::fileinput::fit(&self.doc, n, &c.shown).filter(|t| *t != c.drawn).map(|t| (n, t)))
+            .collect();
+        if changed.is_empty() {
+            return false;
+        }
+        let mut m = self.doc.mutate();
+        for (n, t) in &changed {
+            crate::fileinput::show(&mut m, *n, Some(t));
+        }
+        drop(m);
+        for (n, t) in &changed {
+            if let Some(c) = self.files.get_mut(n) {
+                c.drawn = t.clone();
+            }
+        }
+        true
     }
 
     pub fn set_viewport(&mut self, w: u32, h: u32, scale: f32) {
@@ -1929,7 +1958,7 @@ fn remove(m: &mut DocumentMutator, n: NodeId, k: usize, listeners: &mut HashMap<
 /// chosen files shows them again.
 fn keep_files(m: &mut DocumentMutator, files: &HashMap<NodeId, crate::fileinput::Chosen>, n: NodeId) {
     if let Some(c) = files.get(&n) {
-        crate::fileinput::show(m, n, Some(&c.shown));
+        crate::fileinput::show(m, n, Some(&c.drawn));
     }
 }
 
@@ -2040,6 +2069,28 @@ mod tests {
         show(&mut b, &[line("hello.txt")]);
         b.apply_all(&[Op::Remove { first: 0, last: 0 }]);
         assert!(b.main().files.is_empty(), "a removed input is forgotten");
+    }
+
+    /// DF10: a name wider than the input ends in an ellipsis and fits the input, as laid out (the
+    /// view is 400px wide, and the input has `max-width: 100%`);
+    /// the accessibility tree and the value keep the whole name, and a wider input shows it.
+    #[test]
+    fn a_long_file_name_is_elided() {
+        let name = "a long name of a file.txt";
+        let mut b = file_view("style=\"width: 200px\"");
+        let (_, n) = b.node_of(0).unwrap();
+        b.main().set_files(n, &[line(name)]);
+        let drawn = shown(&mut b, 0).1;
+        assert!(drawn.ends_with('\u{2026}') && name.starts_with(drawn.trim_end_matches('\u{2026}')), "{drawn:?}");
+        let v = b.main();
+        let node = v.get(n);
+        let line = node.element_data().unwrap().inline_layout_data.as_ref().unwrap().layout.lines().next().unwrap();
+        let l = node.final_layout();
+        let content = l.size.width - l.padding.left - l.padding.right - l.border.left - l.border.right;
+        assert!(line.metrics().advance <= content, "the text fits: {} > {content}", line.metrics().advance);
+        assert_eq!((v.files_text(n), v.file_value(n)), (name, format!("C:\\fakepath\\{name}")));
+        b.apply_all(&[Op::Attr { h: 0, name: "style".into(), value: "width: 380px".into() }]);
+        assert_eq!(shown(&mut b, 0).1, name, "a wide input shows the whole name");
     }
 
     /// DF7: the parts are the input's: a pointer on the button or the text hits the input, and
