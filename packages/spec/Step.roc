@@ -974,7 +974,9 @@ Step := [
 	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
 	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
 	## update, an UNSUB and a SUB of the colour scheme subscription's id twice
-	## (platforms/web/www/test-resub.js; docs/BOINK_SPECS.md 6.7). `expect running N`
+	## (platforms/web/www/test-resub.js; docs/BOINK_SPECS.md 6.7).
+	## `static HTML` makes the static render HTML for the law (platforms/web/www/test-template.js), and
+	## `expect static WANT` the page's `window.__ran` (XS1 h). `expect running N`
 	## (the task layer's line on Blitz and DVUI) counts the running tasks (`app.tasks()`).
 	## The field lines of the Blitz harness (JF1): `type SEL "text"` (a key press per
 	## character), `clipboard "text"` (what Ctrl+V pastes) and `expect selection SEL A B`
@@ -988,6 +990,7 @@ Step := [
 		match words {
 			["resub"] => Bool.True
 			["template", _, _, _] => Bool.True
+			["static", _] | ["expect", "static", _] => Bool.True
 			["expect", "running", n] | ["expect", "restarts", n] => U64.from_str(n).is_ok()
 			["expect", "fatal", _] => Bool.True
 			["expect", "jspi", w] => w == "present" or w == "absent"

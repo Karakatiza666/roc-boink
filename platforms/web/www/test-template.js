@@ -8,8 +8,12 @@
 // also markup the engine never prints. It gives a dump of the cloned nodes (an element as
 // `<tag a="v">kids</tag>`, `svg:` or `math:` before a foreign tag, a template's content in
 // `[...]`; a text as "t"; a comment as <!--c-->), or `error: MESSAGE` when the update throws.
+// `testTemplate.static(html)` makes `render_static` give `html` from then on (spec `static_inert`): the
+// law then reads a static render that the app cannot make, `<img src=x onerror=...>`, and
+// `testTemplate.ran()` says whether a handler of it ran (`window.__ran`).
 // A run makes at most 1000 elements: a reader that starts again at the start of the markup
 // throws then, and does not loop.
+const BAD = 'data:image/png;base64,AA==';
 (() => {
   const inst = WebAssembly.instantiate;
   const R = { ops: null };
@@ -17,10 +21,25 @@
     const r = await inst.apply(WebAssembly, a);
     if (!(r instanceof WebAssembly.Instance)) return r;
     const real = r.exports, x = { ...real };
+    x.render_static = () => R.static ?? real.render_static();
     x.cmd_ptr = () => (R.ops ? R.ops[0] : real.cmd_ptr());
     x.cmd_len = () => { if (!R.ops) return real.cmd_len(); const n = R.ops[1]; R.ops = null; return n; };
     let next = 1 << 20;
     window.testTemplate = {
+      static: (html) => {
+        const b = new TextEncoder().encode(html);
+        const ptr = real.memory.grow(Math.ceil((b.length + 4) / 65536)) * 65536;
+        new Uint32Array(real.memory.buffer, ptr, 1)[0] = b.length;
+        new Uint8Array(real.memory.buffer, ptr + 4, b.length).set(b);
+        R.static = ptr;
+        return 'ok';
+      },
+      // After a probe image with the same broken source has given its error: a handler of the render's `img` has run by then.
+      ran: () => new Promise((done) => {
+        const i = new window.Image();
+        i.onerror = () => setTimeout(() => done(String(window.__ran)), 0);
+        i.src = BAD;
+      }),
       run: (app, html, refs) => {
         const root = document.getElementById('app');
         const id = next++, base = (next++) << 4;

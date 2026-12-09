@@ -232,7 +232,7 @@ run! = |page, base, source, k| {
 					template = if (
 						placed.any(
 							|p| match p.step {
-								Host({ words: ["template", _, _, _], .. }) => Bool.True
+								Host({ words: ["template", _, _, _], .. }) | Host({ words: ["static", _], .. }) => Bool.True
 								_ => Bool.False
 							},
 						)
@@ -902,6 +902,15 @@ step! = |page, st, s|
 		Host({ words: ["template", markup, refs, want], .. }) => {
 			got = page.evaluate!("window.testTemplate ? testTemplate.run(app, ${js_str(markup)}, ${js_str(refs)}) : 'the page has no template hook (serve.mjs gives it to a page URL with template)'").map_err(Str.inspect)?
 			if (got == want) Ok(st) else Err("template: ${Emit.quote(got)}")
+		}
+		# The static render that the law reads (XS1 h): `static` sets it, `expect static` reads `window.__ran`.
+		Host({ words: ["static", html], .. }) => {
+			got = page.evaluate!("window.testTemplate ? testTemplate.static(${js_str(html)}) : 'the page has no template hook (serve.mjs gives it to a page URL with template)'").map_err(Str.inspect)?
+			if (got == "ok") Ok(st) else Err("static: ${got}")
+		}
+		Host({ words: ["expect", "static", want], .. }) => {
+			got = page.evaluate!("window.testTemplate ? testTemplate.ran() : 'no hook'").map_err(Str.inspect)?
+			if (got == want) Ok(st) else Err("a handler of the static render ran: window.__ran is ${Emit.quote(got)}")
 		}
 		# The task layer's line of the Blitz and DVUI hosts: the tasks that run now.
 		Host({ words: ["expect", "running", n], .. }) => stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)

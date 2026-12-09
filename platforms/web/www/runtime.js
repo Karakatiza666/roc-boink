@@ -216,11 +216,13 @@ function childNs(parent) {
 // forms the host and `Html.render` write: tags, quoted attributes, the four
 // escapes, empty comments (anchors), and raw text in `style` and `script`. `ns`: the namespace of the top
 // elements, from the element the fragment goes in (an `svg` part of a parent
-// template is SVG). `all`: also what `refuses` names (the law reads the render as it is).
+// template is SVG). `inert`: an inert document (`checkLaw`) makes the nodes, and the law reads the
+// render as it is: also what `refuses` names, no `img` loads and no handler runs there.
 // Other markup (TR1): the end of the input ends a value, a comment or a tag that it is in; an
 // end tag with no open element is nothing; a `<` with no tag name is an error.
-function build(html, ns = HTML_NS, all) {
-  const frag = document.createDocumentFragment();
+function build(html, ns = HTML_NS, inert) {
+  const doc = inert ?? document;
+  const frag = doc.createDocumentFragment();
   const stack = [frag];
   // Where `s` starts at `from` or after, else the end.
   const at = (s, from) => {
@@ -236,7 +238,7 @@ function build(html, ns = HTML_NS, all) {
       // and `View.render` write it so, as the HTML parser reads it).
       const j = html.slice(i).search(RegExp(`</${nameOf(top)}`, 'i'));
       const end = j < 0 ? html.length : i + j;
-      if (end > i) appendTo(into, document.createTextNode(html.slice(i, end)));
+      if (end > i) appendTo(into, doc.createTextNode(html.slice(i, end)));
       stack.pop();
       i = j < 0 ? end : at('>', end) + 1;
     } else if (html[i] !== '<') {
@@ -244,11 +246,11 @@ function build(html, ns = HTML_NS, all) {
       const end = j < 0 ? html.length : j;
       const t = unescape(html.slice(i, end));
       // The HTML parser reads a CR (and CR LF) as a line feed (13.2.3.5); a textarea's value shows it.
-      appendTo(into, document.createTextNode(top !== frag && nameOf(top) === 'textarea' ? t.replace(/\r\n?/g, '\n') : t));
+      appendTo(into, doc.createTextNode(top !== frag && nameOf(top) === 'textarea' ? t.replace(/\r\n?/g, '\n') : t));
       i = end;
     } else if (html.startsWith('<!--', i)) {
       const end = at('-->', i + 4);
-      appendTo(into, document.createComment(html.slice(i + 4, end)));
+      appendTo(into, doc.createComment(html.slice(i + 4, end)));
       i = end + 3;
     } else if (html[i + 1] === '/') {
       if (top !== frag) stack.pop();
@@ -259,14 +261,14 @@ function build(html, ns = HTML_NS, all) {
       if (tag === undefined) throw new Error(`boink: template markup: no tag name at byte ${i}`);
       i = TAG.lastIndex;
       const tns = tag === 'svg' ? SVG_NS : tag === 'math' ? MATH_NS : top === frag ? ns : childNs(top);
-      const el = tns === HTML_NS ? document.createElement(tag) : document.createElementNS(tns, tag);
+      const el = tns === HTML_NS ? doc.createElement(tag) : doc.createElementNS(tns, tag);
       for (;;) {
         ATTRIBUTE.lastIndex = i;
         const a = ATTRIBUTE.exec(html);
         if (a === null) break;
         i = ATTRIBUTE.lastIndex;
         const v = unescape(a[2] ?? '');
-        if (!all && refuses(a[1], v, tag)) continue;
+        if (!inert && refuses(a[1], v, tag)) continue;
         if (a[1].startsWith('xlink:')) el.setAttributeNS(XLINK_NS, a[1], v);
         else el.setAttribute(a[1], v);
       }
@@ -2660,9 +2662,14 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
   const nestingSeen = new Set();
 
   // A static render that the HTML parser changes cannot be served as it is (docs 11.9).
+  // The parse is in an inert document (no browsing context: no load, no handler runs, as a fragment
+  // of the live document runs `<img onerror>` even detached). A context element of `root`'s name and
+  // namespace in it, and a Range in that document, parse as the children of `root` do (a `tr` or a
+  // `td` at the top, an SVG root): `DOMParser` would need a wrapper that matches the context.
+  let inert;
   function checkNesting(html, view) {
-    const r = document.createRange();
-    r.selectNodeContents(root);
+    const r = inert.createRange();
+    r.selectNodeContents(inert.createElementNS(root.namespaceURI, root.localName));
     const parsed = r.createContextualFragment(html);
     if (canon(parsed) === canon(view)) return;
     const d = firstDiff(view, parsed, [root.localName]);
@@ -2678,7 +2685,8 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
     const p = x.render_static();
     const len = new Uint32Array(x.memory.buffer, p, 1)[0];
     const html = str(p + 4, len);
-    const view = build(html, childNs(root), true);
+    inert ??= document.implementation.createHTMLDocument('');
+    const view = build(html, childNs(root), inert);
     checkNesting(html, view);
     const want = canon(view);
     const got = canon(root);
