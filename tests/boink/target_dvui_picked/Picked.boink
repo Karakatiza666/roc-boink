@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+
+# PG1: the `picked` event of the DVUI schema (`.events` in packages/dvui/boink.zon). A button
+# with `onpicked` is what `Dvui.file_button` makes: the chooser's files come to the handler as
+# handles, which `Ctx.picked` reads into the files and a refused count.
+Model : { names : List(Str), refused : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { names: [], refused: 0 }
+</script>
+
+<window title="Picked">
+	<column gap="4">
+		<button id="pick" onpicked={|e| {
+			got = Ctx.picked(e)
+			names = names.concat(got.files.map(|f| f.name))
+			refused = refused + got.refused
+		}}>Choose files…</button>
+		<label id="names">{Str.join_with(names, ", ")} ({refused} refused)</label>
+	</column>
+</window>
