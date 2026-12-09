@@ -13,16 +13,24 @@ import Browser
 
 text_js = |id| "document.getElementById('${id}').textContent"
 
+# JS (an expression, "watching") that sets `window.aAtB` once, when B's text first reads its
+# result: A's text and the number of waiting tasks, as AStillWaits wants them.
+watch_b = "(window.aAtB = '', new MutationObserver(() => { if (window.aAtB === '' && ${text_js("b")} === 'b: 201/201 at 0') window.aAtB = ${text_js("a")} + ' ' + app.waiting() }).observe(document.body, { childList: true, characterData: true, subtree: true }), 'watching')"
+
 main! = |_args| {
 	{ browser, page } = Browser.open!("tasks", "#deep-a")?
 	expect_eq!(page, "typeof WebAssembly.Suspending", "function", Jspi)?
 
 	# Two tasks wait at the same time: A sleeps (700 ms), B waits for a request (300 ms).
+	# B ends 400 ms before A, which a poll under load can miss (a: 301/301 read after both
+	# ended), so a mutation observer notes A and the waiting tasks at the moment B's text
+	# changes to its result, and AStillWaits reads that note.
+	expect_eq!(page, watch_b, "watching", Watch)?
 	page.find("#deep-a").click!()?
 	page.find("#deep-b").click!()?
 	expect_eq!(page, "app.waiting() + ' ' + (app.saved() > 50000)", "2 true", BothWait)?
 	wait_eq!(page, text_js("b"), "b: 201/201 at 0", B, 40)?
-	expect_eq!(page, "${text_js("a")} + ' ' + app.waiting()", "a:  1", AStillWaits)?
+	expect_eq!(page, "window.aAtB", "a:  1", AStillWaits)?
 	wait_eq!(page, text_js("a"), "a: 301/301 at 0", A, 40)?
 	expect_eq!(page, "app.waiting() + ' ' + app.saved()", "0 0", NoneWait)?
 
