@@ -238,6 +238,41 @@ export fn top_growth_then_move() u32 {
     return if (c != 0) 100 + c else 0;
 }
 
+/// AR1: Roc's reallocation counters (`rocRealloc`) count every call and its new
+/// length, whether the block grows in place, fits, or moves. A large block grows in
+/// place into the freed block after it (a block after that keeps it off the top).
+export fn realloc_counts() u32 {
+    const k: usize = 64 << 10;
+    const a = alloc.hostAlloc(k, 16);
+    const b = alloc.hostAlloc(k, 16);
+    const c = alloc.hostAlloc(k, 16);
+    if (a == 0 or b == 0 or c == 0) return 3;
+    if (!(a < b and b < c)) return 4;
+    alloc.hostDealloc(b);
+    var calls = alloc.ROC_ALLOCS;
+    var bytes = alloc.ROC_BYTES;
+    // In place, into the free units after it.
+    const p = alloc.rocRealloc(a, 2 * k, 16);
+    if (p != a) return 4;
+    if (alloc.ROC_ALLOCS != calls + 1 or alloc.ROC_BYTES != bytes + 2 * k) return 9;
+    calls = alloc.ROC_ALLOCS;
+    bytes = alloc.ROC_BYTES;
+    // A shrink: fits in the block.
+    if (alloc.rocRealloc(p, k, 16) != p) return 4;
+    if (alloc.ROC_ALLOCS != calls + 1 or alloc.ROC_BYTES != bytes + k) return 9;
+    calls = alloc.ROC_ALLOCS;
+    bytes = alloc.ROC_BYTES;
+    // A move: `c` is in the way.
+    const q = alloc.rocRealloc(p, 8 * k, 16);
+    if (q == 0) return 3;
+    if (q == p) return 4;
+    if (alloc.ROC_ALLOCS != calls + 1 or alloc.ROC_BYTES != bytes + 8 * k) return 9;
+    alloc.hostDealloc(q);
+    alloc.hostDealloc(c);
+    const t = alloc.checkTables();
+    return if (t != 0) 100 + t else 0;
+}
+
 /// Memory grown by other code (as Roc's boxy runtime does) between allocations.
 export fn foreign_growth() u32 {
     var k: usize = 0;

@@ -62,6 +62,8 @@ boink-speed/jsbench.swap 2 12056
 # master both give 3004 142156: the Roc requests are the same, and only a realloc that moves
 # instead of growing in place differs, because the counter counts moved reallocs only.
 # Recorded from KE3's tree (2330800), which gives the same numbers. BOINK_CONSOLIDATE AR1.
+# AR1 (2026-12-09): every realloc is counted now (hostlib/alloc.zig rocRealloc). The speed,
+# boink-speed and l3-sets-speed lines measure the same under both rules, so no limit changed.
 boink-speed/jsbench.append 3004 142156
 boink-speed/outer.note 11 166074
 boink-speed/stress.add 25 1024

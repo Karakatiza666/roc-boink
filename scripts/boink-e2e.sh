@@ -146,6 +146,8 @@ for t in $tests; do
   t0=$SECONDS
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then
     pass=$((pass + 1)); echo "PASS $t ($((SECONDS - t0)) s)"
+    # ALLOC_RECORD set (Browser.allocs!): the measured lines, for tests/e2e/alloc_limits.txt.
+    if [ -n "${ALLOC_RECORD:-}" ]; then printf '%s\n' "$res" | grep '^alloc-limit ' || true; fi
   else
     fail=$((fail + 1)); echo "FAIL $t ($((SECONDS - t0)) s)"; printf '%s\n' "$res" | tail -8
   fi

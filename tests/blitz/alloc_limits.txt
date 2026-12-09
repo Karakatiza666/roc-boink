@@ -2,8 +2,8 @@
 # tests/e2e/alloc_limits.txt; read by the harness line `allocs NAME`,
 # platforms/blitz/host/src/uiscript.rs, and `(host allocs NAME)` in a spec on the Blitz spec
 # driver): `KEY CALLS BYTES`, the Roc allocation calls
-# (allocations and reallocations, moved or not: glibc's choice to move depends on the
-# heap's layout, so the web's "reallocations that move" would vary between runs here) and
+# (allocations and reallocations, moved or not, as on the web since AR1: whether a
+# realloc moves depends on the heap's layout, which would vary between runs) and
 # the requested bytes of the last update of
 # the step before the `allocs` line, from the start of its handler or write to the end of
 # its refresh, the debug check not included (platforms/blitz/engine/engine.zig). KEY is

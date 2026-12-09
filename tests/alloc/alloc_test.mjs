@@ -2,7 +2,8 @@
 // (hostlib/test/alloc_driver.zig), with and without block headers.
 // Usage: node tests/alloc/alloc_test.mjs <dir of the drivers> (zig build test passes it)
 // Codes: 1 content, 2 header, 3 out of memory, 4 too many moves, 5 double free not caught,
-// 6 a block given twice, 7 live count, 8 miss count, 100 + c: table check c (alloc.zig CHECK_*).
+// 6 a block given twice, 7 live count, 8 miss count,
+// 9 Roc's realloc counters (ROC_ALLOCS, ROC_BYTES), 100 + c: table check c (alloc.zig CHECK_*).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -50,6 +51,11 @@ for (const name of ['alloc_driver_hdr', 'alloc_driver']) {
   test(`${name}: a block grown in place at the top, then moved, keeps all its bytes`, async () => {
     const x = await driver(name);
     assert.equal(x.top_growth_then_move(), 0);
+  });
+
+  test(`${name}: every realloc is counted, in place, fitting or moved`, async () => {
+    const x = await driver(name);
+    assert.equal(x.realloc_counts(), 0);
   });
 
   test(`${name}: memory grown by other code`, async () => {

@@ -637,11 +637,13 @@ fn largeGrowInPlace(s: usize, m: usize, hw: usize, at_top: bool) bool {
 /// Bytes of the blocks in use. A leak check reads it before and after add and remove cycles.
 /// Counted only when `track_live` is set (the Boink check host, build.zig). Else it stays 0.
 pub var LIVE_BYTES: usize = 0;
-/// Bytes Roc asked for since the start: allocations, and reallocations that
-/// move. A host reads it around a call to see whether the call copied the model.
+/// Bytes Roc asked for since the start: the length of every allocation and the new
+/// length of every reallocation, moved or grown in place (`rocRealloc`). A host reads
+/// it around a call to see whether the call copied the model.
 pub var ROC_BYTES: usize = 0;
-/// Allocation calls of Roc since the start: allocations, and reallocations that move
-/// (the calls `ROC_BYTES` counts). The check host reads both around an update.
+/// Allocation calls of Roc since the start: every allocation and every reallocation
+/// (the calls `ROC_BYTES` counts). Whether a reallocation moves depends on the heap's
+/// layout, so it is not part of the count. The check host reads both around an update.
 pub var ROC_ALLOCS: usize = 0;
 pub var DEALLOC_MISS: u32 = 0;
 
@@ -781,13 +783,15 @@ export fn roc_dealloc(ptr: ?*anyopaque, alignment: usize) callconv(.c) void {
     _ = alignment;
     hostDealloc(@intFromPtr(ptr));
 }
+/// A reallocation by Roc, counted: one call and its new length (the requested bytes),
+/// whether the block moves, grows in place or already fits.
+pub inline fn rocRealloc(ptr: usize, new_length: usize, alignment: usize) usize {
+    ROC_BYTES += new_length;
+    ROC_ALLOCS += 1;
+    return hostRealloc(ptr, new_length, alignment);
+}
 export fn roc_realloc(ptr: ?*anyopaque, new_length: usize, alignment: usize) callconv(.c) ?*anyopaque {
-    const p = hostRealloc(@intFromPtr(ptr), new_length, alignment);
-    if (p != @intFromPtr(ptr)) {
-        ROC_BYTES += new_length;
-        ROC_ALLOCS += 1;
-    }
-    return @ptrFromInt(p);
+    return @ptrFromInt(rocRealloc(@intFromPtr(ptr), new_length, alignment));
 }
 
 export fn dealloc_miss() u32 {

@@ -6,10 +6,9 @@
 //! - **Allocator.** glibc's `malloc` family, as the engine's `c_allocator`. `LIVE`
 //!   counts the Roc allocations not freed (0 at exit, M0's exit criterion). `ALLOC_CALLS`
 //!   and `ALLOC_BYTES` count Roc's allocation calls and requested bytes: every allocation
-//!   and every reallocation. (The web's `ROC_ALLOCS` and `ROC_BYTES`, `hostlib/alloc.zig`,
-//!   count only reallocations that move; whether glibc's `realloc` moves depends on the
-//!   heap's layout, which differs with the environment and the arguments, so here every
-//!   request counts and the numbers are the same in every run.) The engine reads them
+//!   and every reallocation, with its new length, as the web's `ROC_ALLOCS` and
+//!   `ROC_BYTES` (`hostlib/alloc.zig`): whether a `realloc` moves depends on the heap's
+//!   layout, so every request counts and the numbers are the same in every run. The engine reads them
 //!   around an update (the allocation gate, docs/TEMPLATES_DESIGN.md 12.3; `boink_host_roc_allocs`).
 //! - **Threads.** Roc runs on the main thread only (tasks on fibers of it, M1); the
 //!   counters are atomics only so the statics are `Sync`.
