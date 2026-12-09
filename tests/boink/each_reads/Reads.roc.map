@@ -1,4 +1,5 @@
-# boink line map: Reads.boink -> Reads.roc (generated line col, source line col, length)
+# source Reads.boink
+# boink map v2: Reads.roc (generated line col, source line col, length)
 9 1 2 1 94
 10 1 3 1 85
 11 1 4 1 29

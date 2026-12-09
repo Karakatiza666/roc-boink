@@ -1,4 +1,5 @@
-# boink line map: Dialog.boink -> Dialog.roc (generated line col, source line col, length)
+# source Dialog.boink
+# boink map v2: Dialog.roc (generated line col, source line col, length)
 10 1 4 1 23
 12 1 6 1 61
 13 1 7 1 10

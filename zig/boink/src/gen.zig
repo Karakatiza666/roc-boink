@@ -4,6 +4,7 @@ const std = @import("std");
 const lex = @import("lex.zig");
 const parse = @import("parse.zig");
 const diagm = @import("diag.zig");
+const srcmap = @import("srcmap.zig");
 const scopem = @import("scope.zig");
 const urls = @import("urls");
 const schemam = @import("schema.zig");
@@ -9233,7 +9234,7 @@ pub const Gen = struct {
 
         // Line map: generated line and column, source line and column, length.
         var m: std.ArrayList(u8) = .empty;
-        try m.print(a, "# boink line map: {s} -> {s}.roc (generated line col, source line col, length)\n", .{ g.opts.file, g.opts.module });
+        try m.print(a, "{s}{s}\n# boink map v2: {s}.roc (generated line col, source line col, length)\n", .{ srcmap.source_prefix, g.opts.file, g.opts.module });
         for (o.map.items) |e| {
             const lc = diagm.lineCol(g.src, e.src);
             try m.print(a, "{d} {d} {d} {d} {d}\n", .{ e.gen_line, e.gen_col, lc.line, lc.col, e.len });

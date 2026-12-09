@@ -1,4 +1,5 @@
-# boink line map: Keep.boink -> Keep.roc (generated line col, source line col, length)
+# source Keep.boink
+# boink map v2: Keep.roc (generated line col, source line col, length)
 11 1 4 1 87
 12 1 5 1 89
 13 1 6 1 83

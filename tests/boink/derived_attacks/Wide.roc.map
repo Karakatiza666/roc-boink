@@ -1,4 +1,5 @@
-# boink line map: Wide.boink -> Wide.roc (generated line col, source line col, length)
+# source Wide.boink
+# boink map v2: Wide.roc (generated line col, source line col, length)
 9 1 4 1 58
 10 1 5 1 727
 12 1 7 1 18

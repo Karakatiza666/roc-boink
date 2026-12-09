@@ -1,4 +1,5 @@
-# boink line map: ModOther.boink -> ModOther.roc (generated line col, source line col, length)
+# source ModOther.boink
+# boink map v2: ModOther.roc (generated line col, source line col, length)
 9 1 4 1 52
 10 1 5 1 45
 12 1 7 1 57

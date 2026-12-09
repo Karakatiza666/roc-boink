@@ -27,6 +27,7 @@ const devm = @import("dev.zig");
 const flavorm = @import("flavor.zig");
 const schemam = @import("schema.zig");
 const labelsm = @import("labels.zig");
+const srcmap = @import("srcmap.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -829,29 +830,13 @@ fn copyPath(a: std.mem.Allocator, o: *std.ArrayList(u8), src: []const u8, p: usi
     return e + 1;
 }
 
-const MapLine = struct { gen_line: u32, gen_col: u32, src_line: u32, src_col: u32, len: u32 };
-
-fn loadMap(ctx: *Ctx, map_path: []const u8) !?[]MapLine {
+/// The map of a generated module (map v2, srcmap.zig); null when it cannot be read.
+fn loadMap(ctx: *Ctx, map_path: []const u8) !?srcmap.Map {
     const text = Io.Dir.cwd().readFileAlloc(ctx.io, map_path, ctx.a, .limited(64 << 20)) catch return null;
-    var out: std.ArrayList(MapLine) = .empty;
-    var it = std.mem.tokenizeScalar(u8, text, '\n');
-    while (it.next()) |l| {
-        if (l.len == 0 or l[0] == '#') continue;
-        var f = std.mem.tokenizeScalar(u8, l, ' ');
-        var v: [5]u32 = undefined;
-        for (&v) |*x| x.* = std.fmt.parseInt(u32, f.next() orelse return null, 10) catch return null;
-        try out.append(ctx.a, .{ .gen_line = v[0], .gen_col = v[1], .src_line = v[2], .src_col = v[3], .len = v[4] });
-    }
-    return try out.toOwnedSlice(ctx.a);
+    return srcmap.parse(ctx.a, text);
 }
 
-const Pos = struct { line: u32, col: u32, end: u32 };
-
-fn lookup(m: []const MapLine, line: u32, col: u32) ?Pos {
-    for (m) |e| if (e.gen_line == line and col >= e.gen_col and col < e.gen_col + @max(e.len, 1))
-        return .{ .line = e.src_line, .col = e.src_col + (col - e.gen_col), .end = e.src_col + e.len };
-    return null;
-}
+const Pos = srcmap.Pos;
 
 /// Line `n` (1-based) of `text`.
 fn lineOf(text: []const u8, n: u32) []const u8 {
@@ -953,12 +938,15 @@ fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
             try o.appendSlice(ctx.a, line);
             continue;
         };
-        const map = try loadMap(ctx, try std.fmt.allocPrint(ctx.a, "{s}.map", .{abs})) orelse &.{};
+        const map = try loadMap(ctx, try std.fmt.allocPrint(ctx.a, "{s}.map", .{abs})) orelse srcmap.Map{};
+        // The source file: the map's `# source` name in the directory of the template (a
+        // version 1 map has none: the template).
+        const src_path = if (map.source) |n| try std.fs.path.join(ctx.a, &.{ std.fs.path.dirname(boink) orelse ".", n }) else boink;
         const gen_src = Io.Dir.cwd().readFileAlloc(ctx.io, abs, ctx.a, .limited(64 << 20)) catch "";
         // Text of the template: the map. Code boink wrote: the `# Foo.boink:L:C what`
         // comment above it names the template part it was written for.
         var wrote: ?[]const u8 = null;
-        const p = lookup(map, gl, h.col) orelse blk: {
+        const p = map.run(gl, h.col) orelse blk: {
             const c = wroteFor(gen_src, gl) orelse {
                 try o.appendSlice(ctx.a, line);
                 try o.print(ctx.a, "\n\nIn code that boink wrote for {s}, not text of the template: an boink bug, or an error the template caused there. The generated module is {s}.", .{ boink, try shown(ctx, st, abs, rel) });
@@ -967,9 +955,9 @@ fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
             wrote = c.what;
             break :blk Pos{ .line = c.line, .col = c.col, .end = c.col + 1 };
         };
-        const boink_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, boink });
+        const boink_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, src_path });
         try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, boink_abs, rel), p.line, p.col })));
-        const boink_src = Io.Dir.cwd().readFileAlloc(ctx.io, boink, ctx.a, .limited(16 << 20)) catch continue;
+        const boink_src = Io.Dir.cwd().readFileAlloc(ctx.io, src_path, ctx.a, .limited(16 << 20)) catch continue;
         const s_full = lineOf(boink_src, p.line);
         const s_line = std.mem.trimStart(u8, s_full, " \t");
         const s_ind = s_full.len - s_line.len;
@@ -1231,6 +1219,7 @@ test {
     _ = parse;
     _ = gen;
     _ = diagm;
+    _ = srcmap;
     _ = @import("scope.zig");
     _ = @import("schema.zig");
     _ = @import("dev.zig");

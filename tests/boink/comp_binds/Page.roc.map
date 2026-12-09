@@ -1,4 +1,5 @@
-# boink line map: Page.boink -> Page.roc (generated line col, source line col, length)
+# source Page.boink
+# boink map v2: Page.roc (generated line col, source line col, length)
 11 1 4 1 40
 12 1 5 1 122
 79 2 10 76 7

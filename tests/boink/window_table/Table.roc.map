@@ -1,4 +1,5 @@
-# boink line map: Table.boink -> Table.roc (generated line col, source line col, length)
+# source Table.boink
+# boink map v2: Table.roc (generated line col, source line col, length)
 11 1 4 1 30
 13 1 6 1 60
 41 81 16 24 6

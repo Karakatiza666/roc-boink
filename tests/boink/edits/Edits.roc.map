@@ -1,4 +1,5 @@
-# boink line map: Edits.boink -> Edits.roc (generated line col, source line col, length)
+# source Edits.boink
+# boink map v2: Edits.roc (generated line col, source line col, length)
 10 1 4 1 94
 11 1 5 1 76
 12 1 6 1 31

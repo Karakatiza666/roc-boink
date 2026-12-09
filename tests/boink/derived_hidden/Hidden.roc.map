@@ -1,4 +1,5 @@
-# boink line map: Hidden.boink -> Hidden.roc (generated line col, source line col, length)
+# source Hidden.boink
+# boink map v2: Hidden.roc (generated line col, source line col, length)
 9 1 4 1 102
 10 1 5 1 101
 11 1 6 1 86

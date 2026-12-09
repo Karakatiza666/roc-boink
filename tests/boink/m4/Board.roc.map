@@ -1,4 +1,5 @@
-# boink line map: Board.boink -> Board.roc (generated line col, source line col, length)
+# source Board.boink
+# boink map v2: Board.roc (generated line col, source line col, length)
 9 1 4 1 44
 11 1 6 1 59
 19 2 10 1 32

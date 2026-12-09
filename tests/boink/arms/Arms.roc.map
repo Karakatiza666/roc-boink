@@ -1,4 +1,5 @@
-# boink line map: Arms.boink -> Arms.roc (generated line col, source line col, length)
+# source Arms.boink
+# boink map v2: Arms.roc (generated line col, source line col, length)
 10 1 2 1 61
 12 1 4 1 84
 14 1 6 1 22

@@ -1,4 +1,5 @@
-# boink line map: Appearance.boink -> Appearance.roc (generated line col, source line col, length)
+# source Appearance.boink
+# boink map v2: Appearance.roc (generated line col, source line col, length)
 10 1 4 1 92
 11 1 5 1 39
 18 2 9 1 32

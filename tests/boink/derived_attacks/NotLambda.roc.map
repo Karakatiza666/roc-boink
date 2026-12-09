@@ -1,4 +1,5 @@
-# boink line map: NotLambda.boink -> NotLambda.roc (generated line col, source line col, length)
+# source NotLambda.boink
+# boink map v2: NotLambda.roc (generated line col, source line col, length)
 9 1 4 1 26
 10 1 5 1 45
 12 1 7 1 57

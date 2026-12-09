@@ -1,4 +1,5 @@
-# boink line map: Nominal.boink -> Nominal.roc (generated line col, source line col, length)
+# source Nominal.boink
+# boink map v2: Nominal.roc (generated line col, source line col, length)
 9 1 4 1 75
 10 1 5 1 45
 12 1 7 1 68

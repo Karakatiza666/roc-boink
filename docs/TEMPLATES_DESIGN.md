@@ -653,7 +653,15 @@ Output is deterministic and uses tabs. The code boink writes does not change und
 
 ### 5.9 Line map and P9
 
-`Foo.roc.map` has one line per copied run: generated line and column, source line and column, length. Script lines map one to one (module script: column minus one tab).
+`Foo.roc.map` (map v2, `zig/boink/src/srcmap.zig`) starts with `# source Foo.boink`, the name of the source file in the directory of the template. Then it has one line per copied run: generated line and column, source line and column, length. Script lines map one to one (module script: column minus one tab). Other lines that start with `#` are comments.
+
+| Line | Form | Meaning |
+|---|---|---|
+| Header | `# source Post.md` | The source file of the map. A map with no header (version 1, before PL1) names the template of the module |
+| Run | `gen_line gen_col src_line src_col len` | `len` bytes copied from the source: each column in the run maps to the same offset in the source |
+| Anchor | `a gen_line gen_col src_line src_col` | Text that the writer made (a plugin's expansion of an escape). A position that no run covers maps to the last anchor at or before it, on its line or on an earlier line. boink's own maps have no anchors: code that boink wrote has a `# Foo.boink:line:col what` comment |
+
+Lines and columns are 1-based. A column counts bytes; a tab is one column.
 
 `boink check|build|test|run app.roc` (section 6) runs roc on the staged copy of the app and rewrites its report, header by header (`── ✗ title ──── path:line:col`, the dashes adjusted so the line keeps its width):
 

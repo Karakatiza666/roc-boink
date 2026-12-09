@@ -1,4 +1,5 @@
-# boink line map: Custom.boink -> Custom.roc (generated line col, source line col, length)
+# source Custom.boink
+# boink map v2: Custom.roc (generated line col, source line col, length)
 9 1 2 1 36
 38 14 10 6 4
 43 14 10 13 6

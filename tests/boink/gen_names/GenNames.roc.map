@@ -1,4 +1,5 @@
-# boink line map: GenNames.boink -> GenNames.roc (generated line col, source line col, length)
+# source GenNames.boink
+# boink map v2: GenNames.roc (generated line col, source line col, length)
 10 1 4 1 95
 11 1 5 1 87
 12 1 6 1 90
