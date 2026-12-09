@@ -10,7 +10,11 @@
 //!   layer's own state; a missing `0%` or `100%` frame is the own state.
 //! - **Easing**: `linear` or `cubic-bezier(x1,y1,x2,y2)`, the curve of a
 //!   `CAMediaTimingFunction` (`y` of the `s` where `x(s)` is the time), applied to the whole
-//!   play as the player's `CAKeyframeAnimation.timingFunction` is.
+//!   play as the player's `CAKeyframeAnimation.timingFunction` is. Or
+//!   `spring(mass,stiffness,damping)` (MAA4b): a `CASpringAnimation` from rest between the
+//!   frames `0%` and `100%` (the only times a spring takes); the wire has no duration, the play
+//!   lasts the spring's settling time (`settle`), and the eased position is the spring's
+//!   displacement at the time since the begin (`springAt`), past 1 when it overshoots.
 //! - **Values**: at eased time `e` an intro is at position `e` of the frames, an outro at
 //!   `1 - e` (the frames mirrored: the player's outro is the reversed keyframes); each field
 //!   is linear between the two frames around the position (`calculationMode` linear).
@@ -44,7 +48,45 @@ pub const Spec = struct {
     /// A disclosure (`disclose duration=D`, MAA4a): no frames, the stack animates the child's
     /// `isHidden` and its layout. The play lasts `duration_ms`; an outro keeps the node till then.
     disclose: bool = false,
+    /// A spring timing (`easing=spring(m,k,c)`, MAA4b): mass, stiffness, damping. null: the
+    /// `bezier` curve over `duration_ms`.
+    spring: ?[3]f64 = null,
 };
+
+/// The displacement (0 at rest at the start, 1 at the target) of a spring from rest at time
+/// `t` seconds: `CASpringAnimation`'s damped harmonic oscillator with `initialVelocity` 0,
+/// under-, critically or overdamped.
+pub fn springAt(sp: [3]f64, t: f64) f64 {
+    if (t <= 0) return 0;
+    const m = sp[0];
+    const k = sp[1];
+    const c = sp[2];
+    const w0 = @sqrt(k / m);
+    const zeta = c / (2 * @sqrt(k * m));
+    if (zeta < 1 - 1e-9) {
+        const wd = w0 * @sqrt(1 - zeta * zeta);
+        return 1 - @exp(-zeta * w0 * t) * (@cos(wd * t) + zeta * w0 / wd * @sin(wd * t));
+    }
+    if (zeta <= 1 + 1e-9) return 1 - @exp(-w0 * t) * (1 + w0 * t);
+    const r = w0 * @sqrt(zeta * zeta - 1);
+    const r1 = -zeta * w0 + r;
+    const r2 = -zeta * w0 - r;
+    // x(t) = 1 + A e^{r1 t} + B e^{r2 t}, x(0) = 0, x'(0) = 0.
+    const a = r2 / (r1 - r2);
+    const b = -r1 / (r1 - r2);
+    return 1 + a * @exp(r1 * t) + b * @exp(r2 * t);
+}
+
+/// The settling time of a spring in milliseconds: the last millisecond (up to 10 s) at which
+/// the displacement is 0.001 or more from the target, plus one.
+pub fn settle(sp: [3]f64) f64 {
+    var last: u32 = 0;
+    var ms: u32 = 1;
+    while (ms <= 10_000) : (ms += 1) {
+        if (@abs(1 - springAt(sp, @as(f64, @floatFromInt(ms)) / 1000)) >= 0.001) last = ms;
+    }
+    return @floatFromInt(last + 1);
+}
 
 /// `disclose duration=D [always] [global]`.
 fn parseDisclose(text: []const u8) Parsed {
@@ -256,7 +298,11 @@ pub fn parse(text: []const u8, gpa: Allocator) Allocator.Error!Parsed {
             const ms = std.fmt.parseInt(u32, v, 10) catch return .{ .bad = "a bad duration or delay" };
             if (name[1] == 'u') spec.duration_ms = @floatFromInt(ms) else spec.delay_ms = @floatFromInt(ms);
         } else if (std.mem.eql(u8, name, "easing")) {
-            if (std.mem.eql(u8, v, "linear")) {
+            var sp: [3]f64 = undefined;
+            if (args2(v, "spring", &sp) catch return .{ .bad = "a bad spring (spring(mass,stiffness,damping))" }) {
+                if (!(sp[0] > 0 and sp[1] > 0 and sp[2] >= 0)) return .{ .bad = "a spring takes a positive mass and stiffness and a damping of 0 or more" };
+                spec.spring = sp;
+            } else if (std.mem.eql(u8, v, "linear")) {
                 spec.bezier = null;
             } else {
                 var b: [4]f64 = undefined;
@@ -275,6 +321,13 @@ pub fn parse(text: []const u8, gpa: Allocator) Allocator.Error!Parsed {
         }
     }
     spec.frames = frames orelse return .{ .bad = "no frames=" };
+    if (spec.spring) |sp| {
+        for (spec.frames) |f| if (f.t != 0 and f.t != 1) {
+            gpa.free(spec.frames);
+            return .{ .bad = "a spring plays between two states: frames 0% and 100% only" };
+        };
+        spec.duration_ms = settle(sp);
+    }
     frames = null;
     return .{ .ok = spec };
 }
@@ -348,7 +401,7 @@ pub const Side = enum { in, out };
 pub fn values(spec: *const Spec, side: Side, p: f64) [N]f64 {
     // A play with no frames (a disclosure) leaves the layer in its own state.
     if (spec.frames.len == 0) return OWN;
-    const e = ease(spec, p);
+    const e = if (spec.spring) |sp| springAt(sp, p * spec.duration_ms / 1000) else ease(spec, p);
     const pos = if (side == .in) e else 1 - e;
     var v: [N]f64 = undefined;
     for (&v, 0..) |*x, k| x.* = sample(spec.frames, k, pos);
@@ -433,4 +486,27 @@ test "values: a linear fade in and out, a FLIP shift, a Bezier" {
     try tt.expectEqualStrings("1", fmt2(0.999999, &buf));
     try tt.expectEqualStrings("0", fmt2(-0.0001, &buf));
     try tt.expectEqualStrings("-12.25", fmt2(-12.25, &buf));
+}
+
+test "spring: the displacement, the settling time, the wire" {
+    // Core Animation's defaults (1, 100, 10): underdamped, ζ 0.5, ω0 10.
+    const d = [3]f64{ 1, 100, 10 };
+    try tt.expectApproxEqAbs(@as(f64, 0.34), springAt(d, 0.1), 0.005);
+    try tt.expect(springAt(d, 0.3) > 1.1); // the overshoot
+    try tt.expectApproxEqAbs(@as(f64, 1), springAt(d, 3), 1e-6);
+    // Critically damped and overdamped: no overshoot, 0 at the start.
+    try tt.expect(springAt(.{ 1, 100, 20 }, 0.3) < 1 and springAt(.{ 1, 100, 20 }, 0.3) > 0.75);
+    try tt.expect(springAt(.{ 1, 100, 40 }, 0.3) < springAt(.{ 1, 100, 20 }, 0.3));
+    try tt.expectApproxEqAbs(@as(f64, 0), springAt(.{ 1, 100, 40 }, 1e-6), 1e-6);
+    const st = settle(d);
+    try tt.expect(st > 1200 and st < 1600);
+    try tt.expect(@abs(1 - springAt(d, st / 1000)) < 0.001);
+    const p = (try parse("keyframes delay=0 easing=spring(1,100,10) frames=0%25{transform:translate(0,20)}", tt.allocator)).ok;
+    defer tt.allocator.free(p.frames);
+    try tt.expectEqual(st, p.duration_ms);
+    try tt.expectApproxEqAbs(20 * (1 - springAt(d, 0.1)), values(&p, .in, 100 / st)[2], 1e-9);
+    try tt.expectApproxEqAbs(20 * springAt(d, 0.1), values(&p, .out, 100 / st)[2], 1e-9);
+    try tt.expect((try parse("keyframes easing=spring(1,100) frames=0%25{}", tt.allocator)) == .bad);
+    try tt.expect((try parse("keyframes easing=spring(0,100,10) frames=0%25{}", tt.allocator)) == .bad);
+    try tt.expect((try parse("keyframes easing=spring(1,100,10) frames=0%25{opacity:0}50%25{}", tt.allocator)) == .bad);
 }

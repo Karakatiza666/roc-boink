@@ -298,6 +298,9 @@ const AK = enum {
     discloseShow,
     discloseHide,
     discloseNeighbours,
+    // The layer plays with a spring timing (MAA4b, Anim.swift `start`: a `CASpringAnimation`
+    // per key path), counted once per play.
+    springPlay,
 };
 
 /// Whether a swap container's layer is geometry-flipped, the fact Anim.swift maps the edge by. An
@@ -831,6 +834,7 @@ const Sink = struct {
     }
 
     fn putPlay(s: *Sink, pl: Play) void {
+        if (pl.spec.spring != null) s.tick(.springPlay);
         if (s.findPlay(pl.node)) |k| s.plays.items[k] = pl else s.plays.append(gpa, pl) catch oom();
     }
 
@@ -1212,7 +1216,8 @@ const Sink = struct {
             const sp = s.specOf(n.name, "data-boink-animate", v) orelse continue;
             // One play per node: an intro or an outro is not replaced.
             if (s.playOf(f.node)) |pl| if (!pl.flip) continue;
-            if (!s.playsNow(sp)) {
+            // A spring is not a FLIP timing (Anim.swift `start`): no play.
+            if (!s.playsNow(sp) or sp.spring != null) {
                 s.dropPlay(f.node);
                 continue;
             }

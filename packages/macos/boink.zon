@@ -172,9 +172,9 @@
     .arg_sets = .{
         .{ .name = "anim", .args = .{
             .{ .name = "fade", .row = "row_fade", .doc = "MacAnim.fade: opacity from 0; options duration (400), delay (0), easing (Linear)" },
-            .{ .name = "fly", .row = "row_slide", .doc = "MacAnim.fly: from the offset x, y (points, 0) and opacity (0); options duration (400), delay, easing (OutCubic)" },
-            .{ .name = "slide", .row = "row_slide", .doc = "MacAnim.slide: the layer scaled from 0 on the axis, paint only: the layout keeps the element's place (for a stack child whose place opens and closes, `disclose`); options axis (Y or X), duration (400), delay, easing (OutCubic)" },
-            .{ .name = "scale", .row = "row_fade", .doc = "MacAnim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, easing (OutCubic)" },
+            .{ .name = "fly", .row = "row_slide", .doc = "MacAnim.fly: from the offset x, y (points, 0) and opacity (0); options duration (400), delay, timing (Curve(OutCubic), or Spring({ mass, stiffness, damping }): a CASpringAnimation lasting its settling time)" },
+            .{ .name = "slide", .row = "row_slide", .doc = "MacAnim.slide: the layer scaled from 0 on the axis, paint only: the layout keeps the element's place (for a stack child whose place opens and closes, `disclose`); options axis (Y or X), duration (400), delay, timing (Curve(OutCubic), or Spring({ mass, stiffness, damping }): a CASpringAnimation lasting its settling time)" },
+            .{ .name = "scale", .row = "row_fade", .doc = "MacAnim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, timing (Curve(OutCubic), or Spring({ mass, stiffness, damping }): a CASpringAnimation lasting its settling time)" },
             .{ .name = "custom", .row = "row_fade", .doc = "MacAnim.custom: your own frames; options frame (t, u -> a MacAnim.Frame, required), duration (400), delay, easing (Linear)" },
             // The table row kinds (MAA2): NSTableView row animations, only on the row of a `list`
             // (boink's PLACE error elsewhere). AppKit fixes their duration and curve. Under Reduce

@@ -15,7 +15,10 @@ import core.AnimSpec
 ## each only when it is not the identity: `translate(dx,dy)` (points), `shift(mx,my)` (multiples
 ## of the FLIP delta, the old place minus the new one), `scale(sx,sy)`, `rotate(degrees)`.
 ## `easing` is `linear` or `cubic-bezier(x1,y1,x2,y2)` (the control points of a
-## `CAMediaTimingFunction`). Every built-in is exact: 1 or 2 keyframes.
+## `CAMediaTimingFunction`). Every built-in is exact: 1 or 2 keyframes. A spring (`Timing`'s
+## `Spring`) is `delay=D easing=spring(mass,stiffness,damping) frames=F` with no `duration`: the
+## play lasts the spring's `settlingDuration`, and `F` is the closed frame (`0%`) and, when it is
+## not the own state, the open one (`100%`).
 MacAnim :: { spec : Str }.{
 
 	## The easing of the whole play: `Linear`, the three standard curves, the Svelte-like cubic
@@ -34,6 +37,28 @@ MacAnim :: { spec : Str }.{
 			InOutCubic => bezier(0.65, 0, 0.35, 1)
 			OutBack => bezier(0.34, 1.56, 0.64, 1)
 			Bezier({ x1, y1, x2, y2 }) => bezier(x1, y1, x2, y2)
+		}
+
+	## The physics of a spring (`CASpringAnimation`): the `mass` on the spring, its `stiffness`
+	## and its `damping`, from rest (`initialVelocity` 0). The defaults are Core Animation's: an
+	## underdamped spring that overshoots once and settles in about 1.5 s.
+	Spring := { mass : Dec ?? 1, stiffness : Dec ?? 100, damping : Dec ?? 10 }
+
+	## The timing of a two-state play (`between` and the kinds on it that move the layer: `fly`,
+	## `slide`, `scale`): `Curve(easing)`, the play's duration along a cubic curve, or
+	## `Spring(spring)`, a `CASpringAnimation` from the closed state to the open one (or back),
+	## which lasts its own `settlingDuration` (the play's `duration` is not used). FLIP takes no
+	## spring: `flip` keeps its `easing`.
+	Timing : [Curve(Easing), Spring(Spring)]
+
+	## The wire words of a timing: `duration=D delay=D easing=E`, or for a spring
+	## `delay=D easing=spring(mass,stiffness,damping)` (the host takes the duration from
+	## `settlingDuration`).
+	timing_wire : U64, U64, Timing -> Str
+	timing_wire = |duration, delay, timing|
+		match timing {
+			Curve(e) => AnimSpec.timing(duration, delay, easing_wire(e))
+			Spring(sp) => "delay=${delay.to_str()} easing=spring(${num(sp.mass)},${num(sp.stiffness)},${num(sp.damping)})"
 		}
 
 	## A state of the layer. Each field defaults to the layer's own value, so a frame names only
@@ -60,11 +85,11 @@ MacAnim :: { spec : Str }.{
 
 	## A play through the frames as given. A missing `0%` or `100%` frame is the own state.
 	keyframes : Keyframes -> MacAnim
-	keyframes = |o| { spec: wire(o.duration, o.delay, o.easing, o.frames.map(|(t, f)| (t, frame_wire(f)))) }
+	keyframes = |o| { spec: wire(o.duration, o.delay, Curve(o.easing), o.frames.map(|(t, f)| (t, frame_wire(f)))) }
 
 	## The options of `between`: `closed` is the state before an intro (and after an outro),
-	## `open` the state when shown (the own state when not given).
-	Between := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? Linear, closed : Frame, open : Frame ?? {} }
+	## `open` the state when shown (the own state when not given); `timing` a curve or a spring.
+	Between := { duration : U64 ?? 400, delay : U64 ?? 0, timing : Timing ?? Curve(Linear), closed : Frame, open : Frame ?? {} }
 
 	## A play between two frames: frame `0%` is `closed`, frame `100%` is `open` (no frame when
 	## `open` is the own state).
@@ -72,7 +97,7 @@ MacAnim :: { spec : Str }.{
 	between = |o| {
 		open = frame_wire(o.open)
 		body = [(0, frame_wire(o.closed))].concat(if (open == "") [] else [(1, open)])
-		{ spec: wire(o.duration, o.delay, o.easing, body) }
+		{ spec: wire(o.duration, o.delay, o.timing, body) }
 	}
 
 	## The options of `custom`: `frame(t, u)`, `t` 0 to 1 and `u` is `1 - t`.
@@ -81,24 +106,24 @@ MacAnim :: { spec : Str }.{
 	## A play of 26 samples of `frame(t, u)` (`AnimSpec.sample`), for a curve that is not
 	## affine in `t`.
 	custom : Custom -> MacAnim
-	custom = |o| { spec: wire(o.duration, o.delay, o.easing, AnimSpec.sample(|t, u| frame_wire((o.frame)(t, u)))) }
+	custom = |o| { spec: wire(o.duration, o.delay, Curve(o.easing), AnimSpec.sample(|t, u| frame_wire((o.frame)(t, u)))) }
 
 	## The options of `fade`.
 	Fade := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? Linear }
 
 	## Opacity from 0 (Svelte's `fade`).
 	fade : Fade -> MacAnim
-	fade = |o| between({ duration: o.duration, delay: o.delay, easing: o.easing, closed: { opacity: 0 } })
+	fade = |o| between({ duration: o.duration, delay: o.delay, timing: Curve(o.easing), closed: { opacity: 0 } })
 
 	## The options of `fly`: the offset `x`, `y` in points and the `opacity` of the closed state.
-	Fly := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic, x : Dec ?? 0, y : Dec ?? 0, opacity : Dec ?? 0 }
+	Fly := { duration : U64 ?? 400, delay : U64 ?? 0, timing : Timing ?? Curve(OutCubic), x : Dec ?? 0, y : Dec ?? 0, opacity : Dec ?? 0 }
 
 	## An offset and opacity from the closed state (Svelte's `fly`).
 	fly : Fly -> MacAnim
-	fly = |o| between({ duration: o.duration, delay: o.delay, easing: o.easing, closed: { opacity: o.opacity, dx: o.x, dy: o.y } })
+	fly = |o| between({ duration: o.duration, delay: o.delay, timing: o.timing, closed: { opacity: o.opacity, dx: o.x, dy: o.y } })
 
 	## The options of `slide`: `axis` `Y` (the height, the default) or `X` (the width).
-	Slide := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic, axis : [X, Y] ?? Y }
+	Slide := { duration : U64 ?? 400, delay : U64 ?? 0, timing : Timing ?? Curve(OutCubic), axis : [X, Y] ?? Y }
 
 	## The layer scaled from 0 on one axis (Svelte's `slide`). A layer play is paint only: the
 	## layout does not change, so the neighbours keep their places (the DVUI `slide` changes it).
@@ -111,22 +136,22 @@ MacAnim :: { spec : Str }.{
 			X => { sx: 0 }
 			Y => { sy: 0 }
 		}
-		between({ duration: o.duration, delay: o.delay, easing: o.easing, closed })
+		between({ duration: o.duration, delay: o.delay, timing: o.timing, closed })
 	}
 
 	## The options of `scale`: `start` is the scale of the closed state, `opacity` its opacity.
-	Scale := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic, start : Dec ?? 0, opacity : Dec ?? 0 }
+	Scale := { duration : U64 ?? 400, delay : U64 ?? 0, timing : Timing ?? Curve(OutCubic), start : Dec ?? 0, opacity : Dec ?? 0 }
 
 	## From `scale(start)` and `opacity` (Svelte's `scale`).
 	scale : Scale -> MacAnim
-	scale = |o| between({ duration: o.duration, delay: o.delay, easing: o.easing, closed: { sx: o.start, sy: o.start, opacity: o.opacity } })
+	scale = |o| between({ duration: o.duration, delay: o.delay, timing: o.timing, closed: { sx: o.start, sy: o.start, opacity: o.opacity } })
 
 	## The options of `flip`.
 	Flip := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic }
 
 	## From the old place to the new one, by the FLIP delta (`mx: 1, my: 1`). For `MacAnim.animate`.
 	flip : Flip -> MacAnim
-	flip = |o| between({ duration: o.duration, delay: o.delay, easing: o.easing, closed: { mx: 1, my: 1 } })
+	flip = |o| between({ duration: o.duration, delay: o.delay, timing: Curve(o.easing), closed: { mx: 1, my: 1 } })
 
 	## The direction of a `row_slide`: `Default` is `Down` for an insert (`in:`) and `Up` for a
 	## removal (`out:`).
@@ -240,8 +265,8 @@ MacAnim :: { spec : Str }.{
 	animate : MacAnim -> Attr(s)
 	animate = |a| Static("data-boink-animate", a.spec)
 
-	wire : U64, U64, Easing, List((Dec, Str)) -> Str
-	wire = |duration, delay, easing, frames| "keyframes ${AnimSpec.timing(duration, delay, easing_wire(easing))} frames=${AnimSpec.encode(AnimSpec.frames(frames))}"
+	wire : U64, U64, Timing, List((Dec, Str)) -> Str
+	wire = |duration, delay, timing, frames| "keyframes ${timing_wire(duration, delay, timing)} frames=${AnimSpec.encode(AnimSpec.frames(frames))}"
 
 	bezier : Dec, Dec, Dec, Dec -> Str
 	bezier = |x1, y1, x2, y2| "cubic-bezier(${num(x1)},${num(y1)},${num(x2)},${num(y2)})"
@@ -273,9 +298,17 @@ expect MacAnim.swap({ kind: Fade }).always().text() == "swap kind=fade duration=
 expect MacAnim.disclose({}).text() == "disclose duration=250"
 expect MacAnim.disclose({ duration: 400 }).always().global().text() == "disclose duration=400 always global"
 
+# Spring timing: no duration (the host's settlingDuration), Core Animation's defaults, the
+# closed frame only when the open one is the own state.
+expect MacAnim.fly({ y: 20, opacity: 1, timing: Spring({}) }).text() == "keyframes delay=0 easing=spring(1,100,10) frames=0%25{transform:translate(0,20)}"
+expect MacAnim.scale({ start: 0.5, delay: 30, duration: 900, timing: Spring({ mass: 2, stiffness: 300, damping: 25.5 }) }).text() == "keyframes delay=30 easing=spring(2,300,25.5) frames=0%25{opacity:0;transform:scale(0.5,0.5)}"
+expect MacAnim.slide({ axis: X, timing: Spring({ damping: 20 }) }).always().text() == "keyframes delay=0 easing=spring(1,100,20) frames=0%25{transform:scale(0,1)} always"
+expect MacAnim.between({ closed: { dx: 8 }, open: { opacity: 0.5 }, timing: Spring({ stiffness: 200 }) }).text() == "keyframes delay=0 easing=spring(1,200,10) frames=0%25{transform:translate(8,0)}100%25{opacity:0.5}"
+expect MacAnim.timing_wire(250, 10, Curve(EaseOut)) == "duration=250 delay=10 easing=cubic-bezier(0,0,0.58,1)"
+
 # The options of each built-in.
 expect MacAnim.fade({ duration: 200, delay: 50, easing: InOutCubic }).text() == "keyframes duration=200 delay=50 easing=cubic-bezier(0.65,0,0.35,1) frames=0%25{opacity:0}"
-expect MacAnim.fly({ x: -12.5, y: 20, opacity: 0.5, easing: Linear }).text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0.5;transform:translate(-12.5,20)}"
+expect MacAnim.fly({ x: -12.5, y: 20, opacity: 0.5, timing: Curve(Linear) }).text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0.5;transform:translate(-12.5,20)}"
 expect MacAnim.fly({ opacity: 1 }).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{}"
 expect MacAnim.slide({ axis: X }).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:scale(0,1)}"
 expect MacAnim.scale({ start: 0.5, opacity: 0.25, duration: 100 }).text() == "keyframes duration=100 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{opacity:0.25;transform:scale(0.5,0.5)}"

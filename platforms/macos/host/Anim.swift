@@ -13,7 +13,10 @@
 //   `transform`): `keyTimes` from the frame offsets (the own state added at 0 and 1 where a
 //   frame is missing), `timingFunction` the spec's cubic Bézier (or linear), fill both ways.
 //   An outro plays the frames reversed (the closed state at its end) and holds its end
-//   until the nodes go.
+//   until the nodes go. A spring timing (MAA4b, `easing=spring(mass,stiffness,damping)`, no
+//   `duration=`) plays one `CASpringAnimation` per key path instead, from the closed state to
+//   the open one (or back) from rest; the play lasts the spring's `settlingDuration`. A FLIP
+//   with a spring timing does not play.
 // - Records: INTRO and LEAVE name a block's range; its own marked elements play, and the
 //   marked elements of blocks inside it whose spec is `global`. The plays start at the
 //   batch's end, after its layout, when the views exist (C1). A LEAVE whose range plays
@@ -89,6 +92,9 @@ struct AnimSpec {
     /// A disclosure (`disclose duration=D`, MAA4a): no frames, the stack animates the child's
     /// `isHidden` and its layout for `duration`.
     var disclose = false
+    /// A spring timing (`easing=spring(m,k,c)`, MAA4b): mass, stiffness, damping; `duration` is
+    /// its `settlingDuration`. nil: the `bezier` curve.
+    var spring: [Double]?
 
     /// `disclose duration=D [always] [global]`.
     static func parseDisclose(_ words: [String]) -> Result<AnimSpec, Bad> {
@@ -277,7 +283,10 @@ struct AnimSpec {
                 guard let ms = UInt32(value) else { return .failure(.why("a bad duration or delay")) }
                 if name == "duration" { spec.duration = Double(ms) / 1000 } else { spec.delay = Double(ms) / 1000 }
             case "easing":
-                if value == "linear" { spec.bezier = nil }
+                if let sp = call(value, "spring", 3) {
+                    guard sp[0] > 0, sp[1] > 0, sp[2] >= 0 else { return .failure(.why("a spring takes a positive mass and stiffness and a damping of 0 or more")) }
+                    spec.spring = sp
+                } else if value == "linear" { spec.bezier = nil }
                 else if let b = call(value, "cubic-bezier", 4) { spec.bezier = b.map { Float($0) } }
                 else { return .failure(.why("an unknown easing (linear or cubic-bezier(x1,y1,x2,y2))")) }
             case "frames":
@@ -288,6 +297,15 @@ struct AnimSpec {
             }
         }
         if !sawFrames { return .failure(.why("no frames=")) }
+        if let sp = spec.spring {
+            if spec.frames.contains(where: { $0.t != 0 && $0.t != 1 }) { return .failure(.why("a spring plays between two states: frames 0% and 100% only")) }
+            let probe = CASpringAnimation()
+            probe.mass = CGFloat(sp[0])
+            probe.stiffness = CGFloat(sp[1])
+            probe.damping = CGFloat(sp[2])
+            probe.initialVelocity = 0
+            spec.duration = probe.settlingDuration
+        }
         return .success(spec)
     }
 }
@@ -657,6 +675,8 @@ final class AnimPlayer {
     private func start(_ n: Node, _ s: AnimSpec, _ side: AnimPlay.Side, p0: Double, block: UInt32, flip: (x: Double, y: Double)?) -> Bool {
         guard let view = n.view else { return false }
         if s.disclose { return disclose(n, view, s, side, p0: p0, block: block) }
+        // A spring is not a FLIP timing.
+        if s.spring != nil, flip != nil { return false }
         stop(n)
         view.wantsLayer = true
         guard let layer = view.layer else { return false }
@@ -686,24 +706,39 @@ final class AnimPlayer {
         if side == .outro { frames = frames.reversed().map { (t: 1 - $0.t, v: $0.v) } }
         let keyTimes = frames.map { NSNumber(value: $0.t) }
         let timing = s.bezier.map { CAMediaTimingFunction(controlPoints: $0[0], $0[1], $0[2], $0[3]) } ?? CAMediaTimingFunction(name: .linear)
-        var made: [CAKeyframeAnimation] = []
+        var made: [CAPropertyAnimation] = []
+        // One animation of `keyPath` through `values` (the frames'): keyframes along the curve,
+        // or a spring from the first value to the last.
+        func animation(_ keyPath: String, _ values: [Any]) -> CAPropertyAnimation {
+            guard let sp = s.spring else {
+                let a = CAKeyframeAnimation(keyPath: keyPath)
+                a.values = values
+                a.keyTimes = keyTimes
+                a.timingFunction = timing
+                a.calculationMode = .linear
+                return a
+            }
+            let a = CASpringAnimation(keyPath: keyPath)
+            a.fromValue = values.first
+            a.toValue = values.last
+            a.mass = CGFloat(sp[0])
+            a.stiffness = CGFloat(sp[1])
+            a.damping = CGFloat(sp[2])  // (spring-mutant)
+            a.initialVelocity = 0
+            return a
+        }
+        if s.spring != nil { appkitCount("springPlay") }
         if s.sets(0) {
-            let a = CAKeyframeAnimation(keyPath: "opacity")
             let base = Double(layer.opacity)
-            a.values = frames.map { NSNumber(value: Float($0.v[0] * base)) }
-            made.append(a)
+            made.append(animation("opacity", frames.map { NSNumber(value: Float($0.v[0] * base)) }))
         }
         if (1..<AnimSpec.fields.count).contains(where: { s.sets($0) }) {
-            let a = CAKeyframeAnimation(keyPath: "transform")
-            a.values = frames.map { NSValue(caTransform3D: transform($0.v, flip, layer)) }
+            let a = animation("transform", frames.map { NSValue(caTransform3D: transform($0.v, flip, layer)) })
             // A FLIP adds to the layer's place; an intro or outro is the transform itself.
             a.isAdditive = flip != nil
             made.append(a)
         }
         for (i, a) in made.enumerated() {
-            a.keyTimes = keyTimes
-            a.timingFunction = timing
-            a.calculationMode = .linear
             a.duration = s.duration
             a.beginTime = local
             a.fillMode = .both

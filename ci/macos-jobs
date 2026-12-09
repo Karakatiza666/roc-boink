@@ -45,6 +45,9 @@
 #   disclose-layout-mutant APP  (apps job) the host whose disclosure does not lay the stack out in its
 #              animation group: specs/disclose.scm must fail at expect-appkit discloseNeighbours 2 2
 #              (scripts/macos.sh disclose-layout-mutant); disclose_tpl
+#   spring-mutant APP  (apps job) the host whose CASpringAnimation keeps the default damping:
+#              specs/spring.scm must fail at its first expect-anim inside the settling
+#              (scripts/macos.sh spring-mutant); spring_tpl
 #   keys APP   (apps job, reported) probes of undo and of the key view loop: tests/macos/keys-<APP less _tpl>.steps
 #              (scripts/macos.sh keys APP); todos_tpl, gallery_tpl
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
@@ -134,6 +137,7 @@ spec fade_rows_tpl fade-rows
 spec row_effects_tpl row-effects
 spec swap_tpl swap
 spec disclose_tpl disclose
+spec spring_tpl spring
 spec hidden_acts_macos hidden_acts
 spec hidden_tasks_macos hidden_tasks
 spec target_macos_match match
@@ -153,6 +157,7 @@ reduce-motion-mutant row_effects_tpl
 swap-reduce-mutant swap_tpl
 swap-edge-mutant swap_tpl
 disclose-layout-mutant disclose_tpl
+spring-mutant spring_tpl
 shot counter_tpl
 shot todos_tpl
 shot gallery_tpl

@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+
+# The spring timing (MAA4b): `Card` flies 20 points down to its place with a spring of damping
+# 15 (mass 1, stiffness 100: underdamped, it overshoots a little and settles), and back up when
+# it goes. The play lasts the spring's settling time; the transition has no duration.
+Model : { open : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.False }
+</script>
+
+<vstack spacing={8} padding={All(16)}>
+	<button onclick={|_| open = !open}>Toggle</button>
+	{#if open}
+		<text transition:fly={{ y: 20, opacity: 1, timing: Spring({ damping: 15 }) }}>Card</text>
+	{/if}
+</vstack>
