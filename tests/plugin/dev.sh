@@ -10,6 +10,9 @@
 # | code of Page.up (`n + 1` to `n + 2`)    | level 1: build 2                                |
 # | the prefix in Build.roc                 | build 3, and a second plugin runner (a new key) |
 # | a comment in plugins/upper/Upper.roc    | build 4, and a third plugin runner              |
+# | then, the markdown plugin (PL2) and tests/plugin/markdown/Page.md in place of Page.up: |
+# | prose of Page.md (a list item's text)   | level 2: `markup 1 with no build`, no build 2    |
+# | a table cell of Page.md (`{n + 1}` to `{n + 2}`) | level 1: build 2                       |
 set -u
 boink=$1 roc=$2 port=$3
 d=.tmp/dev-plugin
@@ -48,6 +51,26 @@ if wait_for "build 1 ok" 180; then
 	if wait_for "build 4 ok" 120; then
 		if [ "$(runners)" = 3 ]; then say "plugin code ok (a new runner)"; else say "plugin code: $(runners) runners"; fail=1; fi
 	fi
+fi
+kill "$pid" 2> /dev/null
+wait "$pid" 2> /dev/null
+
+# The markdown plugin: a claimed `.md` file under boink dev, as the md case of run.sh.
+rm -rf "$d"
+cp -r examples/plugin_tpl "$d"
+rm -rf "$d/.boink" "$d/Page.up"
+sed -i 's|^\tupper: "plugins/upper/main.roc",|\tmd: "../../plugins/markdown/main.roc",|; s|^import upper.Upper|import md.Markdown|; s|BoinkPlugin.use(Upper.plugin, .*|BoinkPlugin.use(Markdown.plugin, { holes: Bool.True }),|' "$d/Build.roc"
+cp tests/plugin/markdown/Page.md "$d/Page.md"
+"$boink" dev --roc="$roc" --port="$port" --max-seconds=200 "$d/app.roc" > "$log" 2>&1 &
+pid=$!
+if wait_for "build 1 ok" 180; then
+	sleep 0.5
+	sed -i 's/^- four$/- four and five/' "$d/Page.md"
+	if wait_for "markup 1 with no build (level 2)" 60; then
+		if grep -qF "build 2" "$log"; then say "md prose: a build ran"; fail=1; else say "md prose ok (level 2)"; fi
+	fi
+	sed -i 's/{n + 1}/{n + 2}/' "$d/Page.md"
+	wait_for "build 2 ok" 120 && say "md code ok (level 1)"
 fi
 kill "$pid" 2> /dev/null
 wait "$pid" 2> /dev/null

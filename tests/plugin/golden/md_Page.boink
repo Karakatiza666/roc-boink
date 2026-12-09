@@ -5,6 +5,8 @@ import core.Ctx
 Model : { n : I64 }
 </script>
 <script module lang="roc">
+meta : { title : Str, tags : List(Str) }
+meta = { title: "Counter", tags: ["count", "demo"] }
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0 }
 </script>
@@ -25,4 +27,27 @@ init! = |_flags, _ctx| { n: 0 }
 </blockquote>
 <pre><code class="language-roc">x = &#123; a: 1 &#125;
 </code></pre>
+<h2 id="the-table">The table</h2>
+<table>
+<thead>
+<tr>
+<th style="text-align: left">Name</th>
+<th style="text-align: right">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left">now</td>
+<td style="text-align: right">{n}</td>
+</tr>
+<tr>
+<td style="text-align: left">next</td>
+<td style="text-align: right">{n + 1}</td>
+</tr>
+<tr>
+<td style="text-align: left">a | b</td>
+<td style="text-align: right"><em>c</em></td>
+</tr>
+</tbody>
+</table>
 </article>

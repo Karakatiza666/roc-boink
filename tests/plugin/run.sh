@@ -21,14 +21,16 @@
 # | spin    | tests/plugin/bad, `spin` in X.bad      | PLUGIN LIMIT (time, BOINK_PLUGIN_TIMEOUT_MS=1500) |
 # | memory  | tests/plugin/bad, `memory` in X.bad    | PLUGIN LIMIT (memory)                         |
 # | virt    | tests/plugin/virt: the virtual module Hello in place of Page.up | the wasm; .boink/app/Hello.boink from `load` |
-# | golden  | the ok, exe, roc, exe-roc, md and md-roc cases | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
+# | golden  | the ok, exe, roc, exe-roc, md, md-roc, md-cell and md-boink cases | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
 # | exe     | the Exe plugin tests/plugin/exe/banner, Page.up as Page.ex; `boink plugin pin` | the wasm; Page.roc.map names Page.ex; the banner line (so: HOME unset, cwd the staged dir) |
 # | exe-roc | as exe, `{n + "x"}` in Page.ex         | roc's error at Page.ex:15, through the Exe plugin's map |
 # | exe-pin | as exe, a wrong `sha256`               | PLUGIN PIN at Build.roc; the plugin does not run |
 # | exe-opt | as exe, `banner` empty                 | PLUGIN CONFIG at the Exe entry of Build.roc    |
 # | md      | the markdown plugin (plugins/markdown) in place of upper; tests/plugin/markdown/Page.md as Page.md | the wasm; Page.boink and Page.roc.map equal their goldens |
-# | md-roc  | as md, `{n * "x"}` in a paragraph       | roc's error at Page.md:21, through the plugin's map (golden md_roc_report.txt) |
-# | md-hole | as md, a `{` with no `}` in a paragraph | the plugin's error UNCLOSED HOLE at Page.md:34:3 |
+# | md-roc  | as md, `{n * "x"}` in a paragraph       | roc's error at Page.md:25:45, through the plugin's map (golden md_roc_report.txt) |
+# | md-cell | as md, `{n + "y"}` in a table cell      | roc's error at Page.md:43:15 (golden md_cell_report.txt) |
+# | md-boink | as md, `{nope}` in a paragraph         | boink's NOT IN SCOPE at Page.md:25:18 (golden md_boink_report.txt) |
+# | md-hole | as md, a `{` with no `}` in a paragraph | the plugin's error UNCLOSED HOLE at Page.md:46:3 |
 set -u
 boink=$1 roc=$2
 out=build/plugin-e2e
@@ -238,13 +240,25 @@ fi
 md_copy md-roc
 sed -i 's/{n \* 2}/{n * "x"}/' "$out/md-roc/Page.md"
 check md-roc
-expect md-roc $? "$out/md-roc/Page.md:21:"
+expect md-roc $? "$out/md-roc/Page.md:25:45"
+
+# md-cell: roc's type error in a hole of a table cell, at its column in Page.md.
+md_copy md-cell
+sed -i 's/{n + 1}/{n + "y"}/' "$out/md-cell/Page.md"
+check md-cell
+expect md-cell $? "$out/md-cell/Page.md:43:15"
+
+# md-boink: boink's own error (a name not in scope) in a hole of a paragraph, at Page.md.
+md_copy md-boink
+sed -i 's|^The count is <b>{n}</b>|The count is <b>{nope}</b>|' "$out/md-boink/Page.md"
+check md-boink
+expect md-boink $? "NOT IN SCOPE" "$out/md-boink/Page.md:25:18"
 
 # md-hole: a `{` with no `}` in its paragraph, the plugin's error at Page.md.
 md_copy md-hole
 printf '\nA {broken hole.\n' >> "$out/md-hole/Page.md"
 check md-hole
-expect md-hole $? "UNCLOSED HOLE" "$out/md-hole/Page.md:34:3"
+expect md-hole $? "UNCLOSED HOLE" "$out/md-hole/Page.md:46:3"
 
 # golden: the map composed through each plugin, and boink check's report of roc's error
 # through each map (the check_map case of tests/boink, through a plugin).
@@ -266,6 +280,8 @@ golden exe_roc_report.txt "$out/exe-roc.log"
 golden md_Page.boink "$out/md/.boink/app/Page.boink"
 golden md_Page.roc.map "$out/md/.boink/app/Page.roc.map"
 golden md_roc_report.txt "$out/md-roc.log"
+golden md_cell_report.txt "$out/md-cell.log"
+golden md_boink_report.txt "$out/md-boink.log"
 
 if [ $fail = 0 ]; then say "all cases passed"; else say "FAILED"; fi
 exit $fail

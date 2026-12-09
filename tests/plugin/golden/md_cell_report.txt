@@ -1,0 +1,13 @@
+── ✗ type mismatch ────────────────────── build/plugin-e2e/md-cell/Page.md:43:15
+
+This string literal is being used where a non-string type is needed.
+
+| next | {n + "y"} |
+              ^^^
+
+The type was determined to be:
+
+    I64
+
+── 1 error and 0 warnings ───────────────────── build/plugin-e2e/md-cell/app.roc
+

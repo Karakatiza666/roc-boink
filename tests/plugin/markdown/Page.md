@@ -1,3 +1,7 @@
+---
+title: Counter
+tags: [count, demo]
+---
 <script lang="roc">
 import core.Ctx
 
@@ -30,3 +34,11 @@ A list:
 ```roc
 x = { a: 1 }
 ```
+
+## The table
+
+| Name | Value |
+|:-----|------:|
+| now  | {n} |
+| next | {n + 1} |
+| a \| b | *c* |

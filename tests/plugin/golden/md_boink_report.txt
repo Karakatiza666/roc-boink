@@ -1,0 +1,9 @@
+── ● NOT IN SCOPE ── build/plugin-e2e/md-boink/Page.md:25:18
+
+25 | The count is <b>{nope}</b>, twice that is {n * 2}; a brace: \{.
+                      ^
+
+Nothing is named `nope` here: name a field, a `<script>` definition, a value of an import, an item or a `{@const}`.
+
+The plugin `markdown` made this text: it is at build/plugin-e2e/md-boink/.boink/app/Page.boink:19:123 of its output.
+
