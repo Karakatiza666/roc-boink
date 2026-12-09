@@ -524,7 +524,7 @@ impl App {
         }
     }
 
-    fn set_viewport(&mut self, k: usize) {
+    fn set_viewport(&mut self, el: &dyn ActiveEventLoop, k: usize) {
         let Some(w) = self.wins.get_mut(&k) else { return };
         let size = w.window.surface_size();
         if size.width == 0 || size.height == 0 {
@@ -534,6 +534,14 @@ impl App {
             v.set_viewport(size.width, size.height, w.window.scale_factor() as f32);
         }
         w.renderer.set_size(size.width, size.height);
+        // A swapchain that fails at the resize ends the app as one at the start (GR1).
+        if let Some(e) = w.renderer.take_resume_error() {
+            eprintln!("[host] {}", crate::gpu::line(k, &e));
+            self.no_gpu = true;
+            self.exit = Some(1);
+            el.exit();
+            return;
+        }
         w.ask();
     }
 
@@ -908,11 +916,11 @@ impl ApplicationHandler for App {
                 // A select's list closes (DF1)
                 let p = crate::select::dismiss(k);
                 self.push(k, p);
-                self.set_viewport(k);
+                self.set_viewport(el, k);
                 let p = ui::window_event(k, "resize", "");
                 self.push(k, p);
             }
-            WindowEvent::ScaleFactorChanged { .. } => self.set_viewport(k),
+            WindowEvent::ScaleFactorChanged { .. } => self.set_viewport(el, k),
             WindowEvent::ThemeChanged(theme) => {
                 if let Some(v) = ui::win(k) {
                     v.doc.viewport_mut().color_scheme = if theme == Theme::Dark { ColorScheme::Dark } else { ColorScheme::Light };

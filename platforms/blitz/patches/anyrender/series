@@ -1,3 +1,4 @@
 0001-Share-the-wgpu-device-and-the-vello-renderer-between.patch
 0002-Count-the-wgpu-devices-and-vello-renderers-that-wind.patch
 0003-A-resume-that-fails-is-an-error-not-a-panic.patch
+0004-A-resize-whose-configure-fails-is-an-error-not-a-pan.patch

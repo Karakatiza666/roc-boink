@@ -1,8 +1,9 @@
 // A Vulkan layer that makes one call fail (tests/blitz/gpu/run.sh, GP1): the GPU failures that
 // lavapipe alone cannot give. FAIL=WHAT[:N] fails the calls of WHAT after the first N (0), so
 // N = 1 spares the first window. WHAT: device (the calls after the first N), swapchain (those
-// of the surfaces made after the first N), or present: no GPU can present to the surfaces made
-// after the first N.
+// of the surfaces made after the first N), resize (each surface's swapchains after its first N + 1:
+// the configure of a resize, GR1), or present: no GPU can present to the surfaces made after
+// the first N.
 // Declares the few Vulkan and loader types it uses, so no Vulkan headers are needed.
 #include <stdint.h>
 #include <stdlib.h>
@@ -24,6 +25,7 @@ enum { INITIALIZATION_FAILED = -3, SURFACE_LOST = -1000000000 };
 static GetProc next_gipa, next_gdpa;
 static void *instance;
 static uint64_t surfaces[16];
+static int swapchains[16];
 static int made;
 
 // The N of FAIL=what:N, or -1 when FAIL does not name `what`.
@@ -99,6 +101,9 @@ static Result create_swapchain(void *dev, const void *info, const void *alloc, u
 	uint64_t surface = *(const uint64_t *)((const char *)info + 24);
 	for (int i = 0; n >= 0 && i < made; i++)
 		if (surfaces[i] == surface && i >= n) return SURFACE_LOST;
+	int r = spared("resize");
+	for (int i = 0; r >= 0 && i < made; i++)
+		if (surfaces[i] == surface && __atomic_fetch_add(&swapchains[i], 1, __ATOMIC_RELAXED) > r) return SURFACE_LOST;
 	return ((Result (*)(void *, const void *, const void *, uint64_t *))next_gdpa(dev, "vkCreateSwapchainKHR"))(dev, info, alloc, out);
 }
 

@@ -4,7 +4,7 @@
 # or a blank window. later.roc in real windows on this display (X11 or Wayland): with no Vulkan driver, with one
 # that goes away between two windows, with a WGPU_ADAPTER_NAME that names none, and with a
 # Vulkan layer (fail_layer.c) that makes one call of the driver fail, for the first window and
-# for a later one.
+# for a later one, and the swapchain of a resize (GR1).
 #
 #   tests/blitz/gpu/run.sh LATER_BIN FAIL_LAYER_SO
 #
@@ -85,6 +85,9 @@ ends "no swapchain" 0 "$(line 'no configured surface' 0)" 'Validation Error Caus
 ends "no adapter that can present, later" 1 "$(line 'no GPU adapter' 1)" 'No suitable graphics adapter found; .*' $(drivers $lvp) "${layer[@]}" FAIL=present:1 --
 ends "no adapter that can present, later, the app exits" 1 "$(line 'no GPU adapter' 1)" 'No suitable graphics adapter found; .*' $(drivers $lvp) "${layer[@]}" FAIL=present:1 -- quits
 ends "no swapchain, later" 1 "$(line 'no configured surface' 1)" 'Validation Error Caused by: .+' $(drivers $lvp) "${layer[@]}" FAIL=swapchain:1 --
+# A resize whose swapchain fails (GR1): the first window grows 1 s after the start (on Wayland
+# the window's first configure already makes its swapchain again, WL1).
+ends "no swapchain at a resize" 1 "$(line 'no configured surface' 0)" 'Validation Error Caused by: .+' $(drivers $lvp) "${layer[@]}" FAIL=resize -- grows
 # (with a device of its own, BOINK_SHARED_GPU=0)
 ends "no device, later" 1 "$(line 'no GPU device' 1)" '.+' $(drivers $lvp) BOINK_SHARED_GPU=0 "${layer[@]}" FAIL=device:1 --
 # The driver goes away after the first window opened.

@@ -19,6 +19,7 @@
 - MP1 (macOS): the macOS engine reports an item action outside its list too, with the same line (`check: remove_if (event "click") is not in an each item (on_select: an each_sel item), so it does nothing`, once, while the check runs; the adapter sets `compile.misplaced` in `start` of the test variant only, so the release library has 0 B of it). Tests: `tests/macos/misplaced/` (`zig build macos-linux-test`), mutant `scripts/macos-misplaced-mutant.sh`.
 - DF8: on Blitz, text or an element that is not a table part directly in a `table`, `thead`, `tbody`, `tfoot` or `tr` is shown in an anonymous table cell (and row), as CSS 2.1 17.2.1 says and as the web shows it (Blitz patch 0067; BOINK_CONSOLIDATE DF8, done). Tests: blitz-tests `anonymous_table_cell`, `tests/parity/specs/misplaced.scm` and `misplaced_tpl.scm`.
 - AX3: on Blitz, an `<a>` with no `href` and a `click` handler is a link named from its text in the accessibility tree, as Chromium and Firefox expose it (it was a nameless `section`, so a screen reader said nothing). Without a handler it stays generic (HTML-AAM); an app's `role`, `aria-label` or `aria-labelledby` wins; the name follows the text.
+- GR1: on Blitz, a window whose surface cannot be configured again after a resize (a swapchain that fails) ends the app with the "no usable GPU" line (`no configured surface for window N`) and exit status 1, as at the start. Before, wgpu panicked (exit 134). anyrender patch 0004 (docs/RECIPES.md, "No usable GPU").
 
 ## 0.0.1 (2026-12-09)
 

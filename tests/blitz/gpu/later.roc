@@ -13,11 +13,12 @@ import pf.Window
 # A second window 1 s after the start (GP1, tests/blitz/gpu/run.sh: the GPU that goes away
 # between the first window and a later one). With the argument `both` it opens at the start.
 # `soon`: it opens in the first turn. `quits`: the app exits with status 0 in the turn that
-# opens it; a failure's status must win.
-Model : { second : Bool, soon : Bool, quits : Bool }
+# opens it; a failure's status must win. `grows`: the first window grows to 400x300 instead
+# (GR1: a resize whose swapchain fails).
+Model : { second : Bool, soon : Bool, quits : Bool, grows : Bool, big : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |args, _ctx| { second: args.contains("both"), soon: args.contains("soon"), quits: args.contains("quits") }
+init! = |args, _ctx| { second: args.contains("both"), soon: args.contains("soon"), quits: args.contains("quits"), grows: args.contains("grows"), big: Bool.False }
 
 open! : Io(Model) => Try({}, [Canceled])
 open! = |io| {
@@ -25,7 +26,11 @@ open! = |io| {
 	if !m.soon {
 		io.sleep!(1000)?
 	}
-	io.write!(|n| { ..n, second: Bool.True })
+	if m.grows {
+		io.write!(|n| { ..n, big: Bool.True })
+	} else {
+		io.write!(|n| { ..n, second: Bool.True })
+	}
 	if m.quits {
 		io.exit!(0)
 	}
@@ -38,7 +43,7 @@ view =
 		"div",
 		[],
 		[
-			Window.window([Window.title("First"), Window.size(300, 200)], el("p", [attr("id", "first")], [text("first")])),
+			Window.window([Window.title("First"), Html.attr_of("size", |m| if m.big "400x300" else "300x200")], el("p", [attr("id", "first")], [text("first")])),
 			show(|m| m.second, Window.window([Window.title("Second"), Window.size(200, 100)], el("p", [attr("id", "second")], [text("second")]))),
 			Html.task("open", open!),
 		],

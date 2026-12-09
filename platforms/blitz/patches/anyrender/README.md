@@ -118,6 +118,29 @@ format-patch --zero-commit`; the author line is a placeholder), which keeps reba
 - **Look for:** a `Result` or an error callback in upstream's `WindowRenderer::resume` or
   `complete_resume`.
 
+## 0004 A resize whose configure fails is an error, not a panic
+
+- **File:** `0004-A-resize-whose-configure-fails-is-an-error-not-a-pan.patch` (+15 −1, 1 file).
+- **Milestone:** GR1 (docs/BOINK_CONSOLIDATE.md; found in WL1).
+- **What / why:** `set_size` configures the surface again inside 0003's error scopes (`caught`,
+  run with `pollster::block_on`, as the resume's init is on native). When the device reports an
+  error, such as a swapchain that cannot be made ("Invalid surface"), the renderer is suspended
+  and `take_resume_error()` gives a `ResumeError::Configure`. Before, wgpu panicked inside
+  `Surface::configure` (exit 134). The host reads the error after each `set_size` and ends with
+  the same "no usable GPU" line and status 1 as at the start. On wasm32 `set_size` is unchanged.
+- **Not covered:** the reconfigure that `render` does for an outdated or lost surface
+  (wgpu_context's `acquire_reconfiguring_if_stale`) has no error scope.
+- **Without it:** the host builds, and a resize whose swapchain fails panics.
+- **Touches:** `src/window_renderer.rs`: the doc of `ResumeError::Configure` and of
+  `take_resume_error`, and `set_size`.
+- **Covered by:** `scripts/blitz.sh gpu` (CI steps `blitz-window` and `blitz-window-wayland`;
+  `tests/blitz/gpu`, the case "no swapchain at a resize": `fail_layer.c` with `FAIL=resize`
+  fails each surface's swapchains after its first, and `later.roc grows` resizes the window).
+  **Measured** (2026-12-09): without 0004 that case exits 134 with wgpu's panic, on X11 and Wayland.
+- **Rebase risk:** low; its context is 0003's `ResumeError` and upstream's `set_size`.
+- **Drop when:** upstream's `set_size` reports a failed configure.
+- **Look for:** a `Result` or an error callback from upstream's `WindowRenderer::set_size`.
+
 ## Updating the pin
 
 The version is pinned in two places: `source` (`name version sha256`) and

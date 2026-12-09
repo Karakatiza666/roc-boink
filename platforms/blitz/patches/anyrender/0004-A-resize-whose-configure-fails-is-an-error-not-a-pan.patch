@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Wed, 9 Dec 2026 12:00:00 +0400
+Subject: [PATCH] A resize whose configure fails is an error, not a panic
+
+set_size configures the surface again inside the error scopes of 0003, as the resume does. When
+the device reports an error (a swapchain that cannot be made: "Invalid surface"), the renderer is
+suspended and take_resume_error() gives a ResumeError::Configure, instead of wgpu's panic.
+---
+ src/window_renderer.rs | 16 +++++++++++++++-
+ 1 file changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/src/window_renderer.rs b/src/window_renderer.rs
+index 57820b6..7c1ce6f 100644
+--- a/src/window_renderer.rs
++++ b/src/window_renderer.rs
+@@ -97,7 +97,8 @@ pub enum ResumeError {
+     Adapter(String),
+     /// The adapter gave no device.
+     Device(String),
+-    /// The surface could not be configured on the device.
++    /// The surface could not be configured on the device (at the resume, or at a
++    /// [`set_size`](WindowRenderer::set_size)).
+     Configure(String),
+     /// No vello renderer on the device.
+     Renderer(String),
+@@ -323,6 +324,8 @@ impl VelloWindowRenderer {
+ 
+     /// Why the last `resume` gave no renderer (once), when `complete_resume` is false and the
+     /// renderer is neither pending nor active: it is suspended again. Upstream panics instead.
++    /// A `set_size` whose configure fails gives a [`ResumeError::Configure`] here too, and
++    /// suspends the renderer.
+     pub fn take_resume_error(&mut self) -> Option<ResumeError> {
+         self.resume_error.take()
+     }
+@@ -625,6 +628,17 @@ impl WindowRenderer for VelloWindowRenderer {
+ 
+     fn set_size(&mut self, width: u32, height: u32) {
+         if let RenderState::Active(active) = &mut self.render_state {
++            // A swapchain that fails here is an error, as at the resume: wgpu panics on it.
++            #[cfg(not(target_arch = "wasm32"))]
++            {
++                let device = active.render_surface.device().clone();
++                let surface = &mut active.render_surface;
++                if let Err(e) = pollster::block_on(caught(&device, || surface.resize(width, height))) {
++                    self.suspend();
++                    self.resume_error = Some(ResumeError::Configure(e));
++                }
++            }
++            #[cfg(target_arch = "wasm32")]
+             active.render_surface.resize(width, height);
+         };
+     }

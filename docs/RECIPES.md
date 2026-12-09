@@ -450,7 +450,7 @@ Undo and redo in text fields: Ctrl+Z undoes, Ctrl+Shift+Z and Ctrl+Y redo, in a 
 
 ### No usable GPU
 
-A Blitz window is drawn on the GPU: with Vulkan on Linux, Metal on macOS, Direct3D 12 or Vulkan on Windows. When a window cannot be drawn, the first one or one opened later, the app ends with exit status 1 and one line on standard error:
+A Blitz window is drawn on the GPU: with Vulkan on Linux, Metal on macOS, Direct3D 12 or Vulkan on Windows. When a window cannot be drawn, the first one or one opened later, or when a window's surface cannot be configured again after a resize, the app ends with exit status 1 and one line on standard error:
 
 ```
 [host] no usable GPU: no GPU adapter for window 0. A window needs a Vulkan driver; check with `vulkaninfo --summary` (docs/RECIPES.md, "No usable GPU"): No suitable graphics adapter found; ...
