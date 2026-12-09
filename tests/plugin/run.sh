@@ -20,6 +20,7 @@
 # | crash   | tests/plugin/bad, `crash` in X.bad     | PLUGIN CRASH at X.bad with the crash text     |
 # | spin    | tests/plugin/bad, `spin` in X.bad      | PLUGIN LIMIT (time, BOINK_PLUGIN_TIMEOUT_MS=1500) |
 # | memory  | tests/plugin/bad, `memory` in X.bad    | PLUGIN LIMIT (memory)                         |
+# | virt    | tests/plugin/virt: the virtual module Hello in place of Page.up | the wasm; .boink/app/Hello.boink from `load` |
 # | exe     | the Exe plugin tests/plugin/exe/banner, Page.up as Page.ex; `boink plugin pin` | the wasm; Page.roc.map names Page.ex; the banner line (so: HOME unset, cwd the staged dir) |
 # | exe-roc | as exe, `{n + "x"}` in Page.ex         | roc's error at Page.ex:15, through the Exe plugin's map |
 # | exe-pin | as exe, a wrong `sha256`               | PLUGIN PIN at Build.roc; the plugin does not run |
@@ -162,6 +163,19 @@ expect spin $rc "── ● PLUGIN LIMIT ── $out/spin/X.bad:1:1" "within 150
 [ $took -lt 60 ] || bad "spin: boink took $took s" spin
 check memory
 expect memory $? "── ● PLUGIN LIMIT ── $out/memory/X.bad:1:1" "the memory limit"
+
+# virt: a virtual module (P15). The app's module is Hello, which no file makes.
+copy virt
+sed -i 's|^\tupper: "plugins/upper/main.roc",|\tvirt: "../../../tests/plugin/virt/main.roc",|; s|^import upper.Upper|import virt.Virt|; s|BoinkPlugin.use(Upper.plugin, .*|BoinkPlugin.use(Virt.plugin, { greeting: "hello from virt" }),|' "$out/virt/Build.roc"
+rm "$out/virt/Page.up"
+sed -i 's/^import Page$/import Hello/; s/Page\./Hello./g' "$out/virt/app.roc"
+if ! build virt || [ ! -s "$out/virt.wasm" ]; then
+	bad "virt: boink build failed" virt
+elif ! grep -qF '<p id="hello">hello from virt</p>' "$out/virt/.boink/app/Hello.boink"; then
+	bad "virt: no Hello.boink from load" virt
+else
+	say "virt ok (the wasm, Hello from load)"
+fi
 
 # exe: an Exe plugin (P12) next to the Roc plugin. Page.up is Page.ex, so the Exe plugin
 # makes the module Page. HOME is set here: the plugin fails when boink passes it on.

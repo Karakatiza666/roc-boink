@@ -273,6 +273,31 @@ const Bound = struct {
     }
 };
 
+fn boundLoad(p: *anyopaque, a: std.mem.Allocator, name: []const u8) anyerror!pluginm.Transformed {
+    const b: *Bound = @ptrCast(@alignCast(p));
+    const r = b.runner;
+    const what: What = .{ .hook = "load", .file = name };
+    const reply = try r.request(try pluginm.encode(a, pluginm.LoadRequest{ .plugin = b.name, .name = name }), b.name, what) orelse return error.PluginReported;
+    if (try r.failure(reply, b.name, what)) return error.PluginReported;
+    return pluginm.decode(pluginm.Transformed, a, reply) catch {
+        try r.tell(what, "PLUGIN RUNNER", "The {s} gave a reply to `load` that is not a load reply:\n\n    {s}", .{ r.who, reply[0..@min(reply.len, 200)] });
+        return error.PluginReported;
+    };
+}
+
+fn boundUpdate(p: *anyopaque, a: std.mem.Allocator, paths: []const []const u8) anyerror![]const []const u8 {
+    const b: *Bound = @ptrCast(@alignCast(p));
+    const r = b.runner;
+    const what: What = .{ .hook = "update" };
+    const reply = try r.request(try pluginm.encode(a, pluginm.UpdateRequest{ .plugin = b.name, .paths = paths }), b.name, what) orelse return error.PluginReported;
+    if (try r.failure(reply, b.name, what)) return error.PluginReported;
+    const u = pluginm.decode(pluginm.Updated, a, reply) catch {
+        try r.tell(what, "PLUGIN RUNNER", "The {s} gave a reply to `update` that is not an update reply:\n\n    {s}", .{ r.who, reply[0..@min(reply.len, 200)] });
+        return error.PluginReported;
+    };
+    return u.modules;
+}
+
 pub const Loaded = struct {
     /// Null: the app has no `Build.roc`.
     runner: ?*Runner,
@@ -358,6 +383,8 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
             .entry = .{ .name = info.name, .version = info.version, .kind = .roc, .claims = info.claims, .virtual = info.virtual, .ident = std.fs.path.basename(std.fs.path.dirname(exe) orelse "") },
             .ctx = b,
             .transform = Bound.transform,
+            .load = boundLoad,
+            .update = boundUpdate,
         });
     }
     loaded.exes = exes.items;
@@ -443,6 +470,8 @@ fn startExe(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, b
         .entry = .{ .name = info.name, .version = me.version, .kind = .exe, .claims = me.claims, .virtual = me.virtual, .ident = try std.fmt.allocPrint(a, "{s} {s}", .{ got, info.options }) },
         .ctx = b,
         .transform = Bound.transform,
+        .load = boundLoad,
+        .update = boundUpdate,
     } };
 }
 

@@ -15,6 +15,10 @@
 //!   boink to plugin  {"op":"transform","plugin":"upper","file":"Post.up","text":"...","deps":[...]}
 //!   plugin to boink  {"ok":true,"kind":"boink","text":"...","runs":"<map lines>","deps":["a.txt"]}
 //!                    {"ok":false,"diags":[{"line":3,"col":5,"title":"...","text":"..."}]}
+//!   boink to plugin  {"op":"load","plugin":"routes","name":"Routes"}
+//!   plugin to boink  the reply of `transform`
+//!   boink to plugin  {"op":"update","plugin":"routes","paths":["Post.md"]}
+//!   plugin to boink  {"ok":true,"modules":["Routes"]}
 //!   boink to plugin  {"op":"finish"}
 
 const std = @import("std");
@@ -128,6 +132,23 @@ pub const TransformRequest = struct {
     deps: []const Dep = &.{},
 };
 
+/// `load` of a virtual module (`Routes`): the reply is a `Transformed`.
+pub const LoadRequest = struct {
+    op: []const u8 = "load",
+    plugin: []const u8,
+    name: []const u8,
+};
+
+/// `update` with the changed paths (from the app directory); the reply names the modules to
+/// make again with no cache (claimed file names or virtual module names).
+pub const UpdateRequest = struct {
+    op: []const u8 = "update",
+    plugin: []const u8,
+    paths: []const []const u8,
+};
+
+pub const Updated = struct { ok: bool, modules: []const []const u8 = &.{} };
+
 /// One request as a protocol line (with its newline).
 pub fn encode(a: std.mem.Allocator, msg: anytype) ![]u8 {
     const s = try std.json.Stringify.valueAlloc(a, msg, .{});
@@ -147,6 +168,10 @@ pub const Transformer = struct {
     entry: Entry,
     ctx: *anyopaque,
     transform: *const fn (ctx: *anyopaque, a: std.mem.Allocator, in: Input) anyerror!Transformed,
+    /// The text of a virtual module (`Entry.virtual`); null: the plugin has none.
+    load: ?*const fn (ctx: *anyopaque, a: std.mem.Allocator, name: []const u8) anyerror!Transformed = null,
+    /// The modules to make again for the changed paths; null: none beyond the changed files.
+    update: ?*const fn (ctx: *anyopaque, a: std.mem.Allocator, paths: []const []const u8) anyerror![]const []const u8 = null,
 };
 
 test "table: claims, one plugin per extension, boink's own extensions" {

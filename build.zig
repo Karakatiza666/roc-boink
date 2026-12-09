@@ -308,7 +308,7 @@ pub fn build(b: *std.Build) void {
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
     // The plugin platform (PL1): its reply lines; the example plugin and the test plugin.
-    for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin_tpl/plugins/upper/main.roc", "tests/plugin/bad/main.roc" }) |f| {
+    for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin_tpl/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc" }) |f| {
         const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
         t.has_side_effects = true;
         test_roc.dependOn(&t.step);

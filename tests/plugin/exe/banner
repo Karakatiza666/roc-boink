@@ -63,6 +63,10 @@ function runs(t,   i, c, n, line, len, r) {
 		} else {
 			print "{\"ok\":true,\"kind\":\"boink\",\"text\":\"<!-- " banner " -->\\n" t "\",\"runs\":\"# source " str($0, "file") "\\n" runs(t) "\",\"deps\":[]}"
 		}
+	} else if (index($0, "\"op\":\"update\"")) {
+		print "{\"ok\":true,\"modules\":[]}"
+	} else if (index($0, "\"op\":\"load\"")) {
+		print "{\"ok\":false,\"diags\":[{\"line\":1,\"col\":1,\"title\":\"NO MODULE\",\"text\":\"The banner plugin has no virtual modules.\"}]}"
 	} else if (index($0, "\"op\":\"finish\"")) {
 		print "{\"ok\":true}"
 	} else {

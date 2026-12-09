@@ -64,6 +64,8 @@ const Ctx = struct {
     /// `boink emit --app=` and `--roc=`: the app whose plugins claim the file.
     emit_app: ?[]const u8 = null,
     emit_roc: ?[]const u8 = null,
+    /// Modules that a plugin's `update` named in this run: made again with no cache.
+    forced: std.StringHashMapUnmanaged(void) = .empty,
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -601,7 +603,10 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     ctx.plugins = loaded.plugins;
     if (!no_plugins) try writeClaims(ctx, claims_path);
     const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
-    if (boinks.items.len == 0 and claimed.len == 0 and !dev_keep) {
+    const virtuals = for (ctx.plugins) |p| {
+        if (p.entry.virtual.len > 0) break true;
+    } else false;
+    if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep) {
         // No templates: plain roc, with the terminal.
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
@@ -855,45 +860,151 @@ fn transformKey(e: pluginm.Entry, schema: []const u8, file: []const u8, text: []
     return h.final();
 }
 
-/// `transform` of a claimed file through the cache `<stage>/plugins/<name>/<key>` (design 6).
-/// The dependencies the last run named (`<stage>/plugins/<name>/<file>.deps`, paths from the
-/// app directory) go to the plugin with their bytes, and into the key. A plugin with no
-/// version is never cached. `--verify-plugins`: two runs, no cache, the same output.
-fn transformCached(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed, base: []const u8, src: []const u8) !pluginm.Transformed {
+/// The input of a claimed file's transform: the dependencies the last run named
+/// (`<stage>/plugins/<name>/<file>.deps`, paths from the app directory) with their bytes,
+/// and the cache key over them and the file.
+const ClaimInput = struct { pdir: []const u8, deps: []const pluginm.Dep, key: u64 };
+
+fn claimInput(ctx: *Ctx, dir: []const u8, app_dir: []const u8, e: pluginm.Entry, base: []const u8, src: []const u8) !ClaimInput {
     const a = ctx.a;
     const io = ctx.io;
-    const e = c.plugin.entry;
     const pdir = try std.fs.path.join(a, &.{ dir, "plugins", e.name });
     try Io.Dir.cwd().createDirPath(io, pdir);
-    const deps_path = try std.fmt.allocPrint(a, "{s}/{s}.deps", .{ pdir, base });
     var deps: std.ArrayList(pluginm.Dep) = .empty;
-    var lines = std.mem.splitScalar(u8, Io.Dir.cwd().readFileAlloc(io, deps_path, a, .limited(1 << 20)) catch "", '\n');
+    var lines = std.mem.splitScalar(u8, Io.Dir.cwd().readFileAlloc(io, try std.fmt.allocPrint(a, "{s}/{s}.deps", .{ pdir, base }), a, .limited(1 << 20)) catch "", '\n');
     while (lines.next()) |p| if (p.len > 0) try deps.append(a, .{
         .path = p,
         .text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, p }), a, .limited(16 << 20)) catch "",
     });
     const schema = if (ctx.target) |t| t.name else schemam.html.name;
-    const entry_path = try std.fmt.allocPrint(a, "{s}/{x:0>16}", .{ pdir, transformKey(e, schema, base, src, deps.items) });
-    const cacheable = e.version.len > 0 and !ctx.verify_plugins;
+    return .{ .pdir = pdir, .deps = deps.items, .key = transformKey(e, schema, base, src, deps.items) };
+}
+
+/// The claimed files whose input changed since the last run (by the key it recorded), as
+/// paths from the app directory: what `update` gets.
+fn changedClaims(ctx: *Ctx, dir: []const u8, app_dir: []const u8, claimed: []const Claimed) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (claimed) |c| {
+        const base = std.fs.path.basename(c.path);
+        const src = Io.Dir.cwd().readFileAlloc(ctx.io, c.path, ctx.a, .limited(16 << 20)) catch continue;
+        const in = try claimInput(ctx, dir, app_dir, c.plugin.entry, base, src);
+        const last = Io.Dir.cwd().readFileAlloc(ctx.io, try std.fmt.allocPrint(ctx.a, "{s}/{s}.key", .{ in.pdir, base }), ctx.a, .limited(64)) catch "";
+        if (!std.mem.eql(u8, last, try std.fmt.allocPrint(ctx.a, "{x:0>16}", .{in.key}))) try out.append(ctx.a, base);
+    }
+    return out.items;
+}
+
+/// `update` of each plugin with the changed paths (design 6): the modules it names are made
+/// again with no cache in this run. False after a message.
+fn runUpdate(ctx: *Ctx, changed: []const []const u8) !bool {
+    ctx.forced.clearRetainingCapacity();
+    if (changed.len == 0) return true;
+    for (ctx.plugins) |p| {
+        const f = p.update orelse continue;
+        const modules = f(p.ctx, ctx.a, changed) catch |e| {
+            if (e == error.PluginReported) return false;
+            try ctx.err.print(ctx.a, "boink: the plugin `{s}` failed in `update`: {s}\n", .{ p.entry.name, @errorName(e) });
+            return false;
+        };
+        for (modules) |m| try ctx.forced.put(ctx.a, m, {});
+    }
+    return true;
+}
+
+fn isForced(ctx: *Ctx, name: []const u8) bool {
+    return ctx.forced.contains(name) or ctx.forced.contains(std.fs.path.stem(name));
+}
+
+/// `transform` of a claimed file through the cache `<stage>/plugins/<name>/<key>` (design 6),
+/// with the deps of `claimInput`. A plugin with no version is never cached, nor a module
+/// that `update` named. `--verify-plugins`: two runs, no cache, the same output.
+fn transformCached(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed, base: []const u8, src: []const u8) !pluginm.Transformed {
+    const a = ctx.a;
+    const e = c.plugin.entry;
+    const in = try claimInput(ctx, dir, app_dir, e, base, src);
+    const key_hex = try std.fmt.allocPrint(a, "{x:0>16}", .{in.key});
+    try writeIfChanged(ctx, try std.fmt.allocPrint(a, "{s}/{s}.key", .{ in.pdir, base }), key_hex);
+    const input: pluginm.Input = .{ .file = base, .text = src, .deps = in.deps };
+    const res = try cached(ctx, e, try std.fs.path.join(a, &.{ in.pdir, key_hex }), isForced(ctx, base), c.path, Call{ .t = c.plugin, .in = input });
+    if (res.ok) try writeIfChanged(ctx, try std.fmt.allocPrint(a, "{s}/{s}.deps", .{ in.pdir, base }), try std.mem.join(a, "\n", res.deps));
+    return res;
+}
+
+/// One hook call: `transform` of an input, or `load` of a virtual module.
+const Call = struct {
+    t: *const pluginm.Transformer,
+    in: ?pluginm.Input = null,
+    name: []const u8 = "",
+
+    fn run(c: Call, a: std.mem.Allocator) !pluginm.Transformed {
+        if (c.in) |in| return c.t.transform(c.t.ctx, a, in);
+        return c.t.load.?(c.t.ctx, a, c.name);
+    }
+};
+
+/// A hook call through the store `entry_path`: from the store when it is there (and the
+/// plugin has a version, the module is not forced, no `--verify-plugins`); else the call,
+/// stored when it succeeds. `what` names the input in the messages.
+fn cached(ctx: *Ctx, e: pluginm.Entry, entry_path: []const u8, forced: bool, what: []const u8, call: Call) !pluginm.Transformed {
+    const a = ctx.a;
+    const io = ctx.io;
+    const cacheable = e.version.len > 0 and !ctx.verify_plugins and !forced;
     if (cacheable) if (Io.Dir.cwd().readFileAlloc(io, entry_path, a, .limited(256 << 20))) |stored| {
         if (pluginm.decode(pluginm.Transformed, a, stored)) |res| return res else |_| {}
     } else |_| {};
-    const in: pluginm.Input = .{ .file = base, .text = src, .deps = deps.items };
-    const res = try c.plugin.transform(c.plugin.ctx, a, in);
+    const res = try call.run(a);
     if (ctx.verify_plugins) {
-        const again = try c.plugin.transform(c.plugin.ctx, a, in);
+        const again = try call.run(a);
         const one = try std.json.Stringify.valueAlloc(a, res, .{});
         const two = try std.json.Stringify.valueAlloc(a, again, .{});
         if (!std.mem.eql(u8, one, two)) {
-            try ctx.err.print(a, "boink: --verify-plugins: the plugin `{s}` gave two different outputs for {s}. A plugin gives the same output for the same input.\n", .{ e.name, c.path });
+            try ctx.err.print(a, "boink: --verify-plugins: the plugin `{s}` gave two different outputs for {s}. A plugin gives the same output for the same input.\n", .{ e.name, what });
             return error.PluginReported;
         }
     }
-    if (res.ok) {
-        try writeIfChanged(ctx, deps_path, try std.mem.join(a, "\n", res.deps));
-        if (e.version.len > 0) try Io.Dir.cwd().writeFile(io, .{ .sub_path = entry_path, .data = try std.json.Stringify.valueAlloc(a, res, .{}) });
-    }
+    if (res.ok and e.version.len > 0) try Io.Dir.cwd().writeFile(io, .{ .sub_path = entry_path, .data = try std.json.Stringify.valueAlloc(a, res, .{}) });
     return res;
+}
+
+/// A virtual module of a plugin (design 2): `load` gives its `.boink` text, written to the
+/// copy as `dir/<Name>.boink` and compiled from there (it has no source file, so its
+/// messages name that copy). Null after a message.
+fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const pluginm.Transformer, name: []const u8) !?gen.Output {
+    const a = ctx.a;
+    const e = t.entry;
+    const valid = name.len > 0 and std.ascii.isUpper(name[0]) and for (name) |ch| {
+        if (!std.ascii.isAlphanumeric(ch)) break false;
+    } else true;
+    if (!valid) {
+        try ctx.err.print(a, "boink: the plugin `{s}` declares the virtual module `{s}`; a module name is a capital letter, then letters and digits\n", .{ e.name, name });
+        return null;
+    }
+    if (t.load == null) {
+        try ctx.err.print(a, "boink: the plugin `{s}` declares the virtual module `{s}` and has no `load`\n", .{ e.name, name });
+        return null;
+    }
+    const pdir = try std.fs.path.join(a, &.{ dir, "plugins", e.name });
+    try Io.Dir.cwd().createDirPath(ctx.io, pdir);
+    const schema = if (ctx.target) |x| x.name else schemam.html.name;
+    const vname = try std.fmt.allocPrint(a, "virtual {s}", .{name});
+    const entry_path = try std.fmt.allocPrint(a, "{s}/{x:0>16}", .{ pdir, transformKey(e, schema, vname, "", &.{}) });
+    const res = cached(ctx, e, entry_path, isForced(ctx, name), vname, .{ .t = t, .name = name }) catch |err| {
+        if (err == error.PluginReported) return null;
+        try ctx.err.print(a, "boink: the plugin `{s}` failed to load `{s}`: {s}\n", .{ e.name, name, @errorName(err) });
+        return null;
+    };
+    if (!res.ok) {
+        try ctx.err.print(a, "boink: the plugin `{s}` cannot make the virtual module `{s}`:\n", .{ e.name, name });
+        for (res.diags) |x| try ctx.err.print(a, "    {s}: {s}\n", .{ x.title, x.text });
+        return null;
+    }
+    if (!std.mem.eql(u8, res.kind, "boink")) {
+        try ctx.err.print(a, "boink: the plugin `{s}` gave `{s}` output for `{s}`; a plugin gives `boink` output only\n", .{ e.name, res.kind, name });
+        return null;
+    }
+    const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, name });
+    try writeIfChanged(ctx, out_path, res.text);
+    return compileText(ctx, res.text, out_path, app_dir, .none, null);
 }
 
 /// A claimed file through its plugin (PL1): the plugin's `.boink` text, written to the copy
@@ -995,7 +1106,8 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
         try st.boink.put(ctx.a, roc_name, f);
     }
     // Files that a plugin claims (PL1): the plugin's `.boink` output stays in the copy, for
-    // reading and for `boink emit`.
+    // reading and for `boink emit`. First `update` with the files that changed.
+    if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) failed = true;
     for (claimed) |c| {
         const mod = std.fs.path.stem(c.path);
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
@@ -1020,6 +1132,30 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
         try keep.put(ctx.a, map_name, {});
         try keep.put(ctx.a, try std.fmt.allocPrint(ctx.a, "{s}.boink", .{mod}), {});
     }
+    // Virtual modules (PL1 P15): no file; `load` gives their text.
+    for (ctx.plugins) |*t| for (t.entry.virtual) |mod| {
+        const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
+        // A module of a file (a template, a claimed file, or a `.roc` file) of the same name.
+        const clash = st.boink.get(roc_name) orelse if (cwd.access(io, try std.fs.path.join(ctx.a, &.{ app_dir, roc_name }), .{})) |_| roc_name else |_| null;
+        if (clash) |other| {
+            try ctx.err.print(ctx.a, "boink: the virtual module `{s}` of the plugin `{s}` and {s} have one name: rename one of them\n", .{ mod, t.entry.name, other });
+            failed = true;
+            continue;
+        }
+        const vfile = try std.fmt.allocPrint(ctx.a, "{s}.boink", .{mod});
+        try st.boink.put(ctx.a, roc_name, try std.fs.path.join(ctx.a, &.{ dir, vfile }));
+        const r = try loadVirtual(ctx, dir, app_dir, t, mod) orelse {
+            failed = true;
+            continue;
+        };
+        const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
+        types +%= hashTypes(r.roc);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
+        try keep.put(ctx.a, roc_name, {});
+        try keep.put(ctx.a, map_name, {});
+        try keep.put(ctx.a, vfile, {});
+    };
     if (failed) return null;
     var src_dir = try cwd.openDir(io, app_dir, .{ .iterate = true });
     defer src_dir.close(io);
@@ -1738,6 +1874,83 @@ test "transform cache (PL1 P13): a second stage reuses the output; a change of t
     defer CountPlugin.flip = false;
     try std.testing.expect(try stage(&ctx, app_dir, "c1", &.{}, claimed, null) == null);
     try expectIn(ctx.err.items, "--verify-plugins: the plugin `count` gave two different outputs");
+}
+
+/// The plugin of the P15 tests: the virtual module `Hello` (its text counts the loads), and
+/// `update` that names `Hello` when a `.c` file changes.
+const VirtPlugin = struct {
+    var loads: u32 = 0;
+    var updates: u32 = 0;
+    var last_paths: []const []const u8 = &.{};
+    fn transform(_: *anyopaque, a: std.mem.Allocator, in: pluginm.Input) anyerror!pluginm.Transformed {
+        return .{ .ok = true, .text = try std.fmt.allocPrint(a, "<script lang=\"roc\">\nModel : {{ n : I64 }}\n</script>\n<p>{s}</p>\n", .{std.mem.trim(u8, in.text, "\n")}), .runs = "" };
+    }
+    fn load(_: *anyopaque, a: std.mem.Allocator, name: []const u8) anyerror!pluginm.Transformed {
+        loads += 1;
+        if (!std.mem.eql(u8, name, "Hello")) return .{ .ok = false, .diags = try a.dupe(pluginm.Diag, &.{.{ .title = "NO MODULE", .text = "no such module" }}) };
+        return .{ .ok = true, .text = try std.fmt.allocPrint(a, "<script lang=\"roc\">\nModel : {{ n : I64 }}\n</script>\n<p>hello {d}</p>\n", .{loads}) };
+    }
+    fn update(_: *anyopaque, a: std.mem.Allocator, paths: []const []const u8) anyerror![]const []const u8 {
+        updates += 1;
+        last_paths = try std.heap.page_allocator.dupe([]const u8, paths);
+        for (paths) |p| if (std.mem.endsWith(u8, p, ".c")) return a.dupe([]const u8, &.{"Hello"});
+        return &.{};
+    }
+    var dummy: u8 = 0;
+    fn with(virtual: []const []const u8) pluginm.Transformer {
+        return .{ .entry = .{ .name = "virt", .version = "1", .claims = &.{".c"}, .virtual = virtual }, .ctx = &dummy, .transform = transform, .load = load, .update = update };
+    }
+};
+
+test "virtual modules and update (PL1 P15): load once, from the store after; update names Hello when A.c changes; clashes and bad names" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "app [main] { pf: platform \"p/main.roc\" }\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "A.c", .data = "one\n" });
+    const plugins = [_]pluginm.Transformer{VirtPlugin.with(&.{"Hello"})};
+    var ctx: Ctx = .{ .a = a, .io = io, .env = undefined, .target = &schemam.html, .plugins = &plugins };
+    const claimed = (try claimedFiles(&ctx, app_dir)).?;
+    const rd = struct {
+        fn f(d: Io.Dir, p: []const u8, al: std.mem.Allocator) ![]u8 {
+            return d.readFileAlloc(std.testing.io, p, al, .limited(1 << 20));
+        }
+    }.f;
+    VirtPlugin.loads = 0;
+    VirtPlugin.updates = 0;
+    try stageOk(&ctx, app_dir, claimed);
+    try std.testing.expectEqual(@as(u32, 1), VirtPlugin.loads);
+    try expectIn(try rd(tmp.dir, ".boink/c1/Hello.boink", a), "<p>hello 1</p>");
+    try expectIn(try rd(tmp.dir, ".boink/c1/Hello.roc", a), "hello 1");
+    // A.c was new: `update` got it, and named Hello.
+    try std.testing.expectEqual(@as(u32, 1), VirtPlugin.updates);
+    try std.testing.expectEqualStrings("A.c", VirtPlugin.last_paths[0]);
+    // Nothing changed: no update, Hello from the store.
+    try stageOk(&ctx, app_dir, claimed);
+    try std.testing.expectEqual(@as(u32, 1), VirtPlugin.updates);
+    try std.testing.expectEqual(@as(u32, 1), VirtPlugin.loads);
+    // A.c changed: update names Hello, so load runs again with no cache.
+    try tmp.dir.writeFile(io, .{ .sub_path = "A.c", .data = "two\n" });
+    try stageOk(&ctx, app_dir, claimed);
+    try std.testing.expectEqual(@as(u32, 2), VirtPlugin.updates);
+    try std.testing.expectEqual(@as(u32, 2), VirtPlugin.loads);
+    try expectIn(try rd(tmp.dir, ".boink/c1/Hello.boink", a), "<p>hello 2</p>");
+    // A virtual module with the name of a file module, a bad name, one that load refuses.
+    try tmp.dir.writeFile(io, .{ .sub_path = "Hello.roc", .data = "Hello :: [].{}\n" });
+    try std.testing.expect(try stage(&ctx, app_dir, "c1", &.{}, claimed, null) == null);
+    try expectIn(ctx.err.items, "the virtual module `Hello` of the plugin `virt` and Hello.roc have one name");
+    try tmp.dir.deleteFile(io, "Hello.roc");
+    for ([_][]const u8{ "hello", "Other" }) |bad| {
+        ctx.err.clearRetainingCapacity();
+        const p2 = [_]pluginm.Transformer{VirtPlugin.with(&.{bad})};
+        ctx.plugins = &p2;
+        try std.testing.expect(try stage(&ctx, app_dir, "c1", &.{}, claimed, null) == null);
+    }
+    try expectIn(ctx.err.items, "cannot make the virtual module `Other`");
 }
 
 test "claimedFiles: two plugins that claim one extension stop the run" {

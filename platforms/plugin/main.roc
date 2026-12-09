@@ -41,6 +41,10 @@ ConfigureRequest : { boink : Str, schema : Str }
 
 TransformRequest : { plugin : Str, file : Str, text : Str, deps : List({ path : Str, text : Str }) }
 
+LoadRequest : { plugin : Str, name : Str }
+
+UpdateRequest : { plugin : Str, paths : List(Str) }
+
 ## A plugin as the reply to `configure` lists it. An `Exe` entry also has its file, its
 ## pinned `sha256` and its options as a JSON object (text); boink runs it itself.
 Info : { name : Str, version : Str, kind : Str, claims : List(Str), virtual : List(Str), path : Str, sha256 : Str, options : Str }
@@ -65,6 +69,8 @@ main_for_host! = |_version| {
 					Host.write_line!(reply)
 				}
 				Ok({ op: "transform" }) => Host.write_line!(transform($started, line))
+				Ok({ op: "load" }) => Host.write_line!(load($started, line))
+				Ok({ op: "update" }) => Host.write_line!(update($started, line))
 				Ok({ op: "finish" }) => {
 					Host.write_line!(Encoding.Json.to_str({ ok: Bool.True }))
 					$done = Bool.True
@@ -137,7 +143,7 @@ options_text = |opts| {
 			match o {
 				Str(k, v) => "${Encoding.Json.to_str(k)}:${Encoding.Json.to_str(v)}"
 				Num(k, n) => "${Encoding.Json.to_str(k)}:${n.to_str()}"
-				Bool(k, b) => "${Encoding.Json.to_str(k)}:${if b "true" else "false"}"
+				Bool(k, b) => "${Encoding.Json.to_str(k)}:${if (b) "true" else "false"}"
 			},
 	)
 	"{${Str.join_with(fields, ",")}}"
@@ -164,6 +170,42 @@ transform = |started, line| {
 			}
 	}
 }
+
+## `load` of a virtual module of the plugin the request names.
+load : List(Started), Str -> Str
+load = |started, line| {
+	parsed : Try(LoadRequest, _)
+	parsed = Encoding.Json.parse(line)
+	match parsed {
+		Err(_) => failed("The plugin runner cannot read the `load` request.")
+		Ok(req) =>
+			match started.find_first(|s| s.name == req.plugin) {
+				Err(_) => failed("The plugin runner has no started plugin `${req.plugin}`.")
+				Ok(s) => reply(req.name, (s.load)(req.name))
+			}
+	}
+}
+
+## `update` of the plugin the request names: the modules to make again for the changed paths.
+update : List(Started), Str -> Str
+update = |started, line| {
+	parsed : Try(UpdateRequest, _)
+	parsed = Encoding.Json.parse(line)
+	match parsed {
+		Err(_) => failed("The plugin runner cannot read the `update` request.")
+		Ok(req) =>
+			match started.find_first(|s| s.name == req.plugin) {
+				Err(_) => failed("The plugin runner has no started plugin `${req.plugin}`.")
+				Ok(s) => updated((s.update)(req.paths))
+			}
+	}
+}
+
+## The reply line of an `update`.
+updated : List(Str) -> Str
+updated = |modules| Encoding.Json.to_str({ ok: Bool.True, modules })
+
+expect updated(["Routes"]) == "{\"modules\":[\"Routes\"],\"ok\":true}"
 
 ## The reply line of a `transform` (or `load`): the output with its map as text, or the
 ## plugin's messages.
