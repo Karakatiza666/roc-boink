@@ -40,7 +40,7 @@ The steps of a release (bundles, SDKs, tag, GitHub release, checks): [docs/RELEA
 | `hostlib/` | Host code of the block host, and the engine the hosts share (`hostlib/engine/`). See [hostlib/README.md](hostlib/README.md) |
 | `experiments/` | Design prototypes |
 | `licenses/` | Licences of code taken from other projects: [Joy](licenses/joy/README.md) |
-| `scripts/` | `fetch-tools.sh` (toolchain), `roc-build-app.sh`, `e2e-web.sh`, `bench.sh`, `prerender.mjs` (used by the build), `release.sh` (release bundles), `release-apps.sh` (apps on the bundles alone) |
+| `scripts/` | `fetch-tools.sh` (toolchain), `roc-build-app.sh`, `e2e-web.sh`, `bench.sh`, `prerender.mjs` (used by the build), `release.sh` (release bundles), `release-platforms.sh` (the desktop platforms as URL platform bundles), `release-apps.sh` (apps on the bundles alone) |
 | `build.zig` | Builds the hosts, the apps, and runs the tests |
 
 ## Setup
@@ -639,6 +639,18 @@ The full results, the conditions and the steps to record a run: [perf/jfb/README
 The release `runtime.js` has its comments stripped: `roc-boink-runtime.js`, `www/runtime.js` of the release platforms, the release flavor of the deploy examples (`scripts/ssr.sh build release`, `scripts/spa.sh build`), and the `web/runtime.js` sizes in `perf/sizes.tsv` (77,681 B in place of 119,573 B; 19,711 B in place of 33,935 B after Brotli). `scripts/strip-js-comments.mjs` does it with a JavaScript tokenizer, so strings, regular expressions and template literals stay as they are. It removes only comments, and lines that hold nothing but comments. It keeps `/*!`, `@license` and `@preserve` comments and `//# sourceMappingURL=` lines; `runtime.js` has none. It stops with an error where it cannot tell a regular expression from a division, and when its output does not give the same tokens as its input. Its tests compare its comments with those of Babel's parser (`zig build strip-js-test`, part of `test-node`). Development and check builds keep the commented source: `boink dev`, the check platforms (whose `dev.mjs` serves their own `www/runtime.js`), `scripts/ssr.sh build check` and the dev server. `SPEC_WEB_RUNTIME=stripped` runs the web specs and their mutants on the stripped file (`scripts/spec-web.sh`).
 
 A bundle file is `<name>-<hash>.tar.zst`. Roc checks the hash of the content, and takes the rest of the URL as the identity of the package, so the name is the same in every release and holds no version. `roc-boink-html` and the platforms hold the URL of `roc-boink-core`, so a release is for one base URL: `-Drelease-url` moves it, and a new version gives new bundles. The script ends with a check of the release from an empty Roc cache: it serves the bundles on a free port of `127.0.0.1` and runs `roc deps` and `roc check` on apps that name the release URLs. `dist/<version>/` is replaced only when all of this passed. Every header of a release names `roc-boink-core` by its one URL. Before an upload, run `RELEASE_GATE=1 tools/zig/zig build release-apps`: with `RELEASE_GATE=1` a Roc nightly that the basic-webserver release is not built for fails the run, and without it the SSR app is skipped with a warning. Upload its files to the release URL.
+
+`scripts/release-platforms.sh <version>` adds the desktop platforms to `dist/<version>/` as URL platform bundles. It runs after `zig build release` and the host builds (`scripts/release-platforms.sh build`). `roc-boink-blitz-<hash>.tar.zst` is the Blitz platform: one `main.roc` for every app, and the dist host of x64glibc (x86_64 Linux, glibc 2.31 or newer), arm64glibc (AArch64 Linux) and x64mingw (x86_64 Windows). Each host is under `targets/<target>/` with its C runtime files, and its debug info is stripped. The license files are at the root. The bundle's `main.roc` names core by the release URL. Its `targets` lists only these three targets; the repository's `main.roc` also has the two macOS targets. The bundle has a row in `manifest.json` (`"kind": "platform"`: Roc lets a platform expand to 512 MiB, a package to 10 MiB) and in `urls.txt`. `header-blitz.roc` is its app header. A desktop app names it as a web app names `roc-boink-web`:
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-blitz URL>",
+	core: "<roc-boink-core URL>",
+	html: "<roc-boink-html URL>",
+}
+```
+
+`scripts/release-platforms.sh check dist/<version>` checks the release on x86_64 Linux from an empty Roc cache. `fetch DIR` puts every bundle of a release directory into the caller's Roc cache, for a machine of another OS. `serve DIR` serves the directory on `127.0.0.1` and prints the local URL of each bundle.
 
 To use a release in an app, take the header from `header.roc`. The app is one value, `main = App.{ init!, view }`:
 

@@ -65,6 +65,18 @@ git rev-parse HEAD
 
 The version must be VERSION. The commit must equal `HEAD` and must not end in `-dirty`. The script adds `-dirty` when `git status --porcelain` is not empty. If it is there, commit or remove the changes, and make the release again.
 
+### The platform bundles
+
+The Blitz platform is a Roc URL platform bundle, `roc-boink-blitz-HASH.tar.zst`, with the hosts of three targets: x64glibc, arm64glibc and x64mingw. Build the hosts, then add the bundle to the release directory:
+
+```
+scripts/release-platforms.sh build
+scripts/release-platforms.sh VERSION
+scripts/release-platforms.sh check dist/VERSION
+```
+
+`build` runs each host build as its own capped job (`scripts/job.sh heavy`). `scripts/release-platforms.sh steps` prints the same commands, one a line, to run by hand. `VERSION` reads the core URL from `dist/VERSION/manifest.json`. It stages the platform, checks the stage (one core; the license files with `scripts/blitz-licenses.py --bundle --verify`) and bundles it. Then it adds the bundle's row to `manifest.json` (`"kind": "platform"`) and to `urls.txt`, writes `header-blitz.roc`, and makes `SHA256SUMS` again. `check` fetches the release into an empty home and Roc cache from a local server. It builds counter, todos and the template TodoMVC on the URL and runs them headless, with the size-and-symbol test. It also links counter for arm64glibc and x64mingw. Those two run on the GitHub runners (`ubuntu-24.04-arm`, `windows-latest`).
+
 ## 3. The three SDKs
 
 Make all three from the release commit.
