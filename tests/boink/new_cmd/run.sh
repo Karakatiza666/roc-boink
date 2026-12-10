@@ -66,6 +66,10 @@ else
   msg=$(BOINK_RELEASE_BASE=http://127.0.0.1:1/ timeout 90 "$boink" new "$work/dev" 2>&1) && bad "no server made an app"
   grep -qF "cannot download http://127.0.0.1:1/" <<< "$msg" && grep -qF -- "--urls FILE" <<< "$msg" || bad "no server: $msg"
   [ ! -e "$work/dev" ] || bad "no server wrote $work/dev"
+  # A base that only starts like the test server is not one: HTTPS only, so curl refuses http.
+  msg=$(BOINK_RELEASE_BASE=http://127.0.0.1.example.com/ timeout 90 "$boink" new "$work/lookalike" 2>&1) && bad "a look-alike http base made an app"
+  grep -qF "cannot download http://127.0.0.1.example.com/" <<< "$msg" && grep -qF -- "--urls FILE" <<< "$msg" || bad "look-alike base: $msg"
+  [ ! -e "$work/lookalike" ] || bad "a look-alike base wrote $work/lookalike"
   # No curl on PATH: a clear message, no crash.
   mkdir -p "$work/nocurl-path"
   msg=$(timeout 20 env PATH="$work/nocurl-path" BOINK_RELEASE_BASE=http://127.0.0.1:1/ "$boink" new "$work/nocurl" 2>&1); rc=$?

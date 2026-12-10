@@ -94,6 +94,19 @@ fn assetOf(platform: []const u8) []const u8 {
 /// curl's name: `curl.exe` on Windows, so that a PowerShell alias or a curl.bat is never run.
 const curl = if (@import("builtin").os.tag == .windows) "curl.exe" else "curl";
 
+/// A base on the local test server: exactly `http://127.0.0.1:` or `http://127.0.0.1/` at the
+/// start, so `http://127.0.0.1.example.com/` is not one (it gets HTTPS only).
+fn localBase(base: []const u8) bool {
+    return std.mem.startsWith(u8, base, "http://127.0.0.1:") or std.mem.startsWith(u8, base, "http://127.0.0.1/");
+}
+
+test localBase {
+    try std.testing.expect(localBase("http://127.0.0.1:8080/"));
+    try std.testing.expect(localBase("http://127.0.0.1/x/"));
+    try std.testing.expect(!localBase("http://127.0.0.1.example.com/"));
+    try std.testing.expect(!localBase("http://127.0.0.10/"));
+}
+
 /// GET `url` with curl, as an argv (no shell): redirects followed (GitHub answers 302 to its
 /// object store), HTTPS only (also after a redirect; http too only for a base on 127.0.0.1, the
 /// test server), a time limit of `fetch_seconds`, the status after the body. curl is on
@@ -182,7 +195,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         }
         const base = env.get("BOINK_RELEASE_BASE") orelse release_base;
         source = try std.fmt.allocPrint(a, "{s}{s}{s}/{s}", .{ base, if (std.mem.endsWith(u8, base, "/")) "" else "/", build_info.version, assetOf(platform) });
-        break :blk try download(a, io, source, std.mem.startsWith(u8, base, "http://127.0.0.1")) orelse return 1;
+        break :blk try download(a, io, source, localBase(base)) orelse return 1;
     };
     const urls = parseUrls(a, urls_text) catch {
         say(io, "boink new: {s} is not a urls.txt (`name url` lines) or a manifest.json (an error page?): pass --urls FILE\n", .{source});
