@@ -47,6 +47,9 @@ server-repo) edit "$out/src/dev.zig" '    if (stage.platformString(app_src)) |sp
 other-hash) edit "$out/src/stage.zig" "$dep" '    return .{ .dep = .{ .old = try std.mem.replaceOwned(u8, a, spec, hash, "4GbpJeYC2vspa3CbDXkcEQM3rGbzxqJVDKkAH2VYKRAn"), .new = new } };' ;;
 *) echo "mutant: no mutant $name"; exit 2 ;;
 esac
+# boink finds the repository's dev.mjs at <its bin>/../../platforms/web/www/: for server-repo
+# the mutant's tree has it there, as zig-out/bin/boink has, so the mutant runs that file.
+[ "$name" != server-repo ] || ln -s "$PWD/platforms" "$out/platforms"
 timeout 300 tools/zig/zig build --build-file zig/boink/build.zig -Dsrc="$out/src" --prefix "$out/boink" >"$out/zig.log" 2>&1 || { cat "$out/zig.log"; echo "MUTANT $name: boink did not build"; exit 9; }
 BOINK=$out/boink/bin/boink ROC=$PWD/tools/roc/roc timeout 500 scripts/release-stages.sh "$dist" "$out/work" >"$out/stages.log" 2>&1
 rc=$?
