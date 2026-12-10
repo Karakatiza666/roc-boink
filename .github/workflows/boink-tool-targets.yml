@@ -8,7 +8,8 @@
 #               the app bundle (the platform from tests/release/talon_fake_api.py on 127.0.0.1);
 #               the result prints `boink <version>` for --version and runs `boink check` of a
 #               copy of examples/todomvc_tpl, byte-identical to the archived boink; then Talon's
-#               own tln of that runner installs boink through the fake API.
+#               own tln of that runner installs boink through the fake API (on x64win only
+#               with the input talon_windows=true: Talon v0.0.4 passes \\?\ cache paths to roc).
 # A separate workflow, not jobs of blitz-targets.yml: it does not need the web and Blitz
 # release that workflow builds, and it has its own concurrency group.
 name: boink-tool-targets
@@ -23,6 +24,11 @@ on:
         description: 'The Talon release (roc-talon/talon) whose tln installs boink'
         required: false
         default: 'v0.0.4'
+      talon_windows:
+        description: 'Run tln tool install on x64win too (Talon v0.0.4 passes \\?\ cache paths to roc, which then misses targets/)'
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -170,7 +176,8 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
-          ROC=$PWD/tools/roc/roc.exe scripts/boink-tool-smoke.sh dist/tool "$VERSION" \
+          # skip: tln tool install on Windows needs a Talon release after v0.0.4 (v0.0.4 passes \\?\ cache paths, and roc then misses targets/; reported 2026-12-10). Set the input talon_windows=true to test a newer Talon.
+          TALON_WINDOWS=${{ inputs.talon_windows }} ROC=$PWD/tools/roc/roc.exe scripts/boink-tool-smoke.sh dist/tool "$VERSION" \
             "$PWD/dist/archived-boink.exe" .tmp/smoke "$PWD/talon/tln.exe" 2>&1 | tee smoke.log
       - uses: actions/upload-artifact@v7
         if: always()

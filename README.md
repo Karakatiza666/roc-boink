@@ -633,6 +633,18 @@ Conditions: the run of 2026-12-06 at commit 1d1ae377, on one machine (AMD Ryzen 
 
 The full results, the conditions and the steps to record a run: [perf/jfb/README.md](perf/jfb/README.md).
 
+## Install boink with Talon
+
+On Linux (x64, arm64) and macOS (x64, arm64), install boink with Talon:
+
+```sh
+tln tool install Karakatiza666/roc-boink/boink@0.0.2
+```
+
+Always write `/boink` after the repository name. The bare repository name installs the tool as `roc-boink`. Talon takes the boink app bundle of the release, builds it with `roc build --opt` on the platform `roc-boink-tool`, and installs the executable as `boink`.
+
+On Windows, the platform builds with roc, but `tln tool install` needs a Talon release later than 0.0.4. Talon 0.0.4 gives roc cache paths in the `\\?\` form, and roc then does not find the files of the platform. Until that release, use the archive `boink-0.0.2-x86_64-windows.tar.gz`.
+
 ## Release
 
 A user of a release takes two things: the URL of the platform bundle, which an app names in its header and Roc downloads, and the `boink` archive of their system. There is no SDK archive and no platform to copy into a project. The examples are in the repository (`examples/`, for Blitz `examples/blitz` and `examples/widgets`, for DVUI `examples/dvui`); guides: [docs/dvui/README.md](docs/dvui/README.md), [docs/gpu/blitz-design.md](docs/gpu/blitz-design.md).
