@@ -43,6 +43,8 @@
 //! aarch64-macos.15.0, safe, no test entries).
 
 const std = @import("std");
+// build.zig.zon: the single source of the version (`zon.version`; scripts/zon-version.sh for scripts).
+const zon = @import("build.zig.zon");
 const flavor_gen = @import("zig/boink/src/flavor.zig");
 
 /// The Roc lowering of every `roc test` and `roc build` of this file: lambda-set
@@ -552,8 +554,6 @@ pub fn build(b: *std.Build) void {
     // and dev platforms), into dist/<version>/ (scripts/release.sh). release-apps bundles into
     // a directory of its own, so it does not replace a staged release, and tests apps on those
     // bundles (scripts/release-apps.sh).
-    // The default is the .version of build.zig.zon, the one place of the release version.
-    const zon = @import("build.zig.zon");
     const version = b.option([]const u8, "version", "Version for zig build release (default: .version of build.zig.zon)") orelse zon.version;
     const release_url = b.option([]const u8, "release-url", "Base URL of the release bundles (default: the GitHub release of -Dversion)");
     const release_out = b.option([]const u8, "release-out", "Output directory of zig build release (default: dist/<version>; a release there is replaced)");

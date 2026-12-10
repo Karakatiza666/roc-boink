@@ -274,7 +274,7 @@ platform_dir() {
 }
 
 sdk() {
-	local version=${1:-0.0.1} out=${2:-dist/dvui-${1:-0.0.1}}
+	local version=${1:-$(scripts/zon-version.sh)} out=${2:-dist/dvui-${1:-$(scripts/zon-version.sh)}}
 	local name="boink-dvui-sdk-$version"
 	local stage="$root/.tmp/dvui-release/$name"
 	if [ -z "${SKIP_BUILD:-}" ]; then

@@ -15,7 +15,7 @@
 # Each app's expects run first (`roc test`, with TestHost of roc-boink-core), and before them
 # the expects of the released packages.
 #
-# Usage, after scripts/release.sh: scripts/release-apps.sh [dist_dir]   (default dist/0.0.1)
+# Usage, after scripts/release.sh: scripts/release-apps.sh [dist_dir]   (default dist/<version of build.zig.zon>)
 # ROC and BOINK override tools/roc/roc and zig-out/bin/boink. RELEASE_NO_SEED=1 downloads the
 # packages of other projects too, in place of a copy from the user's Roc cache.
 #
@@ -27,7 +27,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 root=$(pwd)
-dist=$(cd "${1:-dist/0.0.1}" && pwd) || exit 2
+dist=$(cd "${1:-dist/$(scripts/zon-version.sh)}" && pwd) || exit 2
 roc=${ROC:-tools/roc/roc}
 roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
 boink=${BOINK:-zig-out/bin/boink}

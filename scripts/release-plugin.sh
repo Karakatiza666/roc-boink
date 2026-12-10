@@ -12,7 +12,7 @@
 # As a script (from any directory; needs platforms/plugin/targets/*/libhost.a, `tools/zig/zig
 # build plugin-host`):
 #   scripts/release-plugin.sh [version] [base_url] [out_dir]   (an empty argument: the default)
-# with the defaults of scripts/release.sh (0.0.1, the GitHub release URL, dist/<version>). The
+# with the defaults of scripts/release.sh (the version of build.zig.zon, the GitHub release URL, dist/<version>). The
 # two bundles go into out_dir, and their rows into its urls.txt and manifest.json (made when
 # they are not there; old rows of the two names are replaced). A SHA256SUMS there is made again.
 #
@@ -88,7 +88,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   shopt -s inherit_errexit
   cd "$(dirname "$0")/.."
   root=$(pwd)
-  version=${1:-0.0.1}
+  version=${1:-$(scripts/zon-version.sh)}
   base=${2:-https://github.com/Karakatiza666/roc-boink/releases/download/$version}
   base=${base%/}
   out=${3:-dist/$version}

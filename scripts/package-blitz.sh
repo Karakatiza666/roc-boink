@@ -344,7 +344,7 @@ check_headers() {
 }
 
 sdk() {
-	local version=${1:-0.0.1} out=${2:-dist/blitz-${1:-0.0.1}}
+	local version=${1:-$(scripts/zon-version.sh)} out=${2:-dist/blitz-${1:-$(scripts/zon-version.sh)}}
 	local name="roc-boink-blitz-$version-x86_64-linux"
 	local stage="$REL/$name"
 	local release=${RELEASE_DIR:-dist/$version} urls core_url html_url ui_url

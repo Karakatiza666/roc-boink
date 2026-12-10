@@ -21,7 +21,7 @@
 # platforms/web/www/runtime.js as it is, for `boink dev`.
 #
 # Usage: scripts/release.sh [version] [base_url] [out_dir]   (an empty argument: the default)
-#   version   MAJOR.MINOR.PATCH, default 0.0.1
+#   version   MAJOR.MINOR.PATCH, default .version of build.zig.zon (scripts/zon-version.sh)
 #   base_url  where the bundles will be downloaded from, default
 #             https://github.com/Karakatiza666/roc-boink/releases/download/<version>
 #   out_dir   default dist/<version>; replaced as a whole, only after every check passed
@@ -49,7 +49,7 @@ set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
 root=$(pwd)
-version=${1:-0.0.1}
+version=${1:-$(scripts/zon-version.sh)}
 base=${2:-https://github.com/Karakatiza666/roc-boink/releases/download/$version}
 base=${base%/}
 out=${3:-dist/$version}

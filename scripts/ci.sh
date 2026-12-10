@@ -157,7 +157,7 @@
 #                      the build machine's path in a binary)
 #   release-dvui       the DVUI bundles of REL3 R2: the two host builds (zig build dvui-release and
 #                      dvui-release -Ddvui), zig build release into .tmp/ci/release-dvui/dist,
-#                      scripts/release-dvui.sh 0.0.2 on it, then its check (a fresh home: window
+#                      scripts/release-dvui.sh on it, then its check (a fresh home: window
 #                      and headless apps on the bundles' URLs, boink build --headless), and the
 #                      mutants of tests/release/dvui_mutants/run.sh (none, then each mutant, in
 #                      a capped job of its own: no host, no license files, a crate of
@@ -938,8 +938,8 @@ if wanted release-dvui; then
 	mkdir -p "$d"
 	echo "[ci] release-dvui: host builds, release, release-dvui.sh, check, mutants" > "$OUT/release-dvui.log"
 	code=0
-	for j in "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui" "${Z[*]} release -Dversion=0.0.2 -Drelease-out=$d/dist" \
-		"env ROC=$ROC scripts/release-dvui.sh 0.0.2 $d/dist" "env ROC=$ROC BOINK=$ROOT/zig-out/bin/boink scripts/release-dvui.sh check $d/dist"; do
+	for j in "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui" "${Z[*]} release -Dversion=$("$ROOT"/scripts/zon-version.sh) -Drelease-out=$d/dist" \
+		"env ROC=$ROC scripts/release-dvui.sh $("$ROOT"/scripts/zon-version.sh) $d/dist" "env ROC=$ROC BOINK=$ROOT/zig-out/bin/boink scripts/release-dvui.sh check $d/dist"; do
 		echo "[ci] job: $j" >> "$OUT/release-dvui.log"
 		j0=$(now)
 		scope "$TIMEOUT" $j >> "$OUT/release-dvui.log" 2>&1 || code=$?
