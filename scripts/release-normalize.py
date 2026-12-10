@@ -19,6 +19,7 @@ Needs binutils (strip) and rustup's llvm-tools (llvm-ar, llvm-strip: `rustup com
 llvm-tools`). A member of a format none of them reads fails the run.
 """
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -111,6 +112,93 @@ def strip_object(path, k):
         os.remove(out)
 
 
+ANON = re.compile(r"__anon_(\d+)")
+
+
+def coff_rename(path, new):
+    """Rename the sections and symbols of the COFF object PATH (regular or big-object) by NEW, and
+    write its string table again (llvm-objcopy has no --rename-section for COFF). The string table
+    must end the file, as it does in what LLVM writes."""
+    d = bytearray(open(path, "rb").read())
+    if d[:4] == b"\0\0\xff\xff":
+        nsec, symptr, nsym = struct.unpack_from("<III", d, 44)
+        sechdr, symsize = 56, 20
+    else:
+        nsec, symptr, nsym, opt = struct.unpack_from("<H", d, 2)[0], *struct.unpack_from("<II", d, 8), struct.unpack_from("<H", d, 16)[0]
+        sechdr, symsize = 20 + opt, 18
+    strtab = symptr + nsym * symsize
+    old = bytes(d[strtab:strtab + struct.unpack_from("<I", d, strtab)[0]])
+    if strtab + len(old) != len(d):
+        raise SystemExit("release-normalize: %s: the COFF string table does not end the file" % path)
+    get = lambda off: old[off:old.index(b"\0", off)].decode()
+    table, offs = bytearray(), {}
+
+    def put(name):
+        b = name.encode()
+        if b not in offs:
+            offs[b] = 4 + len(table)
+            table.extend(b + b"\0")
+        return offs[b]
+    refs = []  # (where, kind, name): "sec" a section header's name, "sym" a symbol's.
+    for i in range(nsec):
+        at = sechdr + 40 * i
+        raw = bytes(d[at:at + 8]).rstrip(b"\0")
+        if raw.startswith(b"/"):
+            if not raw[1:].isdigit():
+                raise SystemExit("release-normalize: %s: a section name %r this script does not read" % (path, raw))
+            refs.append((at, "sec", get(int(raw[1:]))))
+        else:
+            refs.append((at, "sec", raw.decode()))
+    i = 0
+    while i < nsym:
+        at = symptr + i * symsize
+        if d[at:at + 4] == b"\0\0\0\0":
+            refs.append((at, "sym", get(struct.unpack_from("<I", d, at + 4)[0])))
+        else:
+            refs.append((at, "sym", bytes(d[at:at + 8]).rstrip(b"\0").decode()))
+        i += 1 + d[at + symsize - 1]  # its aux records
+    for at, k, name in refs:
+        name = new(name)
+        b = name.encode()
+        if len(b) <= 8:
+            d[at:at + 8] = b.ljust(8, b"\0")
+        elif k == "sec":
+            d[at:at + 8] = ("/%d" % put(name)).encode().ljust(8, b"\0")
+        else:
+            d[at:at + 8] = b"\0\0\0\0" + struct.pack("<I", put(name))
+    del d[strtab:]
+    d += struct.pack("<I", 4 + len(table)) + table
+    open(path, "wb").write(d)
+
+
+def renumber_anon(path):
+    """Make Zig's compiler_rt object deterministic in place. Its anonymous constants are named
+    __anon_<N> (local symbols, and on ELF and COFF the sections .rodata..L__anon_<N> or
+    .rdata$__anon_<N>), and N differs from one cold build to the next; the code is the same. The
+    local symbols that no relocation uses go (--discard-all), and every other __anon_<N> is renamed
+    __anon_<I>, I its index in order of appearance (the sections, then the symbol table)."""
+    run = lambda *a: subprocess.run(list(a), check=True, stdout=subprocess.PIPE, text=True).stdout
+    run(tool("llvm-objcopy"), "--discard-all", path)
+    ids = {}
+    new = lambda n: ANON.sub(lambda m: "__anon_%d" % ids.setdefault(m.group(1), len(ids)), n)
+    if kind(open(path, "rb").read(64)) == "coff":
+        coff_rename(path, new)
+        return
+    args = []
+    for line in run(tool("llvm-objdump"), "-h", path).splitlines():
+        m = re.match(r"\s*\d+\s+(\S+)\s", line)
+        if m and ANON.search(m.group(1)):
+            args += ["--rename-section", "%s=%s" % (m.group(1), new(m.group(1)))]
+    seen = set()
+    for line in run(tool("llvm-nm"), "-p", "--no-sort", path).splitlines():
+        f = line.split()
+        if f and ANON.search(f[-1]) and f[-1] not in seen:
+            seen.add(f[-1])
+            args += ["--redefine-sym", "%s=%s" % (f[-1], new(f[-1]))]
+    if args:
+        run(tool("llvm-objcopy"), *args, path)
+
+
 def normalize_archive(lib):
     data = open(lib, "rb").read()
     members = ar_members(data)
@@ -126,6 +214,8 @@ def normalize_archive(lib):
             p = os.path.join(d, name)
             open(p, "wb").write(body)
             strip_object(p, k)
+            if name.startswith("compiler_rt") and k != "import":
+                renumber_anon(p)
             files.append(p)
         fmt = "darwin" if "macho" in kinds else "coff" if any(k in ("coff", "import") for k in kinds) else "gnu"
         rsp = os.path.join(work, "members.rsp")
