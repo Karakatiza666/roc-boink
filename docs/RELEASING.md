@@ -10,7 +10,7 @@ The files of a release keep their names. The URLs in `manifest.json` are `base_u
 
 Every file goes into `dist/VERSION/`, and from there to the release page. A release page has no directories.
 
-**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are eleven: six packages and five platforms.
+**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are thirteen: six packages, six platforms and one app.
 
 | Bundle | Kind in `manifest.json` | Made by | Row in `urls.txt` |
 |---|---|---|---|
@@ -24,7 +24,11 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `roc-boink-plugin` | platform | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-dvui` | package | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-dvui-platform` | platform | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
+| `roc-boink-tool` | platform | `scripts/release-boink-tool.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
+| `boink` (`boink-HASH.tar.zst`, the app that Talon builds) | app | `scripts/release-boink-tool.sh`, called by `scripts/release-platforms.sh VERSION` | no: no app header names it |
 | `roc-boink-macos` | platform | `scripts/release-macos.sh bundle VERSION` on the Mac | no: it is in `manifest-macos.json` |
+
+`fetch_all` fetches only the kinds platform and package. It skips the kind app.
 
 **Tools.** Four `boink` archives, one for each target, made by `scripts/release-tools.sh`, which `scripts/release-platforms.sh VERSION` calls. Each has a row in `manifest.json` (`"kind": "tool"`) and a line in `SHA256SUMS`, and none in `urls.txt`, because Roc does not download a tool.
 
@@ -127,9 +131,9 @@ scripts/release-platforms.sh VERSION
 scripts/release-platforms.sh check dist/VERSION
 ```
 
-`build` runs each host build as its own capped job (`scripts/job.sh heavy`) for the parts `blitz`, `plugin`, `tools`, `dvui` and `vscode`. Name some of them to build only those: `scripts/release-platforms.sh build plugin tools`. `scripts/release-platforms.sh steps` prints the same commands, one a line, to run by hand.
+`build` runs each host build as its own capped job (`scripts/job.sh heavy`) for the parts `blitz`, `plugin`, `tools`, `dvui`, `vscode` and `boink-tool`. Name some of them to build only those: `scripts/release-platforms.sh build plugin tools`. `scripts/release-platforms.sh steps` prints the same commands, one a line, to run by hand.
 
-`VERSION` reads the core URL from `dist/VERSION/manifest.json`. It stages the Blitz platform, checks the stage (one core; the license files with `scripts/blitz-licenses.py --bundle --verify`) and bundles it. Then it adds the bundle's row to `manifest.json` (`"kind": "platform"`) and to `urls.txt`, and writes `header-blitz.roc`. It does the same for the plugin platform and its API package and for the DVUI platform and its package, and it makes the four `boink` archives and the VS Code extension and adds their rows to `manifest.json`. At its end it makes `SHA256SUMS` again. A second run replaces the rows. The parts are in section 3.
+`VERSION` reads the core URL from `dist/VERSION/manifest.json`. It stages the Blitz platform, checks the stage (one core; the license files with `scripts/blitz-licenses.py --bundle --verify`) and bundles it. Then it adds the bundle's row to `manifest.json` (`"kind": "platform"`) and to `urls.txt`, and writes `header-blitz.roc`. It does the same for the plugin platform and its API package and for the DVUI platform and its package, and it makes the four `boink` archives the VS Code extension and the Talon tool bundles, and adds their rows to `manifest.json`. At its end it makes `SHA256SUMS` again. A second run replaces the rows. The parts are in section 3.
 
 `check` fetches the release into an empty home and Roc cache from a local server, then runs the checks of each part (section 3). Do not upload the release if `check` fails. The Blitz targets arm64glibc and x64mingw run on the GitHub runners (`ubuntu-24.04-arm`, `windows-latest`); `check` only links counter for them.
 
@@ -173,6 +177,24 @@ The extension (`editors/vscode`) ships as `boink-vscode-VERSION.vsix`. Its versi
 `npm ci` in `editors/vscode` is the build step (`scripts/release-platforms.sh build vscode`). It needs network access to the npm registry, so the release machine must be online for `build`; `editors/vscode/package-lock.json` pins the dependencies. `scripts/release-platforms.sh VERSION` then runs `release_vscode` right after the tools. It runs `vsce package --no-dependencies` (esbuild bundles `dist/extension.js`), rewrites the zip deterministically (fixed entry order, times and modes), makes it twice and compares the two with `cmp`. It writes one `manifest.json` row (name `boink-vscode`, kind `editor`, file, URL, sha256, size) and a `SHA256SUMS` line, and no `urls.txt` row.
 
 `scripts/release-platforms.sh check dist/VERSION` runs the check after the one of the archives. It checks that there is exactly one `boink-vscode` row, that its sha256, size and URL match the file, that the extension's `package.json` has the manifest's version and both grammars, that the file holds `dist/extension.js`, both syntaxes, `language-configuration.json` and `LICENSE.txt`, and that nothing from `src/`, `test/`, `scripts/` or `node_modules/` is in it. To run it alone: `scripts/release-vscode.sh VERSION OUT_DIR [BASE_URL]` and `scripts/release-vscode.sh check OUT_DIR`.
+
+### Install with Talon
+
+Users install boink with `tln tool install Karakatiza666/roc-boink/boink@VERSION`. Talon takes the one `boink-HASH.tar.zst` asset of the release, runs `roc build --opt` on its `main.roc` and installs the executable as `boink`.
+
+| Part | Contents | Made by |
+|---|---|---|
+| Platform `roc-boink-tool` | `main.roc`; `targets/TARGET/libhost.a` for x64musl, arm64musl, x64mac, arm64mac and x64win (boink with Zig's start code); `kernel32.lib` and `ntdll.lib` for x64win; `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses/boink/` | `scripts/release-platforms.sh build boink-tool` (the step `zig build boink-tool-host`), then `scripts/release-platforms.sh VERSION` |
+| App `boink` | `main.roc` with `app`, the `roc:` pin and the platform's release URL; `LICENSE` | `scripts/release-platforms.sh VERSION` |
+
+`scripts/release-platforms.sh check dist/VERSION` (or `scripts/release-boink-tool.sh check dist/VERSION VERSION` alone) checks the two bundles. It needs `tln`:
+
+1. `dist/VERSION` has one platform bundle and one app bundle.
+2. The platform bundle has a host for each target of its `main.roc`, and its license files.
+3. The app `main.roc` starts with `app`, has a `roc:` pin and names the platform bundle.
+4. `tln tool install` through the fake GitHub API (`tests/release/talon_fake_api.py`, 127.0.0.1 only) installs boink. Then `boink --version` must print `boink VERSION`.
+
+The `.version` in `build.zig.zon` must be VERSION, because `boink --version` prints it. The ci step `release-boink-tool` runs the check and its mutants: wrong prefix, two app bundles, no `roc:` pin, a missing target and a missing license text.
 
 ### macOS
 
@@ -239,6 +261,14 @@ python3 -I scripts/release-notes.py VERSION
 
 The whole section of `CHANGELOG.md` is not the body of the release: GitHub refuses a release body over 125,000 characters, and a section of a first release is longer. The script fails with a message when the notes are over the cap. To check a notes file that you wrote by hand, run `python3 -I scripts/release-notes.py --check FILE`. The test is `tests/release/release_notes_test.py` (ci step `release`).
 
+Before the draft, check the Talon install on a machine with `tln` (Linux x64, Linux arm64 or macOS on Apple silicon):
+
+```
+scripts/release-boink-tool.sh check dist/VERSION VERSION
+```
+
+It serves `dist/VERSION` through `tests/release/talon_fake_api.py` on 127.0.0.1, installs boink with Talon, and requires `boink --version` to print `boink VERSION`. Talon needs a public, non-draft release, so the real install runs only in step 6.
+
 Read the notes, then create the release as a draft. A draft is not public, and a release is made public only when the owner of the release says so.
 
 ```
@@ -247,7 +277,7 @@ gh release create VERSION -R Karakatiza666/roc-boink --draft \
   dist/VERSION/*
 ```
 
-`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles, the four `boink` archives, `boink-vscode-VERSION.vsix`, `roc-boink-runtime.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, and the macOS platform bundle and `manifest-macos.json` from section 3. The list is in "What a release holds". Do not rename a file.
+`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles, the four `boink` archives, `boink-vscode-VERSION.vsix`, the Talon tool bundles (`roc-boink-tool-HASH.tar.zst` and `boink-HASH.tar.zst`), `roc-boink-runtime.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, and the macOS platform bundle and `manifest-macos.json` from section 3. The list is in "What a release holds". Do not rename a file.
 
 Check that the draft holds every file, and nothing else:
 
@@ -283,7 +313,7 @@ done | while IFS=$'\t' read -r url sha bytes; do
 done
 ```
 
-The loop covers the bundles, the runtime, the four `boink` archives and the extension. The manifests, `urls.txt`, `SHA256SUMS`, the headers and the license files are in no manifest. Check them against the local files:
+The loop covers the bundles (the app `boink` too), the runtime, the four `boink` archives and the extension. The manifests, `urls.txt`, `SHA256SUMS`, the headers and the license files are in no manifest. Check them against the local files:
 
 ```
 for f in dist/VERSION/manifest*.json dist/VERSION/urls.txt dist/VERSION/SHA256SUMS dist/VERSION/header*.roc dist/VERSION/LICENSE dist/VERSION/THIRD_PARTY_NOTICES.md dist/VERSION/licenses-*; do
@@ -298,6 +328,15 @@ For the VS Code extension, on a machine with VS Code and no `boink` on `PATH` (o
 3. The notification "downloading boink VERSION" appears, and **Boink: Show boink Binary Info** shows `boink VERSION`, `from: managed (downloaded)` and a path under `globalStorage/.../boink/VERSION/bin/boink`. It is the archive of the same release, not the latest.
 4. The status bar shows the server as running. A syntax error in a hole gives a diagnostic as you type, and highlighting works.
 5. On Apple silicon the managed binary runs, which means its signature is intact.
+
+For Talon, publish first: Talon uses no draft and no prerelease. Then, on a clean machine with Talon (Linux x64, Linux arm64 or macOS on Apple silicon):
+
+```
+tln tool install Karakatiza666/roc-boink/boink@VERSION --yes
+boink --version
+```
+
+The output must be `boink VERSION`. Do this check on those systems only. On Windows, `tln tool install` needs a Talon release later than 0.0.4 (Talon 0.0.4 gives roc `\\?\` cache paths, and roc then does not find the files of the platform). Until then, Windows users take the `boink-VERSION-x86_64-windows.tar.gz` archive.
 
 For macOS, the job `release-bundle` already built an app from the platform bundle with no SDK (`scripts/release-macos.sh check`, section 3). With the release live, the same app header with the real URLs (`core`, `macos` and `pf: platform` from `manifest-macos.json`) builds on any Apple silicon Mac with macOS 15 or later and no Xcode or Command Line Tools.
 
