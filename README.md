@@ -651,7 +651,9 @@ app [Model, main] {
 }
 ```
 
-`scripts/release-platforms.sh check dist/<version>` checks the release on x86_64 Linux from an empty Roc cache. `fetch DIR` puts every bundle of a release directory into the caller's Roc cache, for a machine of another OS. `serve DIR` serves the directory on `127.0.0.1` and prints the local URL of each bundle.
+The same run adds the plugin platform and its API package (`scripts/release-plugin.sh`) and the `boink` command for x86_64 Linux, AArch64 Linux, x86_64 Windows and Apple silicon macOS (`scripts/release-tools.sh`). Each `boink-<version>-<target>.tar.gz` has `bin/boink` (`bin/boink.exe` on Windows) and its license files, and has a row in `manifest.json` (`"kind": "tool"`) and in `SHA256SUMS`, but not in `urls.txt`, because Roc does not download it.
+
+`scripts/release-platforms.sh check dist/<version>` checks the release on x86_64 Linux from an empty Roc cache, with the plugin platform and the boink archives. `fetch DIR` puts every bundle of a release directory into the caller's Roc cache, for a machine of another OS. `serve DIR` serves the directory on `127.0.0.1` and prints the local URL of each bundle.
 
 To use a release in an app, take the header from `header.roc`. The app is one value, `main = App.{ init!, view }`:
 

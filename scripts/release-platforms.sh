@@ -9,8 +9,14 @@
 #                     arm64glibc (AArch64 Linux) and x64mingw (x86_64 Windows, MinGW/UCRT).
 #                     The one host links dev mode only into an app whose `main` has `dev`.
 #
+# The same run adds the plugin platform and its API package (scripts/release-plugin.sh:
+# roc-boink-plugin, roc-boink-plugin-api) and the boink archives (scripts/release-tools.sh:
+# boink-VERSION-TARGET.tar.gz for x86_64-linux, aarch64-linux, x86_64-windows and
+# aarch64-macos, kind "tool" in manifest.json, not in urls.txt).
+#
 #   scripts/release-platforms.sh steps [PLATFORM...]
-#       the builds of the platforms' hosts, one command a line, in order. Each is one capped
+#       the builds of the platforms' hosts, one command a line, in order (PLATFORM: blitz,
+#       plugin or tools; default all: the plugin host, then boink for each tools target). Each is one capped
 #       job (scripts/job.sh heavy: a cold cross build peaked at 6.5 GiB); run them one by one.
 #   scripts/release-platforms.sh build [PLATFORM...]
 #       run each line of `steps` as its own job: scripts/job.sh heavy --peak (not inside a job
@@ -39,7 +45,9 @@
 #       and its copy without `keep` on the URL, boink's build of todomvc_tpl; counter's M0
 #       script, todos' harness script and todomvc_tpl's sets script headless; the
 #       size-and-symbol test of scripts/package-blitz.sh dev-free; counter linked for arm64glibc
-#       and x64mingw). Prints the sizes.
+#       and x64mingw). Then check_platform of roc-boink-plugin: `roc build` of a plugin_tpl
+#       copy's Build.roc on the plugin URLs (plugin_tpl_copy, release-lib.sh). Then the boink
+#       archives (tools_check, scripts/release-tools.sh). Prints the sizes.
 #   scripts/release-platforms.sh fetch RELEASE_DIR
 #       into the Roc cache of the caller's HOME (XDG_CACHE_HOME): every bundle of RELEASE_DIR,
 #       from a local server, by its kind. Then an app that names the release URLs builds with
@@ -67,8 +75,16 @@ roc=${ROC:-$ROOT/tools/roc/roc}
 case $roc in /*) ;; *) roc=$ROOT/$roc ;; esac
 # shellcheck source=scripts/release-lib.sh
 . scripts/release-lib.sh
+# shellcheck source=scripts/release-plugin.sh
+. scripts/release-plugin.sh
+# shellcheck source=scripts/release-tools.sh
+. scripts/release-tools.sh
 WORK=$ROOT/.tmp/release-platforms
 PLATFORMS="blitz"
+# The parts with build steps but no platform function set: the plugin host and boink.
+EXTRAS="plugin tools"
+plugin_steps() { echo "tools/zig/zig build plugin-host"; }
+tools_steps() { local t; for t in $TOOLS_TARGETS; do echo "scripts/release-tools.sh build-one $t"; done; }
 
 die() { echo "release-platforms: $*" >&2; exit 1; }
 
@@ -375,8 +391,12 @@ release() { # VERSION [RELEASE_DIR]
 		one_core_header "$rel/header-$p.roc" "$core_url"
 		echo "[release-platforms] $file: $(stat -c %s "$rel/$file") B, $(du -sb --apparent-size "$st" | cut -f1) B expanded" >&2
 	done
+	# The plugin platform and its API package (release-plugin.sh), then the boink archives
+	# (release-tools.sh: manifest.json rows only).
+	release_plugin "$version" "$base"
+	release_tools "$version" "$rel" "$base"
 	sums "$rel"
-	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') in manifest.json, urls.txt and SHA256SUMS" >&2
+	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api in manifest.json, urls.txt and SHA256SUMS; the boink archives in manifest.json and SHA256SUMS" >&2
 }
 TAB=$'\t'
 one_core_header() { # HEADER CORE_URL
@@ -411,19 +431,32 @@ check() { # [RELEASE_DIR]
 		echo "[release-platforms] $p: check_platform built $app (header-$p.roc) on the URL from a fresh Roc cache; $f, $(stat -c %s "$rel/$f") B download, $(du -sb --apparent-size "$home/.cache/roc/packages/$h" | cut -f1) B expanded in the Roc cache"
 		"${p}_check" "$w/$p" "$home" "$url" "$core_url" "$html_url" || fails=$((fails + 1))
 	done
+	# The plugin platform: a plugin_tpl copy whose Build.roc names the plugin URLs.
+	local pf_url api_url
+	pf_url=$(url_of roc-boink-plugin "$rel") || die "$rel/urls.txt has no roc-boink-plugin"
+	api_url=$(url_of roc-boink-plugin-api "$rel") || die "$rel/urls.txt has no roc-boink-plugin-api"
+	mkdir -p "$w/plugin"
+	plugin_tpl_copy "$w/plugin/app" "$pf_url" "$api_url" || die "plugin_tpl_copy"
+	if check_platform "$w/plugin-home" "$w/serve" "$rel" roc-boink-plugin "$w/plugin/app/Build.roc" && [ -x "$w/plugin/app/Build" ]; then
+		echo "[release-platforms] plugin: check_platform built the plugin runner of a plugin_tpl copy on the URLs from a fresh Roc cache"
+	else
+		echo "[release-platforms] FAIL: plugin: check_platform of roc-boink-plugin"
+		fails=$((fails + 1))
+	fi
+	tools_check "$rel" || fails=$((fails + 1))
 	[ $fails -eq 0 ] || die "$fails platform check(s) failed"
-	echo "[release-platforms] check: all passed ($PLATFORMS)"
+	echo "[release-platforms] check: all passed ($PLATFORMS plugin tools)"
 }
 
 cmd=${1:-}
 case $cmd in
 steps)
 	shift
-	for p in ${@:-$PLATFORMS}; do "${p}_steps"; done
+	for p in ${@:-$PLATFORMS $EXTRAS}; do "${p}_steps"; done
 	;;
 build)
 	shift
-	for p in ${@:-$PLATFORMS}; do
+	for p in ${@:-$PLATFORMS $EXTRAS}; do
 		while IFS= read -r line; do
 			echo "[release-platforms] build: $line" >&2
 			# shellcheck disable=SC2086
