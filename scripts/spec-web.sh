@@ -467,6 +467,11 @@ pick() {
 # that runs it.
 builds=${BUILDS:-3}
 [[ $builds =~ ^[1-9][0-9]*$ ]] || { echo "spec-web: BUILDS takes a number of builds, got '$builds'" >&2; exit 2; }
+# Each mutant's run (its runner, its browser) has a memory cap of its own (scripts/mutant-cap.sh),
+# so a mutant that loops and grows memory is ended by it, not by the cap of the ci job's slot,
+# and counts as killed. A mutant run peaks at 197 to 287 MiB (MUT1, 2026-12-10); the runaway
+# one (the end of the input does not end a comment) reached 12.9 GiB in a heavy slot.
+mutant_mem=${MUTANT_MEM:-1.5G}
 prep=0
 builders=()
 mutant() {
@@ -504,14 +509,19 @@ mutant() {
 # run_mutant WHAT SPEC KEY: the runner built for KEY runs SPEC (a time limit; a step waits at
 # most 5 s for an element) and must fail its golden.
 run_mutant() {
-	local what=$1 spec=$2 key=$3 name out=$work/out/mutant-$3
+	local what=$1 spec=$2 key=$3 name rc out=$work/out/mutant-$3
 	need_app "$spec" || exit 1
 	[ -x "$out.bin" ] || { cat "$out.build" >&2; echo "spec-web: the mutant runner ($what) did not build" >&2; exit 1; }
 	# A served spec gets the base URL as an argument (as above).
 	local args=("$spec")
 	grep -q '(page ' "$spec" && args=(--base "$JOY_E2E_URL" "$spec")
-	timeout 300 "$out.bin" "${args[@]}" >"$out" 2>"$out.err"
-	[ $? -le 1 ] || { cat "$out.err" >&2; echo "spec-web: the mutant runner ($what) did not run" >&2; exit 1; }
+	scripts/mutant-cap.sh "$mutant_mem" -- timeout 300 "$out.bin" "${args[@]}" >"$out" 2>"$out.err"
+	rc=$?
+	if [ $rc = 99 ]; then
+		echo "spec-web: mutant ($what) killed by its memory cap ($mutant_mem)"
+		return
+	fi
+	[ $rc -le 1 ] || { cat "$out.err" >&2; echo "spec-web: the mutant runner ($what) did not run (exit $rc)" >&2; exit 1; }
 	name=$(basename "$spec" .scm)
 	part "$(head_of "$spec")" "$work/out/mutant-$key" >"$work/out/$name.mutant-$key"
 	# Equal verdict lines: the counts against the record (scripts/react.sh check, BOINK_SPECS
@@ -752,10 +762,14 @@ EOF
 		fi
 		serve_on "$m" $((${JOY_E2E_URL##*:} + 1)) "$work/out/served-$name.log" || { echo "spec-web: the mutant server ($what) did not start" >&2; exit 1; }
 		port2=$srv_port
-		JOY_E2E_URL="http://127.0.0.1:$port2" timeout 120 "$runner" "$spec" >"$work/out/$name.served" 2>"$work/out/$name.served.err"
+		JOY_E2E_URL="http://127.0.0.1:$port2" scripts/mutant-cap.sh "$mutant_mem" -- timeout 120 "$runner" "$spec" >"$work/out/$name.served" 2>"$work/out/$name.served.err"
 		rc=$?
 		kill $srv 2>/dev/null
 		wait $srv 2>/dev/null
+		if [ $rc = 99 ]; then
+			echo "spec-web: mutant ($what) killed by its memory cap ($mutant_mem)"
+			return
+		fi
 		[ $rc -le 1 ] || { cat "$work/out/$name.served.err" >&2; echo "spec-web: the runner on the mutant server ($what) did not run (exit $rc)" >&2; exit 1; }
 		if scripts/spec-verdict.sh web "$spec" "$work/out/$name.served" 2>/dev/null; then
 			echo "spec-web: the mutant ($what) was not killed" >&2
