@@ -50,6 +50,13 @@ jobs:
         run: scripts/fetch-tools.sh
       - name: The boink tool hosts (every target of platforms/boink-tool/main.roc)
         run: set -o pipefail; tools/zig/zig build boink-tool-host 2>&1 | tee host.log
+      # release-boink-tool.sh: scripts/release-normalize.py strips and repacks the staged hosts with
+      # llvm-strip, llvm-ar and llvm-objcopy (rustup's llvm-tools).
+      - name: llvm-tools of the normalizer
+        run: |
+          set -euo pipefail
+          rustup component add llvm-tools
+          ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-strip "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-objcopy
       - name: The bundles
         run: |
           set -euo pipefail

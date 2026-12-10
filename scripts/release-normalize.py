@@ -36,7 +36,7 @@ def llvm_bin():
         b = os.path.join(base, d, "bin")
         if os.path.exists(os.path.join(b, "llvm-strip")):
             return b
-    sys.exit("release-normalize: no llvm-strip in %s (rustup component add llvm-tools)" % base)
+    sys.exit("release-normalize: no llvm-strip in %s: scripts/release-normalize.py (run by package-blitz.sh, package-dvui.sh, release-boink-tool.sh, release-plugin.sh and release-platforms.sh) needs rustup's llvm-tools (rustup component add llvm-tools)" % base)
 
 
 LLVM = None
