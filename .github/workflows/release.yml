@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: The tag is the package.json version
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "tag ${GITHUB_REF_NAME} is not v${version} (package.json)" >&2
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: bash scripts/test-grammar.sh
+      - run: npm run package
+      - name: GitHub release with the VSIX
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          notes=$(awk -v v="## ${version}" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md)
+          gh release create "${GITHUB_REF_NAME}" "boink-${version}.vsix" \
+            --title "Boink for VS Code ${version}" --notes "${notes:-Boink for VS Code ${version}}"
