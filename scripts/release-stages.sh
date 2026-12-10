@@ -7,17 +7,39 @@
 #            check/main.roc of roc's package cache (zig/boink/src/stage.zig)
 #   dev      `boink build --dev-keep --opt=dev`, the build of `boink dev`: dev/ for a template
 #            app, check/ for another
-# Each wasm must be byte-identical to the build of the same app on the platform's path in this
-# tree: release and check by scripts/roc-build-app.sh (`release`, no word), dev by the same
-# boink line. The app names the web bundle by the local server's URL, so boink's own download
-# runs; core, html and ui are fetched first by their release URLs (scripts/release-lib.sh).
-# The apps: tests/release/apps/spa (hand-written, with the components) and examples/todomvc_tpl
+# What must hold (each a FAIL row otherwise):
+#   release  the production wasm, against the build of the same app on the platform's path in
+#            this tree (scripts/roc-build-app.sh `release`): the same size, the same sections
+#            (ids and sizes), and byte-equal data, import, export, memory, global and custom
+#            sections; and the size of perf/sizes.tsv's record of the app, where it has one.
+#            Byte identity is reported, not required: roc orders the functions of a URL
+#            package by the URL's text (spa's release build is fbddf2f5... with the 0.0.1
+#            release URL and with http://127.0.0.1:45073/, e155d6be... with
+#            http://127.0.0.1:1234/ and on the path), so only the function order may differ
+#   check    the staged build equals the reference, the same boink line with the replacement
+#            given explicitly (`--replace-dep <URL> <roc cache>/<hash>/check/main.roc`, which
+#            turns boink's own pick off); it is not the release build; it exports `debug_on`,
+#            which only the check and dev platforms export (the release flavor drops it)
+#   dev      the same against `dev/main.roc` (a template app) or `check/main.roc` (another);
+#            not the release build; a template app's dev build exports `dev_specs` (the dev
+#            platform only), another app's `debug_on`
+# The check and dev builds are also compared with the path builds (roc-build-app.sh with no
+# word, and boink's dev line on the path app), but only reported: roc orders the functions of
+# a path package by its path text, so the same app gives one of two wasm files depending on
+# the depth of its directory (spa's check build: fb543325... at depths 1, 2, 4 and 5 below
+# .tmp/f6, 62e4d6e4... at depth 3, same size), while a URL package is ordered by its URL text
+# and gives one file wherever the home is.
+# The apps name every bundle by its release URL, as a user's apps do; the bundles are fetched
+# into the new cache by hash from a local server (scripts/release-lib.sh). Then boink's own
+# download: spa naming the web bundle by the local server's URL, in a second new home without
+# it: `boink build --check` must download it (`roc deps`) and build on check/. The apps:
+# tests/release/apps/spa (hand-written, with the components) and examples/todomvc_tpl
 # (templates).
 #
 # Usage: scripts/release-stages.sh DIST WORK   (ROC and BOINK override tools/roc/roc and
 # zig-out/bin/boink; WORK is replaced and must be in this tree, for the relative paths of the
-# path builds). WORK/stages.tsv: one row per build, `app stage url-sha256 path-sha256 bytes
-# verdict`.
+# path builds). WORK/stages.tsv: one row per check, `app stage check sha256 against-sha256
+# bytes verdict`.
 . "$(dirname "$0")/roc-env.sh"
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -50,7 +72,9 @@ done
 web=$(url_of roc-boink-web "$dist") || die "no roc-boink-web in $dist/urls.txt"
 local_web="http://127.0.0.1:$serve_port/${web##*/}"
 hash=${web##*-}
-[ ! -e "$work/home/.cache/roc/packages/${hash%.tar.zst}" ] || die "the web bundle is in the new cache before boink runs"
+# The apps name the web bundle by its release URL, as a user's do; roc finds it in the cache by
+# its hash (the release URL text also fixes the function order, see above).
+fetch "$work/home" "$work" "${web##*/}" platform || exit 1
 
 # header FILE ALIAS=VALUE...: the dependency ALIAS of the app header gets VALUE.
 header() {
@@ -72,58 +96,167 @@ rel() { python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.ar
 user() { (cd "$1" && shift && env -i PATH="$work/bin" HOME="$work/home" TMPDIR="$work/tmp" "$@"); }
 
 wasm=(--target=wasm32 --wasm-stack-size=1048576 --no-cache)
+cache=$work/home/.cache/roc/packages/${hash%.tar.zst}
 tsv=$work/stages.tsv
 : >"$tsv"
 fails=0
-# same APP STAGE URL_WASM PATH_WASM LOG...: compare, and record the row.
-same() {
-  local app=$1 st=$2 u=$3 p=$4 us=- ps=- bytes=- verdict
-  shift 4
-  [ -f "$u" ] && us=$(sha256sum <"$u" | cut -c1-64) && bytes=$(wc -c <"$u")
-  [ -f "$p" ] && ps=$(sha256sum <"$p" | cut -c1-64)
-  if [ "$us" != - ] && [ "$us" = "$ps" ]; then verdict=same; else verdict=FAIL; fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$app" "$st" "$us" "$ps" "$bytes" "$verdict" >>"$tsv"
-  if [ $verdict = same ]; then
-    echo "ok   $app $st: the URL build is the path build ($bytes B)" >&2
-  else
-    fails=$((fails + 1))
-    echo "FAIL $app $st: the URL build ($us) is not the path build ($ps)" >&2
-    local f
-    for f in "$@"; do [ ! -s "$f" ] || { echo "--- $f" >&2; tail -n 40 "$f" >&2; }; done
-  fi
+sha() { if [ -f "$1" ]; then sha256sum <"$1" | cut -c1-64; else echo -; fi; }
+# row APP STAGE CHECK OK SHA AGAINST BYTES [LOG...]: record a row; OK is 1, 0 or `report`
+# (a row that does not fail).
+row() {
+  local app=$1 st=$2 what=$3 ok=$4 s=$5 against=$6 bytes=$7 verdict f
+  shift 7
+  case $ok in 1) verdict=pass ;; report) verdict=report ;; *) verdict=FAIL ;; esac
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$app" "$st" "$what" "$s" "$against" "$bytes" "$verdict" >>"$tsv"
+  echo "$(printf '%-6s' "$verdict") $app $st: $what" >&2
+  [ $verdict = FAIL ] || return 0
+  fails=$((fails + 1))
+  for f in "$@"; do [ ! -s "$f" ] || { echo "--- $f" >&2; tail -n 40 "$f" >&2; }; done
+}
+# equal APP STAGE WHAT A B FAILS LOG...: A and B are the same file (FAILS 0: only report).
+equal() {
+  local app=$1 st=$2 what=$3 a=$4 b=$5 hard=$6 sa sb ok bytes=-
+  shift 6
+  sa=$(sha "$a") sb=$(sha "$b")
+  [ ! -f "$a" ] || bytes=$(wc -c <"$a")
+  if [ "$sa" != - ] && [ "$sa" = "$sb" ]; then ok=1; elif [ "$hard" = 1 ]; then ok=0; else ok=report; fi
+  [ "$ok" != report ] || what="$what (differs: roc orders functions by the path or URL text of a package)"
+  row "$app" "$st" "$what" "$ok" "$sa" "$sb" "$bytes" "$@"
+}
+# exports WASM: the export names of a wasm module, one per line.
+exports() {
+  python3 -I - "$1" <<'PY'
+import sys
+d = open(sys.argv[1], "rb").read()
+def leb(i):
+    n = s = 0
+    while True:
+        b = d[i]; i += 1; n |= (b & 0x7F) << s; s += 7
+        if b < 0x80: return n, i
+i = 8
+while i < len(d):
+    sid = d[i]; size, i = leb(i + 1); end = i + size
+    if sid == 7:
+        count, i = leb(i)
+        for _ in range(count):
+            l, i = leb(i); print(d[i:i + l].decode()); i += l
+            i += 1; _, i = leb(i)
+    i = end
+PY
+}
+# marker APP STAGE WASM NAME: WASM exports NAME.
+marker() {
+  local ok=0
+  [ -f "$3" ] && exports "$3" | grep -qx "$4" && ok=1
+  row "$1" "$2" "exports $4" $ok "$(sha "$3")" - -
+}
+# differs APP STAGE WASM RELEASE: WASM is not the release build.
+differs() {
+  local ok=0
+  [ -f "$3" ] && ! cmp -s "$3" "$4" && ok=1
+  row "$1" "$2" "is not the release build" $ok "$(sha "$3")" "$(sha "$4")" -
+}
+# same_shape APP URL_WASM PATH_WASM LOG...: the release rows. The two files have the same
+# size and the same sections (ids and sizes), and the sections that do not hang on the
+# function order are byte-equal: import, memory, global, export, data, custom. Type, function,
+# element and code may differ in order (see above). Then the size against perf/sizes.tsv's
+# record of the app, where it has one.
+same_shape() {
+  local app=$1 u=$2 p=$3 out ok rec
+  shift 3
+  out=$(python3 -I - "$u" "$p" <<'PY' 2>&1
+import sys
+def leb(d, i):
+    n = s = 0
+    while True:
+        b = d[i]; i += 1; n |= (b & 0x7F) << s; s += 7
+        if b < 0x80:
+            return n, i
+def sections(path):
+    d = open(path, "rb").read()
+    out, i = [], 8
+    while i < len(d):
+        sid = d[i]; size, i = leb(d, i + 1)
+        out.append((sid, d[i:i + size])); i += size
+    return d, out
+(da, a), (db, b) = sections(sys.argv[1]), sections(sys.argv[2])
+bad = []
+if len(da) != len(db):
+    bad.append(f"size {len(da)} B against {len(db)} B")
+if [(s, len(x)) for s, x in a] != [(s, len(x)) for s, x in b]:
+    bad.append("the section ids or sizes differ")
+else:
+    bad += [f"section {s} differs" for (s, x), (_, y) in zip(a, b) if s in (0, 2, 5, 6, 7, 11) and x != y]
+print("; ".join(bad) or f"{len(da)} B, same sections; data, imports, exports, memory, globals and custom sections equal")
+sys.exit(1 if bad else 0)
+PY
+  ) && ok=1 || ok=0
+  row "$app" release "the URL build has the path build's size and sections: $out" $ok "$(sha "$u")" "$(sha "$p")" - "$@"
+  rec=$(awk -v k="web/size/$app.wasm" '$1 == k { print $2 }' perf/sizes.tsv)
+  [ -n "$rec" ] || return 0
+  [ -f "$u" ] && [ "$(wc -c <"$u")" = "$rec" ] && ok=1 || ok=0
+  row "$app" release "the size is perf/sizes.tsv's record ($rec B)" $ok "$(sha "$u")" - "$( [ -f "$u" ] && wc -c <"$u" || echo -)"
 }
 
 for src in tests/release/apps/spa examples/todomvc_tpl; do
   app=$(basename "$src")
-  u=$work/url/$app r=$work/url/$app-release p=$work/path/$app o=$work/out/$app
-  for d in "$u" "$r" "$p"; do mkdir -p "$d" && cp -r "$src/." "$d/" && rm -rf "$d/.boink"; done
-  for d in "$u" "$r"; do
-    header "$d/app.roc" "pf=$local_web" "core=$(url_of roc-boink-core "$dist")" "html=$(url_of roc-boink-html "$dist")"
+  u=$work/url/$app x=$work/url/$app-ref r=$work/url/$app-release p=$work/path/$app o=$work/out/$app
+  for d in "$u" "$x" "$r" "$p"; do mkdir -p "$d" && cp -r "$src/." "$d/" && rm -rf "$d/.boink"; done
+  for d in "$u" "$x" "$r"; do
+    header "$d/app.roc" "pf=$web" "core=$(url_of roc-boink-core "$dist")" "html=$(url_of roc-boink-html "$dist")"
     ! grep -q '^	ui: ' "$d/app.roc" || header "$d/app.roc" "ui=$(url_of roc-boink-html-widgets "$dist")"
   done
   header "$p/app.roc" "pf=$(rel "$root/platforms/web/main.roc" "$p")" "core=$(rel "$root/packages/core/main.roc" "$p")" "html=$(rel "$root/packages/html/main.roc" "$p")"
   ! grep -q '^	ui: ' "$p/app.roc" || header "$p/app.roc" "ui=$(rel "$root/packages/ui/main.roc" "$p")"
   mkdir -p "$o"
-  # check first: boink downloads the web bundle.
-  user "$u" boink build --check --opt=size "${wasm[@]}" --output="$o/url-check.wasm" app.roc >"$o/url-check.log" 2>&1
-  [ -d "$work/home/.cache/roc/packages/${hash%.tar.zst}/check" ] || echo "FAIL $app: boink did not download the web bundle into the new cache" >&2
-  scripts/roc-build-app.sh "$roc" size "$p/app.roc" "$o/path-check.wasm" >"$o/path-check.log" 2>&1
-  same "$app" check "$o/url-check.wasm" "$o/path-check.wasm" "$o/url-check.log" "$o/path-check.log"
+  template=0
+  ! compgen -G "$src/*.boink" >/dev/null || template=1
+
   # release: a template app runs `boink gen` first, then plain roc.
-  if compgen -G "$r/*.boink" >/dev/null; then user "$r" boink gen . >"$o/url-release.log" 2>&1; fi
+  [ $template = 0 ] || user "$r" boink gen . >"$o/url-release.log" 2>&1
   user "$r" roc build $ROC_LOWER --opt=size "${wasm[@]}" --output="$o/url-release.wasm" app.roc >>"$o/url-release.log" 2>&1
   scripts/roc-build-app.sh "$roc" size "$p/app.roc" "$o/path-release.wasm" release >"$o/path-release.log" 2>&1
-  same "$app" release "$o/url-release.wasm" "$o/path-release.wasm" "$o/url-release.log" "$o/path-release.log"
+  same_shape "$app" "$o/url-release.wasm" "$o/path-release.wasm" "$o/url-release.log" "$o/path-release.log"
+  equal "$app" release "the URL build is byte for byte the path build" "$o/url-release.wasm" "$o/path-release.wasm" 0
+
+  # check: boink builds on check/ of the bundle.
+  user "$u" boink build --check --opt=size "${wasm[@]}" --output="$o/url-check.wasm" app.roc >"$o/url-check.log" 2>&1
+  user "$x" boink build --replace-dep "$web" "$cache/check/main.roc" --opt=size "${wasm[@]}" --output="$o/ref-check.wasm" app.roc >"$o/ref-check.log" 2>&1
+  equal "$app" check "the staged build is the reference build" "$o/url-check.wasm" "$o/ref-check.wasm" 1 "$o/url-check.log" "$o/ref-check.log"
+  differs "$app" check "$o/url-check.wasm" "$o/url-release.wasm"
+  marker "$app" check "$o/url-check.wasm" debug_on
+  scripts/roc-build-app.sh "$roc" size "$p/app.roc" "$o/path-check.wasm" >"$o/path-check.log" 2>&1
+  equal "$app" check "the URL build is the path build" "$o/url-check.wasm" "$o/path-check.wasm" 0
+
+  # dev: the build line of `boink dev`.
   user "$u" boink build --dev-keep --opt=dev "${wasm[@]}" --output="$o/url-dev.wasm" app.roc >"$o/url-dev.log" 2>&1
+  if [ $template = 1 ]; then stage=dev mark=dev_specs; else stage=check mark=debug_on; fi
+  user "$x" boink build --dev-keep --replace-dep "$web" "$cache/$stage/main.roc" --opt=dev "${wasm[@]}" --output="$o/ref-dev.wasm" app.roc >"$o/ref-dev.log" 2>&1
+  equal "$app" dev "the staged build is the reference build ($stage/)" "$o/url-dev.wasm" "$o/ref-dev.wasm" 1 "$o/url-dev.log" "$o/ref-dev.log"
+  differs "$app" dev "$o/url-dev.wasm" "$o/url-release.wasm"
+  marker "$app" dev "$o/url-dev.wasm" $mark
   (cd "$p" && "$boink" build --roc="$roc" --dev-keep --opt=dev "${wasm[@]}" --output="$o/path-dev.wasm" app.roc) >"$o/path-dev.log" 2>&1
-  same "$app" dev "$o/url-dev.wasm" "$o/path-dev.wasm" "$o/url-dev.log" "$o/path-dev.log"
-  # Three platforms: the check and dev builds are not the release build.
-  if cmp -s "$o/url-check.wasm" "$o/url-release.wasm" || cmp -s "$o/url-dev.wasm" "$o/url-release.wasm"; then
-    fails=$((fails + 1))
-    printf '%s\tstages\t-\t-\t-\tFAIL\n' "$app" >>"$tsv"
-    echo "FAIL $app: a check or dev build is the release build" >&2
-  fi
+  equal "$app" dev "the URL build is the path build" "$o/url-dev.wasm" "$o/path-dev.wasm" 0
 done
+
+# boink's own download: spa naming the bundle by the local server's URL, in a second home that
+# has core, html and ui but not the web bundle; `boink build --check` runs `roc deps` first.
+home2=$work/home2 d=$work/url/spa-download o=$work/out/download
+new_home "$home2"
+for name in roc-boink-core roc-boink-html roc-boink-html-widgets; do
+  f=$(url_of $name "$dist")
+  fetch "$home2" "$work" "${f##*/}" package || exit 1
+done
+mkdir -p "$d" "$o"
+cp -r tests/release/apps/spa/. "$d/"
+header "$d/app.roc" "pf=$local_web" "core=$(url_of roc-boink-core "$dist")" "html=$(url_of roc-boink-html "$dist")" "ui=$(url_of roc-boink-html-widgets "$dist")"
+cache2=$home2/.cache/roc/packages/${hash%.tar.zst}
+if [ -e "$cache2" ]; then ok=0; else ok=1; fi
+row spa download "the second home has no web bundle" $ok - - -
+(cd "$d" && env -i PATH="$work/bin" HOME="$home2" TMPDIR="$work/tmp" boink build --check --opt=size "${wasm[@]}" --output="$o/check.wasm" app.roc) >"$o/check.log" 2>&1
+if [ -f "$cache2/check/main.roc" ]; then ok=1; else ok=0; fi
+row spa download "boink downloaded the bundle (roc deps)" $ok - - - "$o/check.log"
+marker spa download "$o/check.wasm" debug_on
 cat "$tsv"
-[ $fails = 0 ] || die "$fails of the stage builds failed (rows in $tsv)"
+[ $fails = 0 ] || die "$fails of the stage checks failed (rows in $tsv)"
 echo "release-stages: ok" >&2

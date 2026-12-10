@@ -40,8 +40,8 @@
 # At the end it checks the release as an app sees it: an empty home and Roc cache, filled from
 # a local server of the new directory, then `roc deps` and `roc check` of apps that name the
 # release URLs, and scripts/release-stages.sh: apps on the one web URL built release with
-# plain roc and check and dev with boink, each byte for byte the build of the same app on the
-# platform's path. Upload the files of out_dir to base_url.
+# plain roc (the size and sections of the path build) and check and dev with boink (the build
+# with the replacement given by hand). Upload the files of out_dir to base_url.
 #
 # Needs the hosts and boink: run `tools/zig/zig build` first (`zig build release` does it).
 . "$(dirname "$0")/roc-env.sh"
