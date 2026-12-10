@@ -10,7 +10,7 @@
 # 2. For each platform: `boink new --urls` writes the template with only its placeholders
 #    replaced (compare, byte for byte); mutant: an output with one more byte fails.
 # 3. The messages: a dir that is not empty (names the dir), a dev build without --urls (a
-#    versioned boink: no server on the base), a row
+#    versioned boink: no server on the base, and no curl on PATH), a row
 #    missing from the list (names the bundle and the list, writes nothing), an unknown platform
 #    (lists the template dirs), the usage lists the same platforms.
 # The download (BOINK_RELEASE_BASE) needs a release boink: scripts/release-platforms.sh check.
@@ -66,6 +66,12 @@ else
   msg=$(BOINK_RELEASE_BASE=http://127.0.0.1:1/ timeout 90 "$boink" new "$work/dev" 2>&1) && bad "no server made an app"
   grep -qF "cannot download http://127.0.0.1:1/" <<< "$msg" && grep -qF -- "--urls FILE" <<< "$msg" || bad "no server: $msg"
   [ ! -e "$work/dev" ] || bad "no server wrote $work/dev"
+  # No curl on PATH: a clear message, no crash.
+  mkdir -p "$work/nocurl-path"
+  msg=$(env PATH="$work/nocurl-path" BOINK_RELEASE_BASE=http://127.0.0.1:1/ timeout 20 "$boink" new "$work/nocurl" 2>&1); rc=$?
+  [ $rc = 1 ] || bad "no curl: exit $rc (not 1): $msg"
+  grep -qF "cannot run curl" <<< "$msg" && grep -qF -- "--urls FILE" <<< "$msg" || bad "no curl: $msg"
+  [ ! -e "$work/nocurl" ] || bad "no curl wrote $work/nocurl"
 fi
 grep -v '^roc-boink-html ' "$here/urls.txt" > "$work/nohtml.txt"
 msg=$(timeout 20 "$boink" new "$work/nohtml" --urls="$work/nohtml.txt" 2>&1) && bad "a missing row was taken"
