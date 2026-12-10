@@ -139,7 +139,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build dvui-tpl` | 1.3 GiB | medium |
 | `zig build macos-engine-test` | 265 MiB | medium |
 | ci step `grammar` (`editors/tree-sitter-boink/test/run.sh`; under a second) | 26 MiB | medium |
-| ci step `vscode` (editors/vscode: `npm ci`, check, test, the grammar tests, the VSIX, `tests/release/vscode_test.sh`; under 15 s) | PEAKVS | medium |
+| ci step `vscode` (editors/vscode: `npm ci`, check, test, the grammar tests, the VSIX, `tests/release/vscode_test.sh`; six jobs, 4 to 6 s with the npm cache warm) | 50 to 533 MiB (`npm ci` the most) | medium |
 | `zig build spec-blitz` (Blitz host already built; 264 to 466 s, so ci runs it in two parts) | 3.2 GiB (3.9 GiB when it rebuilt the spec flavor of the host crate) | medium |
 | `zig build spec-blitz-1` to `spec-blitz-3` (Blitz host already built; the specs of every third app; 103 to 136 s each warm at a load average of 6 to 8, 185 s in a new worktree with the spec flavor built, SB1) | 1.4 to 2.0 GiB warm; up to 3.9 GiB in a new worktree | medium |
 | `zig build spec-blitz-mutants-1`, `spec-blitz-mutants-2` (Blitz host already built; 93 and 103 s warm, 20 and 19 of the 39 mutants, SB1) | 1.4 to 1.6 GiB | medium |
