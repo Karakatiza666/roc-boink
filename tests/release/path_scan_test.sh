@@ -48,9 +48,21 @@ release "$w/name" .zig-cache/o/0123abcd/host_zcu.o "clean"
 scan "path in a member name" 1 "$w/name" "(member name): .zig-cache/o/"
 release "$w/clean" host_zcu.o "/boink/src/host.zig /cargo/registry/src/x.rs"
 scan "clean" 0 "$w/clean" "0 findings"
-# libaccesskit.a (the allowlist): AccessKit's upstream copy (zig-pkg, pinned in the scan) after
-# release-normalize.py passes; one byte changed outside the allowed text fails; with no upstream
-# copy the scan fails for that file.
+# The libaccesskit.a allowlist. (a) A synthetic libaccesskit.a with the allowed text, not AccessKit's:
+# fails. (b) The allowed text in another file of the bundle (libhost.a): fails on that file. With
+# the zig-pkg copy (pinned in the scan): AccessKit's copy after release-normalize.py passes, one
+# byte changed fails, a root without the copy fails. Without it those cases are skipped, saying so.
+allowed=/home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.0/src/lib.rs
+fakebundle() { # DIR FILE TEXT: DIR/roc-boink-dvui-platform-0.tar.zst with targets/x64glibc/FILE
+	local b=$1.build
+	mkdir -p "$1" "$b/targets/x64glibc"
+	printf 'not an archive %s end\n' "$3" > "$b/targets/x64glibc/$2"
+	tar -C "$b" -cf - targets | zstd -q -o "$1/roc-boink-dvui-platform-0.tar.zst"
+}
+fakebundle "$w/synth" libaccesskit.a "$allowed"
+scan "accesskit: synthetic file with the allowed text" 1 "$w/synth" "targets/x64glibc/libaccesskit.a / -: allowlisted file not proven"
+fakebundle "$w/other" libhost.a "$allowed"
+scan "accesskit: allowed text in another file" 1 "$w/other" "targets/x64glibc/libhost.a / -: /home/<name>/" "targets/x64glibc/libhost.a / -: absolute .cargo/registry/src/"
 ak=$(python3 -I -c 'import importlib.util as u, sys; s = u.spec_from_file_location("s", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print("zig-pkg/%s/%s" % m.ACCESSKIT[1:3])' scripts/release-path-scan.py)
 akrel() { # DIR [FLIP]: DIR/roc-boink-dvui-platform-0.tar.zst with targets/x64glibc/libaccesskit.a
 	local b=$1.build
@@ -66,7 +78,7 @@ if [ -f "$ak" ]; then
 	scan "accesskit: upstream copy" 0 "$w/ak" "0 findings"
 	akrel "$w/akflip" flip
 	scan "accesskit: one byte changed" 1 "$w/akflip" "allowlisted file not proven: not accesskit-c 0.23.0"
-	mkdir -p "$w/noroot/.tmp"
+	mkdir -p "$w/noroot"
 	timeout 300 python3 -I scripts/release-path-scan.py "$w/ak" "$w/noroot" > "$w/noak.log" 2>&1
 	rc=$?
 	if [ $rc -eq 1 ] && grep -qF "no upstream copy" "$w/noak.log"; then
@@ -77,8 +89,7 @@ if [ -f "$ak" ]; then
 		fails=$((fails + 1))
 	fi
 else
-	echo "[path-scan-test] FAIL: no $ak (build the DVUI host: zig build dvui-release -Ddvui)" >&2
-	fails=$((fails + 1))
+	echo "[path-scan-test] skip: accesskit: upstream copy, one byte changed, no upstream copy (no zig-pkg accesskit-c; build the DVUI host)"
 fi
 [ $fails -eq 0 ] || { echo "[path-scan-test] $fails failed" >&2; exit 1; }
 echo "[path-scan-test] all passed"
