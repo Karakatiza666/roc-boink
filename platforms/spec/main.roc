@@ -1,7 +1,6 @@
 platform ""
 	requires {
-		[Model : model] for init! : Str, Ctx(model) => model,
-		view : View(Model)
+		[Model : model] for main : App(model)
 	}
 	exposes [Task, WebSocket]
 	packages {
@@ -31,6 +30,7 @@ platform ""
 		},
 	}
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -41,9 +41,10 @@ import WebSocket
 
 # The test-only spec platform (docs/BOINK_SPECS.md 16): a web app built with
 # `roc build --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc`
-# runs its specs natively on TestHost with effects (`Native.run!`). No release
-# build names this platform. The host (host/main.zig) gives the cell: slot 0
-# holds the sends not yet taken, slot 1 the runner's state while a task runs.
+# runs its specs natively on TestHost with effects (`Native.run!`). The app gives
+# `main : App(Model)`, as on the web; this platform reads `main.init!` and `main.view`, not
+# `ops` or `keep`. No release build names this platform. The host (host/main.zig) gives
+# the cell: slot 0 holds the sends not yet taken, slot 1 the runner's state while a task runs.
 # Each slot is read and written at one type here, so the unchecked box types
 # of `Host.cell_take!` stay right.
 
@@ -85,7 +86,7 @@ main_for_host! = |count| {
 	var $failed = 0.I32
 	var $i = 0.U32
 	while $i < count {
-		report = Native.run!(Host.read!(Host.arg!($i)), view, |ctx| init!("", ctx), cell)
+		report = Native.run!(Host.read!(Host.arg!($i)), main.view, |ctx| (main.init!)("", ctx), cell)
 		Host.print!(Native.text(report))
 		if !report.ok {
 			$failed = 1
