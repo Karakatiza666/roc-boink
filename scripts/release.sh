@@ -5,19 +5,20 @@
 #   roc-boink-html-widgets         the components package: packages/ui (alias `ui`)
 #   roc-boink-appkit               the macOS controls package: packages/macos (alias `macos`;
 #                                  the macOS platform bundle names it, scripts/release-macos.sh)
-#   roc-boink-web                  the web platform (layer 1): platforms/web with the release
-#                                  host
-#   roc-boink-web-check            the same platform with the check host and the render law
-#                                  check (the debug build of an app; runtime `check: true`),
-#                                  and the files of `boink dev` (dev.mjs, dev-client.js, the
-#                                  default page)
-#   roc-boink-web-templates        roc-boink-web under a second name, for a template app (its `main`
-#                                  gives `ops`, FL1 F4; one URL is F6)
-#   roc-boink-web-templates-check  roc-boink-web-check under a second name (FL1 F4; one URL is F6)
+#   roc-boink-web                  the web platform (layer 1), one bundle for every stage of an
+#                                  app: its root is platforms/web with the release host, so
+#                                  `roc build app.roc` is the production build; check/ is the
+#                                  platform with the check host and the render law check (the
+#                                  debug build of an app; runtime `check: true`); dev/ is the
+#                                  dev platform of `boink dev` (the dev host, `dev_specs`) with
+#                                  the files of its server (www/: dev.mjs, dev-client.js,
+#                                  runtime.js, the default page). boink picks check/ or dev/
+#                                  with `--replace-dep <URL> <roc cache>/<hash>/check/main.roc`
+#                                  (zig/boink/src/stage.zig). Plain and template apps share it.
 # Apps keep short header aliases (`pf`, `core`, `html`, `ui`): Roc aliases cannot contain `-`.
-# The runtime.js of roc-boink-web, roc-boink-web-templates and roc-boink-runtime.js (the file a
-# page hosts, for a check build too) has no comments (scripts/strip-js-comments.mjs, SJ1); the
-# check platforms keep platforms/web/www/runtime.js as it is, for `boink dev`.
+# The runtime.js of roc-boink-web's root and roc-boink-runtime.js (the file a page hosts, for a
+# check build too) has no comments (scripts/strip-js-comments.mjs, SJ1); dev/www/ keeps
+# platforms/web/www/runtime.js as it is, for `boink dev`.
 #
 # Usage: scripts/release.sh [version] [base_url] [out_dir]   (an empty argument: the default)
 #   version   MAJOR.MINOR.PATCH, default 0.0.1
@@ -38,7 +39,9 @@
 #
 # At the end it checks the release as an app sees it: an empty home and Roc cache, filled from
 # a local server of the new directory, then `roc deps` and `roc check` of apps that name the
-# release URLs. Upload the files of out_dir to base_url.
+# release URLs, and scripts/release-stages.sh: apps on the one web URL built release with
+# plain roc and check and dev with boink, each byte for byte the build of the same app on the
+# platform's path. Upload the files of out_dir to base_url.
 #
 # Needs the hosts and boink: run `tools/zig/zig build` first (`zig build release` does it).
 . "$(dirname "$0")/roc-env.sh"
@@ -59,7 +62,7 @@ mkdir -p "$TMPDIR" .tmp/release
 die() { echo "release.sh: $*" >&2; exit 1; }
 
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version $version is not MAJOR.MINOR.PATCH"
-for h in "" release/; do
+for h in "" release/ dev/; do
   [ -f "platforms/web/targets/${h}wasm32/host.wasm" ] || die "hosts not built: run tools/zig/zig build"
 done
 # boink makes the platform flavors (`boink flavor`); `zig build release` builds it and sets BOINK.
@@ -116,15 +119,17 @@ notices "$stage/roc-boink-appkit"
 replace "$stage/roc-boink-appkit/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
 appkit_file=$(bundle roc-boink-appkit)
 
-# Layer 1: platforms/web, one bundle for each flavor (Roc enters a URL platform only through
-# main.roc of its bundle). main.roc is the flavor of `boink flavor`
-# (docs/BUILD_FLAVORS.md) with the bundle edits only: no header line, the core URL, the `law`
-# package as a module of the platform (so the bundle has no path dependency), and the host in
-# targets/wasm32/.
-platform() { # NAME AXES
-  local dir="$stage/$1" axes=$2 law=check tdir=""
-  case ,$axes, in *,release,*) law=release tdir=release/ ;; esac
-  mkdir -p "$dir/targets/wasm32" "$dir/www"
+# Layer 1: platforms/web, one bundle (FL1 F6). Roc enters a URL platform only through main.roc
+# of its bundle, so the root is the release platform, and check/ and dev/ are the check and dev
+# platforms as whole directories (their three small modules repeated; the license files at the
+# root only); boink builds on them with `--replace-dep` (zig/boink/src/stage.zig). Each main.roc
+# is the flavor of `boink flavor` (docs/BUILD_FLAVORS.md) with the bundle edits only: no header
+# line, the core URL, the `law` package as a module of the platform (so the bundle has no path
+# dependency), and the host in targets/wasm32/.
+platform() { # DIR AXES
+  local dir=$1 axes=$2 law=check tdir=""
+  case ,$axes, in *,release,*) law=release tdir=release/ ;; *,dev,*) tdir=dev/ ;; esac
+  mkdir -p "$dir/targets/wasm32"
   cp platforms/web/Host.roc platforms/web/Task.roc platforms/web/WebSocket.roc "platforms/web/law/$law/Law.roc" "$dir/"
   if [ -n "$axes" ]; then
     "$boink" flavor --platform=web --axes="$axes" platforms/web/main.roc | tail -n +2 >"$dir/main.roc"
@@ -139,25 +144,19 @@ platform() { # NAME AXES
 " ''
   replace "$dir/main.roc" 'import law.Law' 'import Law'
   cp "platforms/web/targets/${tdir}wasm32/host.wasm" "$dir/targets/wasm32/"
-  # runtime.js: without its comments on a release platform (SJ1); as it is on a check one, with
-  # the files of `boink dev` (an app is developed on a check platform; dev.mjs serves that
-  # runtime.js).
-  if [ $law = release ]; then
-    strip_runtime "$dir/www/runtime.js"
-  else
-    cp platforms/web/www/runtime.js "$dir/www/"
-    cp platforms/web/www/{dev.mjs,dev-client.js,index.html} "$dir/www/"
-  fi
-  # A file for the bundle's root joins here: bundle() takes every file of the directory.
-  notices "$dir"
-  bundle "$1"
 }
-web=$(platform roc-boink-web release)
-web_check=$(platform roc-boink-web-check "")
-# The templates bundles hold the same flavors as the two above: the platform reads `main.?ops`
-# (FL1 F4), so there is no `ops` axis. One web URL is FL1 step F6.
-web_tpl=$(platform roc-boink-web-templates release)
-web_tpl_check=$(platform roc-boink-web-templates-check "")
+web_dir=$stage/roc-boink-web
+platform "$web_dir" release
+platform "$web_dir/check" ""
+platform "$web_dir/dev" dev
+# runtime.js: without its comments at the root (SJ1); as it is in dev/www/, with the files of
+# `boink dev` (dev.mjs serves that runtime.js; boink finds dev.mjs there).
+mkdir "$web_dir/www" "$web_dir/dev/www"
+strip_runtime "$web_dir/www/runtime.js"
+cp platforms/web/www/{runtime.js,dev.mjs,dev-client.js,index.html} "$web_dir/dev/www/"
+# A file for the bundle's root joins here: bundle() takes every file of the directory.
+notices "$web_dir"
+web=$(bundle roc-boink-web)
 
 # The runtime a page hosts, the release's: without comments, also for a check build's page.
 strip_runtime "$new/roc-boink-runtime.js"
@@ -173,31 +172,21 @@ roc-boink-html $html_url
 roc-boink-html-widgets $ui_url
 roc-boink-appkit $base/$appkit_file
 roc-boink-web $base/$web
-roc-boink-web-check $base/$web_check
-roc-boink-web-templates $base/$web_tpl
-roc-boink-web-templates-check $base/$web_tpl_check
 TXT
 cat >"$new/header.roc" <<ROC
-# A hand-written app on Boink $version: \`main = App.{ init!, view }\`. While developing:
-# roc-boink-web-check (urls.txt). The components: ui: "$ui_url"
+# An app on Boink $version: \`main = App.{ init!, view }\`; an app with .boink templates adds
+# \`ops\`: \`main = App.{ init!, view, ops }\`. \`roc build\` makes the production build; \`boink dev\`
+# and \`boink check\` build on the check and dev platforms of the same bundle. The components:
+# ui: "$ui_url"
 app [Model, main] {
 	pf: platform "$base/$web",
 	core: "$core_url",
 	html: "$html_url",
 }
 ROC
-cat >"$new/header-templates.roc" <<ROC
-# An app with .boink templates on Boink $version: \`main = App.{ init!, view, ops }\`. While
-# developing: roc-boink-web-templates-check.
-app [Model, main] {
-	pf: platform "$base/$web_tpl",
-	core: "$core_url",
-	html: "$html_url",
-}
-ROC
 # One core: every header of the release (but core's own) names core by its release URL, and no
 # header has a path dependency, which would be a second core.
-for f in "$stage"/roc-boink-*/main.roc "$new"/header*.roc; do
+for f in "$stage"/roc-boink-*/main.roc "$web_dir"/{check,dev}/main.roc "$new"/header.roc; do
   ! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$f" >&2 || die "$f has a path dependency"
   [ "$f" = "$stage/roc-boink-core/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"
 done
@@ -286,10 +275,12 @@ printf 'import ui.Ui\n\nlabel : View(Model)\nlabel = Html.el("style", [], [Html.
 log=$(roc_in "$check_home" check $ROC_LOWER "$stage/check/roc-boink-web.roc" 2>&1) || true
 grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on roc-boink-html-widgets failed"; }
 echo "ok   roc-boink-html-widgets: roc check of an app" >&2
-check_app roc-boink-web-check header.roc "$plain"
-check_app roc-boink-web-templates header-templates.roc "$ops"
-check_app roc-boink-web-templates-check header-templates.roc "$ops"
+# A template app (its `main` gives `ops`) names the same URL.
+check_app roc-boink-web header.roc "$ops"
 (cd "$new" && sha256sum --quiet -c SHA256SUMS) || die "SHA256SUMS does not match"
+# The stages of the one web URL: release with roc, check and dev with boink, each against the
+# build on the platform's path.
+ROC="$roc" BOINK="$boink" scripts/release-stages.sh "$new" "$root/.tmp/release/stages-$version" || die "the stages of roc-boink-web failed (scripts/release-stages.sh)"
 
 mkdir -p "$(dirname "$out")"
 rm -rf "$out"

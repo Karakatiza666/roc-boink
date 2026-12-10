@@ -29,8 +29,10 @@
 //! app gives none) into the `App.{ ... }` literal of the copy (main.zig `keepPlan`, keep.zig
 //! `addDev`); `dev` makes the platform call `Host.dev!`, which links and turns on the host's
 //! dev mode level 2, and read `keep`. A production build has neither.
-//! Level 2: a template app on the web builds on the platform's dev flavor (`pick` of its
-//! platform line's axes with `dev`: dev.roc); on Blitz the dev build has it. When
+//! The web build's stage (stage.zig): a template app builds on the dev platform (dev.roc
+//! beside a path platform, `dev/` of the URL bundle), any other app on the check platform
+//! (main.roc, `check/`), so the app names one platform at every stage.
+//! Level 2: a template app on the web (the dev platform); on Blitz the dev build has it. When
 //! only `.boink` files changed and the code is the same as in the running build (markup.zig),
 //! boink sends `specs` (`markup.encode` against the build's own spec) and runs no build.
 //! Level 3: `--dev-keep` stages the app with `keep` in its `App.{ ... }` literal (main.zig
@@ -41,6 +43,7 @@ const std = @import("std");
 const Io = std.Io;
 const markup = @import("markup.zig");
 const flavor = @import("flavor.zig");
+const stage = @import("stage.zig");
 const keepm = @import("keep.zig");
 const builtin = @import("builtin");
 const runnerm = @import("runner.zig");
@@ -138,24 +141,26 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const self = try std.process.executablePathAlloc(io, a);
 
     // Level 2 needs the app's op list: a template app. On the web it builds on the platform's
-    // dev flavor; on Blitz the dev build (`dev: {}` in the copy's `App.{ ... }`) has it.
-    // Another platform, or the user's own --replace-dep, stays at level 1.
+    // dev stage (stage.zig: dev.roc beside a path platform, `dev/` of a URL bundle); on Blitz
+    // the dev build (`dev: {}` in the copy's `App.{ ... }`) has it. Another platform, or the
+    // user's own --replace-dep, stays at level 1.
     var level2 = false;
-    if (host == .blitz and (hasBoink(io, app_dir) or hasBuildFile(io, app_dir)) and !has_dep and keepm.appLiteral(app_src) != null) level2 = true;
-    if (host == .web and (hasBoink(io, app_dir) or hasBuildFile(io, app_dir)) and !has_dep) if (devFlavor(app_src)) |f| {
-        if (try findPlatform(a, io, self, f.base.platform, f.base.file)) |dir| {
-            if (cwd.statFile(io, try std.fs.path.join(a, &.{ dir, f.dev }), .{})) |_| {
-                try pass.appendSlice(a, &.{ "--replace-dep", try std.fs.path.join(a, &.{ dir, f.base.file }), try std.fs.path.join(a, &.{ dir, f.dev }) });
-                level2 = true;
-            } else |_| {}
+    const template = hasBoink(io, app_dir) or hasBuildFile(io, app_dir);
+    if (host == .blitz and template and !has_dep and keepm.appLiteral(app_src) != null) level2 = true;
+    // Each build (`boink build --dev-keep`, main.zig) picks the same stage; this pick decides
+    // level 2 and downloads a URL platform before the dev server starts (its dev.mjs).
+    if (host == .web and !has_dep) {
+        switch (try stage.pick(a, io, env, rocOf(env, pass.items), app_path, app_src, if (template) .dev else .check)) {
+            .dep, .own => level2 = template,
+            .none => {},
+            .fail => |why| try say(io, "boink dev: {s}: level 1 only\n", .{why}),
         }
-        if (!level2) try say(io, "boink dev: no platforms/{s}/{s} (run zig build): level 1 only\n", .{ @tagName(f.base.platform), f.dev });
-    };
+    }
 
     var dev: Dev = .{ .io = io, .host = host, .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2 };
     var server: std.process.Child = undefined;
     if (host == .web) {
-        const script = o.server orelse try findServer(a, io, self) orelse {
+        const script = o.server orelse try findServer(a, io, env, self, app_src) orelse {
             try say(io, "boink dev: cannot find platforms/web/www/dev.mjs (give --server=PATH)\n", .{});
             return 2;
         };
@@ -795,7 +800,7 @@ fn templateNames(a: std.mem.Allocator, io: Io, dir_path: []const u8, claims: []c
     return out;
 }
 
-fn hasBuildFile(io: Io, dir_path: []const u8) bool {
+pub fn hasBuildFile(io: Io, dir_path: []const u8) bool {
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{}) catch return false;
     defer dir.close(io);
     _ = dir.statFile(io, runnerm.build_file, .{}) catch return false;
@@ -812,14 +817,10 @@ fn hasBoink(io: Io, dir_path: []const u8) bool {
     return false;
 }
 
-/// The dev flavor of a template web app (level 2): the platform's flavor with the axes of
-/// the app's platform line and `dev` (flavor.zig `pick`). Null: the platform has
-/// none (another platform): level 1.
-fn devFlavor(app_src: []const u8) ?struct { base: flavor.Row, dev: []const u8 } {
-    const base = flavor.appPlatform(app_src) orelse return null;
-    var x = base.axes;
-    x.dev = true;
-    return .{ .base = base, .dev = flavor.pick(base.platform, x) orelse return null };
+/// The roc of the build options (`--roc=`), else `ROC`, else `roc`: the one `boink build` runs.
+fn rocOf(env: *const std.process.Environ.Map, pass: []const []const u8) []const u8 {
+    for (pass) |x| if (std.mem.startsWith(u8, x, "--roc=")) return x["--roc=".len..];
+    return env.get("ROC") orelse "roc";
 }
 
 /// `Foo` of the line `ops = Foo.ops` in app.roc: the module of the root op list.
@@ -845,8 +846,13 @@ pub fn findPlatform(a: std.mem.Allocator, io: Io, self: []const u8, p: flavor.Pl
     return null;
 }
 
-/// dev.mjs: next to boink's own tree (zig-out/bin/boink), else under the current directory.
-fn findServer(a: std.mem.Allocator, io: Io, self: []const u8) !?[]const u8 {
+/// dev.mjs: in `dev/www/` of the app's URL platform bundle (roc's package cache, stage.zig),
+/// else next to boink's own tree (zig-out/bin/boink), else under the current directory.
+fn findServer(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, self: []const u8, app_src: []const u8) !?[]const u8 {
+    if (stage.platformString(app_src)) |spec| if (stage.isUrl(spec)) if (stage.urlHash(spec)) |hash| if (try stage.cacheDir(a, env, hash)) |dir| {
+        const p = try std.fs.path.join(a, &.{ dir, "dev", "www", "dev.mjs" });
+        if (Io.Dir.cwd().statFile(io, p, .{})) |_| return p else |_| {}
+    };
     const rel = "platforms/web/www/dev.mjs";
     const bin = std.fs.path.dirname(self) orelse ".";
     for ([_][]const u8{ try std.fs.path.resolveAlloc(a, &.{ bin, "..", "..", rel }), rel }) |p| {

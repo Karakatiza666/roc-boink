@@ -12,7 +12,7 @@ import core.View
 import Pantry
 
 # A pantry list from a template, Pantry.boink (`boink gen` writes Pantry.roc). `ops` is the op
-# list of the template; the roc-boink-web-templates platforms run it.
+# list of the template; roc-boink-web runs it.
 Model : Pantry.Model
 
 main = App.{ init!, view, ops }

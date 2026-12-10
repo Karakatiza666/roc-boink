@@ -129,7 +129,8 @@
 #                      shows over it, markup edits of the template need no build and keep the
 #                      todos; skipped without Playwright)
 #   release            zig build release into .tmp/ci/release (a staged dist/<version>/ is not
-#                      touched), with its check of the bundles from an empty Roc cache, then
+#                      touched), with its check of the bundles from an empty Roc cache and
+#                      the stages of the one web URL (scripts/release-stages.sh), then
 #                      the test of the release notes (tests/release/release_notes_test.py:
 #                      scripts/release-notes.py on a committed fixture, the 125,000-character
 #                      cap of a GitHub release body, a mutant without the cap check), and

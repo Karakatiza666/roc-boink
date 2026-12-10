@@ -30,6 +30,7 @@ const labelsm = @import("labels.zig");
 const srcmap = @import("srcmap.zig");
 const pluginm = @import("plugin.zig");
 const runnerm = @import("runner.zig");
+const stagem = @import("stage.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -529,7 +530,10 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
         p.off = "cannot read the app";
         return p;
     };
-    const base = flavorm.appPlatform(src) orelse {
+    // A path platform of this repository, or the URL web platform (its stages, stage.zig).
+    const base: flavorm.Row = flavorm.appPlatform(src) orelse if (try stagem.urlWeb(a, ctx.io, ctx.env, src))
+        .{ .platform = .web, .axes = .{}, .file = "main.roc" }
+    else {
         p.off = "the platform of the app has no dev mode";
         return p;
     };
@@ -596,6 +600,8 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var tail: []const []const u8 = &.{};
     var dev_keep = false;
     var no_plugins = false;
+    var check_stage = std.mem.eql(u8, sub, "check");
+    var user_dep = false;
     var k: usize = 0;
     while (k < args.len) : (k += 1) {
         const x: []const u8 = args[k];
@@ -611,6 +617,11 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             no_plugins = true;
             continue;
         }
+        // `boink build --check`: the check stage of a web app (stage.zig).
+        if (std.mem.eql(u8, x, "--check")) {
+            check_stage = true;
+            continue;
+        }
         if (std.mem.eql(u8, x, "--verify-plugins")) {
             ctx.verify_plugins = true;
             continue;
@@ -622,6 +633,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         };
         if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < args.len) {
             try pass.appendSlice(ctx.a, &.{ x, args[k + 1], args[k + 2] });
+            user_dep = true;
             k += 2;
             continue;
         }
@@ -682,6 +694,25 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const virtuals = for (ctx.plugins) |p| {
         if (p.entry.virtual.len > 0) break true;
     } else false;
+    // The stage (stage.zig): `boink check` and `boink build --check` build on the check
+    // platform; `boink dev` (`--dev-keep`) on the dev platform for a template app, else on the
+    // check platform. The user's own `--replace-dep` decides alone.
+    if (!user_dep and (check_stage or dev_keep)) {
+        const template = boinks.items.len > 0 or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir);
+        const which: stagem.Stage = if (dev_keep and template) .dev else .check;
+        const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
+        switch (try stagem.pick(ctx.a, ctx.io, ctx.env, roc, app, app_src, which)) {
+            .none, .own => {},
+            .fail => |why| {
+                try ctx.err.print(ctx.a, "boink: the {s} platform of {s}: {s}\n", .{ @tagName(which), app, why });
+                return 1;
+            },
+            .dep => |d| {
+                try pass.insertSlice(ctx.a, app_at.?, &.{ "--replace-dep", d.old, d.new });
+                app_at = app_at.? + 3;
+            },
+        }
+    }
     if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep) {
         // No templates: plain roc, with the terminal.
         var argv = try rocArgv(ctx, roc, sub);
@@ -2105,6 +2136,7 @@ test {
     _ = @import("schema.zig");
     _ = @import("dev.zig");
     _ = @import("flavor.zig");
+    _ = @import("stage.zig");
     _ = keepm;
     _ = @import("typewalk.zig");
     _ = labelsm;

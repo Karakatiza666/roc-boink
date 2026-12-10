@@ -4,11 +4,13 @@
 # directory of their own with an empty home and Roc cache, and only roc, boink and node on PATH;
 # the bundles come from a local server of the release (scripts/release-lib.sh), under their
 # release URLs:
-#   spa   a hand-written single page app with a component of roc-boink-html-widgets, on roc-boink-web and roc-boink-web-check
-#   tpl   a single page app with a .boink template (boink gen, then roc build), on
-#         roc-boink-web-templates and roc-boink-web-templates-check
+#   spa   a hand-written single page app with a component of roc-boink-html-widgets
+#   tpl   a single page app with a .boink template
 #   ssr   a template page in a package, rendered by a basic-webserver server and hydrated by a
-#         client on roc-boink-web-templates
+#         client
+# All of them name the one web platform, roc-boink-web. spa and tpl are built twice: release
+# with plain roc (tpl: boink gen first) into www/APP/, and check with `boink build --check`
+# (the check platform of the same bundle) into www/APP-check/, where the page checks.
 # Each app's expects run first (`roc test`, with TestHost of roc-boink-core), and before them
 # the expects of the released packages.
 #
@@ -112,12 +114,21 @@ build() {
 }
 wasm="--opt=size --target=wasm32 --wasm-stack-size=1048576"
 
-# web APP NAME: APP on the platform NAME into www/NAME/ (the page checks on a -check one).
+# web APP: APP's release build into www/APP/, its check build (`boink build --check`) into
+# www/APP-check/.
 web() {
-  header "$1/app.roc" "$2"
+  local log
   expects "$1/app.roc"
-  build "$work/www/$2/app.wasm" $wasm "$1/app.roc"
-  cp "$dist/roc-boink-runtime.js" "$work/apps/index.html" "$work/www/$2/"
+  build "$work/www/$1/app.wasm" $wasm "$1/app.roc"
+  mkdir -p "$work/www/$1-check"
+  log=$(run boink build --check $wasm "--output=$work/www/$1-check/app.wasm" "$1/app.roc" 2>&1)
+  if [ ! -f "$work/www/$1-check/app.wasm" ] || ! clean "$log"; then
+    printf '%s\n' "$log" >&2
+    die "boink build --check $1/app.roc failed"
+  fi
+  echo "ok   boink build --check $1/app.roc: $(wc -c <"$work/www/$1-check/app.wasm") B"
+  cp "$dist/roc-boink-runtime.js" "$work/apps/index.html" "$work/www/$1/"
+  cp "$dist/roc-boink-runtime.js" "$work/apps/index.html" "$work/www/$1-check/"
 }
 for name in roc-boink-core roc-boink-html roc-boink-html-widgets; do
   hash=$(url_of $name "$dist")
@@ -125,17 +136,16 @@ for name in roc-boink-core roc-boink-html roc-boink-html-widgets; do
   ln -s "$work/home/.cache/roc/packages/${hash%.tar.zst}" "$work/apps/$name"
   expects "$name/main.roc"
 done
-web spa roc-boink-web
-web spa roc-boink-web-check
+header spa/app.roc roc-boink-web
+web spa
 web_gen() { run boink gen "$@" || die "boink gen $* failed"; }
-header tpl/app.roc roc-boink-web-templates
+header tpl/app.roc roc-boink-web
 web_gen tpl
-web tpl roc-boink-web-templates
-web tpl roc-boink-web-templates-check
+web tpl
 if [ $ssr = 1 ]; then
   web_gen --target=html ssr/lib
   header ssr/lib/main.roc
-  header ssr/client/app.roc roc-boink-web-templates
+  header ssr/client/app.roc roc-boink-web
   header ssr/server/main.roc
   expects ssr/server/main.roc
   build "$work/www/ssr/app.wasm" $wasm ssr/client/app.roc
@@ -163,11 +173,11 @@ page() { RELEASE_PAGE=$1 RELEASE_URL=$2 timeout 60 "$work/apps_test" || die "$1 
 port=$(scripts/free-port.sh 1 auto) || exit 1
 PATH=$work/bin "$node" "$work/apps/serve.mjs" "$work/www" "$port" >"$work/page.log" 2>&1 &
 page_pid=$!
-up "http://127.0.0.1:$port/roc-boink-web/"
-page spa "http://127.0.0.1:$port/roc-boink-web/"
-page spa "http://127.0.0.1:$port/roc-boink-web-check/"
-page tpl "http://127.0.0.1:$port/roc-boink-web-templates/"
-page tpl "http://127.0.0.1:$port/roc-boink-web-templates-check/"
+up "http://127.0.0.1:$port/spa/"
+page spa "http://127.0.0.1:$port/spa/"
+page spa "http://127.0.0.1:$port/spa-check/"
+page tpl "http://127.0.0.1:$port/tpl/"
+page tpl "http://127.0.0.1:$port/tpl-check/"
 stop "$page_pid"
 page_pid=
 if [ $ssr = 1 ]; then

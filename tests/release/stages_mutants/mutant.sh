@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# The revert-check mutants of FL1 F6 (boink picks the stage of a web app on the one URL).
+# mutant.sh NAME DIST: build boink from a copy of zig/boink/src/ with mutant NAME applied
+# (`zig build --build-file zig/boink/build.zig -Dsrc=<copy>`; the tree is not edited), then run
+# scripts/release-stages.sh on the release DIST (made by scripts/release.sh) with that boink.
+# Each command is time-limited. Prints "MUTANT NAME: killed|SURVIVED|..." and
+# "WITNESS NAME FILE SHA256", the sha256 of release-stages' stages.tsv, so run.sh can tell an
+# equivalent mutant (the same table as its batch's `none`).
+#
+# | Mutant         | Edit (zig/boink/src/stage.zig)                     | Caught by                          |
+# |----------------|----------------------------------------------------|------------------------------------|
+# | none           | none                                               | release-stages.sh passes           |
+# | no-replacement | a URL platform gets no replacement (`.none`)       | the check build has no render law: |
+# |                |                                                    | it is not the path check build     |
+# | other-hash     | OLD is the URL with another hash                   | roc: "unused dependency replacement" |
+set -u
+cd "$(dirname "$0")/../../.."
+export TMPDIR=$PWD/.tmp/tmp
+mkdir -p "$TMPDIR"
+name=$1
+dist=$2
+out=$PWD/.tmp/stages-mutant/$name
+rm -rf "$out"
+mkdir -p "$out"
+cp -r zig/boink/src "$out/src"
+edit() { # file old new
+	python3 -I - "$@" <<-'PY' || exit 3
+		import sys
+		p, old, new = sys.argv[1:]
+		s = open(p).read()
+		if s.count(old) != 1:
+		    sys.exit("mutant: %s: %d matches of %r" % (p, s.count(old), old))
+		open(p, "w").write(s.replace(old, new))
+	PY
+}
+dep='    return .{ .dep = .{ .old = spec, .new = new } };'
+case $name in
+none) ;;
+no-replacement) edit "$out/src/stage.zig" "$dep" '    _ = new;
+    return .none;' ;;
+other-hash) edit "$out/src/stage.zig" "$dep" '    return .{ .dep = .{ .old = try std.mem.replaceOwned(u8, a, spec, hash, "4GbpJeYC2vspa3CbDXkcEQM3rGbzxqJVDKkAH2VYKRAn"), .new = new } };' ;;
+*) echo "mutant: no mutant $name"; exit 2 ;;
+esac
+timeout 300 tools/zig/zig build --build-file zig/boink/build.zig -Dsrc="$out/src" --prefix "$out/boink" >"$out/zig.log" 2>&1 || { cat "$out/zig.log"; echo "MUTANT $name: boink did not build"; exit 9; }
+BOINK=$out/boink/bin/boink ROC=$PWD/tools/roc/roc timeout 500 scripts/release-stages.sh "$dist" "$out/work" >"$out/stages.log" 2>&1
+rc=$?
+tsv=$out/work/stages.tsv
+cp "$tsv" "$out/stages.tsv" 2>/dev/null
+echo "WITNESS $name $tsv $( [ -f "$tsv" ] && sha256sum <"$tsv" | cut -c1-64 || echo missing)"
+case $name in
+none) [ $rc = 0 ] && echo "MUTANT none: pass" || { tail -30 "$out/stages.log"; echo "MUTANT none: FAILED (rc $rc)"; } ;;
+other-hash)
+	if [ $rc != 0 ] && grep -q 'unused dependency replacement' "$out/stages.log"; then echo "MUTANT $name: killed (roc: unused dependency replacement)"; else echo "MUTANT $name: SURVIVED (rc $rc)"; fi ;;
+*) [ $rc != 0 ] && echo "MUTANT $name: killed ($(grep -c FAIL "$tsv") FAIL rows)" || echo "MUTANT $name: SURVIVED" ;;
+esac

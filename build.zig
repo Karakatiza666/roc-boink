@@ -4,7 +4,7 @@
 //!   zig build web-apps  build every app of examples/ to wasm into build/<opt>/
 //!   zig build web-apps-1..3  a third of them each (ci.sh's steps apps-1..3); web-apps-stamp after them
 //!   zig build release   bundle roc-boink-core (packages/core), roc-boink-html (packages/html) and
-//!                       roc-boink-web* (the web platform) into dist/<version>/ (scripts/release.sh)
+//!                       roc-boink-web (the web platform) into dist/<version>/ (scripts/release.sh)
 //!   zig build release-apps   bundle a release into .tmp/release-apps/dist, then build and run apps
 //!                       that use only its bundles (scripts/release-apps.sh)
 //!   zig build test      roc expects, Zig unit tests, the allocator driver, keep-test, the TestHost programs
@@ -551,9 +551,10 @@ pub fn build(b: *std.Build) void {
     b.step("bench", "Time js-framework-benchmark operations on the block host").dependOn(&bench.step);
 
     // Release bundles of the three layers: roc-boink-core (packages/core), roc-boink-html
-    // (packages/html) and roc-boink-web* (the web platform, four flavors), into dist/<version>/
-    // (scripts/release.sh). release-apps bundles into a directory of its own, so it does not
-    // replace a staged release, and tests apps on those bundles (scripts/release-apps.sh).
+    // (packages/html) and roc-boink-web (the web platform: one bundle with the release, check
+    // and dev platforms), into dist/<version>/ (scripts/release.sh). release-apps bundles into
+    // a directory of its own, so it does not replace a staged release, and tests apps on those
+    // bundles (scripts/release-apps.sh).
     const version = b.option([]const u8, "version", "Version for zig build release") orelse "0.0.1";
     const release_url = b.option([]const u8, "release-url", "Base URL of the release bundles (default: the GitHub release of -Dversion)");
     const release_out = b.option([]const u8, "release-out", "Output directory of zig build release (default: dist/<version>; a release there is replaced)");
@@ -567,7 +568,7 @@ pub fn build(b: *std.Build) void {
         release.step.dependOn(&boink_install.step);
         release.setEnvironmentVariable("BOINK", boink_path);
         if (i == 0) {
-            b.step("release", "Bundle roc-boink-core, roc-boink-html and roc-boink-web* into dist/<version>/").dependOn(&release.step);
+            b.step("release", "Bundle roc-boink-core, roc-boink-html and roc-boink-web into dist/<version>/").dependOn(&release.step);
             continue;
         }
         const run = b.addSystemCommand(&.{ "scripts/release-apps.sh", apps_dist });

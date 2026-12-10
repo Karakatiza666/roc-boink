@@ -47,7 +47,7 @@ def suite(script):
         "roc nightly-2000-01-01-abcdef0",
         "https://github.com/example/repo/blob/9.9.9/CHANGELOG.md",
         "`header.roc`",
-        "`header-templates.roc`",
+        "`roc-boink-web`",
         "`fake-core`, `fake-web`",
         "`roc-boink-runtime.js`",
         "`roc-boink-blitz-9.9.9-x86_64-linux.tar.gz`",
@@ -58,6 +58,7 @@ def suite(script):
     ]
     for w in want:
         check(f"the notes hold {w[:50]!r}", w in text, "missing")
+    check("one web header (one web URL)", "header-templates" not in text, "header-templates.roc is named")
     bundles = [l for l in text.splitlines() if l.startswith("- Roc bundles")][0]
     check("the runtime is not a bundle name", "runtime" not in bundles, bundles)
     r = run(script, "--check", out)
