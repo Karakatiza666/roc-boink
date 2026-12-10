@@ -184,6 +184,32 @@ pub fn build(b: *std.Build) void {
         plugin_host_step.dependOn(&b.addRunArtifact(t).step);
     }
     b.getInstallStep().dependOn(plugin_host_step);
+    // The boink tool platform's host (TL1, platforms/boink-tool): boink as a static library
+    // with Zig's start code, so `roc build` of the app links the boink executable from it.
+    // `pie` makes the start code apply the relocations of the static PIE that roc links.
+    {
+        const boink_mod = b.createModule(.{
+            .root_source_file = b.path("zig/boink/src/main.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .musl }),
+            .optimize = .ReleaseSafe,
+            .pic = true,
+            .strip = true,
+        });
+        addSchemas(b, boink_mod);
+        const tool_host = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
+            .root_source_file = b.path("platforms/boink-tool/host/main.zig"),
+            .target = boink_mod.resolved_target,
+            .optimize = .ReleaseSafe,
+            .pic = true,
+            .strip = true,
+            .imports = &.{.{ .name = "boink", .module = boink_mod }},
+        }) });
+        tool_host.pie = true;
+        tool_host.bundle_compiler_rt = true;
+        const place_tool = b.addUpdateSourceFiles();
+        place_tool.addCopyFileToSource(tool_host.getEmittedBin(), "platforms/boink-tool/targets/x64musl/libhost.a");
+        b.step("boink-tool-host", "Build the boink tool platform's host into platforms/boink-tool/targets/x64musl/libhost.a").dependOn(&place_tool.step);
+    }
     {
         // The plugin e2e test (PL1 P10): examples/plugin_tpl through `boink build`, and the
         // plugin errors in copies of it (tests/plugin/run.sh).

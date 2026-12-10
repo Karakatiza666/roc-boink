@@ -17,6 +17,7 @@ platforms/blitz/host/target/
 platforms/macos/targets/
 # The plugin platform's host (zig build plugin-host)
 platforms/plugin/targets/
+platforms/boink-tool/targets/
 # The web platform flavors: zig build makes them (zig/boink/src/flavor.zig, docs/BUILD_FLAVORS.md)
 platforms/web/release.roc
 platforms/web/nosets-release.roc
