@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """scripts/release-notes.py makes short notes under GitHub's cap and fails over it.
 Run from the repo root: python3 -I tests/release/release_notes_test.py [SCRIPT]
-The input is the fixture tests/release/notes-fixture (a fake manifest with four boink archive rows and an editor row). Without
+The input is the fixture tests/release/notes-fixture (a fake manifest with four boink archive rows and an editor row, and three headers). Without
 SCRIPT it also runs the mutant that has no cap check, and wants that run to fail."""
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -30,6 +31,39 @@ def run(script, *args):
     return subprocess.run([sys.executable, "-I", script, *args], cwd=ROOT, capture_output=True, text=True, timeout=60)
 
 
+def dist_copy(name):
+    """A copy of the fixture under WORK, as DIST_DIR; returns (dist, release directory)."""
+    d = os.path.join(WORK, name)
+    shutil.rmtree(d, ignore_errors=True)
+    shutil.copytree(FIXTURE, d)
+    return d, os.path.join(d, "9.9.9")
+
+
+def edit(path, old, new):
+    text = open(path).read()
+    open(path, "w").write(text.replace(old, new))
+
+
+def negatives(script):
+    out = os.path.join(WORK, "neg.md")
+    d, rel = dist_copy("neg-url")
+    h = os.path.join(rel, "header-blitz.roc")
+    edit(h, "fake-core-AAAA", "gone-ZZZZ")
+    r = run(script, "9.9.9", d, out)
+    check("a header URL that is not in the manifest fails", r.returncode != 0 and "header-blitz.roc" in r.stderr and "gone-ZZZZ" in r.stderr, r.stderr.strip())
+    d, rel = dist_copy("neg-none")
+    for f in os.listdir(rel):
+        if f.startswith("header"):
+            os.remove(os.path.join(rel, f))
+    r = run(script, "9.9.9", d, out)
+    check("a release directory with no header fails", r.returncode != 0 and "no header*.roc" in r.stderr, r.stderr.strip())
+    d, rel = dist_copy("neg-platform")
+    h = os.path.join(rel, "header-dvui.roc")
+    edit(h, "platform ", "")
+    r = run(script, "9.9.9", d, out)
+    check("a header without a platform entry fails", r.returncode != 0 and "header-dvui.roc" in r.stderr and "no platform entry" in r.stderr, r.stderr.strip())
+
+
 def suite(script):
     os.makedirs(WORK, exist_ok=True)
     out = os.path.join(WORK, "notes.md")
@@ -47,8 +81,11 @@ def suite(script):
         "Boink 9.9.9",
         "roc nightly-2000-01-01-abcdef0",
         "https://github.com/example/repo/blob/9.9.9/CHANGELOG.md",
-        "`header.roc`",
-        "`roc-boink-web`",
+        "- `header.roc`: platform `fake-web`, packages `fake-core`.",
+        "- `header-blitz.roc`: platform `fake-blitz`, packages `fake-core`.",
+        "- `header-dvui.roc`: platform `fake-dvui-platform`, packages `fake-core` and `fake-dvui`.",
+        "- Install boink: `tln tool install example/repo/boink@9.9.9` (tln 0.0.5 or later)",
+        "- New app: `boink new my-app --platform web|blitz|dvui|macos`, then `cd my-app && boink build app.roc`.",
         "`fake-core`, `fake-web`",
         "`roc-boink-runtime.js`",
         "`roc-boink-macos`",
@@ -61,6 +98,10 @@ def suite(script):
         check(f"the notes hold {w[:50]!r}", w in text, "missing")
     check("no SDK archive in the notes", "sdk" not in text.lower() and "roc-boink-blitz-9.9.9" not in text, "an SDK is named")
     check("one web header (one web URL)", "header-templates" not in text, "header-templates.roc is named")
+    heads = [l.split("`")[1] for l in text.splitlines() if l.startswith("- `header")]
+    check("the headers are listed in order", heads == ["header.roc", "header-blitz.roc", "header-dvui.roc"], str(heads))
+    check("a comment line is not an entry", "not-a-row" not in text, "a comment URL is read")
+    negatives(script)
     bundles = [l for l in text.splitlines() if l.startswith("- Roc bundles")][0]
     check("the extension is not a bundle name", "vsix" not in bundles and "boink-vscode" not in bundles, bundles)
     check("the runtime is not a bundle name", "runtime" not in bundles, bundles)

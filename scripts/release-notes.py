@@ -4,14 +4,18 @@
   python3 -I scripts/release-notes.py VERSION [DIST_DIR [OUT]]   write the notes (DIST_DIR dist, OUT .tmp/notes-VERSION.md)
   python3 -I scripts/release-notes.py --check FILE               check a notes file
 
-The notes are short: the release in one line, a link to CHANGELOG.md at the tag, the app headers, and
+The notes are short: the release in one line, a link to CHANGELOG.md at the tag, the install lines
+(tln and `boink new`), the app headers (one line for each header*.roc of the release directory, made
+from the file: its platform and packages by the bundle names of the manifests), and
 the downloads: the two things a user takes (a platform URL for the app header, and the boink archive
 of their system), the bundle names of dist/VERSION/manifest.json, the runtime and its license files,
 the VS Code extension (its "editor" row of the manifest), and the sha256 of each boink archive (its
 "tool" row). GitHub refuses a release body
 over 125,000 characters; both forms fail with a message when the notes are over it."""
+import glob
 import json
 import os
+import re
 import sys
 
 CAP = 125000
@@ -20,6 +24,33 @@ CAP = 125000
 def check(text, where):
     if len(text) > CAP:
         sys.exit(f"release-notes: {where} is {len(text)} characters, over the {CAP} of a GitHub release body; make it shorter")
+
+
+ENTRY = re.compile(r'(\w+)\s*:\s*(platform\s+)?"([^"]+)"')
+
+
+def natural(items):
+    q = [f"`{i}`" for i in items]
+    return q[0] if len(q) == 1 else " and ".join(q) if len(q) == 2 else ", ".join(q[:-1]) + " and " + q[-1]
+
+
+def header_line(path, names):
+    """The line of one header*.roc: its platform and packages, by bundle name."""
+    name = os.path.basename(path)
+    with open(path, encoding="utf-8") as f:
+        body = "".join(l for l in f if not l.lstrip().startswith("#"))
+    platform, packages = None, []
+    for _, is_platform, url in ENTRY.findall(body):
+        if url not in names:
+            sys.exit(f"release-notes: {name} names {url}, which is not a row of the manifest")
+        if is_platform:
+            platform = names[url]
+        else:
+            packages.append(names[url])
+    if platform is None:
+        sys.exit(f"release-notes: {name} has no platform entry (`key: platform \"URL\"`)")
+    pk = f", packages {natural(packages)}" if packages else ""
+    return f"- `{name}`: platform `{platform}`{pk}."
 
 
 def notes(version, dist):
@@ -42,15 +73,31 @@ def notes(version, dist):
         sys.exit(f"release-notes: {manifest_path} has no boink archive (a row of kind \"tool\"; scripts/release-platforms.sh makes them)")
     sums = [(x["sha256"], x["file"]) for x in tools]
     editors = [x["file"] for x in m["files"] if x.get("kind") == "editor"]
+    urls = {x["url"]: x["name"] for x in m["files"] if "url" in x}
+    macos_path = os.path.join(rel, "manifest-macos.json")
+    if os.path.isfile(macos_path):
+        with open(macos_path) as f:
+            urls.update({x["url"]: x["name"] for x in json.load(f).get("files", []) if "url" in x})
+    heads = sorted(glob.glob(os.path.join(rel, "header*.roc")), key=lambda p: (os.path.basename(p) != "header.roc", p))
+    if not heads:
+        sys.exit(f"release-notes: {rel} has no header*.roc (scripts/release.sh makes header.roc)")
+    owner_repo = repo.split("github.com/", 1)[-1]
     names = ", ".join(f"`{b}`" for b in bundles)
     lines = [
         f"Boink {version}, the Shpadoinkle architecture in Roc (roc {m['roc']}).",
         "",
         f"The full list of changes is in [CHANGELOG.md]({repo}/blob/{version}/CHANGELOG.md).",
         "",
+        "## Install",
+        "",
+        f"- Install boink: `tln tool install {owner_repo}/boink@{version}` (tln 0.0.5 or later), or take the `boink` archive of your system (below).",
+        "- New app: `boink new my-app --platform web|blitz|dvui|macos`, then `cd my-app && boink build app.roc`.",
+        "",
         "## App headers",
         "",
-        "- `header.roc`: a web app, hand-written or with `.boink` templates (platform `roc-boink-web`, packages `roc-boink-core` and `roc-boink-html`). `roc build` makes the production build; `boink dev` and `boink check` use the check and dev platforms of the same bundle.",
+        "Put a header at the top of `app.roc`; `boink new` writes one for you.",
+        "",
+        *[header_line(h, urls) for h in heads],
         "- `urls.txt` lists the URL of every bundle; `manifest.json` and `manifest-macos.json` give their sha256 and size.",
         "",
         "## Downloads",

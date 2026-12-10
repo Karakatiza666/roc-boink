@@ -22,6 +22,30 @@
       "bytes": 1
     },
     {
+      "name": "fake-blitz",
+      "hash": "CCCC",
+      "file": "fake-blitz-CCCC.tar.zst",
+      "url": "https://github.com/example/repo/releases/download/9.9.9/fake-blitz-CCCC.tar.zst",
+      "sha256": "00",
+      "bytes": 1
+    },
+    {
+      "name": "fake-dvui-platform",
+      "hash": "DDDD",
+      "file": "fake-dvui-platform-DDDD.tar.zst",
+      "url": "https://github.com/example/repo/releases/download/9.9.9/fake-dvui-platform-DDDD.tar.zst",
+      "sha256": "00",
+      "bytes": 1
+    },
+    {
+      "name": "fake-dvui",
+      "hash": "EEEE",
+      "file": "fake-dvui-EEEE.tar.zst",
+      "url": "https://github.com/example/repo/releases/download/9.9.9/fake-dvui-EEEE.tar.zst",
+      "sha256": "00",
+      "bytes": 1
+    },
+    {
       "name": "roc-boink-runtime.js",
       "hash": "",
       "file": "roc-boink-runtime.js",

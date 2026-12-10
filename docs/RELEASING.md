@@ -297,7 +297,7 @@ COMMIT is the release commit (`git rev-parse HEAD`). Push the branch with the re
 
 ## 5. The GitHub release
 
-The notes are short: the release in one line, a link to `CHANGELOG.md` at the tag, the app headers and the downloads. `scripts/release-notes.py` makes them from `dist/` and writes `.tmp/notes-VERSION.md`:
+The notes are short: the release in one line, a link to `CHANGELOG.md` at the tag, the install lines, the app headers and the downloads. The install lines are the `tln tool install` line (tln 0.0.5 or later) and a `boink new` line. The notes list every `header*.roc` that the release ships, one line for each, with its platform and packages read from the file. `scripts/release-notes.py` makes them from `dist/` and writes `.tmp/notes-VERSION.md`:
 
 ```
 python3 -I scripts/release-notes.py VERSION
