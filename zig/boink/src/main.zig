@@ -14,6 +14,7 @@
 //!       (`html`, `dvui`); without it, the platform line of the app picks it (schema.zig
 //!       `forApp`, `forFile`; docs/BOINK_SCHEMA.md 17.1). For check, build, test and run, a
 //!       value that is not a boink target is roc's (`--target=x64glibc`).
+//!   boink new <dir> [--platform=<name>] [--urls=<file>]   a new app from a template (new.zig)
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
 //!   boink dev [dev options] [build options] app.roc   build and reload on the web or Blitz host (dev.zig, 12.1)
 
@@ -39,7 +40,8 @@ pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
 
 const usage =
-    \\usage: boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
+    "usage: " ++ @import("new.zig").usage_line ++ "\n" ++
+    \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
     \\       boink --version
     \\       boink gen [--check] [--target=<target>] <dir or .boink>...
     \\       boink emit [--target=<target>] <file.boink>
@@ -52,7 +54,7 @@ const usage =
     \\       boink flavor --pick|--list --platform=web [--axes=...]
     \\       boink dev [--host=web|blitz] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
     \\
-;
+    ;
 
 const Ctx = struct {
     a: std.mem.Allocator,
@@ -175,6 +177,7 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     // Platform flavors (docs/BUILD_FLAVORS.md).
     if (std.mem.eql(u8, cmd, "flavor")) return @import("flavor.zig").main(ctx.a, ctx.io, args[2..]);
     if (std.mem.eql(u8, cmd, "dev")) return @import("dev.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
+    if (std.mem.eql(u8, cmd, "new")) return @import("new.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     try ctx.err.appendSlice(ctx.a, usage);
     return 2;
 }
@@ -2153,6 +2156,7 @@ test "dedupe: equal reports once, the summary recounted at its width" {
 
 test {
     _ = lex;
+    _ = @import("new.zig");
     _ = parse;
     _ = gen;
     _ = diagm;

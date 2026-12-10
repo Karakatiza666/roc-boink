@@ -57,7 +57,9 @@
 #       copy's Build.roc on the plugin URLs (plugin_tpl_copy, release-lib.sh). Then the boink
 #       archives (tools_check, scripts/release-tools.sh). Then the boink tool bundles
 #       (boink_tool_check, scripts/release-boink-tool.sh: the bundles' contents, then `tln tool
-#       install` through tests/release/talon_fake_api.py and `boink --version`). Then DVUI (dvui_check,
+#       install` through tests/release/talon_fake_api.py and `boink --version`). Then boink new
+#       (new_check: the release's boink makes a web, blitz and dvui app from urls.txt on a local
+#       server, and builds each). Then DVUI (dvui_check,
 #       scripts/release-dvui.sh: window and headless builds on the URL, run headless; the
 #       .boink app with the boink of `build`). Prints the sizes.
 #   scripts/release-platforms.sh fetch RELEASE_DIR
@@ -211,6 +213,7 @@ blitz_stage() { # STAGE CORE_URL
 		echo "[release-platforms] blitz $t: libhost.a $(stat -c %s "$st/targets/$t/libhost.a") B (stripped, $(stat -c %s "$lib") B before), the C runtime files $(du -sb --exclude=libhost.a "$st/targets/$t" | cut -f1) B" >&2
 	done
 	python3 -I scripts/blitz-licenses.py --bundle "$st" || die "the license files of the Blitz bundle"
+	stage_template blitz "$st"
 }
 # The app that check_platform builds: its body under header-blitz.roc.
 blitz_app() { echo examples/blitz/counter.roc; }
@@ -479,6 +482,13 @@ check() { # [RELEASE_DIR]
 		echo "[release-platforms] FAIL: boink-tool: boink_tool_check"
 		fails=$((fails + 1))
 	fi
+	# boink new (BN1): the release's boink downloads urls.txt from a local server.
+	if new_check "$rel" "$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$rel/manifest.json")" "$w/new"; then
+		echo "[release-platforms] new: boink new of web, blitz and dvui from the release's urls.txt, each built from a fresh Roc cache"
+	else
+		echo "[release-platforms] FAIL: new: new_check"
+		fails=$((fails + 1))
+	fi
 	# DVUI: its .boink app is built with the boink of `build` (unless BOINK names another).
 	BOINK=${BOINK:-$BLITZ_REL/boink/bin/boink} dvui_check "$rel" || fails=$((fails + 1))
 	[ $fails -eq 0 ] || die "$fails platform check(s) failed"
@@ -491,6 +501,60 @@ all_steps() {
 	echo "scripts/release-dvui.sh prefetch"
 	local p
 	for p in ${@:-$PLATFORMS $EXTRAS}; do "${p}_steps"; done | awk '!seen[$0]++'
+}
+
+# new_check RELEASE_DIR VERSION WORK: `boink new` as a user runs it (BN1). The x86_64-linux boink
+# of the release downloads urls.txt from tests/release/talon_fake_api.py (the GitHub download
+# route on 127.0.0.1, through BOINK_RELEASE_BASE); for web, blitz and dvui the app must be its
+# template with only the placeholders replaced (scripts/boink-new-check.py compare), and
+# `boink check` and `boink build` of it pass on the URLs from a fresh Roc cache, which fetch_all
+# fills from a local server. Each platform bundle has template/, equal to templates/new/P/.
+# The placeholders of templates/new/ resolve against urls.txt (with manifest-macos.json when the
+# release directory has it; else the macos template is not resolved here).
+new_check() {
+	local rel=$1 version=$2 w=$3 api port boink p rc=0 url h tdir log
+	local -a lists=("$rel/urls.txt")
+	rm -rf "$w"
+	mkdir -p "$w/x" "$w/serve" "$w/rocbin" "$w/tpl"
+	tar -xzf "$rel/boink-$version-x86_64-linux.tar.gz" -C "$w/x" || { echo "new_check: no x86_64-linux archive" >&2; return 1; }
+	boink=$w/x/bin/boink
+	ln -s "$roc" "$w/rocbin/roc"
+	cp -r templates/new/. "$w/tpl/"
+	if [ -f "$rel/manifest-macos.json" ]; then lists+=("$rel/manifest-macos.json"); else rm -r "$w/tpl/macos"; fi
+	python3 -I scripts/boink-new-check.py resolve "$w/tpl" "${lists[@]}" || return 1
+	serve_dir "$rel" "$w/serve" || return 1
+	RELEASE_NO_SEED=1 new_home "$w/home"
+	fetch_all "$w/home" "$w/serve" "$rel" || rc=1
+	kill "$serve_pid" 2> /dev/null || true
+	wait "$serve_pid" 2> /dev/null || true
+	serve_pid=
+	[ $rc = 0 ] || { echo "new_check: cannot fetch the bundles of $rel" >&2; return 1; }
+	python3 -I tests/release/talon_fake_api.py "$rel" "$version" --port-file "$w/port" --deadline 590 2> "$w/api.log" &
+	api=$!
+	timeout 20 bash -c 'until [ -f "$1" ]; do sleep 0.1; done' _ "$w/port" || { kill "$api"; echo "new_check: the fake API did not start" >&2; return 1; }
+	port=$(cat "$w/port")
+	local -a renv=(env -i PATH="$w/rocbin:/usr/bin:/bin" HOME="$w/home" XDG_CACHE_HOME="$w/home/.cache" TMPDIR="$TMPDIR")
+	for p in web blitz dvui; do
+		case $p in dvui) url=$(url_of roc-boink-dvui-platform "$rel") ;; *) url=$(url_of "roc-boink-$p" "$rel") ;; esac
+		h=${url##*/}
+		h=${h##*-}
+		tdir=$w/home/.cache/roc/packages/${h%.tar.zst}/template
+		if ! diff -r "templates/new/$p" "$tdir" > /dev/null; then echo "new_check: the $p bundle's template/ is not templates/new/$p" >&2; rc=1; continue; fi
+		if ! log=$("${renv[@]}" BOINK_RELEASE_BASE="http://127.0.0.1:$port/Karakatiza666/roc-boink/releases/download/" timeout 120 "$boink" new "$w/$p" --platform=$p 2>&1); then
+			printf '%s\n' "$log" >&2; echo "new_check: boink new --platform=$p" >&2; rc=1; continue
+		fi
+		python3 -I scripts/boink-new-check.py compare "templates/new/$p" "$w/$p" "$rel/urls.txt" || { rc=1; continue; }
+		for c in check build; do
+			if log=$(cd "$w/$p" && "${renv[@]}" timeout 500 "$boink" $c --roc=roc app.roc 2>&1); then
+				echo "[release-platforms] new: $p: boink $c of the new app on the URLs passed"
+			else
+				printf '%s\n' "$log" | tail -20 >&2; echo "new_check: boink $c of the new $p app" >&2; rc=1
+			fi
+		done
+	done
+	kill "$api" 2> /dev/null || true
+	wait "$api" 2> /dev/null || true
+	return $rc
 }
 
 cmd=${1:-}

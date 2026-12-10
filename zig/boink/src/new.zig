@@ -1,0 +1,257 @@
+//! `boink new <dir> [--platform=<name>] [--urls=<file>]`: a new app from a template (BN1).
+//!
+//! The templates are the directories of templates/new/ (zig/boink/build.zig `newFiles` embeds
+//! them): the name of the directory is the `--platform` value. A template names each package by
+//! a placeholder `{{<bundle name>}}`; boink fills it with the URL of that bundle from a URL
+//! list. A placeholder that the list does not have is an error.
+//!
+//! The list: boink downloads the asset of its own release (`build_info.version`), `<base>
+//! <version>/urls.txt`, or `manifest-macos.json` for the platform macos (the macOS bundles are
+//! made on the Mac). The base is `release_base`; the environment variable BOINK_RELEASE_BASE
+//! replaces it (a test hook: the release check serves the release directory on 127.0.0.1).
+//! `--urls FILE` reads the list from a file instead: a urls.txt (`name url` lines) or a
+//! manifest.json (`files`: `name`, `url`). A dev build has no release and needs `--urls`.
+
+const std = @import("std");
+const Io = std.Io;
+const files = @import("new_files");
+const build_info = @import("build_info");
+
+/// The release assets of version V are at `<release_base>V/<asset>` (exact tag URLs, no API).
+pub const release_base = "https://github.com/Karakatiza666/roc-boink/releases/download/";
+/// The time limit of the download, in seconds.
+const fetch_seconds = 60;
+
+/// The `--platform` values, from the embedded template list: `web|blitz|...`.
+pub const platforms = blk: {
+    var s: []const u8 = "";
+    for (files.templates, 0..) |t, i| s = s ++ (if (i > 0) "|" else "") ++ t.platform;
+    break :blk s;
+};
+
+pub const usage_line = "boink new <dir> [--platform=" ++ platforms ++ "] [--urls=<file>]";
+
+pub const Url = struct { name: []const u8, url: []const u8 };
+
+/// The rows of a URL list: a manifest (JSON with `files`) or urls.txt lines.
+pub fn parseUrls(a: std.mem.Allocator, text: []const u8) ![]const Url {
+    var rows: std.ArrayList(Url) = .empty;
+    const trimmed = std.mem.trim(u8, text, " \t\r\n");
+    if (trimmed.len > 0 and trimmed[0] == '{') {
+        const M = struct { files: []const struct { name: []const u8, url: []const u8 } };
+        const m = std.json.parseFromSliceLeaky(M, a, trimmed, .{ .ignore_unknown_fields = true }) catch return error.BadUrls;
+        for (m.files) |f| try rows.append(a, .{ .name = f.name, .url = f.url });
+        return rows.items;
+    }
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        var words = std.mem.tokenizeAny(u8, line, " \t");
+        const name = words.next() orelse continue;
+        const url = words.next() orelse return error.BadUrls;
+        if (words.next() != null) return error.BadUrls;
+        try rows.append(a, .{ .name = name, .url = url });
+    }
+    return rows.items;
+}
+
+pub const Missing = struct { name: []const u8 = "" };
+
+/// `text` with each `{{name}}` replaced by the URL of `name`; error.Missing (its name in
+/// `missing`) for a name that `urls` does not have, error.Unclosed for a `{{` with no `}}`.
+pub fn fill(a: std.mem.Allocator, text: []const u8, urls: []const Url, missing: *Missing) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, text, at, "{{")) |open| {
+        const close = std.mem.indexOfPos(u8, text, open + 2, "}}") orelse return error.Unclosed;
+        const name = text[open + 2 .. close];
+        const url = for (urls) |u| {
+            if (std.mem.eql(u8, u.name, name)) break u.url;
+        } else {
+            missing.name = name;
+            return error.Missing;
+        };
+        try out.appendSlice(a, text[at..open]);
+        try out.appendSlice(a, url);
+        at = close + 2;
+    }
+    try out.appendSlice(a, text[at..]);
+    return out.items;
+}
+
+fn say(io: Io, comptime fmt: []const u8, args: anytype) void {
+    var buf: [4096]u8 = undefined;
+    const s = std.fmt.bufPrint(&buf, fmt, args) catch fmt;
+    Io.File.stderr().writeStreamingAll(io, s) catch {};
+}
+
+/// The asset of the URL list of `platform`.
+fn assetOf(platform: []const u8) []const u8 {
+    return if (std.mem.eql(u8, platform, "macos")) "manifest-macos.json" else "urls.txt";
+}
+
+/// The watchdog of the download: the whole download has `fetch_seconds`.
+fn watchdog(io: Io, url: []const u8) void {
+    io.sleep(.fromSeconds(fetch_seconds), .awake) catch return;
+    say(io, "boink new: no answer from {s} in {d} s: check the network, or pass --urls FILE\n", .{ url, fetch_seconds });
+    std.process.exit(1);
+}
+
+/// GET `url` (redirects followed: GitHub answers 302 to its object store).
+fn download(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, url: []const u8) !?[]const u8 {
+    var client: std.http.Client = .{ .allocator = a, .io = io };
+    defer client.deinit();
+    client.initDefaultProxies(a, env) catch {};
+    var body: Io.Writer.Allocating = .init(a);
+    const t = try std.Thread.spawn(.{}, watchdog, .{ io, url });
+    t.detach();
+    const res = client.fetch(.{ .location = .{ .url = url }, .response_writer = &body.writer }) catch |e| {
+        say(io, "boink new: cannot download {s} ({s}): check the network, or pass --urls FILE\n", .{ url, @errorName(e) });
+        return null;
+    };
+    switch (res.status) {
+        .ok => return body.written(),
+        .not_found => say(io, "boink new: {s} is not there (404): the release {s} is not published yet. Pass --urls FILE\n", .{ url, build_info.version }),
+        else => say(io, "boink new: {s} answered {d}: pass --urls FILE\n", .{ url, @backingInt(res.status) }),
+    }
+    return null;
+}
+
+pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !u8 {
+    var platform: []const u8 = "web";
+    var urls_path: ?[]const u8 = null;
+    var dir: ?[]const u8 = null;
+    var k: usize = 0;
+    while (k < args.len) : (k += 1) {
+        const x: []const u8 = args[k];
+        if (std.mem.startsWith(u8, x, "--platform=")) {
+            platform = x["--platform=".len..];
+        } else if (std.mem.eql(u8, x, "--platform") and k + 1 < args.len) {
+            k += 1;
+            platform = args[k];
+        } else if (std.mem.startsWith(u8, x, "--urls=")) {
+            urls_path = x["--urls=".len..];
+        } else if (std.mem.eql(u8, x, "--urls") and k + 1 < args.len) {
+            k += 1;
+            urls_path = args[k];
+        } else if (!std.mem.startsWith(u8, x, "-") and dir == null) {
+            dir = x;
+        } else {
+            say(io, "boink new: unknown argument `{s}`\nusage: {s}\n", .{ x, usage_line });
+            return 2;
+        }
+    }
+    const target = dir orelse {
+        say(io, "boink new: no directory\nusage: {s}\n", .{usage_line});
+        return 2;
+    };
+    const template = for (files.templates) |t| {
+        if (std.mem.eql(u8, t.platform, platform)) break t;
+    } else {
+        say(io, "boink new: no platform `{s}`: the platforms are {s}\n", .{ platform, platforms });
+        return 2;
+    };
+    const cwd = Io.Dir.cwd();
+    // Check the directory before the download.
+    if (!try isEmpty(io, target)) return 1;
+    var source: []const u8 = undefined;
+    const urls_text = if (urls_path) |p| blk: {
+        source = p;
+        break :blk cwd.readFileAlloc(io, p, a, .limited(1 << 20)) catch |e| {
+            say(io, "boink new: cannot read {s}: {s}\n", .{ p, @errorName(e) });
+            return 1;
+        };
+    } else blk: {
+        if (std.mem.eql(u8, build_info.version, "dev")) {
+            say(io, "boink new: this boink is a dev build (version dev), with no release to download the URLs of: pass --urls FILE\n", .{});
+            return 1;
+        }
+        const base = env.get("BOINK_RELEASE_BASE") orelse release_base;
+        source = try std.fmt.allocPrint(a, "{s}{s}{s}/{s}", .{ base, if (std.mem.endsWith(u8, base, "/")) "" else "/", build_info.version, assetOf(platform) });
+        break :blk try download(a, io, env, source) orelse return 1;
+    };
+    const urls = parseUrls(a, urls_text) catch {
+        say(io, "boink new: {s} is not a urls.txt (`name url` lines) or a manifest.json\n", .{source});
+        return 1;
+    };
+    // Every file first, so a missing URL writes nothing.
+    const out = try a.alloc([]const u8, template.files.len);
+    for (template.files, out) |f, *o| {
+        var missing: Missing = .{};
+        o.* = fill(a, f.text, urls, &missing) catch |e| switch (e) {
+            error.Missing => {
+                say(io, "boink new: {s} has no URL of {s} (the {s} template's {s}): pass --urls {s}\n", .{ source, missing.name, platform, f.name, assetOf(platform) });
+                return 1;
+            },
+            error.Unclosed => {
+                say(io, "boink new: the {s} template's {s} has a `{{{{` with no `}}}}`\n", .{ platform, f.name });
+                return 1;
+            },
+            else => return e,
+        };
+    }
+    if (!try isEmpty(io, target)) return 1;
+    try cwd.createDirPath(io, target);
+    for (template.files, out) |f, text| {
+        try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ target, f.name }), .data = text });
+    }
+    const next = if (std.mem.eql(u8, platform, "web")) "boink dev app.roc" else "boink build app.roc";
+    var msg: std.ArrayList(u8) = .empty;
+    try msg.print(a, "boink new: a {s} app in {s}. Next:\n  cd {s} && {s}\n", .{ platform, target, target, next });
+    try Io.File.stdout().writeStreamingAll(io, msg.items);
+    return 0;
+}
+
+/// Whether `dir` is missing or empty; a message when it is not.
+fn isEmpty(io: Io, dir: []const u8) !bool {
+    var d = Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch |e| switch (e) {
+        error.FileNotFound => return true,
+        else => {
+            say(io, "boink new: cannot open {s}: {s}\n", .{ dir, @errorName(e) });
+            return false;
+        },
+    };
+    defer d.close(io);
+    var it = d.iterate();
+    if (try it.next(io) != null) {
+        say(io, "boink new: {s} is not empty\n", .{dir});
+        return false;
+    }
+    return true;
+}
+
+test "fill: each placeholder by its bundle's URL; an unknown one is an error" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const urls = [_]Url{ .{ .name = "roc-boink-web", .url = "https://x/w.tar.zst" }, .{ .name = "roc-boink-core", .url = "https://x/c.tar.zst" } };
+    var m: Missing = .{};
+    try std.testing.expectEqualStrings("pf: \"https://x/w.tar.zst\", core: \"https://x/c.tar.zst\"", try fill(arena.allocator(), "pf: \"{{roc-boink-web}}\", core: \"{{roc-boink-core}}\"", &urls, &m));
+    try std.testing.expectError(error.Missing, fill(arena.allocator(), "{{roc-boink-html}}", &urls, &m));
+    try std.testing.expectEqualStrings("roc-boink-html", m.name);
+    try std.testing.expectError(error.Unclosed, fill(arena.allocator(), "{{roc-boink-web", &urls, &m));
+}
+
+test "parseUrls: urls.txt lines and a manifest" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const t = try parseUrls(arena.allocator(), "roc-boink-core https://x/c\n\nroc-boink-web https://x/w\n");
+    try std.testing.expectEqual(@as(usize, 2), t.len);
+    try std.testing.expectEqualStrings("https://x/w", t[1].url);
+    const m = try parseUrls(arena.allocator(), "{\"version\": \"1\", \"files\": [{\"name\": \"roc-boink-macos\", \"kind\": \"platform\", \"url\": \"https://x/m\"}]}");
+    try std.testing.expectEqualStrings("roc-boink-macos", m[0].name);
+}
+
+test "every template's placeholders are bundle names" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for (files.templates) |t| for (t.files) |f| {
+        var at: usize = 0;
+        while (std.mem.indexOfPos(u8, f.text, at, "{{")) |open| {
+            const close = std.mem.indexOfPos(u8, f.text, open, "}}") orelse return error.Unclosed;
+            try std.testing.expect(std.mem.startsWith(u8, f.text[open + 2 .. close], "roc-boink-"));
+            at = close + 2;
+        }
+    };
+}

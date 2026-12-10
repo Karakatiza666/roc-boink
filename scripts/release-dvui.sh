@@ -85,6 +85,7 @@ print(m["base_url"].rstrip("/"))
 	dvui_one_core "$st" "$core_url" || die "release_dvui: the stage of roc-boink-dvui-platform has a second core"
 	dvui_target_files "$st" || die "release_dvui: a target file of the stage is missing"
 	dvui_license_check "$st" || die "release_dvui: the license files of the stage"
+	stage_template dvui "$st"
 	pf=$(bundle roc-boink-dvui-platform)
 	echo "[release-dvui] $pkg: $(stat -c %s "$new/$pkg") B; $pf: $(stat -c %s "$new/$pf") B, $(du -sb --apparent-size "$st" | cut -f1) B expanded ($(du -sb --apparent-size "$st/headless" | cut -f1) B of it headless/)" >&2
 

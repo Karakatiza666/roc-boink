@@ -647,6 +647,22 @@ On an Intel Mac, the platform has the x64mac target, and the boink that roc buil
 
 On Windows, the platform builds with roc, but `tln tool install` needs a Talon release later than 0.0.4. Talon 0.0.4 gives roc cache paths in the `\\?\` form, and roc then does not find the files of the platform. Until that release, use the archive `boink-0.0.2-x86_64-windows.tar.gz`.
 
+## Start a new app
+
+After the install, make an app:
+
+```sh
+boink new my-app                     # a web app; then: cd my-app && boink dev app.roc
+boink new my-app --platform blitz    # then: cd my-app && boink build app.roc
+```
+
+| Flag | Meaning |
+|---|---|
+| `--platform=NAME` | The platform of the app: `web` (the default), `blitz`, `dvui` or `macos`. The names are the directories of `templates/new/`. |
+| `--urls=FILE` | Take the bundle URLs from FILE, a `urls.txt` or a `manifest-macos.json`, and do not download them. |
+
+The directory must be empty or must not exist. boink writes `app.roc` and `Counter.boink` (a counter) from the template of the platform, and prints the next step. The header of `app.roc` names the bundles of the release of this boink: boink downloads `urls.txt` of its own version from the GitHub release (`manifest-macos.json` for `macos`), and follows redirects. The download has a time limit of 60 s. A dev build of boink has no release, so it needs `--urls`. The environment variable `BOINK_RELEASE_BASE` replaces the base URL `https://github.com/Karakatiza666/roc-boink/releases/download/`. It is a test hook: the release check uses it to point boink at a local server.
+
 ## Release
 
 A user of a release takes two things: the URL of the platform bundle, which an app names in its header and Roc downloads, and the `boink` archive of their system. There is no SDK archive and no platform to copy into a project. The examples are in the repository (`examples/`, for Blitz `examples/blitz` and `examples/widgets`, for DVUI `examples/dvui`); guides: [docs/dvui/README.md](docs/dvui/README.md), [docs/gpu/blitz-design.md](docs/gpu/blitz-design.md).

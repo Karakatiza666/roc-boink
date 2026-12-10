@@ -135,7 +135,22 @@ scripts/release-platforms.sh check dist/VERSION
 
 `VERSION` reads the core URL from `dist/VERSION/manifest.json`. It stages the Blitz platform, checks the stage (one core; the license files with `scripts/blitz-licenses.py --bundle --verify`) and bundles it. Then it adds the bundle's row to `manifest.json` (`"kind": "platform"`) and to `urls.txt`, and writes `header-blitz.roc`. It does the same for the plugin platform and its API package and for the DVUI platform and its package, and it makes the four `boink` archives the VS Code extension and the Talon tool bundles, and adds their rows to `manifest.json`. At its end it makes `SHA256SUMS` again. A second run replaces the rows. The parts are in section 3.
 
-`check` fetches the release into an empty home and Roc cache from a local server, then runs the checks of each part (section 3). Do not upload the release if `check` fails. The Blitz targets arm64glibc and x64mingw run on the GitHub runners (`ubuntu-24.04-arm`, `windows-latest`); `check` only links counter for them.
+`check` fetches the release into an empty home and Roc cache from a local server, then runs the checks of each part (section 3). It also runs `boink new` for web, blitz and dvui with the x86_64-linux boink of the release, which downloads `urls.txt` from a local server (`BOINK_RELEASE_BASE`). Each app must be its template with only the placeholders replaced, and `boink check` and `boink build` of it must pass. Each platform bundle's `template/` must be equal to `templates/new/PLATFORM/`. Do not upload the release if `check` fails. The Blitz targets arm64glibc and x64mingw run on the GitHub runners (`ubuntu-24.04-arm`, `windows-latest`); `check` only links counter for them.
+
+### template/ in a platform bundle
+
+Each platform bundle has the directory `template/`: the starter app of the platform. `roc-boink-web`, `roc-boink-blitz`, `roc-boink-dvui-platform` and `roc-boink-macos` have it. The source is `templates/new/PLATFORM/` (`stage_template` of `scripts/release-lib.sh` copies it). Roc reads a platform bundle only through its `main.roc`, so it ignores `template/`.
+
+The rules, for a tool that makes apps (for example Talon):
+
+| Rule | Meaning |
+|---|---|
+| `{{BUNDLE}}` | The URL of the bundle named BUNDLE (the first column of `urls.txt`, or `name` in `manifest-macos.json`) in the same release. `pf: platform "{{roc-boink-web}}"` is the web platform of that release. |
+| No other change | The app is the template with each placeholder replaced, and nothing else. |
+| An unknown name | An error. A tool must not write a file with a placeholder left in it. |
+| No URLs in a template | A template names no URL, so the bundle hash does not depend on the hashes of the other bundles. |
+
+`boink new` is the reference consumer. It embeds `templates/new/` at build time, downloads `urls.txt` (or `manifest-macos.json`) of its own version from the release, and fills the placeholders.
 
 ## 3. The platforms and the tools
 
@@ -320,6 +335,17 @@ for f in dist/VERSION/manifest*.json dist/VERSION/urls.txt dist/VERSION/SHA256SU
   curl -sSfL "https://github.com/Karakatiza666/roc-boink/releases/download/VERSION/$(basename "$f")" | cmp - "$f" && echo "ok   $f"
 done
 ```
+
+`boink new` against the published release: with the boink of the release (the archive or the Talon install, `boink --version` must print `boink VERSION`), make one app for each platform, and build it:
+
+```
+mkdir -p .tmp/live/new
+for p in web blitz dvui; do
+  boink new .tmp/live/new/$p --platform $p && (cd .tmp/live/new/$p && boink build app.roc) && echo "ok   boink new --platform $p"
+done
+```
+
+On the Mac, do the same with `--platform macos`. Each `app.roc` must name the URLs of `urls.txt` (`manifest-macos.json` for macOS).
 
 For the VS Code extension, on a machine with VS Code and no `boink` on `PATH` (or with `boink.download.enabled` on and `boink.path` empty):
 

@@ -156,6 +156,7 @@ strip_runtime "$web_dir/www/runtime.js"
 cp platforms/web/www/{runtime.js,dev.mjs,dev-client.js,index.html} "$web_dir/dev/www/"
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
+stage_template web "$web_dir"
 web=$(bundle roc-boink-web)
 
 # The runtime a page hosts, the release's: without comments, also for a check build's page.

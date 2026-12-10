@@ -205,6 +205,16 @@ bundle() {
   printf '%s\n' "$1-$(basename "${got[0]}")"
 }
 
+# stage_template PLATFORM DIR: the template of `boink new --platform PLATFORM`,
+# templates/new/PLATFORM/, into DIR/template/ (docs/RELEASING.md "template/ in a platform
+# bundle"). Its app.roc names each package by `{{<bundle name>}}`, not by a URL: no hash cycle.
+stage_template() {
+  [ -d "templates/new/$1" ] || die "no templates/new/$1"
+  rm -rf "$2/template"
+  mkdir -p "$2/template"
+  cp "templates/new/$1"/* "$2/template/"
+}
+
 # replace FILE OLD NEW: replace the text; fail when it is not there.
 replace() {
   python3 -I - "$1" "$2" "$3" <<'PY'

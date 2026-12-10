@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# `boink new` (BN1, zig/boink/src/new.zig) with the fixture URL lists urls.txt and
+# manifest-macos.json of this directory. Usage: run.sh <boink> <roc> <work>
+# 1. Every placeholder of templates/new/ resolves against the fixtures (scripts/boink-new-check.py
+#    resolve); mutant: a template copy with {{roc-boink-nope}} fails.
+# 2. For each platform: `boink new --urls` writes the template with only its placeholders
+#    replaced (compare, byte for byte); mutant: an output with one more byte fails.
+# 3. The messages: a dir that is not empty (names the dir), a dev build without --urls, a row
+#    missing from the list (names the bundle and the list, writes nothing), an unknown platform
+#    (lists the template dirs), the usage lists the same platforms.
+# The download (BOINK_RELEASE_BASE) needs a release boink: scripts/release-platforms.sh check.
+set -u
+boink=$1 work=$3
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../../.." && pwd)
+chk="python3 -I $root/scripts/boink-new-check.py"
+rm -rf "$work"; mkdir -p "$work"
+fail=0
+bad() { echo "FAIL new_cmd: $*"; fail=1; }
+platforms=$(ls "$root/templates/new" | LC_ALL=C sort | paste -sd'|')
+[ "$platforms" = "blitz|dvui|macos|web" ] || bad "templates/new has $platforms"
+$chk resolve "$root/templates/new" "$here/urls.txt" "$here/manifest-macos.json" || bad "resolve"
+cp -r "$root/templates/new" "$work/tpl-mut"
+sed -i 's/{{roc-boink-core}}/{{roc-boink-nope}}/' "$work/tpl-mut/web/app.roc"
+if $chk resolve "$work/tpl-mut" "$here/urls.txt" "$here/manifest-macos.json" 2> "$work/mut1.log"; then bad "mutant: an unknown placeholder resolved"; fi
+grep -q 'roc-boink-nope' "$work/mut1.log" || bad "mutant: no message names roc-boink-nope"
+for p in web blitz dvui macos; do
+  u=$here/urls.txt; [ $p = macos ] && u=$here/manifest-macos.json
+  if ! out=$(timeout 20 "$boink" new "$work/$p" --platform=$p --urls="$u" 2>&1); then bad "boink new --platform=$p: $out"; continue; fi
+  grep -qF "cd $work/$p && boink" <<< "$out" || bad "$p: no next step in: $out"
+  $chk compare "$root/templates/new/$p" "$work/$p" "$u" || bad "compare $p"
+  ! grep -q '{{' "$work/$p"/* || bad "$p: a placeholder is left"
+done
+cp -r "$work/web" "$work/web-mut"; printf ' ' >> "$work/web-mut/app.roc"
+if $chk compare "$root/templates/new/web" "$work/web-mut" "$here/urls.txt" 2> /dev/null; then bad "mutant: a changed output passed compare"; fi
+# The messages.
+msg=$(timeout 20 "$boink" new "$work/web" --urls="$here/urls.txt" 2>&1) && bad "a non-empty dir was taken"
+grep -qF "$work/web is not empty" <<< "$msg" || bad "non-empty: $msg"
+msg=$(timeout 20 "$boink" new "$work/dev" 2>&1) && bad "a dev build made an app with no --urls"
+grep -qF "dev build (version dev)" <<< "$msg" && grep -qF -- "--urls FILE" <<< "$msg" || bad "dev: $msg"
+grep -v '^roc-boink-html ' "$here/urls.txt" > "$work/nohtml.txt"
+msg=$(timeout 20 "$boink" new "$work/nohtml" --urls="$work/nohtml.txt" 2>&1) && bad "a missing row was taken"
+grep -qF "$work/nohtml.txt has no URL of roc-boink-html" <<< "$msg" || bad "missing row: $msg"
+[ ! -e "$work/nohtml" ] || bad "a missing row wrote $work/nohtml"
+msg=$(timeout 20 "$boink" new "$work/m" --platform=macos --urls="$here/urls.txt" 2>&1) && bad "macos from urls.txt was taken"
+grep -qF -- "--urls manifest-macos.json" <<< "$msg" || bad "macos hint: $msg"
+msg=$(timeout 20 "$boink" new "$work/x" --platform=foo 2>&1) && bad "an unknown platform was taken"
+grep -qF "the platforms are $platforms" <<< "$msg" || bad "unknown platform: $msg"
+msg=$(timeout 20 "$boink" 2>&1)
+grep -qF "boink new <dir> [--platform=$platforms] [--urls=<file>]" <<< "$msg" || bad "usage: $msg"
+[ $fail = 0 ] && echo "[new_cmd] passed"
+exit $fail

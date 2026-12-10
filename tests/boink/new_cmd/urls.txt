@@ -1,0 +1,7 @@
+roc-boink-core https://example.invalid/0.0.0/roc-boink-core-c1.tar.zst
+roc-boink-html https://example.invalid/0.0.0/roc-boink-html-h1.tar.zst
+roc-boink-web https://example.invalid/0.0.0/roc-boink-web-w1.tar.zst
+roc-boink-blitz https://example.invalid/0.0.0/roc-boink-blitz-b1.tar.zst
+roc-boink-dvui https://example.invalid/0.0.0/roc-boink-dvui-d1.tar.zst
+roc-boink-dvui-platform https://example.invalid/0.0.0/roc-boink-dvui-platform-p1.tar.zst
+roc-boink-tool https://example.invalid/0.0.0/roc-boink-tool-t1.tar.zst

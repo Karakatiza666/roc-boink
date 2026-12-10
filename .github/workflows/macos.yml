@@ -715,7 +715,7 @@ jobs:
         run: |
           set -o pipefail
           scripts/release-macos.sh bundle "$VERSION" 2>&1 | tee bundle.log
-      - name: check, a user's build from the bundle URLs with no SDK
+      - name: check, a user's build from the bundle URLs with no SDK (counter_tpl, todos_tpl, and boink new --platform=macos --urls manifest-macos.json)
         shell: bash
         run: |
           set -o pipefail

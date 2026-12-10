@@ -32,7 +32,8 @@
 #   scripts/release-macos.sh check OUT_DIR
 #       (Mac; release step 6 for macOS) a user's build from the bundles of OUT_DIR: they are
 #       served on 127.0.0.1 and fetched into an empty Roc cache by their release URLs (the
-#       URLs need not be live), counter_tpl and todos_tpl are copied out with headers naming those URLs and
+#       URLs need not be live), the app of `boink new --platform=macos --urls` with the manifest is
+#       made (BN1), counter_tpl and todos_tpl are copied out with headers naming those URLs and
 #       built with `boink build` under `env -i` with DEVELOPER_DIR=/nonexistent,
 #       no SDKROOT and PATH=/usr/bin:/bin (no Xcode, no Command Line Tools). Then `otool -L`,
 #       the count of SDK or Xcode paths in the binary (must be 0), and a launch with
@@ -195,15 +196,16 @@ stubs() {
 	[ -z "$left" ] || { printf '%s\n' "$left" >&2; die "libhost.a references names that no stub has (above): the arm64mac inputs miss a library"; }
 }
 
-# check_stage DIR CORE_URL: the platform stage. Its .roc files are the platform's three; main.roc
+# check_stage DIR CORE_URL: the platform stage. Its .roc files are the platform's three (and template/, which is templates/new/macos); main.roc
 # names core by CORE_URL and no package by a path; its only target is arm64mac, whose every input
 # is in targets/arm64mac/, whose .tbd files are exactly those inputs, each with the licence
 # header; no macos-sysroot; the licenses.
 check_stage() {
 	local top=$1 core_url=$2 want got f inputs tbds
 	want=$(printf '%s\n' Host.roc Worker.roc main.roc)
-	got=$(cd "$top" && find . -name '*.roc' | sed 's#^\./##' | LC_ALL=C sort)
+	got=$(cd "$top" && find . -name '*.roc' ! -path './template/*' | sed 's#^\./##' | LC_ALL=C sort)
 	[ "$got" = "$want" ] || { printf '%s\n' "$got" >&2; die "the stage has .roc files other than main.roc, Host.roc and Worker.roc (above)"; }
+	diff -r templates/new/macos "$top/template" > /dev/null 2>&1 || die "the stage's template/ is not templates/new/macos (boink new)"
 	grep -qF "core: \"$core_url\"," "$top/main.roc" || die "the stage's main.roc does not name core by $core_url"
 	! grep -nE '^[^#]*: "\.{1,2}/' "$top/main.roc" >&2 || die "the stage's main.roc names a package by a path (a second core)"
 	! grep -nE '^[[:space:]]*(x64glibc|arm64glibc|x64mac|x64mingw|wasm32)[[:space:]]*:' "$top/main.roc" >&2 || die "the stage's main.roc keeps a target other than arm64mac"
@@ -241,6 +243,7 @@ stage_platform() {
 ' ''
 	cp "$lib" "$top/targets/arm64mac/libhost.a"
 	platform_licenses "$top"
+	stage_template macos "$top"
 }
 
 # macos_release VERSION OUT: the macOS half of a release into OUT (see `bundle` above). The one
@@ -334,7 +337,8 @@ check() {
 	local out work home app exe code=0 n f core_url appkit_url pf_url apps
 	out=$(cd "$1" && pwd)
 	shift
-	apps=${*:-counter_tpl todos_tpl}
+	apps=${*:-counter_tpl todos_tpl new}
+	CHECK_OUT=$out
 	[ -x "$BOINK" ] || die "no $BOINK (tools/zig/zig build boink)"
 	mkdir -p "$REL"
 	work=$(mktemp -d "$REL/check.XXXXXX")
@@ -363,14 +367,21 @@ check() {
 }
 
 # check_app WORK HOME APP CORE_URL APPKIT_URL PF_URL: examples/macos/APP copied out with a header
-# naming the URLs, built with no SDK, its load commands and SDK paths checked, launched.
+# naming the URLs (APP `new`: the app of `boink new --platform=macos --urls manifest-macos.json`), built with no SDK, its load commands and SDK paths checked, launched.
 check_app() {
 	local work=$1 home=$2 name=$3 app=$1/$3 exe=$1/$3.exe code=0 n
-	mkdir -p "$app"
-	cp examples/macos/"$name"/app.roc examples/macos/"$name"/*.boink "$app/"
-	replace "$app/app.roc" 'core: "../../../packages/core/main.roc",' "core: \"$4\","
-	replace "$app/app.roc" 'macos: "../../../packages/macos/main.roc",' "macos: \"$5\","
-	replace "$app/app.roc" 'pf: platform "../../../platforms/macos/main.roc",' "pf: platform \"$6\","
+	if [ "$name" = new ]; then
+		# BN1: `boink new --platform=macos` with the run's manifest-macos.json; the app must be
+		# templates/new/macos with only its placeholders replaced.
+		"$BOINK" new "$app" --platform=macos --urls="$CHECK_OUT/manifest-macos.json" >&2 || die "check: boink new --platform=macos failed"
+		python3 -I scripts/boink-new-check.py compare templates/new/macos "$app" "$CHECK_OUT/manifest-macos.json" >&2 || die "check: the boink new app is not the template with its placeholders replaced"
+	else
+		mkdir -p "$app"
+		cp examples/macos/"$name"/app.roc examples/macos/"$name"/*.boink "$app/"
+		replace "$app/app.roc" 'core: "../../../packages/core/main.roc",' "core: \"$4\","
+		replace "$app/app.roc" 'macos: "../../../packages/macos/main.roc",' "macos: \"$5\","
+		replace "$app/app.roc" 'pf: platform "../../../platforms/macos/main.roc",' "pf: platform \"$6\","
+	fi
 	sed -n '1,5p' "$app/app.roc" >&2
 	# No Xcode and no Command Line Tools: xcrun fails here, and roc links with its own lld, the
 	# bundle's stubs and its own libSystem.tbd. At most 300 s (macOS has no timeout(1)).
@@ -430,7 +441,7 @@ self_test() {
 	sed -n '/^	targets: {/,/^	}/p' "$w/stage/main.roc"
 	core_url=https://example.invalid/9.9.9/$(cd "$w/out-stage" && ls roc-boink-core-*.tar.zst)
 	run_case name-in-no-stub fail NM_UNDEFINED="$fx/libhost.undefined"
-	for m in stub-missing extra-stub no-header x64glibc path-core no-license; do
+	for m in stub-missing extra-stub no-header x64glibc path-core no-license no-template; do
 		rm -rf "$w/m"
 		cp -R "$w/stage" "$w/m"
 		case $m in
@@ -462,10 +473,14 @@ self_test() {
 			rm "$w/m/licenses/boink/llvm-LICENSE.TXT"
 			mutant $m "licenses/boink/llvm-LICENSE.TXT"
 			;;
+		no-template)
+			rm "$w/m/template/Counter.boink"
+			mutant $m "template/ is not templates/new/macos"
+			;;
 		esac
 	done
 	[ $rc = 0 ] || exit 1
-	echo "release-macos: self-test ok (the stage passes; a name in no stub, a stub missing or extra, no header, x64glibc, a path core, a missing license: each fails)"
+	echo "release-macos: self-test ok (the stage passes; a name in no stub, a stub missing or extra, no header, x64glibc, a path core, a missing license, a changed template/: each fails)"
 }
 
 # boink_archive DIR [OUT]: the archived macOS boink (see the header). Without OUT, only the archive.
