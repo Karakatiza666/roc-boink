@@ -5,17 +5,29 @@
   "version": "0.1.0",
   "publisher": "karakatiza666",
   "license": "UPL-1.0",
-  "repository": { "type": "git", "url": "https://github.com/Karakatiza666/boink-vscode" },
-  "engines": { "vscode": "^1.90.0" },
-  "categories": ["Programming Languages"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Karakatiza666/boink-vscode"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
   "main": "./dist/extension.js",
   "activationEvents": [],
   "contributes": {
     "languages": [
       {
         "id": "boink",
-        "aliases": ["Boink", "boink"],
-        "extensions": [".boink"],
+        "aliases": [
+          "Boink",
+          "boink"
+        ],
+        "extensions": [
+          ".boink"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -28,7 +40,108 @@
           "source.css": "css"
         }
       }
-    ]
+    ],
+    "commands": [
+      {
+        "command": "boink.restartServer",
+        "title": "Restart Language Server",
+        "category": "Boink"
+      },
+      {
+        "command": "boink.updateBinary",
+        "title": "Check for boink Updates",
+        "category": "Boink"
+      },
+      {
+        "command": "boink.showOutput",
+        "title": "Show Output",
+        "category": "Boink"
+      },
+      {
+        "command": "boink.showBinaryInfo",
+        "title": "Show boink Binary Info",
+        "category": "Boink"
+      }
+    ],
+    "configuration": {
+      "title": "Boink",
+      "properties": {
+        "boink.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Path of the boink executable. When set, it is used as is and nothing is downloaded."
+        },
+        "boink.version": {
+          "type": "string",
+          "default": "latest",
+          "description": "The boink release to download: \"latest\" or a release tag such as \"0.0.2\"."
+        },
+        "boink.download.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Download boink from GitHub releases. When off, boink is taken from PATH (unless boink.path is set)."
+        },
+        "boink.releaseRepo": {
+          "type": "string",
+          "default": "Karakatiza666/roc-boink",
+          "description": "The GitHub repository (owner/name) whose releases boink is downloaded from."
+        },
+        "boink.roc.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Path of roc for the check on save (initializationOptions.roc). Empty: the server's default."
+        },
+        "boink.lsp.debounceMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0,
+          "description": "Delay in ms before diagnostics are computed after an edit. Empty: the server's default."
+        },
+        "boink.lsp.checkTimeoutMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0,
+          "description": "Time limit in ms of the roc check on save. Empty: the server's default."
+        },
+        "boink.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Trace the communication between VS Code and the boink language server."
+        }
+      }
+    }
   },
-  "scripts": {}
+  "scripts": {
+    "compile": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "check": "tsc --noEmit -p .",
+    "test": "node --import tsx --test --test-timeout=60000 \"test/client/**/*.test.ts\"",
+    "package": "vsce package --no-dependencies",
+    "vscode:prepublish": "node esbuild.mjs --production"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vscode-languageserver-protocol": "^3.18.7"
+  }
 }
