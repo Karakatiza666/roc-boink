@@ -635,7 +635,7 @@ The full results, the conditions and the steps to record a run: [perf/jfb/README
 
 ## Install boink with Talon
 
-On Linux (x64, arm64) and macOS (x64, arm64), install boink with Talon:
+On Linux (x64, arm64) and macOS on Apple silicon, install boink with Talon:
 
 ```sh
 tln tool install Karakatiza666/roc-boink/boink@0.0.2
