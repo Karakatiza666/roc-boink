@@ -6,6 +6,9 @@
 #   probe      T4f fiber probe: 100 fiber tasks under a running NSApplication (step M5)
 #   stubprobe  MSP1: counter_tpl and swap_tpl linked with only generated .tbd stubs and roc's libSystem,
 #              their specs run (scripts/macos-stub-probe.sh ci); the stubs and logs in log-stubprobe
+#   boinktool  TL1: the Talon app of boink built by roc for arm64mac with no SDK, codesign -v, boink --version,
+#              boink check of todomvc_tpl against the archived boink; x64mac links (runs under Rosetta if
+#              present) (scripts/boink-tool-mac.sh ci); the summary and logs in log-boinktool
 #   host       libhost.a (scripts/macos.sh host), counter_tpl linked, its symbol check
 #   app NAME   the apps job: the test host (scripts/macos.sh host test), then examples/macos/NAME
 #              built and run on tests/macos/<NAME less _tpl>.steps (scripts/macos.sh app NAME);

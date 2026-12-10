@@ -159,7 +159,9 @@
 #                      boink-tool-host, cold 69 s, 2.1 GiB), then tests/release/boink_tool_test.sh
 #                      (scripts/release-boink-tool.sh, its check: `tln tool install` through the
 #                      fake GitHub API and boink --version, then four mutants: wrong prefix, two
-#                      app bundles, no roc: pin, a missing target). Skipped without tln.
+#                      app bundles, no roc: pin, a missing target), and scripts/boink-tool-mac.sh
+#                      self-test (the arm64mac app's ad-hoc signature, a changed and an unsigned
+#                      mutant). Skipped without tln.
 #   release-dvui       the DVUI bundles of REL3 R2: the two host builds (zig build dvui-release and
 #                      dvui-release -Ddvui), zig build release into .tmp/ci/release-dvui/dist,
 #                      scripts/release-dvui.sh on it, then its check (a fresh home: window
@@ -935,7 +937,7 @@ capped_jobs release-tools "bash scripts/release-tools.sh build-one x86_64-linux"
 	"bash scripts/release-tools.sh build-one x86_64-windows" "bash scripts/release-tools.sh build-one aarch64-macos" \
 	"bash tests/release/tools_test.sh"
 if command -v tln >/dev/null || [ -n "${TLN:-}" ]; then
-	capped_jobs release-boink-tool "${Z[*]} boink-tool-host" "bash tests/release/boink_tool_test.sh"
+	capped_jobs release-boink-tool "${Z[*]} boink-tool-host" "bash scripts/boink-tool-mac.sh self-test" "bash tests/release/boink_tool_test.sh"
 else
 	skip release-boink-tool "no tln (Talon's install.sh installs it; TLN names another)"
 fi

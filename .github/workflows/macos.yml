@@ -10,7 +10,7 @@
 #   wave 3: apps, specs (with the bundles), timings
 #   wave 4: releases, outside, axprobe
 #   wave 5: keysprobe, probe
-# stubprobe (MSP1) needs only select: it starts at once, on its own runner.
+# stubprobe (MSP1) and boinktool (TL1) need only select: each starts at once, on its own runner.
 # A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps and specs in wave 3 (5) and to releases in wave 4 (4).
 name: macos
@@ -42,6 +42,7 @@ jobs:
       host: ${{ steps.pick.outputs.host }}
       probe: ${{ steps.pick.outputs.probe }}
       stubprobe: ${{ steps.pick.outputs.stubprobe }}
+      boinktool: ${{ steps.pick.outputs.boinktool }}
       apps: ${{ steps.pick.outputs.apps }}
       checks: ${{ steps.pick.outputs.checks }}
       specs: ${{ steps.pick.outputs.specs }}
@@ -81,6 +82,7 @@ jobs:
             out host has host
             out probe has probe
             out stubprobe has stubprobe
+            out boinktool has boinktool
             out apps list app
             out checks lines edit edit-mutant ax ax-mutant shot window keys tab tab-mutant pin-mutant fade-in-mutant reduce-motion-mutant swap-reduce-mutant swap-edge-mutant disclose-layout-mutant spring-mutant
             out specs list spec
@@ -934,6 +936,39 @@ jobs:
             .tmp/macos/*.err
           retention-days: 7
 
+  # TL1, the Talon install of boink on macOS (scripts/boink-tool-mac.sh ci): the boink tool hosts, then
+  # roc build --opt=speed of the stub app for arm64mac with no SDK (roc's lld and libSystem.tbd), otool -L,
+  # codesign -v and its unsigned mutant, boink --version, and boink check of a todomvc_tpl copy compared with
+  # the archived boink; x64mac links, and runs under Rosetta when the runner has it. The artifact has the
+  # summary and the logs, never a binary.
+  boinktool:
+    needs: select
+    if: needs.select.outputs.boinktool == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - name: boink tool
+        shell: bash
+        run: scripts/boink-tool-mac.sh ci 2>&1 | tee boinktool.log
+      - name: job summary
+        if: always()
+        shell: bash
+        run: cat .tmp/boink-tool-mac/summary.md >> "$GITHUB_STEP_SUMMARY" 2> /dev/null || echo "no summary" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-boinktool
+          path: |
+            *.log
+            .tmp/boink-tool-mac/*.md
+            .tmp/boink-tool-mac/*.log
+            .tmp/boink-tool-mac/*.txt
+            .tmp/boink-tool-mac/*.err
+          include-hidden-files: true
+          retention-days: 7
+
   # An outside user's build (QA item 6; scripts/macos-outside.sh). The release host is built in the checkout with
   # Xcode (the shape a release would ship), then only what a user would get is copied to a directory outside the
   # checkout (no .git, tests, .tmp, docs) and counter_tpl and stopwatch_tpl are built there with the Command Line
@@ -1105,7 +1140,7 @@ jobs:
   # skipped does not count. A capacity cancel is red: rerun the failed jobs.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, axprobe, keysprobe, probe, stubprobe, outside, safari]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, axprobe, keysprobe, probe, stubprobe, boinktool, outside, safari]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
