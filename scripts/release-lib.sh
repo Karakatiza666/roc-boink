@@ -78,17 +78,20 @@ fetch() {
 
 # fetch_all HOME WORK DIST: every bundle of DIST/urls.txt, in its order (core first), as the
 # kind that DIST/manifest.json gives it (platform or package). Roc has a smaller size limit for
-# a package than for a platform, so a wrong kind can fail a large platform.
+# a package than for a platform, so a wrong kind can fail a large platform. A row of kind
+# "tool" (a boink archive, scripts/release-tools.sh) is skipped: Roc never fetches a tool, and
+# urls.txt does not list one.
 fetch_all() {
   local name url kind
   while read -r name url; do
     kind=$(python3 -I -c '
 import json, sys
 kinds = [f.get("kind") for f in json.load(open(sys.argv[1]))["files"] if f["name"] == sys.argv[2]]
-if len(kinds) != 1 or kinds[0] not in ("platform", "package"):
+if len(kinds) != 1 or kinds[0] not in ("platform", "package", "tool"):
     sys.exit(f"{sys.argv[1]}: no kind (platform or package) for {sys.argv[2]}")
 print(kinds[0])
 ' "$3/manifest.json" "$name") || return 1
+    [ "$kind" != tool ] || continue
     fetch "$1" "$2" "${url##*/}" "$kind" || return 1
   done <"$3/urls.txt"
 }
@@ -117,6 +120,25 @@ check_platform() {
   wait "$serve_pid" 2>/dev/null || true
   serve_pid=
   return $rc
+}
+
+# plugin_tpl_copy DIR PF_URL API_URL: a copy of examples/plugin_tpl in DIR whose Build.roc and
+# plugin name the release URLs of roc-boink-plugin and roc-boink-plugin-api, and whose app.roc
+# names the repo's packages by paths from DIR (roc refuses an absolute path). Run from the repo root.
+plugin_tpl_copy() {
+  local app=$1 up
+  rm -rf "$app"
+  cp -r examples/plugin_tpl "$app"
+  rm -rf "$app/.boink"
+  up=$(realpath --relative-to="$app" "$(pwd)")
+  sed -i "s|\"\.\./\.\./|\"$up/|" "$app/app.roc"
+  replace "$app/Build.roc" 'platform "../../platforms/plugin/main.roc"' "platform \"$2\"" || return 1
+  replace "$app/Build.roc" 'plugin: "../../packages/plugin/main.roc"' "plugin: \"$3\"" || return 1
+  replace "$app/plugins/upper/main.roc" 'plugin: "../../../../packages/plugin/main.roc"' "plugin: \"$3\"" || return 1
+  if grep -rn 'platforms/plugin\|packages/plugin' "$app" >&2; then
+    echo "plugin_tpl_copy: $app still names the plugin platform or package by path" >&2
+    return 1
+  fi
 }
 
 # url_of NAME DIST: the release URL of a bundle.

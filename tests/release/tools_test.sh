@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# scripts/release-tools.sh on the built binaries (scripts/release-tools.sh build, or build-one
+# for each target): the four boink archives and their checks pass, then three mutants, each on
+# a copy, must fail the check:
+#   1. the aarch64-macos binary without its LC_CODE_SIGNATURE load command (unsigned);
+#   2. manifest.json without the tool row of aarch64-linux;
+#   3. the x86_64-linux binary with the build machine's path (the repository root) in it.
+# Each run has a time limit. Run from the repo root: bash tests/release/tools_test.sh
+. scripts/roc-env.sh
+set -euo pipefail
+shopt -s inherit_errexit
+root=$(pwd)
+export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
+mkdir -p "$TMPDIR" .tmp/release
+die() { echo "[tools-test] FAIL: $*" >&2; exit 1; }
+stage=$(mktemp -d "$root/.tmp/release/tools-test.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+trap 'exit 143' TERM
+build=$root/.tmp/release-tools/build
+for t in x86_64-linux aarch64-linux x86_64-windows aarch64-macos; do
+  [ -d "$build/$t/bin" ] || die "no $build/$t/bin: run scripts/release-tools.sh build"
+done
+base=https://example.invalid/tools-test
+
+# run NAME [ENV...]: release-tools.sh 0.0.0 into $stage/NAME, its log in $stage/NAME.log.
+run() {
+  local name=$1
+  shift
+  env "$@" timeout 300 bash scripts/release-tools.sh 0.0.0 "$stage/$name" "$base" > "$stage/$name.log" 2>&1
+}
+
+run good || { tail -30 "$stage/good.log" >&2; die "release-tools.sh failed on the built binaries"; }
+grep -q '^boink-' "$stage/good/urls.txt" 2> /dev/null && die "urls.txt has a tool row"
+python3 -I - "$stage/good/manifest.json" << 'PY' || die "the tool rows of manifest.json are wrong"
+import json, sys
+rows = [f for f in json.load(open(sys.argv[1]))["files"] if f["kind"] == "tool"]
+want = {"x86_64-linux", "aarch64-linux", "x86_64-windows", "aarch64-macos"}
+assert {r["target"] for r in rows} == want and len(rows) == 4, rows
+assert all(r["url"] == "https://example.invalid/tools-test/" + r["file"] for r in rows), rows
+PY
+for t in x86_64-linux aarch64-linux x86_64-windows aarch64-macos; do
+  grep -q " boink-0.0.0-$t.tar.gz\$" "$stage/good/SHA256SUMS" || die "SHA256SUMS has no line of $t"
+done
+echo "[tools-test] ok: the four archives, their rows and checks"
+
+# 1. Unsigned: the load command LC_CODE_SIGNATURE (0x1d) renamed to an unknown command.
+cp -r "$build" "$stage/bin1"
+python3 -I - "$stage/bin1/aarch64-macos/bin/boink" << 'PY'
+import struct, sys
+p = sys.argv[1]
+d = bytearray(open(p, "rb").read())
+at, n = 32, 0
+for _ in range(struct.unpack_from("<I", d, 16)[0]):
+    cmd, size = struct.unpack_from("<II", d, at)
+    if cmd == 0x1D:
+        struct.pack_into("<I", d, at, 0x7FFF)
+        n += 1
+    at += size
+assert n == 1, n
+open(p, "wb").write(d)
+PY
+if run mut1 RELEASE_TOOLS_BIN="$stage/bin1"; then die "mutant 1: an unsigned aarch64-macos boink passed"; fi
+grep -q 'no LC_CODE_SIGNATURE' "$stage/mut1.log" || { tail "$stage/mut1.log" >&2; die "mutant 1: no signature message"; }
+echo "[tools-test] ok: mutant 1 (no ad-hoc signature) fails"
+
+# 2. A target missing from the manifest.
+cp -r "$stage/good" "$stage/mut2"
+python3 -I - "$stage/mut2/manifest.json" << 'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+m["files"] = [f for f in m["files"] if f.get("target") != "aarch64-linux"]
+json.dump(m, open(sys.argv[1], "w"), indent=2)
+PY
+if timeout 300 bash scripts/release-tools.sh check "$stage/mut2" > "$stage/mut2.log" 2>&1; then die "mutant 2: a manifest without aarch64-linux passed"; fi
+grep -q 'not one of each' "$stage/mut2.log" || { tail "$stage/mut2.log" >&2; die "mutant 2: no message of the missing row"; }
+echo "[tools-test] ok: mutant 2 (a target missing from the manifest) fails"
+
+# 3. The build machine's path in the x86_64-linux binary (bytes after the ELF's end: it still runs).
+cp -r "$build" "$stage/bin3"
+printf '%s\0' "$root/zig/boink/src/main.zig" >> "$stage/bin3/x86_64-linux/bin/boink"
+if run mut3 RELEASE_TOOLS_BIN="$stage/bin3"; then die "mutant 3: a binary with the build machine's path passed"; fi
+grep -q "contains the build machine's path" "$stage/mut3.log" || { tail "$stage/mut3.log" >&2; die "mutant 3: no path message"; }
+echo "[tools-test] ok: mutant 3 (the build machine's path in a binary) fails"
+if [ -n "${TOOLS_TEST_LOGS:-}" ]; then cp "$stage"/*.log "$TOOLS_TEST_LOGS/"; fi
+echo "[tools-test] passed"

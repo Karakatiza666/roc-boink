@@ -137,7 +137,12 @@
 #                      the test of check_platform (tests/release/platform_check_test.sh: the
 #                      plugin platform and API bundles of scripts/release-plugin.sh from a
 #                      local server, fetched by the kind of manifest.json, then roc build and
-#                      boink check of a plugin_tpl copy on their URLs)
+#                      boink check of a plugin_tpl copy on their URLs, and fetch_all skips a
+#                      tool row), then boink for the four targets of the boink archives
+#                      (scripts/release-tools.sh build-one, one job each, cold 64 to 152 s) and
+#                      their test (tests/release/tools_test.sh: the archives and their checks,
+#                      then three mutants: no macOS signature, a target missing from the
+#                      manifest, the build machine's path in a binary)
 #   release-apps       zig build release-apps   (scripts/release-apps.sh: a hand-written SPA, a
 #                      template SPA and an SSR app on the release bundles alone, outside the
 #                      tree, in headless Chromium; the SSR app is skipped with a warning when
@@ -893,7 +898,10 @@ else
 	skip browser-env "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
-capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/platform_check_test.sh"
+capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/platform_check_test.sh" \
+	"bash scripts/release-tools.sh build-one x86_64-linux" "bash scripts/release-tools.sh build-one aarch64-linux" \
+	"bash scripts/release-tools.sh build-one x86_64-windows" "bash scripts/release-tools.sh build-one aarch64-macos" \
+	"bash tests/release/tools_test.sh"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	capped release-apps "${Z[@]}" release-apps
 else

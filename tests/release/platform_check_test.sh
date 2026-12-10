@@ -5,7 +5,8 @@
 # check_platform fetches the two bundles from a local server into an empty home and builds a
 # copy of examples/plugin_tpl whose Build.roc names both release URLs (roc build of Build.roc:
 # the plugin runner). Then `boink check` of the copy's app.roc builds its runner from the URL
-# platform. Last, fetch_all fails on a manifest without a kind.
+# platform. Last, fetch_all skips a row of kind tool (a boink archive) and fails on a manifest
+# without a kind.
 # Needs platforms/plugin/targets/x64glibc/libhost.a and boink (tools/zig/zig build plugin-host
 # boink; BOINK names another boink).
 # Run from the repo root: bash tests/release/platform_check_test.sh
@@ -40,17 +41,9 @@ if kinds != want:
     sys.exit(f"manifest.json kinds {kinds}, not {want}")
 PY2
 
-# The copy is deeper than examples/plugin_tpl: app.roc's paths to the repo change with it
-# (roc refuses an absolute path).
+# The copy is deeper than examples/plugin_tpl (plugin_tpl_copy makes app.roc's paths right).
 app="$stage/app"
-cp -r examples/plugin_tpl "$app"
-rm -rf "$app/.boink"
-up=$(realpath --relative-to="$app" "$root")
-sed -i "s|\"\.\./\.\./|\"$up/|" "$app/app.roc"
-replace "$app/Build.roc" 'platform "../../platforms/plugin/main.roc"' "platform \"$pf_url\""
-replace "$app/Build.roc" 'plugin: "../../packages/plugin/main.roc"' "plugin: \"$api_url\""
-replace "$app/plugins/upper/main.roc" 'plugin: "../../../../packages/plugin/main.roc"' "plugin: \"$api_url\""
-! grep -n 'platforms/plugin\|packages/plugin' -r "$app" || die "the copy still names the plugin platform or package by path"
+plugin_tpl_copy "$app" "$pf_url" "$api_url" || die "plugin_tpl_copy failed"
 check_platform "$stage/check-home" "$stage/check" "$new" roc-boink-plugin "$app/Build.roc" \
   || die "check_platform of roc-boink-plugin failed"
 [ -x "$app/Build" ] || die "roc build made no runner $app/Build"
@@ -78,3 +71,17 @@ if log=$(check_platform "$stage/check-home" "$stage/check" "$new" roc-boink-plug
 fi
 grep -q 'no kind (platform or package) for roc-boink-plugin' <<<"$log" || { printf '%s\n' "$log" >&2; die "no kind message"; }
 echo "[platform-check-test] ok: fetch_all fails on a bundle without a kind"
+
+# A tool row (scripts/release-tools.sh) is skipped: no fetch (no server runs now, so a fetch
+# would fail). Its mutant: the same row as a package is fetched, and fails.
+tool="$stage/tool"
+mkdir -p "$tool"
+echo "boink-x86_64-linux https://example.invalid/boink-0.0.0-x86_64-linux.tar.gz" >"$tool/urls.txt"
+printf '{"files": [{"name": "boink-x86_64-linux", "kind": "tool", "file": "boink-0.0.0-x86_64-linux.tar.gz"}]}\n' >"$tool/manifest.json"
+serve_port=1
+fetch_all "$stage/tool-home" "$tool" "$tool" || die "fetch_all did not skip a tool row"
+sed -i 's/"tool"/"package"/' "$tool/manifest.json"
+if timeout 60 bash -c '. scripts/release-lib.sh; roc=$1; fetch_all "$2/tool-home" "$3" "$3"' _ "$roc" "$stage" "$tool" >/dev/null 2>&1; then
+  die "mutant: fetch_all passed on the row as a package (it must fetch it, and the fetch fails)"
+fi
+echo "[platform-check-test] ok: fetch_all skips a tool row (its mutant as a package is fetched and fails)"
