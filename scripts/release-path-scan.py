@@ -13,8 +13,9 @@ and the exit status is 1. Patterns: the build root (ROOT) and $HOME; /home/<name
 zig-global/ (Zig's cache paths and its temporary object names); an absolute .cargo/registry/src/
 (a Rust panic location without --remap-path-prefix).
 
-Allowlist: none. A remapped path (/boink/..., /cargo/registry/src/..., /rustup/...) matches no
-pattern, so it needs none; add an entry here, with its reason, only for content that must keep one.
+A remapped path (/boink/..., /cargo/registry/src/..., /rustup/...) matches no pattern. The
+allowlist (ALLOW) names the content that must keep one, each entry with its reason: a match inside
+a match of the entry's text, in a file of the entry's asset and path, is not a finding.
 """
 import io
 import os
@@ -26,7 +27,15 @@ import tarfile
 import tempfile
 import zipfile
 
-ALLOW = []  # (asset glob, path regex, pattern name): none today, see above.
+# (asset regex, path regex, text regex): see the docstring.
+ALLOW = [
+    # libaccesskit.a is AccessKit's prebuilt release library (accesskit-c, lib/linux/x86_64/static/,
+    # from the zig-pkg dependency of DVUI); no build here makes it. Its Rust panic locations name
+    # the crates' sources on AccessKit's own CI runner. The bytes are the same in every release (the
+    # dependency's hash pins them), and they name no machine of ours.
+    (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)targets/x64glibc/libaccesskit\.a$",
+     rb"/home/runner/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
+]
 
 
 def patterns(root, home):
@@ -82,13 +91,16 @@ class Scan:
         self.pats, self.fails, self.files = pats, [], 0
 
     def bytes(self, asset, path, member, data):
+        allowed = [m.span() for a, p, t in ALLOW if re.fullmatch(a, asset) and re.search(p, path)
+                   for m in re.finditer(t, data)]
         for pname, rx in self.pats:
-            m = rx.search(data)
-            if m and not any(re.fullmatch(a, asset) and re.search(p, path) and n == pname for a, p, n in ALLOW):
+            ms = [m for m in rx.finditer(data) if not any(s <= m.start() and m.end() <= e for s, e in allowed)]
+            if ms:
+                m = ms[0]
                 ctx = data[max(0, m.start() - 20):m.end() + 40].decode("latin-1")
                 ctx = "".join(c if c.isprintable() else "." for c in ctx)
                 self.fails.append("FAIL %s / %s / %s: %s (%d matches; e.g. ...%s...)" % (
-                    asset, path, member or "-", pname, len(rx.findall(data)), ctx))
+                    asset, path, member or "-", pname, len(ms), ctx))
 
     def blob(self, asset, path, data, member=""):
         self.files += 1
