@@ -40,8 +40,17 @@
 #                                       builds them, not the host crate (scripts/cargo-deps.sh):
 #                                       the first of two capped jobs of a cold host (CI7)
 #   scripts/blitz.sh cross-deps TRIPLE  the same for `cross TRIPLE` (exit 77 without the target)
-#   scripts/blitz.sh crt-files          the glibc start files of host alone (Linux; no cargo
-#                                       build), for scripts/package-blitz.sh build crt
+#   scripts/blitz.sh cross-host TRIPLE  the host's static library alone, cross-built for TRIPLE
+#                                       as `cross` builds it (its step 2), into
+#                                       .tmp/blitz/cross-target/TRIPLE/PROFILE/libhost.a. With
+#                                       CROSS_PROFILE=dist (default release) it and cross-deps
+#                                       use the dist profile: the hosts of a release
+#                                       (scripts/release-platforms.sh, REL3 R1)
+#   scripts/blitz.sh crt-files [TARGET] the C runtime files of TARGET's main.roc inputs alone,
+#                                       in platforms/blitz/targets/TARGET (Linux; no cargo
+#                                       build): x64glibc (default on x86_64) and arm64glibc the
+#                                       glibc start files, x64mingw the MinGW runtime and the
+#                                       import libraries; for scripts/package-blitz.sh build crt
 #   scripts/blitz.sh test               host, the engine's Zig unit tests, the Rust unit tests of
 #                                       the host and the scheduler (boink-sched), `roc build` of the
 #                                       M0 apps and their headless scripts against the expected
@@ -404,6 +413,9 @@ crt_files() { # dir [zig arch: x86_64 (default) or aarch64]
 # compiler and linker of every target (platforms/blitz/cross/zigcc.sh, linked as
 # <target>-cc and -ar into $OUT/cross/bin); Rust needs only `rustup target add`.
 CROSS_TARGETS=${BOINK_CROSS_TARGETS:-x86_64-pc-windows-gnullvm aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu}
+# The cargo profile of cross-deps and cross-host: release (the tests' `cross`), or dist for a
+# release's hosts (scripts/package-blitz.sh build cross-deps:TRIPLE and cross:TRIPLE).
+CROSS_PROFILE=${CROSS_PROFILE:-release}
 LLVM_BIN=$(ls -d "$(rustc --print sysroot 2> /dev/null)"/lib/rustlib/*/bin 2> /dev/null | head -1)
 roc_target_of() {
 	case $1 in
@@ -572,7 +584,7 @@ for l in open(sys.argv[1]):
 		?*) cp "$tests" "$out/boink-sched-tests" ;;
 		esac
 		# 2. The host's static library (build.rs builds the Zig engine for the target).
-		if ! (cd "$PF/host" && with_cross "$t" "$CARGO" build --release -j6 --target "$t") >> "$log" 2>&1; then
+		if ! CROSS_PROFILE=release cross_host "$t" >> "$log" 2>&1; then
 			echo "blitz: FAIL cross $t: the host did not build"; grep -E '^error' -A5 "$log" | head -30; fails=$((fails + 1)); continue
 		fi
 		mkdir -p "$PF/targets/$rt"
@@ -739,7 +751,22 @@ host_deps() { sources && (cd "$PF/host" && "$ROOT/scripts/cargo-deps.sh" "$CARGO
 cross_deps() { # rust target
 	sources || return 1
 	target_installed "$1" || { echo "blitz: cross-deps $1: skipped (rustup target add $1)"; return 77; }
-	(cd "$PF/host" && with_cross "$1" "$ROOT/scripts/cargo-deps.sh" "$CARGO" build --release -j6 --target "$1")
+	(cd "$PF/host" && with_cross "$1" "$ROOT/scripts/cargo-deps.sh" "$CARGO" build --profile "$CROSS_PROFILE" -j6 --target "$1")
+}
+# The host for rust target $1 with CROSS_PROFILE: $OUT/cross-target/$1/$CROSS_PROFILE/libhost.a.
+cross_host() { # rust target
+	target_installed "$1" || { echo "blitz: cross-host $1: skipped (rustup target add $1)"; return 77; }
+	(cd "$PF/host" && with_cross "$1" "$CARGO" build --profile "$CROSS_PROFILE" -j6 --target "$1")
+}
+# The C runtime files of a Roc target (crt-files): the glibc start files on Linux, the MinGW
+# runtime and import libraries for x64mingw.
+crt_files_of() { # roc target
+	case $1 in
+	x64glibc) crt_files "$PF/targets/$1" x86_64 ;;
+	arm64glibc) crt_files "$PF/targets/$1" aarch64 ;;
+	x64mingw) mingw_files "$PF/targets/$1" ;;
+	*) echo "blitz: crt-files: no C runtime files for $1 (x64glibc, arm64glibc, x64mingw)" >&2; return 2 ;;
+	esac
 }
 
 # The .tbd stubs of libobjc, libiconv and the frameworks the host links (rustc
@@ -1979,10 +2006,14 @@ sources) sources ;;
 host) host ;;
 host-deps) with_host_lock host_deps ;;
 cross-deps) cross_deps "${2:?cross-deps TRIPLE}" ;;
+cross-host) sources && cross_host "${2:?cross-host TRIPLE}" ;;
 test) test_all ;;
 unit) unit_tests; [ "$UNIT_FAILS" -eq 0 ] ;;
 crt) shift; crt "$@" ;;
-crt-files) [ "$OS" = Linux ] || { echo "blitz: crt-files: the glibc start files are for Linux only" >&2; exit 1; }; with_host_lock crt_files "$TARGET" "$(uname -m)" ;;
+crt-files)
+	[ "$OS" = Linux ] || { echo "blitz: crt-files: the C runtime files are made on Linux only" >&2; exit 1; }
+	if [ -n "${2:-}" ]; then with_host_lock crt_files_of "$2"; else with_host_lock crt_files "$TARGET" "$(uname -m)"; fi
+	;;
 bless) bless ;;
 fiberpf) fiberpf ;;
 scripted) scripted ;;

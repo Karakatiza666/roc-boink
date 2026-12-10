@@ -45,6 +45,12 @@
 #       No STEP: all of them. When all of them do not fit one 600 s job (a cold target
 #       directory), run the steps as separate jobs, then SKIP_BUILD=1 ... sdk (scripts/ci.sh
 #       blitz-release-smoke does).
+#       The hosts of the platform bundle's other targets (scripts/release-platforms.sh, REL3
+#       R1) are steps too, not in the default list: cross-deps:TRIPLE and cross:TRIPLE
+#       (scripts/blitz.sh cross-deps and cross-host with the dist profile and the remapped
+#       paths, into .tmp/blitz-release/host-ROC_TARGET/libhost.a) and crt:ROC_TARGET
+#       (scripts/blitz.sh crt-files ROC_TARGET), for aarch64-unknown-linux-gnu (arm64glibc)
+#       and x86_64-pc-windows-gnullvm (x64mingw).
 #   scripts/package-blitz.sh steps
 #       the build steps, in order, one a line.
 #   scripts/package-blitz.sh smoke [VERSION]
@@ -79,6 +85,11 @@
 #       DISPLAY, WAYLAND_DISPLAY and DBUS_SESSION_BUS_ADDRESS unset, so it never opens a window
 #       on the caller's display. Exit 0 passed, 1 failed, 77 skipped (no hidden display: no
 #       Xvfb, bwrap, dbus-run-session or lavapipe). Test: tests/release/smoke_window_test.sh.
+#   scripts/package-blitz.sh strip-archive LIB...
+#       strip the debug info of each member of each archive, in place, by the member's format:
+#       x86_64 ELF with binutils' strip, AArch64 ELF and x86_64 COFF with rustup's llvm-strip
+#       (a COFF archive packed again with llvm-ar); a short import member (of a Windows import
+#       library) has none and is kept. A member of another format fails it.
 #   scripts/package-blitz.sh sizes
 #       the size of libhost.a (release and dist profiles) and of the counter linked with
 #       each, unstripped and stripped (the numbers in blitz-design.md 12, M6).
@@ -119,10 +130,23 @@ CRT_FILES="Scrt1.o libunwind.a libc_nonshared.a libm.so.6 libpthread.so.0 libdl.
 # host-deps: every dependency of the host with the same options (scripts/cargo-deps.sh), so a
 # cold build is two jobs (CI7: 102 s, then 143 s for the host crate's fat LTO; 263 s in one).
 BUILD_STEPS="sources host-deps host crt boink"
+DIST_RUSTFLAGS=$(printf '%s' "--remap-path-prefix=$ROOT=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" | tr ' ' '\037')
 dist_cargo() { # [--deps] cargo build options...
-	local remap="--remap-path-prefix=$ROOT=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" deps=()
+	local deps=()
 	[ "${1:-}" != --deps ] || { deps=("$ROOT/scripts/cargo-deps.sh"); shift; }
-	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$remap" | tr ' ' '\037') cap ${deps[@]+"${deps[@]}"} "$CARGO" build --profile dist -j6 "$@" >&2)
+	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$DIST_RUSTFLAGS cap ${deps[@]+"${deps[@]}"} "$CARGO" build --profile dist -j6 "$@" >&2)
+}
+# The dist host of a cross target: scripts/blitz.sh cross-deps or cross-host (Zig as C compiler
+# and linker) with the dist profile and dist_cargo's remapped paths.
+dist_cross() { # cross-deps|cross-host TRIPLE
+	CARGO_ENCODED_RUSTFLAGS=$DIST_RUSTFLAGS CROSS_PROFILE=dist cap env CARGO="$CARGO" scripts/blitz.sh "$1" "$2" >&2
+}
+cross_target_of() { # rust target -> the Roc target of a release host
+	case $1 in
+	aarch64-unknown-linux-gnu) echo arm64glibc ;;
+	x86_64-pc-windows-gnullvm) echo x64mingw ;;
+	*) echo "package-blitz: no release host for $1 (aarch64-unknown-linux-gnu, x86_64-pc-windows-gnullvm)" >&2; return 2 ;;
+	esac
 }
 build_step() { # step
 	case $1 in
@@ -135,6 +159,14 @@ build_step() { # step
 		;;
 	crt) cap scripts/blitz.sh crt-files >&2 ;;
 	boink) boink_dist ;;
+	cross-deps:*) cross_target_of "${1#*:}" > /dev/null && dist_cross cross-deps "${1#*:}" ;;
+	cross:*)
+		local t=${1#*:} rt
+		rt=$(cross_target_of "$t") && dist_cross cross-host "$t" || return 1
+		mkdir -p "$REL/host-$rt"
+		cp "$ROOT/.tmp/blitz/cross-target/$t/dist/libhost.a" "$REL/host-$rt/libhost.a"
+		;;
+	crt:*) cap scripts/blitz.sh crt-files "${1#*:}" >&2 ;;
 	*) echo "package-blitz: no build step $1 (steps: $BUILD_STEPS)" >&2; return 2 ;;
 	esac
 }
@@ -158,13 +190,21 @@ boink_dist() {
 	strip "$REL/boink/bin/boink"
 }
 
-# Strip the debug info of every member of an archive (Zig's and std's objects carry it).
+# Strip the debug info of every member of an archive (Zig's and std's objects carry it), one
+# member at a time by its format: x86_64 ELF with binutils' strip; AArch64 ELF and COFF (the
+# MinGW host: objects and the big-object COFF of its LTO code) with rustup's llvm-strip, which
+# refuses the MinGW archive as a whole (FL1b 5.2) but reads each member. A short import member
+# (of a Windows import library) has no debug info and is kept byte for byte. A COFF archive is
+# packed again with llvm-ar: binutils' ar rewrites short import members (lld-link then fails
+# with "unknown file type"), and binutils' strip makes COFF objects larger.
+LLVM_BIN=$(ls -d "$(rustc --print sysroot 2> /dev/null)"/lib/rustlib/*/bin 2> /dev/null | head -1)
+LLVM_STRIP=$LLVM_BIN/llvm-strip
 strip_archive() { # lib.a
-	local lib=$1 work=$REL/strip
+	local lib=$1 work=$REL/strip kind m
 	rm -rf "$work"
 	mkdir -p "$work"
-	python3 -I - "$lib" "$work" <<'PY'
-import os, sys
+	python3 -I - "$lib" "$work" > "$work.kinds" <<'PY' || { rm -rf "$work" "$work.kinds"; return 1; }
+import os, struct, sys
 lib, out = sys.argv[1:]
 data = open(lib, "rb").read()
 assert data[:8] == b"!<arch>\n", "not an ar archive"
@@ -185,11 +225,34 @@ while at + 60 <= len(data):
         name = longnames[off:longnames.index(b"\n", off)].decode()
     name = os.path.basename(name.rstrip("/"))
     n += 1
-    open(os.path.join(out, "%05d_%s" % (n, name)), "wb").write(body)
+    member = "%05d_%s" % (n, name)
+    open(os.path.join(out, member), "wb").write(body)
+    if body[:4] == b"\x7fELF":
+        kind = {62: "elf-x86_64", 183: "elf-aarch64"}.get(struct.unpack_from("<H", body, 18)[0], "elf-other")
+    elif body[:4] == b"\0\0\xff\xff":
+        # Version 0: a short import member; 2 or more: an anonymous (big-object) COFF.
+        kind = "import" if struct.unpack_from("<H", body, 4)[0] == 0 else "coff-x86_64"
+    elif body[:2] == b"\x64\x86":
+        kind = "coff-x86_64"
+    else:
+        kind = "other"
+    print(kind, member)
 PY
-	strip --strip-debug "$work"/*
-	rm -f "$lib"
-	(cd "$work" && ar rcs "$lib" ./*)
+	while read -r kind m; do
+		case $kind in
+		elf-x86_64) strip --strip-debug "$work/$m" ;;
+		elf-aarch64 | coff-x86_64)
+			[ -x "$LLVM_STRIP" ] || { echo "package-blitz: no llvm-strip for $m (rustup component add llvm-tools)" >&2; false; } \
+				&& "$LLVM_STRIP" --strip-debug "$work/$m"
+			;;
+		import) ;;
+		*) echo "package-blitz: $lib: the member $m is $kind, which no strip here reads" >&2; false ;;
+		esac || { rm -rf "$work" "$work.kinds"; return 1; }
+	done < "$work.kinds"
+	local arc=ar
+	! grep -q '^coff-' "$work.kinds" || arc=$LLVM_BIN/llvm-ar
+	rm -f "$lib" "$work.kinds"
+	(cd "$work" && "$arc" rcs "$lib" ./*)
 	rm -rf "$work"
 }
 
@@ -707,6 +770,13 @@ window-check)
 	rm -rf "$REL/window-check"
 	mkdir -p "$REL/window-check"
 	window_check "$exe" "$REL/window-check"
+	;;
+strip-archive)
+	[ $# -gt 0 ] || { echo "usage: package-blitz.sh strip-archive LIB..." >&2; exit 2; }
+	for f in "$@"; do
+		case $f in /*) ;; *) f=$ROOT/$f ;; esac
+		strip_archive "$f" || exit 1
+	done
 	;;
 sizes) sizes ;;
 *)
