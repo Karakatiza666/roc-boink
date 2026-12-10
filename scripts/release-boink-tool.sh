@@ -9,24 +9,32 @@
 # Talon takes the one asset `boink-<hash>.tar.zst` of the release, runs `roc build --opt` of
 # its main.roc and installs the executable as `boink`.
 #
-# As a script (from any directory; needs platforms/boink-tool/targets/*/libhost.a, `tools/zig/zig
-# build boink-tool-host`):
-#   scripts/release-boink-tool.sh [version] [base_url] [out_dir]   (an empty argument: the default)
+# TARGETS is a list of Roc targets (default: every target of platforms/boink-tool/main.roc). It
+# must equal the targets of main.roc: each one's host (platforms/boink-tool/targets/<target>/
+# libhost.a, `tools/zig/zig build boink-tool-host-<target>`) goes into the platform bundle, and
+# a target that main.roc names with no host would fail on a user's machine.
+#
+# As a script (from any directory):
+#   scripts/release-boink-tool.sh [version] [base_url] [out_dir] [targets]   (an empty argument: the default)
 # with the defaults of scripts/release.sh (0.0.1, the GitHub release URL, dist/<version>).
 #
-# As a function: source scripts/release-lib.sh and this file, then `release_boink_tool VERSION BASE`.
+# As a function: source scripts/release-lib.sh and this file, then
+# `release_boink_tool VERSION BASE [TARGETS]`.
 # It uses the caller's `stage`, `new`, `home`, `die` and the local server of `new` (serve_dir).
 
-# release_boink_tool VERSION BASE: stage and bundle roc-boink-tool, then the app boink, whose
+# release_boink_tool VERSION BASE [TARGETS]: stage and bundle roc-boink-tool, then the app boink, whose
 # main.roc names the platform's release URL (BASE/<file>).
 release_boink_tool() {
-  local version=$1 base=${2%/} pf app t targets nightly
+  local version=$1 base=${2%/} pf app t targets want nightly
   mkdir -p "$stage/roc-boink-tool"
   cp platforms/boink-tool/main.roc "$stage/roc-boink-tool/"
   targets=$(sed -n '/^\ttargets: {/,/^\t}/s/^\t\t\([a-z0-9]*\): {$/\1/p' platforms/boink-tool/main.roc)
   [ -n "$targets" ] || die "platforms/boink-tool/main.roc names no target"
+  want=${3:-$targets}
+  [ "$(printf '%s\n' $want | LC_ALL=C sort -u)" = "$(printf '%s\n' $targets | LC_ALL=C sort -u)" ] \
+    || die "the targets ($(echo $want)) are not the targets of platforms/boink-tool/main.roc ($(echo $targets))"
   for t in $targets; do
-    [ -f "platforms/boink-tool/targets/$t/libhost.a" ] || die "platforms/boink-tool/targets/$t/libhost.a is missing: run tools/zig/zig build boink-tool-host"
+    [ -f "platforms/boink-tool/targets/$t/libhost.a" ] || die "platforms/boink-tool/targets/$t/libhost.a is missing: run tools/zig/zig build boink-tool-host-$t"
     mkdir -p "$stage/roc-boink-tool/targets/$t"
     cp "platforms/boink-tool/targets/$t/libhost.a" "$stage/roc-boink-tool/targets/$t/"
   done
@@ -59,6 +67,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   base=${2:-https://github.com/Karakatiza666/roc-boink/releases/download/$version}
   base=${base%/}
   out=${3:-dist/$version}
+  targets=${4:-}
   roc=${ROC:-tools/roc/roc}
   roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
   export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
@@ -75,7 +84,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   mkdir -p "$new" "$out"
   new_home "$home"
   serve_dir "$new" "$stage"
-  release_boink_tool "$version" "$base" >"$stage/names"
+  release_boink_tool "$version" "$base" "$targets" >"$stage/names"
   for f in "$new"/*; do cp "$f" "$out/"; done
   echo "The boink tool bundles of $version in $out:" >&2
   cat "$stage/names"

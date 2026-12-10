@@ -184,31 +184,41 @@ pub fn build(b: *std.Build) void {
         plugin_host_step.dependOn(&b.addRunArtifact(t).step);
     }
     b.getInstallStep().dependOn(plugin_host_step);
-    // The boink tool platform's host (TL1, platforms/boink-tool): boink as a static library
+    // The boink tool platform's hosts (TL1, platforms/boink-tool): boink as a static library
     // with Zig's start code, so `roc build` of the app links the boink executable from it.
-    // `pie` makes the start code apply the relocations of the static PIE that roc links.
+    // One step per Roc target, `boink-tool-host-<target>`, into
+    // platforms/boink-tool/targets/<target>/libhost.a; `boink-tool-host` builds them all.
+    // A target adds its row here and its entry in platforms/boink-tool/main.roc `targets`.
     {
-        const boink_mod = b.createModule(.{
-            .root_source_file = b.path("zig/boink/src/main.zig"),
-            .target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .musl }),
-            .optimize = .ReleaseSafe,
-            .pic = true,
-            .strip = true,
-        });
-        addSchemas(b, boink_mod);
-        const tool_host = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
-            .root_source_file = b.path("platforms/boink-tool/host/main.zig"),
-            .target = boink_mod.resolved_target,
-            .optimize = .ReleaseSafe,
-            .pic = true,
-            .strip = true,
-            .imports = &.{.{ .name = "boink", .module = boink_mod }},
-        }) });
-        tool_host.pie = true;
-        tool_host.bundle_compiler_rt = true;
-        const place_tool = b.addUpdateSourceFiles();
-        place_tool.addCopyFileToSource(tool_host.getEmittedBin(), "platforms/boink-tool/targets/x64musl/libhost.a");
-        b.step("boink-tool-host", "Build the boink tool platform's host into platforms/boink-tool/targets/x64musl/libhost.a").dependOn(&place_tool.step);
+        const all = b.step("boink-tool-host", "Build the boink tool platform's host of every target into platforms/boink-tool/targets/<target>/libhost.a");
+        for (boink_tool_targets) |t| {
+            const resolved = b.resolveTargetQuery(t.query);
+            const boink_mod = b.createModule(.{
+                .root_source_file = b.path("zig/boink/src/main.zig"),
+                .target = resolved,
+                .optimize = .ReleaseSafe,
+                .pic = true,
+                .strip = true,
+            });
+            addSchemas(b, boink_mod);
+            const tool_host = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
+                .root_source_file = b.path("platforms/boink-tool/host/main.zig"),
+                .target = resolved,
+                .optimize = .ReleaseSafe,
+                .pic = true,
+                .strip = true,
+                .imports = &.{.{ .name = "boink", .module = boink_mod }},
+            }) });
+            // A static PIE (the Linux targets): the start code applies its relocations.
+            tool_host.pie = t.pie;
+            tool_host.bundle_compiler_rt = true;
+            const place = b.addUpdateSourceFiles();
+            const dest = b.fmt("platforms/boink-tool/targets/{s}/libhost.a", .{t.name});
+            place.addCopyFileToSource(tool_host.getEmittedBin(), dest);
+            const step = b.step(b.fmt("boink-tool-host-{s}", .{t.name}), b.fmt("Build the boink tool platform's host into {s}", .{dest}));
+            step.dependOn(&place.step);
+            all.dependOn(step);
+        }
     }
     {
         // The plugin e2e test (PL1 P10): examples/plugin_tpl through `boink build`, and the
@@ -1834,6 +1844,13 @@ fn boinkTargets(debug: bool) []const u8 {
 
 /// The modules that boink's sources import by name (the frontend schemas, `urls`): the one
 /// list is addModules in zig/boink/build.zig (BK1), which the scripts build boink with too.
+/// The targets of the boink tool platform (TL1): the Roc target name, the Zig target, and
+/// whether roc links a static PIE for it.
+const boink_tool_targets = [_]struct { name: []const u8, query: std.Target.Query, pie: bool }{
+    .{ .name = "x64musl", .query = .{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .musl }, .pie = true },
+    .{ .name = "arm64musl", .query = .{ .cpu_arch = .aarch64, .os_tag = .linux, .abi = .musl }, .pie = true },
+};
+
 fn addSchemas(b: *std.Build, m: *std.Build.Module) void {
     @import("zig/boink/build.zig").addModules(b, m, "");
 }

@@ -17,6 +17,10 @@ platform ""
 			inputs: ["libhost.a", app],
 			output: Exe,
 		},
+		arm64musl: {
+			inputs: ["libhost.a", app],
+			output: Exe,
+		},
 	}
 
 # The boink tool platform (TL1): `tln tool install Karakatiza666/roc-boink/boink` builds the
