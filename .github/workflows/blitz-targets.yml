@@ -95,8 +95,10 @@ jobs:
             echo "$HOME/shim" >> "$GITHUB_PATH"
             echo "no user systemd: the shim runs the builds"
           fi
+      # zig build release builds the web hosts and boink, then runs scripts/release.sh VERSION
+      # into dist/VERSION (docs/RELEASING.md step 2); a fresh checkout has no hosts.
       - name: The web release (core, html)
-        run: set -o pipefail; scripts/release.sh "$VERSION" 2>&1 | tee release.log
+        run: set -o pipefail; tools/zig/zig build release -Dversion="$VERSION" 2>&1 | tee release.log
       - name: The host builds (release-platforms.sh steps)
         run: |
           set -euo pipefail
