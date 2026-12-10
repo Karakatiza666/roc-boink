@@ -14,10 +14,10 @@ Language support for [Boink](https://github.com/Karakatiza666/roc-boink) `.boink
 
 ## Install
 
-From a VSIX file (attached to each [release](https://github.com/Karakatiza666/boink-vscode/releases)):
+From the VSIX of a Boink [release](https://github.com/Karakatiza666/roc-boink/releases) (the extension has the version of the Boink release it ships with):
 
 ```sh
-code --install-extension boink-0.1.0.vsix
+code --install-extension boink-vscode-0.0.2.vsix
 ```
 
 or in VS Code: Extensions view → `...` → **Install from VSIX...**.
@@ -36,7 +36,7 @@ or in VS Code: Extensions view → `...` → **Install from VSIX...**.
 | Setting | Default | |
 |---|---|---|
 | `boink.path` | `""` | Path of a boink executable. When set, it is used as is and nothing is downloaded. `~` is your home directory. |
-| `boink.version` | `"latest"` | The boink release to use: `"latest"` or a release tag such as `"0.0.2"`. |
+| `boink.version` | `""` | The boink release to use. Empty: the extension's own version, the Boink release it ships with. `"latest"`: the newest release with a boink for your machine, checked for updates once a day. A release tag such as `"0.0.2"`: that release. |
 | `boink.download.enabled` | `true` | Download boink from GitHub releases. When off, boink comes from `PATH`. |
 | `boink.releaseRepo` | `"Karakatiza666/roc-boink"` | The GitHub repository (`owner/name`) of the releases. |
 | `boink.roc.path` | `""` | Path of `roc` for the check on save. Empty: the server's default (`roc` on `PATH`). |
@@ -49,21 +49,21 @@ A change of any of these (except the trace) restarts the language server.
 ## How boink is found
 
 1. **`boink.path`**, when set. It is never replaced or updated.
-2. **The managed boink**, when `boink.download.enabled` is on. The extension reads the releases of `boink.releaseRepo` from the GitHub API and takes the newest release whose `manifest.json` lists a boink archive for your machine (or the release `boink.version` names). It downloads the archive, checks its size and SHA-256 against the manifest, and installs `bin/boink` into the extension's global storage:
+2. **The managed boink**, when `boink.download.enabled` is on. The extension reads the releases of `boink.releaseRepo` from the GitHub API and takes the release `boink.version` names: by default the extension's own version, with `"latest"` the newest release whose `manifest.json` lists a boink archive for your machine. It downloads the archive `boink-VERSION-TARGET.tar.gz` that the manifest's `tool` row names, checks its size and SHA-256 against the manifest, and installs `bin/boink` byte for byte (the ad-hoc signature of the macOS binary stays intact) into the extension's global storage:
    - Linux: `~/.config/Code/User/globalStorage/karakatiza666.boink/boink/<version>/bin/boink`
    - macOS: `~/Library/Application Support/Code/User/globalStorage/karakatiza666.boink/boink/<version>/bin/boink`
    - Windows: `%APPDATA%\Code\User\globalStorage\karakatiza666.boink\boink\<version>\bin\boink.exe`
 
-   The current and the previous version are kept. A version that is installed starts at once without the network. With `"latest"`, the extension looks for a newer release in the background at most once a day and offers **Update now / Later**; an update restarts the server.
+   The current and the previous version are kept. A version that is installed starts at once without the network. Only with `"latest"` does the extension look for a newer release in the background, at most once a day, and offer **Update now / Later**; an update restarts the server.
 3. **`boink` on `PATH`**, when neither of the above gives a boink.
 
-Release archives exist for x86_64 and aarch64 Linux, x86_64 Windows and aarch64 macOS. On other machines, build boink and set `boink.path`. Releases before 0.0.2 have no boink archives; with only those, set `boink.path` or put boink on `PATH`.
+Release archives exist for x86_64 and aarch64 Linux, x86_64 Windows and aarch64 macOS. On other machines, build boink and set `boink.path`. Releases before 0.0.2 have no boink archives; for those, set `boink.path` or put boink on `PATH`.
 
 If boink cannot be found (for example offline with nothing installed), a message offers **Set boink.path** and **Retry**.
 
 ## Compatibility
 
-The extension talks to boink only through the Language Server Protocol, so it is versioned separately from Boink: any boink with `boink lsp` works with it.
+The extension has the version of the Boink release it ships with, and by default runs the boink of that release. It talks to boink only through the Language Server Protocol, so another boink with `boink lsp` (`boink.path`, `"latest"`, a pinned tag) works with it too.
 
 ## Known gaps
 
@@ -74,4 +74,8 @@ The extension talks to boink only through the Language Server Protocol, so it is
 
 ## Licence
 
-[UPL-1.0](LICENSE)
+UPL-1.0, the licence of the Boink repository (`LICENSE` at its root; `npm run package` copies it into the VSIX).
+
+## Development
+
+In `editors/vscode` of the Boink repository: `npm ci`, then `npm run check` (types), `npm test` (unit tests, the managed boink against a local server), `scripts/test-grammar.sh` (the grammars, over the tests and the repository's `examples/`) and `npm run package` (a VSIX). `scripts/ci.sh --only vscode` runs all of these, and `scripts/release-vscode.sh VERSION OUT` makes the release VSIX.

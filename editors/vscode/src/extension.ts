@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as vscode from "vscode";
 import { LanguageClient, LanguageClientOptions, ServerOptions, State } from "vscode-languageclient/node";
-import { BoinkError, BoinkManager, findOnPath, updateCheckDue } from "./boink-binary";
+import { BoinkError, BoinkManager, findOnPath, updateCheckDue, updatesFollowLatest, wantedVersion } from "./boink-binary";
 import { exeName } from "./release";
 import { BoinkSymbols } from "./providers";
 
@@ -136,7 +136,7 @@ class Extension {
       this.setState("error", (e as Error).message);
       this.log(`the language server did not start: ${(e as Error).message}`);
     }
-    if (bin.source === "managed (cached)" && (this.cfg().get<string>("version") || "latest") === "latest") {
+    if (bin.source === "managed (cached)" && updatesFollowLatest(this.cfg().get<string>("version"))) {
       void this.serial(() => this.checkUpdate(false));
     }
   }
@@ -182,7 +182,7 @@ class Extension {
     }
     let why = "";
     if (c.get<boolean>("download.enabled", true)) {
-      const want = c.get<string>("version") || "latest";
+      const want = wantedVersion(c.get<string>("version"), this.ctx.extension.packageJSON.version as string);
       const m = this.manager();
       try {
         const r = await vscode.window.withProgress(
@@ -230,8 +230,9 @@ class Extension {
       if (manual) void vscode.window.showInformationMessage("Boink: boink is not managed by the extension (boink.path is set or downloads are off).");
       return;
     }
-    if ((c.get<string>("version") || "latest") !== "latest") {
-      if (manual) void vscode.window.showInformationMessage(`Boink: boink.version pins ${c.get<string>("version")}; set it to "latest" to update.`);
+    if (!updatesFollowLatest(c.get<string>("version"))) {
+      const pin = wantedVersion(c.get<string>("version"), this.ctx.extension.packageJSON.version as string);
+      if (manual) void vscode.window.showInformationMessage(`Boink: boink.version pins ${pin}; set it to "latest" to update.`);
       return;
     }
     const now = Date.now();

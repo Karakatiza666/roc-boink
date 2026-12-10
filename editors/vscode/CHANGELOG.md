@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.1.0
+The extension has the version of the Boink release it ships with; the repository's CHANGELOG.md has the changes of each release.
+
+## 0.0.2
+
+- The first release, as part of Boink 0.0.2 (`boink-vscode-0.0.2.vsix`).
+- `boink.version` is empty by default: the boink of the extension's own version. `"latest"` (the newest release, with the daily update check) and pinned tags stay options.
+- A tool row is used only when its archive is `boink-VERSION-TARGET.tar.gz`; the binary is installed byte for byte.
+- Grammars: Roc in holes and scripts is `source.roc.boink`, with embedded languages for Roc and CSS.
+
+## Before 0.0.2 (unreleased)
 
 - The boink language server (`boink lsp`) for `.boink` files: diagnostics, completion, hover, go to definition; settings `boink.roc.path`, `boink.lsp.debounceMs`, `boink.lsp.checkTimeoutMs`, `boink.trace.server`.
 - A managed boink binary: `boink.path`, else a checked download from the Boink GitHub releases (`boink.version`, `boink.download.enabled`, `boink.releaseRepo`) with a daily update check, else `boink` on `PATH`.

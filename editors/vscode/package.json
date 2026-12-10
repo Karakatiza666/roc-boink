@@ -2,12 +2,13 @@
   "name": "boink",
   "displayName": "Boink",
   "description": "Boink .boink templates: highlighting (HTML, Roc holes and scripts, blocks, directives), and the boink language server (diagnostics, completion, hover, go to definition), with a managed boink CLI.",
-  "version": "0.1.0",
+  "version": "0.0.2",
   "publisher": "karakatiza666",
   "license": "UPL-1.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Karakatiza666/boink-vscode"
+    "url": "https://github.com/Karakatiza666/roc-boink",
+    "directory": "editors/vscode"
   },
   "engines": {
     "vscode": "^1.90.0"
@@ -37,8 +38,15 @@
         "scopeName": "text.html.boink",
         "path": "./syntaxes/boink.tmLanguage.json",
         "embeddedLanguages": {
+          "meta.embedded.block.roc": "roc",
+          "meta.embedded.expression.roc": "roc",
+          "meta.embedded.block.css": "css",
           "source.css": "css"
         }
+      },
+      {
+        "scopeName": "source.roc.boink",
+        "path": "./syntaxes/roc.tmLanguage.json"
       }
     ],
     "commands": [
@@ -74,8 +82,8 @@
         },
         "boink.version": {
           "type": "string",
-          "default": "latest",
-          "description": "The boink release to download: \"latest\" or a release tag such as \"0.0.2\"."
+          "default": "",
+          "description": "The boink release to use. Empty: the release of this extension's own version (the Boink release it ships with). \"latest\": the newest release with a boink for this machine, checked for updates once a day. A release tag such as \"0.0.2\": that release."
         },
         "boink.download.enabled": {
           "type": "boolean",
@@ -129,7 +137,7 @@
     "watch": "node esbuild.mjs --watch",
     "check": "tsc --noEmit -p .",
     "test": "node --import tsx --test --test-timeout=60000 \"test/client/**/*.test.ts\"",
-    "package": "vsce package --no-dependencies",
+    "package": "node -e \"require('fs').copyFileSync('../../LICENSE', 'LICENSE')\" && vsce package --no-dependencies",
     "vscode:prepublish": "node esbuild.mjs --production"
   },
   "dependencies": {
@@ -142,6 +150,9 @@
     "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vscode-languageserver-protocol": "^3.18.7"
+    "vscode-languageserver-protocol": "^3.18.7",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1",
+    "vscode-tmgrammar-test": "^0.1.3"
   }
 }

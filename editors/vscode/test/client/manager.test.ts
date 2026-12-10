@@ -16,20 +16,27 @@ let base = "";
 let requests = 0;
 let server: http.Server;
 
-function archive(version: string): Buffer {
+/** The bin/boink of an archive (text, so the tests can read it). */
+const binOf = (version: string) => `#!/bin/sh\necho boink ${version}\n`;
+
+function archive(version: string, bin: string | Buffer = binOf(version)): Buffer {
   return targzOf([
     { name: "bin/", type: "5" },
-    { name: "bin/boink", data: `#!/bin/sh\necho boink ${version}\n`, mode: 0o644 },
+    { name: "bin/boink", data: bin, mode: 0o644 },
     { name: "LICENSE", data: "UPL" },
   ]);
 }
 
 /** A release; `tools` adds the x86_64-linux tool row, `badSha` spoils its sha256. */
-function release(repo: string, tag: string, o: { tools?: boolean; draft?: boolean; badSha?: boolean } = {}): void {
+/** Bytes like a signed Mach-O's: the magic, every byte value, and an LC_CODE_SIGNATURE-like tail. */
+const MACHO = Buffer.concat([Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), Buffer.from(Array.from({ length: 256 }, (_, i) => i)), Buffer.alloc(700, 0x1d)]);
+
+/** A release; `tools` adds the x86_64-linux tool row, `badSha` spoils its sha256, `file` renames the archive, `bin` is its bin/boink. */
+function release(repo: string, tag: string, o: { tools?: boolean; draft?: boolean; badSha?: boolean; file?: string; bin?: Buffer } = {}): void {
   const files: unknown[] = [{ name: "web", kind: "platform", url: `${base}/x`, sha256: "00", bytes: 1 }];
   if (o.tools) {
-    const data = archive(tag);
-    const file = `boink-${tag}-x86_64-linux.tar.gz`;
+    const data = archive(tag, o.bin);
+    const file = o.file ?? `boink-${tag}-x86_64-linux.tar.gz`;
     blobs.set(`/blob/${repo}/${file}`, data);
     files.push({
       name: "boink-x86_64-linux", kind: "tool", target: "x86_64-linux", file,
@@ -71,6 +78,8 @@ before(async () => {
   release("o/old", "0.0.1");
   release("o/bad", "0.0.2", { tools: true, badSha: true });
   release("o/upd", "0.0.2", { tools: true });
+  release("o/name", "0.0.2", { tools: true, file: "boink-x86_64-linux.tar.gz" });
+  release("o/macho", "0.0.2", { tools: true, bin: MACHO });
   fs.mkdirSync(ROOT, { recursive: true });
 });
 
@@ -161,4 +170,24 @@ test("rate limit, offline, unsupported platform", async () => {
 
 after(() => {
   for (const d of fs.readdirSync(ROOT)) if (d.startsWith("mgr-")) fs.rmSync(path.join(ROOT, d), { recursive: true, force: true });
+});
+
+test("a tool row whose archive is not boink-VERSION-TARGET.tar.gz is not used", async () => {
+  const m = manager("o/name");
+  const e = await kindOf(m.ensure("0.0.2"));
+  assert.equal(e.kind, "no-release");
+  assert.deepEqual(m.installedVersions(), []);
+});
+
+test("a missing target: the release has no archive for this machine", async () => {
+  const e = await kindOf(manager("o/new", { arch: "arm64" }).ensure("0.0.2"));
+  assert.equal(e.kind, "no-release");
+  assert.match(e.message, /no boink archive for aarch64-linux/);
+});
+
+test("the installed binary is byte-identical to the archive member (an ad-hoc signature stays intact)", async () => {
+  const m = manager("o/macho");
+  const r = await m.ensure("0.0.2");
+  assert.ok(fs.readFileSync(r.path).equals(MACHO));
+  assert.equal(fs.statSync(r.path).mode & 0o777, 0o755);
 });

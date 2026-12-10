@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { randomBytes } from "node:crypto";
 import { extractFile } from "./tar";
 import {
-  GhRelease, Target, ToolRow, candidates, compareVersions, exeName, manifestAsset, targetFor, toolRow, verify,
+  GhRelease, Target, ToolRow, archiveName, candidates, compareVersions, exeName, manifestAsset, targetFor, toolRow, verify,
 } from "./release";
 
 export type BoinkErrorKind = "unsupported" | "offline" | "rate-limit" | "no-release" | "verify" | "http";
@@ -134,6 +134,10 @@ export class BoinkManager {
         continue;
       }
       const row = toolRow(await this.getJson(asset.browser_download_url), target);
+      if (row && (row.file !== archiveName(r.tag_name, target) || !row.url.endsWith(`/${row.file}`))) {
+        this.log(`release ${r.tag_name}: the tool row names ${row.file}, not ${archiveName(r.tag_name, target)}, skipped`);
+        continue;
+      }
       if (row) return { version: r.tag_name, row };
       this.log(`release ${r.tag_name}: no boink archive for ${target}, skipped`);
     }
@@ -231,6 +235,20 @@ export class BoinkManager {
 }
 
 /** Whether the background update check is due (at most once per `periodMs`). */
+/**
+ * The boink release that `boink.version` asks for: empty means the extension's own version
+ * (the Boink release the extension ships with), else "latest" or a tag as given.
+ */
+export function wantedVersion(setting: string | undefined, extensionVersion: string): string {
+  const v = (setting ?? "").trim();
+  return v === "" ? extensionVersion : v;
+}
+
+/** The daily update check runs only when `boink.version` is "latest". */
+export function updatesFollowLatest(setting: string | undefined): boolean {
+  return (setting ?? "").trim() === "latest";
+}
+
 export function updateCheckDue(lastMs: number | undefined, nowMs: number, periodMs = 24 * 3600 * 1000): boolean {
   return lastMs === undefined || nowMs - lastMs >= periodMs || nowMs < lastMs;
 }

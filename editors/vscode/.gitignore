@@ -3,3 +3,5 @@ node_modules/
 out/
 dist/
 *.vsix
+# The repository LICENSE, copied in by `npm run package`
+/LICENSE

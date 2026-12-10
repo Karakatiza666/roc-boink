@@ -10,12 +10,12 @@
 #      (scope assertions, including those ported from tree-sitter-boink)
 #   2. vscode-tmgrammar-snap over test/grammar/snap/*.boink (real templates, token snapshots)
 #   3. test/grammar/tokenize-all.js over test/grammar/snap and, when it exists, every .boink of
-#      the boink repo's examples ($BOINK_EXAMPLES, default ../roc-shpadoinkle/examples): no
+#      the monorepo's examples ($BOINK_EXAMPLES, default examples/ at the repository root): no
 #      file may end inside an open hole, block tag, tag or script
 #   4. test/grammar/check-config.js: language-configuration.json is valid and its regexes compile
 #
 # The tools (vscode-tmgrammar-test, vscode-textmate, vscode-oniguruma) are taken from the
-# repository's node_modules when package.json lists them, else installed once under
+# extension's node_modules (devDependencies, after npm ci), else installed once under
 # .tmp/grammar-tools (GRAMMAR_TOOLS overrides). GRAMMAR_JOB, when set, is a command prefix that
 # every step runs under (a memory-capped scope on a shared machine), for example
 #   GRAMMAR_JOB="scripts/job.sh medium --timeout 300 --"
@@ -62,7 +62,7 @@ echo "== 2. snapshots"
 run "$BIN/vscode-tmgrammar-snap" $update "${G[@]}" 'test/grammar/snap/*.boink'
 
 echo "== 3. every template ends with a closed scope stack"
-EXAMPLES="${BOINK_EXAMPLES:-$ROOT/../roc-shpadoinkle/examples}"
+EXAMPLES="${BOINK_EXAMPLES:-$ROOT/../../examples}"
 dirs=(test/grammar/snap)
 if [ -d "$EXAMPLES" ]; then
   dirs+=("$EXAMPLES")

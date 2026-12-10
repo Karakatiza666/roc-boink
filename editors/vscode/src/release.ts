@@ -68,6 +68,11 @@ export function toolRow(manifest: unknown, target: Target): ToolRow | undefined 
   return r;
 }
 
+/** The archive name of scripts/release-tools.sh: boink-VERSION-TARGET.tar.gz (VERSION without a "v"). */
+export function archiveName(tag: string, target: Target): string {
+  return `boink-${tag.replace(/^v/, "")}-${target}.tar.gz`;
+}
+
 /** Candidate releases for `want` ("latest" or a tag), newest first: no drafts; "latest" skips pre-releases. */
 export function candidates(releases: GhRelease[], want: string): GhRelease[] {
   if (want !== "latest") {

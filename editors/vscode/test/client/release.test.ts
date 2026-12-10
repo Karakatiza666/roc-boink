@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { GhRelease, candidates, compareVersions, exeName, targetFor, toolRow, verify } from "../../src/release";
-import { updateCheckDue } from "../../src/boink-binary";
+import { updateCheckDue, updatesFollowLatest, wantedVersion } from "../../src/boink-binary";
 
 test("target mapping", () => {
   assert.equal(targetFor("linux", "x64"), "x86_64-linux");
@@ -61,4 +61,16 @@ test("update check at most once per day", () => {
   assert.equal(updateCheckDue(1000, 1000 + day - 1), false);
   assert.equal(updateCheckDue(1000, 1000 + day), true);
   assert.equal(updateCheckDue(5000, 1000), true);
+});
+
+test("boink.version: empty is the extension's own version; only latest follows updates", () => {
+  assert.equal(wantedVersion(undefined, "0.0.2"), "0.0.2");
+  assert.equal(wantedVersion("", "0.0.2"), "0.0.2");
+  assert.equal(wantedVersion("  ", "0.0.2"), "0.0.2");
+  assert.equal(wantedVersion("latest", "0.0.2"), "latest");
+  assert.equal(wantedVersion("0.0.3", "0.0.2"), "0.0.3");
+  assert.equal(updatesFollowLatest("latest"), true);
+  assert.equal(updatesFollowLatest(""), false);
+  assert.equal(updatesFollowLatest(undefined), false);
+  assert.equal(updatesFollowLatest("0.0.2"), false);
 });
