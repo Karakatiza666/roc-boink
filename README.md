@@ -456,7 +456,7 @@ plugins = [
 ]
 ```
 
-`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt` (Linux x64). A plugin package then names the same `roc-boink-plugin-api` URL.
+`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt` (Linux x64). A plugin package then names the same `roc-boink-plugin-api` URL. The plugin platform's target is x64musl: its host has no C library, so roc links the plugin runner as one static executable that runs on any x86_64 Linux.
 
 | Kind | What it is | What it can do |
 |---|---|---|

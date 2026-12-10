@@ -174,8 +174,8 @@ pub fn build(b: *std.Build) void {
     }) });
     plugin_host.bundle_compiler_rt = true;
     const place_plugin = b.addUpdateSourceFiles();
-    place_plugin.addCopyFileToSource(plugin_host.getEmittedBin(), "platforms/plugin/targets/x64glibc/libhost.a");
-    const plugin_host_step = b.step("plugin-host", "Build the plugin platform's host into platforms/plugin/targets/x64glibc/libhost.a");
+    place_plugin.addCopyFileToSource(plugin_host.getEmittedBin(), "platforms/plugin/targets/x64musl/libhost.a");
+    const plugin_host_step = b.step("plugin-host", "Build the plugin platform's host into platforms/plugin/targets/x64musl/libhost.a");
     plugin_host_step.dependOn(&place_plugin.step);
     {
         const t = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("platforms/plugin/host/main.zig"), .target = b.graph.host }) });

@@ -4,8 +4,10 @@
 //! one reply line when Roc crashes or when the memory limit is reached.
 //!
 //! No C library: the host has its own start code and its own allocator over mmap, so
-//! `roc build` links the runner as one static executable from `libhost.a` and the app
-//! (platforms/plugin/main.roc `targets`). Linux x86_64 only in version 1.
+//! `roc build` links the runner as one static executable (a static PIE, target x64musl)
+//! from `libhost.a` and the app (platforms/plugin/main.roc `targets`). A static PIE has no
+//! loader, so the start code applies the runner's own relocations. Linux x86_64 only in
+//! version 1.
 //!
 //! | Event                          | Reply line                                   | Exit |
 //! |--------------------------------|----------------------------------------------|------|
@@ -241,13 +243,38 @@ extern fn roc_plugin_main(version: u32) callconv(.c) i32;
 /// The protocol version that boink and this host speak (zig/boink/src/plugin.zig).
 const protocol = 1;
 
-fn start() callconv(.c) noreturn {
+fn start(sp: [*]const usize) callconv(.c) noreturn {
+    relocate(sp);
     const code = roc_plugin_main(protocol);
     exit(@intCast(code & 0xff));
 }
 
-// The program's entry: no C library, so no crt1.o. The stack is aligned for the call.
-// (A test binary has the test runner's entry.)
+/// The relocations of a static PIE, which no loader applies (std.pie.relocate, as Zig's own
+/// start code does). It touches no global before they are applied. SP is the entry stack:
+/// argc, argv, envp, then the auxiliary vector with the program headers. A runner with an
+/// interpreter (PT_INTERP) was relocated by its loader.
+fn relocate(sp: [*]const usize) void {
+    @setRuntimeSafety(false);
+    var p = sp + 1 + sp[0] + 1;
+    while (p[0] != 0) p += 1;
+    const auxv: [*]const std.elf.Auxv = @ptrCast(@alignCast(p + 1));
+    var at_phdr: usize = 0;
+    var at_phnum: usize = 0;
+    var i: usize = 0;
+    while (auxv[i].a_type != std.elf.AT.NULL) : (i += 1) {
+        switch (auxv[i].a_type) {
+            std.elf.AT.PHDR => at_phdr = auxv[i].a_un.a_val,
+            std.elf.AT.PHNUM => at_phnum = auxv[i].a_un.a_val,
+            else => {},
+        }
+    }
+    const phdrs = @as([*]const std.elf.ElfN.Phdr, @ptrFromInt(at_phdr))[0..at_phnum];
+    for (phdrs) |*ph| if (ph.type == .INTERP) return;
+    std.pie.relocate(phdrs);
+}
+
+// The program's entry: no C library, so no crt1.o. The entry stack goes to `start`, and the
+// stack is aligned for the call. (A test binary has the test runner's entry.)
 comptime {
     if (!builtin.is_test) @export(&entry, .{ .name = "_start" });
 }
@@ -255,6 +282,7 @@ comptime {
 fn entry() callconv(.naked) noreturn {
     asm volatile (
         \\ xorl %%ebp, %%ebp
+        \\ movq %%rsp, %%rdi
         \\ andq $-16, %%rsp
         \\ callq %[start:P]
         :

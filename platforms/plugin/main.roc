@@ -18,8 +18,9 @@ platform ""
 	targets: {
 		inputs_dir: "targets/",
 		# The host (`libhost.a`, `zig build plugin-host`): no C library, its own start code,
-		# so the runner is one static executable.
-		x64glibc: {
+		# so the runner is one static executable (a static PIE). x64musl is roc's default
+		# target on Linux x64.
+		x64musl: {
 			inputs: ["libhost.a", app],
 			output: Exe,
 		},

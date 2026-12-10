@@ -8,7 +8,7 @@
 #
 # | Case    | Change                                 | Expected                                      |
 # |---------|----------------------------------------|-----------------------------------------------|
-# | ok      | none                                   | the wasm; Page.roc.map names Page.up; a second build reuses the runner |
+# | ok      | none                                   | the wasm; Page.roc.map names Page.up; the runner is static (no PT_INTERP); a second build reuses the runner |
 # | key     | a comment in plugins/upper/Upper.roc   | a second runner (a new key)                   |
 # | cache   | the ok copy again                      | a stored transform under .boink/app/plugins/upper/ |
 # | noplug  | `boink check --no-plugins`             | Page.up fails: claimed, and no plugin runs     |
@@ -98,12 +98,19 @@ else
 		bad "ok: Page.roc.map does not name Page.up" ok
 	elif ! grep -qF '<!-- MADE BY UPPER -->' "$out/ok/.boink/app/Page.boink"; then
 		bad "ok: the copy has no plugin output (Page.boink)" ok
+	elif ! python3 -I -c '
+import struct, sys
+d = open(sys.argv[1], "rb").read()
+off, = struct.unpack_from("<Q", d, 32); size, n = struct.unpack_from("<HH", d, 54)
+sys.exit(any(struct.unpack_from("<I", d, off + i * size)[0] == 3 for i in range(n)))
+' "$exe"; then
+		bad "ok: the runner has an interpreter (PT_INTERP): it is not static" ok
 	elif ! build ok; then
 		bad "ok: the second boink build failed" ok
 	elif [ "$(runners ok)" != 1 ] || [ "$(stat -c %Y.%i "$exe")" != "$stamp" ]; then
 		bad "ok: the second build did not reuse the runner" ok
 	else
-		say "ok ok (the wasm, the map at Page.up, the runner reused)"
+		say "ok ok (the wasm, the map at Page.up, a static runner, the runner reused)"
 	fi
 	# key: a change to the plugin's code is a new key, so a new runner.
 	echo '# a change of the plugin' >> "$out/ok/plugins/upper/Upper.roc"
