@@ -187,7 +187,7 @@ boink_tool_check() {
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   . "$(dirname "$0")/roc-env.sh"
   set -euo pipefail
-  shopt -s inherit_errexit
+  shopt -s inherit_errexit 2>/dev/null || true  # bash 3.2 (macOS /bin/bash) has no inherit_errexit
   cd "$(dirname "$0")/.."
   root=$(pwd)
   if [ "${1:-}" = check ]; then
