@@ -82,49 +82,6 @@ mkdir -p "$new"
 new_home "$home"
 serve_dir "$new" "$stage"
 
-# bundle NAME: bundle the staged directory NAME (main.roc first, then every other file in it)
-# as NAME-<hash>.tar.zst and print that name. A file joins a bundle when it is copied there.
-bundle() {
-  local dir="$stage/$1" tmp="$stage/bundle" files list log got
-  rm -rf "$tmp"
-  mkdir -p "$tmp"
-  list=$(cd "$dir" && find . -type f ! -path ./main.roc -printf '%P\n' | LC_ALL=C sort) && [ -n "$list" ] || die "no file list of $1"
-  mapfile -t files <<<"$list"
-  log=$(cd "$dir" && roc_in "$home" bundle --output-dir "$tmp" --compression 19 main.roc "${files[@]}" 2>&1) || true
-  got=("$tmp"/*.tar.zst)
-  if [ ${#got[@]} -ne 1 ] || [ ! -f "${got[0]}" ]; then
-    printf '%s\n' "$log" >&2
-    die "the bundle of $1 failed"
-  fi
-  mv "${got[0]}" "$new/$1-$(basename "${got[0]}")"
-  printf '%s\n' "$1-$(basename "${got[0]}")"
-}
-
-# replace FILE OLD NEW: replace the text; fail when it is not there.
-replace() {
-  python3 -I - "$1" "$2" "$3" <<'PY'
-import sys
-path, old, new = sys.argv[1:]
-s = open(path).read()
-if old not in s:
-    sys.exit(f"{path}: text not found: {old!r}")
-open(path, "w").write(s.replace(old, new))
-PY
-}
-
-# strip_runtime OUT: platforms/web/www/runtime.js without its comments into OUT, the runtime.js
-# of a release (scripts/strip-js-comments.mjs; the check platforms keep the comments).
-strip_runtime() {
-  node scripts/strip-js-comments.mjs platforms/web/www/runtime.js "$1" || die "the comments of runtime.js were not stripped"
-}
-
-# notices DIR: the license files into DIR (a bundle or the release itself): LICENSE,
-# THIRD_PARTY_NOTICES.md and licenses/.
-notices() {
-  cp LICENSE THIRD_PARTY_NOTICES.md "$1/"
-  cp -r licenses "$1/"
-}
-
 # Layer 2: packages/core.
 mkdir "$stage/roc-boink-core"
 cp packages/core/*.roc "$stage/roc-boink-core/"
@@ -253,9 +210,9 @@ fi
 nightly=$("$roc" version) || die "$roc version failed"
 [[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"
 nightly=${BASH_REMATCH[0]}
-python3 -I - "$new" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" <<'PY'
-import hashlib, json, os, sys
-new, version, commit, run, roc, base = sys.argv[1:]
+python3 -I - "$new" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$stage" <<'PY'
+import hashlib, json, os, re, sys
+new, version, commit, run, roc, base, stage = sys.argv[1:]
 files = []
 def add(name, file, url, **more):
     data = open(os.path.join(new, file), "rb").read()
@@ -263,7 +220,11 @@ def add(name, file, url, **more):
 for line in open(os.path.join(new, "urls.txt")):
     name, url = line.split()
     file = url.rsplit("/", 1)[1]
-    add(name, file, url, hash=file[len(name) + 1:-len(".tar.zst")])
+    # kind: the first word of the bundle's header (platform or package); fetch_all reads it.
+    head = re.sub(r"(?m)^\s*#.*\n", "", open(os.path.join(stage, name, "main.roc")).read()).split(None, 1)[0]
+    if head not in ("platform", "package"):
+        sys.exit(f"{name}: main.roc starts with {head!r}, not platform or package")
+    add(name, file, url, kind=head, hash=file[len(name) + 1:-len(".tar.zst")])
 add("roc-boink-runtime.js", "roc-boink-runtime.js", base + "/roc-boink-runtime.js")
 with open(os.path.join(new, "manifest.json"), "w") as f:
     json.dump({"version": version, "commit": commit, "run": run, "roc": roc, "base_url": base, "files": files}, f, indent=2)

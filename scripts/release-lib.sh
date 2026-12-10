@@ -1,6 +1,7 @@
 # Functions that scripts/release.sh and scripts/release-apps.sh share (sourced from the repo
-# root, not run): a local server of a release directory, and a home with a Roc cache of its
-# own. The caller sets `roc` (an absolute path).
+# root, not run): the bundle helpers of release.sh, a local server of a release directory, a
+# home with a Roc cache of its own, and the check of a platform bundle. The caller sets `roc`
+# (an absolute path).
 
 # serve_dir DIR WORK: serve DIR on 127.0.0.1 at a free port (the server binds port 0, so no
 # other run can take the port between the choice and the bind). Sets serve_port and serve_pid;
@@ -75,13 +76,47 @@ fetch() {
   fi
 }
 
-# fetch_all HOME WORK DIST: every bundle of DIST/urls.txt, in its order (core first).
+# fetch_all HOME WORK DIST: every bundle of DIST/urls.txt, in its order (core first), as the
+# kind that DIST/manifest.json gives it (platform or package). Roc has a smaller size limit for
+# a package than for a platform, so a wrong kind can fail a large platform.
 fetch_all() {
   local name url kind
   while read -r name url; do
-    case $name in roc-boink-web*) kind=platform ;; *) kind=package ;; esac
+    kind=$(python3 -I -c '
+import json, sys
+kinds = [f.get("kind") for f in json.load(open(sys.argv[1]))["files"] if f["name"] == sys.argv[2]]
+if len(kinds) != 1 or kinds[0] not in ("platform", "package"):
+    sys.exit(f"{sys.argv[1]}: no kind (platform or package) for {sys.argv[2]}")
+print(kinds[0])
+' "$3/manifest.json" "$name") || return 1
     fetch "$1" "$2" "${url##*/}" "$kind" || return 1
   done <"$3/urls.txt"
+}
+
+# check_platform HOME WORK DIST NAME APP: the platform bundle NAME of DIST as an app sees it.
+# Serves DIST, makes HOME empty, fetches every bundle of DIST (fetch_all, so NAME as a
+# platform), then `roc build` of APP, whose header names the release URL of NAME. The release
+# URL need not be live: the bundles are in the Roc cache of HOME by their hashes. Stops the
+# server before it returns. Fails with a message on an error.
+check_platform() {
+  local home=$1 work=$2 dist=$3 name=$4 app=$5 url log rc=0
+  url=$(url_of "$name" "$dist") || { echo "check_platform: $dist/urls.txt has no $name" >&2; return 1; }
+  grep -qF "platform \"$url\"" "$app" || { echo "check_platform: $app does not name $url" >&2; return 1; }
+  mkdir -p "$work"
+  serve_dir "$dist" "$work" || return 1
+  new_home "$home"
+  if ! fetch_all "$home" "$work" "$dist"; then
+    rc=1
+    echo "check_platform: cannot fetch the bundles of $dist" >&2
+  elif ! log=$(cd "$(dirname "$app")" && roc_in "$home" build "$(basename "$app")" 2>&1); then
+    rc=1
+    printf '%s\n' "$log" >&2
+    echo "check_platform: roc build of $app on $name failed" >&2
+  fi
+  kill "$serve_pid" 2>/dev/null || true
+  wait "$serve_pid" 2>/dev/null || true
+  serve_pid=
+  return $rc
 }
 
 # url_of NAME DIST: the release URL of a bundle.
@@ -96,4 +131,50 @@ clean() {
   all=$(printf '%s\n' "$1" | grep -c '^── ● ')
   upstream=$(printf '%s\n' "$1" | grep -cE '^── ● .*roc/packages/[A-Za-z0-9]+/')
   [ "$all" -eq "$upstream" ] && ! grep -qE '^── ✗ |[1-9][0-9]* errors? and' <<<"$1"
+}
+
+# The functions below make the bundles of a release. They use the caller's `stage` (the work
+# directory), `new` (the release directory), `home` (the home of `roc bundle`) and `die`.
+
+# bundle NAME: bundle the staged directory NAME (main.roc first, then every other file in it)
+# as NAME-<hash>.tar.zst and print that name. A file joins a bundle when it is copied there.
+bundle() {
+  local dir="$stage/$1" tmp="$stage/bundle" files list log got
+  rm -rf "$tmp"
+  mkdir -p "$tmp"
+  list=$(cd "$dir" && find . -type f ! -path ./main.roc -printf '%P\n' | LC_ALL=C sort) && [ -n "$list" ] || die "no file list of $1"
+  mapfile -t files <<<"$list"
+  log=$(cd "$dir" && roc_in "$home" bundle --output-dir "$tmp" --compression 19 main.roc "${files[@]}" 2>&1) || true
+  got=("$tmp"/*.tar.zst)
+  if [ ${#got[@]} -ne 1 ] || [ ! -f "${got[0]}" ]; then
+    printf '%s\n' "$log" >&2
+    die "the bundle of $1 failed"
+  fi
+  mv "${got[0]}" "$new/$1-$(basename "${got[0]}")"
+  printf '%s\n' "$1-$(basename "${got[0]}")"
+}
+
+# replace FILE OLD NEW: replace the text; fail when it is not there.
+replace() {
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import sys
+path, old, new = sys.argv[1:]
+s = open(path).read()
+if old not in s:
+    sys.exit(f"{path}: text not found: {old!r}")
+open(path, "w").write(s.replace(old, new))
+PY
+}
+
+# strip_runtime OUT: platforms/web/www/runtime.js without its comments into OUT, the runtime.js
+# of a release (scripts/strip-js-comments.mjs; the check platforms keep the comments).
+strip_runtime() {
+  node scripts/strip-js-comments.mjs platforms/web/www/runtime.js "$1" || die "the comments of runtime.js were not stripped"
+}
+
+# notices DIR: the license files into DIR (a bundle or the release itself): LICENSE,
+# THIRD_PARTY_NOTICES.md and licenses/.
+notices() {
+  cp LICENSE THIRD_PARTY_NOTICES.md "$1/"
+  cp -r licenses "$1/"
 }
