@@ -1,15 +1,17 @@
-# boink as a Talon tool on Windows (TL1, x64win). Runs only by hand (workflow_dispatch).
-#   bundles     ubuntu-latest: the boink tool hosts of every target of platforms/boink-tool,
-#               the import libraries of x64win, the bundles (scripts/release-boink-tool.sh) and
-#               the archived x86_64-windows boink (scripts/release-tools.sh build-one).
-#   x64win      windows-latest (Git Bash): scripts/boink-tool-smoke.sh. roc.exe builds the app
-#               bundle (the platform from tests/release/talon_fake_api.py on 127.0.0.1), the
-#               result runs `boink check` of a copy of examples/todomvc_tpl byte-identical to the
-#               archived boink.exe, then tln-x64win.exe (Talon's release) installs boink through
-#               the fake API.
-# A separate workflow, not a job of blitz-targets.yml: it does not need the web and Blitz
-# release that job builds, and it has its own concurrency group.
-name: boink-tool-win
+# boink as a Talon tool (TL1) on the targets that the development machine cannot run.
+# Runs only by hand (workflow_dispatch), on free runners only.
+#   bundles     ubuntu-latest: the boink tool hosts of every target of platforms/boink-tool
+#               (the import libraries of x64win too), the bundles (scripts/release-boink-tool.sh)
+#               and the archived boink of each runner (scripts/release-tools.sh build-one).
+#   arm64musl   ubuntu-24.04-arm, and
+#   x64win      windows-latest (Git Bash): scripts/boink-tool-smoke.sh. The pinned roc builds
+#               the app bundle (the platform from tests/release/talon_fake_api.py on 127.0.0.1);
+#               the result prints `boink <version>` for --version and runs `boink check` of a
+#               copy of examples/todomvc_tpl, byte-identical to the archived boink; then Talon's
+#               own tln of that runner installs boink through the fake API.
+# A separate workflow, not jobs of blitz-targets.yml: it does not need the web and Blitz
+# release that workflow builds, and it has its own concurrency group.
+name: boink-tool-targets
 on:
   workflow_dispatch:
     inputs:
@@ -18,13 +20,13 @@ on:
         required: false
         default: '0.0.2'
       talon:
-        description: 'The Talon release (roc-talon/talon) whose tln-x64win.exe installs boink'
+        description: 'The Talon release (roc-talon/talon) whose tln installs boink'
         required: false
         default: 'v0.0.4'
 permissions:
   contents: read
 concurrency:
-  group: boink-tool-win-${{ github.ref }}
+  group: boink-tool-targets-${{ github.ref }}
   cancel-in-progress: true
 env:
   ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
@@ -45,10 +47,13 @@ jobs:
           set -euo pipefail
           scripts/release-boink-tool.sh "$VERSION" "" dist/tool 2>&1 | tee bundles.log
           ls -l dist/tool
-      - name: The archived x86_64-windows boink
+      - name: The archived boink of aarch64-linux and x86_64-windows
         run: |
           set -euo pipefail
-          bash scripts/release-tools.sh build-one x86_64-windows 2>&1 | tee tools.log
+          for t in aarch64-linux x86_64-windows; do
+            bash scripts/release-tools.sh build-one $t 2>&1 | tee -a tools.log
+          done
+          cp .tmp/release-tools/build/aarch64-linux/bin/boink dist/archived-boink-arm64
           cp .tmp/release-tools/build/x86_64-windows/bin/boink.exe dist/archived-boink.exe
       - uses: actions/upload-artifact@v7
         with:
@@ -60,6 +65,58 @@ jobs:
         with:
           name: log-bundles
           path: '*.log'
+          retention-days: 7
+
+  arm64musl:
+    needs: [bundles]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch Roc (the pinned nightly, linux_arm64)
+        run: |
+          set -euo pipefail
+          nightly=$(sed 's/^nightly-//' .roc-version)
+          curl -sSfL -o roc.tar.gz "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-linux_arm64-$nightly.tar.gz"
+          mkdir -p roc-untar tools/roc
+          tar -xzf roc.tar.gz -C roc-untar
+          cp "$(find roc-untar -type f -name roc | head -1)" tools/roc/roc
+          tools/roc/roc version
+      - name: tln-arm64musl
+        env:
+          TALON: ${{ inputs.talon }}
+        run: |
+          set -euo pipefail
+          mkdir -p talon
+          base=https://github.com/roc-talon/talon/releases/download/$TALON
+          curl -sSfL -o talon/tln "$base/tln-arm64musl"
+          curl -sSfL -o talon/sha256sums.txt "$base/sha256sums.txt"
+          want=$(grep ' tln-arm64musl$' talon/sha256sums.txt | cut -d' ' -f1)
+          got=$(sha256sum talon/tln | cut -d' ' -f1)
+          echo "tln-arm64musl want $want got $got"
+          [ -n "$want" ] && [ "$got" = "$want" ]
+          chmod +x talon/tln
+          talon/tln --version
+      - uses: actions/download-artifact@v8
+        with:
+          name: boink-tool
+          path: dist/
+      - name: Build the app bundle, boink --version, boink check against the archived boink, tln tool install
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -o pipefail
+          chmod +x dist/archived-boink-arm64
+          scripts/boink-tool-smoke.sh dist/tool "$VERSION" "$PWD/dist/archived-boink-arm64" .tmp/smoke \
+            "$PWD/talon/tln" 2>&1 | tee smoke.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-arm64musl
+          path: |
+            *.log
+            .tmp/smoke/*.log
+            .tmp/smoke/talon/*.log
           retention-days: 7
 
   x64win:
@@ -108,7 +165,7 @@ jobs:
         with:
           name: boink-tool
           path: dist/
-      - name: Build the app bundle, boink check against the archived boink, tln tool install
+      - name: Build the app bundle, boink --version, boink check against the archived boink, tln tool install
         env:
           VERSION: ${{ inputs.version }}
         run: |

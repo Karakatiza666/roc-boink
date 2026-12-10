@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# The smoke test of boink as a Talon tool (TL1), on the machine it runs on: Linux x64 (x64musl)
-# or Windows x64 in Git Bash (x64win). The workflow boink-tool-win runs it on windows-latest;
-# a local run on Linux is its dry run.
+# The smoke test of boink as a Talon tool (TL1), on the machine it runs on: Linux (x64musl,
+# arm64musl) or Windows x64 in Git Bash (x64win). The workflow boink-tool-targets runs it on
+# ubuntu-24.04-arm and windows-latest; a local run on Linux x64 is its dry run.
 #
 #   scripts/boink-tool-smoke.sh DIST VERSION ARCHIVED_BOINK WORK [TLN]
 #
 # DIST holds the bundles of scripts/release-boink-tool.sh (roc-boink-tool-<hash>.tar.zst and
 # boink-<hash>.tar.zst) for VERSION. ARCHIVED_BOINK is the boink of scripts/release-tools.sh for
-# the same machine. WORK is a new scratch directory. ROC names the compiler (default
+# the same machine, or - for no comparison. WORK is a new scratch directory. ROC names the compiler (default
 # tools/roc/roc, or roc.exe). TLN, when given, is a Talon 0.0.4 binary.
 #
 # | Step | What                                                                          |
 # |------|-------------------------------------------------------------------------------|
 # | 1    | tests/release/talon_fake_api.py serves DIST on 127.0.0.1 (TALON_GITHUB_API)    |
 # | 2    | `roc build --opt=speed` of the app bundle, the platform from the loopback URL  |
-# | 3    | `boink --version` (reported; it fails until boink has --version)               |
-# | 4    | `boink check`, `gen` and `emit` of a copy of examples/todomvc_tpl with the     |
-# |      | built boink and with ARCHIVED_BOINK: the generated files are byte-identical   |
+# | 3    | `boink --version` prints `boink <.version of build.zig.zon>`                  |
+# | 4    | `boink check` of a copy of examples/todomvc_tpl exits 0; with ARCHIVED_BOINK, |
+# |      | its `check`, `gen` and `emit` too, and the generated files are byte-identical |
 # | 5    | with TLN: `tln tool install <repo>/boink@VERSION --yes`, then the installed    |
-# |      | boink runs `--version` (or its usage, until --version exists)                 |
+# |      | boink's `--version` is the same text                                          |
 #
 # Every wait has a deadline. The fake API binds 127.0.0.1 only and stops at the end.
 set -uo pipefail
@@ -61,11 +61,14 @@ tool=$work/boink$exe
 file "$tool" 2>/dev/null || true
 echo "$tool: $(wc -c <"$tool") B"
 
-echo "== 3. boink --version"
-timeout 60 "$tool" --version; echo "exit $?"
+want="boink $(sed -n 's/^ *\.version = "\(.*\)",$/\1/p' "$root/build.zig.zon")"
+echo "== 3. boink --version (want: $want)"
+got=$(timeout 60 "$tool" --version | tr -d '\r'); echo "$got"
+[ "$got" = "$want" ] || bad "boink --version printed '$got', not '$want'"
 
 echo "== 4. boink check, gen, emit: the tool and the archived boink"
-for k in tool archived; do
+kinds=tool; [ "$archived" = - ] || kinds="tool archived"
+for k in $kinds; do
   b=$tool; [ $k = tool ] || b=$archived
   a=$work/cmp/$k/todomvc_tpl; mkdir -p "$work/cmp/$k/home"
   cp -r "$root/examples/todomvc_tpl" "$a"; rm -rf "$a/.boink"
@@ -77,8 +80,10 @@ for k in tool archived; do
   (cd "$a" && HOME=$h timeout 120 "$b" emit TodoMvc.boink >"$work/cmp/$k.emit" 2>&1 || echo "FAIL: $k boink emit")
 done 2>&1 | tee "$work/cmp.log"
 grep -q '^FAIL' "$work/cmp.log" && fail=1
-diff -r "$work/cmp/tool/todomvc_tpl" "$work/cmp/archived/todomvc_tpl" && echo "generated files IDENTICAL" || bad "the generated files differ"
-cmp "$work/cmp/tool.emit" "$work/cmp/archived.emit" && echo "emit IDENTICAL ($(wc -c <"$work/cmp/tool.emit") B)" || bad "emit differs"
+if [ "$archived" != - ]; then
+  diff -r "$work/cmp/tool/todomvc_tpl" "$work/cmp/archived/todomvc_tpl" && echo "generated files IDENTICAL" || bad "the generated files differ"
+  cmp "$work/cmp/tool.emit" "$work/cmp/archived.emit" && echo "emit IDENTICAL ($(wc -c <"$work/cmp/tool.emit") B)" || bad "emit differs"
+fi
 
 if [ -n "$tln" ]; then
   echo "== 5. tln tool install $repo/boink@$version"
@@ -101,7 +106,8 @@ if [ -n "$tln" ]; then
   b=$(ls "$t/home/.local/bin/boink$exe" "$t/cache/talon/bin/boink$exe" "$t/home/.local/share/talon/bin/boink$exe" 2>/dev/null | head -1)
   if [ -n "$b" ]; then
     echo "installed: $b"; file "$b" 2>/dev/null || true
-    timeout 60 "$b" --version; echo "exit $?"
+    got=$(timeout 60 "$b" --version | tr -d '\r'); echo "$got"
+    [ "$got" = "$want" ] || bad "the installed boink --version printed '$got', not '$want'"
   else
     bad "no installed boink$exe"; find "$t" -maxdepth 5 -name "boink*" 2>/dev/null
   fi
