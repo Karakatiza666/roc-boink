@@ -17,7 +17,7 @@
 # | 5   | mutant: the copy with its signature removed fails codesign -v and macho-adhoc-check.py   |
 # | 6   | boink --version prints `boink <version of build.zig.zon>`                                |
 # | 7   | boink check, gen and emit of a copy of examples/todomvc_tpl; the files equal those of    |
-# |     | the archived boink (zig/boink/build.zig, aarch64-macos.15 as scripts/release-tools.sh)  |
+# |     | the archived boink (zig/boink/build.zig, aarch64-macos.$TOOLS_MIN_MACOS of scripts/release-tools.sh)  |
 # | 8   | x64mac: roc build --target=x64mac links; with Rosetta (arch -x86_64) rows 6 and 7 run too, |
 # |     | without it the summary says "link only"                                                 |
 # | 9   | Talon: tln-arm64mac of roc-talon/talon $TALON (default v0.0.4), its sha256 checked against the  |
@@ -101,8 +101,11 @@ ci() {
   if python3 -I scripts/macho-adhoc-check.py "$W/bin/unsigned" 2>> "$W/unsigned.err"; then die "mutant: macho-adhoc-check.py passes the unsigned copy"; fi
   rm -f "$W/bin/unsigned"
   say "row 5: mutant: the unsigned copy fails codesign -v and macho-adhoc-check.py, as wanted"
-  # The archived boink, as scripts/release-tools.sh build-one aarch64-macos makes it.
-  "${LIM[@]}" 600 "$ZIG" build --build-file "$ROOT/zig/boink/build.zig" -Dversion="$("$ROOT/scripts/zon-version.sh")" -Dtarget=aarch64-macos.15 -Dcpu=baseline -Dstrip \
+  # The archived boink, as scripts/release-tools.sh build-one aarch64-macos makes it (its zig target
+  # aarch64-macos.$TOOLS_MIN_MACOS, read from that script; build-one itself needs GNU stat and find).
+  local min; min=$(sed -n 's/^TOOLS_MIN_MACOS=\([0-9.]*\)$/\1/p' scripts/release-tools.sh)
+  case $min in [0-9]*.[0-9]*) ;; *) die "no TOOLS_MIN_MACOS=X.Y in scripts/release-tools.sh" ;; esac
+  "${LIM[@]}" 600 "$ZIG" build --build-file "$ROOT/zig/boink/build.zig" -Dversion="$("$ROOT/scripts/zon-version.sh")" -Dtarget="aarch64-macos.$min" -Dcpu=baseline -Dstrip \
     --prefix "$W/archived-build" --cache-dir "$W/archived-cache" > "$W/archived-build.log" 2>&1 \
     || { cat "$W/archived-build.log" >&2; die "the archived boink did not build"; }
   smoke archived "$W/archived-build/bin/boink"
