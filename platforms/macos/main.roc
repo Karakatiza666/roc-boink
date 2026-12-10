@@ -94,7 +94,10 @@ import Worker
 
 # The root block has handle 0, so replies of `init!` go to the root.
 init_for_host! : Str => Box(Model)
-init_for_host! = |flags| Box.box((main.init!)(flags, ctx_for(0)))
+init_for_host! = |flags| Box.box(app_init!(flags, ctx_for(0)))
+
+app_init! : Str, Ctx(Model) => Model
+app_init! = main.init!
 
 ## The view as template ops (D7). The engine adapter compiles them (T13). The host calls
 ## `roc_view` once at the start, before a window opens: an app without `ops` crashes there,
