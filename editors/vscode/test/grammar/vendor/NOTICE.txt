@@ -1,0 +1,7 @@
+css.tmLanguage.json is copied unchanged from the Visual Studio Code repository,
+https://github.com/microsoft/vscode/blob/main/extensions/css/syntaxes/css.tmLanguage.json
+Copyright (c) Microsoft Corporation. Licensed under the MIT License
+(https://github.com/microsoft/vscode/blob/main/LICENSE.txt).
+It is used only by the grammar tests (`-g` of vscode-tmgrammar-test, and
+test/grammar/tokenize-all.js) to resolve `source.css`; it is not shipped in the extension,
+because VS Code provides the css grammar itself.

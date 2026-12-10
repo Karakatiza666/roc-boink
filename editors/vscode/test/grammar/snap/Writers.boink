@@ -1,0 +1,80 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# The writers of a task in a template (docs/BOINK_TASK_WRITES.md 3.2, step X2): the template
+# form of examples/writers.roc. `go` starts a task with `ctx.at(...)`: six writers, `hits`,
+# `busy`, `error`, the group `start: (busy, error)`, the root `model` and `step`, which the
+# task only reads. Each `next` writes `step`, and the task makes its next write. A write wakes
+# only the holes of its writer's paths (tests/e2e/writers_tpl_test.roc counts them); the
+# click's task gets the empty own set, so its start and its end wake nothing. `load` changes
+# the key of a `<boink:effect>`, whose task writes `loaded` only.
+Model : { hits : Str, busy : Str, error : Str, other : Str, step : U64, load : U64, loaded : Str }
+
+Search : {
+	hits : Writer(Str),
+	busy : Writer(Str),
+	error : Writer(Str),
+	start : Writer({ busy : Str, error : Str }),
+	model : Writer(Model),
+	step : Writer(U64),
+}
+
+search! : Io({}), Search => Try({}, [Canceled])
+search! = |io, w| {
+	w.busy.defer!(|_| "done")
+	at!(w, 1)?
+	w.busy.write!(|_| "yes")
+	at!(w, 2)?
+	w.start.write!(|_| { busy: "start", error: "none" })
+	at!(w, 3)?
+	# A child on the effects `Io` writes through the writer it captures. It waits after
+	# that (until its block goes), so its end does not hide its write's update.
+	io.run!(
+		|c| {
+			w.hits.write!(|_| "3 hits")
+			c.sleep!(600000)
+		},
+	)
+	at!(w, 4)?
+	w.model.write!(|m| { ..m, other: "root" })
+	at!(w, 5)
+}
+
+# Wait until `step` is at least `n`.
+at! : Search, U64 => Try({}, [Canceled])
+at! = |w, n| {
+	_ = w.step.when!(|s| if (s >= n) Ok(s) else Err(Before))?
+	Ok({})
+}
+
+# The task of the keyed task node: one writer, `loaded`. It waits after its write (until a
+# new key cancels it), so its end does not hide its write's update.
+load! : U64, Io({}), Writer(Str) => Try({}, [Canceled])
+load! = |k, io, w| {
+	io.sleep!(20)?
+	w.write!(|_| "loaded ${k.to_str()}")
+	io.sleep!(600000)
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { hits: "", busy: "", error: "", other: "", step: 0, load: 0, loaded: "" }
+</script>
+
+<div>
+	<button id="go" onclick={|_| ctx.at(hits, busy, error, start: (busy, error), model, step).run!(search!)}>go</button>
+	<button id="next" onclick={|_| step = step + 1}>next</button>
+	<button id="load" onclick={|_| load = load + 1}>load</button>
+	{#if load > 0}
+		<boink:effect key={load} on={|_| ctx.at(loaded).run!(|io, w| load!(load, io, w))} />
+	{/if}
+	<p id="hits">{hits}</p>
+	<p id="busy">{busy}</p>
+	<p id="error">{error}</p>
+	<p id="other">{other}</p>
+	<p id="step">{step}</p>
+	<p id="loaded">{loaded}</p>
+</div>

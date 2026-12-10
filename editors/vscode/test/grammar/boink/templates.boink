@@ -1,0 +1,130 @@
+# SYNTAX TEST "text.html.boink" "tags, attributes, directives, holes, blocks"
+<div class="a {b} c" title='x {y}' id=main hidden>
+#^^^ entity.name.tag.html
+#    ^^^^^ entity.other.attribute-name.html
+#          ^^^ string.quoted.double.html
+#             ^ string.quoted.double.html meta.hole.boink punctuation.section.embedded.begin.boink
+#              ^ meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                 ^^ string.quoted.double.html
+#                          ^^^ string.quoted.single.html
+#                              ^ string.quoted.single.html meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                                     ^^^^ string.unquoted.html
+#                                          ^^^^^^ entity.other.attribute-name.html
+#                                                ^ punctuation.definition.tag.end.html
+<li class:done={todo.done} style:color={c} animate:flip>
+#   ^^^^^ keyword.other.directive.boink
+#        ^ punctuation.separator.namespace.boink
+#         ^^^^ entity.other.attribute-name.html
+#               ^^^^ meta.embedded.expression.roc variable.other.readwrite.roc
+#                    ^^^^ variable.other.property.roc
+#                          ^^^^^ keyword.other.directive.boink
+#                                                  ^^^^ entity.other.attribute-name.html
+<p in:fade|always out:fly|global|always={{ y: 20 }}>
+#  ^^ keyword.other.directive.boink
+#     ^^^^ entity.other.attribute-name.html
+#          ^^^^^^ storage.modifier.boink
+#                         ^^^^^^ storage.modifier.boink
+#                                          ^^ meta.braces.roc
+#                                             ^^ meta.braces.roc constant.numeric.decimal.roc
+<button on:click={|_| n = n + 1} onclick|shape={|_| n = 0}>go</button>
+#       ^^ keyword.other.directive.boink
+#          ^^^^^ entity.other.attribute-name.html
+#                                ^^^^^^^ entity.other.attribute-name.event.boink entity.name.function.event.boink
+#                                        ^^^^^ storage.modifier.boink
+#                                                            ^^ punctuation.definition.tag.begin.html
+#                                                              ^^^^^^ entity.name.tag.html
+#                                                          ^^ - meta.hole.boink
+<Mod.View total={3} />
+#^^^^^^^^ entity.name.type.class.component.boink support.class.component.boink
+</Counter>
+# ^^^^^^^ entity.name.type.class.component.boink support.class.component.boink
+<svg:g></svg:g>
+#^^^^^ entity.name.tag.html
+<p>a &lt; b &#38; c &#x26; d</p>
+#    ^^^^ constant.character.entity.html
+#           ^^^^^ constant.character.entity.html
+#                   ^^^^^^ constant.character.entity.html
+<!DOCTYPE html>
+# ^^^^^^^ entity.name.tag.html
+<!-- a {#if} comment {x} --> <b>after</b>
+#    ^ comment.block.html
+#                    ^^^ comment.block.html
+#                             ^ entity.name.tag.html
+#                               ^^^^^ - comment.block.html
+<p>1 < 2 and a & b</p>
+#<- - entity.name.tag.html
+<p>{name} and {if open "x}" else "y"} and {{ a: "}" }.a} then {items.map(|i| "{${i}}")} {}</p>
+#   ^^^^ meta.embedded.expression.roc variable.other.readwrite.roc
+#                 ^^^^ meta.embedded.expression.roc variable.other.readwrite.roc
+#                      ^^^^ string.quoted.double.roc
+#                                               ^^^ string.quoted.double.roc
+#                                                              ^^^^^ meta.embedded.expression.roc variable.other.readwrite.roc
+#                                                                              ^^ meta.interpolation.roc punctuation.section.interpolation.begin.roc
+#                                                                                ^^ meta.interpolation.roc
+#                                                                                         ^^ punctuation.definition.tag.begin.html
+{#if todos.is_empty() and { a: 1 }.a == 1}
+# ^^ keyword.control.boink
+#          ^^^^^^^^ entity.name.function.method.roc
+#                     ^^^ keyword.operator.logical.roc
+#                                    ^^ keyword.operator.comparison.roc
+{:else if x > 2}
+#<-- punctuation.definition.block.boink
+# ^^^^ keyword.control.boink
+{:else}
+# ^^^^ keyword.control.boink
+#     ^ punctuation.definition.block.boink
+{/if}
+# ^^ keyword.control.boink
+#   ^ punctuation.definition.block.boink
+{#each rows as row (row.id) window={win}}
+# ^^^^ keyword.control.boink
+#      ^^^^ variable.other.readwrite.roc
+#           ^^ keyword.control.boink
+#              ^^^ variable.parameter.boink
+#                       ^^ variable.other.property.roc
+#                           ^^^^^^ meta.each-option.boink keyword.control.boink
+#                                   ^^^^ meta.each-option.boink
+{#each todos as todo, i (todo.id) select={sel}}{:else}none{/each}
+#                                 ^^^^^^ keyword.control.boink
+#                                                     ^^^^ - meta.block.boink
+{#key v as kk}{/key}
+# ^^^ keyword.control.boink
+#          ^^ variable.parameter.boink
+{#await |io| look!(q, io) then got key={q}}
+# ^^^^^ keyword.control.boink
+#        ^^ meta.function.lambda.roc variable.parameter.roc
+#            ^^^^ entity.name.function.call.roc
+#                         ^^^^ keyword.control.boink
+#                              ^^^ variable.parameter.boink
+#                                  ^^^ keyword.control.boink
+#                                       ^ meta.embedded.expression.roc variable.other.readwrite.roc
+{#await task}{:then value}{:catch err}{/await}
+#              ^^^^ keyword.control.boink
+#                   ^^^^^ variable.parameter.boink
+#                           ^^^^^ keyword.control.boink
+#                                 ^^^ variable.parameter.boink
+{#snippet row(item, ix)}
+# ^^^^^^^ keyword.control.boink
+#         ^^^ entity.name.function.boink
+#             ^^^^ variable.parameter.boink
+#                   ^^ variable.parameter.boink
+{/snippet}
+{@const total = items.len() + 1}
+# ^^^^^ keyword.control.boink
+#       ^^^^^ variable.other.constant.boink
+#             ^ keyword.operator.assignment.roc
+#                     ^^^ entity.name.function.method.roc
+{@render row(todo, 1)}
+# ^^^^^^ keyword.control.boink
+#        ^^^ entity.name.function.call.roc
+{@render Mod.view at path}
+#        ^^^ entity.name.type.module.roc
+#                 ^^ keyword.control.boink
+#                    ^^^^ variable.other.readwrite.roc
+{@html raw}
+# ^^^^ keyword.control.boink
+#      ^^^ variable.other.readwrite.roc
+{#match st}{:case A | B}{:case Loaded(t) if t != ""}{:case _}{/match}
+#                 ^ entity.name.type.tag.roc
+#                   ^ keyword.operator.pattern.roc
+#                                                          ^ variable.other.readwrite.roc

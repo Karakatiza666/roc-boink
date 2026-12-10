@@ -1,0 +1,12 @@
+<script lang="roc" component>
+# A card with two slots: `children` in the `{#if}` of its body, `footer` with a fallback.
+Binds : { open : Bool }
+
+Props : { title : Str }
+</script>
+
+<section class="card">
+	<h2 class="toggle" onclick={|_| open = !open}>{title}</h2>
+	{#if open}<div class="body">{@render children()}</div>{/if}
+	<footer>{#render footer()}<i class="nofoot">none</i>{/render}</footer>
+</section>

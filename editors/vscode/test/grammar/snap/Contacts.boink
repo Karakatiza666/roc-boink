@@ -1,0 +1,73 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# The contacts app of roc-native-macos (examples/contacts) as a .boink template on the macOS
+# platform (docs/BOINK_MACOS_HANDOVER.md 3.1, step LW7): 10,000 contacts in a windowed list
+# (C3: a start index and a row count, no points), a search field that filters the list, a
+# selection and a detail pane that edits the selected contact. The web twin is
+# examples/contacts_tpl.
+Contact : { id : U64, name : Str, email : Str, note : Str }
+
+Model : { contacts : List(Contact), query : Str, sel : U64, win : Mac.ListWindow }
+
+firsts : List(Str)
+firsts = ["Ada", "Alan", "Barbara", "Claude", "Donald", "Edsger", "Frances", "Grace", "John", "Margaret"]
+
+lasts : List(Str)
+lasts = ["Hopper", "Knuth", "Liskov", "Lovelace", "Hamilton", "Shannon", "Turing", "Allen", "Backus", "Dijkstra"]
+
+# Contact `i` (0 based) has the id i + 1: the first name cycles every row, the last name
+# every 10 rows. So a first name or a last name matches 1 contact in 10.
+contact : U64 -> Contact
+contact = |i| {
+	first = firsts.get(i % 10) ?? ""
+	last = lasts.get((i // 10) % 10) ?? ""
+	{ id: i + 1, name: "${first} ${last}", email: "${first}.${last}${i.to_str()}@example.com", note: "" }
+}
+
+# The search: a name or an e-mail address that contains the query (case sensitive).
+matches : Str, Contact -> Bool
+matches = |q, c| q.is_empty() or c.name.contains(q) or c.email.contains(q)
+
+# The selected contact (id 0: none).
+pick : List(Contact), U64 -> Contact
+pick = |cs, id| cs.find_first(|c| c.id == id) ?? { id: 0, name: "", email: "", note: "" }
+
+renamed : List(Contact), U64, Str -> List(Contact)
+renamed = |cs, id, name| cs.map(|c| if c.id == id { ..c, name } else c)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { contacts: (0.U64..<10000).iter().map(contact).collect(), query: "", sel: 0, win: Mac.list_window(30) }
+</script>
+
+<!-- The list mounts the rows in view (30 at the start; the host sends the first row and
+     the row count on a scroll) and an overscan of 4. A `list-gap` stands for the rows that
+     are not mounted. A row's select event sets `sel`, an outer field that the rows read. -->
+<hstack spacing={16} padding={All(16)} align={Top}>
+	<vstack spacing={8} align={Fill} width={AtLeast(360)}>
+		<text-field bind:value={query} placeholder="Search" width={Fill} />
+		<text color={SecondaryLabel}>{contacts.keep_if(|c| matches(query, c)).len()} of {contacts.len()} contacts</text>
+		<list opening-height={480} width={Fill} height={Fill}>
+			{#each contacts.keep_if(|c| matches(query, c)) as c (c.id) window={win}}
+				<row spacing={6} onselect={|_| sel = c.id}>
+					<text weight={if c.id == sel Bold else Regular}>{c.name}</text>
+					<text color={SecondaryLabel}>{c.email}</text>
+				</row>
+			{/each}
+		</list>
+	</vstack>
+	<vstack spacing={8} align={Leading} width={AtLeast(260)}>
+		{#if sel == 0}
+			<text color={SecondaryLabel}>No contact selected</text>
+		{:else}
+			<vstack spacing={8} align={Leading}>
+				<text text-style={Title2}>{pick(contacts, sel).name}</text>
+				<text color={SecondaryLabel}>{pick(contacts, sel).email}</text>
+				<text-field value={pick(contacts, sel).name} oninput={|e| contacts = renamed(contacts, sel, e)} width={Fill} />
+			</vstack>
+		{/if}
+	</vstack>
+</hstack>

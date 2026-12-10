@@ -1,0 +1,1157 @@
+><script lang="roc">
+#^ text.html.boink meta.tag.script.boink punctuation.definition.tag.begin.html
+# ^^^^^^ text.html.boink meta.tag.script.boink entity.name.tag.html
+#       ^ text.html.boink meta.tag.script.boink
+#        ^^^^ text.html.boink meta.tag.script.boink entity.other.attribute-name.html
+#            ^ text.html.boink meta.tag.script.boink punctuation.separator.key-value.html
+#             ^ text.html.boink meta.tag.script.boink string.quoted.double.html punctuation.definition.string.begin.html
+#              ^^^ text.html.boink meta.tag.script.boink string.quoted.double.html
+#                 ^ text.html.boink meta.tag.script.boink string.quoted.double.html punctuation.definition.string.end.html
+#                  ^ text.html.boink meta.tag.script.boink punctuation.definition.tag.end.html
+>import core.Ctx
+#^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.control.import.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#       ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.readwrite.roc
+#           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.accessor.roc
+#            ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.roc
+>import macos.Mac
+#^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.control.import.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#       ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.readwrite.roc
+#            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.accessor.roc
+#             ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.roc
+>
+># The contacts app of roc-native-macos (examples/contacts) as a .boink template on the macOS
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
+># platform (docs/BOINK_MACOS_HANDOVER.md 3.1, step LW7): 10,000 contacts in a windowed list
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
+># (C3: a start index and a row count, no points), a search field that filters the list, a
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
+># selection and a detail pane that edits the selected contact. The web twin is
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
+># examples/contacts_tpl.
+#^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
+>Contact : { id : U64, name : Str, email : Str, note : Str }
+#^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.declaration.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.type.roc
+#         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.section.braces.begin.roc
+#           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#            ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                 ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.type.tag.roc
+#                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                      ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                             ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.type.tag.roc
+#                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                  ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                          ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.type.tag.roc
+#                                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                               ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                      ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.type.tag.roc
+#                                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.section.braces.end.roc
+>
+>Model : { contacts : List(Contact), query : Str, sel : U64, win : Mac.ListWindow }
+#^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.declaration.roc
+#     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.type.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.section.braces.begin.roc
+#         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#          ^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                     ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.type.tag.roc
+#                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                          ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc entity.name.type.tag.roc
+#                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                    ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                            ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.type.tag.roc
+#                                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                 ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                       ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.type.tag.roc
+#                                                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                            ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                  ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.type.module.roc
+#                                                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.accessor.roc
+#                                                                      ^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.type.roc
+#                                                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.section.braces.end.roc
+>
+>firsts : List(Str)
+#^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.property.roc meta.object-literal.key.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.type.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#         ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.begin.roc
+#              ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc entity.name.type.tag.roc
+#                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.end.roc
+>firsts = ["Ada", "Alan", "Barbara", "Claude", "Donald", "Edsger", "Frances", "Grace", "John", "Margaret"]
+#^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.readwrite.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.assignment.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.section.brackets.begin.roc
+#          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#           ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                  ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                          ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                     ^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                               ^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                         ^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                   ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                                                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                                                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                              ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                                                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                                       ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                                                                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                                                                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                                               ^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.section.brackets.end.roc
+>
+>lasts : List(Str)
+#^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.property.roc meta.object-literal.key.roc
+#     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.type.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.begin.roc
+#             ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc entity.name.type.tag.roc
+#                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.end.roc
+>lasts = ["Hopper", "Knuth", "Liskov", "Lovelace", "Hamilton", "Shannon", "Turing", "Allen", "Backus", "Dijkstra"]
+#^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.readwrite.roc
+#     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.assignment.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.section.brackets.begin.roc
+#         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#          ^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                    ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                             ^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                       ^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                   ^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                               ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                          ^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                                                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                                                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                                    ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                                                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                                                                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                                             ^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                                                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.separator.comma.roc
+#                                                                                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc
+#                                                                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                                                       ^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc
+#                                                                                                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.brackets.roc punctuation.section.brackets.end.roc
+>
+># Contact `i` (0 based) has the id i + 1: the first name cycles every row, the last name
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
+># every 10 rows. So a first name or a last name matches 1 contact in 10.
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
+>contact : U64 -> Contact
+#^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.type.roc
+#         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#          ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#              ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.arrow.roc
+#                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                 ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+>contact = |i| {
+#^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.assignment.roc
+#         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc variable.parameter.roc
+#            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.definition.parameters.end.roc
+#             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.section.braces.begin.roc
+>	first = firsts.get(i % 10) ?? ""
+#^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+# ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.readwrite.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.assignment.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#         ^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.readwrite.roc
+#               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.accessor.roc
+#                ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.function.method.roc
+#                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc variable.other.readwrite.roc
+#                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc
+#                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc keyword.operator.arithmetic.roc
+#                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc
+#                        ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc constant.numeric.decimal.roc
+#                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.end.roc
+#                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                            ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.default.roc
+#                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.end.roc
+>	last = lasts.get((i // 10) % 10) ?? ""
+#^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+# ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.readwrite.roc
+#     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.assignment.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#        ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.readwrite.roc
+#             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.accessor.roc
+#              ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.function.method.roc
+#                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc meta.parens.roc variable.other.readwrite.roc
+#                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc meta.parens.roc
+#                     ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc meta.parens.roc keyword.operator.arithmetic.roc
+#                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc meta.parens.roc
+#                        ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc meta.parens.roc constant.numeric.decimal.roc
+#                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc meta.parens.roc punctuation.section.parens.end.roc
+#                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc
+#                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc keyword.operator.arithmetic.roc
+#                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc
+#                              ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc constant.numeric.decimal.roc
+#                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                  ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.default.roc
+#                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.end.roc
+>	{ id: i + 1, name: "${first} ${last}", email: "${first}.${last}${i.to_str()}@example.com", note: "" }
+#^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+# ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc punctuation.section.braces.begin.roc
+#  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc
+#   ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc keyword.operator.type.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc variable.other.readwrite.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc
+#         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc keyword.operator.arithmetic.roc
+#          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc
+#           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc constant.numeric.decimal.roc
+#            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc punctuation.separator.comma.roc
+#             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc
+#              ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc keyword.operator.type.roc
+#                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc
+#                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                     ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc punctuation.section.interpolation.begin.roc
+#                       ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc variable.other.readwrite.roc
+#                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc punctuation.section.interpolation.end.roc
+#                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc
+#                              ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc punctuation.section.interpolation.begin.roc
+#                                ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc variable.other.readwrite.roc
+#                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc punctuation.section.interpolation.end.roc
+#                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc punctuation.separator.comma.roc
+#                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc
+#                                        ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc keyword.operator.type.roc
+#                                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc
+#                                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc punctuation.section.interpolation.begin.roc
+#                                                  ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc variable.other.readwrite.roc
+#                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc punctuation.section.interpolation.end.roc
+#                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc
+#                                                         ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc punctuation.section.interpolation.begin.roc
+#                                                           ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc variable.other.readwrite.roc
+#                                                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc punctuation.section.interpolation.end.roc
+#                                                                ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc punctuation.section.interpolation.begin.roc
+#                                                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc variable.other.readwrite.roc
+#                                                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc punctuation.accessor.roc
+#                                                                    ^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc entity.name.function.method.roc
+#                                                                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc meta.interpolation.roc punctuation.section.interpolation.end.roc
+#                                                                             ^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc
+#                                                                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc punctuation.separator.comma.roc
+#                                                                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc
+#                                                                                            ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                                                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc keyword.operator.type.roc
+#                                                                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc
+#                                                                                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc
+#                                                                                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.braces.roc punctuation.section.braces.end.roc
+>}
+#^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.section.braces.end.roc
+>
+># The search: a name or an e-mail address that contains the query (case sensitive).
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
+>matches : Str, Contact -> Bool
+#^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.type.roc
+#         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#          ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.separator.comma.roc
+#              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#               ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                       ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.arrow.roc
+#                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                          ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+>matches = |q, c| q.is_empty() or c.name.contains(q) or c.email.contains(q)
+#^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.assignment.roc
+#         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc variable.parameter.roc
+#            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.separator.comma.roc
+#             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc
+#              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc variable.parameter.roc
+#               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.definition.parameters.end.roc
+#                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.readwrite.roc
+#                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.accessor.roc
+#                   ^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.method.roc
+#                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.end.roc
+#                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                              ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.logical.roc
+#                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.readwrite.roc
+#                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.accessor.roc
+#                                   ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.property.roc
+#                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.accessor.roc
+#                                        ^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.method.roc
+#                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc variable.other.readwrite.roc
+#                                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                                                    ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.logical.roc
+#                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.readwrite.roc
+#                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.accessor.roc
+#                                                         ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.property.roc
+#                                                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.accessor.roc
+#                                                               ^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.method.roc
+#                                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc variable.other.readwrite.roc
+#                                                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.end.roc
+>
+># The selected contact (id 0: none).
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
+>pick : List(Contact), U64 -> Contact
+#^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.roc
+#    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.type.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#       ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.begin.roc
+#            ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc entity.name.type.tag.roc
+#                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.end.roc
+#                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.separator.comma.roc
+#                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                      ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                          ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.arrow.roc
+#                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                             ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+>pick = |cs, id| cs.find_first(|c| c.id == id) ?? { id: 0, name: "", email: "", note: "" }
+#^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.roc
+#    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.assignment.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#        ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc variable.parameter.roc
+#          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.separator.comma.roc
+#           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc
+#            ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc variable.parameter.roc
+#              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.definition.parameters.end.roc
+#               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.readwrite.roc
+#                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.accessor.roc
+#                   ^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.method.roc
+#                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.function.lambda.roc variable.parameter.roc
+#                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.function.lambda.roc punctuation.definition.parameters.end.roc
+#                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc
+#                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc variable.other.readwrite.roc
+#                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.accessor.roc
+#                                    ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc variable.other.property.roc
+#                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc
+#                                       ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc keyword.operator.comparison.roc
+#                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc
+#                                          ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc variable.other.readwrite.roc
+#                                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                                              ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.default.roc
+#                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.section.braces.begin.roc
+#                                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                   ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc constant.numeric.decimal.roc
+#                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                          ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                                                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                    ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                                                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                                                                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                               ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                                                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                                                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.section.braces.end.roc
+>
+>renamed : List(Contact), U64, Str -> List(Contact)
+#^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.type.roc
+#         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#          ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.begin.roc
+#               ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc entity.name.type.tag.roc
+#                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.end.roc
+#                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.separator.comma.roc
+#                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                         ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.separator.comma.roc
+#                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                              ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                                  ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.arrow.roc
+#                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                                     ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                          ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc entity.name.type.tag.roc
+#                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.end.roc
+>renamed = |cs, id, name| cs.map(|c| if c.id == id { ..c, name } else c)
+#^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.assignment.roc
+#         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#           ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc variable.parameter.roc
+#             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.separator.comma.roc
+#              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc
+#               ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc variable.parameter.roc
+#                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.separator.comma.roc
+#                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc
+#                   ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc variable.parameter.roc
+#                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.definition.parameters.end.roc
+#                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                         ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc variable.other.readwrite.roc
+#                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.accessor.roc
+#                            ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.method.roc
+#                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.function.lambda.roc variable.parameter.roc
+#                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.function.lambda.roc punctuation.definition.parameters.end.roc
+#                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc
+#                                    ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc keyword.control.roc
+#                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc
+#                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc variable.other.readwrite.roc
+#                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.accessor.roc
+#                                         ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc variable.other.property.roc
+#                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc
+#                                            ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc keyword.operator.comparison.roc
+#                                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc
+#                                               ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc variable.other.readwrite.roc
+#                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc
+#                                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.braces.roc punctuation.section.braces.begin.roc
+#                                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.braces.roc
+#                                                    ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.braces.roc keyword.operator.range.roc
+#                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.braces.roc variable.other.readwrite.roc
+#                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.braces.roc punctuation.separator.comma.roc
+#                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.braces.roc
+#                                                         ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.braces.roc variable.other.readwrite.roc
+#                                                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.braces.roc
+#                                                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc meta.braces.roc punctuation.section.braces.end.roc
+#                                                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc
+#                                                                ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc keyword.control.roc
+#                                                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc
+#                                                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc variable.other.readwrite.roc
+#                                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.end.roc
+></script>
+#^^ text.html.boink meta.tag.script.boink punctuation.definition.tag.begin.html
+#  ^^^^^^ text.html.boink meta.tag.script.boink entity.name.tag.html
+#        ^ text.html.boink meta.tag.script.boink punctuation.definition.tag.end.html
+>
+><script module lang="roc">
+#^ text.html.boink meta.tag.script.boink punctuation.definition.tag.begin.html
+# ^^^^^^ text.html.boink meta.tag.script.boink entity.name.tag.html
+#       ^ text.html.boink meta.tag.script.boink
+#        ^^^^^^ text.html.boink meta.tag.script.boink entity.other.attribute-name.html
+#              ^ text.html.boink meta.tag.script.boink
+#               ^^^^ text.html.boink meta.tag.script.boink entity.other.attribute-name.html
+#                   ^ text.html.boink meta.tag.script.boink punctuation.separator.key-value.html
+#                    ^ text.html.boink meta.tag.script.boink string.quoted.double.html punctuation.definition.string.begin.html
+#                     ^^^ text.html.boink meta.tag.script.boink string.quoted.double.html
+#                        ^ text.html.boink meta.tag.script.boink string.quoted.double.html punctuation.definition.string.end.html
+#                         ^ text.html.boink meta.tag.script.boink punctuation.definition.tag.end.html
+>init! : Str, Ctx(Model) => Model
+#^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.roc
+#     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.type.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc punctuation.separator.comma.roc
+#            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#             ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+#                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                 ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc entity.name.type.tag.roc
+#                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.parens.roc punctuation.section.parens.end.roc
+#                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                        ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.arrow.roc
+#                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                           ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.tag.roc
+>init! = |_args, _ctx| { contacts: (0.U64..<10000).iter().map(contact).collect(), query: "", sel: 0, win: Mac.list_window(30) }
+#^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.function.roc
+#     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.operator.assignment.roc
+#       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#         ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc variable.parameter.roc
+#              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.separator.comma.roc
+#               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc
+#                ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc variable.parameter.roc
+#                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.function.lambda.roc punctuation.definition.parameters.end.roc
+#                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
+#                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.section.braces.begin.roc
+#                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                        ^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                   ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc constant.numeric.decimal.roc
+#                                        ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc keyword.operator.range.roc
+#                                           ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc constant.numeric.decimal.roc
+#                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.accessor.roc
+#                                                  ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.function.method.roc
+#                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.accessor.roc
+#                                                         ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.function.method.roc
+#                                                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                             ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc variable.other.readwrite.roc
+#                                                                    ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                                     ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.accessor.roc
+#                                                                      ^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.function.method.roc
+#                                                                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                                              ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                                                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                                 ^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                                                                      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.begin.roc
+#                                                                                         ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc string.quoted.double.roc punctuation.definition.string.end.roc
+#                                                                                          ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                                                                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                                            ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                                                                               ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                                                                                ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                                                 ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc constant.numeric.decimal.roc
+#                                                                                                  ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.separator.comma.roc
+#                                                                                                   ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                                                    ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.property.roc meta.object-literal.key.roc
+#                                                                                                       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc keyword.operator.type.roc
+#                                                                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                                                         ^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.type.module.roc
+#                                                                                                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.accessor.roc
+#                                                                                                             ^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc entity.name.function.method.roc
+#                                                                                                                        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                                                                                         ^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc constant.numeric.decimal.roc
+#                                                                                                                           ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                                                                                            ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
+#                                                                                                                             ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.section.braces.end.roc
+></script>
+#^^ text.html.boink meta.tag.script.boink punctuation.definition.tag.begin.html
+#  ^^^^^^ text.html.boink meta.tag.script.boink entity.name.tag.html
+#        ^ text.html.boink meta.tag.script.boink punctuation.definition.tag.end.html
+>
+><!-- The list mounts the rows in view (30 at the start; the host sends the first row and
+#^^^^ text.html.boink comment.block.html punctuation.definition.comment.html
+#    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink comment.block.html
+>     the row count on a scroll) and an overscan of 4. A `list-gap` stands for the rows that
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink comment.block.html
+>     are not mounted. A row's select event sets `sel`, an outer field that the rows read. -->
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink comment.block.html
+#                                                                                          ^^^ text.html.boink comment.block.html punctuation.definition.comment.html
+><hstack spacing={16} padding={All(16)} align={Top}>
+#^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+# ^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#       ^ text.html.boink meta.tag.boink
+#        ^^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#               ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                 ^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc constant.numeric.decimal.roc
+#                   ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                    ^ text.html.boink meta.tag.boink
+#                     ^^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                            ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                             ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                              ^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                 ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                  ^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc constant.numeric.decimal.roc
+#                                    ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                     ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                      ^ text.html.boink meta.tag.boink
+#                                       ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                                            ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                                             ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                              ^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                                 ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                  ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>	<vstack spacing={8} align={Fill} width={AtLeast(360)}>
+#^ text.html.boink
+# ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#  ^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#        ^ text.html.boink meta.tag.boink
+#         ^^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                 ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                  ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc constant.numeric.decimal.roc
+#                   ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                    ^ text.html.boink meta.tag.boink
+#                     ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                          ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                           ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                            ^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                 ^ text.html.boink meta.tag.boink
+#                                  ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                                       ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                                        ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                         ^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                                ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                 ^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc constant.numeric.decimal.roc
+#                                                    ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                     ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                      ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>		<text-field bind:value={query} placeholder="Search" width={Fill} />
+#^^ text.html.boink
+#  ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#   ^^^^^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#             ^ text.html.boink meta.tag.boink
+#              ^^^^ text.html.boink meta.tag.boink meta.attribute.directive.boink keyword.other.directive.boink
+#                  ^ text.html.boink meta.tag.boink meta.attribute.directive.boink punctuation.separator.namespace.boink
+#                   ^^^^^ text.html.boink meta.tag.boink meta.attribute.directive.boink entity.other.attribute-name.html
+#                        ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                         ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                          ^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                               ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                ^ text.html.boink meta.tag.boink
+#                                 ^^^^^^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                                            ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                                             ^ text.html.boink meta.tag.boink string.quoted.double.html punctuation.definition.string.begin.html
+#                                              ^^^^^^ text.html.boink meta.tag.boink string.quoted.double.html
+#                                                    ^ text.html.boink meta.tag.boink string.quoted.double.html punctuation.definition.string.end.html
+#                                                     ^ text.html.boink meta.tag.boink
+#                                                      ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                                                           ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                                                            ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                                             ^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                                                 ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                                  ^ text.html.boink meta.tag.boink
+#                                                                   ^^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>		<text color={SecondaryLabel}>{contacts.keep_if(|c| matches(query, c)).len()} of {contacts.len()} contacts</text>
+#^^ text.html.boink
+#  ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#   ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#       ^ text.html.boink meta.tag.boink
+#        ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#             ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#              ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#               ^^^^^^^^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                             ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                              ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+#                               ^ text.html.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                ^^^^^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                                        ^ text.html.boink meta.hole.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                                         ^^^^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc entity.name.function.method.roc
+#                                                ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                 ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#                                                  ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc meta.function.lambda.roc variable.parameter.roc
+#                                                   ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc meta.function.lambda.roc punctuation.definition.parameters.end.roc
+#                                                    ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc
+#                                                     ^^^^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc entity.name.function.call.roc
+#                                                            ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                             ^^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc variable.other.readwrite.roc
+#                                                                  ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc punctuation.separator.comma.roc
+#                                                                   ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc
+#                                                                    ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc variable.other.readwrite.roc
+#                                                                     ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                                      ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                                       ^ text.html.boink meta.hole.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                                                                        ^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc entity.name.function.method.roc
+#                                                                           ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                                            ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                                             ^ text.html.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                                              ^^^^ text.html.boink
+#                                                                                  ^ text.html.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                                                                   ^^^^^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                                                                                           ^ text.html.boink meta.hole.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                                                                                            ^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc entity.name.function.method.roc
+#                                                                                               ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                                                                ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                                                                 ^ text.html.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                                                                  ^^^^^^^^^ text.html.boink
+#                                                                                                           ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#                                                                                                             ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#                                                                                                                 ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>		<list opening-height={480} width={Fill} height={Fill}>
+#^^ text.html.boink
+#  ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#   ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#       ^ text.html.boink meta.tag.boink
+#        ^^^^^^^^^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                      ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                       ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                        ^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc constant.numeric.decimal.roc
+#                           ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                            ^ text.html.boink meta.tag.boink
+#                             ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                                  ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                                   ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                    ^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                        ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                         ^ text.html.boink meta.tag.boink
+#                                          ^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                                                ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                                                 ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                                  ^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                                      ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                       ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>			{#each contacts.keep_if(|c| matches(query, c)) as c (c.id) window={win}}
+#^^^ text.html.boink
+#   ^^ text.html.boink meta.block.boink punctuation.definition.block.boink
+#     ^^^^ text.html.boink meta.block.boink keyword.control.boink
+#         ^ text.html.boink meta.block.boink meta.embedded.expression.roc
+#          ^^^^^^^^ text.html.boink meta.block.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                  ^ text.html.boink meta.block.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                   ^^^^^^^ text.html.boink meta.block.boink meta.embedded.expression.roc entity.name.function.method.roc
+#                          ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                           ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#                            ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc meta.function.lambda.roc variable.parameter.roc
+#                             ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc meta.function.lambda.roc punctuation.definition.parameters.end.roc
+#                              ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc
+#                               ^^^^^^^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc entity.name.function.call.roc
+#                                      ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                       ^^^^^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc variable.other.readwrite.roc
+#                                            ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc punctuation.separator.comma.roc
+#                                             ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc
+#                                              ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc variable.other.readwrite.roc
+#                                               ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                 ^ text.html.boink meta.block.boink meta.embedded.expression.roc
+#                                                  ^^ text.html.boink meta.block.boink meta.embedded.expression.roc keyword.control.boink
+#                                                    ^ text.html.boink meta.block.boink meta.embedded.expression.roc
+#                                                     ^ text.html.boink meta.block.boink meta.embedded.expression.roc variable.parameter.boink
+#                                                      ^ text.html.boink meta.block.boink meta.embedded.expression.roc
+#                                                       ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.each-key.boink punctuation.section.parens.begin.boink
+#                                                        ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.each-key.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                                                         ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.each-key.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                                                          ^^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.each-key.boink meta.embedded.expression.roc variable.other.property.roc
+#                                                            ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.each-key.boink punctuation.section.parens.end.boink
+#                                                             ^ text.html.boink meta.block.boink meta.embedded.expression.roc
+#                                                              ^^^^^^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.each-option.boink keyword.control.boink
+#                                                                    ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.each-option.boink punctuation.separator.key-value.html
+#                                                                     ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.each-option.boink punctuation.definition.block.boink
+#                                                                      ^^^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.each-option.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                                                                         ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.each-option.boink punctuation.definition.block.boink
+#                                                                          ^ text.html.boink meta.block.boink punctuation.definition.block.boink
+>				<row spacing={6} onselect={|_| sel = c.id}>
+#^^^^ text.html.boink
+#    ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#     ^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#        ^ text.html.boink meta.tag.boink
+#         ^^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                 ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                  ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc constant.numeric.decimal.roc
+#                   ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                    ^ text.html.boink meta.tag.boink
+#                     ^^^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.event.boink entity.name.function.event.boink
+#                             ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                              ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                               ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#                                ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.function.lambda.roc variable.parameter.roc
+#                                 ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.function.lambda.roc punctuation.definition.parameters.end.roc
+#                                  ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                                   ^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                                      ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                                       ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc keyword.operator.assignment.roc
+#                                        ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                                         ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                                          ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                                           ^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc variable.other.property.roc
+#                                             ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                              ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>					<text weight={if c.id == sel Bold else Regular}>{c.name}</text>
+#^^^^^ text.html.boink
+#     ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#      ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#          ^ text.html.boink meta.tag.boink
+#           ^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                 ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                  ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                   ^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc keyword.control.roc
+#                     ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                      ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                       ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                        ^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc variable.other.property.roc
+#                          ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                           ^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc keyword.operator.comparison.roc
+#                             ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                              ^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                                 ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                                  ^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                      ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                                       ^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc keyword.control.roc
+#                                           ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                                            ^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                                   ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                    ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+#                                                     ^ text.html.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                                      ^ text.html.boink meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                                                       ^ text.html.boink meta.hole.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                                                        ^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc variable.other.property.roc
+#                                                            ^ text.html.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                             ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#                                                               ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#                                                                   ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>					<text color={SecondaryLabel}>{c.email}</text>
+#^^^^^ text.html.boink
+#     ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#      ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#          ^ text.html.boink meta.tag.boink
+#           ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                 ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                  ^^^^^^^^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                 ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+#                                  ^ text.html.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                   ^ text.html.boink meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                                    ^ text.html.boink meta.hole.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                                     ^^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc variable.other.property.roc
+#                                          ^ text.html.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                           ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#                                             ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#                                                 ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>				</row>
+#^^^^ text.html.boink
+#    ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#      ^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#         ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>			{/each}
+#^^^ text.html.boink
+#   ^^ text.html.boink meta.block.boink punctuation.definition.block.boink
+#     ^^^^ text.html.boink meta.block.boink keyword.control.boink
+#         ^ text.html.boink meta.block.boink punctuation.definition.block.boink
+>		</list>
+#^^ text.html.boink
+#  ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#    ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#        ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>	</vstack>
+#^ text.html.boink
+# ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#   ^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#         ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>	<vstack spacing={8} align={Leading} width={AtLeast(260)}>
+#^ text.html.boink
+# ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#  ^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#        ^ text.html.boink meta.tag.boink
+#         ^^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                 ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                  ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc constant.numeric.decimal.roc
+#                   ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                    ^ text.html.boink meta.tag.boink
+#                     ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                          ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                           ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                            ^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                   ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                    ^ text.html.boink meta.tag.boink
+#                                     ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                                          ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                                           ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                            ^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                                   ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                    ^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc constant.numeric.decimal.roc
+#                                                       ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                        ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                         ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>		{#if sel == 0}
+#^^ text.html.boink
+#  ^^ text.html.boink meta.block.boink punctuation.definition.block.boink
+#    ^^ text.html.boink meta.block.boink keyword.control.boink
+#      ^ text.html.boink meta.block.boink meta.embedded.expression.roc
+#       ^^^ text.html.boink meta.block.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#          ^ text.html.boink meta.block.boink meta.embedded.expression.roc
+#           ^^ text.html.boink meta.block.boink meta.embedded.expression.roc keyword.operator.comparison.roc
+#             ^ text.html.boink meta.block.boink meta.embedded.expression.roc
+#              ^ text.html.boink meta.block.boink meta.embedded.expression.roc constant.numeric.decimal.roc
+#               ^ text.html.boink meta.block.boink punctuation.definition.block.boink
+>			<text color={SecondaryLabel}>No contact selected</text>
+#^^^ text.html.boink
+#   ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#    ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#        ^ text.html.boink meta.tag.boink
+#         ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#              ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#               ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                ^^^^^^^^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                              ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                               ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+#                                ^^^^^^^^^^^^^^^^^^^ text.html.boink
+#                                                   ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#                                                     ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#                                                         ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>		{:else}
+#^^ text.html.boink
+#  ^^ text.html.boink meta.block.boink punctuation.definition.block.boink
+#    ^^^^ text.html.boink meta.block.boink keyword.control.boink
+#        ^ text.html.boink meta.block.boink punctuation.definition.block.boink
+>			<vstack spacing={8} align={Leading}>
+#^^^ text.html.boink
+#   ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#    ^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#          ^ text.html.boink meta.tag.boink
+#           ^^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                  ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                   ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                    ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc constant.numeric.decimal.roc
+#                     ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                      ^ text.html.boink meta.tag.boink
+#                       ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                            ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                             ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                              ^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                     ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                      ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>				<text text-style={Title2}>{pick(contacts, sel).name}</text>
+#^^^^ text.html.boink
+#    ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#     ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#         ^ text.html.boink meta.tag.boink
+#          ^^^^^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                    ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                     ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                      ^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                            ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                             ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+#                              ^ text.html.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                               ^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc entity.name.function.call.roc
+#                                   ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                    ^^^^^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc variable.other.readwrite.roc
+#                                            ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.separator.comma.roc
+#                                             ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc
+#                                              ^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc variable.other.readwrite.roc
+#                                                 ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                  ^ text.html.boink meta.hole.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                                                   ^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc variable.other.property.roc
+#                                                       ^ text.html.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                        ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#                                                          ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#                                                              ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>				<text color={SecondaryLabel}>{pick(contacts, sel).email}</text>
+#^^^^ text.html.boink
+#    ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#     ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#         ^ text.html.boink meta.tag.boink
+#          ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#               ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                 ^^^^^^^^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                               ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+#                                 ^ text.html.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                  ^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc entity.name.function.call.roc
+#                                      ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                       ^^^^^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc variable.other.readwrite.roc
+#                                               ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.separator.comma.roc
+#                                                ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc
+#                                                 ^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc variable.other.readwrite.roc
+#                                                    ^ text.html.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                     ^ text.html.boink meta.hole.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                                                      ^^^^^ text.html.boink meta.hole.boink meta.embedded.expression.roc variable.other.property.roc
+#                                                           ^ text.html.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                            ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#                                                              ^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#                                                                  ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>				<text-field value={pick(contacts, sel).name} oninput={|e| contacts = renamed(contacts, sel, e)} width={Fill} />
+#^^^^ text.html.boink
+#    ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#     ^^^^^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#               ^ text.html.boink meta.tag.boink
+#                ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                     ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                      ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                       ^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.function.call.roc
+#                           ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                            ^^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc variable.other.readwrite.roc
+#                                    ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.separator.comma.roc
+#                                     ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc
+#                                      ^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc variable.other.readwrite.roc
+#                                         ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                          ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc punctuation.accessor.roc
+#                                           ^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc variable.other.property.roc
+#                                               ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                ^ text.html.boink meta.tag.boink
+#                                                 ^^^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.event.boink entity.name.function.event.boink
+#                                                        ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                                                         ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                                          ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#                                                           ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.function.lambda.roc variable.parameter.roc
+#                                                            ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.function.lambda.roc punctuation.definition.parameters.end.roc
+#                                                             ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                                                              ^^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc variable.other.readwrite.roc
+#                                                                      ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                                                                       ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc keyword.operator.assignment.roc
+#                                                                        ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc
+#                                                                         ^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.function.call.roc
+#                                                                                ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
+#                                                                                 ^^^^^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc variable.other.readwrite.roc
+#                                                                                         ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.separator.comma.roc
+#                                                                                          ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc
+#                                                                                           ^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc variable.other.readwrite.roc
+#                                                                                              ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.separator.comma.roc
+#                                                                                               ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc
+#                                                                                                ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc variable.other.readwrite.roc
+#                                                                                                 ^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
+#                                                                                                  ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                                                                   ^ text.html.boink meta.tag.boink
+#                                                                                                    ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                                                                                                         ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                                                                                                          ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.begin.boink
+#                                                                                                           ^^^^ text.html.boink meta.tag.boink meta.hole.boink meta.embedded.expression.roc entity.name.type.tag.roc
+#                                                                                                               ^ text.html.boink meta.tag.boink meta.hole.boink punctuation.section.embedded.end.boink
+#                                                                                                                ^ text.html.boink meta.tag.boink
+#                                                                                                                 ^^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>			</vstack>
+#^^^ text.html.boink
+#   ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#     ^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#           ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>		{/if}
+#^^ text.html.boink
+#  ^^ text.html.boink meta.block.boink punctuation.definition.block.boink
+#    ^^ text.html.boink meta.block.boink keyword.control.boink
+#      ^ text.html.boink meta.block.boink punctuation.definition.block.boink
+>	</vstack>
+#^ text.html.boink
+# ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#   ^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#         ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+></hstack>
+#^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#  ^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#        ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+>

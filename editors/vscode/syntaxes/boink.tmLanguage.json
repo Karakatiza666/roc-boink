@@ -1,0 +1,831 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Boink",
+  "scopeName": "text.html.boink",
+  "patterns": [
+    {
+      "include": "#node"
+    }
+  ],
+  "repository": {
+    "node": {
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#doctype"
+        },
+        {
+          "include": "#script"
+        },
+        {
+          "include": "#style"
+        },
+        {
+          "include": "#tag-close"
+        },
+        {
+          "include": "#tag-open-component"
+        },
+        {
+          "include": "#tag-open"
+        },
+        {
+          "include": "#entity"
+        },
+        {
+          "include": "#boink-tags"
+        },
+        {
+          "include": "#hole"
+        }
+      ]
+    },
+    "boink-tags": {
+      "patterns": [
+        {
+          "include": "#block-each"
+        },
+        {
+          "include": "#block-key"
+        },
+        {
+          "include": "#block-await"
+        },
+        {
+          "include": "#block-snippet"
+        },
+        {
+          "include": "#block-binder"
+        },
+        {
+          "include": "#block-const"
+        },
+        {
+          "include": "#block-render"
+        },
+        {
+          "include": "#block-expr"
+        },
+        {
+          "include": "#block-end"
+        },
+        {
+          "include": "#block-other"
+        }
+      ]
+    },
+    "comment": {
+      "name": "comment.block.html",
+      "begin": "<!--",
+      "end": "-->",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.html"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.html"
+        }
+      }
+    },
+    "doctype": {
+      "name": "meta.tag.metadata.doctype.html",
+      "begin": "(<!)(?i:doctype)",
+      "end": ">",
+      "beginCaptures": {
+        "0": {
+          "name": "entity.name.tag.html"
+        },
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      }
+    },
+    "entity": {
+      "name": "constant.character.entity.html",
+      "match": "(&)(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*)(;)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.entity.begin.html"
+        },
+        "3": {
+          "name": "punctuation.definition.entity.end.html"
+        }
+      }
+    },
+    "hole": {
+      "name": "meta.hole.boink",
+      "begin": "\\{(?![#:/@])",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.boink"
+        }
+      },
+      "contentName": "meta.embedded.expression.roc",
+      "patterns": [
+        {
+          "include": "source.roc.boink#expression"
+        }
+      ]
+    },
+    "script": {
+      "name": "meta.tag.script.boink",
+      "begin": "(<)(script)(?=[\\s>]|$)(?![^>]*/>)",
+      "end": "(</)(script)\\s*(>)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        }
+      },
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "\\G",
+          "end": ">",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#tag-attrs"
+            }
+          ]
+        },
+        {
+          "begin": "(?!\\G)",
+          "end": "(?=</script\\s*>)",
+          "name": "meta.embedded.block.roc",
+          "patterns": [
+            {
+              "include": "source.roc.boink"
+            }
+          ]
+        }
+      ]
+    },
+    "style": {
+      "name": "meta.tag.style.boink",
+      "begin": "(<)(style)(?=[\\s>]|$)(?![^>]*/>)",
+      "end": "(</)(style)\\s*(>)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        }
+      },
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "\\G",
+          "end": ">",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#tag-attrs"
+            }
+          ]
+        },
+        {
+          "begin": "(?!\\G)",
+          "end": "(?=</style\\s*>)",
+          "name": "meta.embedded.block.css",
+          "contentName": "source.css",
+          "patterns": [
+            {
+              "include": "source.css"
+            }
+          ]
+        }
+      ]
+    },
+    "tag-close": {
+      "patterns": [
+        {
+          "name": "meta.tag.boink",
+          "match": "(</)([A-Z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*)\\s*(>)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.tag.begin.html"
+            },
+            "2": {
+              "name": "entity.name.type.class.component.boink support.class.component.boink"
+            },
+            "3": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          }
+        },
+        {
+          "name": "meta.tag.boink",
+          "match": "(</)([a-z][A-Za-z0-9-]*(?::[a-z][A-Za-z0-9-]*)?)\\s*(>)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.tag.begin.html"
+            },
+            "2": {
+              "name": "entity.name.tag.html"
+            },
+            "3": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          }
+        }
+      ]
+    },
+    "tag-open-component": {
+      "name": "meta.tag.boink meta.tag.component.boink",
+      "begin": "(<)([A-Z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*)(?![\\w.:-])",
+      "end": "/?>",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.type.class.component.boink support.class.component.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#tag-attrs"
+        }
+      ]
+    },
+    "tag-open": {
+      "name": "meta.tag.boink",
+      "begin": "(<)([a-z][A-Za-z0-9-]*(?::[a-z][A-Za-z0-9-]*)?)(?![\\w:-])",
+      "end": "/?>",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#tag-attrs"
+        }
+      ]
+    },
+    "tag-attrs": {
+      "patterns": [
+        {
+          "include": "#boink-tags"
+        },
+        {
+          "include": "#hole"
+        },
+        {
+          "match": "(\\|)([A-Za-z]+)",
+          "captures": {
+            "1": {
+              "name": "punctuation.separator.modifier.boink"
+            },
+            "2": {
+              "name": "storage.modifier.boink"
+            }
+          }
+        },
+        {
+          "name": "meta.attribute.directive.boink",
+          "match": "([^\\s=<>\"'{}/:|]+)(:)([^\\s=<>\"'{}/:|]+)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.directive.boink"
+            },
+            "2": {
+              "name": "punctuation.separator.namespace.boink"
+            },
+            "3": {
+              "name": "entity.other.attribute-name.html"
+            }
+          }
+        },
+        {
+          "match": "\\b(on[A-Za-z0-9_-]*)(?=[\\s=|/>]|$)",
+          "captures": {
+            "1": {
+              "name": "entity.other.attribute-name.event.boink entity.name.function.event.boink"
+            }
+          }
+        },
+        {
+          "name": "entity.other.attribute-name.html",
+          "match": "[^\\s=<>\"'{}/:|]+"
+        },
+        {
+          "match": "(=)([^\\s\"'=<>\\`{}]+)",
+          "captures": {
+            "1": {
+              "name": "punctuation.separator.key-value.html"
+            },
+            "2": {
+              "name": "string.unquoted.html"
+            }
+          }
+        },
+        {
+          "name": "punctuation.separator.key-value.html",
+          "match": "="
+        },
+        {
+          "name": "string.quoted.double.html",
+          "begin": "\"",
+          "end": "\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.html"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.html"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#entity"
+            },
+            {
+              "include": "#hole"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.html",
+          "begin": "'",
+          "end": "'",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.html"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.html"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#entity"
+            },
+            {
+              "include": "#hole"
+            }
+          ]
+        }
+      ]
+    },
+    "roc": {
+      "patterns": [
+        {
+          "include": "source.roc.boink#expression"
+        }
+      ]
+    },
+    "at": {
+      "name": "keyword.control.boink",
+      "match": "(?<![\\w$.])at(?![\\w!])"
+    },
+    "binder": {
+      "name": "variable.parameter.boink",
+      "match": "\\b[A-Za-z_][A-Za-z0-9_]*!?"
+    },
+    "comma": {
+      "name": "punctuation.separator.comma.boink",
+      "match": ","
+    },
+    "as-binders": {
+      "begin": "(?<![\\w$.])(as)(?![\\w!])",
+      "end": "(?=\\})",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.boink"
+        }
+      },
+      "patterns": [
+        {
+          "name": "meta.each-option.boink",
+          "begin": "(?<![\\w$.])(select|window)\\s*(=)\\s*(\\{)",
+          "end": "\\}",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.boink"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.html"
+            },
+            "3": {
+              "name": "punctuation.definition.block.boink"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.block.boink"
+            }
+          },
+          "contentName": "meta.embedded.expression.roc",
+          "patterns": [
+            {
+              "include": "source.roc.boink#expression"
+            }
+          ]
+        },
+        {
+          "name": "meta.each-key.boink",
+          "begin": "\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.begin.boink"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.end.boink"
+            }
+          },
+          "contentName": "meta.embedded.expression.roc",
+          "patterns": [
+            {
+              "include": "source.roc.boink#expression"
+            }
+          ]
+        },
+        {
+          "include": "#binder"
+        },
+        {
+          "include": "#comma"
+        }
+      ]
+    },
+    "key-option": {
+      "name": "meta.await-key.boink",
+      "begin": "(?<![\\w$.])(key)\\s*(=)\\s*(\\{)",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.boink"
+        },
+        "2": {
+          "name": "punctuation.separator.key-value.html"
+        },
+        "3": {
+          "name": "punctuation.definition.block.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.boink"
+        }
+      },
+      "contentName": "meta.embedded.expression.roc",
+      "patterns": [
+        {
+          "include": "source.roc.boink#expression"
+        }
+      ]
+    },
+    "then-binder": {
+      "begin": "(?<![\\w$.])(then)(?![\\w!])",
+      "end": "(?=\\}|(?<![\\w$.])key\\s*=)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.boink"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#binder"
+        }
+      ]
+    },
+    "block-each": {
+      "name": "meta.block.boink",
+      "begin": "(\\{#)(each)(?![\\w!])",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.boink"
+        },
+        "2": {
+          "name": "keyword.control.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.boink"
+        }
+      },
+      "contentName": "meta.embedded.expression.roc",
+      "patterns": [
+        {
+          "include": "#as-binders"
+        },
+        {
+          "include": "#roc"
+        }
+      ]
+    },
+    "block-key": {
+      "name": "meta.block.boink",
+      "begin": "(\\{#)(key)(?![\\w!])",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.boink"
+        },
+        "2": {
+          "name": "keyword.control.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.boink"
+        }
+      },
+      "contentName": "meta.embedded.expression.roc",
+      "patterns": [
+        {
+          "include": "#as-binders"
+        },
+        {
+          "include": "#roc"
+        }
+      ]
+    },
+    "block-await": {
+      "name": "meta.block.boink",
+      "begin": "(\\{#)(await)(?![\\w!])",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.boink"
+        },
+        "2": {
+          "name": "keyword.control.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.boink"
+        }
+      },
+      "contentName": "meta.embedded.expression.roc",
+      "patterns": [
+        {
+          "include": "#then-binder"
+        },
+        {
+          "include": "#key-option"
+        },
+        {
+          "include": "#roc"
+        }
+      ]
+    },
+    "block-snippet": {
+      "name": "meta.block.boink",
+      "begin": "(\\{#)(snippet)(?![\\w!])\\s*([A-Za-z_][A-Za-z0-9_]*)?",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.boink"
+        },
+        "2": {
+          "name": "keyword.control.boink"
+        },
+        "3": {
+          "name": "entity.name.function.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.boink"
+        }
+      },
+      "patterns": [
+        {
+          "name": "meta.snippet-params.boink",
+          "begin": "\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.begin.boink"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.end.boink"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#binder"
+            },
+            {
+              "include": "#comma"
+            }
+          ]
+        }
+      ]
+    },
+    "block-binder": {
+      "name": "meta.block.boink",
+      "begin": "(\\{:)(then|catch)(?![\\w!])",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.boink"
+        },
+        "2": {
+          "name": "keyword.control.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.boink"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#binder"
+        }
+      ]
+    },
+    "block-const": {
+      "name": "meta.block.boink",
+      "begin": "(\\{@)(const)(?![\\w!])\\s*([A-Za-z_][A-Za-z0-9_]*)?",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.boink"
+        },
+        "2": {
+          "name": "keyword.control.boink"
+        },
+        "3": {
+          "name": "variable.other.constant.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.boink"
+        }
+      },
+      "contentName": "meta.embedded.expression.roc",
+      "patterns": [
+        {
+          "include": "#roc"
+        }
+      ]
+    },
+    "block-render": {
+      "name": "meta.block.boink",
+      "begin": "(\\{[#@])(render)(?![\\w!])",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.boink"
+        },
+        "2": {
+          "name": "keyword.control.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.boink"
+        }
+      },
+      "contentName": "meta.embedded.expression.roc",
+      "patterns": [
+        {
+          "include": "#at"
+        },
+        {
+          "include": "#roc"
+        }
+      ]
+    },
+    "block-expr": {
+      "name": "meta.block.boink",
+      "begin": "(\\{[#:@])(if|else|match|case|html)(?![\\w!])",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.boink"
+        },
+        "2": {
+          "name": "keyword.control.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.boink"
+        }
+      },
+      "contentName": "meta.embedded.expression.roc",
+      "patterns": [
+        {
+          "include": "#roc"
+        }
+      ]
+    },
+    "block-end": {
+      "name": "meta.block.boink",
+      "match": "(\\{/)([a-z]+)(\\})",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.block.boink"
+        },
+        "2": {
+          "name": "keyword.control.boink"
+        },
+        "3": {
+          "name": "punctuation.definition.block.boink"
+        }
+      }
+    },
+    "block-other": {
+      "name": "meta.block.boink",
+      "begin": "(\\{[#:@])([a-z]+)(?![\\w!])",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.boink"
+        },
+        "2": {
+          "name": "keyword.control.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.boink"
+        }
+      },
+      "contentName": "meta.embedded.expression.roc",
+      "patterns": [
+        {
+          "include": "#roc"
+        }
+      ]
+    }
+  }
+}
