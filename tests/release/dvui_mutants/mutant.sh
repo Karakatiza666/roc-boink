@@ -13,6 +13,7 @@
 # | no-headless-host | the headless libhost.a is not in the stage              | the stage's target files check    |
 # | no-headless-roc  | the same, and that check is off                         | roc bundle (or nothing: a finding)|
 # | no-licenses      | no license files in the platform's stage                | dvui_license_check                |
+# | no-ak-crate      | one crate of libaccesskit.a is dropped from the list    | dvui_license_check (--verify)     |
 # | core-by-path     | the platform names core by a path                       | dvui_one_core                     |
 # | headless-ignored | boink: `--headless` gives no replacement                | the check: SDL in the headless    |
 # |                  |                                                         | build, its size                   |
@@ -57,6 +58,8 @@ no-headless-roc) edit "$rd" "$headless" "$headless
 	rm \"\$st/headless/targets/x64glibc/libhost.a\""
 	edit "$rd" '	dvui_target_files "$st" || die' '	true || die' ;;
 no-licenses) edit "$rd" '	scripts/package-dvui.sh license-files "$st" || die "release_dvui: the license files"' '' ;;
+no-ak-crate) edit "$rd" '	dvui_license_check "$st" || die' '	sed -i "/^| zbus /d" "$st/THIRD_PARTY_LICENSES.md"
+	dvui_license_check "$st" || die' ;;
 core-by-path) edit "$rd" 'scripts/package-dvui.sh platform "$st" window "$core_url"' 'scripts/package-dvui.sh platform "$st" window ../../packages/core/main.roc' ;;
 headless-ignored)
 	cp -r zig/boink/src "$out/src"

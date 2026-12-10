@@ -1,0 +1,5 @@
+# The crates of libaccesskit.a (scripts/accesskit-licenses.py) whose published source has no license text: crate, version, and the text here (a directory or a file, relative to this directory; the Blitz ones are in ../../blitz/licenses/). scripts/accesskit-licenses.py reads this and fails without a text.
+accesskit	0.25.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
+accesskit_atspi_common	0.20.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
+accesskit_consumer	0.39.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
+accesskit_unix	0.23.0	../../blitz/licenses/accesskit-accesskit-f3026222559c

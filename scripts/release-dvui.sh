@@ -148,7 +148,9 @@ PY
 # dvui_license_check STAGE: the license files of the platform bundle. LICENSE is the repository's
 # (Boink, UPL), THIRD_PARTY_NOTICES.md is there, THIRD_PARTY_LICENSES.md has a section for each
 # part and no "license file not found", licenses/ has glibc's, the LGPL's, LLVM's, Zig's and
-# Joy's texts, and every file of a targets/ directory is one that the licenses cover.
+# Joy's texts, every file of a targets/ directory is one that the licenses cover, and the list of
+# the crates of libaccesskit.a is complete (scripts/accesskit-licenses.py --verify: a crate missing
+# from THIRD_PARTY_LICENSES.md, or a changed text, fails).
 dvui_license_check() {
 	python3 -I - "$1" <<'PY'
 import fnmatch, os, sys
@@ -174,7 +176,7 @@ for f in ["licenses/glibc/LICENSES", "licenses/LGPL-2.1.txt", "licenses/boink/ll
 covers = {
     "libhost.a": ["## DVUI (MIT)", "## Taffy", "## tls-records", "## Zig standard library"],
     "libSDL3.a": ["## SDL 3 (zlib)", "## stb_truetype"],
-    "libaccesskit.a": ["## AccessKit"],
+    "libaccesskit.a": ["## AccessKit", "## AccessKit Rust crates"],
     "libunwind.a": ["## LLVM libunwind"],
     "crt1.o": ["## GNU C Library start files"],
     "libc_nonshared.a": ["## GNU C Library start files"],
@@ -203,6 +205,8 @@ if bad:
     sys.exit(1)
 print(f"[release-dvui] {st}: the license files cover the {seen} target files", file=sys.stderr)
 PY
+	# Every crate of libaccesskit.a, and Rust's own texts: the list is regenerated and compared.
+	python3 -I scripts/accesskit-licenses.py --verify "$1"
 }
 
 # dvui_rows DIR NAME FILE...: the rows of the bundles FILE (in DIR) in DIR/urls.txt and

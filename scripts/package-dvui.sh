@@ -32,7 +32,8 @@
 #       (scripts/release-dvui.sh) both take theirs from it.
 #   scripts/package-dvui.sh license-files DIR
 #       LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md (the code inside an
-#       executable: the host's parts and the C runtime files) and licenses/ into DIR.
+#       executable: the host's parts, the C runtime files and the Rust crates of
+#       libaccesskit.a, scripts/accesskit-licenses.py) and licenses/ into DIR.
 #   scripts/package-dvui.sh app APP.roc [out_dir]
 #       One app as a tarball: bin/<app> (stripped, the window host; its images and fonts
 #       are compiled in with Roc's file import, so no assets folder ships next to it),
@@ -40,7 +41,7 @@
 #       assets/icon.png or assets/dot.png, else none), THIRD_PARTY_LICENSES.md. Built from
 #       the checkout (path A: zig cc host + app).
 #
-# Needs: tools/zig/zig, tools/roc/roc, python3, tar, gzip. Every build runs in a capped
+# Needs: tools/zig/zig, tools/roc/roc, python3, tar, gzip, cargo (the license list of libaccesskit.a). Every build runs in a capped
 # scope (systemd-run, MemoryMax=16G, no swap, a time limit); TMPDIR is .tmp/tmp.
 . "$(dirname "$0")/roc-env.sh"
 set -euo pipefail
@@ -163,7 +164,7 @@ licenses() { # out_file
 		section "DVUI (MIT)" "$(ls -d zig-pkg/dvui-*/LICENSE 2>/dev/null | head -1)"
 		section "SDL 3 (zlib)" "$(grep -l 'Sam Lantinga' zig-pkg/*/LICENSE.txt 2>/dev/null | head -1)"
 		section "stb_truetype, stb_image (public domain or MIT, vendored by DVUI)" "$(ls zig-pkg/dvui-*/vendor/stb/stb_truetype.h 2>/dev/null | head -1 | sed 's/x$/x/')"
-		section "AccessKit (MIT or Apache-2.0; accessibility, linked unless built with -Daccesskit=false)" "$(ls zig-pkg/*/AUTHORS 2>/dev/null | xargs -r grep -l 'accesskit-c' 2>/dev/null | head -1 | sed 's#AUTHORS$#LICENSE-MIT#')" "https://github.com/AccessKit/accesskit-c; the Rust crates it links are listed in its Cargo.lock"
+		section "AccessKit (MIT or Apache-2.0; accessibility, linked unless built with -Daccesskit=false)" "$(ls zig-pkg/*/AUTHORS 2>/dev/null | xargs -r grep -l 'accesskit-c' 2>/dev/null | head -1 | sed 's#AUTHORS$#LICENSE-MIT#')" "https://github.com/AccessKit/accesskit-c; the Rust crates and the standard library inside libaccesskit.a are listed below, in \"AccessKit Rust crates\""
 		section "tls-records (the TLS 1.2/1.3 record layer)" "zig/tls-records/LICENSE"
 		section "Taffy (MIT; its Zig port, zig/taffy, is the engine of \`layout: css\`)" "zig/taffy/LICENSE"
 		section "Zig standard library and compiler_rt (MIT)" "zig/boink/licenses/zig-LICENSE"
@@ -203,6 +204,14 @@ open(p, "w").write(s)
 EOF
 }
 
+# accesskit_licenses DIR: the crates of libaccesskit.a (a Rust static library: its crates and the
+# standard library) with their licenses, appended to DIR/THIRD_PARTY_LICENSES.md; the standard
+# library's texts go to DIR/licenses/rust/ (scripts/accesskit-licenses.py; the lock file of the
+# accesskit-c package in zig-pkg/ pins the crates, cargo reads their sources).
+accesskit_licenses() { # dir
+	cap python3 -I scripts/accesskit-licenses.py "$1" || { echo "package-dvui: the license list of libaccesskit.a is not complete" >&2; exit 1; }
+}
+
 # license_files DIR: the license files of a platform (or the SDK) into DIR: LICENSE (Boink, UPL),
 # THIRD_PARTY_NOTICES.md (the repository's: Joy in the shared host library, and the rest),
 # THIRD_PARTY_LICENSES.md (the code inside an executable) and licenses/: Joy's, glibc's,
@@ -217,6 +226,7 @@ license_files() {
 	for f in README.md zig-LICENSE musl-COPYRIGHT llvm-LICENSE.TXT; do cp "zig/boink/licenses/$f" "$dir/licenses/boink/"; done
 	licenses "$dir/THIRD_PARTY_LICENSES.md"
 	fix_stb "$dir/THIRD_PARTY_LICENSES.md"
+	accesskit_licenses "$dir"
 }
 
 # platform_dir DIR window|headless CORE: a platform with the prebuilt host of release path B in
@@ -523,6 +533,7 @@ Categories=Utility;
 EOF
 	licenses "$stage/$name/THIRD_PARTY_LICENSES.md"
 	fix_stb "$stage/$name/THIRD_PARTY_LICENSES.md"
+	accesskit_licenses "$stage/$name"
 	mkdir -p "$out"
 	out=$(cd "$out" && pwd)
 	tar -C "$stage" -czf "$out/$name-x86_64-linux.tar.gz" "$name"

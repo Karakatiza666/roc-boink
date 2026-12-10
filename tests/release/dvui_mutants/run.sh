@@ -12,7 +12,7 @@ out=${OUT:-.tmp/dvui-mutants}
 mkdir -p "$out"
 f=$out/mutants.txt
 : > "$f"
-for m in none ${@:-no-headless-host no-headless-roc no-licenses core-by-path headless-ignored}; do
+for m in none ${@:-no-headless-host no-headless-roc no-licenses no-ak-crate core-by-path headless-ignored}; do
 	t0=$(date +%s)
 	res=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS scripts/job.sh heavy --timeout 600 --peak -- tests/release/dvui_mutants/mutant.sh "$m" "$dist" 2>&1)
 	rc=$?

@@ -29,6 +29,10 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out
+from crate_licenses import NOT_BUILT, block, own_texts  # noqa: E402
+import crate_licenses  # noqa: E402
+
 HOST = "platforms/blitz/host"
 TEXTS = "platforms/blitz/licenses"
 PATCHES = "platforms/blitz/patches"
@@ -38,8 +42,6 @@ TARGET = "x86_64-unknown-linux-gnu"
 BUNDLE_TARGETS = [TARGET, "aarch64-unknown-linux-gnu", "x86_64-pc-windows-gnullvm"]
 REPO = "https://github.com/Karakatiza666/roc-boink"
 OWN = {"roc-boink-blitz-host", "boink-sched"}
-LICENSE_FILE = re.compile(r"^(un)?licen[sc]e|^copying|^copyright|^notice", re.I)
-NOT_BUILT = re.compile(r"/(tests?|examples|benches|assets/images|testing-tools|vendored_python|\.git)(/|$)")
 # The font files in the crates' sources (blitz-dom's and sctk-adwaita's are in libhost.a).
 FONTS = {("blitz-dom", "assets/moz-bullet-font.otf"), ("sctk-adwaita", "src/title/Cantarell-Regular.ttf")}
 # Crates that must not come back, with the reason.
@@ -73,8 +75,7 @@ def run(*args):
 
 
 def read(path):
-    with open(path, encoding="utf-8", errors="replace") as f:
-        return f.read().strip("\n")
+    return crate_licenses.read(path)
 
 
 def font_text(path):
@@ -95,52 +96,7 @@ def font_text(path):
 
 
 def graph():
-    """[(package of cargo metadata, 'linked' or 'build')], by name."""
-    common = ["--locked", "--offline"]
-    tree = [cargo, "tree", *common, *(a for t in TARGETS for a in ("--target", t)), "--prefix", "none", "--no-dedupe", "--format", "{p}"]
-
-    def keys(edges):
-        out = set()
-        for l in run(*tree, "-e", edges).splitlines():
-            if not l:
-                continue
-            m = re.match(r"^(\S+) v(\S+)((?: \([^)]*\))*)$", l)
-            if not m:
-                sys.exit(f"blitz-licenses: cargo tree printed {l!r}")
-            path = [p for p in re.findall(r"\(([^)]*)\)", m[3]) if p.startswith("/")]
-            out.add((m[1], m[2], path[0] if path else None))
-        return out
-
-    linked, all_ = keys("normal,no-proc-macro"), keys("normal,build")
-    meta = json.loads(run(cargo, "metadata", "--format-version", "1", *(a for t in TARGETS for a in ("--filter-platform", t)), *common))
-    found = {}
-    for p in meta["packages"]:
-        d = os.path.dirname(p["manifest_path"])
-        found[(p["name"], p["version"], None if p["source"] else d)] = p
-    for n, v, _ in sorted(all_, key=str):
-        if n in FORBIDDEN:
-            sys.exit(f"blitz-licenses: {n} {v} is in the host's graph: {FORBIDDEN[n]}")
-    missing = [k for k in all_ if k not in found]
-    if missing:
-        sys.exit(f"blitz-licenses: not in cargo metadata: {missing}")
-    return [(found[k], "linked" if k in linked else "build") for k in sorted(all_, key=lambda k: (k[0], k[1], k[2] or ""))]
-
-
-def own_texts(d):
-    """The license files of a crate's source: its own, the nested ones (third-party code in it), and
-    for a crate of a checked out repository (Blitz) those of the repository."""
-    out = [os.path.join(d, f) for f in sorted(os.listdir(d)) if LICENSE_FILE.match(f) and os.path.isfile(os.path.join(d, f))]
-    if not out:
-        up = d
-        while "/blitz-src/" in up and not os.path.isdir(os.path.join(up, ".git")):
-            up = os.path.dirname(up)
-        if up.endswith("/blitz-src") or os.path.isdir(os.path.join(up, ".git")):
-            out = [os.path.join(up, f) for f in sorted(os.listdir(up)) if LICENSE_FILE.match(f)]
-    for at, _, fs in os.walk(d):
-        if at == d or NOT_BUILT.search(at[len(d):]):
-            continue
-        out += [os.path.join(at, f) for f in sorted(fs) if LICENSE_FILE.match(f) and not re.search(r"\.(rs|py|c|h)$", f)]
-    return out
+    return crate_licenses.graph(cargo, HOST, TARGETS, "blitz-licenses", FORBIDDEN, what="host's graph")
 
 
 args = sys.argv[1:]
@@ -299,11 +255,6 @@ for dest, src in whole.items():
     os.makedirs(os.path.dirname(f"{stage}/{dest}"), exist_ok=True)
     shutil.copyfile(src, f"{stage}/{dest}")
 shutil.copytree(PATCHES, f"{stage}/licenses/blitz-patches")
-
-
-def block(text):
-    fence = "`" * max(3, 1 + max((len(m) for m in re.findall(r"`+", text)), default=0))
-    return f"{fence}\n{text}\n{fence}"
 
 
 SDK_ROWS = """| `bin/boink` | Boink, the Zig standard library and compiler_rt. No libc, no Rust, no tree-sitter | `licenses/boink/`, `THIRD_PARTY_NOTICES.md` |
