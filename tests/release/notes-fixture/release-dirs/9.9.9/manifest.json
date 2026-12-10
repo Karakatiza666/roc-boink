@@ -64,6 +64,14 @@
       "url": "https://github.com/example/repo/releases/download/9.9.9/boink-9.9.9-aarch64-macos.tar.gz",
       "sha256": "a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4",
       "bytes": 1
+    },
+    {
+      "name": "boink-vscode",
+      "kind": "editor",
+      "file": "boink-vscode-9.9.9.vsix",
+      "url": "https://github.com/example/repo/releases/download/9.9.9/boink-vscode-9.9.9.vsix",
+      "sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "bytes": 1
     }
   ]
 }

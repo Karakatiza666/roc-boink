@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """scripts/release-notes.py makes short notes under GitHub's cap and fails over it.
 Run from the repo root: python3 -I tests/release/release_notes_test.py [SCRIPT]
-The input is the fixture tests/release/notes-fixture (a fake manifest with four boink archive rows). Without
+The input is the fixture tests/release/notes-fixture (a fake manifest with four boink archive rows and an editor row). Without
 SCRIPT it also runs the mutant that has no cap check, and wants that run to fail."""
 import hashlib
 import json
@@ -53,6 +53,7 @@ def suite(script):
         "`roc-boink-runtime.js`",
         "`roc-boink-macos`",
         "the URL of the platform bundle",
+        "- VS Code: `boink-vscode-9.9.9.vsix` (`code --install-extension boink-vscode-9.9.9.vsix`)",
         *[f"`boink-9.9.9-{t}.tar.gz`" for t in tools],
         *[f"{rows[f'boink-9.9.9-{t}.tar.gz']}  boink-9.9.9-{t}.tar.gz" for t in tools],
     ]
@@ -61,6 +62,7 @@ def suite(script):
     check("no SDK archive in the notes", "sdk" not in text.lower() and "roc-boink-blitz-9.9.9" not in text, "an SDK is named")
     check("one web header (one web URL)", "header-templates" not in text, "header-templates.roc is named")
     bundles = [l for l in text.splitlines() if l.startswith("- Roc bundles")][0]
+    check("the extension is not a bundle name", "vsix" not in bundles and "boink-vscode" not in bundles, bundles)
     check("the runtime is not a bundle name", "runtime" not in bundles, bundles)
     r = run(script, "--check", out)
     check("--check passes the notes", r.returncode == 0, r.stderr.strip())

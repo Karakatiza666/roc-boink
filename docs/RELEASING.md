@@ -35,6 +35,12 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `boink-VERSION-x86_64-windows.tar.gz` | x86_64 Windows |
 | `boink-VERSION-aarch64-macos.tar.gz` | Apple silicon |
 
+**Editor.** The VS Code extension, one file made by `scripts/release-vscode.sh`, which `scripts/release-platforms.sh VERSION` calls. It has a row in `manifest.json` and a line in `SHA256SUMS`, and none in `urls.txt`, because Roc does not fetch an editor extension.
+
+| Asset | Kind in `manifest.json` | Made by |
+|---|---|---|
+| `boink-vscode-VERSION.vsix` | editor | `scripts/release-vscode.sh` |
+
 **The other files.**
 
 | File | Made by |
@@ -49,7 +55,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `header-dvui.roc`: the header of a DVUI app | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` |
 | `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE`, `licenses-joy-README.md` | `scripts/release.sh` |
 
-The plugin platform and the macOS platform have no header file: a plugin names `roc-boink-plugin` and `roc-boink-plugin-api` in its `Build.roc`, and a macOS app takes its URLs from `manifest-macos.json` (section 6). `scripts/release.sh` copies the license files from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`), and `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle and every archive also holds its own license files. Upload them all with the rest.
+The plugin platform and the macOS platform have no header file: a plugin names `roc-boink-plugin` and `roc-boink-plugin-api` in its `Build.roc`, and a macOS app takes its URLs from `manifest-macos.json` (section 6). `scripts/release.sh` copies the license files from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`), and `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle and every archive also holds its own license files, and the extension holds `LICENSE.txt` and `THIRD_PARTY_NOTICES.md` (only the sections of the npm packages that it bundles). Upload them all with the rest.
 
 `roc-boink-web` is the one web platform URL. Its root is the release platform (the release host, the release law), so `roc build app.roc` is the production build. `check/` holds the check platform (the check host, the render law) and `dev/` the dev platform (the dev host, `dev_specs`, and in `dev/www/` the files of the `boink dev` server), each a whole platform directory with its own `main.roc`, `Host.roc`, `Law.roc`, `Task.roc`, `WebSocket.roc` and `targets/wasm32/host.wasm`; the license files are at the root only. `boink check`, `boink build --check` and `boink dev` build an app that names the URL on `check/` or `dev/` with `roc --replace-dep <URL> <roc cache>/<hash>/check/main.roc` (`zig/boink/src/stage.zig`).
 
@@ -61,7 +67,15 @@ The builds below are long and use much memory. On a machine that is shared, run 
 
 ## 1. Date the CHANGELOG
 
-In `CHANGELOG.md`, change the heading `## VERSION (DATE)` to the day of the tag, `## VERSION (YYYY-MM-DD)`. Change nothing else. Commit it. This commit is the release commit: every later step builds from it, and the tag goes on it.
+Set the version in every file that holds it, and date the CHANGELOG.
+
+- `build.zig.zon`: `.version`.
+- `editors/vscode/package.json`: `"version"`. Then run `npm install --package-lock-only` in `editors/vscode`, which rewrites `editors/vscode/package-lock.json` (the top-level `"version"` and `packages[""].version`).
+- `editors/zed/Cargo.toml` and `editors/zed/extension.toml`: `version`. Then run `cargo update -p zed-boink --offline` in `editors/zed`, which rewrites `editors/zed/Cargo.lock` (without it, `--locked` builds fail).
+- `editors/vscode/CHANGELOG.md`: a new `## VERSION` heading.
+- `CHANGELOG.md`: change the heading `## VERSION (DATE)` to the day of the tag, `## VERSION (YYYY-MM-DD)`.
+
+The tree-sitter grammar (`editors/tree-sitter-boink/tree-sitter.json`) keeps its own version: do not change it. Change nothing else. Commit it. This commit is the release commit: every later step builds from it, and the tag goes on it.
 
 ## 2. The bundles
 
@@ -113,9 +127,9 @@ scripts/release-platforms.sh VERSION
 scripts/release-platforms.sh check dist/VERSION
 ```
 
-`build` runs each host build as its own capped job (`scripts/job.sh heavy`) for the parts `blitz`, `plugin`, `tools` and `dvui`. Name some of them to build only those: `scripts/release-platforms.sh build plugin tools`. `scripts/release-platforms.sh steps` prints the same commands, one a line, to run by hand.
+`build` runs each host build as its own capped job (`scripts/job.sh heavy`) for the parts `blitz`, `plugin`, `tools`, `dvui` and `vscode`. Name some of them to build only those: `scripts/release-platforms.sh build plugin tools`. `scripts/release-platforms.sh steps` prints the same commands, one a line, to run by hand.
 
-`VERSION` reads the core URL from `dist/VERSION/manifest.json`. It stages the Blitz platform, checks the stage (one core; the license files with `scripts/blitz-licenses.py --bundle --verify`) and bundles it. Then it adds the bundle's row to `manifest.json` (`"kind": "platform"`) and to `urls.txt`, and writes `header-blitz.roc`. It does the same for the plugin platform and its API package and for the DVUI platform and its package, and it makes the four `boink` archives and adds their rows to `manifest.json`. At its end it makes `SHA256SUMS` again. A second run replaces the rows. The parts are in section 3.
+`VERSION` reads the core URL from `dist/VERSION/manifest.json`. It stages the Blitz platform, checks the stage (one core; the license files with `scripts/blitz-licenses.py --bundle --verify`) and bundles it. Then it adds the bundle's row to `manifest.json` (`"kind": "platform"`) and to `urls.txt`, and writes `header-blitz.roc`. It does the same for the plugin platform and its API package and for the DVUI platform and its package, and it makes the four `boink` archives and the VS Code extension and adds their rows to `manifest.json`. At its end it makes `SHA256SUMS` again. A second run replaces the rows. The parts are in section 3.
 
 `check` fetches the release into an empty home and Roc cache from a local server, then runs the checks of each part (section 3). Do not upload the release if `check` fails. The Blitz targets arm64glibc and x64mingw run on the GitHub runners (`ubuntu-24.04-arm`, `windows-latest`); `check` only links counter for them.
 
@@ -152,6 +166,14 @@ The two hosts are built by `scripts/release-dvui.sh build`, which `scripts/relea
 
 To check only the archives, run `scripts/release-tools.sh check dist/VERSION`.
 
+### The VS Code extension
+
+The extension (`editors/vscode`) ships as `boink-vscode-VERSION.vsix`. Its version is the release's version: `scripts/release-vscode.sh` writes VERSION into the `package.json` of a staged copy, so the two cannot drift. By default (`boink.version` empty) the extension runs the boink of its own version: it downloads the `tool` row `boink-VERSION-TARGET.tar.gz` of the same release, checks it against the manifest's sha256 and size, and installs `bin/boink` byte for byte.
+
+`npm ci` in `editors/vscode` is the build step (`scripts/release-platforms.sh build vscode`). It needs network access to the npm registry, so the release machine must be online for `build`; `editors/vscode/package-lock.json` pins the dependencies. `scripts/release-platforms.sh VERSION` then runs `release_vscode` right after the tools. It runs `vsce package --no-dependencies` (esbuild bundles `dist/extension.js`), rewrites the zip deterministically (fixed entry order, times and modes), makes it twice and compares the two with `cmp`. It writes one `manifest.json` row (name `boink-vscode`, kind `editor`, file, URL, sha256, size) and a `SHA256SUMS` line, and no `urls.txt` row.
+
+`scripts/release-platforms.sh check dist/VERSION` runs the check after the one of the archives. It checks that there is exactly one `boink-vscode` row, that its sha256, size and URL match the file, that the extension's `package.json` has the manifest's version and both grammars, that the file holds `dist/extension.js`, both syntaxes, `language-configuration.json` and `LICENSE.txt`, and that nothing from `src/`, `test/`, `scripts/` or `node_modules/` is in it. To run it alone: `scripts/release-vscode.sh VERSION OUT_DIR [BASE_URL]` and `scripts/release-vscode.sh check OUT_DIR`.
+
 ### macOS
 
 The macOS platform is one Roc bundle, `roc-boink-macos`, made on an Apple silicon Mac by the macOS workflow (or on a Mac by hand). It holds the prebuilt `libhost.a` and the `.tbd` link stubs of `targets/arm64mac`. The stubs are generated at bundle time from the undefined symbols of `libhost.a` (`scripts/macos-stub-gen.py`): only Apple's install names and the names our host references, never an Apple file. They are never committed. Xcode is pinned at 16.4 (the job's `XCODE`), because the stubs come from that Xcode's SDK and the host must need no Swift runtime newer than macOS 15's. On a Mac with Xcode 16.4 selected:
@@ -165,6 +187,8 @@ scripts/release-macos.sh check dist/macos-VERSION
 ```
 
 The output is in `dist/macos-VERSION/`: the platform bundle `roc-boink-macos-HASH.tar.zst`, the two package bundles it and its apps name (`roc-boink-core-HASH.tar.zst` and `roc-boink-appkit-HASH.tar.zst`), `manifest-macos.json` and `stubs.txt` (a summary of the stubs). `bundle` fails when a name of `libhost.a` is in no stub, when the stubs are not the target's inputs, when a stub has no licence header, when the overlay check fails, or when a license file is missing. `check` builds `counter_tpl` and `todos_tpl` from the bundles' URLs (with the checkout's `boink`; users get `boink` from the tools archive `boink-VERSION-aarch64-macos.tar.gz`, which reads the platform from the bundle URL) with an empty Roc cache and no SDK (`env -i`, `DEVELOPER_DIR=/nonexistent`, no `SDKROOT`, `PATH=/usr/bin:/bin`), prints each `otool -L` (only `/usr/lib` and `/System/Library`), requires 0 SDK or Xcode paths in each binary, and launches each (exit 0 and a timing line).
+
+The job `release-bundle` also checks the boink that users download for macOS, `boink-VERSION-aarch64-macos.tar.gz` (`scripts/release-macos.sh boink-archive DIR [OUT_DIR]`): the archive matches its sha256, holds the files of the other archives, and its `bin/boink` is an arm64 Mach-O whose ad-hoc signature covers every page and passes `codesign -v`. With `OUT_DIR` it then builds `counter_tpl` from the bundles with that boink.
 
 With the workflow, a push to the branch `macos-ci` or `macos-ci-*` runs the jobs that are listed in `ci/macos-jobs`. List `release-bundle` and `release-bundle-upload` there. The job `release-bundle` has a `VERSION` in its `env` in `.github/workflows/macos.yml`, and it must be VERSION. The workflow and the list are files of the commit, so change them before the release commit, not after it. The run must be of the release commit, because the check below compares the two commits.
 
@@ -223,7 +247,7 @@ gh release create VERSION -R Karakatiza666/roc-boink --draft \
   dist/VERSION/*
 ```
 
-`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles, the four `boink` archives, `roc-boink-runtime.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, and the macOS platform bundle and `manifest-macos.json` from section 3. The list is in "What a release holds". Do not rename a file.
+`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles, the four `boink` archives, `boink-vscode-VERSION.vsix`, `roc-boink-runtime.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, and the macOS platform bundle and `manifest-macos.json` from section 3. The list is in "What a release holds". Do not rename a file.
 
 Check that the draft holds every file, and nothing else:
 
@@ -259,13 +283,21 @@ done | while IFS=$'\t' read -r url sha bytes; do
 done
 ```
 
-The loop covers the bundles, the runtime and the four `boink` archives. The manifests, `urls.txt`, `SHA256SUMS`, the headers and the license files are in no manifest. Check them against the local files:
+The loop covers the bundles, the runtime, the four `boink` archives and the extension. The manifests, `urls.txt`, `SHA256SUMS`, the headers and the license files are in no manifest. Check them against the local files:
 
 ```
 for f in dist/VERSION/manifest*.json dist/VERSION/urls.txt dist/VERSION/SHA256SUMS dist/VERSION/header*.roc dist/VERSION/LICENSE dist/VERSION/THIRD_PARTY_NOTICES.md dist/VERSION/licenses-*; do
   curl -sSfL "https://github.com/Karakatiza666/roc-boink/releases/download/VERSION/$(basename "$f")" | cmp - "$f" && echo "ok   $f"
 done
 ```
+
+For the VS Code extension, on a machine with VS Code and no `boink` on `PATH` (or with `boink.download.enabled` on and `boink.path` empty):
+
+1. Run `code --install-extension boink-vscode-VERSION.vsix`, with the file downloaded from the live release.
+2. Open a folder with a `.boink` file, for example a copy of `examples/todomvc_tpl`, and open the file.
+3. The notification "downloading boink VERSION" appears, and **Boink: Show boink Binary Info** shows `boink VERSION`, `from: managed (downloaded)` and a path under `globalStorage/.../boink/VERSION/bin/boink`. It is the archive of the same release, not the latest.
+4. The status bar shows the server as running. A syntax error in a hole gives a diagnostic as you type, and highlighting works.
+5. On Apple silicon the managed binary runs, which means its signature is intact.
 
 For macOS, the job `release-bundle` already built an app from the platform bundle with no SDK (`scripts/release-macos.sh check`, section 3). With the release live, the same app header with the real URLs (`core`, `macos` and `pf: platform` from `manifest-macos.json`) builds on any Apple silicon Mac with macOS 15 or later and no Xcode or Command Line Tools.
 

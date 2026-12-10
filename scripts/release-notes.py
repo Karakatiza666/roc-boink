@@ -7,9 +7,9 @@
 The notes are short: the release in one line, a link to CHANGELOG.md at the tag, the app headers, and
 the downloads: the two things a user takes (a platform URL for the app header, and the boink archive
 of their system), the bundle names of dist/VERSION/manifest.json, the runtime and its license files,
-and the sha256 of each boink archive (its "tool" row of the manifest). GitHub refuses a release body
+the VS Code extension (its "editor" row of the manifest), and the sha256 of each boink archive (its
+"tool" row). GitHub refuses a release body
 over 125,000 characters; both forms fail with a message when the notes are over it."""
-import hashlib
 import json
 import os
 import sys
@@ -20,13 +20,6 @@ CAP = 125000
 def check(text, where):
     if len(text) > CAP:
         sys.exit(f"release-notes: {where} is {len(text)} characters, over the {CAP} of a GitHub release body; make it shorter")
-
-
-def sha256(path):
-    if not os.path.isfile(path):
-        sys.exit(f"release-notes: {path} is missing (steps 2 and 3 of docs/RELEASING.md make it)")
-    with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
 
 
 def notes(version, dist):
@@ -43,11 +36,12 @@ def notes(version, dist):
     if not base.endswith(suffix):
         sys.exit(f"release-notes: base_url {base!r} does not end with {suffix!r}")
     repo = base[: -len(suffix)]
-    bundles = [x["name"] for x in m["files"] if x.get("kind") != "tool" and not x["name"].endswith(".js")]
+    bundles = [x["name"] for x in m["files"] if x.get("kind") not in ("tool", "editor") and not x["name"].endswith(".js")]
     tools = [x for x in m["files"] if x.get("kind") == "tool"]
     if not tools:
         sys.exit(f"release-notes: {manifest_path} has no boink archive (a row of kind \"tool\"; scripts/release-platforms.sh makes them)")
     sums = [(x["sha256"], x["file"]) for x in tools]
+    editors = [x["file"] for x in m["files"] if x.get("kind") == "editor"]
     names = ", ".join(f"`{b}`" for b in bundles)
     lines = [
         f"Boink {version}, the Shpadoinkle architecture in Roc (roc {m['roc']}).",
@@ -66,6 +60,7 @@ def notes(version, dist):
         f"- Roc bundles (`NAME-HASH.tar.zst`): {names}.",
         "- `roc-boink-runtime.js`: the browser runtime, with `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE` and `licenses-joy-README.md`.",
         "- `boink` archives, one for each system (`bin/boink`, or `bin/boink.exe` on Windows; the sha256 are below): " + ", ".join(f"`{f}`" for _, f in sums) + ".",
+        *[f"- VS Code: `{f}` (`code --install-extension {f}`); it runs the boink of this release by default." for f in editors],
         f"- macOS (Apple silicon): the platform bundle `roc-boink-macos` (`NAME-HASH.tar.zst`, in `manifest-macos.json`). Apps run on macOS 15 or later; linking needs no Xcode and no Command Line Tools. `boink` for macOS is the aarch64-macos archive.",
         "- `SHA256SUMS` has the sha256 of every file of the release.",
         "",
