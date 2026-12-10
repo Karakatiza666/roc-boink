@@ -184,7 +184,7 @@ build() { # [step...]
 # its own cache.
 boink_dist() {
 	rm -rf "$REL/boink"
-	cap env ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/blitz/zig-global-cache" "$ROOT/tools/zig/zig" build --build-file "$ROOT/zig/boink/build.zig" \
+	cap env ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/blitz/zig-global-cache" "$ROOT/tools/zig/zig" build --build-file "$ROOT/zig/boink/build.zig" -Dversion="$("$ROOT/scripts/zon-version.sh")" \
 		-Dtarget=x86_64-linux -Dcpu=baseline -Dstrip --prefix "$REL/boink" --cache-dir "$REL/boink-cache" >&2 \
 		|| { echo "package-blitz: boink did not build" >&2; return 1; }
 	strip "$REL/boink/bin/boink"
@@ -626,7 +626,7 @@ smoke() {
 		sed 's#<h1>todos</h1>#<h1>my todos</h1>#' "$tdir/TodoMvc.boink" > "$sd/TodoMvc.boink"
 		printf '%s\n' 'args "0"' 'expect count ".todo-list li" 0' 'until 20000 expect text h1 "my todos"' 'type .new-todo "milk"' 'key Enter' 'expect count ".todo-list li" 1' > "$sd/specs.txt"
 		code=0
-		cap env ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/blitz/zig-global-cache" "$ROOT/tools/zig/zig" build specs-tool --build-file "$ROOT/zig/boink/build.zig" \
+		cap env ZIG_GLOBAL_CACHE_DIR="$ROOT/.tmp/blitz/zig-global-cache" "$ROOT/tools/zig/zig" build specs-tool --build-file "$ROOT/zig/boink/build.zig" -Dversion="$("$ROOT/scripts/zon-version.sh")" \
 			--prefix "$REL/specs-tool" --cache-dir "$REL/zig-cache" > "$sd/tool.log" 2>&1 \
 			&& "$top/bin/boink" emit "$sd/TodoMvc.boink" > "$sd/TodoMvc.roc" \
 			&& "$tool" "$tdir/.boink/app/TodoMvc.roc" "$sd/TodoMvc.roc" 1 1 "$sd/state/dev-specs" 2>> "$sd/tool.log" || code=$?

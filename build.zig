@@ -1858,7 +1858,7 @@ const boink_tool_targets = [_]struct { name: []const u8, query: std.Target.Query
 };
 
 fn addSchemas(b: *std.Build, m: *std.Build.Module) void {
-    @import("zig/boink/build.zig").addModules(b, m, "");
+    @import("zig/boink/build.zig").addModules(b, m, "", zon.version);
 }
 
 /// A web flavor of the platform: main.roc text `src` with the edits of `axes`

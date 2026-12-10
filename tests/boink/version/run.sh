@@ -6,8 +6,7 @@ set -u
 boink=$1 work=$3 fail=0
 rm -rf "$work"
 mkdir -p "$work"
-want="boink $(sed -n 's/^    \.version = "\([^"]*\)",$/\1/p' build.zig.zon)"
-[ "$want" != "boink " ] || { echo "build.zig.zon has no .version"; exit 1; }
+want="boink $(scripts/zon-version.sh)" || exit 1
 for flag in --version -V; do
   "$boink" "$flag" >"$work/out" 2>"$work/err"
   status=$?

@@ -54,7 +54,7 @@ if [ -n "$mutant" ]; then
 		open(p, "w").write(s.replace(old, new))
 	PY
 	# zig/boink/build.zig (its module list, BK1) on the mutated copy of src/.
-	ZIG_GLOBAL_CACHE_DIR="$root/.tmp/dev-blitz-zig-global" timeout 300 tools/zig/zig build --build-file "$root/zig/boink/build.zig" -Dsrc="$m/src" \
+	ZIG_GLOBAL_CACHE_DIR="$root/.tmp/dev-blitz-zig-global" timeout 300 tools/zig/zig build --build-file "$root/zig/boink/build.zig" -Dversion="$("$root/scripts/zon-version.sh")" -Dsrc="$m/src" \
 		--prefix "$m" --cache-dir "$m/zig-cache" >&2 || exit 2
 	# No platforms/ next to it: boink finds the tree's platforms/ under the working directory.
 	boink=$m/bin/boink

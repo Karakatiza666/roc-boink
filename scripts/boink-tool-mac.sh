@@ -97,7 +97,7 @@ ci() {
   rm -f "$W/bin/unsigned"
   say "row 5: mutant: the unsigned copy fails codesign -v and macho-adhoc-check.py, as wanted"
   # The archived boink, as scripts/release-tools.sh build-one aarch64-macos makes it.
-  "${LIM[@]}" 600 "$ZIG" build --build-file "$ROOT/zig/boink/build.zig" -Dtarget=aarch64-macos.15 -Dcpu=baseline -Dstrip \
+  "${LIM[@]}" 600 "$ZIG" build --build-file "$ROOT/zig/boink/build.zig" -Dversion="$("$ROOT/scripts/zon-version.sh")" -Dtarget=aarch64-macos.15 -Dcpu=baseline -Dstrip \
     --prefix "$W/archived-build" --cache-dir "$W/archived-cache" > "$W/archived-build.log" 2>&1 \
     || { cat "$W/archived-build.log" >&2; die "the archived boink did not build"; }
   smoke archived "$W/archived-build/bin/boink"

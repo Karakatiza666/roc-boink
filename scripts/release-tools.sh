@@ -62,7 +62,7 @@ tools_build_one() {
   zt=$t
   [ "$t" != aarch64-macos ] || zt=aarch64-macos.$TOOLS_MIN_MACOS
   rm -rf "$out"
-  env ZIG_GLOBAL_CACHE_DIR="$TOOLS_WORK/zig-global-cache" "$TOOLS_ROOT/tools/zig/zig" build --build-file "$TOOLS_ROOT/zig/boink/build.zig" \
+  env ZIG_GLOBAL_CACHE_DIR="$TOOLS_WORK/zig-global-cache" "$TOOLS_ROOT/tools/zig/zig" build --build-file "$TOOLS_ROOT/zig/boink/build.zig" -Dversion="$("$TOOLS_ROOT/scripts/zon-version.sh")" \
     -Dtarget="$zt" -Dcpu=baseline -Dstrip --prefix "$out" --cache-dir "$TOOLS_WORK/cache-$t" >&2 \
     || { echo "release-tools: boink for $t did not build" >&2; return 1; }
   [ -f "$out/bin/$(tools_exe "$t")" ] || { echo "release-tools: no $out/bin/$(tools_exe "$t")" >&2; return 1; }

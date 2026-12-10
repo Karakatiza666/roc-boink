@@ -16,7 +16,7 @@
 #
 # As a script (from any directory):
 #   scripts/release-boink-tool.sh [version] [base_url] [out_dir] [targets]   (an empty argument: the default)
-# with the defaults of scripts/release.sh (0.0.1, the GitHub release URL, dist/<version>).
+# with the defaults of scripts/release.sh (scripts/zon-version.sh, the GitHub release URL, dist/<version>).
 #
 #   scripts/release-boink-tool.sh check OUT_DIR VERSION
 #       the check of the two bundles in OUT_DIR (boink_tool_check below).
@@ -199,7 +199,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     boink_tool_check "$(cd "$2" && pwd)" "$3" "$root/.tmp/boink-tool-check"
     exit 0
   fi
-  version=${1:-0.0.1}
+  version=${1:-$(scripts/zon-version.sh)}
   base=${2:-https://github.com/Karakatiza666/roc-boink/releases/download/$version}
   base=${base%/}
   out=${3:-dist/$version}
