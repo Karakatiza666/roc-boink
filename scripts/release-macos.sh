@@ -489,8 +489,7 @@ boink_archive() {
 	got=$(tar -tzf "$dir/$f" | sed -e 's#^\./##' -e 's#/$##' | grep -v '^\.\{0,1\}$' | LC_ALL=C sort)
 	[ "$got" = "$want" ] || { diff <(echo "$want") <(echo "$got") >&2 || true; die "boink-archive: $f holds other files than the release's"; }
 	[ -x "$x/bin/boink" ] || die "boink-archive: bin/boink is not executable"
-	case $(file -b "$x/bin/boink") in "Mach-O 64-bit arm64 executable"*) ;; *) die "boink-archive: bin/boink is $(file -b "$x/bin/boink")" ;; esac
-	python3 -I scripts/macho-adhoc-check.py "$x/bin/boink" || die "boink-archive: bin/boink: its ad-hoc signature does not cover the binary"
+	python3 -I scripts/macho-adhoc-check.py "$x/bin/boink" || die "boink-archive: bin/boink is not an arm64 Mach-O executable whose ad-hoc signature covers it"
 	if [ "$(uname -s)" = Darwin ]; then
 		codesign -v --verbose=2 "$x/bin/boink" >&2 || die "boink-archive: codesign -v bin/boink failed"
 		codesign -d --verbose=2 "$x/bin/boink" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Signature)' >&2 || true
@@ -541,12 +540,14 @@ boink_archive_self_test() {
 	cp -R "$w/good" "$w/bad-sha256"
 	python3 -I -c 'import sys; p = sys.argv[1]; s = open(p).read(); open(p, "w").write(("0" if s[0] != "0" else "1") + s[1:])' "$w/bad-sha256/boink-9.9.9-aarch64-macos.tar.gz.sha256"
 	run bad-sha256 "says"
-	for m in extra-file no-license changed-page no-signature; do
+	for m in extra-file no-license changed-page no-signature x86-64 dylib; do
 		rm -rf "$w/m"; cp -R "$w/stage" "$w/m"; st=$w/m
 		case $m in
 		extra-file) echo x > "$w/m/bin/extra" ;;
 		no-license) rm "$w/m/LICENSE" ;;
 		changed-page) python3 -I -c 'import sys; p = sys.argv[1]; d = bytearray(open(p, "rb").read()); d[100] ^= 0xFF; open(p, "wb").write(d)' "$w/m/bin/boink" ;;
+		x86-64) python3 -I -c 'import struct, sys; p = sys.argv[1]; d = bytearray(open(p, "rb").read()); struct.pack_into("<I", d, 4, 0x01000007); open(p, "wb").write(d)' "$w/m/bin/boink" ;;
+		dylib) python3 -I -c 'import struct, sys; p = sys.argv[1]; d = bytearray(open(p, "rb").read()); struct.pack_into("<I", d, 12, 6); open(p, "wb").write(d)' "$w/m/bin/boink" ;;
 		no-signature) python3 -I - "$w/m/bin/boink" <<'PY'
 import struct, sys
 p = sys.argv[1]; d = bytearray(open(p, "rb").read()); off = 32
@@ -564,11 +565,13 @@ PY
 		extra-file | no-license) run "$m" "holds other files" ;;
 		changed-page) run "$m" "does not match its hash" ;;
 		no-signature) run "$m" "no LC_CODE_SIGNATURE" ;;
+		x86-64) run "$m" "not CPU_TYPE_ARM64" ;;
+		dylib) run "$m" "not MH_EXECUTE" ;;
 		esac
 	done
 	[ $fails = 0 ] || die "boink-archive self-test: $fails case(s) FAIL"
 	rm -rf "$w"
-	echo "release-macos: boink-archive self-test ok (the archive passes; a wrong sha256, an extra file, no LICENSE, a changed page, no signature: each fails)"
+	echo "release-macos: boink-archive self-test ok (the archive passes; a wrong sha256, an extra file, no LICENSE, a changed page, no signature, an x86_64 Mach-O, a dylib: each fails)"
 }
 
 # run_case NAME pass|fail [VAR=VALUE...]: `bundle` on the self-test's fake host; sets rc=1 when

@@ -21,6 +21,11 @@ HASHES = {1: hashlib.sha1, 2: hashlib.sha256}
 def check(d):
     if len(d) < 32 or struct.unpack_from("<I", d, 0)[0] != 0xFEEDFACF:
         return "not a thin 64-bit little-endian Mach-O"
+    cputype, filetype = struct.unpack_from("<I", d, 4)[0], struct.unpack_from("<I", d, 12)[0]
+    if cputype != 0x0100000C:
+        return "cputype 0x%x, not CPU_TYPE_ARM64" % cputype
+    if filetype != 2:
+        return "filetype %d, not MH_EXECUTE" % filetype
     ncmds = struct.unpack_from("<I", d, 16)[0]
     off, sig = 32, None
     for _ in range(ncmds):
@@ -64,7 +69,7 @@ def main(argv):
     if why:
         print("macho-adhoc-check: %s: %s" % (argv[0], why), file=sys.stderr)
         return 1
-    print("macho-adhoc-check: %s: ad-hoc signature, every page matches" % argv[0], file=sys.stderr)
+    print("macho-adhoc-check: %s: MH_MAGIC_64, CPU_TYPE_ARM64, MH_EXECUTE; ad-hoc signature, every page matches" % argv[0], file=sys.stderr)
     return 0
 
 

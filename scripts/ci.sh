@@ -74,7 +74,7 @@
 #                      bundle on a fake host: stubs, layout, roc bundle, and its mutants), and its
 #                      boink-archive-self-test (the archived macOS boink: sha256, files, ad-hoc
 #                      signature of each page, and their mutants); four jobs,
-#                      each a medium job (peaks 2.2, 1.6 and 0.4 GiB, measured)
+#                      each a medium job (peaks 2.2, 1.6 and 0.4 GiB, measured; boink-archive-self-test not measured, small)
 #   grammar            editors/tree-sitter-boink/test/run.sh (the .boink grammar; skipped without
 #                      the tree-sitter CLI)
 #   e2e-web-1 .. -7    zig build e2e-web-1 .. e2e-web-7 (the seven parts of the Boink browser
