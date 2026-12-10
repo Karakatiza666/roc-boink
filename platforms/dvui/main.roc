@@ -1,12 +1,13 @@
 ## The desktop platform (layer 1, docs/gpu/DESIGN.md): a native Linux app
 ## that renders its `View` with DVUI and runs `Io` tasks on fibers. The app
-## contract is the block platform's: `init!` gets the command-line arguments
-## (joined by newlines) and a `Ctx`, `view` is built once.
+## is one value, `main : App(Model)` (core `App`): `init!` gets the command-line
+## arguments (joined by newlines) and a `Ctx`, `view` is built once. This platform
+## lowers `view` at run time and reads none of the optional fields `ops`, `keep`
+## and `dev`, so the compiler drops them.
 ## Release name `boink-dvui-platform`; apps import it as `pf`.
 platform ""
 	requires {
-		[Model : model] for init! : Str, Ctx(model) => model,
-		view : View(Model)
+		[Model : model] for main : App(model)
 	}
 	exposes [Args, Clipboard, Desktop, File, Process, Task, Timer, WebSocket]
 	packages {
@@ -56,6 +57,7 @@ platform ""
 		},
 	}
 
+import core.App
 import core.View
 import core.Io
 import core.Ctx
@@ -72,11 +74,19 @@ import Task
 import Timer
 import WebSocket
 
+# The app's two fields as top-level values: read once, so the code of every app is the code
+# it had when the platform required `init!` and `view` by name (reading `main.init!` and
+# `main.view` at each use grew each app by 120 to 240 B of text).
+app_init! = main.init!
+
+app_view : View(Model)
+app_view = main.view
+
 init_for_host! : Str => Box(Model)
-init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
+init_for_host! = |flags| Box.box(app_init!(flags, ctx_for(0)))
 
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)
+view_for_host = |{}| Template.lower_await_checked(app_view, ctx_for, settle_for!, settle_roots)
 
 # The end of an await task (docs/BOINK_TASK_WRITES.md 4.3): the table of the settled part goes
 # to the host, which swaps it in for the pending part of the await whose block is `block`.
@@ -95,7 +105,7 @@ settle_roots = |part| {
 # The static render in law mode (each await part between the bytes 2 and 3), for the
 # render law: the engine puts the render of each settled part in its place.
 render_for_host : Box(Model) -> Str
-render_for_host = |b| View.render_in(view, Box.unbox(b), [], Bool.True)
+render_for_host = |b| View.render_in(app_view, Box.unbox(b), [], Bool.True)
 
 # The model as text (`Str.inspect`), for `expect model` in test scripts
 # (`--boink-test`, docs/dvui/TESTING.md).
