@@ -12,6 +12,8 @@
 # file under .tmp/.
 # Every call has a 30 s time limit. Run from anywhere: bash tests/ci/step_names_test.sh
 set -u
+# ci.sh would run its prefetch, a medium job that waits for a slot, before any step.
+export CI_NO_PREFETCH=1
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CI=$ROOT/scripts/ci.sh
 W=$ROOT/.tmp/ci-step-names-test

@@ -348,10 +348,12 @@
 #                      caller's; without one it is skipped, and the pass note says "skipped
 #                      (not passed): ..." (with RELEASE_GATE=1 the step fails)
 #
-# Environment: JOB_TIER (unset by default): heavy or medium runs each step through
+# Environment: CI_NO_PREFETCH=1 skips the dependency prefetch (FETCH1: a medium job that waits for a
+# free slot; no row `prefetch`); tests/ci/step_names_test.sh sets it, a test must not wait on a slot.
+# JOB_TIER (unset by default): heavy or medium runs each step through
 # scripts/job.sh in a slot of that tier (heavy: .tmp/heavy.lock, 16G; medium: one of two
 # slots, 6G), so the caller takes no lock around ci.sh (it would wait on itself); the tier
-# sets the memory cap and CI_MEM is ignored. A step of HEAVY_STEPS (blitz-host, test-roc, dvui-test-engine) takes a heavy
+# sets the memory cap and CI_MEM is ignored. A step of HEAVY_STEPS (blitz-host, test-roc, dvui-test-engine, release-boink-tool) takes a heavy
 # slot (16G) also with JOB_TIER=medium. Use medium only for steps measured as medium
 # (scripts/job.sh, its table); CI_PEAK=1 adds --peak, so each step's log ends with its
 # memory.peak. CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 600, the most
@@ -511,9 +513,10 @@ capped() {
 
 # HEAVY_STEPS: the steps whose peak is over the 4 GB of a medium job (blitz-host: a cold cargo
 # build of the Blitz host, 5.4 GiB; test-roc: a roc test of tests/unit/main.roc without the cache,
-# 7.2 GiB; dvui-test-engine: zig build dvui-test-engine, 4.5 GiB). With JOB_TIER=medium they take a
+# 7.2 GiB; dvui-test-engine: zig build dvui-test-engine, 4.5 GiB; release-boink-tool: its zig build
+# boink-tool-host job, 5006 MiB with a cold host (CAP1, 2026-12-10; 4721 MiB in RC33)). With JOB_TIER=medium they take a
 # heavy slot; every other step keeps the tier of the run.
-HEAVY_STEPS=" blitz-host test-roc dvui-test-engine "
+HEAVY_STEPS=" blitz-host test-roc dvui-test-engine release-boink-tool "
 
 # run_capped NAME CMD...: capped, also when NAME is not wanted (a step that a wanted step needs).
 # A step of HEAVY_STEPS runs in a heavy slot (16G) when the run has a JOB_TIER (the assignments
@@ -726,29 +729,32 @@ if wanted pins; then pins; fi
 # fetches them from the network, and one failed download (HttpConnectionClosing,
 # TlsInitializationFailed) failed whichever step was first in a fresh tree. zig_prefetch
 # (scripts/release-lib.sh): `zig build -l` with the options of the builds, three tries, 10 s apart,
-# each a capped medium job, "[fetch] try N of 3" in $OUT/prefetch.log: with no option for the plain
+# each a capped medium job, "[fetch] try N of 3" in $OUT/prefetch-PID.log (PID of this ci.sh): with no option for the plain
 # steps, and with -Ddvui when a step with dvui in its name is wanted (only what those builds need:
 # not --fetch=all, which would add dvui's pugl -> cairo_zig -> freetype-2.14.3 chain). On a warm
 # tree each is a few seconds. Not a listed step; a failure is a failed row `prefetch`. Skipped
-# when only `pins` is wanted.
+# when only `pins` is wanted, and with CI_NO_PREFETCH=1.
 prefetch_plain=0
 prefetch_dvui=0
 for s in $STEPS; do
 	[ "$s" = pins ] || ! wanted "$s" || prefetch_plain=1
 	case $s in *dvui*) ! wanted "$s" || prefetch_dvui=1 ;; esac
 done
-if [ $prefetch_plain -eq 1 ]; then
+if [ $prefetch_plain -eq 1 ] && [ -z "${CI_NO_PREFETCH:-}" ]; then
 	t0=$(now)
-	: > "$OUT/prefetch.log"
+	PFLOG=$OUT/prefetch-$$.log
+	: > "$PFLOG"
 	pf=0
-	(. "$ROOT/scripts/release-lib.sh" && zig_prefetch) >> "$OUT/prefetch.log" 2>&1 || pf=1
+	(. "$ROOT/scripts/release-lib.sh" && zig_prefetch) >> "$PFLOG" 2>&1 || pf=1
 	if [ $pf -eq 0 ] && [ $prefetch_dvui -eq 1 ]; then
-		(. "$ROOT/scripts/release-lib.sh" && zig_prefetch -Ddvui) >> "$OUT/prefetch.log" 2>&1 || pf=1
+		(. "$ROOT/scripts/release-lib.sh" && zig_prefetch -Ddvui) >> "$PFLOG" 2>&1 || pf=1
 	fi
 	if [ $pf -eq 0 ]; then
-		record prefetch pass $(($(now) - t0)) "zig build -l${prefetch_dvui:+ (and -Ddvui)}: prefetch.log"
+		dv=
+		[ $prefetch_dvui -eq 1 ] && dv=" (and -Ddvui)"
+		record prefetch pass $(($(now) - t0)) "zig build -l$dv: prefetch-$$.log"
 	else
-		record prefetch fail $(($(now) - t0)) "the dependencies were not fetched (prefetch.log)"
+		record prefetch fail $(($(now) - t0)) "the dependencies were not fetched (prefetch-$$.log)"
 	fi
 fi
 
