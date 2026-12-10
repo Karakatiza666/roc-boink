@@ -21,6 +21,14 @@ platform ""
 			inputs: ["libhost.a", app],
 			output: Exe,
 		},
+		x64mac: {
+			inputs: ["libhost.a", app],
+			output: Exe,
+		},
+		arm64mac: {
+			inputs: ["libhost.a", app],
+			output: Exe,
+		},
 		# x64win links with lld-link /nodefaultlib: the import libraries of the two DLLs that
 		# boink calls come after the app (scripts/boink-tool-win-libs.sh).
 		x64win: {
