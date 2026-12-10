@@ -12,7 +12,9 @@
 # The same run adds the plugin platform and its API package (scripts/release-plugin.sh:
 # roc-boink-plugin, roc-boink-plugin-api) and the boink archives (scripts/release-tools.sh:
 # boink-VERSION-TARGET.tar.gz for x86_64-linux, aarch64-linux, x86_64-windows and
-# aarch64-macos, kind "tool" in manifest.json, not in urls.txt).
+# aarch64-macos, kind "tool" in manifest.json, not in urls.txt), and the DVUI platform with its
+# package (scripts/release-dvui.sh: roc-boink-dvui-platform, the window platform at the root and
+# the headless one in headless/, and roc-boink-dvui; header-dvui.roc).
 #
 #   scripts/release-platforms.sh steps [PLATFORM...]
 #       the builds of the platforms' hosts, one command a line, in order (PLATFORM: blitz,
@@ -47,7 +49,9 @@
 #       size-and-symbol test of scripts/package-blitz.sh dev-free; counter linked for arm64glibc
 #       and x64mingw). Then check_platform of roc-boink-plugin: `roc build` of a plugin_tpl
 #       copy's Build.roc on the plugin URLs (plugin_tpl_copy, release-lib.sh). Then the boink
-#       archives (tools_check, scripts/release-tools.sh). Prints the sizes.
+#       archives (tools_check, scripts/release-tools.sh). Then DVUI (dvui_check,
+#       scripts/release-dvui.sh: window and headless builds on the URL, run headless; the
+#       .boink app with the boink of `build`). Prints the sizes.
 #   scripts/release-platforms.sh fetch RELEASE_DIR
 #       into the Roc cache of the caller's HOME (XDG_CACHE_HOME): every bundle of RELEASE_DIR,
 #       from a local server, by its kind. Then an app that names the release URLs builds with
@@ -79,10 +83,13 @@ case $roc in /*) ;; *) roc=$ROOT/$roc ;; esac
 . scripts/release-plugin.sh
 # shellcheck source=scripts/release-tools.sh
 . scripts/release-tools.sh
+# shellcheck source=scripts/release-dvui.sh
+. scripts/release-dvui.sh
 WORK=$ROOT/.tmp/release-platforms
 PLATFORMS="blitz"
-# The parts with build steps but no platform function set: the plugin host and boink.
-EXTRAS="plugin tools"
+# The parts with build steps but no platform function set: the plugin host, boink and the
+# DVUI hosts (dvui_steps, release-dvui.sh).
+EXTRAS="plugin tools dvui"
 plugin_steps() { echo "tools/zig/zig build plugin-host"; }
 tools_steps() { local t; for t in $TOOLS_TARGETS; do echo "scripts/release-tools.sh build-one $t"; done; }
 
@@ -395,8 +402,10 @@ release() { # VERSION [RELEASE_DIR]
 	# (release-tools.sh: manifest.json rows only).
 	release_plugin "$version" "$base"
 	release_tools "$version" "$rel" "$base"
+	# The DVUI platform (both hosts) and its package (release-dvui.sh).
+	release_dvui "$version" "$rel"
 	sums "$rel"
-	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api in manifest.json, urls.txt and SHA256SUMS; the boink archives in manifest.json and SHA256SUMS" >&2
+	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api roc-boink-dvui-platform roc-boink-dvui in manifest.json, urls.txt and SHA256SUMS; the boink archives in manifest.json and SHA256SUMS" >&2
 }
 TAB=$'\t'
 one_core_header() { # HEADER CORE_URL
@@ -444,8 +453,10 @@ check() { # [RELEASE_DIR]
 		fails=$((fails + 1))
 	fi
 	tools_check "$rel" || fails=$((fails + 1))
+	# DVUI: its .boink app is built with the boink of `build` (unless BOINK names another).
+	BOINK=${BOINK:-$BLITZ_REL/boink/bin/boink} dvui_check "$rel" || fails=$((fails + 1))
 	[ $fails -eq 0 ] || die "$fails platform check(s) failed"
-	echo "[release-platforms] check: all passed ($PLATFORMS plugin tools)"
+	echo "[release-platforms] check: all passed ($PLATFORMS plugin tools dvui)"
 }
 
 cmd=${1:-}
