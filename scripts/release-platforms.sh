@@ -14,7 +14,8 @@
 # boink-VERSION-TARGET.tar.gz for x86_64-linux, aarch64-linux, x86_64-windows and
 # aarch64-macos, kind "tool" in manifest.json, not in urls.txt), and the DVUI platform with its
 # package (scripts/release-dvui.sh: roc-boink-dvui-platform, the window platform at the root and
-# the headless one in headless/, and roc-boink-dvui; header-dvui.roc).
+# the headless one in headless/, and roc-boink-dvui; header-dvui.roc), and the VS Code extension
+# (scripts/release-vscode.sh: boink-vscode-VERSION.vsix, kind "editor", not in urls.txt).
 #
 #   scripts/release-platforms.sh steps [PLATFORM...]
 #       the builds of the platforms' hosts, one command a line, in order (PLATFORM: blitz,
@@ -85,11 +86,13 @@ case $roc in /*) ;; *) roc=$ROOT/$roc ;; esac
 . scripts/release-tools.sh
 # shellcheck source=scripts/release-dvui.sh
 . scripts/release-dvui.sh
+# shellcheck source=scripts/release-vscode.sh
+. scripts/release-vscode.sh
 WORK=$ROOT/.tmp/release-platforms
 PLATFORMS="blitz"
 # The parts with build steps but no platform function set: the plugin host, boink and the
 # DVUI hosts (dvui_steps, release-dvui.sh).
-EXTRAS="plugin tools dvui"
+EXTRAS="plugin tools dvui vscode"
 plugin_steps() { echo "tools/zig/zig build plugin-host"; }
 tools_steps() { local t; for t in $TOOLS_TARGETS; do echo "scripts/release-tools.sh build-one $t"; done; }
 
@@ -402,6 +405,7 @@ release() { # VERSION [RELEASE_DIR]
 	# (release-tools.sh: manifest.json rows only).
 	release_plugin "$version" "$base"
 	release_tools "$version" "$rel" "$base"
+	release_vscode "$version" "$rel" "$base"
 	# The DVUI platform (both hosts) and its package (release-dvui.sh).
 	release_dvui "$version" "$rel"
 	sums "$rel"
@@ -453,6 +457,7 @@ check() { # [RELEASE_DIR]
 		fails=$((fails + 1))
 	fi
 	tools_check "$rel" || fails=$((fails + 1))
+	vscode_check "$rel" || fails=$((fails + 1))
 	# DVUI: its .boink app is built with the boink of `build` (unless BOINK names another).
 	BOINK=${BOINK:-$BLITZ_REL/boink/bin/boink} dvui_check "$rel" || fails=$((fails + 1))
 	[ $fails -eq 0 ] || die "$fails platform check(s) failed"
