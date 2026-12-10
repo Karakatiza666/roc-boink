@@ -456,6 +456,8 @@ plugins = [
 ]
 ```
 
+`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt` (Linux x64). A plugin package then names the same `roc-boink-plugin-api` URL.
+
 | Kind | What it is | What it can do |
 |---|---|---|
 | Roc plugin (`BoinkPlugin.use`) | A Roc package that exports a `Plugin(opts, st)` record: `configure`, and the optional hooks `transform`, `load` and `update` | Only compute. Its hooks are pure, so it cannot read files, use the network or start processes. boink gives it the bytes it needs |

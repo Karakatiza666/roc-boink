@@ -174,7 +174,28 @@ strip_runtime() {
 
 # notices DIR: the license files into DIR (a bundle or the release itself): LICENSE,
 # THIRD_PARTY_NOTICES.md and licenses/.
+# notices DIR --only [HEADING...]: LICENSE, and only when HEADING is given, a
+# THIRD_PARTY_NOTICES.md with the `## ` sections of the repo's file whose titles start with a
+# HEADING (for a bundle that holds only that third-party code). No licenses/.
 notices() {
-  cp LICENSE THIRD_PARTY_NOTICES.md "$1/"
-  cp -r licenses "$1/"
+  if [ "${2:-}" != --only ]; then
+    cp LICENSE THIRD_PARTY_NOTICES.md "$1/"
+    cp -r licenses "$1/"
+    return
+  fi
+  local dir=$1
+  shift 2
+  cp LICENSE "$dir/"
+  [ $# -gt 0 ] || return 0
+  python3 -I - "$dir/THIRD_PARTY_NOTICES.md" "$@" <<'PY' || die "the notices of $dir were not written"
+import re, sys
+out, heads = sys.argv[1], sys.argv[2:]
+parts = re.split(r"(?m)^(?=## )", open("THIRD_PARTY_NOTICES.md").read())
+keep = [p for p in parts[1:] if any(p.startswith("## " + h) for h in heads)]
+missing = [h for h in heads if not any(p.startswith("## " + h) for p in keep)]
+if missing:
+    sys.exit(f"THIRD_PARTY_NOTICES.md has no section {missing}")
+head = "# Third-party notices\n\nThis bundle contains code of the projects below. Its own code is under the Universal Permissive License 1.0 (`LICENSE`).\n\n"
+open(out, "w").write(head + "".join(p.rstrip("\n") + "\n\n" for p in keep).rstrip("\n") + "\n")
+PY
 }

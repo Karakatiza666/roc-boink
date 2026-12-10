@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# The boink plugin platform and its API package as release bundles (PL3):
+#
+# | Bundle               | Kind     | From              | Holds                                         |
+# |----------------------|----------|-------------------|-----------------------------------------------|
+# | roc-boink-plugin-api | package  | packages/plugin   | the .roc modules (BoinkPlugin), LICENSE       |
+# | roc-boink-plugin     | platform | platforms/plugin  | main.roc (names the api by its release URL), Host.roc, targets/<target>/libhost.a for each target of main.roc, LICENSE, THIRD_PARTY_NOTICES.md (Zig's compiler_rt and its ports only) |
+#
+# A Build.roc on the release names both URLs: `pf: platform "<roc-boink-plugin URL>"` and
+# `plugin: "<roc-boink-plugin-api URL>"`, and each plugin package names the api URL too.
+#
+# As a script (from any directory; needs platforms/plugin/targets/*/libhost.a, `tools/zig/zig
+# build plugin-host`):
+#   scripts/release-plugin.sh [version] [base_url] [out_dir]   (an empty argument: the default)
+# with the defaults of scripts/release.sh (0.0.1, the GitHub release URL, dist/<version>). The
+# two bundles go into out_dir, and their rows into its urls.txt and manifest.json (made when
+# they are not there; old rows of the two names are replaced). A SHA256SUMS there is made again.
+#
+# As a function: source scripts/release-lib.sh and this file, then `release_plugin VERSION BASE`.
+# It uses the caller's `stage`, `new` (the release directory), `home`, `die` and the local
+# server of `new` (serve_dir), as scripts/release.sh has them, and adds the rows to `new`.
+
+# release_plugin VERSION BASE: stage and bundle roc-boink-plugin-api, then roc-boink-plugin,
+# whose main.roc names the api's release URL (BASE/<file>). Adds both rows to $new.
+release_plugin() {
+  local version=$1 base=${2%/} api pf t targets
+  mkdir -p "$stage/roc-boink-plugin-api"
+  cp packages/plugin/*.roc "$stage/roc-boink-plugin-api/"
+  notices "$stage/roc-boink-plugin-api" --only
+  api=$(bundle roc-boink-plugin-api)
+  # roc bundle of the platform resolves the api URL: put the api into the Roc cache of home.
+  fetch "$home" "$stage" "$api" package || die "cannot fetch $api from the local server"
+
+  mkdir -p "$stage/roc-boink-plugin"
+  cp platforms/plugin/*.roc "$stage/roc-boink-plugin/"
+  targets=$(sed -n '/^\ttargets: {/,/^\t}/s/^\t\t\([a-z0-9]*\): {$/\1/p' platforms/plugin/main.roc)
+  [ -n "$targets" ] || die "platforms/plugin/main.roc names no target"
+  for t in $targets; do
+    [ -f "platforms/plugin/targets/$t/libhost.a" ] || die "platforms/plugin/targets/$t/libhost.a is missing: run tools/zig/zig build plugin-host"
+    mkdir -p "$stage/roc-boink-plugin/targets/$t"
+    cp "platforms/plugin/targets/$t/libhost.a" "$stage/roc-boink-plugin/targets/$t/"
+  done
+  # The host has no C library; it holds Zig's compiler_rt (build.zig, plugin-host).
+  notices "$stage/roc-boink-plugin" --only "Zig standard library and compiler_rt" "musl" "LLVM compiler-rt"
+  replace "$stage/roc-boink-plugin/main.roc" 'plugin: "../../packages/plugin/main.roc"' "plugin: \"$base/$api\""
+  pf=$(bundle roc-boink-plugin)
+  plugin_rows "$new" "$version" "$base" roc-boink-plugin-api "$api" roc-boink-plugin "$pf"
+}
+
+# plugin_rows DIR VERSION BASE NAME FILE...: the rows of the bundles FILE (in DIR) in
+# DIR/urls.txt and DIR/manifest.json, in the form of scripts/release.sh (the kind from the
+# staged main.roc). Rows of the same names are replaced.
+plugin_rows() {
+  local dir=$1 version=$2 base=$3 commit nightly
+  shift 3
+  commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
+  if [ "$commit" != unknown ] && [ -n "$(git status --porcelain)" ]; then commit+=-dirty; fi
+  nightly=$("$roc" version) || die "$roc version failed"
+  [[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"
+  nightly=${BASH_REMATCH[0]}
+  python3 -I - "$dir" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$stage" "$@" <<'PY' || die "the rows of the plugin bundles were not written"
+import hashlib, json, os, re, sys
+dir, version, commit, run, roc, base, stage, *pairs = sys.argv[1:]
+new = dict(zip(pairs[0::2], pairs[1::2]))
+urls = os.path.join(dir, "urls.txt")
+lines = [l for l in open(urls) if l.split()[0] not in new] if os.path.exists(urls) else []
+path = os.path.join(dir, "manifest.json")
+man = json.load(open(path)) if os.path.exists(path) else {"version": version, "commit": commit, "run": run, "roc": roc, "base_url": base, "files": []}
+man["files"] = [f for f in man["files"] if f["name"] not in new]
+for name, file in new.items():
+    url = f"{base}/{file}"
+    lines.append(f"{name} {url}\n")
+    head = re.sub(r"(?m)^\s*#.*\n", "", open(os.path.join(stage, name, "main.roc")).read()).split(None, 1)[0]
+    if head not in ("platform", "package"):
+        sys.exit(f"{name}: main.roc starts with {head!r}, not platform or package")
+    data = open(os.path.join(dir, file), "rb").read()
+    man["files"].append({"name": name, "kind": head, "hash": file[len(name) + 1:-len(".tar.zst")], "file": file, "url": url, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
+open(urls, "w").write("".join(lines))
+with open(path, "w") as f:
+    json.dump(man, f, indent=2)
+    f.write("\n")
+PY
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  . "$(dirname "$0")/roc-env.sh"
+  set -euo pipefail
+  shopt -s inherit_errexit
+  cd "$(dirname "$0")/.."
+  root=$(pwd)
+  version=${1:-0.0.1}
+  base=${2:-https://github.com/Karakatiza666/roc-boink/releases/download/$version}
+  base=${base%/}
+  out=${3:-dist/$version}
+  roc=${ROC:-tools/roc/roc}
+  roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
+  export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
+  mkdir -p "$TMPDIR" .tmp/release
+  . scripts/release-lib.sh
+  die() { echo "release-plugin.sh: $*" >&2; exit 1; }
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version $version is not MAJOR.MINOR.PATCH"
+  stage=$(mktemp -d "$root/.tmp/release/plugin-$version.XXXXXX")
+  serve_pid=
+  trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2>/dev/null || true; rm -rf "$stage"' EXIT
+  trap 'exit 143' TERM
+  new="$stage/out"
+  home="$stage/home"
+  mkdir -p "$new" "$out"
+  new_home "$home"
+  serve_dir "$new" "$stage"
+  # The rows go to the bundles' directory first, then the bundles and the rows into out.
+  for f in urls.txt manifest.json; do [ ! -f "$out/$f" ] || cp "$out/$f" "$new/"; done
+  release_plugin "$version" "$base"
+  for f in "$new"/*; do cp "$f" "$out/"; done
+  [ ! -f "$out/SHA256SUMS" ] || (cd "$out" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum >SHA256SUMS)
+  echo "The plugin bundles of $version in $out:" >&2
+  grep '^roc-boink-plugin' "$out/urls.txt"
+fi

@@ -131,9 +131,10 @@
 #                      the test of the release notes (tests/release/release_notes_test.py:
 #                      scripts/release-notes.py on a committed fixture, the 125,000-character
 #                      cap of a GitHub release body, a mutant without the cap check), and
-#                      the test of check_platform (tests/release/platform_check_test.sh: a
-#                      plugin platform bundle and the plugin API package from a local server,
-#                      fetched by the kind of manifest.json, then roc build of an app)
+#                      the test of check_platform (tests/release/platform_check_test.sh: the
+#                      plugin platform and API bundles of scripts/release-plugin.sh from a
+#                      local server, fetched by the kind of manifest.json, then roc build and
+#                      boink check of a plugin_tpl copy on their URLs)
 #   release-apps       zig build release-apps   (scripts/release-apps.sh: a hand-written SPA, a
 #                      template SPA and an SSR app on the release bundles alone, outside the
 #                      tree, in headless Chromium; the SSR app is skipped with a warning when
@@ -889,7 +890,7 @@ else
 	skip browser-env "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
-capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host" "bash tests/release/platform_check_test.sh"
+capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/platform_check_test.sh"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	capped release-apps "${Z[@]}" release-apps
 else

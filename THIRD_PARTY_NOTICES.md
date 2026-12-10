@@ -9,6 +9,8 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | A Boink web platform bundle (`roc-boink-web*`: `host.wasm`, `runtime.js`, Roc modules), or a web app built with it | Joy, roc-cloudflare-workers, Roc glue, Zig (with musl and LLVM compiler-rt) |
 | The `boink` command | Zig (with musl and LLVM compiler-rt); its archive has their texts in `licenses/boink/` |
 | The packages `roc-boink-core` and `roc-boink-html` | Joy |
+| The plugin platform `roc-boink-plugin` (`libhost.a`), or a plugin runner built with it | Zig (with musl and LLVM compiler-rt); the bundle has only these notices |
+| The package `roc-boink-plugin-api` | none of its own |
 | The package `roc-boink-html-widgets` | none of its own (an app with it uses the two packages above) |
 | The package `roc-boink-appkit` (the macOS controls) | none of its own (an app with it uses `roc-boink-core`) |
 | The tree-sitter grammar for `.boink` | tree-sitter (generated parser and its headers) |
@@ -48,7 +50,7 @@ https://github.com/roc-lang/roc, Copyright © 2019 Richard Feldman and subsequen
 
 ## Zig standard library and compiler_rt (MIT)
 
-https://ziglang.org. `host.wasm` and the `boink` command contain code of the Zig standard library and of compiler_rt. The macOS `libhost.a` contains code of the standard library only.
+https://ziglang.org. `host.wasm`, the `boink` command and the plugin platform's `libhost.a` contain code of the Zig standard library and of compiler_rt. The macOS `libhost.a` contains code of the standard library only.
 
 ```
 The MIT License (Expat)

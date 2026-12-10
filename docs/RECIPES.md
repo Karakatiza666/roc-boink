@@ -676,7 +676,7 @@ ENTRYPOINT ["/server"]
 
 ## Plugins
 
-A plugin turns a file of another format into a template, or makes a module that has no file. This recipe writes a Roc plugin, then an Exe plugin, and adds them to an app. Rules: [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.9a.
+A plugin turns a file of another format into a template, or makes a module that has no file. This recipe writes a Roc plugin, then an Exe plugin, and adds them to an app. Rules: [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.9a. `Build.roc` and each plugin package can name the plugin platform and the `BoinkPlugin` package by their release URLs (`roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt`) in place of the paths below.
 
 ### A Roc plugin
 
