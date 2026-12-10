@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # scripts/release-vscode.sh (after npm ci in editors/vscode): the VSIX, its row and its check
-# pass, then four mutants, each on a copy of the release directory, must fail the check:
+# pass, then five mutants, each on a copy of the release directory, must fail the check:
 #   1. the VSIX's extension/package.json with another version;
 #   2. the VSIX without extension/dist/extension.js;
 #   3. the VSIX with a file of src/ (extension/src/extension.ts);
-#   4. manifest.json with another sha256 in the boink-vscode row.
+#   4. manifest.json with another sha256 in the boink-vscode row;
+#   5. the VSIX without THIRD_PARTY_NOTICES.md (the notices of the bundled npm packages).
 # Each run has a time limit. Run from the repo root in a capped job: bash tests/release/vscode_test.sh
 set -euo pipefail
 shopt -s inherit_errexit
@@ -44,6 +45,8 @@ with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as z:
     for i, data in items:
         if what == "no-dist" and i.filename == "extension/dist/extension.js":
             continue
+        if what == "no-notices" and i.filename == "extension/THIRD_PARTY_NOTICES.md":
+            continue
         if what == "version" and i.filename == "extension/package.json":
             pkg = json.loads(data)
             pkg["version"] = "9.9.9"
@@ -65,5 +68,6 @@ mutate 1 version "has the version 9.9.9"
 mutate 2 no-dist "no extension/dist/extension.js"
 mutate 3 src "holds extension/src/extension.ts"
 mutate 4 sha "is not the manifest's"
+mutate 5 no-notices "no extension/THIRD_PARTY_NOTICES.md"
 if [ -n "${VSCODE_TEST_LOGS:-}" ]; then cp "$stage"/*.log "$VSCODE_TEST_LOGS/"; fi
 echo "[vscode-test] passed"

@@ -8,7 +8,8 @@
 # The VSIX is made from a copy of editors/vscode (no node_modules, dist, .tmp or *.vsix; the
 # extension's node_modules linked in, so `npm ci` in editors/vscode comes first): the copy's
 # package.json gets the version VERSION, so the extension and the release cannot drift, and the
-# repository's LICENSE. `vsce package --no-dependencies` builds it (its prepublish bundles
+# repository's LICENSE and THIRD_PARTY_NOTICES.md with only the sections of the npm packages
+# that dist/extension.js bundles (notices --only, scripts/release-lib.sh). `vsce package --no-dependencies` builds it (its prepublish bundles
 # dist/extension.js with esbuild). The zip is then made deterministic (vsce's entry order
 # varies): [Content_Types].xml, extension.vsixmanifest, then the rest by name, each with the time 1980-01-01 00:00, mode 0644, deflate; it is made twice and
 # compared with cmp. With the default boink.version (empty), the extension runs the boink of
@@ -25,7 +26,8 @@
 #   scripts/release-vscode.sh check OUT_DIR
 #       the row's sha256, bytes and url; the VSIX's file list: extension/package.json with the
 #       version of the manifest, dist/extension.js, both syntaxes, language-configuration.json
-#       and the licence (vsce stores LICENSE as extension/LICENSE.txt); nothing from src/, test/
+#       the licence (vsce stores LICENSE as extension/LICENSE.txt) and THIRD_PARTY_NOTICES.md with
+#       the sections of the bundled npm packages; nothing from src/, test/
 #       or node_modules/.
 #
 # As a function: source this file, then `release_vscode VERSION OUT [BASE]` and
@@ -49,6 +51,8 @@ vscode_vsix() {
     -exec cp -r {} "$st/" \;)
   ln -s "$VSCODE_EXT/node_modules" "$st/node_modules"
   cp "$VSCODE_ROOT/LICENSE" "$st/LICENSE"
+  # The notices of the npm packages that esbuild bundles into dist/extension.js.
+  (cd "$VSCODE_ROOT" && notices "$st" --only "vscode-languageclient" "minimatch, semver") || die "the notices of the VSIX"
   node -e '
 const fs = require("fs"), p = process.argv[1] + "/package.json", d = JSON.parse(fs.readFileSync(p, "utf8"));
 d.version = process.argv[2];
@@ -128,7 +132,7 @@ with zipfile.ZipFile(os.path.join(out, r["file"])) as z:
     names = set(z.namelist())
     for n in ["extension.vsixmanifest", "extension/package.json", "extension/dist/extension.js",
               "extension/syntaxes/boink.tmLanguage.json", "extension/syntaxes/roc.tmLanguage.json",
-              "extension/language-configuration.json", "extension/LICENSE.txt"]:
+              "extension/language-configuration.json", "extension/LICENSE.txt", "extension/THIRD_PARTY_NOTICES.md"]:
         if n not in names:
             fails.append(f"no {n}")
     for n in sorted(names):
@@ -136,6 +140,11 @@ with zipfile.ZipFile(os.path.join(out, r["file"])) as z:
             fails.append(f"holds {n}")
     if "extension/package.json" in names:
         pkg = json.loads(z.read("extension/package.json"))
+        if "extension/THIRD_PARTY_NOTICES.md" in names:
+            tpn = z.read("extension/THIRD_PARTY_NOTICES.md").decode()
+            for h in ["## vscode-languageclient", "## minimatch, semver"]:
+                if h not in tpn:
+                    fails.append(f"THIRD_PARTY_NOTICES.md has no section {h[3:]}")
         if pkg.get("version") != version:
             fails.append(f"extension/package.json has the version {pkg.get('version')}, not {version}")
         scopes = {g.get("scopeName") for g in pkg.get("contributes", {}).get("grammars", [])}
@@ -155,6 +164,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   cd "$VSCODE_ROOT"
   export TMPDIR=${TMPDIR:-$VSCODE_ROOT/.tmp/tmp}
   mkdir -p "$TMPDIR"
+  . scripts/release-lib.sh
   die() { echo "release-vscode.sh: $*" >&2; exit 1; }
   case ${1:-} in
   check) [ $# -eq 2 ] || die "check OUT_DIR"; vscode_check "$(cd "$2" && pwd)" || die "the check of the VSIX failed" ;;

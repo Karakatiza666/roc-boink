@@ -81,7 +81,7 @@
 #                      npm run check (tsc), npm test (unit tests and the managed boink against a
 #                      local server), scripts/test-grammar.sh (the TextMate grammars over the
 #                      tests and examples/), npm run package (a VSIX), then
-#                      tests/release/vscode_test.sh (scripts/release-vscode.sh and its four
+#                      tests/release/vscode_test.sh (scripts/release-vscode.sh and its five
 #                      mutants); one job each; skipped without node and npm
 #   e2e-web-1 .. -7    zig build e2e-web-1 .. e2e-web-7 (the seven parts of the Boink browser
 #                      suite, tests/e2e/parts.txt, about equal time: two parts of 34 tests hit
