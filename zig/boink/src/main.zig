@@ -18,6 +18,7 @@
 //!   boink dev [dev options] [build options] app.roc   build and reload on the web or Blitz host (dev.zig, 12.1)
 
 const std = @import("std");
+const build_info = @import("build_info");
 const Io = std.Io;
 const gen = @import("gen.zig");
 const diagm = @import("diag.zig");
@@ -39,6 +40,7 @@ pub const parse = @import("parse.zig");
 
 const usage =
     \\usage: boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
+    \\       boink --version
     \\       boink gen [--check] [--target=<target>] <dir or .boink>...
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink emit --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] [--parts] <file a plugin claims, or a virtual module>
@@ -116,6 +118,10 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         return 2;
     }
     const cmd = args[1];
+    if (std.mem.eql(u8, cmd, "--version") or std.mem.eql(u8, cmd, "-V")) {
+        try Io.File.stdout().writeStreamingAll(ctx.io, "boink " ++ build_info.version ++ "\n");
+        return 0;
+    }
     if (std.mem.eql(u8, cmd, "emit") or std.mem.eql(u8, cmd, "explain") or std.mem.eql(u8, cmd, "gen")) {
         // `--target=<name>` anywhere after the command; the other words as before.
         var rest: std.ArrayList([:0]const u8) = .empty;

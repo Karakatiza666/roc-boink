@@ -50,4 +50,20 @@ pub fn addModules(b: *std.Build, m: *std.Build.Module, root: []const u8) void {
         .{ "urls", "hostlib/urls.zig" },
     };
     for (modules) |e| m.addAnonymousImport(e[0], .{ .root_source_file = b.path(b.fmt("{s}{s}", .{ root, e[1] })) });
+    // `boink --version` (TL1): the `.version` of the repository's build.zig.zon, the one
+    // version text of a release.
+    const opts = b.addOptions();
+    opts.addOption([]const u8, "version", zonVersion(b, root));
+    m.addOptions("build_info", opts);
+}
+
+/// The `.version = "X.Y.Z"` text of `<root>build.zig.zon`.
+fn zonVersion(b: *std.Build, root: []const u8) []const u8 {
+    const path = b.root.joinString(b.allocator, b.fmt("{s}build.zig.zon", .{root})) catch @panic("OOM");
+    const text = std.Io.Dir.cwd().readFileAlloc(b.graph.io, path, b.allocator, .limited(1 << 20)) catch |e|
+        std.debug.panic("cannot read {s}: {t}", .{ path, e });
+    const key = ".version = \"";
+    const at = std.mem.indexOf(u8, text, key) orelse std.debug.panic("{s} has no .version", .{path});
+    const rest = text[at + key.len ..];
+    return rest[0 .. std.mem.indexOfScalar(u8, rest, '"') orelse std.debug.panic("{s}: .version has no end", .{path})];
 }
