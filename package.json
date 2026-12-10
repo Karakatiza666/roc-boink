@@ -1,0 +1,34 @@
+{
+  "name": "boink",
+  "displayName": "Boink",
+  "description": "Boink .boink templates: highlighting (HTML, Roc holes and scripts, blocks, directives), and the boink language server (diagnostics, completion, hover, go to definition), with a managed boink CLI.",
+  "version": "0.1.0",
+  "publisher": "karakatiza666",
+  "license": "UPL-1.0",
+  "repository": { "type": "git", "url": "https://github.com/Karakatiza666/boink-vscode" },
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Programming Languages"],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      {
+        "id": "boink",
+        "aliases": ["Boink", "boink"],
+        "extensions": [".boink"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "boink",
+        "scopeName": "text.html.boink",
+        "path": "./syntaxes/boink.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.css": "css"
+        }
+      }
+    ]
+  },
+  "scripts": {}
+}
