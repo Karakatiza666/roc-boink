@@ -8,8 +8,7 @@
 #               the app bundle (the platform from tests/release/talon_fake_api.py on 127.0.0.1);
 #               the result prints `boink <version>` for --version and runs `boink check` of a
 #               copy of examples/todomvc_tpl, byte-identical to the archived boink; then Talon's
-#               own tln of that runner installs boink through the fake API (on x64win only
-#               with the input talon_windows=true: Talon v0.0.4 passes \\?\ cache paths to roc).
+#               own tln of that runner (Talon 0.0.5 or later) installs boink through the fake API.
 #               Both also run tests/release/boink_new_smoke.sh: `boink new` of the archived boink
 #               through the runner's curl (curl.exe on Windows) against a local server (BN1).
 # A separate workflow, not jobs of blitz-targets.yml: it does not need the web and Blitz
@@ -23,14 +22,9 @@ on:
         required: false
         default: '0.0.2'
       talon:
-        description: 'The Talon release (roc-talon/talon) whose tln installs boink'
+        description: 'The Talon release (roc-talon/talon) whose tln installs boink; its sha256 must be in scripts/talon-pins.txt'
         required: false
-        default: 'v0.0.4'
-      talon_windows:
-        description: 'Run tln tool install on x64win too (Talon v0.0.4 passes \\?\ cache paths to roc, which then misses targets/)'
-        type: boolean
-        required: false
-        default: false
+        default: 'v0.0.5'
 permissions:
   contents: read
 concurrency:
@@ -110,10 +104,8 @@ jobs:
           base=https://github.com/roc-talon/talon/releases/download/$TALON
           curl -sSfL -o .tmp/talon/tln "$base/tln-arm64musl"
           curl -sSfL -o .tmp/talon/sha256sums.txt "$base/sha256sums.txt"
-          want=$(grep ' tln-arm64musl$' .tmp/talon/sha256sums.txt | cut -d' ' -f1)
-          got=$(sha256sum .tmp/talon/tln | cut -d' ' -f1)
-          echo "tln-arm64musl want $want got $got"
-          [ -n "$want" ] && [ "$got" = "$want" ]
+          . scripts/talon-lib.sh
+          talon_verify .tmp/talon/tln tln-arm64musl "$TALON" .tmp/talon/sha256sums.txt
           chmod +x .tmp/talon/tln
           .tmp/talon/tln --version
       - uses: actions/download-artifact@v8
@@ -176,7 +168,7 @@ jobs:
           chmod +x "$HOME/shim/python3"
           echo "$HOME/shim" >> "$GITHUB_PATH"
           zstd --version
-      # Talon's own release asset, its sha256 checked against the release's sha256sums.txt.
+      # Talon's own release asset, its sha256 checked against the release's sha256sums.txt and the pin of scripts/talon-pins.txt.
       - name: tln-x64win.exe
         env:
           TALON: ${{ inputs.talon }}
@@ -186,10 +178,8 @@ jobs:
           base=https://github.com/roc-talon/talon/releases/download/$TALON
           curl -sSfL -o .tmp/talon/tln.exe "$base/tln-x64win.exe"
           curl -sSfL -o .tmp/talon/sha256sums.txt "$base/sha256sums.txt"
-          want=$(grep ' tln-x64win.exe$' .tmp/talon/sha256sums.txt | cut -d' ' -f1)
-          got=$(sha256sum .tmp/talon/tln.exe | cut -d' ' -f1)
-          echo "tln-x64win.exe want $want got $got"
-          [ -n "$want" ] && [ "$got" = "$want" ]
+          . scripts/talon-lib.sh
+          talon_verify .tmp/talon/tln.exe tln-x64win.exe "$TALON" .tmp/talon/sha256sums.txt
           .tmp/talon/tln.exe --version
       - uses: actions/download-artifact@v8
         with:
@@ -201,8 +191,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p .tmp/ci-logs
-          # skip: tln tool install on Windows needs a Talon release after v0.0.4 (v0.0.4 passes \\?\ cache paths, and roc then misses targets/; reported 2026-12-10). Set the input talon_windows=true to test a newer Talon.
-          TALON_WINDOWS=${{ inputs.talon_windows }} ROC=$PWD/tools/roc/roc.exe scripts/boink-tool-smoke.sh dist/tool "$VERSION" \
+          ROC=$PWD/tools/roc/roc.exe scripts/boink-tool-smoke.sh dist/tool "$VERSION" \
             "$PWD/dist/archived-boink.exe" .tmp/smoke "$PWD/.tmp/talon/tln.exe" 2>&1 | tee .tmp/ci-logs/smoke.log
       # curl.exe of Windows (boink runs curl.exe, never curl) against a local server.
       - name: boink new through curl.exe against a local server (BN1)

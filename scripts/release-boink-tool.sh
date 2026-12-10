@@ -25,6 +25,8 @@
 # `release_boink_tool VERSION BASE [TARGETS]` and `boink_tool_check OUT VERSION WORK`.
 # It uses the caller's `stage`, `new`, `home`, `die` and the local server of `new` (serve_dir).
 
+. "$(dirname "${BASH_SOURCE[0]}")/talon-lib.sh"
+
 # The THIRD_PARTY_NOTICES.md sections and the licenses/boink/ texts of the platform bundle.
 BOINK_TOOL_NOTICES='"Zig standard library and compiler_rt" musl "LLVM compiler-rt" mingw-w64'
 BOINK_TOOL_LICENSES="README.md zig-LICENSE musl-COPYRIGHT llvm-LICENSE.TXT mingw-w64-COPYING"
@@ -132,10 +134,14 @@ boink-tool_steps() { echo "tools/zig/zig build boink-tool-host"; }
 # platform bundle (roc deps from the server's download route) go into the scratch caches, as Talon's tests do (Talon
 # TESTING.md TQ2): Talon reads the release through the fake API, but the asset URLs are
 # github.com URLs, which it does not reach before the release is published. TLN names tln
-# (default: tln on PATH).
+# (default: tln on PATH). The check fails first when `$TLN --version` is older than 0.0.5
+# (older Talon gives roc \\?\ cache paths on Windows).
 boink_tool_check() {
-  local out=$1 version=$2 work=$3 pf app pfs apps t targets nightly api port tln rc=0 got
+  local out=$1 version=$2 work=$3 pf app pfs apps t targets nightly api port tln rc=0 got nt
   tln=${TLN:-$(command -v tln)} || die "no tln: install Talon, or set TLN"
+  got=$("$tln" --version 2>&1 | head -1) || true
+  nt='\\?\'
+  talon_version_ok "$got" 0.0.5 || die "check: tln (${got:-no version}) is older than 0.0.5 (it gives roc $nt cache paths on Windows); set TLN to a tln 0.0.5 or later"
   pfs=$(cd "$out" && ls roc-boink-tool-*.tar.zst 2>/dev/null)
   apps=$(cd "$out" && ls boink-*.tar.zst 2>/dev/null)
   [ "$(printf '%s' "$pfs" | grep -c .)" = 1 ] || die "check: $out has $(printf '%s' "$pfs" | grep -c .) roc-boink-tool bundles, not 1"

@@ -8,7 +8,7 @@
 # DIST holds the bundles of scripts/release-boink-tool.sh (roc-boink-tool-<hash>.tar.zst and
 # boink-<hash>.tar.zst) for VERSION. ARCHIVED_BOINK is the boink of scripts/release-tools.sh for
 # the same machine, or - for no comparison. WORK is a new scratch directory. ROC names the compiler (default
-# tools/roc/roc, or roc.exe). TLN, when given, is a Talon 0.0.4 binary.
+# tools/roc/roc, or roc.exe). TLN, when given, is a Talon 0.0.5 or later binary.
 #
 # | Step | What                                                                          |
 # |------|-------------------------------------------------------------------------------|
@@ -18,7 +18,7 @@
 # | 4    | `boink check` of a copy of examples/todomvc_tpl exits 0; with ARCHIVED_BOINK, |
 # |      | its `check`, `gen` and `emit` too, and the generated files are byte-identical |
 # | 5    | with TLN: `tln tool install <repo>/boink@VERSION --yes`, then the installed    |
-# |      | boink's `--version` is the same text. On Windows only with TALON_WINDOWS=true  |
+# |      | boink's `--version` is the same text                                           |
 #
 # Every wait has a deadline. The fake API binds 127.0.0.1 only and stops at the end.
 set -uo pipefail
@@ -85,11 +85,6 @@ if [ "$archived" != - ]; then
   cmp "$work/cmp/tool.emit" "$work/cmp/archived.emit" && echo "emit IDENTICAL ($(wc -c <"$work/cmp/tool.emit") B)" || bad "emit differs"
 fi
 
-# skip: tln tool install on Windows needs a Talon release after v0.0.4 (v0.0.4 passes \\?\ cache paths, and roc then misses targets/; reported 2026-12-10). Set the input talon_windows=true to test a newer Talon.
-if [ -n "$tln" ] && [ -n "$win" ] && [ "${TALON_WINDOWS:-false}" != true ]; then
-  echo '== 5. skip: tln tool install on Windows needs a Talon release after v0.0.4 (v0.0.4 passes \\?\ cache paths, and roc then misses targets/; reported 2026-12-10). Set the input talon_windows=true to test a newer Talon.'
-  tln=
-fi
 if [ -n "$tln" ]; then
   echo "== 5. tln tool install $repo/boink@$version"
   t=$work/talon; mkdir -p "$t/home" "$t/cache" "$t/appdata" "$t/tmp"

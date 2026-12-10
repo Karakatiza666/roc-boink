@@ -214,6 +214,8 @@ Users install boink with `tln tool install Karakatiza666/roc-boink/boink@VERSION
 3. The app `main.roc` starts with `app`, has a `roc:` pin and names the platform bundle.
 4. `tln tool install` through the fake GitHub API (`tests/release/talon_fake_api.py`, 127.0.0.1 only) installs boink. Then `boink --version` must print `boink VERSION`.
 
+The check needs Talon 0.0.5 or later and fails first when `tln --version` is older (older Talon gives roc `\\?\` cache paths on Windows). The tln downloads of CI and of `scripts/boink-tool-mac.sh` are checked against the release's `sha256sums.txt` and against the pin in `scripts/talon-pins.txt` (`scripts/talon-lib.sh`, `talon_verify`; `tests/release/talon_lib_test.sh` tests it). To use another Talon release, add its five pins (`VERSION ASSET SHA256`) to that file; a missing pin or a placeholder fails the download step.
+
 The `.version` in `build.zig.zon` must be VERSION, because `boink --version` prints it. The ci step `release-boink-tool` runs the check and its mutants: wrong prefix, two app bundles, no `roc:` pin, a missing target and a missing license text.
 
 ### macOS
@@ -303,7 +305,7 @@ python3 -I scripts/release-notes.py VERSION
 
 The whole section of `CHANGELOG.md` is not the body of the release: GitHub refuses a release body over 125,000 characters, and a section of a first release is longer. The script fails with a message when the notes are over the cap. To check a notes file that you wrote by hand, run `python3 -I scripts/release-notes.py --check FILE`. The test is `tests/release/release_notes_test.py` (ci step `release`).
 
-Before the draft, check the Talon install on a machine with `tln` (Linux x64, Linux arm64 or macOS on Apple silicon):
+Before the draft, check the Talon install on a machine with `tln` (Linux x64, Linux arm64 or macOS on Apple silicon; Talon 0.0.5 or later):
 
 ```
 scripts/release-boink-tool.sh check dist/VERSION VERSION
@@ -382,14 +384,14 @@ For the VS Code extension, on a machine with VS Code and no `boink` on `PATH` (o
 4. The status bar shows the server as running. A syntax error in a hole gives a diagnostic as you type, and highlighting works.
 5. On Apple silicon the managed binary runs, which means its signature is intact.
 
-For Talon, publish first: Talon uses no draft and no prerelease. Then, on a clean machine with Talon (Linux x64, Linux arm64 or macOS on Apple silicon):
+For Talon, publish first: Talon uses no draft and no prerelease. Then, on a clean machine with Talon 0.0.5 or later (Linux x64, Linux arm64, macOS on Apple silicon or Windows x64):
 
 ```
 tln tool install Karakatiza666/roc-boink/boink@VERSION --yes
 boink --version
 ```
 
-The output must be `boink VERSION`. Do this check on those systems only. On Windows, `tln tool install` needs a Talon release later than 0.0.4 (Talon 0.0.4 gives roc `\\?\` cache paths, and roc then does not find the files of the platform). Until then, Windows users take the `boink-VERSION-x86_64-windows.tar.gz` archive.
+The output must be `boink VERSION`. Do this check on each of those systems.
 
 For macOS, the job `release-bundle` already built an app from the platform bundle with no SDK (`scripts/release-macos.sh check`, section 3). With the release live, the same app header with the real URLs (`core`, `macos` and `pf: platform` from `manifest-macos.json`) builds on any Apple silicon Mac with macOS 15 or later and no Xcode or Command Line Tools.
 

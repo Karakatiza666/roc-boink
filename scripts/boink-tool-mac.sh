@@ -20,8 +20,8 @@
 # |     | the archived boink (zig/boink/build.zig, aarch64-macos.$TOOLS_MIN_MACOS of scripts/release-tools.sh)  |
 # | 8   | x64mac: roc build --target=x64mac links; with Rosetta (arch -x86_64) rows 6 and 7 run too, |
 # |     | without it the summary says "link only"                                                 |
-# | 9   | Talon: tln-arm64mac of roc-talon/talon $TALON (default v0.0.4), its sha256 checked against the  |
-# |     | release's sha256sums.txt (a mismatch fails); every boink tool host, the bundles            |
+# | 9   | Talon: tln-arm64mac of roc-talon/talon $TALON (default v0.0.5), its sha256 checked against the  |
+# |     | release's sha256sums.txt AND scripts/talon-pins.txt (a mismatch or a missing pin fails); every boink tool host, the bundles            |
 # |     | (scripts/release-boink-tool.sh), then their check (release-boink-tool.sh check: the fake   |
 # |     | GitHub API on 127.0.0.1, `tln tool install Karakatiza666/roc-boink/boink@VERSION --yes` in |
 # |     | a scratch HOME, the installed boink --version)                                             |
@@ -34,6 +34,7 @@ ROOT=$(pwd)
 W=$ROOT/.tmp/boink-tool-mac
 ROC=$ROOT/tools/roc/roc
 ZIG=$ROOT/tools/zig/zig
+. "$ROOT/scripts/talon-lib.sh"
 # macOS has no timeout(1): perl's alarm (exit 142 on expiry).
 LIM=(/usr/bin/perl -e 'alarm shift; exec @ARGV or die "exec: $!"')
 die() { echo "boink-tool-mac: $*" >&2; exit 1; }
@@ -133,25 +134,16 @@ ci() {
 # sha256 FILE: its SHA-256 (sha256sum on Linux, shasum on macOS).
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
-# verify FILE NAME SUMS: FILE's SHA-256 is the one of NAME in SUMS (`<hash>  <name>` lines).
-verify() {
-  local want got
-  want=$(awk -v n="$2" '$2 == n || $2 == "*" n {print $1}' "$3")
-  got=$(sha256 "$1")
-  echo "boink-tool-mac: $2: sha256 want ${want:-none} got $got" >&2
-  [ -n "$want" ] && [ "$got" = "$want" ]
-}
-
 # talon: row 9. The check's waits use timeout(1), which macOS lacks: a perl shim on PATH. The
 # check unpacks with `tar --zstd`: when this tar cannot, a shim through zstd(1).
 talon() {
-  local base=https://github.com/roc-talon/talon/releases/download/${TALON:-v0.0.4}
+  local base=https://github.com/roc-talon/talon/releases/download/${TALON:-v0.0.5}
   mkdir -p "$W/talon" "$W/shim"
   "${LIM[@]}" 120 curl -sSfL -o "$W/talon/tln" "$base/tln-arm64mac" || die "cannot download tln-arm64mac of $base"
   "${LIM[@]}" 60 curl -sSfL -o "$W/talon/sha256sums.txt" "$base/sha256sums.txt" || die "cannot download sha256sums.txt of $base"
-  verify "$W/talon/tln" tln-arm64mac "$W/talon/sha256sums.txt" || die "tln-arm64mac: its sha256 is not the one of sha256sums.txt"
+  talon_verify "$W/talon/tln" tln-arm64mac "${TALON:-v0.0.5}" "$W/talon/sha256sums.txt" || die "tln-arm64mac: its sha256 is not the one of sha256sums.txt and the pin"
   chmod +x "$W/talon/tln"
-  say "row 9: tln-arm64mac of ${TALON:-v0.0.4}: sha256 matches; $("${LIM[@]}" 30 "$W/talon/tln" --version 2>&1 | head -1)"
+  say "row 9: tln-arm64mac of ${TALON:-v0.0.5}: sha256 matches sha256sums.txt and the pin; $("${LIM[@]}" 30 "$W/talon/tln" --version 2>&1 | head -1)"
   printf '%s\n' '#!/bin/sh' 't=${1%s}; shift' 'exec /usr/bin/perl -e '"'"'alarm shift; exec @ARGV or die "exec: $!"'"'"' "$t" "$@"' > "$W/shim/timeout"
   chmod +x "$W/shim/timeout"
   "${LIM[@]}" 600 "$ZIG" build boink-tool-host > "$W/host-all.log" 2>&1 || { cat "$W/host-all.log" >&2; die "zig build boink-tool-host failed"; }
@@ -207,13 +199,23 @@ EOF
       say "mutant $m: fails, as wanted: $(head -1 "$W/$m.err")"
     fi
   done
-  # The sha256 of tln: the right hash passes, a wrong one fails.
+  # The sha256 of tln (talon_verify): the hash of sha256sums.txt and the pin both right passes; a wrong
+  # sums line, a wrong pin, a placeholder pin, no pin and no sums line each fail.
+  local good bad
   printf 'tln\n' > "$W/tln-arm64mac"
-  printf '%s  tln-arm64mac\n' "$(sha256 "$W/tln-arm64mac")" > "$W/sums-right.txt"
-  printf '%s  tln-arm64mac\n' "$(printf x | sha256sum | cut -d' ' -f1)" > "$W/sums-wrong.txt"
-  if verify "$W/tln-arm64mac" tln-arm64mac "$W/sums-right.txt" 2> /dev/null; then say "tln sha256: the right hash passes"; else say "tln sha256: the right hash fails: FAIL"; fails=$((fails + 1)); fi
-  if verify "$W/tln-arm64mac" tln-arm64mac "$W/sums-wrong.txt" 2> /dev/null; then say "mutant tln-sha256: a wrong hash passes: FAIL"; fails=$((fails + 1)); else say "mutant tln-sha256: a wrong hash fails, as wanted"; fi
-  if verify "$W/tln-arm64mac" tln-arm64mac /dev/null 2> /dev/null; then say "mutant tln-no-hash: no line passes: FAIL"; fails=$((fails + 1)); else say "mutant tln-no-hash: no line for tln-arm64mac fails, as wanted"; fi
+  good=$(sha256 "$W/tln-arm64mac"); printf x > "$W/x"; bad=$(sha256 "$W/x")
+  printf '%s  tln-arm64mac\n' "$good" > "$W/sums-right.txt"
+  printf '%s  tln-arm64mac\n' "$bad" > "$W/sums-wrong.txt"
+  printf 'v9 tln-arm64mac %s\n' "$good" > "$W/pins-right.txt"
+  printf 'v9 tln-arm64mac %s\n' "$bad" > "$W/pins-wrong.txt"
+  printf 'v9 tln-arm64mac TODO-v9\n' > "$W/pins-todo.txt"
+  tv() { TALON_PINS=$2 talon_verify "$W/tln-arm64mac" tln-arm64mac v9 "$1" 2> /dev/null; }
+  if tv "$W/sums-right.txt" "$W/pins-right.txt"; then say "tln sha256: the right hash passes"; else say "tln sha256: the right hash fails: FAIL"; fails=$((fails + 1)); fi
+  for m in "$W/sums-wrong.txt $W/pins-right.txt:wrong sums line" "$W/sums-right.txt $W/pins-wrong.txt:wrong pin" \
+    "$W/sums-right.txt $W/pins-todo.txt:placeholder pin" "$W/sums-right.txt /dev/null:no pin" "/dev/null $W/pins-right.txt:no sums line"; do
+    # shellcheck disable=SC2086
+    if tv ${m%%:*}; then say "mutant tln ${m#*:}: passes: FAIL"; fails=$((fails + 1)); else say "mutant tln ${m#*:}: fails, as wanted"; fi
+  done
   rm -f "$W/boink" "$W/changed" "$W/unsigned"
   [ "$fails" = 0 ] || die "self-test: $fails mutants passed"
   say "self-test ok"
