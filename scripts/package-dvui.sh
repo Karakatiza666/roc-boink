@@ -24,6 +24,15 @@
 #       exit check) and counter with `--smoke`, check that the window binary links SDL
 #       statically and carries no debug info, and (with a display) run widgets from /
 #       with its assets folder moved away: its embedded image must be on screen.
+#   scripts/package-dvui.sh platform DIR window|headless CORE
+#       One platform directory from the built hosts (zig-out/dvui-release/): the Roc modules,
+#       main.roc with `core: "CORE"` and the x64glibc target of release path B, and
+#       targets/x64glibc/ with the host and the C runtime files (with the window host also
+#       libSDL3.a, libaccesskit.a and libunwind.a). The SDK and the platform bundle
+#       (scripts/release-dvui.sh) both take theirs from it.
+#   scripts/package-dvui.sh license-files DIR
+#       LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md (the code inside an
+#       executable: the host's parts and the C runtime files) and licenses/ into DIR.
 #   scripts/package-dvui.sh app APP.roc [out_dir]
 #       One app as a tarball: bin/<app> (stripped, the window host; its images and fonts
 #       are compiled in with Roc's file import, so no assets folder ships next to it),
@@ -43,6 +52,8 @@ zig="$root/tools/zig/zig"
 roc="${ROC:-$root/tools/roc/roc}"
 cap() { systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout "${CAP_TIMEOUT:-900}" "$@"; }
 GLIBC=2.31
+# Zig's lib directory (glibc's license texts and start code notice).
+zig_lib="$(dirname "$(readlink -f "$zig")")/lib"
 
 # Copy the C runtime start file and the glibc stub libraries Zig makes for x86_64 glibc
 # $GLIBC into $1 (found in Zig's verbose link line of an empty program).
@@ -154,8 +165,24 @@ licenses() { # out_file
 		section "stb_truetype, stb_image (public domain or MIT, vendored by DVUI)" "$(ls zig-pkg/dvui-*/vendor/stb/stb_truetype.h 2>/dev/null | head -1 | sed 's/x$/x/')"
 		section "AccessKit (MIT or Apache-2.0; accessibility, linked unless built with -Daccesskit=false)" "$(ls zig-pkg/*/AUTHORS 2>/dev/null | xargs -r grep -l 'accesskit-c' 2>/dev/null | head -1 | sed 's#AUTHORS$#LICENSE-MIT#')" "https://github.com/AccessKit/accesskit-c; the Rust crates it links are listed in its Cargo.lock"
 		section "tls-records (the TLS 1.2/1.3 record layer)" "zig/tls-records/LICENSE"
-		section "Zig standard library and compiler_rt (MIT)" "tools/zig/LICENSE"
-		section "Roc builtins (UPL-1.0)" "${ROC_LICENSE:-$root/../roc-up1115/LICENSE}" "the Universal Permissive License 1.0, https://github.com/roc-lang/roc/blob/main/LICENSE; set ROC_LICENSE to a Roc checkout's LICENSE"
+		section "Taffy (MIT; its Zig port, zig/taffy, is the engine of \`layout: css\`)" "zig/taffy/LICENSE"
+		section "Zig standard library and compiler_rt (MIT)" "zig/boink/licenses/zig-LICENSE"
+		echo "## GNU C Library start files (crt1.o, libc_nonshared.a; LGPL-2.1-or-later with the linking exception)"
+		echo
+		echo "Built by Zig from the GNU C Library (glibc $GLIBC); the source is in Zig (https://ziglang.org), \`lib/libc/glibc/\`. The notice of the start code (\`csu/abi-note.S\`) with its exception is below; the full texts are \`licenses/glibc/LICENSES\` and \`licenses/LGPL-2.1.txt\`. The \`*.so.*\` files of the target are stub libraries (symbol tables made by Zig): an executable uses the system's GNU C Library at run time."
+		echo
+		echo '```'
+		sed -n '1,/\*\//p' "$zig_lib/libc/glibc/csu/abi-note.S"
+		echo '```'
+		echo
+		echo "## LLVM libunwind (libunwind.a; Apache-2.0 WITH LLVM-exception)"
+		echo
+		echo "Built by Zig from LLVM's libunwind, for AccessKit (its Rust code needs an unwinder). The text is \`licenses/boink/llvm-LICENSE.TXT\`."
+		echo
+		echo "## Roc builtins (UPL-1.0)"
+		echo
+		echo "The Roc compiler links its builtins into each app: https://github.com/roc-lang/roc, Copyright © 2019 Richard Feldman and subsequent Roc authors. The license is the Universal Permissive License 1.0, the text of \`LICENSE\`."
+		echo
 	} > "$out"
 }
 
@@ -176,6 +203,66 @@ open(p, "w").write(s)
 EOF
 }
 
+# license_files DIR: the license files of a platform (or the SDK) into DIR: LICENSE (Boink, UPL),
+# THIRD_PARTY_NOTICES.md (the repository's: Joy in the shared host library, and the rest),
+# THIRD_PARTY_LICENSES.md (the code inside an executable) and licenses/: Joy's, glibc's,
+# the LGPL 2.1, and Zig's, musl's and LLVM's (licenses/boink/).
+license_files() {
+	local dir=$1 f
+	cp LICENSE THIRD_PARTY_NOTICES.md "$dir/"
+	mkdir -p "$dir/licenses/glibc" "$dir/licenses/boink"
+	cp -r licenses/. "$dir/licenses/"
+	cp "$zig_lib/libc/glibc/LICENSES" "$dir/licenses/glibc/LICENSES"
+	cp platforms/blitz/licenses/LGPL-2.1.txt "$dir/licenses/LGPL-2.1.txt"
+	for f in README.md zig-LICENSE musl-COPYRIGHT llvm-LICENSE.TXT; do cp "zig/boink/licenses/$f" "$dir/licenses/boink/"; done
+	licenses "$dir/THIRD_PARTY_LICENSES.md"
+	fix_stb "$dir/THIRD_PARTY_LICENSES.md"
+}
+
+# platform_dir DIR window|headless CORE: a platform with the prebuilt host of release path B in
+# DIR: the Roc modules, `core: "CORE"`, and targets/x64glibc/ with the host and the C runtime.
+platform_dir() {
+	local dir=$1 flavor=$2 core=$3 f
+	case $flavor in window | headless) ;; *) echo "package-dvui: platform_dir: flavor $flavor (window or headless)" >&2; exit 2 ;; esac
+	for f in "$flavor/libhost.a" window/libSDL3.a; do
+		[ "$flavor" = window ] || [ "$f" != window/libSDL3.a ] || continue
+		[ -f "zig-out/dvui-release/$f" ] || { echo "package-dvui: zig-out/dvui-release/$f missing (zig build dvui-release -Ddvui)" >&2; exit 1; }
+	done
+	mkdir -p "$dir/targets/x64glibc"
+	cp platforms/dvui/*.roc "$dir/"
+	replace "$dir/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core\""
+	crt_files "$dir/targets/x64glibc"
+	# Zig builds them with debug info (and the build machine's paths in it).
+	strip_archive "$dir/targets/x64glibc/libc_nonshared.a"
+	command -v strip > /dev/null && strip --strip-debug "$dir/targets/x64glibc/crt1.o"
+	local libs='"libhost.a", app,'
+	if [ "$flavor" = window ]; then
+		cp zig-out/dvui-release/window/libhost.a zig-out/dvui-release/window/libSDL3.a "$dir/targets/x64glibc/"
+		strip_archive "$dir/targets/x64glibc/libSDL3.a"
+		libs='"libhost.a", app, "libSDL3.a",'
+		# Accessibility: AccessKit's prebuilt library (44 MB, 7.6 MB without its debug
+		# info) and the unwinder it needs.
+		if has_accesskit zig-out/dvui-release/window/libhost.a; then
+			[ -f zig-out/dvui-release/window/libaccesskit.a ] || { echo "package-dvui: the window host uses AccessKit but zig-out/dvui-release/window/libaccesskit.a is missing" >&2; exit 1; }
+			cp zig-out/dvui-release/window/libaccesskit.a "$dir/targets/x64glibc/"
+			chmod u+w "$dir/targets/x64glibc/libaccesskit.a"
+			command -v strip > /dev/null && strip --strip-debug "$dir/targets/x64glibc/libaccesskit.a"
+			unwind_lib "$dir/targets/x64glibc"
+			strip_archive "$dir/targets/x64glibc/libunwind.a"
+			libs='"libhost.a", app, "libSDL3.a", "libaccesskit.a", "libunwind.a",'
+		fi
+	else
+		cp zig-out/dvui-release/headless/libhost.a "$dir/targets/x64glibc/"
+	fi
+	replace "$dir/main.roc" '		x64glibc: {
+			inputs: [app],
+			output: Archive,
+		},' "		# Release path B: a prebuilt host, so \`roc build\` makes the executable.
+		x64glibc: {
+			inputs: [\"crt1.o\", $libs \"libc_nonshared.a\", \"libm.so.6\", \"libpthread.so.0\", \"libdl.so.2\", \"libc.so.6\"],
+		},"
+}
+
 sdk() {
 	local version=${1:-0.0.1} out=${2:-dist/dvui-${1:-0.0.1}}
 	local name="boink-dvui-sdk-$version"
@@ -184,9 +271,6 @@ sdk() {
 		echo "[package-dvui] zig build dvui-release -Ddvui" >&2
 		cap "$zig" build dvui-release -Ddvui >&2
 	fi
-	for f in headless/libhost.a window/libhost.a window/libSDL3.a; do
-		[ -f "zig-out/dvui-release/$f" ] || { echo "package-dvui: zig-out/dvui-release/$f missing (zig build dvui-release -Ddvui)" >&2; exit 1; }
-	done
 	rm -rf "$stage"
 	mkdir -p "$stage/boink" "$stage/boink-dvui" "$stage/examples"
 	cp packages/core/*.roc "$stage/boink/"
@@ -196,42 +280,8 @@ sdk() {
 	mkdir -p "$stage/scripts"
 	cp scripts/tailwind.sh "$stage/scripts/"
 	replace "$stage/boink-dvui/main.roc" 'core: "../core/main.roc"' 'core: "../boink/main.roc"'
-	for flavor in boink-dvui-platform boink-dvui-platform-headless; do
-		local dir="$stage/$flavor"
-		mkdir -p "$dir/targets/x64glibc"
-		cp platforms/dvui/*.roc "$dir/"
-		replace "$dir/main.roc" 'core: "../../packages/core/main.roc"' 'core: "../boink/main.roc"'
-		crt_files "$dir/targets/x64glibc"
-		# Zig builds them with debug info (and the build machine's paths in it).
-		strip_archive "$dir/targets/x64glibc/libc_nonshared.a"
-		command -v strip > /dev/null && strip --strip-debug "$dir/targets/x64glibc/crt1.o"
-		local libs='"libhost.a", app,'
-		if [ "$flavor" = boink-dvui-platform ]; then
-			cp zig-out/dvui-release/window/libhost.a zig-out/dvui-release/window/libSDL3.a "$dir/targets/x64glibc/"
-			strip_archive "$dir/targets/x64glibc/libSDL3.a"
-			libs='"libhost.a", app, "libSDL3.a",'
-			# Accessibility: AccessKit's prebuilt library (44 MB, 7.6 MB without its debug
-			# info) and the unwinder it needs.
-			if has_accesskit zig-out/dvui-release/window/libhost.a; then
-				[ -f zig-out/dvui-release/window/libaccesskit.a ] || { echo "package-dvui: the window host uses AccessKit but zig-out/dvui-release/window/libaccesskit.a is missing" >&2; exit 1; }
-				cp zig-out/dvui-release/window/libaccesskit.a "$dir/targets/x64glibc/"
-				chmod u+w "$dir/targets/x64glibc/libaccesskit.a"
-				command -v strip > /dev/null && strip --strip-debug "$dir/targets/x64glibc/libaccesskit.a"
-				unwind_lib "$dir/targets/x64glibc"
-				strip_archive "$dir/targets/x64glibc/libunwind.a"
-				libs='"libhost.a", app, "libSDL3.a", "libaccesskit.a", "libunwind.a",'
-			fi
-		else
-			cp zig-out/dvui-release/headless/libhost.a "$dir/targets/x64glibc/"
-		fi
-		replace "$dir/main.roc" '		x64glibc: {
-			inputs: [app],
-			output: Archive,
-		},' "		# Release path B: a prebuilt host, so \`roc build\` makes the executable.
-		x64glibc: {
-			inputs: [\"crt1.o\", $libs \"libc_nonshared.a\", \"libm.so.6\", \"libpthread.so.0\", \"libdl.so.2\", \"libc.so.6\"],
-		},"
-	done
+	platform_dir "$stage/boink-dvui-platform" window ../boink/main.roc
+	platform_dir "$stage/boink-dvui-platform-headless" headless ../boink/main.roc
 	# The examples, with headers pointing at the folders of the archive.
 	for f in examples/dvui/*.roc examples/dvui/*.test.txt examples/dvui/*.test.expected; do
 		[ -f "$f" ] && cp "$f" "$stage/examples/"
@@ -251,8 +301,7 @@ sdk() {
 	replace "$stage/examples/tailwind/todos.roc" 'core: "../../../packages/core/main.roc"' 'core: "../../boink/main.roc"'
 	replace "$stage/examples/tailwind/todos.roc" 'dvui: "../../../packages/dvui/main.roc"' 'dvui: "../../boink-dvui/main.roc"'
 	replace "$stage/examples/tailwind/app.css" '@import "../../../packages/dvui/boink.css";' '@import "../../boink-dvui/boink.css";'
-	licenses "$stage/THIRD_PARTY_LICENSES.md"
-	fix_stb "$stage/THIRD_PARTY_LICENSES.md"
+	license_files "$stage"
 	cat > "$stage/README.md" <<EOF
 # Boink desktop $version (x86_64 Linux, glibc 2.31 or newer)
 
@@ -279,7 +328,8 @@ Tailwind CLI (downloaded on first use into tools/, SHA-256 checked), then build:
 
 \`boink-dvui-platform-headless\` is the same platform without the window (no SDL):
 smaller executables for command-line tools and CI. Guide: docs/dvui/README.md of the
-repository. Licenses of the code inside an executable: THIRD_PARTY_LICENSES.md.
+repository. Licenses of the code inside an executable: LICENSE, THIRD_PARTY_LICENSES.md,
+THIRD_PARTY_NOTICES.md and licenses/ (ship them with it).
 EOF
 	mkdir -p "$out"
 	out=$(cd "$out" && pwd)
@@ -485,8 +535,16 @@ case $cmd in
 sdk) sdk "$@" ;;
 smoke) smoke "$@" ;;
 app) app "$@" ;;
+platform)
+	[ $# -eq 3 ] || { echo "usage: package-dvui.sh platform DIR window|headless CORE" >&2; exit 2; }
+	platform_dir "$@"
+	;;
+license-files)
+	[ $# -eq 1 ] && [ -d "$1" ] || { echo "usage: package-dvui.sh license-files DIR (an existing directory)" >&2; exit 2; }
+	license_files "$1"
+	;;
 *)
-	sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac
