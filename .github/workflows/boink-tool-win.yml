@@ -1,0 +1,127 @@
+# boink as a Talon tool on Windows (TL1, x64win). Runs only by hand (workflow_dispatch).
+#   bundles     ubuntu-latest: the boink tool hosts of every target of platforms/boink-tool,
+#               the import libraries of x64win, the bundles (scripts/release-boink-tool.sh) and
+#               the archived x86_64-windows boink (scripts/release-tools.sh build-one).
+#   x64win      windows-latest (Git Bash): scripts/boink-tool-smoke.sh. roc.exe builds the app
+#               bundle (the platform from tests/release/talon_fake_api.py on 127.0.0.1), the
+#               result runs `boink check` of a copy of examples/todomvc_tpl byte-identical to the
+#               archived boink.exe, then tln-x64win.exe (Talon's release) installs boink through
+#               the fake API.
+# A separate workflow, not a job of blitz-targets.yml: it does not need the web and Blitz
+# release that job builds, and it has its own concurrency group.
+name: boink-tool-win
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'The release version of the bundles'
+        required: false
+        default: '0.0.2'
+      talon:
+        description: 'The Talon release (roc-talon/talon) whose tln-x64win.exe installs boink'
+        required: false
+        default: 'v0.0.4'
+permissions:
+  contents: read
+concurrency:
+  group: boink-tool-win-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
+jobs:
+  bundles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: The boink tool hosts (every target of platforms/boink-tool/main.roc)
+        run: set -o pipefail; tools/zig/zig build boink-tool-host 2>&1 | tee host.log
+      - name: The bundles
+        run: |
+          set -euo pipefail
+          scripts/release-boink-tool.sh "$VERSION" "" dist/tool 2>&1 | tee bundles.log
+          ls -l dist/tool
+      - name: The archived x86_64-windows boink
+        run: |
+          set -euo pipefail
+          bash scripts/release-tools.sh build-one x86_64-windows 2>&1 | tee tools.log
+          cp .tmp/release-tools/build/x86_64-windows/bin/boink.exe dist/archived-boink.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: boink-tool
+          path: dist/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-bundles
+          path: '*.log'
+          retention-days: 7
+
+  x64win:
+    needs: [bundles]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      # The pinned nightly (.roc-version), its Windows asset, as blitz-targets.yml x64mingw.
+      - name: Fetch Roc
+        run: |
+          set -euo pipefail
+          nightly=$(sed 's/^nightly-//' .roc-version)
+          curl -sSfL -o roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
+          mkdir -p roc-unzip tools/roc
+          unzip -q roc.zip -d roc-unzip
+          cp "$(find roc-unzip -type f -name roc.exe | head -1)" tools/roc/roc.exe
+          tools/roc/roc.exe version
+      - name: python3 on PATH, zstd
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/shim"
+          printf '#!/bin/sh\nexec python "$@"\n' > "$HOME/shim/python3"
+          chmod +x "$HOME/shim/python3"
+          echo "$HOME/shim" >> "$GITHUB_PATH"
+          zstd --version
+      # Talon's own release asset, its sha256 checked against the release's sha256sums.txt.
+      - name: tln-x64win.exe
+        env:
+          TALON: ${{ inputs.talon }}
+        run: |
+          set -euo pipefail
+          mkdir -p talon
+          base=https://github.com/roc-talon/talon/releases/download/$TALON
+          curl -sSfL -o talon/tln.exe "$base/tln-x64win.exe"
+          curl -sSfL -o talon/sha256sums.txt "$base/sha256sums.txt"
+          want=$(grep ' tln-x64win.exe$' talon/sha256sums.txt | cut -d' ' -f1)
+          got=$(sha256sum talon/tln.exe | cut -d' ' -f1)
+          echo "tln-x64win.exe want $want got $got"
+          [ -n "$want" ] && [ "$got" = "$want" ]
+          talon/tln.exe --version
+      - uses: actions/download-artifact@v8
+        with:
+          name: boink-tool
+          path: dist/
+      - name: Build the app bundle, boink check against the archived boink, tln tool install
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -o pipefail
+          ROC=$PWD/tools/roc/roc.exe scripts/boink-tool-smoke.sh dist/tool "$VERSION" \
+            "$PWD/dist/archived-boink.exe" .tmp/smoke "$PWD/talon/tln.exe" 2>&1 | tee smoke.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-x64win
+          path: |
+            *.log
+            .tmp/smoke/*.log
+            .tmp/smoke/talon/*.log
+            .tmp/smoke/boink.exe
+          retention-days: 7
