@@ -19,7 +19,8 @@
 #
 #   scripts/release-platforms.sh steps [PLATFORM...]
 #       the builds of the platforms' hosts, one command a line, in order (PLATFORM: blitz,
-#       plugin or tools; default all: the plugin host, then boink for each tools target). Each is one capped
+#       plugin, tools or dvui; the default is every one, in that order: the Blitz hosts, the
+#       plugin host, boink for each tools target, the DVUI hosts). Each is one capped
 #       job (scripts/job.sh heavy: a cold cross build peaked at 6.5 GiB); run them one by one.
 #   scripts/release-platforms.sh build [PLATFORM...]
 #       run each line of `steps` as its own job: scripts/job.sh heavy --peak (not inside a job
@@ -64,8 +65,10 @@
 # A platform is a few functions named after it (PLATFORMS below): P_steps (the build
 # commands), P_stage STAGE CORE_URL (fill the stage), P_verify STAGE (its license files),
 # P_app (the app that check_platform builds under header-P.roc), P_check WORK HOME URL
-# CORE_URL HTML_URL (the rest of the check, in the home that check_platform filled). DVUI (R2),
-# the plugin platform and macOS add theirs.
+# CORE_URL HTML_URL (the rest of the check, in the home that check_platform filled). Only blitz
+# is such a platform (PLATFORMS below). The plugin host, boink and the DVUI hosts have build
+# steps only (EXTRAS below), and their release and check functions are in release-plugin.sh,
+# release-tools.sh and release-dvui.sh.
 #
 # Needs what the builds need (scripts/package-blitz.sh: cargo, the repo's tools/zig and
 # tools/roc), python3, binutils (strip, ar) and rustup's llvm-tools (llvm-strip).
