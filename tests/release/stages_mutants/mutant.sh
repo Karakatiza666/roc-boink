@@ -39,7 +39,8 @@ dep='    return .{ .dep = .{ .old = spec, .new = new } };'
 case $name in
 none) ;;
 no-replacement) edit "$out/src/stage.zig" "$dep" '    return .none;' ;;
-dev-on-check) edit "$out/src/main.zig" '        const which: stagem.Stage = if (dev_keep and template) .dev else .check;' '        const which: stagem.Stage = .check;' ;;
+dev-on-check) edit "$out/src/main.zig" '        const which: stagem.Stage = if (dev_keep and template) .dev else .check;' '        _ = template;
+        const which: stagem.Stage = .check;' ;;
 other-hash) edit "$out/src/stage.zig" "$dep" '    return .{ .dep = .{ .old = try std.mem.replaceOwned(u8, a, spec, hash, "4GbpJeYC2vspa3CbDXkcEQM3rGbzxqJVDKkAH2VYKRAn"), .new = new } };' ;;
 *) echo "mutant: no mutant $name"; exit 2 ;;
 esac
