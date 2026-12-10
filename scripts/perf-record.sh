@@ -213,12 +213,14 @@ if [ $UPDATE -eq 1 ]; then
 	{
 		echo "# perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why"
 		echo "# columns: key, bytes, budget (\"-\": recorded, not gated)"
+		# A `# note:` line of the record (a size the user accepted, and why) stays.
+		[ -f "$RECORD" ] && grep '^# note:' "$RECORD"
 		echo "# commit: $commit"
 		echo "# date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 		echo "# machine: $cpu, $(nproc) threads, $ram, kernel $(uname -r), governor $gov, load $load"
 		echo "# browser: - (no browser: sizes only)"
 		echo "# driver: -"
-		echo "# flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with $ROC_LOWER --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib"
+		echo "# flavor: web/size: release (a template app gives \`ops\` in its \`main\`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with $ROC_LOWER --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib"
 		echo "# tools: roc $(tr -d '\n' < .roc-version), zig $("$ZIG" version), node $(node --version), boink $(sed -n 's/^pub const version = "\(.*\)";/\1/p' zig/boink/src/gen.zig)"
 		if [ -n "$HOSTS_LINE" ]; then echo "$HOSTS_LINE"; elif [ -f "$RECORD" ]; then grep '^# hosts:' "$RECORD"; fi
 		while IFS=$'\t' read -r key bytes; do
