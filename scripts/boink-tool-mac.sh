@@ -75,7 +75,7 @@ same() {
 
 ci() {
   [ "$(uname -s)" = Darwin ] || die "ci runs on a Mac (self-test runs on Linux)"
-  rm -rf "$W"; mkdir -p "$W/home" "$W/tmp"
+  rm -rf "$W"; mkdir -p "$W/home" "$W/tmp" "$W/bin"
   export TMPDIR=$W/tmp
   VERSION=$(sed -n 's/^    \.version = "\([^"]*\)",$/\1/p' build.zig.zon)
   [ -n "$VERSION" ] || die "build.zig.zon has no .version"
