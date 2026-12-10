@@ -64,7 +64,8 @@
 #   shot APP   the same job: APP bundled, opened, its window captured, quit (a PNG in the artifact, 7 days)
 #   outside    the outside-user job (QA item 6): the release host built with Xcode, then only what a user would
 #              get copied outside the checkout, counter_tpl and stopwatch_tpl built there with the Command Line
-#              Tools selected, with stubs made from the CLT SDK (a) and with no Apple tools (b, measured only)
+#              Tools selected, with the stubs and sysroot copied from the CLT SDK (a) and with no Apple tools (b, measured
+#              only). The stage is a stand-in from the checkout, not the platform bundle (release-bundle builds from that)
 #   safari     the hydrate and await examples in real Safari through SafariDriver (QA item 7, row BR1): the web host
 #              and the two apps built on the runner, the specs run by scripts/safari-spec.py, the verdict lines
 #              compared with the goldens; the summary shows the Safari version and the JSPI check (no flag)
@@ -75,10 +76,11 @@
 #              test host and the control of the test code check, the release host and host-check, then
 #              `bundle` (core and appkit, the .tbd stubs generated from libhost.a into the stage, the
 #              overlay and layout checks, roc bundle of roc-boink-macos, manifest-macos.json) and
-#              `check` (counter_tpl built from the bundle URLs with no SDK: env -i, DEVELOPER_DIR=
-#              /nonexistent, PATH=/usr/bin:/bin; otool -L, 0 SDK paths, a launch); no bundle upload
-#   release-bundle-upload  with release-bundle: upload the bundles and manifest-macos.json too
-#              (artifact release-macos)
+#              `check` (counter_tpl and todos_tpl built from the bundle URLs with no SDK: env -i, DEVELOPER_DIR=
+#              /nonexistent, PATH=/usr/bin:/bin; otool -L, 0 SDK paths, a launch); no bundle upload. It needs only
+#              the selection, so it starts at once; Xcode 16.4 (the stubs' SDK and the Swift runtime of macOS 15)
+#   release-bundle-upload  with release-bundle: upload the bundles, manifest-macos.json and stubs.txt too
+#              (artifact release-macos, 7 days)
 #   axprobe    the accessibility trees of Counter, Stopwatch, Http_fetch and Gallery and, as the control, of
 #              Calculator, read by another process (scripts/macos-axprobe.swift) and by System Events; a report
 #   keysprobe  undo, redo and Tab as real keys from outside (System Events) on Todos.app and Gallery.app, with

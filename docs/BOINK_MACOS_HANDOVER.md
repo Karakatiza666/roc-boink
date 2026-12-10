@@ -100,12 +100,25 @@ The workflow `.github/workflows/macos.yml` runs on a push to `macos-ci` or `maco
 | `check` | `check` | `boink check` of each `examples/macos/*_tpl/app.roc` |
 | `typecheck` | `typecheck` | `swiftc -typecheck` of the host and of its test build: the cheap loop for Swift errors, about 1 minute |
 | `probe` | `probe` | the T4f fiber probe under a running `NSApplication` (M5) |
-| `host` | `host` | `libhost.a` (cached on the hash of its inputs), `counter_tpl` linked, the symbol check |
+| `stubprobe` | `stubprobe` | MSP1: `counter_tpl` and `swap_tpl` linked with only generated `.tbd` stubs and roc's libSystem under `env -i` (no SDK), their specs run, the stubs checked by the overlay check; the logs, not the stubs, are the artifact. Starts at once |
+| `host` | `host` | `libhost.a` (cached on the hash of its inputs), the overlay check of its Swift symbols against the stubs, `counter_tpl` linked, the symbol check |
 | `apps` | `app NAME` | the test host, the app built and run on `tests/macos/NAME.steps`, the transcript diffed with `NAME.out` |
+| `apps` (checks) | `edit`, `edit-mutant`, `ax`, `ax-mutant`, `window`, `tab`, `tab-mutant`, `keys`, `shot` and the host mutants `pin-mutant`, `fade-in-mutant`, `reduce-motion-mutant`, `swap-reduce-mutant`, `swap-edge-mutant`, `disclose-layout-mutant`, `spring-mutant` (each `WORD APP`) | the Edit menu, the accessibility tree against `tests/macos/ax/APP.ax`, resize and close, the Tab order, undo and the key view loop, screenshots; a mutant is a test host with one behaviour removed, and the check must fail on it. `shot`, `window` (partly) and `keys` are reports |
 | `specs` | `spec APP NAME` | the app built, `APP/specs/NAME.scm` run in the spec mode, the verdict diffed with `NAME.verdict` |
 | `specs` (its bundles step) | `bundle APP` | `NAME.app` made and file-checked, its specs run on the bundle's executable |
 | `lives` | `live APP` | real HTTP to a `python3 -m http.server` on 127.0.0.1 (never the internet) |
 | `timings` | `timings` | timed launches of the bench apps, and their specs three times, on the release and the test host |
+| `releases` | `release APP`, `shot APP` | the release host (no test hooks), the app bundled and opened with `BOINK_TIMING=1`; the Stopwatch's UserDefaults across two launches, App Transport Security, the quarantine flag; window screenshots |
+| `outside` | `outside` | an outside user's build: only what a user would get, copied outside the checkout and built with the Command Line Tools selected (stubs and sysroot copied from the CLT SDK) and with no Apple tools |
+| `safari` | `safari` | the hydrate and await examples in real Safari through SafariDriver |
+| `release-bundle` | `release-bundle` | the platform bundle `roc-boink-macos` (`scripts/release-macos.sh`): the test code check, the release host, `host-check`, `bundle` (generated stubs, overlay and layout checks, `roc bundle`, `manifest-macos.json`), then `check`: `counter_tpl` and `todos_tpl` built from the bundle URLs with no SDK. Starts at once |
+| `release-bundle` (upload) | `release-bundle-upload` | the bundles, `manifest-macos.json` and `stubs.txt` as the artifact `release-macos`, 7 days |
+| `axprobe` | `axprobe` | the accessibility trees of release apps read by another process, with Calculator as the control (a report) |
+| `keysprobe` | `keysprobe` | undo, redo and Tab as real keys from outside on release bundles, with TextEdit as the control (undo and redo gate) |
+| any | `os macos-26` | a second runner version for `apps`, `specs` and `releases` (a matrix; `macos-15` is always in) |
+| `summary` | none | the table of the jobs (`scripts/macos-summary.py`, on ubuntu): red when a job failed, was cancelled (a capacity cancel: no runner), never ended, or was selected and did not run |
+
+Xcode: the jobs use Xcode 26.3 (the runner's `XCODE`), except `release-bundle` and `outside`, which use Xcode 16.4. The stubs of the platform bundle come from the SDK of the Xcode that built the host, and apps must run on macOS 15, so the host may not need a Swift runtime newer than macOS 15's (Swift 6.2 and newer call `swift_coroFrameAlloc`). The `release-bundle` job checks it (`host-check`).
 
 Budget practice: one push per real attempt, with only the jobs the step needs in `ci/macos-jobs` (the full list goes back in a `[skip mac]` commit before a merge); `timeout-minutes` 15 at most per job; a cheap check first (`typecheck` before `host` or `apps`); read a failure with `gh run view ID --log-failed` and fetch artifacts with `gh run download`. Everything on the repository is public, so a runner log may not hold a secret or a private path. Locally, run every build in a capped scope (`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 timeout 600`), one heavy job at a time.
 

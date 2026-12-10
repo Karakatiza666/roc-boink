@@ -1,14 +1,15 @@
 # macOS work on GitHub runners (docs/BOINK_MACOS_HANDOVER.md 1.3a). Runs only on a push to
 # macos-ci or macos-ci-* (one branch per step), never on master, tags or pull requests. ci/macos-jobs lists the jobs.
 # A commit message with [skip mac] skips the run; a docs-only push does not start it.
-# At most 3 macOS runners at once, in waves chained by needs (each job of a wave needs the wave
-# before it, and runs even when a job there failed):
+# The jobs run in waves chained by needs (each job of a wave needs the wave before it, and runs even when a
+# job there failed), at most 3 macOS runners at once in the waves:
 #   wave 1: host, engine, typecheck
 #   wave 2: check, lives, safari (lives caches the test host for wave 3)
 #   wave 3: apps, specs (with the bundles), timings
 #   wave 4: releases, outside, axprobe
-#   wave 5: keysprobe, release-bundle, probe
-# stubprobe (MSP1) needs only select: it starts at once, on its own runner.
+#   wave 5: keysprobe, probe
+# stubprobe (MSP1) and release-bundle use nothing of the other jobs and need only select: each starts at once, on
+# its own runner, beside wave 1 (so up to 5 runners at the start; GitHub queues what the pool cannot give).
 # A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps and specs in wave 3 (5) and to releases in wave 4 (4).
 name: macos
@@ -634,13 +635,13 @@ jobs:
   # makes them, the reexport .tbd stubs generated from libhost.a's undefined symbols straight
   # into the stage's targets/arm64mac/ (with the licence header; never committed), the overlay
   # check, the layout check, and `roc bundle --compression 19` of the platform roc-boink-macos;
-  # manifest-macos.json. Then `check` (release step 6 for macOS): counter_tpl built from the
+  # manifest-macos.json. Then `check` (release step 6 for macOS): counter_tpl and todos_tpl built from the
   # bundles' URLs out of an empty Roc cache with no SDK (env -i, DEVELOPER_DIR=/nonexistent, no
   # SDKROOT, PATH=/usr/bin:/bin), its otool -L, 0 SDK paths, a launch. The logs, stubs.txt and
-  # manifest-macos.json are uploaded; the bundles only with the line `release-bundle-upload`
-  # (artifact `release-macos`). The stubs leave the runner only inside the platform bundle.
+  # manifest-macos.json are uploaded; the bundles (and stubs.txt, manifest-macos.json again) only with the line
+  # `release-bundle-upload` (artifact `release-macos`). The stubs leave the runner only inside the platform bundle.
   release-bundle:
-    needs: [select, releases, outside, axprobe]
+    needs: select
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_bundle == 'true') }}
     runs-on: macos-15
     timeout-minutes: 20
@@ -703,6 +704,7 @@ jobs:
             dist/macos-${{ env.VERSION }}/roc-boink-core-*.tar.zst
             dist/macos-${{ env.VERSION }}/roc-boink-appkit-*.tar.zst
             dist/macos-${{ env.VERSION }}/manifest-macos.json
+            dist/macos-${{ env.VERSION }}/stubs.txt
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v7
@@ -893,9 +895,9 @@ jobs:
   # An outside user's build (QA item 6; scripts/macos-outside.sh). The release host is built in the checkout with
   # Xcode (the shape a release would ship), then only what a user would get is copied to a directory outside the
   # checkout (no .git, tests, .tmp, docs) and counter_tpl and stopwatch_tpl are built there with the Command Line
-  # Tools selected: (a) with .tbd stubs generated there from the CLT SDK; (b) with no Apple tools (a clean
-  # environment, DEVELOPER_DIR pointing nowhere) and the stubs taken from the checkout's build, which is measured
-  # only. `stage` copies a stand-in from the checkout, not the release's platform bundle (the release-bundle
+  # Tools selected: (a) with the .tbd stubs and the sysroot copied there from the CLT SDK (a user's own SDK; not the
+  # generated stubs of the platform bundle); (b) with no Apple tools (a clean environment, DEVELOPER_DIR pointing
+  # nowhere) and the stubs and the sysroot taken from the checkout's build, which is measured only. `stage` copies a stand-in from the checkout, not the release's platform bundle (the release-bundle
   # job builds an app from that, scripts/release-macos.sh check); the differences are listed in the summary.
   outside:
     needs: [select, apps, specs, timings]
@@ -952,7 +954,7 @@ jobs:
         shell: bash
         run: scripts/macos.sh typecheck 2>&1 | tee outside-typecheck.log
       # The gate of the job: both apps must build and run. The steps after it still run.
-      - name: (a) stubs generated from the CLT SDK
+      - name: (a) stubs copied from the CLT SDK
         shell: bash
         run: |
           set -o pipefail
@@ -1054,9 +1056,11 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
-  # The run's jobs in one table, so that a job that never got a runner ("The job was not acquired by Runner of
-  # type hosted even after multiple attempts": cancelled with no step run) shows apart from a failure. It runs on
-  # ubuntu (no Mac minutes) and fails the run only for a real failure.
+  # The run's jobs in one table (scripts/macos-summary.py), so that a job that never got a runner ("The job was not
+  # acquired by Runner of type hosted even after multiple attempts": cancelled with no step run) shows apart from a
+  # failure. It runs on ubuntu (no Mac minutes). It is red when a job failed, was cancelled, never ended, or
+  # was selected by ci/macos-jobs (the outputs of select) and did not run; a job that was not selected and is
+  # skipped does not count. A capacity cancel is red: rerun the failed jobs.
   summary:
     if: ${{ always() }}
     needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, axprobe, keysprobe, probe, stubprobe, outside, safari]
@@ -1066,53 +1070,13 @@ jobs:
       actions: read
       checks: read
     steps:
+      - uses: actions/checkout@v7
       - name: table of the jobs
         env:
           GH_TOKEN: ${{ github.token }}
+          SELECT: ${{ toJSON(needs.select.outputs) }}
         shell: bash
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > jobs.json
-          python3 - << 'PY' | tee table.md >> "$GITHUB_STEP_SUMMARY"
-          import json, os, subprocess
-          def warnings(job):
-              # A job's id is its check run's id. "?" when the annotations cannot be read.
-              try:
-                  out = subprocess.run(["gh", "api", "--paginate", "repos/%s/check-runs/%d/annotations?per_page=100" % (os.environ["GITHUB_REPOSITORY"], job["id"]),
-                                        "--jq", ".[].annotation_level"], capture_output=True, text=True, timeout=30, check=True).stdout
-                  return str(out.split().count("warning"))
-              except (OSError, subprocess.SubprocessError):
-                  return "?"
-          # --paginate prints one JSON object per page.
-          dec, text, i, jobs = json.JSONDecoder(), open("jobs.json").read(), 0, []
-          while i < len(text):
-              if text[i].isspace():
-                  i += 1
-                  continue
-              obj, i = dec.raw_decode(text, i)
-              jobs += obj["jobs"]
-          rows, failed = [], 0
-          for j in sorted(jobs, key=lambda j: j["name"]):
-              if j["name"] == "summary":
-                  continue
-              ran = [s for s in j.get("steps", []) if s.get("conclusion") not in (None, "skipped")]
-              c = j.get("conclusion")
-              if c == "success":
-                  word = "passed"
-              elif c == "failure":
-                  word, failed = "failed", failed + 1
-              elif c == "skipped":
-                  word = "skipped"
-              elif c == "cancelled" and not ran:
-                  word = "no runner (cancelled with no step run)"
-              elif c == "cancelled":
-                  # A job past its timeout-minutes is cancelled too.
-                  word, failed = "cancelled or timed out", failed + 1
-              else:
-                  word, failed = str(c), failed + 1
-              rows.append("| %s | %s | %d | %s |" % (j["name"], word, len(ran), warnings(j) if ran else "0"))
-          print("## Jobs\n\n| job | result | steps run | warnings |\n|---|---|---|---|")
-          print("\n".join(rows))
-          print("\n%d failed." % failed)
-          open("failed.txt", "w").write(str(failed))
-          PY
-          test "$(cat failed.txt)" = 0
+          printf '%s\n' "$SELECT" > select.json
+          python3 -I scripts/macos-summary.py jobs.json select.json --annotations | tee table.md >> "$GITHUB_STEP_SUMMARY"

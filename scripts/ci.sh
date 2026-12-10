@@ -60,7 +60,10 @@
 #   macos-artifacts    scripts/macos-artifacts-check.py: no upload path of .github/workflows/macos.yml can
 #                      match a program, a bundle or a library (PyYAML; without it the step fails)
 #                      and scripts/macos-counters-check.py: the expect-appkit counters of
-#                      Steps.swift equal those of packages/spec/Step.roc, with a built-in mutant
+#                      Steps.swift equal those of packages/spec/Step.roc, with a built-in mutant,
+#                      and scripts/macos-summary.py --self-test: the verdicts of the run's summary table
+#                      on crafted jobs (a selected job that was skipped, a capacity cancel, a null conclusion
+#                      are failures; an unselected skipped job is not), and the summary job's needs
 #   macos-engine       zig build macos-engine-test (the macOS engine adapter, TEMPLATE_TARGETS T13:
 #                      the T4 replay on the adapter, C2, C5, timers; the aarch64-macos
 #                      libboink_engine.a and its undefined symbols)
@@ -766,7 +769,7 @@ capped boink-lsp-1 "${Z[@]}" boink-lsp-test-1
 capped boink-lsp-2 "${Z[@]}" boink-lsp-test-2
 capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
 capped macos-upstream scripts/macos-upstream-check.sh
-capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py'
+capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test'
 capped macos-engine "${Z[@]}" macos-engine-test
 capped_jobs macos-linux "${Z[*]} macos-linux-test" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "env ROC=$ROC scripts/release-macos.sh self-test"
 # run.sh finds the CLI (also in the main checkout's .tmp/tools from a worktree); exit 77 is a skip.
