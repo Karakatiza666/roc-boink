@@ -12,7 +12,7 @@ mkdir -p "$out"
 f=$out/stages.txt
 : >"$f"
 base=
-for m in none no-replacement other-hash dev-on-check; do
+for m in none no-replacement other-hash dev-on-check server-repo; do
 	t0=$(date +%s)
 	res=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS scripts/job.sh heavy --timeout 600 --peak -- tests/release/stages_mutants/mutant.sh "$m" "$dist" 2>&1)
 	rc=$?

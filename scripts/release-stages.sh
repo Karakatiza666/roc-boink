@@ -61,8 +61,10 @@ work=$(cd "$work" && pwd)
 case $work in "$root"/*) ;; *) die "$work is not in $root" ;; esac
 ln -s "$roc" "$work/bin/roc"
 ln -s "$boink" "$work/bin/boink"
-serve_pid=
-trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2>/dev/null' EXIT
+node=$(command -v node) || die "no node (boink dev runs its server on it)"
+ln -s "$node" "$work/bin/node"
+serve_pid= dev_pid=
+trap '[ -z "$dev_pid" ] || kill "$dev_pid" 2>/dev/null; [ -z "$serve_pid" ] || kill "$serve_pid" 2>/dev/null' EXIT
 new_home "$work/home"
 serve_dir "$dist" "$work" || exit 1
 for name in roc-boink-core roc-boink-html roc-boink-html-widgets; do
@@ -257,6 +259,51 @@ row spa download "the second home has no web bundle" $ok - - -
 if [ -f "$cache2/check/main.roc" ]; then ok=1; else ok=0; fi
 row spa download "boink downloaded the bundle (roc deps)" $ok - - - "$o/check.log"
 marker spa download "$o/check.wasm" debug_on
+
+# `boink dev` on todomvc_tpl named by the release URL (the first home): its server is dev.mjs
+# of the bundle's dev/www/ (the node process runs that file, and it is the bundle's), the page
+# loads, and the page's wasm is the dev build (it exports dev_specs). Ended by its PID.
+d=$work/url/todomvc_tpl-dev o=$work/out/dev-server
+mkdir -p "$d" "$o"
+cp -r examples/todomvc_tpl/. "$d/"
+rm -rf "$d/.boink"
+header "$d/app.roc" "pf=$web" "core=$(url_of roc-boink-core "$dist")" "html=$(url_of roc-boink-html "$dist")"
+port=$(scripts/free-port.sh 1 auto) || die "no free port"
+(cd "$d" && exec env -i PATH="$work/bin" HOME="$work/home" TMPDIR="$work/tmp" timeout 120 boink dev --port="$port" --max-seconds=100 app.roc) >"$o/dev.log" 2>&1 &
+dev_pid=$!
+for _ in $(seq 900); do
+  grep -q 'boink dev: build 1 \(ok\|failed\)' "$o/dev.log" && break
+  kill -0 "$dev_pid" 2>/dev/null || break
+  sleep 0.1
+done
+ok=0
+grep -q 'boink dev: build 1 ok' "$o/dev.log" && ok=1
+row todomvc_tpl dev-server "boink dev built the app" $ok - - - "$o/dev.log"
+# The node child of boink (timeout -> boink -> node) and the file it runs.
+script=-
+for b in $(pgrep -P "$dev_pid"); do
+  for n in $(pgrep -P "$b"); do
+    a=$(tr '\0' '\n' <"/proc/$n/cmdline" 2>/dev/null | sed -n 2p)
+    case $a in *dev.mjs) script=$a ;; esac
+  done
+done
+ok=0
+[ "$script" = "$cache/dev/www/dev.mjs" ] && ok=1
+row todomvc_tpl dev-server "the server runs dev/www/dev.mjs of the bundle ($script)" $ok "$(sha "$script")" "$(sha "$cache/dev/www/dev.mjs")" - "$o/dev.log"
+python3 -I - "$port" "$o" <<'PY' >"$o/fetch.log" 2>&1
+import sys, urllib.request
+port, out = sys.argv[1:]
+for name, url in (("index.html", "/"), ("dev.js", "/__boink/dev.js"), ("app.wasm", "/app.wasm")):
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}{url}", timeout=20) as r:
+        open(f"{out}/{name}", "wb").write(r.read())
+PY
+ok=0
+grep -q '/__boink/dev.js' "$o/index.html" 2>/dev/null && cmp -s "$o/dev.js" "$cache/dev/www/dev-client.js" && ok=1
+row todomvc_tpl dev-server "the page loads, with the bundle's dev client" $ok "$(sha "$o/dev.js")" "$(sha "$cache/dev/www/dev-client.js")" - "$o/fetch.log"
+marker todomvc_tpl dev-server "$o/app.wasm" dev_specs
+kill "$dev_pid" 2>/dev/null
+wait "$dev_pid" 2>/dev/null
+dev_pid=
 cat "$tsv"
 [ $fails = 0 ] || die "$fails of the stage checks failed (rows in $tsv)"
 echo "release-stages: ok" >&2
