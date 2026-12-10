@@ -1,0 +1,5 @@
+# The templates of `boink new` (templates/new/): boink embeds their bytes, the platform bundles
+# ship them as template/, and boink new's output is compared with them byte for byte. Their
+# bytes must not depend on the checkout, so LF on every platform (a Windows checkout with
+# core.autocrlf would otherwise make them CRLF).
+templates/new/** text eol=lf
