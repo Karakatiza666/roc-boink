@@ -63,13 +63,33 @@ pub fn cacheDir(a: std.mem.Allocator, env: *const std.process.Environ.Map, hash:
     return try std.fs.path.join(a, &.{ home, ".cache", "roc", "packages", hash });
 }
 
-/// The app (its text `src`) names a URL web platform with stages: the bundle in roc's cache
-/// has `check/main.roc` (`roc-boink-web`). False before the bundle is downloaded.
-pub fn urlWeb(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, src: []const u8) !bool {
-    const spec = platformString(src) orelse return false;
-    if (!isUrl(spec)) return false;
-    const dir = try cacheDir(a, env, urlHash(spec) orelse return false) orelse return false;
-    return exists(io, try std.fs.path.join(a, &.{ dir, "check", "main.roc" }));
+/// The platform of a release bundle URL, `.../roc-boink-<name>-<hash>.tar.zst`: the name is
+/// the file name less `roc-boink-`, `.tar.zst` and the hash (the text after the last `-`, never
+/// empty). `web`, `blitz`, `macos` and `dvui-platform` are the platforms an app names; any
+/// other name (a package: core, html, html-widgets, appkit, dvui, plugin-api; the plugin
+/// platform; the 0.0.1 web bundles), a URL without a hash, or no URL: null.
+pub const UrlPlatform = enum { web, blitz, macos, dvui };
+
+pub fn urlPlatform(spec: []const u8) ?UrlPlatform {
+    if (!isUrl(spec)) return null;
+    const rest = spec[std.mem.indexOf(u8, spec, "://").? + 3 ..];
+    const end = std.mem.indexOfAny(u8, rest, "?#") orelse rest.len;
+    const file = std.fs.path.basenamePosix(rest[0..end]);
+    const prefix = "roc-boink-";
+    if (!std.mem.startsWith(u8, file, prefix) or !std.mem.endsWith(u8, file, ".tar.zst")) return null;
+    const stem = file[prefix.len .. file.len - ".tar.zst".len];
+    const dash = std.mem.lastIndexOfScalar(u8, stem, '-') orelse return null;
+    if (dash == 0 or dash + 1 == stem.len) return null;
+    const name = stem[0..dash];
+    if (std.mem.eql(u8, name, "dvui-platform")) return .dvui;
+    if (std.mem.eql(u8, name, "dvui")) return null;
+    return std.meta.stringToEnum(UrlPlatform, name);
+}
+
+/// The app (its text `src`) names the web platform by its release URL (`roc-boink-web`, whose
+/// stages are `check/` and `dev/`, `pick`).
+pub fn urlWeb(src: []const u8) bool {
+    return urlPlatform(platformString(src) orelse return false) == .web;
 }
 
 fn exists(io: Io, path: []const u8) bool {
@@ -132,6 +152,25 @@ test "cacheDir: XDG_CACHE_HOME, else HOME/.cache" {
     try std.testing.expectEqualStrings("/h/.cache/roc/packages/X", (try cacheDir(a, &env, "X")).?);
     try env.put("XDG_CACHE_HOME", "/c");
     try std.testing.expectEqualStrings("/c/roc/packages/X", (try cacheDir(a, &env, "X")).?);
+}
+
+test "urlPlatform: the bundle name of a release URL" {
+    const b = "https://github.com/o/r/releases/download/0.0.2/";
+    try std.testing.expect(urlPlatform(b ++ "roc-boink-web-Ab3.tar.zst") == .web);
+    try std.testing.expect(urlPlatform(b ++ "roc-boink-blitz-Ab3.tar.zst") == .blitz);
+    try std.testing.expect(urlPlatform(b ++ "roc-boink-macos-Ab3.tar.zst") == .macos);
+    try std.testing.expect(urlPlatform(b ++ "roc-boink-dvui-platform-Ab3.tar.zst") == .dvui);
+    try std.testing.expect(urlPlatform("http://127.0.0.1:8000/roc-boink-blitz-Ab3.tar.zst?x=1") == .blitz);
+    inline for ([_][]const u8{
+        "roc-boink-dvui-Ab3.tar.zst",      "roc-boink-core-Ab3.tar.zst",          "roc-boink-html-widgets-Ab3.tar.zst",
+        "roc-boink-appkit-Ab3.tar.zst",    "roc-boink-plugin-Ab3.tar.zst",        "roc-boink-plugin-api-Ab3.tar.zst",
+        "roc-boink-web-check-Ab3.tar.zst", "roc-boink-web-templates-Ab3.tar.zst", "roc-boink-blitz.tar.zst",
+        "roc-boink-blitz-.tar.zst",        "Ab3.tar.zst",                         "boink-0.0.2-x64glibc.tar.gz",
+        "roc-boink-blitz-Ab3.tar.gz",      "roc-boink--Ab3.tar.zst",
+    }) |f| try std.testing.expect(urlPlatform(b ++ f) == null);
+    try std.testing.expect(urlPlatform("../platforms/blitz/roc-boink-blitz-Ab3.tar.zst") == null);
+    try std.testing.expect(urlWeb("app [Model, main] {\n\tpf: platform \"" ++ b ++ "roc-boink-web-H.tar.zst\",\n}\n"));
+    try std.testing.expect(!urlWeb("app [Model, main] {\n\tpf: platform \"" ++ b ++ "H.tar.zst\",\n}\n"));
 }
 
 test "platformString and isUrl" {

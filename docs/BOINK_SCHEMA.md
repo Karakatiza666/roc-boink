@@ -765,7 +765,7 @@ Step T6 of docs/TEMPLATE_TARGETS.md: target selection (decision D6) and the DVUI
 |---|---|---|
 | 1 | `--target=<name>` (gen, emit, explain, check, build, test, run) gives the schema of that name. For check, build, test and run, a value that is not a boink target is roc's and goes to roc (`--target=x64glibc`). For gen, emit and explain, an unknown name is an error that lists the targets | `zig/boink/src/main.zig` `run`, `rocCmd`; `schema.zig` `named` |
 | 2 | Else, the platform string of the app header (`pf: platform "<it>"`). For check, build, test and run, the app is the `.roc` file of the command. For gen, emit and explain, it is `app.roc` in the directory of the template, else in the nearest parent directory that has one, up to a directory with `.git` | `schema.zig` `platformOf`, `forApp`, `forFile` |
-| 3 | A path: the target whose `platforms` has the directory of the platform file (`../../platforms/dvui/main.roc` is in `platforms/dvui`; a flavor such as `platforms/web/ops.roc` too). A URL: the target whose `releases` has a part of the URL path or the bundle's name before its first `.` | `schema.zig` `forPlatform` |
+| 3 | A path: the target whose `platforms` has the directory of the platform file (`../../platforms/dvui/main.roc` is in `platforms/dvui`; a flavor such as `platforms/web/ops.roc` too). A URL: the platform of the release bundle's name, `roc-boink-<name>-<hash>.tar.zst` (`web` is HTML, `blitz`, `macos`, `dvui-platform`; any other name: HTML) | `schema.zig` `forPlatform` |
 | 4 | No match (no app, a test platform, a bundle named by its hash): the first target, HTML | `schema.zig` `targets` |
 
 | Platform string | Target |
@@ -774,7 +774,8 @@ Step T6 of docs/TEMPLATE_TARGETS.md: target selection (decision D6) and the DVUI
 | `../platforms/web/release.roc` | html |
 | `../../platforms/blitz/main.roc` | blitz (NV1b) |
 | `./pf/main.roc`, `https://.../<hash>.tar.zst`, no `app.roc` | html (no match) |
-| `https://.../boink-signals.tar.zst` | html (release name) |
+| `https://.../roc-boink-blitz-<hash>.tar.zst`, `-macos-`, `-dvui-platform-` | blitz, macos, dvui (the bundle's name) |
+| `https://.../roc-boink-web-<hash>.tar.zst`, `roc-boink-core-<hash>.tar.zst` | html |
 
 The schema API for the language server (T9): `schema.forFile(a, io, path)` for a template file, `schema.forApp(src)` for an app text, `schema.named(name)` for an override, `schema.targets` for the list.
 
@@ -784,15 +785,14 @@ The schema API for the language server (T9): `schema.forFile(a, io, path)` for a
 |---|---|---|---|
 | `name` | text | - | also the target name of `--target=` |
 | `platforms` | text list | empty | platform directories (`platforms/dvui`); was free text (`"web"`) |
-| `releases` | text list | empty | release names of those platforms (`boink-signals`) |
 | `builder` | `.{ .call, .rows }` | `.{ .call = "View.node" }` | the Roc call that makes an element; `rows = .{ .parent, .row, .group }`: the `row` runs of a `parent` go in a `group` element, as the call does it (HTML: `View.el`, `table`, `tr`, `tbody`) |
 | `closed` | bool | false | a closed vocabulary: an element, an attribute or an `on<event>` not in the schema is a boink error |
 | `elements` | `.{ .name, .attrs, .doc }` list | empty | the elements; `attrs`: the attributes of that element besides `attributes` |
 | `attributes` | text list | empty | the attributes of every element |
 
-`include` merges `elements` and `attributes` (the included first). `builder`, `closed`, `platforms` and `releases` are the schema's own. Compile errors (`resolve`): two elements with one name; a tag name with a character that is not a tag character; a `rows` rule with an empty name; in a closed schema, no `elements`, or a live value, flag, `bind:` entry or void or raw element that is not in its vocabulary, or a `bind:` event that is not in `events`.
+`include` merges `elements` and `attributes` (the included first). `builder`, `closed`, and `platforms` are the schema's own. Compile errors (`resolve`): two elements with one name; a tag name with a character that is not a tag character; a `rows` rule with an empty name; in a closed schema, no `elements`, or a live value, flag, `bind:` entry or void or raw element that is not in its vocabulary, or a `bind:` event that is not in `events`.
 
-The HTML schema gets `platforms = .{"platforms/web"}`, `releases = .{ "boink-signals", "boink-signals-check" }` and `builder = .{ .call = "View.el", .rows = .{ .parent = "table", .row = "tr", .group = "tbody" } }`. It stays open.
+The HTML schema gets `platforms = .{"platforms/web"}` and `builder = .{ .call = "View.el", .rows = .{ .parent = "table", .row = "tr", .group = "tbody" } }`. It stays open.
 
 ### 17.3 Code changes
 
@@ -876,7 +876,7 @@ Each mutant ran the boink unit tests, the lsp unit tests and the two T6 cases, i
 |---|---|---|
 | 1 | Done (E5, section 19): the animation directives are in `packages/html/boink.zon`, not in core. On DVUI `in:fade` is a boink error with the "no engine" hint | - |
 | 2 | `boink gen`, `emit` and `explain` find only an app file named `app.roc`; for another name, use `--target` | - |
-| 3 | A bundle URL is named by its content hash (`scripts/release.sh`), so `releases` matches only a URL with the name in its path. DVUI has no release | a release of DVUI |
+| 3 | A bundle URL names its platform by the bundle's name (`roc-boink-blitz-HASH.tar.zst`, stage.zig `urlPlatform`); a URL named by its hash alone gives HTML | - |
 | 4 | The language server uses the HTML schema; `schema.forFile` is ready for it | T9 |
 | 5 | The props of a closed schema are per element only for the live state (`value`, `selected`, `checked`); the other props are on every element, as in the host's prop table. `Dvui.roc` limits them per widget with capabilities | T7 if wanted |
 
@@ -987,7 +987,7 @@ Step E5 of docs/ANIMATION_ENGINES.md (sections 5, 6 and 14 there). Section 12 is
 | Field or entry | `core` (`packages/core/boink.zon`) | `html` (`packages/html/boink.zon`) | `dvui` (`packages/dvui/boink.zon`) | Section |
 |---|---|---|---|---|
 | `include` | - | `core` | `core` | 4 |
-| `platforms`, `releases` | - | `platforms/web`; `boink-signals`, `boink-signals-check` | `platforms/dvui`; none | 17.1 |
+| `platforms` | - | `platforms/web` | `platforms/dvui` | 17.1 |
 | `builder` | - | `View.el`, rows `table`, `tr`, `tbody` | `View.node` | 17.2 |
 | `closed` | - | false | true (`elements`, `attributes`) | 17.2, 17.4 |
 | `custom_events` (CE1) | - | true | false | 11.2 |

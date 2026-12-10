@@ -33,7 +33,7 @@
 #       (Mac; release step 6 for macOS) a user's build from the bundles of OUT_DIR: they are
 #       served on 127.0.0.1 and fetched into an empty Roc cache by their release URLs (the
 #       URLs need not be live), counter_tpl and todos_tpl are copied out with headers naming those URLs and
-#       built with `boink build --target=macos` under `env -i` with DEVELOPER_DIR=/nonexistent,
+#       built with `boink build` under `env -i` with DEVELOPER_DIR=/nonexistent,
 #       no SDKROOT and PATH=/usr/bin:/bin (no Xcode, no Command Line Tools). Then `otool -L`,
 #       the count of SDK or Xcode paths in the binary (must be 0), and a launch with
 #       BOINK_TIMING=1 (the release host quits after its first turn: exit 0 and its timing
@@ -356,11 +356,10 @@ check_app() {
 	sed -n '1,5p' "$app/app.roc" >&2
 	# No Xcode and no Command Line Tools: xcrun fails here, and roc links with its own lld, the
 	# bundle's stubs and its own libSystem.tbd. At most 300 s (macOS has no timeout(1)).
-	# boink: a platform named by a hash URL has no name boink reads yet, so --target=macos
-	# (detecting the platform from the URL is a follow-up).
+	# boink reads the platform from the bundle's name in the URL (roc-boink-macos-HASH.tar.zst).
 	(cd "$app" && env -i HOME="$home" XDG_CACHE_HOME="$home/.cache" PATH=/usr/bin:/bin DEVELOPER_DIR=/nonexistent TMPDIR="$work/tmp" ROC="$roc" \
 		sh -c 'echo "xcrun --show-sdk-path here: $(xcrun --show-sdk-path 2>&1 | head -1)"; exec "$@"' sh \
-		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$boink" build --target=macos --output="$exe" app.roc) >&2 || code=$?
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$boink" build --output="$exe" app.roc) >&2 || code=$?
 	[ $code = 0 ] && [ -x "$exe" ] || die "check: $name did not build from the bundles with no SDK (exit $code)"
 	echo "release-macos: check: $name linked with no SDK, $(wc -c < "$exe" | tr -d ' ') B, $(file -b "$exe")" >&2
 	echo "release-macos: check: $name otool -L" >&2

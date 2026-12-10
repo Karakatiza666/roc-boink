@@ -530,10 +530,9 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
         p.off = "cannot read the app";
         return p;
     };
-    // A path platform of this repository, or the URL web platform (its stages, stage.zig).
-    const base: flavorm.Row = flavorm.appPlatform(src) orelse if (try stagem.urlWeb(a, ctx.io, ctx.env, src))
-        .{ .platform = .web, .axes = .{}, .file = "main.roc" }
-    else {
+    // A path platform of this repository, or a platform by its release URL (stage.zig
+    // `urlPlatform`: the web bundle's stages).
+    const base = flavorm.appPlatform(src) orelse {
         p.off = "the platform of the app has no dev mode";
         return p;
     };

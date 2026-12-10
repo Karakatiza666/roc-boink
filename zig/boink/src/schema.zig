@@ -7,6 +7,7 @@
 //! them at build time (decision O3); `include` is resolved here, at comptime.
 
 const std = @import("std");
+const stage = @import("stage.zig");
 
 /// `bind:<name>={p}` on an element: a hole and a handler (docs/BOINK_SCHEMA.md 16). `bind:`
 /// is part of the reactivity system (it reads and writes `p`), so its form is built into gen;
@@ -496,8 +497,6 @@ pub const Schema = struct {
     /// The platform directories of the target (`platforms/dvui`): an app whose platform
     /// path is a file in one of them gets this schema (docs/BOINK_SCHEMA.md 17.1).
     platforms: []const []const u8 = &.{},
-    /// The release names of those platforms (`boink-signals`), for a platform URL.
-    releases: []const []const u8 = &.{},
     include: []const []const u8 = &.{},
     builder: Builder = .{},
     /// A closed vocabulary: an element, an attribute or an `on<event>` that the schema does
@@ -821,7 +820,6 @@ pub const blitz: Schema = blk: {
     var s = html;
     s.name = "blitz";
     s.platforms = &.{"platforms/blitz"};
-    s.releases = &.{};
     const gone = [_][]const u8{ "port", "url" };
     var kept: [html.subs.len]Sub = undefined;
     var n: usize = 0;
@@ -1046,30 +1044,21 @@ pub fn platformOf(app_src: []const u8) ?[]const u8 {
 }
 
 /// The target of a platform string. A path: the target that lists its directory
-/// (`../../platforms/dvui/main.roc` is in `platforms/dvui`). A URL: the target that lists a
-/// release name that is a part of the URL path or the bundle's name before its first `.`
-/// (a bundle named by its hash has no name: use `--target`). No match: HTML.
+/// (`../../platforms/dvui/main.roc` is in `platforms/dvui`). A URL: the platform of its
+/// release bundle's name (stage.zig `urlPlatform`: `roc-boink-blitz-HASH.tar.zst` is Blitz,
+/// `roc-boink-web-...` HTML). No match: HTML.
 pub fn forPlatform(platform: []const u8) *const Schema {
-    const url = std.mem.indexOf(u8, platform, "://") != null;
+    if (stage.isUrl(platform)) return switch (stage.urlPlatform(platform) orelse return targets[0]) {
+        .web => &html,
+        .blitz => &blitz,
+        .macos => &macos,
+        .dvui => &dvui,
+    };
+    const dir = std.fs.path.dirnamePosix(platform) orelse return targets[0];
     for (targets) |t| {
-        if (url) {
-            for (t.releases) |name| if (inUrl(platform, name)) return t;
-        } else {
-            const dir = std.fs.path.dirnamePosix(platform) orelse continue;
-            for (t.platforms) |p| if (eql(dir, p) or (std.mem.endsWith(u8, dir, p) and dir[dir.len - p.len - 1] == '/')) return t;
-        }
+        for (t.platforms) |p| if (eql(dir, p) or (std.mem.endsWith(u8, dir, p) and dir[dir.len - p.len - 1] == '/')) return t;
     }
     return targets[0];
-}
-
-fn inUrl(url: []const u8, name: []const u8) bool {
-    var it = std.mem.splitScalar(u8, url[std.mem.indexOf(u8, url, "://").? + 3 ..], '/');
-    var last: []const u8 = "";
-    while (it.next()) |seg| {
-        if (eql(seg, name)) return true;
-        last = seg;
-    }
-    return eql(last[0 .. std.mem.indexOfScalar(u8, last, '.') orelse last.len], name);
 }
 
 /// The target of an app (the text of its `.roc` file).
@@ -1314,10 +1303,13 @@ test "schema: target selection from the platform line (D6)" {
     try std.testing.expectEqualStrings("html", forPlatform("../xplatforms/dvui/main.roc").name);
     try std.testing.expectEqualStrings("html", forPlatform("platforms/dvui").name);
     try std.testing.expectEqualStrings("html", forApp("module []\n").name);
-    // A URL: a release name as a part of its path or as the bundle's name.
-    try std.testing.expectEqualStrings("html", forPlatform("https://h/r/download/0.1/boink-signals.tar.zst").name);
-    try std.testing.expect(inUrl("https://h/boink-signals/0.1/x.tar.zst", "boink-signals"));
-    try std.testing.expect(!inUrl("https://h/r/download/0.1/EBNZjRm.tar.zst", "boink-signals"));
+    // A URL: the platform of its bundle's name (stage.zig `urlPlatform`).
+    try std.testing.expectEqualStrings("blitz", forPlatform("https://h/r/download/0.0.2/roc-boink-blitz-H.tar.zst").name);
+    try std.testing.expectEqualStrings("macos", forPlatform("https://h/r/download/0.0.2/roc-boink-macos-H.tar.zst").name);
+    try std.testing.expectEqualStrings("dvui", forPlatform("https://h/r/download/0.0.2/roc-boink-dvui-platform-H.tar.zst").name);
+    try std.testing.expectEqualStrings("html", forPlatform("https://h/r/download/0.0.2/roc-boink-web-H.tar.zst").name);
+    try std.testing.expectEqualStrings("html", forPlatform("https://h/r/download/0.0.2/roc-boink-dvui-H.tar.zst").name);
+    try std.testing.expectEqualStrings("html", forPlatform("https://h/r/download/0.1/EBNZjRm.tar.zst").name);
     // `--target=<name>`.
     try std.testing.expect(named("dvui") == &dvui and named("html") == &html);
     try std.testing.expect(named("core") == null and named("x64glibc") == null);

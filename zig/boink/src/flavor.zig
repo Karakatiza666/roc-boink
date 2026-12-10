@@ -23,6 +23,7 @@
 //! Only std here: build.zig imports this file.
 
 const std = @import("std");
+const stage = @import("stage.zig");
 
 pub const Platform = enum { web, blitz, macos };
 
@@ -90,14 +91,17 @@ pub fn rowOf(p: Platform, file: []const u8) ?Row {
 /// The flavor that an app header names: its `platform "..."` path ends in
 /// `platforms/web/<file>` with a file of `table`, or `platforms/blitz/main.roc` or
 /// `platforms/macos/main.roc` (the Blitz and macOS platforms, no axes; the macOS SDK's
-/// `<SDK>/platforms/macos/main.roc` too). Null: another platform (a URL, DVUI, a test
-/// platform).
+/// `<SDK>/platforms/macos/main.roc` too), or the release URL of the web, Blitz or macOS
+/// bundle (stage.zig `urlPlatform`; the web bundle's stages are `check/` and `dev/`). Null:
+/// another platform (DVUI, a package or an unknown URL, a test platform).
 pub fn appPlatform(src: []const u8) ?Row {
-    const key = "platform \"";
-    const at = std.mem.indexOf(u8, src, key) orelse return null;
-    const start = at + key.len;
-    const end = std.mem.indexOfScalarPos(u8, src, start, '"') orelse return null;
-    const path = src[start..end];
+    const path = stage.platformString(src) orelse return null;
+    if (stage.isUrl(path)) return switch (stage.urlPlatform(path) orelse return null) {
+        .web => .{ .platform = .web, .axes = .{}, .file = "main.roc" },
+        .blitz => .{ .platform = .blitz, .axes = .{}, .file = "main.roc" },
+        .macos => .{ .platform = .macos, .axes = .{}, .file = "main.roc" },
+        .dvui => null,
+    };
     const file = std.fs.path.basenamePosix(path);
     const dir = std.fs.path.dirnamePosix(path) orelse return null;
     const top = std.fs.path.dirnamePosix(dir) orelse return null;
@@ -415,6 +419,12 @@ test "pick: the table and the invalid points" {
     try std.testing.expect(pick(.macos, .{}) == null and pick(.macos, .{ .dev = true }) == null);
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"../platforms/dvui/main.roc\" }") == null);
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"https://x/y.tar.zst\" }") == null);
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"https://x/roc-boink-blitz-H.tar.zst\" }").?.platform == .blitz);
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"https://x/roc-boink-macos-H.tar.zst\" }").?.platform == .macos);
+    const wu = appPlatform("app [Model] { pf: platform \"https://x/roc-boink-web-H.tar.zst\" }").?;
+    try std.testing.expect(wu.platform == .web and std.mem.eql(u8, wu.file, "main.roc"));
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"https://x/roc-boink-dvui-platform-H.tar.zst\" }") == null);
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"https://x/roc-boink-core-H.tar.zst\" }") == null);
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"../tests/pf/main.roc\" }") == null);
     // One row per (platform, axes).
     for (table, 0..) |r, i| for (table[i + 1 ..]) |q| try std.testing.expect(!(r.platform == q.platform and r.axes.eql(q.axes)));
