@@ -45,6 +45,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const analyze = @import("lsp_analyze.zig");
+const srcmap = @import("srcmap.zig");
 
 const message_bytes_max = 64 << 20;
 const header_lines_max = 8;
@@ -692,16 +693,64 @@ const Server = struct {
     fn question(s: *Server, a: Allocator, op: []const u8, params: std.json.Value) ?[]const u8 {
         const p = std.json.parseFromValueLeaky(At, a, params, .{ .ignore_unknown_fields = true }) catch return null;
         const d = s.find(p.textDocument.uri) orelse return null;
+        if (d.app != null and std.mem.eql(u8, op, "hover")) return s.claimedHover(a, d, p);
         return s.ask(a, .{ .op = op, .path = d.path, .text = d.text, .good = d.good, .position = p.position, .open = s.openDocs(a) });
     }
 
     fn definition(s: *Server, a: Allocator, params: std.json.Value) ?[]const u8 {
+        if (std.json.parseFromValueLeaky(At, a, params, .{ .ignore_unknown_fields = true })) |p| {
+            if (s.find(p.textDocument.uri)) |d| if (d.app != null) return s.claimedDefinition(a, d, p);
+        } else |_| return null;
         const json = s.question(a, "define", params) orelse return null;
         const locs = std.json.parseFromSliceLeaky([]const analyze.Location, a, json, .{ .ignore_unknown_fields = true }) catch return null;
         const Loc = struct { uri: []const u8, range: analyze.Range };
         const out = a.alloc(Loc, locs.len) catch return null;
         for (locs, out) |l, *o| o.* = .{ .uri = uriOf(a, l.path) catch return null, .range = l.range };
         return std.json.Stringify.valueAlloc(a, out, .{}) catch null;
+    }
+
+    // -- hover and definition in a claimed document (PL1c) --
+
+    /// The answer of lsp_analyze to `op` on the plugin's `.boink` text of `d`'s last good run,
+    /// at the position of `p` mapped through the run's map. Null when there is no run, when
+    /// the line of `p` is not the line that the run read, or when no run of the map copies
+    /// the position (text that the plugin wrote).
+    fn claimedAsk(s: *Server, a: Allocator, d: *Document, op: []const u8, p: At, gen: []const u8) ?[]const u8 {
+        const l = d.last orelse return null;
+        if (!std.mem.eql(u8, lineText(d.text, p.position.line), lineText(l.text, p.position.line))) return null;
+        const map = (srcmap.parse(a, l.map) catch return null) orelse return null;
+        const lc = lineCol(l.text, p.position);
+        const at = map.inverse(lc.line, lc.col) orelse return null;
+        const pos = posOf(l.boink, at.line, at.col) orelse return null;
+        return s.ask(a, .{ .op = op, .path = gen, .text = l.boink, .position = pos, .open = s.siblingDocs(a, d) });
+    }
+
+    fn claimedHover(s: *Server, a: Allocator, d: *Document, p: At) ?[]const u8 {
+        const gen = generatedPath(a, d.path) orelse return null;
+        const json = s.claimedAsk(a, d, "hover", p, gen) orelse return null;
+        var h = (std.json.parseFromSliceLeaky(?analyze.Hover, a, json, .{ .ignore_unknown_fields = true }) catch return null) orelse return null;
+        const l = d.last.?;
+        const map = (srcmap.parse(a, l.map) catch return null) orelse return null;
+        if (h.range) |r| h.range = unmapRange(map, l, r);
+        return std.json.Stringify.valueAlloc(a, h, .{ .emit_null_optional_fields = false }) catch null;
+    }
+
+    fn claimedDefinition(s: *Server, a: Allocator, d: *Document, p: At) ?[]const u8 {
+        const gen = generatedPath(a, d.path) orelse return null;
+        const json = s.claimedAsk(a, d, "define", p, gen) orelse return null;
+        const locs = std.json.parseFromSliceLeaky([]const analyze.Location, a, json, .{ .ignore_unknown_fields = true }) catch return null;
+        const l = d.last.?;
+        const map = (srcmap.parse(a, l.map) catch return null) orelse return null;
+        const Loc = struct { uri: []const u8, range: analyze.Range };
+        var out: std.ArrayList(Loc) = .empty;
+        for (locs) |x| {
+            // A place in the generated text is told at the claimed file; another file as it is.
+            const here = std.mem.eql(u8, x.path, gen);
+            const range = if (here) unmapRange(map, l, x.range) orelse continue else x.range;
+            const uri = uriOf(a, if (here) d.path else x.path) catch return null;
+            out.append(a, .{ .uri = uri, .range = range }) catch return null;
+        }
+        return std.json.Stringify.valueAlloc(a, out.items, .{}) catch null;
     }
 
     // -- the save check --
@@ -988,6 +1037,47 @@ fn claimedJson(a: Allocator, report: []const u8, code: u8, path: []const u8, tex
         try fds.append(a, .{ .file = path, .line = 1, .col = 1, .len = 0, .severity = 1, .title = "BOINK PLUGIN", .body = if (t.len > 0) t else "boink stopped on this file with no message." });
     }
     return diagnosticsJson(a, fds.items, text, "boink");
+}
+
+/// The path that lsp_analyze reads for the plugin's text of a claimed file: the module's
+/// `.boink` file beside it.
+fn generatedPath(a: Allocator, path: []const u8) ?[]const u8 {
+    const dir = std.fs.path.dirname(path) orelse ".";
+    return std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, std.fs.path.stem(path) }) catch null;
+}
+
+/// The offset where line `line` (0-based) of `text` starts; null: no such line.
+fn lineBegin(text: []const u8, line: u32) ?usize {
+    var at: usize = 0;
+    for (0..line) |_| at = (std.mem.indexOfScalarPos(u8, text, at, '\n') orelse return null) + 1;
+    return at;
+}
+
+fn lineText(text: []const u8, line: u32) []const u8 {
+    const b = lineBegin(text, line) orelse return "";
+    return text[b .. std.mem.indexOfScalarPos(u8, text, b, '\n') orelse text.len];
+}
+
+/// A position of the protocol as the line and byte column of srcmap.zig (both 1-based).
+fn lineCol(text: []const u8, pos: analyze.Position) struct { line: u32, col: u32 } {
+    const off = analyze.offsetOf(text, pos);
+    const b = lineBegin(text, pos.line) orelse text.len;
+    return .{ .line = pos.line + 1, .col = @intCast(off -| b + 1) };
+}
+
+fn posOf(text: []const u8, line: u32, col: u32) ?analyze.Position {
+    const b = lineBegin(text, line -| 1) orelse return null;
+    return analyze.positionOf(text, b + col - 1);
+}
+
+/// A range of the plugin's text as a range of the claimed text that it copies (a run of
+/// `map` covers each end; the end is the column after the last byte); null otherwise.
+fn unmapRange(map: srcmap.Map, l: Last, r: analyze.Range) ?analyze.Range {
+    const s0 = lineCol(l.boink, r.start);
+    const start = map.run(s0.line, s0.col) orelse return null;
+    const e0 = lineCol(l.boink, r.end);
+    const end = map.run(e0.line, @max(e0.col, 2) - 1) orelse return null;
+    return .{ .start = posOf(l.text, start.line, start.col) orelse return null, .end = posOf(l.text, end.line, end.col + 1) orelse return null };
 }
 
 fn pathOfOrEmpty(a: Allocator, uri: []const u8) []const u8 {

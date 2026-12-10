@@ -813,6 +813,44 @@ def check_plugin(srv_cmd, roc):
         ok(f"plugin: cold runner, the note in {t_first * 1000:.0f} ms, the diagnostics when it is built ({t_built:.1f} s)")
     else:
         fail("plugin: cold runner", f"first {first} after {t_first:.1f} s, then {then} after {t_built:.1f} s")
+    # PL1c: hover and definition in a hole, at the ranges of Page.md. `n` of `<b>{n}</b>` is
+    # Page.md:25:18; the field `n` of `Model : { n : I64 }` is Page.md:9:11.
+    h = srv.at("textDocument/hover", page, 24, 17)
+    rng = lambda r: ((r["range"]["start"]["line"], r["range"]["start"]["character"]), (r["range"]["end"]["line"], r["range"]["end"]["character"]))
+    if "n : I64" in hover_text(h) and h.get("range") and rng(h) == ((24, 17), (24, 18)):
+        ok("plugin: hover on a hole in Page.md gives the type of n at Page.md:25:18")
+    else:
+        fail("plugin: hover on a hole in Page.md", f"got {h}")
+    df = srv.at("textDocument/definition", page, 24, 17)
+    if df and [(x["uri"], rng(x)) for x in df] == [(u, ((8, 10), (8, 11)))]:
+        ok("plugin: definition of n in a hole is its place in the script at Page.md:9:11")
+    else:
+        fail("plugin: definition of n in a hole", f"got {df}")
+    # A hole in a table cell: the line and the column differ from the plugin's text.
+    h = srv.at("textDocument/hover", page, 42, 10)
+    df = srv.at("textDocument/definition", page, 42, 10)
+    if "n : I64" in hover_text(h) and h.get("range") and rng(h) == ((42, 10), (42, 11)) and df and [rng(x) for x in df] == [((8, 10), (8, 11))]:
+        ok("plugin: hover and definition on a hole in a table cell, at Page.md:43:11")
+    else:
+        fail("plugin: hover and definition on a hole in a table cell", f"hover {h}, definition {df}")
+    # An edit of another line: the last run still answers. An edit of the line itself: no answer
+    # (the position may not be the same text), until the run of the new text.
+    srv.change(page, text + "\nMore text.\n", 2)
+    h = srv.at("textDocument/hover", page, 24, 17)
+    if "n : I64" in hover_text(h):
+        ok("plugin: hover after an edit of another line answers from the last run")
+    else:
+        fail("plugin: hover after an edit of another line", f"got {h}")
+    srv.change(page, text.replace("The count is <b>{n}</b>", "The count is <b>{n}</b>!") + "\nMore text.\n", 3)
+    h = srv.at("textDocument/hover", page, 24, 17)
+    df = srv.at("textDocument/definition", page, 24, 17)
+    if h is None and df == []:
+        ok("plugin: hover and definition on a line changed since the last run give no answer")
+    else:
+        fail("plugin: hover and definition on a changed line", f"hover {h}, definition {df}")
+    srv.change(page, text, 4)
+    while srv.diagnostics(u, 3) is not None:
+        pass
     # As you type: the plugin's message at Page.md (tests/plugin/run.sh md-hole: 46:3).
     t0 = time.monotonic()
     srv.change(page, text + "\nA {broken hole.\n", 3)
