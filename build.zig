@@ -202,6 +202,8 @@ pub fn build(b: *std.Build) void {
         golden.step.dependOn(&boink_install.step);
         // tests/boink/dev_keep builds apps with `boink dev`: the hosts and the keep flavors.
         golden.step.dependOn(host_step);
+        // examples/docs_md has a Build.roc (PL1): its plugin runner links the plugin host.
+        golden.step.dependOn(plugin_host_step);
         golden.step.dependOn(&b.addRunArtifact(boink_unit).step);
         b.step("boink-test", "boink unit tests, tests/boink/ goldens and messages, roc check of the .boink examples").dependOn(&golden.step);
     }
