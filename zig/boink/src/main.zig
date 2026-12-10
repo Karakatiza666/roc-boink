@@ -38,7 +38,7 @@ const usage =
     \\usage: boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
     \\       boink gen [--check] [--target=<target>] <dir or .boink>...
     \\       boink emit [--target=<target>] <file.boink>
-    \\       boink emit --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims, or a virtual module>
+    \\       boink emit --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] [--parts] <file a plugin claims, or a virtual module>
     \\       boink explain [--json] [--target=<target>] <file.boink>
     \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
     \\       boink lsp
@@ -71,6 +71,12 @@ const Ctx = struct {
     /// `--no-build` (the language server): a plugin runner that is not stored is not built;
     /// boink exits 3.
     no_build: bool = false,
+    /// `--parts` (emit with `--app=`, the language server): stdout is the JSON object
+    /// `{"boink": <the plugin's text>, "map": <its map>}` in place of the module (PL1c).
+    parts: bool = false,
+    /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
+    claimed_boink: []const u8 = "",
+    claimed_map: []const u8 = "",
     /// The claimed file's text when it is not the file's (`--stdin`).
     text: ?[]const u8 = null,
     /// A stage records what the next run compares with: each claimed file's key and deps,
@@ -128,6 +134,10 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
             }
             if (std.mem.eql(u8, x, "--no-build")) {
                 ctx.no_build = true;
+                continue;
+            }
+            if (std.mem.eql(u8, x, "--parts")) {
+                ctx.parts = true;
                 continue;
             }
             if (!std.mem.startsWith(u8, x, "--target=")) {
@@ -236,6 +246,11 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     } else unreachable;
     const c: Claimed = .{ .path = if (std.mem.eql(u8, app_dir, ".")) base else try std.fs.path.join(ctx.a, &.{ app_dir, base }), .plugin = t };
     const r = try transformClaimed(ctx, dir, app_dir, c, explain) orelse return 1;
+    if (ctx.parts) {
+        const json = try std.json.Stringify.valueAlloc(ctx.a, .{ .boink = ctx.claimed_boink, .map = ctx.claimed_map }, .{});
+        try Io.File.stdout().writeStreamingAll(ctx.io, json);
+        return 0;
+    }
     try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else r.explain);
     return 0;
 }
@@ -1070,6 +1085,8 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
     };
     // The map names the file the plugin read.
     map.source = base;
+    ctx.claimed_boink = res.text;
+    ctx.claimed_map = res.runs;
     const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, std.fs.path.stem(c.path) });
     if (ctx.record) try writeIfChanged(ctx, out_path, res.text);
     return compileText(ctx, res.text, out_path, app_dir, explain, .{ .map = &map, .file = c.path, .src = src, .plugin = name });

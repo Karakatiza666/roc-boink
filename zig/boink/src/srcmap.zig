@@ -37,6 +37,15 @@ pub const Map = struct {
         return null;
     }
 
+    /// The inverse of `run`: the position of the output that copies `line:col` of the source,
+    /// through the first run that covers it (`end`: the column after the run in the output).
+    /// Runs only: a position that no run covers, though an anchor may, gives null.
+    pub fn inverse(m: Map, line: u32, col: u32) ?Pos {
+        for (m.runs) |e| if (e.src_line == line and col >= e.src_col and col < e.src_col + @max(e.len, 1))
+            return .{ .line = e.out_line, .col = e.out_col + (col - e.src_col), .end = e.out_col + e.len };
+        return null;
+    }
+
     /// The last anchor at or before `line:col` of the output: on the line, else before it.
     pub fn anchor(m: Map, line: u32, col: u32) ?Pos {
         var best: ?Anchor = null;
@@ -138,6 +147,23 @@ test "parse: a version 2 map with its source, runs and anchors" {
     // An anchor on an earlier line, when the line has none.
     try std.testing.expectEqual(@as(u32, 3), m.resolve(7, 1).?.line);
     try std.testing.expect(m.run(7, 1) == null);
+}
+
+test "inverse: a source position to the output position, through a run only" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const m = (try parse(a, "# source Post.md\n1 8 1 1 5\na 2 1 3 4\n2 10 3 9 2\n")).?;
+    // The second column of the first run: output 1:9, the run ends before column 13.
+    try std.testing.expectEqual(Pos{ .line = 1, .col = 9, .end = 13 }, m.inverse(1, 2).?);
+    try std.testing.expectEqual(Pos{ .line = 2, .col = 11, .end = 12 }, m.inverse(3, 10).?);
+    // Past the run, on another source line, and in text that only an anchor covers: nothing.
+    try std.testing.expect(m.inverse(1, 6) == null);
+    try std.testing.expect(m.inverse(2, 1) == null);
+    try std.testing.expect(m.inverse(3, 4) == null);
+    // It undoes `run`.
+    const p = m.run(2, 11).?;
+    try std.testing.expectEqual(@as(u32, 11), m.inverse(p.line, p.col).?.col);
 }
 
 test "parse: a version 1 map (no source line) still reads" {

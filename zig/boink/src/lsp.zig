@@ -173,8 +173,10 @@ const Event = union(enum) {
 /// The end of a run of `boink emit --app=` on a claimed document's text (`seq`: the run's
 /// number; a result older than the document's last run is not shown). `build`: the run
 /// may build the plugin runner. `code`: boink's exit status; 255: no status (a time
-/// limit, or it did not start). All owned by the server's gpa.
-const ClaimedRun = struct { uri: []u8, app: []u8, seq: u64, build: bool, code: u8, report: []u8 };
+/// limit, or it did not start). `text`: the document's text that the run read; `out`: the
+/// plugin's text and map (`boink emit --parts`; empty unless `code` is 0). All owned by the
+/// server's gpa.
+const ClaimedRun = struct { uri: []u8, app: []u8, seq: u64, build: bool, code: u8, report: []u8, text: []u8, out: []u8 };
 
 const Checked = struct { app_dir: []u8, report: []u8, status: []u8 };
 
@@ -255,6 +257,20 @@ fn note(log: *Io.Writer, comptime fmt: []const u8, args: anytype) void {
     log.flush() catch {};
 }
 
+/// The plugin's output for a claimed document's text: the text, the `.boink` text made from
+/// it, and the map of the `.boink` text to the text (srcmap.zig), all owned by the gpa.
+const Last = struct {
+    text: []u8,
+    boink: []u8,
+    map: []u8,
+
+    fn free(l: Last, gpa: Allocator) void {
+        gpa.free(l.text);
+        gpa.free(l.boink);
+        gpa.free(l.map);
+    }
+};
+
 const Document = struct {
     uri: []u8,
     path: []u8,
@@ -274,6 +290,14 @@ const Document = struct {
     /// during a run gives one more run after it).
     seq: u64 = 0,
     run: enum { idle, running, again } = .idle,
+    /// PL1c: the last run that gave a module: the text it read, and the plugin's `.boink`
+    /// text and map (`boink emit --parts`); hover and definition ask with them.
+    last: ?Last = null,
+
+    fn setLast(d: *Document, gpa: Allocator, l: ?Last) void {
+        if (d.last) |x| x.free(gpa);
+        d.last = l;
+    }
 
     fn freeUses(d: *Document, gpa: Allocator) void {
         for (d.uses) |u| gpa.free(u);
@@ -317,6 +341,7 @@ const Server = struct {
             s.gpa.free(d.typing);
             if (d.good) |g| s.gpa.free(g);
             if (d.app) |x| s.gpa.free(x);
+            d.setLast(s.gpa, null);
             d.freeUses(s.gpa);
         }
         s.docs.deinit(s.gpa);
@@ -639,6 +664,7 @@ const Server = struct {
             s.gpa.free(gone.typing);
             if (gone.good) |g| s.gpa.free(g);
             if (gone.app) |x| s.gpa.free(x);
+            gone.setLast(s.gpa, null);
             gone.freeUses(s.gpa);
             return;
         };
@@ -723,6 +749,8 @@ const Server = struct {
             s.gpa.free(r.uri);
             s.gpa.free(r.app);
             s.gpa.free(r.report);
+            s.gpa.free(r.text);
+            s.gpa.free(r.out);
         }
         s.claimed_runs -= 1;
         const app_dir = std.fs.path.dirname(r.app) orelse ".";
@@ -745,6 +773,7 @@ const Server = struct {
             d.due = s.now();
             return;
         }
+        if (r.code == 0) s.keepLast(a, d, r);
         var typing: []const u8 = "[]";
         if (r.code == 3) {
             if (s.runners.get(app_dir)) |st| switch (st) {
@@ -760,6 +789,16 @@ const Server = struct {
         s.gpa.free(d.typing);
         d.typing = s.gpa.dupe(u8, typing) catch return;
         s.publish(a, d.uri);
+    }
+
+    /// The plugin's output of a run that gave a module: `d`'s last good pair.
+    fn keepLast(s: *Server, a: Allocator, d: *Document, r: ClaimedRun) void {
+        const Out = struct { boink: []const u8, map: []const u8 };
+        const o = std.json.parseFromSliceLeaky(Out, a, r.out, .{}) catch return;
+        const text = s.gpa.dupe(u8, r.text) catch return;
+        const boink = s.gpa.dupe(u8, o.boink) catch return;
+        const map = s.gpa.dupe(u8, o.map) catch return;
+        d.setLast(s.gpa, .{ .text = text, .boink = boink, .map = map });
     }
 
     /// A file was saved or changed: a run that does not find the runner builds it again
@@ -898,15 +937,12 @@ const ClaimedJob = struct { uri: []u8, path: []u8, app: []u8, text: []u8, seq: u
 /// (stderr) posted to the inbox. Without `--no-build` it may build the runner: the time
 /// limit of a check; else that of the worker, and each plugin request has less.
 fn claimedTask(io: Io, gpa: Allocator, cfg: Config, job: ClaimedJob, inbox: *Inbox) void {
-    defer {
-        gpa.free(job.path);
-        gpa.free(job.text);
-    }
+    defer gpa.free(job.path);
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const a = arena_state.allocator();
     var argv: std.ArrayList([]const u8) = .empty;
-    argv.appendSlice(a, &.{ cfg.boink, "emit", std.fmt.allocPrint(a, "--app={s}", .{job.app}) catch "", "--stdin" }) catch {};
+    argv.appendSlice(a, &.{ cfg.boink, "emit", std.fmt.allocPrint(a, "--app={s}", .{job.app}) catch "", "--stdin", "--parts" }) catch {};
     if (cfg.roc) |r| argv.append(a, std.fmt.allocPrint(a, "--roc={s}", .{r}) catch "") catch {};
     if (!job.build) argv.append(a, "--no-build") catch {};
     argv.append(a, job.path) catch {};
@@ -915,6 +951,7 @@ fn claimedTask(io: Io, gpa: Allocator, cfg: Config, job: ClaimedJob, inbox: *Inb
     if (env) |*e| if (!job.build) e.put("BOINK_PLUGIN_TIMEOUT_MS", std.fmt.allocPrint(a, "{d}", .{@max(100, timeout - 500)}) catch "2500") catch {};
     var code: u8 = 255;
     var report: []const u8 = "";
+    var out: []const u8 = "";
     if (runChildEnv(a, io, argv.items, null, job.text, timeout, if (env) |*e| e else null)) |ran| {
         if (ran.timed_out) {
             report = std.fmt.allocPrint(a, "boink: the plugin gave no output for this text in {d} ms: stopped.", .{timeout}) catch "";
@@ -922,10 +959,11 @@ fn claimedTask(io: Io, gpa: Allocator, cfg: Config, job: ClaimedJob, inbox: *Inb
             report = ran.stderr;
             if (ran.term) |t| if (t == .exited) {
                 code = t.exited;
+                if (code == 0) out = ran.stdout[0 .. ran.stdout.len - ran.stderr.len];
             };
         }
     } else |e| report = std.fmt.allocPrint(a, "boink: cannot run `{s} emit`: {s}", .{ cfg.boink, @errorName(e) }) catch "";
-    inbox.put(io, .{ .claimed = .{ .uri = job.uri, .app = job.app, .seq = job.seq, .build = job.build, .code = code, .report = gpa.dupe(u8, report) catch @constCast(&[_]u8{}) } });
+    inbox.put(io, .{ .claimed = .{ .uri = job.uri, .app = job.app, .seq = job.seq, .build = job.build, .code = code, .report = gpa.dupe(u8, report) catch @constCast(&[_]u8{}), .text = job.text, .out = gpa.dupe(u8, out) catch @constCast(&[_]u8{}) } });
 }
 
 /// The diagnostics of a claimed document from boink's report on it: a message at the

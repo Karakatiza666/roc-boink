@@ -33,6 +33,7 @@
 # | md-meta | as md, a control character in a front matter value | roc's error at its line and column in Page.md (4:9; golden md_meta_report.txt) |
 # | md-block | as md, `{#if n}` in a table cell    | BLOCK LINE IN TABLE CELL at Page.md:43:10 (golden md_block_report.txt) |
 # | md-hole | as md, a `{` with no `}` in a paragraph | the plugin's error UNCLOSED HOLE at Page.md:46:3 |
+# | md-parts | `emit --stdin --no-build --parts` of md's Page.md | one JSON object: the plugin's `.boink` text (the stage's Page.boink) and its map |
 # | md-explain | `boink explain --app=` of md's Page.md; `emit --stdin --no-build` of a buffer with an unclosed hole | rows at Page.md:25:18; UNCLOSED HOLE at Page.md:46:3, the stage unchanged |
 set -u
 boink=$1 roc=$2
@@ -284,6 +285,16 @@ grep -qx 'Page.md:25:18  hole  text  reads n' "$out/md-explain.log" || bad "md-e
 { cat "$out/md/Page.md"; printf '\nA {broken hole.\n'; } | timeout 60 "$boink" emit --app="$out/md/app.roc" --roc="$roc" --stdin --no-build "$out/md/Page.md" > "$out/md-explain.log" 2>&1
 expect md-explain $? "── ● UNCLOSED HOLE ── $out/md/Page.md:46:3"
 cmp -s "$out/md-explain.before" "$out/md/.boink/app/Page.boink" || bad "md-explain: --stdin changed the stage" md-explain
+
+# md-parts (PL1c): `emit --stdin --no-build --parts` (the language server) gives the plugin's
+# `.boink` text, the same as the stage's, and its map, in one JSON object.
+timeout 60 "$boink" emit --app="$out/md/app.roc" --roc="$roc" --stdin --no-build --parts "$out/md/Page.md" < "$out/md/Page.md" > "$out/md-parts.json" 2> "$out/md-parts.err"
+python3 - "$out/md-parts.json" "$out/md-explain.before" << 'PY' || bad "md-parts: the JSON is not the plugin's text and map" md-parts
+import json, sys
+j = json.load(open(sys.argv[1], encoding="utf-8"))
+assert j["boink"] == open(sys.argv[2], encoding="utf-8").read()
+assert any(l[:1].isdigit() for l in j["map"].splitlines())
+PY
 
 # golden: the map composed through each plugin, and boink check's report of roc's error
 # through each map (the check_map case of tests/boink, through a plugin).
