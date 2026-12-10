@@ -15,12 +15,16 @@
 # aarch64-macos, kind "tool" in manifest.json, not in urls.txt), and the DVUI platform with its
 # package (scripts/release-dvui.sh: roc-boink-dvui-platform, the window platform at the root and
 # the headless one in headless/, and roc-boink-dvui; header-dvui.roc), and the VS Code extension
-# (scripts/release-vscode.sh: boink-vscode-VERSION.vsix, kind "editor", not in urls.txt).
+# (scripts/release-vscode.sh: boink-vscode-VERSION.vsix, kind "editor", not in urls.txt), and
+# boink as a Talon tool (scripts/release-boink-tool.sh: the platform roc-boink-tool with a host
+# for each of its five targets, kind "platform", and the app bundle boink-HASH.tar.zst, kind
+# "app", not in urls.txt, that `tln tool install Karakatiza666/roc-boink/boink@VERSION` builds).
 #
 #   scripts/release-platforms.sh steps [PLATFORM...]
 #       the builds of the platforms' hosts, one command a line, in order (PLATFORM: blitz,
-#       plugin, tools, dvui or vscode; the default is every one, in that order: the Blitz hosts,
-#       the plugin host, boink for each tools target, the DVUI hosts, `npm ci` of the extension). Each is one capped
+#       plugin, tools, dvui, vscode or boink-tool; the default is every one, in that order: the
+#       Blitz hosts, the plugin host, boink for each tools target, the DVUI hosts, `npm ci` of the
+#       extension, the hosts of the boink tool platform). Each is one capped
 #       job (scripts/job.sh heavy: a cold cross build peaked at 6.5 GiB); run them one by one.
 #   scripts/release-platforms.sh build [PLATFORM...]
 #       run each line of `steps` as its own job: scripts/job.sh heavy --peak (not inside a job
@@ -51,7 +55,9 @@
 #       size-and-symbol test of scripts/package-blitz.sh dev-free; counter linked for arm64glibc
 #       and x64mingw). Then check_platform of roc-boink-plugin: `roc build` of a plugin_tpl
 #       copy's Build.roc on the plugin URLs (plugin_tpl_copy, release-lib.sh). Then the boink
-#       archives (tools_check, scripts/release-tools.sh). Then DVUI (dvui_check,
+#       archives (tools_check, scripts/release-tools.sh). Then the boink tool bundles
+#       (boink_tool_check, scripts/release-boink-tool.sh: the bundles' contents, then `tln tool
+#       install` through tests/release/talon_fake_api.py and `boink --version`). Then DVUI (dvui_check,
 #       scripts/release-dvui.sh: window and headless builds on the URL, run headless; the
 #       .boink app with the boink of `build`). Prints the sizes.
 #   scripts/release-platforms.sh fetch RELEASE_DIR
@@ -68,7 +74,7 @@
 # CORE_URL HTML_URL (the rest of the check, in the home that check_platform filled). Only blitz
 # is such a platform (PLATFORMS below). The plugin host, boink and the DVUI hosts have build
 # steps only (EXTRAS below), and their release and check functions are in release-plugin.sh,
-# release-tools.sh, release-dvui.sh and release-vscode.sh.
+# release-tools.sh, release-dvui.sh, release-vscode.sh and release-boink-tool.sh.
 #
 # Needs what the builds need (scripts/package-blitz.sh: cargo, the repo's tools/zig and
 # tools/roc), python3, binutils (strip, ar) and rustup's llvm-tools (llvm-strip).
@@ -91,11 +97,13 @@ case $roc in /*) ;; *) roc=$ROOT/$roc ;; esac
 . scripts/release-dvui.sh
 # shellcheck source=scripts/release-vscode.sh
 . scripts/release-vscode.sh
+# shellcheck source=scripts/release-boink-tool.sh
+. scripts/release-boink-tool.sh
 WORK=$ROOT/.tmp/release-platforms
 PLATFORMS="blitz"
 # The parts with build steps but no platform function set: the plugin host, boink and the
 # DVUI hosts (dvui_steps, release-dvui.sh).
-EXTRAS="plugin tools dvui vscode"
+EXTRAS="plugin tools dvui vscode boink-tool"
 plugin_steps() { echo "tools/zig/zig build plugin-host"; }
 tools_steps() { local t; for t in $TOOLS_TARGETS; do echo "scripts/release-tools.sh build-one $t"; done; }
 
@@ -409,10 +417,12 @@ release() { # VERSION [RELEASE_DIR]
 	release_plugin "$version" "$base"
 	release_tools "$version" "$rel" "$base"
 	release_vscode "$version" "$rel" "$base"
+	# The boink tool platform and the app that Talon builds (release-boink-tool.sh).
+	release_boink_tool "$version" "$base" > /dev/null
 	# The DVUI platform (both hosts) and its package (release-dvui.sh).
 	release_dvui "$version" "$rel"
 	sums "$rel"
-	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api roc-boink-dvui-platform roc-boink-dvui in manifest.json, urls.txt and SHA256SUMS; the boink archives in manifest.json and SHA256SUMS" >&2
+	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api roc-boink-dvui-platform roc-boink-dvui roc-boink-tool in manifest.json, urls.txt and SHA256SUMS; the boink archives and the boink app bundle in manifest.json and SHA256SUMS" >&2
 }
 TAB=$'\t'
 one_core_header() { # HEADER CORE_URL
@@ -461,6 +471,14 @@ check() { # [RELEASE_DIR]
 	fi
 	tools_check "$rel" || fails=$((fails + 1))
 	vscode_check "$rel" || fails=$((fails + 1))
+	# The boink tool bundles: installed with Talon through the fake GitHub API (a subshell: its
+	# `die` stops only this check).
+	if (boink_tool_check "$rel" "$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$rel/manifest.json")" "$w/boink-tool"); then
+		echo "[release-platforms] boink-tool: the bundles install with tln tool install, and boink --version prints the version"
+	else
+		echo "[release-platforms] FAIL: boink-tool: boink_tool_check"
+		fails=$((fails + 1))
+	fi
 	# DVUI: its .boink app is built with the boink of `build` (unless BOINK names another).
 	BOINK=${BOINK:-$BLITZ_REL/boink/bin/boink} dvui_check "$rel" || fails=$((fails + 1))
 	[ $fails -eq 0 ] || die "$fails platform check(s) failed"

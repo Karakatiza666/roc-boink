@@ -30,7 +30,7 @@ BOINK_TOOL_NOTICES='"Zig standard library and compiler_rt" musl "LLVM compiler-r
 BOINK_TOOL_LICENSES="README.md zig-LICENSE musl-COPYRIGHT llvm-LICENSE.TXT mingw-w64-COPYING"
 
 # release_boink_tool VERSION BASE [TARGETS]: stage and bundle roc-boink-tool, then the app boink, whose
-# main.roc names the platform's release URL (BASE/<file>).
+# main.roc names the platform's release URL (BASE/<file>). Adds both rows to $new (boink_tool_rows).
 release_boink_tool() {
   local version=$1 base=${2%/} pf app t targets want nightly
   mkdir -p "$stage/roc-boink-tool"
@@ -66,8 +66,51 @@ release_boink_tool() {
 	roc: \"$nightly\",
 }"
   app=$(bundle boink)
+  boink_tool_rows "$new" "$version" "$base" "$pf" "$app"
   echo "$pf $app"
 }
+
+# boink_tool_rows DIR VERSION BASE PF APP: the rows of the two bundles in DIR/manifest.json
+# (made when it is not there): roc-boink-tool with kind "platform" and boink with kind "app",
+# each kind from the first word of the staged main.roc. urls.txt gets the platform only: it
+# lists what an app header names, and no header names the app (fetch_all skips the kind app).
+# Old rows of the two names are replaced, and their old files removed.
+boink_tool_rows() {
+  local dir=$1 version=$2 base=$3 commit nightly
+  commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
+  if [ "$commit" != unknown ] && [ -n "$(git status --porcelain)" ]; then commit+=-dirty; fi
+  nightly=$("$roc" version) || die "$roc version failed"
+  [[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"
+  nightly=${BASH_REMATCH[0]}
+  python3 -I - "$dir" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$stage" "$4" "$5" <<'PY' || die "the rows of the boink tool bundles were not written"
+import hashlib, json, os, re, sys
+dir, version, commit, run, roc, base, stage, pf, app = sys.argv[1:]
+want = {"roc-boink-tool": (pf, "platform"), "boink": (app, "app")}
+path = os.path.join(dir, "manifest.json")
+man = json.load(open(path)) if os.path.exists(path) else {"version": version, "commit": commit, "run": run, "roc": roc, "base_url": base, "files": []}
+for old in [f for f in man["files"] if f["name"] in want and f["file"] != want[f["name"]][0]]:
+    if os.path.exists(os.path.join(dir, old["file"])):
+        os.remove(os.path.join(dir, old["file"]))
+man["files"] = [f for f in man["files"] if f["name"] not in want]
+for name, (file, kind) in want.items():
+    head = re.sub(r"(?m)^\s*#.*\n", "", open(os.path.join(stage, name, "main.roc")).read()).split(None, 1)[0]
+    if head != kind:
+        sys.exit(f"{name}: main.roc starts with {head!r}, not {kind}")
+    data = open(os.path.join(dir, file), "rb").read()
+    man["files"].append({"name": name, "kind": kind, "hash": file[len(name) + 1:-len(".tar.zst")], "file": file,
+                         "url": f"{base}/{file}", "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
+with open(path, "w") as f:
+    json.dump(man, f, indent=2)
+    f.write("\n")
+urls = os.path.join(dir, "urls.txt")
+lines = [l for l in open(urls).read().splitlines() if l.split()[0] not in want] if os.path.exists(urls) else []
+lines.append(f"roc-boink-tool {base}/{pf}")
+open(urls, "w").write("\n".join(lines) + "\n")
+PY
+}
+
+# boink-tool_steps: the builds of the hosts (scripts/release-platforms.sh steps/build).
+boink-tool_steps() { echo "tools/zig/zig build boink-tool-host"; }
 
 # boink_tool_check OUT VERSION WORK: the two bundles of OUT as Talon installs them. Fails with a
 # message on the first problem. Uses the caller's `roc` and `die`; WORK is emptied.
@@ -177,6 +220,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   mkdir -p "$new" "$out"
   new_home "$home"
   serve_dir "$new" "$stage"
+  # The rows go to the bundles' directory first, then the bundles and the rows into out.
+  for f in urls.txt manifest.json; do [ ! -f "$out/$f" ] || cp "$out/$f" "$new/"; done
   release_boink_tool "$version" "$base" "$targets" >"$stage/names"
   for f in "$new"/*; do cp "$f" "$out/"; done
   echo "The boink tool bundles of $version in $out:" >&2

@@ -36,6 +36,26 @@ mkdir -p "$stage" "$new"
 new_home "$home"
 serve_dir "$new" "$stage"
 read -r pf app < <(release_boink_tool "$version" "https://github.com/Karakatiza666/roc-boink/releases/download/$version")
+# The rows: roc-boink-tool is a platform (in urls.txt), boink an app (not in urls.txt), and
+# fetch_all (the allow-list of release-lib.sh) fetches the platform and skips the app.
+python3 -I - "$new" "$pf" "$app" <<'PY' || die "the manifest rows of the bundles"
+import json, os, sys
+d, pf, app = sys.argv[1:]
+rows = {f["name"]: (f["kind"], f["file"]) for f in json.load(open(os.path.join(d, "manifest.json")))["files"]}
+want = {"roc-boink-tool": ("platform", pf), "boink": ("app", app)}
+if rows != want:
+    sys.exit(f"manifest.json rows {rows}, not {want}")
+urls = [l.split()[0] for l in open(os.path.join(d, "urls.txt")).read().splitlines()]
+if urls != ["roc-boink-tool"]:
+    sys.exit(f"urls.txt names {urls}, not only roc-boink-tool")
+PY
+RELEASE_NO_SEED=1 new_home "$w/fetch-home"
+fetch_all "$w/fetch-home" "$stage" "$new" || die "fetch_all of the release directory"
+h=${pf#roc-boink-tool-}
+[ -d "$w/fetch-home/.cache/roc/packages/${h%.tar.zst}" ] || die "fetch_all did not fetch $pf"
+h=${app#boink-}
+[ ! -e "$w/fetch-home/.cache/roc/packages/${h%.tar.zst}" ] || die "fetch_all fetched the app $app"
+echo "[boink-tool-test] ok: manifest.json has roc-boink-tool (platform) and boink (app); fetch_all fetches the platform and skips the app"
 kill "$serve_pid"; wait "$serve_pid" 2>/dev/null || true; serve_pid=
 boink_tool_check "$new" "$version" "$w/check"
 echo "[boink-tool-test] ok: the bundles install with Talon, and boink --version is boink $version"
