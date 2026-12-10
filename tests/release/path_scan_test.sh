@@ -4,7 +4,7 @@
 # the scan fails and names the asset, the path and the member. (2) The member's name is a Zig cache
 # path (an ar long name): the scan fails. (3) The same release without the paths: the scan passes.
 # Run it in a capped scope (scripts/ci.sh release-tools runs it as one of its jobs); each scan has a
-# 60 s limit.
+# 300 s limit.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root" || exit 1
@@ -34,7 +34,7 @@ PY
 scan() { # NAME WANT_RC DIR PATTERN...
 	local name=$1 want=$2 d=$3 rc pat
 	shift 3
-	timeout 60 python3 -I scripts/release-path-scan.py "$d" "$root" > "$w/$name.log" 2>&1
+	timeout 300 python3 -I scripts/release-path-scan.py "$d" "$root" > "$w/$name.log" 2>&1
 	rc=$?
 	[ "$rc" -eq "$want" ] || { echo "[path-scan-test] FAIL $name: exit $rc, want $want" >&2; cat "$w/$name.log" >&2; fails=$((fails + 1)); return; }
 	for pat in "$@"; do
@@ -48,5 +48,37 @@ release "$w/name" .zig-cache/o/0123abcd/host_zcu.o "clean"
 scan "path in a member name" 1 "$w/name" "(member name): .zig-cache/o/"
 release "$w/clean" host_zcu.o "/boink/src/host.zig /cargo/registry/src/x.rs"
 scan "clean" 0 "$w/clean" "0 findings"
+# libaccesskit.a (the allowlist): AccessKit's upstream copy (zig-pkg, pinned in the scan) after
+# release-normalize.py passes; one byte changed outside the allowed text fails; with no upstream
+# copy the scan fails for that file.
+ak=$(python3 -I -c 'import importlib.util as u, sys; s = u.spec_from_file_location("s", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print("zig-pkg/%s/%s" % m.ACCESSKIT[1:3])' scripts/release-path-scan.py)
+akrel() { # DIR [FLIP]: DIR/roc-boink-dvui-platform-0.tar.zst with targets/x64glibc/libaccesskit.a
+	local b=$1.build
+	mkdir -p "$1" "$b/targets/x64glibc"
+	cp "$ak" "$b/targets/x64glibc/libaccesskit.a"
+	chmod u+w "$b/targets/x64glibc/libaccesskit.a"
+	python3 -I scripts/release-normalize.py "$b/targets/x64glibc/libaccesskit.a" 2> /dev/null
+	[ -z "${2:-}" ] || python3 -I -c 'import sys; p = sys.argv[1]; d = bytearray(open(p, "rb").read()); d[len(d) // 2] ^= 1; open(p, "wb").write(d)' "$b/targets/x64glibc/libaccesskit.a"
+	tar -C "$b" -cf - targets | zstd -q -o "$1/roc-boink-dvui-platform-0.tar.zst"
+}
+if [ -f "$ak" ]; then
+	akrel "$w/ak"
+	scan "accesskit: upstream copy" 0 "$w/ak" "0 findings"
+	akrel "$w/akflip" flip
+	scan "accesskit: one byte changed" 1 "$w/akflip" "allowlisted file not proven: not accesskit-c 0.23.0"
+	mkdir -p "$w/noroot/.tmp"
+	timeout 300 python3 -I scripts/release-path-scan.py "$w/ak" "$w/noroot" > "$w/noak.log" 2>&1
+	rc=$?
+	if [ $rc -eq 1 ] && grep -qF "no upstream copy" "$w/noak.log"; then
+		echo "[path-scan-test] ok: accesskit: no upstream copy"
+	else
+		echo "[path-scan-test] FAIL accesskit: no upstream copy: exit $rc" >&2
+		cat "$w/noak.log" >&2
+		fails=$((fails + 1))
+	fi
+else
+	echo "[path-scan-test] FAIL: no $ak (build the DVUI host: zig build dvui-release -Ddvui)" >&2
+	fails=$((fails + 1))
+fi
 [ $fails -eq 0 ] || { echo "[path-scan-test] $fails failed" >&2; exit 1; }
 echo "[path-scan-test] all passed"

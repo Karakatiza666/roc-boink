@@ -29,13 +29,42 @@ import zipfile
 
 # (asset regex, path regex, text regex): see the docstring.
 ALLOW = [
-    # libaccesskit.a is AccessKit's prebuilt release library (accesskit-c, lib/linux/x86_64/static/,
-    # from the zig-pkg dependency of DVUI); no build here makes it. Its Rust panic locations name
-    # the crates' sources on AccessKit's own CI runner. The bytes are the same in every release (the
-    # dependency's hash pins them), and they name no machine of ours.
-    (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)targets/x64glibc/libaccesskit\.a$",
+    # libaccesskit.a is AccessKit's prebuilt release library, accesskit-c 0.23.0
+    # (https://github.com/AccessKit/accesskit-c/releases/download/0.23.0/accesskit-c-0.23.0.zip,
+    # lib/linux/x86_64/static/libaccesskit.a, the zig-pkg dependency of DVUI); no build here makes
+    # it. Its Rust panic locations name the crates' sources on AccessKit's own CI runner. The file
+    # must be that library (ACCESSKIT below: scan_accesskit proves it), else the scan fails.
+    (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)targets/[^/]+/libaccesskit\.a$",
      rb"/home/runner/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
 ]
+# The pinned upstream copy: its zig-pkg directory (the dependency hash) and its sha256.
+ACCESSKIT = ("accesskit-c 0.23.0", "N-V-__8AAEFGZhErLHq9UH3Pw21WPLBLfjYaqLIboPjbQHTB",
+             "lib/linux/x86_64/static/libaccesskit.a",
+             "2eb98f27a33f0a7f4d7593fdbde8b967bc82b64b037feecf2056e61064cb5f32")
+
+
+def check_accesskit(root, shipped):
+    """None when SHIPPED (bytes) is the pinned upstream libaccesskit.a after the packaging
+    transform (scripts/release-normalize.py, as package-dvui.sh applies it), else why not."""
+    import hashlib
+    name, pkg, rel, sha = ACCESSKIT
+    src = os.path.join(root, "zig-pkg", pkg, rel)
+    if not os.path.isfile(src):
+        return "no upstream copy %s (%s) to prove it is AccessKit's: build the DVUI host first" % (src, name)
+    if hashlib.sha256(open(src, "rb").read()).hexdigest() != sha:
+        return "the upstream copy %s does not have the pinned sha256 of %s" % (src, name)
+    work = tempfile.mkdtemp(prefix="accesskit.", dir=os.path.join(root, ".tmp"))
+    try:
+        t = os.path.join(work, "libaccesskit.a")
+        shutil.copy(src, t)
+        os.chmod(t, 0o644)
+        subprocess.run([sys.executable, "-I", os.path.join(root, "scripts", "release-normalize.py"), t],
+                       check=True, stderr=subprocess.DEVNULL)
+        if open(t, "rb").read() != shipped:
+            return "not %s after the packaging transform (release-normalize.py)" % name
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return None
 
 
 def patterns(root, home):
@@ -87,8 +116,8 @@ def ar_members(data):
 
 
 class Scan:
-    def __init__(self, pats):
-        self.pats, self.fails, self.files = pats, [], 0
+    def __init__(self, pats, root):
+        self.pats, self.fails, self.files, self.root = pats, [], 0, root
 
     def bytes(self, asset, path, member, data):
         allowed = [m.span() for a, p, t in ALLOW if re.fullmatch(a, asset) and re.search(p, path)
@@ -104,6 +133,10 @@ class Scan:
 
     def blob(self, asset, path, data, member=""):
         self.files += 1
+        if not member and any(re.fullmatch(a, asset) and re.search(p, path) for a, p, _ in ALLOW):
+            why = check_accesskit(self.root, data)
+            if why:
+                self.fails.append("FAIL %s / %s / -: allowlisted file not proven: %s" % (asset, path, why))
         if data[:8] == b"!<arch>\n":
             try:
                 members = list(ar_members(data))
@@ -141,7 +174,7 @@ def main():
         sys.exit(__doc__)
     rel = os.path.abspath(sys.argv[1])
     root = os.path.abspath(sys.argv[2] if len(sys.argv) == 3 else os.path.join(os.path.dirname(__file__), ".."))
-    scan = Scan(patterns(root, os.environ.get("HOME", "")))
+    scan = Scan(patterns(root, os.environ.get("HOME", "")), root)
     tmp_base = os.path.join(root, ".tmp")
     os.makedirs(tmp_base, exist_ok=True)
     work = tempfile.mkdtemp(prefix="path-scan.", dir=tmp_base)
