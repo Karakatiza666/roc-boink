@@ -5,7 +5,8 @@
 # job there failed), at most 3 macOS runners at once in the waves:
 #   wave 1: host, engine, typecheck
 #   wave 2: check, lives, safari, release-bundle (lives caches the test host for wave 3; release-bundle needs
-#           host only, the longest job of wave 1, and runs when host is not selected too)
+#           host only, the longest job of wave 1, and runs when host is not selected too; and the Linux job
+#           boink-macos-archive, which makes the archived boink it tests)
 #   wave 3: apps, specs (with the bundles), timings
 #   wave 4: releases, outside, axprobe
 #   wave 5: keysprobe, probe
@@ -627,6 +628,35 @@ jobs:
             "Stopwatch UserDefaults=${{ env.RELEASES == '[]' && 'not-asked' || steps.stopwatch.outcome }}" \
             "quarantine=${{ env.RELEASES == '[]' && 'not-asked' || steps.quarantine.outcome }}"
 
+  # The boink that users download for macOS, made as the release makes it: on Linux, cross-built by the pinned zig
+  # (scripts/release-tools.sh build-one, then archive-one: bin/boink signed ad hoc by zig's linker, the licenses), and
+  # handed to release-bundle with its sha256 (artifact boink-macos, 1 day). Selected with the `release-bundle` line.
+  boink-macos-archive:
+    needs: select
+    if: needs.select.outputs.release_bundle == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: 0.0.2
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: build and archive boink for aarch64-macos
+        shell: bash
+        run: |
+          set -o pipefail
+          { scripts/release-tools.sh build-one aarch64-macos && scripts/release-tools.sh archive-one aarch64-macos "$VERSION" dist/boink \
+            && scripts/release-macos.sh boink-archive dist/boink; } 2>&1 | tee boink-archive.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: boink-macos
+          path: |
+            dist/boink/boink-${{ env.VERSION }}-aarch64-macos.tar.gz
+            dist/boink/boink-${{ env.VERSION }}-aarch64-macos.tar.gz.sha256
+          retention-days: 1
+          if-no-files-found: error
+
   # The macOS platform bundle of a release (the `release-bundle` line; scripts/release-macos.sh).
   # First the test build of libhost.a, where each pattern of the test code check must match
   # (host-control, which then removes that build); then the release build, built fresh with no
@@ -643,8 +673,8 @@ jobs:
   release-bundle:
     # It uses nothing of host; it waits for it only to keep to the waves (host is the longest job of wave 1). A host
     # that is not selected is skipped, and the job still runs; a host that failed or was cancelled stops it.
-    needs: [select, host]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_bundle == 'true') && (needs.host.result == 'success' || needs.host.result == 'skipped') }}
+    needs: [select, host, boink-macos-archive]
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_bundle == 'true') && (needs.host.result == 'success' || needs.host.result == 'skipped') && needs.boink-macos-archive.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 20
     env:
@@ -688,7 +718,17 @@ jobs:
         run: |
           set -o pipefail
           scripts/release-macos.sh check "dist/macos-$VERSION" 2>&1 | tee check.log
-      # TODO(release-tools): run the archived aarch64-macos boink (codesign -v, then boink check and build counter_tpl), added with scripts/release-tools.sh
+      # The boink users download (made on Linux by boink-macos-archive): its sha256, its files, codesign -v and the mutant
+      # (a copy with the signature removed must fail codesign -v), then boink check and build of counter_tpl from the bundle URLs.
+      - uses: actions/download-artifact@v8
+        with:
+          name: boink-macos
+          path: boink-archive
+      - name: the archived boink (sha256, codesign -v, its unsigned mutant, check and build counter_tpl)
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/release-macos.sh boink-archive boink-archive "dist/macos-$VERSION" 2>&1 | tee boink-archive.log
       - name: sizes and hashes
         if: always()
         shell: bash
@@ -1065,7 +1105,7 @@ jobs:
   # skipped does not count. A capacity cancel is red: rerun the failed jobs.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, axprobe, keysprobe, probe, stubprobe, outside, safari]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, axprobe, keysprobe, probe, stubprobe, outside, safari]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

@@ -44,6 +44,7 @@ RULES = {
     "stubprobe": ["stubprobe"], "apps": ["apps", "checks"], "specs": ["specs", "bundles"], "lives": ["lives"],
     "timings": ["timings"], "releases": ["releases", "shots"], "outside": ["outside"], "safari": ["safari"],
     "axprobe": ["axprobe"], "keysprobe": ["keysprobe"], "release-bundle": ["release_bundle"],
+    "boink-macos-archive": ["release_bundle"],
 }
 
 
@@ -121,7 +122,7 @@ def _job(name, conclusion, steps=1):
 def _all(**over):
     """Every job of a full list: passed, but `probe`, `axprobe` and `stubprobe` (not selected), skipped."""
     jobs = {n: _job(n, "success") for n in ("select", "engine", "check", "typecheck", "host", "apps (macos-15)", "specs (macos-15)", "timings",
-                                            "lives", "releases (macos-15)", "release-bundle", "keysprobe", "outside", "safari")}
+                                            "lives", "releases (macos-15)", "release-bundle", "boink-macos-archive", "keysprobe", "outside", "safari")}
     for n in ("probe", "axprobe", "stubprobe"):
         jobs[n] = _job(n, "skipped", 0)
     jobs.update(over)
@@ -176,6 +177,7 @@ def self_test():
     nohost = dict(SELECT, host="false")
     case("release-bundle selected, host not selected: both ran/skipped", _all(host=_job("host", "skipped", 0)), nohost, 0, "| host | skipped |")
     case("release-bundle selected, host not selected: it was skipped", _all(host=_job("host", "skipped", 0), **{"release-bundle": _job("release-bundle", "skipped", 0)}), nohost, 1, "| release-bundle | SKIPPED but selected")
+    case("release-bundle selected, its Linux boink archive skipped", _all(**{"boink-macos-archive": _job("boink-macos-archive", "skipped", 0)}), SELECT, 1, "| boink-macos-archive | SKIPPED but selected")
     case("the summary's own row is left out", _all(summary=_job("summary", "failure", 1)), SELECT, 0, None)
 
     # The workflow: summary needs every job, and the rules of this file are the `if` of each job.
@@ -210,6 +212,8 @@ def self_test():
     need = {need} if isinstance(need, str) else set(need or ())
     cond = str(rb.get("if", ""))
     for ok, what in (("host" in need and "select" in need, "needs select and host"),
+                     ("boink-macos-archive" in need, "needs boink-macos-archive (the archived boink it tests)"),
+                     ("needs.boink-macos-archive.result == 'success'" in cond, "its `if` needs the archive job to have passed"),
                      ("!cancelled()" in cond, "its `if` has !cancelled()"),
                      ("needs.host.result == 'success'" in cond and "needs.host.result == 'skipped'" in cond, "its `if` accepts a host that succeeded or was skipped"),
                      ("needs.select.outputs.release_bundle == 'true'" in cond, "its `if` asks for the selection")):

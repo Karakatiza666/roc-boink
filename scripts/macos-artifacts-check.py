@@ -10,7 +10,9 @@ of the release-bundle job, in a step whose `if` needs the job's upload line and 
 the Roc bundles roc-boink-macos (the platform, with libhost.a and the generated .tbd stubs inside),
 roc-boink-core and roc-boink-appkit, and manifest-macos.json and stubs.txt (the generator's summary: install
 names, sizes, counts, sha256), by their names, and nothing else. So a .tbd stub never leaves the runner
-outside the platform bundle. A step of scripts/ci.sh (macos-artifacts): it needs PyYAML, no Mac.
+outside the platform bundle. The second exception: the artifact boink-macos of the Linux job
+boink-macos-archive, the boink archive of a release for aarch64-macos (the same file users download) and its
+.sha256, for release-bundle to test on the Mac; kept 1 day. A step of scripts/ci.sh (macos-artifacts): it needs PyYAML, no Mac.
 """
 import re
 import sys
@@ -28,6 +30,9 @@ EXCEPTION_NAME = "release-macos"
 EXCEPTION_IF = "needs.select.outputs.release_bundle_upload == 'true'"
 EXCEPTION_PATH = re.compile(r"dist/macos-X/roc-boink-(macos|core|appkit)-\*\.tar\.zst")
 EXCEPTION_OTHER = {"dist/macos-X/manifest-macos.json", "dist/macos-X/stubs.txt"}
+BOINK_JOB = "boink-macos-archive"
+BOINK_NAME = "boink-macos"
+BOINK_PATHS = {"dist/boink/boink-X-aarch64-macos.tar.gz", "dist/boink/boink-X-aarch64-macos.tar.gz.sha256"}
 
 
 def why_not(path, job, cond, name, days):
@@ -47,6 +52,12 @@ def why_not(path, job, cond, name, days):
         if days != 7:
             return "the release bundles are not kept 7 days"
         return None if cond.strip() == EXCEPTION_IF else "the release bundles are uploaded without `if: %s`" % EXCEPTION_IF
+    if path in BOINK_PATHS or name == BOINK_NAME:
+        if job != BOINK_JOB or name != BOINK_NAME or path not in BOINK_PATHS:
+            return "the boink archive leaves only as %s and its .sha256 in the artifact %s of the job %s" % (sorted(BOINK_PATHS)[0], BOINK_NAME, BOINK_JOB)
+        if set(re.findall(r"\$\{\{\s*(.*?)\s*\}\}", given)) != {"env.VERSION"}:
+            return "another expression than env.VERSION in the name of the boink archive"
+        return None if days == 1 else "the boink archive is not kept 1 day"
     if "**" in path:
         return "`**` matches whole directories"
     if BUNDLE.search(path):

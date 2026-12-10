@@ -31,6 +31,11 @@
 #       after `build`: the four archives into OUT_DIR, their rows into OUT_DIR/manifest.json
 #       (made when it is not there; old tool rows are replaced), SHA256SUMS made again, then
 #       `check`. BASE_URL: the manifest's base_url, else the GitHub release URL of VERSION.
+#   scripts/release-tools.sh archive-one TARGET VERSION OUT_DIR
+#       after `build-one TARGET`: that target's archive alone into OUT_DIR, with
+#       ARCHIVE.sha256 (`sha256sum` format) beside it; no manifest row. The macOS workflow's
+#       job boink-macos-archive makes the aarch64-macos one on Linux, and release-bundle tests it
+#       on the Mac (scripts/release-macos.sh boink-archive).
 #   scripts/release-tools.sh check OUT_DIR
 #       the checks of the archives that the manifest names: one row per target, its sha256 and
 #       bytes; the archive's file list; the binary's format (file(1)); no build-machine path in
@@ -237,6 +242,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     done
     ;;
   build-one) [ $# -eq 2 ] || die "build-one TARGET"; tools_build_one "$2" ;;
+  archive-one)
+    [ $# -eq 4 ] || die "archive-one TARGET VERSION OUT_DIR"
+    mkdir -p "$4"
+    out=$(cd "$4" && pwd)
+    f=boink-$3-$2.tar.gz
+    tools_stage "$2" "$TOOLS_WORK/stage-one/$2"
+    tools_tar "$TOOLS_WORK/stage-one/$2" "$out/$f"
+    rm -rf "$TOOLS_WORK/stage-one"
+    (cd "$out" && sha256sum "$f" > "$f.sha256")
+    echo "[release-tools] $out/$f: $(stat -c %s "$out/$f") B, $(cut -c1-16 "$out/$f.sha256")..." >&2
+    ;;
   check) [ $# -eq 2 ] || die "check OUT_DIR"; tools_check "$(cd "$2" && pwd)" || die "the check of the boink archives failed" ;;
   [0-9]*)
     [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version $1 is not MAJOR.MINOR.PATCH"

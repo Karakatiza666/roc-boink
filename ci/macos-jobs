@@ -72,7 +72,10 @@
 #   os macos-26 a second runner version: the apps, specs (with the bundles) and releases jobs run on macos-15 and on
 #              this one (a matrix; macos-15 is always in). Each costs the jobs' minutes again, so add it
 #              only for a run that checks the version (macos-26: arm64, Xcode 26.3 present)
-#   release-bundle  the macOS platform bundle (scripts/release-macos.sh, VERSION in the job's env): the
+#   release-bundle  (also selects the Linux job boink-macos-archive: the aarch64-macos boink archive as the release
+#              makes it, tested here by scripts/release-macos.sh boink-archive: sha256, codesign -v, its unsigned
+#              mutant, boink check and build of counter_tpl from the bundle URLs)
+#              the macOS platform bundle (scripts/release-macos.sh, VERSION in the job's env): the
 #              test host and the control of the test code check, the release host and host-check, then
 #              `bundle` (core and appkit, the .tbd stubs generated from libhost.a into the stage, the
 #              overlay and layout checks, roc bundle of roc-boink-macos, manifest-macos.json) and

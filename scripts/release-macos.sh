@@ -38,6 +38,20 @@
 #       the count of SDK or Xcode paths in the binary (must be 0), and a launch with
 #       BOINK_TIMING=1 (the release host quits after its first turn: exit 0 and its timing
 #       line), for each app. Needs zig-out/bin/boink (`tools/zig/zig build boink`).
+#       BOINK=FILE: that boink instead of zig-out/bin/boink. Each app is first `boink check`ed.
+#   scripts/release-macos.sh boink-archive DIR [OUT_DIR]
+#       the boink that users download for macOS, made on Linux (scripts/release-tools.sh
+#       archive-one aarch64-macos; the workflow job boink-macos-archive): DIR holds
+#       boink-VERSION-aarch64-macos.tar.gz and its .sha256. The sha256 must match, the archive must
+#       hold exactly the files of scripts/release-tools.sh's archives, bin/boink must be an arm64
+#       Mach-O whose ad-hoc signature covers every page (scripts/macho-adhoc-check.py). On the
+#       Mac also `codesign -v bin/boink`, and its mutant: a copy with `codesign --remove-signature`
+#       must fail codesign -v and macho-adhoc-check.py. With OUT_DIR (the bundles of `bundle`):
+#       `check OUT_DIR` with that boink, on counter_tpl only.
+#   scripts/release-macos.sh boink-archive-self-test
+#       (Linux or Mac) boink-archive on an archive of a small Mach-O that zig links for
+#       aarch64-macos.15.0 (signed ad hoc as boink is): it must pass, and must fail for a wrong
+#       sha256, an extra file, a missing LICENSE, a changed page, no LC_CODE_SIGNATURE.
 #   scripts/release-macos.sh host-control
 #       the positive control of host-check, on a test build (scripts/macos.sh host test): each
 #       pattern of scripts/macos-test-symbols.txt matches there on its own. Then it removes
@@ -72,6 +86,8 @@ REL=$ROOT/.tmp/macos-release
 MIN_MACOS=15.0
 # The newest SDK whose Swift runtime the host may need: that of macOS 15 (CLT 16.4, SDK 15.5).
 PROMISED_SDK=15.5
+# The boink of `check` (boink-archive sets the archived one).
+BOINK=${BOINK:-$ROOT/zig-out/bin/boink}
 CLT=${CLT:-/Library/Developer/CommandLineTools}
 # The platform bundle's name.
 NAME=roc-boink-macos
@@ -314,10 +330,12 @@ url_in() { python3 -I -c 'import json, sys; print([f["url"] for f in json.load(o
 
 # check OUT: release step 6 for macOS (see the header).
 check() {
-	[ $# -eq 1 ] && [ -f "$1/manifest-macos.json" ] || die "usage: scripts/release-macos.sh check OUT_DIR (with manifest-macos.json)"
-	local out work home app exe code=0 n f core_url appkit_url pf_url boink=$ROOT/zig-out/bin/boink
+	[ $# -ge 1 ] && [ -f "$1/manifest-macos.json" ] || die "usage: scripts/release-macos.sh check OUT_DIR [APP...] (with manifest-macos.json)"
+	local out work home app exe code=0 n f core_url appkit_url pf_url apps
 	out=$(cd "$1" && pwd)
-	[ -x "$boink" ] || die "no $boink (tools/zig/zig build boink)"
+	shift
+	apps=${*:-counter_tpl todos_tpl}
+	[ -x "$BOINK" ] || die "no $BOINK (tools/zig/zig build boink)"
 	mkdir -p "$REL"
 	work=$(mktemp -d "$REL/check.XXXXXX")
 	home=$work/home
@@ -338,16 +356,16 @@ check() {
 	pf_url=$(url_in "$out" roc-boink-macos)
 	mkdir -p "$work/tmp"
 	local a
-	for a in counter_tpl todos_tpl; do
+	for a in $apps; do
 		check_app "$work" "$home" "$a" "$core_url" "$appkit_url" "$pf_url"
 	done
-	echo "release-macos: check: pass (counter_tpl and todos_tpl built from the bundle URLs with no SDK, 0 SDK paths, launched)" >&2
+	echo "release-macos: check: pass ($apps checked and built by $BOINK from the bundle URLs with no SDK, 0 SDK paths, launched)" >&2
 }
 
 # check_app WORK HOME APP CORE_URL APPKIT_URL PF_URL: examples/macos/APP copied out with a header
 # naming the URLs, built with no SDK, its load commands and SDK paths checked, launched.
 check_app() {
-	local work=$1 home=$2 name=$3 app=$1/$3 exe=$1/$3.exe code=0 n boink=$ROOT/zig-out/bin/boink
+	local work=$1 home=$2 name=$3 app=$1/$3 exe=$1/$3.exe code=0 n
 	mkdir -p "$app"
 	cp examples/macos/"$name"/app.roc examples/macos/"$name"/*.boink "$app/"
 	replace "$app/app.roc" 'core: "../../../packages/core/main.roc",' "core: \"$4\","
@@ -358,8 +376,12 @@ check_app() {
 	# bundle's stubs and its own libSystem.tbd. At most 300 s (macOS has no timeout(1)).
 	# boink reads the platform from the bundle's name in the URL (roc-boink-macos-HASH.tar.zst).
 	(cd "$app" && env -i HOME="$home" XDG_CACHE_HOME="$home/.cache" PATH=/usr/bin:/bin DEVELOPER_DIR=/nonexistent TMPDIR="$work/tmp" ROC="$roc" \
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$BOINK" check app.roc) >&2 || code=$?
+	[ $code = 0 ] || die "check: boink check of $name from the bundles with no SDK failed (exit $code)"
+	echo "release-macos: check: boink check of $name passed" >&2
+	(cd "$app" && env -i HOME="$home" XDG_CACHE_HOME="$home/.cache" PATH=/usr/bin:/bin DEVELOPER_DIR=/nonexistent TMPDIR="$work/tmp" ROC="$roc" \
 		sh -c 'echo "xcrun --show-sdk-path here: $(xcrun --show-sdk-path 2>&1 | head -1)"; exec "$@"' sh \
-		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$boink" build --output="$exe" app.roc) >&2 || code=$?
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$BOINK" build --output="$exe" app.roc) >&2 || code=$?
 	[ $code = 0 ] && [ -x "$exe" ] || die "check: $name did not build from the bundles with no SDK (exit $code)"
 	echo "release-macos: check: $name linked with no SDK, $(wc -c < "$exe" | tr -d ' ') B, $(file -b "$exe")" >&2
 	echo "release-macos: check: $name otool -L" >&2
@@ -446,6 +468,109 @@ self_test() {
 	echo "release-macos: self-test ok (the stage passes; a name in no stub, a stub missing or extra, no header, x64glibc, a path core, a missing license: each fails)"
 }
 
+# boink_archive DIR [OUT]: the archived macOS boink (see the header). Without OUT, only the archive.
+boink_archive() {
+	local dir=$1 out=${2:-} f w x got want
+	f=$(cd "$dir" && ls boink-*-aarch64-macos.tar.gz 2> /dev/null) || die "boink-archive: no boink-VERSION-aarch64-macos.tar.gz in $dir"
+	[ "$(printf '%s\n' "$f" | wc -l)" -eq 1 ] || die "boink-archive: more than one archive in $dir: $f"
+	[ -f "$dir/$f.sha256" ] || die "boink-archive: no $f.sha256"
+	want=$(awk '{print $1; exit}' "$dir/$f.sha256")
+	got=$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$dir/$f")
+	[ "$(awk '{print $2; exit}' "$dir/$f.sha256" | sed 's/^\*//')" = "$f" ] || die "boink-archive: $f.sha256 names another file"
+	[ "$got" = "$want" ] || die "boink-archive: $f has sha256 $got, $f.sha256 says $want"
+	echo "release-macos: boink-archive: $f sha256 $got matches" >&2
+	mkdir -p "$REL"
+	w=$(mktemp -d "$REL/boink-archive.XXXXXX")
+	x=$w/x
+	mkdir -p "$x"
+	tar -xzf "$dir/$f" -C "$x" || die "boink-archive: $f does not extract"
+	want=$(printf '%s\n' LICENSE THIRD_PARTY_NOTICES.md bin bin/boink licenses licenses/boink licenses/boink/README.md \
+		licenses/boink/llvm-LICENSE.TXT licenses/boink/musl-COPYRIGHT licenses/boink/zig-LICENSE | LC_ALL=C sort)
+	got=$(tar -tzf "$dir/$f" | sed -e 's#^\./##' -e 's#/$##' | grep -v '^\.\{0,1\}$' | LC_ALL=C sort)
+	[ "$got" = "$want" ] || { diff <(echo "$want") <(echo "$got") >&2 || true; die "boink-archive: $f holds other files than the release's"; }
+	[ -x "$x/bin/boink" ] || die "boink-archive: bin/boink is not executable"
+	case $(file -b "$x/bin/boink") in "Mach-O 64-bit arm64 executable"*) ;; *) die "boink-archive: bin/boink is $(file -b "$x/bin/boink")" ;; esac
+	python3 -I scripts/macho-adhoc-check.py "$x/bin/boink" || die "boink-archive: bin/boink: its ad-hoc signature does not cover the binary"
+	if [ "$(uname -s)" = Darwin ]; then
+		codesign -v --verbose=2 "$x/bin/boink" >&2 || die "boink-archive: codesign -v bin/boink failed"
+		codesign -d --verbose=2 "$x/bin/boink" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Signature)' >&2 || true
+		# The mutant: the same binary with no signature must fail codesign -v and the Linux check.
+		cp "$x/bin/boink" "$w/unsigned"
+		codesign --remove-signature "$w/unsigned" || die "boink-archive: codesign --remove-signature failed"
+		if codesign -v "$w/unsigned" 2> "$w/unsigned.err"; then die "boink-archive: mutant: codesign -v passes a boink with its signature removed"; fi
+		echo "release-macos: boink-archive: mutant: unsigned copy fails codesign -v, as wanted: $(head -1 "$w/unsigned.err")" >&2
+		if python3 -I scripts/macho-adhoc-check.py "$w/unsigned" 2> /dev/null; then die "boink-archive: mutant: macho-adhoc-check.py passes a boink with its signature removed"; fi
+	else
+		echo "release-macos: boink-archive: not a Mac: no codesign -v (macho-adhoc-check.py only)" >&2
+	fi
+	if [ -n "$out" ]; then
+		BOINK=$x/bin/boink check "$out" counter_tpl
+	fi
+	rm -rf "$w"
+	echo "release-macos: boink-archive: $f passed" >&2
+}
+
+# boink_archive_self_test: boink_archive on a small signed Mach-O and its mutants (see the header).
+boink_archive_self_test() {
+	local w=$REL/boink-archive-self-test zig=${ZIG:-$ROOT/tools/zig/zig} m fails=0 st
+	rm -rf "$w"
+	mkdir -p "$w/src" "$w/stage/bin" "$w/stage/licenses/boink"
+	printf 'pub fn main() void {}\n' > "$w/src/main.zig"
+	(cd "$w/src" && "$zig" build-exe -target aarch64-macos.15.0 -O ReleaseSmall -fstrip --cache-dir "$w/zc" --global-cache-dir "$w/zg" -femit-bin="$w/stage/bin/boink" main.zig) || die "self-test: zig did not link the Mach-O"
+	for f in LICENSE THIRD_PARTY_NOTICES.md licenses/boink/README.md licenses/boink/llvm-LICENSE.TXT licenses/boink/musl-COPYRIGHT licenses/boink/zig-LICENSE; do
+		echo "self-test $f" > "$w/stage/$f"
+	done
+	# pack CASE: the stage as DIR w/CASE with the archive and its sha256.
+	pack() {
+		mkdir -p "$w/$1"
+		(cd "$st" && find . -mindepth 1 | sed 's#^\./##' | LC_ALL=C sort | tar --no-recursion -czf "$w/$1/boink-9.9.9-aarch64-macos.tar.gz" -T -)
+		(cd "$w/$1" && python3 -I -c 'import hashlib, sys; f = sys.argv[1]; print(hashlib.sha256(open(f, "rb").read()).hexdigest() + "  " + f)' boink-9.9.9-aarch64-macos.tar.gz > boink-9.9.9-aarch64-macos.tar.gz.sha256)
+	}
+	# run CASE pass|MESSAGE
+	run() {
+		local log=$w/$1.log
+		if (boink_archive "$w/$1") > "$log" 2>&1; then
+			if [ "$2" = pass ]; then echo "release-macos: boink-archive self-test: $1: passes, as wanted"; else cat "$log"; echo "release-macos: boink-archive self-test FAIL: $1 passed"; fails=$((fails + 1)); fi
+		elif [ "$2" != pass ] && grep -qF -- "$2" "$log"; then
+			echo "release-macos: boink-archive self-test: $1: fails, as wanted: $(grep -F -- "$2" "$log" | head -1 | cut -c1-160)"
+		else
+			cat "$log"; echo "release-macos: boink-archive self-test FAIL: $1: wanted ${2}"; fails=$((fails + 1))
+		fi
+	}
+	st=$w/stage; pack good; run good pass
+	cp -R "$w/good" "$w/bad-sha256"
+	python3 -I -c 'import sys; p = sys.argv[1]; s = open(p).read(); open(p, "w").write(("0" if s[0] != "0" else "1") + s[1:])' "$w/bad-sha256/boink-9.9.9-aarch64-macos.tar.gz.sha256"
+	run bad-sha256 "says"
+	for m in extra-file no-license changed-page no-signature; do
+		rm -rf "$w/m"; cp -R "$w/stage" "$w/m"; st=$w/m
+		case $m in
+		extra-file) echo x > "$w/m/bin/extra" ;;
+		no-license) rm "$w/m/LICENSE" ;;
+		changed-page) python3 -I -c 'import sys; p = sys.argv[1]; d = bytearray(open(p, "rb").read()); d[100] ^= 0xFF; open(p, "wb").write(d)' "$w/m/bin/boink" ;;
+		no-signature) python3 -I - "$w/m/bin/boink" <<'PY'
+import struct, sys
+p = sys.argv[1]; d = bytearray(open(p, "rb").read()); off = 32
+for _ in range(struct.unpack_from("<I", d, 16)[0]):
+    cmd, size = struct.unpack_from("<II", d, off)
+    if cmd == 0x1D:
+        struct.pack_into("<I", d, off, 0x7FFF)  # an unknown command in its place
+    off += size
+open(p, "wb").write(d)
+PY
+			;;
+		esac
+		pack "$m"
+		case $m in
+		extra-file | no-license) run "$m" "holds other files" ;;
+		changed-page) run "$m" "does not match its hash" ;;
+		no-signature) run "$m" "no LC_CODE_SIGNATURE" ;;
+		esac
+	done
+	[ $fails = 0 ] || die "boink-archive self-test: $fails case(s) FAIL"
+	rm -rf "$w"
+	echo "release-macos: boink-archive self-test ok (the archive passes; a wrong sha256, an extra file, no LICENSE, a changed page, no signature: each fails)"
+}
+
 # run_case NAME pass|fail [VAR=VALUE...]: `bundle` on the self-test's fake host; sets rc=1 when
 # the result is not the wanted one.
 run_case() {
@@ -492,6 +617,11 @@ licenses)
 	platform_licenses "$1"
 	;;
 self-test) self_test ;;
+boink-archive)
+	[ $# -ge 1 ] && [ $# -le 2 ] && [ -d "$1" ] || die "usage: scripts/release-macos.sh boink-archive DIR [OUT_DIR]"
+	boink_archive "$@"
+	;;
+boink-archive-self-test) boink_archive_self_test ;;
 *)
 	sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
 	exit 2
