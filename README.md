@@ -643,6 +643,8 @@ tln tool install Karakatiza666/roc-boink/boink@0.0.2
 
 Always write `/boink` after the repository name. The bare repository name installs the tool as `roc-boink`. Talon takes the boink app bundle of the release, builds it with `roc build --opt` on the platform `roc-boink-tool`, and installs the executable as `boink`.
 
+On an Intel Mac, the platform has the x64mac target, and the boink that roc builds from it works. `tln tool install` is not tested there yet.
+
 On Windows, the platform builds with roc, but `tln tool install` needs a Talon release later than 0.0.4. Talon 0.0.4 gives roc cache paths in the `\\?\` form, and roc then does not find the files of the platform. Until that release, use the archive `boink-0.0.2-x86_64-windows.tar.gz`.
 
 ## Release
