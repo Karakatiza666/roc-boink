@@ -178,7 +178,7 @@ def coff_rename(path, new):
 
 
 def renumber_anon(path):
-    """Make Zig's compiler_rt object deterministic in place. Its anonymous constants are named
+    """Make Zig's compiler_rt (or zigc, its libc) object deterministic in place. Its anonymous constants are named
     __anon_<N> (local symbols, and on ELF and COFF the sections .rodata..L__anon_<N> or
     .rdata$__anon_<N>), and N differs from one cold build to the next; the code is the same. The
     local symbols that no relocation uses go (--discard-all), and every other __anon_<N> is renamed
@@ -222,7 +222,7 @@ def normalize_archive(lib):
             p = os.path.join(d, name)
             open(p, "wb").write(body)
             strip_object(p, k)
-            if name.startswith("compiler_rt") and k != "import":
+            if name.startswith(("compiler_rt", "zigc")) and k != "import":  # Zig's runtimes
                 renumber_anon(p)
             files.append(p)
         fmt = "darwin" if "macho" in kinds else "coff" if any(k in ("coff", "import") for k in kinds) else "gnu"
