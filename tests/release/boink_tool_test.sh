@@ -9,6 +9,7 @@
 # | wrong prefix    | the app bundle is boinkx-<hash>.tar.zst                    | row 1         |
 # | two app bundles | a second boink-<hash>.tar.zst (another app, its own hash) | row 1         |
 # | no roc: pin     | the app bundle made again without its `roc:` line          | row 3         |
+# | no notice       | the platform bundle without licenses/boink/mingw-w64-COPYING (a plain tar) | row 2 |
 # | missing target  | the platform bundle without one libhost.a (a plain tar)   | row 2         |
 #
 # Needs platforms/boink-tool/targets/<target>/libhost.a (tools/zig/zig build boink-tool-host)
@@ -83,4 +84,9 @@ t=$(ls "$w/m/notarget/targets" | tail -1); rm -r "$w/m/notarget/targets/$t"
 # targets/<target>"), so the mutant is a plain tar under the bundle's name.
 (cd "$w/m/notarget" && tar --zstd -cf "$w/m/missing-target/$pf" main.roc LICENSE THIRD_PARTY_NOTICES.md targets)
 mutant missing-target
+copy no-notice
+mkdir -p "$w/m/nonotice"; tar --zstd -xf "$new/$pf" -C "$w/m/nonotice"
+rm "$w/m/nonotice/licenses/boink/mingw-w64-COPYING"
+(cd "$w/m/nonotice" && tar --zstd -cf "$w/m/no-notice/$pf" .)
+mutant no-notice
 echo "[boink-tool-test] ok: every mutant fails the check"

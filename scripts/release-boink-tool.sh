@@ -25,6 +25,10 @@
 # `release_boink_tool VERSION BASE [TARGETS]` and `boink_tool_check OUT VERSION WORK`.
 # It uses the caller's `stage`, `new`, `home`, `die` and the local server of `new` (serve_dir).
 
+# The THIRD_PARTY_NOTICES.md sections and the licenses/boink/ texts of the platform bundle.
+BOINK_TOOL_NOTICES='"Zig standard library and compiler_rt" musl "LLVM compiler-rt" mingw-w64'
+BOINK_TOOL_LICENSES="README.md zig-LICENSE musl-COPYRIGHT llvm-LICENSE.TXT mingw-w64-COPYING"
+
 # release_boink_tool VERSION BASE [TARGETS]: stage and bundle roc-boink-tool, then the app boink, whose
 # main.roc names the platform's release URL (BASE/<file>).
 release_boink_tool() {
@@ -43,8 +47,11 @@ release_boink_tool() {
     # x64win: the import libraries that roc's lld-link /nodefaultlib needs, from the pinned Zig.
     [ "$t" != x64win ] || scripts/boink-tool-win-libs.sh "$stage/roc-boink-tool/targets/$t" >&2
   done
-  # The host is boink with no C library: the notices of the boink archives (release-tools.sh).
-  notices "$stage/roc-boink-tool" --only "Zig standard library and compiler_rt" "musl" "LLVM compiler-rt"
+  # The host is boink with no C library: the notices of the boink archives (release-tools.sh),
+  # and mingw-w64 for the Windows import libraries (zig/boink/licenses/README.md).
+  eval "notices \"\$stage/roc-boink-tool\" --only $BOINK_TOOL_NOTICES"
+  mkdir -p "$stage/roc-boink-tool/licenses/boink"
+  for f in $BOINK_TOOL_LICENSES; do cp "zig/boink/licenses/$f" "$stage/roc-boink-tool/licenses/boink/"; done
   pf=$(bundle roc-boink-tool)
   fetch "$home" "$stage" "$pf" platform || die "cannot fetch $pf from the local server"
 
@@ -68,7 +75,7 @@ release_boink_tool() {
 # | # | Check                                                                                  |
 # |---|----------------------------------------------------------------------------------------|
 # | 1 | OUT has exactly one roc-boink-tool-<hash>.tar.zst and one boink-<hash>.tar.zst          |
-# | 2 | The platform bundle has targets/<target>/libhost.a for each target of its main.roc     |
+# | 2 | The platform bundle has targets/<target>/libhost.a for each target of its main.roc, LICENSE, licenses/boink/ (BOINK_TOOL_LICENSES) and the THIRD_PARTY_NOTICES.md sections of BOINK_TOOL_NOTICES |
 # | 3 | The app's main.roc starts with `app`, has a `roc:` pin and names the platform bundle   |
 # | 4 | Through tests/release/talon_fake_api.py on 127.0.0.1, with a scratch home: `tln tool install Karakatiza666/roc-boink/boink@VERSION --yes` passes, and the installed `boink --version` prints `boink VERSION` |
 #
@@ -93,6 +100,14 @@ boink_tool_check() {
   [ -n "$targets" ] || die "check: $pf names no target"
   for t in $targets; do
     [ -s "$work/pf/targets/$t/libhost.a" ] || die "check: $pf has no targets/$t/libhost.a for its target $t"
+  done
+  [ -s "$work/pf/LICENSE" ] || die "check: $pf has no LICENSE"
+  for f in $BOINK_TOOL_LICENSES; do
+    [ -s "$work/pf/licenses/boink/$f" ] || die "check: $pf has no licenses/boink/$f"
+  done
+  eval "set -- $BOINK_TOOL_NOTICES"
+  for f; do
+    grep -q "^## $f" "$work/pf/THIRD_PARTY_NOTICES.md" 2>/dev/null || die "check: the THIRD_PARTY_NOTICES.md of $pf has no section $f"
   done
   [ "$(grep -v '^\s*#' "$work/app/main.roc" | awk 'NF {print $1; exit}')" = app ] || die "check: the main.roc of $app does not start with app"
   nightly=$(sed -n 's/^\troc: "\(nightly-[^"]*\)",$/\1/p' "$work/app/main.roc")

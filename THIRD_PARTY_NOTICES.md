@@ -10,6 +10,7 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | The `boink` command | Zig (with musl and LLVM compiler-rt); its archive has their texts in `licenses/boink/` |
 | The packages `roc-boink-core` and `roc-boink-html` | Joy |
 | The plugin platform `roc-boink-plugin` (`libhost.a`), or a plugin runner built with it | Zig (with musl and LLVM compiler-rt); the bundle has only these notices |
+| The boink tool platform `roc-boink-tool` (`libhost.a` per target, and the Windows import libs), or a boink built with it | Zig (with musl and LLVM compiler-rt), mingw-w64 (the Windows import libs `kernel32.lib` and `ntdll.lib`); the bundle has their texts in `licenses/boink/` |
 | The package `roc-boink-plugin-api` | none of its own |
 | The package `roc-boink-html-widgets` | none of its own (an app with it uses the two packages above) |
 | The package `roc-boink-appkit` (the macOS controls) | none of its own (an app with it uses `roc-boink-core`) |
@@ -238,6 +239,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## mingw-w64 (ZPL 2.1; the Windows import libraries of the boink tool platform)
+
+https://www.mingw-w64.org. The `kernel32.lib` and `ntdll.lib` of the x64win target of `roc-boink-tool` are made with Zig from the `.def` files of mingw-w64 that Zig ships (`lib/libc/mingw/lib-common/`). Copyright (c) 2009 - 2013 by the mingw-w64 project. License: the Zope Public License 2.1; the text is `zig/boink/licenses/mingw-w64-COPYING`, from Zig's `lib/libc/mingw/COPYING`.
 
 ## tree-sitter (MIT)
 

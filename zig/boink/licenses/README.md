@@ -10,3 +10,5 @@
 | `zig/boink/licenses/zig-LICENSE` | `licenses/boink/zig-LICENSE` | the Zig standard library and compiler_rt (MIT) |
 | `zig/boink/licenses/musl-COPYRIGHT` | `licenses/boink/musl-COPYRIGHT` | musl (MIT; the notices of its math functions) |
 | `zig/boink/licenses/llvm-LICENSE.TXT` | `licenses/boink/llvm-LICENSE.TXT` | LLVM compiler-rt (Apache-2.0 WITH LLVM-exception, and its older licenses) |
+
+The boink tool platform bundle `roc-boink-tool` (`scripts/release-boink-tool.sh`) has the same files in `licenses/boink/`, and one more: `zig/boink/licenses/mingw-w64-COPYING` (mingw-w64, ZPL 2.1), for the Windows import libraries `kernel32.lib` and `ntdll.lib` that Zig makes from mingw-w64's `.def` files. Its `THIRD_PARTY_NOTICES.md` has the sections of Zig, musl, LLVM compiler-rt and mingw-w64.
