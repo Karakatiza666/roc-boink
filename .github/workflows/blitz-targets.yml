@@ -34,7 +34,7 @@ concurrency:
   group: blitz-targets-${{ github.ref }}
   cancel-in-progress: true
 env:
-  ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
+  ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.tmp/zig-global-cache
 jobs:
   # A pre-release run: the release on Linux x64 (scripts/release.sh, then the three dist hosts
   # of roc-boink-blitz and its bundle by scripts/release-platforms.sh), uploaded as the artifact
@@ -75,21 +75,23 @@ jobs:
       # zig build release builds the web hosts and boink, then runs scripts/release.sh VERSION
       # into dist/VERSION (docs/RELEASING.md step 2); a fresh checkout has no hosts.
       - name: The web release (core, html)
-        run: set -o pipefail; tools/zig/zig build release -Dversion="$VERSION" 2>&1 | tee release.log
+        run: mkdir -p .tmp/ci-logs; set -o pipefail; tools/zig/zig build release -Dversion="$VERSION" 2>&1 | tee .tmp/ci-logs/release.log
       # The steps of every platform and of its EXTRAS (the plugin host, boink of each tools target).
       - name: The host builds and boink (release-platforms.sh steps)
         run: |
           set -euo pipefail
+          mkdir -p .tmp/ci-logs
           scripts/release-platforms.sh steps | while IFS= read -r line; do
             echo "== $line"
             $line
-          done 2>&1 | tee release-platforms-build.log
+          done 2>&1 | tee .tmp/ci-logs/release-platforms-build.log
       - name: The platform bundles
         id: platforms
         run: |
           set -euo pipefail
+          mkdir -p .tmp/ci-logs
           dir="dist/$VERSION"
-          scripts/release-platforms.sh "$VERSION" "$dir" 2>&1 | tee release-platforms.log
+          scripts/release-platforms.sh "$VERSION" "$dir" 2>&1 | tee .tmp/ci-logs/release-platforms.log
           grep '^roc-boink-blitz ' "$dir/urls.txt"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
@@ -107,7 +109,8 @@ jobs:
         if: failure()
         with:
           name: log-release
-          path: '*.log'
+          include-hidden-files: true
+          path: '.tmp/ci-logs/*.log'
           retention-days: 7
 
   arm64glibc:
@@ -123,19 +126,20 @@ jobs:
         if: ${{ inputs.bundle_url == '' }}
         with:
           name: release
-          path: release/
+          path: .tmp/dl-release/
       - name: urls.txt
         env:
           BUNDLE_URL: ${{ inputs.bundle_url }}
         run: |
           set -euo pipefail
+          mkdir -p .tmp
           if [ -n "$BUNDLE_URL" ]; then
-            curl -sSfL -o urls.txt "${BUNDLE_URL%/*}/urls.txt"
-            grep -qxF "roc-boink-blitz $BUNDLE_URL" urls.txt || echo "roc-boink-blitz $BUNDLE_URL" >> urls.txt
+            curl -sSfL -o .tmp/urls.txt "${BUNDLE_URL%/*}/urls.txt"
+            grep -qxF "roc-boink-blitz $BUNDLE_URL" .tmp/urls.txt || echo "roc-boink-blitz $BUNDLE_URL" >> .tmp/urls.txt
           else
-            cp release/urls.txt urls.txt
+            cp .tmp/dl-release/urls.txt .tmp/urls.txt
           fi
-          cat urls.txt
+          cat .tmp/urls.txt
       # boink from the release's archive of this target, its sha256 checked against SHA256SUMS.
       - name: boink (aarch64-linux archive)
         env:
@@ -143,38 +147,40 @@ jobs:
         run: |
           set -euo pipefail
           t=aarch64-linux
-          mkdir -p boink-dl out/boink
+          mkdir -p .tmp/boink-dl .tmp/out/boink
           if [ -n "$BUNDLE_URL" ]; then
-            curl -sSfL -o boink-dl/SHA256SUMS "${BUNDLE_URL%/*}/SHA256SUMS"
+            curl -sSfL -o .tmp/boink-dl/SHA256SUMS "${BUNDLE_URL%/*}/SHA256SUMS"
           else
-            cp release/SHA256SUMS boink-dl/SHA256SUMS
+            cp .tmp/dl-release/SHA256SUMS .tmp/boink-dl/SHA256SUMS
           fi
-          line=$(grep -E "^[0-9a-f]{64} [ *]boink-[^ ]+-$t\.tar\.gz$" boink-dl/SHA256SUMS)
+          line=$(grep -E "^[0-9a-f]{64} [ *]boink-[^ ]+-$t\.tar\.gz$" .tmp/boink-dl/SHA256SUMS)
           want=${line%% *}; f=${line##*[ *]}
           if [ -n "$BUNDLE_URL" ]; then
-            curl -sSfL -o "boink-dl/$f" "${BUNDLE_URL%/*}/$f"
+            curl -sSfL -o ".tmp/boink-dl/$f" "${BUNDLE_URL%/*}/$f"
           else
-            cp "release/$f" "boink-dl/$f"
+            cp ".tmp/dl-release/$f" ".tmp/boink-dl/$f"
           fi
-          got=$(sha256sum "boink-dl/$f"); got=${got%% *}
+          got=$(sha256sum ".tmp/boink-dl/$f"); got=${got%% *}
           echo "$f want $want got $got"
           [ "$got" = "$want" ] || { echo "FAIL: $f sha256 does not match SHA256SUMS"; exit 1; }
-          tar -xzf "boink-dl/$f" -C out/boink
-          ls -l out/boink/bin/boink
+          tar -xzf ".tmp/boink-dl/$f" -C .tmp/out/boink
+          ls -l .tmp/out/boink/bin/boink
       - name: Fetch as a platform, build, run headless, dev-free (nm)
         env:
           BUNDLE_URL: ${{ inputs.bundle_url }}
         run: |
           set -euo pipefail
-                    serve=; [ -n "$BUNDLE_URL" ] || serve=release
-          BOINK=$PWD/out/boink/bin/boink NM=nm \
-            scripts/blitz-target-smoke.sh urls.txt .tmp/smoke $serve 2>&1 | tee smoke.log
+          mkdir -p .tmp/ci-logs
+                    serve=; [ -n "$BUNDLE_URL" ] || serve=.tmp/dl-release
+          BOINK=$PWD/.tmp/out/boink/bin/boink NM=nm \
+            scripts/blitz-target-smoke.sh .tmp/urls.txt .tmp/smoke $serve 2>&1 | tee .tmp/ci-logs/smoke.log
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: log-arm64glibc
+          include-hidden-files: true
           path: |
-            *.log
+            .tmp/ci-logs/*.log
             .tmp/smoke/log/
           retention-days: 7
 
@@ -194,11 +200,12 @@ jobs:
         run: |
           set -euo pipefail
           nightly=$(sed 's/^nightly-//' .roc-version)
-          curl -sSfL -o roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
-          mkdir -p roc-unzip tools/roc
+          mkdir -p .tmp/dl/roc-unzip
+          curl -sSfL -o .tmp/dl/roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
+          mkdir -p tools/roc
           # 7-Zip, not unzip: the runner image 20261207.648 has no unzip in Git Bash (run 48596908083).
-          7z x -y -oroc-unzip roc.zip > /dev/null
-          found=$(find roc-unzip -type f -name roc.exe | head -1)
+          7z x -y -o.tmp/dl/roc-unzip .tmp/dl/roc.zip > /dev/null
+          found=$(find .tmp/dl/roc-unzip -type f -name roc.exe | head -1)
           cp "$found" tools/roc/roc.exe
           tools/roc/roc.exe version
       # release-lib.sh calls python3; the runner has python. llvm-nm comes with the runner's LLVM.
@@ -214,19 +221,20 @@ jobs:
         if: ${{ inputs.bundle_url == '' }}
         with:
           name: release
-          path: release/
+          path: .tmp/dl-release/
       - name: urls.txt
         env:
           BUNDLE_URL: ${{ inputs.bundle_url }}
         run: |
           set -euo pipefail
+          mkdir -p .tmp
           if [ -n "$BUNDLE_URL" ]; then
-            curl -sSfL -o urls.txt "${BUNDLE_URL%/*}/urls.txt"
-            grep -qxF "roc-boink-blitz $BUNDLE_URL" urls.txt || echo "roc-boink-blitz $BUNDLE_URL" >> urls.txt
+            curl -sSfL -o .tmp/urls.txt "${BUNDLE_URL%/*}/urls.txt"
+            grep -qxF "roc-boink-blitz $BUNDLE_URL" .tmp/urls.txt || echo "roc-boink-blitz $BUNDLE_URL" >> .tmp/urls.txt
           else
-            cp release/urls.txt urls.txt
+            cp .tmp/dl-release/urls.txt .tmp/urls.txt
           fi
-          cat urls.txt
+          cat .tmp/urls.txt
       # boink from the release's archive of this target, its sha256 checked against SHA256SUMS.
       - name: boink (x86_64-windows archive)
         env:
@@ -234,38 +242,40 @@ jobs:
         run: |
           set -euo pipefail
           t=x86_64-windows
-          mkdir -p boink-dl out/boink
+          mkdir -p .tmp/boink-dl .tmp/out/boink
           if [ -n "$BUNDLE_URL" ]; then
-            curl -sSfL -o boink-dl/SHA256SUMS "${BUNDLE_URL%/*}/SHA256SUMS"
+            curl -sSfL -o .tmp/boink-dl/SHA256SUMS "${BUNDLE_URL%/*}/SHA256SUMS"
           else
-            cp release/SHA256SUMS boink-dl/SHA256SUMS
+            cp .tmp/dl-release/SHA256SUMS .tmp/boink-dl/SHA256SUMS
           fi
-          line=$(grep -E "^[0-9a-f]{64} [ *]boink-[^ ]+-$t\.tar\.gz$" boink-dl/SHA256SUMS)
+          line=$(grep -E "^[0-9a-f]{64} [ *]boink-[^ ]+-$t\.tar\.gz$" .tmp/boink-dl/SHA256SUMS)
           want=${line%% *}; f=${line##*[ *]}
           if [ -n "$BUNDLE_URL" ]; then
-            curl -sSfL -o "boink-dl/$f" "${BUNDLE_URL%/*}/$f"
+            curl -sSfL -o ".tmp/boink-dl/$f" "${BUNDLE_URL%/*}/$f"
           else
-            cp "release/$f" "boink-dl/$f"
+            cp ".tmp/dl-release/$f" ".tmp/boink-dl/$f"
           fi
-          got=$(sha256sum "boink-dl/$f"); got=${got%% *}
+          got=$(sha256sum ".tmp/boink-dl/$f"); got=${got%% *}
           echo "$f want $want got $got"
           [ "$got" = "$want" ] || { echo "FAIL: $f sha256 does not match SHA256SUMS"; exit 1; }
-          tar -xzf "boink-dl/$f" -C out/boink
-          ls -l out/boink/bin/boink.exe
+          tar -xzf ".tmp/boink-dl/$f" -C .tmp/out/boink
+          ls -l .tmp/out/boink/bin/boink.exe
       - name: Fetch as a platform, build, run headless, dev-free (llvm-nm)
         env:
           BUNDLE_URL: ${{ inputs.bundle_url }}
         run: |
           set -euo pipefail
+          mkdir -p .tmp/ci-logs
           llvm-nm --version | head -1
-          serve=; [ -n "$BUNDLE_URL" ] || serve=release
-          ROC=$PWD/tools/roc/roc.exe BOINK=$PWD/out/boink/bin/boink.exe NM=llvm-nm \
-            scripts/blitz-target-smoke.sh urls.txt .tmp/smoke $serve 2>&1 | tee smoke.log
+          serve=; [ -n "$BUNDLE_URL" ] || serve=.tmp/dl-release
+          ROC=$PWD/tools/roc/roc.exe BOINK=$PWD/.tmp/out/boink/bin/boink.exe NM=llvm-nm \
+            scripts/blitz-target-smoke.sh .tmp/urls.txt .tmp/smoke $serve 2>&1 | tee .tmp/ci-logs/smoke.log
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: log-x64mingw
+          include-hidden-files: true
           path: |
-            *.log
+            .tmp/ci-logs/*.log
             .tmp/smoke/log/
           retention-days: 7

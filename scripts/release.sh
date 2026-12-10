@@ -33,6 +33,12 @@
 # URL of roc-boink-core, so core gets its name before they are bundled. Every header of a
 # release names core by that one URL (one-core rule), which the script checks.
 #
+# A release needs a clean tree: tracked changes, or untracked files under the source dirs of a
+# release (release_dirty below), fail the script before it writes manifest.json, and name the
+# first dirty paths. Logs and caches of a CI runner (the checkout root, .tmp/) do not count.
+# RELEASE_ALLOW_DIRTY=1 is for local experiments only (never a published release): it warns
+# and the commit of manifest.json gets `-dirty`.
+#
 # manifest.json: version, commit (with `-dirty` when the tree has changes), run (GITHUB_RUN_ID),
 # roc (the compiler's version), base_url, and for each bundle and the runtime its name, hash
 # (bundles), file, url, sha256 and bytes. The SDK scripts take the URLs from it.
@@ -194,8 +200,17 @@ done
 
 commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
 if [ "$commit" != unknown ]; then
-  changes=$(git status --porcelain) || die "git status failed"
-  [ -z "$changes" ] || commit+=-dirty
+  changes=$(release_dirty) || die "git status failed"
+  if [ -n "$changes" ]; then
+    if [ "${RELEASE_ALLOW_DIRTY:-}" = 1 ]; then
+      echo "release.sh: WARNING: dirty tree, RELEASE_ALLOW_DIRTY=1 (a local experiment, never a published release)" >&2
+      commit+=-dirty
+    else
+      echo "release.sh: the tree is dirty; the first paths:" >&2
+      printf '%s\n' "$changes" | head -n 5 >&2
+      die "a release needs a clean tree (RELEASE_ALLOW_DIRTY=1 for a local experiment)"
+    fi
+  fi
 fi
 nightly=$("$roc" version) || die "$roc version failed"
 [[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"

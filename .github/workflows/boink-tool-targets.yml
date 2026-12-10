@@ -37,7 +37,7 @@ concurrency:
   group: boink-tool-targets-${{ github.ref }}
   cancel-in-progress: true
 env:
-  ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
+  ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.tmp/zig-global-cache
 jobs:
   bundles:
     runs-on: ubuntu-latest
@@ -49,7 +49,7 @@ jobs:
       - name: Fetch tools
         run: scripts/fetch-tools.sh
       - name: The boink tool hosts (every target of platforms/boink-tool/main.roc)
-        run: set -o pipefail; tools/zig/zig build boink-tool-host 2>&1 | tee host.log
+        run: mkdir -p .tmp/ci-logs; set -o pipefail; tools/zig/zig build boink-tool-host 2>&1 | tee .tmp/ci-logs/host.log
       # release-boink-tool.sh: scripts/release-normalize.py strips and repacks the staged hosts with
       # llvm-strip, llvm-ar and llvm-objcopy (rustup's llvm-tools).
       - name: llvm-tools of the normalizer
@@ -60,13 +60,15 @@ jobs:
       - name: The bundles
         run: |
           set -euo pipefail
-          scripts/release-boink-tool.sh "$VERSION" "" dist/tool 2>&1 | tee bundles.log
+          mkdir -p .tmp/ci-logs
+          scripts/release-boink-tool.sh "$VERSION" "" dist/tool 2>&1 | tee .tmp/ci-logs/bundles.log
           ls -l dist/tool
       - name: The archived boink of aarch64-linux and x86_64-windows
         run: |
           set -euo pipefail
+          mkdir -p .tmp/ci-logs
           for t in aarch64-linux x86_64-windows; do
-            bash scripts/release-tools.sh build-one $t 2>&1 | tee -a tools.log
+            bash scripts/release-tools.sh build-one $t 2>&1 | tee -a .tmp/ci-logs/tools.log
           done
           cp .tmp/release-tools/build/aarch64-linux/bin/boink dist/archived-boink-arm64
           cp .tmp/release-tools/build/x86_64-windows/bin/boink.exe dist/archived-boink.exe
@@ -79,7 +81,8 @@ jobs:
         if: failure()
         with:
           name: log-bundles
-          path: '*.log'
+          include-hidden-files: true
+          path: '.tmp/ci-logs/*.log'
           retention-days: 7
 
   arm64musl:
@@ -92,26 +95,27 @@ jobs:
         run: |
           set -euo pipefail
           nightly=$(sed 's/^nightly-//' .roc-version)
-          curl -sSfL -o roc.tar.gz "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-linux_arm64-$nightly.tar.gz"
-          mkdir -p roc-untar tools/roc
-          tar -xzf roc.tar.gz -C roc-untar
-          cp "$(find roc-untar -type f -name roc | head -1)" tools/roc/roc
+          mkdir -p .tmp/dl/roc-untar
+          curl -sSfL -o .tmp/dl/roc.tar.gz "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-linux_arm64-$nightly.tar.gz"
+          mkdir -p tools/roc
+          tar -xzf .tmp/dl/roc.tar.gz -C .tmp/dl/roc-untar
+          cp "$(find .tmp/dl/roc-untar -type f -name roc | head -1)" tools/roc/roc
           tools/roc/roc version
       - name: tln-arm64musl
         env:
           TALON: ${{ inputs.talon }}
         run: |
           set -euo pipefail
-          mkdir -p talon
+          mkdir -p .tmp/talon
           base=https://github.com/roc-talon/talon/releases/download/$TALON
-          curl -sSfL -o talon/tln "$base/tln-arm64musl"
-          curl -sSfL -o talon/sha256sums.txt "$base/sha256sums.txt"
-          want=$(grep ' tln-arm64musl$' talon/sha256sums.txt | cut -d' ' -f1)
-          got=$(sha256sum talon/tln | cut -d' ' -f1)
+          curl -sSfL -o .tmp/talon/tln "$base/tln-arm64musl"
+          curl -sSfL -o .tmp/talon/sha256sums.txt "$base/sha256sums.txt"
+          want=$(grep ' tln-arm64musl$' .tmp/talon/sha256sums.txt | cut -d' ' -f1)
+          got=$(sha256sum .tmp/talon/tln | cut -d' ' -f1)
           echo "tln-arm64musl want $want got $got"
           [ -n "$want" ] && [ "$got" = "$want" ]
-          chmod +x talon/tln
-          talon/tln --version
+          chmod +x .tmp/talon/tln
+          .tmp/talon/tln --version
       - uses: actions/download-artifact@v8
         with:
           name: boink-tool
@@ -121,21 +125,24 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
+          mkdir -p .tmp/ci-logs
           chmod +x dist/archived-boink-arm64
           scripts/boink-tool-smoke.sh dist/tool "$VERSION" "$PWD/dist/archived-boink-arm64" .tmp/smoke \
-            "$PWD/talon/tln" 2>&1 | tee smoke.log
+            "$PWD/.tmp/talon/tln" 2>&1 | tee .tmp/ci-logs/smoke.log
       - name: boink new through curl against a local server (BN1)
         env:
           VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
-          tests/release/boink_new_smoke.sh "$PWD/dist/archived-boink-arm64" "$VERSION" .tmp/new web blitz dvui 2>&1 | tee new.log
+          mkdir -p .tmp/ci-logs
+          tests/release/boink_new_smoke.sh "$PWD/dist/archived-boink-arm64" "$VERSION" .tmp/new web blitz dvui 2>&1 | tee .tmp/ci-logs/new.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: log-arm64musl
+          include-hidden-files: true
           path: |
-            *.log
+            .tmp/ci-logs/*.log
             .tmp/smoke/*.log
             .tmp/smoke/talon/*.log
           retention-days: 7
@@ -154,11 +161,12 @@ jobs:
         run: |
           set -euo pipefail
           nightly=$(sed 's/^nightly-//' .roc-version)
-          curl -sSfL -o roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
-          mkdir -p roc-unzip tools/roc
+          mkdir -p .tmp/dl/roc-unzip
+          curl -sSfL -o .tmp/dl/roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
+          mkdir -p tools/roc
           # 7-Zip, not unzip: the runner image 20261207.648 has no unzip in Git Bash (run 48596908083).
-          7z x -y -oroc-unzip roc.zip > /dev/null
-          cp "$(find roc-unzip -type f -name roc.exe | head -1)" tools/roc/roc.exe
+          7z x -y -o.tmp/dl/roc-unzip .tmp/dl/roc.zip > /dev/null
+          cp "$(find .tmp/dl/roc-unzip -type f -name roc.exe | head -1)" tools/roc/roc.exe
           tools/roc/roc.exe version
       - name: python3 on PATH, zstd
         run: |
@@ -174,15 +182,15 @@ jobs:
           TALON: ${{ inputs.talon }}
         run: |
           set -euo pipefail
-          mkdir -p talon
+          mkdir -p .tmp/talon
           base=https://github.com/roc-talon/talon/releases/download/$TALON
-          curl -sSfL -o talon/tln.exe "$base/tln-x64win.exe"
-          curl -sSfL -o talon/sha256sums.txt "$base/sha256sums.txt"
-          want=$(grep ' tln-x64win.exe$' talon/sha256sums.txt | cut -d' ' -f1)
-          got=$(sha256sum talon/tln.exe | cut -d' ' -f1)
+          curl -sSfL -o .tmp/talon/tln.exe "$base/tln-x64win.exe"
+          curl -sSfL -o .tmp/talon/sha256sums.txt "$base/sha256sums.txt"
+          want=$(grep ' tln-x64win.exe$' .tmp/talon/sha256sums.txt | cut -d' ' -f1)
+          got=$(sha256sum .tmp/talon/tln.exe | cut -d' ' -f1)
           echo "tln-x64win.exe want $want got $got"
           [ -n "$want" ] && [ "$got" = "$want" ]
-          talon/tln.exe --version
+          .tmp/talon/tln.exe --version
       - uses: actions/download-artifact@v8
         with:
           name: boink-tool
@@ -192,22 +200,25 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
+          mkdir -p .tmp/ci-logs
           # skip: tln tool install on Windows needs a Talon release after v0.0.4 (v0.0.4 passes \\?\ cache paths, and roc then misses targets/; reported 2026-12-10). Set the input talon_windows=true to test a newer Talon.
           TALON_WINDOWS=${{ inputs.talon_windows }} ROC=$PWD/tools/roc/roc.exe scripts/boink-tool-smoke.sh dist/tool "$VERSION" \
-            "$PWD/dist/archived-boink.exe" .tmp/smoke "$PWD/talon/tln.exe" 2>&1 | tee smoke.log
+            "$PWD/dist/archived-boink.exe" .tmp/smoke "$PWD/.tmp/talon/tln.exe" 2>&1 | tee .tmp/ci-logs/smoke.log
       # curl.exe of Windows (boink runs curl.exe, never curl) against a local server.
       - name: boink new through curl.exe against a local server (BN1)
         env:
           VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
-          tests/release/boink_new_smoke.sh "$PWD/dist/archived-boink.exe" "$VERSION" .tmp/new web blitz dvui 2>&1 | tee new.log
+          mkdir -p .tmp/ci-logs
+          tests/release/boink_new_smoke.sh "$PWD/dist/archived-boink.exe" "$VERSION" .tmp/new web blitz dvui 2>&1 | tee .tmp/ci-logs/new.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: log-x64win
+          include-hidden-files: true
           path: |
-            *.log
+            .tmp/ci-logs/*.log
             .tmp/smoke/*.log
             .tmp/smoke/talon/*.log
             .tmp/smoke/boink.exe

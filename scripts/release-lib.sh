@@ -3,6 +3,17 @@
 # home with a Roc cache of its own, and the check of a platform bundle. The caller sets `roc`
 # (an absolute path).
 
+# release_dirty: print the paths that make the tree of the current directory dirty for a
+# release (one `git status --porcelain` line each); print nothing for a clean tree. Dirty is a
+# tracked change, or an untracked file under the source dirs of a release: the runner's logs and
+# caches (the checkout root, .tmp/) are not sources. Fails when git does.
+release_dirty() {
+  local tracked sources
+  tracked=$(git status --porcelain --untracked-files=no) || return 1
+  sources=$(git status --porcelain -- packages platforms hostlib zig licenses scripts templates examples) || return 1
+  printf '%s\n' "$tracked" "$sources" | sed '/^$/d' | awk '!seen[$0]++'
+}
+
 # zig_prefetch [ZIG_BUILD_OPTION...]: fetch the dependencies that a zig build with these options
 # needs (DVUI, SDL and their lazy ones, from archive URLs) before the build, so that one failed
 # download (HttpConnectionClosing, TlsInitializationFailed) does not fail the build. Three tries,
