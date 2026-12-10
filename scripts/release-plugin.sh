@@ -39,6 +39,9 @@ release_plugin() {
     [ -f "platforms/plugin/targets/$t/libhost.a" ] || die "platforms/plugin/targets/$t/libhost.a is missing: run tools/zig/zig build plugin-host"
     mkdir -p "$stage/roc-boink-plugin/targets/$t"
     cp "platforms/plugin/targets/$t/libhost.a" "$stage/roc-boink-plugin/targets/$t/"
+    # No debug info, no build path in a member name, a deterministic archive (RB1).
+    chmod -R u+w "$stage/roc-boink-plugin/targets/$t"
+    python3 -I scripts/release-normalize.py "$stage/roc-boink-plugin/targets/$t" || die "the host of $t was not normalized"
   done
   # The host has no C library; it holds Zig's compiler_rt (build.zig, plugin-host).
   notices "$stage/roc-boink-plugin" --only "Zig standard library and compiler_rt" "musl" "LLVM compiler-rt"

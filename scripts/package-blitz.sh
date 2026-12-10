@@ -85,11 +85,12 @@
 #       DISPLAY, WAYLAND_DISPLAY and DBUS_SESSION_BUS_ADDRESS unset, so it never opens a window
 #       on the caller's display. Exit 0 passed, 1 failed, 77 skipped (no hidden display: no
 #       Xvfb, bwrap, dbus-run-session or lavapipe). Test: tests/release/smoke_window_test.sh.
-#   scripts/package-blitz.sh strip-archive LIB...
-#       strip the debug info of each member of each archive, in place, by the member's format:
-#       x86_64 ELF with binutils' strip, AArch64 ELF and x86_64 COFF with rustup's llvm-strip
-#       (a COFF archive packed again with llvm-ar); a short import member (of a Windows import
-#       library) has none and is kept. A member of another format fails it.
+#   scripts/package-blitz.sh strip-archive LIB|DIR...
+#       normalize staged link inputs in place (scripts/release-normalize.py): each archive packed
+#       again with its members' basenames and deterministic headers, and the debug info of each
+#       member, object and shared object stripped by its format (x86_64 ELF with binutils' strip,
+#       AArch64 ELF, COFF and Mach-O with rustup's llvm-strip); a Windows import library is kept.
+#       A DIR: every archive, object and shared object under it.
 #   scripts/package-blitz.sh sizes
 #       the size of libhost.a (release and dist profiles) and of the counter linked with
 #       each, unstripped and stripped (the numbers in blitz-design.md 12, M6).
@@ -190,70 +191,13 @@ boink_dist() {
 	strip "$REL/boink/bin/boink"
 }
 
-# Strip the debug info of every member of an archive (Zig's and std's objects carry it), one
-# member at a time by its format: x86_64 ELF with binutils' strip; AArch64 ELF and COFF (the
-# MinGW host: objects and the big-object COFF of its LTO code) with rustup's llvm-strip, which
-# refuses the MinGW archive as a whole (FL1b 5.2) but reads each member. A short import member
-# (of a Windows import library) has no debug info and is kept byte for byte. A COFF archive is
-# packed again with llvm-ar: binutils' ar rewrites short import members (lld-link then fails
-# with "unknown file type"), and binutils' strip makes COFF objects larger.
-LLVM_BIN=$(ls -d "$(rustc --print sysroot 2> /dev/null)"/lib/rustlib/*/bin 2> /dev/null | head -1)
-LLVM_STRIP=$LLVM_BIN/llvm-strip
-strip_archive() { # lib.a
-	local lib=$1 work=$REL/strip kind m
-	rm -rf "$work"
-	mkdir -p "$work"
-	python3 -I - "$lib" "$work" > "$work.kinds" <<'PY' || { rm -rf "$work" "$work.kinds"; return 1; }
-import os, struct, sys
-lib, out = sys.argv[1:]
-data = open(lib, "rb").read()
-assert data[:8] == b"!<arch>\n", "not an ar archive"
-at, longnames, n = 8, b"", 0
-while at + 60 <= len(data):
-    hdr = data[at:at + 60]
-    name = hdr[:16].decode().rstrip()
-    size = int(hdr[48:58].decode().strip())
-    body = data[at + 60:at + 60 + size]
-    at += 60 + size + (size & 1)
-    if name == "//":
-        longnames = body
-        continue
-    if name in ("/", "/SYM64/"):
-        continue
-    if name.startswith("/") and name[1:].isdigit():
-        off = int(name[1:])
-        name = longnames[off:longnames.index(b"\n", off)].decode()
-    name = os.path.basename(name.rstrip("/"))
-    n += 1
-    member = "%05d_%s" % (n, name)
-    open(os.path.join(out, member), "wb").write(body)
-    if body[:4] == b"\x7fELF":
-        kind = {62: "elf-x86_64", 183: "elf-aarch64"}.get(struct.unpack_from("<H", body, 18)[0], "elf-other")
-    elif body[:4] == b"\0\0\xff\xff":
-        # Version 0: a short import member; 2 or more: an anonymous (big-object) COFF.
-        kind = "import" if struct.unpack_from("<H", body, 4)[0] == 0 else "coff-x86_64"
-    elif body[:2] == b"\x64\x86":
-        kind = "coff-x86_64"
-    else:
-        kind = "other"
-    print(kind, member)
-PY
-	while read -r kind m; do
-		case $kind in
-		elf-x86_64) strip --strip-debug "$work/$m" ;;
-		elf-aarch64 | coff-x86_64)
-			[ -x "$LLVM_STRIP" ] || { echo "package-blitz: no llvm-strip for $m (rustup component add llvm-tools)" >&2; false; } \
-				&& "$LLVM_STRIP" --strip-debug "$work/$m"
-			;;
-		import) ;;
-		*) echo "package-blitz: $lib: the member $m is $kind, which no strip here reads" >&2; false ;;
-		esac || { rm -rf "$work" "$work.kinds"; return 1; }
-	done < "$work.kinds"
-	local arc=ar
-	! grep -q '^coff-' "$work.kinds" || arc=$LLVM_BIN/llvm-ar
-	rm -f "$lib" "$work.kinds"
-	(cd "$work" && "$arc" rcs "$lib" ./*)
-	rm -rf "$work"
+# Normalize staged link inputs in place (scripts/release-normalize.py): an archive is packed again
+# with its members' basenames and deterministic headers, and each member, loose object and shared
+# object loses its debug info by its format (binutils' strip for x86_64 ELF, rustup's llvm-strip for
+# AArch64 ELF, COFF and Mach-O; a Windows import library is kept byte for byte). A directory: every
+# archive, object and shared object under it.
+strip_archive() { # lib.a|DIR...
+	python3 -I "$ROOT/scripts/release-normalize.py" "$@"
 }
 
 # release_urls RELEASE_DIR VERSION: `ALIAS URL` of each package the SDK names (core, html, ui),
@@ -375,11 +319,11 @@ sdk() {
 	fi
 	cp "$REL/boink/bin/boink" "$PF/sdk/boink-build" "$stage/bin/"
 	cp "$REL/host/libhost.a" "$stage/$PF/targets/x64glibc/libhost.a"
-	chmod u+w "$stage/$PF/targets/x64glibc/libhost.a"
-	strip_archive "$stage/$PF/targets/x64glibc/libhost.a"
 	for f in $CRT_FILES; do
 		cp "$PF/targets/x64glibc/$f" "$stage/$PF/targets/x64glibc/"
 	done
+	chmod -R u+w "$stage/$PF/targets/x64glibc"
+	strip_archive "$stage/$PF/targets/x64glibc"
 	cp examples/blitz/counter.roc examples/blitz/todos.roc examples/blitz/todos.css examples/blitz/tw.css examples/blitz/windows.roc "$stage/examples/blitz/"
 	cp examples/blitz/todomvc_tpl/app.roc examples/blitz/todomvc_tpl/TodoMvc.boink "$stage/examples/blitz/todomvc_tpl/"
 	cp examples/widgets/Widgets.roc examples/widgets/blitz.roc "$stage/examples/widgets/"

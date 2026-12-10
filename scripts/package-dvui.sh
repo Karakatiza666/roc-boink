@@ -92,42 +92,12 @@ has_accesskit() { # libhost.a
 	command -v nm > /dev/null && nm "$1" 2>/dev/null | grep ' U accesskit_unix_adapter_new' > /dev/null
 }
 
-# SDL's archive comes with debug info, and roc has no strip option: rebuild the archive
-# from its members without it (binutils' strip cannot take Zig's member paths directly).
-strip_archive() { # lib.a
-	command -v strip > /dev/null && command -v ar > /dev/null || { echo "package-dvui: no binutils (strip, ar): $1 keeps its debug info" >&2; return 0; }
-	local lib=$1 work="$root/.tmp/dvui-strip"
-	rm -rf "$work"
-	mkdir -p "$work"
-	# Every member, by position (two members may share a name), as NNNN_name.o.
-	python3 -I - "$lib" "$work" <<'PY'
-import os, sys
-lib, out = sys.argv[1:]
-data = open(lib, "rb").read()
-assert data[:8] == b"!<arch>\n", "not an ar archive"
-at, longnames, n = 8, b"", 0
-while at + 60 <= len(data):
-    hdr = data[at:at + 60]
-    name = hdr[:16].decode().rstrip()
-    size = int(hdr[48:58].decode().strip())
-    body = data[at + 60:at + 60 + size]
-    at += 60 + size + (size & 1)
-    if name == "//":
-        longnames = body
-        continue
-    if name in ("/", "/SYM64/"):
-        continue
-    if name.startswith("/") and name[1:].isdigit():
-        off = int(name[1:])
-        name = longnames[off:longnames.index(b"\n", off)].decode()
-    name = os.path.basename(name.rstrip("/"))
-    n += 1
-    open(os.path.join(out, "%04d_%s" % (n, name)), "wb").write(body)
-PY
-	strip --strip-debug "$work"/*.o
-	rm -f "$lib"
-	(cd "$work" && ar rcs "$lib" ./*.o)
-	rm -rf "$work"
+# Normalize the staged link inputs in place (scripts/release-normalize.py): Zig and SDL build them
+# with debug info (and the build machine's paths in it), and Zig names archive members by their
+# cache paths. Each archive is packed again with basenames and deterministic headers, and each
+# member, object and shared object loses its debug info.
+normalize() { # FILE|DIR...
+	python3 -I "$root/scripts/release-normalize.py" "$@"
 }
 
 # Replace the text $2 by $3 in file $1; fail when $2 is not there.
@@ -242,28 +212,24 @@ platform_dir() {
 	cp platforms/dvui/*.roc "$dir/"
 	replace "$dir/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core\""
 	crt_files "$dir/targets/x64glibc"
-	# Zig builds them with debug info (and the build machine's paths in it).
-	strip_archive "$dir/targets/x64glibc/libc_nonshared.a"
-	command -v strip > /dev/null && strip --strip-debug "$dir/targets/x64glibc/crt1.o"
 	local libs='"libhost.a", app,'
 	if [ "$flavor" = window ]; then
 		cp zig-out/dvui-release/window/libhost.a zig-out/dvui-release/window/libSDL3.a "$dir/targets/x64glibc/"
-		strip_archive "$dir/targets/x64glibc/libSDL3.a"
 		libs='"libhost.a", app, "libSDL3.a",'
 		# Accessibility: AccessKit's prebuilt library (44 MB, 7.6 MB without its debug
 		# info) and the unwinder it needs.
 		if has_accesskit zig-out/dvui-release/window/libhost.a; then
 			[ -f zig-out/dvui-release/window/libaccesskit.a ] || { echo "package-dvui: the window host uses AccessKit but zig-out/dvui-release/window/libaccesskit.a is missing" >&2; exit 1; }
 			cp zig-out/dvui-release/window/libaccesskit.a "$dir/targets/x64glibc/"
-			chmod u+w "$dir/targets/x64glibc/libaccesskit.a"
-			command -v strip > /dev/null && strip --strip-debug "$dir/targets/x64glibc/libaccesskit.a"
 			unwind_lib "$dir/targets/x64glibc"
-			strip_archive "$dir/targets/x64glibc/libunwind.a"
 			libs='"libhost.a", app, "libSDL3.a", "libaccesskit.a", "libunwind.a",'
 		fi
 	else
 		cp zig-out/dvui-release/headless/libhost.a "$dir/targets/x64glibc/"
 	fi
+	# No debug info, no build path in a member name, deterministic archives (RB1).
+	chmod -R u+w "$dir/targets/x64glibc"
+	normalize "$dir/targets/x64glibc"
 	replace "$dir/main.roc" '		x64glibc: {
 			inputs: [app],
 			output: Archive,

@@ -205,11 +205,12 @@ blitz_stage() { # STAGE CORE_URL
 		[ -f "$lib" ] || die "no host for $t ($lib): run scripts/release-platforms.sh build"
 		mkdir -p "$st/targets/$t"
 		cp "$lib" "$st/targets/$t/libhost.a"
-		chmod u+w "$st/targets/$t/libhost.a"
-		scripts/package-blitz.sh strip-archive "$st/targets/$t/libhost.a" || die "the debug info of the $t host was not stripped"
 		for f in $(target_inputs "$st/main.roc" "$t"); do
 			[ "$f" = libhost.a ] || cp "$BLITZ_PF/targets/$t/$f" "$st/targets/$t/" || die "no C runtime file $f of $t (scripts/package-blitz.sh build crt:$t)"
 		done
+		# The host and the C runtime files: no debug info, deterministic archives (RB1).
+		chmod -R u+w "$st/targets/$t"
+		scripts/package-blitz.sh strip-archive "$st/targets/$t" || die "the link inputs of $t were not normalized"
 		echo "[release-platforms] blitz $t: libhost.a $(stat -c %s "$st/targets/$t/libhost.a") B (stripped, $(stat -c %s "$lib") B before), the C runtime files $(du -sb --exclude=libhost.a "$st/targets/$t" | cut -f1) B" >&2
 	done
 	python3 -I scripts/blitz-licenses.py --bundle "$st" || die "the license files of the Blitz bundle"
