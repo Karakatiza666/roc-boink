@@ -225,7 +225,10 @@ def check_messages(srv):
     cases = sorted(c for c in os.listdir(os.path.join(ROOT, "tests/boink")) if os.path.exists(os.path.join(ROOT, "tests/boink", c, "messages.txt")))
     for case in cases:
         d = os.path.join(ROOT, "tests/boink", case)
-        boink = sorted(f for f in os.listdir(d) if f.endswith(".boink"))[0]
+        boinks = sorted(f for f in os.listdir(d) if f.endswith(".boink"))
+        if not boinks:
+            continue  # only template cases are LSP message cases; boink CLI goldens on .roc files are boink-test cases
+        boink = boinks[0]
         path = os.path.join(d, boink)
         text = srv.open(path)
         diags = srv.diagnostics(uri(path), 10)
