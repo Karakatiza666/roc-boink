@@ -269,7 +269,7 @@ cp -r examples/todomvc_tpl/. "$d/"
 rm -rf "$d/.boink"
 header "$d/app.roc" "pf=$web" "core=$(url_of roc-boink-core "$dist")" "html=$(url_of roc-boink-html "$dist")"
 port=$(scripts/free-port.sh 1 auto) || die "no free port"
-(cd "$d" && exec env -i PATH="$work/bin" HOME="$work/home" TMPDIR="$work/tmp" timeout 120 boink dev --port="$port" --max-seconds=100 app.roc) >"$o/dev.log" 2>&1 &
+(cd "$d" && exec timeout 120 env -i PATH="$work/bin" HOME="$work/home" TMPDIR="$work/tmp" boink dev --port="$port" --max-seconds=100 app.roc) >"$o/dev.log" 2>&1 &
 dev_pid=$!
 for _ in $(seq 900); do
   grep -q 'boink dev: build 1 \(ok\|failed\)' "$o/dev.log" && break
@@ -289,7 +289,8 @@ for b in $(pgrep -P "$dev_pid"); do
 done
 ok=0
 [ "$script" = "$cache/dev/www/dev.mjs" ] && ok=1
-row todomvc_tpl dev-server "the server runs dev/www/dev.mjs of the bundle ($script)" $ok "$(sha "$script")" "$(sha "$cache/dev/www/dev.mjs")" - "$o/dev.log"
+echo "boink dev: the server runs $script" >&2
+row todomvc_tpl dev-server "the server runs dev/www/dev.mjs of the bundle" $ok "$(sha "$script")" "$(sha "$cache/dev/www/dev.mjs")" - "$o/dev.log"
 python3 -I - "$port" "$o" <<'PY' >"$o/fetch.log" 2>&1
 import sys, urllib.request
 port, out = sys.argv[1:]
