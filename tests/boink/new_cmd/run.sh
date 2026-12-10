@@ -9,7 +9,8 @@
 #    body, a roc: entry, an https:// URL, a key that is no row, each fails.
 # 2. For each platform: `boink new --urls` writes the template with only its placeholders
 #    replaced (compare, byte for byte); mutant: an output with one more byte fails.
-# 3. The messages: a dir that is not empty (names the dir), a dev build without --urls, a row
+# 3. The messages: a dir that is not empty (names the dir), a dev build without --urls (a
+#    versioned boink: no server on the base), a row
 #    missing from the list (names the bundle and the list, writes nothing), an unknown platform
 #    (lists the template dirs), the usage lists the same platforms.
 # The download (BOINK_RELEASE_BASE) needs a release boink: scripts/release-platforms.sh check.
@@ -56,8 +57,16 @@ if $chk compare "$root/templates/new/web" "$work/web-mut" "$here/urls.txt" 2> /d
 # The messages.
 msg=$(timeout 20 "$boink" new "$work/web" --urls="$here/urls.txt" 2>&1) && bad "a non-empty dir was taken"
 grep -qF "$work/web is not empty" <<< "$msg" || bad "non-empty: $msg"
-msg=$(timeout 20 "$boink" new "$work/dev" 2>&1) && bad "a dev build made an app with no --urls"
-grep -qF "dev build (version dev)" <<< "$msg" && grep -qF -- "--urls FILE" <<< "$msg" || bad "dev: $msg"
+# A dev build has no release; a versioned one (zig build boink-test) gets no answer from a
+# closed local port (no network).
+if "$boink" --version | grep -q dev; then
+  msg=$(timeout 20 "$boink" new "$work/dev" 2>&1) && bad "a dev build made an app with no --urls"
+  grep -qF "dev build (version dev)" <<< "$msg" && grep -qF -- "--urls FILE" <<< "$msg" || bad "dev: $msg"
+else
+  msg=$(BOINK_RELEASE_BASE=http://127.0.0.1:1/ timeout 90 "$boink" new "$work/dev" 2>&1) && bad "no server made an app"
+  grep -qF "cannot download http://127.0.0.1:1/" <<< "$msg" && grep -qF -- "--urls FILE" <<< "$msg" || bad "no server: $msg"
+  [ ! -e "$work/dev" ] || bad "no server wrote $work/dev"
+fi
 grep -v '^roc-boink-html ' "$here/urls.txt" > "$work/nohtml.txt"
 msg=$(timeout 20 "$boink" new "$work/nohtml" --urls="$work/nohtml.txt" 2>&1) && bad "a missing row was taken"
 grep -qF "$work/nohtml.txt has no URL of roc-boink-html" <<< "$msg" || bad "missing row: $msg"
