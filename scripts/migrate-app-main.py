@@ -11,9 +11,10 @@ annotation when it has one, above its comment lines).
 Left as they are, by rule:
 - a file that already names `main` in its header;
 - a `Build.roc` (a plugin-platform build file, PL1: not an `App`);
-- an app whose platform is not the web or the Blitz platform (`platforms/web/` or
-  `platforms/blitz/` in its `platform "..."` path), unless `--any-platform` is given (an app
-  on a released web bundle, whose platform is a URL).
+- an app whose platform is not one of the repo's app platforms (`platforms/web/`,
+  `platforms/blitz/`, `platforms/dvui/` or `platforms/macos/` in its `platform "..."` path),
+  unless `--any-platform` is given (an app on a released bundle, whose platform is a URL).
+  A test platform with its own `requires` (tests/*/fiberpf) takes no `App`.
 Prints each file it changed, and each file it left by rule on stderr with the rule. Exits 1
 when a header exposes a name it does not know (the file is not changed).
 """
@@ -22,7 +23,7 @@ import re
 import sys
 
 KNOWN = ["init!", "view", "ops", "keep"]
-APP_PLATFORMS = re.compile(r'platform "[^"]*\bplatforms/(web|blitz)/[^"/]*"')
+APP_PLATFORMS = re.compile(r'platform "[^"]*\bplatforms/(web|blitz|dvui|macos)/[^"/]*"')
 
 
 def skip_rule(path, text, any_platform):
@@ -30,7 +31,7 @@ def skip_rule(path, text, any_platform):
     if os.path.basename(path) == "Build.roc":
         return "a Build.roc is not an App"
     if not any_platform and not APP_PLATFORMS.search(text):
-        return "the platform is not the web or the Blitz platform"
+        return "the platform is not an App platform of the repo"
     return None
 
 

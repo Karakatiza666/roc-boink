@@ -262,11 +262,13 @@ sdk() {
 
 Roc: $(grep -o 'nightly-[0-9a-z-]*' platforms/dvui/main.roc | head -1). An app's header:
 
-    app [Model, init!, view] {
+    app [Model, main] {
         pf: platform "<this folder>/boink-dvui-platform/main.roc",
         core: "<this folder>/boink/main.roc",
         dvui: "<this folder>/boink-dvui/main.roc",
     }
+
+and one value, \`main = App.{ init!, view }\` (\`import core.App\`).
 
 Tailwind (examples/tailwind/): \`tw.css\` is Tailwind's output, compiled into the app by
 \`import "tw.css" as tw : Str\`. After a class change, regenerate it with the pinned
