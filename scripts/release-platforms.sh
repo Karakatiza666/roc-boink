@@ -1,0 +1,466 @@
+#!/usr/bin/env bash
+# The desktop platforms of a release as Roc URL platform bundles (REL3). An app names one by its
+# release URL, as it names roc-boink-web:
+#
+#   pf: platform "https://github.com/Karakatiza666/roc-boink/releases/download/VERSION/roc-boink-blitz-HASH.tar.zst",
+#
+#   roc-boink-blitz   the Blitz platform (platforms/blitz, one main.roc for every app) with the
+#                     dist host of three targets: x64glibc (x86_64 Linux, glibc 2.31 or newer),
+#                     arm64glibc (AArch64 Linux) and x64mingw (x86_64 Windows, MinGW/UCRT).
+#                     The one host links dev mode only into an app whose `main` has `dev`.
+#
+#   scripts/release-platforms.sh steps [PLATFORM...]
+#       the builds of the platforms' hosts, one command a line, in order. Each is one capped
+#       job (scripts/job.sh heavy: a cold cross build peaked at 6.5 GiB); run them one by one.
+#   scripts/release-platforms.sh build [PLATFORM...]
+#       run each line of `steps` as its own job: scripts/job.sh heavy --peak (not inside a job
+#       of your own: each takes its own slot). Stops at the first failure.
+#   scripts/release-platforms.sh VERSION [RELEASE_DIR]
+#       after scripts/release.sh VERSION (RELEASE_DIR, default dist/VERSION: its manifest.json
+#       gives the URL of roc-boink-core) and `build`: stage each platform, check the stage, bundle
+#       it with `roc bundle --compression 19` as roc-boink-PLATFORM-HASH.tar.zst in RELEASE_DIR,
+#       and add its row to manifest.json (kind "platform"), to urls.txt and its header
+#       (header-PLATFORM.roc); SHA256SUMS is made again. A second run replaces the rows.
+#       The stage (.tmp/release-platforms/stage/roc-boink-PLATFORM) has:
+#         main.roc       the platform's main.roc with core by its release URL and only the
+#                        shipped targets in `targets` (roc bundle refuses a listed target whose
+#                        files are missing; the repository's main.roc keeps all five)
+#         *.roc          the platform's other modules (git ls-files)
+#         targets/T/     the host (libhost.a, its debug info stripped) and the C runtime files
+#                        that main.roc's `inputs` of T name
+#         LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/
+#                        scripts/blitz-licenses.py --bundle, checked with --verify
+#       The checks of a stage before `roc bundle`: one core (no header names a package by a path,
+#       main.roc names core by the release's URL) and the license files (--verify).
+#   scripts/release-platforms.sh check [RELEASE_DIR]
+#       the release as an x86_64 Linux user sees it: a fresh HOME and Roc cache, filled from a
+#       local server of RELEASE_DIR (each bundle by its kind: a platform may expand to 512 MiB,
+#       a package to 10 MiB), then per platform its check (Blitz: `roc build` of counter, todos
+#       and its copy without `keep` on the URL, boink's build of todomvc_tpl; counter's M0
+#       script, todos' harness script and todomvc_tpl's sets script headless; the
+#       size-and-symbol test of scripts/package-blitz.sh dev-free; counter linked for arm64glibc
+#       and x64mingw). Prints the sizes.
+#   scripts/release-platforms.sh fetch RELEASE_DIR
+#       into the Roc cache of the caller's HOME (XDG_CACHE_HOME): every bundle of RELEASE_DIR,
+#       from a local server, by its kind. Then an app that names the release URLs builds with
+#       no upload (Roc finds a bundle by its hash). For a machine of another OS (the runners).
+#   scripts/release-platforms.sh serve RELEASE_DIR
+#       serve RELEASE_DIR on 127.0.0.1 at a free port; print `NAME URL` of each bundle (the
+#       local URL), then serve until stopped.
+#
+# A platform is a few functions named after it (PLATFORMS below): P_steps (the build
+# commands), P_stage STAGE CORE_URL (fill the stage), P_verify STAGE (its license files),
+# P_app (the app that check_platform builds under header-P.roc), P_check WORK HOME URL
+# CORE_URL HTML_URL (the rest of the check, in the home that check_platform filled). DVUI (R2),
+# the plugin platform and macOS add theirs.
+#
+# Needs what the builds need (scripts/package-blitz.sh: cargo, the repo's tools/zig and
+# tools/roc), python3, binutils (strip, ar) and rustup's llvm-tools (llvm-strip).
+. "$(dirname "$0")/roc-env.sh"
+set -euo pipefail
+shopt -s inherit_errexit
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+export TMPDIR=${TMPDIR:-$ROOT/.tmp/tmp}
+mkdir -p "$TMPDIR"
+roc=${ROC:-$ROOT/tools/roc/roc}
+case $roc in /*) ;; *) roc=$ROOT/$roc ;; esac
+# shellcheck source=scripts/release-lib.sh
+. scripts/release-lib.sh
+WORK=$ROOT/.tmp/release-platforms
+PLATFORMS="blitz"
+
+die() { echo "release-platforms: $*" >&2; exit 1; }
+
+# keep_targets MAIN TARGET...: the `targets` section of MAIN with only these targets (each
+# `\t\tNAME: {` ... `\t\t},` block of another target goes, with the comment lines just above it).
+keep_targets() {
+	python3 -I - "$@" <<'PY'
+import re, sys
+path, keep = sys.argv[1], sys.argv[2:]
+lines = open(path).read().split("\n")
+out, i, section, seen = [], 0, False, []
+while i < len(lines):
+    l = lines[i]
+    if l.startswith("\ttargets: {"):
+        section = True
+    elif section and l == "\t}":
+        section = False
+    m = re.match(r"^\t\t([a-z0-9]+): \{$", l) if section else None
+    if m:
+        if m.group(1) not in keep:
+            while out and out[-1].startswith("\t\t#"):
+                out.pop()
+            while not lines[i].startswith("\t\t},"):
+                i += 1
+            i += 1
+            continue
+        seen.append(m.group(1))
+    out.append(l)
+    i += 1
+if sorted(seen) != sorted(keep):
+    sys.exit(f"{path}: the targets section has {seen}, not all of {keep}")
+open(path, "w").write("\n".join(out))
+PY
+}
+
+# target_inputs MAIN TARGET: the files of TARGET's `inputs` in MAIN, one a line (not `app`).
+target_inputs() {
+	python3 -I - "$1" "$2" <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+m = re.search(r"^\t\t" + re.escape(sys.argv[2]) + r": \{\n\t\t\tinputs: \[([^\]]*)\]", s, re.M)
+if not m:
+    sys.exit(f"{sys.argv[1]}: no inputs of {sys.argv[2]}")
+print("\n".join(re.findall(r'"([^"]+)"', m.group(1))))
+PY
+}
+
+# one_core STAGE CORE_URL: no header of the stage names a package by a path (a second core, or a
+# file outside the bundle), and main.roc names core by CORE_URL.
+one_core() {
+	local f bad=0
+	while IFS= read -r f; do
+		if grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$f" >&2; then
+			echo "release-platforms: $f names a package by a path (a bundle has no path dependency; a second core)" >&2
+			bad=1
+		fi
+	done < <(find "$1" -name '*.roc' | LC_ALL=C sort)
+	grep -qF "core: \"$2\"," "$1/main.roc" || { echo "release-platforms: $1/main.roc does not name core by $2" >&2; bad=1; }
+	[ $bad -eq 0 ]
+}
+
+# ---------------------------------------------------------------- Blitz
+BLITZ_PF=platforms/blitz
+BLITZ_REL=$ROOT/.tmp/blitz-release
+# The shipped targets and the rust target of each cross-built host (x64glibc: the host step).
+BLITZ_TARGETS="x64glibc arm64glibc x64mingw"
+BLITZ_CROSS="aarch64-unknown-linux-gnu x86_64-pc-windows-gnullvm"
+
+blitz_steps() {
+	local t
+	for s in sources host-deps host crt boink; do echo "scripts/package-blitz.sh build $s"; done
+	for t in $BLITZ_CROSS; do
+		echo "scripts/package-blitz.sh build cross-deps:$t"
+		echo "scripts/package-blitz.sh build cross:$t"
+	done
+	for t in arm64glibc x64mingw; do echo "scripts/package-blitz.sh build crt:$t"; done
+}
+
+blitz_host_of() { # roc target -> the built host
+	case $1 in
+	x64glibc) echo "$BLITZ_REL/host/libhost.a" ;;
+	*) echo "$BLITZ_REL/host-$1/libhost.a" ;;
+	esac
+}
+
+blitz_stage() { # STAGE CORE_URL
+	local st=$1 core_url=$2 mods f t lib
+	mods=$(git ls-files -- ":(glob)$BLITZ_PF/*.roc")
+	[ -n "$mods" ] || die "no tracked $BLITZ_PF/*.roc (git ls-files)"
+	for f in $mods; do cp "$f" "$st/"; done
+	keep_targets "$st/main.roc" $BLITZ_TARGETS || die "the targets of $st/main.roc"
+	replace "$st/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core_url\"" || die "no core path in $BLITZ_PF/main.roc"
+	for t in $BLITZ_TARGETS; do
+		lib=$(blitz_host_of "$t")
+		[ -f "$lib" ] || die "no host for $t ($lib): run scripts/release-platforms.sh build"
+		mkdir -p "$st/targets/$t"
+		cp "$lib" "$st/targets/$t/libhost.a"
+		chmod u+w "$st/targets/$t/libhost.a"
+		scripts/package-blitz.sh strip-archive "$st/targets/$t/libhost.a" || die "the debug info of the $t host was not stripped"
+		for f in $(target_inputs "$st/main.roc" "$t"); do
+			[ "$f" = libhost.a ] || cp "$BLITZ_PF/targets/$t/$f" "$st/targets/$t/" || die "no C runtime file $f of $t (scripts/package-blitz.sh build crt:$t)"
+		done
+		echo "[release-platforms] blitz $t: libhost.a $(stat -c %s "$st/targets/$t/libhost.a") B (stripped, $(stat -c %s "$lib") B before), the C runtime files $(du -sb --exclude=libhost.a "$st/targets/$t" | cut -f1) B" >&2
+	done
+	python3 -I scripts/blitz-licenses.py --bundle "$st" || die "the license files of the Blitz bundle"
+}
+# The app that check_platform builds: its body under header-blitz.roc.
+blitz_app() { echo examples/blitz/counter.roc; }
+blitz_verify() { python3 -I scripts/blitz-licenses.py --bundle --verify "$1"; }
+
+# The Blitz check: the apps of the release smoke on the URL, built with roc (and boink) alone.
+blitz_check() { # WORK HOME URL CORE_URL HTML_URL
+	local w=$1 home=$2 url=$3 core_url=$4 html_url=$5 fails=0 app exe src t
+	local boink=$BLITZ_REL/boink/bin/boink
+	[ -x "$boink" ] || die "no $boink (scripts/package-blitz.sh build boink)"
+	bad() { echo "[release-platforms] FAIL: blitz: $*"; fails=$((fails + 1)); }
+	mkdir -p "$w/bin" "$w/blitz/todomvc_tpl"
+	ln -sf "$roc" "$w/bin/roc"
+	cp examples/blitz/counter.roc examples/blitz/todos.roc examples/blitz/todos.css examples/blitz/tw.css "$w/blitz/"
+	cp examples/blitz/todomvc_tpl/app.roc examples/blitz/todomvc_tpl/TodoMvc.boink "$w/blitz/todomvc_tpl/"
+	sed 's/^main = App\.{ init!, view, keep }$/main = App.{ init!, view }/' "$w/blitz/todos.roc" > "$w/blitz/todos_nokeep.roc"
+	grep -qx 'main = App.{ init!, view }' "$w/blitz/todos_nokeep.roc" || bad "no copy of todos without keep (its main changed)"
+	# The headers name the URLs: the platform, core and html of the release.
+	for src in "$w"/blitz/*.roc "$w/blitz/todomvc_tpl/app.roc"; do
+		python3 -I - "$src" "$url" "$core_url" "$html_url" <<'PY' || die "the header of $src"
+import re, sys
+path, pf, core, html = sys.argv[1:]
+s = open(path).read()
+t = re.sub(r'^(\s*)pf: platform "[^"]*",$', lambda m: f'{m.group(1)}pf: platform "{pf}",', s, count=1, flags=re.M)
+t = re.sub(r'^(\s*)core: "[^"]*",$', lambda m: f'{m.group(1)}core: "{core}",', t, count=1, flags=re.M)
+t = re.sub(r'^(\s*)html: "[^"]*",$', lambda m: f'{m.group(1)}html: "{html}",', t, count=1, flags=re.M)
+if t.count(pf) != 1 or t.count(core) != 1 or re.search(r'^[^#]*: (platform )?"\.', t, re.M):
+    sys.exit(f"{path}: the header does not name the URLs")
+open(path, "w").write(t)
+PY
+	done
+	local -a renv=(env -i PATH="$w/bin" HOME="$home" XDG_CACHE_HOME="$home/.cache" TMPDIR="$TMPDIR")
+	for app in counter todos todos_nokeep; do
+		if (cd "$w/blitz" && "${renv[@]}" roc build $ROC_LOWER --opt=speed "$app.roc" > "$w/$app.build" 2>&1) && [ -x "$w/blitz/$app" ]; then
+			echo "[release-platforms] blitz: roc build $app.roc on the URL: $(stat -c %s "$w/blitz/$app") B ($(strip -o "$w/blitz/$app.stripped" "$w/blitz/$app" && stat -c %s "$w/blitz/$app.stripped") B stripped)"
+		else
+			bad "roc build $app.roc"
+			tail -15 "$w/$app.build"
+		fi
+	done
+	# boink's build of the template app (its `ops`), as bin/boink-build of the SDK runs it.
+	exe=$w/blitz/todomvc_tpl/app-ops
+	if (cd "$w/blitz/todomvc_tpl" && "${renv[@]}" "$boink" build --roc=roc --output="$exe" app.roc > "$w/todomvc_tpl.build" 2>&1) && [ -x "$exe" ]; then
+		echo "[release-platforms] blitz: boink build todomvc_tpl/app.roc on the URL: $(stat -c %s "$exe") B"
+	else
+		bad "boink build todomvc_tpl/app.roc"
+		tail -15 "$w/todomvc_tpl.build"
+	fi
+	# Headless: the harness, no window (and no display, no D-Bus session).
+	local -a hl=(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS)
+	exe=$w/blitz/counter
+	if [ -x "$exe" ]; then
+		if (cd / && "${hl[@]}" timeout 60 "$exe" --boink-check --boink-script "$ROOT/tests/blitz/m0/counter.txt" > "$w/counter.out" 2> "$w/counter.err") && diff -u tests/blitz/m0/counter.expected "$w/counter.out" > /dev/null; then
+			echo "[release-platforms] blitz: counter: the M0 script's output equals tests/blitz/m0/counter.expected"
+		else
+			bad "counter: the M0 script"
+			diff -u tests/blitz/m0/counter.expected "$w/counter.out" | head -20
+			tail -5 "$w/counter.err"
+		fi
+	fi
+	exe=$w/blitz/todos
+	if [ -x "$exe" ]; then
+		if (cd "$ROOT" && "${hl[@]}" timeout 120 "$exe" --boink-check --boink-ui "$ROOT/tests/blitz/m2/todos.txt" > "$w/todos.out" 2> "$w/todos.err") && diff -u tests/blitz/m2/todos.expected "$w/todos.out" > /dev/null; then
+			echo "[release-platforms] blitz: todos: the harness script tests/blitz/m2/todos.txt passes"
+		else
+			bad "todos: tests/blitz/m2/todos.txt"
+			diff -u tests/blitz/m2/todos.expected "$w/todos.out" | head -20
+			tail -5 "$w/todos.err"
+		fi
+	fi
+	exe=$w/blitz/todomvc_tpl/app-ops
+	if [ -x "$exe" ]; then
+		if (cd "$ROOT" && "${hl[@]}" BOINK_ALLOC_TAG=ops timeout 120 "$exe" --boink-check --boink-ui "$ROOT/tests/blitz/sets/todomvc.txt" > "$w/todomvc_tpl.out" 2> "$w/todomvc_tpl.err"); then
+			echo "[release-platforms] blitz: todomvc_tpl: the sets script tests/blitz/sets/todomvc.txt passes"
+		else
+			bad "todomvc_tpl: tests/blitz/sets/todomvc.txt"
+			grep -A3 FAIL "$w/todomvc_tpl.out" | head -12
+			tail -5 "$w/todomvc_tpl.err"
+		fi
+	fi
+	# The size-and-symbol test (FL1b F3) on the executables built from the URL.
+	if ! scripts/package-blitz.sh dev-free "$w/blitz/counter" "$w/blitz/todos" "$w/blitz/todomvc_tpl/app-ops" "$w/blitz/todos_nokeep"; then
+		fails=$((fails + 1))
+	fi
+	# The other two targets link from the URL (they run on their own OS: the runners).
+	for t in arm64glibc x64mingw; do
+		exe=$w/blitz/counter-$t
+		[ $t = x64mingw ] && exe=$exe.exe
+		if (cd "$w/blitz" && "${renv[@]}" roc build $ROC_LOWER --opt=speed --target=$t --output="$exe" counter.roc > "$w/counter-$t.build" 2>&1) && python3 -I - "$exe" "$t" <<'PY'
+import struct, sys
+d = open(sys.argv[1], "rb").read(4096)
+if sys.argv[2] == "x64mingw":
+    ok = d[:2] == b"MZ" and d[struct.unpack_from("<I", d, 0x3c)[0]:][:6] == b"PE\0\0\x64\x86"
+else:
+    ok = d[:4] == b"\x7fELF" and struct.unpack_from("<H", d, 18)[0] == 183
+sys.exit(0 if ok else 1)
+PY
+		then
+			echo "[release-platforms] blitz: counter linked for $t on the URL: $(stat -c %s "$exe") B"
+		else
+			bad "roc build --target=$t counter.roc"
+			tail -15 "$w/counter-$t.build"
+		fi
+	done
+	[ $fails -eq 0 ]
+}
+
+# ---------------------------------------------------------------- the release directory
+# manifest_core RELEASE_DIR VERSION: the base URL and the URLs of core and html, from the
+# manifest of scripts/release.sh; fails unless the manifest is that version's and the bundles'
+# bytes are the manifest's.
+manifest_urls() {
+	python3 -I - "$1" "$2" <<'PY'
+import hashlib, json, os, sys
+rel, version = sys.argv[1:]
+path = os.path.join(rel, "manifest.json")
+try:
+    m = json.load(open(path))
+except (OSError, ValueError) as e:
+    sys.exit(f"release-platforms: no manifest {path} of scripts/release.sh {version} ({e})")
+if m.get("version") != version:
+    sys.exit(f"release-platforms: {path} is the release {m.get('version')!r}, not {version!r}")
+files = {f["name"]: f for f in m["files"]}
+print(m["base_url"].rstrip("/"))
+for name in ("roc-boink-core", "roc-boink-html"):
+    f = files.get(name) or sys.exit(f"release-platforms: {path} names no {name}")
+    data = open(os.path.join(rel, f["file"]), "rb").read()
+    if hashlib.sha256(data).hexdigest() != f["sha256"]:
+        sys.exit(f"release-platforms: {f['file']} is not the manifest's")
+    print(f["url"])
+PY
+}
+
+# add_row RELEASE_DIR NAME FILE URL STAGE: the bundle's row in manifest.json (a row of that name
+# is replaced, its old file removed) and urls.txt. Its kind is the first word of the staged
+# main.roc's header, as release.sh writes it: a platform, which Roc lets expand to 512 MiB (a
+# package: 10 MiB). fetch_all reads it.
+add_row() {
+	python3 -I - "$@" <<'PY'
+import hashlib, json, os, re, sys
+rel, name, file, url, stage = sys.argv[1:]
+path = os.path.join(rel, "manifest.json")
+m = json.load(open(path))
+data = open(os.path.join(rel, file), "rb").read()
+kind = re.sub(r"(?m)^\s*#.*\n", "", open(os.path.join(stage, name, "main.roc")).read()).split(None, 1)[0]
+if kind not in ("platform", "package"):
+    sys.exit(f"{name}: main.roc starts with {kind!r}, not platform or package")
+row = {"name": name, "kind": kind, "hash": file[len(name) + 1:-len(".tar.zst")], "file": file, "url": url,
+       "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+for old in [f for f in m["files"] if f["name"] == name and f["file"] != file]:
+    if os.path.exists(os.path.join(rel, old["file"])):
+        os.remove(os.path.join(rel, old["file"]))
+m["files"] = [f for f in m["files"] if f["name"] != name] + [row]
+with open(path, "w") as f:
+    json.dump(m, f, indent=2)
+    f.write("\n")
+urls = [l for l in open(os.path.join(rel, "urls.txt")).read().splitlines() if l.split()[0] != name] + [f"{name} {url}"]
+open(os.path.join(rel, "urls.txt"), "w").write("\n".join(urls) + "\n")
+PY
+}
+
+sums() { (cd "$1" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS); }
+
+release() { # VERSION [RELEASE_DIR]
+	local version=$1 rel=${2:-dist/$1} urls base core_url p st file
+	[ -d "$rel" ] || die "no release directory $rel (scripts/release.sh $version)"
+	rel=$(cd "$rel" && pwd)
+	urls=$(manifest_urls "$rel" "$version") || exit 1
+	base=$(sed -n 1p <<< "$urls")
+	core_url=$(sed -n 2p <<< "$urls")
+	# release-lib.sh's bundle: the stage of NAME is $stage/NAME, the bundle goes into $new, and
+	# roc runs with $home.
+	stage=$WORK/stage new=$rel home=$WORK/home
+	rm -rf "$stage" "$home"
+	mkdir -p "$stage"
+	new_home "$home"
+	# roc bundle resolves the platform's packages: core from a local server of the release, into
+	# the Roc cache of $home (by its hash, so the release URL need not be live).
+	serve_pid=
+	trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2> /dev/null || true' EXIT
+	serve_dir "$rel" "$stage"
+	fetch "$home" "$stage" "${core_url##*/}" package || die "cannot fetch ${core_url##*/} from the local server"
+	for p in $PLATFORMS; do
+		st=$stage/roc-boink-$p
+		mkdir -p "$st"
+		"${p}_stage" "$st" "$core_url"
+		one_core "$st" "$core_url" || die "the stage of $p has a second core"
+		"${p}_verify" "$st" || die "the license files of the stage of $p"
+		file=$(bundle "roc-boink-$p")
+		add_row "$rel" "roc-boink-$p" "$file" "$base/$file" "$stage"
+		cat > "$rel/header-$p.roc" <<-ROC
+			# An app on the $p platform of Boink $version: \`main = App.{ init!, view }\`.
+			app [Model, main] {
+			${TAB}pf: platform "$base/$file",
+			${TAB}core: "$core_url",
+			${TAB}html: "$(sed -n 3p <<< "$urls")",
+			}
+		ROC
+		one_core_header "$rel/header-$p.roc" "$core_url"
+		echo "[release-platforms] $file: $(stat -c %s "$rel/$file") B, $(du -sb --apparent-size "$st" | cut -f1) B expanded" >&2
+	done
+	sums "$rel"
+	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') in manifest.json, urls.txt and SHA256SUMS" >&2
+}
+TAB=$'\t'
+one_core_header() { # HEADER CORE_URL
+	! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$1" >&2 || die "$1 has a path dependency"
+	grep -qF "core: \"$2\"," "$1" || die "$1 does not name core by $2"
+}
+
+check() { # [RELEASE_DIR]
+	local rel=${1:-} w home p url urls core_url html_url fails=0 f
+	[ -n "$rel" ] || die "check RELEASE_DIR"
+	rel=$(cd "$rel" && pwd)
+	w=$WORK/check
+	rm -rf "$w"
+	mkdir -p "$w"
+	home=$w/home
+	serve_pid=
+	trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2> /dev/null || true' EXIT
+	core_url=$(url_of roc-boink-core "$rel")
+	html_url=$(url_of roc-boink-html "$rel")
+	for p in $PLATFORMS; do
+		url=$(url_of "roc-boink-$p" "$rel") || die "$rel/urls.txt has no roc-boink-$p"
+		# check_platform (release-lib.sh): a local server of the release, an empty home, every
+		# bundle fetched by its kind, then `roc build` of the platform's first app (header-P.roc
+		# and its body), which names the release URLs. The platform's check goes on in that home.
+		mkdir -p "$w/$p"
+		app=$("${p}_app")
+		{ cat "$rel/header-$p.roc"; sed '1,/^}$/d' "$app"; } > "$w/$p/main.roc"
+		check_platform "$home" "$w/serve" "$rel" "roc-boink-$p" "$w/$p/main.roc" || die "check_platform of roc-boink-$p"
+		f=${url##*/}
+		h=${f##*-}
+		h=${h%.tar.zst}
+		echo "[release-platforms] $p: check_platform built $app (header-$p.roc) on the URL from a fresh Roc cache; $f, $(stat -c %s "$rel/$f") B download, $(du -sb --apparent-size "$home/.cache/roc/packages/$h" | cut -f1) B expanded in the Roc cache"
+		"${p}_check" "$w/$p" "$home" "$url" "$core_url" "$html_url" || fails=$((fails + 1))
+	done
+	[ $fails -eq 0 ] || die "$fails platform check(s) failed"
+	echo "[release-platforms] check: all passed ($PLATFORMS)"
+}
+
+cmd=${1:-}
+case $cmd in
+steps)
+	shift
+	for p in ${@:-$PLATFORMS}; do "${p}_steps"; done
+	;;
+build)
+	shift
+	for p in ${@:-$PLATFORMS}; do
+		while IFS= read -r line; do
+			echo "[release-platforms] build: $line" >&2
+			# shellcheck disable=SC2086
+			scripts/job.sh heavy --peak -- env ROC="$roc" $line || die "$line failed"
+		done < <("${p}_steps")
+	done
+	;;
+check) shift; check "$@" ;;
+fetch)
+	[ $# -eq 2 ] && [ -f "$2/urls.txt" ] || die "fetch RELEASE_DIR (a directory with urls.txt)"
+	rel=$(cd "$2" && pwd)
+	w=$(mktemp -d "$TMPDIR/release-platforms.XXXXXX")
+	serve_pid=
+	trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2> /dev/null || true; rm -rf "$w"' EXIT
+	serve_dir "$rel" "$w"
+	h=$HOME
+	[ -z "${XDG_CACHE_HOME:-}" ] || [ "$XDG_CACHE_HOME" = "$HOME/.cache" ] || die "fetch writes \$HOME/.cache/roc: set XDG_CACHE_HOME to \$HOME/.cache or unset it"
+	fetch_all "$h" "$w" "$rel"
+	echo "[release-platforms] fetched every bundle of $rel/urls.txt into $h/.cache/roc/packages"
+	;;
+serve)
+	[ $# -eq 2 ] && [ -f "$2/urls.txt" ] || die "serve RELEASE_DIR (a directory with urls.txt)"
+	rel=$(cd "$2" && pwd)
+	w=$(mktemp -d "$TMPDIR/release-platforms.XXXXXX")
+	serve_pid=
+	trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2> /dev/null || true; rm -rf "$w"' EXIT
+	serve_dir "$rel" "$w"
+	while read -r name url; do echo "$name http://127.0.0.1:$serve_port/${url##*/}"; done < "$rel/urls.txt"
+	wait "$serve_pid"
+	;;
+[0-9]*.[0-9]*.[0-9]*)
+	[[ $cmd =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version $cmd is not MAJOR.MINOR.PATCH"
+	shift
+	release "$cmd" "$@"
+	;;
+*)
+	sed -n '2,/^\. "\$(dirname/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+	exit 2
+	;;
+esac
