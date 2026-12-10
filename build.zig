@@ -334,11 +334,8 @@ pub fn build(b: *std.Build) void {
     const roc_test_ui = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
     test_roc.dependOn(&roc_test_ui.step);
-    // The counter spec (examples/counter/specs/counter.scm) on the native spec runner:
-    // an `expect` in the app runs `Native.check` (docs/BOINK_SPECS.md 5).
-    const roc_test_counter_spec = b.addSystemCommand(&.{ roc, "test", roc_lower, "examples/counter.roc" });
-    roc_test_counter_spec.has_side_effects = true;
-    test_roc.dependOn(&roc_test_counter_spec.step);
+    // The counter spec (examples/counter/specs/counter.scm) runs on the app itself in
+    // spec-native below (examples/counter.roc has no spec import: it builds from the release URLs).
     // The test page of the spec runners (tests/spec/spec_page.roc): its specs on the native runner.
     const roc_test_spec_page = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/spec/spec_page.roc" });
     roc_test_spec_page.has_side_effects = true;

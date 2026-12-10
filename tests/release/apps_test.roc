@@ -1,5 +1,5 @@
 # One page of the release-bundle apps in headless Chromium (scripts/release-apps.sh):
-# RELEASE_PAGE is spa, tpl or ssr, RELEASE_URL the page.
+# RELEASE_PAGE is spa, tpl, counter or ssr, RELEASE_URL the page.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
@@ -49,6 +49,14 @@ main! = |_args| {
 			assert!(page.find("#lines li:nth-child(2) .n").has_text("beans: 3"))?
 			page.find("#filter").fill!("ri")?
 			assert!(page.find("#hint").has_text("lines like ri"))?
+			law!(page, url)?
+		}
+		"counter" => {
+			eq!(page, "document.getElementById('app').textContent", "+0-")?
+			page.find("#increment").click!()?
+			page.find("#increment").click!()?
+			page.find("#decrement").click!()?
+			eq!(page, "document.getElementById('app').textContent", "+1-")?
 			law!(page, url)?
 		}
 		"ssr" => {

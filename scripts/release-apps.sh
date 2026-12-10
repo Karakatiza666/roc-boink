@@ -6,6 +6,7 @@
 # release URLs:
 #   spa   a hand-written single page app with a component of roc-boink-html-widgets
 #   tpl   a single page app with a .boink template
+#   counter  examples/counter.roc, its header paths made the release URLs
 #   ssr   a template page in a package, rendered by a basic-webserver server and hydrated by a
 #         client
 # All of them name the one web platform, roc-boink-web. spa and tpl are built twice: release
@@ -118,7 +119,7 @@ wasm="--opt=size --target=wasm32 --wasm-stack-size=1048576"
 # www/APP-check/.
 web() {
   local log
-  expects "$1/app.roc"
+  [ "$1" = counter ] || expects "$1/app.roc"
   build "$work/www/$1/app.wasm" $wasm "$1/app.roc"
   mkdir -p "$work/www/$1-check"
   log=$(run boink build --check $wasm "--output=$work/www/$1-check/app.wasm" "$1/app.roc" 2>&1)
@@ -138,6 +139,14 @@ for name in roc-boink-core roc-boink-html roc-boink-html-widgets; do
 done
 header spa/app.roc roc-boink-web
 web spa
+# counter: examples/counter.roc as a user copies it, its three header paths made the release
+# URLs. The README calls it the smallest app, so it names only core and html: a path that no
+# release holds (a package such as spec) is left in the header and fails here.
+mkdir -p "$work/apps/counter"
+sed -e 's|^\tpf: platform "[^"]*"|\tpf: platform "@PLATFORM@"|' -e 's|^\tcore: "[^"]*"|\tcore: "@CORE@"|' -e 's|^\thtml: "[^"]*"|\thtml: "@HTML@"|' examples/counter.roc >"$work/apps/counter/app.roc"
+header counter/app.roc roc-boink-web
+! grep -qE '^	[a-z_]+: (platform )?"\.' "$work/apps/counter/app.roc" || die "examples/counter.roc names a package by a path: $(grep -E '^	[a-z_]+: (platform )?"\.' "$work/apps/counter/app.roc" | tr -d '\t')"
+web counter
 web_gen() { run boink gen "$@" || die "boink gen $* failed"; }
 header tpl/app.roc roc-boink-web
 web_gen tpl
@@ -178,6 +187,8 @@ page spa "http://127.0.0.1:$port/spa/"
 page spa "http://127.0.0.1:$port/spa-check/"
 page tpl "http://127.0.0.1:$port/tpl/"
 page tpl "http://127.0.0.1:$port/tpl-check/"
+page counter "http://127.0.0.1:$port/counter/"
+page counter "http://127.0.0.1:$port/counter-check/"
 stop "$page_pid"
 page_pid=
 if [ $ssr = 1 ]; then

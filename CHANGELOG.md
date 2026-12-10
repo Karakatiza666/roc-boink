@@ -74,6 +74,7 @@
 - IM2b: on Blitz a late IME commit of the text a blur already committed (Windows IMM/TSF can send it after the focus moved) is dropped, so the next field does not get it a second time; a bare commit with no preedit still inserts (BOINK_CONSOLIDATE IM2b, done).
 - AR1: the web hosts' allocation counters (`stat_allocs`, `stat_alloc_bytes`, `stat_write`) count every reallocation of Roc with its new length, also one that grows a block in place, so the allocation limits no longer depend on the heap's layout (as on Blitz). `ALLOC_RECORD=1` also prints the measured lines of the template browser tests (scripts/boink-e2e.sh).
 - R1: the workflow `blitz-targets` (started by hand; docs/RELEASING.md) tests the Blitz bundle `roc-boink-blitz` on arm64 Linux (`ubuntu-24.04-arm`) and Windows (`windows-latest`): fetched as a platform, `examples/blitz/counter.roc` and `examples/blitz/todomvc_tpl` built against its URL and run headless, and the dev-free test on each executable (`scripts/blitz-target-smoke.sh`, `tests/blitz/sets/counter_smoke.txt`).
+- EX1: `examples/counter.roc`, the README's smallest app, names only core and html, so it builds under the release URLs as it is. Its spec check no longer sits in an `expect` that imported the path-only `spec` package: `examples/counter/specs/counter.scm` runs on the app itself in `zig build spec-native`, and the ci step `release-apps` builds and runs the counter under the release URLs. The README shows the real header and names the examples that build in a checkout only.
 
 ## 0.0.1 (2026-12-09)
 
