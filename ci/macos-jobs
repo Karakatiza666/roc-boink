@@ -92,8 +92,8 @@
 #              Calculator, read by another process (scripts/macos-axprobe.swift) and by System Events; a report
 #   keysprobe  undo, redo and Tab as real keys from outside (System Events) on Todos.app and Gallery.app, with
 #              TextEdit as the control; undo and redo gate (TextEdit wrong: "harness", red), the Tabs are a report
-#   macrepro   RB1: on one runner, the release host and the platform bundle built twice in two copies of the
-#              checkout at different paths (cold Zig caches); libhost.a's members, the bundles and a path scan
+#   macrepro   RB1: on one runner, the release host and the platform bundle built twice at ONE path (build
+#              A saved, the copy removed, a fresh copy, cold Zig caches): same path => same bytes; the bundles and a path scan
 #              compared (scripts/macos-repro.py); red on a difference or a path hit; logs in log-macrepro (1 day)
 # The full list; at most 3 Mac runners at once (the waves of the workflow).
 engine

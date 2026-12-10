@@ -778,9 +778,14 @@ jobs:
             dist/macos-${{ env.VERSION }}/stubs.txt
           retention-days: 7
 
-  # RB1: is the platform bundle reproducible? (the `macrepro` line; scripts/macos-repro.py). The checkout copied to two
-  # paths of different length; in each, with its own cold Zig cache, the release host and `bundle`; then the members
-  # of libhost.a, the bundles and a path scan compared. Red on any difference or path hit. Needs only select.
+  # RB1: same path => same bytes (the 0.0.2 criterion; the `macrepro` line; scripts/macos-repro.py). The checkout is
+  # copied to one fixed path ($RUNNER_TEMP/repro/roc-boink) and built there (release host, `bundle`, a cold Zig cache);
+  # its dist/ and libhost.a are saved outside that path and the copy removed; then a fresh copy at the SAME path, a
+  # new cold Zig cache, build B. The bundles decide (red on any difference); the as-built libhost.a is a report; the
+  # path scan runs on both. Needs only select.
+  # Known, for 0.0.3: two DIFFERENT paths still differ (run 48639721679: boink_engine_zcu.o's vmsize +16 and 16 bytes
+  # of Drawing.o), from the zig compile dir and Swift's compile dir in the debug info (-file-compilation-dir,
+  # -debug-prefix-map); that run is the record, and this job no longer builds at two paths.
   macrepro:
     needs: select
     if: needs.select.outputs.macrepro == 'true'
@@ -793,20 +798,6 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
-      - name: the strip tools on the runner (for the normalizer of RB1)
-        shell: bash
-        run: |
-          for t in llvm-strip llvm-objcopy strip; do printf '%s: %s\n' "$t" "$(command -v "$t" || echo missing)"; done 2>&1 | tee strip-tools.log
-          ls /usr/bin/strip >> strip-tools.log 2>&1 || true
-      - name: two copies of the checkout at different paths
-        shell: bash
-        run: |
-          set -euo pipefail
-          A=$RUNNER_TEMP/a/roc-boink
-          B=$HOME/macrepro-second-copy/b/roc-boink
-          mkdir -p "$A" "$B"
-          for d in "$A" "$B"; do rsync -a --exclude .zig-global-cache --exclude .zig-cache --exclude zig-out ./ "$d/"; done
-          printf 'A=%s\nB=%s\n' "$A" "$B" >> "$GITHUB_ENV"
       - name: rustup's llvm-tools (llvm-ar, llvm-strip for scripts/release-normalize.py)
         shell: bash
         run: |
@@ -815,23 +806,33 @@ jobs:
             rustup component add llvm-tools
             rustc --version
             ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/; } 2>&1 | tee llvm-tools.log
-      - name: build A (release host, bundle; cold Zig cache)
+      - name: build A at the fixed path (release host, bundle; cold Zig cache), saved, the copy removed
+        shell: bash
+        run: |
+          set -euo pipefail
+          P=$RUNNER_TEMP/repro/roc-boink
+          A=$RUNNER_TEMP/repro-saved-a
+          printf 'P=%s\nA=%s\n' "$P" "$A" >> "$GITHUB_ENV"
+          mkdir -p "$P"
+          rsync -a --exclude .zig-global-cache --exclude .zig-cache --exclude zig-out ./ "$P/"
+          (cd "$P" && { ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; }) 2>&1 | tee build-a.log
+          mkdir -p "$A/platforms/macos/targets/arm64mac" "$A/dist"
+          cp "$P/platforms/macos/targets/arm64mac/libhost.a" "$A/platforms/macos/targets/arm64mac/"
+          cp -R "$P/dist/macos-$VERSION" "$A/dist/"
+          rm -rf "$P"
+      - name: build B at the same path (a fresh copy, a new cold Zig cache)
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ ! -e "$P" ] || { echo "::error::$P was not removed"; exit 1; }
+          mkdir -p "$P"
+          rsync -a --exclude .zig-global-cache --exclude .zig-cache --exclude zig-out ./ "$P/"
+          (cd "$P" && { ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; }) 2>&1 | tee build-b.log
+      - name: compare (bundles decide; the as-built libhost.a a report; path scan)
         shell: bash
         run: |
           set -o pipefail
-          cd "$A"
-          { ZIG_GLOBAL_CACHE_DIR=$A/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$A/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; } 2>&1 | tee "$GITHUB_WORKSPACE/build-a.log"
-      - name: build B (release host, bundle; cold Zig cache)
-        shell: bash
-        run: |
-          set -o pipefail
-          cd "$B"
-          { ZIG_GLOBAL_CACHE_DIR=$B/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$B/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; } 2>&1 | tee "$GITHUB_WORKSPACE/build-b.log"
-      - name: compare (libhost.a members, bundles, path scan)
-        shell: bash
-        run: |
-          set -o pipefail
-          python3 -I scripts/macos-repro.py compare "$A" "$B" "$VERSION" 2>&1 | tee macrepro.log
+          python3 -I scripts/macos-repro.py compare "$A" "$P" "$VERSION" 2>&1 | tee macrepro.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:

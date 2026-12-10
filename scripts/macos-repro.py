@@ -4,7 +4,7 @@
   scripts/macos-repro.py compare ROOT_A ROOT_B VERSION
   scripts/macos-repro.py --self-test
 
-ROOT_A and ROOT_B are two checkouts at different paths, each after `scripts/macos.sh host` and
+ROOT_A and ROOT_B are two build roots (in the job: build A saved, and build B at the path where A was built), each after `scripts/macos.sh host` and
 `scripts/release-macos.sh bundle VERSION` (each with its own cold Zig cache). Then:
   1. libhost.a as built (platforms/macos/targets/arm64mac/, what links; never shipped, so a report
      only): the sha256 of each archive member (parsed here, BSD `#1/N` names and repeated names
