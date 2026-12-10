@@ -52,6 +52,8 @@ main! = |_args| {
 			law!(page, url)?
 		}
 		"counter" => {
+			# The wasm app renders after the load event; wait for it (as spa and tpl do) before reading the text.
+			assert!(page.find("#increment").is_visible())?
 			eq!(page, "document.getElementById('app').textContent", "+0-")?
 			page.find("#increment").click!()?
 			page.find("#increment").click!()?
