@@ -155,6 +155,11 @@
 #                      test (tests/release/tools_test.sh: the archives and their checks, then
 #                      three mutants: no macOS signature, a target missing from the manifest,
 #                      the build machine's path in a binary)
+#   release-boink-tool the boink tool bundles (TL1): the hosts of platforms/boink-tool (zig build
+#                      boink-tool-host, cold 69 s, 2.1 GiB), then tests/release/boink_tool_test.sh
+#                      (scripts/release-boink-tool.sh, its check: `tln tool install` through the
+#                      fake GitHub API and boink --version, then four mutants: wrong prefix, two
+#                      app bundles, no roc: pin, a missing target). Skipped without tln.
 #   release-dvui       the DVUI bundles of REL3 R2: the two host builds (zig build dvui-release and
 #                      dvui-release -Ddvui), zig build release into .tmp/ci/release-dvui/dist,
 #                      scripts/release-dvui.sh on it, then its check (a fresh home: window
@@ -377,7 +382,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build glue plugin-e2e apps-1 apps-2 apps-3 test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-dvui release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build glue plugin-e2e apps-1 apps-2 apps-3 test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -929,6 +934,11 @@ capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "bash tests/
 capped_jobs release-tools "bash scripts/release-tools.sh build-one x86_64-linux" "bash scripts/release-tools.sh build-one aarch64-linux" \
 	"bash scripts/release-tools.sh build-one x86_64-windows" "bash scripts/release-tools.sh build-one aarch64-macos" \
 	"bash tests/release/tools_test.sh"
+if command -v tln >/dev/null || [ -n "${TLN:-}" ]; then
+	capped_jobs release-boink-tool "${Z[*]} boink-tool-host" "bash tests/release/boink_tool_test.sh"
+else
+	skip release-boink-tool "no tln (Talon's install.sh installs it; TLN names another)"
+fi
 # The DVUI bundles (REL3 R2). The jobs run one after the other, each in its own scope; the mutants
 # are not in a scope of this script: tests/release/dvui_mutants/run.sh takes a slot for each.
 if wanted release-dvui; then

@@ -18,8 +18,11 @@
 #   scripts/release-boink-tool.sh [version] [base_url] [out_dir] [targets]   (an empty argument: the default)
 # with the defaults of scripts/release.sh (0.0.1, the GitHub release URL, dist/<version>).
 #
+#   scripts/release-boink-tool.sh check OUT_DIR VERSION
+#       the check of the two bundles in OUT_DIR (boink_tool_check below).
+#
 # As a function: source scripts/release-lib.sh and this file, then
-# `release_boink_tool VERSION BASE [TARGETS]`.
+# `release_boink_tool VERSION BASE [TARGETS]` and `boink_tool_check OUT VERSION WORK`.
 # It uses the caller's `stage`, `new`, `home`, `die` and the local server of `new` (serve_dir).
 
 # release_boink_tool VERSION BASE [TARGETS]: stage and bundle roc-boink-tool, then the app boink, whose
@@ -57,12 +60,85 @@ release_boink_tool() {
   echo "$pf $app"
 }
 
+# boink_tool_check OUT VERSION WORK: the two bundles of OUT as Talon installs them. Fails with a
+# message on the first problem. Uses the caller's `roc` and `die`; WORK is emptied.
+#
+# | # | Check                                                                                  |
+# |---|----------------------------------------------------------------------------------------|
+# | 1 | OUT has exactly one roc-boink-tool-<hash>.tar.zst and one boink-<hash>.tar.zst          |
+# | 2 | The platform bundle has targets/<target>/libhost.a for each target of its main.roc     |
+# | 3 | The app's main.roc starts with `app`, has a `roc:` pin and names the platform bundle   |
+# | 4 | Through tests/release/talon_fake_api.py on 127.0.0.1, with a scratch home: `tln tool install Karakatiza666/roc-boink/boink@VERSION --yes` passes, and the installed `boink --version` prints `boink VERSION` |
+#
+# Before 4, the compiler of the pin (a hard link of roc), the app bundle (extracted) and the
+# platform bundle (roc deps from the server's download route) go into the scratch caches, as Talon's tests do (Talon
+# TESTING.md TQ2): Talon reads the release through the fake API, but the asset URLs are
+# github.com URLs, which it does not reach before the release is published. TLN names tln
+# (default: tln on PATH).
+boink_tool_check() {
+  local out=$1 version=$2 work=$3 pf app pfs apps t targets nightly api port tln rc=0 got
+  tln=${TLN:-$(command -v tln)} || die "no tln: install Talon, or set TLN"
+  pfs=$(cd "$out" && ls roc-boink-tool-*.tar.zst 2>/dev/null)
+  apps=$(cd "$out" && ls boink-*.tar.zst 2>/dev/null)
+  [ "$(printf '%s' "$pfs" | grep -c .)" = 1 ] || die "check: $out has $(printf '%s' "$pfs" | grep -c .) roc-boink-tool bundles, not 1"
+  [ "$(printf '%s' "$apps" | grep -c .)" = 1 ] || die "check: $out has $(printf '%s' "$apps" | grep -c .) boink app bundles, not 1"
+  pf=$pfs app=$apps
+  rm -rf "$work"
+  mkdir -p "$work/pf" "$work/app"
+  tar --zstd -xf "$out/$pf" -C "$work/pf" || die "check: cannot extract $pf"
+  tar --zstd -xf "$out/$app" -C "$work/app" || die "check: cannot extract $app"
+  targets=$(sed -n '/^\ttargets: {/,/^\t}/s/^\t\t\([a-z0-9]*\): {$/\1/p' "$work/pf/main.roc")
+  [ -n "$targets" ] || die "check: $pf names no target"
+  for t in $targets; do
+    [ -s "$work/pf/targets/$t/libhost.a" ] || die "check: $pf has no targets/$t/libhost.a for its target $t"
+  done
+  [ "$(grep -v '^\s*#' "$work/app/main.roc" | awk 'NF {print $1; exit}')" = app ] || die "check: the main.roc of $app does not start with app"
+  nightly=$(sed -n 's/^\troc: "\(nightly-[^"]*\)",$/\1/p' "$work/app/main.roc")
+  [ -n "$nightly" ] || die "check: the main.roc of $app has no roc: pin"
+  grep -q "platform \"[^\"]*/$pf\"" "$work/app/main.roc" || die "check: the main.roc of $app does not name $pf"
+
+  mkdir -p "$work/home" "$work/cache/roc/toolchains/$nightly" "$work/build" "$work/tmp" "$work/fetch"
+  # The app bundle as Talon unpacks it: packages/<hash>/.
+  t=${app#boink-}
+  mkdir -p "$work/cache/roc/packages/${t%.tar.zst}"
+  tar --zstd -xf "$out/$app" -C "$work/cache/roc/packages/${t%.tar.zst}" || die "check: cannot extract $app"
+  ln "$roc" "$work/cache/roc/toolchains/$nightly/roc" 2>/dev/null || cp "$roc" "$work/cache/roc/toolchains/$nightly/roc"
+  printf '{"format":1,"id":"%s","compat":null}\n' "$nightly" >"$work/cache/roc/toolchains/$nightly/.talon.json"
+  python3 -I tests/release/talon_fake_api.py "$out" "$version" --port-file "$work/port" --deadline 590 2>"$work/api.log" &
+  api=$!
+  timeout 20 bash -c 'until [ -f "$1" ]; do sleep 0.1; done' _ "$work/port" || { kill "$api"; die "check: the fake API did not start"; }
+  port=$(cat "$work/port")
+  printf 'app [] {\n\tpf: platform "http://127.0.0.1:%s/Karakatiza666/roc-boink/releases/download/%s/%s",\n}\n' "$port" "$version" "$pf" >"$work/fetch/main.roc"
+  (
+    export HOME=$work/home XDG_CACHE_HOME=$work/cache ROC_CACHE_DIR=$work/build XDG_DATA_HOME=$work/home/.local/share \
+      XDG_CONFIG_HOME=$work/home/.config TMPDIR=$work/tmp CI=true TALON_REGISTRY=direct TALON_GITHUB_API=http://127.0.0.1:$port
+    timeout 300 "$roc" deps "$work/fetch/main.roc" >"$work/deps.log" 2>&1 || { cat "$work/deps.log" >&2; echo "check: roc deps of $pf failed" >&2; exit 1; }
+    timeout 500 "$tln" tool install "Karakatiza666/roc-boink/boink@$version" --yes >"$work/install.log" 2>&1 \
+      || { cat "$work/install.log" >&2; echo "check: tln tool install Karakatiza666/roc-boink/boink@$version failed" >&2; exit 1; }
+    got=$(timeout 30 "$work/home/.local/bin/boink" --version) || { echo "check: the installed boink --version failed" >&2; exit 1; }
+    [ "$got" = "boink $version" ] || { echo "check: the installed boink --version printed '$got', not 'boink $version'" >&2; exit 1; }
+  ) || rc=1
+  kill "$api" 2>/dev/null || true
+  wait "$api" 2>/dev/null || true
+  [ $rc = 0 ] || die "check: the install through Talon failed (the API log: $work/api.log)"
+  echo "[release-boink-tool] check: $pf ($(echo $targets)) and $app install with Talon; boink --version is boink $version" >&2
+}
+
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   . "$(dirname "$0")/roc-env.sh"
   set -euo pipefail
   shopt -s inherit_errexit
   cd "$(dirname "$0")/.."
   root=$(pwd)
+  if [ "${1:-}" = check ]; then
+    [ $# -eq 3 ] || { echo "usage: scripts/release-boink-tool.sh check OUT_DIR VERSION" >&2; exit 2; }
+    roc=$(cd tools/roc && pwd)/roc
+    export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
+    mkdir -p "$TMPDIR"
+    die() { echo "release-boink-tool.sh: $*" >&2; exit 1; }
+    boink_tool_check "$(cd "$2" && pwd)" "$3" "$root/.tmp/boink-tool-check"
+    exit 0
+  fi
   version=${1:-0.0.1}
   base=${2:-https://github.com/Karakatiza666/roc-boink/releases/download/$version}
   base=${base%/}
