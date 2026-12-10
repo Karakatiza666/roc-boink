@@ -28,7 +28,8 @@
 #       window builds with plain roc (counter --smoke, stdio --boink-run), the headless builds
 #       with `--replace-dep URL <cache>/<hash>/headless/main.roc` (counter --smoke, lines
 #       --boink-run; no SDL in them, a fourth of the window build at most), and with BOINK set,
-#       a .boink app (examples/dvui_tpl/counter) built with boink and run on its script. Prints
+#       counter with `boink build --headless` (the same executable as the build by hand) and a
+#       .boink app (examples/dvui_tpl/counter) built with boink and run on its script. Prints
 #       the sizes (download, expanded, each executable).
 #
 # The checks of a stage before `roc bundle`: one core (no header of the bundles names a
@@ -90,7 +91,7 @@ print(m["base_url"].rstrip("/"))
 	dvui_rows "$new" roc-boink-dvui "$pkg" roc-boink-dvui-platform "$pf"
 	cat > "$new/header-dvui.roc" <<-ROC
 		# An app on the DVUI platform of Boink $version: \`main = App.{ init!, view }\`. \`roc build\`
-		# makes the window app; a command-line tool builds on headless/ of the same bundle.
+		# makes the window app; \`boink build --headless\` the headless one (a command-line tool).
 		app [Model, main] {
 		${DVUI_TAB}pf: platform "$base/$pf",
 		${DVUI_TAB}core: "$core_url",
@@ -279,7 +280,7 @@ dvui_check() {
 	local -a hl=(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS)
 	local headless=$home/.cache/roc/packages/$h/headless/main.roc
 	# The builds: plain roc (window), roc with the replacement by hand (headless), boink build
-	# of the .boink app (window).
+	# --headless (headless), boink build of the .boink app (window).
 	for app in counter stdio; do
 		if (cd "$w/app" && "${renv[@]}" roc build $ROC_LOWER --opt=speed --output="$w/$app.window" "$app.roc" > "$w/$app.window.log" 2>&1) && [ -x "$w/$app.window" ]; then :; else
 			bad "roc build $app.roc (window)"
@@ -293,14 +294,17 @@ dvui_check() {
 		fi
 	done
 	if [ -n "${BOINK:-}" ]; then
-		# `--target=dvui`: boink's template target, named, as boink reads no platform from a URL
-		# yet. It can go when boink maps the URL to its platform (stage.zig `urlPlatform`).
-		if (cd "$w/app/tpl" && "${renv[@]}" "$BOINK" build --roc=roc --opt=speed --target=dvui --output="$w/tpl-counter.window" app.roc > "$w/tpl-counter.window.log" 2>&1) && [ -x "$w/tpl-counter.window" ]; then :; else
+		if (cd "$w/app" && "${renv[@]}" "$BOINK" build --roc=roc --opt=speed --headless --output="$w/counter.boink-headless" counter.roc > "$w/counter.boink-headless.log" 2>&1) && [ -x "$w/counter.boink-headless" ]; then :; else
+			bad "boink build --headless counter.roc"
+			tail -15 "$w/counter.boink-headless.log"
+		fi
+		# boink reads the DVUI target from the URL (stage.zig `urlPlatform`).
+		if (cd "$w/app/tpl" && "${renv[@]}" "$BOINK" build --roc=roc --opt=speed --output="$w/tpl-counter.window" app.roc > "$w/tpl-counter.window.log" 2>&1) && [ -x "$w/tpl-counter.window" ]; then :; else
 			bad "boink build of examples/dvui_tpl/counter (window)"
 			tail -15 "$w/tpl-counter.window.log"
 		fi
 	else
-		echo "[release-dvui] skip: the .boink app (set BOINK to a boink)"
+		echo "[release-dvui] skip: boink build --headless and the .boink app (set BOINK to a boink)"
 	fi
 	# The runs, headless (no display, no D-Bus session).
 	for exe in counter.window counter.headless counter.boink-headless; do

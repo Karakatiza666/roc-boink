@@ -195,7 +195,7 @@ app [Model, main] {
 ```
 
 - **The window app:** `roc build app.roc`. The bundle's root is the window platform (`libhost.a`, `libSDL3.a`, `libaccesskit.a`, Zig's `libunwind.a`, the C start file and glibc stub libraries in `targets/x64glibc/`). It also runs headless: `./app --boink-run`.
-- **A command-line tool:** the same bundle has the headless platform in `headless/` (no window, no SDL, no AccessKit). Build on it with `roc build --replace-dep <the platform URL> ${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<HASH>/headless/main.roc app.roc`, after a first `roc build` or `roc deps` has downloaded the bundle. A headless counter is 2.4 MB, the window one 13.6 MB.
+- **A command-line tool:** the same bundle has the headless platform in `headless/` (no window, no SDL, no AccessKit). `boink build --headless app.roc` builds on it: boink passes `--replace-dep <the platform URL> ${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<HASH>/headless/main.roc` to roc, after downloading the bundle when it is not in roc's cache yet. That roc line by hand does the same without boink. A headless counter is 2.4 MB, the window one 13.6 MB. `--headless` on another platform is an error.
 - **Licenses:** `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and `licenses/` at the bundle's root cover the code in an executable (DVUI, SDL3, stb, AccessKit, Taffy, tls-records, Zig's runtime, glibc's start files, LLVM's libunwind, the Roc builtins). Ship them with your app.
 
 ```sh

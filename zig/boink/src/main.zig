@@ -5,6 +5,8 @@
 //!       the app's other modules, run roc on that copy, and report its errors at
 //!       the .boink and .roc files they come from (6, 5.9). `run` checks first, then
 //!       runs `roc run` with the terminal. No templates in the directory: plain roc.
+//!       `--headless`: a DVUI app on the headless platform of its bundle (stage.zig
+//!       `headless`: `--replace-dep <URL> <roc cache>/<hash>/headless/main.roc`).
 //!   boink gen [--check] <dir or .boink>...     write Foo.roc and Foo.roc.map next to each Foo.boink
 //!                                           (--check: fail on a stale file, write nothing)
 //!   boink emit <file.boink>                    print the generated Roc to stdout
@@ -601,6 +603,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var no_plugins = false;
     var check_stage = std.mem.eql(u8, sub, "check");
     var user_dep = false;
+    var headless = false;
     var k: usize = 0;
     while (k < args.len) : (k += 1) {
         const x: []const u8 = args[k];
@@ -619,6 +622,11 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         // `boink build --check`: the check stage of a web app (stage.zig).
         if (std.mem.eql(u8, x, "--check")) {
             check_stage = true;
+            continue;
+        }
+        // `boink build --headless`: a DVUI app on its headless platform (stage.zig `headless`).
+        if (std.mem.eql(u8, x, "--headless")) {
+            headless = true;
             continue;
         }
         if (std.mem.eql(u8, x, "--verify-plugins")) {
@@ -695,8 +703,22 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     } else false;
     // The stage (stage.zig): `boink check` and `boink build --check` build on the check
     // platform; `boink dev` (`--dev-keep`) on the dev platform for a template app, else on the
-    // check platform. The user's own `--replace-dep` decides alone.
-    if (!user_dep and (check_stage or dev_keep)) {
+    // check platform. `--headless`: a DVUI app on its headless platform (no window, no SDL),
+    // in place of a stage. The user's own `--replace-dep` decides alone.
+    if (!user_dep and headless) {
+        const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
+        switch (try stagem.headless(ctx.a, ctx.io, ctx.env, roc, app, app_src)) {
+            .none, .own => {},
+            .fail => |why| {
+                try ctx.err.print(ctx.a, "boink: --headless: {s}: {s}\n", .{ app, why });
+                return 1;
+            },
+            .dep => |d| {
+                try pass.insertSlice(ctx.a, app_at.?, &.{ "--replace-dep", d.old, d.new });
+                app_at = app_at.? + 3;
+            },
+        }
+    } else if (!user_dep and (check_stage or dev_keep)) {
         const template = boinks.items.len > 0 or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir);
         const which: stagem.Stage = if (dev_keep and template) .dev else .check;
         const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";

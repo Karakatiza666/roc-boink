@@ -13,6 +13,11 @@
 //! - The app names a path to a web flavor file of this repository (flavor.zig
 //!   `appPlatform`): the stage is the sibling flavor file, main.roc or dev.roc.
 //! - Any other platform: no replacement.
+//!
+//! `boink build --headless` (`headless`): the headless platform of a DVUI app, the directory
+//! `headless/` of the bundle `roc-boink-dvui-platform` (a whole platform: the headless host,
+//! no window, no SDL), or for a path platform `headless/main.roc` beside it. Any other
+//! platform, or none there: an error, so a tool is never built with the window host unawares.
 
 const std = @import("std");
 const Io = std.Io;
@@ -114,6 +119,28 @@ pub fn pick(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, r
         if (!exists(io, new)) return .{ .fail = try std.fmt.allocPrint(a, "no {s} (run zig build: it makes the platform flavors)", .{new}) };
         return .{ .dep = .{ .old = old, .new = new } };
     }
+    const dir = switch (try cached(a, io, env, roc, app_dir, spec)) {
+        .none => return .none,
+        .fail => |why| return .{ .fail = why },
+        .dir => |d| d,
+    };
+    const new = try std.fs.path.join(a, &.{ dir, @tagName(stage), "main.roc" });
+    if (!exists(io, new)) return .none;
+    return .{ .dep = .{ .old = spec, .new = new } };
+}
+
+const Cached = union(enum) {
+    /// The URL has no content hash.
+    none,
+    fail: []const u8,
+    /// The bundle's directory in roc's cache, with its main.roc.
+    dir: []const u8,
+};
+
+/// The directory of the URL platform `spec` in roc's package cache. `roc` downloads it when it
+/// is not there yet (`roc deps` of a header with that platform only, written into
+/// `<app_dir>/.boink/`).
+fn cached(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app_dir: []const u8, spec: []const u8) !Cached {
     const hash = urlHash(spec) orelse return .none;
     const dir = try cacheDir(a, env, hash) orelse return .{ .fail = "neither XDG_CACHE_HOME nor HOME is set: roc's package cache is unknown" };
     if (!exists(io, try std.fs.path.join(a, &.{ dir, "main.roc" }))) {
@@ -129,8 +156,31 @@ pub fn pick(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, r
         if (!exists(io, try std.fs.path.join(a, &.{ dir, "main.roc" })))
             return .{ .fail = try std.fmt.allocPrint(a, "roc deps did not download {s} into {s}:\n{s}{s}", .{ spec, dir, res.stdout, res.stderr }) };
     }
-    const new = try std.fs.path.join(a, &.{ dir, @tagName(stage), "main.roc" });
-    if (!exists(io, new)) return .none;
+    return .{ .dir = dir };
+}
+
+/// The replacement that builds the DVUI app `app` (its text `src`) on the headless platform
+/// (`boink build --headless`): for the URL `roc-boink-dvui-platform` (`urlPlatform`), the
+/// bundle's `headless/main.roc` in roc's cache (downloaded first when missing); for a path
+/// platform `P/main.roc`, `P/headless/main.roc` when it is there. Else `.fail` with the reason.
+pub fn headless(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app: []const u8, src: []const u8) !Pick {
+    const spec = platformString(src) orelse return .{ .fail = "the app names no platform" };
+    const app_dir = std.fs.path.dirname(app) orelse ".";
+    if (!isUrl(spec)) {
+        const cwd = try std.process.currentPathAlloc(io, a);
+        const old = try std.fs.path.resolveAlloc(a, &.{ cwd, app_dir, spec });
+        const new = try std.fs.path.join(a, &.{ std.fs.path.dirname(old).?, "headless", "main.roc" });
+        if (!exists(io, new)) return .{ .fail = try std.fmt.allocPrint(a, "{s} has no headless platform beside it ({s}); the DVUI release bundle roc-boink-dvui-platform has one", .{ spec, new }) };
+        return .{ .dep = .{ .old = old, .new = new } };
+    }
+    if (urlPlatform(spec) != .dvui) return .{ .fail = try std.fmt.allocPrint(a, "only the DVUI platform (roc-boink-dvui-platform) has a headless platform, not {s}", .{spec}) };
+    const dir = switch (try cached(a, io, env, roc, app_dir, spec)) {
+        .none => return .{ .fail = try std.fmt.allocPrint(a, "{s} has no content hash", .{spec}) },
+        .fail => |why| return .{ .fail = why },
+        .dir => |d| d,
+    };
+    const new = try std.fs.path.join(a, &.{ dir, "headless", "main.roc" });
+    if (!exists(io, new)) return .{ .fail = try std.fmt.allocPrint(a, "the bundle {s} has no headless/main.roc", .{spec}) };
     return .{ .dep = .{ .old = spec, .new = new } };
 }
 

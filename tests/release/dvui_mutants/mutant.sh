@@ -14,6 +14,8 @@
 # | no-headless-roc  | the same, and that check is off                         | roc bundle (or nothing: a finding)|
 # | no-licenses      | no license files in the platform's stage                | dvui_license_check                |
 # | core-by-path     | the platform names core by a path                       | dvui_one_core                     |
+# | headless-ignored | boink: `--headless` gives no replacement                | the check: SDL in the headless    |
+# |                  |                                                         | build, its size                   |
 set -u
 cd "$(dirname "$0")/../../.."
 root=$PWD
@@ -56,6 +58,14 @@ no-headless-roc) edit "$rd" "$headless" "$headless
 	edit "$rd" '	dvui_target_files "$st" || die' '	true || die' ;;
 no-licenses) edit "$rd" '	scripts/package-dvui.sh license-files "$st" || die "release_dvui: the license files"' '' ;;
 core-by-path) edit "$rd" 'scripts/package-dvui.sh platform "$st" window "$core_url"' 'scripts/package-dvui.sh platform "$st" window ../../packages/core/main.roc' ;;
+headless-ignored)
+	cp -r zig/boink/src "$out/src"
+	edit "$out/src/main.zig" '        if (std.mem.eql(u8, x, "--headless")) {
+            headless = true;' '        if (std.mem.eql(u8, x, "--headless")) {'
+	edit "$out/src/main.zig" '    var headless = false;' '    const headless = false;'
+	timeout 300 tools/zig/zig build --build-file zig/boink/build.zig -Dsrc="$out/src" --prefix "$out/boink" > "$out/zig.log" 2>&1 || { cat "$out/zig.log"; echo "MUTANT $name: boink did not build"; exit 9; }
+	boink=$out/boink/bin/boink
+	;;
 *) echo "mutant: no mutant $name"; exit 2 ;;
 esac
 cp -r "$dist" "$out/dist"
