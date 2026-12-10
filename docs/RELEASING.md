@@ -159,6 +159,8 @@ The app is the template with each placeholder replaced, and nothing else.
 
 An app names its platform by the URL of the bundle, in its header, and Roc downloads it. Nothing is copied into a project. The user also needs `boink` for templates, `boink check` and `boink dev`: the archive of their system, which reads the platform from the bundle URL in the app header.
 
+`check` also scans every asset for build-machine paths (scripts/release-path-scan.py).
+
 ### Blitz
 
 `roc-boink-blitz-HASH.tar.zst` is the Blitz platform: one `main.roc` for every app, with the hosts of three targets: x64glibc (x86_64 Linux, glibc 2.31 or newer), arm64glibc (AArch64 Linux) and x64mingw (x86_64 Windows). Each host is in `targets/TARGET/` with its C runtime files, and its debug info is stripped. Its `main.roc` names core by the release URL and its `targets` lists only these three. The one host links dev mode only into an app whose `main` has `dev`. The license files are at the root.
@@ -259,6 +261,21 @@ gh workflow run blitz-targets -R Karakatiza666/roc-boink -f version=VERSION
 ```
 
 With `bundle_url` (the release URL of `roc-boink-blitz`), the jobs take `urls.txt` from the same release and Roc downloads the bundles. Without it, the job `release` builds the release on Linux x64 and uploads it, with the `boink` archives, and each target job serves it on 127.0.0.1. Each target job fetches the bundle as a platform with a fresh home and Roc cache, builds `examples/blitz/counter.roc` and `examples/blitz/todomvc_tpl` against its URL, runs both headless (`--boink-check --boink-ui`), and checks that neither executable has dev mode (`scripts/blitz-target-smoke.sh`). `todomvc_tpl` is built by the release's own boink: each job takes its target's archive (`boink-VERSION-aarch64-linux.tar.gz` or `boink-VERSION-x86_64-windows.tar.gz`) and `SHA256SUMS` from the same release directory as the bundle, checks the archive's sha256 against `SHA256SUMS`, and extracts it. On a failure the job uploads its logs as the artifact `log-arm64glibc` or `log-x64mingw`.
+
+### Reproducible assets
+
+A release is byte-reproducible: two builds of the same commit, with the same pinned tools, on different paths of the same kind of machine, give the same `SHA256SUMS`, `urls.txt` and `manifest.json`. Two scripts make it so:
+
+- `scripts/release-normalize.py` runs on the staged copies of every bundle's link inputs (`package-blitz.sh`, `package-dvui.sh`, `release-boink-tool.sh`, `release-plugin.sh` and the Blitz stage of `release-platforms.sh`), never on what a build links. It packs each ar archive again (member basenames in order, mtime 0, uid and gid 0, mode 644, llvm-ar's symbol index; a Windows import library is kept as it is), strips the debug info of every member, loose object and glibc stub (binutils' `strip` for x86_64 ELF, rustup's `llvm-strip` for AArch64 ELF, COFF and Mach-O), and renumbers the `__anon_N` sections and symbols of Zig's compiler_rt, whose N changes from one cold build to the next.
+- `scripts/release-path-scan.py RELEASE_DIR` fails a release whose assets name the build root, `$HOME`, `/home/<name>/`, `/Users/<name>/`, a runner path (`D:\a\`, `D:/a/`), a Zig cache path (`.zig-cache/o/`, `zig-global-cache/o/`, `zig-global/`) or an absolute `.cargo/registry/src/`. It extracts every asset and reads every file and ar member. `scripts/release-platforms.sh check` runs it. Its allowlist (in the script, with its reason) has one entry: the bytes `/home/runner/.cargo/registry/src/index.crates.io-<hex>/` in `targets/*/libaccesskit.a` of `roc-boink-dvui-platform`. That file is AccessKit's prebuilt library, accesskit-c 0.23.0 (the zig-pkg dependency of DVUI), and those bytes are Rust panic locations from AccessKit's own CI runner. The scan proves that the file is AccessKit's: the zig-pkg copy must have the sha256 pinned in the script, and that copy after `release-normalize.py` must equal the shipped file byte for byte. So `check`, and the scan, need the DVUI host's zig-pkg (accesskit-c) in the tree; without it the scan fails for that file, by design. When DVUI moves to another accesskit-c, update the version, the zig-pkg directory and the sha256 in the script.
+
+To prove it before a release (two cold builds; each needs the disk of one release build, so check `df` first):
+
+1. Make two worktrees of the release commit on different paths, for example `git worktree add ../rb-a SHA` and `git worktree add ../rb-b SHA`. Link or fetch the same `tools/` into each (`scripts/fetch-tools.sh`).
+2. In each, start cold: remove `zig-pkg/`, `.zig-cache/` and `zig-out/`, and give it its own empty Zig global cache inside the worktree: `export ZIG_GLOBAL_CACHE_DIR=$PWD/.tmp/zig-global; rm -rf "$ZIG_GLOBAL_CACHE_DIR"`.
+3. In each, with the same VERSION and base URL, run `tools/zig/zig build release -Dversion=VERSION`, then `scripts/release-platforms.sh build`, then `scripts/release-platforms.sh VERSION`, into its own `dist/VERSION`.
+4. Compare: `diff rb-a/dist/VERSION/SHA256SUMS rb-b/dist/VERSION/SHA256SUMS`, and the same for `urls.txt` and `manifest.json`. All three must be equal. When a line differs, extract both bundles and `cmp -l` the files; `scripts/release-normalize.py` is the place to fix a new source of difference.
+5. Scan both: `python3 -I scripts/release-path-scan.py dist/VERSION` in each worktree must print 0 findings.
 
 ## 4. The tag
 
