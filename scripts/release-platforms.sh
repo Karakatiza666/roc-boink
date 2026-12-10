@@ -504,7 +504,7 @@ build)
 	while IFS= read -r line; do
 		echo "[release-platforms] build: $line" >&2
 		# The prefetch retries in capped jobs of its own (zig_prefetch), not inside a job.
-		case $line in *" prefetch") zig_prefetch || die "prefetch failed"; continue ;; esac
+		case $line in *" prefetch") dvui_prefetch || die "prefetch failed"; continue ;; esac
 		# shellcheck disable=SC2086
 		scripts/job.sh heavy --peak -- env ROC="$roc" $line || die "$line failed"
 	done < <(all_steps "$@")

@@ -243,6 +243,10 @@ with open(path, "w") as f:
 PY
 }
 
+# dvui_prefetch: the dependencies of the plain zig builds, then of the -Ddvui ones (zig_prefetch,
+# scripts/release-lib.sh: each retried, in capped jobs of its own).
+dvui_prefetch() { zig_prefetch && zig_prefetch -Ddvui; }
+
 # dvui_steps: the prefetch of the dependencies (zig_prefetch: retried, its own capped jobs;
 # `build` here and in release-platforms.sh runs it directly, not inside a job), then the host
 # builds: the headless host alone, then the window host (with -Ddvui; the headless one is then
@@ -404,11 +408,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	cmd=${1:-}
 	case $cmd in
 	steps) dvui_steps ;;
-	prefetch) zig_prefetch || die "prefetch: the dependencies were not fetched" ;;
+	prefetch) dvui_prefetch || die "prefetch: the dependencies were not fetched" ;;
 	build)
 		while IFS= read -r line; do
 			echo "[release-dvui] build: $line" >&2
-			case $line in *" prefetch") zig_prefetch || die "prefetch failed"; continue ;; esac
+			case $line in *" prefetch") dvui_prefetch || die "prefetch failed"; continue ;; esac
 			# shellcheck disable=SC2086
 			scripts/job.sh heavy --peak -- $line || die "$line failed"
 		done < <(dvui_steps)

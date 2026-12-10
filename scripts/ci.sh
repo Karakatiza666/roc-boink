@@ -722,21 +722,31 @@ pins() {
 if wanted pins; then pins; fi
 
 # ---------------------------------------------------------------- prefetch (FETCH1)
-# The dependencies of the zig builds (DVUI, SDL, freetype, ...), fetched once per run before the
-# first step that builds: zig fetches them from the network, and one dropped connection or a
-# mirror with a failing TLS handshake (HttpConnectionClosing, TlsInitializationFailed) failed
-# the step that happened to be first in a fresh tree. zig_prefetch (scripts/release-lib.sh): three
-# tries, 10 s apart, each a capped medium job, "[fetch] try N of 3" in $OUT/prefetch.log. On a
-# warm tree it is one `zig build --fetch` (a few seconds). Not a listed step; a failure is a
-# failed row `prefetch` in the results. Skipped when only `pins` is wanted.
-prefetch_wanted=0
+# The dependencies of the zig builds, fetched once per run before the first step that builds: zig
+# fetches them from the network, and one failed download (HttpConnectionClosing,
+# TlsInitializationFailed) failed whichever step was first in a fresh tree. zig_prefetch
+# (scripts/release-lib.sh): `zig build -l` with the options of the builds, three tries, 10 s apart,
+# each a capped medium job, "[fetch] try N of 3" in $OUT/prefetch.log: with no option for the plain
+# steps, and with -Ddvui when a step with dvui in its name is wanted (only what those builds need:
+# not --fetch=all, which would add dvui's pugl -> cairo_zig -> freetype-2.14.3 chain). On a warm
+# tree each is a few seconds. Not a listed step; a failure is a failed row `prefetch`. Skipped
+# when only `pins` is wanted.
+prefetch_plain=0
+prefetch_dvui=0
 for s in $STEPS; do
-	[ "$s" = pins ] || ! wanted "$s" || { prefetch_wanted=1; break; }
+	[ "$s" = pins ] || ! wanted "$s" || prefetch_plain=1
+	case $s in *dvui*) ! wanted "$s" || prefetch_dvui=1 ;; esac
 done
-if [ $prefetch_wanted -eq 1 ]; then
+if [ $prefetch_plain -eq 1 ]; then
 	t0=$(now)
-	if (. "$ROOT/scripts/release-lib.sh" && zig_prefetch) > "$OUT/prefetch.log" 2>&1; then
-		record prefetch pass $(($(now) - t0)) "zig build --fetch -Ddvui ($(grep -c '^\[fetch\]' "$OUT/prefetch.log") line(s) in prefetch.log)"
+	: > "$OUT/prefetch.log"
+	pf=0
+	(. "$ROOT/scripts/release-lib.sh" && zig_prefetch) >> "$OUT/prefetch.log" 2>&1 || pf=1
+	if [ $pf -eq 0 ] && [ $prefetch_dvui -eq 1 ]; then
+		(. "$ROOT/scripts/release-lib.sh" && zig_prefetch -Ddvui) >> "$OUT/prefetch.log" 2>&1 || pf=1
+	fi
+	if [ $pf -eq 0 ]; then
+		record prefetch pass $(($(now) - t0)) "zig build -l${prefetch_dvui:+ (and -Ddvui)}: prefetch.log"
 	else
 		record prefetch fail $(($(now) - t0)) "the dependencies were not fetched (prefetch.log)"
 	fi

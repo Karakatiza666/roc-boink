@@ -3,20 +3,23 @@
 # home with a Roc cache of its own, and the check of a platform bundle. The caller sets `roc`
 # (an absolute path).
 
-# zig_prefetch: fetch every dependency of the DVUI builds (DVUI, SDL and SDL's lazy ones such as
-# libxkbcommon, from archive URLs) before the builds, so that one dropped connection
-# (HttpConnectionClosing) does not fail a build. Three tries, ZIG_FETCH_SLEEP seconds (10)
-# between them, each a capped medium job (scripts/job.sh). The command is `zig build
-# --fetch -Ddvui`: it fetches every dependency that build.zig asks for. `--fetch=all` would add
-# every lazy one whatever the options, which fails always (SDL's pulseaudio_windows has a hash
-# that does not hold on Linux, zig bug). ZIG_FETCH_CMD replaces the command (tests/release/fetch_retry_test.sh). Run from
-# the repository root. Fails after the third failed try.
+# zig_prefetch [ZIG_BUILD_OPTION...]: fetch the dependencies that a zig build with these options
+# needs (DVUI, SDL and their lazy ones, from archive URLs) before the build, so that one failed
+# download (HttpConnectionClosing, TlsInitializationFailed) does not fail the build. Three tries,
+# ZIG_FETCH_SLEEP seconds (10) between them, each a capped medium job (scripts/job.sh), logging
+# "[fetch] try N of 3: ok|failed (rc)". The command is `zig build -l OPTION...` (list the steps:
+# zig runs build.zig and fetches the lazy dependencies that the steps being built ask for, as a
+# build does, and compiles nothing). Not `--fetch` and not `--fetch=all`: those resolve every lazy
+# dependency of the options, which pulls in dvui's pugl -> cairo_zig -> freetype-2.14.3 chain
+# (a tarball of savannah, a flaky mirror) that no build of ours uses, and `all` fails always on
+# SDL's pulseaudio_windows (its hash does not hold on Linux). ZIG_FETCH_CMD replaces the command
+# (tests/release/fetch_retry_test.sh). Run from the repository root. Fails after the third failed try.
 zig_prefetch() {
   local n rc
   for n in 1 2 3; do
     rc=0
     # shellcheck disable=SC2086
-    scripts/job.sh medium --timeout 600 ${ZIG_FETCH_PEAK:+--peak} -- ${ZIG_FETCH_CMD:-tools/zig/zig build --fetch -Ddvui} >&2 || rc=$?
+    scripts/job.sh medium --timeout 600 ${ZIG_FETCH_PEAK:+--peak} -- ${ZIG_FETCH_CMD:-tools/zig/zig build -l} "$@" > /dev/null || rc=$?
     if [ $rc -eq 0 ]; then
       echo "[fetch] try $n of 3: ok" >&2
       return 0
