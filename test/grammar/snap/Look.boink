@@ -1,0 +1,38 @@
+<script lang="roc" component>
+# A component with an `{#await}` (docs/BOINK_TASK_WRITES.md "AW6.3 result"): its task reads
+# the state field `q` and the prop `label`, so its default key is both, and each use starts
+# its own task, bound to its own state and props at the start.
+import core.Io
+
+Binds : { q : Str, n : U64, tags : List(Str) }
+
+Props : { label : Str }
+
+# The dev server answers `/after/<ms>` after <ms> milliseconds: a query that starts with
+# "slow" takes 2 s. An empty query fails at once (the `{:catch}` part).
+look! : Str, Str, Io({}) => Try(Str, [Canceled, Missing(Str), HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+look! = |q, label, io|
+	if q == "" {
+		Err(Missing(label))
+	} else {
+		body = io.get_text!(if q.starts_with("slow") "/after/2000" else "/after/300")?
+		Ok("${label} ${q}: ${body}")
+	}
+</script>
+
+<div class="look">
+	<button class="bump" onclick={|_| n = n + 1.U64}>bump {n}</button>
+	{#await |io| look!(q, label, io)}
+		<i class="wait">wait {q}</i>
+	{:then got}
+		<p class="part">
+			<b class="got">{got}</b> <u class="n">{n}</u>
+			<!-- The items of a state list in the part: at `d + scope.step` in the env. -->
+			{#each tags as t (t)}<em class="tag" onclick={|_| drop(t)}>{t}</em>{/each}
+			<!-- A nested await: its task reads the state and the prop, with "/2" after it. -->
+			{#await |io| look!("${q}/2", label, io) then got2}<s class="got2">{got2}</s>{/await}
+		</p>
+	{:catch err}
+		<p class="err">{Str.inspect(err)}</p>
+	{/await}
+</div>

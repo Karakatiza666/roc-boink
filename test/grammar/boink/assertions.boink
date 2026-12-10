@@ -1,0 +1,60 @@
+# SYNTAX TEST "text.html.boink" "ported from tree-sitter-boink test/highlight/assertions.boink"
+        <input bind:value={draft} onkeydown|shape={|e| model = add_key(e, model)} />
+#              ^^^^ keyword.other.directive.boink
+#                   ^^^^^ entity.other.attribute-name.html
+#                                 ^^^^^^^^^ entity.other.attribute-name.event.boink entity.name.function.event.boink
+#                                           ^^^^^ storage.modifier.boink
+#                                          ^ punctuation.separator.modifier.boink
+#       ^ punctuation.definition.tag.begin.html
+#        ^^^^^ entity.name.tag.html
+#                         ^ punctuation.section.embedded.begin.boink
+#                          ^^^^^ meta.embedded.expression.roc variable.other.readwrite.roc
+#                                                              ^^^^^^^ entity.name.function.call.roc
+#                                                                                 ^^ punctuation.definition.tag.end.html
+        {#each todos as todo, i (todo.id)}
+#       ^^ punctuation.definition.block.boink
+#         ^^^^ keyword.control.boink
+#                    ^^ keyword.control.boink
+#                       ^^^^ variable.parameter.boink
+#                             ^ variable.parameter.boink
+#              ^^^^^ variable.other.readwrite.roc
+#                                     ^^ variable.other.property.roc
+#                                        ^ punctuation.definition.block.boink
+        <Counter total={total} label="Total" />
+#        ^^^^^^^ entity.name.type.class.component.boink support.class.component.boink
+#                ^^^^^ entity.other.attribute-name.html
+#                                    ^^^^^^^ string.quoted.double.html
+        <boink:port name="ping" on={|_| n = n + 1} />
+#        ^^^^^^^^^^ entity.name.tag.html
+#                               ^^ entity.other.attribute-name.event.boink entity.name.function.event.boink
+#                                    ^ variable.parameter.roc
+#                                               ^ constant.numeric.decimal.roc
+        <p>Rows &amp; tags</p>
+#               ^^^^^ constant.character.entity.html
+#        ^ entity.name.tag.html
+        {:else if done}
+#         ^^^^ keyword.control.boink
+#              ^^ keyword.control.roc
+        {@render Plain.view at plain}
+#         ^^^^^^ keyword.control.boink
+#       ^^ punctuation.definition.block.boink
+#                ^^^^^ entity.name.type.module.roc
+#                      ^^^^ variable.other.property.roc
+#                           ^^ keyword.control.boink
+        {/each}
+#         ^^^^ keyword.control.boink
+#       ^^ punctuation.definition.block.boink
+        {#match st}{:case Loaded(t) if t != ""}{/match}
+#         ^^^^^ keyword.control.boink
+#                    ^^^^ keyword.control.boink
+#                         ^^^^^^ entity.name.type.tag.roc
+#                                   ^^ keyword.control.roc
+#                                                ^^^^^ keyword.control.boink
+        {#render header()}{/render}
+#       ^^ punctuation.definition.block.boink
+#         ^^^^^^ keyword.control.boink
+#                ^^^^^^ entity.name.function.call.roc
+#                           ^^^^^^ keyword.control.boink
+        <!-- a comment -->
+#            ^^^^^^^^^ comment.block.html
+#       ^^^^ punctuation.definition.comment.html

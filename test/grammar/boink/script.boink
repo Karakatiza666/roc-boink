@@ -1,0 +1,66 @@
+# SYNTAX TEST "text.html.boink" "script and style blocks"
+<script lang="roc">
+#^^^^^^ entity.name.tag.html
+#       ^^^^ entity.other.attribute-name.html
+#             ^^^ string.quoted.double.html
+import core.Ctx
+#<------ meta.embedded.block.roc keyword.control.import.roc
+#      ^^^^ variable.other.readwrite.roc
+#           ^^^ entity.name.type.roc
+# a line comment with {braces} and </p>
+# ^^^^^^ comment.line.number-sign.roc
+#                     ^^^^^^^^ comment.line.number-sign.roc
+## a doc comment
+#    ^^^ comment.line.number-sign.documentation.roc
+
+Todo : { id : Str, done : Bool }
+#<---- entity.name.type.declaration.roc
+#        ^^ meta.braces.roc variable.other.property.roc
+#             ^^^ entity.name.type.tag.roc
+
+new_todo : U64, Str -> Todo
+#<-------- entity.name.function.roc
+#                   ^^ keyword.operator.arrow.roc
+new_todo = |id, title| { id: "t${id.to_str()}", title, done: Bool.False }
+#<-------- entity.name.function.roc
+#          ^ meta.function.lambda.roc punctuation.definition.parameters.begin.roc
+#               ^^^^^ meta.function.lambda.roc variable.parameter.roc
+#                            ^^ string.quoted.double.roc
+#                              ^^ meta.interpolation.roc punctuation.section.interpolation.begin.roc
+#                                   ^^^^^^ entity.name.function.method.roc
+#                                                                 ^^^^^ constant.language.boolean.roc
+main! = |_args| {
+#<----- entity.name.function.roc
+#        ^^^^^ variable.parameter.roc
+	var $i = 0.U64
+#^^^ storage.modifier.roc
+#    ^^ variable.other.mutable.roc
+#         ^^^^^ constant.numeric.decimal.roc
+	match r {
+#^^^^^ keyword.control.roc
+		Ok(x) | Err(x) => x ?? "}"
+# ^^ entity.name.type.tag.roc
+#                ^^ keyword.operator.arrow.roc
+#                     ^^ keyword.operator.default.roc
+#                        ^^^ string.quoted.double.roc
+	}
+	Ok({})
+}
+</script>
+<script module lang="roc" component>
+#       ^^^^^^ entity.other.attribute-name.html
+#                         ^^^^^^^^^ entity.other.attribute-name.html
+x = 1
+#<- meta.embedded.block.roc variable.other.readwrite.roc
+</script>
+<p>after</p>
+#^ entity.name.tag.html
+#  ^^^^^ - meta.embedded.block.roc
+<style>
+#^^^^^ entity.name.tag.html
+.todo { color: red; }
+#<----- meta.embedded.block.css source.css
+#       ^^^^^ support.type.property-name.css
+</style>
+<h1>after</h1>
+#   ^^^^^ - source.css
