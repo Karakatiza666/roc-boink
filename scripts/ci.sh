@@ -77,6 +77,12 @@
 #                      each a medium job (peaks 2.2, 1.6 and 0.4 GiB, measured; boink-archive-self-test not measured, small)
 #   grammar            editors/tree-sitter-boink/test/run.sh (the .boink grammar; skipped without
 #                      the tree-sitter CLI)
+#   vscode             the VS Code extension (editors/vscode): npm ci (the network, as npm needs),
+#                      npm run check (tsc), npm test (unit tests and the managed boink against a
+#                      local server), scripts/test-grammar.sh (the TextMate grammars over the
+#                      tests and examples/), npm run package (a VSIX), then
+#                      tests/release/vscode_test.sh (scripts/release-vscode.sh and its four
+#                      mutants); one job each; skipped without node and npm
 #   e2e-web-1 .. -7    zig build e2e-web-1 .. e2e-web-7 (the seven parts of the Boink browser
 #                      suite, tests/e2e/parts.txt, about equal time: two parts of 34 tests hit
 #                      the 600 s cap under load at about 20 s a test, CI5; each takes a free
@@ -371,7 +377,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build glue plugin-e2e apps-1 apps-2 apps-3 test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-dvui release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build glue plugin-e2e apps-1 apps-2 apps-3 test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-dvui release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -794,6 +800,13 @@ if wanted grammar; then
 	else
 		finish grammar $code
 	fi
+fi
+if command -v node > /dev/null && command -v npm > /dev/null; then
+	capped_jobs vscode "npm --prefix editors/vscode ci --no-audit --no-fund" "npm --prefix editors/vscode run check" \
+		"npm --prefix editors/vscode test" "editors/vscode/scripts/test-grammar.sh" "npm --prefix editors/vscode run package" \
+		"bash tests/release/vscode_test.sh"
+else
+	skip vscode "no node or npm (the VS Code extension's tools)"
 fi
 # The browser suite starts each test with `roc FILE.roc` (`roc run`), which needs an inotify
 # watcher; on a desktop whose inotify instances are used up that fails ("failed to start

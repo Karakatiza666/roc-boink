@@ -79,19 +79,19 @@ fetch() {
 # fetch_all HOME WORK DIST: every bundle of DIST/urls.txt, in its order (core first), as the
 # kind that DIST/manifest.json gives it (platform or package). Roc has a smaller size limit for
 # a package than for a platform, so a wrong kind can fail a large platform. A row of kind
-# "tool" (a boink archive, scripts/release-tools.sh) is skipped: Roc never fetches a tool, and
-# urls.txt does not list one.
+# "tool" (a boink archive, scripts/release-tools.sh) or "editor" (the VSIX,
+# scripts/release-vscode.sh) is skipped: Roc never fetches either, and urls.txt does not list one.
 fetch_all() {
   local name url kind
   while read -r name url; do
     kind=$(python3 -I -c '
 import json, sys
 kinds = [f.get("kind") for f in json.load(open(sys.argv[1]))["files"] if f["name"] == sys.argv[2]]
-if len(kinds) != 1 or kinds[0] not in ("platform", "package", "tool"):
+if len(kinds) != 1 or kinds[0] not in ("platform", "package", "tool", "editor"):
     sys.exit(f"{sys.argv[1]}: no kind (platform or package) for {sys.argv[2]}")
 print(kinds[0])
 ' "$3/manifest.json" "$name") || return 1
-    [ "$kind" != tool ] || continue
+    case $kind in tool | editor) continue ;; esac
     fetch "$1" "$2" "${url##*/}" "$kind" || return 1
   done <"$3/urls.txt"
 }

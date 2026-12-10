@@ -5,7 +5,7 @@
 # check_platform fetches the two bundles from a local server into an empty home and builds a
 # copy of examples/plugin_tpl whose Build.roc names both release URLs (roc build of Build.roc:
 # the plugin runner). Then `boink check` of the copy's app.roc builds its runner from the URL
-# platform. Last, fetch_all skips a row of kind tool (a boink archive) and fails on a manifest
+# platform. Last, fetch_all skips a row of kind tool (a boink archive) or editor (the VSIX) and fails on a manifest
 # without a kind.
 # Needs platforms/plugin/targets/x64glibc/libhost.a and boink (tools/zig/zig build plugin-host
 # boink; BOINK names another boink).
@@ -85,3 +85,15 @@ if timeout 60 bash -c '. scripts/release-lib.sh; roc=$1; fetch_all "$2/tool-home
   die "mutant: fetch_all passed on the row as a package (it must fetch it, and the fetch fails)"
 fi
 echo "[platform-check-test] ok: fetch_all skips a tool row (its mutant as a package is fetched and fails)"
+# An editor row (scripts/release-vscode.sh, the VSIX) is skipped the same way; its mutant as a
+# package is fetched, and fails.
+editor="$stage/editor"
+mkdir -p "$editor"
+echo "boink-vscode https://example.invalid/boink-vscode-0.0.0.vsix" >"$editor/urls.txt"
+printf '{"files": [{"name": "boink-vscode", "kind": "editor", "file": "boink-vscode-0.0.0.vsix"}]}\n' >"$editor/manifest.json"
+fetch_all "$stage/editor-home" "$editor" "$editor" || die "fetch_all did not skip an editor row"
+sed -i 's/"editor"/"package"/' "$editor/manifest.json"
+if timeout 60 bash -c '. scripts/release-lib.sh; roc=$1; fetch_all "$2/editor-home" "$3" "$3"' _ "$roc" "$stage" "$editor" >/dev/null 2>&1; then
+  die "mutant: fetch_all passed on the editor row as a package (it must fetch it, and the fetch fails)"
+fi
+echo "[platform-check-test] ok: fetch_all skips an editor row (its mutant as a package is fetched and fails)"
