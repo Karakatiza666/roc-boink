@@ -10,6 +10,11 @@
 #   - no bundle_url (a pre-release run): the release job builds the release on Linux x64 and
 #     uploads its directory; each target job serves it on 127.0.0.1 (release-lib.sh serve_dir)
 #     and fetches the bundles from there by their file names (Roc keeps them by content hash).
+# boink (the template compiler; todomvc_tpl needs it on the target) is the release's own archive
+# boink-VERSION-TARGET.tar.gz (scripts/release-tools.sh): aarch64-linux on arm64glibc,
+# x86_64-windows (bin/boink.exe) on x64mingw. Each job takes it, and SHA256SUMS, from the
+# release directory (the artifact, or with bundle_url the directory of that URL), checks its
+# sha256 against SHA256SUMS, extracts it and passes it as BOINK.
 # The steps of a target job are scripts/blitz-target-smoke.sh, which the local dry run runs too.
 name: blitz-targets
 on:
@@ -31,38 +36,10 @@ concurrency:
 env:
   ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
 jobs:
-  # boink (the template compiler) for both targets, cross-built with the pinned Zig as
-  # package-blitz.sh boink_dist builds the SDK's: todomvc_tpl needs it on the target.
-  boink:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - name: Fetch tools
-        run: scripts/fetch-tools.sh
-      - name: Build boink for aarch64-linux and x86_64-windows
-        run: |
-          set -euo pipefail
-          for t in aarch64-linux x86_64-windows; do
-            tools/zig/zig build --build-file "$PWD/zig/boink/build.zig" -Dtarget=$t -Dcpu=baseline -Dstrip \
-              --prefix "out/boink-$t" --cache-dir ".tmp/boink-cache-$t" 2>&1 | tee -a boink-build.log
-          done
-          ls -l out/boink-*/bin
-      - uses: actions/upload-artifact@v7
-        with:
-          name: boink
-          path: out/
-          retention-days: 7
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: log-boink
-          path: '*.log'
-          retention-days: 7
-
   # A pre-release run: the release on Linux x64 (scripts/release.sh, then the three dist hosts
   # of roc-boink-blitz and its bundle by scripts/release-platforms.sh), uploaded as the artifact
-  # `release` (urls.txt, manifest.json, header-blitz.roc, SHA256SUMS and the .tar.zst files).
+  # `release` (urls.txt, manifest.json, header-blitz.roc, SHA256SUMS, the .tar.zst files and the
+  # boink archives boink-VERSION-TARGET.tar.gz that the steps' tools lines build).
   # Skipped with bundle_url. Time: locally the x64 host about 180 s, the arm64 cross host about
   # 220 s, the Windows cross host about 150 s, each after its dependencies (about as long
   # again); a runner has fewer cores, so the limit is a wide margin over that.
@@ -99,7 +76,8 @@ jobs:
       # into dist/VERSION (docs/RELEASING.md step 2); a fresh checkout has no hosts.
       - name: The web release (core, html)
         run: set -o pipefail; tools/zig/zig build release -Dversion="$VERSION" 2>&1 | tee release.log
-      - name: The host builds (release-platforms.sh steps)
+      # The steps of every platform and of its EXTRAS (the plugin host, boink of each tools target).
+      - name: The host builds and boink (release-platforms.sh steps)
         run: |
           set -euo pipefail
           scripts/release-platforms.sh steps | while IFS= read -r line; do
@@ -123,6 +101,7 @@ jobs:
             ${{ steps.platforms.outputs.dir }}/header-blitz.roc
             ${{ steps.platforms.outputs.dir }}/SHA256SUMS
             ${{ steps.platforms.outputs.dir }}/*.tar.zst
+            ${{ steps.platforms.outputs.dir }}/boink-*.tar.gz
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -132,18 +111,14 @@ jobs:
           retention-days: 7
 
   arm64glibc:
-    needs: [boink, release]
-    if: ${{ !cancelled() && needs.boink.result == 'success' && (inputs.bundle_url != '' || needs.release.result == 'success') }}
+    needs: [release]
+    if: ${{ !cancelled() && (inputs.bundle_url != '' || needs.release.result == 'success') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Fetch tools
         run: scripts/fetch-tools.sh
-      - uses: actions/download-artifact@v8
-        with:
-          name: boink
-          path: out/
       - uses: actions/download-artifact@v8
         if: ${{ inputs.bundle_url == '' }}
         with:
@@ -161,14 +136,38 @@ jobs:
             cp release/urls.txt urls.txt
           fi
           cat urls.txt
+      # boink from the release's archive of this target, its sha256 checked against SHA256SUMS.
+      - name: boink (aarch64-linux archive)
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -euo pipefail
+          t=aarch64-linux
+          mkdir -p boink-dl out/boink
+          if [ -n "$BUNDLE_URL" ]; then
+            curl -sSfL -o boink-dl/SHA256SUMS "${BUNDLE_URL%/*}/SHA256SUMS"
+          else
+            cp release/SHA256SUMS boink-dl/SHA256SUMS
+          fi
+          line=$(grep -E "^[0-9a-f]{64} [ *]boink-[^ ]+-$t\.tar\.gz$" boink-dl/SHA256SUMS)
+          want=${line%% *}; f=${line##*[ *]}
+          if [ -n "$BUNDLE_URL" ]; then
+            curl -sSfL -o "boink-dl/$f" "${BUNDLE_URL%/*}/$f"
+          else
+            cp "release/$f" "boink-dl/$f"
+          fi
+          got=$(sha256sum "boink-dl/$f"); got=${got%% *}
+          echo "$f want $want got $got"
+          [ "$got" = "$want" ] || { echo "FAIL: $f sha256 does not match SHA256SUMS"; exit 1; }
+          tar -xzf "boink-dl/$f" -C out/boink
+          ls -l out/boink/bin/boink
       - name: Fetch as a platform, build, run headless, dev-free (nm)
         env:
           BUNDLE_URL: ${{ inputs.bundle_url }}
         run: |
           set -euo pipefail
-          chmod +x out/boink-aarch64-linux/bin/boink
-          serve=; [ -n "$BUNDLE_URL" ] || serve=release
-          BOINK=$PWD/out/boink-aarch64-linux/bin/boink NM=nm \
+                    serve=; [ -n "$BUNDLE_URL" ] || serve=release
+          BOINK=$PWD/out/boink/bin/boink NM=nm \
             scripts/blitz-target-smoke.sh urls.txt .tmp/smoke $serve 2>&1 | tee smoke.log
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -180,8 +179,8 @@ jobs:
           retention-days: 7
 
   x64mingw:
-    needs: [boink, release]
-    if: ${{ !cancelled() && needs.boink.result == 'success' && (inputs.bundle_url != '' || needs.release.result == 'success') }}
+    needs: [release]
+    if: ${{ !cancelled() && (inputs.bundle_url != '' || needs.release.result == 'success') }}
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -190,7 +189,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # scripts/fetch-tools.sh has no Windows row: the same pinned nightly (.roc-version), its
-      # Windows asset. Zig is not needed here (boink comes from the boink job).
+      # Windows asset. Zig is not needed here (boink comes from the release's archive).
       - name: Fetch Roc
         run: |
           set -euo pipefail
@@ -211,10 +210,6 @@ jobs:
           echo "$HOME/shim" >> "$GITHUB_PATH"
           echo "C:/Program Files/LLVM/bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v8
-        with:
-          name: boink
-          path: out/
-      - uses: actions/download-artifact@v8
         if: ${{ inputs.bundle_url == '' }}
         with:
           name: release
@@ -231,6 +226,31 @@ jobs:
             cp release/urls.txt urls.txt
           fi
           cat urls.txt
+      # boink from the release's archive of this target, its sha256 checked against SHA256SUMS.
+      - name: boink (x86_64-windows archive)
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -euo pipefail
+          t=x86_64-windows
+          mkdir -p boink-dl out/boink
+          if [ -n "$BUNDLE_URL" ]; then
+            curl -sSfL -o boink-dl/SHA256SUMS "${BUNDLE_URL%/*}/SHA256SUMS"
+          else
+            cp release/SHA256SUMS boink-dl/SHA256SUMS
+          fi
+          line=$(grep -E "^[0-9a-f]{64} [ *]boink-[^ ]+-$t\.tar\.gz$" boink-dl/SHA256SUMS)
+          want=${line%% *}; f=${line##*[ *]}
+          if [ -n "$BUNDLE_URL" ]; then
+            curl -sSfL -o "boink-dl/$f" "${BUNDLE_URL%/*}/$f"
+          else
+            cp "release/$f" "boink-dl/$f"
+          fi
+          got=$(sha256sum "boink-dl/$f"); got=${got%% *}
+          echo "$f want $want got $got"
+          [ "$got" = "$want" ] || { echo "FAIL: $f sha256 does not match SHA256SUMS"; exit 1; }
+          tar -xzf "boink-dl/$f" -C out/boink
+          ls -l out/boink/bin/boink.exe
       - name: Fetch as a platform, build, run headless, dev-free (llvm-nm)
         env:
           BUNDLE_URL: ${{ inputs.bundle_url }}
@@ -238,7 +258,7 @@ jobs:
           set -euo pipefail
           llvm-nm --version | head -1
           serve=; [ -n "$BUNDLE_URL" ] || serve=release
-          ROC=$PWD/tools/roc/roc.exe BOINK=$PWD/out/boink-x86_64-windows/bin/boink.exe NM=llvm-nm \
+          ROC=$PWD/tools/roc/roc.exe BOINK=$PWD/out/boink/bin/boink.exe NM=llvm-nm \
             scripts/blitz-target-smoke.sh urls.txt .tmp/smoke $serve 2>&1 | tee smoke.log
       - uses: actions/upload-artifact@v7
         if: failure()

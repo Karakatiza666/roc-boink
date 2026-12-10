@@ -155,7 +155,7 @@ gh workflow run blitz-targets -R Karakatiza666/roc-boink -f bundle_url=URL
 gh workflow run blitz-targets -R Karakatiza666/roc-boink -f version=VERSION
 ```
 
-With `bundle_url` (the release URL of `roc-boink-blitz`), the jobs take `urls.txt` from the same release and Roc downloads the bundles. Without it, the job `release` builds the release on Linux x64 and uploads it, and each target job serves it on 127.0.0.1. Each target job fetches the bundle as a platform with a fresh home and Roc cache, builds `examples/blitz/counter.roc` and `examples/blitz/todomvc_tpl` against its URL, runs both headless (`--boink-check --boink-ui`), and checks that neither executable has dev mode (`scripts/blitz-target-smoke.sh`). On a failure the job uploads its logs as the artifact `log-arm64glibc` or `log-x64mingw`.
+With `bundle_url` (the release URL of `roc-boink-blitz`), the jobs take `urls.txt` from the same release and Roc downloads the bundles. Without it, the job `release` builds the release on Linux x64 and uploads it, and each target job serves it on 127.0.0.1. Each target job fetches the bundle as a platform with a fresh home and Roc cache, builds `examples/blitz/counter.roc` and `examples/blitz/todomvc_tpl` against its URL, runs both headless (`--boink-check --boink-ui`), and checks that neither executable has dev mode (`scripts/blitz-target-smoke.sh`). `todomvc_tpl` is built by the release's own boink: each job takes its target's archive (`boink-VERSION-aarch64-linux.tar.gz` or `boink-VERSION-x86_64-windows.tar.gz`) and `SHA256SUMS` from the same release directory as the bundle, checks the archive's sha256 against `SHA256SUMS`, and extracts it. On a failure the job uploads its logs as the artifact `log-arm64glibc` or `log-x64mingw`.
 
 ## 4. The tag
 
