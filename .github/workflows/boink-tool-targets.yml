@@ -149,7 +149,8 @@ jobs:
           nightly=$(sed 's/^nightly-//' .roc-version)
           curl -sSfL -o roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
           mkdir -p roc-unzip tools/roc
-          unzip -q roc.zip -d roc-unzip
+          # 7-Zip, not unzip: the runner image 20261207.648 has no unzip in Git Bash (run 48596908083).
+          7z x -y -oroc-unzip roc.zip > /dev/null
           cp "$(find roc-unzip -type f -name roc.exe | head -1)" tools/roc/roc.exe
           tools/roc/roc.exe version
       - name: python3 on PATH, zstd
