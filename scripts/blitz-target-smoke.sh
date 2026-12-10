@@ -149,6 +149,8 @@ built() { # LOG EXE CODE
 	else
 		bad "build of $(basename "$2") (exit $3)"
 		tail -25 "$1"
+		# roc prints nothing when lld fails (its error is not shown): say so, not an empty tail.
+		[ -s "$1" ] || say "build of $(basename "$2"): no output from the build; an empty log with exit 1 is a link error roc does not print (link the target's inputs with lld-link to see it)"
 	fi
 }
 code=0
