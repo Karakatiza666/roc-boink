@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# The revert-check mutants of REL3 R2 (the DVUI platform bundle, scripts/release-dvui.sh).
+# mutant.sh NAME DIST: copy the release DIST (scripts/release.sh's, without the DVUI rows), run
+# scripts/release-dvui.sh VERSION on the copy and then its `check`, with mutant NAME applied to
+# a copy of the scripts (a tree of links to this checkout with its own scripts/release-dvui.sh;
+# the checkout is not edited) or to a copy of boink's sources (`zig build --build-file
+# zig/boink/build.zig -Dsrc=<copy>`). Each command is time-limited. Prints "MUTANT NAME:
+# killed|SURVIVED|pass|FAILED ..." and "WITNESS NAME HASH", the platform bundle's hash.
+#
+# | Mutant           | Edit                                                    | Caught by                         |
+# |------------------|---------------------------------------------------------|-----------------------------------|
+# | none             | none                                                    | the bundle and its check pass     |
+# | no-headless-host | the headless libhost.a is not in the stage              | the stage's target files check    |
+# | no-headless-roc  | the same, and that check is off                         | roc bundle (or nothing: a finding)|
+# | no-licenses      | no license files in the platform's stage                | dvui_license_check                |
+# | core-by-path     | the platform names core by a path                       | dvui_one_core                     |
+set -u
+cd "$(dirname "$0")/../../.."
+root=$PWD
+export TMPDIR=$root/.tmp/tmp
+mkdir -p "$TMPDIR"
+name=$1
+dist=$(cd "$2" && pwd) || exit 2
+version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$dist/manifest.json") || exit 2
+out=$root/.tmp/dvui-mutant/$name
+rm -rf "$out"
+mkdir -p "$out/tree/scripts"
+# The tree: a link to each entry of the checkout, and scripts/ with a copy of release-dvui.sh.
+for f in "$root"/* "$root"/.git; do
+	[ "$(basename "$f")" = scripts ] || ln -s "$f" "$out/tree/$(basename "$f")"
+done
+mkdir -p "$out/tree/.tmp"
+ln -s "$root/.tmp/tmp" "$out/tree/.tmp/tmp"
+for f in "$root"/scripts/*; do ln -s "$f" "$out/tree/scripts/$(basename "$f")"; done
+rm "$out/tree/scripts/release-dvui.sh"
+cp scripts/release-dvui.sh "$out/tree/scripts/release-dvui.sh"
+edit() { # file old new
+	python3 -I - "$@" <<-'PY' || exit 3
+		import sys
+		p, old, new = sys.argv[1:]
+		s = open(p).read()
+		if s.count(old) != 1:
+		    sys.exit("mutant: %s: %d matches of %r" % (p, s.count(old), old))
+		open(p, "w").write(s.replace(old, new))
+	PY
+}
+rd=$out/tree/scripts/release-dvui.sh
+headless='	scripts/package-dvui.sh platform "$st/headless" headless "$core_url" || die "release_dvui: the headless platform'"'"'s stage"'
+boink=$root/zig-out/bin/boink
+case $name in
+none) ;;
+no-headless-host) edit "$rd" "$headless" "$headless
+	rm \"\$st/headless/targets/x64glibc/libhost.a\"" ;;
+no-headless-roc) edit "$rd" "$headless" "$headless
+	rm \"\$st/headless/targets/x64glibc/libhost.a\""
+	edit "$rd" '	dvui_target_files "$st" || die' '	true || die' ;;
+no-licenses) edit "$rd" '	scripts/package-dvui.sh license-files "$st" || die "release_dvui: the license files"' '' ;;
+core-by-path) edit "$rd" 'scripts/package-dvui.sh platform "$st" window "$core_url"' 'scripts/package-dvui.sh platform "$st" window ../../packages/core/main.roc' ;;
+*) echo "mutant: no mutant $name"; exit 2 ;;
+esac
+cp -r "$dist" "$out/dist"
+(cd "$out/tree" && ROC=$root/tools/roc/roc timeout 300 scripts/release-dvui.sh "$version" "$out/dist") > "$out/release.log" 2>&1
+rc=$?
+check=skipped
+if [ $rc -eq 0 ]; then
+	(cd "$out/tree" && BOINK=$boink ROC=$root/tools/roc/roc timeout 280 scripts/release-dvui.sh check "$out/dist") > "$out/check.log" 2>&1
+	rc=$?
+	check=$rc
+fi
+pf=$(sed -n 's/^roc-boink-dvui-platform .*-\([^-]*\)\.tar\.zst$/\1/p' "$out/dist/urls.txt" 2>/dev/null)
+echo "WITNESS $name ${pf:-none}"
+case $name in
+none)
+	if [ $rc -eq 0 ]; then echo "MUTANT none: pass"; else tail -30 "$out/release.log" "$out/check.log" 2>/dev/null; echo "MUTANT none: FAILED (rc $rc)"; fi ;;
+*)
+	if [ $rc -ne 0 ]; then
+		why=$(grep -hE 'release-dvui: |FAIL|missing target file|error' "$out/release.log" "$out/check.log" 2>/dev/null | head -3 | tr '\n' ' ')
+		echo "MUTANT $name: killed (rc $rc, check $check): $why"
+	else
+		echo "MUTANT $name: SURVIVED"
+	fi ;;
+esac
