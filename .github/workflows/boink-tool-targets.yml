@@ -10,6 +10,8 @@
 #               copy of examples/todomvc_tpl, byte-identical to the archived boink; then Talon's
 #               own tln of that runner installs boink through the fake API (on x64win only
 #               with the input talon_windows=true: Talon v0.0.4 passes \\?\ cache paths to roc).
+#               Both also run tests/release/boink_new_smoke.sh: `boink new` of the archived boink
+#               through the runner's curl (curl.exe on Windows) against a local server (BN1).
 # A separate workflow, not jobs of blitz-targets.yml: it does not need the web and Blitz
 # release that workflow builds, and it has its own concurrency group.
 name: boink-tool-targets
@@ -115,6 +117,12 @@ jobs:
           chmod +x dist/archived-boink-arm64
           scripts/boink-tool-smoke.sh dist/tool "$VERSION" "$PWD/dist/archived-boink-arm64" .tmp/smoke \
             "$PWD/talon/tln" 2>&1 | tee smoke.log
+      - name: boink new through curl against a local server (BN1)
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -o pipefail
+          tests/release/boink_new_smoke.sh "$PWD/dist/archived-boink-arm64" "$VERSION" .tmp/new web blitz dvui 2>&1 | tee new.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -179,6 +187,13 @@ jobs:
           # skip: tln tool install on Windows needs a Talon release after v0.0.4 (v0.0.4 passes \\?\ cache paths, and roc then misses targets/; reported 2026-12-10). Set the input talon_windows=true to test a newer Talon.
           TALON_WINDOWS=${{ inputs.talon_windows }} ROC=$PWD/tools/roc/roc.exe scripts/boink-tool-smoke.sh dist/tool "$VERSION" \
             "$PWD/dist/archived-boink.exe" .tmp/smoke "$PWD/talon/tln.exe" 2>&1 | tee smoke.log
+      # curl.exe of Windows (boink runs curl.exe, never curl) against a local server.
+      - name: boink new through curl.exe against a local server (BN1)
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -o pipefail
+          tests/release/boink_new_smoke.sh "$PWD/dist/archived-boink.exe" "$VERSION" .tmp/new web blitz dvui 2>&1 | tee new.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:

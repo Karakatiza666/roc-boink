@@ -720,6 +720,13 @@ jobs:
         run: |
           set -o pipefail
           scripts/release-macos.sh check "dist/macos-$VERSION" 2>&1 | tee check.log
+      # BN1: boink new --platform macos through macOS's curl, against a local server that serves
+      # this run's manifest-macos.json (BOINK_RELEASE_BASE=http://127.0.0.1:PORT/).
+      - name: boink new through curl against a local server with the run's manifest-macos.json
+        shell: bash
+        run: |
+          set -o pipefail
+          MACOS_MANIFEST="dist/macos-$VERSION/manifest-macos.json" tests/release/boink_new_smoke.sh "$PWD/zig-out/bin/boink" "$VERSION" .tmp/new macos 2>&1 | tee new.log
       # The boink users download (made on Linux by boink-macos-archive): its sha256, its files, codesign -v and the mutant
       # (a copy with the signature removed must fail codesign -v), then boink check and build of counter_tpl from the bundle URLs.
       - uses: actions/download-artifact@v8

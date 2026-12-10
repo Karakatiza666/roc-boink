@@ -91,31 +91,44 @@ fn assetOf(platform: []const u8) []const u8 {
     return if (std.mem.eql(u8, platform, "macos")) "manifest-macos.json" else "urls.txt";
 }
 
-/// The watchdog of the download: the whole download has `fetch_seconds`.
-fn watchdog(io: Io, url: []const u8) void {
-    io.sleep(.fromSeconds(fetch_seconds), .awake) catch return;
-    say(io, "boink new: no answer from {s} in {d} s: check the network, or pass --urls FILE\n", .{ url, fetch_seconds });
-    std.process.exit(1);
-}
+/// curl's name: `curl.exe` on Windows, so that a PowerShell alias or a curl.bat is never run.
+const curl = if (@import("builtin").os.tag == .windows) "curl.exe" else "curl";
 
-/// GET `url` (redirects followed: GitHub answers 302 to its object store).
-fn download(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, url: []const u8) !?[]const u8 {
-    var client: std.http.Client = .{ .allocator = a, .io = io };
-    defer client.deinit();
-    client.initDefaultProxies(a, env) catch {};
-    var body: Io.Writer.Allocating = .init(a);
-    const t = try std.Thread.spawn(.{}, watchdog, .{ io, url });
-    t.detach();
-    const res = client.fetch(.{ .location = .{ .url = url }, .response_writer = &body.writer }) catch |e| {
-        say(io, "boink new: cannot download {s} ({s}): check the network, or pass --urls FILE\n", .{ url, @errorName(e) });
+/// GET `url` with curl, as an argv (no shell): redirects followed (GitHub answers 302 to its
+/// object store), HTTPS only (also after a redirect; http too only for a base on 127.0.0.1, the
+/// test server), a time limit of `fetch_seconds`, the status after the body. curl is on
+/// Windows 10 1803 and later, macOS, and most Linux systems, and uses the certificate store of
+/// the system. std.http.Client would add 640 to 750 KB to boink (BN1 measure), curl 2 KB.
+fn download(a: std.mem.Allocator, io: Io, url: []const u8, local: bool) !?[]const u8 {
+    const proto = if (local) "=http,https" else "=https";
+    const res = std.process.run(a, io, .{ .argv = &.{ curl, "-fsSL", "--max-time", std.fmt.comptimePrint("{d}", .{fetch_seconds}), "--proto", proto, "--proto-redir", proto, "-w", "\n%{http_code}", url } }) catch |e| {
+        say(io, "boink new: cannot run {s} to download {s} ({s}). curl is part of Windows 10 1803 and later and of macOS; on Linux, install the curl package. Or pass --urls FILE\n", .{ curl, url, @errorName(e) });
         return null;
     };
-    switch (res.status) {
-        .ok => return body.written(),
-        .not_found => say(io, "boink new: {s} is not there (404): the release {s} is not published yet. Pass --urls FILE\n", .{ url, build_info.version }),
-        else => say(io, "boink new: {s} answered {d}: pass --urls FILE\n", .{ url, @backingInt(res.status) }),
-    }
+    const nl = std.mem.lastIndexOfScalar(u8, res.stdout, '\n') orelse 0;
+    const code = std.mem.trim(u8, res.stdout[nl..], "\n");
+    const ok = res.term == .exited and res.term.exited == 0;
+    if (ok and code.len == 3 and code[0] == '2') return res.stdout[0..nl];
+    if (std.mem.eql(u8, code, "404")) {
+        say(io, "boink new: {s} is not there (404): the release {s} is not published yet. Pass --urls FILE\n", .{ url, build_info.version });
+    } else if (code.len == 0 or std.mem.eql(u8, code, "000")) {
+        say(io, "boink new: cannot download {s} ({s}): check the network, or pass --urls FILE\n", .{ url, std.mem.trim(u8, res.stderr, " \r\n") });
+    } else say(io, "boink new: {s} answered HTTP {s}: pass --urls FILE\n", .{ url, code });
     return null;
+}
+
+/// A downloaded list must be the release's: every URL starts with `prefix` (the GitHub
+/// download URL of this version), so an HTML page or another release never makes a header.
+fn checkPrefix(io: Io, urls: []const Url, source: []const u8, prefix: []const u8) bool {
+    if (urls.len == 0) {
+        say(io, "boink new: {s} has no `name url` row (an error page?): pass --urls FILE\n", .{source});
+        return false;
+    }
+    for (urls) |u| if (!std.mem.startsWith(u8, u.url, prefix)) {
+        say(io, "boink new: {s} is not the URL list of the release {s}: the row {s} has the URL {s}, not one under {s}. Pass --urls FILE\n", .{ source, build_info.version, u.name, u.url, prefix });
+        return false;
+    };
+    return true;
 }
 
 pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !u8 {
@@ -169,12 +182,13 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         }
         const base = env.get("BOINK_RELEASE_BASE") orelse release_base;
         source = try std.fmt.allocPrint(a, "{s}{s}{s}/{s}", .{ base, if (std.mem.endsWith(u8, base, "/")) "" else "/", build_info.version, assetOf(platform) });
-        break :blk try download(a, io, env, source) orelse return 1;
+        break :blk try download(a, io, source, std.mem.startsWith(u8, base, "http://127.0.0.1")) orelse return 1;
     };
     const urls = parseUrls(a, urls_text) catch {
-        say(io, "boink new: {s} is not a urls.txt (`name url` lines) or a manifest.json\n", .{source});
+        say(io, "boink new: {s} is not a urls.txt (`name url` lines) or a manifest.json (an error page?): pass --urls FILE\n", .{source});
         return 1;
     };
+    if (urls_path == null and !checkPrefix(io, urls, source, try std.fmt.allocPrint(a, "{s}{s}/", .{ release_base, build_info.version }))) return 1;
     // Every file first, so a missing URL writes nothing.
     const out = try a.alloc([]const u8, template.files.len);
     for (template.files, out) |f, *o| {
