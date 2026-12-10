@@ -92,7 +92,7 @@ zig-out/dvui/search --boink-run -- http://...      # headless, no window (tool m
 zig-out/dvui/search --boink-help                   # all --boink-* flags
 ```
 
-Your own app can live anywhere. Its header must point at `platforms/dvui/main.roc`, `packages/core/main.roc` and `packages/dvui/main.roc` with paths relative to the app file. To build apps without this checkout, use the SDK archive ([Release](#release)).
+Your own app can live anywhere. Its header must point at `platforms/dvui/main.roc`, `packages/core/main.roc` and `packages/dvui/main.roc` with paths relative to the app file. To build apps without this checkout, name the release URLs ([Release](#release)).
 
 **Wayland.** The window host uses Wayland when `WAYLAND_DISPLAY` is set, else X11. The title bar comes from:
 
@@ -182,17 +182,31 @@ Recipes: [COOKBOOK.md](COOKBOOK.md#files-other-programs-the-clipboard). Paths ar
 
 ## Release
 
-Release path B: the platform carries a prebuilt, stripped host, so **`roc build app.roc` alone makes the executable** (no Zig and no checkout). The executable needs only the system's glibc (2.31 or newer, x86_64); SDL3 and DVUI are inside it. X11 or Wayland libraries are loaded at run time.
+Release path B: the platform carries prebuilt, stripped hosts, so **`roc build app.roc` alone makes the executable** (no Zig and no checkout). The executable needs only the system's glibc (2.31 or newer, x86_64); SDL3 and DVUI are inside it. X11 or Wayland libraries are loaded at run time.
+
+A release has one DVUI platform URL, `roc-boink-dvui-platform`, and the vocabulary package `roc-boink-dvui`. An app names both, with core (the release's `header-dvui.roc`):
+
+```roc
+app [Model, main] {
+	pf: platform "https://github.com/Karakatiza666/roc-boink/releases/download/VERSION/roc-boink-dvui-platform-HASH.tar.zst",
+	core: "https://github.com/Karakatiza666/roc-boink/releases/download/VERSION/roc-boink-core-HASH.tar.zst",
+	dvui: "https://github.com/Karakatiza666/roc-boink/releases/download/VERSION/roc-boink-dvui-HASH.tar.zst",
+}
+```
+
+- **The window app:** `roc build app.roc`. The bundle's root is the window platform (`libhost.a`, `libSDL3.a`, `libaccesskit.a`, Zig's `libunwind.a`, the C start file and glibc stub libraries in `targets/x64glibc/`). It also runs headless: `./app --boink-run`.
+- **A command-line tool:** the same bundle has the headless platform in `headless/` (no window, no SDL, no AccessKit). Build on it with `roc build --replace-dep <the platform URL> ${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<HASH>/headless/main.roc app.roc`, after a first `roc build` or `roc deps` has downloaded the bundle. A headless counter is 2.4 MB, the window one 13.6 MB.
+- **Licenses:** `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and `licenses/` at the bundle's root cover the code in an executable (DVUI, SDL3, stb, AccessKit, Taffy, tls-records, Zig's runtime, glibc's start files, LLVM's libunwind, the Roc builtins). Ship them with your app.
 
 ```sh
-scripts/package-dvui.sh sdk 0.1.0        # dist/dvui-0.1.0/boink-dvui-sdk-0.1.0.tar.gz
-scripts/package-dvui.sh smoke            # the SDK unpacked elsewhere builds and runs its examples
-tools/zig/zig build dvui-release-smoke -Ddvui   # the same as a build step
+scripts/release-dvui.sh build                # the two hosts, each its own capped job
+scripts/release-dvui.sh VERSION              # after scripts/release.sh VERSION: the two bundles into dist/VERSION/
+scripts/release-dvui.sh check dist/VERSION   # apps on the URL from a fresh Roc cache, window and headless
 scripts/package-dvui.sh app examples/dvui/notes.roc   # one app as a tarball
 ```
 
-- **The SDK archive** holds `boink-dvui-platform/` (the platform: Roc modules and `targets/x64glibc/` with `libhost.a`, `libSDL3.a`, the C start file and glibc stub libraries), `boink-dvui-platform-headless/` (the same without the window, for command-line tools: 2 MB executables instead of 10 MB), `boink/` and `boink-dvui/` (the packages), `examples/` with headers pointing at those folders, and `THIRD_PARTY_LICENSES.md` (DVUI, SDL3, stb, AccessKit, tls-records, Zig's runtime, the Roc builtins). With AccessKit (the default) `targets/x64glibc/` also holds `libaccesskit.a` and Zig's `libunwind.a`. Unpack it and `cd examples && roc build counter.roc && ./counter`.
 - **An app tarball** (`app`): `bin/<app>` (stripped; its images and fonts are inside it, no `assets/` folder ships), `share/applications/<app>.desktop`, an icon for the launcher (`APP_ICON=icon.png`, else the app's `assets/icon.png` or `assets/dot.png`), the licenses.
 - `zig build dvui-release [-Ddvui]` builds only the prebuilt hosts (`zig-out/dvui-release/`).
-- In this checkout the platform stays on path A (`output: Archive`, linked by `zig build`): the package script rewrites the target for the release.
+- In this checkout the platform stays on path A (`output: Archive`, linked by `zig build`): the release script rewrites the target for the bundle.
+- `scripts/package-dvui.sh smoke` (`zig build dvui-release-smoke -Ddvui`) builds and runs the examples on the two platforms of path B outside the checkout.
 - `scripts/api-check.sh [REF]` checks the examples of an earlier release (a tag) against the working tree; a failure is a breaking change (bump `VERSION` in `platforms/dvui/host/main.zig`, add a CHANGELOG line).
