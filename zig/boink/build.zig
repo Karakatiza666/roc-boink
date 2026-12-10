@@ -6,9 +6,10 @@ const std = @import("std");
 //   zig build specs-tool   tests/blitz/dev/specs.zig (the markup module) into zig-out/bin/specs-tool
 // Options: -Dtarget, -Dcpu, -Doptimize (default ReleaseSafe), -Dstrip, -Dsrc=<dir> (main.zig
 // from another copy of src/, for the mutants of scripts/dev-blitz.sh).
-// -Dversion=<X.Y.Z> is required: the `.version` of build.zig.zon, which only the root build.zig
-// can @import. The scripts call it with `zig build --build-file zig/boink/build.zig
-// -Dversion="$(scripts/zon-version.sh)" ... --prefix <dir>`.
+// -Dversion=<X.Y.Z>: the text of `boink --version` (default "dev"). Only the root build.zig can
+// @import build.zig.zon, so the scripts that make release artifacts pass
+// -Dversion="$(scripts/zon-version.sh)"; scripts/release-tools.sh checks it. The scripts call it
+// with `zig build --build-file zig/boink/build.zig ... --prefix <dir>`.
 // tests/ci/boink_build_test.sh checks that no script builds zig/boink sources itself.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -18,8 +19,7 @@ pub fn build(b: *std.Build) void {
         .{ .cwd_relative = d }
     else
         b.path("src");
-    const version = b.option([]const u8, "version", "The version of `boink --version` (scripts/zon-version.sh)") orelse
-        @panic("zig/boink/build.zig needs -Dversion=\"$(scripts/zon-version.sh)\"");
+    const version = b.option([]const u8, "version", "The version of `boink --version` (default dev; scripts/zon-version.sh)") orelse "dev";
     const mod = b.createModule(.{ .root_source_file = src.path(b, "main.zig"), .target = target, .optimize = optimize, .strip = strip });
     addModules(b, mod, "../../", version);
     const exe = b.addExecutable(.{ .name = "boink", .root_module = mod });

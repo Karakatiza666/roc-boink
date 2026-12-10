@@ -786,7 +786,7 @@ mac_sdk_stubs() { # dir
 boink_bin() {
 	if [ -n "${BOINK:-}" ]; then echo "$BOINK"; return; fi
 	if [ -x zig-out/bin/boink ]; then echo "$ROOT/zig-out/bin/boink"; return; fi
-	ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" "$ROOT/tools/zig/zig" build --build-file "$ROOT/zig/boink/build.zig" -Dversion="$("$ROOT/scripts/zon-version.sh")" \
+	ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" "$ROOT/tools/zig/zig" build --build-file "$ROOT/zig/boink/build.zig" \
 		--prefix "$OUT/boink" --cache-dir "$OUT/boink/cache" >&2 || return 1
 	echo "$OUT/boink/bin/boink"
 }
@@ -1426,7 +1426,7 @@ specs_app() { # dir [keep]
 	exe=$(BOINK_DEV=1 build_app "$d/app/app.roc") || { echo "blitz: FAIL dev specs: the dev build of the TodoMVC copy failed" >&2; return 1; }
 	grep -q 'dev: {}' "$d/app/.boink/app/app.roc" || { echo "blitz: FAIL dev specs: the copy of $d/app/app.roc has no \`dev: {}\`" >&2; return 1; }
 	# markup.zig imports boink's modules (the frontend schemas): zig/boink/build.zig wires them.
-	ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" tools/zig/zig build specs-tool --build-file "$ROOT/zig/boink/build.zig" -Dversion="$("$ROOT/scripts/zon-version.sh")" \
+	ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" tools/zig/zig build specs-tool --build-file "$ROOT/zig/boink/build.zig" \
 		--prefix "$OUT/dev-specs-tool" --cache-dir "$OUT/zig-cache" >&2 || return 1
 	b=$(boink_bin) || return 1
 	for e in e1 e2 e3 e4; do "$b" emit "$d/$e/TodoMvc.boink" > "$d/$e/TodoMvc.roc" || return 1; done

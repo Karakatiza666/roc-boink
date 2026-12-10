@@ -4,7 +4,8 @@
 # a copy, must fail the check:
 #   1. the aarch64-macos binary without its LC_CODE_SIGNATURE load command (unsigned);
 #   2. manifest.json without the tool row of aarch64-linux;
-#   3. the x86_64-linux binary with the build machine's path (the repository root) in it.
+#   3. the x86_64-linux binary with the build machine's path (the repository root) in it;
+#   4. the x86_64-linux binary built without -Dversion (`boink --version` prints `boink dev`).
 # Each run has a time limit. Run from the repo root: bash tests/release/tools_test.sh
 . scripts/roc-env.sh
 set -euo pipefail
@@ -21,12 +22,13 @@ for t in x86_64-linux aarch64-linux x86_64-windows aarch64-macos; do
   [ -d "$build/$t/bin" ] || die "no $build/$t/bin: run scripts/release-tools.sh build"
 done
 base=https://example.invalid/tools-test
+version=$(scripts/zon-version.sh)
 
-# run NAME [ENV...]: release-tools.sh 0.0.0 into $stage/NAME, its log in $stage/NAME.log.
+# run NAME [ENV...]: release-tools.sh $version (the binaries' version) into $stage/NAME, its log in $stage/NAME.log.
 run() {
   local name=$1
   shift
-  env "$@" timeout 300 bash scripts/release-tools.sh 0.0.0 "$stage/$name" "$base" > "$stage/$name.log" 2>&1
+  env "$@" timeout 300 bash scripts/release-tools.sh "$version" "$stage/$name" "$base" > "$stage/$name.log" 2>&1
 }
 
 run good || { tail -30 "$stage/good.log" >&2; die "release-tools.sh failed on the built binaries"; }
@@ -39,7 +41,7 @@ assert {r["target"] for r in rows} == want and len(rows) == 4, rows
 assert all(r["url"] == "https://example.invalid/tools-test/" + r["file"] for r in rows), rows
 PY
 for t in x86_64-linux aarch64-linux x86_64-windows aarch64-macos; do
-  grep -q " boink-0.0.0-$t.tar.gz\$" "$stage/good/SHA256SUMS" || die "SHA256SUMS has no line of $t"
+  grep -q " boink-$version-$t.tar.gz\$" "$stage/good/SHA256SUMS" || die "SHA256SUMS has no line of $t"
 done
 echo "[tools-test] ok: the four archives, their rows and checks"
 
@@ -81,5 +83,14 @@ printf '%s\0' "$root/zig/boink/src/main.zig" >> "$stage/bin3/x86_64-linux/bin/bo
 if run mut3 RELEASE_TOOLS_BIN="$stage/bin3"; then die "mutant 3: a binary with the build machine's path passed"; fi
 grep -q "contains the build machine's path" "$stage/mut3.log" || { tail "$stage/mut3.log" >&2; die "mutant 3: no path message"; }
 echo "[tools-test] ok: mutant 3 (the build machine's path in a binary) fails"
+# 4. A release boink built without -Dversion.
+cp -r "$build" "$stage/bin4"
+rm -rf "$stage/bin4/x86_64-linux"
+env ZIG_GLOBAL_CACHE_DIR="$root/.tmp/release-tools/zig-global-cache" timeout 300 tools/zig/zig build --build-file "$root/zig/boink/build.zig" \
+  -Dtarget=x86_64-linux -Dcpu=baseline -Dstrip --prefix "$stage/bin4/x86_64-linux" --cache-dir "$stage/cache4" > "$stage/build4.log" 2>&1 \
+  || { tail "$stage/build4.log" >&2; die "mutant 4: the build without -Dversion failed"; }
+if run mut4 RELEASE_TOOLS_BIN="$stage/bin4"; then die "mutant 4: a boink built without -Dversion passed"; fi
+grep -q "printed 'boink dev', not 'boink $version'" "$stage/mut4.log" || { tail "$stage/mut4.log" >&2; die "mutant 4: no version message"; }
+echo "[tools-test] ok: mutant 4 (a boink built without -Dversion) fails"
 if [ -n "${TOOLS_TEST_LOGS:-}" ]; then cp "$stage"/*.log "$TOOLS_TEST_LOGS/"; fi
 echo "[tools-test] passed"

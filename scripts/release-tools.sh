@@ -41,7 +41,9 @@
 #       bytes; the archive's file list; the binary's format (file(1)); no build-machine path in
 #       the binary (the repository root and $HOME); the aarch64-macos binary has
 #       LC_CODE_SIGNATURE after tar and extraction; the x86_64-linux boink runs `boink check`
-#       of a copy of examples/todomvc_tpl with a fresh HOME and Roc cache.
+#       of a copy of examples/todomvc_tpl with a fresh HOME and Roc cache, and its
+#       `boink --version` prints `boink VERSION` (the manifest's version; a build without
+#       -Dversion prints `boink dev`).
 #
 # As a function: source scripts/release-lib.sh and this file, then
 # `release_tools VERSION OUT [BASE]` and `tools_check OUT`. They use the caller's `roc` and `die`.
@@ -204,6 +206,10 @@ PY
     fi
     echo "[release-tools] $f: $(stat -c %s "$out/$f") B, bin/$exe $(stat -c %s "$w/$t/bin/$exe") B, $kind" >&2
   done < "$w/rows"
+  # The version: tools_build_one passes -Dversion from scripts/zon-version.sh.
+  want=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$out/manifest.json") || return 1
+  got=$(timeout 30 "$w/x86_64-linux/bin/boink" --version 2>&1) || true
+  [ "$got" = "boink $want" ] || bad "x86_64-linux: boink --version printed '$got', not 'boink $want'"
   # The x86_64 Linux boink checks a copy of examples/todomvc_tpl (its paths made right for the
   # copy's place) with a fresh HOME and Roc cache.
   local app=$w/todomvc_tpl up log
