@@ -88,8 +88,8 @@
 #   scripts/package-blitz.sh strip-archive LIB|DIR...
 #       normalize staged link inputs in place (scripts/release-normalize.py): each archive packed
 #       again with its members' basenames and deterministic headers, and the debug info of each
-#       member, object and shared object stripped by its format (x86_64 ELF with binutils' strip,
-#       AArch64 ELF, COFF and Mach-O with rustup's llvm-strip); a Windows import library is kept.
+#       member, object and shared object stripped by its format (rustup's llvm-strip for every
+#       format: ELF, COFF and Mach-O); a Windows import library is kept.
 #       A DIR: every archive, object and shared object under it.
 #   scripts/package-blitz.sh sizes
 #       the size of libhost.a (release and dist profiles) and of the counter linked with
@@ -193,8 +193,8 @@ boink_dist() {
 
 # Normalize staged link inputs in place (scripts/release-normalize.py): an archive is packed again
 # with its members' basenames and deterministic headers, and each member, loose object and shared
-# object loses its debug info by its format (binutils' strip for x86_64 ELF, rustup's llvm-strip for
-# AArch64 ELF, COFF and Mach-O; a Windows import library is kept byte for byte). A directory: every
+# object loses its debug info with rustup's llvm-strip (ELF, COFF and
+# Mach-O; a Windows import library is kept byte for byte). A directory: every
 # archive, object and shared object under it.
 strip_archive() { # lib.a|DIR...
 	python3 -I "$ROOT/scripts/release-normalize.py" "$@"

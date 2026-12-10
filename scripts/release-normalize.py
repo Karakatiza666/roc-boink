@@ -9,13 +9,13 @@ directory (every *.a, *.lib, *.o, *.obj and *.so* under it). The files are chang
   (mtime 0, uid and gid 0, mode 644) and llvm-ar's symbol index. Each member is normalized as an
   object first. An archive of short import members only (a Windows import library) is kept byte
   for byte: it has no path, and llvm-ar would rewrite it.
-- An object (a member, or a loose .o/.obj) loses its debug info, by its format: x86_64 ELF with
-  binutils' strip; AArch64 ELF, COFF and Mach-O with rustup's llvm-strip. A short import member,
+- An object (a member, or a loose .o/.obj) loses its debug info with rustup's llvm-strip, in every
+  format (ELF, COFF, Mach-O); a COFF object also loses .llvm_addrsig. A short import member,
   and an object that stripping does not make smaller (it has no debug info), is kept as it is.
 - A shared object (the glibc stubs: libc.so.6, ...) loses its debug info (`--strip-debug` keeps
   .dynsym, so it still links).
 
-Needs binutils (strip) and rustup's llvm-tools (llvm-ar, llvm-strip: `rustup component add
+Needs rustup's llvm-tools (llvm-ar, llvm-strip, llvm-objcopy: `rustup component add
 llvm-tools`). A member of a format none of them reads fails the run.
 """
 import os
@@ -95,13 +95,19 @@ def ar_members(data):
 def strip_object(path, k):
     """Strip the debug info of the object PATH of kind K in place. A result that is not smaller is
     dropped: the object had no debug info, and llvm-strip can grow an object it rewrites (a Zig
-    COFF object without debug info: 4.2 MB to 5.3 MB)."""
+    COFF object without debug info: 4.2 MB to 5.3 MB). One tool for every format: rustup's
+    llvm-strip (binutils' strip is not on macOS, whose strip reads no ELF).
+
+    COFF: .llvm_addrsig goes too. It lists symbols by index, and llvm-strip does not renumber it
+    when it drops the symbols of the debug sections: lld-link then fails with "invalid symbol index
+    in addrsig section" (MinGW's unwind.lib, libmingw32.lib). Without it lld keeps every section
+    address-significant, which only makes identical code folding more careful."""
     if k == "import":
         return
-    if k == "elf-x86_64":
-        cmd = ["strip", "--strip-debug"]
-    elif k in ("elf-aarch64", "elf-other", "coff", "macho"):
+    if k in ("elf-x86_64", "elf-aarch64", "elf-other", "macho"):
         cmd = [tool("llvm-strip"), "--strip-debug"]
+    elif k == "coff":
+        cmd = [tool("llvm-strip"), "--strip-debug", "--remove-section=.llvm_addrsig"]
     else:
         raise SystemExit("release-normalize: %s is not an object any strip here reads (%s)" % (path, k))
     out = path + ".stripped"
@@ -178,10 +184,12 @@ def renumber_anon(path):
     local symbols that no relocation uses go (--discard-all), and every other __anon_<N> is renamed
     __anon_<I>, I its index in order of appearance (the sections, then the symbol table)."""
     run = lambda *a: subprocess.run(list(a), check=True, stdout=subprocess.PIPE, text=True).stdout
-    run(tool("llvm-objcopy"), "--discard-all", path)
+    coff = kind(open(path, "rb").read(64)) == "coff"
+    # COFF: no .llvm_addrsig, whose symbol indices --discard-all would leave stale (strip_object).
+    run(tool("llvm-objcopy"), "--discard-all", *(["--remove-section=.llvm_addrsig"] if coff else []), path)
     ids = {}
     new = lambda n: ANON.sub(lambda m: "__anon_%d" % ids.setdefault(m.group(1), len(ids)), n)
-    if kind(open(path, "rb").read(64)) == "coff":
+    if coff:
         coff_rename(path, new)
         return
     args = []
