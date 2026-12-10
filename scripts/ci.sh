@@ -833,7 +833,7 @@ capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
 capped macos-upstream scripts/macos-upstream-check.sh
 capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test'
 capped macos-engine "${Z[@]}" macos-engine-test
-capped_jobs macos-linux "${Z[*]} macos-linux-test" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "env ROC=$ROC scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test"
+capped_jobs macos-linux "${Z[*]} macos-linux-test" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test"
 # run.sh finds the CLI (also in the main checkout's .tmp/tools from a worktree); exit 77 is a skip.
 if wanted grammar; then
 	t0=$(now)

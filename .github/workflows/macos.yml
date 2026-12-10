@@ -712,6 +712,14 @@ jobs:
         run: |
           set -o pipefail
           tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: rustup's llvm-tools (llvm-ar, llvm-strip for scripts/release-normalize.py)
+        shell: bash
+        run: |
+          set -euo pipefail
+          { command -v rustup || { echo "::error::no rustup on the runner: release-normalize.py needs rustup's llvm-tools"; exit 1; }
+            rustup component add llvm-tools
+            rustc --version
+            ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/; } 2>&1 | tee llvm-tools.log
       - name: bundle (stubs, overlay check, layout check, roc bundle)
         shell: bash
         run: |
@@ -799,6 +807,14 @@ jobs:
           mkdir -p "$A" "$B"
           for d in "$A" "$B"; do rsync -a --exclude .zig-global-cache --exclude .zig-cache --exclude zig-out ./ "$d/"; done
           printf 'A=%s\nB=%s\n' "$A" "$B" >> "$GITHUB_ENV"
+      - name: rustup's llvm-tools (llvm-ar, llvm-strip for scripts/release-normalize.py)
+        shell: bash
+        run: |
+          set -euo pipefail
+          { command -v rustup || { echo "::error::no rustup on the runner: release-normalize.py needs rustup's llvm-tools"; exit 1; }
+            rustup component add llvm-tools
+            rustc --version
+            ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/; } 2>&1 | tee llvm-tools.log
       - name: build A (release host, bundle; cold Zig cache)
         shell: bash
         run: |

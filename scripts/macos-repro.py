@@ -6,18 +6,21 @@
 
 ROOT_A and ROOT_B are two checkouts at different paths, each after `scripts/macos.sh host` and
 `scripts/release-macos.sh bundle VERSION` (each with its own cold Zig cache). Then:
-  1. libhost.a (platforms/macos/targets/arm64mac/): the sha256 of each archive member (parsed here,
-     BSD `#1/N` names and repeated names kept apart), and for each member that differs, whether
-     its printable strings differ only in `__anon_N` numbers, /Users/runner/... or /var/folders/...
-     paths (masked), or in more;
-  2. the bundles of dist/macos-VERSION (roc-boink-*.tar.zst): names and sha256, and in the
-     platform bundle the sha256 of each file;
-  3. a path scan (of each root) of libhost.a's members and of each unpacked bundle file for PATTERNS.
-Exit 1 on any difference or path hit, with the evidence printed; 0 when the two builds are equal
-and clean. No normalizer runs here (RB1 phase 1). The scan is path_scan(): it switches to
-scripts/release-path-scan.py (RB1, 4f) when that script exists.
+  1. libhost.a as built (platforms/macos/targets/arm64mac/, what links; never shipped, so a report
+     only): the sha256 of each archive member (parsed here, BSD `#1/N` names and repeated names
+     kept apart), and for each member that differs, whether its printable strings differ only in
+     `__anon_N` numbers, /Users/runner/... or /var/folders/... paths (masked), or in more;
+  2. the bundles of dist/macos-VERSION (roc-boink-*.tar.zst): names and sha256, and in a bundle
+     that differs the sha256 of each file; an archive in it (the staged libhost.a, normalized by
+     scripts/release-normalize.py in release-macos.sh) gets the member compare of 1 with evidence:
+     the first 20 differing byte offsets of each member, and on Darwin `otool -l` of both, diffed;
+  3. a path scan of each root's bundles: scripts/release-path-scan.py DIST ROOT (when it exists),
+     and here PATTERNS in each bundle file and archive member (/var/folders, DerivedData and the
+     Xcode paths, which release-path-scan.py does not name).
+Exit 1 on any difference of the bundles or a path hit, with the evidence printed; 0 when the
+bundles are equal and clean.
 
---self-test (Linux): fixtures of two roots; equal ones pass, and the mutants (a changed member,
+--self-test (Linux): fixtures of two roots; equal ones pass, and the mutants (a changed member, with its offsets,
 a member that differs only in __anon_N, a planted path in libhost.a, a planted path in the
 bundle, a different bundle) fail with their message. Needs the zstd CLI.
 """
@@ -102,7 +105,30 @@ def sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def compare_lib(la, lb):
+def evidence(name, a, b):
+    """The first 20 differing byte offsets; on Darwin `otool -l` of both, diffed (LC_UUID or a section?)."""
+    offs = [i for i in range(min(len(a), len(b))) if a[i] != b[i]][:20]
+    print("    first differing offsets of %s: %s" % (name, " ".join("0x%x" % o for o in offs) or "none (only the length)"))
+    if sys.platform != "darwin":
+        return
+    import difflib
+    w = tempfile.mkdtemp(prefix="macrepro-otool-", dir=os.environ.get("TMPDIR") or None)
+    try:
+        outs = []
+        for side, body in (("a", a), ("b", b)):
+            f = os.path.join(w, side + ".o")
+            open(f, "wb").write(body)
+            r = subprocess.run(["otool", "-l", f], capture_output=True, text=True)
+            outs.append((r.stdout + r.stderr).replace(f, "X.o").splitlines())
+        d = list(difflib.unified_diff(outs[0], outs[1], "A/" + name, "B/" + name, lineterm="", n=6))
+        print("    otool -l diff of %s:%s" % (name, "" if d else " none (the load commands are equal)"))
+        for line in d[:200]:
+            print("      " + line)
+    finally:
+        shutil.rmtree(w, ignore_errors=True)
+
+
+def compare_lib(la, lb, show=False):
     bad = 0
     ma, mb = keyed(la), keyed(lb)
     print("libhost.a: A %d B, %d members; B %d B, %d members" % (os.path.getsize(la), len(ma), os.path.getsize(lb), len(mb)))
@@ -113,6 +139,8 @@ def compare_lib(la, lb):
         elif ma[n] != mb[n]:
             bad += 1
             print("  member %s DIFFERS: %s  %s/%s" % (n, why_differs(ma[n], mb[n]), sha(ma[n])[:12], sha(mb[n])[:12]))
+            if show:
+                evidence(n, ma[n], mb[n])
     print("libhost.a: %d of %d members differ" % (bad, len(set(ma) | set(mb))))
     return bad
 
@@ -158,6 +186,9 @@ def compare_bundles(ba, bb, work):
         for f in sorted(set(fa) | set(fb)):
             if fa.get(f) != fb.get(f):
                 print("  file %s: %s" % (f, "only in one" if f not in fa or f not in fb else "%d vs %d B, %s" % (len(fa[f]), len(fb[f]), why_differs(fa[f], fb[f]))))
+                if f in fa and f in fb and fa[f].startswith(b"!<arch>\n") and fb[f].startswith(b"!<arch>\n"):
+                    print("  %s, as shipped:" % f)
+                    compare_lib(os.path.join(ua, f), os.path.join(ub, f), show=True)
     return bad
 
 
@@ -172,22 +203,28 @@ def scan_bytes(label, b):
     return hits
 
 
-def path_scan(lib, bundle_paths, work):
-    """The hits of PATTERNS in libhost.a's members and the bundles' files. RB1: 4f's scanner when it has landed."""
-    ext = os.path.join(ROOT, "scripts", "release-path-scan.py")
-    if os.path.exists(ext):
-        d = os.path.dirname(next(iter(bundle_paths.values()))) if bundle_paths else os.path.dirname(lib)
-        print("path scan: scripts/release-path-scan.py %s" % d)
-        return subprocess.run([sys.executable, "-I", ext, d]).returncode != 0
+def path_scan(root, bundle_paths, work):
+    """The path hits in the bundles of one root: scripts/release-path-scan.py DIST ROOT, then PATTERNS here."""
     hits = 0
+    ext = os.path.join(ROOT, "scripts", "release-path-scan.py")
+    if os.path.exists(ext) and bundle_paths:
+        d = os.path.dirname(next(iter(bundle_paths.values())))
+        print("path scan: scripts/release-path-scan.py %s %s" % (d, root))
+        sys.stdout.flush()
+        if subprocess.run([sys.executable, "-I", ext, d, root]).returncode != 0:
+            hits += 1
     os.makedirs(work, exist_ok=True)
-    for n, b in sorted(keyed(lib).items()):
-        hits += scan_bytes("libhost.a(%s)" % n, b)
     for k, p in sorted(bundle_paths.items()):
         u = os.path.join(work, "scan-" + k)
         unpack(p, u)
         for f, b in sorted(files(u).items()):
-            hits += scan_bytes("%s/%s" % (os.path.basename(p), f), b)
+            label = "%s/%s" % (os.path.basename(p), f)
+            if b.startswith(b"!<arch>\n"):
+                fp = os.path.join(u, f)
+                for n, mb in sorted(keyed(fp).items()):
+                    hits += scan_bytes("%s(%s)" % (label, n), mb)
+            else:
+                hits += scan_bytes(label, b)
     print("path scan: %d hits" % hits)
     return hits
 
@@ -195,8 +232,9 @@ def path_scan(lib, bundle_paths, work):
 def compare(ra, rb, version):
     work = tempfile.mkdtemp(prefix="macrepro-", dir=os.environ.get("TMPDIR") or None)
     try:
-        print("== 1. libhost.a members")
-        bad = compare_lib(os.path.join(ra, LIB), os.path.join(rb, LIB))
+        print("== 1. libhost.a as built (what links, not shipped: a report, not counted)")
+        compare_lib(os.path.join(ra, LIB), os.path.join(rb, LIB))
+        bad = 0
         print("== 2. bundles")
         ba, bb = bundles(ra, version), bundles(rb, version)
         if not ba or not bb:
@@ -206,7 +244,7 @@ def compare(ra, rb, version):
         hits = 0
         for side, r, bs in (("A", ra, ba), ("B", rb, bb)):
             print("== 3. path scan (%s)" % side)
-            hits += path_scan(os.path.join(r, LIB), bs, os.path.join(work, side))
+            hits += path_scan(r, bs, os.path.join(work, side))
         print("macos-repro: %d differences, %d path hits: %s" % (bad, hits, "FAIL" if bad or hits else "ok (reproducible and clean)"))
         return 1 if bad or hits else 0
     finally:
@@ -250,10 +288,10 @@ def self_test():
             ("host.o", b"\xcf\xfa\xed\xfe second host.o")]
     cases = [
         ("equal", base, b"", 0, "ok (reproducible and clean)"),
-        ("changed member", [base[0], ("host.o", b"\xcf\xfa\xed\xfe swift HOST"), base[2]], b"", 1, "member host.o DIFFERS"),
+        ("changed member", [base[0], ("host.o", b"\xcf\xfa\xed\xfe swift HOST"), base[2]], b"", 1, "first differing offsets of host.o: 0xb 0xc 0xd 0xe"),
         ("repeated name", base[:2] + [("host.o", b"\xcf\xfa\xed\xfe second host.X")], b"", 1, "member host.o#2 DIFFERS"),
         ("anon only", [("boink_engine_zcu.o", b"\xcf\xfa\xed\xfe code __anon_987 data")] + base[1:], b"", 1, "strings differ only in __anon_N"),
-        ("path in lib", base[:1] + [("host.o", b"\xcf\xfa\xed\xfe /Users/runner/work/x/host.swift")] + base[2:], b"", 1, "path hit: libhost.a(host.o): /Users/runner"),
+        ("path in lib", base[:1] + [("host.o", b"\xcf\xfa\xed\xfe /Users/runner/work/x/host.swift")] + base[2:], b"", 1, "roc-boink-macos-H.tar.zst/targets/arm64mac/libhost.a(host.o): /Users/runner"),
         ("path in bundle", base, b"-- /var/folders/ab/T/x\n", 1, "path hit: roc-boink-macos-H.tar.zst/main.roc: /var/folders"),
         ("xcode path", base, b"/Applications/Xcode_16.4.app\n", 1, "file main.roc"),
     ]

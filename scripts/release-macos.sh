@@ -242,6 +242,8 @@ stage_platform() {
 		},
 ' ''
 	cp "$lib" "$top/targets/arm64mac/libhost.a"
+	# RB1: the staged copy only (never what links): deterministic ar headers, no debug info (paths).
+	python3 -I scripts/release-normalize.py "$top/targets" || die "the staged libhost.a was not normalized"
 	platform_licenses "$top"
 	stage_template macos "$top"
 }
@@ -431,8 +433,14 @@ self_test() {
 		echo 'esac'
 	} > "$w/bin/nm"
 	chmod +x "$w/bin/nm"
-	printf 'not a host: the self-test of scripts/release-macos.sh\n' > "$w/libhost.a"
+	# A real archive of one aarch64 Mach-O object with debug info (it must shrink), so that release-normalize.py (in stage_platform) reads it.
+	printf 'export fn boink_self_test() u32 { return 7; }\n' > "$w/fake.zig"
+	"${ZIG:-$ROOT/tools/zig/zig}" build-obj -target aarch64-macos.15.0 -O Debug --cache-dir "$w/zc" --global-cache-dir "$w/zg" -femit-bin="$w/fake.o" "$w/fake.zig" || die "self-test: zig did not build the fake object"
+	"${ZIG:-$ROOT/tools/zig/zig}" ar rc "$w/libhost.a" "$w/fake.o" || die "self-test: zig ar failed"
+	m=$(sha256sum "$w/libhost.a")
 	run_case stage pass
+	[ "$(sha256sum "$w/libhost.a")" = "$m" ] || { echo "release-macos: self-test FAIL: the normalizer changed LIB, not only the staged copy"; rc=1; }
+	cmp -s "$w/libhost.a" "$REL/$NAME/targets/arm64mac/libhost.a" && { echo "release-macos: self-test FAIL: the staged libhost.a was not normalized"; rc=1; }
 	[ -d "$REL/$NAME" ] && [ -f "$w/out-stage/manifest-macos.json" ] || { echo "release-macos: self-test FAIL: no stage or manifest"; exit 1; }
 	cp -R "$REL/$NAME" "$w/stage"
 	python3 -I -c 'import json, sys; m = json.load(open(sys.argv[1])); print("manifest-macos.json:", [(f["name"], f["kind"], f["bytes"]) for f in m["files"]])' "$w/out-stage/manifest-macos.json"
