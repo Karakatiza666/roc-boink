@@ -1,0 +1,9 @@
+# The Blitz URL bundle on a target runner (scripts/blitz-target-smoke.sh, the
+# blitz-targets workflow): examples/blitz/counter.roc, built against the bundle's URL, runs
+# headless under --boink-check. Exit 0 with no FAIL line is a pass.
+expect text #count "0"
+click #increment
+expect text #count "1"
+click #increment
+click #decrement
+expect text #count "1"

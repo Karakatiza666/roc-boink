@@ -1,0 +1,220 @@
+# The one Blitz URL bundle, roc-boink-blitz, on the targets it ships besides x64glibc (FL1b R1,
+# .tmp/design/fl1b-tree-shaking.md 5 and 8): it is fetched as a platform, examples/blitz/counter.roc
+# and examples/blitz/todomvc_tpl are built against its URL and run headless, and each executable
+# gets the dev-free test of F3. Runs only by hand (workflow_dispatch), on free runners only:
+#   arm64glibc  ubuntu-24.04-arm
+#   x64mingw    windows-latest (Git Bash)
+# Two ways to get the bundle:
+#   - bundle_url: a published release asset. urls.txt of the same release (the same directory
+#     of URLs) gives the core and html URLs. Roc downloads everything from GitHub.
+#   - no bundle_url (a pre-release run): the release job builds the release on Linux x64 and
+#     uploads its directory; each target job serves it on 127.0.0.1 (release-lib.sh serve_dir)
+#     and fetches the bundles from there by their file names (Roc keeps them by content hash).
+# The steps of a target job are scripts/blitz-target-smoke.sh, which the local dry run runs too.
+name: blitz-targets
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_url:
+        description: 'Release asset URL of roc-boink-blitz (.../HASH.tar.zst). Empty: build the release in this run.'
+        required: false
+        default: ''
+      version:
+        description: 'The release version a pre-release run builds (ignored with bundle_url)'
+        required: false
+        default: '0.0.2'
+permissions:
+  contents: read
+concurrency:
+  group: blitz-targets-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
+jobs:
+  # boink (the template compiler) for both targets, cross-built with the pinned Zig as
+  # package-blitz.sh boink_dist builds the SDK's: todomvc_tpl needs it on the target.
+  boink:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: Build boink for aarch64-linux and x86_64-windows
+        run: |
+          set -euo pipefail
+          for t in aarch64-linux x86_64-windows; do
+            tools/zig/zig build --build-file "$PWD/zig/boink/build.zig" -Dtarget=$t -Dcpu=baseline -Dstrip \
+              --prefix "out/boink-$t" --cache-dir ".tmp/boink-cache-$t" 2>&1 | tee -a boink-build.log
+          done
+          ls -l out/boink-*/bin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: boink
+          path: out/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-boink
+          path: '*.log'
+          retention-days: 7
+
+  # A pre-release run: the release on Linux x64 (the web release, then the platform bundles),
+  # uploaded as the artifact `release` (urls.txt and the .tar.zst files). Skipped with bundle_url.
+  release:
+    if: ${{ inputs.bundle_url == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: Rust targets of the cross hosts
+        run: rustup target add aarch64-unknown-linux-gnu x86_64-pc-windows-gnullvm
+      - name: The web release (core, html)
+        run: set -o pipefail; scripts/release.sh "$VERSION" 2>&1 | tee release.log
+      # PLACEHOLDER(4a, R1): the exact call of scripts/release-platforms.sh (not on master
+      # yet) and the directory it writes. It must leave in RELEASE_DIR a urls.txt with the
+      # roc-boink-blitz, roc-boink-core and roc-boink-html lines and those .tar.zst files.
+      - name: The platform bundles (PLACEHOLDER)
+        id: platforms
+        run: |
+          set -euo pipefail
+          scripts/release-platforms.sh "$VERSION" 2>&1 | tee release-platforms.log
+          dir="dist/$VERSION"   # PLACEHOLDER(4a): the output directory of release-platforms.sh
+          grep -q '^roc-boink-blitz ' "$dir/urls.txt"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            ${{ steps.platforms.outputs.dir }}/urls.txt
+            ${{ steps.platforms.outputs.dir }}/*.tar.zst
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-release
+          path: '*.log'
+          retention-days: 7
+
+  arm64glibc:
+    needs: [boink, release]
+    if: ${{ !cancelled() && needs.boink.result == 'success' && (inputs.bundle_url != '' || needs.release.result == 'success') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - uses: actions/download-artifact@v8
+        with:
+          name: boink
+          path: out/
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.bundle_url == '' }}
+        with:
+          name: release
+          path: release/
+      - name: urls.txt
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BUNDLE_URL" ]; then
+            curl -sSfL -o urls.txt "${BUNDLE_URL%/*}/urls.txt"
+            grep -qxF "roc-boink-blitz $BUNDLE_URL" urls.txt || echo "roc-boink-blitz $BUNDLE_URL" >> urls.txt
+          else
+            cp release/urls.txt urls.txt
+          fi
+          cat urls.txt
+      - name: Fetch as a platform, build, run headless, dev-free (nm)
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -euo pipefail
+          chmod +x out/boink-aarch64-linux/bin/boink
+          serve=; [ -n "$BUNDLE_URL" ] || serve=release
+          BOINK=$PWD/out/boink-aarch64-linux/bin/boink NM=nm \
+            scripts/blitz-target-smoke.sh urls.txt .tmp/smoke $serve 2>&1 | tee smoke.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-arm64glibc
+          path: |
+            *.log
+            .tmp/smoke/log/
+          retention-days: 7
+
+  x64mingw:
+    needs: [boink, release]
+    if: ${{ !cancelled() && needs.boink.result == 'success' && (inputs.bundle_url != '' || needs.release.result == 'success') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      # scripts/fetch-tools.sh has no Windows row: the same pinned nightly (.roc-version), its
+      # Windows asset. Zig is not needed here (boink comes from the boink job).
+      - name: Fetch Roc
+        run: |
+          set -euo pipefail
+          nightly=$(sed 's/^nightly-//' .roc-version)
+          curl -sSfL -o roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
+          mkdir -p roc-unzip tools/roc
+          unzip -q roc.zip -d roc-unzip
+          found=$(find roc-unzip -type f -name roc.exe | head -1)
+          cp "$found" tools/roc/roc.exe
+          tools/roc/roc.exe version
+      # release-lib.sh calls python3; the runner has python. llvm-nm comes with the runner's LLVM.
+      - name: python3 and llvm-nm on PATH
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/shim"
+          printf '#!/bin/sh\nexec python "$@"\n' > "$HOME/shim/python3"
+          chmod +x "$HOME/shim/python3"
+          echo "$HOME/shim" >> "$GITHUB_PATH"
+          echo "C:/Program Files/LLVM/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v8
+        with:
+          name: boink
+          path: out/
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.bundle_url == '' }}
+        with:
+          name: release
+          path: release/
+      - name: urls.txt
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BUNDLE_URL" ]; then
+            curl -sSfL -o urls.txt "${BUNDLE_URL%/*}/urls.txt"
+            grep -qxF "roc-boink-blitz $BUNDLE_URL" urls.txt || echo "roc-boink-blitz $BUNDLE_URL" >> urls.txt
+          else
+            cp release/urls.txt urls.txt
+          fi
+          cat urls.txt
+      - name: Fetch as a platform, build, run headless, dev-free (llvm-nm)
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -euo pipefail
+          llvm-nm --version | head -1
+          serve=; [ -n "$BUNDLE_URL" ] || serve=release
+          ROC=$PWD/tools/roc/roc.exe BOINK=$PWD/out/boink-x86_64-windows/bin/boink.exe NM=llvm-nm \
+            scripts/blitz-target-smoke.sh urls.txt .tmp/smoke $serve 2>&1 | tee smoke.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-x64mingw
+          path: |
+            *.log
+            .tmp/smoke/log/
+          retention-days: 7

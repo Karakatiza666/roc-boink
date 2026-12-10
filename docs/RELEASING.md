@@ -146,6 +146,17 @@ scripts/release-check-macos.sh dist/VERSION/manifest.json dist/macos-VERSION/man
 
 The check passes when both halves have the same version, the same clean commit, the same roc and the same `base_url`, `roc-boink-core` and `roc-boink-appkit` have the same file, hash, sha256 and size in both manifests, and `manifest-macos.json` has the platform `roc-boink-macos`. With the third argument it also checks the files of `manifest-macos.json` in `dist/VERSION`, and it adds the platform bundle and `manifest-macos.json` to `dist/VERSION/SHA256SUMS`.
 
+### Blitz on arm64 Linux and Windows
+
+The workflow `blitz-targets` (`.github/workflows/blitz-targets.yml`) tests the Blitz bundle `roc-boink-blitz` on `ubuntu-24.04-arm` (arm64glibc) and `windows-latest` (x64mingw). It runs only when it is started by hand:
+
+```
+gh workflow run blitz-targets -R Karakatiza666/roc-boink -f bundle_url=URL
+gh workflow run blitz-targets -R Karakatiza666/roc-boink -f version=VERSION
+```
+
+With `bundle_url` (the release URL of `roc-boink-blitz`), the jobs take `urls.txt` from the same release and Roc downloads the bundles. Without it, the job `release` builds the release on Linux x64 and uploads it, and each target job serves it on 127.0.0.1. Each target job fetches the bundle as a platform with a fresh home and Roc cache, builds `examples/blitz/counter.roc` and `examples/blitz/todomvc_tpl` against its URL, runs both headless (`--boink-check --boink-ui`), and checks that neither executable has dev mode (`scripts/blitz-target-smoke.sh`). On a failure the job uploads its logs as the artifact `log-arm64glibc` or `log-x64mingw`.
+
 ## 4. The tag
 
 ```

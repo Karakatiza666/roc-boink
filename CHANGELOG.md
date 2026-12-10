@@ -71,6 +71,7 @@
 - LN1: boink warns CLICKABLE LINK for an `<a>` with a click handler and no `href` and no `role` (BOINK_CONSOLIDATE LN1, done; docs/TEMPLATES_DESIGN.md 7): since AX3 such an `<a>` is a link named from its text, but it is not followed with Enter on every host and it is not listed among a document's links; use `<button>` for an action, or `<a href>` for navigation. A warning, in `boink` and in the language server. Golden: `warn_clickable_link`.
 - IM2b: on Blitz a late IME commit of the text a blur already committed (Windows IMM/TSF can send it after the focus moved) is dropped, so the next field does not get it a second time; a bare commit with no preedit still inserts (BOINK_CONSOLIDATE IM2b, done).
 - AR1: the web hosts' allocation counters (`stat_allocs`, `stat_alloc_bytes`, `stat_write`) count every reallocation of Roc with its new length, also one that grows a block in place, so the allocation limits no longer depend on the heap's layout (as on Blitz). `ALLOC_RECORD=1` also prints the measured lines of the template browser tests (scripts/boink-e2e.sh).
+- R1: the workflow `blitz-targets` (started by hand; docs/RELEASING.md) tests the Blitz bundle `roc-boink-blitz` on arm64 Linux (`ubuntu-24.04-arm`) and Windows (`windows-latest`): fetched as a platform, `examples/blitz/counter.roc` and `examples/blitz/todomvc_tpl` built against its URL and run headless, and the dev-free test on each executable (`scripts/blitz-target-smoke.sh`, `tests/blitz/sets/counter_smoke.txt`).
 
 ## 0.0.1 (2026-12-09)
 
