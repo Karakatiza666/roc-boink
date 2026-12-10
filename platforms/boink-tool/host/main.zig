@@ -67,3 +67,19 @@ fn crash(msg: []const u8) noreturn {
     std.debug.print("boink: the Roc app crashed: {s}\n", .{msg});
     std.process.exit(3);
 }
+
+// ---- the Windows entry (x64win) ----
+//
+// roc links an x64win app with lld-link `/subsystem:console` and no `/entry`, so lld-link
+// looks for `mainCRTStartup`. Zig's start code (std/start.zig) exports its entry as
+// `wWinMainCRTStartup`; this entry calls it.
+
+comptime {
+    if (@import("builtin").os.tag == .windows) @export(&mainCRTStartup, .{ .name = "mainCRTStartup" });
+}
+
+extern fn wWinMainCRTStartup() callconv(.withStackAlign(.c, 1)) noreturn;
+
+fn mainCRTStartup() callconv(.withStackAlign(.c, 1)) noreturn {
+    wWinMainCRTStartup();
+}

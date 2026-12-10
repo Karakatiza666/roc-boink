@@ -1849,6 +1849,8 @@ fn boinkTargets(debug: bool) []const u8 {
 const boink_tool_targets = [_]struct { name: []const u8, query: std.Target.Query, pie: bool }{
     .{ .name = "x64musl", .query = .{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .musl }, .pie = true },
     .{ .name = "arm64musl", .query = .{ .cpu_arch = .aarch64, .os_tag = .linux, .abi = .musl }, .pie = true },
+    // roc's x64win is the MSVC ABI (lld-link /nodefaultlib); boink links no C library.
+    .{ .name = "x64win", .query = .{ .cpu_arch = .x86_64, .os_tag = .windows, .abi = .msvc }, .pie = false },
 };
 
 fn addSchemas(b: *std.Build, m: *std.Build.Module) void {

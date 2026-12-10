@@ -40,6 +40,8 @@ release_boink_tool() {
     [ -f "platforms/boink-tool/targets/$t/libhost.a" ] || die "platforms/boink-tool/targets/$t/libhost.a is missing: run tools/zig/zig build boink-tool-host-$t"
     mkdir -p "$stage/roc-boink-tool/targets/$t"
     cp "platforms/boink-tool/targets/$t/libhost.a" "$stage/roc-boink-tool/targets/$t/"
+    # x64win: the import libraries that roc's lld-link /nodefaultlib needs, from the pinned Zig.
+    [ "$t" != x64win ] || scripts/boink-tool-win-libs.sh "$stage/roc-boink-tool/targets/$t" >&2
   done
   # The host is boink with no C library: the notices of the boink archives (release-tools.sh).
   notices "$stage/roc-boink-tool" --only "Zig standard library and compiler_rt" "musl" "LLVM compiler-rt"

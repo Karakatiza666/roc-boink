@@ -21,6 +21,12 @@ platform ""
 			inputs: ["libhost.a", app],
 			output: Exe,
 		},
+		# x64win links with lld-link /nodefaultlib: the import libraries of the two DLLs that
+		# boink calls come after the app (scripts/boink-tool-win-libs.sh).
+		x64win: {
+			inputs: ["libhost.a", app, "kernel32.lib", "ntdll.lib"],
+			output: Exe,
+		},
 	}
 
 # The boink tool platform (TL1): `tln tool install Karakatiza666/roc-boink/boink` builds the
