@@ -14,17 +14,20 @@ Native Linux apps in Roc with the Shpadoinkle model. The GPU draws the UI with [
 - Effects are **tasks**: direct-style Roc functions `Io(s) => Try({}, [Canceled, ..e])`. A task waits in place (HTTP, timers, stdin, WebSockets) and changes the model with `io.write!`. Every task has an owner (a view node, a handler, a scope). When the owner goes, the task is canceled and its later writes are dropped.
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import dvui.Dvui
 
 Model : { count : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }

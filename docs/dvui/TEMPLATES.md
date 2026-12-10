@@ -6,7 +6,7 @@ A DVUI app can write its view as a `.boink` template in place of `Dvui.roc` call
 
 | File | Content |
 |---|---|
-| `app.roc` | the platform line `pf: platform ".../platforms/dvui/main.roc"`, the package aliases `core` and `dvui`, and `view = Counter.view` |
+| `app.roc` | the header `app [Model, main]` with the platform line `pf: platform ".../platforms/dvui/main.roc"` and the package aliases `core` and `dvui`; `view = Counter.view` and `main = App.{ init!, view }` |
 | `Counter.boink` | `<script lang="roc">` (the `Model` type and helpers), `<script module lang="roc">` (`init!`), then the markup |
 | `counter.txt` | a test script (the format of [TESTING.md](TESTING.md)) |
 

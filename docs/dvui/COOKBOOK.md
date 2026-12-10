@@ -38,12 +38,13 @@ The first three rows are the same on the web: `Html.task`, `effect`, `load`, the
 Five sources load at once. Each panel shows as soon as its source answers, and a total shows when all have answered. "Reload" cancels the running round, requests and all.
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -54,6 +55,8 @@ import pf.Task
 Panel : { url : Str, text : Str }
 
 Model : { panels : List(Panel), total : Str, round : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| {
@@ -119,12 +122,13 @@ view =
 There are two ways: declarative (a `load` keyed by the query) and imperative (a handler that restarts a task under a key, and a Stop button).
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.Lens
@@ -136,6 +140,8 @@ import pf.Args
 SearchErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
 Model : { api : Str, query : Str, hits : Remote(List(Str), SearchErr), other : Str, other_hits : List(Str) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { api: Args.first_or(args, "https://search.example.com"), query: "", hits: Idle, other: "", other_hits: [] }
@@ -206,12 +212,13 @@ view =
 The status of a row is the program. A row runs while its status is `Running`. A 5-line `slots!` task promotes the oldest `Queued` row while fewer than 3 run. Cancel, retry and remove are plain writes, and the tasks follow them.
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.Lens
@@ -223,6 +230,8 @@ Status : [Queued, Running, Done, Failed(Str), Canceled]
 Job : { url : Str, status : Status }
 
 Model : { jobs : List(Job), next : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { jobs: [], next: 0 }
@@ -310,12 +319,13 @@ view =
 A field is checked while its state is `Checking`, by a task keyed by the field's value. Typing writes `Unchecked`, which ends a stale check. Blur and submit only write `Checking`. Submit then waits until no field is checking.
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.Lens
@@ -327,6 +337,8 @@ Check : [Unchecked, Checking, Valid, Invalid(Str)]
 Field : { name : Str, value : Str, check : Check }
 
 Model : { api : Str, fields : List(Field), submit : [Idle, Waiting, Posting, Sent, Error(Str)] }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
@@ -438,12 +450,13 @@ view =
 The socket is a task node for the life of the screen. Each connection is one `Task.scope!`: the connection, its helper tasks and its defers end with it. A `sync!` child follows the model with `when!` and sends what changed, so "connect" and "the user joined a room" are one code path. The model holds no connection handle.
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -453,6 +466,8 @@ import pf.Task
 import pf.WebSocket
 
 Model : { url : Str, status : Str, messages : List(Str), wanted : List(Str), draft : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { url: Args.first_or(args, "wss://chat.example.com/ws"), status: "connecting", messages: [], wanted: ["general"], draft: "" }
@@ -555,12 +570,13 @@ view =
 The program reads a URL per line from stdin, keeps at most 8 requests in flight, prints the results in input order and exits. The window is optional.
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -568,6 +584,8 @@ import dvui.Dvui
 import pf.Task
 
 Model : { read : U64, done : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { read: 0, done: 0 }
@@ -781,12 +799,13 @@ The app keeps the sheet in its model (`Dvui.stylesheet_of(|m| m.css)`, the compi
 **Deprecated** (CSS M1): the typed look props (`bg`, `fg`, `pad`, `radius`, `border`, `shadow`, `opacity`, `font_size`, `weight`, `hover`/`pressed`/`focused`/`disabled`, `styled`) and `Style`'s typed fields still work. They now pass through the CSS engine as inline declarations. They will be removed in a later release, so write new code with `class` and a stylesheet, or with `Dvui.style("...")`. Themes (`theme`, `theme_of`, `Theme`) are not deprecated.
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import dvui.Dvui
@@ -795,6 +814,8 @@ import dvui.Style
 import dvui.Theme
 
 Model : { dark : Bool, busy : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { dark: False, busy: False }
@@ -859,12 +880,13 @@ view =
 ## Components with lenses: `focus`, `each`, filtered lists
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Lens
@@ -893,6 +915,8 @@ Stepper :: [].{
 Chore : { id : Str, title : Str, done : Bool }
 
 Model : { left : Stepper.State, right : Stepper.State, tasks : List(Chore), only_open : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
@@ -964,12 +988,13 @@ view =
 State that many parts read (settings, the user) lives in the model's `shared` field. An item sees its own part (`local`) and the shared state (`shared`).
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.View
 import core.Ctx
@@ -982,6 +1007,8 @@ Settings : { unit : Str, rate : I64 }
 City : { name : Str, temp : I64, status : Str }
 
 Model : { cities : List(City), shared : Settings }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
@@ -1221,12 +1248,13 @@ run_plugin! = |io| plugin_main!(Io.restrict(io, net_only))
 There are two levels. Pure `expect`s with `TestHost` check which tasks the model runs, and the render law. `roc test` runs them. A test script run by `--boink-test` runs the real tasks with virtual time and scripted HTTP.
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.Lens
@@ -1239,6 +1267,8 @@ import pf.Args
 LoadErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
 Model : { api : Str, query : Str, hits : Remote(Str, LoadErr) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| init(Args.first_or(args, "https://search.example.com"))

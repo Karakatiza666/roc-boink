@@ -532,7 +532,7 @@ Not available: `<input>` of type `date`, `time`, `datetime-local` and `color` ha
 
 ## 6. Desktop on DVUI
 
-`platforms/dvui` with `packages/dvui`: a GPU UI drawn with [DVUI](https://github.com/david-vanderson/dvui) on SDL3 on Linux, with tasks, HTTP(S), stdio and WebSockets. The platform gets bug fixes only; the Blitz platform (recipe 5) supersedes it.
+`platforms/dvui` with `packages/dvui`: a GPU UI drawn with [DVUI](https://github.com/david-vanderson/dvui) on SDL3 on Linux, with tasks, HTTP(S), stdio and WebSockets. The platform gets bug fixes only; the Blitz platform (recipe 5) supersedes it. An app has the shape of every platform: `app [Model, main]` and `main = App.{ init!, view }` (`import core.App`); a template app's `view` is the module's (`view = Counter.view`), and the platform lowers it at run time.
 
 ```sh
 tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/todos.roc
@@ -542,7 +542,7 @@ Guide: [docs/dvui/README.md](dvui/README.md) (setup, the window host, headless t
 
 ## 7. macOS
 
-`packages/macos` (the `Mac` vocabulary of AppKit views and its template schema), `platforms/macos` (the Roc platform, the Zig engine adapter and the Swift AppKit host). Examples: `examples/macos/` (`counter`, `counter_tpl`, `todos_tpl`, `contacts_tpl`). Templates use the macOS schema from the app's platform line, so the same `boink` compiles them; `{#await}` is an error on macOS (`AWAIT TARGET`).
+`packages/macos` (the `Mac` vocabulary of AppKit views and its template schema), `platforms/macos` (the Roc platform, the Zig engine adapter and the Swift AppKit host). Examples: `examples/macos/` (`counter`, `counter_tpl`, `todos_tpl`, `contacts_tpl`). An app is one `App` value as on the other platforms, and gives its view as template ops: `main = App.{ init!, view, ops }`. Templates use the macOS schema from the app's platform line, so the same `boink` compiles them; `{#await}` is an error on macOS (`AWAIT TARGET`).
 
 On any machine you can check the templates and build the engine library for Apple silicon:
 

@@ -187,6 +187,8 @@ view =
 	)
 ```
 
+Every platform takes this shape, `main : App(Model)` (core's `App`): the web, Blitz, DVUI and macOS platforms, and the test-only spec platform. `App` has `init!` and `view`, and the optional fields `ops` (a template app's op list, which boink generates), `keep` (the model kept over a rebuild in dev mode) and `dev` (written by `boink dev` only). A platform reads an optional field with `main.?ops`, and the compiler drops the code of a field the app does not give. DVUI lowers `view` and reads none of the optional fields; macOS draws from `ops`. `scripts/migrate-app-main.py FILE...` rewrites an old header `app [Model, init!, view(, ops)(, keep)]` to this form. Per platform: [docs/BUILD_FLAVORS.md](docs/BUILD_FLAVORS.md).
+
 | Command | Result |
 |---|---|
 | `tools/zig/zig build web-apps` | Builds `examples/` into `build/<opt>/` |

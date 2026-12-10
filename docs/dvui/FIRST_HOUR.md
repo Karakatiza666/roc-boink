@@ -27,17 +27,20 @@ To only type-check, run `tools/roc/roc check examples/dvui/first.roc`. It takes 
 ## Step 1. A counter: `View`, holes, handlers, `show`
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import dvui.Dvui
 
 Model : { count : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }
@@ -60,6 +63,7 @@ view =
 	)
 ```
 
+- The app is one value, `main = App.{ init!, view }` (core's `App`, `import core.App`), as on the web and Blitz platforms. The header exposes `Model` and `main`.
 - `view` is a value of type `View(Model)`. It is built **once**. Nothing in it runs again except the holes and the handlers. So do not write `if m.count < 0 ... else ...` around widgets: there is no `m` when the view is built.
 - `Dvui.text_of(|m| m.count.to_str())` is a **hole**. After every change of the model the host calls the holes that can see the change. If a hole gives new text, the host redraws that one label.
 - `Dvui.on_click(|m| { count: m.count + 1 })` is a **handler**: the old model in, the new model out. There is no message type and no `update` function.
@@ -70,12 +74,13 @@ view =
 ## Step 2. A todo list: `Lens`, `each`, `switch`
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Lens
@@ -84,6 +89,8 @@ import dvui.Dvui
 Todo : { id : Str, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, next : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { todos: [], draft: "", next: 0 }
@@ -157,12 +164,13 @@ view =
 The counter of step 1 becomes a component, `counter : View(I64)`. It does not know where its number lives. `Dvui.focus(lens, view)` mounts it on one part of the model:
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Lens
@@ -171,6 +179,8 @@ import dvui.Dvui
 Todo : { id : Str, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, next : U64, goal : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { todos: [], draft: "", next: 0, goal: 3 }
@@ -262,12 +272,13 @@ tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/first.roc -- http://loca
 ```
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Lens
@@ -281,6 +292,8 @@ Todo : { id : Str, title : Str, done : Bool }
 HintErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
 Model : { api : Str, todos : List(Todo), draft : Str, next : U64, goal : I64, hints : Remote(List(Str), HintErr) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| {
@@ -401,12 +414,13 @@ view =
 ## Step 5. Tasks: `Io`
 
 ```roc
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Lens
@@ -420,6 +434,8 @@ Todo : { id : Str, title : Str, done : Bool }
 HintErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
 Model : { api : Str, todos : List(Todo), draft : Str, next : U64, goal : I64, hints : Remote(List(Str), HintErr), left : U64, saving : Bool, status : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| {
