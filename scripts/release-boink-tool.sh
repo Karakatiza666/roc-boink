@@ -81,7 +81,10 @@ release_boink_tool() {
 boink_tool_rows() {
   local dir=$1 version=$2 base=$3 commit nightly
   commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
-  if [ "$commit" != unknown ]; then commit+=$(release_guard) || die "the tree is dirty"; fi
+  if [ "$commit" != unknown ]; then
+    declare -F release_guard >/dev/null || die "release_guard is not defined (release-lib.sh not sourced): the dirty check did not run"
+    commit+=$(release_guard) || die "the tree is dirty"
+  fi
   nightly=$("$roc" version) || die "$roc version failed"
   [[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"
   nightly=${BASH_REMATCH[0]}
@@ -198,9 +201,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     roc=$(cd tools/roc && pwd)/roc
     export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
     mkdir -p "$TMPDIR"
+    . scripts/release-lib.sh
     die() { echo "release-boink-tool.sh: $*" >&2; exit 1; }
-  # Early: a dirty tree fails in seconds (checked again before the rows).
-  [ "$(git rev-parse HEAD 2>/dev/null || echo unknown)" = unknown ] || release_guard >/dev/null || die "the tree is dirty"
+    # Early: a dirty tree fails in seconds (checked again before the rows).
+    declare -F release_guard >/dev/null || die "release_guard is not defined (release-lib.sh not sourced): the dirty check did not run"
+    [ "$(git rev-parse HEAD 2>/dev/null || echo unknown)" = unknown ] || release_guard >/dev/null || die "the tree is dirty"
     boink_tool_check "$(cd "$2" && pwd)" "$3" "$root/.tmp/boink-tool-check"
     exit 0
   fi
@@ -215,6 +220,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   mkdir -p "$TMPDIR" .tmp/release
   . scripts/release-lib.sh
   die() { echo "release-boink-tool.sh: $*" >&2; exit 1; }
+  # Early: a dirty tree fails in seconds (checked again before the rows).
+  declare -F release_guard >/dev/null || die "release_guard is not defined (release-lib.sh not sourced): the dirty check did not run"
+  [ "$(git rev-parse HEAD 2>/dev/null || echo unknown)" = unknown ] || release_guard >/dev/null || die "the tree is dirty"
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version $version is not MAJOR.MINOR.PATCH"
   stage=$(mktemp -d "$root/.tmp/release/boink-tool-$version.XXXXXX")
   serve_pid=

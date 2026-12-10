@@ -122,7 +122,10 @@ tools_rows() {
   local dir=$1 version=$2 base=$3 commit nightly
   shift 3
   commit=$(git -C "$TOOLS_ROOT" rev-parse HEAD 2>/dev/null) || commit=unknown
-  if [ "$commit" != unknown ]; then commit+=$(release_guard "$TOOLS_ROOT") || die "the tree is dirty"; fi
+  if [ "$commit" != unknown ]; then
+    declare -F release_guard >/dev/null || die "release_guard is not defined (release-lib.sh not sourced): the dirty check did not run"
+    commit+=$(release_guard "$TOOLS_ROOT") || die "the tree is dirty"
+  fi
   nightly=$("$roc" version) || die "$roc version failed"
   [[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"
   nightly=${BASH_REMATCH[0]}
@@ -264,6 +267,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version $1 is not MAJOR.MINOR.PATCH"
     [ $# -ge 2 ] || die "VERSION OUT_DIR [BASE_URL]"
     # Early: a dirty tree fails in seconds (checked again before the rows).
+    declare -F release_guard >/dev/null || die "release_guard is not defined (release-lib.sh not sourced): the dirty check did not run"
     [ "$(git -C "$TOOLS_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)" = unknown ] || release_guard "$TOOLS_ROOT" >/dev/null || die "the tree is dirty"
     mkdir -p "$2"
     out=$(cd "$2" && pwd)

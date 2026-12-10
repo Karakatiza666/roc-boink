@@ -63,11 +63,11 @@ roc=${ROC:-tools/roc/roc}
 roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
 export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
 mkdir -p "$TMPDIR" .tmp/release
+die() { echo "release.sh: $*" >&2; exit 1; }
 . scripts/release-lib.sh
 # Early: a dirty tree fails in seconds (checked again before the manifest).
 [ "$(git rev-parse HEAD 2>/dev/null || echo unknown)" = unknown ] || release_guard >/dev/null || die "the tree is dirty"
 
-die() { echo "release.sh: $*" >&2; exit 1; }
 
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version $version is not MAJOR.MINOR.PATCH"
 for h in "" release/ dev/; do
