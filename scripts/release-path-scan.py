@@ -43,6 +43,13 @@ ACCESSKIT = ("accesskit-c 0.23.0", "N-V-__8AAEFGZhErLHq9UH3Pw21WPLBLfjYaqLIboPjb
              "2eb98f27a33f0a7f4d7593fdbde8b967bc82b64b037feecf2056e61064cb5f32")
 
 
+def tmp_base(root):
+    """ROOT/.tmp, made when missing (a fresh clone has none): the base of every temporary dir."""
+    d = os.path.join(root, ".tmp")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
 def check_accesskit(root, shipped):
     """None when SHIPPED (bytes) is the pinned upstream libaccesskit.a after the packaging
     transform (scripts/release-normalize.py, as package-dvui.sh applies it), else why not."""
@@ -53,7 +60,7 @@ def check_accesskit(root, shipped):
         return "no upstream copy %s (%s) to prove it is AccessKit's: build the DVUI host first" % (src, name)
     if hashlib.sha256(open(src, "rb").read()).hexdigest() != sha:
         return "the upstream copy %s does not have the pinned sha256 of %s" % (src, name)
-    work = tempfile.mkdtemp(prefix="accesskit.", dir=os.path.join(root, ".tmp"))
+    work = tempfile.mkdtemp(prefix="accesskit.", dir=tmp_base(root))
     try:
         t = os.path.join(work, "libaccesskit.a")
         shutil.copy(src, t)
@@ -175,9 +182,7 @@ def main():
     rel = os.path.abspath(sys.argv[1])
     root = os.path.abspath(sys.argv[2] if len(sys.argv) == 3 else os.path.join(os.path.dirname(__file__), ".."))
     scan = Scan(patterns(root, os.environ.get("HOME", "")), root)
-    tmp_base = os.path.join(root, ".tmp")
-    os.makedirs(tmp_base, exist_ok=True)
-    work = tempfile.mkdtemp(prefix="path-scan.", dir=tmp_base)
+    work = tempfile.mkdtemp(prefix="path-scan.", dir=tmp_base(root))
     assets = 0
     try:
         for name in sorted(os.listdir(rel)):
