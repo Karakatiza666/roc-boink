@@ -469,7 +469,7 @@ builds=${BUILDS:-3}
 [[ $builds =~ ^[1-9][0-9]*$ ]] || { echo "spec-web: BUILDS takes a number of builds, got '$builds'" >&2; exit 2; }
 # Each mutant's run (its runner, its browser) has a memory cap of its own (scripts/mutant-cap.sh),
 # so a mutant that loops and grows memory is ended by it, not by the cap of the ci job's slot,
-# and counts as killed. A mutant run peaks at 197 to 287 MiB (MUT1, 2026-12-10); the runaway
+# and counts as killed. A mutant run peaks at 197 to 299 MiB (MUT1, 2026-12-10); the runaway
 # one (the end of the input does not end a comment) reached 12.9 GiB in a heavy slot.
 mutant_mem=${MUTANT_MEM:-1.5G}
 prep=0
