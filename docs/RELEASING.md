@@ -13,7 +13,9 @@ The files of a release keep their names. The URLs in `manifest.json` are `base_u
 | The DVUI SDK (Linux x86_64) | `scripts/package-dvui.sh sdk` | `dist/dvui-VERSION/boink-dvui-sdk-VERSION.tar.gz` |
 | The macOS platform bundle (Apple silicon) | `scripts/release-macos.sh bundle` on the Mac | `dist/macos-VERSION/roc-boink-macos-HASH.tar.zst` and `manifest-macos.json` |
 
-`dist/VERSION/` holds the eight bundles (`roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`, `roc-boink-appkit`, `roc-boink-web`, `roc-boink-web-check`, `roc-boink-web-templates` and `roc-boink-web-templates-check`, each as `NAME-HASH.tar.zst`), `roc-boink-runtime.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, and `header.roc` and `header-templates.roc` (the app headers of the release).
+`dist/VERSION/` holds the five bundles (`roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`, `roc-boink-appkit` and `roc-boink-web`, each as `NAME-HASH.tar.zst`), `roc-boink-runtime.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, and `header.roc` (the app header of the release, for hand-written and template apps alike).
+
+`roc-boink-web` is the one web platform URL. Its root is the release platform (the release host, the release law), so `roc build app.roc` is the production build. `check/` holds the check platform (the check host, the render law) and `dev/` the dev platform (the dev host, `dev_specs`, and in `dev/www/` the files of the `boink dev` server), each a whole platform directory with its own `main.roc`, `Host.roc`, `Law.roc`, `Task.roc`, `WebSocket.roc` and `targets/wasm32/host.wasm`; the license files are at the root only. `boink check`, `boink build --check` and `boink dev` build an app that names the URL on `check/` or `dev/` with `roc --replace-dep <URL> <roc cache>/<hash>/check/main.roc` (`zig/boink/src/stage.zig`).
 
 The license files of `roc-boink-runtime.js` are in the same directory: `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE` and `licenses-joy-README.md`. `scripts/release.sh` copies them from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`). A release page has no directories, so `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle also holds them. Upload them with the rest.
 
@@ -54,7 +56,7 @@ The default `base_url` is `https://github.com/Karakatiza666/roc-boink/releases/d
 
 The script needs `node`, `python3` and the pinned `roc` (`tools/roc/roc`, or ROC). It stops when `scripts/licenses-check.py` finds that the license files do not agree with the tree.
 
-At its end the script checks the release as an app sees it. It uses an empty home and Roc cache, fills the cache from a local server of the new directory, then runs `roc deps` and `roc check` on apps that name the release URLs.
+At its end the script checks the release as an app sees it. It uses an empty home and Roc cache, fills the cache from a local server of the new directory, then runs `roc deps` and `roc check` on apps that name the release URLs. Then `scripts/release-stages.sh` builds two apps that name `roc-boink-web` by URL (`tests/release/apps/spa`, hand-written, and `examples/todomvc_tpl`, with templates) with only `roc` and `boink` on `PATH` and a new home: release with plain `roc build`, check with `boink build --check`, and dev with the build line of `boink dev`. boink downloads the bundle itself (`roc deps`). Each wasm must be byte-identical to the build of the same app on the platform's path in the tree; `WORK/stages.tsv` has one row per build.
 
 Check the manifest:
 
@@ -203,4 +205,4 @@ done
 
 For macOS, the job `release-bundle` already built an app from the platform bundle with no SDK (`scripts/release-macos.sh check`, step 3). With the release live, the same app header with the real URLs (`core`, `macos` and `pf: platform` from `manifest-macos.json`) builds on any Apple silicon Mac with macOS 15 or later and no Xcode or Command Line Tools.
 
-`scripts/release.sh` checks the release only against a local server, even when `base_url` is the real one. To check the real URLs as an app does, take `dist/VERSION/header.roc`, add the lines of an app (`main = App.{ init!, view }`, `init!` and `view`), and run `roc deps` and `roc check` on it with an empty home and Roc cache (`HOME` and `XDG_CACHE_HOME` set to a new directory). The header names the platform, `core` and `html` by their release URLs, so Roc downloads them from the release. Do the same with `header-templates.roc` and `main = App.{ init!, view, ops }` for a template app.
+`scripts/release.sh` checks the release only against a local server, even when `base_url` is the real one. To check the real URLs as an app does, take `dist/VERSION/header.roc`, add the lines of an app (`main = App.{ init!, view }`, `init!` and `view`), and run `roc deps` and `roc check` on it with an empty home and Roc cache (`HOME` and `XDG_CACHE_HOME` set to a new directory). The header names the platform, `core` and `html` by their release URLs, so Roc downloads them from the release. Then run `boink check` on the same app: it downloads nothing more and checks against `check/` of the bundle.

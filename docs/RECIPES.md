@@ -805,11 +805,11 @@ boink tells each error at the `.md` file: `Intro.md:3:8` for a front matter valu
 
 ## Outside this repo
 
-The release bundles (README, [Release](../README.md#release)) are `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets` (the components, alias `ui`) and the web platform: `roc-boink-web` (release host) and `roc-boink-web-check` (check host and render law), and for template apps `roc-boink-web-templates` and `roc-boink-web-templates-check`. With them:
+The release bundles (README, [Release](../README.md#release)) are `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets` (the components, alias `ui`) and the web platform `roc-boink-web`, one URL for hand-written and template apps: `roc build` makes the production build, and `boink check`, `boink build --check` and `boink dev` build the same app on the check platform (check host and render law) and the dev platform that the bundle holds. With them:
 
 | What | How |
 |---|---|
 | A hand-written web app (no `.boink` files) | The app header names the bundle URLs (`header.roc`) in place of the relative paths; build it with `roc build --target=wasm32 ...` as the README shows; host it as in recipe 1 or recipe 2, with `roc-boink-runtime.js` from the release |
-| A template app | The header of `header-templates.roc`; `boink gen .`, then the same `roc build`. The app gives `ops` in `main = App.{ init!, view, ops }` (README, Release) |
+| A template app | The same header; `boink gen .`, then the same `roc build`. The app gives `ops` in `main = App.{ init!, view, ops }` (README, Release) |
 | The server of recipe 2 | `examples/spa/server/main.roc` imports only basic-webserver and `http`, so it builds as it is outside the repo |
-| SSR with hydration, recipe 3 | The client's platform is `roc-boink-web-templates`, the server's is basic-webserver. Client, server and the package of the page name the same `roc-boink-core` and `roc-boink-html` URLs; `boink gen --target=html lib` writes the page module, then `roc build` builds the client and the server |
+| SSR with hydration, recipe 3 | The client's platform is `roc-boink-web`, the server's is basic-webserver. Client, server and the package of the page name the same `roc-boink-core` and `roc-boink-html` URLs; `boink gen --target=html lib` writes the page module, then `roc build` builds the client and the server |

@@ -29,9 +29,28 @@ the product of the real axes, and no file can go.
 Since S2 and S3, zig build makes every web flavor below with flavor.zig, and
 `scripts/roc-build-app.sh` picks the file with `boink flavor --pick`. Since S4,
 `scripts/release.sh` makes the main.roc of its bundles with `boink flavor`. Since FL1 F4
-the web has four rows: main.roc, release.roc, nosets-release.roc and dev.roc. The four release
-bundles stay until F6 (one URL); the templates bundles hold the release and check flavors too,
-and both headers are `app [Model, main]`. `scripts/migrate-app-main.py` moved the web apps to `main = App.{ ... }`.
+the web has four rows: main.roc, release.roc, nosets-release.roc and dev.roc.
+`scripts/migrate-app-main.py` moved the web apps to `main = App.{ ... }`.
+
+A release has one web bundle, `roc-boink-web` (FL1 F6), for plain and template apps: the
+release flavor at its root (so `roc build app.roc` is the production build), and the check
+flavor (main.roc) and the dev flavor as whole platform directories in `check/` and `dev/`.
+An app names one platform, a path or the URL, at every stage; boink picks the stage
+(`zig/boink/src/stage.zig`) with `roc --replace-dep OLD NEW`:
+
+| Command | Stage | Path platform (this repository) | URL platform (`roc-boink-web`) |
+|---|---|---|---|
+| `roc build` | release | the file the header names (`scripts/roc-build-app.sh release` replaces main.roc with release.roc) | the bundle root |
+| `boink check`, `boink build --check` | check | main.roc beside the named file | `check/main.roc` |
+| `boink dev`, a template app | dev | dev.roc beside the named file | `dev/main.roc` |
+| `boink dev`, any other app | check | main.roc beside the named file | `check/main.roc` |
+
+For a URL, OLD is the URL as the app writes it and NEW is in roc's package cache,
+`${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<hash>/`, where the hash is the bundle file's
+name without `.tar.zst` and without the name before its last `-`; boink runs `roc deps`
+first when that directory is missing. roc refuses an OLD that no dependency declares
+("unused dependency replacement"), so a wrong URL cannot pass silently. A user's own
+`--replace-dep` turns the pick off.
 The table keeps the removed rows and the generators before S2, for the record.
 
 | File | Axes | Made by (before S2) | Selected by (before S5; since S5 also `pick`) |
@@ -46,9 +65,9 @@ The table keeps the removed rows and the generators before S2, for the record.
 | keep.roc (gone since FL1 F4) | K | build.zig `keepFlavor` | boink `keepPlan`; since S7 `scripts/roc-build-app.sh` only with its `keep` word (test only) |
 | gates-keep.roc (gone since C3) | G K | build.zig `keepFlavor(platformFlavor(..))` | `scripts/roc-build-app.sh`, boink `keepPlan` |
 | ops-keep.roc (gone since FL1 F4) | O K | sed in `scripts/roc-build-app.sh`, each template app build with `keep` | boink `keepPlan`; since S7 `scripts/roc-build-app.sh` only with its `keep` word (test only) |
-| dev.roc | D (O D before FL1 F4) | build.zig `devPlatform` | `zig/boink/src/dev.zig` |
+| dev.roc | D (O D before FL1 F4) | build.zig `devPlatform` | `zig/boink/src/stage.zig` (`boink dev` of a template app; `zig/boink/src/dev.zig` before FL1 F6) |
 | dev-keep.roc (gone since FL1 F4) | O D K | build.zig `keepFlavor(devPlatform)` | boink `keepPlan` swap |
-| 4 release bundles: `roc-boink-web`, `roc-boink-web-check`, `roc-boink-web-templates`, `roc-boink-web-templates-check` (one flavor each: Roc enters a URL platform only through main.roc of its bundle) | R; (none); R; (none) (before FL1 F4: R; (none); O R; O) | `scripts/release.sh` `platform()`, its own edits | `urls.txt` |
+| the release bundle `roc-boink-web`: root, `check/`, `dev/` (Roc enters a URL platform only through main.roc of its bundle, so the stages are directories; before FL1 F6 four bundles, `roc-boink-web`, `-check`, `-templates`, `-templates-check`, one flavor each) | R; (none); D | `scripts/release.sh` `platform()`, its own edits | the root: the app header; `check/` and `dev/`: boink (`stage.zig`) |
 
 ### 2.2 Desktop (`platforms/blitz/`)
 
