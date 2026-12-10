@@ -510,7 +510,8 @@ all_steps() {
 # `boink check` and `boink build` of it pass on the URLs from a fresh Roc cache, which fetch_all
 # fills from a local server. Each platform bundle has template/, equal to templates/new/P/.
 # The placeholders of templates/new/ resolve against urls.txt (with manifest-macos.json when the
-# release directory has it; else the macos template is not resolved here).
+# release directory has it; else the macos template is not resolved here), and the templates
+# keep the template rules (boink-new-check.py rules: the keys against this release's assets).
 new_check() {
 	local rel=$1 version=$2 w=$3 api port boink p rc=0 url h tdir log
 	local -a lists=("$rel/urls.txt")
@@ -522,6 +523,7 @@ new_check() {
 	cp -r templates/new/. "$w/tpl/"
 	if [ -f "$rel/manifest-macos.json" ]; then lists+=("$rel/manifest-macos.json"); else rm -r "$w/tpl/macos"; fi
 	python3 -I scripts/boink-new-check.py resolve "$w/tpl" "${lists[@]}" || return 1
+	python3 -I scripts/boink-new-check.py rules "$w/tpl" "${lists[@]}" || return 1
 	serve_dir "$rel" "$w/serve" || return 1
 	RELEASE_NO_SEED=1 new_home "$w/home"
 	fetch_all "$w/home" "$w/serve" "$rel" || rc=1

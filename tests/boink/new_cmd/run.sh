@@ -3,6 +3,10 @@
 # manifest-macos.json of this directory. Usage: run.sh <boink> <roc> <work>
 # 1. Every placeholder of templates/new/ resolves against the fixtures (scripts/boink-new-check.py
 #    resolve); mutant: a template copy with {{roc-boink-nope}} fails.
+# 1b. The template rules (scripts/boink-new-check.py rules: 1 placeholders only as header entry
+#    strings, 2 no roc: entry, 3 keys are rows of the lists, 5 no filled URL), and each app.roc
+#    parses (roc fmt of a copy); mutants: a placeholder in Counter.boink, one in the app.roc
+#    body, a roc: entry, an https:// URL, a key that is no row, each fails.
 # 2. For each platform: `boink new --urls` writes the template with only its placeholders
 #    replaced (compare, byte for byte); mutant: an output with one more byte fails.
 # 3. The messages: a dir that is not empty (names the dir), a dev build without --urls, a row
@@ -24,6 +28,22 @@ cp -r "$root/templates/new" "$work/tpl-mut"
 sed -i 's/{{roc-boink-core}}/{{roc-boink-nope}}/' "$work/tpl-mut/web/app.roc"
 if $chk resolve "$work/tpl-mut" "$here/urls.txt" "$here/manifest-macos.json" 2> "$work/mut1.log"; then bad "mutant: an unknown placeholder resolved"; fi
 grep -q 'roc-boink-nope' "$work/mut1.log" || bad "mutant: no message names roc-boink-nope"
+lists="$here/urls.txt $here/manifest-macos.json"
+$chk rules "$root/templates/new" $lists || bad "rules"
+for p in web blitz dvui macos; do
+  cp "$root/templates/new/$p/app.roc" "$work/parse-$p.roc"
+  "$2" fmt "$work/parse-$p.roc" > "$work/parse-$p.log" 2>&1 || bad "$p/app.roc does not parse: $(cat "$work/parse-$p.log")"
+done
+mutant() { # mutant NAME FILE SED-SCRIPT EXPECTED: the rules fail on a copy with FILE changed.
+  rm -rf "$work/rm"; cp -r "$root/templates/new" "$work/rm"; sed -i "$3" "$work/rm/$2"
+  if $chk rules "$work/rm" $lists 2> "$work/rm.log"; then bad "rules mutant $1 passed"
+  else grep -qF "$4" "$work/rm.log" || bad "rules mutant $1: $(cat "$work/rm.log")"; fi
+}
+mutant boink web/Counter.boink '1s/^/# {{roc-boink-core}}\n/' "rule 1:"
+mutant body web/app.roc '$a # {{roc-boink-core}}' "rule 1:"
+mutant roc web/app.roc '2i \\troc: "{{roc-boink-core}}",' "rule 2:"
+mutant url dvui/app.roc 's#{{roc-boink-core}}#https://example.invalid/0.0.0/roc-boink-core-c1.tar.zst#' "rule 5:"
+mutant key macos/app.roc 's/{{roc-boink-appkit}}/{{roc-boink-nope}}/' "rule 3:"
 for p in web blitz dvui macos; do
   u=$here/urls.txt; [ $p = macos ] && u=$here/manifest-macos.json
   if ! out=$(timeout 20 "$boink" new "$work/$p" --platform=$p --urls="$u" 2>&1); then bad "boink new --platform=$p: $out"; continue; fi

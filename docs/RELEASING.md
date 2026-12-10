@@ -141,14 +141,17 @@ scripts/release-platforms.sh check dist/VERSION
 
 Each platform bundle has the directory `template/`: the starter app of the platform. `roc-boink-web`, `roc-boink-blitz`, `roc-boink-dvui-platform` and `roc-boink-macos` have it. The source is `templates/new/PLATFORM/` (`stage_template` of `scripts/release-lib.sh` copies it). Roc reads a platform bundle only through its `main.roc`, so it ignores `template/`.
 
-The rules, for a tool that makes apps (for example Talon):
+The convention, for a tool that makes apps (for example Talon). Each rule is binding; `scripts/boink-new-check.py rules`, the unit test of `zig/boink/src/new.zig` and `tests/boink/new_cmd` check them.
 
 | Rule | Meaning |
 |---|---|
-| `{{BUNDLE}}` | The URL of the bundle named BUNDLE (the first column of `urls.txt`, or `name` in `manifest-macos.json`) in the same release. `pf: platform "{{roc-boink-web}}"` is the web platform of that release. |
-| No other change | The app is the template with each placeholder replaced, and nothing else. |
-| An unknown name | An error. A tool must not write a file with a placeholder left in it. |
-| No URLs in a template | A template names no URL, so the bundle hash does not depend on the hashes of the other bundles. |
+| 1. Placeholders only in the header | A placeholder `{{KEY}}` is only the whole string of an `app.roc` header entry, for example `pf: platform "{{roc-boink-web}}"` or `core: "{{roc-boink-core}}"`. No other file (`Counter.boink` and others) and no other part of `app.roc` has a placeholder. The header stays Roc that parses. |
+| 2. No `roc:` entry | No template header has a `roc:` entry. The tool that makes the app writes the Roc pin itself. |
+| 3. KEY is the asset name | KEY is the asset file name without `-<hash>.tar.zst`: `roc-boink-web-<hash>.tar.zst` gives `{{roc-boink-web}}`. It is the first column of `urls.txt`, or `name` in `manifest-macos.json`. |
+| 4. The same release | A placeholder is the URL of a bundle of the same release as the template. An unknown KEY is an error: a tool must not write a file with a placeholder left in it. |
+| 5. No filled URLs | No template file has a URL (`https://`) or an asset name (`-<hash>.tar.zst`), so the bundle hash does not depend on the hashes of the other bundles. |
+
+The app is the template with each placeholder replaced, and nothing else.
 
 `boink new` is the reference consumer. It embeds `templates/new/` at build time, downloads `urls.txt` (or `manifest-macos.json`) of its own version from the release, and fills the placeholders.
 

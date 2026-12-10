@@ -192,6 +192,11 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     // Every file first, so a missing URL writes nothing.
     const out = try a.alloc([]const u8, template.files.len);
     for (template.files, out) |f, *o| {
+        // Rule 1 of the template convention: placeholders are only in the app.roc header.
+        if (!std.mem.eql(u8, f.name, "app.roc")) {
+            o.* = f.text;
+            continue;
+        }
         var missing: Missing = .{};
         o.* = fill(a, f.text, urls, &missing) catch |e| switch (e) {
             error.Missing => {
@@ -257,10 +262,16 @@ test "parseUrls: urls.txt lines and a manifest" {
     try std.testing.expectEqualStrings("roc-boink-macos", m[0].name);
 }
 
-test "every template's placeholders are bundle names" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
+test "every template keeps the template rules (RELEASING.md, template/ in a platform bundle)" {
     for (files.templates) |t| for (t.files) |f| {
+        // Rule 5: no filled URL. Rule 2: no roc: entry.
+        try std.testing.expect(std.mem.indexOf(u8, f.text, "https://") == null);
+        try std.testing.expect(std.mem.indexOf(u8, f.text, ".tar.zst") == null);
+        try std.testing.expect(std.mem.indexOf(u8, f.text, "\troc:") == null);
+        // Rule 1: placeholders only in the app.roc header (up to the first line `}`).
+        const header_end = if (std.mem.eql(u8, f.name, "app.roc")) std.mem.indexOf(u8, f.text, "\n}\n") orelse return error.NoHeader else 0;
+        try std.testing.expect(std.mem.indexOfPos(u8, f.text, header_end, "{{") == null);
+        // Rule 3: each key is a bundle name.
         var at: usize = 0;
         while (std.mem.indexOfPos(u8, f.text, at, "{{")) |open| {
             const close = std.mem.indexOfPos(u8, f.text, open, "}}") orelse return error.Unclosed;
