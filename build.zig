@@ -552,7 +552,9 @@ pub fn build(b: *std.Build) void {
     // and dev platforms), into dist/<version>/ (scripts/release.sh). release-apps bundles into
     // a directory of its own, so it does not replace a staged release, and tests apps on those
     // bundles (scripts/release-apps.sh).
-    const version = b.option([]const u8, "version", "Version for zig build release") orelse "0.0.1";
+    // The default is the .version of build.zig.zon, the one place of the release version.
+    const zon = @import("build.zig.zon");
+    const version = b.option([]const u8, "version", "Version for zig build release (default: .version of build.zig.zon)") orelse zon.version;
     const release_url = b.option([]const u8, "release-url", "Base URL of the release bundles (default: the GitHub release of -Dversion)");
     const release_out = b.option([]const u8, "release-out", "Output directory of zig build release (default: dist/<version>; a release there is replaced)");
     const apps_dist = ".tmp/release-apps/dist";

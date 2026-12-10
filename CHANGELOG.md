@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- VB1: the release version is `.version` of `build.zig.zon` (0.0.2), and `zig build release` with no `-Dversion` bundles it (`build.zig` imports the file; the default was the literal "0.0.1"). `tests/release/version_test.sh`, in the ci step `release`, fails when the release's `manifest.json` or `urls.txt` has another version.
 - docs: Tailwind with the DVUI platform needs a repository checkout in 0.0.2 (the preset `packages/dvui/boink.css` is not in the `roc-boink-dvui` bundle, and `scripts/tailwind.sh` does not resolve a URL); the row TW2 of docs/BOINK_CONSOLIDATE.md plans it for 0.0.3.
 - CI: the ci step `release-dvui` runs the DVUI bundles' own tests: the two host builds, `zig build release` into a scratch dist, `scripts/release-dvui.sh 0.0.2` and its `check`, and `tests/release/dvui_mutants/run.sh` (none and every mutant, each killed), each in a capped job of its own; it deletes its dist and stages at the end. It sits after `release-tools` in `scripts/ci.sh --list`.
 - LIC1: `THIRD_PARTY_LICENSES.md` of the DVUI SDK, the `roc-boink-dvui-platform` bundle and the app archive lists every Rust crate inside `libaccesskit.a` (90 crates, from the lock file of accesskit-c, each with its license and its texts) and ships the Rust standard library's license texts in `licenses/rust/`, as the Blitz SDK does. `scripts/accesskit-licenses.py` makes the list; `scripts/release-dvui.sh` fails when a crate is missing from it. `scripts/blitz-licenses.py` shares its crate-graph code with it (`scripts/crate_licenses.py`).
