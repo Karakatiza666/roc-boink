@@ -71,18 +71,18 @@ mutant("a missing file of the boink archive", "zig/boink/licenses/musl-COPYRIGHT
 mutant("the macOS file does not name a text", "platforms/macos/THIRD_PARTY_LICENSES.md", edit("musl-COPYRIGHT", "musl"), "platforms/macos/THIRD_PARTY_LICENSES.md does not name musl-COPYRIGHT")
 
 
-# The macOS SDK (scripts/package-macos.sh licenses): a missing text fails the packing.
+# The macOS platform bundle (scripts/release-macos.sh licenses): a missing text fails the bundle.
 def sdk(name, want):
     out = os.path.join(DIR, ".tmp/sdk")
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    verdict(name, subprocess.run(["bash", os.path.join(DIR, "scripts/package-macos.sh"), "licenses", out], cwd=DIR, capture_output=True, text=True, timeout=60), want)
+    verdict(name, subprocess.run(["bash", os.path.join(DIR, "scripts/release-macos.sh"), "licenses", out], cwd=DIR, capture_output=True, text=True, timeout=60), want)
 
 
-sdk("the macOS SDK has its license texts", None)
+sdk("the macOS platform bundle has its license texts", None)
 text = os.path.join(DIR, "zig/boink/licenses/llvm-LICENSE.TXT")
 os.rename(text, text + ".gone")
-sdk("the macOS SDK without the LLVM text", "no license text zig/boink/licenses/llvm-LICENSE.TXT (for licenses/boink/llvm-LICENSE.TXT)")
+sdk("the macOS platform bundle without the LLVM text", "no license text zig/boink/licenses/llvm-LICENSE.TXT (for licenses/boink/llvm-LICENSE.TXT)")
 os.rename(text + ".gone", text)
 
 if "--crates" in sys.argv:

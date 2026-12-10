@@ -7,8 +7,7 @@
 #   wave 2: check, lives, safari (lives caches the test host for wave 3)
 #   wave 3: apps, specs (with the bundles), timings
 #   wave 4: releases, outside, axprobe
-#   wave 5: keysprobe, release-sdk, probe
-#   wave 6: release-sdk-clt26 (macos-26, the archive of release-sdk)
+#   wave 5: keysprobe, release-bundle, probe
 # stubprobe (MSP1) needs only select: it starts at once, on its own runner.
 # A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps and specs in wave 3 (5) and to releases in wave 4 (4).
@@ -53,10 +52,9 @@ jobs:
       outside: ${{ steps.pick.outputs.outside }}
       safari: ${{ steps.pick.outputs.safari }}
       axprobe: ${{ steps.pick.outputs.axprobe }}
-      release_sdk_clt26: ${{ steps.pick.outputs.release_sdk_clt26 }}
       keysprobe: ${{ steps.pick.outputs.keysprobe }}
-      release_sdk: ${{ steps.pick.outputs.release_sdk }}
-      release_sdk_upload: ${{ steps.pick.outputs.release_sdk_upload }}
+      release_bundle: ${{ steps.pick.outputs.release_bundle }}
+      release_bundle_upload: ${{ steps.pick.outputs.release_bundle_upload }}
     steps:
       - uses: actions/checkout@v7
       - id: pick
@@ -94,10 +92,9 @@ jobs:
             out safari has safari
             out axprobe has axprobe
             out keysprobe has keysprobe
-            out release_sdk has release-sdk
+            out release_bundle has release-bundle
             out oses oses
-            out release_sdk_upload has release-sdk-upload
-            out release_sdk_clt26 has release-sdk-clt26
+            out release_bundle_upload has release-bundle-upload
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
       # <name>` lines: the specs job runs each spec of an app (step M3).
@@ -629,29 +626,29 @@ jobs:
             "Stopwatch UserDefaults=${{ env.RELEASES == '[]' && 'not-asked' || steps.stopwatch.outcome }}" \
             "quarantine=${{ env.RELEASES == '[]' && 'not-asked' || steps.quarantine.outcome }}"
 
-  # The macOS release SDK (the `release-sdk` line): first the test build of libhost.a,
-  # where each pattern of the test code check must match (scripts/package-macos.sh host-control,
-  # which then removes that build); then the release build, built fresh with no cache, and its
-  # test code check (0 B of the test build: scripts/package-macos.sh host-check); then
-  # scripts/package-macos.sh sdk 0.0.1, which bundles roc-boink-core and roc-boink-appkit as
-  # scripts/release.sh does and writes manifest-macos.json. Then a user's build twice
-  # from that archive only, in $RUNNER_TEMP/user (scripts/package-macos.sh user-build): the
-  # bundles go into an empty Roc cache from 127.0.0.1 (their release URLs are not uploaded yet),
-  # the commands of the archive's README.md line by line (stubs, counter_tpl built with the SDK's
-  # bin/boink, bundled, opened), a launch with BOINK_TIMING=1 (exit 0 after its first turn) and
-  # the signature verified. The logs,
-  # sizes, hashes and manifest-macos.json are uploaded; the archive only with the line
-  # `release-sdk-upload` (artifact `release-macos`).
-  release-sdk:
+  # The macOS platform bundle of a release (the `release-bundle` line; scripts/release-macos.sh).
+  # First the test build of libhost.a, where each pattern of the test code check must match
+  # (host-control, which then removes that build); then the release build, built fresh with no
+  # cache, and its checks (host-check: 0 B of the test build, minos 15.0, no Swift runtime newer
+  # than macOS 15's). Then `bundle`: roc-boink-core and roc-boink-appkit as scripts/release.sh
+  # makes them, the reexport .tbd stubs generated from libhost.a's undefined symbols straight
+  # into the stage's targets/arm64mac/ (with the licence header; never committed), the overlay
+  # check, the layout check, and `roc bundle --compression 19` of the platform roc-boink-macos;
+  # manifest-macos.json. Then `check` (release step 6 for macOS): counter_tpl built from the
+  # bundles' URLs out of an empty Roc cache with no SDK (env -i, DEVELOPER_DIR=/nonexistent, no
+  # SDKROOT, PATH=/usr/bin:/bin), its otool -L, 0 SDK paths, a launch. The logs, stubs.txt and
+  # manifest-macos.json are uploaded; the bundles only with the line `release-bundle-upload`
+  # (artifact `release-macos`). The stubs leave the runner only inside the platform bundle.
+  release-bundle:
     needs: [select, releases, outside, axprobe]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_sdk == 'true') }}
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_bundle == 'true') }}
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
-      VERSION: 0.0.1
-      # The Swift of the oldest Command Line Tools the SDK promises (6.1.2, SDK 15.5), for this
-      # job only: Swift 6.2 and newer call runtime functions (swift_coroFrameAlloc) that the
-      # SDK 15.5 does not export, so a host of Xcode 26.3 does not link there.
+      VERSION: 0.0.2
+      # The Swift of macOS 15 (Xcode 16.4, Swift 6.1.2, SDK 15.5), for this job only: Swift 6.2
+      # and newer call runtime functions (swift_coroFrameAlloc) that macOS 15 does not have, and
+      # apps must run on macOS 15. The stubs are generated from this Xcode's SDK.
       XCODE: Xcode_16.4.app
     steps:
       - uses: actions/checkout@v7
@@ -660,35 +657,35 @@ jobs:
       - name: test host, the control of the test code check
         shell: bash
         run: |
+          set -o pipefail
           scripts/macos.sh host test 2>&1 | tee host-test.log
-          scripts/package-macos.sh host-control 2>&1 | tee host-control.log
+          scripts/release-macos.sh host-control 2>&1 | tee host-control.log
       - name: release host
         shell: bash
-        run: scripts/macos.sh host 2>&1 | tee host.log
-      - name: test code check (0 B), minos of libhost.a
-        shell: bash
-        run: scripts/package-macos.sh host-check 2>&1 | tee host-check.log
-      - name: package
-        shell: bash
-        run: scripts/package-macos.sh sdk "$VERSION" 2>&1 | tee package.log
-      # Two stub sets, one archive. Each half unsets DEVELOPER_DIR, which would win over
-      # xcode-select. The second runs also when the first fails, and both must pass.
-      - name: user half, Command Line Tools 16.4
-        id: user16
+        run: |
+          set -o pipefail
+          scripts/macos.sh host 2>&1 | tee host.log
+      - name: test code check (0 B), minos, the Swift runtime of macOS 15
         shell: bash
         run: |
-          sudo xcode-select -s /Library/Developer/CommandLineTools
-          unset DEVELOPER_DIR SDKROOT TOOLCHAINS
-          scripts/package-macos.sh user-build clt16 "dist/macos-$VERSION" "$RUNNER_TEMP/user/clt16" 2>&1 | tee user-clt16.log
-      # The Xcode SDK, not the Command Line Tools 26: those are on the macos-26 image, which has
-      # no Xcode 16.4 to build the archive with.
-      - name: user half, the SDK of Xcode 26.3 (not the Command Line Tools)
-        if: ${{ !cancelled() && (steps.user16.outcome == 'success' || steps.user16.outcome == 'failure') }}
+          set -o pipefail
+          scripts/release-macos.sh host-check 2>&1 | tee host-check.log
+      - name: build boink (for the check's template app)
         shell: bash
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
-          unset DEVELOPER_DIR SDKROOT TOOLCHAINS
-          scripts/package-macos.sh user-build xcode26 "dist/macos-$VERSION" "$RUNNER_TEMP/user/xcode26" 2>&1 | tee user-xcode26.log
+          set -o pipefail
+          tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: bundle (stubs, overlay check, layout check, roc bundle)
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/release-macos.sh bundle "$VERSION" 2>&1 | tee bundle.log
+      - name: check, a user's build from the bundle URLs with no SDK
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/release-macos.sh check "dist/macos-$VERSION" 2>&1 | tee check.log
+      # TODO(release-tools): run the archived aarch64-macos boink (codesign -v, then boink check and build counter_tpl), added with scripts/release-tools.sh
       - name: sizes and hashes
         if: always()
         shell: bash
@@ -696,13 +693,13 @@ jobs:
           if [ -d "dist/macos-$VERSION" ]; then
             (cd "dist/macos-$VERSION" && ls -l && shasum -a 256 -- *) 2>&1 | tee release-files.log
           fi
-      # The archive leaves the runner only with the line `release-sdk-upload` in ci/macos-jobs.
+      # The bundles leave the runner only with the line `release-bundle-upload` in ci/macos-jobs.
       - uses: actions/upload-artifact@v7
-        if: needs.select.outputs.release_sdk_upload == 'true'
+        if: needs.select.outputs.release_bundle_upload == 'true'
         with:
           name: release-macos
           path: |
-            dist/macos-${{ env.VERSION }}/roc-boink-macos-${{ env.VERSION }}-arm64-macos.tar.gz
+            dist/macos-${{ env.VERSION }}/roc-boink-macos-*.tar.zst
             dist/macos-${{ env.VERSION }}/roc-boink-core-*.tar.zst
             dist/macos-${{ env.VERSION }}/roc-boink-appkit-*.tar.zst
             dist/macos-${{ env.VERSION }}/manifest-macos.json
@@ -711,50 +708,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: log-release-sdk
+          name: log-release-bundle
           path: |
             *.log
             dist/macos-${{ env.VERSION }}/manifest-macos.json
-          retention-days: 7
-
-  # A user's build from the archive of release-sdk (its artifact, with the line release-sdk-upload) on macos-26
-  # with the real Command Line Tools 26: no host is built here. No archive, or no such tools, is red.
-  release-sdk-clt26:
-    needs: [select, release-sdk]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_sdk_clt26 == 'true') }}
-    runs-on: macos-26
-    timeout-minutes: 15
-    env:
-      VERSION: 0.0.1
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-macos
-          path: dist/macos-0.0.1
-      - name: the archive and the bundles are those of manifest-macos.json
-        shell: bash
-        run: |
-          ls -l "dist/macos-$VERSION"
-          python3 -I -c 'import hashlib, json, os, sys; d = sys.argv[1]; m = json.load(open(d + "/manifest-macos.json"))["files"]; bad = [f["file"] for f in m if hashlib.sha256(open(os.path.join(d, f["file"]), "rb").read()).hexdigest() != f["sha256"]]; names = sorted(f["name"] for f in m); extra = set(os.listdir(d)) - {f["file"] for f in m} - {"manifest-macos.json"}; print(names, "wrong sha256:", bad, "extra:", extra); sys.exit(bool(bad or extra or names != ["roc-boink-appkit", "roc-boink-core", "roc-boink-macos"]))' "dist/macos-$VERSION" 2>&1 | tee clt26-archive.log
-      - name: what the image has
-        if: always()
-        shell: bash
-        run: |
-          { sw_vers; ls -d /Library/Developer/CommandLineTools /Library/Developer/CommandLineTools/SDKs/* /Applications/Xcode*.app 2>&1 || true; pkgutil --pkgs | grep CLTools || echo "no CLTools package"; } 2>&1 | tee clt26-found.log
-      - name: user half, Command Line Tools 26
-        shell: bash
-        run: |
-          [ -d /Library/Developer/CommandLineTools ] || { echo "::error::no Command Line Tools on this image: $(tr '\n' ' ' < clt26-found.log)"; exit 1; }
-          sudo xcode-select -s /Library/Developer/CommandLineTools
-          unset DEVELOPER_DIR SDKROOT TOOLCHAINS
-          scripts/package-macos.sh user-build clt26 "dist/macos-$VERSION" "$RUNNER_TEMP/user/clt26" 2>&1 | tee user-clt26.log
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: log-release-sdk-clt26
-          path: '*.log'
+            dist/macos-${{ env.VERSION }}/stubs.txt
           retention-days: 7
 
   # The accessibility tree of a release app as another process sees it, with Calculator as the control
@@ -937,8 +895,8 @@ jobs:
   # checkout (no .git, tests, .tmp, docs) and counter_tpl and stopwatch_tpl are built there with the Command Line
   # Tools selected: (a) with .tbd stubs generated there from the CLT SDK; (b) with no Apple tools (a clean
   # environment, DEVELOPER_DIR pointing nowhere) and the stubs taken from the checkout's build, which is measured
-  # only and never shipped. `stage` copies a stand-in of the SDK from the checkout, not the archive of
-  # scripts/package-macos.sh (release-sdk builds from that); the differences are listed in the summary.
+  # only. `stage` copies a stand-in from the checkout, not the release's platform bundle (the release-bundle
+  # job builds an app from that, scripts/release-macos.sh check); the differences are listed in the summary.
   outside:
     needs: [select, apps, specs, timings]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.outside == 'true') }}
@@ -1101,7 +1059,7 @@ jobs:
   # ubuntu (no Mac minutes) and fails the run only for a real failure.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-sdk, release-sdk-clt26, axprobe, keysprobe, probe, stubprobe, outside, safari]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, axprobe, keysprobe, probe, stubprobe, outside, safari]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

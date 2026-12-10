@@ -11,7 +11,7 @@ The files of a release keep their names. The URLs in `manifest.json` are `base_u
 | The Roc bundles, the runtime, the manifest | `scripts/release.sh` | `dist/VERSION/` |
 | The Blitz SDK (Linux x86_64) | `scripts/package-blitz.sh sdk` | `dist/blitz-VERSION/roc-boink-blitz-VERSION-x86_64-linux.tar.gz` |
 | The DVUI SDK (Linux x86_64) | `scripts/package-dvui.sh sdk` | `dist/dvui-VERSION/boink-dvui-sdk-VERSION.tar.gz` |
-| The macOS SDK (Apple silicon) | `scripts/package-macos.sh sdk` | `dist/macos-VERSION/roc-boink-macos-VERSION-arm64-macos.tar.gz` and `manifest-macos.json` |
+| The macOS platform bundle (Apple silicon) | `scripts/release-macos.sh bundle` on the Mac | `dist/macos-VERSION/roc-boink-macos-HASH.tar.zst` and `manifest-macos.json` |
 
 `dist/VERSION/` holds the eight bundles (`roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`, `roc-boink-appkit`, `roc-boink-web`, `roc-boink-web-check`, `roc-boink-web-templates` and `roc-boink-web-templates-check`, each as `NAME-HASH.tar.zst`), `roc-boink-runtime.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, and `header.roc` and `header-templates.roc` (the app headers of the release).
 
@@ -77,9 +77,9 @@ scripts/release-platforms.sh check dist/VERSION
 
 `build` runs each host build as its own capped job (`scripts/job.sh heavy`). `scripts/release-platforms.sh steps` prints the same commands, one a line, to run by hand. `VERSION` reads the core URL from `dist/VERSION/manifest.json`. It stages the platform, checks the stage (one core; the license files with `scripts/blitz-licenses.py --bundle --verify`) and bundles it. Then it adds the bundle's row to `manifest.json` (`"kind": "platform"`) and to `urls.txt`, writes `header-blitz.roc`, and makes `SHA256SUMS` again. `check` fetches the release into an empty home and Roc cache from a local server. It builds counter, todos and the template TodoMVC on the URL and runs them headless, with the size-and-symbol test. It also links counter for arm64glibc and x64mingw. Those two run on the GitHub runners (`ubuntu-24.04-arm`, `windows-latest`).
 
-## 3. The three SDKs
+## 3. The SDKs and the macOS platform
 
-Make all three from the release commit.
+Make all three (Blitz, DVUI, macOS) from the release commit.
 
 ### Blitz (Linux)
 
@@ -111,19 +111,21 @@ dist/dvui-VERSION/boink-dvui-sdk-VERSION.tar.gz
 
 ### macOS
 
-Make it on an Apple silicon Mac, or take the output of the macOS workflow. On a Mac:
+The macOS platform is one Roc bundle, `roc-boink-macos`, made on an Apple silicon Mac by the macOS workflow (or on a Mac by hand). It holds the prebuilt `libhost.a` and the `.tbd` link stubs of `targets/arm64mac`. The stubs are generated at bundle time from the undefined symbols of `libhost.a` (`scripts/macos-stub-gen.py`): only Apple's install names and the names our host references, never an Apple file. They are never committed. Xcode is pinned at 16.4 (the job's `XCODE`), because the stubs come from that Xcode's SDK and the host must need no Swift runtime newer than macOS 15's. On a Mac with Xcode 16.4 selected:
 
 ```
 scripts/macos.sh host
-scripts/package-macos.sh host-check
-scripts/package-macos.sh sdk VERSION
+scripts/release-macos.sh host-check
+scripts/release-macos.sh bundle VERSION
+tools/zig/zig build boink
+scripts/release-macos.sh check dist/macos-VERSION
 ```
 
-The output is in `dist/macos-VERSION/`: the archive `roc-boink-macos-VERSION-arm64-macos.tar.gz`, the two bundles it names (`roc-boink-core-HASH.tar.zst` and `roc-boink-appkit-HASH.tar.zst`) and `manifest-macos.json`.
+The output is in `dist/macos-VERSION/`: the platform bundle `roc-boink-macos-HASH.tar.zst`, the two package bundles it and its apps name (`roc-boink-core-HASH.tar.zst` and `roc-boink-appkit-HASH.tar.zst`), `manifest-macos.json` and `stubs.txt` (a summary of the stubs). `bundle` fails when a name of `libhost.a` is in no stub, when the stubs are not the target's inputs, when a stub has no licence header, when the overlay check fails, or when a license file is missing. `check` builds `counter_tpl` and `todos_tpl` from the bundles' URLs (with the checkout's `boink`; users get `boink` from the tools archive `boink-VERSION-aarch64-macos.tar.gz`; `--target=macos` until boink detects the platform from the URL, a follow-up) with an empty Roc cache and no SDK (`env -i`, `DEVELOPER_DIR=/nonexistent`, no `SDKROOT`, `PATH=/usr/bin:/bin`), prints each `otool -L` (only `/usr/lib` and `/System/Library`), requires 0 SDK or Xcode paths in each binary, and launches each (exit 0 and a timing line).
 
-With the workflow, a push to the branch `macos-ci` or `macos-ci-*` runs the jobs that are listed in `ci/macos-jobs`. List `release-sdk` and `release-sdk-upload` there. The job `release-sdk` has a `VERSION` in its `env` in `.github/workflows/macos.yml`, and it must be VERSION. The workflow and the list are files of the commit, so change them before the release commit, not after it. The run must be of the release commit, because the check below compares the two commits.
+With the workflow, a push to the branch `macos-ci` or `macos-ci-*` runs the jobs that are listed in `ci/macos-jobs`. List `release-bundle` and `release-bundle-upload` there. The job `release-bundle` has a `VERSION` in its `env` in `.github/workflows/macos.yml`, and it must be VERSION. The workflow and the list are files of the commit, so change them before the release commit, not after it. The run must be of the release commit, because the check below compares the two commits.
 
-When `release-sdk-upload` is listed, the job uploads the artifact `release-macos`: the archive, the two bundles and `manifest-macos.json`. The artifact is kept for 7 days (`retention-days: 7`). After that it expires, and the run must be made again. Download it:
+When `release-bundle-upload` is listed, the job uploads the artifact `release-macos`: the three bundles and `manifest-macos.json`. The artifact is kept for 7 days (`retention-days: 7`). After that it expires, and the run must be made again. Download it:
 
 ```
 gh run download RUN -n release-macos -R Karakatiza666/roc-boink -D dist/macos-VERSION
@@ -134,11 +136,11 @@ RUN is the id of the workflow run of the release commit (`gh run list -R Karakat
 Then compare the two halves and add the Mac files to the release directory:
 
 ```
-cp dist/macos-VERSION/roc-boink-macos-VERSION-arm64-macos.tar.gz dist/macos-VERSION/manifest-macos.json dist/VERSION/
+cp dist/macos-VERSION/roc-boink-macos-*.tar.zst dist/macos-VERSION/manifest-macos.json dist/VERSION/
 scripts/release-check-macos.sh dist/VERSION/manifest.json dist/macos-VERSION/manifest-macos.json dist/VERSION
 ```
 
-The check passes when both halves have the same version, the same clean commit, the same roc and the same `base_url`, and `roc-boink-core` and `roc-boink-appkit` have the same file, hash, sha256 and size in both manifests. With the third argument it also checks the files of `manifest-macos.json` in `dist/VERSION`, and it adds the archive and `manifest-macos.json` to `dist/VERSION/SHA256SUMS`.
+The check passes when both halves have the same version, the same clean commit, the same roc and the same `base_url`, `roc-boink-core` and `roc-boink-appkit` have the same file, hash, sha256 and size in both manifests, and `manifest-macos.json` has the platform `roc-boink-macos`. With the third argument it also checks the files of `manifest-macos.json` in `dist/VERSION`, and it adds the platform bundle and `manifest-macos.json` to `dist/VERSION/SHA256SUMS`.
 
 ## 4. The tag
 
@@ -151,7 +153,7 @@ COMMIT is the release commit (`git rev-parse HEAD`). Push the branch with the re
 
 ## 5. The GitHub release
 
-The notes are short: the release in one line, a link to `CHANGELOG.md` at the tag, the app headers, the downloads (the bundle names of `manifest.json`, the runtime and its license files, the three SDKs) and the sha256 of the two Linux SDKs, which `SHA256SUMS` does not cover. `scripts/release-notes.py` makes them from `dist/` and writes `.tmp/notes-VERSION.md`:
+The notes are short: the release in one line, a link to `CHANGELOG.md` at the tag, the app headers, the downloads (the bundle names of `manifest.json`, the runtime and its license files, the two Linux SDKs, the macOS platform bundle) and the sha256 of the two Linux SDKs, which `SHA256SUMS` does not cover. `scripts/release-notes.py` makes them from `dist/` and writes `.tmp/notes-VERSION.md`:
 
 ```
 python3 -I scripts/release-notes.py VERSION
@@ -169,7 +171,7 @@ gh release create VERSION -R Karakatiza666/roc-boink \
   dist/dvui-VERSION/boink-dvui-sdk-VERSION.tar.gz
 ```
 
-`dist/VERSION/*` is every file of the release directory: the bundles, `roc-boink-runtime.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files of the runtime, and the macOS archive and `manifest-macos.json` from step 3. Do not rename a file.
+`dist/VERSION/*` is every file of the release directory: the bundles, `roc-boink-runtime.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files of the runtime, and the macOS platform bundle and `manifest-macos.json` from step 3. Do not rename a file.
 
 ## 6. Check the live release
 
@@ -198,5 +200,7 @@ for f in dist/blitz-VERSION/roc-boink-blitz-VERSION-x86_64-linux.tar.gz dist/dvu
   curl -sSfL "https://github.com/Karakatiza666/roc-boink/releases/download/VERSION/$(basename "$f")" | cmp - "$f" && echo "ok   $f"
 done
 ```
+
+For macOS, the job `release-bundle` already built an app from the platform bundle with no SDK (`scripts/release-macos.sh check`, step 3). With the release live, the same app header with the real URLs (`core`, `macos` and `pf: platform` from `manifest-macos.json`) builds on any Apple silicon Mac with macOS 15 or later and no Xcode or Command Line Tools.
 
 `scripts/release.sh` checks the release only against a local server, even when `base_url` is the real one. To check the real URLs as an app does, take `dist/VERSION/header.roc`, add the lines of an app (`main = App.{ init!, view }`, `init!` and `view`), and run `roc deps` and `roc check` on it with an empty home and Roc cache (`HOME` and `XDG_CACHE_HOME` set to a new directory). The header names the platform, `core` and `html` by their release URLs, so Roc downloads them from the release. Do the same with `header-templates.roc` and `main = App.{ init!, view, ops }` for a template app.

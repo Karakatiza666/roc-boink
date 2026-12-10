@@ -16,11 +16,11 @@ https://github.com/niclas-ahden/joy, Copyright 2024 Niclas Åhdén. Two parts of
 | The shared host library (`hostlib/`, among them the keyed diff) | linked into `targets/arm64mac/libhost.a` through the engine adapter |
 | Modules of the core package (`roc-boink-core`) | compiled into every app; the html package (`roc-boink-html`) has such modules too, and a macOS app does not use it |
 
-The license is [licenses/joy/LICENSE](../../licenses/joy/LICENSE). [licenses/joy/README.md](../../licenses/joy/README.md) is the one list of the files. The macOS SDK has `licenses/joy/` at its root, at the same relative path.
+The license is [licenses/joy/LICENSE](../../licenses/joy/LICENSE). [licenses/joy/README.md](../../licenses/joy/README.md) is the one list of the files. The macOS platform bundle (`roc-boink-macos`) has `licenses/joy/` at its root.
 
 ## Zig (MIT), and the code it ports
 
-https://ziglang.org. `licenses/boink/` at the root of the macOS SDK has the texts (in the repository: [zig/boink/licenses/](../../zig/boink/licenses/README.md)).
+https://ziglang.org. `licenses/boink/` at the root of the macOS platform bundle has the texts (in the repository: [zig/boink/licenses/](../../zig/boink/licenses/README.md)).
 
 | Part | It contains | Texts |
 |---|---|---|

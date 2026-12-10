@@ -138,12 +138,13 @@ clean() {
 
 # bundle NAME: bundle the staged directory NAME (main.roc first, then every other file in it)
 # as NAME-<hash>.tar.zst and print that name. A file joins a bundle when it is copied there.
+# Bash 3.2 and BSD find are enough (the macOS release job, scripts/release-macos.sh).
 bundle() {
-  local dir="$stage/$1" tmp="$stage/bundle" files list log got
+  local dir="$stage/$1" tmp="$stage/bundle" files=() f list log got
   rm -rf "$tmp"
   mkdir -p "$tmp"
-  list=$(cd "$dir" && find . -type f ! -path ./main.roc -printf '%P\n' | LC_ALL=C sort) && [ -n "$list" ] || die "no file list of $1"
-  mapfile -t files <<<"$list"
+  list=$(cd "$dir" && find . -type f ! -path ./main.roc | sed 's#^\./##' | LC_ALL=C sort) && [ -n "$list" ] || die "no file list of $1"
+  while IFS= read -r f; do files+=("$f"); done <<<"$list"
   log=$(cd "$dir" && roc_in "$home" bundle --output-dir "$tmp" --compression 19 main.roc "${files[@]}" 2>&1) || true
   got=("$tmp"/*.tar.zst)
   if [ ${#got[@]} -ne 1 ] || [ ! -f "${got[0]}" ]; then

@@ -74,7 +74,7 @@ scratch() {
 	rm -rf "$d"
 	mkdir -p "$d/platforms" "$d/examples/macos"
 	cp -R "$PF" "$d/platforms/macos"
-	rm -rf "$d/platforms/macos/targets" "$d/platforms/macos/sdk"
+	rm -rf "$d/platforms/macos/targets"
 	mkdir -p "$d/platforms/macos/targets/arm64mac"
 	cp "$PF/targets/arm64mac/libhost.a" "$d/platforms/macos/targets/arm64mac/"
 	cp -R packages "$d/packages"

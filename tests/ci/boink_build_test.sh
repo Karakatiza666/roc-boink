@@ -2,7 +2,7 @@
 # boink has one module list (BK1): addModules in zig/boink/build.zig. The root build.zig and
 # every script build boink, or a tool with its sources, through it. JU1 added `@import("urls")`
 # to gen.zig, and the scripts that called `zig build-exe` with their own `--dep`/`-M` lists
-# (package-macos.sh, package-blitz.sh, blitz.sh, dev-blitz.sh) did not build. This test fails:
+# (package-macos.sh, since removed, package-blitz.sh, blitz.sh, dev-blitz.sh) did not build. This test fails:
 #   1. when a shell script, Python script or workflow under scripts/, tests/ or .github/ calls
 #      `zig build-exe`, `build-obj`, `build-lib` or `zig test` on zig/boink sources or with a
 #      boink module (`-Mcore_boink=`, `-Murls=`, ...), joined over `\` line continuations;

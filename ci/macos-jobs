@@ -71,13 +71,14 @@
 #   os macos-26 a second runner version: the apps, specs (with the bundles) and releases jobs run on macos-15 and on
 #              this one (a matrix; macos-15 is always in). Each costs the jobs' minutes again, so add it
 #              only for a run that checks the version (macos-26: arm64, Xcode 26.3 present)
-#   release-sdk  the macOS release SDK (scripts/package-macos.sh sdk 0.0.1) from a fresh release
-#              host and its test code check, then a user's build of counter_tpl from the
-#              unpacked archive (stubs, build, BOINK_TIMING launch, bundle, codesign --verify),
-#              with the Command Line Tools 16.4 and with the SDK of Xcode 26.3; no archive upload
-#   release-sdk-upload  with release-sdk: upload the archive too (artifact release-macos)
-#   release-sdk-clt26  with release-sdk and release-sdk-upload: a user's build from that archive on macos-26
-#              with the Command Line Tools 26; it gates, and is red when the image has no such tools
+#   release-bundle  the macOS platform bundle (scripts/release-macos.sh, VERSION in the job's env): the
+#              test host and the control of the test code check, the release host and host-check, then
+#              `bundle` (core and appkit, the .tbd stubs generated from libhost.a into the stage, the
+#              overlay and layout checks, roc bundle of roc-boink-macos, manifest-macos.json) and
+#              `check` (counter_tpl built from the bundle URLs with no SDK: env -i, DEVELOPER_DIR=
+#              /nonexistent, PATH=/usr/bin:/bin; otool -L, 0 SDK paths, a launch); no bundle upload
+#   release-bundle-upload  with release-bundle: upload the bundles and manifest-macos.json too
+#              (artifact release-macos)
 #   axprobe    the accessibility trees of Counter, Stopwatch, Http_fetch and Gallery and, as the control, of
 #              Calculator, read by another process (scripts/macos-axprobe.swift) and by System Events; a report
 #   keysprobe  undo, redo and Tab as real keys from outside (System Events) on Todos.app and Gallery.app, with
@@ -170,7 +171,6 @@ release http_fetch_tpl
 release about_tpl
 outside
 safari
-release-sdk
-release-sdk-upload
-release-sdk-clt26
+release-bundle
+release-bundle-upload
 keysprobe

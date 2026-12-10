@@ -67,7 +67,9 @@
 #   macos-linux        zig build macos-linux-test (the macOS template apps and tests/macos/misplaced on the
 #                      Linux test host, each transcript against its tests/macos/NAME.out) and
 #                      scripts/macos-misplaced-mutant.sh (the adapter without the misplaced hook must
-#                      fail misplaced.out); two jobs, each a medium job (peaks 2.2 and 1.6 GiB, measured)
+#                      fail misplaced.out), and scripts/release-macos.sh self-test (the macOS platform
+#                      bundle on a fake host: stubs, layout, roc bundle, and its mutants); three jobs,
+#                      each a medium job (peaks 2.2, 1.6 and 0.4 GiB, measured)
 #   grammar            editors/tree-sitter-boink/test/run.sh (the .boink grammar; skipped without
 #                      the tree-sitter CLI)
 #   e2e-web-1 .. -7    zig build e2e-web-1 .. e2e-web-7 (the seven parts of the Boink browser
@@ -760,7 +762,7 @@ capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
 capped macos-upstream scripts/macos-upstream-check.sh
 capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py'
 capped macos-engine "${Z[@]}" macos-engine-test
-capped_jobs macos-linux "${Z[*]} macos-linux-test" "scripts/macos-misplaced-mutant.sh $ZIG $ROC"
+capped_jobs macos-linux "${Z[*]} macos-linux-test" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "env ROC=$ROC scripts/release-macos.sh self-test"
 # run.sh finds the CLI (also in the main checkout's .tmp/tools from a worktree); exit 77 is a skip.
 if wanted grammar; then
 	t0=$(now)

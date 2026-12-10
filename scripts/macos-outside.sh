@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # An outside user's build of a macOS app (platforms/macos/README.md, "Runner checks"): only what a
 # user would get is copied to a directory outside the checkout, and the app is built there with the
-# Command Line Tools (no Xcode). `stage` copies a stand-in from the checkout, not the SDK archive of
-# scripts/package-macos.sh (the release-sdk job builds an app from that). `stubs`, `build` and
+# Command Line Tools (no Xcode). `stage` copies a stand-in from the checkout, not the platform bundle of
+# scripts/release-macos.sh (the release-bundle job builds an app from that). `stubs`, `build` and
 # `launch` read only STAGE_DIR.
 #
 #   scripts/macos-outside.sh stage DIR        copy the stand-in of a release into DIR (outside the checkout)
@@ -14,7 +14,7 @@
 #   scripts/macos-outside.sh build DIR APP [bare]   build APP in DIR; `bare`: with no Apple tools (a clean
 #                                             environment, DEVELOPER_DIR pointing nowhere)
 #   scripts/macos-outside.sh launch DIR APP   run the built app with BOINK_TIMING=1 (it quits after turn 1)
-#   scripts/macos-outside.sh gaps             what differs from the SDK of a release, checked against the checkout
+#   scripts/macos-outside.sh gaps             what differs from the platform bundle of a release, checked against the checkout
 #
 # Needs in the checkout: scripts/macos.sh host (the release build) and zig build boink. Results go to
 # .tmp/outside/summary.md of the checkout (the job summary).
@@ -105,17 +105,17 @@ launch() { # dir app
 }
 
 gaps() {
-	note "### This job against the macOS SDK of a release (checked against this checkout)"
-	if grep -q '^sdk()' "$ROOT/scripts/package-macos.sh" && [ -f "$ROOT/platforms/macos/sdk/boink-macos-stubs" ]; then
-		note "- \`scripts/package-macos.sh sdk\` makes the SDK archive: the prebuilt libhost.a, \`bin/boink\`, \`bin/boink-macos-stubs\` (the stubs and the sysroot, from the user's own SDK), \`bin/boink-macos-bundle\`. The release-sdk job builds an app from it; this job does not read it, its stage is a stand-in from the checkout"
+	note "### This job against the macOS platform bundle of a release (checked against this checkout)"
+	if grep -q '^macos_release()' "$ROOT/scripts/release-macos.sh"; then
+		note "- \`scripts/release-macos.sh bundle\` makes the platform bundle roc-boink-macos: the prebuilt libhost.a and .tbd stubs generated from its undefined symbols, so a user's link needs no Apple tool. The release-bundle job builds an app from it with no SDK; this job does not read it, its stage is a stand-in from the checkout"
 	else
-		note "- **no macOS SDK: scripts/package-macos.sh or boink-macos-stubs is missing**"
+		note "- **no macOS platform bundle: scripts/release-macos.sh has no macos_release**"
 	fi
-	note "- \`roc\` is not in the SDK: a user installs the nightly its README names"
-	note "- \`scripts/macos.sh bundle\` (this checkout's, not the SDK's) needs assets/icon.png in the example; the SDK's \`boink-macos-bundle\` takes \`--icon\` or none"
+	note "- \`roc\` is not in the bundle: a user installs the nightly platforms/macos/README.md names"
+	note "- \`scripts/macos.sh bundle\` (this checkout's) needs assets/icon.png in the example"
 	grep -q 'xcodebuild -version' "$ROOT/scripts/macos.sh" && note "- \`scripts/macos.sh versions\` calls xcodebuild, which the Command Line Tools alone do not have (a checkout command, not the SDK's)"
-	note "- a \`boink\` or \`roc\` binary downloaded with a browser is quarantined and not notarized: Gatekeeper blocks it (the SDK's README, Gatekeeper)"
-	if grep -qiE 'Command Line Tools|CLT' "$ROOT/docs/RECIPES.md"; then note "- docs/RECIPES.md names the Command Line Tools"; else note "- docs/RECIPES.md does not list what an outside build needs (macOS 15, the Command Line Tools, a Roc nightly); the SDK's README does"; fi
+	note "- a \`boink\` or \`roc\` binary downloaded with a browser is quarantined and not notarized: Gatekeeper blocks it (platforms/macos/README.md, Gatekeeper)"
+	if grep -qiE 'Command Line Tools|CLT' "$ROOT/docs/RECIPES.md"; then note "- docs/RECIPES.md names the Command Line Tools"; else note "- docs/RECIPES.md does not list what an outside build needs (macOS 15, the Command Line Tools, a Roc nightly); platforms/macos/README.md does"; fi
 }
 
 case ${1:-} in

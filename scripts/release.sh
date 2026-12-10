@@ -4,7 +4,7 @@
 #   roc-boink-html                 the HTML package (layer 3): packages/html
 #   roc-boink-html-widgets         the components package: packages/ui (alias `ui`)
 #   roc-boink-appkit               the macOS controls package: packages/macos (alias `macos`;
-#                                  the macOS SDK names it, scripts/package-macos.sh)
+#                                  the macOS platform bundle names it, scripts/release-macos.sh)
 #   roc-boink-web                  the web platform (layer 1): platforms/web with the release
 #                                  host
 #   roc-boink-web-check            the same platform with the check host and the render law
@@ -108,8 +108,8 @@ fetch "$home" "$stage" "$html_file" package
 ui_file=$(bundle roc-boink-html-widgets)
 ui_url="$base/$ui_file"
 
-# The macOS controls on layer 3: packages/macos. The macOS SDK makes the same bundle itself
-# (scripts/package-macos.sh); scripts/release-check-macos.sh compares the two manifests.
+# The macOS controls on layer 3: packages/macos. The Mac job makes the same bundle itself
+# (scripts/release-macos.sh); scripts/release-check-macos.sh compares the two manifests.
 mkdir "$stage/roc-boink-appkit"
 cp packages/macos/*.roc "$stage/roc-boink-appkit/"
 notices "$stage/roc-boink-appkit"

@@ -52,7 +52,7 @@ def suite(script):
         "`roc-boink-runtime.js`",
         "`roc-boink-blitz-9.9.9-x86_64-linux.tar.gz`",
         "`boink-dvui-sdk-9.9.9.tar.gz`",
-        "`roc-boink-macos-9.9.9-arm64-macos.tar.gz`",
+        "`roc-boink-macos`",
         f"{sha(blitz)}  roc-boink-blitz-9.9.9-x86_64-linux.tar.gz",
         f"{sha(dvui)}  boink-dvui-sdk-9.9.9.tar.gz",
     ]

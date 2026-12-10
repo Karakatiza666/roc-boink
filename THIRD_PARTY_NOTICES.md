@@ -18,8 +18,8 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | The examples and tests | Joy (`licenses/joy/README.md` lists the files) |
 | A desktop SDK | Joy (the shared host library and the packages), and see `THIRD_PARTY_LICENSES.md` in the SDK archive |
 | The macOS platform | Joy (the shared host library and the packages), roc-native-macos (`platforms/macos/LICENSE-UPL`, `platforms/macos/UPSTREAM.md`) |
-| The macOS SDK (`roc-boink-macos-*-arm64-macos.tar.gz`) | Joy (the shared host library in `libhost.a`), roc-native-macos, Zig (in `libhost.a`, and with ports from musl and LLVM compiler-rt in `bin/boink`); the archive has Zig's, musl's and LLVM's texts in `licenses/boink/`; see `platforms/macos/THIRD_PARTY_LICENSES.md` in it |
-| A macOS app built with the macOS SDK | Joy (`libhost.a` and the core package), roc-native-macos, Zig (its standard library, in `libhost.a`) |
+| The macOS platform bundle (`roc-boink-macos-*.tar.zst`) | Joy (the shared host library in `libhost.a`), roc-native-macos, Zig (in `libhost.a`, with ports from musl and LLVM compiler-rt); the bundle has Zig's, musl's and LLVM's texts in `licenses/boink/`; see `THIRD_PARTY_LICENSES.md` in it. Its `.tbd` link stubs are generated from the names `libhost.a` references (UPL-1.0, as Boink): only Apple's install names and those symbol names, no Apple file |
+| A macOS app built with the macOS platform bundle | Joy (`libhost.a` and the core package), roc-native-macos, Zig (its standard library, in `libhost.a`) |
 | The DVUI platform (source) | Taffy (`zig/taffy/LICENSE`), tls-records (`zig/tls-records/LICENSE`), and the packages its build downloads, under their own licenses |
 
 A web app that you ship contains the platform, so ship these notices and `licenses/` with it. The Roc compiler also links its builtins into your app (Roc, below), and Roc downloads roc-websocket and any other package that an app header names.

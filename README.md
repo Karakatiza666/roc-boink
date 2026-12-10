@@ -95,7 +95,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | Job | Peak | Tier |
 |---|---|---|
 | `zig build boink` (cold) | 2.1 GiB | medium |
-| `zig build --build-file zig/boink/build.zig -Dtarget=x86_64-linux -Dcpu=baseline -Dstrip` (cold; the boink of package-blitz.sh, 119 s; for aarch64-macos.15.0, package-macos.sh, 1.0 GiB, 35 s, BK1) | 1.2 GiB | medium |
+| `zig build --build-file zig/boink/build.zig -Dtarget=x86_64-linux -Dcpu=baseline -Dstrip` (cold; the boink of package-blitz.sh, 119 s; for aarch64-macos.15.0, 1.0 GiB, 35 s, BK1) | 1.2 GiB | medium |
 | ci step `boink-build` (tests/ci/boink_build_test.sh and gate_fixes_test.sh, read files only, about a second) | 11 MiB | medium |
 | `roc check packages/core/main.roc` | 125 MiB | medium |
 | `roc test packages/core/main.roc` (and `packages/html`) | 16 MiB | medium |

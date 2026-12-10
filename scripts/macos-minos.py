@@ -1,5 +1,5 @@
 """The minimum macOS version of Mach-O files (LC_BUILD_VERSION, or LC_VERSION_MIN_MACOSX),
-read without Apple's tools, so it runs on Linux too (scripts/package-macos.sh).
+read without Apple's tools, so it runs on Linux too (scripts/release-macos.sh host-check).
 
 Usage: python3 -I scripts/macos-minos.py MAX FILE...
 FILE: a thin arm64 Mach-O, or an ar archive of them. Prints the count of each version. Exits 1

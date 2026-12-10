@@ -79,7 +79,7 @@ notices = open("THIRD_PARTY_NOTICES.md").read()
 for p in ("licenses/joy/LICENSE", "licenses/joy/README.md"):
     if rows and p not in notices:
         bad.append(f"THIRD_PARTY_NOTICES.md does not name {p}")
-# The macOS SDK ships platforms/macos/THIRD_PARTY_LICENSES.md and licenses/ (scripts/package-macos.sh).
+# The macOS platform bundle ships platforms/macos/THIRD_PARTY_LICENSES.md and licenses/ (scripts/release-macos.sh).
 mac = open("platforms/macos/THIRD_PARTY_LICENSES.md").read()
 for p in ("licenses/joy/LICENSE", "licenses/boink/", "zig-LICENSE", "musl-COPYRIGHT", "llvm-LICENSE.TXT"):
     if p not in mac:

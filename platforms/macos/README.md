@@ -49,46 +49,36 @@ Specs are `.scm` files in the canonical step lines of `packages/spec` (`docs/BOI
 
 The test build has the step mode (`BOINK_STEPS=FILE`), the spec mode, and counters; the release build has none of it (0 B). Environment of the test build: `BOINK_APPEARANCE=dark`, `BOINK_SHOT=FILE` (a PNG of the window), `BOINK_NO_COUNTERS=1`, `BOINK_SPLIT`. Any build: `BOINK_TIMING=1` (each turn's engine, apply and layout times on stderr), `BOINK_WORKERS=N` (the worker pool limit). `ROC_ASSETS` names the assets folder of an app outside a bundle.
 
-## Build an app from the SDK
+## Build an app from the release URL
 
-The release SDK `roc-boink-macos-VERSION-arm64-macos.tar.gz` holds the platform with a prebuilt `libhost.a` (the release build), `bin/boink`, `bin/boink-macos-stubs`, `bin/boink-macos-bundle` and `examples/counter_tpl`. You need an Apple silicon Mac with macOS 15 or newer, the Command Line Tools (`xcode-select --install`; Xcode is not needed) and `roc` `nightly-2026-11-30-67e986d` on PATH. The host is built with Swift 6.1.2 (Xcode 16.4). The release check links, launches and bundles an app with the Command Line Tools 16.4 (SDK 15.5, the oldest checked) and 26 (SDK 26.5), and with the SDK 26.2 of Xcode 26.3.
+The macOS platform is one Roc bundle, `roc-boink-macos`, named by its release URL as the other platforms are. It holds the prebuilt `libhost.a` (the release build) and the `.tbd` link stubs of the libraries the host calls. You need:
 
-```sh
-curl -LO https://github.com/Karakatiza666/roc-boink/releases/download/0.0.1/roc-boink-macos-0.0.1-arm64-macos.tar.gz   # curl sets no quarantine flag
-curl -LO https://github.com/Karakatiza666/roc-boink/releases/download/0.0.1/SHA256SUMS && shasum -a 256 -c SHA256SUMS --ignore-missing
-mkdir -p ~/sdk && tar -C ~/sdk -xzf roc-boink-macos-0.0.1-arm64-macos.tar.gz
-SDK=~/sdk/roc-boink-macos-0.0.1
-$SDK/bin/boink-macos-stubs          # once: Apple's .tbd stubs from your SDK into $SDK/platforms/macos/targets/
-```
+- an Apple silicon Mac with macOS 15 or later to run an app;
+- `roc` `nightly-2026-11-30-67e986d` on PATH.
 
-An app names the platform by its path in the SDK, and `core` and the controls (`roc-boink-appkit`) by their release URLs. The SDK's `README.md` and `examples/counter_tpl/app.roc` have the exact URLs:
+Linking needs no Xcode and no Command Line Tools. The stubs in the bundle are generated from the names `libhost.a` references, and roc links with its own `ld64.lld` and its own `libSystem.tbd`, so it reads no SDK. The stub probe linked and ran `counter_tpl` and `swap_tpl` that way under `env -i DEVELOPER_DIR=/nonexistent`, with no `SDKROOT` and `PATH=/usr/bin:/bin`, and every spec passed. The release check builds `counter_tpl` and `todos_tpl` from the bundle URLs in the same environment.
+
+An app names the platform, `core` and the controls (`roc-boink-appkit`) by their release URLs, which `manifest-macos.json` of the release lists:
 
 ```roc
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "<roc-boink-core URL>",
 	macos: "<roc-boink-appkit URL>",
-	pf: platform "../sdk/roc-boink-macos-0.0.1/platforms/macos/main.roc",
+	pf: platform "<roc-boink-macos URL>",
 }
 ```
 
-<!-- mkdir: bx1: boink creates it; remove this line -->
+and one value, `main = App.{ init!, view, ops }` (`import core.App`). Name core by exactly the release's URL: the platform names it so, and two spellings of core are two packages.
 
-```sh
-mkdir -p build
-$SDK/bin/boink build --output=build/MyApp myapp/app.roc     # roc build, with the link
-$SDK/bin/boink-macos-bundle --exe build/MyApp --app myapp --id com.example.myapp --version 1.0.0 [--icon myapp/assets/icon.png]
-open build/MyApp.app
-```
+An app with `.boink` templates builds with `boink build --target=macos --output=build/MyApp myapp/app.roc`. `boink` for macOS comes from the release's tools archive `boink-VERSION-aarch64-macos.tar.gz`. `--target=macos` is needed because a platform named by a hash URL has no name boink can read; detecting the platform from the URL is a follow-up. A hand-written app that lowers its view (`ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)`) builds with `roc build`. The first build downloads the bundles; after that Roc's cache serves them. The link reads `libhost.a` and the stubs from the bundle's `targets/arm64mac/` and signs the program ad-hoc. It runs no `ld`, `swiftc` or `xcrun`. In a checkout, `scripts/macos.sh bundle APP` puts a built program in `NAME.app`.
 
-The link is part of `roc build`: it reads `libhost.a` and the stubs from `targets/arm64mac/` and the sysroot from `targets/macos-sysroot/`, links with roc's own `ld64.lld` and signs ad-hoc. It runs no `ld`, `swiftc` or `xcrun`. `boink-macos-bundle` requires `--id` (`CFBundleIdentifier`) and `--version` (`CFBundleShortVersionString`; `--build N` sets `CFBundleVersion`, by default the same). `--app DIR` copies `DIR/assets/` into the bundle, `--icon` makes `AppIcon.icns` from a 1024 px PNG, `--name` and `--out` set the bundle's name and directory. It signs the bundle ad-hoc and checks it with `codesign --verify --strict`.
+Gatekeeper: apps are signed ad-hoc, not with a Developer ID, and not notarized. An app you build on your own Mac runs. A copy sent to another Mac through a browser, mail or AirDrop is quarantined and blocked: on that Mac, run `xattr -dr com.apple.quarantine MyApp.app`, or use System Settings, Privacy & Security, Open Anyway. Roc downloads the bundle itself, which sets no quarantine flag.
 
-Gatekeeper: apps are signed ad-hoc, not with a Developer ID, and not notarized. An app you build on your own Mac runs. A copy sent to another Mac through a browser, mail or AirDrop is quarantined and blocked: on that Mac, run `xattr -dr com.apple.quarantine MyApp.app`, or use System Settings, Privacy & Security, Open Anyway. The same holds for the SDK when a browser downloads it: use `curl`, or run `xattr -dr com.apple.quarantine` on the unpacked directory.
-
-`scripts/package-macos.sh sdk VERSION` makes the SDK on a Mac (after `scripts/macos.sh host`; it builds `bin/boink` itself, for macOS 15.0 and the baseline CPU); `--dry-run` stages it on any OS without the host. It bundles `roc-boink-core` and `roc-boink-appkit` as `scripts/release.sh` does and writes `manifest-macos.json`; `scripts/release-check-macos.sh manifest.json manifest-macos.json` checks that the two halves of a release name the same bundles.
+`scripts/release-macos.sh bundle VERSION` makes the bundle on a Mac (after `scripts/macos.sh host`): it bundles `roc-boink-core` and `roc-boink-appkit` as `scripts/release.sh` does, generates the stubs into the platform's `targets/arm64mac/` with `scripts/macos-stub-gen.py` (never committed), checks them with `scripts/macos-overlay-check.sh`, and writes `manifest-macos.json`. `scripts/release-macos.sh check DIR` builds `counter_tpl` from those bundles with no SDK. `scripts/release-check-macos.sh manifest.json manifest-macos.json` checks that the two halves of a release name the same bundles. `scripts/release-macos.sh self-test` runs the bundling on Linux against a fake host.
 
 ## Runner jobs
 
-The workflow `.github/workflows/macos.yml` runs on a push to `macos-ci` or `macos-ci-*` (not for a docs-only push or a commit message with `[skip mac]`). `ci/macos-jobs` selects the jobs, one name per line: `engine`, `check`, `typecheck`, `probe`, `host`, `app NAME`, `spec APP NAME`, `bundle APP`, `live APP`, `timings`, `release-sdk`, `axprobe`. The header of that file says what each runs. Use few: one push per real attempt, the smallest job list, `typecheck` before a full build, each job under 15 minutes (`releases`: 30, `axprobe` and `keysprobe`: 30). Artifacts are public, so they hold no program, bundle or library: `scripts/macos-artifacts-check.py` (the step `macos-artifacts` of `scripts/ci.sh`; no Mac) fails when an upload path could match one; the log of the `specs` job (its bundles step) has each bundle's files, `Info.plist` and signature. A spec is written and passes on the Linux test host first.
+The workflow `.github/workflows/macos.yml` runs on a push to `macos-ci` or `macos-ci-*` (not for a docs-only push or a commit message with `[skip mac]`). `ci/macos-jobs` selects the jobs, one name per line: `engine`, `check`, `typecheck`, `probe`, `host`, `app NAME`, `spec APP NAME`, `bundle APP`, `live APP`, `timings`, `release-bundle`, `axprobe`. The header of that file says what each runs. Use few: one push per real attempt, the smallest job list, `typecheck` before a full build, each job under 15 minutes (`releases`: 30, `axprobe` and `keysprobe`: 30). Artifacts are public, so they hold no program, bundle or library: `scripts/macos-artifacts-check.py` (the step `macos-artifacts` of `scripts/ci.sh`; no Mac) fails when an upload path could match one; the log of the `specs` job (its bundles step) has each bundle's files, `Info.plist` and signature. A spec is written and passes on the Linux test host first.
 
 A line `os macos-26` runs the `apps`, `specs` (with the bundles) and `releases` jobs on that runner version as well (a matrix over `macos-15` and it; their artifacts are named `apps-macos-15`, `apps-macos-26`, and so on). The runners are arm64 only: the host is built for `arm64-apple-macos15.0`, so the Intel runners (`macos-15-intel`) cannot run it. Read a result as "built for macOS 15.0, tested on 15.8 and 26.x": 15.0 to 15.7 are not run, and the compiler refuses an API newer than 15.0 with no availability check, so the API side is checked when the host is built.
 
@@ -112,7 +102,7 @@ The checks drive the release app from outside (System Events, `osascript`, `pbpa
 
 The `outside` job builds the release host in the checkout with Xcode, copies only what a user would get (the platform with its `libhost.a`, `packages/`, two examples, the `boink` and `roc` binaries, the sysroot script; no `.git`, tests, `.tmp` or docs) into a directory outside the checkout, selects the Command Line Tools with `xcode-select`, and builds `counter_tpl` and `stopwatch_tpl` there (`scripts/macos-outside.sh`). Variant (a) makes the `.tbd` stubs and the sysroot in that directory from the CLT SDK. Variant (b) uses no Apple tools (a clean environment, `DEVELOPER_DIR` pointing nowhere) and takes the stubs from the checkout's build: it is measured only, since a release that ships stubs of one SDK is a decision for the release. It also runs `scripts/macos.sh typecheck` with the CLT's Swift, which shows whether the host compiles with the older compiler. Variant (a) gates the job; variant (b) and the typecheck give a `::warning`.
 
-This job measures what a checkout's own files give. The `release-sdk` job makes the same build from the SDK archive alone, with the Command Line Tools 16.4 and 26 and with the SDK of Xcode 26.3 (`scripts/package-macos.sh user-build`). A `boink` or `roc` binary downloaded with a browser is quarantined and not notarized, so Gatekeeper blocks it in Terminal.
+This job measures what a checkout's own files give. The `release-bundle` job builds `counter_tpl` from the platform bundle alone, with no SDK (`scripts/release-macos.sh check`). A `boink` or `roc` binary downloaded with a browser is quarantined and not notarized, so Gatekeeper blocks it in Terminal.
 
 ## Runner check of Safari (the web examples)
 

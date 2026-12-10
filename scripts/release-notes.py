@@ -45,7 +45,6 @@ def notes(version, dist):
     bundles = [x["name"] for x in m["files"] if not x["name"].endswith(".js")]
     blitz = f"roc-boink-blitz-{version}-x86_64-linux.tar.gz"
     dvui = f"boink-dvui-sdk-{version}.tar.gz"
-    macos = f"roc-boink-macos-{version}-arm64-macos.tar.gz"
     sums = [(sha256(os.path.join(dist, f"blitz-{version}", blitz)), blitz), (sha256(os.path.join(dist, f"dvui-{version}", dvui)), dvui)]
     names = ", ".join(f"`{b}`" for b in bundles)
     lines = [
@@ -63,7 +62,8 @@ def notes(version, dist):
         "",
         f"- Roc bundles (`NAME-HASH.tar.zst`): {names}.",
         "- `roc-boink-runtime.js`: the browser runtime, with `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE` and `licenses-joy-README.md`.",
-        f"- SDKs: `{blitz}` (Blitz, Linux x86_64), `{dvui}` (DVUI, Linux x86_64), `{macos}` (macOS, Apple silicon).",
+        f"- SDKs: `{blitz}` (Blitz, Linux x86_64), `{dvui}` (DVUI, Linux x86_64).",
+        f"- macOS (Apple silicon): the platform bundle `roc-boink-macos` (`NAME-HASH.tar.zst`, in `manifest-macos.json`). Apps run on macOS 15 or later; linking needs no Xcode and no Command Line Tools. `boink` for macOS is in `boink-{version}-aarch64-macos.tar.gz`.",
         "- `SHA256SUMS` covers every file of the release except the two Linux SDKs; their sha256 are below.",
         "",
         "```",

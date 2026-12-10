@@ -63,8 +63,10 @@ platform ""
 		inputs_dir: "targets/",
 		# The host (`libhost.a`: the Swift host with the Zig engine adapter, made by
 		# `scripts/macos.sh host` on the Mac), then libobjc, the Swift runtime libraries (Core, Dispatch, ObjectiveC; the Foundation overlay is in Foundation.tbd)
-		# and the frameworks of AppKit, whose .tbd stubs come from the Mac's own SDK
-		# (never downloaded, never shipped; docs/BOINK_MACOS_HANDOVER.md O3).
+		# and the frameworks of AppKit, as .tbd stubs. In a checkout `scripts/macos.sh host`
+		# copies them from the Mac's own SDK. The release bundle has stubs generated from the
+		# names libhost.a references (`scripts/release-macos.sh`, `scripts/macos-stub-gen.py`),
+		# so a user's link needs no SDK; roc's own libSystem.tbd covers libSystem.
 		arm64mac: {
 			inputs: ["libhost.a", app, "libobjc.tbd", "libswiftCore.tbd", "libswiftDispatch.tbd", "libswiftObjectiveC.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd"],
 			output: Exe,

@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # The macOS half of a release against the Linux half:
-#   scripts/release-check-macos.sh MANIFEST_JSON MANIFEST_MACOS_JSON
-# manifest.json is scripts/release.sh's; manifest-macos.json is scripts/package-macos.sh's (the
+#   scripts/release-check-macos.sh MANIFEST_JSON MANIFEST_MACOS_JSON [RELEASE_DIR]
+# manifest.json is scripts/release.sh's; manifest-macos.json is scripts/release-macos.sh's (the
 # Mac job's artifact `release-macos`). The Mac job bundles roc-boink-core and roc-boink-appkit
-# itself, so its SDK names them by URLs that are content hashes. They pass when both halves
-# are of one clean commit, one version, one roc and one base URL, and both bundles have the same
-# file, hash, sha256 and bytes in the two manifests: then the SDK's URLs are the release's.
-# With a third argument, the release directory with the archive and manifest-macos.json copied
-# in, every file of manifest-macos.json must be there with its sha256 and bytes; then the two
-# Mac files join its SHA256SUMS, so a user can check the SDK with it.
+# itself, so the platform bundle roc-boink-macos names core by a URL that is a content hash.
+# They pass when both halves are of one clean commit, one version, one roc and one base URL, and
+# both package bundles have the same file, hash, sha256 and bytes in the two manifests: then the
+# platform's URLs are the release's.
+# With a third argument, the release directory with the Mac bundles and manifest-macos.json
+# copied in, every file of manifest-macos.json must be there with its sha256 and bytes; then
+# the platform bundle and manifest-macos.json join its SHA256SUMS.
 set -euo pipefail
 [ $# -ge 2 ] && [ $# -le 3 ] || { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 exec python3 -I - "$@" << 'PY'
@@ -29,6 +30,8 @@ for name in ("roc-boink-core", "roc-boink-appkit"):
     for key in ("file", "hash", "url", "sha256", "bytes"):
         if l[name].get(key) != m[name].get(key):
             bad.append(f"{name} {key}: manifest.json has {l[name].get(key)!r}, manifest-macos.json {m[name].get(key)!r}")
+if [f.get("kind") for f in mac["files"] if f["name"] == "roc-boink-macos"] != ["platform"]:
+    bad.append("manifest-macos.json has no row roc-boink-macos of kind platform")
 if len(sys.argv) > 3:
     for f in mac["files"]:
         path = os.path.join(sys.argv[3], f["file"])
@@ -50,5 +53,5 @@ if len(sys.argv) > 3:
     new = [hashlib.sha256(open(os.path.join(sys.argv[3], n), "rb").read()).hexdigest() + "  " + n + "\n" for n in names]
     with open(sums, "w") as f:
         f.writelines(sorted(keep + new, key=lambda line: line.split(None, 1)[1]))
-print(f"release-check-macos: pass: {lin['version']} at {lin['commit']}, roc-boink-core and roc-boink-appkit equal in both halves")
+print(f"release-check-macos: pass: {lin['version']} at {lin['commit']}, roc-boink-core and roc-boink-appkit equal in both halves, the platform roc-boink-macos")
 PY
