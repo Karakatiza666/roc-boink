@@ -172,7 +172,7 @@ stubs() {
 	python3 -I scripts/macos-stub-gen.py --sdk "$sdk" --out "$work/gen" --layout reexport --header \
 		--undefined "$work/undefined" --defined "$work/defined" > "$work/gen.log" 2>&1 || { cat "$work/gen.log" >&2; die "the stub generator failed"; }
 	mkdir -p "$dir"
-	cp "$work/gen"/*.tbd "$dir/" || die "the generator wrote no stub"
+	cp "$work/gen"/*.tbd "$dir/" || { cat "$work/gen.log" >&2; die "the generator wrote no stub (its summary above)"; }
 	cp "$work/gen/stubs.txt" "$log"
 	left=$(sed -n '/^not in a stub/,$p' "$log" | sed 1d | grep -v '^  _roc' || true)
 	rm -rf "$work"
@@ -379,8 +379,10 @@ check_app() {
 # self_test: macos_release on a fake host (see the header), then the mutants: one end to end (a
 # name in no stub), the others on copies of the passing stage (check_stage in a subshell).
 self_test() {
-	local w=$REL/self-test fx=$ROOT/tests/macos/stub-probe core_url m
+	local w=$REL/self-test/x-u-y fx=$ROOT/tests/macos/stub-probe core_url m
 	rc=0
+	# x-u-y: a work path with `-u` in it, so that the fake nm tells `-u` from `-U` by its
+	# flags, not by a substring of the library's path.
 	rm -rf "$w"
 	mkdir -p "$w/bin"
 	# The listings: the fixture's, less the name only Metal (no input of arm64mac) has, plus one of
@@ -390,9 +392,9 @@ self_test() {
 	{
 		echo '#!/bin/sh'
 		echo '# nm of the self-test: the fixture listings (-u: NM_UNDEFINED or the 9-library one, -U: the defined).'
-		echo 'case "$*" in'
-		echo "*-u*) cat \"\${NM_UNDEFINED:-$w/undefined}\" ;;"
-		echo "*-U*) cat \"$fx/libhost.defined\" ;;"
+		echo 'case " $* " in'
+		echo "*' -u '*) cat \"\${NM_UNDEFINED:-$w/undefined}\" ;;"
+		echo "*' -U '*) cat \"$fx/libhost.defined\" ;;"
 		echo '*) echo "fake nm: $*" >&2; exit 2 ;;'
 		echo 'esac'
 	} > "$w/bin/nm"
@@ -448,7 +450,7 @@ self_test() {
 # run_case NAME pass|fail [VAR=VALUE...]: `bundle` on the self-test's fake host; sets rc=1 when
 # the result is not the wanted one.
 run_case() {
-	local name=$1 want=$2 got w=$REL/self-test fx=$ROOT/tests/macos/stub-probe
+	local name=$1 want=$2 got w=$REL/self-test/x-u-y fx=$ROOT/tests/macos/stub-probe
 	shift 2
 	if env ${@+"$@"} PATH="$w/bin:$PATH" LIB="$w/libhost.a" MACOS_SDK="$fx/sdk" SKIP_HOST_CHECK=1 BASE_URL=https://example.invalid/9.9.9 \
 		bash "$ROOT/scripts/release-macos.sh" bundle 9.9.9 "$w/out-$name" > "$w/$name.log" 2>&1; then got=pass; else got=fail; fi
@@ -463,7 +465,7 @@ run_case() {
 
 # mutant NAME MESSAGE: check_stage of the changed copy self-test/m fails with MESSAGE; else rc=1.
 mutant() {
-	local got w=$REL/self-test
+	local got w=$REL/self-test/x-u-y
 	if got=$( (check_stage "$w/m" "$core_url") 2>&1); then
 		echo "release-macos: self-test FAIL: $1: the stage check passed"
 		rc=1
