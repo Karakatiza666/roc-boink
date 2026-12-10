@@ -1029,6 +1029,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
+      - name: rustup's llvm-tools (llvm-ar, llvm-strip for scripts/release-normalize.py)
+        shell: bash
+        run: |
+          set -euo pipefail
+          { command -v rustup || { echo "::error::no rustup on the runner: release-normalize.py needs rustup's llvm-tools"; exit 1; }
+            rustup component add llvm-tools
+            rustc --version
+            ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/; } 2>&1 | tee llvm-tools.log
       - name: boink tool
         shell: bash
         run: scripts/boink-tool-mac.sh ci 2>&1 | tee boinktool.log
