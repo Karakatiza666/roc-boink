@@ -3,15 +3,36 @@
 # home with a Roc cache of its own, and the check of a platform bundle. The caller sets `roc`
 # (an absolute path).
 
-# release_dirty: print the paths that make the tree of the current directory dirty for a
-# release (one `git status --porcelain` line each); print nothing for a clean tree. Dirty is a
-# tracked change, or an untracked file under the source dirs of a release: the runner's logs and
+# release_dirty [ROOT]: print the paths that make the tree of ROOT dirty for a release (one
+# `git status --porcelain` line each); print nothing for a clean tree. ROOT defaults to the
+# repository of this file, never the current directory. Dirty is a tracked change, or an
+# untracked file under the source dirs of a release (editors: the .vsix): the runner's logs and
 # caches (the checkout root, .tmp/) are not sources. Fails when git does.
 release_dirty() {
-  local tracked sources
-  tracked=$(git status --porcelain --untracked-files=no) || return 1
-  sources=$(git status --porcelain -- packages platforms hostlib zig licenses scripts templates examples) || return 1
+  local root=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)} tracked sources
+  tracked=$(git -C "$root" status --porcelain --untracked-files=no) || return 1
+  sources=$(git -C "$root" status --porcelain -- packages platforms hostlib zig licenses scripts templates examples editors) || return 1
   printf '%s\n' "$tracked" "$sources" | sed '/^$/d' | awk '!seen[$0]++'
+}
+
+# release_guard [ROOT]: the one rule of a release for a dirty tree, for every release script.
+# Clean: prints nothing, returns 0. Dirty: prints the first paths and the rule to stderr and
+# returns 1, except with RELEASE_ALLOW_DIRTY=1 (a local experiment, never a published release):
+# a warning, `-dirty` on stdout (the caller appends it to the commit) and 0. The caller skips it
+# when the commit is unknown (no git).
+release_guard() {
+  local changes
+  changes=$(release_dirty "$@") || { echo "release: git status failed" >&2; return 1; }
+  [ -n "$changes" ] || return 0
+  if [ "${RELEASE_ALLOW_DIRTY:-}" = 1 ]; then
+    echo "release: WARNING: dirty tree, RELEASE_ALLOW_DIRTY=1 (a local experiment, never a published release)" >&2
+    printf %s -dirty
+    return 0
+  fi
+  echo "release: the tree is dirty; the first paths:" >&2
+  printf '%s\n' "$changes" | head -n 5 >&2
+  echo "release: a release needs a clean tree (RELEASE_ALLOW_DIRTY=1 for a local experiment)" >&2
+  return 1
 }
 
 # zig_prefetch [ZIG_BUILD_OPTION...]: fetch the dependencies that a zig build with these options

@@ -257,6 +257,8 @@ macos_release() {
 	[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version $version is not MAJOR.MINOR.PATCH"
 	local base=${BASE_URL:-https://github.com/Karakatiza666/roc-boink/releases/download/$version}
 	base=${base%/}
+	# Early: a dirty tree fails in seconds (checked again before the manifest).
+	[ "$(git -C "$ROOT" rev-parse HEAD 2> /dev/null || echo unknown)" = unknown ] || release_guard "$ROOT" > /dev/null || die "the tree is dirty"
 	[ "${SKIP_HOST_CHECK:-}" = 1 ] || host_check
 	[ -f "$lib" ] || die "no $lib"
 	[ -n "$sdk" ] || sdk=$(xcrun --sdk macosx --show-sdk-path) || die "no SDK to read the libraries' exports from (xcrun)"
@@ -301,16 +303,10 @@ macos_release() {
 	rm -rf "${REL:?}/$NAME"
 	cp -R "$top" "$REL/$NAME"
 
-	local commit tracked sources nightly
+	local commit nightly
 	nightly=$(roc_nightly)
 	commit=$(git rev-parse HEAD 2> /dev/null) || commit=unknown
-	# Untracked files count only where the bundles come from: the runner has logs and a Zig
-	# cache in the checkout, which are not sources.
-	if [ "$commit" != unknown ]; then
-		tracked=$(git status --porcelain --untracked-files=no) || die "git status failed"
-		sources=$(git status --porcelain -- packages platforms hostlib zig licenses scripts) || die "git status failed"
-		[ -z "$tracked$sources" ] || commit+=-dirty
-	fi
+	[ "$commit" = unknown ] || commit+=$(release_guard "$ROOT") || die "the tree is dirty"
 	python3 -I - "$out" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$core_file" "$appkit_file" "$platform_file" << 'PY'
 import hashlib, json, os, sys
 out, version, commit, run, roc, base, core, appkit, platform = sys.argv[1:]

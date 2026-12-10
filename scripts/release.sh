@@ -34,10 +34,10 @@
 # release names core by that one URL (one-core rule), which the script checks.
 #
 # A release needs a clean tree: tracked changes, or untracked files under the source dirs of a
-# release (release_dirty below), fail the script before it writes manifest.json, and name the
-# first dirty paths. Logs and caches of a CI runner (the checkout root, .tmp/) do not count.
-# RELEASE_ALLOW_DIRTY=1 is for local experiments only (never a published release): it warns
-# and the commit of manifest.json gets `-dirty`.
+# release (release_dirty in release-lib.sh), fail the script at its start and again before it
+# writes manifest.json, and name the first dirty paths. Logs and caches of a CI runner (the
+# checkout root, .tmp/) do not count. RELEASE_ALLOW_DIRTY=1 is for local experiments only
+# (never a published release): it warns and the commit of manifest.json gets `-dirty`.
 #
 # manifest.json: version, commit (with `-dirty` when the tree has changes), run (GITHUB_RUN_ID),
 # roc (the compiler's version), base_url, and for each bundle and the runtime its name, hash
@@ -64,6 +64,8 @@ roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
 export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
 mkdir -p "$TMPDIR" .tmp/release
 . scripts/release-lib.sh
+# Early: a dirty tree fails in seconds (checked again before the manifest).
+[ "$(git rev-parse HEAD 2>/dev/null || echo unknown)" = unknown ] || release_guard >/dev/null || die "the tree is dirty"
 
 die() { echo "release.sh: $*" >&2; exit 1; }
 
@@ -200,17 +202,7 @@ done
 
 commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
 if [ "$commit" != unknown ]; then
-  changes=$(release_dirty) || die "git status failed"
-  if [ -n "$changes" ]; then
-    if [ "${RELEASE_ALLOW_DIRTY:-}" = 1 ]; then
-      echo "release.sh: WARNING: dirty tree, RELEASE_ALLOW_DIRTY=1 (a local experiment, never a published release)" >&2
-      commit+=-dirty
-    else
-      echo "release.sh: the tree is dirty; the first paths:" >&2
-      printf '%s\n' "$changes" | head -n 5 >&2
-      die "a release needs a clean tree (RELEASE_ALLOW_DIRTY=1 for a local experiment)"
-    fi
-  fi
+  commit+=$(release_guard) || die "the tree is dirty"
 fi
 nightly=$("$roc" version) || die "$roc version failed"
 [[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"
