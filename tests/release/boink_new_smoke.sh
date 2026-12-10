@@ -38,6 +38,7 @@ s.serve_forever()
 server=$!
 trap 'kill $server 2> /dev/null || true' EXIT
 for _ in $(seq 100); do [ -f "$w/port" ] && break; sleep 0.1; done
+[ -f "$w/port" ] || { echo "boink_new_smoke: the local server wrote no port in 10 s" >&2; cat "$w/server.log" >&2; exit 1; }
 port=$(cat "$w/port")
 fail=0
 for p in $platforms; do
