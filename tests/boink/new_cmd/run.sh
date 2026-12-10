@@ -68,7 +68,7 @@ else
   [ ! -e "$work/dev" ] || bad "no server wrote $work/dev"
   # No curl on PATH: a clear message, no crash.
   mkdir -p "$work/nocurl-path"
-  msg=$(env PATH="$work/nocurl-path" BOINK_RELEASE_BASE=http://127.0.0.1:1/ timeout 20 "$boink" new "$work/nocurl" 2>&1); rc=$?
+  msg=$(timeout 20 env PATH="$work/nocurl-path" BOINK_RELEASE_BASE=http://127.0.0.1:1/ "$boink" new "$work/nocurl" 2>&1); rc=$?
   [ $rc = 1 ] || bad "no curl: exit $rc (not 1): $msg"
   grep -qF "cannot run curl" <<< "$msg" && grep -qF -- "--urls FILE" <<< "$msg" || bad "no curl: $msg"
   [ ! -e "$work/nocurl" ] || bad "no curl wrote $work/nocurl"
