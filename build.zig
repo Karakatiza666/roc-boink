@@ -649,7 +649,10 @@ fn addMacosEngine(b: *std.Build) void {
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
-//                            (-Dmacos-update writes the transcripts there instead)
+//                            (-Dmacos-update writes the transcripts there instead); and
+//                            tests/boink/macos_no_ops, an app without `ops` (FL1 F5) built
+//                            with roc alone (boink refuses it), which must stop at the start
+//                            with the platform's text (`fatal: roc crashed: ...`, exit 3)
 fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     const linux = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
     const update = b.option(bool, "macos-update", "zig build macos-linux-test: write the transcripts to tests/macos/<app>.out") orelse false;
@@ -668,7 +671,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
     const step = b.step("macos-linux-test", "Build examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl, about_tpl and search_tpl for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
-    const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "" }{
+    // `roc`: built with roc, not boink; `code`: the exit status the run must give.
+    const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "", roc: bool = false, code: u8 = 0 }{
         .{ .name = "counter", .module = "Counter" },
         .{ .name = "todos", .module = "Todos" },
         .{ .name = "fade", .module = "Fade" },
@@ -677,6 +681,9 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "search", .module = "Search" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
+        // FL1 F5: an app without `ops` stops in `roc_view`, before a view is made (the
+        // host's fatal exit is 3); boink refuses to build it, so roc builds it.
+        .{ .name = "no_ops", .module = "", .dir = "tests/boink/macos_no_ops", .roc = true, .code = 3 },
     };
     // `-Dmacos-only=NAME`: that app alone (scripts/macos-misplaced-mutant.sh).
     const only = b.option([]const u8, "macos-only", "zig build macos-linux-test: run only this app of tests/macos") orelse "";
@@ -684,7 +691,10 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     for (apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
         const dir = if (app.dir.len > 0) app.dir else b.fmt("examples/macos/{s}_tpl", .{app.name});
-        const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
+        const build_app = if (app.roc)
+            b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" })
+        else
+            b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("macos-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{dir})));
         if (app.module.len > 0) build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ dir, app.module })));
@@ -702,7 +712,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
             \\echo "[macos-linux] $5"
             \\timeout 60 "$1" "$2" > "$4"; c=$?
             \\if [ "$6" = 1 ]; then cp "$4" "$3"; else diff -u "$3" "$4" || exit 1; fi
-            \\exit $c
+            \\[ "$c" = "$7" ] && exit 0
+            \\echo "[macos-linux] $5: exit $c, want $7"; [ "$c" = 0 ] && exit 1; exit $c
             ,
             "sh",
         });
@@ -712,6 +723,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         _ = run.addOutputFileArg(b.fmt("{s}.out", .{app.name}));
         run.addArg(app.name);
         run.addArg(if (update) "1" else "0");
+        run.addArg(b.fmt("{d}", .{app.code}));
         run.has_side_effects = true;
         run.stdio = .inherit;
         last = &run.step;

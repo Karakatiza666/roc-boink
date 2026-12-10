@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	macos: "../../../packages/macos/main.roc",
 	pf: platform "../../../platforms/macos/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -14,6 +15,8 @@ import FadeRows
 # (`insertRows`, `removeRows` with `.effectFade`), and a row that a scroll or an edge crossing
 # mounts or unmounts does not fade. Its spec counts the animated row updates.
 Model : FadeRows.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| FadeRows.init!(args, ctx)

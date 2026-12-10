@@ -18,7 +18,7 @@ rm -rf "$work"
 mkdir -p "$work/a" "$work/b"
 cp "$case/Rows.boink" "$case/Keep.boink" "$case/app.roc" "$work/a/"
 cp "$case/Rows.boink" "$case/Keep.boink" "$work/b/"
-printf 'app [Model, init!, view] { pf: platform "../../../platforms/macos/main.roc" }\n' > "$work/b/app.roc"
+printf 'app [Model, main] { pf: platform "../../../platforms/macos/main.roc" }\n' > "$work/b/app.roc"
 fail=0
 for t in Rows Keep; do
   (cd "$work/a" && timeout 20 "$boink" gen --target=macos $t.boink) || { echo "boink gen $t.boink failed"; exit 1; }

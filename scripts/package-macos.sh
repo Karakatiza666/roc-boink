@@ -362,11 +362,14 @@ bundle ad-hoc and checks the signature.
 
 ## An app's header
 
-    app [Model, init!, ops, view] {
+    app [Model, main] {
         core: "$2",
         macos: "$3",
         pf: platform "<path to this SDK>/platforms/macos/main.roc",
     }
+
+and one value, \`main = App.{ init!, view, ops }\` (\`import core.App\`; \`ops\` is the op list of
+the app's template, \`ops = Counter.ops\`).
 
 The platform is named by its path in this SDK; \`core\` and \`macos\` by their release URLs.
 Name core by exactly this URL: the platform names it so, and two spellings of core are two

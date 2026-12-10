@@ -1,0 +1,2 @@
+> start
+fatal: roc crashed: This app has no template. The macOS platform draws native controls from a template: write the view in a .boink file and build with `boink build`.

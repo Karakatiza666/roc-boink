@@ -1,4 +1,4 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/macos/main.roc",
 	core: "../../../packages/core/main.roc",
 }

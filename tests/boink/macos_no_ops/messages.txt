@@ -1,0 +1,8 @@
+── ● NO TEMPLATE ── app.roc:17:1
+
+17 | main = App.{ init!, view }
+     ^
+
+This app has no template. The macOS platform draws native controls from a template: write the view in a .boink file and build with `boink build`, or give `ops` in `App.{ ... }` (an L3 app lowers its view itself):
+
+    ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)

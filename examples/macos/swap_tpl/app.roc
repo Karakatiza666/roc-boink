@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	macos: "../../../packages/macos/main.roc",
 	pf: platform "../../../platforms/macos/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -15,6 +16,8 @@ import Swaps
 # Its spec counts the CATransition each swap plays, also under Reduce Motion, where a push, a
 # move-in or a reveal is a fade unless `|always`.
 Model : Swaps.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| Swaps.init!(args, ctx)

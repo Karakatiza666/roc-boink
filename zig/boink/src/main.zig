@@ -533,6 +533,10 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
         p.off = "the platform of the app has no dev mode";
         return p;
     };
+    if (base.platform == .macos) {
+        p.off = "the platform of the app has no dev mode";
+        return p;
+    }
     if (keepm.appLiteral(src) == null) {
         p.off = "`main` is not an `App.{ ... }` literal";
         try ctx.err.print(ctx.a, "boink: `main` of {s} is not an `App.{{ ... }}` literal: the build has no dev mode\n", .{p.app_file});
@@ -548,6 +552,33 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
         p.off = "the app has no `Model` type";
     } else p.gen = true;
     return p;
+}
+
+/// FL1 F5 (`.tmp/design/fl1b-tree-shaking.md` 7): the macOS platform draws native controls
+/// from template ops, so an app on it (its platform line, `flavor.zig` `appPlatform`) whose
+/// directory has no `.boink` file and whose `App.{ ... }` literal gives no `ops` cannot start
+/// (the platform crashes in `roc_view`). boink says so at the `main =` line before roc runs;
+/// true: reported (exit 1). An `ops` written by hand (an L3 app) passes, and so does a `main`
+/// that is not a literal (the start-time error stays).
+fn macosNoOps(ctx: *Ctx, app: []const u8, src: []const u8) !bool {
+    const p = flavorm.appPlatform(src) orelse return false;
+    if (p.platform != .macos) return false;
+    const lit = keepm.appLiteral(src) orelse return false;
+    if (keepm.literalHas(src, "ops")) return false;
+    var at = lit.open;
+    while (at > 0 and src[at - 1] != '\n') at -= 1;
+    var d: diagm.Diag = .{ .gpa = ctx.a, .file = app, .src = src };
+    switch (d.report(at, "NO TEMPLATE",
+        \\This app has no template. The macOS platform draws native controls from a template: write the view in a .boink file and build with `boink build`, or give `ops` in `App.{{ ... }}` (an L3 app lowers its view itself):
+        \\
+        \\    ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)
+    , .{})) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => {},
+    }
+    try ctx.err.appendSlice(ctx.a, d.out.items);
+    flushErr(ctx);
+    return true;
 }
 
 fn writeKeepStatus(ctx: *Ctx, kp: *const KeepPlan) !void {
@@ -625,6 +656,9 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }
 
     const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
+    if (boinks.items.len == 0) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
+        if (try macosNoOps(ctx, app, app_src)) return 1;
+    } else |_| {};
     // The plugins of `Build.roc` (PL1): its runner is built when its key is new, started,
     // and configured; it ends after the stage.
     const limits = pluginLimits(ctx);

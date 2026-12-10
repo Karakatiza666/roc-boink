@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	macos: "../../../packages/macos/main.roc",
 	pf: platform "../../../platforms/macos/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -13,6 +14,8 @@ import Spring
 # `CASpringAnimation` (`Spring` timing), which overshoots and settles; its spec samples the
 # spring under the fake clock, counts the spring plays and turns Reduce Motion on.
 Model : Spring.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| Spring.init!(args, ctx)

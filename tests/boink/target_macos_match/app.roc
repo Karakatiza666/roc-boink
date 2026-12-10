@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	macos: "../../../packages/macos/main.roc",
 	pf: platform "../../../platforms/macos/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -17,6 +18,8 @@ Model : Lists.Model
 
 start : Model
 start = { st: Loading, note: "", next: 4 }
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start

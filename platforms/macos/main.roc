@@ -4,11 +4,14 @@
 ## an applier of the op list over the AppKit views of roc-native-macos). The views
 ## come from `packages/macos` (`Mac.roc`, layer 3).
 ##
-## The app gives its view as template ops (`ops`, decision D7): the host compiles
-## them, and the `View` tree is not built for it. A `.boink` app exposes the module's
-## `ops` (`ops = Counter.ops`); an L3 app lowers its view
-## (`ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)`). `view` stays for
-## the static render (`roc_render`), which the replay tests compare with. The second
+## The app is one value, `main : App(Model)` (core `App`). It gives its view as template
+## ops (the field `ops`, decision D7): the host compiles them, and the `View` tree is not
+## built for it. A `.boink` app gives the module's ops (`main = App.{ init!, view, ops }`
+## with `ops = Counter.ops`); an L3 app lowers its view
+## (`ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)`). An app without
+## `ops` stops at the start with a message (`view_for_host`), and `boink build` refuses
+## it before roc runs. `view` stays for the static render (`roc_render`), which the replay
+## tests compare with. The fields `keep` and `dev` are not read. The second
 ## argument of `ops` is the settle of an await part (step M10, AW6 step 6.5b): it lowers
 ## the settled part with `Template.settled_await_checked` (the Blitz platform's ops
 ## flavor) and hands the table to the host (`Host.settle!`).
@@ -19,9 +22,7 @@
 ## M13. Apps import the platform as `pf`.
 platform ""
 	requires {
-		[Model : model] for init! : Str, Ctx(model) => model,
-		ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model),
-		view : View(Model)
+		[Model : model] for main : App(model)
 	}
 	exposes [Worker]
 	packages {
@@ -77,6 +78,7 @@ platform ""
 		},
 	}
 
+import core.App
 import core.View
 import core.Ctx
 import core.Out
@@ -92,11 +94,18 @@ import Worker
 
 # The root block has handle 0, so replies of `init!` go to the root.
 init_for_host! : Str => Box(Model)
-init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
+init_for_host! = |flags| Box.box((main.init!)(flags, ctx_for(0)))
 
-## The view as template ops (D7). The engine adapter compiles them (T13).
+## The view as template ops (D7). The engine adapter compiles them (T13). The host calls
+## `roc_view` once at the start, before a window opens: an app without `ops` crashes there,
+## and the host prints the text and exits (1 on AppKit; 3 on the Linux test host and in
+## step mode, which end the transcript with `fatal:`). An app with `ops` has no trace of the branch.
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| ops(ctx_for, |block, part| settle_for!(block, Template.settled_await_checked(part, ctx_for, settle_for!, settle_roots)))
+view_for_host = |{}|
+	match main.?ops {
+		Ok(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await_checked(part, ctx_for, settle_for!, settle_roots)))
+		Err(MissingField) => crash "This app has no template. The macOS platform draws native controls from a template: write the view in a .boink file and build with `boink build`."
+	}
 
 # The end of an await task (docs/BOINK_TASK_WRITES.md 4.3): the table of the settled part goes
 # to the host, which swaps it in for the pending part of the await whose block is `block`.
@@ -116,7 +125,7 @@ settle_roots = |part| {
 ## and the scripted runs. In law mode (each await part between the bytes 2 and 3): the
 ## engine puts the render of each settled part in its place (`lawPage`).
 render_for_host : Box(Model) -> Str
-render_for_host = |b| View.render_in(view, Box.unbox(b), [], Bool.True)
+render_for_host = |b| View.render_in(main.view, Box.unbox(b), [], Bool.True)
 
 # The model as text (`Str.inspect`), for `expect model` in test scripts.
 inspect_for_host : Box(Model) -> Str

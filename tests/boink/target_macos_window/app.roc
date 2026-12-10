@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	macos: "../../../packages/macos/main.roc",
 	pf: platform "../../../platforms/macos/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Lens
@@ -19,6 +20,8 @@ import Keep
 # with the values of the `Mac.each_window` expects (packages/macos/Mac.roc), and that the
 # template renders as `Mac.each_window` with the same item.
 Model : Rows.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { rows: (0.U64..<100).iter().map(|i| "r${i.to_str()}").collect(), win: { ..Mac.list_window(3), overscan: 2 } }

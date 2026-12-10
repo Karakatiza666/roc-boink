@@ -1,9 +1,10 @@
-app [Model, init!, ops, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	macos: "../../../packages/macos/main.roc",
 	pf: platform "../../../platforms/macos/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Template
@@ -14,6 +15,8 @@ import Disclose
 # animated so the neighbours move. Its spec counts the shows, the hides and the neighbours that
 # moved, keeps a hidden child until its hide ends, and turns Reduce Motion on.
 Model : Disclose.Model
+
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| Disclose.init!(args, ctx)

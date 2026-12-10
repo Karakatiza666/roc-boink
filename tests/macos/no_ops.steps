@@ -1,0 +1,4 @@
+# tests/boink/macos_no_ops/app.roc on the Linux test host (zig build macos-linux-test): an app
+# without `ops` (FL1 F5) stops in `roc_view` at the start with the platform's text, exit 3
+# (the host's fatal exit; the AppKit host prints the text and exits 1).
+start
