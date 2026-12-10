@@ -172,6 +172,10 @@ def self_test():
     case("a matrix job skipped, selected (apps (macos-15))", _all(**{"apps (macos-15)": _job("apps (macos-15)", "skipped", 0)}), SELECT, 1, "SKIPPED but selected")
     case("apps unselected by both outputs, skipped", _all(**{"apps (macos-15)": _job("apps (macos-15)", "skipped", 0)}), dict(SELECT, apps="[]", checks="[]"), 0)
     case("apps selected by checks alone, skipped", _all(**{"apps (macos-15)": _job("apps (macos-15)", "skipped", 0)}), dict(SELECT, apps="[]", checks='["x"]'), 1)
+    # release-bundle selected, host not selected (host skipped): the run has release-bundle, and it passes or is red.
+    nohost = dict(SELECT, host="false")
+    case("release-bundle selected, host not selected: both ran/skipped", _all(host=_job("host", "skipped", 0)), nohost, 0, "| host | skipped |")
+    case("release-bundle selected, host not selected: it was skipped", _all(host=_job("host", "skipped", 0), **{"release-bundle": _job("release-bundle", "skipped", 0)}), nohost, 1, "| release-bundle | SKIPPED but selected")
     case("the summary's own row is left out", _all(summary=_job("summary", "failure", 1)), SELECT, 0, None)
 
     # The workflow: summary needs every job, and the rules of this file are the `if` of each job.
@@ -200,6 +204,20 @@ def self_test():
         print("macos-summary: self-test: the rules are for %s; the jobs are %s: FAIL" % (sorted(RULES), sorted(others - ALWAYS)))
     else:
         print("macos-summary: self-test: the %d selection rules equal the `if` of the jobs ok" % len(RULES))
+    # release-bundle waits for host and still runs when host is skipped (not selected), not when host failed.
+    rb = jobs.get("release-bundle", {})
+    need = rb.get("needs")
+    need = {need} if isinstance(need, str) else set(need or ())
+    cond = str(rb.get("if", ""))
+    for ok, what in (("host" in need and "select" in need, "needs select and host"),
+                     ("!cancelled()" in cond, "its `if` has !cancelled()"),
+                     ("needs.host.result == 'success'" in cond and "needs.host.result == 'skipped'" in cond, "its `if` accepts a host that succeeded or was skipped"),
+                     ("needs.select.outputs.release_bundle == 'true'" in cond, "its `if` asks for the selection")):
+        if ok:
+            print("macos-summary: self-test: release-bundle: %s ok" % what)
+        else:
+            fails += 1
+            print("macos-summary: self-test: release-bundle: %s: FAIL" % what)
     # The step of the workflow calls this script and keeps its exit status.
     step = "\n".join(str(s.get("run", "")) for s in jobs[SELF]["steps"])
     if "scripts/macos-summary.py" not in step or "SELECT" not in step:

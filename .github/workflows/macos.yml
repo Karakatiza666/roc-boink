@@ -4,12 +4,12 @@
 # The jobs run in waves chained by needs (each job of a wave needs the wave before it, and runs even when a
 # job there failed), at most 3 macOS runners at once in the waves:
 #   wave 1: host, engine, typecheck
-#   wave 2: check, lives, safari (lives caches the test host for wave 3)
+#   wave 2: check, lives, safari, release-bundle (lives caches the test host for wave 3; release-bundle needs
+#           host only, the longest job of wave 1, and runs when host is not selected too)
 #   wave 3: apps, specs (with the bundles), timings
 #   wave 4: releases, outside, axprobe
 #   wave 5: keysprobe, probe
-# stubprobe (MSP1) and release-bundle use nothing of the other jobs and need only select: each starts at once, on
-# its own runner, beside wave 1 (so up to 5 runners at the start; GitHub queues what the pool cannot give).
+# stubprobe (MSP1) needs only select: it starts at once, on its own runner.
 # A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps and specs in wave 3 (5) and to releases in wave 4 (4).
 name: macos
@@ -641,8 +641,10 @@ jobs:
   # manifest-macos.json are uploaded; the bundles (and stubs.txt, manifest-macos.json again) only with the line
   # `release-bundle-upload` (artifact `release-macos`). The stubs leave the runner only inside the platform bundle.
   release-bundle:
-    needs: select
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_bundle == 'true') }}
+    # It uses nothing of host; it waits for it only to keep to the waves (host is the longest job of wave 1). A host
+    # that is not selected is skipped, and the job still runs; a host that failed or was cancelled stops it.
+    needs: [select, host]
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_bundle == 'true') && (needs.host.result == 'success' || needs.host.result == 'skipped') }}
     runs-on: macos-15
     timeout-minutes: 20
     env:
