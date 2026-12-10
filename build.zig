@@ -1199,7 +1199,7 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
         .other_step => |cs| sdl_lib = cs,
         else => {},
     };
-    const sdl = sdl_lib orelse @panic("DVUI's sdl3 module links no SDL3 library");
+    const sdl = sdl_lib orelse return; // the SDL3 lazy dependency is not fetched yet: zig fetches it and runs build() again
     step.dependOn(&b.addInstallFileWithDir(window.getEmittedBin(), .{ .custom = "dvui-release/window" }, "libhost.a").step);
     step.dependOn(&b.addInstallFileWithDir(sdl.getEmittedBin(), .{ .custom = "dvui-release/window" }, "libSDL3.a").step);
     // AccessKit's static library (package-dvui.sh strips it and adds Zig's libunwind).
@@ -1698,7 +1698,7 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         .other_step => |cs| sdl_lib = cs,
         else => {},
     };
-    const sdl = sdl_lib orelse @panic("DVUI's sdl3 module links no SDL3 library");
+    const sdl = sdl_lib orelse return; // the SDL3 lazy dependency is not fetched yet: zig fetches it and runs build() again
     // -Dfreetype: FreeType's static library, linked by DVUI's module.
     var ft_lib: ?*std.Build.Step.Compile = null;
     if (freetype) for (dvui_dep.module("dvui_sdl3").link_objects.items) |lo| switch (lo) {
