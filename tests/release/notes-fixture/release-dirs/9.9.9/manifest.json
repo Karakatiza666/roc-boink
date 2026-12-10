@@ -5,8 +5,65 @@
   "roc": "nightly-2000-01-01-abcdef0",
   "base_url": "https://github.com/example/repo/releases/download/9.9.9",
   "files": [
-    {"name": "fake-core", "hash": "AAAA", "file": "fake-core-AAAA.tar.zst", "url": "https://github.com/example/repo/releases/download/9.9.9/fake-core-AAAA.tar.zst", "sha256": "00", "bytes": 1},
-    {"name": "fake-web", "hash": "BBBB", "file": "fake-web-BBBB.tar.zst", "url": "https://github.com/example/repo/releases/download/9.9.9/fake-web-BBBB.tar.zst", "sha256": "00", "bytes": 1},
-    {"name": "roc-boink-runtime.js", "hash": "", "file": "roc-boink-runtime.js", "url": "https://github.com/example/repo/releases/download/9.9.9/roc-boink-runtime.js", "sha256": "00", "bytes": 1}
+    {
+      "name": "fake-core",
+      "hash": "AAAA",
+      "file": "fake-core-AAAA.tar.zst",
+      "url": "https://github.com/example/repo/releases/download/9.9.9/fake-core-AAAA.tar.zst",
+      "sha256": "00",
+      "bytes": 1
+    },
+    {
+      "name": "fake-web",
+      "hash": "BBBB",
+      "file": "fake-web-BBBB.tar.zst",
+      "url": "https://github.com/example/repo/releases/download/9.9.9/fake-web-BBBB.tar.zst",
+      "sha256": "00",
+      "bytes": 1
+    },
+    {
+      "name": "roc-boink-runtime.js",
+      "hash": "",
+      "file": "roc-boink-runtime.js",
+      "url": "https://github.com/example/repo/releases/download/9.9.9/roc-boink-runtime.js",
+      "sha256": "00",
+      "bytes": 1
+    },
+    {
+      "name": "boink-x86_64-linux",
+      "kind": "tool",
+      "target": "x86_64-linux",
+      "file": "boink-9.9.9-x86_64-linux.tar.gz",
+      "url": "https://github.com/example/repo/releases/download/9.9.9/boink-9.9.9-x86_64-linux.tar.gz",
+      "sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "bytes": 1
+    },
+    {
+      "name": "boink-aarch64-linux",
+      "kind": "tool",
+      "target": "aarch64-linux",
+      "file": "boink-9.9.9-aarch64-linux.tar.gz",
+      "url": "https://github.com/example/repo/releases/download/9.9.9/boink-9.9.9-aarch64-linux.tar.gz",
+      "sha256": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+      "bytes": 1
+    },
+    {
+      "name": "boink-x86_64-windows",
+      "kind": "tool",
+      "target": "x86_64-windows",
+      "file": "boink-9.9.9-x86_64-windows.tar.gz",
+      "url": "https://github.com/example/repo/releases/download/9.9.9/boink-9.9.9-x86_64-windows.tar.gz",
+      "sha256": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
+      "bytes": 1
+    },
+    {
+      "name": "boink-aarch64-macos",
+      "kind": "tool",
+      "target": "aarch64-macos",
+      "file": "boink-9.9.9-aarch64-macos.tar.gz",
+      "url": "https://github.com/example/repo/releases/download/9.9.9/boink-9.9.9-aarch64-macos.tar.gz",
+      "sha256": "a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4",
+      "bytes": 1
+    }
   ]
 }

@@ -2,7 +2,7 @@
 
 This page is for a maintainer who makes a release. VERSION stands for the version, MAJOR.MINOR.PATCH. All commands run from the root of a clean checkout. A release is a GitHub release of the repository Karakatiza666/roc-boink, with the tag VERSION.
 
-A user of a release downloads two things: the platform, named by its URL in the app header (Roc fetches it), and the `boink` archive of their system. There is no SDK to unpack and no platform to copy into a project.
+A user of a release downloads two things: the platform, named by its URL in the app header (Roc fetches it), and the `boink` archive of their system. There is no SDK to unpack and no platform to copy into a project. The examples are in the repository (`examples/`).
 
 The files of a release keep their names. The URLs in `manifest.json` are `base_url` plus the file name, and the app headers name the bundles by those URLs. A renamed file breaks them.
 

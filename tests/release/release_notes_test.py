@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """scripts/release-notes.py makes short notes under GitHub's cap and fails over it.
 Run from the repo root: python3 -I tests/release/release_notes_test.py [SCRIPT]
-The input is the fixture tests/release/notes-fixture (a fake manifest and two fake SDK files). Without
+The input is the fixture tests/release/notes-fixture (a fake manifest with four boink archive rows). Without
 SCRIPT it also runs the mutant that has no cap check, and wants that run to fail."""
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -40,8 +41,8 @@ def suite(script):
         return
     text = open(out, encoding="utf-8").read()
     check("the notes are short", 0 < len(text) < 5000 and len(text) < CAP, str(len(text)))
-    blitz = os.path.join(FIXTURE, "blitz-9.9.9/roc-boink-blitz-9.9.9-x86_64-linux.tar.gz")
-    dvui = os.path.join(FIXTURE, "dvui-9.9.9/boink-dvui-sdk-9.9.9.tar.gz")
+    tools = ["x86_64-linux", "aarch64-linux", "x86_64-windows", "aarch64-macos"]
+    rows = {f["file"]: f["sha256"] for f in json.load(open(os.path.join(FIXTURE, "9.9.9/manifest.json")))["files"] if f.get("kind") == "tool"}
     want = [
         "Boink 9.9.9",
         "roc nightly-2000-01-01-abcdef0",
@@ -50,14 +51,14 @@ def suite(script):
         "`roc-boink-web`",
         "`fake-core`, `fake-web`",
         "`roc-boink-runtime.js`",
-        "`roc-boink-blitz-9.9.9-x86_64-linux.tar.gz`",
-        "`boink-dvui-sdk-9.9.9.tar.gz`",
         "`roc-boink-macos`",
-        f"{sha(blitz)}  roc-boink-blitz-9.9.9-x86_64-linux.tar.gz",
-        f"{sha(dvui)}  boink-dvui-sdk-9.9.9.tar.gz",
+        "the URL of the platform bundle",
+        *[f"`boink-9.9.9-{t}.tar.gz`" for t in tools],
+        *[f"{rows[f'boink-9.9.9-{t}.tar.gz']}  boink-9.9.9-{t}.tar.gz" for t in tools],
     ]
     for w in want:
         check(f"the notes hold {w[:50]!r}", w in text, "missing")
+    check("no SDK archive in the notes", "sdk" not in text.lower() and "roc-boink-blitz-9.9.9" not in text, "an SDK is named")
     check("one web header (one web URL)", "header-templates" not in text, "header-templates.roc is named")
     bundles = [l for l in text.splitlines() if l.startswith("- Roc bundles")][0]
     check("the runtime is not a bundle name", "runtime" not in bundles, bundles)

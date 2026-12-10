@@ -4,10 +4,11 @@
   python3 -I scripts/release-notes.py VERSION [DIST_DIR [OUT]]   write the notes (DIST_DIR dist, OUT .tmp/notes-VERSION.md)
   python3 -I scripts/release-notes.py --check FILE               check a notes file
 
-The notes are short: the release in one line, a link to CHANGELOG.md at the tag, the app headers, the
-downloads (the bundle names of dist/VERSION/manifest.json, the runtime and its license files, the
-three SDKs) and the sha256 of the two Linux SDKs, which SHA256SUMS does not cover. GitHub refuses a
-release body over 125,000 characters; both forms fail with a message when the notes are over it."""
+The notes are short: the release in one line, a link to CHANGELOG.md at the tag, the app headers, and
+the downloads: the two things a user takes (a platform URL for the app header, and the boink archive
+of their system), the bundle names of dist/VERSION/manifest.json, the runtime and its license files,
+and the sha256 of each boink archive (its "tool" row of the manifest). GitHub refuses a release body
+over 125,000 characters; both forms fail with a message when the notes are over it."""
 import hashlib
 import json
 import os
@@ -42,10 +43,11 @@ def notes(version, dist):
     if not base.endswith(suffix):
         sys.exit(f"release-notes: base_url {base!r} does not end with {suffix!r}")
     repo = base[: -len(suffix)]
-    bundles = [x["name"] for x in m["files"] if not x["name"].endswith(".js")]
-    blitz = f"roc-boink-blitz-{version}-x86_64-linux.tar.gz"
-    dvui = f"boink-dvui-sdk-{version}.tar.gz"
-    sums = [(sha256(os.path.join(dist, f"blitz-{version}", blitz)), blitz), (sha256(os.path.join(dist, f"dvui-{version}", dvui)), dvui)]
+    bundles = [x["name"] for x in m["files"] if x.get("kind") != "tool" and not x["name"].endswith(".js")]
+    tools = [x for x in m["files"] if x.get("kind") == "tool"]
+    if not tools:
+        sys.exit(f"release-notes: {manifest_path} has no boink archive (a row of kind \"tool\"; scripts/release-platforms.sh makes them)")
+    sums = [(x["sha256"], x["file"]) for x in tools]
     names = ", ".join(f"`{b}`" for b in bundles)
     lines = [
         f"Boink {version}, the Shpadoinkle architecture in Roc (roc {m['roc']}).",
@@ -59,11 +61,13 @@ def notes(version, dist):
         "",
         "## Downloads",
         "",
+        "A user takes two things: the URL of the platform bundle, in the app header (Roc downloads it), and the `boink` archive of their system. Nothing is copied into a project.",
+        "",
         f"- Roc bundles (`NAME-HASH.tar.zst`): {names}.",
         "- `roc-boink-runtime.js`: the browser runtime, with `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE` and `licenses-joy-README.md`.",
-        f"- SDKs: `{blitz}` (Blitz, Linux x86_64), `{dvui}` (DVUI, Linux x86_64).",
-        f"- macOS (Apple silicon): the platform bundle `roc-boink-macos` (`NAME-HASH.tar.zst`, in `manifest-macos.json`). Apps run on macOS 15 or later; linking needs no Xcode and no Command Line Tools. `boink` for macOS is in `boink-{version}-aarch64-macos.tar.gz`.",
-        "- `SHA256SUMS` covers every file of the release except the two Linux SDKs; their sha256 are below.",
+        "- `boink` archives, one for each system (`bin/boink`, or `bin/boink.exe` on Windows; the sha256 are below): " + ", ".join(f"`{f}`" for _, f in sums) + ".",
+        f"- macOS (Apple silicon): the platform bundle `roc-boink-macos` (`NAME-HASH.tar.zst`, in `manifest-macos.json`). Apps run on macOS 15 or later; linking needs no Xcode and no Command Line Tools. `boink` for macOS is the aarch64-macos archive.",
+        "- `SHA256SUMS` has the sha256 of every file of the release.",
         "",
         "```",
         *[f"{h}  {n}" for h, n in sums],

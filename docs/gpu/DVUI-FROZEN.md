@@ -1,6 +1,6 @@
 # The DVUI platform, frozen: what was left to do
 
-Status: record, 2026-11-21.
+Status: record, 2026-11-21. This page is historical: a DVUI release is now one URL bundle (docs/RELEASING.md), not the SDK archive named below.
 
 The DVUI desktop platform is frozen as of 2026-11-21. It gets bug fixes only, no new features.
 One exception: the template target work of `docs/TEMPLATE_TARGETS.md` section 3.4 (decision D2, step T8: `examples/dvui_tpl/`, the typed DVUI schema entries and their `Style` encoders). Nothing outside that scope changes.

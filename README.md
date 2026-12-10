@@ -25,7 +25,7 @@ The platform and `html` depend on `core`. An app depends on all three, with the 
 
 Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, SSR with hydration, desktop with Blitz or DVUI, macOS, tests): [docs/RECIPES.md](docs/RECIPES.md).
 
-The steps of a release (bundles, SDKs, tag, GitHub release, checks): [docs/RELEASING.md](docs/RELEASING.md).
+The steps of a release (bundles, platforms, boink archives, tag, GitHub release, checks): [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Layout
 
@@ -633,6 +633,8 @@ Conditions: the run of 2026-12-06 at commit 1d1ae377, on one machine (AMD Ryzen 
 The full results, the conditions and the steps to record a run: [perf/jfb/README.md](perf/jfb/README.md).
 
 ## Release
+
+A user of a release takes two things: the URL of the platform bundle, which an app names in its header and Roc downloads, and the `boink` archive of their system. There is no SDK archive and no platform to copy into a project. The examples are in the repository (`examples/`, for Blitz `examples/blitz` and `examples/widgets`, for DVUI `examples/dvui`); guides: [docs/dvui/README.md](docs/dvui/README.md), [docs/gpu/blitz-design.md](docs/gpu/blitz-design.md).
 
 `tools/zig/zig build release` builds the hosts and `boink`, then `scripts/release.sh` writes to `dist/<version>/`:
 
