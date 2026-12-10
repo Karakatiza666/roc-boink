@@ -161,7 +161,7 @@
 #                      fake GitHub API and boink --version, then four mutants: wrong prefix, two
 #                      app bundles, no roc: pin, a missing target), and scripts/boink-tool-mac.sh
 #                      self-test (the arm64mac app's ad-hoc signature, a changed and an unsigned
-#                      mutant). Skipped without tln.
+#                      mutant, a wrong sha256 of tln). Skipped without tln.
 #   release-dvui       the DVUI bundles of REL3 R2: the two host builds (zig build dvui-release and
 #                      dvui-release -Ddvui), zig build release into .tmp/ci/release-dvui/dist,
 #                      scripts/release-dvui.sh on it, then its check (a fresh home: window

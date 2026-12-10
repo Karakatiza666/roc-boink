@@ -20,6 +20,11 @@
 # |     | the archived boink (zig/boink/build.zig, aarch64-macos.15 as scripts/release-tools.sh)  |
 # | 8   | x64mac: roc build --target=x64mac links; with Rosetta (arch -x86_64) rows 6 and 7 run too, |
 # |     | without it the summary says "link only"                                                 |
+# | 9   | Talon: tln-arm64mac of roc-talon/talon $TALON (default v0.0.4), its sha256 checked against the  |
+# |     | release's sha256sums.txt (a mismatch fails); every boink tool host, the bundles            |
+# |     | (scripts/release-boink-tool.sh), then their check (release-boink-tool.sh check: the fake   |
+# |     | GitHub API on 127.0.0.1, `tln tool install Karakatiza666/roc-boink/boink@VERSION --yes` in |
+# |     | a scratch HOME, the installed boink --version)                                             |
 #
 # The summary is .tmp/boink-tool-mac/summary.md, the logs .tmp/boink-tool-mac/*.log (no binary
 # leaves the runner).
@@ -114,8 +119,49 @@ ci() {
   else
     say "row 8: x64mac: link only (no Rosetta on this runner)"
   fi
-  rm -rf "$W/bin" "$W/archived-build" "$W/archived-cache" "$W/roc-cache"
+  talon
+  rm -rf "$W/bin" "$W/archived-build" "$W/archived-cache" "$W/roc-cache" "$W/dist" "$W/talon" "$ROOT/.tmp/boink-tool-check"
   say "ok"
+}
+
+# sha256 FILE: its SHA-256 (sha256sum on Linux, shasum on macOS).
+sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+
+# verify FILE NAME SUMS: FILE's SHA-256 is the one of NAME in SUMS (`<hash>  <name>` lines).
+verify() {
+  local want got
+  want=$(awk -v n="$2" '$2 == n || $2 == "*" n {print $1}' "$3")
+  got=$(sha256 "$1")
+  echo "boink-tool-mac: $2: sha256 want ${want:-none} got $got" >&2
+  [ -n "$want" ] && [ "$got" = "$want" ]
+}
+
+# talon: row 9. The check's waits use timeout(1), which macOS lacks: a perl shim on PATH. The
+# check unpacks with `tar --zstd`: when this tar cannot, a shim through zstd(1).
+talon() {
+  local base=https://github.com/roc-talon/talon/releases/download/${TALON:-v0.0.4}
+  mkdir -p "$W/talon" "$W/shim"
+  "${LIM[@]}" 120 curl -sSfL -o "$W/talon/tln" "$base/tln-arm64mac" || die "cannot download tln-arm64mac of $base"
+  "${LIM[@]}" 60 curl -sSfL -o "$W/talon/sha256sums.txt" "$base/sha256sums.txt" || die "cannot download sha256sums.txt of $base"
+  verify "$W/talon/tln" tln-arm64mac "$W/talon/sha256sums.txt" || die "tln-arm64mac: its sha256 is not the one of sha256sums.txt"
+  chmod +x "$W/talon/tln"
+  say "row 9: tln-arm64mac of ${TALON:-v0.0.4}: sha256 matches; $("${LIM[@]}" 30 "$W/talon/tln" --version 2>&1 | head -1)"
+  printf '%s\n' '#!/bin/sh' 't=${1%s}; shift' 'exec /usr/bin/perl -e '"'"'alarm shift; exec @ARGV or die "exec: $!"'"'"' "$t" "$@"' > "$W/shim/timeout"
+  chmod +x "$W/shim/timeout"
+  "${LIM[@]}" 600 "$ZIG" build boink-tool-host > "$W/host-all.log" 2>&1 || { cat "$W/host-all.log" >&2; die "zig build boink-tool-host failed"; }
+  PATH=$W/shim:$PATH "${LIM[@]}" 600 scripts/release-boink-tool.sh "$VERSION" "" "$W/dist" > "$W/bundles.log" 2>&1 \
+    || { cat "$W/bundles.log" >&2; die "release-boink-tool.sh did not make the bundles"; }
+  if ! (cd "$W/dist" && tar --zstd -tf boink-*.tar.zst > /dev/null 2>&1); then
+    command -v zstd > /dev/null || die "this tar cannot read .tar.zst and there is no zstd"
+    # The one form the check uses: tar --zstd -xf FILE -C DIR.
+    printf '%s\n' '#!/bin/sh' '[ "$1" = --zstd ] && [ "$2" = -xf ] && [ "$4" = -C ] || exec /usr/bin/tar "$@"' \
+      'zstd -dc "$3" | /usr/bin/tar -xf - -C "$5"' > "$W/shim/tar"
+    chmod +x "$W/shim/tar"
+    say "row 9: this tar has no zstd: a shim through zstd(1)"
+  fi
+  PATH=$W/shim:$PATH TLN=$W/talon/tln "${LIM[@]}" 590 scripts/release-boink-tool.sh check "$W/dist" "$VERSION" > "$W/install.log" 2>&1 \
+    || { cat "$W/install.log" >&2; die "row 9: the Talon install failed"; }
+  say "row 9: $(grep -m1 'check:' "$W/install.log" | sed 's/^\[release-boink-tool\] //')"
 }
 
 # self-test, on Linux: the arm64mac app of the committed rows passes macho-adhoc-check.py, and
@@ -155,6 +201,13 @@ EOF
       say "mutant $m: fails, as wanted: $(head -1 "$W/$m.err")"
     fi
   done
+  # The sha256 of tln: the right hash passes, a wrong one fails.
+  printf 'tln\n' > "$W/tln-arm64mac"
+  printf '%s  tln-arm64mac\n' "$(sha256 "$W/tln-arm64mac")" > "$W/sums-right.txt"
+  printf '%s  tln-arm64mac\n' "$(printf x | sha256sum | cut -d' ' -f1)" > "$W/sums-wrong.txt"
+  if verify "$W/tln-arm64mac" tln-arm64mac "$W/sums-right.txt" 2> /dev/null; then say "tln sha256: the right hash passes"; else say "tln sha256: the right hash fails: FAIL"; fails=$((fails + 1)); fi
+  if verify "$W/tln-arm64mac" tln-arm64mac "$W/sums-wrong.txt" 2> /dev/null; then say "mutant tln-sha256: a wrong hash passes: FAIL"; fails=$((fails + 1)); else say "mutant tln-sha256: a wrong hash fails, as wanted"; fi
+  if verify "$W/tln-arm64mac" tln-arm64mac /dev/null 2> /dev/null; then say "mutant tln-no-hash: no line passes: FAIL"; fails=$((fails + 1)); else say "mutant tln-no-hash: no line for tln-arm64mac fails, as wanted"; fi
   rm -f "$W/boink" "$W/changed" "$W/unsigned"
   [ "$fails" = 0 ] || die "self-test: $fails mutants passed"
   say "self-test ok"

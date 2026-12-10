@@ -939,13 +939,14 @@ jobs:
   # TL1, the Talon install of boink on macOS (scripts/boink-tool-mac.sh ci): the boink tool hosts, then
   # roc build --opt=speed of the stub app for arm64mac with no SDK (roc's lld and libSystem.tbd), otool -L,
   # codesign -v and its unsigned mutant, boink --version, and boink check of a todomvc_tpl copy compared with
-  # the archived boink; x64mac links, and runs under Rosetta when the runner has it. The artifact has the
-  # summary and the logs, never a binary.
+  # the archived boink; x64mac links, and runs under Rosetta when the runner has it. Then the Talon install:
+  # tln-arm64mac of roc-talon/talon (its sha256 checked), the bundles, the fake GitHub API on 127.0.0.1,
+  # `tln tool install` and the installed boink --version. The artifact has the summary and the logs, never a binary.
   boinktool:
     needs: select
     if: needs.select.outputs.boinktool == 'true'
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
