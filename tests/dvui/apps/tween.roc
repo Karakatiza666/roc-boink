@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import dvui.Prop
 import dvui.Tween
@@ -18,6 +19,8 @@ import core.Lens
 Item : { id : Str }
 
 Model : { fade : Bool, fly : Bool, slide : Bool, custom : Bool, always : Bool, outer : Bool, bad : Bool, items : List(Item) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {

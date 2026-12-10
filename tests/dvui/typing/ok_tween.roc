@@ -1,4 +1,4 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
@@ -6,6 +6,7 @@ app [Model, init!, view] {
 
 # The positive case of dvui.Tween (E8b): every built-in and attach function on a widget
 # through Prop.one. The host does not play them before E8c.
+import core.App
 import dvui.Dvui
 import dvui.Prop
 import dvui.Tween
@@ -13,6 +14,8 @@ import core.View
 import core.Ctx
 
 Model : {}
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {}

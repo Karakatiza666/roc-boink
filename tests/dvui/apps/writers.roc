@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import core.Ctx
 import core.Io
@@ -19,6 +20,8 @@ import core.Writer
 # task, the root. A write wakes only the holes of its writer's paths; the task's own set is
 # empty, so its start and its end wake nothing, and the defer of `busy` writes `busy` only.
 Model : { hits : Str, busy : Str, error : Str, other : Str, step : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { hits: "", busy: "", error: "", other: "", step: 0 }

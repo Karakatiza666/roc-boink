@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.Lens
@@ -20,6 +21,8 @@ import core.TestHost
 SearchErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
 Model : { api : Str, query : Str, hits : Remote(List(Str), SearchErr), other : Str, other_hits : List(Str) }
+
+main = App.{ init!, view }
 
 ## The first argument is the search API's base URL (tests point it at a
 ## local server).

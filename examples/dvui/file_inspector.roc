@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui exposing [button, column, each, label, on_click_with, row, show, text, text_of, window]
 import core.View
 import core.Lens
@@ -19,6 +20,8 @@ import core.Ctx
 Row : { info : Ctx.FileInfo, inspected : Bool, sha : Str, starts : Str, url : Str, saved : Str }
 
 Model : { rows : List(Row) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [] }

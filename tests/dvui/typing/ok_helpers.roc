@@ -1,4 +1,4 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
@@ -7,6 +7,7 @@ app [Model, init!, view] {
 # The positive case: a helper prop for any clickable widget through the
 # `Dvui.Clickable` where alias, a shared `Style`, `Prop.all`, hex colors and
 # the write hints all type-check.
+import core.App
 import dvui.Dvui
 import dvui.Prop
 import dvui.Style
@@ -14,6 +15,8 @@ import core.View
 import core.Ctx
 
 Model : { log : List(Str), draft : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { log: [], draft: "" }

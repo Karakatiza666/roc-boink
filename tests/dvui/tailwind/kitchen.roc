@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import core.View
 import core.Ctx
@@ -15,6 +16,8 @@ import "tw.css" as tw : Str
 # exactly the check lines the unsupported utilities give (docs/gpu/styling-css.md 8).
 # Layout utilities (margins, `space-*`, `absolute`, insets) are left to the layout tests.
 Model : { on : Bool, dark : Bool, more : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { on: False, dark: False, more: False }

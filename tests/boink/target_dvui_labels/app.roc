@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import Labels
@@ -11,6 +12,8 @@ import Labels
 # DL: Labels.roc is boink's module of Labels.boink for the DVUI target (run.sh), with
 # label scopes and handler labels in its view.
 Model : Labels.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.Lens
@@ -22,6 +23,8 @@ Status : [Queued, Running, Done, Failed(Str), Canceled]
 Item : { url : Str, name : Str, size : U64, sent : U64, status : Status }
 
 Model : { api : Str, items : List(Item), next : U64 }
+
+main = App.{ init!, view }
 
 ## The first argument is the upload server's base URL (tests point it at a
 ## local server).

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import core.View
 import core.Ctx
@@ -14,6 +15,8 @@ import core.Ctx
 # is a `switch`), a split pane with a model-owned ratio, and two expanders (model-owned and
 # host-owned).
 Model : { confirm : Bool, pop : Bool, log : Str, tab : Str, ratio : F64, more : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { confirm: Bool.False, pop: Bool.False, log: "", tab: "a", ratio: 0.5, more: Bool.False }

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import dvui.Color
 import core.View
@@ -39,6 +40,8 @@ Model : {
 	rows : List(Row),
 	widths : List(U32),
 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {

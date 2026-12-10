@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.Lift
@@ -19,6 +20,8 @@ Model : Rows.Model
 
 start : Model
 start = { rows: (0.U64..<100).iter().map(|i| { id: i, name: "r${i.to_str()}", n: 0 }).collect(), win: Lift.window(24, 400) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start

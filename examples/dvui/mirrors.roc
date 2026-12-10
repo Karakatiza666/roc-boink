@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -20,6 +21,8 @@ import core.TestHost
 # (docs/gpu/roc-compiler-bugs.md, bug 1): a `race!` in each closure that
 # `List.map` makes, a `race!` in an `all!` child, a `race!` in a `timeout!`.
 Model : { base : Str, names : List(Str), sizes : Str, notice : Str, round : U64 }
+
+main = App.{ init!, view }
 
 ## The first argument is the base URL of the mirrors (tests point it at a
 ## local server).

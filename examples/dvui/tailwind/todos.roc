@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import dvui.Theme
 import core.View
@@ -35,6 +36,8 @@ import "tw.css" as tw : Str
 Todo : { id : Str, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool, live_css : Str, css : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { ..init, live_css: Args.flag(args, "live-css") ?? "" }

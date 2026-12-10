@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -14,6 +15,8 @@ import dvui.Dvui
 # written after a turn (the job pool) and at the exit; `num` 1 and 2 the session area (the
 # web rule); 83 of an unknown handle answers 4.
 Model : { runs : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { runs: 0 }

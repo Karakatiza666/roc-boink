@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import dvui.Theme
 import core.View
@@ -17,6 +18,8 @@ import core.Lens
 Todo : { id : Str, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| init

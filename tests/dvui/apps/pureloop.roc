@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -15,6 +16,8 @@ import dvui.Dvui
 # With the argument `crash`: no spin; a task's write makes a text hole crash on the main
 # stack, a fatal error: the log file gets the line and a crash file is written.
 Model : { spins : U64, boom : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { spins: 0, boom: args == "crash" }

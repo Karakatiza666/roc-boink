@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -14,6 +15,8 @@ import dvui.Dvui
 # three other tasks still run: a ticker (a sleep loop, printing to stderr), a
 # `when!` that never holds (with a defer), and one that fails at once (R12).
 Model : { got : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { got: 0 }

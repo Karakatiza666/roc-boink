@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -12,6 +13,8 @@ import dvui.Dvui
 # stdio: each line of standard input goes into the model and back to
 # standard output upper-cased, while the window stays live.
 Model : { lines : List(Str), eof : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { lines: [], eof: False }

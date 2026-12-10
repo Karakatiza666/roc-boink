@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import dvui.Asset
 import pf.Desktop
@@ -17,6 +18,8 @@ import "../../../examples/dvui/assets/dot.png" as dot_png : List(U8)
 # image is an embedded asset with an accessible name.
 
 Model : { clicks : U64, email : Str, remember : Bool, volume : F64, color : Str, tab : Str, size : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {

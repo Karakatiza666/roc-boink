@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import core.TestHost
@@ -18,6 +19,8 @@ Model : Items.Model
 
 start : Model
 start = { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "b", n: 0 }, { id: 3, q: "c", n: 0 }], other: 0 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start

@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import dvui.Style
 import dvui.Theme
@@ -16,6 +17,8 @@ import core.Io
 # disabled until the form is valid and styled per status from theme roles,
 # and a click that writes "sending" and starts the post (`on_click_run`).
 Model : { api : Str, name : Str, email : Str, age : F64, country : Str, agree : Bool, status : Str }
+
+main = App.{ init!, view }
 
 ## The first argument is the API base URL (tests point it at a local server).
 init! : Str, Ctx(Model) => Model

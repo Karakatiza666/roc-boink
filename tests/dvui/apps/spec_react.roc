@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui exposing [button, column, label, on_click, text, text_of, window]
 import core.Ctx
 import core.Io
@@ -14,6 +15,8 @@ import core.View
 # "add" appends an item to a keyed list, "ask" changes the key of an await whose task
 # answers at once, "stop" hides a task node that sleeps for a minute.
 Model : { count : U64, items : List(Str), next : U64, q : Str, on : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0, items: ["a", "b"], next: 0, q: "x", on: Bool.True }

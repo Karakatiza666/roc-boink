@@ -1,15 +1,18 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui exposing [button, label, on_click, row, text, text_of, window]
 import core.View
 import core.Ctx
 
 # The smallest desktop app: one hole, two handlers (`zig build dvui-smoke`).
 Model : { count : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }

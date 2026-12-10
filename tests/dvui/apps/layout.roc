@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import dvui.Prop
 import dvui.Theme
@@ -21,6 +22,8 @@ import core.Ctx
 # the style facts with golden files in tests/dvui/goldens/ at a fixed 640x480.
 # `font_face` takes an embedded font asset (Hack, compiled into the app).
 Model : { page : Str, dark : Bool, clicks : I64, name : Str, secret : Str, level : F64, agree : Bool, bad : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {

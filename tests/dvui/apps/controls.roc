@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import dvui.Asset
 import pf.Desktop
@@ -16,6 +17,8 @@ import core.Ctx
 # dragged to a value, a progress bar that follows it, icons and an image, focus and hover
 # events of widgets, typed shortcuts and `on_key_down`, and the IME composition guard.
 Model : { log : Str, color : Str, choice : Str, level : F64, name : Str, saved : I64, keys : I64, hovered : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {

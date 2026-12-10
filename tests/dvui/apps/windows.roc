@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import dvui.Theme
 import dvui.Asset
@@ -30,6 +31,8 @@ import core.Ctx
 # a child OS window get that window's keys); Ctrl+B in the main window mounts a bare child
 # window without `on_close`: a user close leaves it open (a check line says so).
 Model : { running : Bool, prefs : Bool, closes : U64, prefs_closes : U64, name : Str, bare : Bool, child_saves : U64, main_saves : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {

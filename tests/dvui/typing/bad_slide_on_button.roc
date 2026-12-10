@@ -1,4 +1,4 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
@@ -6,11 +6,14 @@ app [Model, init!, view] {
 
 # A slider event on a button.
 # expect: accepts_slide | Dvui.Button
+import core.App
 import dvui.Dvui
 import core.View
 import core.Ctx
 
 Model : { n : F64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { n: 0 }

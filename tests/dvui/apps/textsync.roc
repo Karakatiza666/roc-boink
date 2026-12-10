@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import core.View
 import core.Ctx
@@ -13,6 +14,8 @@ import core.Ctx
 # upper-cases what is typed (the caret must stay where the user types), Enter clears,
 # a checkbox owned by the model, a button inside a clickable row (innermost wins).
 Model : { count : I64, name : Str, submitted : Str, agree : Bool, rows : I64, inners : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0, name: "", submitted: "", agree: Bool.False, rows: 0, inners: 0 }

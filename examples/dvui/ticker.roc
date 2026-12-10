@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.Lens
@@ -24,6 +25,8 @@ Exchange : { name : Str, base : Str, on : Bool, status : Str, quotes : List((Str
 Syms : { symbols : List(Str) }
 
 Model : { exchanges : List(Exchange), shared : Syms, draft : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| init(Args.first_or(args, ""))

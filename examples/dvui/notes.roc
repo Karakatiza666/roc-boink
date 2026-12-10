@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 	pf: platform "../../platforms/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -29,6 +30,8 @@ import pf.Timer
 # - A failure shows in the status line (`task_or`), not only on standard error.
 # The first argument, if any, is a file to open at the start.
 Model : { path : Str, text : Str, saved : Str, status : Str, seconds : U64, words : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { path: Args.first_or(args, ""), text: "", saved: "", status: "", seconds: 0, words: "" }

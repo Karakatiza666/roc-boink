@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import dvui.Style
 import dvui.Theme
@@ -16,6 +17,8 @@ import core.Ctx
 # back to `Default` (the "" reset), and a seed theme. tests/dvui/scripts/styled.scm
 # compares the style facts with golden files.
 Model : { on : Bool, marked : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { on: Bool.False, marked: Bool.True }

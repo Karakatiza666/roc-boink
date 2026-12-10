@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.Lens
@@ -16,6 +17,8 @@ import pf.Args
 LoadErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
 Model : { api : Str, query : Str, hits : Remote(Str, LoadErr) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| init(Args.first_or(args, "https://search.example.com"))

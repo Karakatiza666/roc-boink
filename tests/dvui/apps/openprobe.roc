@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -14,6 +15,8 @@ import pf.Desktop
 # tests/dvui/scripts/openprobe.scm): an open of such a target is refused with the reason, in the
 # simulation too; a URL opens, a notification is sent.
 Model : { status : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { status: "idle" }

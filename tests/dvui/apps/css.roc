@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import dvui.Theme
 import core.View
@@ -16,6 +17,8 @@ import core.Lens
 # properties with fallbacks, media (scheme, width), HTML element names, the
 # diagnostics, and a 10,000-row list for the timing line (tests/dvui/scripts/css.scm).
 Model : { extra : Str, page : Str, checked : Bool, bad : Bool, sib : Bool, rows : List(Str) }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { extra: "", page: "", checked: False, bad: False, sib: True, rows: ["a", "b", "c"] }

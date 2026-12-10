@@ -1,10 +1,11 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -20,6 +21,8 @@ import ws.Ws
 # `max_message`), our `close!` and what follows it, a refused upgrade, and a connection
 # whose scope ends (the server sees 1001). Each step prints one line.
 Model : { base : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { base: args.split_on("\n").first() ?? "" }

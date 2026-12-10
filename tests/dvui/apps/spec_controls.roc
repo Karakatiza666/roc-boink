@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui exposing [button, checkbox, column, label, on_click, select, text, text_input, text_of, window]
 import core.View
 import core.Ctx
@@ -12,6 +13,8 @@ import core.Ctx
 # a text input named by `a11y`, a checkbox, a select and a button, each with a label that
 # shows what it wrote.
 Model : { name : Str, agree : Bool, size : Str, sent : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { name: "", agree: Bool.False, size: "s", sent: "" }

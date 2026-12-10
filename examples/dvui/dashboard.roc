@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.Io
 import core.Ctx
 import core.View
@@ -23,6 +24,8 @@ Model : { panels : List(Panel), total : Str, round : U64 }
 
 regions : List(Str)
 regions = ["eu", "us", "asia", "africa", "oceania"]
+
+main = App.{ init!, view }
 
 ## The first argument is the base URL of the sources (tests point it at a
 ## local server).

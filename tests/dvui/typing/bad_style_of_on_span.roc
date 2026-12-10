@@ -1,4 +1,4 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 	pf: platform "../../../platforms/dvui/main.roc",
@@ -6,12 +6,15 @@ app [Model, init!, view] {
 
 # Batch 3B: style_of needs a box (a span has none).
 # expect: accepts_box | Dvui.Span
+import core.App
 import dvui.Dvui
 import dvui.Style
 import core.View
 import core.Ctx
 
 Model : { n : I64, open : Bool }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { n: 0, open: Bool.False }

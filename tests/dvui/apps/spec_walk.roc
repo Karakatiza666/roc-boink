@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui
 import core.View
 import core.Ctx
@@ -13,6 +14,8 @@ import core.Ctx
 # Enter, a button with focus and hover events, a slider, the keys no widget takes
 # (`on_key_down`) and the system color scheme (`on_scheme`), each shown in a label.
 Model : { name : Str, sent : Str, log : Str, keys : I64, hovered : Bool, level : F64, scheme : Str }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { name: "", sent: "", log: "", keys: 0, hovered: Bool.False, level: 10, scheme: "" }

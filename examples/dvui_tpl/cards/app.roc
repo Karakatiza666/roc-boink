@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import core.View
 import core.Ctx
 import Cards
@@ -14,6 +15,8 @@ import Cards
 # checks the starts, the settles, the hole calls of each step and the render law on the
 # headless host.
 Model : Cards.Model
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| Cards.init!(args, ctx)

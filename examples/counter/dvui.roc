@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui exposing [button, label, on_click, row, text, text_of, window]
 import core.View
 import core.Ctx
@@ -12,6 +13,8 @@ import core.Ctx
 # (specs/counter.scm on the dvui runner, docs/BOINK_SPECS.md 6.2): the same
 # order (+, the count, -), so the row's text is the div's text on the web.
 Model : { count : I64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }

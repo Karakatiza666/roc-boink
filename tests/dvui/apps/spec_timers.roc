@@ -1,9 +1,10 @@
-app [Model, init!, view] {
+app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
 }
 
+import core.App
 import dvui.Dvui exposing [button, column, label, on_click_with, text, text_of, window]
 import core.View
 import core.Ctx
@@ -13,6 +14,8 @@ import core.Io
 # counts up 500 ms after the click, and a task node "wait" sleeps for a second while it
 # is mounted.
 Model : { count : U64 }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }

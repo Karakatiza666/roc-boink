@@ -1,15 +1,18 @@
-app [Model, init!, view] {
+app [Model, main] {
 	core: "../../../../packages/core/main.roc",
 	dvui: "../../../../packages/dvui/main.roc",
 	pf: platform "../../../../platforms/dvui/main.roc",
 }
 
+import core.App
 import core.Ctx
 import core.Lens
 import core.View
 import dvui.Dvui
 
 Model : { on : Bool, pair : { left : { n : I64 }, right : { n : I64 } } }
+
+main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { on: Bool.True, pair: { left: { n: 0 }, right: { n: 0 } } }
