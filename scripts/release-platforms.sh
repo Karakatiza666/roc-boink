@@ -473,6 +473,13 @@ check() { # [RELEASE_DIR]
 		fails=$((fails + 1))
 	fi
 	tools_check "$rel" || fails=$((fails + 1))
+	# No build-machine path (the build root, $HOME, a runner or a Zig cache) in any asset.
+	if python3 -I "$ROOT/scripts/release-path-scan.py" "$rel" "$ROOT"; then
+		echo "[release-platforms] path-scan: no build-machine path in the assets"
+	else
+		echo "[release-platforms] FAIL: path-scan: build-machine paths in the assets (scripts/release-path-scan.py)"
+		fails=$((fails + 1))
+	fi
 	vscode_check "$rel" || fails=$((fails + 1))
 	# The boink tool bundles: installed with Talon through the fake GitHub API (a subshell: its
 	# `die` stops only this check).

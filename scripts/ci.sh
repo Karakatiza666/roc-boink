@@ -972,7 +972,7 @@ fi
 capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "bash tests/release/version_test.sh .tmp/ci/release" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/platform_check_test.sh"
 capped_jobs release-tools "bash scripts/release-tools.sh build-one x86_64-linux" "bash scripts/release-tools.sh build-one aarch64-linux" \
 	"bash scripts/release-tools.sh build-one x86_64-windows" "bash scripts/release-tools.sh build-one aarch64-macos" \
-	"bash tests/release/tools_test.sh"
+	"bash tests/release/tools_test.sh" "bash tests/release/path_scan_test.sh"
 if command -v tln >/dev/null || [ -n "${TLN:-}" ]; then
 	capped_jobs release-boink-tool "${Z[*]} boink-tool-host" "bash scripts/boink-tool-mac.sh self-test" "bash tests/release/boink_tool_test.sh"
 else
