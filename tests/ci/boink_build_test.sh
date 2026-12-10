@@ -31,6 +31,8 @@ if not m:
     listed = set()
 else:
     listed = set(re.findall(r'\.\{ "([A-Za-z0-9_]+)", "[^"]+" \}', m.group(0)))
+    # The options modules (build_info: the version of `boink --version`).
+    listed |= set(re.findall(r'addOptions\("([A-Za-z0-9_]+)"', m.group(0)))
     if not listed:
         fails.append("addModules in zig/boink/build.zig lists no module")
 
