@@ -10,7 +10,7 @@
 #   wave 3: apps, specs (with the bundles), timings
 #   wave 4: releases, outside, axprobe
 #   wave 5: keysprobe, probe
-# stubprobe (MSP1) and boinktool (TL1) need only select: each starts at once, on its own runner.
+# stubprobe (MSP1), boinktool (TL1) and macrepro (RB1) need only select: each starts at once, on its own runner.
 # A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps and specs in wave 3 (5) and to releases in wave 4 (4).
 name: macos
@@ -58,6 +58,7 @@ jobs:
       keysprobe: ${{ steps.pick.outputs.keysprobe }}
       release_bundle: ${{ steps.pick.outputs.release_bundle }}
       release_bundle_upload: ${{ steps.pick.outputs.release_bundle_upload }}
+      macrepro: ${{ steps.pick.outputs.macrepro }}
     steps:
       - uses: actions/checkout@v7
       - id: pick
@@ -99,6 +100,7 @@ jobs:
             out release_bundle has release-bundle
             out oses oses
             out release_bundle_upload has release-bundle-upload
+            out macrepro has macrepro
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
       # <name>` lines: the specs job runs each spec of an app (step M3).
@@ -768,6 +770,60 @@ jobs:
             dist/macos-${{ env.VERSION }}/stubs.txt
           retention-days: 7
 
+  # RB1: is the platform bundle reproducible? (the `macrepro` line; scripts/macos-repro.py). The checkout copied to two
+  # paths of different length; in each, with its own cold Zig cache, the release host and `bundle`; then the members
+  # of libhost.a, the bundles and a path scan compared. Red on any difference or path hit. Needs only select.
+  macrepro:
+    needs: select
+    if: needs.select.outputs.macrepro == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      VERSION: 0.0.2
+      XCODE: Xcode_16.4.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - name: the strip tools on the runner (for the normalizer of RB1)
+        shell: bash
+        run: |
+          for t in llvm-strip llvm-objcopy strip; do printf '%s: %s\n' "$t" "$(command -v "$t" || echo missing)"; done 2>&1 | tee strip-tools.log
+          ls /usr/bin/strip >> strip-tools.log 2>&1 || true
+      - name: two copies of the checkout at different paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          A=$RUNNER_TEMP/a/roc-boink
+          B=$HOME/macrepro-second-copy/b/roc-boink
+          mkdir -p "$A" "$B"
+          for d in "$A" "$B"; do rsync -a --exclude .zig-global-cache --exclude .zig-cache --exclude zig-out ./ "$d/"; done
+          printf 'A=%s\nB=%s\n' "$A" "$B" >> "$GITHUB_ENV"
+      - name: build A (release host, bundle; cold Zig cache)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd "$A"
+          { ZIG_GLOBAL_CACHE_DIR=$A/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$A/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; } 2>&1 | tee "$GITHUB_WORKSPACE/build-a.log"
+      - name: build B (release host, bundle; cold Zig cache)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd "$B"
+          { ZIG_GLOBAL_CACHE_DIR=$B/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$B/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; } 2>&1 | tee "$GITHUB_WORKSPACE/build-b.log"
+      - name: compare (libhost.a members, bundles, path scan)
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -I scripts/macos-repro.py compare "$A" "$B" "$VERSION" 2>&1 | tee macrepro.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-macrepro
+          path: |
+            *.log
+          retention-days: 1
+
   # The accessibility tree of a release app as another process sees it, with Calculator as the control
   # (scripts/macos-release.sh axprobe). The build gates; what the probe saw is a report.
   axprobe:
@@ -1148,7 +1204,7 @@ jobs:
   # skipped does not count. A capacity cancel is red: rerun the failed jobs.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, axprobe, keysprobe, probe, stubprobe, boinktool, outside, safari]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, stubprobe, boinktool, outside, safari]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

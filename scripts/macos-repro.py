@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""RB1: is the macOS platform bundle reproducible? (the macos.yml job `macrepro`)
+
+  scripts/macos-repro.py compare ROOT_A ROOT_B VERSION
+  scripts/macos-repro.py --self-test
+
+ROOT_A and ROOT_B are two checkouts at different paths, each after `scripts/macos.sh host` and
+`scripts/release-macos.sh bundle VERSION` (each with its own cold Zig cache). Then:
+  1. libhost.a (platforms/macos/targets/arm64mac/): the sha256 of each archive member (parsed here,
+     BSD `#1/N` names and repeated names kept apart), and for each member that differs, whether
+     its printable strings differ only in `__anon_N` numbers, /Users/runner/... or /var/folders/...
+     paths (masked), or in more;
+  2. the bundles of dist/macos-VERSION (roc-boink-*.tar.zst): names and sha256, and in the
+     platform bundle the sha256 of each file;
+  3. a path scan (of each root) of libhost.a's members and of each unpacked bundle file for PATTERNS.
+Exit 1 on any difference or path hit, with the evidence printed; 0 when the two builds are equal
+and clean. No normalizer runs here (RB1 phase 1). The scan is path_scan(): it switches to
+scripts/release-path-scan.py (RB1, 4f) when that script exists.
+
+--self-test (Linux): fixtures of two roots; equal ones pass, and the mutants (a changed member,
+a member that differs only in __anon_N, a planted path in libhost.a, a planted path in the
+bundle, a different bundle) fail with their message. Needs the zstd CLI.
+"""
+import collections
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+LIB = "platforms/macos/targets/arm64mac/libhost.a"
+PATTERNS = [b"/Users/runner", b"/var/folders", b".zig-cache/o/", b"DerivedData", b"/Applications/Xcode", b"Xcode.app"]
+MASKS = [(re.compile(rb"__anon_\d+"), b"__anon_N"), (re.compile(rb"/Users/runner[^\x00\s]*"), b"<USERS_RUNNER>"),
+         (re.compile(rb"/var/folders[^\x00\s]*"), b"<VAR_FOLDERS>")]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def members(path):
+    """[(name, bytes)] of an ar archive (GNU or BSD names)."""
+    data = open(path, "rb").read()
+    if not data.startswith(b"!<arch>\n"):
+        raise SystemExit("macos-repro: %s is not an ar archive" % path)
+    i, out, gnu_names = 8, [], b""
+    while i + 60 <= len(data):
+        h = data[i:i + 60]
+        name, size = h[:16].rstrip(), int(h[48:58])
+        body = data[i + 60:i + 60 + size]
+        i += 60 + size + (size & 1)
+        if name.startswith(b"#1/"):
+            n = int(name[3:])
+            name, body = body[:n].rstrip(b"\0"), body[n:]
+        elif name == b"//":
+            gnu_names = body
+            continue
+        elif name.startswith(b"/") and name[1:].isdigit() and gnu_names:
+            o = int(name[1:])
+            name = gnu_names[o:gnu_names.index(b"/\n", o)]
+        else:
+            name = name.rstrip(b"/")
+        out.append((name.decode("utf-8", "replace"), body))
+    return out
+
+
+def keyed(path):
+    """{name or name#k (the k-th repeat): bytes}; the symbol tables are left out."""
+    seen, out = collections.Counter(), {}
+    for name, body in members(path):
+        if name in ("", "__.SYMDEF", "__.SYMDEF SORTED", "/", "/SYM64"):
+            continue
+        seen[name] += 1
+        out[name if seen[name] == 1 else "%s#%d" % (name, seen[name])] = body
+    return out
+
+
+def strings(b):
+    return re.findall(rb"[\x20-\x7e]{4,}", b)
+
+
+def masked(b):
+    for rx, to in MASKS:
+        b = rx.sub(to, b)
+    return b
+
+
+def why_differs(a, b):
+    sa, sb = strings(a), strings(b)
+    ma, mb = collections.Counter(map(masked, sa)), collections.Counter(map(masked, sb))
+    kinds = sorted({k for s in set(sa) ^ set(sb) for k, rx in (("__anon_N", MASKS[0][0]), ("/Users/runner", MASKS[1][0]), ("/var/folders", MASKS[2][0])) if rx.search(s)})
+    if len(a) != len(b):
+        size = "sizes %d vs %d" % (len(a), len(b))
+    else:
+        size = "same size, %d bytes differ" % sum(x != y for x, y in zip(a, b))
+    if ma == mb:
+        return "%s; strings differ only in %s" % (size, ", ".join(kinds) or "nothing (non-string bytes only)")
+    extra = sorted((ma - mb).keys())[:5], sorted((mb - ma).keys())[:5]
+    return "%s; strings differ beyond __anon_N and the runner paths (%s): A-only %s, B-only %s" % (size, ", ".join(kinds) or "none of them", extra[0], extra[1])
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def compare_lib(la, lb):
+    bad = 0
+    ma, mb = keyed(la), keyed(lb)
+    print("libhost.a: A %d B, %d members; B %d B, %d members" % (os.path.getsize(la), len(ma), os.path.getsize(lb), len(mb)))
+    for n in sorted(set(ma) | set(mb)):
+        if n not in ma or n not in mb:
+            bad += 1
+            print("  member %s: only in %s" % (n, "A" if n in ma else "B"))
+        elif ma[n] != mb[n]:
+            bad += 1
+            print("  member %s DIFFERS: %s  %s/%s" % (n, why_differs(ma[n], mb[n]), sha(ma[n])[:12], sha(mb[n])[:12]))
+    print("libhost.a: %d of %d members differ" % (bad, len(set(ma) | set(mb))))
+    return bad
+
+
+def unpack(tarball, into):
+    os.makedirs(into)
+    # bsdtar (macOS) reads zstd itself; GNU tar needs the zstd CLI.
+    cmd = ["tar", "--zstd", "-xf", tarball, "-C", into] if shutil.which("zstd") and sys.platform != "darwin" else ["tar", "-xf", tarball, "-C", into]
+    subprocess.run(cmd, check=True)
+
+
+def files(top):
+    out = {}
+    for d, _, fs in os.walk(top):
+        for f in fs:
+            p = os.path.join(d, f)
+            out[os.path.relpath(p, top)] = open(p, "rb").read()
+    return out
+
+
+def bundles(root, version):
+    d = os.path.join(root, "dist", "macos-" + version)
+    return {re.sub(r"-[^-]+\.tar\.zst$", "", f): os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith(".tar.zst")} if os.path.isdir(d) else {}
+
+
+def compare_bundles(ba, bb, work):
+    bad = 0
+    for k in sorted(set(ba) | set(bb)):
+        if k not in ba or k not in bb:
+            bad += 1
+            print("bundle %s: only in %s" % (k, "A" if k in ba else "B"))
+            continue
+        ha, hb = sha(open(ba[k], "rb").read()), sha(open(bb[k], "rb").read())
+        same = ha == hb
+        print("bundle %s: A %s %s, B %s %s: %s" % (k, os.path.basename(ba[k]), ha[:16], os.path.basename(bb[k]), hb[:16], "equal" if same else "DIFFER"))
+        if same:
+            continue
+        bad += 1
+        ua, ub = os.path.join(work, "a-" + k), os.path.join(work, "b-" + k)
+        unpack(ba[k], ua)
+        unpack(bb[k], ub)
+        fa, fb = files(ua), files(ub)
+        for f in sorted(set(fa) | set(fb)):
+            if fa.get(f) != fb.get(f):
+                print("  file %s: %s" % (f, "only in one" if f not in fa or f not in fb else "%d vs %d B, %s" % (len(fa[f]), len(fb[f]), why_differs(fa[f], fb[f]))))
+    return bad
+
+
+def scan_bytes(label, b):
+    hits = 0
+    for p in PATTERNS:
+        if p in b:
+            hits += 1
+            i = b.index(p)
+            ctx = b[max(0, i - 40):i + 80].replace(b"\0", b" ")
+            print("  path hit: %s: %s (%d times), e.g. %r" % (label, p.decode(), b.count(p), ctx))
+    return hits
+
+
+def path_scan(lib, bundle_paths, work):
+    """The hits of PATTERNS in libhost.a's members and the bundles' files. RB1: 4f's scanner when it has landed."""
+    ext = os.path.join(ROOT, "scripts", "release-path-scan.py")
+    if os.path.exists(ext):
+        d = os.path.dirname(next(iter(bundle_paths.values()))) if bundle_paths else os.path.dirname(lib)
+        print("path scan: scripts/release-path-scan.py %s" % d)
+        return subprocess.run([sys.executable, "-I", ext, d]).returncode != 0
+    hits = 0
+    os.makedirs(work, exist_ok=True)
+    for n, b in sorted(keyed(lib).items()):
+        hits += scan_bytes("libhost.a(%s)" % n, b)
+    for k, p in sorted(bundle_paths.items()):
+        u = os.path.join(work, "scan-" + k)
+        unpack(p, u)
+        for f, b in sorted(files(u).items()):
+            hits += scan_bytes("%s/%s" % (os.path.basename(p), f), b)
+    print("path scan: %d hits" % hits)
+    return hits
+
+
+def compare(ra, rb, version):
+    work = tempfile.mkdtemp(prefix="macrepro-", dir=os.environ.get("TMPDIR") or None)
+    try:
+        print("== 1. libhost.a members")
+        bad = compare_lib(os.path.join(ra, LIB), os.path.join(rb, LIB))
+        print("== 2. bundles")
+        ba, bb = bundles(ra, version), bundles(rb, version)
+        if not ba or not bb:
+            print("no bundles in %s or %s" % (ra, rb))
+            bad += 1
+        bad += compare_bundles(ba, bb, work)
+        hits = 0
+        for side, r, bs in (("A", ra, ba), ("B", rb, bb)):
+            print("== 3. path scan (%s)" % side)
+            hits += path_scan(os.path.join(r, LIB), bs, os.path.join(work, side))
+        print("macos-repro: %d differences, %d path hits: %s" % (bad, hits, "FAIL" if bad or hits else "ok (reproducible and clean)"))
+        return 1 if bad or hits else 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# --- self-test ---
+
+def write_ar(path, mem):
+    """A BSD-style archive (every name as #1/N, as Apple's libtool writes them)."""
+    with open(path, "wb") as f:
+        f.write(b"!<arch>\n")
+        for name, body in mem:
+            n = name.encode()
+            pad = n + b"\0" * (-len(n) % 8)
+            data = pad + body
+            f.write(("%-16s%-12d%-6d%-6d%-8s%-10d`\n" % ("#1/%d" % len(pad), 0, 0, 0, "644", len(data))).encode())
+            f.write(data + (b"\n" if len(data) & 1 else b""))
+
+
+def make_root(top, version, mem, bundle_extra=b""):
+    os.makedirs(os.path.join(top, os.path.dirname(LIB)))
+    write_ar(os.path.join(top, LIB), mem)
+    st = os.path.join(top, "stage")
+    os.makedirs(os.path.join(st, "targets/arm64mac"))
+    open(os.path.join(st, "main.roc"), "wb").write(b"platform main\n" + bundle_extra)
+    shutil.copy(os.path.join(top, LIB), os.path.join(st, "targets/arm64mac/libhost.a"))
+    d = os.path.join(top, "dist", "macos-" + version)
+    os.makedirs(d)
+    t = os.path.join(d, "roc-boink-macos-H.tar")
+    # Fixed mtimes and owners, so that equal inputs make equal tarballs.
+    subprocess.run(["tar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0", "--numeric-owner", "-cf", t, "-C", st, "."], check=True)
+    subprocess.run(["zstd", "-q", "--rm", t, "-o", t + ".zst"], check=True)
+
+
+def self_test():
+    if not shutil.which("zstd"):
+        print("macos-repro: self-test: no zstd CLI: FAIL")
+        return 1
+    base = [("boink_engine_zcu.o", b"\xcf\xfa\xed\xfe code __anon_123 data"), ("host.o", b"\xcf\xfa\xed\xfe swift host"),
+            ("host.o", b"\xcf\xfa\xed\xfe second host.o")]
+    cases = [
+        ("equal", base, b"", 0, "ok (reproducible and clean)"),
+        ("changed member", [base[0], ("host.o", b"\xcf\xfa\xed\xfe swift HOST"), base[2]], b"", 1, "member host.o DIFFERS"),
+        ("repeated name", base[:2] + [("host.o", b"\xcf\xfa\xed\xfe second host.X")], b"", 1, "member host.o#2 DIFFERS"),
+        ("anon only", [("boink_engine_zcu.o", b"\xcf\xfa\xed\xfe code __anon_987 data")] + base[1:], b"", 1, "strings differ only in __anon_N"),
+        ("path in lib", base[:1] + [("host.o", b"\xcf\xfa\xed\xfe /Users/runner/work/x/host.swift")] + base[2:], b"", 1, "path hit: libhost.a(host.o): /Users/runner"),
+        ("path in bundle", base, b"-- /var/folders/ab/T/x\n", 1, "path hit: roc-boink-macos-H.tar.zst/main.roc: /var/folders"),
+        ("xcode path", base, b"/Applications/Xcode_16.4.app\n", 1, "file main.roc"),
+    ]
+    fails = 0
+    for name, mem_b, extra, want, msg in cases:
+        w = tempfile.mkdtemp(prefix="macrepro-st-", dir=os.environ.get("TMPDIR") or None)
+        try:
+            make_root(os.path.join(w, "a"), "9.9.9", base)
+            make_root(os.path.join(w, "bb", "b"), "9.9.9", mem_b, extra)
+            out = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "compare", os.path.join(w, "a"), os.path.join(w, "bb", "b"), "9.9.9"],
+                                 capture_output=True, text=True, timeout=60)
+            ok = out.returncode == want and msg in out.stdout
+            print("macos-repro: self-test: %s: exit %d%s" % (name, out.returncode, " ok" if ok else ": FAIL (wanted %d and %r)" % (want, msg)))
+            if not ok:
+                print(out.stdout + out.stderr)
+                fails += 1
+        finally:
+            shutil.rmtree(w, ignore_errors=True)
+    print("macos-repro: self-test: %s" % ("FAIL (%d)" % fails if fails else "ok"))
+    return 1 if fails else 0
+
+
+def main(argv):
+    if argv == ["--self-test"]:
+        return self_test()
+    if len(argv) == 4 and argv[0] == "compare":
+        return compare(*argv[1:])
+    sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

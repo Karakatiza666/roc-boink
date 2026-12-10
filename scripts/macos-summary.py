@@ -44,7 +44,7 @@ RULES = {
     "stubprobe": ["stubprobe"], "boinktool": ["boinktool"], "apps": ["apps", "checks"], "specs": ["specs", "bundles"], "lives": ["lives"],
     "timings": ["timings"], "releases": ["releases", "shots"], "outside": ["outside"], "safari": ["safari"],
     "axprobe": ["axprobe"], "keysprobe": ["keysprobe"], "release-bundle": ["release_bundle"],
-    "boink-macos-archive": ["release_bundle"],
+    "boink-macos-archive": ["release_bundle"], "macrepro": ["macrepro"],
 }
 
 
