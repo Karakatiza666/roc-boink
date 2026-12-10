@@ -61,7 +61,8 @@ jobs:
           retention-days: 7
 
   # A pre-release run: the release on Linux x64 (the web release, then the platform bundles),
-  # uploaded as the artifact `release` (urls.txt and the .tar.zst files). Skipped with bundle_url.
+  # uploaded as the artifact `release` (urls.txt, manifest.json and the .tar.zst files). Skipped
+  # with bundle_url.
   release:
     if: ${{ inputs.bundle_url == '' }}
     runs-on: ubuntu-latest
@@ -77,8 +78,8 @@ jobs:
       - name: The web release (core, html)
         run: set -o pipefail; scripts/release.sh "$VERSION" 2>&1 | tee release.log
       # PLACEHOLDER(4a, R1): the exact call of scripts/release-platforms.sh (not on master
-      # yet) and the directory it writes. It must leave in RELEASE_DIR a urls.txt with the
-      # roc-boink-blitz, roc-boink-core and roc-boink-html lines and those .tar.zst files.
+      # yet) and the directory it writes. It must leave there urls.txt (roc-boink-blitz,
+      # roc-boink-core and roc-boink-html lines), manifest.json (their kinds) and the .tar.zst files.
       - name: The platform bundles (PLACEHOLDER)
         id: platforms
         run: |
@@ -92,6 +93,7 @@ jobs:
           name: release
           path: |
             ${{ steps.platforms.outputs.dir }}/urls.txt
+            ${{ steps.platforms.outputs.dir }}/manifest.json
             ${{ steps.platforms.outputs.dir }}/*.tar.zst
           retention-days: 7
       - uses: actions/upload-artifact@v7

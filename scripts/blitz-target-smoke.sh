@@ -10,7 +10,10 @@
 # SERVE_DIR (a pre-release run): the release directory with those bundles. It is served on
 # 127.0.0.1 (release-lib.sh serve_dir) and each bundle is fetched from there by its file
 # name; Roc keeps a download by its content hash, so the apps, which name the release URLs,
-# find it in the cache. Without SERVE_DIR, Roc downloads the release URLs.
+# find it in the cache. On Linux that is release-lib.sh fetch_all (every bundle of
+# SERVE_DIR/urls.txt, each as the kind SERVE_DIR/manifest.json gives it); on Windows, where
+# the Roc cache is not at HOME/.cache/roc, this script's own fetch of the three bundles.
+# Without SERVE_DIR, Roc downloads the release URLs.
 #
 # Environment: ROC (default tools/roc/roc), BOINK (the template compiler, default
 # zig-out/bin/boink), NM (default nm; llvm-nm on Windows).
@@ -25,10 +28,13 @@
 #    `boink build` (todomvc_tpl has .boink templates);
 # 3. both run headless under --boink-check with --boink-ui: counter with
 #    tests/blitz/sets/counter_smoke.txt, todomvc_tpl with tests/blitz/sets/todomvc.txt
-#    (timeout 120 each, BOINK_ALLOC_TAG=ops: as package-blitz.sh's release smoke); exit 0
-#    and no FAIL line;
+#    (timeout 120 each, as package-blitz.sh's release smoke); exit 0 and no FAIL line. With
+#    ALLOC_RECORD=1 the `allocs` lines of todomvc.txt only print: tests/blitz/alloc_limits.txt
+#    holds x64 measurements, and the allocation gate stays on x64 (blitz-release-smoke). This
+#    smoke proves link, run and dev-free;
 # 4. the dev-free test of FL1b F3 (package-blitz.sh dev_free) on each executable: no
-#    devimpl, dev_swap, devSwap, devDeinit or roc_dev symbol ($NM), no "dev: " text. The size
+#    devimpl, dev_swap, devSwap, devDeinit or roc_dev symbol ($NM), no "dev: " text; when $NM
+#    lists no symbol (a PE without a symbol table), the text test alone. The size
 #    limits of tests/blitz/release-sizes.txt are x64glibc sizes, so they are not checked here.
 . "$(dirname "$0")/roc-env.sh"
 set -uo pipefail
@@ -104,9 +110,17 @@ fetch_bundle() {
 		[ -z "$base" ] || sed 's/^/  server: /' "$work/log/server.log" | tail -10
 	fi
 }
-fetch_bundle roc-boink-core "$core_url" package
-fetch_bundle roc-boink-html "$html_url" package
-fetch_bundle roc-boink-blitz "$pf_url" platform
+if [ -n "$serve" ] && [ -z "$exe_ext" ]; then
+	if fetch_all "$home" "$work/log" "$serve"; then
+		say "fetched every bundle of $serve/urls.txt as its manifest kind (release-lib.sh fetch_all; roc-boink-blitz: $(python3 -I -c 'import json, sys; print([f["kind"] for f in json.load(open(sys.argv[1]))["files"] if f["name"] == "roc-boink-blitz"][0])' "$serve/manifest.json"))"
+	else
+		bad "release-lib.sh fetch_all of $serve"
+	fi
+else
+	fetch_bundle roc-boink-core "$core_url" package
+	fetch_bundle roc-boink-html "$html_url" package
+	fetch_bundle roc-boink-blitz "$pf_url" platform
+fi
 [ "$fails" -eq 0 ] || { say "$fails failure(s)"; exit 1; }
 
 # The apps, their headers on the URLs.
@@ -145,12 +159,12 @@ code=0
 built "$work/log/todomvc_tpl.build" "$todomvc" "$code"
 
 # Headless runs, from the repository root (the scripts' paths).
-# BOINK_ALLOC_TAG=ops: the `allocs` lines of todomvc.txt check the limits of the `ops` build
-# (tests/blitz/alloc_limits.txt), as the release smoke does.
+# ALLOC_RECORD=1: the `allocs` lines print their counts and check nothing (uiscript.rs); the
+# limits are x64 measurements, checked on x64 by blitz-release-smoke.
 run() { # NAME EXE SCRIPT
 	local out=$work/log/$1.out code=0
 	[ -f "$2" ] || return 0
-	in_home env BOINK_ALLOC_TAG=ops timeout 120 "$2" --boink-check --boink-ui "$3" > "$out" 2> "$out.err" || code=$?
+	in_home env ALLOC_RECORD=1 timeout 120 "$2" --boink-check --boink-ui "$3" > "$out" 2> "$out.err" || code=$?
 	if [ "$code" -eq 0 ] && ! grep -q FAIL "$out" "$out.err"; then
 		say "$1: $3 passes headless (--boink-check --boink-ui, exit 0)"
 	else
@@ -170,8 +184,8 @@ for exe in "$counter" "$todomvc"; do
 	[ -z "$syms" ] || bad "dev-free: $exe has dev-mode symbols: $(echo $syms)"
 	n=$(grep -acE '(^|[^_a-zA-Z])dev: ' "$exe" || true)
 	[ "$n" = 0 ] || bad "dev-free: $exe has the text \"dev: \" ($n lines)"
-	[ "$nsyms" -gt 0 ] || say "note: $NM lists no symbol of $(basename "$exe") (no symbol table), so only the text test applies"
-	[ -n "$syms" ] || [ "$n" != 0 ] || say "dev-free: $(basename "$exe"): no dev-mode symbol among $nsyms ($NM), no \"dev: \" text"
+	if [ "$nsyms" -gt 0 ]; then test="symbols+text"; else test="text only (no symbols)"; fi
+	[ -n "$syms" ] || [ "$n" != 0 ] || say "dev-free: $(basename "$exe"): $test: no dev-mode symbol among $nsyms ($NM), no \"dev: \" text"
 done
 
 if [ "$fails" -ne 0 ]; then
