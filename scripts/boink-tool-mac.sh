@@ -55,8 +55,11 @@ smoke() {
   app=$W/$name/todomvc_tpl
   rm -rf "$W/$name"; mkdir -p "$W/$name/home"
   cp -R "$ROOT/examples/todomvc_tpl" "$app"; rm -rf "$app/.boink"
-  # The app names the repository's platform by a relative path: make it name this checkout.
-  sed -i.orig "s|\"\.\./\.\./|\"$ROOT/|" "$app/app.roc"; rm -f "$app/app.roc.orig"
+  # The app names the repository's platform by a relative path (roc refuses an absolute one):
+  # make it the path from the copy back to this checkout.
+  local up; up=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$ROOT" "$app")
+  sed -i.orig "s|\"\.\./\.\./|\"$up/|" "$app/app.roc"; rm -f "$app/app.roc.orig"
+  [ -f "$app/$(sed -n 's|.*"\(\.\./[^"]*main\.roc\)".*|\1|p' "$app/app.roc" | head -1)" ] || die "$name: the platform path of the copy's app.roc names no file"
   (cd "$app" && env -i PATH=/usr/bin:/bin HOME="$W/$name/home" TMPDIR="$W/tmp" "${LIM[@]}" 300 "$@" "$bin" check --roc="$ROC" app.roc) \
     > "$W/$name-check.log" 2>&1 || { cat "$W/$name-check.log" >&2; die "$name: boink check of todomvc_tpl failed"; }
   (cd "$app" && env -i PATH=/usr/bin:/bin HOME="$W/$name/home" TMPDIR="$W/tmp" "${LIM[@]}" 120 "$@" "$bin" gen .) \
