@@ -60,33 +60,57 @@ jobs:
           path: '*.log'
           retention-days: 7
 
-  # A pre-release run: the release on Linux x64 (the web release, then the platform bundles),
-  # uploaded as the artifact `release` (urls.txt, manifest.json and the .tar.zst files). Skipped
-  # with bundle_url.
+  # A pre-release run: the release on Linux x64 (scripts/release.sh, then the three dist hosts
+  # of roc-boink-blitz and its bundle by scripts/release-platforms.sh), uploaded as the artifact
+  # `release` (urls.txt, manifest.json, header-blitz.roc, SHA256SUMS and the .tar.zst files).
+  # Skipped with bundle_url. Time: locally the x64 host about 180 s, the arm64 cross host about
+  # 220 s, the Windows cross host about 150 s, each after its dependencies (about as long
+  # again); a runner has fewer cores, so the limit is a wide margin over that.
   release:
     if: ${{ inputs.bundle_url == '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v7
       - name: Fetch tools
         run: scripts/fetch-tools.sh
-      - name: Rust targets of the cross hosts
-        run: rustup target add aarch64-unknown-linux-gnu x86_64-pc-windows-gnullvm
+      # release-platforms.sh: the two cross targets, llvm-ar and llvm-strip (rustup's llvm-tools).
+      - name: Rust targets and llvm-tools of the cross hosts
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-unknown-linux-gnu x86_64-pc-windows-gnullvm
+          rustup component add llvm-tools
+          ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-ar "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-strip
+      # package-blitz.sh runs each build in `systemd-run --user --scope ... timeout N` (the
+      # memory cap of the development machine). Where the runner has no user systemd, a shim
+      # drops systemd-run's options and runs the rest (the `timeout` stays).
+      - name: systemd-run shim when there is no user systemd
+        run: |
+          if ! systemd-run --user --scope --quiet true 2> /dev/null; then
+            mkdir -p "$HOME/shim"
+            printf '%s\n' '#!/bin/sh' 'while [ $# -gt 0 ]; do case $1 in -p) shift 2 ;; -*) shift ;; *) break ;; esac; done' 'exec "$@"' > "$HOME/shim/systemd-run"
+            chmod +x "$HOME/shim/systemd-run"
+            echo "$HOME/shim" >> "$GITHUB_PATH"
+            echo "no user systemd: the shim runs the builds"
+          fi
       - name: The web release (core, html)
         run: set -o pipefail; scripts/release.sh "$VERSION" 2>&1 | tee release.log
-      # PLACEHOLDER(4a, R1): the exact call of scripts/release-platforms.sh (not on master
-      # yet) and the directory it writes. It must leave there urls.txt (roc-boink-blitz,
-      # roc-boink-core and roc-boink-html lines), manifest.json (their kinds) and the .tar.zst files.
-      - name: The platform bundles (PLACEHOLDER)
+      - name: The host builds (release-platforms.sh steps)
+        run: |
+          set -euo pipefail
+          scripts/release-platforms.sh steps | while IFS= read -r line; do
+            echo "== $line"
+            $line
+          done 2>&1 | tee release-platforms-build.log
+      - name: The platform bundles
         id: platforms
         run: |
           set -euo pipefail
-          scripts/release-platforms.sh "$VERSION" 2>&1 | tee release-platforms.log
-          dir="dist/$VERSION"   # PLACEHOLDER(4a): the output directory of release-platforms.sh
-          grep -q '^roc-boink-blitz ' "$dir/urls.txt"
+          dir="dist/$VERSION"
+          scripts/release-platforms.sh "$VERSION" "$dir" 2>&1 | tee release-platforms.log
+          grep '^roc-boink-blitz ' "$dir/urls.txt"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
@@ -94,6 +118,8 @@ jobs:
           path: |
             ${{ steps.platforms.outputs.dir }}/urls.txt
             ${{ steps.platforms.outputs.dir }}/manifest.json
+            ${{ steps.platforms.outputs.dir }}/header-blitz.roc
+            ${{ steps.platforms.outputs.dir }}/SHA256SUMS
             ${{ steps.platforms.outputs.dir }}/*.tar.zst
           retention-days: 7
       - uses: actions/upload-artifact@v7
