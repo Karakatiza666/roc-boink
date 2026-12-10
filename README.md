@@ -120,6 +120,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build e2e-native` (8 s) | 1.3 GiB | medium |
 | `zig build release` (24 to 33 s with its check `scripts/release-stages.sh`; `scripts/release.sh` measured alone) | 770 MiB | medium |
 | `zig build release-apps` (68 s) | 689 MiB | medium |
+| ci step `release-dvui` (the DVUI bundles: the two host builds, `zig build release` into a scratch dist, `scripts/release-dvui.sh 0.0.2` and `check`, and the mutants of `tests/release/dvui_mutants/run.sh`, each in a job of its own; 304 s in all with the hosts built, `CI_PEAK=1`) | 1.6 GiB (`zig build release`; `release-dvui.sh` 376 MiB, its `check` 441 MiB, a mutant 0.39 to 1.7 GiB) | medium |
 | ci step `release-tools` (`scripts/release-tools.sh build-one` for x86_64-linux, aarch64-linux, x86_64-windows and aarch64-macos, one job each, cold 64 to 152 s; then `tests/release/tools_test.sh`, 290 MiB) | 920 MiB to 1.4 GiB | medium |
 | ci step `browser-env` (`tests/browser-env/run.sh`; 138 to 243 s, four Roc builds) | 996 MiB to 1.0 GiB | medium |
 | ci step `jfb` (`scripts/jfb.sh ci`: the tables of the two READMEs compared with the newest run file, the harness fetched, the entry built, `isKeyed` and the smoke run; 45 s with the web hosts and boink built; `scripts/jfb.sh build` alone in a new worktree, which also builds them, 81 s) | 1.1 GiB; 2.4 GiB for the build in a new worktree | medium |
