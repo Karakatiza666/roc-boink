@@ -53,10 +53,12 @@ size/outer.note 11 166074
 size/stress.add 20 1288
 size/stress.inc 138 29864
 
+# AL1 follow-up (2026-12-10): jsbench.swap, outer.note and stress.inc are their measure
+# (ALLOC_RECORD=1 e2e-templates-2, twice, the same both times), as the boink-size lines.
 boink-speed/todomvc.add 8 320
 boink-speed/todomvc.toggle 10 424
 boink-speed/jsbench.select 6 136
-boink-speed/jsbench.swap 2 12056
+boink-speed/jsbench.swap 1 48
 # RC gate (2026-12-08, 4f's finding, .tmp/evidence/alloc-mc4b): jsbench.append 3003 154132 ->
 # 3004 142156 (boink-speed), heap layout, not a bug. With every realloc counted, f19bced2 and
 # master both give 3004 142156: the Roc requests are the same, and only a realloc that moves
@@ -65,9 +67,9 @@ boink-speed/jsbench.swap 2 12056
 # AR1 (2026-12-09): every realloc is counted now (hostlib/alloc.zig rocRealloc). The speed,
 # boink-speed and l3-sets-speed lines measure the same under both rules, so no limit changed.
 boink-speed/jsbench.append 3004 142156
-boink-speed/outer.note 11 166074
+boink-speed/outer.note 1 44
 boink-speed/stress.add 25 1024
-boink-speed/stress.inc 9 328
+boink-speed/stress.inc 6 200
 
 # AL1 (2026-12-10): the boink-check-ops-* lines are gone (no run builds that directory: the
 # `ops` argument of scripts/boink-e2e.sh changes nothing). boink-size/jsbench.append 3003
