@@ -485,21 +485,29 @@ check() { # [RELEASE_DIR]
 	echo "[release-platforms] check: all passed ($PLATFORMS $EXTRAS)"
 }
 
+# all_steps [PLATFORM...]: the prefetch of the dependencies (once, first: a fresh tree needs
+# them for every build), then the steps of each platform, a line once.
+all_steps() {
+	echo "scripts/release-dvui.sh prefetch"
+	local p
+	for p in ${@:-$PLATFORMS $EXTRAS}; do "${p}_steps"; done | awk '!seen[$0]++'
+}
+
 cmd=${1:-}
 case $cmd in
 steps)
 	shift
-	for p in ${@:-$PLATFORMS $EXTRAS}; do "${p}_steps"; done
+	all_steps "$@"
 	;;
 build)
 	shift
-	for p in ${@:-$PLATFORMS $EXTRAS}; do
-		while IFS= read -r line; do
-			echo "[release-platforms] build: $line" >&2
-			# shellcheck disable=SC2086
-			scripts/job.sh heavy --peak -- env ROC="$roc" $line || die "$line failed"
-		done < <("${p}_steps")
-	done
+	while IFS= read -r line; do
+		echo "[release-platforms] build: $line" >&2
+		# The prefetch retries in capped jobs of its own (zig_prefetch), not inside a job.
+		case $line in *" prefetch") zig_prefetch || die "prefetch failed"; continue ;; esac
+		# shellcheck disable=SC2086
+		scripts/job.sh heavy --peak -- env ROC="$roc" $line || die "$line failed"
+	done < <(all_steps "$@")
 	;;
 check) shift; check "$@" ;;
 fetch)

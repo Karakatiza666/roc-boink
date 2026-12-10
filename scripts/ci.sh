@@ -721,6 +721,27 @@ pins() {
 }
 if wanted pins; then pins; fi
 
+# ---------------------------------------------------------------- prefetch (FETCH1)
+# The dependencies of the zig builds (DVUI, SDL, freetype, ...), fetched once per run before the
+# first step that builds: zig fetches them from the network, and one dropped connection or a
+# mirror with a failing TLS handshake (HttpConnectionClosing, TlsInitializationFailed) failed
+# the step that happened to be first in a fresh tree. zig_prefetch (scripts/release-lib.sh): three
+# tries, 10 s apart, each a capped medium job, "[fetch] try N of 3" in $OUT/prefetch.log. On a
+# warm tree it is one `zig build --fetch` (a few seconds). Not a listed step; a failure is a
+# failed row `prefetch` in the results. Skipped when only `pins` is wanted.
+prefetch_wanted=0
+for s in $STEPS; do
+	[ "$s" = pins ] || ! wanted "$s" || { prefetch_wanted=1; break; }
+done
+if [ $prefetch_wanted -eq 1 ]; then
+	t0=$(now)
+	if (. "$ROOT/scripts/release-lib.sh" && zig_prefetch) > "$OUT/prefetch.log" 2>&1; then
+		record prefetch pass $(($(now) - t0)) "zig build --fetch -Ddvui ($(grep -c '^\[fetch\]' "$OUT/prefetch.log") line(s) in prefetch.log)"
+	else
+		record prefetch fail $(($(now) - t0)) "the dependencies were not fetched (prefetch.log)"
+	fi
+fi
+
 # ---------------------------------------------------------------- fmt (zig/boink, build.zig and packages/macos gated, the rest advisory)
 FMT_GATED=packages/macos
 if wanted fmt; then
@@ -958,6 +979,10 @@ if wanted release-dvui; then
 		echo "[ci] job ended: $(($(now) - j0)) s, exit $code" >> "$OUT/release-dvui.log"
 		[ $code -eq 0 ] || break
 	done
+	if [ $code -eq 0 ]; then
+		echo "[ci] job: tests/release/fetch_retry_test.sh" >> "$OUT/release-dvui.log"
+		bash tests/release/fetch_retry_test.sh >> "$OUT/release-dvui.log" 2>&1 || code=$?
+	fi
 	if [ $code -eq 0 ]; then
 		echo "[ci] job: tests/release/dvui_mutants/run.sh $d/dist" >> "$OUT/release-dvui.log"
 		env ROC="$ROC" BOINK="$ROOT/zig-out/bin/boink" OUT="$d/mutants" tests/release/dvui_mutants/run.sh "$d/dist" >> "$OUT/release-dvui.log" 2>&1 || code=$?
