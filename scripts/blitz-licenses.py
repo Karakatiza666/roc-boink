@@ -3,11 +3,19 @@
 after scripts/blitz.sh sources).
 
     blitz-licenses.py STAGE               write them into the SDK's stage directory
+    blitz-licenses.py --bundle STAGE      write them into the stage of the platform bundle
+                                          (scripts/release-platforms.sh): its targets/ at the
+                                          root, the hosts of BUNDLE_TARGETS
+    blitz-licenses.py [--bundle] --verify STAGE
+                                          write nothing; fail unless the stage's LICENSE,
+                                          THIRD_PARTY_*.md and licenses/ are exactly what
+                                          STAGE mode writes (a file missing, changed or extra)
     blitz-licenses.py --check [SOURCES]   write nothing; SOURCES replaces sources.tsv (the test)
     blitz-licenses.py --objects FILE...   only look for the names of LGPL protocols in the files
 
-The crates are those of `cargo tree --locked` (the host, x86_64 Linux, normal
-and build dependencies, proc macros too), from the sources cargo builds, our patched ones included.
+The crates are those of `cargo tree --locked` (the host, x86_64 Linux; with --bundle and --check the
+union of BUNDLE_TARGETS; normal and build dependencies, proc macros too), from the sources cargo builds,
+our patched ones included.
 A crate without a license text, an embedded font that is not in FONTS, a crate of FORBIDDEN, a row of
 sources.tsv that no crate needs, and a libhost.a of the stage with a name of KDE's Wayland protocols
 (LGPL) in it each fail."""
@@ -19,11 +27,15 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 
 HOST = "platforms/blitz/host"
 TEXTS = "platforms/blitz/licenses"
 PATCHES = "platforms/blitz/patches"
 TARGET = "x86_64-unknown-linux-gnu"
+# The hosts of the platform bundle (REL3 R1): x64glibc, arm64glibc and x64mingw. The Windows host
+# links crates that the Linux ones do not (windows-sys, winit-win32, accesskit_windows, ...).
+BUNDLE_TARGETS = [TARGET, "aarch64-unknown-linux-gnu", "x86_64-pc-windows-gnullvm"]
 REPO = "https://github.com/Karakatiza666/roc-boink"
 OWN = {"roc-boink-blitz-host", "boink-sched"}
 LICENSE_FILE = re.compile(r"^(un)?licen[sc]e|^copying|^copyright|^notice", re.I)
@@ -85,11 +97,13 @@ def font_text(path):
 def graph():
     """[(package of cargo metadata, 'linked' or 'build')], by name."""
     common = ["--locked", "--offline"]
-    tree = [cargo, "tree", *common, "--target", TARGET, "--prefix", "none", "--no-dedupe", "--format", "{p}"]
+    tree = [cargo, "tree", *common, *(a for t in TARGETS for a in ("--target", t)), "--prefix", "none", "--no-dedupe", "--format", "{p}"]
 
     def keys(edges):
         out = set()
         for l in run(*tree, "-e", edges).splitlines():
+            if not l:
+                continue
             m = re.match(r"^(\S+) v(\S+)((?: \([^)]*\))*)$", l)
             if not m:
                 sys.exit(f"blitz-licenses: cargo tree printed {l!r}")
@@ -98,7 +112,7 @@ def graph():
         return out
 
     linked, all_ = keys("normal,no-proc-macro"), keys("normal,build")
-    meta = json.loads(run(cargo, "metadata", "--format-version", "1", "--filter-platform", TARGET, *common))
+    meta = json.loads(run(cargo, "metadata", "--format-version", "1", *(a for t in TARGETS for a in ("--filter-platform", t)), *common))
     found = {}
     for p in meta["packages"]:
         d = os.path.dirname(p["manifest_path"])
@@ -130,9 +144,18 @@ def own_texts(d):
 
 
 args = sys.argv[1:]
+bundle = args[:1] == ["--bundle"]
+args = args[1:] if bundle else args
+verify = args[:1] == ["--verify"]
+args = args[1:] if verify else args
 check = args[:1] == ["--check"]
-if not args:
+if not args or (verify and len(args) != 1):
     sys.exit(__doc__)
+# --check (the crates test) reads the graph of every host, so that it covers each row of sources.tsv.
+TARGETS = BUNDLE_TARGETS if bundle or check else [TARGET]
+# Where the targets are in the stage: at the root of a bundle, under the platform in the SDK.
+TDIR = "targets" if bundle else "platforms/blitz/targets"
+WHAT = "platform bundle" if bundle else "SDK"
 sources = args[1] if check and len(args) > 1 else f"{TEXTS}/sources.tsv"
 fallback = {}
 for l in open(sources):
@@ -200,8 +223,11 @@ for p, how in crates:
                 rel = os.path.relpath(os.path.join(at, f), d)
                 if re.search(r"\.(ttf|otf|ttc|woff2?)$", f, re.I) and (name, rel) not in FONTS:
                     bad.append(f"{name} {version} has a font that FONTS does not list: {rel}")
+# The SDK's graph (x86_64 Linux) lacks the crates that only the other hosts link; --check and
+# --bundle read all of BUNDLE_TARGETS, so there a row that no crate needs fails.
+in_graph = {(p["name"], p["version"]) for p, _ in crates}
 for k in fallback:
-    if k not in used:
+    if k not in used and (k in in_graph or len(TARGETS) > 1):
         bad.append(f"{sources}: {k[0]} {k[1]} is not in the host's graph, or its source has a license text now")
 
 rust = os.path.join(run(os.path.join(os.path.dirname(cargo), "rustc"), "--print", "sysroot").strip(), "share/doc/rust")
@@ -215,11 +241,15 @@ whole = {  # files that the SDK ships as they are
     "licenses/rust/COPYRIGHT-library.html": f"{rust}/COPYRIGHT-library.html",
     "licenses/glibc/LICENSES": f"{glibc}/LICENSES",
     "licenses/noto-sans/OFL.txt": f"{HOST}/fonts/OFL.txt",
-    "licenses/tailwindcss/LICENSE": f"{TEXTS}/tailwindcss-4.3.5/LICENSE",
     "licenses/MPL-2.0.txt": f"{TEXTS}/MPL-2.0.txt",
     "licenses/LGPL-2.1.txt": f"{TEXTS}/LGPL-2.1.txt",
 }
 whole |= {f"licenses/boink/{f}": f"zig/boink/licenses/{f}" for f in ("README.md", "zig-LICENSE", "musl-COPYRIGHT", "llvm-LICENSE.TXT")}
+if bundle:
+    # The MinGW runtime and import libraries of x64mingw (made by Zig from mingw-w64).
+    whole["licenses/mingw-w64/COPYING"] = f"{zig}/lib/libc/mingw/COPYING"
+else:
+    whole["licenses/tailwindcss/LICENSE"] = f"{TEXTS}/tailwindcss-4.3.5/LICENSE"
 for l in sorted(os.listdir(f"{rust}/licenses")) if os.path.isdir(f"{rust}/licenses") else []:
     whole[f"licenses/rust/{l}"] = f"{rust}/licenses/{l}"
 for dest, src in whole.items():
@@ -243,7 +273,7 @@ for at, _, fs in (w for p, how in crates if how == "linked" for w in os.walk(os.
         if f.endswith(".xml") and path != lgpl_xml and re.search(r"\bL?GPL|General Public", read(path)):
             bad.append(f"{path}: a protocol file under the (L)GPL in a linked crate")
 if not check:
-    libs = glob.glob(f"{glob.escape(args[0])}/platforms/blitz/targets/**/libhost.a", recursive=True)
+    libs = glob.glob(f"{glob.escape(args[0])}/{TDIR}/**/libhost.a", recursive=True)
     if not libs:
         bad.append(f"no libhost.a in {args[0]}")
     for f in libs:
@@ -264,7 +294,7 @@ print("[blitz-licenses]", summary, file=sys.stderr)
 if check:
     sys.exit(0)
 
-stage = args[0]
+stage = tempfile.mkdtemp(prefix="blitz-licenses.", dir=os.environ.get("TMPDIR") or None) if verify else args[0]
 for dest, src in whole.items():
     os.makedirs(os.path.dirname(f"{stage}/{dest}"), exist_ok=True)
     shutil.copyfile(src, f"{stage}/{dest}")
@@ -276,13 +306,21 @@ def block(text):
     return f"{fence}\n{text}\n{fence}"
 
 
+SDK_ROWS = """| `bin/boink` | Boink, the Zig standard library and compiler_rt. No libc, no Rust, no tree-sitter | `licenses/boink/`, `THIRD_PARTY_NOTICES.md` |
+| `packages/`, `examples/` | Roc modules; code adapted from Joy (Apache-2.0) | `licenses/joy/` |
+| `examples/blitz/tw.css` | Output of Tailwind CSS 4.3.5 (MIT) | `licenses/tailwindcss/` |
+"""
+BUNDLE_ROWS = """| `targets/x64mingw/crt2.obj`, `libmingw32.lib` and the import libraries (`kernel32.lib`, `api-ms-win-crt-*.lib`, ...) | The mingw-w64 runtime and the import libraries of the Windows DLLs, built by Zig from mingw-w64 (ZPL-2.1, with parts in the public domain) | `licenses/mingw-w64/COPYING` |
+| `targets/x64mingw/zigc.lib`, `compiler_rt.lib` | Zig's C library parts and compiler_rt (MIT; parts ported from musl, MIT, and LLVM compiler-rt, Apache-2.0 WITH LLVM-exception) | `licenses/boink/` |
+| `*.roc` | The platform's Roc modules | `LICENSE` |
+"""
 out = [f"""# Third-party licenses
 
-The licenses of the code in this SDK and in an executable built with it. Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). `THIRD_PARTY_NOTICES.md` covers what Boink's own source took from other projects (Joy, `licenses/joy/`) and the `boink` command; this file covers the prebuilt host. When you ship an executable built with this SDK, ship these files with it: `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and `licenses/`.
+The licenses of the code in this {WHAT} and in an executable built with it. Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). `THIRD_PARTY_NOTICES.md` covers what Boink's own source took from other projects (Joy, `licenses/joy/`) and the `boink` command; this file covers the prebuilt host{"s" if bundle else ""}. When you ship an executable built with this {WHAT}, ship these files with it: `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and `licenses/`.
 
 | Part | It contains | Texts |
 |---|---|---|
-| `platforms/blitz/targets/*/libhost.a` | Boink's host and engine | `LICENSE` |
+| `{TDIR}/*/libhost.a` | Boink's host and engine | `LICENSE` |
 | | Code adapted from Joy (Apache-2.0) | `licenses/joy/` |
 | | The Rust crates below | "License texts" below |
 | | The Rust standard library (MIT OR Apache-2.0, and its own dependencies) | `licenses/rust/` |
@@ -292,15 +330,12 @@ The licenses of the code in this SDK and in an executable built with it. Boink's
 | | Mozilla's CA root certificates, in webpki-root-certs (CDLA-Permissive-2.0) | "License texts", webpki-root-certs |
 | | The shaders of Vello (Apache-2.0 OR MIT, or the Unlicense), wgpu and naga (MIT OR Apache-2.0) | "License texts", vello_shaders, wgpu, wgpu-core, naga |
 | | Blitz's default style sheet, from Firefox (MPL-2.0), with the Mozilla Bullet font in it | `licenses/MPL-2.0.txt`, "Source code under the MPL" |
-| `targets/*/libunwind.a` | LLVM libunwind, and `gcc_personality_v0` of LLVM compiler-rt, built by Zig (Apache-2.0 WITH LLVM-exception) | `licenses/boink/llvm-LICENSE.TXT` |
+| `targets/*/libunwind.a`{", `targets/x64mingw/unwind.lib`" if bundle else ""} | LLVM libunwind, and `gcc_personality_v0` of LLVM compiler-rt, built by Zig (Apache-2.0 WITH LLVM-exception) | `licenses/boink/llvm-LICENSE.TXT` |
 | `targets/*/Scrt1.o`, `libc_nonshared.a` | Start code and wrappers of the GNU C Library (LGPL-2.1-or-later with the exception below) | "GNU C Library" below, `licenses/glibc/`, `licenses/LGPL-2.1.txt` |
 | `targets/*/*.so.*` | Stub libraries: symbol tables made by Zig. An executable uses the system's GNU C Library at run time | none |
-| `bin/boink` | Boink, the Zig standard library and compiler_rt. No libc, no Rust, no tree-sitter | `licenses/boink/`, `THIRD_PARTY_NOTICES.md` |
-| `packages/`, `examples/` | Roc modules; code adapted from Joy (Apache-2.0) | `licenses/joy/` |
-| `examples/blitz/tw.css` | Output of Tailwind CSS 4.3.5 (MIT) | `licenses/tailwindcss/` |
-| An executable that `roc build` makes | all of `libhost.a`, `libunwind.a`, `Scrt1.o`, `libc_nonshared.a`, and the Roc builtins (UPL-1.0) | the texts above; `THIRD_PARTY_NOTICES.md`, "Roc" |
+{BUNDLE_ROWS if bundle else SDK_ROWS}| An executable that `roc build` makes | all of `libhost.a`, {"the C runtime files of its target" if bundle else "`libunwind.a`, `Scrt1.o`, `libc_nonshared.a`"}, and the Roc builtins (UPL-1.0) | the texts above; `THIRD_PARTY_NOTICES.md`, "Roc" |
 
-No code from KDE's Wayland protocol files (LGPL-2.1-or-later) is in `libhost.a`. Boink's winit-wayland does not use wayland-protocols-plasma (`licenses/blitz-patches/winit_wayland/`). One linked crate, wayland-protocols-misc (MIT), has such a file in its source, `protocols/server-decoration.xml`, with the interfaces {', '.join(f'`{i}`' for i in interfaces)}. No name that starts with `org_kde_`, `zkde_` or `kde_` is in a `libhost.a` of this SDK: the packaging searches the bytes of each one for them and fails on a hit, and generated code has the name of its interface in it.
+No code from KDE's Wayland protocol files (LGPL-2.1-or-later) is in `libhost.a`. Boink's winit-wayland does not use wayland-protocols-plasma (`licenses/blitz-patches/winit_wayland/`). One linked crate, wayland-protocols-misc (MIT), has such a file in its source, `protocols/server-decoration.xml`, with the interfaces {', '.join(f'`{i}`' for i in interfaces)}. No name that starts with `org_kde_`, `zkde_` or `kde_` is in a `libhost.a` of this {WHAT}: the packaging searches the bytes of each one for them and fails on a hit, and generated code has the name of its interface in it.
 
 A crate with a choice of licenses ("A OR B") is used here under any of them.
 
@@ -314,10 +349,31 @@ Boink builds these with changes: Blitz (blitz-dom, blitz-html, blitz-paint, blit
 
 ## Rust crates
 
-From `cargo tree` of the host's lock file. "Linked" says if the crate's code is in `libhost.a`; the others ran in the build (procedural macros, build scripts). The last column has the numbers of the crate's texts below.
+From `cargo tree` of the host's lock file{" for " + ", ".join(f"`{t}`" for t in TARGETS) if bundle else ""}. "Linked" says if the crate's code is in `libhost.a`; the others ran in the build (procedural macros, build scripts). The last column has the numbers of the crate's texts below.
 
 | Crate | Version | License | Linked | Texts |
 |---|---|---|---|---|""", *table, "\n## Cantarell\n\nThe copyright and license records of the font file (they name the OFL 1.1), and the text of that license.\n", block(cantarell + "\n\n" + ofl), "\n## GNU C Library\n\nThe notice of the start code (`csu/abi-note.S`; `start-2.33.S`, `elf-init-2.33.c`, the stat and mknod wrappers, `atexit.c`, `at_quick_exit.c`, `pthread_atfork.c` and `stack_chk_fail_local.c` give the same permission). `csu/init.c`, one constant in `Scrt1.o`, has the LGPL-2.1-or-later notice without it. The source is in Zig (https://ziglang.org), `lib/libc/glibc/`.\n", block(exception), "\n## License texts\n"]
 for text, n in texts.items():
     out += [f"### {n}\n\n{', '.join(dict.fromkeys(names[n]))}\n", block(text), ""]
 open(f"{stage}/THIRD_PARTY_LICENSES.md", "w").write("\n".join(out).rstrip("\n") + "\n")
+if verify:
+    # The stage holds exactly the files STAGE mode writes, with the same bytes.
+    def tree(top):
+        found = {f for f in ("LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.md") if os.path.isfile(os.path.join(top, f))}
+        for at, _, fs in os.walk(os.path.join(top, "licenses")):
+            found |= {os.path.relpath(os.path.join(at, f), top) for f in fs}
+        return found
+    want, got = tree(stage), tree(args[0])
+    for f in sorted(want - got):
+        bad.append(f"{args[0]} has no {f}")
+    for f in sorted(got - want):
+        bad.append(f"{args[0]} has {f}, which is not one of the license files")
+    for f in sorted(want & got):
+        if open(os.path.join(stage, f), "rb").read() != open(os.path.join(args[0], f), "rb").read():
+            bad.append(f"{args[0]}/{f} is not the one this script writes")
+    shutil.rmtree(stage)
+    for b in bad:
+        print("blitz-licenses:", b, file=sys.stderr)
+    if bad:
+        sys.exit(1)
+    print(f"[blitz-licenses] {args[0]}: the license files are complete ({len(want)} files)", file=sys.stderr)

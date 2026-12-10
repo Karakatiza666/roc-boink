@@ -6,6 +6,7 @@ accesskit	0.25.2	accesskit-accesskit-f3026222559c
 accesskit_atspi_common	0.21.1	accesskit-accesskit-f3026222559c
 accesskit_consumer	0.39.2	accesskit-accesskit-f3026222559c
 accesskit_unix	0.24.1	accesskit-accesskit-f3026222559c
+accesskit_windows	0.35.2	accesskit-accesskit-f3026222559c
 anyrender	0.15.0	dioxuslabs-anyrender-92d2a9ea4f27
 anyrender_svg	0.16.0	dioxuslabs-anyrender-92d2a9ea4f27
 anyrender_vello	0.16.0	dioxuslabs-anyrender-92d2a9ea4f27
@@ -18,6 +19,9 @@ spirv	0.4.0+sdk-1.4.341.0	gfx-rs-rspirv-8afc3d0ac8e1
 svg_fmt	0.4.5	nical-rust_debug-93f414cd572b
 void	1.0.2	reem-rust-void-master
 wuff	0.2.10	nicoburns-wuff-0bb77cb34481
+clipboard-win	5.4.3	doumanash-clipboard-win-ed27008ae5d1
+gl_generator	0.14.0	brendanzab-gl-rs-ea503e8d5fb6
+khronos_api	3.1.0	brendanzab-gl-rs-f150967b1c44
 app_units	0.7.8	MPL-2.0.txt
 selectors	0.43.0	MPL-2.0.txt
 stylo	0.24.0	MPL-2.0.txt
