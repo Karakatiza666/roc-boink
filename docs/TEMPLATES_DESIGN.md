@@ -1264,7 +1264,7 @@ Test: `scripts/dev-blitz.sh <roc>` (headless, `--boink-check --boink-ui`), 21 ch
 | Completion | Fields of the model and of an item after a dot (the P3 scan of the model alias, Q4); names in scope (4.4); block and directive names; component names and their props | The P3 and P5 tables |
 | Hover | The type of a name where P3 knows it; on a hole or a handler, its read or write set (`boink explain`, `docs/BOINK_WRITES.md` W3) | `boink explain` must give its answer as data, not only as text |
 | Go to definition | A component, a snippet, a field of the model alias, a function of the script block | The line map |
-| Grammar | Highlighting of tags, blocks and directives; holes and the script block as Roc (an injection of the Roc grammar). An editor extension (Zed first, as rocstache; then VS Code) | Its own small repo or folder |
+| Grammar | Highlighting of tags, blocks and directives; holes and the script block as Roc (an injection of the Roc grammar). Editor extensions: Zed (`editors/zed`, the tree-sitter grammar `editors/tree-sitter-boink`) and VS Code (`editors/vscode`, TextMate grammars), each with the version of its Boink release and the boink of that release as its default server | `editors/` |
 
 Limits: types inside a hole expression come from roc, so a type error in a hole shows on save, not as you type. Hover on an expression that P3 cannot type shows nothing.
 
