@@ -167,6 +167,13 @@ pub const Runner = struct {
         r.child.kill(r.io);
     }
 
+    /// The subject of a message: the plugin `plugin`, or the runner itself when `plugin` is
+    /// empty (`configure` of a Build.roc runner is asked before any plugin is known).
+    fn subject(r: *Runner, plugin: []const u8) ![]const u8 {
+        if (plugin.len == 0) return std.fmt.allocPrint(r.a, "The {s}", .{r.who});
+        return std.fmt.allocPrint(r.a, "The plugin `{s}`", .{plugin});
+    }
+
     /// Send one request line; the reply line, or null after a message (the runner is then
     /// stopped). `plugin` names the plugin in the messages.
     pub fn request(r: *Runner, line: []const u8, plugin: []const u8, what: What) !?[]const u8 {
@@ -183,20 +190,20 @@ pub const Runner = struct {
             }
             if (have.len > r.limits.out_max) {
                 r.stop();
-                try r.tell(what, "PLUGIN LIMIT", "The plugin `{s}` gave more than {d} MiB for `{s}`, the output limit of one request. boink stopped the {s}.", .{ plugin, r.limits.out_max >> 20, what.hook, r.who });
+                try r.tell(what, "PLUGIN LIMIT", "{s} gave more than {d} MiB for `{s}`, the output limit of one request. boink stopped the {s}.", .{ try r.subject(plugin), r.limits.out_max >> 20, what.hook, r.who });
                 return null;
             }
             r.mr.fill(64 << 10, deadline) catch |e| switch (e) {
                 error.Timeout => {
                     r.stop();
-                    try r.tell(what, "PLUGIN LIMIT", "The plugin `{s}` did not answer `{s}` within {d} ms, the time limit of one request. boink stopped the {s}.", .{ plugin, what.hook, r.limits.time_ms, r.who });
+                    try r.tell(what, "PLUGIN LIMIT", "{s} did not answer `{s}` within {d} ms, the time limit of one request. boink stopped the {s}.", .{ try r.subject(plugin), what.hook, r.limits.time_ms, r.who });
                     return null;
                 },
                 error.EndOfStream => {
                     r.dead = true;
                     const term = r.child.wait(r.io) catch null;
                     const how = if (term) |t| try std.fmt.allocPrint(r.a, "{f}", .{t}) else "it ended";
-                    try r.tell(what, "PLUGIN CRASH", "The {s} ended in `{s}` of the plugin `{s}` with no reply ({s}).{s}", .{ r.who, what.hook, plugin, how, try r.stderrNote() });
+                    try r.tell(what, "PLUGIN CRASH", "The {s} ended in `{s}`{s} with no reply ({s}).{s}", .{ r.who, what.hook, if (plugin.len == 0) "" else try std.fmt.allocPrint(r.a, " of the plugin `{s}`", .{plugin}), how, try r.stderrNote() });
                     return null;
                 },
                 else => return e,
@@ -230,7 +237,7 @@ pub const Runner = struct {
         if (f.limit) |text| {
             r.dead = true;
             _ = r.child.wait(r.io) catch {};
-            try r.tell(what, "PLUGIN LIMIT", "The plugin `{s}` reached the {s} limit of the {s} in `{s}`.", .{ plugin, text, r.who, what.hook });
+            try r.tell(what, "PLUGIN LIMIT", "{s} reached the {s} limit of the {s} in `{s}`.", .{ try r.subject(plugin), text, r.who, what.hook });
             return true;
         }
         if (f.@"error") |text| {
@@ -717,6 +724,17 @@ test "runner errors (P9): a crash reply, an end with no reply, the time limit, a
         try std.testing.expect(r.dead);
         try std.testing.expect(std.mem.indexOf(u8, err.items, "── ● PLUGIN LIMIT ── app/Post.up:1:1") != null);
         try std.testing.expect(std.mem.indexOf(u8, err.items, "within 300 ms") != null);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "The plugin `upper` did not answer `transform`") != null);
+    }
+    // A limit of a request that no plugin owns (`configure` of the runner) names the runner,
+    // not an empty plugin (PLN1).
+    err.clearRetainingCapacity();
+    {
+        const r = try testRunner(a, &err, "read l; exec sleep 30", 1);
+        try std.testing.expect(try r.request("{\"op\":\"configure\"}\n", "", .{ .hook = "configure", .file = "app/Build.roc", .src = "x\n" }) == null);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "── ● PLUGIN LIMIT ── app/Build.roc:1:1") != null);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "The plugin runner did not answer `configure` within 1 ms") != null);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, "``") == null);
     }
     // A memory limit reply, and a reply that is not JSON.
     err.clearRetainingCapacity();
