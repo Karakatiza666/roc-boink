@@ -71,7 +71,7 @@ R1 to R7 do not depend on where the task's code lives. boink reads the start sit
 | `ctx.at(..., start: (busy, error))` | A group writer `start : Writer({ busy : Bool, error : Str })` |
 | `ctx.at(..., model)` | The root writer `model : Writer(Model)` (3.6). `model` is already the template name of the whole model (`model = ...`, `docs/TEMPLATES_DESIGN.md` 4.5) |
 | `ctx.at(...).run!(\|io, w\| t)`, `.latest!(k, \|io, w\| t)` | Start a task with these writers |
-| `<boink:effect key={e} on={\|_\| ctx.at(...).run!(...)} />` | A keyed task node; with no `key`, it runs while mounted. It replaces `<boink:task>` |
+| `<boink:effect key={e} on={\|_, ctx\| ctx.at(...).run!(...)} />` | A keyed task node; with no `key`, it runs while mounted. It replaces `<boink:task>` |
 | A path the task only reads (`ctx.at(presses, reached)`) | A writer that is never written costs no wake (revision 1 Q3 default, now free) |
 
 | boink check | Message |
@@ -113,7 +113,7 @@ The task code is in `.tmp/task-writes/sketch.roc` (section "revision 2"), with t
 <input bind:value={query} />
 <button onclick={|_| retry = retry + 1}>Retry</button>
 <boink:effect key={"${query}/${retry}"}
-	on={|_| ctx.at(hits, busy, error, start: (busy, error), shown: (hits, error)).run!(|io, w| search!(query, io, w))} />
+	on={|_, ctx| ctx.at(hits, busy, error, start: (busy, error), shown: (hits, error)).run!(|io, w| search!(query, io, w))} />
 ```
 
 ```roc
@@ -153,7 +153,7 @@ search! = |q, io, w| {
 #### 3.5.2 A paginated load in a loop, with progress
 
 ```
-<boink:effect key={source} on={|_| ctx.at(items: feed.items, progress: feed.progress).run!(|io, w| load_feed!(source, io, w))} />
+<boink:effect key={source} on={|_, ctx| ctx.at(items: feed.items, progress: feed.progress).run!(|io, w| load_feed!(source, io, w))} />
 ```
 
 ```roc
@@ -188,7 +188,7 @@ Sets: `w.items` writes `feed.items`, `w.progress` writes `feed.progress`. The tw
 #### 3.5.3 Two requests at once, writing two places
 
 ```
-<boink:effect key={uid} on={|_| ctx.at(user, posts).run!(|io, w| board!(uid, io, w))} />
+<boink:effect key={uid} on={|_, ctx| ctx.at(user, posts).run!(|io, w| board!(uid, io, w))} />
 ```
 
 ```roc
@@ -207,7 +207,7 @@ board! = |uid, io, w| {
 #### 3.5.4 A timer, and a subscription
 
 ```
-<boink:effect on={|_| ctx.at(now).run!(clock!)} />
+<boink:effect on={|_, ctx| ctx.at(now).run!(clock!)} />
 ```
 
 ```roc
@@ -227,7 +227,7 @@ Set: `now` (R4: one path, `Io({})` and one `Writer`). It stops when its block go
 #### 3.5.5 An async handler (X2b)
 
 ```
-<button onclick={|_| busy = true; ctx.at(hits, busy, error, shown: (hits, error)).latest!("search", |io, w| search!(query, io, w))}>Go</button>
+<button onclick={|_, ctx| busy = true; ctx.at(hits, busy, error, shown: (hits, error)).latest!("search", |io, w| search!(query, io, w))}>Go</button>
 ```
 
 The handler's own write: `busy`. Its writer tokens: `>hits >busy >error >hits+error`. The task's writes have the sets of 3.5.1. `latest!` cancels the older task with the same key.

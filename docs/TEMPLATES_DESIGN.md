@@ -170,19 +170,19 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `<Child bind:x={p}>content</Child>`, `{#snippet name(a)}` in a use, `{@render name(x)}` and `{#render name(x)}{:else}fallback{/render}` in a component | component children (JF7, 4.6 "Children"): the content of a use is the slot `children`, a `{#snippet}` in a use is the slot of that name, and the component renders a slot where it stands. `Child.view(step, props, { children: [...], name: ... })` in the view, and a slot record of op lists in the template ops | JF7 (done) |
 | `{#snippet name(a, b)}...{/snippet}`, `{@render name(x, y)}` | expanded in place: an argument that is a path is an alias (reads and writes go to the path), any other is a constant (4.6) | 2 (done) |
 | `{@render Mod.view}`, `{@render Mod.view at p}` | the L3 view as it is, or `Lift.focus(Lens.new(...), Mod.view)` on the root field path `p`. At the root of an app template, not in an item or a component | 2 (done) |
-| `onclick={\|_\| ctx.after!(...); flash = "x"}` (an effect statement, or `ctx`) at the root | `On(..., With(...))` through `boink_acts_with!`, `ctx` in scope | 2 (done) |
-| the same in an item | the handler is at the root type; `ctx` is `Ctx.zoom(boink_ctx, boink_zoom_K, d)`, so replies and tasks write the item, found with the env at reply time | 3 (done) |
+| `onclick={\|_, ctx\| ctx.after!(...); flash = "x"}` (a `Ctx` parameter, or an effect statement) at the root | `On(..., With(...))` through `boink_acts_with!`; the `Ctx` parameter reads `boink_ctx` | 2 (done) |
+| the same in an item | the handler is at the root type; its `Ctx` parameter is `Ctx.zoom(boink_ctx, boink_zoom_K, d)`, so replies and tasks write the item, found with the env at reply time | 3 (done) |
 | `<boink:port name="p" on={\|e\| ...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:url ...>`, `<boink:media feature="..." ...>`, `<boink:frame ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done; `frame`: A9) |
-| `<boink:effect name="n" on={\|_\| ctx.at(p).run!(...)} />`, `<boink:effect key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (kind 0, a template per key; `View.effect` is kind 2, one template). Before step X2: `<boink:task>` | 3 (done) |
+| `<boink:effect name="n" on={\|_, ctx\| ctx.at(p).run!(...)} />`, `<boink:effect key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (kind 0, a template per key; `View.effect` is kind 2, one template). Before step X2: `<boink:task>` | 3 (done) |
 | `ctx.at(hits, busy, start: (busy, error)).run!(\|io, w\| t)`, `.latest!(k, \|io, w\| t)` | a task with writers (4.8): `boink_ctx.run!(boink_at_N(\|io, w\| t))`, writer tokens in the op | X2 (done) |
 | `{#await t}...{:then v}...{:catch e}...{/await}` | an await block (rules after this table): the view node `Await(key, pending, start)` (the L3 node of `View.await`, docs/BOINK_TASK_WRITES.md 4.4) and op 17 (`AWAIT`) in the op list: `i` is the key hole, `j` the await number, `b` the key read set, then the specs of the pending part. `t` is a task `\|io\| ...` of type `Io({}) => Try(v, [Canceled, ..e])`. The text before `{:then}` is the pending part. Each part may be empty or left out (then nothing shows). `{:catch}` without a name binds nothing | AW3 (done) |
 | `{#await t then v}...{/await}` | the short form: no pending part, the body is the `{:then}` part. A `{:then}` in it is an error | AW3 (done) |
 | `{#await t}` with no `key=` (the default key) | the key hole is `Str.inspect` of the field and `model` names that `t` reads (`Str.inspect((a, b))` for two names, `""` for none). Its read set is those names, so a write of one of them starts a new task, and a write of another field calls no key hole. A task that reads an item's index (`at!(i, io)`) has `i` in its key, whose read set is the index path (`rows#`, IX1): when its row shifts (a drop self before it, an edit report, a reorder) the key changes and the task starts again, with the new index (`examples/index_tpl`). A name the task reads through a snippet argument that is a path is that path (`{#snippet s(q)}{#await \|io\| f(q, io)}` with `{@render s(draft)}` reads `draft`), also when another snippet passes it on, and in a component (a state field); a `{@const}` or an argument that is not a path is the names its code reads (AK1) | AW3 (done) |
 | `{#await t key={e}}`, `{#await t then v key={e}}` | the key hole is `e`, a `Str`; its read set is the names of `e` (retry: `key={"${id}/${retry}"}`). `key=` comes after the task (after `then v` in the short form) | AW3 (done) |
-| Errors of `{#await}` | `AWAIT` (parse: no task, `key=` without `{...}`, not closed or empty, a part other than `{:then}` and `{:catch}`, a part twice, `{:then}` after `{:catch}`, `{:then}` in the short form); `AWAIT TASK` (a guard: the task reads a handler name. No template reaches it: a handler name is not in scope in markup. An item task compiles in a part since AW9.2 and on DVUI since AW9.3, and a prop in a component since AW6.3 (html) and AW6.3d (DVUI), so `AWAIT TASK` has no error golden); `AWAIT TARGET` (a schema with `awaits` false: macOS); `NAME CLASH` (a part value with the name of a field or a template name); `AWAIT EACH` (in an `{#each}` over a part value: a write to the item, `drop`, `bind:`, `select=`, `window=`, `ctx`, a component's `state=` of the item; AW6.4). Each has an error golden `tests/boink/err_await_*`, except `AWAIT TARGET` (a unit test in `gen.zig`) and `AWAIT TASK` | AW3 (done) |
+| Errors of `{#await}` | `AWAIT` (parse: no task, `key=` without `{...}`, not closed or empty, a part other than `{:then}` and `{:catch}`, a part twice, `{:then}` after `{:catch}`, `{:then}` in the short form); `AWAIT TASK` (a guard: the task reads a handler name. No template reaches it: a handler name is not in scope in markup. An item task compiles in a part since AW9.2 and on DVUI since AW9.3, and a prop in a component since AW6.3 (html) and AW6.3d (DVUI), so `AWAIT TASK` has no error golden); `AWAIT TARGET` (a schema with `awaits` false: macOS); `NAME CLASH` (a part value with the name of a field or a template name); `AWAIT EACH` (in an `{#each}` over a part value: a write to the item, `drop`, `bind:`, `select=`, `window=`, a handler with a `Ctx` parameter, a component's `state=` of the item; AW6.4). Each has an error golden `tests/boink/err_await_*`, except `AWAIT TARGET` (a unit test in `gen.zig`) and `AWAIT TASK` | AW3 (done) |
 | `{#match e}{:case P}...{:case Q if c}...{/match}` | the `Switch` of `{#if}` (op 6) on "0", "1", ...: the key hole is a Roc `match` on `e` that gives the number of the case that matches (rules after the await rules). `P` is a Roc pattern; a guard follows a top-level `if` | JF5 (done) |
 | A payload name (`title` in `{:case Loaded(title, n)}`) | a constant of its case, in its guard and body: a hole reads it through a function of the case that reads `e` again. A name bound directly as a tag argument of a match on a model path is writable: its label is the tag path (`st.Loaded.0`), and its write puts the new value into the tag when the case is the same | JF5 (done) |
-| Errors of `{#match}` | `MATCH` (parse: no value, content before the first `{:case}`, a part other than `{:case}`, no pattern, `if` with no condition, no case), `MATCH ELSE` (`{:else}`: write `{:case _}`), `MATCH WRITE` (a write of a read-only payload name), `MATCH EACH` (`ctx` in an item of an `{#each}` over a payload), `NAME CLASH`. Roc checks the patterns: a missing tag and a redundant case are Roc's reports, at the `{#match}` and at the `{:case}`. Each has an error golden `tests/boink/err_match_*` | JF5 (done) |
+| Errors of `{#match}` | `MATCH` (parse: no value, content before the first `{:case}`, a part other than `{:case}`, no pattern, `if` with no condition, no case), `MATCH ELSE` (`{:else}`: write `{:case _}`), `MATCH WRITE` (a write of a read-only payload name), `MATCH EACH` (a handler with a `Ctx` parameter in an item of an `{#each}` over a payload), `NAME CLASH`. Roc checks the patterns: a missing tag and a redundant case are Roc's reports, at the `{#match}` and at the `{:case}`. Each has an error golden `tests/boink/err_match_*` | JF5 (done) |
 | `{@html e}` | needs a raw HTML hole in the host | later |
 
 The rules of an `{#await}` block, as built (docs/BOINK_TASK_WRITES.md, [AW1 result](BOINK_TASK_WRITES.md#aw1-result-the-await-block-in-core-and-the-web-platform), [AW2 result](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts), [AW2c result](BOINK_TASK_WRITES.md#aw2c-result-settled-parts-kept-by-shape), [AW3 result](BOINK_TASK_WRITES.md#aw3-result-await-in-boink)). Example: `examples/search_tpl` (search with an error and a retry); test: `tests/e2e/search_tpl_test.roc`.
@@ -213,7 +213,7 @@ The rules of an `{#await}` block, as built (docs/BOINK_TASK_WRITES.md, [AW1 resu
 | A task that reads an `{#each}` item, its index or `selected` | Done on html (AW6.2 and AW9.2, docs/BOINK_TASK_WRITES.md "AW6.2 result" and "AW9.2 result"): the task binds the item at its start from the call, the default key has the item paths the task reads (`Str.inspect(row.q)`), a removed item cancels its task. In a `{:then}` or `{:catch}` part too (AW9.2): the platform lowers the part, and the part's start binds the items around the await (`examples/rows_tpl`, a nested `{#await}` in each row's part). The template's `view` starts the same tasks (a test host, `Template.lower`). On DVUI too (AW9.3, docs/BOINK_TASK_WRITES.md "AW9.3 result", golden `tests/boink/target_dvui_await_item`). In a view (DVUI, and a part view on html) the label scope of an item task's default key is the paths its task reads (`/rows.q`), not the list around it, so a write of another field of the item (`rows[].n`) does not call the key hole. The other holes of an item read their bound paths alone (AW13, docs/BOINK_TASK_WRITES.md "AW13 result"), on DVUI and on the op list (html, macOS): `{row.n}` reads `rows.n`, so a write of `rows[].q` does not call it; a whole item reads the list (`rows`). A hole of a `{:then}` or `{:catch}` part in an item is in the scope of what it reads (AW12, docs/BOINK_TASK_WRITES.md "AW12 result"): `/@part` for a hole that reads only part values, `/rows.n` for `{row.n}`, the index path (`/rows#`, IX1) for the index, the list (`/rows`) for the whole item | AW6.2, AW9.2, AW9.3, AW12 (done) |
 | DVUI templates | Done (AW6.1a): the view has `Await` in a scope of its key's read set, and each part view has the AW5 labels (docs/dvui/TEMPLATES.md, golden `tests/boink/target_dvui_await`). An item task compiles on DVUI since AW9.3 (golden `tests/boink/target_dvui_await_item`, script `items.txt`) | AW6.1 (done); AW6.1b: a DVUI example app; AW9.3 (done) |
 | macOS | error `AWAIT TARGET` (AW6.5a): the macOS platform settles nothing and its engine adapter starts no task yet | AW6 |
-| An `{#each}` over a part value | Done (AW6.4): a read-only list. A write to the item, `drop`, `bind:`, `select=`, `window=` and `ctx` in the item are the error `AWAIT EACH`: write a model field, or keep the list in the model | AW6.4 (done) |
+| An `{#each}` over a part value | Done (AW6.4): a read-only list. A write to the item, `drop`, `bind:`, `select=`, `window=` and a handler with a `Ctx` parameter in the item are the error `AWAIT EACH`: write a model field, or keep the list in the model | AW6.4 (done) |
 | A Roc gap in type inference (AW10) | `roc check` (nightly 2026-11-15) gives "missing method to_str" for this shape: a function with no annotation takes a record, gives one field to a function with a `where` clause (`fmt(h.name)`, `fmt : a -> Str where [a.to_str : a -> Str]`) and reads another field (`h.id == picked`); a lambda in a second function with no annotation calls it, and that function also reads a field of the record. The tables of a part have this shape. boink avoids it in the code it writes (the method call of "Texts in a part"). In a hole of a part that calls a generic function of your `<script>` on an item field, and in your own Roc code of that shape, use one of these: an annotation with the item type on your function (`label : Hit -> Str`); the method in place of the generic function (`h.name.to_str()`); a typed helper that takes the whole item (`is_picked : Hit, U64 -> Bool`, then `{#if is_picked(h, picked)}`). A typed helper on the field (`same(h.id, picked)`) and `Str.inspect(h.id)` do not help. Repro (no boink): `.tmp/aw10/repro/Repro.roc`; nothing is filed upstream | AW10 (boink part done; the Roc gap is open) |
 | Number literals in a component (F4) | A number literal in a component takes the type of the state field that it meets: `n = n + 1`, `n = 0`, `if n > 5 { n = 0 }`, `xs = xs.drop_first(1)`, `r.n = r.n + 1` in an `{#each}` item, `{n + 1}`. Each table of a component that reads the scope states the type of the scope (`boink_acts : _, { get : _, _, _ -> Model, over : _, _, _, (Model -> Model) -> _, step : _, modes : _ }, ... -> _`), so Roc knows the type of the state in the table (golden `tests/boink/comp_literals`). A literal that meets no value with a type is a `Dec`, as in all Roc code. Write its type when you need a different one: `1.U64` | - |
 | An `Html.await` in a plain view (`{@render V.view at f}`) | Done (AW11, docs/BOINK_TASK_WRITES.md "AW11 result"): boink lowers the plain view at run time with `Template.lower_settle` and the settle of the template's `ops`, so its await settles (`examples/plain_await_tpl`). Before, `Template.lower` gave it a settle that does nothing, and the pending part stayed | AW11 (done) |
@@ -227,7 +227,7 @@ The rules of a `{#match}` block, as built (JF5). Example: `examples/match_tpl` (
 | A stale case | Each read of a payload checks the case. A handler of a case that runs after its case is gone (a queued event) does nothing |
 | Payload writes | A handler, `bind:` and an item of an `{#each}` over a payload write into the tag, with the label of the tag path. A write to another case's payload does nothing |
 | Read-only names | A name in an or-pattern, an `as` name, a name in a record or list pattern, and every name of a match on an expression or on `model` itself is read-only (`MATCH WRITE`, with the reason) |
-| An `{#each}` over a payload | It keeps its keys and the stored mark: a write to one item (`st.Loaded.1[].done`) calls the holes of that item and no key hole. `ctx` is not in its items (version 1, `MATCH EACH`) |
+| An `{#each}` over a payload | It keeps its keys and the stored mark: a write to one item (`st.Loaded.1[].done`) calls the holes of that item and no key hole. A handler of its items has no `Ctx` parameter (version 1, `MATCH EACH`) |
 | Targets | html (web, Blitz), DVUI (golden `tests/boink/target_dvui_match`) and macOS (golden `tests/boink/target_macos_match`) |
 | Tools | `boink explain` gives the key hole (`{#match}  reads st`) and the tag paths that each hole reads and each handler writes (`reads st.Loaded.0`); the language server completes `#match` and `:case`, and its hover gives the type of a payload that is a whole argument of the top-level tag, from the union of the match value |
 
@@ -241,7 +241,7 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 | An `{#each}` item (`todo`) | `boink_item_K(boink_m, boink_env, boink_d + 0)` | its body |
 | `model` | `boink_m`, the whole model | anywhere; a hole that uses it reads everything; as an argument of a `<script>` function it reads what the function reads (5.5) |
 | The handler's parameter (`e` of `onclick={\|e\| ...}`) | the event data (`Str`; a subscription gives its own type, 4.7) | the handler's statements |
-| `ctx` | the `Ctx(Model)` at the root; in an item the `Ctx` of the item (`Ctx(Item)`, replies `Item -> Item`) of the innermost `{#each}` | handlers with a `Ctx` |
+| The handler's `Ctx` parameter (`ctx` of `onclick={\|_, ctx\| ...}`, any name) | the `Ctx(Model)` at the root; in an item the `Ctx` of the item (`Ctx(Item)`, replies `Item -> Item`) of the innermost `{#each}` | the handler's statements |
 | The index of an `{#each}` (`i`) | `env.get(d + depth) ?? 0` | its body |
 | `selected` | `boink_sel_K(boink_m, boink_env, boink_d)`: the item's key equals the `select=` field | the body of an `{#each ... select=}` |
 | `{@const}` names, `{#key e as k}` | its expression | later in its block |
@@ -253,9 +253,9 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 
 | Rule | Error |
 |---|---|
-| A prop named `model` or `ctx`, or one that starts with `boink_` (PM1) | boink error `NAME CLASH` at the prop in `Props`: in a component these are names of the generated code, so a hole that read `model` read the state, not the prop, and Roc gave type errors in the generated code |
-| A `<script>` name equal to a model field, a prop, a template name (item, index, constant, key, snippet parameter, handler parameter) or a reserved name (`model`, `ctx`) | boink error with both places. Roc reports a lambda parameter that shadows a top-level name as a warning (`duplicate definition`, checked 2026-11-21), and app builds fail on warnings; the reserved names are the template's own names (the model, the `Ctx` of a handler), and the other names of the generated code start with `boink_` (GN1) |
-| A handler parameter equal to a model field, a prop, a reserved name or a template name in scope (`{#each todos as todo ...}` and `onclick={\|todo\| ...}`) | boink error `NAME CLASH` at the parameter, with the other place where boink knows it (the field in `<script>`, the template name). A `<script>` name: the error of the row above. `_` binds nothing and never clashes |
+| A prop named `model`, or one that starts with `boink_` (PM1) | boink error `NAME CLASH` at the prop in `Props`: in a component this is a name of the generated code, so a hole that read `model` read the state, not the prop, and Roc gave type errors in the generated code |
+| A `<script>` name equal to a model field, a prop, a template name (item, index, constant, key, snippet parameter, handler parameter) or the reserved name `model` | boink error with both places. Roc reports a lambda parameter that shadows a top-level name as a warning (`duplicate definition`, checked 2026-11-21), and app builds fail on warnings; the reserved name is the template's own name for the model, and the other names of the generated code start with `boink_` (GN1) |
+| A handler parameter (the event's or the `Ctx`'s) equal to a model field, a prop, a reserved name or a template name in scope (`{#each todos as todo ...}` and `onclick={\|todo\| ...}`) | boink error `NAME CLASH` at the parameter, with the other place where boink knows it (the field in `<script>`, the template name). A `<script>` name: the error of the row above. `_` binds nothing and never clashes |
 | `m`, `env`, `d` or `ev` (in a component also `scope`, `props`) read where nothing binds it (`{m.count}`): no field, `<script>` name or template name, and no Roc binder in the hole or handler (no lambda, `=`, `=>`, `for` or multi-line string) | boink error `RESERVED NAME`, which names the model `model` and the field (`count`, or `model.count`). Bound by anything, these are the user's names like any other (golden `tests/boink/gen_names`, spec `tests/spec/specs/gen_names.scm`) |
 | Any other name read where nothing binds it (`{xyz.draft}`, `{scope.draft}` in a root template), in the same code with no Roc binder: not a field, `model`, a template name, a `<script>` definition, a value of an import (`import X exposing [a]`, `import "f" as a : Str`), `view`, `ops`, `init!`, or a handler's `drop` and `select` | boink error `NOT IN SCOPE` at the name, which names the field when `.f` follows (UB1). Roc has no other lower-case name in scope, and Roc (nightly 2026-11-15) crashed on such a name in the generated code (SIGSEGV in boxy_lowering) instead of giving an error. In code with a Roc binder boink does not check: its scan of binders could miss one, so an unbound name there is Roc's error (a lambda in a hole gave Roc's "Nothing is named", 2026-12-02) |
 | A `<script module>` item read by its bare name (`{cup_name(cup)}`, `{total}`) | boink reads it as `T.cup_name` (DS4): in a hole, an attribute, a key, an `{#each}` source, a `{@const}`, a prop value or an `{#await}` task, a line `cup_name = T.cup_name` comes before the code, which stays verbatim; in a handler body, `T.cup_name` is in place of the name (a punned `{ n: 1, total }` becomes `{ n: 1, total: T.total }`). A `<script>` name of the same spelling is the one read |
@@ -269,8 +269,9 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 Since boink 0.16.0 (step R1, `docs/BOINK_HANDLER_BODIES.md` 3) a handler body is a Roc block. Roc parses all its control flow; boink rewrites only the leaves, the forms that Roc does not have.
 
 ```
-handler := "|" param "|" body   # every on<event>={...} and on={...}; not bind:
+handler := "|" param ["," ctx] "|" body  # every on<event>={...} and on={...}; not bind:
 param   := name | "_"           # name binds the event data in the body; _ binds nothing
+ctx     := name                 # binds the handler's Ctx in the body: the handler has a Ctx
 body    := a Roc block body: statements on lines, or split by ";" on one line
 leaf    := path "=" expr        # write; inside expr the root name of the path is the old value
          | "model" "=" expr     # whole model
@@ -287,9 +288,9 @@ path    := name ("." field)*    # name: a model field, an {#each} item, a snippe
 | Statement group | A `{` in a statement, not on the right of `=` or after a lambda's parameters, that is not a record (`{ ..r`, `{ a:`, `{ a,`). So `if pos == { x: 0, y: 0 } { ... }` needs no parentheses (before 0.16.0: `if (x == { a: 1 }) { ... }`) |
 | Not a leaf | A write inside `(`, `[`, a lambda, or an expression block on the right of `=`: boink error `WRITE`. Use `for x in xs { ... }` for a loop |
 | `match` | A branch that writes has its body in braces: `"m" => { memory = 0 }`. Without them, boink error `MATCH BRANCH` with the rewrite |
-| Roc binders | A `match` pattern name, a `for` pattern name, a lambda parameter, a local in an expression block: Roc's names, never substituted. Such a name equal to a model field, a prop, a template name, the handler's parameter, `ctx` or a reserved name is boink error `NAME CLASH` |
+| Roc binders | A `match` pattern name, a `for` pattern name, a lambda parameter, a local in an expression block: Roc's names, never substituted. Such a name equal to a model field, a prop, a template name, the handler's parameters or a reserved name is boink error `NAME CLASH` |
 | `return` | Boink error `RETURN`: the act ends with the model |
-| Effects | A `name!` call anywhere in the body (also in one `match` branch or a loop) makes the handler a `Ctx` handler |
+| Effects | A `name!` call anywhere in the body (also in one `match` branch or a loop) makes the handler a `Ctx` handler. A call of a `Ctx` method needs the `Ctx` parameter (`\|_, ctx\| ctx.log!("x")`) |
 | `;` | A statement break, as a new line (Roc has no `;`) |
 
 Each leaf runs where Roc runs it: in a loop, once per iteration; in a branch, only when the branch runs. A statement reads the fields that the leaves before it wrote (5.8). Roc's `Str` patterns cost about 850 B more than the same branches written as `==` guards (`docs/BOINK_HANDLER_BODIES.md` 8.2); prefer guards for a long key table where size matters.
@@ -299,14 +300,37 @@ The parameter (boink 0.15.0, user decision 2026-11-26) has the shape of a Roc la
 | Rule | Detail |
 |---|---|
 | Where | Every handler attribute: `on<event>={...}` with or without a mode modifier (`onkeydown\|shape={\|e\| ...}`), and `on={...}` of a `<boink:...>` subscription. Not `bind:` (boink makes its handler), not a static directive, not another `{...}` |
-| The parameter | One lower-case name or `_`, between two bars, spaces allowed (`{ \| e \| ...}`). The body is the text after the second bar |
+| The parameter | One lower-case name or `_`, between two bars, spaces allowed (`{ \| e \| ...}`), then optionally a comma and the `Ctx` parameter (4.5.1). The body is the text after the second bar |
 | No parameter | Boink error `HANDLER PARAMETER` at the attribute, with the start rewritten: `` `onclick` needs a parameter before its statements: write `onclick={\|_\| count = count + 1}`. `` The hint gives `\|event\|` when the body reads `event`, so the body stays as it is |
-| Two parameters, a pattern | Boink error `HANDLER PARAMETER` at the first bar: the parameter of a handler is one name, or `_` |
+| Three parameters, a pattern | Boink error `HANDLER PARAMETER` at the first bar: a handler has the event's parameter, a name or `_`, and optionally its `Ctx` parameter, a name |
 | Scope | The name is bound only in the statements of its handler, as the other names of 4.4. It must not shadow a name (4.4, `NAME CLASH`). A Roc keyword is `HANDLER PARAMETER`; a name starting with `boink_` is `NAME CLASH` |
 | Places | The handler's place (messages, `boink explain`, the source map) is the start of its body, after the bars |
 | Type | `Str`; a subscription's own type when its schema entry has a `value` (`<boink:frame on={\|t\| bar = bar.step(t)} />`: `t` is an `F64`, 4.7) |
 | Not used | A name the body does not read gives no binding in the generated code (no Roc warning). Prefer `_` |
-| `ctx` | Unchanged: still the reserved name of the handler's `Ctx` (4.4), not a second parameter |
+| The `Ctx` parameter | The second parameter, after a comma (4.5.1) |
+
+#### 4.5.1 The `Ctx` parameter
+
+A handler that needs its `Ctx` (effects, tasks, replies, focus, edits it reports) names it as a second lambda parameter; the author picks the name. A handler that does not need it keeps one parameter. There is no implicit `ctx` (boink 0.0.3, user decision 2026-12-11).
+
+```
+onclick={|_| count = count + 1}                          # pure: no Ctx
+onclick={|_, ctx| ctx.after!(2000, |m| { ..m, flash: "" }); flash = "Saved"}
+oninput={|text, c| c.log!(text); draft = text}           # any name
+<boink:effect name="poll" on={|_, ctx| ctx.run!(poll!)} />
+```
+
+| Rule | Detail |
+|---|---|
+| Form | `\|e, ctx\|`: the event's parameter (a name or `_`) first, the `Ctx` second, comma-separated as in a Roc lambda. Every handler attribute (`on<event>=`, `on=` of a subscription and of `<boink:effect>`); not `bind:` |
+| Binding | The name reads `boink_ctx`, the `Ctx(Model)` of the act; in an `{#each}` item, `Ctx.zoom(boink_ctx, boink_zoom_K, d)`, the item's `Ctx` of the innermost `{#each}` (4.3). The same in a `{#match}` case, an `{#await}` part and a snippet body: the handler's own parameter, never a name of the block |
+| Table | A handler with a `Ctx` parameter is in the act table `boink_acts_with!` (the row "Two act tables" below), as is a handler with an effect statement (a `name!` call) or an edit report; any other is pure. `\|e, _\|` is the same as `\|e\|` |
+| Not used | A `Ctx` parameter the body does not read still makes the act a `Ctx` act. Prefer one parameter |
+| Name | Checked as the event's parameter (4.4): a model field, a prop, `model`, a template name in scope, a Roc keyword or a `boink_` name is `NAME CLASH` or `HANDLER PARAMETER`. The two parameters have different names. `ctx` is not reserved: a field, a prop or a `<script>` name may be `ctx` |
+| `ctx` with no parameter | A handler that reads `ctx` with no `Ctx` parameter (the form before 0.0.3) is boink error `HANDLER PARAMETER`, which gives the rewrite: `` `ctx` is not bound: name the handler's `Ctx` as its second parameter, `onclick={\|_, ctx\| ...}`. `` |
+| Components | The handlers of a component are pure (version 3): a `Ctx` parameter there is boink error `COMPONENT` |
+| Items of a part value or a payload | A handler with a `Ctx` parameter in an item of an `{#each}` over an `{#await}` part value or a `{:case}` payload is `AWAIT EACH` or `MATCH EACH`, at the parameter |
+| Language server | Hover on the parameter gives `Ctx(Model)` (in an item `Ctx(Item)`); completion offers it in the body and offers no `ctx` in a handler without it; the `HANDLER PARAMETER` error above is a diagnostic at the name |
 
 Custom element events (CE1). On the html target (schema field `custom_events`, docs/BOINK_SCHEMA.md 11.2), a handler can listen to an event that is not in the schema's `events` list, such as the events of a custom element library:
 
@@ -340,7 +364,7 @@ Arm sets (boink 0.17.0, step V2, `docs/BOINK_RUN_WRITES.md` 3 and 15): each arm 
 |---|---|
 | Which acts | A handler at the root or in an item with at least one arm, not in a component, not a subscription, not on the view lowering (DVUI), whose write set is not all (an arm with `model = ...` turns it off), at most 58 arms. An act with an edit report and no arm sends the base report only |
 | The mask | `var $boink_a = 1.U64` first (bit 0: the act ran), `$boink_a = $boink_a.bitwise_or(<2^(k+1)>)` as the first line of arm k. An arm in a loop sets its bit once for the act |
-| Two act tables, a pure act | The module keeps two act tables: the pure table `boink_acts` and the table `boink_acts_with!` with a `Ctx` for the acts that use one (an effect, `ctx`, an edit report). Not one `Ctx` table for every act: `TestHost.fire_on` runs pure handlers only, and a handler with a `Ctx` stops it with a crash (`docs/BOINK_RUN_WRITES.md` 15.2). A pure act returns `($boink_m, $boink_a)`; every pure act of the module then returns a pair (`($boink_m, 0)`: no arm). The op's act (`boink_ab`) sends `Ctx.edit!(ctx, "arm", mask)` when the mask is not 0. The view's handler drops the mask (`.0`), so `TestHost` runs the act as before |
+| Two act tables, a pure act | The module keeps two act tables: the pure table `boink_acts` and the table `boink_acts_with!` with a `Ctx` for the acts that use one: a handler with a `Ctx` parameter, an effect statement, or an edit report. The parameter decides, not a name in the body. Not one `Ctx` table for every act: `TestHost.fire_on` runs pure handlers only, and a handler with a `Ctx` stops it with a crash (`docs/BOINK_RUN_WRITES.md` 15.2). A pure act returns `($boink_m, $boink_a)`; every pure act of the module then returns a pair (`($boink_m, 0)`: no arm). The op's act (`boink_ab`) sends `Ctx.edit!(ctx, "arm", mask)` when the mask is not 0. The view's handler drops the mask (`.0`), so `TestHost` runs the act as before |
 | An act with a `Ctx` | Sends `Ctx.edit!(boink_ctx, "arm", $boink_a.to_str())` at its end |
 | The op | `b` is the static set, then `#b<base>` and one `#<mask>` for each arm: `"3 #b0 #1 #2"` |
 | `boink explain` | `arm k  writes ...` at the first leaf of each arm, `rest  writes ...` (the base) at the handler (R1's `run` rows are gone); the hover of a handler lists them, the hover of a leaf shows its arm |
@@ -428,18 +452,18 @@ A `<boink:...>` element is a subscription: it runs while its block is mounted (a
 | `<boink:media feature="prefers-color-scheme" on={\|e\| ...} />` | `Sub("media", "prefers-color-scheme\ndark\nlight", On("media", ...))`, as `Html.on_scheme` | `"dark"` or `"light"` |
 | `<boink:media feature="prefers-reduced-motion" on={\|e\| ...} />` | `Sub("media", "prefers-reduced-motion\nreduce\nno-preference", On("media", ...))`, as `Html.on_reduced_motion` | `"reduce"` or `"no-preference"` |
 | `<boink:frame on={\|e\| ...} />` (A9, docs/ANIMATION_DESIGN.md 8.7) | `Sub("frame", "", On("frame", ...))`, as `Html.on_frame`; put it in `{#if v.moving()}` | the frame time in ms, an `F64` (`F64.from_str(ev) ?? 0`: the schema entry's `value`) |
-| `<boink:effect name="poll" on={\|_\| ctx.run!(poll!)} />` | `Sub("task", "poll ", On("task", mode, With(...)))`: the host calls the handler when the node mounts and cancels the task when its block goes | |
-| `<boink:effect key={query} on={\|_\| ctx.at(found).run!(\|io, w\| search!(query, io, w))} />` | `Switch(0, key, \|boink_key\| Sub("task", ">/found  ${boink_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one. The writer tokens of 4.8 lead the argument | |
+| `<boink:effect name="poll" on={\|_, ctx\| ctx.run!(poll!)} />` | `Sub("task", "poll ", On("task", mode, With(...)))`: the host calls the handler when the node mounts and cancels the task when its block goes | |
+| `<boink:effect key={query} on={\|_, ctx\| ctx.at(found).run!(\|io, w\| search!(query, io, w))} />` | `Switch(0, key, \|boink_key\| Sub("task", ">/found  ${boink_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one. The writer tokens of 4.8 lead the argument | |
 
 The `media` argument is the feature, then its keywords, the default last (`docs/COLOR_SCHEME_DESIGN.md` 5). boink takes the keywords from its feature table (`media_features`, `zig/boink/src/gen.zig`); another feature is the error `SUBSCRIPTION`. The handler runs once when the node mounts, then on each change.
 
-The mode of a handler is inferred as for an element handler (5.6). In an item, the handler writes the item, and a `Ctx` in it is the item's (4.3). A component has no subscriptions with a `Ctx` handler (version 3).
+The mode of a handler is inferred as for an element handler (5.6). In an item, the handler writes the item, and its `Ctx` parameter is the item's (4.3). A component has no subscriptions with a `Ctx` handler (version 3).
 
 `<boink:effect>` is the task node since step X2 ( `docs/BOINK_TASK_WRITES.md` 3.2). `<boink:task>` is gone, with no alias. The op stays `Sub("task", ...)`.
 
 ### 4.8 The writers of a task: `ctx.at` (step X2)
 
-A task that writes the model gets its writers from the place where it starts, never from its code (`docs/BOINK_TASK_WRITES.md` 3.1). In a handler or a `<boink:effect>`, `ctx.at(...)` names the places; the task gets `io : Io({})` (effects, no model) and its writers (`Writer(T)`, core `Writer`). Each write through a writer wakes only the holes that read its places.
+A task that writes the model gets its writers from the place where it starts, never from its code (`docs/BOINK_TASK_WRITES.md` 3.1). In a handler or a `<boink:effect>`, `ctx.at(...)` names the places (`ctx` is the handler's `Ctx` parameter, 4.5.1; the rules hold for any name); the task gets `io : Io({})` (effects, no model) and its writers (`Writer(T)`, core `Writer`). Each write through a writer wakes only the holes that read its places.
 
 | Form | The task gets |
 |---|---|
@@ -448,7 +472,7 @@ A task that writes the model gets its writers from the place where it starts, ne
 | `ctx.at(items: feed.items, ...)` | a name for a path; a nested path writes in place (`{ ..s, feed: { ..s.feed, items: f(s.feed.items) } }`) |
 | `ctx.at(..., start: (busy, error))` | a group: `start : Writer({ busy : Bool, error : Str })`, one write and one refresh of both paths |
 | `ctx.at(..., model)` | the root writer `model : Writer(Model)`: each write through it writes all (R6, token `>/`) |
-| `ctx.at(it.n, it)` in an `{#each}` | paths of the innermost item (`ctx` is the item's there, 4.3): writers of `Io(Item)`, which find the item with the env at write time |
+| `ctx.at(it.n, it)` in an `{#each}` | paths of the innermost item (the `Ctx` parameter is the item's there, 4.3): writers of `Io(Item)`, which find the item with the env at write time |
 | `.latest!(key, t)` | as `.run!`, and a new task with the same key cancels the older one (`Ctx.latest!`) |
 
 | Lowering | Form |
@@ -467,7 +491,7 @@ A task that writes the model gets its writers from the place where it starts, ne
 | not a path, not a place | an argument is not a path, or its root is not a model field, an item or `model` |
 | not a path of the item | in an `{#each}`, a path that is not under the innermost item |
 | no task | `ctx.at(...)` with no `.run!(t)` or `.latest!(k, t)`, or with no task in it; `ctx.at(...)` in a write |
-| another `ctx` task | a handler with `ctx.at` that also uses `ctx` for another task or a reply (`ctx.run!`, `ctx.after!`, `ctx.get!`, or `ctx` as a value): with the empty own set it would write nothing. The methods with no reply (`log!`, `cancel!`, `navigate!`, `focus!`, ...) are allowed |
+| another `Ctx` task | a handler with `ctx.at` that also uses its `Ctx` parameter for another task or a reply (`ctx.run!`, `ctx.after!`, `ctx.get!`, or `ctx` as a value): with the empty own set it would write nothing. The methods with no reply (`log!`, `cancel!`, `navigate!`, `focus!`, ...) are allowed |
 | two handlers of one event | two handlers of one event on one element, and one has writers: the host reads the writer list of the first act only (X2b.2 choice 2) |
 
 `ctx.run!(t)` with no `ctx.at` stays: `t : Io(Model) => ...`, the root writer as the only one (R6); its writes have the handler's set ("all" outside a scope). There is no `writes=` attribute.
@@ -532,7 +556,7 @@ A name that is not bound by the expression itself is free. Free names go to P5. 
 
 ### 5.4 P5: resolve
 
-Scopes come from the tree: the root, each `{#each}` body (adds the item, later the index), `{#key as}`, `{@const}`, handler attributes (add the handler's parameter, later `ctx`). A free name gets the innermost binding; a name with no binding is left to Roc.
+Scopes come from the tree: the root, each `{#each}` body (adds the item, later the index), `{#key as}`, `{@const}`, handler attributes (add the handler's parameters: the event's, then the `Ctx`'s). A free name gets the innermost binding; a name with no binding is left to Roc.
 
 ### 5.5 P6: read and write sets
 
@@ -631,7 +655,7 @@ Handler acts (boink 0.16.0, `docs/BOINK_HANDLER_BODIES.md` 3.3): the body become
 
 | Template | Lowering |
 |---|---|
-| A template name in copied text (not a leaf) | Read in place on the current model: `$boink_m.f`, `boink_item_K($boink_m, boink_env, boink_d)`, `boink_ev` for the handler's parameter, `boink_ctx` for `ctx`; a `{@const}` name is a fresh local read before its statement |
+| A template name in copied text (not a leaf) | Read in place on the current model: `$boink_m.f`, `boink_item_K($boink_m, boink_env, boink_d)`, `boink_ev` for the handler's parameter, `boink_ctx` for its `Ctx` parameter (in an item, `Ctx.zoom(...)`); a `{@const}` name is a fresh local read before its statement |
 | `f = e`, `e` does not use `f` | `$boink_m = { ..$boink_m, f: e }`, names in `e` read in place |
 | `f = e`, `e` uses `f`; `f.a.b = e` | `boink_r1 = $boink_m.g` for each other name of `e`, then `$boink_m = boink_over_f($boink_m, \|f\| e)`; `boink_over_f($boink_m, \|f\| { ..f, a: { ..f.a, b: e } })` |
 | `x = e` or `x.a.b = e`, `x` an item | the reads as above, then `$boink_m = boink_over_K($boink_m, boink_env, boink_d, \|x\| e)` (`\|_\|` when `e` does not use `x`) |
@@ -946,7 +970,7 @@ The rules of UNKNOWN ID (KT4, `scope.zig` `checkFocus`; boink runs it after a co
 
 | Rule | Detail |
 |---|---|
-| The calls | `ctx.focus!(s)`, `ctx.focus_last!(s)`, `Ctx.focus!(ctx, s)` and `Ctx.focus_last!(ctx, s)` in a handler of the template (an attribute value), where `s` is one string literal `"#id"` and `id` has only letters, digits, `_` and `-`. Another selector (`"#${id}-list"`, `"main .row"`, a name) is not checked |
+| The calls | `ctx.focus!(s)`, `ctx.focus_last!(s)`, `Ctx.focus!(ctx, s)` and `Ctx.focus_last!(ctx, s)` in a handler of the template (an attribute value), where `ctx` is the handler's `Ctx` parameter (any name; `Ctx.focus!` takes any first argument), where `s` is one string literal `"#id"` and `id` has only letters, digits, `_` and `-`. Another selector (`"#${id}-list"`, `"main .row"`, a name) is not checked |
 | The ids | The static `id="..."` of every element of the template: at the root, in each `{#if}` branch, `{#each}` item (an id there repeats: it counts), `{:else}`, `{#key}`, `{#await}` part and `{#snippet}` |
 | An id in a component | Counts. The host looks up the selector in the whole document, and the elements of a component are in the document of the template that uses it. boink reads the template of each component the template uses (`Tag.boink` beside it), and the components that it uses |
 | Not an error: an open template | When boink cannot see every id, it checks no literal of the template: an element with a dynamic id (`id={field}` or `id="row-{n}"`), in the template or in one of its components; a plain view (`{@render Mod.view at p}`); a component whose template boink cannot read or parse |
