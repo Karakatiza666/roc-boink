@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { card : { open : Bool, items : List(Str) }, name : Str }
+</script>
+
+<!-- SR1: `children` has no fallback in Card, so a use must give it content. -->
+<main>
+	<Card bind:open={card.open} bind:items={card.items} title={name} />
+</main>

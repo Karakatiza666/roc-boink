@@ -1,0 +1,7 @@
+<script lang="roc" component>
+Binds : { open : Bool }
+</script>
+
+<section>
+	<h2>{#render header()}<b>x</b>{:else}<i>y</i>{/render}</h2>
+</section>

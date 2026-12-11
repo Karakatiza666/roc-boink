@@ -1,0 +1,7 @@
+── ● SLOT ── Bad.boink:7:3
+
+7 | 	<Card bind:open={card.open} bind:items={card.items} title={name} />
+    	 ^
+
+`Card` renders the slot `children` with no fallback, so a use must give it content: give content between the tags, or write `{#render children()}{:else}...{/render}` in Card.boink to make the slot optional.
+

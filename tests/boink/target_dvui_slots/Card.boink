@@ -9,7 +9,7 @@ Props : { title : Str }
 
 <column class="card">
 	<button class="tog" onclick={|_| open = !open}>toggle</button>
-	<row class="head">{#render header()}<label class="fb">{title}</label>{/render}</row>
-	{#if open}{#render children()}<label class="none">none</label>{/render}{/if}
-	<column class="list">{@render extra()}<label class="last">last</label></column>
+	<row class="head">{#render header()}{:else}<label class="fb">{title}</label>{/render}</row>
+	{#if open}{#render children()}{:else}<label class="none">none</label>{/render}{/if}
+	<column class="list">{#render extra()}{:else}{/render}<label class="last">last</label></column>
 </column>

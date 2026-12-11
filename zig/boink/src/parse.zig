@@ -60,8 +60,9 @@ pub const Snippet = struct { name: Span, params: []Span, body: []Node, open: u32
 /// `{@render e}`: a snippet call `name(args)`, or a plain Roc view `M.view` (`at path`). In a
 /// component, `name(args)` that is not a snippet of the template is a slot: content that the
 /// use gives (`children` for the content between the tags, else a `{#snippet name(...)}` at the
-/// use). `{#render name(args)}...{/render}`: a slot with a fallback, rendered when the use
-/// gives no content for it (`fallback` is its body; null for `{@render}`).
+/// use); the slot is required: a use must give it content. `{#render name(args)}{:else}...{/render}`:
+/// an optional slot with a fallback, rendered when the use gives no content for it (`fallback` is
+/// the body after `{:else}`; null for `{@render}`).
 pub const Render = struct { e: Expr, open: u32, fallback: ?[]Node = null };
 pub const Const = struct { name: Span, e: Expr, open: u32 };
 /// `{#await t}...{:then v}...{:catch e}...{/await}`, or `{#await t then v}...{/await}`
@@ -608,11 +609,23 @@ pub const Parser = struct {
         if (std.mem.eql(u8, w, "await")) return .{ .await_ = try ps.awaitBlock(open) };
         if (std.mem.eql(u8, w, "match")) return .{ .match_ = try ps.matchBlock(open) };
         if (std.mem.eql(u8, w, "render")) {
-            // {#render name(args)}fallback{/render}: a slot with a fallback (JF7).
+            // {#render name(args)}{:else}fallback{/render}: an optional slot, with the content to
+            // show when the use gives none (SR1). Before {:else} the body is empty, as in {#each}.
             const e = try ps.hole(ps.p);
             const t = e.toks;
             if (t.len < 3 or t[0].kind != .lower or t[1].kind != .lparen or lex.matching(t, 1) != t.len - 1)
-                return ps.fail(open, "RENDER", "Expected `{{#render name(args)}}`: a slot of the component, with the content to show when the use gives none, then `{{/render}}`.", .{});
+                return ps.fail(open, "RENDER", "Expected `{{#render name(args)}}{{:else}}fallback{{/render}}`: an optional slot of the component, with the content to show when the use gives none after `{{:else}}`.", .{});
+            const before = try ps.nodesUntil(.block);
+            const tag = ps.peekTag();
+            if (tag.sym != ':' or !std.mem.eql(u8, tag.word, "else")) {
+                if (tag.sym == '/' and std.mem.eql(u8, tag.word, "render"))
+                    return ps.fail(open, "RENDER", "`{{#render}}` has no `{{:else}}`. The fallback of a slot goes after `{{:else}}`: `{{#render name()}}{{:else}}fallback{{/render}}`. A slot with no fallback is `{{@render name()}}`.", .{});
+                return ps.fail(tag.at, "BLOCK MISMATCH", "`{{{c}{s}}}` where `{{:else}}` or `{{/render}}` should close `{{#render}}` from {f}.", .{ tag.sym, tag.word, ps.diag.loc(open) });
+            }
+            for (before) |n| if (!(n == .text and std.mem.trim(u8, n.text.text(ps.src), " \t\r\n").len == 0))
+                return ps.fail(open, "RENDER", "`{{#render}}` has nothing before `{{:else}}`: the fallback of a slot goes after it, `{{#render name()}}{{:else}}fallback{{/render}}`.", .{});
+            _ = ps.word();
+            try ps.expectClose("{:else}");
             const body = try ps.nodesUntil(.block);
             try ps.closeBlock("render", open);
             return .{ .render = .{ .e = e, .open = @intCast(open), .fallback = body } };
@@ -1018,22 +1031,24 @@ test "match: cases with patterns and guards; `{:else}` and content before a case
     }
 }
 
-test "render: `{@render name()}` has no fallback; `{#render name(a)}...{/render}` has its body as the fallback (JF7)" {
+test "render: `{@render name()}` has no fallback; `{#render name(a)}{:else}...{/render}` has its body after {:else} as the fallback (SR1)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const src = "<div>{@render children()}{#render header(t)}<b>T</b>{/render}</div>";
+    const src = "<div>{@render children()}{#render header(t)}{:else}<b>T</b>{/render}{#render x()}{:else}{/render}</div>";
     var d: Diag = .{ .gpa = arena.allocator(), .file = "", .src = src };
     var ps: Parser = .{ .src = src, .gpa = arena.allocator(), .diag = &d };
     const file = try ps.parseFile();
     const kids = file.nodes[0].element.kids;
-    try std.testing.expectEqual(@as(usize, 2), kids.len);
+    try std.testing.expectEqual(@as(usize, 3), kids.len);
     try std.testing.expect(kids[0].render.fallback == null);
     const fb = kids[1].render.fallback.?;
     try std.testing.expectEqualStrings("b", fb[0].element.tag.text(src));
     try std.testing.expectEqualStrings("header(t)", kids[1].render.e.span.text(src));
-    // Not a call: an error.
-    const bad = "<div>{#render Foo.view}x{/render}</div>";
-    var d2: Diag = .{ .gpa = arena.allocator(), .file = "", .src = bad };
-    var ps2: Parser = .{ .src = bad, .gpa = arena.allocator(), .diag = &d2 };
-    try std.testing.expectError(error.Reported, ps2.parseFile());
+    try std.testing.expectEqual(@as(usize, 0), kids[2].render.fallback.?.len);
+    // Not a call, content before {:else}, no {:else}: errors.
+    for ([_][]const u8{ "<div>{#render Foo.view}{:else}x{/render}</div>", "<div>{#render a()}<b/>{:else}x{/render}</div>", "<div>{#render a()}x{/render}</div>" }) |bad| {
+        var d2: Diag = .{ .gpa = arena.allocator(), .file = "", .src = bad };
+        var ps2: Parser = .{ .src = bad, .gpa = arena.allocator(), .diag = &d2 };
+        try std.testing.expectError(error.Reported, ps2.parseFile());
+    }
 }

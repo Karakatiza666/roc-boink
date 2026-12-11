@@ -1,0 +1,7 @@
+── ● SLOT ── Bad.boink:7:3
+
+7 | 	<Card bind:open={card.open} bind:items={card.items} title={name}>
+    	 ^
+
+`Card` renders the slot `row` with no fallback, so a use must give it content: give it with `{#snippet row(...)}` in this use, or write `{#render row()}{:else}...{/render}` in Card.boink to make the slot optional.
+

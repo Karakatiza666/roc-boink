@@ -1,4 +1,4 @@
 Card.boink: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
 Card.boink:11:23  handler  click, no list  writes open
-Card.boink:12:35  hole  text  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+Card.boink:12:42  hole  text  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
 Card.boink:13:7  hole  {#if}  reads open

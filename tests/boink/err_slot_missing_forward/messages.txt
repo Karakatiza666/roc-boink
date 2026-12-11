@@ -1,0 +1,7 @@
+── ● SLOT ── Bad.boink:9:3
+
+9 | 	<Wrap bind:card={w.card} title={name} />
+    	 ^
+
+`Wrap` renders the slot `children` with no fallback, so a use must give it content: give content between the tags, or write `{#render children()}{:else}...{/render}` in Wrap.boink to make the slot optional.
+

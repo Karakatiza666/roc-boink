@@ -7,6 +7,6 @@ Binds : { st : [Shut, Open(Str)] }
 	<h2 onclick={|_| st = Open("t")}>open</h2>
 	{#match st}
 		{:case Shut}<i class="shut">shut</i>
-		{:case Open(t)}<div class="body"><b class="t">{t}</b>{@render children()}{#render extra()}<u class="fb">none</u>{/render}</div>
+		{:case Open(t)}<div class="body"><b class="t">{t}</b>{@render children()}{#render extra()}{:else}<u class="fb">none</u>{/render}</div>
 	{/match}
 </section>

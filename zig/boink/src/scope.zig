@@ -19,7 +19,7 @@
 //! compiles from a file (main.zig); the language server as you type.
 //!
 //! `componentSlots` and `checkSlots` (JF7): the slots of a component (its `{@render name()}`
-//! and `{#render name()}` that are not snippets of its own) and each use checked against
+//! and `{#render name()}{:else}...{/render}` that are not snippets of its own) and each use checked against
 //! them: content or a snippet for a slot it does not have, a slot given twice, a snippet with
 //! another number of arguments, and content of more than one root for a slot that is the root
 //! of a block are errors.
@@ -597,7 +597,7 @@ pub fn componentDecl(a: Allocator, src: []const u8) Allocator.Error!?Decl {
 /// arguments. `root`: one of its renders is in a block body or at the top of the
 /// template, not a child of an element (a branch, an item, a part, the root), so the
 /// content a use gives must be one root there; or the template forwards it as a root of the
-/// content of such a slot of another component (`componentSlotsWith`). `fallback`: a `{#render}` gives content when the use gives none. `at`: the
+/// content of such a slot of another component (`componentSlotsWith`). `fallback`: the `{:else}` of a `{#render}` gives content when the use gives none. `at`: the
 /// first render.
 /// `dynamic`: it takes arguments, or a render of it is in an `{#each}`, a snippet or the content
 /// of a use (a forward): its content is a function of the arguments and the env depth (C4).
@@ -859,6 +859,20 @@ pub fn checkSlots(a: Allocator, src: []const u8, el: *const parse.Element, name:
             if (sl.root) try checkRoots(a, src, el.kids, sl, name, &out);
         } else try out.append(a, .{ .start = at, .end = at + 1, .message = try std.fmt.allocPrint(a, "`{s}` has no `{{@render children()}}` ({s}.boink), so a use of it has no content: {s}.", .{ name, name, has }) });
     }
+    // A slot with no fallback is required: the use gives it content (SR1).
+    for (slots) |sl| {
+        if (sl.fallback) continue;
+        const is_given = if (std.mem.eql(u8, sl.name, default_slot)) loose.items.len > 0 else blk: {
+            for (given.items) |g| if (std.mem.eql(u8, g.name, sl.name)) break :blk true;
+            break :blk false;
+        };
+        if (is_given) continue;
+        const how = if (std.mem.eql(u8, sl.name, default_slot) and sl.params == 0)
+            try std.fmt.allocPrint(a, "give content between the tags, or write `{{#render children()}}{{:else}}...{{/render}}` in {s}.boink to make the slot optional", .{name})
+        else
+            try std.fmt.allocPrint(a, "give it with `{{#snippet {s}(...)}}` in this use, or write `{{#render {s}()}}{{:else}}...{{/render}}` in {s}.boink to make the slot optional", .{ sl.name, sl.name, name });
+        try out.append(a, .{ .start = el.tag.start, .end = el.tag.end, .message = try std.fmt.allocPrint(a, "`{s}` renders the slot `{s}` with no fallback, so a use must give it content: {s}.", .{ name, sl.name, how }) });
+    }
     return out.items;
 }
 
@@ -936,7 +950,7 @@ test "componentSlotsWith: a slot forwarded into a one-root slot of another compo
     defer arena.deinit();
     const a = arena.allocator();
     const card = "<script lang=\"roc\" component>\nBinds : { open : Bool }\n</script>\n<section><h2>{@render header()}</h2>{#if open}{@render children()}{/if}</section>\n";
-    const mid = "<script lang=\"roc\" component>\nimport Card\nBinds : { c : Card.Binds }\n</script>\n<div><Card bind:open={c.open}>{#snippet header()}{@render top()}{/snippet}{@render children()}</Card><p>{@render foot()}</p></div>\n";
+    const mid = "<script lang=\"roc\" component>\nimport Card\nBinds : { c : Card.Binds }\n</script>\n<div><Card bind:open={c.open}>{#snippet header()}{#render top()}{:else}{/render}{/snippet}{@render children()}</Card><p>{#render foot()}{:else}{/render}</p></div>\n";
     const R = struct {
         card: []const u8,
         fn read(p: *anyopaque, name: []const u8) ?[]const u8 {
@@ -991,7 +1005,7 @@ test "scopeAt: the content of a slot sees the names around the use and its argum
     try std.testing.expect(own.in_snippet and own.names.len == 1 and own.names[0].comp.len == 0);
     try std.testing.expectEqualStrings("own", own.names[0].snippet);
     // The slot's render in a component, and its arguments.
-    const comp = "<ul>{#each items as it, n (it.id)}<li>{#render row(it, n + 1)}<b>none</b>{/render}</li>{/each}</ul>";
+    const comp = "<ul>{#each items as it, n (it.id)}<li>{#render row(it, n + 1)}{:else}<b>none</b>{/render}</li>{/each}</ul>";
     var d2: diagm.Diag = .{ .gpa = a, .file = "", .src = comp };
     var ps2: parse.Parser = .{ .src = comp, .gpa = a, .diag = &d2 };
     const cfile = try ps2.parseFile();
@@ -1163,7 +1177,7 @@ test "componentSlots and checkSlots: slots by their renders; unknown, twice, arg
         \\<script lang="roc" component>
         \\Binds : { open : Bool, xs : List(Str) }
         \\</script>
-        \\<section>{#snippet row(x)}<b>{x}</b>{/snippet}<header>{#render header()}<b>T</b>{/render}</header>{#if open}{@render children()}{/if}{#each xs as x (x)}<li>{@render item(x)} {@render row(x)}</li>{/each}<Other>{@render inner()}</Other></section>
+        \\<section>{#snippet row(x)}<b>{x}</b>{/snippet}<header>{#render header()}{:else}<b>T</b>{/render}</header>{#if open}{@render children()}{/if}{#each xs as x (x)}<li>{#render item(x)}{:else}{/render} {@render row(x)}</li>{/each}<Other>{#render inner()}{:else}{/render}</Other></section>
     ;
     const slots = (try componentSlots(a, panel)).?;
     try std.testing.expectEqual(@as(usize, 4), slots.len);
@@ -1179,7 +1193,8 @@ test "componentSlots and checkSlots: slots by their renders; unknown, twice, arg
     const Case = struct { use: []const u8, want: []const u8 };
     const cases = [_]Case{
         .{ .use = "<Panel bind:open={p}><p>a</p></Panel>", .want = "" },
-        .{ .use = "<Panel bind:open={p}>{#snippet header()}<i>h</i>{/snippet}{#snippet item(x)}<i>{x}</i>{/snippet}</Panel>", .want = "" },
+        .{ .use = "<Panel bind:open={p}>{#snippet header()}<i>h</i>{/snippet}{#snippet item(x)}<i>{x}</i>{/snippet}<p>c</p></Panel>", .want = "" },
+        .{ .use = "<Panel bind:open={p}></Panel>", .want = "`Panel` renders the slot `children` with no fallback, so a use must give it content: give content between the tags, or write `{#render children()}{:else}...{/render}` in Panel.boink to make the slot optional." },
         .{ .use = "<Panel bind:open={p}>{#snippet footer()}<i>f</i>{/snippet}</Panel>", .want = "`Panel` has no slot `footer` (Panel.boink): the slots of `Panel` are `header`, `children`, `item`, `inner`." },
         .{ .use = "<Panel bind:open={p}>{#snippet header()}<i>a</i>{/snippet}{#snippet header()}<i>b</i>{/snippet}</Panel>", .want = "`header` is given twice to `Panel`: a second `{#snippet header}` at this use. Keep one." },
         .{ .use = "<Panel bind:open={p}><p>a</p>{#snippet children()}<p>b</p>{/snippet}</Panel>", .want = "`children` is given twice to `Panel`: as the content of this use and as a `{#snippet children()}` at this use. Keep one." },

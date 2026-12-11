@@ -3864,13 +3864,17 @@ pub const Gen = struct {
     }
 
     fn analyseComponent(g: *Gen, el: *const parse.Element) E!void {
-        if (hasContent(g.src, el)) {
-            // Content for its slots (JF7): checked against the component's slot table.
+        // The content a use gives for the slots (JF7), and the slots it leaves out (SR1): checked
+        // against the component's slot table.
+        {
             const tag = el.tag.text(g.src);
             if (g.opts.comps) |cs| if (cs.read(cs.ctx, tag)) |text| if (try scopem.componentSlotsWith(g.a, text, cs)) |slots| {
                 const found = try scopem.checkSlots(g.a, g.src, el, tag, slots);
                 if (found.len > 0) return g.fail(found[0].start, found[0].title, "{s}", .{found[0].message});
             };
+        }
+        if (hasContent(g.src, el)) {
+            const tag = el.tag.text(g.src);
             // The content is in the scope of this template, at the use.
             const slots = try g.slotsOf(tag);
             const use = try g.useReads(el);

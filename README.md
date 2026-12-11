@@ -401,13 +401,13 @@ A use binds each bindable prop to a path of its own state with `bind:name={path}
 
 ### Component children: slots
 
-A use of a component can give it content. The component shows the content in its slots. In the component, `{@render name()}` is the slot `name`, and `{#render name()}...{/render}` is a slot with a fallback. At the use, the markup between the tags is the slot `children`, and a `{#snippet name()}` between the tags is the slot `name`.
+A use of a component can give it content. The component shows the content in its slots. In the component, `{@render name()}` is the slot `name`: a required slot, so every use gives it content. `{#render name()}{:else}...{/render}` is an optional slot with a fallback. At the use, the markup between the tags is the slot `children`, and a `{#snippet name()}` between the tags is the slot `name`.
 
 `Card.boink` (a component):
 
 ```
 <section class="card">
-	<h2>{#render header()}<b>{title}</b>{/render}</h2>
+	<h2>{#render header()}{:else}<b>{title}</b>{/render}</h2>
 	{#if open}{@render children()}{/if}
 </section>
 ```
@@ -438,7 +438,8 @@ A slot can take arguments. The component gives them in the render, and the snipp
 | Names in content | Content uses the names of the template that writes it: its fields, its `{#each}` items and constants around the use, and the parameters of its snippet. The fields and props of the component are not in scope. A handler in content writes the fields of the template that writes it |
 | `children` | The markup between the tags of the use that is not a `{#snippet}`. With arguments, write it as `{#snippet children(x)}` |
 | A named slot | `{#snippet name(params)}...{/snippet}` between the tags. Each slot is given one time at most |
-| A fallback | `{#render name()}fallback{/render}` in the component shows the fallback when the use gives no content for `name`. `{@render name()}` shows nothing then |
+| A required slot | `{@render name()}` in the component. A use that gives no content for it is an error at the use |
+| A fallback | `{#render name()}{:else}fallback{/render}` in the component makes `name` optional: the `{:else}` part is shown when the use gives no content for `name`, as in `{#each}`. The body before `{:else}` is empty. This is not content passed to the slot: it is the fallback |
 | Arguments | `{@render row(it)}` gives arguments, and `{#snippet row(item)}` takes them. Each render of a slot gives the same number of arguments. An argument is read-only in content. Content can run an `{#each}` over a list in an argument |
 | Where a slot can be | Among the children of an element, or as the whole body of a block (`{#if}`, `{:case}`, an `{#each}` item). As the whole body of a block the content must be one element or block. A slot that the component forwards as a root of such content of another component takes one element or block too. A component can render a slot more than one time, also in its `{#each}` |
 | Forwarding | `{@render children()}` in the content of another use gives the slot of this component to that component |

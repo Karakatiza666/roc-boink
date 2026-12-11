@@ -1,0 +1,10 @@
+<script lang="roc">
+import Wrap
+
+Model : { w : Wrap.Binds, name : Str }
+</script>
+
+<!-- SR1: Wrap forwards `children` with no fallback, so a use of Wrap gives content. -->
+<main>
+	<Wrap bind:card={w.card} title={name} />
+</main>

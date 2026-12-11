@@ -9,7 +9,7 @@ Props : { title : Str }
 
 <vstack>
 	<button onclick={|_| open = !open}>toggle</button>
-	<hstack>{#render header()}<text>{title}</text>{/render}</hstack>
-	{#if open}{#render children()}<text>none</text>{/render}{/if}
-	<vstack>{@render extra()}<text>last</text></vstack>
+	<hstack>{#render header()}{:else}<text>{title}</text>{/render}</hstack>
+	{#if open}{#render children()}{:else}<text>none</text>{/render}{/if}
+	<vstack>{#render extra()}{:else}{/render}<text>last</text></vstack>
 </vstack>

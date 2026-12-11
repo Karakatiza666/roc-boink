@@ -311,16 +311,17 @@ match, case with a guard and an or-pattern
     name: (block_name)))
 
 ============================================================
-render block: a slot with a fallback, no arguments
+render block: an optional slot with a fallback, no arguments
 ============================================================
 
-{#render header()}<b>{title}</b>{/render}
+{#render header()}{:else}<b>{title}</b>{/render}
 
 ---
 
 (document
   (render_start
     (expression))
+  (else_tag)
   (start_tag
     (tag_name))
   (hole
@@ -334,7 +335,7 @@ render block: a slot with a fallback, no arguments
 render block with arguments
 ============================================================
 
-{#render row(it, i + 1)}
+{#render row(it, i + 1)}{:else}
 	<li>{it.name}</li>
 {/render}
 
@@ -343,6 +344,7 @@ render block with arguments
 (document
   (render_start
     (expression))
+  (else_tag)
   (start_tag
     (tag_name))
   (hole
@@ -356,7 +358,7 @@ render block with arguments
 render block in an element, after a render tag
 ============================================================
 
-<div class="body">{@render children()}{#render extra()}<u class="fb">none</u>{/render}</div>
+<div class="body">{@render children()}{#render extra()}{:else}<u class="fb">none</u>{/render}</div>
 
 ---
 
@@ -371,6 +373,7 @@ render block in an element, after a render tag
     (expression))
   (render_start
     (expression))
+  (else_tag)
   (start_tag
     (tag_name)
     (attribute

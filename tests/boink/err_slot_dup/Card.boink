@@ -7,7 +7,7 @@ Props : { title : Str }
 </script>
 
 <section>
-	<header>{#render header()}<b>{title}</b>{/render}</header>
+	<header>{#render header()}{:else}<b>{title}</b>{/render}</header>
 	{#if open}{@render children()}{/if}
 	<ul>{#each items as it (it)}<li>{@render row(it)}</li>{/each}</ul>
 </section>

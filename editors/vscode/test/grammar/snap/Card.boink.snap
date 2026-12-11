@@ -117,7 +117,7 @@
 #                                                       ^^ text.html.boink meta.block.boink punctuation.definition.block.boink
 #                                                         ^^ text.html.boink meta.block.boink keyword.control.boink
 #                                                           ^ text.html.boink meta.block.boink punctuation.definition.block.boink
->	<footer>{#render footer()}<i class="nofoot">none</i>{/render}</footer>
+>	<footer>{#render footer()}{:else}<i class="nofoot">none</i>{/render}</footer>
 #^ text.html.boink
 # ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
 #  ^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
@@ -129,25 +129,28 @@
 #                        ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.begin.roc
 #                         ^ text.html.boink meta.block.boink meta.embedded.expression.roc meta.parens.roc punctuation.section.parens.end.roc
 #                          ^ text.html.boink meta.block.boink punctuation.definition.block.boink
-#                           ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
-#                            ^ text.html.boink meta.tag.boink entity.name.tag.html
-#                             ^ text.html.boink meta.tag.boink
-#                              ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
-#                                   ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
-#                                    ^ text.html.boink meta.tag.boink string.quoted.double.html punctuation.definition.string.begin.html
-#                                     ^^^^^^ text.html.boink meta.tag.boink string.quoted.double.html
-#                                           ^ text.html.boink meta.tag.boink string.quoted.double.html punctuation.definition.string.end.html
-#                                            ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
-#                                             ^^^^ text.html.boink
-#                                                 ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
-#                                                   ^ text.html.boink meta.tag.boink entity.name.tag.html
-#                                                    ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
-#                                                     ^^ text.html.boink meta.block.boink punctuation.definition.block.boink
-#                                                       ^^^^^^ text.html.boink meta.block.boink keyword.control.boink
-#                                                             ^ text.html.boink meta.block.boink punctuation.definition.block.boink
-#                                                              ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
-#                                                                ^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
-#                                                                      ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+#                           ^^ text.html.boink meta.block.boink punctuation.definition.block.boink
+#                             ^^^^ text.html.boink meta.block.boink keyword.control.boink
+#                                 ^ text.html.boink meta.block.boink punctuation.definition.block.boink
+#                                  ^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#                                   ^ text.html.boink meta.tag.boink entity.name.tag.html
+#                                    ^ text.html.boink meta.tag.boink
+#                                     ^^^^^ text.html.boink meta.tag.boink entity.other.attribute-name.html
+#                                          ^ text.html.boink meta.tag.boink punctuation.separator.key-value.html
+#                                           ^ text.html.boink meta.tag.boink string.quoted.double.html punctuation.definition.string.begin.html
+#                                            ^^^^^^ text.html.boink meta.tag.boink string.quoted.double.html
+#                                                  ^ text.html.boink meta.tag.boink string.quoted.double.html punctuation.definition.string.end.html
+#                                                   ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+#                                                    ^^^^ text.html.boink
+#                                                        ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#                                                          ^ text.html.boink meta.tag.boink entity.name.tag.html
+#                                                           ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
+#                                                            ^^ text.html.boink meta.block.boink punctuation.definition.block.boink
+#                                                              ^^^^^^ text.html.boink meta.block.boink keyword.control.boink
+#                                                                    ^ text.html.boink meta.block.boink punctuation.definition.block.boink
+#                                                                     ^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
+#                                                                       ^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html
+#                                                                             ^ text.html.boink meta.tag.boink punctuation.definition.tag.end.html
 ></section>
 #^^ text.html.boink meta.tag.boink punctuation.definition.tag.begin.html
 #  ^^^^^^^ text.html.boink meta.tag.boink entity.name.tag.html

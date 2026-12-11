@@ -16,7 +16,7 @@
  *   {#match e} {:case Tag(a, b) if c} {:case A | B} {/match}
  *   {#await t key={k}} {:then v} {:catch e} {/await}   {#await t then v} {/await}
  *   {@const x = e}   {@render name(x)}   {@render Mod.view at path}   {@html e}
- *   {#render name(x)} fallback {/render}    a slot with a fallback
+ *   {#render name(x)}{:else} fallback {/render}    an optional slot with a fallback
  *   <Counter bind:count={total} label="Total" />   a component
  *   <boink:port name="ping" on={|e| ...} />     a subscription
  *
@@ -181,7 +181,7 @@ module.exports = grammar({
       optional(seq('if', field('guard', $.expression))),
       '}',
     ),
-    // `{#render name(args)}fallback{/render}`: a slot, with the nodes to show when it is empty.
+    // `{#render name(args)}{:else}fallback{/render}`: an optional slot, with the nodes to show when it is empty.
     render_start: $ => seq('{#', token.immediate('render'), field('target', $.expression), '}'),
     block_end: $ => seq('{/', field('name', alias(token.immediate(/[a-z]+/), $.block_name)), '}'),
 

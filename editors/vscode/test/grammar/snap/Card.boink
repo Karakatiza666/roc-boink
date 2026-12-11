@@ -8,5 +8,5 @@ Props : { title : Str }
 <section class="card">
 	<h2 class="toggle" onclick={|_| open = !open}>{title}</h2>
 	{#if open}<div class="body">{@render children()}</div>{/if}
-	<footer>{#render footer()}<i class="nofoot">none</i>{/render}</footer>
+	<footer>{#render footer()}{:else}<i class="nofoot">none</i>{/render}</footer>
 </section>

@@ -1,0 +1,15 @@
+<script lang="roc" component>
+# Forwards its `children` into Card, so `children` is a required slot of Wrap too (SR1).
+import Card
+
+Binds : { card : Card.Binds }
+
+Props : { title : Str }
+</script>
+
+<div class="wrap">
+	<Card bind:open={card.open} bind:items={card.items} title={title}>
+		{#snippet row(it)}<i>{it}</i>{/snippet}
+		{@render children()}
+	</Card>
+</div>

@@ -50,11 +50,12 @@
 #                         ^^^^^^ entity.name.type.tag.roc
 #                                   ^^ keyword.control.roc
 #                                                ^^^^^ keyword.control.boink
-        {#render header()}{/render}
+        {#render header()}{:else}{/render}
 #       ^^ punctuation.definition.block.boink
 #         ^^^^^^ keyword.control.boink
 #                ^^^^^^ entity.name.function.call.roc
-#                           ^^^^^^ keyword.control.boink
+#                           ^^^^ keyword.control.boink
+#                                  ^^^^^^ keyword.control.boink
         <!-- a comment -->
 #            ^^^^^^^^^ comment.block.html
 #       ^^^^ punctuation.definition.comment.html

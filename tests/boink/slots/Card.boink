@@ -7,7 +7,7 @@ Props : { title : Str }
 </script>
 
 <section class="card">
-	<h2 onclick={|_| open = !open}>{#render header()}<b>{title}</b>{/render}</h2>
-	{#if open}{@render children()}{/if}
-	<ul>{@render extra()}<li class="last">last</li></ul>
+	<h2 onclick={|_| open = !open}>{#render header()}{:else}<b>{title}</b>{/render}</h2>
+	{#if open}{#render children()}{:else}{/render}{/if}
+	<ul>{#render extra()}{:else}{/render}<li class="last">last</li></ul>
 </section>

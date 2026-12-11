@@ -1,0 +1,7 @@
+── ● RENDER ── Bad.boink:6:6
+
+6 | 	<h2>{#render header()}<b>fallback</b>{/render}</h2>
+    	    ^
+
+`{#render}` has no `{:else}`. The fallback of a slot goes after `{:else}`: `{#render name()}{:else}fallback{/render}`. A slot with no fallback is `{@render name()}`.
+
