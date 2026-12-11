@@ -3,5 +3,4 @@
 6 | <vstack transition:swap={{ kind: Push(Left) }}>
             ^
 
-`transition:swap` on `<vstack>`, which has no `{#if}`, `{#match}` or `{#key}` child: a swap plays when a batch takes the children of one branch out and puts another's in. Put the branches in this `<vstack>`.
-
+`transition:swap` on `<vstack>`, which has no child that swaps branches: an `{#if}` with an `{:else}`, a `{#match}` or a `{#key}`. A swap plays when a batch takes the children of one branch out and puts another's in; an `{#if}` with no `{:else}` has no other branch. Add an `{:else}`, or use `in:` and `out:` on the element that comes and goes.

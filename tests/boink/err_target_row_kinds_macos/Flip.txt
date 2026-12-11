@@ -1,0 +1,7 @@
+── ● ROW KIND ── Flip.boink:9:9
+
+9 | 			<row animate:flip><text>{n}</text></row>
+    			     ^
+
+`animate:flip` on the row of a table element: the table (NSTableView) animates the moves of its rows itself, and FLIP is not on rows. Put `animate:flip` on the root element of an `{#each}` item in a plain `<vstack>` or `<hstack>`, or take the row off.
+

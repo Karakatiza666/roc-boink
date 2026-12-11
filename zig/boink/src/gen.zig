@@ -189,6 +189,7 @@ fn refusedAttrsIn(sc: *const Schema, src: []const u8, nodes: []const parse.Node,
 
 /// The table row kinds (MAA2): a kind with `place = table_row` (`in:row_fade`) only on the row
 /// of a table element; a layer kind with a `row` (`in:fade`) not on it, with the row kind named.
+/// A kind with `no_row` (`animate:flip`) is the error ROW KIND there too, with its text.
 /// `on_row`: the element is the root element of an `{#each}` item in a table element.
 fn checkRowKind(sc: *const Schema, src: []const u8, d: *const schemam.Directive, at: parse.Attr, on_row: bool, diag: *Diag) E!void {
     const x = sc.argOf(d, at.arg.text(src)) orelse return;
@@ -196,11 +197,14 @@ fn checkRowKind(sc: *const Schema, src: []const u8, d: *const schemam.Directive,
         return diag.report(at.name.start, "PLACE", "`{s}` goes only on the row of a table element (`<list>`): the root element of an `{{#each}}` item in it. The table animates its rows (NSTableView); on another element use a layer kind such as `fade`.", .{at.name.text(src)});
     if (x.row.len > 0 and on_row)
         return diag.report(at.name.start, "ROW KIND", "`{s}` on the row of a table element: the table animates its rows (NSTableView), not their layers. Use `{s}:{s}`.", .{ at.name.text(src), at.prefix, x.row });
+    if (x.no_row.len > 0 and on_row)
+        return diag.report(at.name.start, "ROW KIND", "`{s}` on the row of a table element: {s}", .{ at.name.text(src), x.no_row });
 }
 
 /// The swap kind (MAA3): a kind with `place = swap_container` (`transition:swap`) only on an
-/// element with `swap` (a stack) that has a branch child, `{#if}`, `{#match}` or `{#key}`, whose
-/// children a batch swaps. A refused prefix (`in:swap`) is left to the refusal, which says why.
+/// element with `swap` (a stack) that has a branch child whose children a batch swaps: an
+/// `{#if}` with an `{:else}` (or an `{:else if}`), a `{#match}` or a `{#key}`. An `{#if}` with
+/// one arm only has no other branch to swap to. A refused prefix (`in:swap`) is left to the refusal, which says why.
 fn checkSwapKind(sc: *const Schema, a: Allocator, src: []const u8, d: *const schemam.Directive, at: parse.Attr, el: *const parse.Element, diag: *Diag) E!void {
     const x = sc.argOf(d, at.arg.text(src)) orelse return;
     if (x.place != .swap_container or sc.refusedOf(at.prefix, at.arg.text(src)) != null) return;
@@ -208,11 +212,12 @@ fn checkSwapKind(sc: *const Schema, a: Allocator, src: []const u8, d: *const sch
     if (!sc.isSwap(tag))
         return diag.report(at.name.start, "PLACE", "`{s}` goes only on a stack element, {s}, around the `{{#if}}` whose branches it swaps: the stack's layer plays the transition (CATransition). `<{s}>` is not one; put the `{{#if}}` in a `<vstack>` and the swap on it.", .{ at.name.text(src), try sc.swapNames(a), tag });
     const branches = for (el.kids) |kid| switch (kid) {
-        .if_, .match_, .key => break true,
+        .if_ => |blk| if (blk.arms.len > 1 or blk.else_ != null) break true,
+        .match_, .key => break true,
         else => {},
     } else false;
     if (!branches)
-        return diag.report(at.name.start, "PLACE", "`{s}` on `<{s}>`, which has no `{{#if}}`, `{{#match}}` or `{{#key}}` child: a swap plays when a batch takes the children of one branch out and puts another's in. Put the branches in this `<{s}>`.", .{ at.name.text(src), tag, tag });
+        return diag.report(at.name.start, "PLACE", "`{s}` on `<{s}>`, which has no child that swaps branches: an `{{#if}}` with an `{{:else}}`, a `{{#match}}` or a `{{#key}}`. A swap plays when a batch takes the children of one branch out and puts another's in; an `{{#if}}` with no `{{:else}}` has no other branch. Add an `{{:else}}`, or use `in:` and `out:` on the element that comes and goes.", .{ at.name.text(src), tag });
 }
 
 /// The disclosure kind (MAA4a): a kind with `place = stack_child` (`in:disclose`) only on an

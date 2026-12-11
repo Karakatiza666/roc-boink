@@ -1,0 +1,12 @@
+<script lang="roc">
+# MC1: a swap on a stack whose {#if} has no {:else} is the error PLACE: no branch swaps for another.
+Model : { open : Bool }
+</script>
+
+<vstack spacing={4} transition:swap>
+	<text>Header</text>
+	{#if open}
+		<text>Details</text>
+	{/if}
+	<text>Footer</text>
+</vstack>

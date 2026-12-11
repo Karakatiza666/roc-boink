@@ -1,0 +1,12 @@
+<script lang="roc">
+# MC1: animate:flip on the row of a list is the error ROW KIND: the table animates its rows.
+Model : { items : List(U64) }
+</script>
+
+<vstack>
+	<list>
+		{#each items as n (n)}
+			<row animate:flip><text>{n}</text></row>
+		{/each}
+	</list>
+</vstack>

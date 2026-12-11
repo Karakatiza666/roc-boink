@@ -194,7 +194,7 @@
             .{ .name = "disclose", .place = .stack_child, .doc = "MacAnim.disclose: the stack opens or closes the element's place, its isHidden animated in the NSStackView's layout (NSAnimationContext, layoutSubtreeIfNeeded), so the neighbours move; option duration (250); a direct child of a vstack or hstack only" },
         } },
         .{ .name = "animate", .args = .{
-            .{ .name = "flip", .doc = "MacAnim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic)" },
+            .{ .name = "flip", .no_row = "the table (NSTableView) animates the moves of its rows itself, and FLIP is not on rows. Put `animate:flip` on the root element of an `{#each}` item in a plain `<vstack>` or `<hstack>`, or take the row off.", .doc = "MacAnim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic); not on the row of a `<list>`" },
         } },
     },
     // The kinds of the web and Blitz that macOS refuses (MAA2b): a boink error that names the

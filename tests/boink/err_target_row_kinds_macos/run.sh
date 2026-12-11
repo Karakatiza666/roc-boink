@@ -9,7 +9,7 @@ rm -rf "$work"
 mkdir -p "$work"
 cp "$case"/*.boink "$case/app.roc" "$work/"
 fail=0
-for b in Place Layer Fly GapOut; do
+for b in Place Layer Fly GapOut Flip; do
 	got=$(cd "$work" && timeout 20 "$boink" emit $b.boink 2>&1 >/dev/null)
 	status=$?
 	[ $status -eq 1 ] || { echo "$b.boink: exit $status, want 1"; fail=1; }

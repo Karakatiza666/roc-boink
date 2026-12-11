@@ -111,6 +111,9 @@ pub const Arg = struct {
     /// On the row of a table element this layer kind is the boink error ROW KIND, which names
     /// this table row kind instead (`fade` names `row_fade`). Empty: the kind plays on a row.
     row: []const u8 = "",
+    /// Not on the row of a table element: there this kind is the boink error ROW KIND with this
+    /// text (`flip`: the table animates the moves of its rows itself). Empty: it plays on a row.
+    no_row: []const u8 = "",
 
     /// The fold template of `module`.
     pub fn foldFor(x: *const Arg, module: []const u8) ?[]const u8 {

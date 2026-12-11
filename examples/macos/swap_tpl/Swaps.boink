@@ -5,7 +5,9 @@ import core.Ctx
 # old text going and the new coming together. `Flip` changes every branch at once. A swap takes a
 # kind and a duration, no easing. Under Reduce Motion a push, a move-in or a reveal is a fade,
 # unless `|always`. Two stacks come in from the top and one from the bottom, so the subtypes
-# counted show the mapping of top and bottom in the layer's space.
+# counted show the mapping of top and bottom in the layer's space. The last stack has no
+# `transition:swap`: its `{#if}` has no `{:else}`, so no branch swaps for another (`transition:swap`
+# there is the error PLACE), and `Shown` only comes in.
 Model : { detail : Bool }
 </script>
 
@@ -58,7 +60,7 @@ init! = |_args, _ctx| { detail: Bool.False }
 			<text>Top master</text>
 		{/if}
 	</vstack>
-	<vstack transition:swap>
+	<vstack>
 		{#if detail}
 			<text>Shown</text>
 		{/if}

@@ -150,6 +150,7 @@ MacAnim :: { spec : Str }.{
 	Flip := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic }
 
 	## From the old place to the new one, by the FLIP delta (`mx: 1, my: 1`). For `MacAnim.animate`.
+	## Not on the row of a `list`: the table animates the moves of its rows (boink: ROW KIND).
 	flip : Flip -> MacAnim
 	flip = |o| between({ duration: o.duration, delay: o.delay, timing: Curve(o.easing), closed: { mx: 1, my: 1 } })
 
@@ -199,7 +200,9 @@ MacAnim :: { spec : Str }.{
 	## A content swap of a container (`transition:swap`): when a batch removes children of the
 	## container and inserts others (an `{#if}`/`{:else}` branch changes, a `{#key}` changes), the
 	## old children go and the new come as one `CATransition` on the container's layer. Only on a
-	## stack element (`vstack`, `hstack`, `form`; boink checks the place). Under Reduce Motion a
+	## stack element (`vstack`, `hstack`, `form`) that has a child that swaps branches: an `{#if}`
+	## with an `{:else}`, a `{#match}` or a `{#key}` (boink checks the place: PLACE otherwise, also
+	## for an `{#if}` with no `{:else}`). Under Reduce Motion a
 	## push, a move-in or a reveal is a fade, unless `always`.
 	## Wire: `swap kind=fade|push|movein|reveal [edge=left|right|top|bottom] duration=D [always] [global]`.
 	swap : Swap -> MacAnim
