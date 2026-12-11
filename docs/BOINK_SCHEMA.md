@@ -875,7 +875,7 @@ Each mutant ran the boink unit tests, the lsp unit tests and the two T6 cases, i
 | # | Point | For |
 |---|---|---|
 | 1 | Done (E5, section 19): the animation directives are in `packages/html/boink.zon`, not in core. On DVUI `in:fade` is a boink error with the "no engine" hint | - |
-| 2 | `boink gen`, `emit` and `explain` find only an app file named `app.roc`; for another name, use `--target` | - |
+| 2 | `boink emit` and `explain` find only an app file named `app.roc`; for another name, use `--target` | - |
 | 3 | A bundle URL names its platform by the bundle's name (`roc-boink-blitz-HASH.tar.zst`, stage.zig `urlPlatform`); a URL named by its hash alone gives HTML | - |
 | 4 | The language server uses the HTML schema; `schema.forFile` is ready for it | T9 |
 | 5 | The props of a closed schema are per element only for the live state (`value`, `selected`, `checked`); the other props are on every element, as in the host's prop table. `Dvui.roc` limits them per widget with capabilities | T7 if wanted |

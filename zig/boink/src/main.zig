@@ -7,10 +7,10 @@
 //!       runs `roc run` with the terminal. No templates in the directory: plain roc.
 //!       `--headless`: a DVUI app on the headless platform of its bundle (stage.zig
 //!       `headless`: `--replace-dep <URL> <roc cache>/<hash>/headless/main.roc`).
-//!   boink gen [--check] <dir or .boink>...     write Foo.roc and Foo.roc.map next to each Foo.boink
-//!                                           (--check: fail on a stale file, write nothing)
 //!   boink emit <file.boink>                    print the generated Roc to stdout
-//!   --target=<name> (gen, emit, explain, check, build, test, run): the frontend schema
+//!   boink emit --out=<dir> <file.boink>...      write <dir>/Foo.roc and <dir>/Foo.roc.map of each
+//!       (test fixtures and tools; an app's builds use the copy in .boink/, add `.boink/` to .gitignore)
+//!   --target=<name> (emit, explain, check, build, test, run): the frontend schema
 //!       (`html`, `dvui`); without it, the platform line of the app picks it (schema.zig
 //!       `forApp`, `forFile`; docs/BOINK_SCHEMA.md 17.1). For check, build, test and run, a
 //!       value that is not a boink target is roc's (`--target=x64glibc`).
@@ -43,8 +43,8 @@ const usage =
     "usage: " ++ @import("new.zig").usage_line ++ "\n" ++
     \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
     \\       boink --version
-    \\       boink gen [--check] [--target=<target>] <dir or .boink>...
     \\       boink emit [--target=<target>] <file.boink>
+    \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
     \\       boink emit --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] [--parts] <file a plugin claims, or a virtual module>
     \\       boink explain [--json] [--target=<target>] <file.boink>
     \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
@@ -81,6 +81,12 @@ const Ctx = struct {
     /// `--parts` (emit with `--app=`, the language server): stdout is the JSON object
     /// `{"boink": <the plugin's text>, "map": <its map>}` in place of the module (PL1c).
     parts: bool = false,
+    /// `--out=<dir>` (emit): write `<dir>/Foo.roc` and `<dir>/Foo.roc.map` for each
+    /// `Foo.boink` instead of printing one module (test fixtures, tools).
+    emit_out: ?[]const u8 = null,
+    /// The header paths of the app copy that name a package copy (GM1, `templatePackages`):
+    /// `"../../lib/main.roc"` -> `"../../lib/.boink/main/main.roc"`.
+    pkg_paths: []const [2][]const u8 = &.{},
     /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
     claimed_boink: []const u8 = "",
     claimed_map: []const u8 = "",
@@ -124,7 +130,11 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         try Io.File.stdout().writeStreamingAll(ctx.io, "boink " ++ build_info.version ++ "\n");
         return 0;
     }
-    if (std.mem.eql(u8, cmd, "emit") or std.mem.eql(u8, cmd, "explain") or std.mem.eql(u8, cmd, "gen")) {
+    if (std.mem.eql(u8, cmd, "gen")) {
+        try ctx.err.appendSlice(ctx.a, "boink: unknown command `gen`: use boink check or boink build (the generated modules are in .boink/)\n");
+        return 2;
+    }
+    if (std.mem.eql(u8, cmd, "emit") or std.mem.eql(u8, cmd, "explain")) {
         // `--target=<name>` anywhere after the command; the other words as before.
         var rest: std.ArrayList([:0]const u8) = .empty;
         try rest.appendSlice(ctx.a, args[0..2]);
@@ -145,6 +155,10 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
             }
             if (std.mem.eql(u8, x, "--no-build")) {
                 ctx.no_build = true;
+                continue;
+            }
+            if (std.mem.startsWith(u8, x, "--out=")) {
+                ctx.emit_out = x["--out=".len..];
                 continue;
             }
             if (std.mem.eql(u8, x, "--parts")) {
@@ -182,15 +196,15 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     return 2;
 }
 
-/// emit, explain and gen, after `--target`.
+/// emit and explain, after `--target`.
 fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
+    if (std.mem.eql(u8, cmd, "emit")) if (ctx.emit_out) |out| return emitOut(ctx, out, args[2..]);
     if (std.mem.eql(u8, cmd, "emit") and args.len == 3) {
         if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, args[2], ".boink")) return emitClaimed(ctx, app, args[2], .none);
         const r = try compileFile(ctx, args[2]) orelse return 1;
         try Io.File.stdout().writeStreamingAll(ctx.io, r.roc);
         return 0;
     }
-    if (std.mem.eql(u8, cmd, "gen")) return genCmd(ctx, args[2..]);
     // The read and write labels of each part (docs/BOINK_WRITES.md W3); `--json`
     // gives them as data (the language server's hover).
     if (std.mem.eql(u8, cmd, "explain") and (args.len == 3 or (args.len == 4 and std.mem.eql(u8, args[2], "--json")))) {
@@ -283,43 +297,24 @@ fn pluginTable(ctx: *Ctx) !?pluginm.Table {
     return table;
 }
 
-fn genCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
-    var check_only = false;
+/// `emit --out=<dir> <file.boink>...`: `<dir>/Foo.roc` and `<dir>/Foo.roc.map` of each.
+fn emitOut(ctx: *Ctx, out: []const u8, files: []const [:0]const u8) !u8 {
+    if (files.len == 0) {
+        try ctx.err.appendSlice(ctx.a, usage);
+        return 2;
+    }
     var failed = false;
-    var stale: u32 = 0;
-    for (args) |p| {
-        if (std.mem.eql(u8, p, "--check")) check_only = true;
+    try Io.Dir.cwd().createDirPath(ctx.io, out);
+    for (files) |f| {
+        const r = try compileFile(ctx, f) orelse {
+            failed = true;
+            continue;
+        };
+        const base = std.fs.path.basename(f[0 .. f.len - ".boink".len]);
+        try writeIfChanged(ctx, try std.fmt.allocPrint(ctx.a, "{s}/{s}.roc", .{ out, base }), r.roc);
+        try writeIfChanged(ctx, try std.fmt.allocPrint(ctx.a, "{s}/{s}.roc.map", .{ out, base }), r.map);
     }
-    for (args) |p| {
-        if (std.mem.eql(u8, p, "--check")) continue;
-        var files: std.ArrayList([]const u8) = .empty;
-        if (std.mem.endsWith(u8, p, ".boink")) {
-            try files.append(ctx.a, p);
-        } else {
-            files = try boinkFiles(ctx, p) orelse return 2;
-        }
-        for (files.items) |f| {
-            const r = try compileFile(ctx, f) orelse {
-                failed = true;
-                continue;
-            };
-            const base = f[0 .. f.len - ".boink".len];
-            const roc_path = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{base});
-            const map_path = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{base});
-            const fresh = try sameFile(ctx, roc_path, r.roc) and try sameFile(ctx, map_path, r.map);
-            if (fresh) continue;
-            if (check_only) {
-                try ctx.err.print(ctx.a, "boink: {s} is stale: run boink gen\n", .{roc_path});
-                stale += 1;
-                continue;
-            }
-            try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = roc_path, .data = r.roc });
-            try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = map_path, .data = r.map });
-            try gitignore(ctx, std.fs.path.dirname(f) orelse ".", std.fs.path.basename(base));
-        }
-    }
-    if (failed) return 1;
-    return if (stale > 0) 1 else 0;
+    return if (failed) 1 else 0;
 }
 
 /// The `.boink` files of a directory (not its subdirectories), sorted.
@@ -451,45 +446,6 @@ const Siblings = struct {
     }
 };
 
-const begin_mark = "# boink: generated files (begin)";
-const end_mark = "# boink: generated files (end)";
-
-/// Keep `Foo.roc` and `Foo.roc.map` in the marked block of `dir/.gitignore`.
-fn gitignore(ctx: *Ctx, dir: []const u8, module: []const u8) !void {
-    const path = try std.fs.path.join(ctx.a, &.{ dir, ".gitignore" });
-    const old = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(1 << 20)) catch "";
-    var names: std.ArrayList([]const u8) = .empty;
-    var before: []const u8 = old;
-    var after: []const u8 = "";
-    if (std.mem.indexOf(u8, old, begin_mark)) |b| {
-        const e = std.mem.indexOfPos(u8, old, b, end_mark) orelse return;
-        before = old[0..b];
-        after = std.mem.trimStart(u8, old[e + end_mark.len ..], "\n");
-        var it = std.mem.tokenizeScalar(u8, old[b + begin_mark.len .. e], '\n');
-        while (it.next()) |l| try names.append(ctx.a, l);
-    }
-    const want = [_][]const u8{ try std.fmt.allocPrint(ctx.a, "{s}.roc", .{module}), try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{module}) };
-    var changed = false;
-    for (want) |w| {
-        for (names.items) |n| {
-            if (std.mem.eql(u8, n, w)) break;
-        } else {
-            try names.append(ctx.a, w);
-            changed = true;
-        }
-    }
-    if (!changed) return;
-    std.mem.sort([]const u8, names.items, {}, lessStr);
-    var o: std.ArrayList(u8) = .empty;
-    try o.appendSlice(ctx.a, before);
-    if (before.len > 0 and before[before.len - 1] != '\n') try o.append(ctx.a, '\n');
-    try o.print(ctx.a, "{s}\n", .{begin_mark});
-    for (names.items) |n| try o.print(ctx.a, "{s}\n", .{n});
-    try o.print(ctx.a, "{s}\n", .{end_mark});
-    try o.appendSlice(ctx.a, after);
-    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = o.items });
-}
-
 // ---- boink check|build|test|run: stage, roc, map the report back (P9, 6) ----
 
 /// The copy of an app that roc compiles: `<app dir>/.boink/<app>/` holds the
@@ -503,7 +459,64 @@ const Stage = struct {
     cwd: []const u8,
     /// Generated modules: `Foo.roc` -> the `.boink` path as the user names it.
     boink: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The copies of the app's local packages with templates (GM1), each in `<package
+    /// dir>/.boink/<package>/`: roc's report names their files too.
+    pkgs: []const Stage = &.{},
 };
+
+/// A package of the app header by a relative path whose directory holds `.boink` files
+/// (GM1): boink copies it like the app, and the app copy names the package's copy.
+const LocalPkg = struct { path: []const u8, dir: []const u8 };
+
+/// The local packages with templates of the app header (not the platform; no URL).
+fn templatePackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) ![]const LocalPkg {
+    var out: std.ArrayList(LocalPkg) = .empty;
+    const h = headerRecord(app_src) orelse return out.items;
+    var p = h[0];
+    while (std.mem.indexOfScalarPos(u8, app_src, p, '"')) |q0| {
+        if (q0 >= h[1]) break;
+        const q1 = std.mem.indexOfScalarPos(u8, app_src, q0 + 1, '"') orelse break;
+        p = q1 + 1;
+        const path = app_src[q0 + 1 .. q1];
+        const before = std.mem.trimEnd(u8, app_src[h[0]..q0], " \t");
+        if (std.mem.endsWith(u8, before, "platform")) continue;
+        if (std.mem.indexOf(u8, path, "://") != null or std.fs.path.isAbsolute(path) or !std.mem.endsWith(u8, path, ".roc")) continue;
+        const dir = try std.fs.path.join(ctx.a, &.{ app_dir, std.fs.path.dirname(path) orelse "." });
+        var d = Io.Dir.cwd().openDir(ctx.io, dir, .{ .iterate = true }) catch continue;
+        defer d.close(ctx.io);
+        var it = d.iterate();
+        while (try it.next(ctx.io)) |e| {
+            if (e.kind == .file and std.mem.endsWith(u8, e.name, ".boink")) {
+                try out.append(ctx.a, .{ .path = path, .dir = dir });
+                break;
+            }
+        }
+    }
+    return out.items;
+}
+
+/// Each local package with templates into its copy; `ctx.pkg_paths` gets the app copy's
+/// header paths. The package's templates take the app's target; plugins are the app's own.
+fn stagePackages(ctx: *Ctx, pkgs: []const LocalPkg) !?[]const Stage {
+    var stages: std.ArrayList(Stage) = .empty;
+    var paths: std.ArrayList([2][]const u8) = .empty;
+    const plugins = ctx.plugins;
+    ctx.plugins = &.{};
+    defer ctx.plugins = plugins;
+    for (pkgs) |pk| {
+        const boinks = try boinkFiles(ctx, pk.dir) orelse return null;
+        const file = std.fs.path.basename(pk.path);
+        const name = std.fs.path.stem(file);
+        try stages.append(ctx.a, try stage(ctx, pk.dir, name, boinks.items, &.{}, null) orelse return null);
+        const pdir = std.fs.path.dirname(pk.path) orelse ".";
+        try paths.append(ctx.a, .{
+            try std.fmt.allocPrint(ctx.a, "\"../../{s}\"", .{pk.path}),
+            try std.fmt.allocPrint(ctx.a, "\"../../{s}/.boink/{s}/{s}\"", .{ pdir, name, file }),
+        });
+    }
+    ctx.pkg_paths = paths.items;
+    return stages.items;
+}
 
 /// `--dev-keep` (only `boink dev` passes it): dev mode level 3 in the copy
 /// (docs/DEV-MODEL-KEEP.md 7.1, keep.zig). Its state goes to `<app dir>/.boink/<app>.keep`,
@@ -760,7 +773,8 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             },
         }
     }
-    if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep) {
+    const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| try templatePackages(ctx, app_dir, app_src) else |_| &.{};
+    if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep and pkgs.len == 0) {
         // No templates: plain roc, with the terminal.
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
@@ -775,7 +789,9 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // A DVUI dev build has the op list (`schema.dvui_dev`): its level 2 swaps it.
     if (dev_keep and ctx.target == &schemam.dvui) ctx.target = &schemam.dvui_dev;
     var kp: ?KeepPlan = if (dev_keep) try keepPlan(ctx, app, app_dir) else null;
+    const pkg_stages = try stagePackages(ctx, pkgs) orelse return 1;
     var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, claimed, if (kp) |*p| p else null) orelse return 1;
+    st.pkgs = pkg_stages;
     flushErr(ctx);
     pass.items[app_at.?] = try std.fs.path.join(ctx.a, &.{ st.dir, std.fs.path.basename(app) });
 
@@ -1321,11 +1337,12 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
         if (!(e.kind == .file or e.kind == .sym_link) or !std.mem.endsWith(u8, e.name, ".roc")) continue;
         // The plugin declaration (PL1) is not a module of the app.
         if (std.mem.eql(u8, e.name, runnerm.build_file)) continue;
-        // `Foo.roc` next to `Foo.boink` is an old `boink gen` output: the copy has the fresh one.
+        // `Foo.roc` next to `Foo.boink` is an older boink's output: the copy has the fresh one.
         if (st.boink.contains(e.name)) continue;
         const name_copy = try ctx.a.dupe(u8, e.name);
         const src = try src_dir.readFileAlloc(io, e.name, ctx.a, .limited(64 << 20));
-        const text = try deepen(ctx.a, src);
+        var text = try deepen(ctx.a, src);
+        for (ctx.pkg_paths) |pp| text = try std.mem.replaceOwned(u8, ctx.a, text, pp[0], pp[1]);
         types +%= hashTypes(text);
         try copies.append(ctx.a, .{ .name = name_copy, .text = text });
     }
@@ -1374,41 +1391,42 @@ fn hashTypes(text: []const u8) u64 {
     return h.final();
 }
 
+/// The header record of an `app` or `package` module: the offsets of its `{` and `}`.
+fn headerRecord(src: []const u8) ?[2]usize {
+    var p: usize = 0;
+    while (p < src.len) {
+        if (src[p] == '#') {
+            p = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse src.len;
+        } else if (std.ascii.isWhitespace(src[p])) {
+            p += 1;
+        } else break;
+    }
+    for ([_][]const u8{ "app", "package" }) |k| {
+        if (std.mem.startsWith(u8, src[p..], k) and p + k.len < src.len and !isIdent(src[p + k.len])) break;
+    } else return null;
+    const b = std.mem.indexOfScalarPos(u8, src, p, '{') orelse return null;
+    var depth: u32 = 0;
+    var q = b;
+    while (q < src.len) : (q += 1) switch (src[q]) {
+        '"' => q = std.mem.indexOfScalarPos(u8, src, q + 1, '"') orelse src.len,
+        '#' => q = std.mem.indexOfScalarPos(u8, src, q, '\n') orelse src.len,
+        '{' => depth += 1,
+        '}' => {
+            depth -= 1;
+            if (depth == 0) break;
+        },
+        else => {},
+    };
+    return .{ b, q };
+}
+
 /// The app's source for its copy two directories deeper: each relative path in
-/// the app header and in an `import "file"` line gets `../../`.
+/// the app or package header and in an `import "file"` line gets `../../`.
 pub fn deepen(a: std.mem.Allocator, src: []const u8) ![]u8 {
     var o: std.ArrayList(u8) = .empty;
-    // The header record: from the first `{` after a leading `app` to its `}`.
-    var h0: usize = 0;
-    var h1: usize = 0;
-    {
-        var p: usize = 0;
-        while (p < src.len) {
-            if (src[p] == '#') {
-                p = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse src.len;
-            } else if (std.ascii.isWhitespace(src[p])) {
-                p += 1;
-            } else break;
-        }
-        if (std.mem.startsWith(u8, src[p..], "app") and p + 3 < src.len and !isIdent(src[p + 3])) {
-            if (std.mem.indexOfScalarPos(u8, src, p, '{')) |b| {
-                var depth: u32 = 0;
-                var q = b;
-                while (q < src.len) : (q += 1) switch (src[q]) {
-                    '"' => q = std.mem.indexOfScalarPos(u8, src, q + 1, '"') orelse src.len,
-                    '#' => q = std.mem.indexOfScalarPos(u8, src, q, '\n') orelse src.len,
-                    '{' => depth += 1,
-                    '}' => {
-                        depth -= 1;
-                        if (depth == 0) break;
-                    },
-                    else => {},
-                };
-                h0 = b;
-                h1 = q;
-            }
-        }
-    }
+    const h = headerRecord(src) orelse [2]usize{ 0, 0 };
+    const h0 = h[0];
+    const h1 = h[1];
     var p: usize = 0;
     var line_start = true;
     while (p < src.len) {
@@ -1537,7 +1555,7 @@ fn isCaretLine(l: []const u8) bool {
 /// caret in place of the generated line; a location in a copied module, the
 /// module itself. Code boink wrote has no map entry: the template part it was
 /// written for, with roc's excerpt of the generated code.
-fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
+fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
     var lines: std.ArrayList([]const u8) = .empty;
     var it = std.mem.splitScalar(u8, text, '\n');
     while (it.next()) |l| try lines.append(ctx.a, l);
@@ -1548,16 +1566,15 @@ fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
         if (k > 0) try o.append(ctx.a, '\n');
         const line = ls[k];
         const h = header(line) orelse {
-            try o.appendSlice(ctx.a, try unstage(ctx, st, line));
+            try o.appendSlice(ctx.a, try unstageAll(ctx, st0, line));
             continue;
         };
         const rel = !std.fs.path.isAbsolute(h.file);
-        const abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, h.file });
-        const in_stage = std.mem.startsWith(u8, abs, st.abs) and abs.len > st.abs.len and abs[st.abs.len] == '/';
-        if (!in_stage) {
+        const abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st0.cwd, h.file });
+        const st = stageOf(st0, abs) orelse {
             try o.appendSlice(ctx.a, line);
             continue;
-        }
+        };
         const base = abs[st.abs.len + 1 ..];
         const orig_abs = try std.fs.path.join(ctx.a, &.{ st.app_abs, base });
         const boink = st.boink.get(base) orelse {
@@ -1621,7 +1638,7 @@ fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
             // Copy the lines up to the excerpt, then the template line in its place.
             for (ls[k + 1 .. j]) |l2| {
                 try o.append(ctx.a, '\n');
-                try o.appendSlice(ctx.a, try unstage(ctx, st, l2));
+                try o.appendSlice(ctx.a, try unstageAll(ctx, st0, l2));
             }
             try o.append(ctx.a, '\n');
             try o.appendSlice(ctx.a, ex.items);
@@ -1758,6 +1775,20 @@ fn recount(a: std.mem.Allocator, line: []const u8, less_e: u32, less_w: u32) !?[
     return try o.toOwnedSlice(a);
 }
 
+/// The copy that holds `abs`: the app's, or a package's (GM1).
+fn stageOf(st: *const Stage, abs: []const u8) ?*const Stage {
+    if (std.mem.startsWith(u8, abs, st.abs) and abs.len > st.abs.len and abs[st.abs.len] == '/') return st;
+    for (st.pkgs) |*p| if (stageOf(p, abs)) |o| return o;
+    return null;
+}
+
+/// `unstage` for the app's copy and each package copy.
+fn unstageAll(ctx: *Ctx, st: *const Stage, line: []const u8) ![]const u8 {
+    var l = try unstage(ctx, st, line);
+    for (st.pkgs) |*p| l = try unstageAll(ctx, p, l);
+    return l;
+}
+
 /// A line that names a file of the copy names the user's file.
 fn unstage(ctx: *Ctx, st: *const Stage, line: []const u8) ![]const u8 {
     const rel = try std.fs.path.relativeAlloc(ctx.a, st.cwd, null, st.cwd, st.abs);
@@ -1770,6 +1801,13 @@ fn unstage(ctx: *Ctx, st: *const Stage, line: []const u8) ![]const u8 {
         if (std.mem.indexOf(u8, l, from) != null) l = try std.mem.replaceOwned(u8, ctx.a, l, from, to);
     }
     return l;
+}
+
+test "deepen: a package header's paths get ../../ too (GM1, a local package's copy)" {
+    const a = std.testing.allocator;
+    const out = try deepen(a, "## doc\npackage [Page] {\n    core: \"../../packages/core/main.roc\",\n}\n");
+    defer a.free(out);
+    try std.testing.expectEqualStrings("## doc\npackage [Page] {\n    core: \"../../../../packages/core/main.roc\",\n}\n", out);
 }
 
 test "deepen: header paths and file imports get ../../, URLs and other strings stay" {

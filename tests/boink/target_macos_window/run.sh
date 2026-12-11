@@ -21,8 +21,8 @@ cp "$case/Rows.boink" "$case/Keep.boink" "$work/b/"
 printf 'app [Model, main] { pf: platform "../../../platforms/macos/main.roc" }\n' > "$work/b/app.roc"
 fail=0
 for t in Rows Keep; do
-  (cd "$work/a" && timeout 20 "$boink" gen --target=macos $t.boink) || { echo "boink gen $t.boink failed"; exit 1; }
-  (cd "$work/b" && timeout 20 "$boink" gen $t.boink) || { echo "boink gen $t.boink (platform line) failed"; exit 1; }
+  (cd "$work/a" && timeout 20 "$boink" emit --out=. --target=macos $t.boink) || { echo "boink emit $t.boink failed"; exit 1; }
+  (cd "$work/b" && timeout 20 "$boink" emit --out=. $t.boink) || { echo "boink emit $t.boink (platform line) failed"; exit 1; }
   for f in $t.roc $t.roc.map; do
     diff -u "$case/$f" "$work/a/$f" | head -60 || true
     cmp -s "$case/$f" "$work/a/$f" || { echo "$f differs"; fail=1; }
@@ -36,7 +36,7 @@ done
 cp "$case/Rows.boink" "$case/Keep.boink" "$case/app.roc" "$work/"
 out=$(cd "$work" && timeout 300 "$boink" check --roc="$roc" app.roc 2>&1)
 if printf '%s\n' "$out" | grep -q '^No errors found'; then echo "PASS boink check"; else echo "FAIL boink check"; printf '%s\n' "$out" | tail -30; fail=1; fi
-(cd "$work" && timeout 20 "$boink" gen --target=macos Rows.boink Keep.boink) || { echo "boink gen (work) failed"; exit 1; }
+(cd "$work" && timeout 20 "$boink" emit --out=. --target=macos Rows.boink Keep.boink) || { echo "boink emit (work) failed"; exit 1; }
 # roc test exits 0 when an expect fails: read its summary.
 out=$(timeout 300 "$roc" test $ROC_LOWER "$work/app.roc" 2>&1)
 if printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then echo "PASS roc test app.roc"; else echo "FAIL roc test"; printf '%s\n' "$out" | tail -40; fail=1; fi

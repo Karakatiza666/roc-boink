@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The SSR example (examples/ssr, docs/BOINK_CONSOLIDATE.md DP1): a library with the page
-# (lib/, boink gen), a web client (client/app.roc) and a basic-webserver server (server/).
+# (lib/, a package with Page.boink), a web client (client/app.roc) and a basic-webserver server (server/).
 #
 # Usage, from anywhere (paths are from the repo root):
-#   scripts/ssr.sh check                    boink gen of lib/, then roc check and roc test of
-#                                           lib, client and server (no wasm, no server build)
+#   scripts/ssr.sh check                    boink check and boink test of lib, client and
+#                                           server (no wasm, no server build)
 #   scripts/ssr.sh build [check|release]    the client wasm of the flavor, runtime.js and the
 #                                           flavor's boot.js into build/ssr/<flavor>/www/, and the
 #                                           server into build/ssr/server (one binary for both
@@ -39,26 +39,27 @@ ours_clean() {
   [ "$all" -eq "$upstream" ] && ! printf '%s\n' "$1" | grep -q '^── ✗ '
 }
 
-gen() {
+# boink compiles lib/'s templates into its copy (lib/.boink/main/) and builds each app from
+# a copy whose header names it, so lib, client and server go through boink.
+need_boink() {
   [ -x "$boink" ] || die "no $boink: run tools/zig/zig build boink"
-  "$boink" gen --target=html "$ex/lib" || die "boink gen $ex/lib failed"
 }
 
 check() {
-  gen
+  need_boink
   local f o fail=0
   for f in "$ex/lib/main.roc" "$ex/client/app.roc" "$ex/server/main.roc"; do
-    o=$("$roc" check $ROC_LOWER "$f" 2>&1)
+    o=$("$boink" check --roc="$roc" $ROC_LOWER "$f" 2>&1)
     if printf '%s\n' "$o" | grep -q '^No errors found' || { printf '%s\n' "$o" | grep -qE '^── 0 errors? and' && ours_clean "$o"; }; then
-      echo "ok   roc check $f"
+      echo "ok   boink check $f"
     else
-      printf '%s\n' "$o" >&2; echo "FAIL roc check $f" >&2; fail=1
+      printf '%s\n' "$o" >&2; echo "FAIL boink check $f" >&2; fail=1
     fi
-    o=$("$roc" test $ROC_LOWER "$f" 2>&1)
+    o=$("$boink" test --roc="$roc" $ROC_LOWER "$f" 2>&1)
     if printf '%s\n' "$o" | grep -qE '^All \([0-9]+\) tests passed' && ours_clean "$o"; then
-      echo "ok   roc test $f: $(printf '%s\n' "$o" | grep -oE '^All \([0-9]+\) tests passed')"
+      echo "ok   boink test $f: $(printf '%s\n' "$o" | grep -oE '^All \([0-9]+\) tests passed')"
     else
-      printf '%s\n' "$o" >&2; echo "FAIL roc test $f" >&2; fail=1
+      printf '%s\n' "$o" >&2; echo "FAIL boink test $f" >&2; fail=1
     fi
   done
   return $fail
@@ -72,7 +73,6 @@ build() {
   *) die "unknown flavor $flavor (check or release)" ;;
   esac
   "$root/tools/zig/zig" build host boink || die "zig build host boink failed"
-  gen
   local www=$out/$flavor/www
   rm -rf "$www"
   mkdir -p "$www"
@@ -89,7 +89,7 @@ build() {
   # One server binary for both flavors: it serves whichever www/ BOINK_WWW names.
   local o
   rm -f "$out/server"
-  o=$("$roc" build $ROC_LOWER --opt=speed --output="$out/server" "$ex/server/main.roc" 2>&1)
+  o=$("$boink" build --roc="$roc" $ROC_LOWER --opt=speed --output="$out/server" "$ex/server/main.roc" 2>&1)
   if [ ! -x "$out/server" ] || ! ours_clean "$o"; then
     printf '%s\n' "$o" >&2; die "server build failed"
   fi

@@ -28,11 +28,14 @@ roc=$1 opt=$2 src=$3 out=$4 flavor=${5:-}
 extra=()
 app_dir=$(dirname "$src")
 # A template app (an app directory with .boink files, or with a Build.roc whose plugins
-# make them, PL1) is built by boink.
+# make them, PL1, or a local package with .boink files in its header) is built by boink.
 template=0
 if [ "$app_dir" != examples ] && { compgen -G "$app_dir/*.boink" >/dev/null || [ -f "$app_dir/Build.roc" ]; }; then
   template=1
 fi
+for pkg in $(sed -n '1,/^}/p' "$src" | grep -v 'platform' | grep -oE '"[^":]+\.roc"' | tr -d '"'); do
+  compgen -G "$app_dir/$(dirname "$pkg")/*.boink" >/dev/null && template=1
+done
 # The platform flavor (docs/BUILD_FLAVORS.md): the axes from the flavor word, the file name
 # from boink's table (`boink flavor --pick`). zig build makes every flavor file; this script
 # writes none.

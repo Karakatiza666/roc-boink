@@ -2,7 +2,7 @@
 # header names its platform by a release URL, `.../roc-boink-<name>-<hash>.tar.zst`. boink
 # reads the name from the URL's last segment (the hash is everything after its last `-`)
 # and picks that platform's target, as it does for a `platforms/<name>/main.roc` path.
-# Nothing is fetched: boink gen and emit read only the platform line, and boink check
+# Nothing is fetched: boink emit and emit read only the platform line, and boink check
 # stops before roc runs (--roc names a missing file) for the macOS template check.
 base=https://github.com/Karakatiza666/roc-boink/releases/download/0.0.2
 hash=3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax
@@ -12,15 +12,15 @@ bundle_url() { printf '%s/roc-boink-%s-%s.tar.zst' "$base" "$1" "$hash"; }
 url_app() { mkdir -p "$1"; printf 'app [Model, main] {\n\tpf: platform "%s",\n}\n' "$2" > "$1/app.roc"; }
 tests=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 fail=0
-# same_gen WORK URL BOINK WANT_DIR [FLAGS]: `boink gen` of BOINK beside a URL app gives
+# same_gen WORK URL BOINK WANT_DIR [FLAGS]: `boink emit --out=.` of BOINK beside a URL app gives
 # exactly WANT_DIR's .roc and .roc.map.
 same_gen() {
 	local w=$1 url=$2 f=$3 want=$4; shift 4
 	url_app "$w" "$url"
 	cp "$f" "$w/"
 	local b; b=$(basename "$f" .boink)
-	if ! (cd "$w" && timeout 20 "$boink" gen "$@" "$b.boink" >/dev/null 2>"$w/err.txt"); then
-		echo "FAIL $url: boink gen $* $b.boink failed"; head -20 "$w/err.txt"; fail=1; return
+	if ! (cd "$w" && timeout 20 "$boink" emit --out=. "$@" "$b.boink" >/dev/null 2>"$w/err.txt"); then
+		echo "FAIL $url: boink emit $* $b.boink failed"; head -20 "$w/err.txt"; fail=1; return
 	fi
 	local bad=0 x
 	for x in "$b.roc" "$b.roc.map"; do

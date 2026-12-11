@@ -16,7 +16,7 @@ rm -rf "$work"
 mkdir -p "$work"
 cp "$case/Finds.boink" "$case/app.roc" "$work/"
 fail=0
-(cd "$work" && timeout 20 "$boink" gen Finds.boink) || { echo "boink gen failed"; exit 1; }
+(cd "$work" && timeout 20 "$boink" emit --out=. Finds.boink) || { echo "boink emit failed"; exit 1; }
 for f in Finds.roc Finds.roc.map; do
   diff -u "$case/$f" "$work/$f" | head -60 || true
   cmp -s "$case/$f" "$work/$f" || { echo "$f differs"; fail=1; }

@@ -214,9 +214,8 @@ for src in tests/release/apps/spa examples/todomvc_tpl; do
   template=0
   ! compgen -G "$src/*.boink" >/dev/null || template=1
 
-  # release: a template app runs `boink gen` first, then plain roc.
-  [ $template = 0 ] || user "$r" boink gen . >"$o/url-release.log" 2>&1
-  user "$r" roc build $ROC_LOWER --opt=size "${wasm[@]}" --output="$o/url-release.wasm" app.roc >>"$o/url-release.log" 2>&1
+  # release: boink build (a template app's modules in its copy, .boink/app/; plain roc otherwise).
+  user "$r" boink build --opt=size "${wasm[@]}" --output="$o/url-release.wasm" app.roc >"$o/url-release.log" 2>&1
   scripts/roc-build-app.sh "$roc" size "$p/app.roc" "$o/path-release.wasm" release >"$o/path-release.log" 2>&1
   same_shape "$app" "$o/url-release.wasm" "$o/path-release.wasm" "$o/url-release.log" "$o/path-release.log"
   equal "$app" release "the URL build is byte for byte the path build" "$o/url-release.wasm" "$o/path-release.wasm" 0

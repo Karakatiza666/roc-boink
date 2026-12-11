@@ -728,7 +728,7 @@ roc build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 
 
 That is the production build: the root of `roc-boink-web` is the release platform. While developing, the same app with the same header builds on the check and dev platforms that the bundle holds in `check/` and `dev/`: `boink check app.roc` type-checks against the check platform, `boink build --check ...` makes a check build (the render law and the debug check), and `boink dev app.roc` builds on the dev platform (a template app) or the check platform (any other app). boink gives roc `--replace-dep <the URL> <roc cache>/<hash>/check/main.roc` (or `dev/`), where the roc cache is `${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages` and the hash is the bundle file's name after its last `-`; when the bundle is not there yet, boink runs `roc deps` first. Plain `roc check app.roc` checks against the release platform, without the render law.
 
-An app with templates uses the same header, gives the op list of its template as `ops` in its `main`, and runs `boink gen` (`tools/zig/zig build boink` makes `zig-out/bin/boink`) before the same `roc build`:
+An app with templates uses the same header, gives the op list of its template as `ops` in its `main`, and builds with `boink build` (`tools/zig/zig build boink` makes `zig-out/bin/boink`), which takes the same options as `roc build`. boink compiles the templates into a copy of the app in `.boink/` and writes nothing next to your sources: add `.boink/` to `.gitignore`.
 
 ```roc
 app [Model, main] {
@@ -750,8 +750,7 @@ ops = Page.ops
 ```
 
 ```sh
-boink gen .    # Page.boink to Page.roc
-roc build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
+boink build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
 ```
 
 `www/index.html` imports `roc-boink-runtime.js` and calls `mount({ wasm: './app.wasm', root, flags: '', check })`, as `platforms/web/www/index.html` does. Set `check: true` only with a check build (`boink build --check`). Storage (`storage_get!` and the rest) keeps its keys under the mount option `storagePrefix`; the default is the path of the wasm URL and `:` (`/todos/app.wasm:` for `./app.wasm` on `/todos/`), so two apps on one origin keep apart and the app does not see the dev server's `boink-dev-keep`. Pass `storagePrefix` when the app's wasm URL changes between releases, or to share keys between apps.

@@ -16,7 +16,7 @@
 # | 4   | codesign -v prints nothing and exits 0; macho-adhoc-check.py passes                      |
 # | 5   | mutant: the copy with its signature removed fails codesign -v and macho-adhoc-check.py   |
 # | 6   | boink --version prints `boink <version of build.zig.zon>`                                |
-# | 7   | boink check, gen and emit of a copy of examples/todomvc_tpl; the files equal those of    |
+# | 7   | boink check and emit of a copy of examples/todomvc_tpl; the files equal those of    |
 # |     | the archived boink (zig/boink/build.zig, aarch64-macos.$TOOLS_MIN_MACOS of scripts/release-tools.sh)  |
 # | 8   | x64mac: roc build --target=x64mac links; with Rosetta (arch -x86_64) rows 6 and 7 run too, |
 # |     | without it the summary says "link only"                                                 |
@@ -63,11 +63,9 @@ smoke() {
   [ -f "$app/$(sed -n 's|.*"\(\.\./[^"]*main\.roc\)".*|\1|p' "$app/app.roc" | head -1)" ] || die "$name: the platform path of the copy's app.roc names no file"
   (cd "$app" && env -i PATH=/usr/bin:/bin HOME="$W/$name/home" TMPDIR="$W/tmp" "${LIM[@]}" 300 "$@" "$bin" check --roc="$ROC" app.roc) \
     > "$W/$name-check.log" 2>&1 || { cat "$W/$name-check.log" >&2; die "$name: boink check of todomvc_tpl failed"; }
-  (cd "$app" && env -i PATH=/usr/bin:/bin HOME="$W/$name/home" TMPDIR="$W/tmp" "${LIM[@]}" 120 "$@" "$bin" gen .) \
-    > "$W/$name-gen.log" 2>&1 || { cat "$W/$name-gen.log" >&2; die "$name: boink gen failed"; }
   (cd "$app" && env -i PATH=/usr/bin:/bin HOME="$W/$name/home" TMPDIR="$W/tmp" "${LIM[@]}" 120 "$@" "$bin" emit TodoMvc.boink) \
     > "$W/$name.emit" 2> "$W/$name-emit.log" || { cat "$W/$name-emit.log" >&2; die "$name: boink emit failed"; }
-  say "$name: boink --version: $got; boink check, gen and emit of todomvc_tpl pass"
+  say "$name: boink --version: $got; boink check and emit of todomvc_tpl pass"
 }
 
 # same NAME: the files of NAME's todomvc_tpl copy and its emit equal those of the archived boink.

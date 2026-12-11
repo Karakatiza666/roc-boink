@@ -217,7 +217,6 @@ examples/ssr/
   lib/Page.boink     Model, init : Flags -> Model (pure), the view, the handlers
   lib/Flags.roc      the flags: the request's raw path and query, plus server data; encode, decode
   lib/Percent.roc    percent-decoding of the path and query (the same on both sides)
-  lib/.gitignore     written by boink gen (Page.roc, Page.roc.map)
   client/app.roc     web app: init! = |s, _ctx| Page.init(Flags.decode(s)); view, ops
   client/boot.js     mount({ ..., hydrate: true }), release flavor
   client/boot-check.js  the same with check: true and a test hook (window.serverNodes)
@@ -230,7 +229,7 @@ examples/ssr/
 ### Build and run
 
 ```sh
-scripts/ssr.sh check                               # boink gen, roc check and roc test of lib, client, server
+scripts/ssr.sh check                               # boink check and boink test of lib, client, server
 scripts/ssr.sh build release                       # build/ssr/release/www/ and build/ssr/server
 scripts/ssr.sh build check                         # build/ssr/check/www/ (check host, render law, test hook)
 scripts/ssr.sh serve release 8080                  # http://127.0.0.1:8080/items/3?name=Ada
@@ -241,16 +240,15 @@ curl -s 'http://127.0.0.1:8080/items/3?name=Ada'   # the server's page, as the b
 
 ```sh
 tools/zig/zig build host boink
-zig-out/bin/boink gen --target=html examples/ssr/lib                 # lib/Page.roc
 mkdir -p build/ssr/release/www
 scripts/roc-build-app.sh tools/roc/roc size examples/ssr/client/app.roc build/ssr/release/www/app.wasm release
 cp platforms/web/www/runtime.js build/ssr/release/www/
 cp examples/ssr/client/boot.js build/ssr/release/www/
-tools/roc/roc build --opt=speed --output=build/ssr/server examples/ssr/server/main.roc
+zig-out/bin/boink build --roc=tools/roc/roc --opt=speed --output=build/ssr/server examples/ssr/server/main.roc
 BOINK_WWW=build/ssr/release/www PORT=8080 build/ssr/server
 ```
 
-One server binary serves either flavor: `BOINK_WWW` names the `www/` it serves at `/static/*`. `boink build` compiles only the `.boink` files of an app's own directory, so a library's templates are compiled by `boink gen --target=html <lib dir>` before both builds; it keeps its output out of git with a marked block in `<lib dir>/.gitignore`.
+One server binary serves either flavor: `BOINK_WWW` names the `www/` it serves at `/static/*`. `site: "../lib/main.roc"` in the header of client and server names a local package with templates: `boink build` compiles them into the package's copy (`lib/.boink/main/`, with the app's target) and builds the app from a copy whose header names that copy. `.boink/` in `.gitignore` keeps every copy out of git.
 
 ### Per request
 
@@ -810,6 +808,6 @@ The release bundles (README, [Release](../README.md#release)) are `roc-boink-cor
 | What | How |
 |---|---|
 | A hand-written web app (no `.boink` files) | The app header names the bundle URLs (`header.roc`) in place of the relative paths; build it with `roc build --target=wasm32 ...` as the README shows; host it as in recipe 1 or recipe 2, with `roc-boink-runtime.js` from the release |
-| A template app | The same header; `boink gen .`, then the same `roc build`. The app gives `ops` in `main = App.{ init!, view, ops }` (README, Release) |
+| A template app | The same header; `boink build` with the same options as `roc build`. The app gives `ops` in `main = App.{ init!, view, ops }` (README, Release); `.boink/` in `.gitignore` |
 | The server of recipe 2 | `examples/spa/server/main.roc` imports only basic-webserver and `http`, so it builds as it is outside the repo |
-| SSR with hydration, recipe 3 | The client's platform is `roc-boink-web`, the server's is basic-webserver. Client, server and the package of the page name the same `roc-boink-core` and `roc-boink-html` URLs; `boink gen --target=html lib` writes the page module, then `roc build` builds the client and the server |
+| SSR with hydration, recipe 3 | The client's platform is `roc-boink-web`, the server's is basic-webserver. Client, server and the package of the page name the same `roc-boink-core` and `roc-boink-html` URLs; `boink build` builds the client and the server (and the page module of the package, in `lib/.boink/`) |

@@ -22,9 +22,9 @@ cp "$case/Rows.boink" "$work/b/"
 sed 's/ window={win}}/}             /' "$case/Rows.boink" > "$work/plain/Rows.boink"
 grep -q '(row.id) window=' "$work/plain/Rows.boink" && { echo "plain: window= left"; exit 1; }
 fail=0
-(cd "$work/a" && timeout 20 "$boink" gen Rows.boink) || { echo "boink gen failed"; exit 1; }
-(cd "$work/b" && timeout 20 "$boink" gen --target=dvui Rows.boink) || { echo "boink gen --target=dvui failed"; exit 1; }
-(cd "$work/plain" && timeout 20 "$boink" gen --target=dvui Rows.boink) || { echo "boink gen (plain) failed"; exit 1; }
+(cd "$work/a" && timeout 20 "$boink" emit --out=. Rows.boink) || { echo "boink emit failed"; exit 1; }
+(cd "$work/b" && timeout 20 "$boink" emit --out=. --target=dvui Rows.boink) || { echo "boink emit --target=dvui failed"; exit 1; }
+(cd "$work/plain" && timeout 20 "$boink" emit --out=. --target=dvui Rows.boink) || { echo "boink emit (plain) failed"; exit 1; }
 for f in Rows.roc Rows.roc.map; do
   diff -u "$case/$f" "$work/a/$f" | head -60 || true
   cmp -s "$case/$f" "$work/a/$f" || { echo "$f differs"; fail=1; }
@@ -37,7 +37,7 @@ cmp -s "$work/plain/Rows.roc.map" "$work/a/Rows.roc.map" || { echo "Rows.roc.map
 cp "$case/Rows.boink" "$case/app.roc" "$work/"
 out=$(cd "$work" && timeout 300 "$boink" check --roc="$roc" app.roc 2>&1)
 if printf '%s\n' "$out" | grep -q '^No errors found'; then echo "PASS boink check"; else echo "FAIL boink check"; printf '%s\n' "$out" | tail -30; fail=1; fi
-(cd "$work" && timeout 20 "$boink" gen Rows.boink) || { echo "boink gen (work) failed"; exit 1; }
+(cd "$work" && timeout 20 "$boink" emit --out=. Rows.boink) || { echo "boink emit (work) failed"; exit 1; }
 out=$(timeout 300 "$roc" test $ROC_LOWER "$work/app.roc" 2>&1)
 if printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then echo "PASS roc test app.roc"; else echo "FAIL roc test"; printf '%s\n' "$out" | tail -40; fail=1; fi
 exit $fail

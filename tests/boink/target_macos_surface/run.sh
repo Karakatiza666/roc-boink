@@ -15,7 +15,7 @@ rm -rf "$work"
 mkdir -p "$work"
 cp "$case/Surface.boink" "$case/app.roc" "$work/"
 fail=0
-(cd "$work" && timeout 20 "$boink" gen Surface.boink) || { echo "boink gen failed"; exit 1; }
+(cd "$work" && timeout 20 "$boink" emit --out=. Surface.boink) || { echo "boink emit failed"; exit 1; }
 for f in Surface.roc Surface.roc.map; do
   diff -u "$case/$f" "$work/$f" | head -60 || true
   cmp -s "$case/$f" "$work/$f" || { echo "$f differs"; fail=1; }

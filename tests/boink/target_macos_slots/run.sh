@@ -14,7 +14,7 @@ mkdir -p "$work"
 cp "$case"/*.boink "$case/app.roc" "$work/"
 fail=0
 for b in Card Mid Items Page; do
-  (cd "$work" && timeout 20 "$boink" gen $b.boink) || { echo "boink gen $b.boink failed"; exit 1; }
+  (cd "$work" && timeout 20 "$boink" emit --out=. $b.boink) || { echo "boink emit $b.boink failed"; exit 1; }
   for f in $b.roc $b.roc.map; do
     diff -u "$case/$f" "$work/$f" | head -60 || true
     cmp -s "$case/$f" "$work/$f" || { echo "$f differs"; fail=1; }

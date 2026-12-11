@@ -104,7 +104,7 @@ for case in tests/boink/*/; do
     ok=1
     for one in "$case"*.boink; do
       b=$(basename "$one" .boink)
-      if ! (cd "$work/$name" && timeout 20 "$boink" gen "$b.boink"); then echo "FAIL $name: boink failed on $b.boink"; ok=0; fail=1; continue; fi
+      if ! (cd "$work/$name" && timeout 20 "$boink" emit --out=. "$b.boink"); then echo "FAIL $name: boink failed on $b.boink"; ok=0; fail=1; continue; fi
       for f in "$b.roc" "$b.roc.map"; do
         if ! diff -u "$case/$f" "$work/$name/$f" >"$work/$name.diff"; then
           echo "FAIL $name: $f differs"; head -60 "$work/$name.diff"; ok=0; fail=1

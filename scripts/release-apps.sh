@@ -10,7 +10,7 @@
 #   ssr   a template page in a package, rendered by a basic-webserver server and hydrated by a
 #         client
 # All of them name the one web platform, roc-boink-web. spa and tpl are built twice: release
-# with plain roc (tpl: boink gen first) into www/APP/, and check with `boink build --check`
+# with boink build (plain roc for an app without templates) into www/APP/, and check with `boink build --check`
 # (the check platform of the same bundle) into www/APP-check/, where the page checks.
 # Each app's expects run first (`roc test`, with TestHost of roc-boink-core), and before them
 # the expects of the released packages.
@@ -89,29 +89,30 @@ header() {
   ! grep -q '"@' "$work/apps/$1" || die "a URL is missing in the header of $1"
 }
 
-# expects FILE: `roc test`.
+# expects FILE: `boink test`.
 expects() {
   local log
-  log=$(run roc test $ROC_LOWER "$1" 2>&1)
+  log=$(run boink test "$1" 2>&1)
   if printf '%s\n' "$log" | grep -qE '^All \([0-9]+\) tests passed' && clean "$log"; then
-    echo "ok   roc test $1: $(printf '%s\n' "$log" | grep -oE '^All \([0-9]+\) tests passed')"
+    echo "ok   boink test $1: $(printf '%s\n' "$log" | grep -oE '^All \([0-9]+\) tests passed')"
   else
     printf '%s\n' "$log" >&2
-    die "roc test $1 failed"
+    die "boink test $1 failed"
   fi
 }
 
-# build OUT ARG...: `roc build ARG... --output=OUT`.
+# build OUT ARG...: `boink build ARG... --output=OUT` (the release platform; a template app,
+# or one whose local package has templates, from its copy in .boink/).
 build() {
   local out=$1 log
   shift
   mkdir -p "$(dirname "$out")"
-  log=$(run roc build $ROC_LOWER "--output=$out" "$@" 2>&1)
+  log=$(run boink build "--output=$out" "$@" 2>&1)
   if [ ! -f "$out" ] || ! clean "$log"; then
     printf '%s\n' "$log" >&2
-    die "roc build $* failed"
+    die "boink build $* failed"
   fi
-  echo "ok   roc build $*: $(wc -c <"$out") B"
+  echo "ok   boink build $*: $(wc -c <"$out") B"
 }
 wasm="--opt=size --target=wasm32 --wasm-stack-size=1048576"
 
@@ -147,12 +148,9 @@ sed -e 's|^\tpf: platform "[^"]*"|\tpf: platform "@PLATFORM@"|' -e 's|^\tcore: "
 header counter/app.roc roc-boink-web
 ! grep -qE '^	[a-z_]+: (platform )?"\.' "$work/apps/counter/app.roc" || die "examples/counter.roc names a package by a path: $(grep -E '^	[a-z_]+: (platform )?"\.' "$work/apps/counter/app.roc" | tr -d '\t')"
 web counter
-web_gen() { run boink gen "$@" || die "boink gen $* failed"; }
 header tpl/app.roc roc-boink-web
-web_gen tpl
 web tpl
 if [ $ssr = 1 ]; then
-  web_gen --target=html ssr/lib
   header ssr/lib/main.roc
   header ssr/client/app.roc roc-boink-web
   header ssr/server/main.roc

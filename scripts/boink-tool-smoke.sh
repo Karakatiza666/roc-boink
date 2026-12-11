@@ -16,7 +16,7 @@
 # | 2    | `roc build --opt=speed` of the app bundle, the platform from the loopback URL  |
 # | 3    | `boink --version` prints `boink <.version of build.zig.zon>`                  |
 # | 4    | `boink check` of a copy of examples/todomvc_tpl exits 0; with ARCHIVED_BOINK, |
-# |      | its `check`, `gen` and `emit` too, and the generated files are byte-identical |
+# |      | its `check` and `emit` too, and the generated files are byte-identical |
 # | 5    | with TLN: `tln tool install <repo>/boink@VERSION --yes`, then the installed    |
 # |      | boink's `--version` is the same text                                           |
 #
@@ -66,7 +66,7 @@ echo "== 3. boink --version (want: $want)"
 got=$(timeout 60 "$tool" --version | tr -d '\r'); echo "$got"
 [ "$got" = "$want" ] || bad "boink --version printed '$got', not '$want'"
 
-echo "== 4. boink check, gen, emit: the tool and the archived boink"
+echo "== 4. boink check, emit: the tool and the archived boink (the copy in .boink/)"
 kinds=tool; [ "$archived" = - ] || kinds="tool archived"
 for k in $kinds; do
   b=$tool; [ $k = tool ] || b=$archived
@@ -76,7 +76,6 @@ for k in $kinds; do
   h=$(nat "$work/cmp/$k/home")
   (cd "$a" && HOME=$h USERPROFILE=$h XDG_CACHE_HOME=$h timeout 300 "$b" check --roc="$(nat "$roc")" app.roc 2>&1 | tail -3
     [ "${PIPESTATUS[0]}" = 0 ] || echo "FAIL: $k boink check")
-  (cd "$a" && HOME=$h timeout 120 "$b" gen . 2>&1 | tail -3; [ "${PIPESTATUS[0]}" = 0 ] || echo "FAIL: $k boink gen")
   (cd "$a" && HOME=$h timeout 120 "$b" emit TodoMvc.boink >"$work/cmp/$k.emit" 2>&1 || echo "FAIL: $k boink emit")
 done 2>&1 | tee "$work/cmp.log"
 grep -q '^FAIL' "$work/cmp.log" && fail=1

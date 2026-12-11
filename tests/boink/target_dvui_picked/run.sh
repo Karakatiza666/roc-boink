@@ -3,7 +3,7 @@
 # on a button, as `Dvui.file_button` makes it, with `Ctx.picked` in the handler.
 # Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the dvui schema: Picked.roc and Picked.roc.map (the
-#      handler is an `On("picked", ...)` hole; without `picked` in `.events` boink gen fails);
+#      handler is an `On("picked", ...)` hole; without `picked` in `.events` boink emit fails);
 #   2. `boink explain` (the scope check) passes;
 #   3. `roc check` of app.roc.
 . "$(dirname "$0")/../../../scripts/roc-env.sh"
@@ -14,7 +14,7 @@ rm -rf "$work"
 mkdir -p "$work"
 cp "$case/Picked.boink" "$case/app.roc" "$work/"
 fail=0
-(cd "$work" && timeout 20 "$boink" gen Picked.boink) || { echo "boink gen failed"; exit 1; }
+(cd "$work" && timeout 20 "$boink" emit --out=. Picked.boink) || { echo "boink emit failed"; exit 1; }
 for f in Picked.roc Picked.roc.map; do
   diff -u "$case/$f" "$work/$f" | head -60 || true
   cmp -s "$case/$f" "$work/$f" || { echo "$f differs"; fail=1; }

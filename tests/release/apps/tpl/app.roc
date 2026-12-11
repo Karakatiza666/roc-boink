@@ -11,7 +11,7 @@ import core.TestHost
 import core.View
 import Pantry
 
-# A pantry list from a template, Pantry.boink (`boink gen` writes Pantry.roc). `ops` is the op
+# A pantry list from a template, Pantry.boink (`boink build` compiles it into .boink/app/Pantry.roc). `ops` is the op
 # list of the template; roc-boink-web runs it.
 Model : Pantry.Model
 

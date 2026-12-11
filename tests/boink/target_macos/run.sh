@@ -19,8 +19,8 @@ cp "$case/Gallery.boink" "$case/app.roc" "$work/a/"
 cp "$case/Gallery.boink" "$work/b/"
 printf 'app [Model, main] { pf: platform "../../../platforms/macos/main.roc" }\n' > "$work/b/app.roc"
 fail=0
-(cd "$work/a" && timeout 20 "$boink" gen --target=macos Gallery.boink) || { echo "boink gen failed"; exit 1; }
-(cd "$work/b" && timeout 20 "$boink" gen Gallery.boink) || { echo "boink gen (platform line) failed"; exit 1; }
+(cd "$work/a" && timeout 20 "$boink" emit --out=. --target=macos Gallery.boink) || { echo "boink emit failed"; exit 1; }
+(cd "$work/b" && timeout 20 "$boink" emit --out=. Gallery.boink) || { echo "boink emit (platform line) failed"; exit 1; }
 for f in Gallery.roc Gallery.roc.map; do
   diff -u "$case/$f" "$work/a/$f" | head -60 || true
   cmp -s "$case/$f" "$work/a/$f" || { echo "$f differs"; fail=1; }

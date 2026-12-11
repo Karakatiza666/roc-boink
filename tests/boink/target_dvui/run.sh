@@ -15,7 +15,7 @@ mkdir -p "$work/app" "$work/bare"
 cp "$case/Form.boink" "$case/app.roc" "$work/app/"
 cp "$case/Form.boink" "$work/bare/"
 fail=0
-(cd "$work/app" && timeout 20 "$boink" gen Form.boink) || { echo "boink gen failed"; exit 1; }
+(cd "$work/app" && timeout 20 "$boink" emit --out=. Form.boink) || { echo "boink emit failed"; exit 1; }
 for f in Form.roc Form.roc.map; do
   diff -u "$case/$f" "$work/app/$f" | head -60 || true
   cmp -s "$case/$f" "$work/app/$f" || { echo "the app's platform: $f differs"; fail=1; }
@@ -24,7 +24,7 @@ html=$(cd "$work/bare" && timeout 20 "$boink" emit Form.boink) || { echo "boink 
 if ! grep -q 'View.el("text_input"' <<<"$html" || ! grep -q 'Hole(13, "selected", boink_t(1))' <<<"$html"; then
   echo "no app.roc: not the html schema"; fail=1
 fi
-(cd "$work/bare" && timeout 20 "$boink" gen --target=dvui Form.boink) || { echo "boink gen --target=dvui failed"; exit 1; }
+(cd "$work/bare" && timeout 20 "$boink" emit --out=. --target=dvui Form.boink) || { echo "boink emit --target=dvui failed"; exit 1; }
 for f in Form.roc Form.roc.map; do cmp -s "$case/$f" "$work/bare/$f" || { echo "--target=dvui: $f differs"; fail=1; }; done
 over=$(cd "$work/app" && timeout 20 "$boink" emit --target=html Form.boink) || { echo "boink emit --target=html failed"; exit 1; }
 [ "$over" = "$html" ] || { echo "--target=html: not the html output"; fail=1; }

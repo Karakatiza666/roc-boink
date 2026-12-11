@@ -16,7 +16,7 @@ The platform line selects the DVUI schema (`packages/dvui/boink.zon`). `--target
 |---|---|
 | `zig-out/bin/boink build --roc=tools/roc/roc --target=x64glibc --opt=speed --output=app.a examples/dvui_tpl/counter/app.roc` | compiles the templates into a staged copy (`.boink/`, ignored by git), runs `roc build` and maps roc's errors to the `.boink` lines |
 | `zig-out/bin/boink check --roc=tools/roc/roc examples/dvui_tpl/counter/app.roc` | the same with `roc check` |
-| `zig-out/bin/boink gen examples/dvui_tpl/counter` | writes `Counter.roc` next to the template (for a reader or for `zig build dvui-test -Dapp=...`) |
+| `zig-out/bin/boink emit examples/dvui_tpl/counter/Counter.boink` | prints the generated `Counter.roc` (the build's copy is `examples/dvui_tpl/counter/.boink/app/Counter.roc`) |
 | `zig build dvui-tpl` | builds the examples of examples/dvui_tpl (counter, todos, fade, window, search, rows, swap, cards) with boink and runs their scripts on the headless host (it skips the `dvui` lines) |
 | `zig build dvui-test-walk -Ddvui` | also builds window and fade with boink and runs their scripts on the DVUI walk host, with the `dvui` lines (docs/dvui/TESTING.md) |
 
