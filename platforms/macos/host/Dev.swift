@@ -5,6 +5,7 @@
 // (`boink_engine_dev_on` 0: a production build, or no BOINK_DEV_STATE) nothing here runs.
 
 import AppKit
+import BoinkEngine
 
 extension Host {
     /// After `start`: when dev mode is on, the window takes the frame the last build saved
