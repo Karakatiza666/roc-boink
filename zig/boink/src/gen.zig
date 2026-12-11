@@ -12,7 +12,9 @@ const Schema = schemam.Schema;
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.0.1";
+/// The version in the header of generated files and in the plugins' ConfigureRequest: the
+/// `.version` of build.zig.zon, as `boink --version` (zig/boink/build.zig addModules).
+pub const version = @import("build_info").version;
 
 const E = error{ Reported, OutOfMemory };
 
