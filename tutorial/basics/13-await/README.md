@@ -4,7 +4,10 @@ Slow work should not freeze the page. `{#await}` shows one thing while a task ru
 
 ```html
 <script lang="roc">
+import core.Ctx
 import core.Io
+
+Model : { n : U64 }
 
 square! : U64, Io({}) => Try(U64, [Canceled])
 square! = |n, io| {
@@ -13,11 +16,19 @@ square! = |n, io| {
 }
 </script>
 
-{#await |io| square!(n, io)}
-	<p>Thinking...</p>
-{:then answer}
-	<p>{n} squared is {answer}.</p>
-{/await}
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { n: 3 }
+</script>
+
+<main>
+	<button onclick={|_| n = n + 1}>n = {n}</button>
+	{#await |io| square!(n, io)}
+		<p>Thinking...</p>
+	{:then answer}
+		<p>{n} squared is {answer}.</p>
+	{/await}
+</main>
 ```
 
 A task is a function that gets an `io`, which has the effects a task may use, here `io.sleep!`. It ends with `Ok(value)` or `Err(error)`. The block shows its first part while the task runs, then the `{:then}` part with the value.

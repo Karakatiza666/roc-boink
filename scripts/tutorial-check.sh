@@ -4,7 +4,7 @@
 #   scripts/tutorial-check.sh [web|desktop|DIR...]
 #
 # No argument or `web`: each tutorial/basics/NN-*/ and tutorial/web/NN-*/ with an app.roc gets
-# `boink check`, `boink test` when its .boink files have an `expect`, then `boink build` into .tmp/tutorial/ (a web lesson ends as a wasm file).
+# `boink check`, `boink test` when its .boink files have an `expect`, then `boink build` into .tmp/tutorial/ (a web lesson ends as a wasm file). `web` also checks that the code blocks of every README are in the lesson's files and that the "Next:" links point at folders.
 # `desktop`: each tutorial/desktop/NN-*/ the same, on the Blitz platform (see desktop_build).
 # DIR...: just those lesson directories. A lesson fails when its check or build fails; the
 # script runs all of them, lists the failures and exits 1. It needs `zig build boink` and the
@@ -42,6 +42,34 @@ desktop_build() {
 	"$boink" build --roc="$ROC" --opt=size --output="$2" "$1/app.roc"
 }
 
+# readmes: every fenced html or roc block of a lesson README is a whole file of the lesson or
+# consecutive lines of one (indentation aside), and every "Next:" link names a lesson folder.
+readmes() {
+	python3 -I - <<'PY'
+import re, glob, os, sys
+bad = 0
+norm = lambda x: [l.strip() for l in x.strip('\n').split('\n') if l.strip()]
+for r in sorted(glob.glob('tutorial/*/*/README.md')):
+    d = os.path.dirname(r)
+    text = open(r).read()
+    files = [norm(open(f).read()) for f in glob.glob(d + '/*') if os.path.isfile(f) and not f.endswith('README.md')]
+    if d.startswith('tutorial/web/05') or d.startswith('tutorial/web/06'):
+        files = []
+    for lang, block in re.findall(r'```(\w*)\n(.*?)```', text, re.S):
+        if lang not in ('html', 'roc') or not files:
+            continue
+        b = norm(block)
+        if not any(f[i:i + len(b)] == b for f in files for i in range(len(f) - len(b) + 1)):
+            print(f'{r}: a {lang} block is not in the lesson files: {b[0]}', file=sys.stderr)
+            bad = 1
+    for _, link in re.findall(r'^Next: \[(.*?)\]\((.*?)\)', text, re.M):
+        if not os.path.isdir(os.path.join(d, link)):
+            print(f'{r}: Next link {link} is not a folder', file=sys.stderr)
+            bad = 1
+sys.exit(bad)
+PY
+}
+
 fails=()
 for d in "${dirs[@]}"; do
 	d=${d%/}
@@ -60,6 +88,10 @@ for d in "${dirs[@]}"; do
 		"$boink" build --roc="$ROC" --output="$out/$name.wasm" "$d/app.roc" || fails+=("$d (build)")
 	fi
 done
+if [ "$arg" = web ]; then
+	echo "[tutorial] README blocks and links"
+	readmes || fails+=("README blocks or links")
+fi
 if [ ${#fails[@]} -gt 0 ]; then
 	echo "[tutorial] FAILED: ${fails[*]}" >&2
 	exit 1

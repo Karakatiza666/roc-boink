@@ -39,3 +39,5 @@ The test also checks Boink's own rule: the page you get by updating must equal t
 
 - Change `1` to `2` in the expected text and run the test to see how a failure looks.
 - Click twice: add another `.fire_on(...)` before `page.html()`.
+
+Next: [The web, 1. Fetch](../../web/01-fetch)

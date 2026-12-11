@@ -8,19 +8,26 @@ import core.Ctx
 
 Route : [Home, About]
 
-Model : { route : Route }
+Model : { page : Route }
 </script>
 
-<nav>
-	<button onclick={|_| route = Home}>Home</button>
-	<button onclick={|_| route = About}>About</button>
-</nav>
-{#match route}
-	{:case Home}
-		<h1>Welcome</h1>
-	{:case About}
-		<h1>About this app</h1>
-{/match}
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { page: Home }
+</script>
+
+<main>
+	<nav>
+		<button onclick={|_| page = Home}>Home</button>
+		<button onclick={|_| page = About}>About</button>
+	</nav>
+	{#match page}
+		{:case Home}
+			<h1>Welcome</h1>
+		{:case About}
+			<h1>About this app</h1>
+	{/match}
+</main>
 ```
 
 `{#match}` shows the one case that fits the value, and a click on a button changes the value. A tag union is a good model of "which screen is showing": the compiler tells you when a screen is missing.

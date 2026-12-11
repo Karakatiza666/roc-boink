@@ -20,7 +20,15 @@ Props : { who : Str, excited : Bool }
 
 ```html
 <script lang="roc">
+import core.Ctx
 import Greeting
+
+Model : { names : List(Str) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { names: ["Ada", "Grace", "Linus"] }
 </script>
 
 <main>

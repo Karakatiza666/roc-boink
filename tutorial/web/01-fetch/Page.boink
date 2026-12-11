@@ -19,7 +19,7 @@ init! = |_args, _ctx| { text: "nothing yet", state: Idle }
 <main>
 	<button onclick={|_, ctx| {
 		state = Loading
-		ctx.get!("/after/500", loaded)
+		ctx.get!("/message.txt", loaded)
 	}}>Fetch</button>
 	<p>{text}</p>
 	{#if state == Loading}<p>Loading...</p>{/if}

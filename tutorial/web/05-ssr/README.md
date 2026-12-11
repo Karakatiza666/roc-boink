@@ -23,10 +23,10 @@ curl -s 'http://127.0.0.1:8080/items/3?name=Ada'
 
 The `curl` shows the server's HTML, with "Hello, Ada!" already in it. Open the same address in a browser and click the buttons: the page is alive.
 
-The server builds the model like this:
+The server builds the model from the request, `s`, like this:
 
 ```roc
-model = Page.init(Flags.decode(flags))
+model = Page.init(Flags.decode(s))
 Html.render(Page.view, model)
 ```
 

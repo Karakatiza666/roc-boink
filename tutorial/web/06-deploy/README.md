@@ -18,6 +18,7 @@ mkdir site
 cp app.wasm site/
 cp ../../../platforms/web/www/runtime.js site/
 cp ../../../examples/spa/www/index.html ../../../examples/spa/www/boot.js site/
+cp www/message.txt site/
 python3 -m http.server -d site 8080
 ```
 
@@ -28,11 +29,13 @@ Any file server will do. Two things to check:
 - `.js` files must be sent as `text/javascript` and `.wasm` as `application/wasm`.
 - If your app has addresses like `/cats`, the host must answer `index.html` for paths that are not files, so a link someone shares still loads the app.
 
-The lesson's `/after/500` address exists only in `boink dev`, so the button will not work on a plain file server. Point `get!` at a real address.
+The last `cp` puts the file that the lesson fetches, `www/message.txt`, beside the page. `boink dev` serves the files of an app's `www` folder for you; on a static host you copy them yourself, or point `get!` at a real address.
 
 The release recipe, with the leanest flavor, is in [docs/RECIPES.md](../../../docs/RECIPES.md#release-build-any-static-host).
 
 ## Try it
 
 - Build with `--opt=speed` and compare the sizes.
-- Serve the folder and open it in your browser.
+- Open `http://127.0.0.1:8080` in your browser and press the button.
+
+Next: [Desktop, 1. Your first window](../../desktop/01-first-window)

@@ -16,13 +16,13 @@ init! = |_args, _ctx| { name: "world" }
 
 <main>
 	<h1>Hello, {name}!</h1>
-	<p>2 + 3 = {2 + 3}</p>
+	<p>Shouting: {name.with_ascii_uppercased()}</p>
 </main>
 ```
 
 Everything your page knows lives in one value, the **model**. Here it is a record with one field, `name`. The first script says what the model looks like. The second one, `init!`, makes the first model when the page starts.
 
-In the markup, `{name}` shows the field `name`. Between the braces you can write any Roc expression, so `{2 + 3}` shows `5`.
+In the markup, `{name}` shows the field `name`. Between the braces you can write any Roc expression, so `{name.with_ascii_uppercased()}` shows `name` in capitals.
 
 A page has exactly one root element, so we wrap the content in `<main>`.
 

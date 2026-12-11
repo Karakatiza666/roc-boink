@@ -15,6 +15,12 @@ init! = |_args, ctx| {
 <main>
 	<boink:url on={|e| url = e} />
 	<p>You are at {url}</p>
-	<button onclick={|_, ctx| ctx.push_url!("/cats?sort=age")}>Cats</button>
-	<button onclick={|_, ctx| ctx.push_url!("/dogs")}>Dogs</button>
+	<button onclick={|_, ctx| {
+		url = "/cats?sort=age"
+		ctx.push_url!(url)
+	}}>Cats</button>
+	<button onclick={|_, ctx| {
+		url = "/dogs"
+		ctx.push_url!(url)
+	}}>Dogs</button>
 </main>

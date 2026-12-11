@@ -3,16 +3,35 @@
 A native app often asks "Are you sure?". HTML has a `<dialog>` element for that, and the context can open it as a modal.
 
 ```html
-<button onclick={|_, ctx| ctx.show_modal!("#confirm")}>Delete</button>
+<script lang="roc">
+import core.Ctx
 
-<dialog id="confirm">
-	<p>Really delete?</p>
-	<button onclick={|_, ctx| {
-		ctx.close_modal!("#confirm")
-		deleted = Bool.True
-	}}>Yes</button>
-	<form method="dialog"><button>No</button></form>
-</dialog>
+Model : { deleted : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { deleted: Bool.False }
+</script>
+
+<main>
+	{#if deleted}
+		<p>Gone.</p>
+	{:else}
+		<div>
+			<p>Your photos.</p>
+			<button onclick={|_, ctx| ctx.show_modal!("#confirm")}>Delete</button>
+		</div>
+	{/if}
+	<dialog id="confirm">
+		<p>Really delete?</p>
+		<button onclick={|_, ctx| {
+			ctx.close_modal!("#confirm")
+			deleted = Bool.True
+		}}>Yes</button>
+		<form method="dialog"><button>No</button></form>
+	</dialog>
+</main>
 ```
 
 `ctx.show_modal!` takes a selector and opens that dialog on top of the page. While it is open, the rest of the page ignores clicks and Tab, the focus is inside the dialog, and Escape closes it.

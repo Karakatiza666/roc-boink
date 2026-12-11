@@ -4,21 +4,33 @@ When a value has several shapes, model it with a Roc tag union and show it with 
 
 ```html
 <script lang="roc">
+import core.Ctx
+
 Load : [Idle, Loading, Loaded(Str), Failed(Str)]
 
 Model : { load : Load }
 </script>
 
-{#match load}
-	{:case Idle}
-		<p>Press Load.</p>
-	{:case Loading}
-		<p>Loading...</p>
-	{:case Loaded(text)}
-		<p>Got {text}.</p>
-	{:case Failed(why)}
-		<p>Failed: {why}</p>
-{/match}
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { load: Idle }
+</script>
+
+<main>
+	<button onclick={|_| load = Loading}>Load</button>
+	<button onclick={|_| load = Loaded("42 items")}>Succeed</button>
+	<button onclick={|_| load = Failed("no network")}>Fail</button>
+	{#match load}
+		{:case Idle}
+			<p>Press Load.</p>
+		{:case Loading}
+			<p>Loading...</p>
+		{:case Loaded(text)}
+			<p>Got {text}.</p>
+		{:case Failed(why)}
+			<p>Failed: {why}</p>
+	{/match}
+</main>
 ```
 
 `Load` says: the page is idle, loading, loaded with some text, or failed with a reason. Nothing else. There is no state where it is loading and also failed.

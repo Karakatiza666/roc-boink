@@ -3,15 +3,30 @@
 Two ways to listen to the keyboard.
 
 ```html
-<boink:window event="keydown" on={|e| last = e} />
-<input onkeydown={|e|
-	if e.key == "Enter" { x = x + 1 }
-} />
+<script lang="roc">
+import core.Ctx
+
+Model : { x : I64, last : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { x: 0, last: "" }
+</script>
+
+<main>
+	<boink:window event="keydown" on={|e| last = e} />
+	<p>Last key event: {last}</p>
+	<input placeholder="Type, press Enter" onkeydown={|e|
+		if e.key == "Enter" { x = x + 1 }
+	} />
+	<p>Enter pressed {x} times.</p>
+</main>
 ```
 
 An `onkeydown` on an element hears keys while that element has focus. Its parameter is a key event. `e.key` is the key's name, such as `"Enter"`, `"Escape"` or `"a"`. Boink knows the valid names, so a typo like `e.key == "Entr"` is an error when you check the file, not a silent bug.
 
-`<boink:window event="keydown" ... />` listens on the whole window, whatever has focus. Like `<boink:url>` it is a subscription: it draws nothing and lives as long as the page does.
+`<boink:window event="keydown" ... />` listens on the whole window, whatever has focus. Its handler gets only the key's name as a `Str`, not a record, so `last = e` stores text. Like `<boink:url>` it is a subscription: it draws nothing and lives as long as the page does.
 
 The key event also tells you which modifier keys are held (`e.mods`), and Boink maps them so a shortcut works on any keyboard layout and treats Command on a Mac as Control elsewhere.
 

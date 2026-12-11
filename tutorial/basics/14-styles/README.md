@@ -21,7 +21,7 @@ A `<style>` element works as it does in HTML. Put it inside your root element, b
 
 `class:hot={hot}` adds the class `hot` while the field `hot` is true. It sits beside the plain `class="badge"`.
 
-`style:font-size={"${size.to_str()}px"}` sets a single CSS property from the model. The value is always a Roc expression in braces, here a string with the unit.
+`style:font-size={"${size.to_str()}px"}` sets a single CSS property from the model. The value is always a Roc expression in braces, here a string with the unit, so build the whole string inside them rather than writing `"{size}px"` in quotes.
 
 Use `class:` when the look comes from a stylesheet, and `style:` when the value is a number or colour that the model computes.
 
