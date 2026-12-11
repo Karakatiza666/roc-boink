@@ -1,9 +1,9 @@
 # The Talon release assets (roc-talon/talon) that CI and the release checks run: VERSION ASSET SHA256.
 # scripts/talon-lib.sh (talon_verify) checks each download against this pin AND the release's
 # sha256sums.txt, and fails when the pin is missing or is not a 64-digit hash.
-# Fill the hashes from the published release: `gh release download v0.0.5 -R roc-talon/talon -p sha256sums.txt`.
-v0.0.5 tln-x64musl TODO-v0.0.5
-v0.0.5 tln-arm64musl TODO-v0.0.5
-v0.0.5 tln-x64mac TODO-v0.0.5
-v0.0.5 tln-arm64mac TODO-v0.0.5
-v0.0.5 tln-x64win.exe TODO-v0.0.5
+# The v0.0.5 hashes are from the release's own sha256sums.txt (`gh release download v0.0.5 -R roc-talon/talon -p sha256sums.txt`; tag v0.0.5, commit d1f47fcf).
+v0.0.5 tln-x64musl 04cedaa620836286622084aa69deff980e6bfb1f8906f26f0b67f6e7679cc94a
+v0.0.5 tln-arm64musl 76e3e5a31f8349a2bb168c20737ddb2a38e3cf607f35530d687e9903af0510d8
+v0.0.5 tln-x64mac 5dcdf5969e0cee314cc754bdaea55b6e597a9a753fd9cd75f48c89808d36a599
+v0.0.5 tln-arm64mac c81e1b25963b958d84da07b8a40b2787d5558d318288bd3eeaeecb33d0f3a2c6
+v0.0.5 tln-x64win.exe 2dad4318d6d5cf5697b48ca6c1e3aa9cd534252249953f0d93e03fb505d87c99
