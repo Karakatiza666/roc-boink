@@ -84,9 +84,6 @@ const Ctx = struct {
     /// `--out=<dir>` (emit): write `<dir>/Foo.roc` and `<dir>/Foo.roc.map` for each
     /// `Foo.boink` instead of printing one module (test fixtures, tools).
     emit_out: ?[]const u8 = null,
-    /// The header paths of the app copy that name a package copy (GM1, `templatePackages`):
-    /// `"../../lib/main.roc"` -> `"../../lib/.boink/main/main.roc"`.
-    pkg_paths: []const [2][]const u8 = &.{},
     /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
     claimed_boink: []const u8 = "",
     claimed_map: []const u8 = "",
@@ -459,16 +456,29 @@ const Stage = struct {
     cwd: []const u8,
     /// Generated modules: `Foo.roc` -> the `.boink` path as the user names it.
     boink: std.StringHashMapUnmanaged([]const u8) = .empty,
-    /// The copies of the app's local packages with templates (GM1), each in `<package
-    /// dir>/.boink/<package>/`: roc's report names their files too.
+    /// The copies of the local packages with templates that this copy's header names (GM1),
+    /// each in `<this copy>/pkg/<key>/`: roc's report names their files too.
     pkgs: []const Stage = &.{},
 };
 
 /// A package of the app header by a relative path whose directory holds `.boink` files
 /// (GM1): boink copies it like the app, and the app copy names the package's copy.
-const LocalPkg = struct { path: []const u8, dir: []const u8 };
+const LocalPkg = struct { key: []const u8, path: []const u8, dir: []const u8 };
 
-/// The local packages with templates of the app header (not the platform; no URL).
+/// How deep local packages with templates may nest (a package that names a package ...).
+const max_pkg_depth = 8;
+
+/// Where `stageAt` writes a package's copy (GM1): inside the copy of the module that names it.
+const PkgAt = struct {
+    /// `<that copy>/pkg/<key>`.
+    dir: []const u8,
+    /// The path from `dir` to the package's directory, with a trailing `/`.
+    prefix: []const u8,
+    /// The directories (absolute) from the app down to this package.
+    chain: []const []const u8,
+};
+
+/// The local packages with templates of an app or package header (not the platform; no URL).
 fn templatePackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) ![]const LocalPkg {
     var out: std.ArrayList(LocalPkg) = .empty;
     const h = headerRecord(app_src) orelse return out.items;
@@ -480,6 +490,12 @@ fn templatePackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) ![]cons
         const path = app_src[q0 + 1 .. q1];
         const before = std.mem.trimEnd(u8, app_src[h[0]..q0], " \t");
         if (std.mem.endsWith(u8, before, "platform")) continue;
+        if (!std.mem.endsWith(u8, before, ":")) continue;
+        const kb = std.mem.trimEnd(u8, before[0 .. before.len - 1], " \t");
+        var k0 = kb.len;
+        while (k0 > 0 and isIdent(kb[k0 - 1])) k0 -= 1;
+        const key = kb[k0..];
+        if (key.len == 0) continue;
         if (std.mem.indexOf(u8, path, "://") != null or std.fs.path.isAbsolute(path) or !std.mem.endsWith(u8, path, ".roc")) continue;
         const dir = try std.fs.path.join(ctx.a, &.{ app_dir, std.fs.path.dirname(path) orelse "." });
         var d = Io.Dir.cwd().openDir(ctx.io, dir, .{ .iterate = true }) catch continue;
@@ -487,35 +503,12 @@ fn templatePackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) ![]cons
         var it = d.iterate();
         while (try it.next(ctx.io)) |e| {
             if (e.kind == .file and std.mem.endsWith(u8, e.name, ".boink")) {
-                try out.append(ctx.a, .{ .path = path, .dir = dir });
+                try out.append(ctx.a, .{ .key = key, .path = path, .dir = dir });
                 break;
             }
         }
     }
     return out.items;
-}
-
-/// Each local package with templates into its copy; `ctx.pkg_paths` gets the app copy's
-/// header paths. The package's templates take the app's target; plugins are the app's own.
-fn stagePackages(ctx: *Ctx, pkgs: []const LocalPkg) !?[]const Stage {
-    var stages: std.ArrayList(Stage) = .empty;
-    var paths: std.ArrayList([2][]const u8) = .empty;
-    const plugins = ctx.plugins;
-    ctx.plugins = &.{};
-    defer ctx.plugins = plugins;
-    for (pkgs) |pk| {
-        const boinks = try boinkFiles(ctx, pk.dir) orelse return null;
-        const file = std.fs.path.basename(pk.path);
-        const name = std.fs.path.stem(file);
-        try stages.append(ctx.a, try stage(ctx, pk.dir, name, boinks.items, &.{}, null) orelse return null);
-        const pdir = std.fs.path.dirname(pk.path) orelse ".";
-        try paths.append(ctx.a, .{
-            try std.fmt.allocPrint(ctx.a, "\"../../{s}\"", .{pk.path}),
-            try std.fmt.allocPrint(ctx.a, "\"../../{s}/.boink/{s}/{s}\"", .{ pdir, name, file }),
-        });
-    }
-    ctx.pkg_paths = paths.items;
-    return stages.items;
 }
 
 /// `--dev-keep` (only `boink dev` passes it): dev mode level 3 in the copy
@@ -773,8 +766,8 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             },
         }
     }
-    const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| try templatePackages(ctx, app_dir, app_src) else |_| &.{};
-    if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep and pkgs.len == 0) {
+    const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| (try templatePackages(ctx, app_dir, app_src)).len > 0 else |_| false;
+    if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep and !pkgs) {
         // No templates: plain roc, with the terminal.
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
@@ -789,9 +782,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // A DVUI dev build has the op list (`schema.dvui_dev`): its level 2 swaps it.
     if (dev_keep and ctx.target == &schemam.dvui) ctx.target = &schemam.dvui_dev;
     var kp: ?KeepPlan = if (dev_keep) try keepPlan(ctx, app, app_dir) else null;
-    const pkg_stages = try stagePackages(ctx, pkgs) orelse return 1;
     var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, claimed, if (kp) |*p| p else null) orelse return 1;
-    st.pkgs = pkg_stages;
     flushErr(ctx);
     pass.items[app_at.?] = try std.fs.path.join(ctx.a, &.{ st.dir, std.fs.path.basename(app) });
 
@@ -1238,17 +1229,26 @@ fn stageLock(io: Io, path: []const u8) !void {
 }
 
 fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, claimed: []const Claimed, kp: ?*KeepPlan) !?Stage {
+    return stageAt(ctx, app_dir, name, boinks, claimed, kp, null);
+}
+
+/// The copy of `app_dir`: the app's own (`at` null: `<app dir>/.boink/<name>/`), or a local
+/// package's, inside the copy whose header names it (`at`, GM1).
+fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, claimed: []const Claimed, kp: ?*KeepPlan, at: ?PkgAt) !?Stage {
     const io = ctx.io;
     const cwd = Io.Dir.cwd();
-    const top = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink" });
-    const dir = try std.fs.path.join(ctx.a, &.{ top, name });
+    const dir = if (at) |p| p.dir else try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name });
     try cwd.createDirPath(io, dir);
-    // The directory ignores itself, so no .gitignore of the user changes.
-    try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ top, ".gitignore" }), "*\n");
-    // One boink at a time per app: a second waits here. The lock goes with the process; a
-    // second stage of the app in this process (boink dev, the tests) holds it already.
-    const lock_path = try std.fmt.allocPrint(ctx.a, "{s}/{s}.lock", .{ top, name });
-    try stageLock(io, lock_path);
+    if (at == null) {
+        const top = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink" });
+        // The directory ignores itself, so no .gitignore of the user changes.
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ top, ".gitignore" }), "*\n");
+        // One boink at a time per app: a second waits here. The lock goes with the process; a
+        // second stage of the app in this process (boink dev, the tests) holds it already.
+        const lock_path = try std.fmt.allocPrint(ctx.a, "{s}/{s}.lock", .{ top, name });
+        try stageLock(io, lock_path);
+    }
+    const prefix = if (at) |p| p.prefix else "../../";
 
     const cwd_abs = try std.process.currentPathAlloc(io, ctx.a);
     var st: Stage = .{
@@ -1258,6 +1258,7 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
         .cwd = cwd_abs,
     };
     var keep: std.StringHashMapUnmanaged(void) = .empty;
+    var pkg_stages: std.ArrayList(Stage) = .empty;
     var failed = false;
     // The type text of the copy (keep.zig `typesHash`), one sum over its modules.
     var types: u64 = 0;
@@ -1341,8 +1342,40 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
         if (st.boink.contains(e.name)) continue;
         const name_copy = try ctx.a.dupe(u8, e.name);
         const src = try src_dir.readFileAlloc(io, e.name, ctx.a, .limited(64 << 20));
-        var text = try deepen(ctx.a, src);
-        for (ctx.pkg_paths) |pp| text = try std.mem.replaceOwned(u8, ctx.a, text, pp[0], pp[1]);
+        var text = try deepenBy(ctx.a, src, prefix);
+        // The local packages with templates of a header (GM1): each into `pkg/<key>/` of
+        // this copy, compiled with this build's target, and the header names that copy.
+        for (try templatePackages(ctx, app_dir, src)) |pk| {
+            const pk_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, pk.dir });
+            const chain: []const []const u8 = if (at) |p| p.chain else &.{st.app_abs};
+            for (chain) |c| if (std.mem.eql(u8, c, pk_abs)) {
+                try ctx.err.print(ctx.a, "boink: the local packages of {s} form a cycle at {s}\n", .{ e.name, pk.path });
+                return null;
+            };
+            if (chain.len > max_pkg_depth) {
+                try ctx.err.print(ctx.a, "boink: local packages with templates nest deeper than {d} at {s}\n", .{ max_pkg_depth, pk.path });
+                return null;
+            }
+            const sub = try std.fs.path.join(ctx.a, &.{ dir, "pkg", pk.key });
+            const sub_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, sub });
+            try cwd.createDirPath(io, sub);
+            const rel = try std.fs.path.relativeAlloc(ctx.a, st.cwd, null, sub_abs, pk_abs);
+            const child_prefix = if (rel.len == 0) "" else try std.fmt.allocPrint(ctx.a, "{s}/", .{rel});
+            const pk_boinks = try boinkFiles(ctx, pk.dir) orelse return null;
+            // The plugins of `Build.roc` are the app's: not a package's.
+            const plugins = ctx.plugins;
+            ctx.plugins = &.{};
+            defer ctx.plugins = plugins;
+            const child = try stageAt(ctx, pk.dir, pk.key, pk_boinks.items, &.{}, null, .{
+                .dir = sub,
+                .prefix = child_prefix,
+                .chain = try std.mem.concat(ctx.a, []const u8, &.{ chain, &.{pk_abs} }),
+            }) orelse return null;
+            try pkg_stages.append(ctx.a, child);
+            const from = try std.fmt.allocPrint(ctx.a, "\"{s}{s}\"", .{ prefix, pk.path });
+            const to = try std.fmt.allocPrint(ctx.a, "\"pkg/{s}/{s}\"", .{ pk.key, std.fs.path.basename(pk.path) });
+            text = try std.mem.replaceOwned(u8, ctx.a, text, from, to);
+        }
         types +%= hashTypes(text);
         try copies.append(ctx.a, .{ .name = name_copy, .text = text });
     }
@@ -1382,6 +1415,7 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
         if (e.kind == .file and !keep.contains(e.name) and !std.mem.startsWith(u8, e.name, "dev-")) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
     }
     for (old.items) |n| out_dir.deleteFile(io, n) catch {};
+    st.pkgs = pkg_stages.items;
     return st;
 }
 
@@ -1423,6 +1457,11 @@ fn headerRecord(src: []const u8) ?[2]usize {
 /// The app's source for its copy two directories deeper: each relative path in
 /// the app or package header and in an `import "file"` line gets `../../`.
 pub fn deepen(a: std.mem.Allocator, src: []const u8) ![]u8 {
+    return deepenBy(a, src, "../../");
+}
+
+/// `deepen` with another `prefix` before each relative path (a package's copy, GM1).
+pub fn deepenBy(a: std.mem.Allocator, src: []const u8, prefix: []const u8) ![]u8 {
     var o: std.ArrayList(u8) = .empty;
     const h = headerRecord(src) orelse [2]usize{ 0, 0 };
     const h0 = h[0];
@@ -1445,7 +1484,7 @@ pub fn deepen(a: std.mem.Allocator, src: []const u8) ![]u8 {
                 while (r < src.len and (src[r] == ' ' or src[r] == '\t')) r += 1;
                 if (r < src.len and src[r] == '"') {
                     try o.appendSlice(a, src[p..r]);
-                    p = try copyPath(a, &o, src, r);
+                    p = try copyPath(a, &o, src, r, prefix);
                     line_start = false;
                     continue;
                 }
@@ -1453,7 +1492,7 @@ pub fn deepen(a: std.mem.Allocator, src: []const u8) ![]u8 {
         }
         line_start = c == '\n';
         if (c == '"' and p > h0 and p < h1) {
-            p = try copyPath(a, &o, src, p);
+            p = try copyPath(a, &o, src, p, prefix);
             continue;
         }
         if (c == '"') {
@@ -1473,11 +1512,11 @@ fn isIdent(c: u8) bool {
 }
 
 /// Copy the string literal at `p`, with `../../` before a relative path.
-fn copyPath(a: std.mem.Allocator, o: *std.ArrayList(u8), src: []const u8, p: usize) !usize {
+fn copyPath(a: std.mem.Allocator, o: *std.ArrayList(u8), src: []const u8, p: usize, prefix: []const u8) !usize {
     const e = std.mem.indexOfScalarPos(u8, src, p + 1, '"') orelse return src.len;
     const s = src[p + 1 .. e];
     try o.append(a, '"');
-    if (s.len > 0 and s[0] != '/' and std.mem.indexOf(u8, s, "://") == null) try o.appendSlice(a, "../../");
+    if (s.len > 0 and s[0] != '/' and std.mem.indexOf(u8, s, "://") == null) try o.appendSlice(a, prefix);
     try o.appendSlice(a, s);
     try o.append(a, '"');
     return e + 1;
@@ -1777,16 +1816,17 @@ fn recount(a: std.mem.Allocator, line: []const u8, less_e: u32, less_w: u32) !?[
 
 /// The copy that holds `abs`: the app's, or a package's (GM1).
 fn stageOf(st: *const Stage, abs: []const u8) ?*const Stage {
-    if (std.mem.startsWith(u8, abs, st.abs) and abs.len > st.abs.len and abs[st.abs.len] == '/') return st;
+    // A package's copy is inside the copy that names it: the deepest copy first.
     for (st.pkgs) |*p| if (stageOf(p, abs)) |o| return o;
+    if (std.mem.startsWith(u8, abs, st.abs) and abs.len > st.abs.len and abs[st.abs.len] == '/') return st;
     return null;
 }
 
 /// `unstage` for the app's copy and each package copy.
 fn unstageAll(ctx: *Ctx, st: *const Stage, line: []const u8) ![]const u8 {
-    var l = try unstage(ctx, st, line);
+    var l = line;
     for (st.pkgs) |*p| l = try unstageAll(ctx, p, l);
-    return l;
+    return unstage(ctx, st, l);
 }
 
 /// A line that names a file of the copy names the user's file.

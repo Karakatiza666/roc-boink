@@ -753,23 +753,38 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
     const cwd = Io.Dir.cwd();
     var code: std.ArrayList([]const u8) = .empty;
     // The files of each local package with templates in the app header (GM1): boink copies
-    // it into `<package dir>/.boink/`, so a change there is a new build.
+    // it into the app's copy, so a change there is a new build.
     const app_file = try std.fmt.allocPrint(a, "{s}.roc", .{std.fs.path.basename(stage_dir)});
-    const app_src = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, app_file }), a, .limited(16 << 20)) catch "";
-    for (try runnerm.headerLocations(a, app_src)) |loc| {
-        if (runnerm.isUrl(loc) or !std.mem.endsWith(u8, loc, ".roc")) continue;
-        const dir = std.fs.path.dirname(try std.fs.path.join(a, &.{ app_dir, loc })) orelse ".";
-        var d = cwd.openDir(io, dir, .{ .iterate = true }) catch continue;
-        defer d.close(io);
-        var files: std.ArrayList([]const u8) = .empty;
-        var templates = false;
-        var it = d.iterate();
-        while (try it.next(io)) |e| {
-            if (e.kind != .file or e.name[0] == '.') continue;
-            if (std.mem.endsWith(u8, e.name, ".boink")) templates = true;
-            try files.append(a, try std.fs.path.join(a, &.{ dir, e.name }));
+    // A package's own packages too (a worklist, each header file once).
+    var todo: std.ArrayList([2][]const u8) = .empty; // directory, header file
+    try todo.append(a, .{ app_dir, app_file });
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    while (todo.pop()) |t| {
+        const file = try std.fs.path.join(a, &.{ t[0], t[1] });
+        if ((try seen.getOrPut(a, file)).found_existing) continue;
+        const src = cwd.readFileAlloc(io, file, a, .limited(16 << 20)) catch continue;
+        // `package [...] { ... }` as `app [...] { ... }` for headerLocations.
+        const at_app = std.mem.indexOf(u8, src, "app") orelse src.len;
+        const at_pkg = std.mem.indexOf(u8, src, "package") orelse src.len;
+        const hsrc = if (at_pkg < at_app) try std.mem.concat(a, u8, &.{ "app", src[at_pkg + "package".len ..] }) else src;
+        for (try runnerm.headerLocations(a, hsrc)) |loc| {
+            if (runnerm.isUrl(loc) or !std.mem.endsWith(u8, loc, ".roc")) continue;
+            const dir = std.fs.path.dirname(try std.fs.path.join(a, &.{ t[0], loc })) orelse ".";
+            var d = cwd.openDir(io, dir, .{ .iterate = true }) catch continue;
+            defer d.close(io);
+            var files: std.ArrayList([]const u8) = .empty;
+            var templates = false;
+            var it = d.iterate();
+            while (try it.next(io)) |e| {
+                if (e.kind != .file or e.name[0] == '.') continue;
+                if (std.mem.endsWith(u8, e.name, ".boink")) templates = true;
+                try files.append(a, try std.fs.path.join(a, &.{ dir, e.name }));
+            }
+            if (templates) {
+                try code.appendSlice(a, files.items);
+                try todo.append(a, .{ dir, std.fs.path.basename(loc) });
+            }
         }
-        if (templates) try code.appendSlice(a, files.items);
     }
     w.code = code.items;
     const build_src = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch return w;

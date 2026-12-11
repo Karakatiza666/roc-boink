@@ -248,7 +248,7 @@ zig-out/bin/boink build --roc=tools/roc/roc --opt=speed --output=build/ssr/serve
 BOINK_WWW=build/ssr/release/www PORT=8080 build/ssr/server
 ```
 
-One server binary serves either flavor: `BOINK_WWW` names the `www/` it serves at `/static/*`. `site: "../lib/main.roc"` in the header of client and server names a local package with templates: `boink build` compiles them into the package's copy (`lib/.boink/main/`, with the app's target) and builds the app from a copy whose header names that copy. `.boink/` in `.gitignore` keeps every copy out of git.
+One server binary serves either flavor: `BOINK_WWW` names the `www/` it serves at `/static/*`. `site: "../lib/main.roc"` in the header of client and server names a local package with templates: `boink build` copies the package into the app's own copy (`client/.boink/app/pkg/site/`, its templates compiled with the app's target) and the copy's header names it; nothing is written in `lib/`. `.boink/` in `.gitignore` keeps every copy out of git.
 
 ### Per request
 
@@ -810,4 +810,4 @@ The release bundles (README, [Release](../README.md#release)) are `roc-boink-cor
 | A hand-written web app (no `.boink` files) | The app header names the bundle URLs (`header.roc`) in place of the relative paths; build it with `roc build --target=wasm32 ...` as the README shows; host it as in recipe 1 or recipe 2, with `roc-boink-runtime.js` from the release |
 | A template app | The same header; `boink build` with the same options as `roc build`. The app gives `ops` in `main = App.{ init!, view, ops }` (README, Release); `.boink/` in `.gitignore` |
 | The server of recipe 2 | `examples/spa/server/main.roc` imports only basic-webserver and `http`, so it builds as it is outside the repo |
-| SSR with hydration, recipe 3 | The client's platform is `roc-boink-web`, the server's is basic-webserver. Client, server and the package of the page name the same `roc-boink-core` and `roc-boink-html` URLs; `boink build` builds the client and the server (and the page module of the package, in `lib/.boink/`) |
+| SSR with hydration, recipe 3 | The client's platform is `roc-boink-web`, the server's is basic-webserver. Client, server and the package of the page name the same `roc-boink-core` and `roc-boink-html` URLs; `boink build` builds the client and the server (each with the page module in its own copy, `.boink/<app>/pkg/site/`) |

@@ -39,7 +39,7 @@ ours_clean() {
   [ "$all" -eq "$upstream" ] && ! printf '%s\n' "$1" | grep -q '^── ✗ '
 }
 
-# boink compiles lib/'s templates into its copy (lib/.boink/main/) and builds each app from
+# boink compiles lib/'s templates into each app's copy (.boink/<app>/pkg/site/) and builds the app from
 # a copy whose header names it, so lib, client and server go through boink.
 need_boink() {
   [ -x "$boink" ] || die "no $boink: run tools/zig/zig build boink"
