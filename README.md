@@ -43,7 +43,7 @@ A click rewrites the number in the `<b>`, and the `<p>` is mounted when `count` 
 On Linux (x64, arm64), macOS on Apple silicon and Windows (x64), install `boink` with Talon 0.0.5 or later:
 
 ```sh
-tln tool install Karakatiza666/roc-boink/boink@0.0.2
+tln tool install Karakatiza666/roc-boink/boink@0.0.3
 ```
 
 Always write `/boink` after the repository name. The bare repository name installs the tool as `roc-boink`. Talon takes the boink app bundle of the release, builds it with `roc build --opt` on the platform `roc-boink-tool`, and installs the executable as `boink`.

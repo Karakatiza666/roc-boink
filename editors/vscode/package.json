@@ -2,7 +2,7 @@
   "name": "boink",
   "displayName": "Boink",
   "description": "Boink .boink templates: highlighting (HTML, Roc holes and scripts, blocks, directives), and the boink language server (diagnostics, completion, hover, go to definition), with a managed boink CLI.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publisher": "karakatiza666",
   "license": "UPL-1.0",
   "repository": {

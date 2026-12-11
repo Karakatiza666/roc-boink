@@ -19,7 +19,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 
 `boink lsp` is the language server of `.boink` files: diagnostics as you type, a `roc check` on save mapped to the `.boink` lines, completion, hover and go to definition ([docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 12.2). Each release has editor plugins of its own version:
 
-- **VS Code**: `boink-vscode-VERSION.vsix` from the release (`code --install-extension boink-vscode-0.0.2.vsix`). Highlighting of HTML, Roc holes and scripts, blocks, directives and CSS; the language server; outline and folding. It runs `boink.path` when set, else the boink of its own release, downloaded once from the release and checked against its SHA-256 (`boink.version`: `"latest"` or a tag picks another), else `boink` on `PATH`. Source and settings: [editors/vscode](../editors/vscode/README.md).
+- **VS Code**: `boink-vscode-VERSION.vsix` from the release (`code --install-extension boink-vscode-0.0.3.vsix`). Highlighting of HTML, Roc holes and scripts, blocks, directives and CSS; the language server; outline and folding. It runs `boink.path` when set, else the boink of its own release, downloaded once from the release and checked against its SHA-256 (`boink.version`: `"latest"` or a tag picks another), else `boink` on `PATH`. Source and settings: [editors/vscode](../editors/vscode/README.md).
 - **Zed**: `editors/zed` (`zed: install dev extension`), with the tree-sitter grammar `editors/tree-sitter-boink`. It runs `lsp.boink.binary` when set, else `boink` on `PATH`, else the boink of its own release, downloaded once.
 
 ## Shared state

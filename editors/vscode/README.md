@@ -17,7 +17,7 @@ Language support for [Boink](https://github.com/Karakatiza666/roc-boink) `.boink
 From the VSIX of a Boink [release](https://github.com/Karakatiza666/roc-boink/releases) (the extension has the version of the Boink release it ships with):
 
 ```sh
-code --install-extension boink-vscode-0.0.2.vsix
+code --install-extension boink-vscode-0.0.3.vsix
 ```
 
 or in VS Code: Extensions view → `...` → **Install from VSIX...**.

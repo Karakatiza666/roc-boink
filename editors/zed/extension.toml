@@ -1,6 +1,6 @@
 id = "boink"
 name = "Boink templates (.boink)"
-version = "0.0.2"
+version = "0.0.3"
 schema_version = 1
 description = "boink .boink templates: HTML with Roc holes, blocks and directives; highlighting with Roc injected, and `boink lsp`"
 repository = "https://github.com/Karakatiza666/roc-shpadoinkle"
