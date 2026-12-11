@@ -603,7 +603,7 @@ pub fn componentDecl(a: Allocator, src: []const u8) Allocator.Error!?Decl {
 /// of a use (a forward): its content is a function of the arguments and the env depth (C4).
 /// `via`: the component whose one-root slot makes this a one-root slot (a forward), "" when a
 /// render of its own does.
-pub const Slot = struct { name: []const u8, params: u32, root: bool, fallback: bool, at: u32, dynamic: bool = false, via: []const u8 = "" };
+pub const Slot = struct { name: []const u8, params: u32, root: bool, fallback: bool, at: u32, dynamic: bool = false, via: []const u8 = "", args: []const u8 = "" };
 
 /// The default slot: the content between the tags of a use.
 pub const default_slot = "children";
@@ -690,6 +690,13 @@ pub fn callOf(src: []const u8, e: parse.Expr) ?struct { name: []const u8, args: 
     return .{ .name = src[t[0].start..t[0].end], .args = args };
 }
 
+/// The text between the parentheses of `name(args)` (`callOf`), "" for no arguments.
+fn callArgsText(src: []const u8, e: parse.Expr) []const u8 {
+    const t = e.toks;
+    if (t.len < 4) return "";
+    return std.mem.trim(u8, src[t[2].start..t[t.len - 1].start], " \t\r\n");
+}
+
 /// The source range of argument `k` of `name(args)` (`callOf`).
 pub fn callArg(e: parse.Expr, k: u32) ?parse.Span {
     const t = e.toks;
@@ -769,7 +776,7 @@ fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []co
                     sl.fallback = sl.fallback or x.fallback != null;
                     sl.dynamic = sl.dynamic or deep;
                     break;
-                } else try out.append(a, .{ .name = c.name, .params = c.args, .root = root, .fallback = x.fallback != null, .at = x.open, .dynamic = deep or c.args > 0 });
+                } else try out.append(a, .{ .name = c.name, .params = c.args, .root = root, .fallback = x.fallback != null, .at = x.open, .dynamic = deep or c.args > 0, .args = callArgsText(src, x.e) });
             }
             if (x.fallback) |f| try slotsIn(a, src, f, snips, true, deep, out, cx);
         },
@@ -870,7 +877,7 @@ pub fn checkSlots(a: Allocator, src: []const u8, el: *const parse.Element, name:
         const how = if (std.mem.eql(u8, sl.name, default_slot) and sl.params == 0)
             try std.fmt.allocPrint(a, "give content between the tags, or write `{{#render children()}}{{:else}}...{{/render}}` in {s}.boink to make the slot optional", .{name})
         else
-            try std.fmt.allocPrint(a, "give it with `{{#snippet {s}(...)}}` in this use, or write `{{#render {s}()}}{{:else}}...{{/render}}` in {s}.boink to make the slot optional", .{ sl.name, sl.name, name });
+            try std.fmt.allocPrint(a, "give it with `{{#snippet {s}(...)}}` in this use, or write `{{#render {s}({s})}}{{:else}}...{{/render}}` in {s}.boink to make the slot optional", .{ sl.name, sl.name, sl.args, name });
         try out.append(a, .{ .start = el.tag.start, .end = el.tag.end, .message = try std.fmt.allocPrint(a, "`{s}` renders the slot `{s}` with no fallback, so a use must give it content: {s}.", .{ name, sl.name, how }) });
     }
     return out.items;
