@@ -128,7 +128,7 @@ const record = () => {
   const cpuModel = os.cpus()[0].model.trim();
   const ram = `${Math.round(os.totalmem() / 2 ** 30)} GiB`;
   const governor = read('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor') || 'unknown';
-  const boink = /^pub const version = "(.*)";/m.exec(read(path.join(root, 'zig/boink/src/gen.zig')))?.[1] ?? 'unknown';
+  const boink = sh('scripts/zon-version.sh', []);
   const osName = /^PRETTY_NAME="?([^"\n]*)"?$/m.exec(read('/etc/os-release'))?.[1] ?? os.type();
   // The files of the Boink entry (perf/jfb/boink-keyed/dist, built by scripts/jfb.sh build): raw
   // bytes, and Brotli quality 11 as perf/sizes.tsv measures runtime.js.
@@ -182,9 +182,9 @@ for (const line of text.split('\n')) {
 const part = (key, re) => re.exec(header[key] ?? '') ?? fail(`${name}: no header line "# ${key}:" of the form ${re}`);
 const runTitles = part('frameworks', /^\S.*$/)[0].split(', ');
 // The label of boink in the full table is its version. A run of another boink version than the
-// one of zig/boink/src/gen.zig (the run file's "# tools:" line) is labeled by its commit.
+// one of build.zig.zon (the run file's "# tools:" line) is labeled by its commit.
 const runBoink = /, boink (\S+)$/.exec(header.tools ?? '')?.[1];
-const nowBoink = /^pub const version = "(.*)";/m.exec(read(path.join(root, 'zig/boink/src/gen.zig')))?.[1];
+const nowBoink = execFileSync('scripts/zon-version.sh', { cwd: root, encoding: 'utf8' }).trim();
 const runCommit = /^\w+$/.exec(header.commit ?? '')?.[0].slice(0, 7);
 const titles = runTitles.map((t) => (t.startsWith('boink ') && runBoink !== undefined && runBoink !== nowBoink && runCommit ? `boink (commit ${runCommit})` : t));
 const frameworks = titles.map((t) => t.split(' ')[0]);

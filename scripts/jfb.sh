@@ -177,9 +177,9 @@ build() {
 install_entry() {
 	local v w dst=$JFB/frameworks/keyed/$NAME
 	[ -f "$JFB/webdriver-ts/dist/benchmarkRunner.js" ] || die "no harness in $JFB: run scripts/jfb.sh fetch"
-	v=$(sed -n 's/^pub const version = "\(.*\)";/\1/p' zig/boink/src/gen.zig)
+	v=$(scripts/zon-version.sh)
 	w=$(node -p 'require(process.argv[1])["js-framework-benchmark"].frameworkVersion' "$ENTRY/package.json")
-	[ "$v" = "$w" ] || die "perf/jfb/boink-keyed/package.json has frameworkVersion $w, boink is $v (zig/boink/src/gen.zig): set it there and in package-lock.json"
+	[ "$v" = "$w" ] || die "perf/jfb/boink-keyed/package.json has frameworkVersion $w, boink is $v (build.zig.zon): set it there and in package-lock.json"
 	rm -rf "$dst"
 	mkdir -p "$dst"
 	cp -r "$ENTRY/package.json" "$ENTRY/package-lock.json" "$ENTRY/index.html" "$ENTRY/dist" "$dst/" || die "the entry is not complete (scripts/jfb.sh build makes dist/)"

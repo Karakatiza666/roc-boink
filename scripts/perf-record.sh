@@ -221,7 +221,7 @@ if [ $UPDATE -eq 1 ]; then
 		echo "# browser: - (no browser: sizes only)"
 		echo "# driver: -"
 		echo "# flavor: web/size: release (a template app gives \`ops\` in its \`main\`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with $ROC_LOWER --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib"
-		echo "# tools: roc $(tr -d '\n' < .roc-version), zig $("$ZIG" version), node $(node --version), boink $(sed -n 's/^pub const version = "\(.*\)";/\1/p' zig/boink/src/gen.zig)"
+		echo "# tools: roc $(tr -d '\n' < .roc-version), zig $("$ZIG" version), node $(node --version), boink $(scripts/zon-version.sh)"
 		if [ -n "$HOSTS_LINE" ]; then echo "$HOSTS_LINE"; elif [ -f "$RECORD" ]; then grep '^# hosts:' "$RECORD"; fi
 		while IFS=$'\t' read -r key bytes; do
 			line=$(recorded "$key")

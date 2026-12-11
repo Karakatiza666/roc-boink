@@ -76,6 +76,7 @@ Set the version in every file that holds it, and date the CHANGELOG.
 - `build.zig.zon`: `.version`.
 - `editors/vscode/package.json`: `"version"`. Then run `npm install --package-lock-only` in `editors/vscode`, which rewrites `editors/vscode/package-lock.json` (the top-level `"version"` and `packages[""].version`).
 - `editors/zed/Cargo.toml` and `editors/zed/extension.toml`: `version`. Then run `cargo update -p zed-boink --offline` in `editors/zed`, which rewrites `editors/zed/Cargo.lock` (without it, `--locked` builds fail).
+- `perf/jfb/boink-keyed/package.json` and `perf/jfb/boink-keyed/package-lock.json`: `"version"` (top level, and `packages[""]` in the lock) and `frameworkVersion`; `scripts/jfb.sh` refuses an entry whose `frameworkVersion` differs from `build.zig.zon`.
 - `editors/vscode/CHANGELOG.md`: a new `## VERSION` heading.
 - `CHANGELOG.md`: change the heading `## VERSION (DATE)` to the day of the tag, `## VERSION (YYYY-MM-DD)`.
 
