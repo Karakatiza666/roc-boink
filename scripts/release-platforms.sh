@@ -60,7 +60,8 @@
 #       install` through tests/release/talon_fake_api.py and `boink --version`). Then boink new
 #       (new_check: the release's boink makes a web, blitz and dvui app from urls.txt on a local
 #       server, and builds each). Then boink dev (tests/release/blitz_dev_url_test.sh: the
-#       release's boink runs `boink dev` on a new Blitz app headless). Then DVUI (dvui_check,
+#       release's boink runs `boink dev` on a new Blitz app headless, and
+#       tests/release/dvui_dev_url_test.sh on a new DVUI app). Then DVUI (dvui_check,
 #       scripts/release-dvui.sh: window and headless builds on the URL, run headless; the
 #       .boink app with the boink of `build`). Prints the sizes.
 #   scripts/release-platforms.sh blitz-dev RELEASE_DIR
@@ -70,6 +71,12 @@
 #       tests/release/blitz_dev_url_test.sh on it (boink new, then boink dev headless: build 1,
 #       a markup swap with no build, a build that keeps the model). After the builds of
 #       scripts/package-blitz.sh (host, crt) and `scripts/release-tools.sh build-one x86_64-linux`.
+#   scripts/release-platforms.sh dvui-dev RELEASE_DIR
+#       D3: `boink dev` on a DVUI app with only roc and the release's boink. A copy of RELEASE_DIR
+#       gets the DVUI bundles (release_dvui) and the x86_64-linux boink archive; then
+#       tests/release/dvui_dev_url_test.sh on it (boink new, then boink dev on a script: build 1,
+#       a markup swap with no build, a build that keeps the model). After `scripts/release-dvui.sh
+#       build` and `scripts/release-tools.sh build-one x86_64-linux`.
 #   scripts/release-platforms.sh fetch RELEASE_DIR
 #       into the Roc cache of the caller's HOME (XDG_CACHE_HOME): every bundle of RELEASE_DIR,
 #       from a local server, by its kind. Then an app that names the release URLs builds with
@@ -512,6 +519,13 @@ check() { # [RELEASE_DIR]
 		echo "[release-platforms] FAIL: blitz-dev: tests/release/blitz_dev_url_test.sh"
 		fails=$((fails + 1))
 	fi
+	# boink dev (D3): the release's boink runs dev mode on a new DVUI app from the URL bundle.
+	if BOINK= bash tests/release/dvui_dev_url_test.sh "$rel" "$w/dvui-dev"; then
+		echo "[release-platforms] dvui-dev: boink dev on a new DVUI app from the release (build, markup swap, build with the model kept)"
+	else
+		echo "[release-platforms] FAIL: dvui-dev: tests/release/dvui_dev_url_test.sh"
+		fails=$((fails + 1))
+	fi
 	# DVUI: its .boink app is built with the boink of `build` (unless BOINK names another).
 	BOINK=${BOINK:-$BLITZ_REL/boink/bin/boink} dvui_check "$rel" || fails=$((fails + 1))
 	[ $fails -eq 0 ] || die "$fails platform check(s) failed"
@@ -624,6 +638,35 @@ blitz_dev() {
 	bash tests/release/blitz_dev_url_test.sh "$rel" "$w/test"
 }
 
+# dvui_dev RELEASE_DIR: `boink dev` on a DVUI app from release-shaped bundles (D3). A copy of
+# RELEASE_DIR (scripts/release.sh's: core, html, manifest.json, urls.txt) gets roc-boink-dvui and
+# roc-boink-dvui-platform (release_dvui, scripts/release-dvui.sh; the hosts of `scripts/release-dvui.sh
+# build`) and boink-VERSION-x86_64-linux.tar.gz; then tests/release/dvui_dev_url_test.sh on the copy:
+# `boink new --platform=dvui`, then `boink dev` on a script, with no checkout reachable.
+dvui_dev() {
+	local src w rel version
+	src=$(cd "$1" && pwd)
+	w=$WORK/dvui-dev
+	rel=$w/rel
+	rm -rf "$w"
+	mkdir -p "$w"
+	cp -r "$src" "$rel"
+	version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$rel/manifest.json") || die "no version in $rel/manifest.json"
+	stage=$w/stage home=$w/home
+	mkdir -p "$stage"
+	new_home "$home"
+	serve_pid=
+	trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2> /dev/null || true' EXIT
+	serve_dir "$rel" "$stage"
+	release_dvui "$version" "$rel"
+	kill "$serve_pid" 2> /dev/null || true
+	wait "$serve_pid" 2> /dev/null || true
+	serve_pid=
+	tools_stage x86_64-linux "$w/tools"
+	tools_tar "$w/tools" "$rel/boink-$version-x86_64-linux.tar.gz"
+	bash tests/release/dvui_dev_url_test.sh "$rel" "$w/test"
+}
+
 cmd=${1:-}
 case $cmd in
 steps)
@@ -642,6 +685,7 @@ build)
 	;;
 check) shift; check "$@" ;;
 blitz-dev) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "blitz-dev RELEASE_DIR (a release of scripts/release.sh)"; blitz_dev "$2" ;;
+dvui-dev) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "dvui-dev RELEASE_DIR (a release of scripts/release.sh)"; dvui_dev "$2" ;;
 fetch)
 	[ $# -eq 2 ] && [ -f "$2/urls.txt" ] || die "fetch RELEASE_DIR (a directory with urls.txt)"
 	rel=$(cd "$2" && pwd)

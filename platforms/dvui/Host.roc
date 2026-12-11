@@ -34,6 +34,10 @@ Host :: [].{
 	## debounce timer with that key).
 	cancel_key! : U32, Str => {}
 
+	## Dev mode on (`boink dev`, host `dev.zig`): only an app whose `main` has `dev` calls it,
+	## so only such an app reaches the host's dev code (the poll, the swap, the model kept).
+	dev! : {} => {}
+
 	## An edit report of the running handler (`Ctx.edit!`, `say!` kind 10,
 	## docs/BOINK_WRITES.md 3.4, W5): its name (`append`, `remove`, ...) and its
 	## numbers split by a space. The host passes it to the engine during the
@@ -57,6 +61,7 @@ Host :: [].{
 	## children and connections that still run, and wait until they have ended.
 	scope_open! : {} => U64
 	scope_close! : U64 => {}
+
 	## The end of an await task (`View.await`, docs/BOINK_TASK_WRITES.md 4.3): the table of
 	## its settled part (op 0 its render closure, then the part), for the await whose
 	## pending part is block `block`, the task's owner. The host swaps it in for the

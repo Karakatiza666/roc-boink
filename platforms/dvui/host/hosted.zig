@@ -29,6 +29,9 @@
 const std = @import("std");
 const roc = @import("roc.zig");
 const tasks = @import("tasks.zig");
+comptime {
+    _ = @import("dev.zig");
+}
 const E = @import("engine/engine.zig").Engine(@import("tree.zig").Tree);
 const abi = roc.abi;
 const guard = roc.guard;

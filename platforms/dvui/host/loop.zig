@@ -103,6 +103,7 @@ const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
 const completion = @import("completion.zig");
 const hosted = @import("hosted.zig");
+const devmod = @import("dev.zig");
 /// Text selectors, the exactly-one rule, `expect model|requests|counters` (`--boink-test`).
 const checks = @import("checks.zig");
 /// Child OS windows, the color scheme, the scale (batch 2B).
@@ -409,6 +410,8 @@ fn pump() void {
 }
 
 fn law() bool {
+    // After a dev swap the static render is the build's (dev.zig).
+    if (devmod.swapped) return true;
     var dump: std.ArrayList(u8) = .empty;
     defer dump.deinit(gpa);
     st.tree.dump(&dump);
@@ -670,6 +673,16 @@ pub fn run(args_in: []const []const u8) u8 {
     var dvui_at: ?u64 = 0;
     var dvui_us: u32 = 0;
     while (st.open and tasks.exitCode() == null) {
+        // Dev mode (`boink dev`, dev.zig): new markup is a frame now; SIGTERM saves the state
+        // and ends the app through the shutdown below.
+        if (devmod.on()) switch (devmod.poll(&E.devSwap)) {
+            1 => dvui_at = 0,
+            2 => {
+                devmod.save(E.Core.MODEL);
+                break;
+            },
+            else => {},
+        };
         const p0 = roc.sched.now();
         pump();
         if (st.trace_loop) std.debug.print("[loop] pump {d} us\n", .{(roc.sched.now() - p0) / 1000});
@@ -688,6 +701,8 @@ pub fn run(args_in: []const []const u8) u8 {
         }
         var wait_us: u32 = if (dvui_at) |t| usUntil(t, roc.sched.now()) else std.math.maxInt(u32);
         if (tasks.waitBound()) |ns| wait_us = @min(wait_us, @as(u32, @intCast(@min((ns + 999) / 1000, std.math.maxInt(u32) - 1))));
+        // Dev mode polls its files every 50 ms.
+        if (devmod.on()) wait_us = @min(wait_us, 50_000);
         if (st.input) |in| wait_us = @min(wait_us, in.afterFrame(!st.wants_frame and !st.tree.dirty and tasks.waitBound() != @as(?u64, 0)));
         if (st.trace_loop) std.debug.print("[loop] frame {d}: wait {d} us (dvui {d}, tasks {?d} ns)\n", .{ st.frames, wait_us, dvui_us, tasks.waitBound() });
         const got = st.back.waitEventTimeout(wait_us) catch false;

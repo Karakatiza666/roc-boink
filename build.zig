@@ -1338,6 +1338,16 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         // a plain write and a shape write that reorder.
         .{ .name = "index", .module = "Index" },
     };
+    // D3: the headless host as an object (zig-out/dvui-dev/host.o), which scripts/dev-dvui.sh
+    // links each dev build with (BOINK_DEV_LINK), as the steps here link the apps.
+    const dev_obj = b.addObject(.{ .name = "dvui-host-dev", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    addTls(b, dev_obj.root_module);
+    b.step("dvui-dev-host", "The headless DVUI host as an object, zig-out/dvui-dev/host.o (scripts/dev-dvui.sh links boink dev's builds with it)").dependOn(&b.addInstallFileWithDir(dev_obj.getEmittedBin(), .{ .custom = "dvui-dev" }, "host.o").step);
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
         const dir = b.fmt("examples/dvui_tpl/{s}", .{app.name});

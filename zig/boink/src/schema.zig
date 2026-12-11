@@ -811,6 +811,15 @@ pub const core: Schema = resolve(core_file);
 pub const html: Schema = resolve(html_file);
 /// The DVUI schema with core (`packages/dvui/boink.zon`): a closed vocabulary.
 pub const dvui: Schema = resolve(dvui_file);
+/// The DVUI schema of a dev build (`boink dev`, docs/TEMPLATES_DESIGN.md 12.1): the op list
+/// as on the web and Blitz (`lowering = .ops`, the `boink_spec_K` lists that level 2 swaps),
+/// so the dev build draws from `ops`. A production build keeps `dvui` (the view lowered at
+/// run time). Named `dvui-dev` (`named`), which is not in `targets`.
+pub const dvui_dev: Schema = blk: {
+    var s = dvui;
+    s.lowering = .ops;
+    break :blk s;
+};
 /// The macOS schema with core (`packages/macos/boink.zon`): a closed vocabulary, the op list.
 pub const macos: Schema = resolve(macos_file);
 
@@ -1026,6 +1035,7 @@ pub const targets = [_]*const Schema{ &html, &dvui, &macos, &blitz };
 
 /// The target named `name` (`--target=dvui`).
 pub fn named(name: []const u8) ?*const Schema {
+    if (eql(name, "dvui-dev")) return &dvui_dev;
     for (targets) |t| if (eql(t.name, name)) return t;
     return null;
 }

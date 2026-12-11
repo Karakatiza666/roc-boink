@@ -40,6 +40,7 @@ const file = @This();
 const roc = @import("../roc.zig");
 const abi = roc.abi;
 const shared = @import("boink_engine");
+const devmod = @import("../dev.zig");
 pub const compile = shared.compile;
 
 const RocStr = abi.RocStr;
@@ -133,6 +134,8 @@ pub fn Engine(comptime Sink: type) type {
             pub const empty_str = &EMPTY_STR;
             pub const hint_shape = "a .keeps_items() hint";
             pub const hint_gate = "each_any or focus_any";
+            /// Dev mode level 2 (`devSwap`, host `dev.zig`): reached only through `roc_dev`.
+            pub const dev = true;
 
             pub inline fn box(m: abi.RocBox) abi.RocBox {
                 return m;
@@ -163,6 +166,14 @@ pub fn Engine(comptime Sink: type) type {
 
             pub fn lowered(t: abi.Template) void {
                 LOWERED.append(std.heap.c_allocator, t) catch file.oom();
+            }
+            /// Only the root op list of a dev swap goes before the end (`devSwap`); every other
+            /// lowered template stays in LOWERED until `deinit`, as without dev mode.
+            pub fn dropLowered(t: abi.Template) void {
+                const v = DEV_VIEW orelse return;
+                if (v.ops.elements_ptr != t.ops.elements_ptr) return;
+                DEV_VIEW = null;
+                t.decref(&roc.host);
             }
 
             pub fn sendTemplate(ti: u32, t: *const Core.Tmpl) void {
@@ -257,6 +268,28 @@ pub fn Engine(comptime Sink: type) type {
 
         /// Every lowered template (the root and each switch branch), dropped at the end.
         var LOWERED: std.ArrayList(RocTemplate) = .empty;
+        /// The root op list of the last dev swap (`devSwap`), whose functions the new ops borrow.
+        var DEV_VIEW: ?RocTemplate = null;
+        /// `Core.devDeinit` once a swap ran, for `deinit`: a call through it is no reference to
+        /// the dev code, which only `roc_dev` reaches.
+        var DEV_DEINIT: ?*const fn () void = null;
+
+        /// Dev mode level 2 (host `dev.zig`): new markup from `boink dev` (the bytes of
+        /// zig/boink/src/markup.zig `encode`): a new root op list of this build from `roc_view`,
+        /// the specs compiled with its functions, the root mounted again with the model. True
+        /// when it swapped; false: no change.
+        pub fn devSwap(s: []const u8) bool {
+            Core.DBG_EVENT = "dev swap";
+            DEV_DEINIT = &Core.devDeinit;
+            const view = abi.roc_view();
+            if (!Core.devSwap(s, view)) {
+                view.decref(&roc.host);
+                return false;
+            }
+            DEV_VIEW = view;
+            flushReport();
+            return true;
+        }
 
         // -------------------------------------------------------------------
         // Entry points
@@ -269,7 +302,8 @@ pub fn Engine(comptime Sink: type) type {
             sink.on_left = &leftBlock;
             compile.misplaced = &misplaced;
             Core.DBG_EVENT = "init";
-            Core.MODEL = abi.roc_init(roc.str(flags));
+            // A dev build: the model kept over a rebuild in place of `init!`'s (host `dev.zig`).
+            Core.MODEL = devmod.kept(abi.roc_init(roc.str(flags)));
             const root = Core.addTemplates(abi.roc_view());
             Core.EPOCH = 1;
             Core.STAT_CALLS = 0;
@@ -543,6 +577,9 @@ pub fn Engine(comptime Sink: type) type {
             Core.ENV_OK = false;
             // The engine may have freed some templates (E8): it frees the rest.
             Core.freeAllTemplates();
+            // After a swap: its op list, its strings and its view.
+            if (DEV_DEINIT) |f| f();
+            DEV_DEINIT = null;
             for (LOWERED.items) |t| t.decref(&roc.host);
             LOWERED.deinit(gpa);
             Core.BLOCKS.deinit(gpa);

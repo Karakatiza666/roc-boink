@@ -108,16 +108,17 @@ pub fn literalHas(src: []const u8, name: []const u8) bool {
     return false;
 }
 
-/// The copy of an app for a dev build: with `dev`, `dev: {}` in its `App.{ ... }` literal (the
-/// Blitz dev build), and with `gen` also `keep` there and the generated lines at the end
+/// The copy of an app for a dev build: with `dev`, those fields (`dev: {}`; DVUI also `ops`) in its
+/// `App.{ ... }` literal (the desktop dev build), and with `gen` also `keep` there and the generated lines at the end
 /// (`first` gets the line number of the first added line). The fields go before the literal's
 /// `}` on its own line, so every line of the app keeps its number and roc's locations hold
 /// for the user's file.
-pub fn addDev(a: std.mem.Allocator, src: []const u8, dev: bool, gen: bool, first: *u32) ![]u8 {
+pub fn addDev(a: std.mem.Allocator, src: []const u8, dev: []const u8, gen: bool, first: *u32) ![]u8 {
     const l = appLiteral(src) orelse return error.NoAppLiteral;
     var at = l.close;
     while (at > l.open + 1 and std.ascii.isWhitespace(src[at - 1])) at -= 1;
-    const fields = if (dev and gen) "dev: {}, keep" else if (dev) "dev: {}" else if (gen) "keep" else return a.dupe(u8, src);
+    var buf: [512]u8 = undefined;
+    const fields = if (dev.len > 0 and gen) try std.fmt.bufPrint(&buf, "{s}, keep", .{dev}) else if (dev.len > 0) dev else if (gen) "keep" else return a.dupe(u8, src);
     var o: std.ArrayList(u8) = .empty;
     try o.appendSlice(a, src[0..at]);
     if (at == l.open + 1) {
@@ -232,11 +233,11 @@ test "addDev writes dev (and keep) into the App literal, the lines stay" {
     var first: u32 = 0;
     const src = "app [Model, main] {\n\tpf: platform \"x\",\n}\n\nimport core.Ctx\n\nModel : {}\n\nmain = App.{ init!, view }\n\ninit! = |_, _| {}\n";
     try std.testing.expect(literalHas(src, "view") and !literalHas(src, "keep") and !literalHas(src, "dev"));
-    const got = try addDev(a, src, true, false, &first);
+    const got = try addDev(a, src, "dev: {}", false, &first);
     defer a.free(got);
     try std.testing.expect(std.mem.indexOf(u8, got, "main = App.{ init!, view, dev: {} }\n\ninit!") != null);
     try std.testing.expect(literalHas(got, "dev"));
-    const got2 = try addDev(a, src, true, true, &first);
+    const got2 = try addDev(a, src, "dev: {}", true, &first);
     defer a.free(got2);
     try std.testing.expect(std.mem.indexOf(u8, got2, "main = App.{ init!, view, dev: {}, keep }\n") != null);
     try std.testing.expect(std.mem.endsWith(u8, got2, "init! = |_, _| {}\n\n" ++ mark ++ sig_ctx ++ body));
@@ -245,23 +246,23 @@ test "addDev writes dev (and keep) into the App literal, the lines stay" {
     // Over lines with a trailing comma, a field with a value and nested braces.
     const src3 = "main = App.{\n\tinit!,\n\tview: v({ a: 1 }),\n\tkeep: k,\n}\n";
     try std.testing.expect(literalHas(src3, "keep") and literalHas(src3, "view") and !literalHas(src3, "a"));
-    const got3 = try addDev(a, src3, true, false, &first);
+    const got3 = try addDev(a, src3, "dev: {}", false, &first);
     defer a.free(got3);
     try std.testing.expectEqualStrings("main = App.{\n\tinit!,\n\tview: v({ a: 1 }),\n\tkeep: k, dev: {},\n}\n", got3);
     // Not a literal: no edit.
     try std.testing.expect(appLiteral("main = make_app(1)\n") == null);
     try std.testing.expect(appLiteral("  main = App.{ init!, view }\n") == null);
-    try std.testing.expectError(error.NoAppLiteral, addDev(a, "x = 1\n", true, false, &first));
+    try std.testing.expectError(error.NoAppLiteral, addDev(a, "x = 1\n", "dev: {}", false, &first));
     // The web (no `dev`): `keep` only; the plain copy is the app.
-    const web = try addDev(a, src, false, true, &first);
+    const web = try addDev(a, src, "", true, &first);
     defer a.free(web);
     try std.testing.expect(std.mem.indexOf(u8, web, "main = App.{ init!, view, keep }\n") != null);
     try std.testing.expectEqualStrings("keep : Ctx.Keep(Model)", lineAt(web, first + 1));
-    const same = try addDev(a, src, false, false, &first);
+    const same = try addDev(a, src, "", false, &first);
     defer a.free(same);
     try std.testing.expectEqualStrings(src, same);
     // No Ctx import: the written-out type.
-    const plain = try addDev(a, "Model : {}\nmain = App.{ init!, view }\n", false, true, &first);
+    const plain = try addDev(a, "Model : {}\nmain = App.{ init!, view }\n", "", true, &first);
     defer a.free(plain);
     try std.testing.expectEqualStrings(sig_plain[0 .. sig_plain.len - 1], lineAt(plain, first + 1));
 }

@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# `boink dev` on a DVUI app (docs/TEMPLATES_DESIGN.md 12.1, "Dev mode on DVUI and macOS"),
+# headless: a copy of examples/dvui_tpl/counter in .tmp/dev-dvui/app/ (three levels deep, as
+# the example, so the header's paths hold) runs as its dev build (`dev: {}` and `ops` in the
+# copy's `App.{ ... }`), linked with the headless host (zig build dvui-dev-host) by the script
+# in BOINK_DEV_LINK, on a script (`--script`, the `dev MS` step). No window.
+#
+# | Step | Edit                                 | Want                                                       |
+# |------|--------------------------------------|------------------------------------------------------------|
+# | 1    | none: build 1, 3 clicks on +         | the copy gets `dev`, `ops` and `keep`: `on main`; level 2  |
+# | 2    | the + button's label (markup)        | no build; `dev-specs` starts `specs 1 1`; the host swaps;  |
+# |      |                                      | the tree has "add" and the count 3                         |
+# | 3    | the + handler (code)                 | build 2; build 1 ends (exit 0) and saves the model;        |
+# |      |                                      | `[host] dev: model kept`; 33 after 3 clicks of the new +10 |
+# | 4    | the label again (markup)             | `specs 2 2` against build 2's own spec; the host swaps     |
+# | 5    | a touch of app.roc                   | boink ends (--max-builds=2), which ends the app (exit 0)   |
+# The host never prints `markup N is for build M`.
+#
+# Usage: scripts/dev-dvui.sh <roc> [host.o]   (host.o: zig-out/dvui-dev/host.o). Run after
+# `zig build boink dvui-dev-host` (BOINK: another boink). Exit 0 when every check holds.
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+roc=${1:-}
+[ -n "$roc" ] || { echo "usage: scripts/dev-dvui.sh <roc> [host.o]" >&2; exit 2; }
+roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
+host=${2:-$root/zig-out/dvui-dev/host.o}
+[ -f "$host" ] || { echo "dev-dvui: no $host (zig build dvui-dev-host)" >&2; exit 2; }
+host=$(cd "$(dirname "$host")" && pwd)/$(basename "$host")
+cd "$root"
+export TMPDIR=$root/.tmp/tmp
+mkdir -p "$TMPDIR"
+boink=${BOINK:-$root/zig-out/bin/boink}
+[ -x "$boink" ] || { echo "no $boink: run zig build boink first" >&2; exit 1; }
+zig=${ZIG:-$root/tools/zig/zig}
+
+w=$root/.tmp/dev-dvui
+app=$w/app/app.roc tpl=$w/app/Counter.boink steps=$w/steps.txt log=$w/dev.log
+sdir=$w/app/.boink/app
+rm -rf "$w"
+mkdir -p "$w/app"
+cp examples/dvui_tpl/counter/app.roc "$app"
+cp examples/dvui_tpl/counter/Counter.boink "$tpl"
+# zig cc takes an archive by its extension: the build's output gets one.
+printf '#!/bin/sh\ncp "$1" "$1.a" && "%s" cc -o "$2" "%s" "$1.a"; c=$?; rm -f "$1.a"; exit $c\n' "$zig" "$host" >"$w/link.sh"
+chmod +x "$w/link.sh"
+export BOINK_DEV_LINK=$w/link.sh
+printf '%s\n' 'click button#inc' 'click button#inc' 'click button#inc' 'dev 400000' >"$steps"
+fails=0
+bad() { echo "FAIL dev-dvui: $1"; fails=$((fails + 1)); }
+ok() { echo "PASS dev-dvui: $1"; }
+wait_for() {
+	local t=0
+	while [ $t -lt $(($1 * 10)) ]; do
+		grep -qE "$2" "$log" 2>/dev/null && return 0
+		kill -0 "$pid" 2>/dev/null || break
+		sleep 0.1
+		t=$((t + 1))
+	done
+	grep -qE "$2" "$log" 2>/dev/null
+}
+step() { if wait_for "$1" "$2"; then ok "$3"; else bad "$3 (no line matching '$2' within $1 s)"; fi; }
+
+t0=$(date +%s)
+timeout 500 "$boink" dev --roc="$roc" --max-builds=2 --max-seconds=400 "$app" -- --script "$steps" >"$log" 2>&1 &
+pid=$!
+step 300 'boink dev: started build 1' "1: build 1 starts"
+step 30 '\[host\] dev: on \(state .*, build 1\)' "1: the app is the dev build with BOINK_DEV_BUILD=1"
+grep -qx "on main" "$w/app/.boink/app.keep" && grep -qx 'main = App.{ init!, view, dev: {}, ops: Counter.ops, keep }' "$sdir/app.roc" && ok "1: keep state on main (dev, ops and keep added to the copy)" || bad "1: keep state $(cat "$w/app/.boink/app.keep" 2>&1)"
+grep -q 'boink dev: dvui, level 2' "$log" && ok "1: level 2" || bad "1: not level 2: $(grep -m1 'boink dev: dvui' "$log")"
+step 30 '^dev start' "1: 3 clicks, then the dev loop"
+
+# Step 2: markup only.
+perl -pi -e 's#>\+</button>#>add</button>#' "$tpl"
+step 30 'boink dev: markup 1 with no build' "2: a markup edit runs no build"
+head -1 "$sdir/dev-specs" 2>/dev/null | grep -qx 'specs 1 1' && ok "2: dev-specs starts with 'specs 1 1'" || bad "2: dev-specs head: $(head -c 40 "$sdir/dev-specs" 2>&1 | head -1)"
+step 30 '\[host\] dev: markup 1 swapped' "2: the host swaps the markup"
+step 10 '^dev swap' "2: the swap's tree"
+sleep 0.5
+sed -n '/^dev swap/,$p' "$log" | grep -q '>add</button>' && ok "2: the new label shows" || bad "2: no \"add\" in the tree after the swap"
+sed -n '/^dev swap/,$p' "$log" | grep -q '>3</label>' && ok "2: the count 3 stays" || bad "2: no count 3 after the swap"
+
+# Step 3: a handler edit (code: a build).
+perl -pi -e 's#count = count \+ 1#count = count + 10#' "$tpl"
+grep -q 'count = count + 10' "$tpl" || bad "3: the handler edit was not made (Counter.boink changed)"
+step 300 'boink dev: build 2 ok' "3: a handler edit builds"
+step 30 'boink dev: build 1 ended \(exit 0\)' "3: build 1 ends on SIGTERM with exit 0"
+grep -q '\[host\] dev: state saved (with the model)' "$log" && ok "3: build 1 saved the model" || bad "3: no 'state saved (with the model)' line"
+step 30 'boink dev: started build 2' "3: build 2 starts"
+step 30 '\[host\] dev: on \(state .*, build 2\)' "3: the app has BOINK_DEV_BUILD=2"
+step 30 '\[host\] dev: model kept \([0-9]+ bytes\)' "3: the model is kept over the build"
+wait_for 30 'build 2\)' >/dev/null
+sleep 1
+sed -n '/build 2)/,$p' "$log" | sed -n '/^dev start/,/^$/p' | grep -q '>33</label>' && ok "3: the new handler runs on the kept model (33)" || bad "3: no count 33 at build 2's dev start"
+
+# Step 4: a markup edit against build 2.
+perl -pi -e 's#>add</button>#>plus</button>#' "$tpl"
+step 30 'boink dev: markup 2 with no build' "4: a markup edit after the build runs no build"
+head -1 "$sdir/dev-specs" 2>/dev/null | grep -qx 'specs 2 2' && ok "4: dev-specs starts with 'specs 2 2'" || bad "4: dev-specs head: $(head -c 40 "$sdir/dev-specs" 2>&1 | head -1)"
+step 30 '\[host\] dev: markup 2 swapped' "4: the host swaps the markup of build 2"
+
+touch "$app"
+code=0
+wait "$pid" || code=$?
+[ $code -eq 0 ] && ok "5: boink dev ends (exit 0)" || bad "5: boink dev exit $code"
+grep -q 'boink dev: build 2 ended (exit 0)' "$log" && ok "5: build 2 ends on SIGTERM with exit 0" || bad "5: build 2 did not end with exit 0"
+grep -q '\[host\] dev: markup [0-9]* is for build' "$log" && bad "the host saw a dev-specs file of another build: $(grep -m1 'is for build' "$log")" || ok "no dev-specs file of another build"
+grep -q '^FAIL\|FAILED\|render law broken\|engine check:' "$log" && bad "the app's log has failures: $(grep -m3 'FAIL\|render law\|engine check' "$log")"
+echo "dev-dvui: $(($(date +%s) - t0)) s"
+[ $fails -eq 0 ] && echo "dev-dvui: pass" || echo "dev-dvui: $fails failed (log $log)"
+[ $fails -eq 0 ]

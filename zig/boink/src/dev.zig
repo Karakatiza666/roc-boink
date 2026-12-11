@@ -1,7 +1,7 @@
-//! `boink dev` on the web host and the desktop hosts (Blitz, macOS), levels 1 to 3
+//! `boink dev` on the web host and the desktop hosts (Blitz, macOS, DVUI), levels 1 to 3
 //! (docs/TEMPLATES_DESIGN.md 12.1, D1 to D3; docs/DEV-MODEL-KEEP.md 7).
 //!
-//!   boink dev [--host=web|blitz|macos] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs]
+//!   boink dev [--host=web|blitz|macos|dvui] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs]
 //!             [--no-host-build] [boink build options] app.roc [-- app arguments]
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
@@ -42,6 +42,9 @@
 //! and restarts as Blitz (the engine adapter's `engine/dev.zig` reads them); the exe is
 //! `<app dir>/.boink/<app>/macos/<app>`, with no host build (the platform's `libhost.a` has
 //! dev mode, reached only through `roc_dev`). The dev build has level 2 (its `ops`).
+//! DVUI (`--host=dvui`, also the default for an app on `platforms/dvui/`): the same, with the
+//! host's `dev.zig`; the exe is `<app dir>/.boink/<app>/dvui/<app>`, no host build. Its dev
+//! build has `ops` too (the `dvui-dev` schema, main.zig), so level 2 swaps them.
 //! `BOINK_DEV_LINK=SCRIPT` (tests only): after each good build, `SCRIPT <output> <exe>` makes the
 //! program from the build's output (the macOS platform's Linux test host links the app's archive with it).
 
@@ -53,6 +56,7 @@ const stage = @import("stage.zig");
 const keepm = @import("keep.zig");
 const builtin = @import("builtin");
 const runnerm = @import("runner.zig");
+const mainm = @import("main.zig");
 
 const Opts = struct {
     port: []const u8 = "8788",
@@ -73,6 +77,7 @@ const Host = enum {
     web,
     blitz,
     macos,
+    dvui,
 
     fn desk(h: Host) bool {
         return h != .web;
@@ -123,17 +128,14 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const cwd = Io.Dir.cwd();
     const app_src = cwd.readFileAlloc(io, app_path, a, .limited(1 << 20)) catch "";
     const plat = flavor.appPlatform(app_src);
-    if (noDev(app_src)) |name| {
-        try say(io, "boink dev: the {s} platform has no dev mode (dev mode is on web, Blitz and macOS); build and run the app with `boink build {s}`\n", .{ name, app_path });
-        return 2;
-    }
-    // The host: --host, else the platform line of the app (web when it names none of them).
-    const host: Host = o.host orelse if (plat) |p| switch (p.platform) {
+    // The host of the app's platform line (web when it names none of them; DVUI has no flavor row).
+    const app_host: Host = if (isDvui(app_src)) .dvui else if (plat) |p| switch (p.platform) {
         .blitz => .blitz,
         .macos => .macos,
         else => .web,
     } else .web;
-    if (host.desk() and (plat == null or !std.mem.eql(u8, @tagName(plat.?.platform), @tagName(host)))) {
+    const host: Host = o.host orelse app_host;
+    if (host.desk() and host != app_host) {
         try say(io, "boink dev: --host={s} needs an app on platforms/{s}/main.roc\n", .{ @tagName(host), @tagName(host) });
         return 2;
     }
@@ -211,7 +213,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         // build links; a path platform is a checkout's, whose host scripts/blitz.sh builds.
         // The macOS platform's host library always has dev mode: no host build.
         const url = if (stage.platformString(app_src)) |spec| stage.isUrl(spec) else false;
-        const dir: ?[]const u8 = if (url or o.no_host_build or host == .macos) null else try findPlatform(a, io, self, .blitz, "main.roc");
+        const dir: ?[]const u8 = if (url or o.no_host_build or host != .blitz) null else try findPlatform(a, io, self, .blitz, "main.roc");
         if (host == .blitz and !url and !o.no_host_build and dir == null) {
             try say(io, "boink dev: cannot find platforms/blitz/main.roc (the checkout whose host scripts/blitz.sh builds; give --no-host-build)\n", .{});
             return 2;
@@ -358,7 +360,7 @@ const Dev = struct {
         const t0 = now(io);
         // The module the app's `ops` comes from (`ops = Foo.ops` in app.roc).
         const app_src = Io.Dir.cwd().readFileAlloc(io, d.app, a, .limited(1 << 20)) catch return false;
-        const root = rootModule(app_src) orelse return false;
+        const root = rootModule(app_src) orelse mainm.viewModule(app_src) orelse return false;
         var data: ?[]const u8 = null;
         var names = try templateNames(a, io, d.app_dir, d.watch.claims);
         // A plugin's virtual module (PL1b) is compared as a template: its name, no extension.
@@ -372,7 +374,7 @@ const Dev = struct {
             // the transform cache), then compiles the output; a virtual module: its `load`,
             // after `update` with the claimed files that changed since the build.
             const argv: []const []const u8 = if (std.mem.endsWith(u8, f, ".boink"))
-                &.{ d.self, "emit", file }
+                (if (d.host == .dvui) &.{ d.self, "emit", "--target=dvui-dev", file } else &.{ d.self, "emit", file })
             else
                 &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), file };
             const res = std.process.run(a, io, .{
@@ -549,7 +551,7 @@ const Dev = struct {
                 .fail => |t| try d.send("{{\"type\":\"fail\",\"text\":{f}}}\n", .{std.json.fmt(t, .{})}),
                 .specs => |x| try d.send("{{\"type\":\"specs\",\"build\":{d},\"seq\":{d},\"data\":{f}}}\n", .{ x.build, x.seq, std.json.fmt(x.data, .{}) }),
             },
-            .blitz, .macos => switch (m) {
+            .blitz, .macos, .dvui => switch (m) {
                 .reload => |r| try d.restart(r.build),
                 .fail => |t| try writeFileAtomic(d.io, d.desk.err, &.{noColours(t)}),
                 .specs => |x| {
@@ -895,29 +897,21 @@ pub fn findPlatform(a: std.mem.Allocator, io: Io, self: []const u8, p: flavor.Pl
     return null;
 }
 
-/// The platform of an app that has no dev mode (dvui), by its platform line.
-fn noDev(app_src: []const u8) ?[]const u8 {
-    const spec = stage.platformString(app_src) orelse return null;
-    if (stage.urlPlatform(spec)) |u| return switch (u) {
-        .dvui => "dvui",
-        else => null,
-    };
-    if (stage.isUrl(spec)) return null;
-    const dir = std.fs.path.dirnamePosix(spec) orelse return null;
-    const top = std.fs.path.dirnamePosix(dir) orelse return null;
-    if (!std.mem.eql(u8, std.fs.path.basenamePosix(top), "platforms")) return null;
-    const name = std.fs.path.basenamePosix(dir);
-    if (std.mem.eql(u8, name, "dvui")) return "dvui";
-    return null;
+/// An app on the DVUI platform, by its platform line (a path or the release URL).
+fn isDvui(app_src: []const u8) bool {
+    const spec = stage.platformString(app_src) orelse return false;
+    if (stage.urlPlatform(spec)) |u| return u == .dvui;
+    if (stage.isUrl(spec)) return false;
+    const dir = std.fs.path.dirnamePosix(spec) orelse return false;
+    const top = std.fs.path.dirnamePosix(dir) orelse return false;
+    return std.mem.eql(u8, std.fs.path.basenamePosix(top), "platforms") and std.mem.eql(u8, std.fs.path.basenamePosix(dir), "dvui");
 }
 
-test "noDev names the platforms without dev mode" {
-    try std.testing.expectEqualStrings("dvui", noDev("app [main] { pf: platform \"../../platforms/dvui/main.roc\" }").?);
-    try std.testing.expect(noDev("app [main] { pf: platform \"../platforms/macos/main.roc\" }") == null);
-    try std.testing.expectEqualStrings("dvui", noDev("app [main] { pf: platform \"https://x/roc-boink-dvui-platform-H.tar.zst\" }").?);
-    try std.testing.expect(noDev("app [main] { pf: platform \"https://x/roc-boink-macos-H.tar.zst\" }") == null);
-    try std.testing.expect(noDev("app [main] { pf: platform \"https://x/roc-boink-blitz-H.tar.zst\" }") == null);
-    try std.testing.expect(noDev("app [main] { pf: platform \"../../platforms/web/main.roc\" }") == null);
+test "isDvui reads the platform line" {
+    try std.testing.expect(isDvui("app [main] { pf: platform \"../../platforms/dvui/main.roc\" }"));
+    try std.testing.expect(isDvui("app [main] { pf: platform \"https://x/roc-boink-dvui-platform-H.tar.zst\" }"));
+    try std.testing.expect(!isDvui("app [main] { pf: platform \"../platforms/macos/main.roc\" }"));
+    try std.testing.expect(!isDvui("app [main] { pf: platform \"https://x/roc-boink-blitz-H.tar.zst\" }"));
 }
 
 /// dev.mjs: in `dev/www/` of the app's URL platform bundle (roc's package cache, stage.zig),
@@ -947,7 +941,7 @@ fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
 }
 
 fn usage(io: Io) !u8 {
-    try say(io, "usage: boink dev [--host=web|blitz|macos] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
+    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
     return 2;
 }
 

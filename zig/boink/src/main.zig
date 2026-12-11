@@ -52,7 +52,7 @@ const usage =
     \\       boink plugin pin [app.roc]
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
-    \\       boink dev [--host=web|blitz|macos] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
+    \\       boink dev [--host=web|blitz|macos|dvui] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
     \\
     ;
 
@@ -525,11 +525,26 @@ const KeepPlan = struct {
     first: u32 = 0,
     plain: []const u8 = "",
     app_abs: []const u8 = "",
-    /// The copy's `App.{ ... }` literal gets `dev: {}` (the Blitz dev build).
+    /// The copy's `App.{ ... }` literal gets `dev: {}` (the desktop dev build: Blitz, macOS, DVUI).
     dev: bool = false,
+    /// DVUI: the module of the root template (`view = Foo.view`): the literal gets `ops: Foo.ops`.
+    ops: []const u8 = "",
     /// `main` is an `App.{ ... }` literal: the copy is edited.
     literal: bool = false,
 };
+
+/// `Foo` of the line `view = Foo.view` in app.roc (a DVUI template app's root template).
+pub fn viewModule(src: []const u8) ?[]const u8 {
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |l| {
+        const t = std.mem.trimEnd(u8, l, " \r\t");
+        if (!std.mem.startsWith(u8, t, "view = ") or !std.mem.endsWith(u8, t, ".view")) continue;
+        const m = t["view = ".len .. t.len - ".view".len];
+        if (m.len == 0 or !std.ascii.isUpper(m[0])) continue;
+        return m;
+    }
+    return null;
+}
 
 fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
     const a = ctx.a;
@@ -543,17 +558,23 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
     };
     // A path platform of this repository, or a platform by its release URL (stage.zig
     // `urlPlatform`: the web bundle's stages).
-    const base = flavorm.appPlatform(src) orelse {
+    // DVUI has no flavor row (`appPlatform` is null): its schema says it.
+    const dvui = schemam.forApp(src) == &schemam.dvui;
+    const base: ?flavorm.Platform = if (flavorm.appPlatform(src)) |r| r.platform else null;
+    if (base == null and !dvui) {
         p.off = "the platform of the app has no dev mode";
         return p;
-    };
+    }
     if (keepm.appLiteral(src) == null) {
         p.off = "`main` is not an `App.{ ... }` literal";
         try ctx.err.print(ctx.a, "boink: `main` of {s} is not an `App.{{ ... }}` literal: the build has no dev mode\n", .{p.app_file});
         return p;
     }
     p.literal = true;
-    p.dev = base.platform == .blitz or base.platform == .macos;
+    p.dev = dvui or base == .blitz or base == .macos;
+    // A DVUI template app gives `view = Foo.view` and no `ops` (its schema lowers the view): the
+    // dev build adds the op list of `Foo` (`schema.dvui_dev`).
+    if (dvui and !keepm.literalHas(src, "ops")) p.ops = viewModule(src) orelse "";
     if (keepm.literalHas(src, "keep")) {
         p.on = true; // the app's own `keep`
     } else if (keepm.defines(src, "keep")) {
@@ -751,6 +772,8 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (ctx.target == null) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
         ctx.target = schemam.forApp(app_src);
     } else |_| {};
+    // A DVUI dev build has the op list (`schema.dvui_dev`): its level 2 swaps it.
+    if (dev_keep and ctx.target == &schemam.dvui) ctx.target = &schemam.dvui_dev;
     var kp: ?KeepPlan = if (dev_keep) try keepPlan(ctx, app, app_dir) else null;
     var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, claimed, if (kp) |*p| p else null) orelse return 1;
     flushErr(ctx);
@@ -1322,8 +1345,10 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
             p.app_abs = try std.fs.path.join(ctx.a, &.{ st.abs, c.name });
             if (p.literal) {
                 // Blitz: `dev: {}` always; `keep` and its lines with `gen` (both platforms).
-                p.plain = if (p.dev) try keepm.addDev(ctx.a, text, true, false, &p.first) else text;
-                text = if (p.gen) try keepm.addDev(ctx.a, text, p.dev, true, &p.first) else p.plain;
+                // DVUI: `ops` of the root template too (its dev build draws from the op list).
+                const fields: []const u8 = if (!p.dev) "" else if (p.ops.len > 0) try std.fmt.allocPrint(ctx.a, "dev: {{}}, ops: {s}.ops", .{p.ops}) else "dev: {}";
+                p.plain = if (p.dev) try keepm.addDev(ctx.a, text, fields, false, &p.first) else text;
+                text = if (p.gen) try keepm.addDev(ctx.a, text, fields, true, &p.first) else p.plain;
                 if (p.gen) p.on = true;
             }
         };

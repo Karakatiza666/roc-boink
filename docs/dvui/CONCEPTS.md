@@ -15,7 +15,7 @@ init! : Str, Ctx(Model) => Model     # the arguments, joined by newlines (`pf.Ar
 view : View(Model)                    # built once
 ```
 
-`App` has the optional fields `ops`, `keep` and `dev` too, for the web and Blitz platforms; the DVUI platform lowers `view` at run time and reads none of them.
+`App` has the optional fields `ops`, `keep` and `dev` too. The DVUI platform lowers `view` at run time; only a dev build (`boink dev`, which writes `dev`, `ops` and `keep` into its copy) reads them.
 
 - **The view is a value.** It is built once, before the first frame. Holes (`text_of`, `value_of`, `checked_of`, `bg_of`, `show`, `switch`, the keys of `each`, the key of `effect`) are functions of the model. The host calls them again only where a write can reach.
 - **A handler is a continuation**, `Model -> Model` (or `Item -> Item` inside an `each`, or `Part -> Part` inside a `focus`). It returns the next model. There is no message type and no `update`.

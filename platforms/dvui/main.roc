@@ -2,8 +2,10 @@
 ## that renders its `View` with DVUI and runs `Io` tasks on fibers. The app
 ## is one value, `main : App(Model)` (core `App`): `init!` gets the command-line
 ## arguments (joined by newlines) and a `Ctx`, `view` is built once. This platform
-## lowers `view` at run time and reads none of the optional fields `ops`, `keep`
-## and `dev`, so the compiler drops them.
+## lowers `view` at run time. Only a dev build (`boink dev` writes `dev: {}` and `ops`
+## into its copy of the app) reads the optional fields: it draws from `ops`, so new markup
+## swaps in with no build, and keeps the model over a rebuild with `keep`. A production
+## build reads none of them, so the compiler drops them.
 ## Release name `boink-dvui-platform`; apps import it as `pf`.
 platform ""
 	requires {
@@ -15,26 +17,29 @@ platform ""
 		# in a release), so the app, `packages/dvui` and the platform see one
 		# nominal `View`, `Ctx` and `Io`.
 		core: "../../packages/core/main.roc",
+		# The Roc nightly that this platform is built and tested with.
+		roc: "nightly-2026-11-30-67e986d",
 		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
 		# and the rest). Apps that name `Ws.*` types add the same URL.
 		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",
-		# The Roc nightly that this platform is built and tested with.
-		roc: "nightly-2026-11-30-67e986d",
 	}
 	provides {
-		"roc_drop_hole": drop_hole_for_host,
 		"roc_drop_diff": drop_diff_for_host,
+		"roc_drop_hole": drop_hole_for_host,
 		"roc_drop_keys": drop_keys_for_host,
 		"roc_drop_model": drop_model_for_host,
 		"roc_drop_str": drop_str_for_host,
 		"roc_init": init_for_host!,
 		"roc_inspect": inspect_for_host,
+		"roc_keep_load": keep_load_for_host,
+		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
 		"roc_view": view_for_host,
 	}
 	hosted {
 		"roc_call": Host.call!,
 		"roc_cancel_key": Host.cancel_key!,
+		"roc_dev": Host.dev!,
 		"roc_edit": Host.edit!,
 		"roc_env": Host.env!,
 		"roc_first": Host.first!,
@@ -82,11 +87,54 @@ app_init! = main.init!
 app_view : View(Model)
 app_view = main.view
 
+# A dev build first turns on the host's dev mode (`Host.dev!`); a production build never
+# names `roc_dev`.
 init_for_host! : Str => Box(Model)
-init_for_host! = |flags| Box.box(app_init!(flags, ctx_for(0)))
+init_for_host! = |flags| {
+	match main.?dev {
+		Ok(_) => Host.dev!({})
+		Err(MissingField) => {}
+	}
+	Box.box(app_init!(flags, ctx_for(0)))
+}
 
+# A dev build of a template app gives `ops` (boink's op list, which level 2 swaps); any
+# other build lowers `view` at run time.
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| Template.lower_await_checked(app_view, ctx_for, settle_for!, settle_roots)
+view_for_host = |{}|
+	match main.?dev {
+		Ok(_) =>
+			match main.?ops {
+				Ok(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await_checked(part, ctx_for, settle_for!, settle_roots)))
+				Err(MissingField) => Template.lower_await_checked(app_view, ctx_for, settle_for!, settle_roots)
+			}
+		Err(MissingField) => Template.lower_await_checked(app_view, ctx_for, settle_for!, settle_roots)
+	}
+
+# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild, with the
+# app's `keep`. Read only in a dev build (`main.?dev`), so the compiler drops `keep` and the
+# model's codec from a build without `dev`.
+keep_save_for_host : Box(Model) -> Try(Str, Str)
+keep_save_for_host = |b|
+	match main.?dev {
+		Ok(_) =>
+			match main.?keep {
+				Ok(keep) => (keep.save)(Box.unbox(b))
+				Err(MissingField) => Err("no keep")
+			}
+		Err(MissingField) => Err("no keep")
+	}
+
+keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
+keep_load_for_host = |text, b|
+	match main.?dev {
+		Ok(_) =>
+			match main.?keep {
+				Ok(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|k| Box.box(k))
+				Err(MissingField) => Err("no keep")
+			}
+		Err(MissingField) => Err("no keep")
+	}
 
 # The end of an await task (docs/BOINK_TASK_WRITES.md 4.3): the table of the settled part goes
 # to the host, which swaps it in for the pending part of the await whose block is `block`.

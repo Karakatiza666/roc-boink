@@ -94,6 +94,10 @@
 //!     monkey SEED STEPS [MS]       (batch 3C) STEPS random events (click, input, change, submit on
 //!                                  random elements with that handler, random data), the clock
 //!                                  0 to MS ms on after each in the simulation; checks after each
+//!     dev MS                       dev mode (`boink dev`, dev.zig) for at most MS ms: `dev start`
+//!                                  and the canonical dump, then a poll every 25 ms; a markup swap prints `dev swap` and the canonical dump
+//!                                  (the render law stops: the static render is the build's);
+//!                                  SIGTERM saves the state and ends the script as passed
 //!     checks "line\nline"          the tree check lines the next step must report (a negative test);
 //!                                  any other check line fails the step as usual
 //!
@@ -135,6 +139,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const roc = @import("roc.zig");
 const hosted = @import("hosted.zig");
+const devmod = @import("dev.zig");
 /// The simulation host and the scheduler (phase 10): `sim`, `advance`, `route`, ... (tasks.zig).
 const tasks = @import("tasks.zig");
 /// Text selectors, the exactly-one rule, `expect model|requests|counters` (shared with loop.zig).
@@ -285,6 +290,8 @@ pub const Run = struct {
     line: usize = 0,
     text: []const u8 = "",
     failed: bool = false,
+    /// `dev MS` ended on SIGTERM (the state saved): the script ends there.
+    dev_end: bool = false,
     focus: u32 = NONE,
     events: usize = 0,
     /// `mark`: the nodes (handle, generation) of a selector, for `expect kept`.
@@ -406,6 +413,7 @@ pub const Run = struct {
     }
 
     pub fn law(r: *Run) void {
+        if (devmod.swapped) return;
         var dump: std.ArrayList(u8) = .empty;
         defer dump.deinit(gpa);
         r.tree.dump(&dump);
@@ -492,6 +500,7 @@ pub const Run = struct {
             return r.afterStep();
         }
         if (eq(u8, cmd, "until")) return r.until(w, t.nth);
+        if (eq(u8, cmd, "dev")) return r.devLoop(w);
         if (eq(u8, cmd, "monkey")) return r.monkey(w);
         if (tasks.command(r.tree, w)) return r.afterStep();
         if (eq(u8, cmd, "expect")) return r.expect(w[1..], t.nth);
@@ -563,6 +572,41 @@ pub const Run = struct {
                     return;
                 }
             }
+        }
+    }
+
+    /// `dev MS`: the poll of the window host's loop, headless (dev.zig).
+    fn devLoop(r: *Run, w: []const []const u8) void {
+        if (w.len != 2) return r.fail("usage: dev MS", .{});
+        const ms = std.fmt.parseInt(u64, w[1], 10) catch return r.fail("usage: dev MS", .{});
+        {
+            var dump: std.ArrayList(u8) = .empty;
+            defer dump.deinit(gpa);
+            r.tree.dump(&dump);
+            print("dev start\n{s}\n", .{dump.items});
+        }
+        flush();
+        var t: u64 = 0;
+        while (t < ms) : (t += 25) {
+            switch (devmod.poll(&E.devSwap)) {
+                1 => {
+                    var dump: std.ArrayList(u8) = .empty;
+                    defer dump.deinit(gpa);
+                    r.tree.dump(&dump);
+                    print("dev swap\n{s}\n", .{dump.items});
+                    r.afterStep();
+                    flush();
+                },
+                2 => {
+                    devmod.save(E.Core.MODEL);
+                    print("dev end\n", .{});
+                    r.dev_end = true;
+                    return;
+                },
+                else => {},
+            }
+            const ts = linux.timespec{ .sec = 0, .nsec = 25 * std.time.ns_per_ms };
+            _ = linux.nanosleep(&ts, null);
         }
     }
 
@@ -826,6 +870,10 @@ pub fn run(path: []const u8) u8 {
         if (Rt1.on) Rt1.step(t.items[0]);
         r.step(&t);
         if (r.failed) break;
+        if (r.dev_end) {
+            print("ok {d}: {s}\n", .{ n, r.text });
+            break;
+        }
         const calls = if (use_dvui) Dv.walker.calls else E.Core.STAT_CALLS;
         if (r.events > events) print("ok {d}: {s} ({d} hole calls, {d} tree ops)\n", .{ n, r.text, calls, tree.ops }) else print("ok {d}: {s}\n", .{ n, r.text });
         tasks.takeTrace(&out);
