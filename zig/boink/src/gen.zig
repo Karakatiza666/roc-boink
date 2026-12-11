@@ -6245,8 +6245,11 @@ pub const Gen = struct {
             };
             if (use_at[i]) |u| if (g.resolve(body.uses[u].name)) |k| {
                 if (s.span) |sp| try s.line.copy(g.a, buf, sp, t.start, body.mapped);
+                // A `{@const}` (or a payload) outside the leaves was read before its statement,
+                // into `pre` (MH1): the same local, not a fresh one that no line binds.
                 var h: Hoist = .{};
-                const rep = try g.readOf(body.uses[u].name, k, false, &h);
+                const hp = if (k == .const_) &pre[body.hoist[i]] else &h;
+                const rep = try g.readOf(body.uses[u].name, k, false, hp);
                 if (body.mapped) try s.line.runs.append(g.a, .{ .at = @intCast(s.line.text.items.len), .src = t.start, .len = @intCast(@min(rep.len, t.end - t.start)) });
                 try s.line.s(g.a, rep);
                 s.span = t.start + @as(u32, @intCast(body.uses[u].name.len));

@@ -1,0 +1,28 @@
+<script lang="roc">
+import core.Ctx
+
+Fruit : [Apple, Pear]
+State : [Picked(Fruit), Empty]
+Model : { state : State, last : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { state: Picked(Apple), last: "" }
+
+name : Fruit -> Str
+name = |f| match f {
+	Apple => "apple"
+	Pear => "pear"
+}
+</script>
+
+<!-- MH1: a handler with a `Ctx` in a `{:case}` that reads the payload. -->
+<div>
+	{#match state}
+	{:case Picked(f)}
+		<button id="log" onclick={|_, ctx| ctx.log!(name(f)); last = name(f)}>log</button>
+	{:case Empty}
+		<i>empty</i>
+	{/match}
+</div>
