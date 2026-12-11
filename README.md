@@ -149,7 +149,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build boink-test` | 668 MiB | medium |
 | `zig build plugin-host` (the plugin platform's host, cold 19 s) | 444 MiB | medium |
 | ci step `plugin-e2e` (`zig build plugin-e2e`: the boink build, then tests/plugin/run.sh, about 20 s with boink built) | 1.6 GiB | medium |
-| ci step `tutorial` (`scripts/tutorial-check.sh web`: `boink check`, `boink test` and `boink build` of the 21 basics and web lessons, and the README blocks and links; 98 s cold, with the boink and web host builds of a new worktree; 30 s warm) | 4.7 GiB cold (4993544192 B); 230 MiB warm | medium |
+| ci step `tutorial` (`scripts/tutorial-check.sh web`: `boink check`, `boink test` and `boink build` of the 21 basics and web lessons, and the README blocks and links; 98 s cold, with the boink and web host builds of a new worktree; 30 s warm) | 4.7 GiB cold (4993544192 B); 230 MiB warm | heavy |
 | ci step `tutorial-desktop` (`scripts/tutorial-check.sh desktop`: the 6 Blitz lessons checked and built, never run; 148 s cold, with the Blitz host's cargo build, `scripts/blitz.sh host`; 8 s warm) | 5.3 GiB cold (5674024960 B); 555 MiB warm | heavy |
 | `boink check` of an app with a `Build.roc` (examples/plugin_tpl): the plugin runner build, cold 2.8 s (an empty roc cache), 3.1 s (a new key, roc cache warm); a stored runner 0.18 s, 80 MiB | 155 MiB | medium |
 | `zig build boink-lsp-test` (all of `tests/lsp/run.sh`) | 236 MiB | medium |
