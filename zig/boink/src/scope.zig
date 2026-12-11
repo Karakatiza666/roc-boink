@@ -2,7 +2,7 @@
 //! `{#each}` items and indexes, `selected` in the body of an `{#each ... select=}`,
 //! `{@const}` names later in their block, `{#key e as k}` names, and snippet
 //! parameters (a snippet body sees only those, 4.6). Model fields, props, `model`,
-//! `event` and `ctx` are not template names: the caller adds them.
+//! A handler's parameters (the event's and the `Ctx`'s) are not template names: the caller adds them.
 //!
 //! One implementation of these rules for the language server (`lsp_analyze.zig`) and
 //! boink: with `Options.explain`, the generator checks that this gives, at every hole
@@ -440,9 +440,9 @@ fn focusCallsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, out: *
     for (nodes) |n| switch (n) {
         .element => |el| {
             for (el.attrs) |at| switch (at.value) {
-                .expr => |e| try focusCallsOf(a, src, e.toks, out),
+                .expr => |e| try focusCallsOf(a, src, e.toks, if (at.ctx) |c| c.text(src) else "", out),
                 .mixed => |parts| for (parts) |p| switch (p) {
-                    .expr => |e| try focusCallsOf(a, src, e.toks, out),
+                    .expr => |e| try focusCallsOf(a, src, e.toks, "", out),
                     .text => {},
                 },
                 .none, .text => {},
@@ -469,9 +469,10 @@ fn focusCallsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, out: *
     };
 }
 
-/// The focus calls of one expression: `ctx.focus!("#x")` and `Ctx.focus!(ctx, "#x")`
-/// (`focus_last!` too) whose selector is one string literal `#` and an id.
-fn focusCallsOf(a: Allocator, src: []const u8, toks: []const lex.Tok, out: *std.ArrayList(FocusCall)) Allocator.Error!void {
+/// The focus calls of one expression: `ctx.focus!("#x")`, where `ctx` is `ctx_name`, the
+/// handler's `Ctx` parameter (docs/TEMPLATES_DESIGN.md 4.5.1; empty: none), and
+/// `Ctx.focus!(c, "#x")` (`focus_last!` too) whose selector is one string literal `#` and an id.
+fn focusCallsOf(a: Allocator, src: []const u8, toks: []const lex.Tok, ctx_name: []const u8, out: *std.ArrayList(FocusCall)) Allocator.Error!void {
     const text = struct {
         fn of(s: []const u8, t: lex.Tok) []const u8 {
             return s[t.start..t.end];
@@ -483,7 +484,7 @@ fn focusCallsOf(a: Allocator, src: []const u8, toks: []const lex.Tok, out: *std.
             (std.mem.eql(u8, text(src, toks[i + 2]), "focus!") or std.mem.eql(u8, text(src, toks[i + 2]), "focus_last!"));
         if (!method) continue;
         // The selector's token: `ctx.focus!(s)` or `Ctx.focus!(c, s)`.
-        const sel: usize = if (t.kind == .lower and std.mem.eql(u8, text(src, t), "ctx"))
+        const sel: usize = if (t.kind == .lower and ctx_name.len > 0 and std.mem.eql(u8, text(src, t), ctx_name))
             i + 4
         else if (t.kind == .upper and std.mem.eql(u8, text(src, t), "Ctx") and i + 5 < toks.len and toks[i + 5].kind == .comma)
             i + 6
@@ -1256,16 +1257,16 @@ test "checkFocus: a literal id no element has is an error; blocks, snippets and 
     const head = "<script lang=\"roc\">\nModel : { xs : List(U64), on : Bool, id : Str }\n</script>\n";
     const panel = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<input id=\"inner\" />\n";
     const all = head ++
-        \\<main><button id="save" onclick={|_| ctx.focus!("#name")}>s</button>
+        \\<main><button id="save" onclick={|_, ctx| ctx.focus!("#name")}>s</button>
         \\{#if on}<input id="name" />{:else}<p id="off">x</p>{/if}
         \\{#each xs as x (x)}<li id="row">{x}</li>{/each}{@render s()}<Panel bind:n={on} />
-        \\<button onclick={|_| { ctx.focus!("#row"); ctx.focus_last!("#snip"); Ctx.focus!(ctx, "#inner") }}>f</button>
-        \\<button onclick={|_| { ctx.focus!("#${id}"); ctx.focus!("#a .b"); ctx.focus!("main") }}>g</button></main>
+        \\<button onclick={|_, ctx| { ctx.focus!("#row"); ctx.focus_last!("#snip"); Ctx.focus!(ctx, "#inner") }}>f</button>
+        \\<button onclick={|_, ctx| { ctx.focus!("#${id}"); ctx.focus!("#a .b"); ctx.focus!("main") }}>g</button></main>
         \\{#snippet s()}<b id="snip">s</b>{/snippet}
     ;
     try std.testing.expectEqual(@as(usize, 0), (try Run.of(a, all, panel)).len);
     const bad = head ++
-        \\<main><input id="name" /><button onclick={|_| { ctx.focus!("#nme"); Ctx.focus!(ctx, "#zzz") }}>f</button><Panel bind:n={on} /></main>
+        \\<main><input id="name" /><button onclick={|_, ctx| { ctx.focus!("#nme"); Ctx.focus!(ctx, "#zzz") }}>f</button><Panel bind:n={on} /></main>
     ;
     const ds = try Run.of(a, bad, panel);
     try std.testing.expectEqual(@as(usize, 2), ds.len);
@@ -1282,14 +1283,14 @@ test "checkFocus: a literal id no element has is an error; blocks, snippets and 
         .{ "<Other bind:n={on} />", panel },
     };
     for (open_forms) |f| {
-        const src = try std.fmt.allocPrint(a, "{s}<main>{s}<button onclick={{|_| ctx.focus!(\"#nope\")}}>f</button></main>\n", .{ head, f[0] });
+        const src = try std.fmt.allocPrint(a, "{s}<main>{s}<button onclick={{|_, ctx| ctx.focus!(\"#nope\")}}>f</button></main>\n", .{ head, f[0] });
         try std.testing.expectEqual(@as(usize, 0), (try Run.of(a, src, f[1])).len);
     }
     // A component template is open: its focus call may name an id of the page that uses it.
-    const comp = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<p id=\"a\"><button onclick={|_| ctx.focus!(\"#page-field\")}>f</button></p>\n";
+    const comp = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<p id=\"a\"><button onclick={|_, ctx| ctx.focus!(\"#page-field\")}>f</button></p>\n";
     try std.testing.expectEqual(@as(usize, 0), (try Run.of(a, comp, panel)).len);
     // The same template, closed: the error.
-    const closed = head ++ "<main><p id=\"a\">x</p><button onclick={|_| ctx.focus!(\"#nope\")}>f</button></main>\n";
+    const closed = head ++ "<main><p id=\"a\">x</p><button onclick={|_, ctx| ctx.focus!(\"#nope\")}>f</button></main>\n";
     try std.testing.expectEqual(@as(usize, 1), (try Run.of(a, closed, panel)).len);
     try std.testing.expectEqualStrings("`ctx.focus!(\"#nope\")`: no element has `id=\"nope\"` in this template, its blocks, snippets and components, so the focus would not move. The ids are `#a`.", (try Run.of(a, closed, panel))[0].message);
 }

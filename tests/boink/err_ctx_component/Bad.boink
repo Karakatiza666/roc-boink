@@ -2,4 +2,4 @@
 Binds : { count : I64 }
 </script>
 
-<button onclick={|_| ctx.after!(100, |s| s); count = count + 1}>{count}</button>
+<button onclick={|_, ctx| ctx.after!(100, |s| s); count = count + 1}>{count}</button>

@@ -12,6 +12,6 @@ load! = |q, _io| Ok([{ id: 1, name: q }])
 
 <div>
 	{#await |io| load!(q, io) then hits}
-		<ul>{#each hits as h (h.id)}<li><button onclick={|_| ctx.log!(h.name)}>{h.name}</button></li>{/each}</ul>
+		<ul>{#each hits as h (h.id)}<li><button onclick={|_, ctx| ctx.log!(h.name)}>{h.name}</button></li>{/each}</ul>
 	{/await}
 </div>

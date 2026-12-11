@@ -46,7 +46,7 @@ init! = |_args, _ctx| { query: "a", retry: 0, count: 0 }
 <vstack spacing={8} padding={All(16)}>
 	<text-field bind:value={query} placeholder="Search" />
 	<button onclick={|_| count = count + 1}>inc</button>
-	<button onclick={|_| ctx.at(query).run!(later!)}>later</button>
+	<button onclick={|_, ctx| ctx.at(query).run!(later!)}>later</button>
 	<text>count {count}</text>
 	{#await |io| search!(query, retry, io)}
 		<text>Searching {query}</text>

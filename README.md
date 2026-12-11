@@ -335,7 +335,7 @@ An await block shows a pending part while a task runs, then the part for its res
 |---|---|
 | In a settled part, the attribute holes of one element share one read set (the union). Each text hole has its own set, and a handler its write set (AW5) | - |
 | The parts of an L3 `Html.await` read all, unless the app puts a `Lift.scope` in the part | - |
-| An `{#each}` over a part value (`{:then hits}`, `{#each hits as h (h.id)}`) is read-only: a write to the item, `bind:`, `select=` and `ctx` in the item are the error `AWAIT EACH` (AW6.4) | - |
+| An `{#each}` over a part value (`{:then hits}`, `{#each hits as h (h.id)}`) is read-only: a write to the item, `bind:`, `select=` and a handler with a `Ctx` parameter in the item are the error `AWAIT EACH` (AW6.4) | - |
 | In a component on html (AW6.3, `examples/comps_tpl`) and on DVUI (AW6.3d, `examples/dvui_tpl/cards`): the task may read the component's state and props, and each use starts its own task. A component's parts read all: the label scope of the use's place gives their labels | AW6 |
 | A task that reads an `{#each}` item works in the op list (AW6.2), in an `{:then}` or `{:catch}` part (AW9.2, `examples/rows_tpl`) and on DVUI (AW9.3); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](docs/dvui/TEMPLATES.md)) | AW6 |
 
@@ -366,7 +366,7 @@ A match block shows one case for each tag of a tag union. In a `.boink` template
 | The payload names | A name in a pattern is in scope in the guard and the body of its case. A hole reads it. When the case changes, the host mounts the new case. A write that keeps the case mounts nothing: a payload write (`title = ...` in the case) calls only the holes that read that payload |
 | Writes | A name bound directly as a tag argument of a match on a model path (`title` and `rows` in `{:case Loaded(title, rows)}`) is writable: a handler, `bind:` and the items of an `{#each}` over it write into the tag. Another name (in an or-pattern, an `as` name, a record or list pattern, a match on an expression) is read-only: a write is the error `MATCH WRITE` |
 | Items | An `{#each}` over a payload keeps its keys. A write to one item calls the holes of that item only, and no key hole |
-| `ctx` | Not in an item of an `{#each}` over a payload (`MATCH EACH`). Use `ctx` outside that `{#each}` |
+| A `Ctx` parameter (`\|_, ctx\|`) | Not in a handler of an item of an `{#each}` over a payload (`MATCH EACH`). Use it in a handler outside that `{#each}` |
 | Errors | `MATCH` (no value, content before the first `{:case}`, a part other than `{:case}`, a case with no pattern), `MATCH ELSE` (`{:else}` in a match: write `{:case _}`), `MATCH WRITE`, `MATCH EACH`, `NAME CLASH` (a payload name with the name of a field or of a template name) |
 
 The targets: html (web and Blitz), DVUI and macOS. Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 4.

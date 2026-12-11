@@ -15,5 +15,5 @@ init! = |_flags, _ctx| { plain: Plain.init }
 <main>
 	<p id="top">top</p>
 	{@render Plain.view at plain}
-	<button onclick={|_| ctx.focus!("#plain-input")}>plain</button>
+	<button onclick={|_, ctx| ctx.focus!("#plain-input")}>plain</button>
 </main>

@@ -33,7 +33,7 @@ init! = |_flags, _ctx| {
 <main>
 	{@render field("Filter", filter)}
 	{@render field("Flash", flash)}
-	<button onclick={|_| ctx.after!(1000, |s| { ..s, flash: "" }); flash = "saved"}>Save</button>
+	<button onclick={|_, ctx| ctx.after!(1000, |s| { ..s, flash: "" }); flash = "saved"}>Save</button>
 	<Counter bind:count={total.count} bind:step={total.step} label="Total" />
 	{#key filter as f}
 		<p>Filter: {f}</p>

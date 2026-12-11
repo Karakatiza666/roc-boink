@@ -9,5 +9,5 @@ go! = |_io, _w| Ok({})
 </script>
 
 <main>
-	<boink:effect on={|_| ctx.at(hits, search.hits).run!(go!)} />
+	<boink:effect on={|_, ctx| ctx.at(hits, search.hits).run!(go!)} />
 </main>

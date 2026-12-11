@@ -6,7 +6,7 @@
   {"file": "Shop.boink", "line": 26, "col": 51, "kind": "handler", "what": "input, no list", "writes": ["filter"]},
   {"file": "Shop.boink", "line": 26, "col": 51, "kind": "handler", "what": "input, no list", "writes": ["flash"]},
   {"file": "Shop.boink", "line": 30, "col": 21, "kind": "hole", "what": "text", "reads": ["items.name"]},
-  {"file": "Shop.boink", "line": 36, "col": 23, "kind": "handler", "what": "click, no list", "writes": ["flash"]},
+  {"file": "Shop.boink", "line": 36, "col": 28, "kind": "handler", "what": "click, no list", "writes": ["flash"]},
   {"file": "Shop.boink", "line": 37, "col": 2, "kind": "scope", "what": "<Counter>", "labels": ["total.count", "total.step"]},
   {"file": "Shop.boink", "line": 38, "col": 8, "kind": "hole", "what": "{#key}", "reads": ["filter"]},
   {"file": "Shop.boink", "line": 39, "col": 15, "kind": "hole", "what": "text", "reads": ["filter"]},

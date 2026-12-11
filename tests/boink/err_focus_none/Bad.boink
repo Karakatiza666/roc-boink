@@ -6,5 +6,5 @@ Model : { name : Str }
 
 <main>
 	<input value={name} />
-	<button onclick={|_| Ctx.focus!(ctx, "#name")}>edit</button>
+	<button onclick={|_, ctx| Ctx.focus!(ctx, "#name")}>edit</button>
 </main>

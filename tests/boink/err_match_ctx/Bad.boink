@@ -17,7 +17,7 @@ init! = |_flags, _ctx| { quote: Idle, n: 0 }
 	{:case Loaded(_, rows)}
 		<ul>
 			{#each rows as row (row.id)}
-				<li><button onclick={|_| ctx.edit!("x", "y")}>x</button></li>
+				<li><button onclick={|_, ctx| ctx.edit!("x", "y")}>x</button></li>
 			{/each}
 		</ul>
 	{:case _}

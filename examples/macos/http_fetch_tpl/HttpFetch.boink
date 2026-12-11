@@ -75,7 +75,7 @@ init! = |_args, _ctx| { url: "https://example.com/", timeout: Bool.False, serial
 	<text text-style={Title2} weight={Semibold}>HTTP fetch</text>
 	<box fill={ControlBackground} radius={12} padding={All(12)}>
 		<vstack spacing={8} align={Fill}>
-			<form spacing={8} align={Fill} onsubmit={|_|
+			<form spacing={8} align={Fill} onsubmit={|_, ctx|
 				serial = serial + 1
 				active = Bool.True
 				ctx.at(got, active, serial).latest!("fetch", |io, w| fetch!(url, timeout, io, w))
@@ -84,7 +84,7 @@ init! = |_args, _ctx| { url: "https://example.com/", timeout: Bool.False, serial
 					<image symbol="globe" color={SecondaryLabel} />
 					<text-field bind:value={url} placeholder="https://" bezel={Rounded} width={Fill} />
 					<button submit>Fetch</button>
-					<button enabled={active} onclick={|_|
+					<button enabled={active} onclick={|_, ctx|
 						ctx.cancel!("fetch")
 						active = Bool.False
 						got = { badge: "IDLE", fill: Gray, status: "Cancelled #${serial.to_str()}", preview: "" }
@@ -93,7 +93,7 @@ init! = |_args, _ctx| { url: "https://example.com/", timeout: Bool.False, serial
 			</form>
 			<hstack spacing={8}>
 				<checkbox title="Time out after 2 s" bind:checked={timeout} />
-				<button onclick={|_| ctx.get!(url, |r| |s| { ..s, ping: pinged(r) })}>Ping</button>
+				<button onclick={|_, ctx| ctx.get!(url, |r| |s| { ..s, ping: pinged(r) })}>Ping</button>
 				<text color={SecondaryLabel}>{ping}</text>
 			</hstack>
 		</vstack>

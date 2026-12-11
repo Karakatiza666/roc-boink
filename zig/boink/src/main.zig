@@ -1820,7 +1820,7 @@ test "compileText with an upstream map (PL1 P3): boink's errors and the post-com
         \\<main>
         \\<a href="/a">x <a href="/b">y</a></a>
         \\<div role="buton">z</div>
-        \\<button onclick={|_| ctx.focus!("#nope")}>f</button>
+        \\<button onclick={|_, ctx| ctx.focus!("#nope")}>f</button>
         \\</main>
     ;
     var maptext: std.ArrayList(u8) = .empty;

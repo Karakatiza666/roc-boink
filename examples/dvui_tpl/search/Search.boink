@@ -44,14 +44,14 @@ init! = |_args, _ctx| { query: "a", retry: 0, count: 0, other: 0, shown: Bool.Fa
 		{#await |io| search!(query, io)}
 			<column id="pending">
 				<label id="loading">Searching {query}</label>
-				<button id="bump" onclick={|_| ctx.run!(bump!)}>bump</button>
+				<button id="bump" onclick={|_, ctx| ctx.run!(bump!)}>bump</button>
 			</column>
 		{:then hits}
 			<column id="hits">
 				<label id="got">{hits}</label>
 				<label id="n">n={count}</label>
 				<button id="again" onclick={|_| retry = retry + 1}>again</button>
-				<button id="bump" onclick={|_| ctx.run!(bump!)}>bump</button>
+				<button id="bump" onclick={|_, ctx| ctx.run!(bump!)}>bump</button>
 				{#await |io| detail!(hits, retry, io) key={retry.to_str()}}
 					<label id="detail">detail {retry}</label>
 				{:then info}

@@ -55,11 +55,11 @@ init! = |_args, _ctx| { spin_status: "" }
 <vstack spacing={10} align={Fill} padding={All(6)} width={AtLeast(420)}>
 	<text text-style={Title2} weight={Semibold}>Worker limits</text>
 	<hstack spacing={8}>
-		<button width={Fixed(110)} onclick={|_|
+		<button width={Fixed(110)} onclick={|_, ctx|
 			spin_status = "Spinning…"
 			ctx.at(spin_status).latest!("spin", spin!)
 		}>Spin</button>
-		<button onclick={|_|
+		<button onclick={|_, ctx|
 			ctx.cancel!("spin")
 			spin_status = "Cancelled."
 		}>Cancel</button>

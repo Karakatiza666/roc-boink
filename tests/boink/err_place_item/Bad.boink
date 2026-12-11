@@ -15,6 +15,6 @@ go! = |_io, w| {
 
 <ul>
 	{#each items as it (it.id)}
-		<li><button onclick={|_| ctx.at(total).run!(go!)}>{it.n}</button></li>
+		<li><button onclick={|_, ctx| ctx.at(total).run!(go!)}>{it.n}</button></li>
 	{/each}
 </ul>

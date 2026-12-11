@@ -22,8 +22,8 @@ init! = |_flags, _ctx| { clicks: 0, changes: 0, outer: 0, on: Bool.False, text: 
 		<Tick bind:n={tick.n} bind:changes={tick.changes} bind:on={tick.on} />
 	</div>
 	<div id="with" onclick={|_| outer = outer + 1}>
-		<input id="w-prevent" type="checkbox" checked={on} onclick|prevent={|_| ctx.log!("w-prevent"); clicks = clicks + 1} onchange={|_| changes = changes + 1} />
-		<button id="w-stop" onclick|stop={|_| ctx.log!("w-stop"); clicks = clicks + 1}>stop</button>
+		<input id="w-prevent" type="checkbox" checked={on} onclick|prevent={|_, ctx| ctx.log!("w-prevent"); clicks = clicks + 1} onchange={|_| changes = changes + 1} />
+		<button id="w-stop" onclick|stop={|_, ctx| ctx.log!("w-stop"); clicks = clicks + 1}>stop</button>
 	</div>
 	<div id="both" onclick={|_| outer = outer + 1}>
 		<input id="b-both" type="checkbox" checked={on} onclick|prevent|stop={|_| clicks = clicks + 1} onchange={|_| changes = changes + 1} />

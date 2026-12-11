@@ -92,7 +92,7 @@ init! = |_args, _ctx| { files: [], refused: 0, shown: nothing, inspected: Bool.F
 			files = files.concat(got.files)
 			refused = refused + got.refused
 		}}>Choose Files…</file-button>
-		<button onclick={|_| {
+		<button onclick={|_, ctx| {
 			release_all!(ctx, files)
 			files = []
 			refused = 0
@@ -137,7 +137,7 @@ init! = |_args, _ctx| { files: [], refused: 0, shown: nothing, inspected: Bool.F
 					<image symbol="doc.text.magnifyingglass" />
 					<text text-style={Headline}>{shown.name}</text>
 					<spacer />
-					<button onclick={|_| ctx.save_copy!(shown.file, shown.name, |r| |st| { ..st, saved: saved_text(r) })}>Save Copy…</button>
+					<button onclick={|_, ctx| ctx.save_copy!(shown.file, shown.name, |r| |st| { ..st, saved: saved_text(r) })}>Save Copy…</button>
 				</hstack>
 				<divider />
 				{#await |io| inspect!(shown.file, io)}

@@ -76,9 +76,9 @@ init! = |_flags, _ctx| { rows: [0, 1, 2].map(new_row), sel: "", next: 3, on: Boo
 					<button class="del" onclick={|_| drop(row)}>x</button>
 					<button class="pick" onclick={|_| select}>pick</button>
 					<button class="open" onclick={|_| row.open = !row.open}>open</button>
-					<button class="slow" onclick={|_| ctx.after!(30, |r| { ..r, n: r.n + 100 })}>slow</button>
-					<button class="fx" onclick={|_| fx!(ctx, row.id)}>fx</button>
-					<button class="nap" onclick={|_| ctx.spawn!(nap!)}>nap</button>
+					<button class="slow" onclick={|_, ctx| ctx.after!(30, |r| { ..r, n: r.n + 100 })}>slow</button>
+					<button class="fx" onclick={|_, ctx| fx!(ctx, row.id)}>fx</button>
+					<button class="nap" onclick={|_, ctx| ctx.spawn!(nap!)}>nap</button>
 					<span>
 						{#if row.open}<i>open</i>{/if}
 						<span>

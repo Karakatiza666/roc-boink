@@ -36,7 +36,7 @@ init! = |_flags, _ctx| { count: 0, note: "", todos: [], next: 1, log: [] }
 	<!-- An arm that writes `model`: the set of all, so the act does not report. -->
 	<button id="all" onclick={|_| if count > 9 { model = reset(model) }}>a</button>
 	<!-- An effect: the act has the Ctx and reports its mask itself. -->
-	<button id="fx" onclick={|_| if count > 0 { ctx.log!("big"); note = "logged" }}>x</button>
+	<button id="fx" onclick={|_, ctx| if count > 0 { ctx.log!("big"); note = "logged" }}>x</button>
 	<!-- An edit with no arm: the base report only (no edit report is trusted without it). -->
 	<button id="add" onclick={|_| todos = todos.append({ id: next, title: "t", draft: "t", editing: Bool.False })}>+</button>
 	<ul>

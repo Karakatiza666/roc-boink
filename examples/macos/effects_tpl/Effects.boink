@@ -63,15 +63,15 @@ init! = |_args, _ctx| {
 	<button onclick={|_| gen = gen + 1}>Rekey</button>
 	<button onclick={|_| open = !open}>Toggle</button>
 	<button onclick={|_| items = more(items)}>More</button>
-	<boink:effect on={|_| ctx.at(top).run!(tick!)} />
-	<boink:effect key={gen} on={|_| ctx.at(kn).run!(tick!)} />
+	<boink:effect on={|_, ctx| ctx.at(top).run!(tick!)} />
+	<boink:effect key={gen} on={|_, ctx| ctx.at(kn).run!(tick!)} />
 	{#if open}
-		<boink:effect on={|_| ctx.at(ifn).run!(tick!)} />
+		<boink:effect on={|_, ctx| ctx.at(ifn).run!(tick!)} />
 	{/if}
 	<vstack>
 		{#each items.keep_if(|x| shown(hide_b, x)) as x (x.id)}
 			<hstack>
-				<boink:effect on={|_| ctx.at(x.n).run!(tick!)} />
+				<boink:effect on={|_, ctx| ctx.at(x.n).run!(tick!)} />
 			</hstack>
 		{/each}
 	</vstack>

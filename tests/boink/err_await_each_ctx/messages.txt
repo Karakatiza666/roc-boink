@@ -1,7 +1,7 @@
 ── ● AWAIT EACH ── Bad.boink:15:56
 
-15 | 		<ul>{#each hits as h (h.id)}<li><button onclick={|_| ctx.log!(h.name)}>{h.name}</button></li>{/each}</ul>
+15 | 		<ul>{#each hits as h (h.id)}<li><button onclick={|_, ctx| ctx.log!(h.name)}>{h.name}</button></li>{/each}</ul>
      		                                                     ^
 
-`ctx` in an item of an `{#each}` over the value of an `{#await}` part: in an item, `ctx` is zoomed to the item, and the item is read-only (the value is constant in its part). Use `ctx` outside the `{#each}`, or keep the list in the model. A handler in the item may write model fields and read `h`.
+A `Ctx` parameter in an item of an `{#each}` over the value of an `{#await}` part: in an item, the `Ctx` is the item's, and the item is read-only (the value is constant in its part). Use it in a handler outside the `{#each}`, or keep the list in the model. A handler in the item may write model fields and read `h`.
 

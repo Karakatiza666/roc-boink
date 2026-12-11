@@ -41,7 +41,7 @@ init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0, t: 0 }, { id: 2, q: "slow
 <main>
 	<button id="other" onclick={|_| other = other + 1}>other {other}</button>
 	<button id="swap" onclick={|_| rows = rows.swap(0, 1)}>swap</button>
-	<button id="late" onclick={|_| {
+	<button id="late" onclick={|_, ctx| {
 		probe = Bool.True
 		ctx.at(tag).run!(late!)
 	}}>late</button>

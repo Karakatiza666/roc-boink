@@ -23,7 +23,7 @@ init! = |flags, _ctx| {
 	<ul>
 		{#each groups as g (g.id)}
 			<li>
-				<button class="ctx" onclick={|_| ctx.log!("ctx ${g.id}"); g.xs = g.xs.append(1)}>ctx</button>
+				<button class="ctx" onclick={|_, ctx| ctx.log!("ctx ${g.id}"); g.xs = g.xs.append(1)}>ctx</button>
 				<span>{g.id}={g.xs.len().to_str()}</span>
 			</li>
 		{/each}
@@ -31,7 +31,7 @@ init! = |flags, _ctx| {
 	<ol>
 		{#each groups.keep_if(|x| x.id != "a") as h (h.id)}
 			<li>
-				<button class="ctx" onclick={|_| ctx.log!("ctx ${h.id}"); h.xs = h.xs.append(1)}>ctx</button>
+				<button class="ctx" onclick={|_, ctx| ctx.log!("ctx ${h.id}"); h.xs = h.xs.append(1)}>ctx</button>
 				<span>{h.id}={h.xs.len().to_str()}</span>
 			</li>
 		{/each}

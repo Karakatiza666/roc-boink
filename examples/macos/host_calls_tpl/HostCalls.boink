@@ -49,8 +49,8 @@ init! = |_args, _ctx| { value: "none" }
 <vstack spacing={12} padding={All(20)}>
 	<text>{value}</text>
 	<hstack spacing={8}>
-		<button onclick={|_| ctx.at(value).run!(probe!)}>Probe</button>
-		<button onclick={|_| ctx.at(value).latest!("job", job_a!)}>Start A</button>
-		<button onclick={|_| ctx.at(value).latest!("job", job_b!)}>Start B</button>
+		<button onclick={|_, ctx| ctx.at(value).run!(probe!)}>Probe</button>
+		<button onclick={|_, ctx| ctx.at(value).latest!("job", job_a!)}>Start A</button>
+		<button onclick={|_, ctx| ctx.at(value).latest!("job", job_b!)}>Start B</button>
 	</hstack>
 </vstack>

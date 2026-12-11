@@ -15,5 +15,5 @@ init! = |_flags, _ctx| { row: { n: 1 } }
 <main>
 	<p id="top">top</p>
 	<Row bind:n={row.n} />
-	<button onclick={|_| ctx.focus!("#row-1")}>row 1</button>
+	<button onclick={|_, ctx| ctx.focus!("#row-1")}>row 1</button>
 </main>

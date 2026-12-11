@@ -11,5 +11,5 @@ load! = |_io, _w| Ok({})
 </script>
 
 <main>
-	<boink:effect on={|_| ctx.at(page: (feed, feed.items)).run!(load!)} />
+	<boink:effect on={|_, ctx| ctx.at(page: (feed, feed.items)).run!(load!)} />
 </main>

@@ -33,7 +33,7 @@ init! = |_flags, _ctx| { count: 0, total: 0, draft: "", pos: { x: 0, y: 0 }, tod
 }>
 	<input id="draft" bind:value={draft} />
 	<!-- An effect in one `match` branch makes the whole handler a `Ctx` handler. -->
-	<input id="fx" onkeydown={|e| match e.key {
+	<input id="fx" onkeydown={|e, ctx| match e.key {
 		"z" => { ctx.after!(10, |s| { ..s, note: "later" }) }
 		_ => {}
 	}} />

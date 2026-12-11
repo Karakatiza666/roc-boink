@@ -4,7 +4,7 @@ Users.boink:31:2  scope  {:then} part  reads nothing (its root scope `/@part`: a
 Users.boink:33:8  hole  text  reads nothing
 Users.boink:33:24  hole  text  reads count
 Users.boink:34:25  handler  click, no list  writes picked
-Users.boink:35:25  handler  click, no list  writes nothing
+Users.boink:35:30  handler  click, no list  writes nothing
 Users.boink:37:5  keys  {#each tags as t (t)}  reads tags
 Users.boink:38:11  hole  text  reads tags
 Users.boink:38:18  hole  text  reads nothing

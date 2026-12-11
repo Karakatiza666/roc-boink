@@ -371,7 +371,7 @@ def check_complete(srv):
     expect_labels("complete: nested item fields", srv.at("textDocument/completion", feat, *L("/>{tag.")), ["name", "on"], ["id"])
     expect_labels("complete: names in an inner each", srv.at("textDocument/completion", feat, *L("/>{tag.name", -8)),
                   ["tag", "tag_count", "row", "total", "rows", "page", "color", "size", "note", "model", "bump"], ["event", "ctx"])
-    expect_labels("complete: a handler has ctx; `|_|` binds no name (no implicit event)", srv.at("textDocument/completion", feat, *L("onclick={|_| size = ")), ["ctx", "size", "bump", "model"], ["row", "event"])
+    expect_labels("complete: `|_|` binds no name (no implicit event, no implicit ctx)", srv.at("textDocument/completion", feat, *L("onclick={|_| size = ")), ["size", "bump", "model"], ["row", "event", "ctx"])
     expect_labels("complete: item handler can drop", srv.at("textDocument/completion", feat, *L("<button onclick={|_| row.count = ")), ["row", "drop"], ["event"])
     expect_labels("complete: model fields through `model.`", srv.at("textDocument/completion", feat, *L("{@const tag_count = ")), ["rows", "page"])
     # Typed, broken buffers: an unclosed hole and a block tag being written.

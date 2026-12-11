@@ -49,15 +49,15 @@ init! = |_args, _ctx| { value: "none", loads: 0, shown: Bool.True }
 	<text>{value}</text>
 	<text>{loads}</text>
 	<hstack spacing={8}>
-		<button onclick={|_|
+		<button onclick={|_, ctx|
 			value = "loading"
 			loads = loads + 1
 			ctx.at(value).latest!("load", load!)
 		}>Load</button>
 		<button onclick={|_| shown = !shown}>Hide</button>
-		<button onclick={|_| ctx.at(value).run!(deep!)}>Deep</button>
+		<button onclick={|_, ctx| ctx.at(value).run!(deep!)}>Deep</button>
 	</hstack>
 	{#if shown}
-		<button onclick={|_| ctx.at(value).run!(slow!)}>Slow</button>
+		<button onclick={|_, ctx| ctx.at(value).run!(slow!)}>Slow</button>
 	{/if}
 </vstack>

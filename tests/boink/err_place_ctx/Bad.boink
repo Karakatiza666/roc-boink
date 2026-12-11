@@ -12,7 +12,7 @@ go! = |_io, w| {
 </script>
 
 <main>
-	<button onclick={|_|
+	<button onclick={|_, ctx|
 		ctx.at(hits).run!(go!)
 		ctx.after!(100, |s| { ..s, flash: "" })
 	}>Go</button>

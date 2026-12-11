@@ -58,13 +58,13 @@ init! = |_args, ctx| {
 		<text font-size={Fixed(60)} weight={Medium} design={MonospacedDigits}>{clock(cs)}</text>
 	</box>
 	<hstack spacing={8}>
-		<button onclick={|_| {
+		<button onclick={|_, ctx| {
 			cs = 0
 			running = Bool.False
 			laps = []
 			ctx.storage_remove!("laps")
 		}}>Reset</button>
-		<button enabled={running} onclick={|_| {
+		<button enabled={running} onclick={|_, ctx| {
 			ctx.storage_set!("laps", encode(lapped(laps, cs)))
 			laps = lapped(laps, cs)
 		}}>Lap</button>

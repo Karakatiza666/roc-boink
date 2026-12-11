@@ -289,14 +289,14 @@ init! = |_args, _ctx| {
 	{#if tab == "Lab"}
 		<vstack spacing={10} align={Fill}>
 			<hstack spacing={8}>
-				<button width={Fixed(110)} onclick={|_|
+				<button width={Fixed(110)} onclick={|_, ctx|
 					crash_status = "Running…"
 					ctx.at(crash_status).latest!("crash", crash!)
 				}>Crash a job</button>
 				<text text-style={Callout} squeeze={Yield}>{crash_status}</text>
 			</hstack>
 			<hstack spacing={8}>
-				<button width={Fixed(110)} onclick={|_|
+				<button width={Fixed(110)} onclick={|_, ctx|
 					many_count = 0
 					many_sum = 0
 					ctx.at(many_count, many_sum).latest!("many", many!)
@@ -304,12 +304,12 @@ init! = |_args, _ctx| {
 				<text text-style={Callout} squeeze={Yield}>{many_text(many_count, many_sum)}</text>
 			</hstack>
 			<hstack spacing={8}>
-				<button width={Fixed(110)} onclick={|_|
+				<button width={Fixed(110)} onclick={|_, ctx|
 					slow_running = Bool.True
 					slow_status = "Running…"
 					ctx.at(slow_status, slow_running).latest!("slow", slow!)
 				}>Slow job</button>
-				<button enabled={slow_running} onclick={|_|
+				<button enabled={slow_running} onclick={|_, ctx|
 					ctx.cancel!("slow")
 					slow_running = Bool.False
 					slow_status = "Cancelled; the job finishes and its answer is dropped."
@@ -317,7 +317,7 @@ init! = |_args, _ctx| {
 				<text text-style={Callout} squeeze={Yield}>{slow_status}</text>
 			</hstack>
 			<hstack spacing={8}>
-				<button width={Fixed(110)} onclick={|_|
+				<button width={Fixed(110)} onclick={|_, ctx|
 					late_status = "Running…"
 					ctx.at(late_status).latest!("late", late!)
 				}>Timed job</button>
@@ -327,7 +327,7 @@ init! = |_args, _ctx| {
 	{:else}
 		<vstack spacing={10} align={Fill}>
 			<hstack spacing={8}>
-				<button role={Default} onclick={|_|
+				<button role={Default} onclick={|_, ctx|
 					bands = List.repeat("", band_count)
 					done = 0
 					ticks = 0
@@ -335,12 +335,12 @@ init! = |_args, _ctx| {
 					status = "Drawing ${band_count.to_str()} bands…"
 					ctx.at(bands, done, status, drawing).latest!("draw", |io, w| draw!(with_detail(view, detail), io, w))
 				}>Draw</button>
-				<button enabled={drawing} onclick={|_|
+				<button enabled={drawing} onclick={|_, ctx|
 					ctx.cancel!("draw")
 					drawing = Bool.False
 					status = "Cancelled."
 				}>Cancel</button>
-				<button onclick={|_|
+				<button onclick={|_, ctx|
 					view = zoom(view)
 					bands = List.repeat("", band_count)
 					done = 0
@@ -349,7 +349,7 @@ init! = |_args, _ctx| {
 					status = "Drawing ${band_count.to_str()} bands…"
 					ctx.at(bands, done, status, drawing).latest!("draw", |io, w| draw!(with_detail(view, detail), io, w))
 				}>Zoom In</button>
-				<button onclick={|_|
+				<button onclick={|_, ctx|
 					view = home
 					bands = List.repeat("", band_count)
 					done = 0

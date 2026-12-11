@@ -10,5 +10,5 @@ Model : { menu : Menu.Binds, open : Bool }
 		<button id="close" onclick={|_| open = Bool.False}>close</button>
 	{/if}
 	<Menu bind:n={menu.n} />
-	<button onclick={|_| ctx.focus_last!("#items")}>last</button>
+	<button onclick={|_, ctx| ctx.focus_last!("#items")}>last</button>
 </main>

@@ -1142,10 +1142,10 @@ const VNode = union(enum) {
     await_: struct { id: u32, pending: *VNode },
 };
 
-/// The names the template binds itself (4.4): the model and the `Ctx` of a handler. The
-/// other names of the generated code start with `boink_`. A handler names its event data
-/// with its own parameter `|e|` (4.5, boink 0.15.0), so `event` is not one of them.
-const reserved = [_][]const u8{ "model", "ctx" };
+/// The name the template binds itself (4.4): the model. The other names of the generated
+/// code start with `boink_`. A handler names its event data and its `Ctx` with its own
+/// parameters `|e, ctx|` (4.5, 4.5.1), so `event` and `ctx` are not among them.
+const reserved = [_][]const u8{"model"};
 /// The name a `bind:` handler binds its event data to (the user writes no body there).
 const bind_event = "boink_bound";
 /// Names that the generated code had before GN1 (the model `m`, ...; in a component `scope` and
@@ -1570,7 +1570,6 @@ pub const Gen = struct {
     fn reservedRole(n: []const u8) []const u8 {
         const roles = [_][2][]const u8{
             .{ "model", "the model parameter of a handler" },
-            .{ "ctx", "the `Ctx` parameter of a handler" },
         };
         for (roles) |r| if (std.mem.eql(u8, r[0], n)) return r[1];
         return "a parameter";
@@ -1593,6 +1592,9 @@ pub const Gen = struct {
     /// named ... in this scope"), at the generated line. This check gives the `.boink` place.
     fn checkUnbound(g: *Gen, name: []const u8, pos: u32, buf: []const u8, toks: []const lex.Tok, in_handler: bool) E!void {
         if (g.resolve(name) != null or inList(g.script_names, name) or inList(g.imported, name) or inList(&module_names, name)) return;
+        // CTX1: `ctx` is no implicit name; the handler names its `Ctx` (4.5.1).
+        if (in_handler and std.mem.eql(u8, name, "ctx") and !bindsName(buf, toks, name))
+            return g.fail(pos, "HANDLER PARAMETER", "`ctx` is not bound: name the handler's `Ctx` as its second parameter, `{{|_, ctx| ...}}` (or `{{|e, ctx| ...}}` when it reads the event).", .{});
         // A handler's own statements (`drop(t)`, `select`), which boink lowers (4.5).
         if (in_handler and (std.mem.eql(u8, name, "drop") or std.mem.eql(u8, name, "select"))) return;
         // A label (`start: (busy, error)` of `ctx.at`, 4.8; a record field) names no value.
@@ -2406,7 +2408,7 @@ pub const Gen = struct {
     /// and the static attributes. Errors (title `BIND`, at the name): no entry, a `refuse`
     /// entry, and the entry's `attr` missing or text with holes. The names of a hole `attr`
     /// are checked here, in the scope of the element: the handler, which also reads them,
-    /// binds `ctx`.
+    /// binds its own parameters.
     fn bindUse(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!BindUse {
         const tag = el.tag.text(g.src);
         const title = try upper(g.a, at.prefix);
@@ -2509,7 +2511,7 @@ pub const Gen = struct {
         const e = at.value.expr;
         const name = at.name.text(g.src);
         if (e.toks.len > 0 and e.toks[0].kind == .pipe)
-            return g.fail(e.toks[0].start, "HANDLER PARAMETER", "The parameter of a handler is one name, or `_` when the handler does not read the event: `{s}={{|e| ...}}`.", .{name});
+            return g.fail(e.toks[0].start, "HANDLER PARAMETER", "A handler has the event's parameter, a name or `_` when the handler does not read the event, and optionally its `Ctx` parameter: `{s}={{|e| ...}}` or `{s}={{|e, ctx| ...}}`.", .{ name, name });
         var reads = false;
         for (e.toks, 0..) |t, k| {
             if (isWord(g.src, t, "event") and (k == 0 or e.toks[k - 1].kind != .dot)) reads = true;
@@ -2527,9 +2529,35 @@ pub const Gen = struct {
         if (g.attrKind(at.*) == .bind) return g.scope.append(g.a, .{ .name = bind_event, .kind = .{ .event = value } });
         const p = at.param.?;
         const name = p.text(g.src);
-        if (std.mem.eql(u8, name, "_")) return;
-        if (check) try g.paramName(name, p.start);
-        try g.scope.append(g.a, .{ .name = name, .kind = .{ .event = value } });
+        if (!std.mem.eql(u8, name, "_")) {
+            if (check) try g.paramName(name, p.start);
+            try g.scope.append(g.a, .{ .name = name, .kind = .{ .event = value } });
+        }
+        // The handler's `Ctx` (4.5.1): at the root `boink_ctx`, in an item the item's.
+        const c = at.ctx orelse return;
+        const cname = c.text(g.src);
+        if (std.mem.eql(u8, cname, "_")) return;
+        const each = g.innermostEach();
+        if (check) {
+            if (std.mem.eql(u8, cname, name)) return g.fail(c.start, "NAME CLASH", "`{s}` is both parameters of this handler: rename one.", .{name});
+            try g.paramName(cname, c.start);
+            if (g.component) return g.fail(c.start, "COMPONENT", "A handler with a `Ctx` parameter in a component: not yet, the handlers of a component are pure for now.", .{});
+            // AW6.4, JF5: the item's `Ctx` would write an item that is constant in its part,
+            // or whose place does not stay when the case changes.
+            if (each) |id| if (g.eachPay(id)) {
+                return g.fail(c.start, "MATCH EACH", "A `Ctx` parameter is not available in an item of an `{{#each}}` over a payload of a `{{:case}}` (version 1): a reply needs an item place that stays when the case changes. Use it in a handler outside the `{{#each}}`.", .{});
+            } else if (g.eachPart(id) != null) {
+                const item = g.eaches.items[id].item_name;
+                return g.fail(c.start, "AWAIT EACH", "A `Ctx` parameter in an item of an `{{#each}}` over the value of an `{{#await}}` part: in an item, the `Ctx` is the item's, and the item is read-only (the value is constant in its part). Use it in a handler outside the `{{#each}}`, or keep the list in the model. A handler in the item may write model fields and read `{s}`.", .{item});
+            };
+        }
+        try g.scope.append(g.a, .{ .name = cname, .kind = .{ .ctx = each } });
+    }
+
+    /// The handler names its `Ctx` (4.5.1): it is an act with a `Ctx`.
+    fn hasCtxParam(g: *Gen, at: *const parse.Attr) bool {
+        const c = at.ctx orelse return false;
+        return !std.mem.eql(u8, c.text(g.src), "_");
     }
 
     /// A handler's parameter must not shadow a name (4.4): a model field, a prop, a reserved
@@ -2809,14 +2837,6 @@ pub const Gen = struct {
                 for (us) |u| try g.noteUse(c.code, us, u, usePos(c.code, u, pos), c.scope_len, @max(ef, each_from));
             },
             .alias => |al| try g.noteName(al.root, pos, al.scope_len, each_from),
-            // AW6.4: `ctx` in an item of an each over a part value is zoomed to the item, and
-            // its replies and tasks would write it.
-            .ctx => |each| if (each) |id| if (g.eachPay(id)) {
-                return g.fail(pos, "MATCH EACH", "`ctx` is not available in an item of an `{{#each}}` over a payload of a `{{:case}}` (version 1): a reply needs an item place that stays when the case changes. Use `ctx` outside the `{{#each}}`.", .{});
-            } else if (g.eachPart(id) != null) {
-                const item = g.eaches.items[id].item_name;
-                return g.fail(pos, "AWAIT EACH", "`ctx` in an item of an `{{#each}}` over the value of an `{{#await}}` part: in an item, `ctx` is zoomed to the item, and the item is read-only (the value is constant in its part). Use `ctx` outside the `{{#each}}`, or keep the list in the model. A handler in the item may write model fields and read `{s}`.", .{item});
-            },
             else => {},
         }
     }
@@ -3117,7 +3137,7 @@ pub const Gen = struct {
 
     /// The parameters of a snippet: not a parameter of the hole functions, and each one once. A
     /// parameter may have the name of a field or of a name of the caller, which the snippet does
-    /// not see, and `model`, `ctx` or `ev`, which the hole functions do not have.
+    /// not see, and `model` or `ev`, which the hole functions do not have.
     fn snippetParams(g: *Gen, snip: *const parse.Snippet) E!void {
         for (snip.params, 0..) |param, k| {
             const name = param.text(g.src);
@@ -3156,10 +3176,9 @@ pub const Gen = struct {
                             }
                             const before = g.scope.items.len;
                             try g.pushParam(at, "", true);
-                            try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
                             const body = try g.handlerBody(at, el);
-                            if (g.needsCtx(&body)) {
-                                if (g.component) return g.fail(at.value.expr.span.start, "COMPONENT", "A handler with a `Ctx` (an effect, or `ctx`) in a component: not yet, the handlers of a component are pure for now.", .{});
+                            if (g.needsCtx(at, &body)) {
+                                if (g.component) return g.fail(at.value.expr.span.start, "COMPONENT", "A handler with a `Ctx` (an effect statement) in a component: not yet, the handlers of a component are pure for now.", .{});
                             }
                             try g.noteBody(&body, at.value.expr.span.start);
                             g.scope.shrinkRetainingCapacity(before);
@@ -4296,7 +4315,7 @@ pub const Gen = struct {
         const event = if (sub.event == .arg) arg.? else kind;
         const h = try g.handler(at, el, event, sub.value);
         if (sub.task) {
-            if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<{s}>` starts the task: `on={{|_| ctx.at(paths).run!(|io, w| ...)}}`.", .{tag});
+            if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<{s}>` starts the task: `on={{|_, ctx| ctx.at(paths).run!(|io, w| ...)}}`.", .{tag});
             // The writer tokens of its `ctx.at` tasks lead the argument (X2b): `>/hits name key`.
             const name = if (h.writers.len > 0) try g.print("{s} {s}", .{ h.writers, arg orelse "" }) else arg orelse "";
             if (key) |e| {
@@ -6433,12 +6452,11 @@ pub const Gen = struct {
         return best;
     }
 
-    /// A handler that gets a `Ctx`: a `name!` call anywhere in it (also in one `match`
-    /// branch or a loop, 3.1), or a use of `ctx`.
-    fn needsCtx(g: *Gen, body: *const Body) bool {
-        if (body.effect) return true;
-        for (body.uses) |u| if (g.resolve(u.name)) |k| if (k == .ctx) return true;
-        return false;
+    /// A handler that gets a `Ctx`: one that names it (`|e, ctx|`, 4.5.1), or a `name!` call
+    /// anywhere in it (also in one `match` branch or a loop, 3.1). The parameter decides, not
+    /// a use in the body.
+    fn needsCtx(g: *Gen, at: *const parse.Attr, body: *const Body) bool {
+        return body.effect or g.hasCtxParam(at);
     }
 
     // ---- the writers of a task: `ctx.at(...)` (docs/BOINK_TASK_WRITES.md 3.2, step X2) ----
@@ -6476,7 +6494,7 @@ pub const Gen = struct {
             if (!std.mem.eql(u8, method, "at")) {
                 if (other == null and !inList(&ctx_quiet, method)) {
                     other = pos;
-                    other_name = if (method.len > 0) try g.print("ctx.{s}", .{method}) else "ctx";
+                    other_name = if (method.len > 0) try g.print("{s}.{s}", .{ body.uses[u].name, method }) else body.uses[u].name;
                 }
                 continue;
             }
@@ -6792,7 +6810,6 @@ pub const Gen = struct {
             if (!std.mem.eql(u8, name, "_")) try g.checkTyped(t, name, at.value.expr.toks);
         };
         try g.pushParam(at, value orelse if (typed) |t| t.value else "", false);
-        try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
         const body = try g.handlerBody(at, el);
         const deps = try g.writeSet(body.leaves);
@@ -6813,10 +6830,10 @@ pub const Gen = struct {
         defer g.cur_edits = &.{};
         // V's run reports (docs/BOINK_RUN_WRITES.md 3.2, 15), with `Options.arm_reports`.
         const arms = if (sub) null else try g.armTokens(&body, deps, edits.len > 0);
-        // An act whose body uses the `Ctx` (an edit report, an effect, `ctx`) is in the table
+        // An act with the `Ctx` (an edit report, an effect, a `Ctx` parameter) is in the table
         // with the `Ctx`, and reports its arms itself. Any other act is pure, so `TestHost` runs
         // it: with arms it returns its mask too, and the op's act reports it (V2, 15.1).
-        const with = edits.len > 0 or g.needsCtx(&body);
+        const with = edits.len > 0 or g.needsCtx(at, &body);
         if (edits.len > 0 or (arms != null and with)) g.uses_ctx = true;
         g.table = if (with) .acts_with else .acts;
         g.r_counter = 0;
@@ -7208,7 +7225,7 @@ pub const Gen = struct {
         const part = if (h.with) g.acts_with.items[h.idx].part else g.acts.items[h.idx].part;
         if (part) |p| {
             const vs = try g.print("{s}{s}", .{ g.partSp(), try g.partArgs(try g.partChain(p)) });
-            if (h.with) return g.print("On(\"{s}\", {s}, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with_p{d}!({d}, {s}, boink_m, boink_env, boink_d, boink_ev, ctx)))", .{ event, masked, p, h.idx, vs });
+            if (h.with) return g.print("On(\"{s}\", {s}, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with_p{d}!({d}, {s}, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))", .{ event, masked, p, h.idx, vs });
             return g.print("On(\"{s}\", {s}, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p{d}({d}, {s}, boink_m, boink_env, boink_d, boink_ev){s}))", .{ event, masked, p, h.idx, vs, if (g.acts_mask) ".0" else "" });
         }
         const cn = g.cnArg();
@@ -9377,7 +9394,7 @@ pub const Gen = struct {
             }
             if (mainArms(g.acts_with.items) > 0) {
                 try o.ln(a, 0, try g.print("boink_on_with : {s}Str, U8, U64 -> Attr({s})", .{ cs, g.model }));
-                try o.ln(a, 0, try g.print("boink_on_with = |{s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, {s}boink_m, boink_env, boink_d, boink_ev, ctx)))", .{ cnp, cnp }));
+                try o.ln(a, 0, try g.print("boink_on_with = |{s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, {s}boink_m, boink_env, boink_d, boink_ev, boink_ctx)))", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (g.used_scope) {
@@ -10313,6 +10330,19 @@ fn joinOr(a: Allocator, names: []const []const u8) ![]const u8 {
 }
 
 /// `word` in `text` as a whole name (not part of a longer one).
+/// `name` is bound by a Roc binder in `toks`: a lambda parameter (`|a, name|`) or a local
+/// (`name = e` at a statement start). For the hint of a free `ctx` (4.5.1).
+fn bindsName(buf: []const u8, toks: []const lex.Tok, name: []const u8) bool {
+    for (toks, 0..) |t, i| {
+        if (t.kind != .lower or !std.mem.eql(u8, buf[t.start..t.end], name)) continue;
+        const prev: ?lex.Kind = if (i > 0) toks[i - 1].kind else null;
+        const next: ?lex.Kind = if (i + 1 < toks.len) toks[i + 1].kind else null;
+        if ((prev == .pipe or prev == .comma) and (next == .pipe or next == .comma)) return true;
+        if (next == .eq and (i == 0 or t.nl_before or t.semi)) return true;
+    }
+    return false;
+}
+
 fn usesWord(text: []const u8, word: []const u8) bool {
     var p: usize = 0;
     while (std.mem.indexOfPos(u8, text, p, word)) |at| {
@@ -10840,7 +10870,7 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
     }
     // Accepted where the target honors them: mode bits 32 and 64 in the view, op `n` 4 and 8;
     // in any order with a mode word; the explain text names them.
-    const ok = head ++ "<main><b onclick|prevent={|_| n = 1}>a</b><i onclick|stop={|_| n = 2}>b</i><s onclick|shape|prevent|stop={|_| n = 3}>c</s><u onclick|stop|full|prevent={|_| n = 4}>d</u><em onclick={|_| n = 5}>e</em><q onclick|prevent|stop={|_| ctx.log!(\"q\"); n = 6}>f</q></main>";
+    const ok = head ++ "<main><b onclick|prevent={|_| n = 1}>a</b><i onclick|stop={|_| n = 2}>b</i><s onclick|shape|prevent|stop={|_| n = 3}>c</s><u onclick|stop|full|prevent={|_| n = 4}>d</u><em onclick={|_| n = 5}>e</em><q onclick|prevent|stop={|_, ctx| ctx.log!(\"q\"); n = 6}>f</q></main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
     const out = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &honors, .explain = .text }, &d);
     for ([_][]const u8{
@@ -11482,10 +11512,13 @@ test "handler parameter (4.5, boink 0.15.0): `|e|` binds the event data, `|_|` b
         .{ .body = "<main><b onclick={n = n + 1}>x</b></main>", .title = "HANDLER PARAMETER", .text = "`onclick` needs a parameter before its statements: write `onclick={|_| n = n + 1}`.", .at = "onclick" },
         .{ .body = "<main><input onkeydown|shape={if event == \"Enter\" { s = \"\" }} /></main>", .title = "HANDLER PARAMETER", .text = "`onkeydown|shape` needs a parameter before its statements: write `onkeydown|shape={|event| if event == \"Enter\" { s = \"\" }}`.", .at = "onkeydown" },
         .{ .body = "<main><boink:url on={s = event} /></main>", .title = "HANDLER PARAMETER", .text = "`on` needs a parameter before its statements: write `on={|event| s = event}`.", .at = "on=" },
-        .{ .body = "<main><b onclick={|a, b| n = 1}>x</b></main>", .title = "HANDLER PARAMETER", .text = "The parameter of a handler is one name", .at = "|a" },
+        .{ .body = "<main><b onclick={|a, b, c| n = 1}>x</b></main>", .title = "HANDLER PARAMETER", .text = "A handler has the event's parameter, a name or `_`", .at = "|a" },
+        // CTX1 (4.5.1): no implicit `ctx`; the hint gives the second parameter.
+        .{ .body = "<main><b onclick={|_| ctx.log!(\"x\")}>x</b></main>", .title = "HANDLER PARAMETER", .text = "`ctx` is not bound: name the handler's `Ctx` as its second parameter, `{|_, ctx| ...}`", .at = "ctx." },
+        .{ .body = "<main><b onclick={|e, e| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`e` is both parameters of this handler", .at = "e| n" },
+        .{ .body = "<main><b onclick={|_, n| s = \"\"}>x</b></main>", .title = "NAME CLASH", .text = "`n` is the parameter of this handler and a field of `Model`", .at = "n| s" },
         // Shadowing (4.4): a field, a reserved name, a template name, a `<script>` name.
         .{ .body = "<main><b onclick={|n| s = \"\"}>x</b></main>", .title = "NAME CLASH", .text = "`n` is the parameter of this handler and a field of `Model` (M.boink:2:11)", .at = "n| s" },
-        .{ .body = "<main><b onclick={|ctx| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`ctx` is the parameter of this handler and a name of the generated code (the `Ctx` parameter of a handler): rename the parameter, for example `ctx_arg`.", .at = "ctx|" },
         .{ .body = "<main><b onclick={|model| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`model` is the parameter of this handler and a name of the generated code (the model parameter of a handler): rename the parameter, for example `model_arg`.", .at = "model|" },
         .{ .body = "<main>{#key s as k}<b onclick={|k| n = 1}>x</b>{/key}</main>", .title = "NAME CLASH", .text = "`k` is the parameter of this handler and a name of the template (M.boink:7:18)", .at = "k| n" },
         .{ .body = "<main><b onclick={|boink_x| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "Names starting with `boink_` are for the generated code", .at = "boink_x" },
@@ -12129,7 +12162,7 @@ test "V2: reports by default; pure acts return their mask, the base report of an
     }
     // An act with a `Ctx` reports its mask itself, at its end.
     {
-        const src = head ++ "<main><i onclick={|_| if n > 0 { ctx.log!(\"x\"); n = 0 }}>b</i>{n}</main>";
+        const src = head ++ "<main><i onclick={|_, ctx| if n > 0 { ctx.log!(\"x\"); n = 0 }}>b</i>{n}</main>";
         var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
         const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
         try expectIn(out.roc, &.{ "\t\t\tCtx.edit!(boink_ctx, \"arm\", $boink_a.to_str())\n\t\t\t$boink_m\n", "b: \"1 #b0 #1\", i: 0, j: 1 }" }, &.{"(Model, U64)"});
@@ -12714,7 +12747,7 @@ test "await on dvui (AW6.1a, AW9.3): `Await` in the view in its key scope, part 
     defer arena.deinit();
     const a = arena.allocator();
     const head = "<script lang=\"roc\">\nimport core.Io\nModel : { q : Str, count : U64, retry : U64, rows : List(Str) }\nload! : Str, Io({}) => Try(Str, [Canceled])\nload! = |q, _io| Ok(q)\n</script>\n";
-    const src = head ++ "<window>{#await |io| load!(q, io)}<column><label>Loading {q}</label><button onclick={|_| ctx.log!(q)}>log</button></column>{:then s}<column><label>{s} n={count}</label><button onclick={|_| retry = retry + 1}>retry</button></column>{:catch e}<label>{Str.inspect(e)}</label>{/await}{#await |io| load!(\"x\", io) then t}<label>{t}</label>{/await}</window>";
+    const src = head ++ "<window>{#await |io| load!(q, io)}<column><label>Loading {q}</label><button onclick={|_, ctx| ctx.log!(q)}>log</button></column>{:then s}<column><label>{s} n={count}</label><button onclick={|_| retry = retry + 1}>retry</button></column>{:catch e}<label>{Str.inspect(e)}</label>{/await}{#await |io| load!(\"x\", io) then t}<label>{t}</label>{/await}</window>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
     for ([_][]const u8{
@@ -12789,7 +12822,7 @@ test "await (AW5): labels in a part view: the `/@part` root, absolute scopes, a 
     defer arena.deinit();
     const a = arena.allocator();
     const head = "<script lang=\"roc\">\nimport core.Io\nModel : { q : Str, count : U64, retry : U64, cls : Str }\nload! : Str, Io({}) => Try(Str, [Canceled])\nload! = |q, _io| Ok(q)\n</script>\n";
-    const src = head ++ "<div>{#await |io| load!(q, io)}<p>...</p>{:then hits}<div><p class={cls}>{hits} n={count}</p><button onclick={|_| retry = retry + 1}>Retry</button><button onclick={|_| model}>All</button><button onclick={|_| ctx.log!(hits)}>Log</button></div>{:catch e}<p>{Str.inspect(e)}</p>{/await}<p>{count}</p></div>";
+    const src = head ++ "<div>{#await |io| load!(q, io)}<p>...</p>{:then hits}<div><p class={cls}>{hits} n={count}</p><button onclick={|_| retry = retry + 1}>Retry</button><button onclick={|_| model}>All</button><button onclick={|_, ctx| ctx.log!(hits)}>Log</button></div>{:catch e}<p>{Str.inspect(e)}</p>{/await}<p>{count}</p></div>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.html, .explain = .text }, &d);
     for ([_][]const u8{
@@ -12833,7 +12866,7 @@ test "await (AW5): labels in a part view: the `/@part` root, absolute scopes, a 
     try std.testing.expect(std.mem.indexOf(u8, out2.roc, "boink_scope") == null);
 }
 
-test "await each (AW6.4): an `{#each}` over a part value reads it by env index, its sets are 0; writes, `bind:`, `select=`, `ctx` are AWAIT EACH" {
+test "await each (AW6.4): an `{#each}` over a part value reads it by env index, its sets are 0; writes, `bind:`, `select=`, a `Ctx` parameter are AWAIT EACH" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -12870,12 +12903,12 @@ test "await each (AW6.4): an `{#each}` over a part value reads it by env index, 
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out1.roc });
         return error.TestUnexpectedResult;
     };
-    // The errors: a write to the item, `drop`, `bind:`, `select=`, `ctx`, an inner each's item.
+    // The errors: a write to the item, `drop`, `bind:`, `select=`, a `Ctx` parameter, an inner each's item.
     const bad = [_][]const u8{
         "<li><button onclick={|_| h.name = \"x\"}>x</button></li>",
         "<li><button onclick={|_| drop(h)}>x</button></li>",
         "<li><input bind:value={h.name} /></li>",
-        "<li><button onclick={|_| ctx.log!(h.name)}>x</button></li>",
+        "<li><button onclick={|_, ctx| ctx.log!(h.name)}>x</button></li>",
     };
     for (bad) |body| {
         const src = try std.fmt.allocPrint(a, "{s}<main>{{#await |io| load!(q, io) then hits}}<ul>{{#each hits as h (h.id)}}{s}{{/each}}</ul>{{/await}}</main>", .{ head, body });

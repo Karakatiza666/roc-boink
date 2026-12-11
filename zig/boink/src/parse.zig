@@ -112,27 +112,40 @@ pub const Attr = struct {
     /// the bars of `{|e| ...}`, or `_`. Then `value.expr` is the body after the bars. Null when
     /// the braces do not start with `|name|` (gen reports it); always null for another form.
     param: ?Span = null,
+    /// The handler's `Ctx` parameter (4.5.1): the second name of `{|e, ctx| ...}`, or null.
+    ctx: ?Span = null,
 };
 
-/// The parameter at the start of a handler's braces: `|e|` or `|_|` (spaces allowed),
-/// from `start` to `end` of `src`. `name` is the name's span, `body` the offset after the
-/// closing bar. Null when the text does not start with one name between two bars. On text,
-/// not tokens, so the language server reads it the same way as you type.
-pub const Param = struct { name: Span, body: u32 };
+/// The parameters at the start of a handler's braces: `|e|`, `|_|` or `|e, ctx|` (spaces
+/// allowed), from `start` to `end` of `src`. `name` is the first name's span, `ctx` the
+/// second's (the handler's `Ctx`, 4.5.1), `body` the offset after the closing bar. Null when
+/// the text does not start with one or two names between two bars. On text, not tokens, so
+/// the language server reads it the same way as you type.
+pub const Param = struct { name: Span, ctx: ?Span = null, body: u32 };
+
+fn paramName(src: []const u8, p: *usize, end: usize) ?Span {
+    while (p.* < end and (src[p.*] == ' ' or src[p.*] == '\t')) p.* += 1;
+    const ns = p.*;
+    if (p.* >= end or !(std.ascii.isLower(src[p.*]) or src[p.*] == '_')) return null;
+    while (p.* < end and (std.ascii.isAlphanumeric(src[p.*]) or src[p.*] == '_')) p.* += 1;
+    const ne = p.*;
+    while (p.* < end and (src[p.*] == ' ' or src[p.*] == '\t')) p.* += 1;
+    return .{ .start = @intCast(ns), .end = @intCast(ne) };
+}
 
 pub fn handlerParam(src: []const u8, start: usize, end: usize) ?Param {
     var p = start;
     while (p < end and std.ascii.isWhitespace(src[p])) p += 1;
     if (p >= end or src[p] != '|') return null;
     p += 1;
-    while (p < end and (src[p] == ' ' or src[p] == '\t')) p += 1;
-    const ns = p;
-    if (p >= end or !(std.ascii.isLower(src[p]) or src[p] == '_')) return null;
-    while (p < end and (std.ascii.isAlphanumeric(src[p]) or src[p] == '_')) p += 1;
-    const ne = p;
-    while (p < end and (src[p] == ' ' or src[p] == '\t')) p += 1;
+    const name = paramName(src, &p, end) orelse return null;
+    var ctx: ?Span = null;
+    if (p < end and src[p] == ',') {
+        p += 1;
+        ctx = paramName(src, &p, end) orelse return null;
+    }
     if (p >= end or src[p] != '|') return null;
-    return .{ .name = .{ .start = @intCast(ns), .end = @intCast(ne) }, .body = @intCast(p + 1) };
+    return .{ .name = name, .ctx = ctx, .body = @intCast(p + 1) };
 }
 
 pub const Script = struct {
@@ -393,16 +406,18 @@ pub const Parser = struct {
         }
         const n = splitName(name, src);
         var param: ?Span = null;
+        var ctx: ?Span = null;
         if (n.form == .on and value == .expr) {
             const e = value.expr;
             if (handlerParam(src, e.span.start, e.span.end)) |hp| {
                 param = hp.name;
+                ctx = hp.ctx;
                 var k: usize = 0;
                 while (k < e.toks.len and e.toks[k].start < hp.body) k += 1;
                 value = .{ .expr = .{ .span = trimSpan(src, hp.body, e.span.end), .toks = e.toks[k..] } };
             }
         }
-        return .{ .name = name, .form = n.form, .prefix = n.prefix, .arg = n.arg, .mods = try n.mods(ps.gpa, src), .value = value, .param = param };
+        return .{ .name = name, .form = n.form, .prefix = n.prefix, .arg = n.arg, .mods = try n.mods(ps.gpa, src), .value = value, .param = param, .ctx = ctx };
     }
 
     /// XS1: an attribute name is text in the HTML attribute-name grammar: no white space, no
@@ -952,25 +967,28 @@ test "attribute names: prefix, arg and modifiers by grammar only (docs/BOINK_SCH
 test "a handler's parameter: `|e|` or `|_|` before the body, only on an `on` attribute (4.5)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const src = "<p onclick={|e| n = e} onkeydown|shape={ | _ | xs = []} on={|t|n = t; m = t} title={|x| x} onblur={n = 1} oninput={|a, b| n = a} />";
+    const src = "<p onclick={|e| n = e} onkeydown|shape={ | _ | xs = []} on={|t|n = t; m = t} title={|x| x} onblur={n = 1} oninput={|a, b| n = a} onfocus={|a, b, c| n = a} />";
     var d: Diag = .{ .gpa = arena.allocator(), .file = "", .src = src };
     var ps: Parser = .{ .src = src, .gpa = arena.allocator(), .diag = &d };
     const file = try ps.parseFile();
     const at = file.nodes[0].element.attrs;
-    const Want = struct { param: ?[]const u8, body: []const u8, toks: usize };
+    const Want = struct { param: ?[]const u8, body: []const u8, toks: usize, ctx: ?[]const u8 = null };
     const want = [_]Want{
         .{ .param = "e", .body = "n = e", .toks = 3 },
         .{ .param = "_", .body = "xs = []", .toks = 4 },
         .{ .param = "t", .body = "n = t; m = t", .toks = 7 },
         // Not a handler: the braces are an expression (a lambda) as before.
         .{ .param = null, .body = "|x| x", .toks = 4 },
-        // A handler with no parameter, or with two: gen reports it.
+        // A handler with no parameter, or with three: gen reports it.
         .{ .param = null, .body = "n = 1", .toks = 3 },
-        .{ .param = null, .body = "|a, b| n = a", .toks = 8 },
+        // The second parameter is the handler's `Ctx` (4.5.1).
+        .{ .param = "a", .body = "n = a", .toks = 3, .ctx = "b" },
+        .{ .param = null, .body = "|a, b, c| n = a", .toks = 10 },
     };
     try std.testing.expectEqual(want.len, at.len);
     for (want, at) |w, a| {
         if (w.param) |wp| try std.testing.expectEqualStrings(wp, a.param.?.text(src)) else try std.testing.expect(a.param == null);
+        if (w.ctx) |wc| try std.testing.expectEqualStrings(wc, a.ctx.?.text(src)) else try std.testing.expect(a.ctx == null);
         try std.testing.expectEqualStrings(w.body, a.value.expr.span.text(src));
         try std.testing.expectEqual(w.toks, a.value.expr.toks.len);
         try std.testing.expect(a.value.expr.toks[0].start == a.value.expr.span.start);

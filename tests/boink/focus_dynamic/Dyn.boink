@@ -13,5 +13,5 @@ init! = |_flags, _ctx| { field: "later" }
 
 <main>
 	<input id={field} />
-	<button onclick={|_| ctx.focus!("#later")}>later</button>
+	<button onclick={|_, ctx| ctx.focus!("#later")}>later</button>
 </main>

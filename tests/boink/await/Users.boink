@@ -32,7 +32,7 @@ init! = |_flags, _ctx| { id: 1, retry: 0, count: 0, picked: 0, tags: ["a"], lang
 		<div>
 			<p>{user.name} has {count} items</p>
 			<button onclick={|_| picked = user.id}>Pick</button>
-			<button onclick={|_| ctx.log!(user.name)}>Log</button>
+			<button onclick={|_, ctx| ctx.log!(user.name)}>Log</button>
 			<ul>
 				{#each tags as t (t)}
 					<li>{t} of {user.name}</li>

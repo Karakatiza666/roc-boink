@@ -160,7 +160,7 @@ components and subscriptions
 
 <Counter bind:count={item.tally.count} label={item.name} />
 <boink:every ms="1000" on={|e| now = I64.from_str(e) ?? now} />
-<boink:task key={query} on={|_| ctx.run!(|io| search!(query, io))} />
+<boink:task key={query} on={|_, ctx| ctx.run!(|io| search!(query, io))} />
 
 ---
 
@@ -244,7 +244,7 @@ a directive with more than one modifier (anim_always)
 a method whose name is a template keyword stays in the expression (ctx.at)
 ============================================================
 
-<button onclick={|_| ctx.at(hits, start: (busy, error)).run!(go!)}>go</button>
+<button onclick={|_, ctx| ctx.at(hits, start: (busy, error)).run!(go!)}>go</button>
 {x.as(y)}
 
 ---

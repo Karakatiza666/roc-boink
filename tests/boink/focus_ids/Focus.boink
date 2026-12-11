@@ -25,17 +25,17 @@ init! = |_flags, _ctx| { on: Bool.True, rows: [{ id: 1, name: "a" }], panel: { n
 {/snippet}
 
 <main>
-	<button id="save" onclick={|_| ctx.focus!("#save")}>save</button>
+	<button id="save" onclick={|_, ctx| ctx.focus!("#save")}>save</button>
 	{#if on}
 		<input id="name" />
 	{:else}
 		<p id="off">off</p>
 	{/if}
-	<button class="to-name" onclick={|_| ctx.focus!("#name")}>name</button>
-	<button class="to-off" onclick={|_| ctx.focus!("#off")}>off</button>
+	<button class="to-name" onclick={|_, ctx| ctx.focus!("#name")}>name</button>
+	<button class="to-off" onclick={|_, ctx| ctx.focus!("#off")}>off</button>
 	<ul>
 		{#each rows as r (r.id)}
-			<li><button id="row" onclick={|_| ctx.focus_last!("#row")}>{r.name}</button></li>
+			<li><button id="row" onclick={|_, ctx| ctx.focus_last!("#row")}>{r.name}</button></li>
 		{/each}
 	</ul>
 	{#await |io| load!(io)}
@@ -43,13 +43,13 @@ init! = |_flags, _ctx| { on: Bool.True, rows: [{ id: 1, name: "a" }], panel: { n
 	{:then got}
 		<p id="got">{got}</p>
 	{/await}
-	<button class="to-wait" onclick={|_| ctx.focus!("#wait")}>wait</button>
-	<button class="to-got" onclick={|_| ctx.focus!("#got")}>got</button>
+	<button class="to-wait" onclick={|_, ctx| ctx.focus!("#wait")}>wait</button>
+	<button class="to-got" onclick={|_, ctx| ctx.focus!("#got")}>got</button>
 	{@render field("Label")}
-	<button class="to-snip" onclick={|_| ctx.focus!("#snip")}>snip</button>
+	<button class="to-snip" onclick={|_, ctx| ctx.focus!("#snip")}>snip</button>
 	<Panel bind:n={panel.n} />
-	<button class="to-inner" onclick={|_| Ctx.focus!(ctx, "#inner")}>inner</button>
+	<button class="to-inner" onclick={|_, ctx| Ctx.focus!(ctx, "#inner")}>inner</button>
 	<!-- Not one literal id: not checked. -->
-	<button class="computed" onclick={|_| ctx.focus!("#${target}")}>computed</button>
-	<button class="selector" onclick={|_| ctx.focus!("main .nowhere")}>selector</button>
+	<button class="computed" onclick={|_, ctx| ctx.focus!("#${target}")}>computed</button>
+	<button class="selector" onclick={|_, ctx| ctx.focus!("main .nowhere")}>selector</button>
 </main>

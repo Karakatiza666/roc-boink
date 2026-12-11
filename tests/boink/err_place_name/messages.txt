@@ -1,7 +1,7 @@
-── ● PLACE ── Bad.boink:12:37
+── ● PLACE ── Bad.boink:12:42
 
-12 | 	<boink:effect on={|_| ctx.at(hits, search.hits).run!(go!)} />
-     	                                   ^
+12 | 	<boink:effect on={|_, ctx| ctx.at(hits, search.hits).run!(go!)} />
+     	                                        ^
 
 Two writers are named `hits`: name one, `name: search.hits`.
 

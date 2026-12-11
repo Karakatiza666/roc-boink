@@ -1,7 +1,7 @@
-── ● PLACE ── Bad.boink:14:31
+── ● PLACE ── Bad.boink:14:36
 
-14 | 	<boink:effect on={|_| ctx.at(page: (feed, feed.items)).run!(load!)} />
-     	                             ^
+14 | 	<boink:effect on={|_, ctx| ctx.at(page: (feed, feed.items)).run!(load!)} />
+     	                                  ^
 
 The group `page` has overlapping paths: `feed` and `feed.items`. One write of a group writes each path one time.
 

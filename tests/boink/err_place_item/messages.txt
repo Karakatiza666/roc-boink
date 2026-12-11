@@ -1,7 +1,7 @@
-── ● PLACE ── Bad.boink:18:35
+── ● PLACE ── Bad.boink:18:40
 
-18 | 		<li><button onclick={|_| ctx.at(total).run!(go!)}>{it.n}</button></li>
-     		                                ^
+18 | 		<li><button onclick={|_, ctx| ctx.at(total).run!(go!)}>{it.n}</button></li>
+     		                                     ^
 
 `total` is not a path of the item `it`: in an `{#each}`, `ctx` is the item's, so `ctx.at` names paths of `it` (`it`, `it.field`).
 

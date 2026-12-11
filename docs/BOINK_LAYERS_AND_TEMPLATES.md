@@ -297,7 +297,7 @@ visible = |f, t| f == "all" or (f == "active") == !t.done
 | `bind:value={path}` | `Hole(12, "value", ...)` and an `input` handler `path = event` | The write is quiet when the path holds no list an `each` shows (6.5) |
 | `bind:checked={path}` | `Hole(13, "checked", ...)` and a `change` handler `path = event == "true"` | |
 | `onclick={\|_\| stmt}` | `On("click", mode, Pure(...))` | Statements in 6.5 |
-| `onclick={\|_\| stmt with ctx}` (a name with `!` in the statement) | `On("click", mode, With(...))`; `ctx` is in scope | Replies at the root type with the env |
+| `onclick={\|_, ctx\| stmt with ctx}` (a name with `!` in the statement) | `On("click", mode, With(...))`; `ctx` is in scope | Replies at the root type with the env |
 | `{#if c}...{:else if c2}...{:else}...{/if}` | One branch: `Show`. More: `Switch` on "0", "1", "2" | |
 | `{#each xs as x (key)}` | `Each`, with a generated getter and writer for `xs` | `xs` must be a path. `{#each xs as x, i (key)}`: `i` is `env[d + k]` |
 | `{#each xs as x (key) selected={path}}` | `EachSel`; `selected` is a Bool in the item; `onclick={\|_\| select}` | Extension of Svelte |

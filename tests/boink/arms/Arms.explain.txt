@@ -18,9 +18,9 @@ Arms.boink:35:33  handler  click, no list  writes count
 Arms.boink:35:33  rest  writes nothing
 Arms.boink:35:62  arm 0  writes count
 Arms.boink:37:32  handler  click, full  writes all (it writes `model`, or a place boink cannot follow)
-Arms.boink:39:31  handler  click, no list  writes note
-Arms.boink:39:31  rest  writes nothing
-Arms.boink:39:63  arm 0  writes note
+Arms.boink:39:36  handler  click, no list  writes note
+Arms.boink:39:36  rest  writes nothing
+Arms.boink:39:68  arm 0  writes note
 Arms.boink:41:32  handler  click, shape, edits todos  writes todos
 Arms.boink:43:3  keys  {#each todos as todo (todo.id)}  reads todos
 Arms.boink:45:23  handler  keydown, item  writes todos[].editing todos[].draft todos[].title

@@ -827,6 +827,19 @@ fn paramAt(src: []const u8, start: u32, off: usize) ?[]const u8 {
     return if (std.mem.eql(u8, name, "_")) null else name;
 }
 
+/// The handler's `Ctx` parameter (`ctx` of `|e, ctx|`, docs/TEMPLATES_DESIGN.md 4.5.1), when
+/// `off` is after the bars; null for none or `_`.
+fn ctxParamAt(src: []const u8, start: u32, off: usize) ?[]const u8 {
+    const p = parse.handlerParam(src, start, src.len) orelse return null;
+    if (off < p.body) return null;
+    const c = p.ctx orelse return null;
+    const name = c.text(src);
+    return if (std.mem.eql(u8, name, "_")) null else name;
+}
+
+/// What hover and completion say of a handler's `Ctx` parameter.
+const ctx_detail = "the handler's Ctx (effects, tasks, replies); in an {#each} item, the item's";
+
 /// The type and meaning of a handler's parameter on `tag`: a subscription's own (schema
 /// `value_type` and `doc`, A9: `F64` in `<boink:frame>`), a typed event's (`.event_values`,
 /// KE1: `Html.KeyEvent` of `onkeydown`), else the event data text.
@@ -1035,7 +1048,8 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
     if (handler) {
         if (paramAt(src, start, off)) |p| if (!(try seen.getOrPut(a, p)).found_existing)
             try out.append(a, .{ .label = p, .kind = K.variable, .detail = try eventDetail(a, an.req.schema, tag, word) });
-        if (!self.component) try out.append(a, .{ .label = "ctx", .kind = K.variable, .detail = "the Ctx of the handler (effects)" });
+        if (ctxParamAt(src, start, off)) |c| if (!(try seen.getOrPut(a, c)).found_existing)
+            try out.append(a, .{ .label = c, .kind = K.variable, .detail = try std.fmt.allocPrint(a, "Ctx({s}), {s}", .{ self.model, ctx_detail }) });
         if (scope.at.in_select) try out.append(a, .{ .label = "select", .kind = K.keyword, .detail = "select this item" });
         for (scope.at.names) |b| if (b.kind == .item) {
             try out.append(a, .{ .label = "drop", .kind = K.function, .detail = "drop(item): remove an {#each} item" });
@@ -1362,6 +1376,11 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
         try md.print(a, "```roc\n{s} : {s}\n```\n{s}\n", .{ word, ty, try eventDetail(a, req.schema, ctx.expr.tag, ctx.expr.word) });
         range = rangeOf(src, ws, we);
     }
+    // The handler's `Ctx` parameter (`|e, ctx|`, 4.5.1).
+    if (md.items.len == 0 and ctx == .expr and ctx.expr.owner == .attr and std.mem.startsWith(u8, ctx.expr.word, "on")) if (ctxParamAt(src, ctx.expr.start, we)) |c| if (std.mem.eql(u8, word, c) and pathBefore(a, src, ctx.expr.start, ws).path.len == 0) {
+        try md.print(a, "```roc\n{s} : Ctx({s})\n```\n{s}\n", .{ word, an.self.model, ctx_detail });
+        range = rangeOf(src, ws, we);
+    };
     // KE1: `e.key`, `e.mods.primary` of a typed event: the field's type and doc.
     if (md.items.len == 0 and param != null and ctx == .expr) if (typedEvent(req.schema, ctx.expr.tag, ctx.expr.word)) |te| {
         const before = pathBefore(a, src, ctx.expr.start, ws);
@@ -1707,7 +1726,7 @@ const sample =
     \\
     \\<ul>
     \\  {#each todos as todo (todo.id)}
-    \\    <li onclick={|ev2| todo.done = !todo.done}>{todo.title} {left(todos)}</li>
+    \\    <li onclick={|ev2, c| todo.done = !todo.done}>{todo.title} {left(todos)}</li>
     \\  {/each}
     \\</ul>
     \\
@@ -1776,8 +1795,10 @@ test "lsp_analyze: completion of fields, names in scope, and while typing" {
     const a = arena.allocator();
     const fields = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.boink", .text = sample, .position = pointAfter(sample, "{todo.") });
     try testing.expect(hasLabel(fields, "title") and hasLabel(fields, "done") and !hasLabel(fields, "draft"));
-    const names = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.boink", .text = sample, .position = pointAfter(sample, "onclick={|ev2| ") });
-    for ([_][]const u8{ "todo", "todos", "draft", "model", "ev2", "ctx", "left", "drop" }) |n| try testing.expect(hasLabel(names, n));
+    const names = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.boink", .text = sample, .position = pointAfter(sample, "onclick={|ev2, c| ") });
+    for ([_][]const u8{ "todo", "todos", "draft", "model", "ev2", "c", "left", "drop" }) |n| try testing.expect(hasLabel(names, n));
+    // The `Ctx` is the handler's parameter (4.5.1): no implicit `ctx`.
+    try testing.expect(!hasLabel(names, "ctx"));
     // The parameter's name, not `event` (boink 0.15.0); in the bars, not yet.
     try testing.expect(!hasLabel(names, "event"));
     const in_bars = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.boink", .text = sample, .position = pointAfter(sample, "onclick={|ev") });
@@ -1834,6 +1855,10 @@ test "lsp_analyze: `<boink:frame>` (A9): the tag, its one attribute, the type of
     const el = "<p onclick={|ev2| n = ev2}>x</p>";
     const hp = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/E.boink", .text = el, .position = pointAfter(el, "n = ev") })).?;
     try testing.expect(std.mem.indexOf(u8, hp.contents.value, "ev2 : Str") != null);
+    // Its `Ctx` parameter (4.5.1), any name.
+    const wc = "<script lang=\"roc\">\nModel : { n : Str }\n</script>\n<p onclick={|ev2, cx| cx.log!(ev2)}>x</p>";
+    const hc = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/E.boink", .text = wc, .position = pointAfter(wc, "| c") })).?;
+    try testing.expect(std.mem.indexOf(u8, hc.contents.value, "cx : Ctx(Model)") != null);
     // An element's handler with `|_|` binds no name.
     const in_el = try complete(a, testing.io, .{ .op = "complete", .path = "/x/F.boink", .text = src, .position = pointAfter(src, "bar.to(0") });
     try testing.expectEqualStrings("none", detail(in_el));
@@ -2160,7 +2185,7 @@ test "lsp_analyze: a focus call's unknown literal id (KT4), the ids of a compone
         \\Model : { p : I64 }
         \\</script>
         \\
-        \\<main><Panel bind:n={p} /><button onclick={|_| ctx.focus!("#innr")}>f</button></main>
+        \\<main><Panel bind:n={p} /><button onclick={|_, ctx| ctx.focus!("#innr")}>f</button></main>
         \\
     ;
     const panel = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n\n<input id=\"inner\" />\n";
