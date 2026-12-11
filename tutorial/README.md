@@ -6,7 +6,7 @@ This tutorial teaches that, one small app at a time. Every lesson is a working a
 
 ## Run a lesson
 
-You need `boink` and `roc`. Install boink with Talon (see the [main README](../README.md#install-boink-with-talon)). In a checkout of this repository, set up the toolchain and the web platform once:
+You need `boink` and `roc`. Install boink with Talon (see the [main README](../README.md#install)). In a checkout of this repository, set up the toolchain and the web platform once:
 
 ```sh
 scripts/fetch-tools.sh
