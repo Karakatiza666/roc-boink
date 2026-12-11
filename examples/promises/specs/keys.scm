@@ -1,4 +1,4 @@
-; The debug check of the check host on examples/promises.roc (was tests/e2e/promises_test.roc,
+; The debug check of the check host on examples/promises/app.roc (was tests/e2e/promises_test.roc,
 ; split here into one spec for each kind of promise: keys, items, shape, scope, capture). Each
 ; button of the app breaks one promise the types do not enforce (docs 6.7), and the check names
 ; it in one line: `expect-promise` takes the one new line since the last one, and an
@@ -8,7 +8,7 @@
 ; as `expect-law` does.
 (test "promises: duplicate keys of an each"
   (setup
-    (app "examples/promises.roc")
+    (app "examples/promises/app.roc")
     (hosts web))
   (steps
     (expect-law)

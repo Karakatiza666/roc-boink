@@ -1,8 +1,8 @@
-; The fetch example (examples/fetch.roc) with staged responses: each request
+; The fetch example (examples/fetch/app.roc) with staged responses: each request
 ; waits until `run-effect` answers it from its stub, in any order; a 404 is a
 ; response; a rejected request and a timeout reach the app as `HttpErr`.
 (test "Fetch: stubbed requests answered by run-effect"
-  (setup (app "examples/fetch.roc"))
+  (setup (app "examples/fetch/app.roc"))
   (steps
     (expect-text (css "#state") "nothing yet")
     (expect-pending-effects 0)

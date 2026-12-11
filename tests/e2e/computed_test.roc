@@ -1,4 +1,4 @@
-# The child form of a derived value on the check host (examples/computed.roc, `Html.computed`,
+# The child form of a derived value on the check host (examples/computed/app.roc, `Html.computed`,
 # docs/BOINK_CONSOLIDATE.md 11.8, step K2). `half` is `n // 2`; its child (the "half" text
 # and a `show`) reads only the value. A write of `n` that keeps `half` calls only the `n`
 # hole; a change calls the two holes of the child in the same nodes (a mark on the `p`

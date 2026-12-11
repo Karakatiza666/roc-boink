@@ -1,4 +1,4 @@
-# Drop self (examples/drops.roc, docs/BOINK_WRITES.md 3.3 and W4): a `remove_if`
+# Drop self (examples/drops/app.roc, docs/BOINK_WRITES.md 3.3 and W4): a `remove_if`
 # in an `each` makes the host read one key, at the writer's index, not the keys of the
 # whole list (`app.stats.keys` 1). Its test false (a locked row, the tag "keep"): no
 # DOM op, the row stays. Its test true: one removal, and the rows after it read their new

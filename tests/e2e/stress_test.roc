@@ -1,4 +1,4 @@
-# Random clicks and a leak check on examples/stress.roc (docs 11.10), after the
+# Random clicks and a leak check on examples/stress/app.roc (docs 11.10), after the
 # allocation limits of two updates (tests/e2e/alloc_limits.txt).
 # The clicks use a fixed seed. After each click the render law must hold and
 # the debug check must find no broken promise. Then cycles of add and remove,

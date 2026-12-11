@@ -1,4 +1,4 @@
-# The writers of a task (examples/writers.roc, docs/BOINK_TASK_WRITES.md 3.3, step X2b).
+# The writers of a task (examples/writers/app.roc, docs/BOINK_TASK_WRITES.md 3.3, step X2b).
 # Each `next` lets the task make one write; `app.stats.calls` is the hole calls of the last
 # update, the task's write: a `busy` write calls only the busy hole (not the hits hole), a
 # group write of `busy+error` calls both in one refresh, a child's `hits` write calls the

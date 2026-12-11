@@ -1,4 +1,4 @@
-# Storage in direct-style tasks on the web host (examples/storage.roc, docs/gpu/DESIGN.md
+# Storage in direct-style tasks on the web host (examples/storage/app.roc, docs/gpu/DESIGN.md
 # 5.3, kinds 70 to 73 and 82 to 84).
 # - Two tasks start at the mount, each a get then a set of "n". A storage call does not
 #   wait (`NO_WAIT` in host.zig), so no task runs between them: 1 and 2, and "n" is 2.

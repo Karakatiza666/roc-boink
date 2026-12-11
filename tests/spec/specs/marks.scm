@@ -7,7 +7,7 @@
 ; sees the marks, `expect-law` fails, and the count is 1. With no mark, nothing is clicked.
 (test "LW1 marks: the runner writes nothing into the page"
   (setup
-    (app "examples/counter.roc")
+    (app "examples/counter/app.roc")
     (hosts web))
   (steps
     (focus (role button :name "-"))

@@ -1,4 +1,4 @@
-; examples/promises.roc (keys.scm says more): replies and a task that hold a part of the model.
+; examples/promises/app.roc (keys.scm says more): replies and a task that hold a part of the model.
 ; First what tells nothing: a write to the model with no reply that holds it, two parts of the
 ; model that share a string, a reply that holds a new string built from an item, a reply that
 ; holds constant data (no refcount, docs 8), an update while those replies wait. Then the deep
@@ -7,7 +7,7 @@
 ; and never run here. One line for each reply, also when it waits during more updates.
 (test "promises: replies and a task that hold a part of the model"
   (setup
-    (app "examples/promises.roc")
+    (app "examples/promises/app.roc")
     (hosts web))
   (steps
     (click (css "#log"))

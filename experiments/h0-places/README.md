@@ -19,7 +19,7 @@ calls of both 1,000 shapes exactly.
 "Deep" is moderate on purpose: a Roc expression nested 1,000 levels deep can hit the
 compiler's deep nesting limits (Roc issue 11698), so the depth is 3 with fan-out 10.
 
-Each place is the pattern of `examples/stress.roc`: `scope("c7", focus(lens, comp))`
+Each place is the pattern of `examples/stress/app.roc`: `scope("c7", focus(lens, comp))`
 around a shared component view, and in it `scope("f3", el("span", [], [text_of(...),
 button]))`. The "+" button has no labels, so it writes the scope around it (`c7.f3`). A
 "0" button per component (wide) or root (deep) writes that root field (`c7`, `r3`). Each

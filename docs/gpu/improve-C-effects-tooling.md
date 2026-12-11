@@ -576,7 +576,7 @@ Grant :: [].{
   `.tmp/improve-C/roc-f25da45/`.
 - First run: a capped copy of `tests/desktop/check.sh` (`.tmp/improve-C/scripts/check-capped.sh`, which
   writes to `.tmp/` instead of `build/desktop-check/` so it does not touch the other session's outputs),
-  `roc test packages/core/main.roc`, and the web `examples/counter.roc` and `examples/tasks.roc` through
+  `roc test packages/core/main.roc`, and the web `examples/counter/app.roc` and `examples/tasks/app.roc` through
   `scripts/roc-build-app.sh` at `dev` and `speed`.
 - Every command was capped and `-j1`. Scripts: `.tmp/improve-C/scripts/f25-all.sh` and `f25-tree.sh`;
   logs in `.tmp/improve-C/out/`.

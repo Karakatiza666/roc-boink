@@ -1484,7 +1484,7 @@ much as the change, not the mounted document. D2: what is left for a large DOM t
   style holes keep 135–137 B: the shared engine's private `STYLE_BUF` (the joined `style`
   attribute) is never freed. (e) Test
   `tests/blitz/perf/keys.scm` on `examples/blitz/switch_keys.roc` (a copy of
-  `examples/keys.roc`): after a warm-up of 300 keys, 3000 new keys leave the live templates at
+  `examples/keys/app.roc`): after a warm-up of 300 keys, 3000 new keys leave the live templates at
   20, the live Roc allocations at 31 and the engine's heap at 14,631 B (+36 B); a shift of 2000
   rows each with a switch on its value compiles 1 branch and looks at 3,593 entries (1.8 per
   lookup). Without `dropLowered` the Roc allocations grow by 3,000 and the engine's heap by
@@ -2984,7 +2984,7 @@ Desktop work queue item Q9, the desktop side of W5 (31af842).
   desktop match on an each's view, `tests/blitz/scripted/ctxtask.roc`, now matches
   `Keyed(_, Each(...))`, as the DVUI copy does.
 - **Test** (`scripts/blitz.sh edits`, run by `sets`, so in blitz-test):
-  `tests/blitz/sets/edits.roc` (the web's `examples/edits.roc` on the plain desktop
+  `tests/blitz/sets/edits.roc` (the web's `examples/edits/app.roc` on the plain desktop
   platform, 100 rows, each with an inner list) with `edits.txt` under `--boink-check`. Its
   `expect delta` lines bound the hole and keys calls of each applied report (0 to 4 for
   swap, remove, move, noop, clear; one range keys call for append, prepend, insert), and

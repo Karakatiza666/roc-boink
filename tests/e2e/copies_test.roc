@@ -1,4 +1,4 @@
-# Writes stay in place: examples/copies.roc has lists of 50,000
+# Writes stay in place: examples/copies/app.roc has lists of 50,000
 # numbers (400 KB). After each handler or reply, `app.stats.write` is the
 # bytes Roc allocated in that call. A copied list is 400 KB or more, a write
 # in place is a few small values, so the limit is 4 KB.

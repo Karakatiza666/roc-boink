@@ -34,7 +34,7 @@ The steps of a release (bundles, platforms, boink archives, tag, GitHub release,
 | `platforms/web/` | Layer 1, the block platform: `main.roc`, `Template.roc`, `Host.roc`, the Zig host (`host/`), `www/` (`runtime.js`, dev server), `law/` (render law check on and off) |
 | `packages/core/` | Layer 2 package: `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Out`, `Attr`, `TestHost` |
 | `packages/html/` | Layer 3 package: `Html` |
-| `examples/` | Apps on the block platform. A file (`counter.roc`) or a directory with `app.roc`, optional `www/` and `tests/` (`todomvc/`, `shared/`) |
+| `examples/` | Apps on the block platform. A directory with `app.roc`, optional `www/`, `specs/` and `tests/` (`counter/`, `todomvc/`, `shared/`) |
 | `tests/unit/` | Expects that need both packages (TestHost checks of `Html` views, TodoMVC, shared state). Not released |
 | `tests/e2e/` | Browser tests of the examples (`run.roc`, `Browser.roc`, `*_test.roc`) |
 | `hostlib/` | Host code of the block host, and the engine the hosts share (`hostlib/engine/`). See [hostlib/README.md](hostlib/README.md) |
@@ -164,7 +164,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 
 `boink/` is a Roc platform for Boink apps. The view is a value, `view : View(Model)`, built one time. Holes such as `text_of(|m| m.name)` read the model, and handlers such as `on_click(|m| ...)` are `Model -> Model`. After a handler, the Zig host calls only the holes of the scopes the write can reach and writes only the DOM nodes that changed, as in Solid and Svelte 5. There is no virtual DOM diff.
 
-`examples/counter.roc`, the smallest app:
+`examples/counter/app.roc`, the smallest app:
 
 ```roc
 app [Model, main] {
@@ -200,7 +200,7 @@ view =
 
 Every platform takes this shape, `main : App(Model)` (core's `App`): the web, Blitz, DVUI and macOS platforms, and the test-only spec platform. `App` has `init!` and `view`, and the optional fields `ops` (a template app's op list, which boink generates), `keep` (the model kept over a rebuild in dev mode) and `dev` (written by `boink dev` only). A platform reads an optional field with `main.?ops`, and the compiler drops the code of a field the app does not give. DVUI lowers `view` (its dev build draws from `ops` and reads `keep`); macOS draws from `ops` and reads `keep` and `dev` in a dev build. `scripts/migrate-app-main.py FILE...` rewrites an old header `app [Model, init!, view(, ops)(, keep)]` to this form. Per platform: [docs/BUILD_FLAVORS.md](docs/BUILD_FLAVORS.md).
 
-`examples/counter.roc` names only `core` and `html`, so it builds under the release URLs as it is, once its three header paths are the URLs of `header.roc`. The examples and test pages that name a package no release holds build in a checkout only: `examples/ssr` (`site`, the local `examples/ssr/lib`), `examples/plugin_tpl` and `examples/docs_md` (`plugin`, `md`), and the test pages that import `spec`.
+`examples/counter/app.roc` names only `core` and `html`, so it builds under the release URLs as it is, once its three header paths are the URLs of `header.roc`. The examples and test pages that name a package no release holds build in a checkout only: `examples/ssr` (`site`, the local `examples/ssr/lib`), `examples/plugin_tpl` and `examples/docs_md` (`plugin`, `md`), and the test pages that import `spec`.
 
 | Command | Result |
 |---|---|
@@ -240,7 +240,7 @@ search! = |q, io| {
 el("input", [on_input_latest("search", |q, m| { ..m, query: q, hits: "searching..." }, search!)], [])
 ```
 
-A wait (`request!`, `get_text!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors`, `app.taskFailures` (with the task path) and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search.roc`.
+A wait (`request!`, `get_text!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors`, `app.taskFailures` (with the task path) and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search/app.roc`.
 
 `pf.Task` (structured concurrency) and `pf.WebSocket` have the same API on the web, Blitz and DVUI platforms, so task code that uses them compiles for each:
 
@@ -259,7 +259,7 @@ Task.scope!(io, |s| {
 })
 ```
 
-`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured.roc`, `examples/sockets.roc`, `examples/chat.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
+`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured/app.roc`, `examples/sockets/app.roc`, `examples/chat/app.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
 
@@ -339,7 +339,7 @@ An await block shows a pending part while a task runs, then the part for its res
 | In a component on html (AW6.3, `examples/comps_tpl`) and on DVUI (AW6.3d, `examples/dvui_tpl/cards`): the task may read the component's state and props, and each use starts its own task. A component's parts read all: the label scope of the use's place gives their labels | AW6 |
 | A task that reads an `{#each}` item works in the op list (AW6.2), in an `{:then}` or `{:catch}` part (AW9.2, `examples/rows_tpl`) and on DVUI (AW9.3); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](docs/dvui/TEMPLATES.md)) | AW6 |
 
-The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`). Examples: `examples/search_tpl` (template), `examples/settles.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](docs/BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](docs/BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](docs/BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](docs/BOINK_CONSOLIDATE.md) AW5, AW6.
+The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`). Examples: `examples/search_tpl` (template), `examples/settles/app.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](docs/BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](docs/BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](docs/BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](docs/BOINK_CONSOLIDATE.md) AW5, AW6.
 
 ### Variants: `{#match}`
 
@@ -563,7 +563,7 @@ For views, precompiled hole tracking gives the same update granularity as signal
 |---|---|
 | Dependencies are static (boink read sets or lens scopes). Roc has no macros, so nothing records reads at run time | real limit |
 | No free-standing cells: one model | by design |
-| `computed`: a derived value that the engine caches and compares | engine built (K1, `5eec6e2`: the derive op, [examples/derived.roc](examples/derived.roc)). The constructors `View.computed` and `Html.computed` are step K2, not built ([docs/BOINK_CONSOLIDATE.md:224](docs/BOINK_CONSOLIDATE.md)) |
+| `computed`: a derived value that the engine caches and compares | engine built (K1, `5eec6e2`: the derive op, [examples/derived/app.roc](examples/derived/app.roc)). The constructors `View.computed` and `Html.computed` are step K2, not built ([docs/BOINK_CONSOLIDATE.md:224](docs/BOINK_CONSOLIDATE.md)) |
 | No `effect` outside the view. An effect is a keyed task node in the view (`View.effect`, `Html.effect`). Dirty state belongs to mounted template blocks | by design. In a template, `<boink:effect>` and a handler give a task its writers with `ctx.at(...)`, one write set for each place (step X2, [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 4.8) |
 
 ### Why it works
@@ -766,7 +766,7 @@ Then open <http://localhost:8788/counter/> or any other example by name.
 
 ## Add an app
 
-1. Create `examples/<name>.roc`, or `examples/<name>/app.roc` with optional modules next to it. Copy the header from `examples/counter.roc` (one more `../` in a directory).
+1. Create `examples/<name>/app.roc`, with optional modules next to it. Copy the header from `examples/counter/app.roc`.
 2. Optional: `examples/<name>/www/index.html` (else the dev server uses `platforms/web/www/index.html`), and a browser test `tests/e2e/<name>_test.roc` or `examples/<name>/tests/*_test.roc`.
 
 `zig build` finds new apps without a change to `build.zig`.

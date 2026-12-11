@@ -1,4 +1,4 @@
-# The open sockets of examples/sockets.roc (`app.sockets()`, a gauge that no spec step
+# The open sockets of examples/sockets/app.roc (`app.sockets()`, a gauge that no spec step
 # reads until RT1i). The rest of the old test is examples/sockets/specs/sockets.scm.
 # A panel's connection closes with its panel, and a `Task.scope!`'s when the scope returns:
 # no socket stays open.

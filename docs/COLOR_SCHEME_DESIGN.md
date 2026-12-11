@@ -204,12 +204,12 @@ How to check (a gate of step M1, in `scripts/boink-test.sh` or a new `scripts/me
 
 1. The real gate. Build four apps with `scripts/roc-build-app.sh ... release` on the commit before
    and after, and expect `cmp` to report byte-identical wasm:
-   `examples/counter.roc` (no subscription), `examples/todomvc_tpl` (template, `release-ops`),
-   `examples/ports.roc` (`on_port_with`) and `examples/time.roc` (`Html.every`, so the subscription
+   `examples/counter/app.roc` (no subscription), `examples/todomvc_tpl` (template, `release-ops`),
+   `examples/ports/app.roc` (`on_port_with`) and `examples/time/app.roc` (`Html.every`, so the subscription
    path is checked too).
 2. A weak extra check: `grep -c prefers- out.wasm` is 0 for those apps. A string can sit in a data
    section in another encoding, so this check alone proves nothing; step 1 decides.
-3. Positive control: the new example (`examples/scheme.roc`) contains `prefers-color-scheme` and
+3. Positive control: the new example (`examples/scheme/app.roc`) contains `prefers-color-scheme` and
    only that app grows.
 
 ## 8. Tests
@@ -236,7 +236,7 @@ after the M1 commit hash is known.
 | Step | Owner | Work | Gate |
 |---|---|---|---|
 | M0 (done, 17357a2) | web/boink | `Html.on_scheme`, `on_reduced_motion`, private `media` (`packages/html/Html.roc`); core tests; `scripts/api-check.sh` | `scripts/roc-test.sh` passes; revert checks fail |
-| M1 (done, 9.1) | web/boink | `runtime.js` case and `mounted` queue; `examples/scheme.roc`; `parity.mjs` steps `scheme light\|dark`; web e2e smoke | CI steps `e2e-web`, `parity-web` pass; section 7 `cmp` is byte-identical for the 4 apps |
+| M1 (done, 9.1) | web/boink | `runtime.js` case and `mounted` queue; `examples/scheme/app.roc`; `parity.mjs` steps `scheme light\|dark`; web e2e smoke | CI steps `e2e-web`, `parity-web` pass; section 7 `cmp` is byte-identical for the 4 apps |
 | M2 (done, 9.2) | desktop | `view.rs`, `ui.rs`, `window.rs`, `uiscript.rs`; the shared `tests/parity/media/*.txt` scripts (written with M2, after M1, run on both hosts); `tests/blitz/theme` case | CI steps `blitz-test`, `blitz-window`, `parity-web` pass; revert checks fail |
 | M3 (done, 9.3) | web/boink | `<boink:media>` in `zig/boink/src/gen.zig`, LSP completion (`zig/boink/src/lsp_analyze.zig`), `docs/TEMPLATES_DESIGN.md` 4.7 row | `scripts/boink-test.sh`, CI step `boink-lsp` |
 | M4 (done, 9.4) | both | `examples/blitz/todos.roc` shows "system" in its Theme label from `on_scheme`; `CHANGELOG.md`; Q6b row done in `docs/gpu/blitz-design.md` | `release` dry run |
@@ -250,10 +250,10 @@ after the M1 commit hash is known.
 | M0 | `packages/html/Html.roc:510-543` | 2 expects: keyword to typed value with `TestHost.fire_on(h, "media", n, "media", ...)`; the wire |
 | M1 | `platforms/web/www/runtime.js:644-659` | `case 'media'` in `startSub` |
 | M1 | `platforms/web/www/runtime.js:301-306`, `:921` | the `mounted` queue, drained after `starts`, with the check `subs.get(id) === stop` |
-| M1 | `examples/scheme.roc` | the scheme and reduced motion as text; `#log` lists the turns; `#hide`, `#renew` for the parity scripts |
+| M1 | `examples/scheme/app.roc` | the scheme and reduced motion as text; `#log` lists the turns; `#hide`, `#renew` for the parity scripts |
 | M1 | `tests/e2e/scheme_test.roc` (part 1) | smoke: mount gives `light`, `no-preference`, `app.subs()` is 2, law ok |
 | M1 | `tests/e2e/parity.mjs` | steps `scheme light\|dark`, `expect subs N`, `web: resub` |
-| M1 | `scripts/parity-web.sh` | runs `tests/parity/media/media_*.txt` against `examples/scheme.roc`; `PARITY_MEDIA_DIR` gives another directory (drafts) |
+| M1 | `scripts/parity-web.sh` | runs `tests/parity/media/media_*.txt` against `examples/scheme/app.roc`; `PARITY_MEDIA_DIR` gives another directory (drafts) |
 | M1 | `scripts/media-size.sh` | the gate of section 7 |
 
 The shared scripts were written with M1 as drafts and are in `tests/parity/media/` since M2
@@ -292,12 +292,12 @@ the working tree, with the same copy of `platforms/web`.
 
 | App | What it uses | Release wasm | `cmp` | `prefers-` in the wasm |
 |---|---|---|---|---|
-| `examples/counter.roc` | no subscription | 65,452 B | identical | 0 |
-| `examples/ports.roc` | `on_port` | 67,407 B | identical | 0 |
-| `examples/time.roc` | `Html.every` | 75,004 B | identical | 0 |
-| `examples/subs.roc` | `Html.every` (each, show, switch) | 81,446 B | identical | 0 |
+| `examples/counter/app.roc` | no subscription | 65,452 B | identical | 0 |
+| `examples/ports/app.roc` | `on_port` | 67,407 B | identical | 0 |
+| `examples/time/app.roc` | `Html.every` | 75,004 B | identical | 0 |
+| `examples/subs/app.roc` | `Html.every` (each, show, switch) | 81,446 B | identical | 0 |
 | `examples/todomvc_tpl` | template, `release-ops` | 92,908 B | identical | 0 |
-| `examples/scheme.roc` (control) | `on_scheme`, `on_reduced_motion` | 73,880 B | n/a | yes |
+| `examples/scheme/app.roc` (control) | `on_scheme`, `on_reduced_motion` | 73,880 B | n/a | yes |
 
 CI steps (the commands of `scripts/ci.sh`, each in a scope of 16 GB, time inside the lock):
 
@@ -320,7 +320,7 @@ CI steps (the commands of `scripts/ci.sh`, each in a scope of 16 GB, time inside
 | `platforms/blitz/host/src/ui.rs:351-396` | `media_now` (the keyword from the window document's viewport: `color_scheme`, `reduced_motion`; else the default), `media_fires` (only a keyword that differs from the last one sent; mount values in op order), `run_media` (at most 16 rounds) |
 | `platforms/blitz/host/src/window.rs:672`, `:792` | the loop turn, after the portal's scheme and motion changes and `ThemeChanged` reached the documents; and once at the start, after the first windows open with the portal's first answer, so the mount values come before the first frame (one turn each) |
 | `platforms/blitz/host/src/uiscript.rs:374`, `:1143` | the harness sends them in `settle` (so `scheme` and `motion` go through the same path); new step `expect subs N` (the web's `app.subs()`) |
-| `examples/blitz/scheme.roc` | the desktop copy of `examples/scheme.roc` (only the platform line differs) |
+| `examples/blitz/scheme.roc` | the desktop copy of `examples/scheme/app.roc` (only the platform line differs) |
 | `tests/parity/media/media_*.txt`, `.expected` | the 4 scripts, moved from `.tmp/parity-media/`; `expect subs` runs on both hosts now (no `web:`); `media_change` also goes back to `no-preference`; desktop outputs in `.expected` (`scripts/blitz.sh ui parity/media/NAME`) |
 | `tests/blitz/theme/check.py:274-298` | 3 cases with `examples/blitz/scheme.roc` and `BOINK_LOG_EVENTS`: portal dark and `reduced-motion` 1 (`dark`, `reduce`, both before the first frame); `SettingChanged` to light (one more turn, `light`); no portal (`light`, `no-preference`) |
 
@@ -380,7 +380,7 @@ Lowering (`tests/boink/media/Media.roc:78-79`):
 
 Hover: the subscription elements have no hover of their own (only the handler's write set from
 `boink explain`, which `<boink:media>` gets as the others do). No hover was added. No example app:
-`examples/scheme.roc` stays L3; `tests/boink/media/` is the template form.
+`examples/scheme/app.roc` stays L3; `tests/boink/media/` is the template form.
 
 | Revert check (each must fail) | Result |
 |---|---|

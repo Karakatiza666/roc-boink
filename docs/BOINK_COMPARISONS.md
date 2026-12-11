@@ -501,7 +501,7 @@ Hole calls before and after the block work: TodoMVC add one item 412 to 496 down
 
 ### 5.2 jsbench against Joy
 
-The fork's copy of Joy's `tests/apps/jsbench_keyed.roc` (upstream: `joy:tests/apps/jsbench_keyed.roc`) against `examples/jsbench.roc`, with `zig build bench` of that date; same labels, seed, ids and DOM. Not run against 0.35.0. Headless Chromium, `--opt=speed`, `?nocheck`, median of 10 runs (5 for 10k rows), 2 warmup runs. The bench builds the check host and turns the check off; it is not the release host (`docs/BOINK_BENCHMARKS.md:29`). Run of 2026-10-12. "script" is the click (host and DOM writes); "total" adds style and layout. Times in ms. Source: `docs/BOINK_SIGNALS.md:797-822`.
+The fork's copy of Joy's `tests/apps/jsbench_keyed.roc` (upstream: `joy:tests/apps/jsbench_keyed.roc`) against `examples/jsbench/app.roc`, with `zig build bench` of that date; same labels, seed, ids and DOM. Not run against 0.35.0. Headless Chromium, `--opt=speed`, `?nocheck`, median of 10 runs (5 for 10k rows), 2 warmup runs. The bench builds the check host and turns the check off; it is not the release host (`docs/BOINK_BENCHMARKS.md:29`). Run of 2026-10-12. "script" is the click (host and DOM writes); "total" adds style and layout. Times in ms. Source: `docs/BOINK_SIGNALS.md:797-822`.
 
 | Operation | Joy script | Boink script | Joy total | Boink total |
 |---|---:|---:|---:|---:|

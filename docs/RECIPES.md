@@ -162,7 +162,7 @@ In Roc, `Html.on_key(|e, m| ...)` and `Html.on_key_with(|e, m, ctx| ...)` take t
 
 ```sh
 mkdir -p build/site
-scripts/roc-build-app.sh tools/roc/roc size examples/counter.roc build/site/app.wasm release
+scripts/roc-build-app.sh tools/roc/roc size examples/counter/app.roc build/site/app.wasm release
 node scripts/strip-js-comments.mjs platforms/web/www/runtime.js build/site/runtime.js   # runtime.js without comments
 cp examples/spa/www/index.html examples/spa/www/boot.js build/site/
 python3 -m http.server -d build/site 8080          # or any static file server

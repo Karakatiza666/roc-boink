@@ -2,7 +2,7 @@
 import core.Ctx
 import core.Await
 
-# The model and the functions of examples/stress.roc. The rows are an
+# The model and the functions of examples/stress/app.roc. The rows are an
 # `{#each ... select={sel}}` whose item is a `{#key}` on the parity of `n`, with
 # effects, a task and a port subscription in each item; a second plain
 # `{#each}` over the same rows; a port subscription in a `{:else}` branch.

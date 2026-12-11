@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # The L3 apps with label scopes (docs/BOINK_WRITES.md 3.1 and section 7, W2) on
 # the hosts with read and write sets, which every web host is since W6.
-#   1. examples/todomvc/app.roc and examples/stress.roc on release-nosets (the test-only
+#   1. examples/todomvc/app.roc and examples/stress/app.roc on release-nosets (the test-only
 #      host without sets) and release (scripts/roc-build-app.sh): scripts/boink-ops-diff.mjs
 #      steps both, the same DOM and
 #      counters after each step, no step calling more holes with sets, and the sum of hole
 #      calls with sets at most the gate (TodoMVC 159; stress 1,876 since W6, where its items write `[]` labels and its tags and counters sit in label scopes, 2,032 at W5, where its add, front, rotate, drop and clear are edit reports, 3,106 at W3, where its port subscriptions write their scope; the W0 hand labels
 #      gave 167 and 3,486 on the steps of that time).
-#   2. Those apps, examples/scopes.roc, examples/drops.roc, examples/shared/, examples/jsbench.roc
-#      and examples/edits.roc on the check host: the TodoMVC behavior specs
+#   2. Those apps, examples/scopes/app.roc, examples/drops/app.roc, examples/shared/, examples/jsbench/app.roc
+#      and examples/edits/app.roc on the check host: the TodoMVC behavior specs
 #      (examples/todomvc/specs/, scripts/spec-web.sh --serve-dir) and key_calls_test, stress_test, scopes_test, drops_test, shared_test (W4), jsbench_test and edits_test (W5,
 #      edit reports), where a hole that a skipped refresh left stale is a broken promise;
 #      and the windowed templates examples/window_tpl with window_tpl_test (LW3: a scroll
@@ -27,11 +27,11 @@ mkdir -p "$TMPDIR"
 pw="$root/tools/playwright/node_modules"
 [ -x "$pw/.bin/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
 build() { scripts/roc-build-app.sh "$roc" "$opt" "$2" "build/l3-$3-$opt/$1.wasm" "$4" || exit 1; }
-for a in todomvc:examples/todomvc/app.roc stress:examples/stress.roc; do
+for a in todomvc:examples/todomvc/app.roc stress:examples/stress/app.roc; do
   build "${a%%:*}" "${a#*:}" rel release-nosets
   build "${a%%:*}" "${a#*:}" ops release
 done
-for a in todomvc:examples/todomvc/app.roc stress:examples/stress.roc scopes:examples/scopes.roc drops:examples/drops.roc shared:examples/shared/app.roc jsbench:examples/jsbench.roc edits:examples/edits.roc window_tpl:examples/window_tpl/app.roc contacts_tpl:examples/contacts_tpl/app.roc; do
+for a in todomvc:examples/todomvc/app.roc stress:examples/stress/app.roc scopes:examples/scopes/app.roc drops:examples/drops/app.roc shared:examples/shared/app.roc jsbench:examples/jsbench/app.roc edits:examples/edits/app.roc window_tpl:examples/window_tpl/app.roc contacts_tpl:examples/contacts_tpl/app.roc; do
   build "${a%%:*}" "${a#*:}" sets ""
 done
 # The TodoMVC behavior specs on the sets build, with the goldens of the L3 app's
@@ -53,7 +53,7 @@ serve "$((port + 1))" "l3-ops-$opt"
 serve "$((port + 2))" "l3-sets-$opt"
 bad=0
 # stress=1954 (was 1876; SE1, 2026-12-02): an item write refreshes a sibling plain each of
-# examples/stress.roc in full, all its kept items, as for stress.inc in tests/e2e/alloc_limits.txt.
+# examples/stress/app.roc in full, all its kept items, as for stress.inc in tests/e2e/alloc_limits.txt.
 # Budgets are relaxed until 0.0.1; BOINK_CONSOLIDATE SE2 takes the 78 calls back.
 BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   BOINK_DIFF_APPS="todomvc stress" BOINK_DIFF_MAX="todomvc=159 stress=1954" \

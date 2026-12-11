@@ -13,7 +13,7 @@ import core.View
 import core.Writer
 
 # The writers of a task on the DVUI platform (docs/BOINK_TASK_WRITES.md 3.3, step X2b;
-# tests/dvui/sched/writers.scm), the task of examples/writers.roc. `go` starts a task with
+# tests/dvui/sched/writers.scm), the task of examples/writers/app.roc. `go` starts a task with
 # six writers, named by its writer tokens in token order: `hits`, `busy`, `error`, the
 # group `busy+error`, the root `/` and `step`, which the task only reads. Each `next`
 # writes `step`, and the task makes its next write: `busy`, the group, `hits` from a child

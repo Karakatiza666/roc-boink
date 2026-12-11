@@ -1,10 +1,10 @@
-; The time example (examples/time.roc; was tests/e2e/time_test.roc) on the test clock. An
+; The time example (examples/time/app.roc; was tests/e2e/time_test.roc) on the test clock. An
 ; `every` node ticks with the clock, and a moment keeps the time of the last tick (the
 ; clock's, 1000). Pause hides its `show` branch: the block is freed, its timer stops and
 ; the level stays. Unpause mounts a new timer, which ticks again.
 (test "time: an every node ticks, stops while hidden and ticks again"
   (setup
-    (app "examples/time.roc")
+    (app "examples/time/app.roc")
     (hosts native web))
   (steps
     (expect-text (css "#level") "Your excitement level for Roc: 0")

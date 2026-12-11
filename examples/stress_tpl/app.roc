@@ -10,7 +10,7 @@ import core.Ctx
 import core.Template
 import Stress
 
-# The block host review app (examples/stress.roc) from a template: Stress.boink,
+# The block host review app (examples/stress/app.roc) from a template: Stress.boink,
 # compiled by boink (zig/boink/) to Stress.roc (docs/TEMPLATES_DESIGN.md). Run with
 # tests/e2e/stress_test.roc by `zig build e2e-templates`.
 Model : Stress.Model

@@ -52,7 +52,7 @@ can reach, not of what an unchanged L3 app gets.
 
 | File | What |
 |---|---|
-| `todomvc/app.roc`, `stress/app.roc` | Copies of `examples/todomvc/app.roc` and `examples/stress.roc` with `ops = \|cx\| Template.lower(view, cx).relabel(label)` and the masks by op index. The `expect` at the end prints the op list with its indexes (`roc test`) |
+| `todomvc/app.roc`, `stress/app.roc` | Copies of `examples/todomvc/app.roc` and `examples/stress/app.roc` with `ops = \|cx\| Template.lower(view, cx).relabel(label)` and the masks by op index. The `expect` at the end prints the op list with its indexes (`roc test`) |
 | `relabel.patch` | `Template.relabel`, which sets the `b` of each op, also in switch branches. Apply it to run the apps; not part of the package |
 | `on-str.patch` | The `Str` field in `Attr.On` (`On(event, mode, labels, act)`) for the size check, with `Template.lower` putting it in `b`. Web packages only (`Dvui` and the desktop `Window` not changed) |
 | `run.sh` | Builds and runs the comparison and the browser tests (see its header) |

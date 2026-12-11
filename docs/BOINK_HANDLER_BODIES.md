@@ -184,7 +184,7 @@ Total: about 6 files, +500 / -350 lines in `zig/boink/src/`, and goldens.
 
 | Step | Work | Gate |
 |---|---|---|
-| R0 | Probe (capped, a worktree): hand-write the (d) lowering of the TodoMVC template keydowns and the calc_tpl keydown (as a `match`); compare with `boink emit`'s output today: release `--opt=size` bytes, `examples/copies.roc`-style copy check (a write under `var $boink_m` stays in place, R-1), hole calls on the check host | A table here: bytes per act with and without `var`, copy check result. **Done** (2026-11-26, section 8): in place, 0 or -94 B per act, the `match` gives the `if`-chain counts |
+| R0 | Probe (capped, a worktree): hand-write the (d) lowering of the TodoMVC template keydowns and the calc_tpl keydown (as a `match`); compare with `boink emit`'s output today: release `--opt=size` bytes, `examples/copies/app.roc`-style copy check (a write under `var $boink_m` stays in place, R-1), hole calls on the check host | A table here: bytes per act with and without `var`, copy check result. **Done** (2026-11-26, section 8): in place, 0 or -94 B per act, the `match` gives the `if`-chain counts |
 | R1 (replaces V2m, before or with V2). **Done** (section 9) | Sections 3.1 to 3.4; V2's arm analysis on runs | `boink-test`; `boink-lsp-test` with a `match` hover; new goldens (3.4); calc_tpl keydown as a `match` gives the V3cp `if`-chain hole calls (BOINK_RUN_WRITES 13.2, column "u, E2b"); every example builds; sizes per BOINK_RUN_WRITES 12.5; mutants: drop one run report (check host fails), treat a leaf in a lambda as a write (golden fails) |
 | R2 (done with R1) | Docs: TEMPLATES_DESIGN 4.5, 5.5, 5.8; BOINK_RUN_WRITES 3.1; CHANGELOG (a boink minor version: `;`-separated bodies keep working, `if (x == {..})` parentheses no longer needed) | Links checked |
 | R3 | Later: a run inside a loop reports once before the loop; optionally the Roc parser for exact binder scopes if the scan misses one | Measured need |
@@ -274,7 +274,7 @@ V reports and the E2b engine:
 
 ### 8.3 Copy check (R-1, R-4)
 
-`.tmp/wt-r0/probe_r0/cp/Cp.boink`: a model with `big : List(I64)` of 50,000 numbers (400 KB) and `rows`, 2,000 rows of `{ id, label, n }` in a keyed `{#each}`, both built at run time from the flags (as `examples/copies.roc`). After each click the driver reads `app.stats.write`, the bytes Roc allocated in that handler (the measure of `tests/e2e/copies_test.roc`: a copy shows as the list's size or more). cpt is `boink emit`; cpv has every act in the 3.3 form; cpvu is cpv with a run report inside the loop. Check host with E2b, render law 13/0 and no page error in all three [measured, `.tmp/r0/cp3.log`].
+`.tmp/wt-r0/probe_r0/cp/Cp.boink`: a model with `big : List(I64)` of 50,000 numbers (400 KB) and `rows`, 2,000 rows of `{ id, label, n }` in a keyed `{#each}`, both built at run time from the flags (as `examples/copies/app.roc`). After each click the driver reads `app.stats.write`, the bytes Roc allocated in that handler (the measure of `tests/e2e/copies_test.roc`: a copy shows as the list's size or more). cpt is `boink emit`; cpv has every act in the 3.3 form; cpvu is cpv with a run report inside the loop. Check host with E2b, render law 13/0 and no page error in all three [measured, `.tmp/r0/cp3.log`].
 
 | Click | R1 surface | Today (cpt) | `var` (cpv) | `var`, report in the loop (cpvu) |
 |---|---|---|---|---|

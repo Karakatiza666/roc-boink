@@ -11,7 +11,7 @@ Status: design, 2026-11-26. Item 7 of `docs/BOINK_COMPARISONS.md` 2.9: "Record t
 | Conditions | Every file starts with the same `# key: value` header: commit (and "dirty"), date, machine, browser, build flavor, compiler versions, runs (section 4) |
 | CI gate | `sizes` only: a new `scripts/ci.sh` step. A size over its budget fails. A size that differs from the record also fails ("stale record"), in both directions, as `tests/e2e/alloc_limits.txt` does for allocations |
 | Not gated | All times (web, jfb, blitz, DVUI). Hole calls and allocations stay gated where they are today (e2e tests, `alloc_limits.txt`), not copied into `perf/` |
-| jfb entry | The template app `examples/jsbench_tpl`, release host (`release-ops`), `--opt=speed`. The L3 `examples/jsbench.roc` runs locally as a second column, not as an entry |
+| jfb entry | The template app `examples/jsbench_tpl`, release host (`release-ops`), `--opt=speed`. The L3 `examples/jsbench/app.roc` runs locally as a second column, not as an entry |
 | jfb run | Local only, at a pinned jfb commit, headless Chrome, each benchmark group in its own capped scope (section 6.3). Submission upstream is the user's decision (Q1) |
 | Comparison with roc-signals | jfb keyed CPU and memory groups, plus shipped bytes, on one machine in one session (section 8) |
 

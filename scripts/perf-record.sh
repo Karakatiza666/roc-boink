@@ -82,10 +82,10 @@ cap() {
 }
 
 # key  opt  source  (all release flavor; the platform runs a template app's `ops`)
-APPS="web/size/counter.wasm size examples/counter.roc
-web/size/jsbench.wasm size examples/jsbench.roc
+APPS="web/size/counter.wasm size examples/counter/app.roc
+web/size/jsbench.wasm size examples/jsbench/app.roc
 web/size/todomvc.wasm size examples/todomvc/app.roc
-web/size/stress.wasm size examples/stress.roc
+web/size/stress.wasm size examples/stress/app.roc
 web/size/shared.wasm size examples/shared/app.roc
 web/size/outer_tpl.wasm size examples/outer_tpl/app.roc
 web/size/widgets.wasm size examples/widgets/app.roc

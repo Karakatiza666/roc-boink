@@ -29,7 +29,7 @@
 >
 ># The writers of a task in a template (docs/BOINK_TASK_WRITES.md 3.2, step X2): the template
 #^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
-># form of examples/writers.roc. `go` starts a task with `ctx.at(...)`: six writers, `hits`,
+># form of examples/writers/app.roc. `go` starts a task with `ctx.at(...)`: six writers, `hits`,
 #^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
 ># `busy`, `error`, the group `start: (busy, error)`, the root `model` and `step`, which the
 #^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc

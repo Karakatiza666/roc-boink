@@ -4,7 +4,7 @@
 ; spec with a `(hosts ...)` fails here.
 (test "hosts: a spec for native and web"
   (setup
-    (app "examples/counter.roc")
+    (app "examples/counter/app.roc")
     (hosts native web))
   (steps
     (click (role button :name "+"))

@@ -6,7 +6,7 @@
 # release URLs:
 #   spa   a hand-written single page app with a component of roc-boink-html-widgets
 #   tpl   a single page app with a .boink template
-#   counter  examples/counter.roc, its header paths made the release URLs
+#   counter  examples/counter/app.roc, its header paths made the release URLs
 #   ssr   a template page in a package, rendered by a basic-webserver server and hydrated by a
 #         client
 # All of them name the one web platform, roc-boink-web. spa and tpl are built twice: release
@@ -140,13 +140,13 @@ for name in roc-boink-core roc-boink-html roc-boink-html-widgets; do
 done
 header spa/app.roc roc-boink-web
 web spa
-# counter: examples/counter.roc as a user copies it, its three header paths made the release
+# counter: examples/counter/app.roc as a user copies it, its three header paths made the release
 # URLs. The README calls it the smallest app, so it names only core and html: a path that no
 # release holds (a package such as spec) is left in the header and fails here.
 mkdir -p "$work/apps/counter"
-sed -e 's|^\tpf: platform "[^"]*"|\tpf: platform "@PLATFORM@"|' -e 's|^\tcore: "[^"]*"|\tcore: "@CORE@"|' -e 's|^\thtml: "[^"]*"|\thtml: "@HTML@"|' examples/counter.roc >"$work/apps/counter/app.roc"
+sed -e 's|^\tpf: platform "[^"]*"|\tpf: platform "@PLATFORM@"|' -e 's|^\tcore: "[^"]*"|\tcore: "@CORE@"|' -e 's|^\thtml: "[^"]*"|\thtml: "@HTML@"|' examples/counter/app.roc >"$work/apps/counter/app.roc"
 header counter/app.roc roc-boink-web
-! grep -qE '^	[a-z_]+: (platform )?"\.' "$work/apps/counter/app.roc" || die "examples/counter.roc names a package by a path: $(grep -E '^	[a-z_]+: (platform )?"\.' "$work/apps/counter/app.roc" | tr -d '\t')"
+! grep -qE '^	[a-z_]+: (platform )?"\.' "$work/apps/counter/app.roc" || die "examples/counter/app.roc names a package by a path: $(grep -E '^	[a-z_]+: (platform )?"\.' "$work/apps/counter/app.roc" | tr -d '\t')"
 web counter
 header tpl/app.roc roc-boink-web
 web tpl

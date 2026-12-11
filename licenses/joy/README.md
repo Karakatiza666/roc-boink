@@ -20,23 +20,23 @@ Parts of this repository are copied or adapted from [Joy](https://github.com/nic
 | `examples/svg/www/index.html` | `www/index.html`: the page, the `mount` script and the style line |
 | `examples/shared/www/index.html` | `www/index.html`: the page and the `mount` script |
 | `examples/spa/www/index.html` | `www/index.html`: the page, the `mount` script and the style line |
-| `examples/debounce.roc` | The example or test app of the same name |
+| `examples/debounce/app.roc` | The example or test app of the same name |
 | `examples/debounce/specs/` | Its browser test, now specs |
-| `examples/fetch.roc` | The example or test app of the same name |
+| `examples/fetch/app.roc` | The example or test app of the same name |
 | `examples/fetch/specs/` | Its browser test, now specs |
-| `examples/keyboard.roc` | The example or test app of the same name |
+| `examples/keyboard/app.roc` | The example or test app of the same name |
 | `examples/keyboard/specs/` | Its browser test, now specs |
-| `examples/modal.roc` | The example or test app of the same name |
+| `examples/modal/app.roc` | The example or test app of the same name |
 | `examples/modal/specs/` | Its browser test, now specs |
-| `examples/navigation.roc` | The example or test app of the same name |
+| `examples/navigation/app.roc` | The example or test app of the same name |
 | `examples/navigation/specs/` | Its browser test, now specs |
-| `examples/ports.roc` | The example or test app of the same name |
+| `examples/ports/app.roc` | The example or test app of the same name |
 | `examples/ports/specs/` | Its browser test, now specs |
-| `examples/time.roc` | The example or test app of the same name |
+| `examples/time/app.roc` | The example or test app of the same name |
 | `examples/time/specs/` | Its browser test, now specs |
-| `examples/upload.roc` | The example or test app of the same name |
+| `examples/upload/app.roc` | The example or test app of the same name |
 | `examples/upload/specs/` | Its browser test, now specs |
-| `examples/jsbench.roc` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
+| `examples/jsbench/app.roc` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
 | `examples/jsbench_tpl/` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
 | `tests/e2e/jsbench_test.roc` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
 | `examples/todomvc/` | `examples/todomvc/`: what the app does and its DOM, its tests (now specs) and their helpers, `www/index.html`, and `www/style.css` unchanged |

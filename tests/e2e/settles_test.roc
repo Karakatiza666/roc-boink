@@ -1,4 +1,4 @@
-# Await blocks on the web host (examples/settles.roc, docs/BOINK_TASK_WRITES.md 4.3, step
+# Await blocks on the web host (examples/settles/app.roc, docs/BOINK_TASK_WRITES.md 4.3, step
 # AW2): engine op 17 and `roc_settle`. The check host counts the tasks awaits start, the
 # settles that swap a part in and the hole calls of the last settle (`stat_all` 4 to 6).
 # - The key of `#main` changes 3 times ("a" at the mount, then "b", then "c"): 3 tasks

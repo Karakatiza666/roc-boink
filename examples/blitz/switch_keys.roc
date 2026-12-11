@@ -15,7 +15,7 @@ import core.Ctx
 # for each new key. `View.switch` on a key its branch reads keeps a template for each
 # key it shows, and frees those no block uses past a few. Each row has a switch on
 # its own value: a lookup among as many cached branches as rows.
-# The Blitz copy of examples/keys.roc (only the header differs; the web's test is
+# The Blitz copy of examples/keys/app.roc (only the header differs; the web's test is
 # tests/e2e/keys_test.roc). tests/blitz/perf/keys.scm bumps the key thousands of times
 # (live templates, the engine's heap and the live Roc allocations stay flat) and shifts
 # the rows (entries looked at per lookup).

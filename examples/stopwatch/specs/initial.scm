@@ -1,11 +1,11 @@
-; examples/macos/stopwatch_tpl/specs/initial.scm on the web app (examples/stopwatch.roc) and
+; examples/macos/stopwatch_tpl/specs/initial.scm on the web app (examples/stopwatch/app.roc) and
 ; its DVUI twin (examples/dvui/stopwatch.roc), with `#clock` for the time: a fresh stopwatch
 ; reads zero, with Lap disabled and no laps, and its store holds no laps. `expect-count ... 1`
 ; for the macOS spec's `expect-visible` (the DVUI engine driver has no boxes); the seed starts
 ; the task layer's simulation on the Blitz and DVUI drivers (its `every` and storage tasks).
 (test "Stopwatch: initial"
   (setup
-    (app "examples/stopwatch.roc")
+    (app "examples/stopwatch/app.roc")
     (app "examples/dvui/stopwatch.roc" dvui)
     (hosts native web blitz dvui dvui-walk)
     (seed 1))

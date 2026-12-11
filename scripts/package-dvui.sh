@@ -16,7 +16,7 @@
 #         boink/, boink-dvui/   packages/core and packages/dvui
 #         examples/              examples/dvui with headers pointing at the folders above
 #         THIRD_PARTY_LICENSES.md
-#       Unpack it anywhere: `roc build examples/counter.roc && ./counter`.
+#       Unpack it anywhere: `roc build examples/counter/app.roc && ./counter`.
 #   scripts/package-dvui.sh smoke [version]
 #       `sdk`, then the release smoke test in a fresh directory: unpack the archive, `roc
 #       build` stdio, counter, notes and widgets against it (path B, the window host) and

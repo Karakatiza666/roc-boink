@@ -4,7 +4,7 @@
 ; key of their switch): one mount turn from each new subscription, none from the old ones.
 (test "Parity media_resub"
   (setup
-    (app "examples/scheme.roc")
+    (app "examples/scheme/app.roc")
     (bare)
     (hosts web))
   (steps

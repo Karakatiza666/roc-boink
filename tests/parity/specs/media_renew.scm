@@ -4,7 +4,7 @@
 ; none from the old ones. The web runner's `resub` check of the same rule is media_resub.scm.
 (test "Parity media_renew"
   (setup
-    (app "examples/scheme.roc")
+    (app "examples/scheme/app.roc")
     (bare)
     (hosts web blitz))
   (steps

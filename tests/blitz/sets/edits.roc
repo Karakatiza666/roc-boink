@@ -12,7 +12,7 @@ import core.Ctx
 import core.Lens
 
 # Edit reports on the Blitz host (WRITES W5, docs/gpu/blitz-design.md 12, "Q9"; the web's
-# examples/edits.roc): tests/blitz/sets/edits.txt, run by scripts/blitz.sh edits. Each
+# examples/edits/app.roc): tests/blitz/sets/edits.txt, run by scripts/blitz.sh edits. Each
 # button changes the rows by one `Html.Edit` (`on_edit`), which reports it through
 # `Ctx.edit!` (`say!` kind 10, `Host.edit!`, the engine's `addEdit`), so the refresh mounts,
 # frees, moves or refreshes only the rows named, with no keys call for the list. "past"

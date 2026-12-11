@@ -1716,7 +1716,7 @@ Deviations and findings from implementing the phases. One entry per deviation.
   `host.zig` uses). So `platforms/web/host/roc_platform_abi.zig` is kept as is.
 - `scripts/release.sh` no longer copies or bundles `Template.roc` with the platform; it ships in the core
   bundle (all `packages/core/*.roc`).
-- Pre-existing, not caused by these phases: `examples/tasks.roc` and `tests/e2e/task_logic_test.roc`
+- Pre-existing, not caused by these phases: `examples/tasks/app.roc` and `tests/e2e/task_logic_test.roc`
   crash the Roc compiler (SIGSEGV in `lambda_solve`, post-check) at `--opt=speed` and `--opt=dev`,
   deterministically, on the unchanged tree too; `--opt=size` builds. So `zig build test` and `zig build
   e2e-web` fail at `apps` before and after. The phase runs used the steps' commands directly (the node
@@ -1877,7 +1877,7 @@ the budget is on the size table, and `Await` is experimental (JSPI).
   golden: all three equal, 0 live. Host link: 11 to 12 s each (ReleaseSafe, 460 MB max RSS). The same
   host run by hand on `todos`, `search` and `uploads` (built by `desktop-check`) also ends with `live 0`.
 - `zig build test` (web side) after both phases: 92 of 97 steps succeed; the one failure is the known
-  compiler crash on `examples/tasks.roc` at `--opt=speed` (`lambda_solve`, phase 1 notes), which also
+  compiler crash on `examples/tasks/app.roc` at `--opt=speed` (`lambda_solve`, phase 1 notes), which also
   skips the Joy node harnesses that depend on `apps`. Core 76, `tests/unit` 60, block platform 25,
   scripted `ctxtask`/`tasktest`/`whentest`, Zig unit tests and node harnesses 15/15 pass. No core,
   `packages/html` or block-platform file was changed in phases 4 and 5.
@@ -2138,7 +2138,7 @@ nothing filed yet). Numbers are that file's.
   with the old `spawn!` it crashes the compiler.
 - **Bug 2, a miscompile: `List.map` over a list of capturing closures** (`[|c| c + n].map(|ch| ch(1))`
   hits "a runtime error" at `--opt=speed`). The combinators use `for`; apps should too.
-- **Bug 3, `lambda_solve` SIGSEGV** at `--opt=speed`: the web `examples/tasks.roc` and
+- **Bug 3, `lambda_solve` SIGSEGV** at `--opt=speed`: the web `examples/tasks/app.roc` and
   `tests/e2e/task_logic_test.roc` (phase 1 notes). Minimized to 20 pure lines; not worked around (web).
 - **Bugs 4 and 5** are the phase 5 notes' crashes 1 and 2 (`write_reply!` at top level, `await_for`
   calling the host directly), now with repros; 4 is in boxy lowering (`dev`, `size`), not specialization.
@@ -2655,7 +2655,7 @@ f25da45. Decisions and deviations:
   handlers only run through `fire_on_with!`, which an `expect` cannot call.
 - **F1 cost, larger than the doc says.** The doc expected "one shallow item copy" for an
   effectful item handler that changes its item. In fact the handler's item is shared with
-  the list, so every part it writes is copied: `examples/copies.roc`'s `ctx` handler bumps a
+  the list, so every part it writes is copied: `examples/copies/app.roc`'s `ctx` handler bumps a
   50,000-number list inside the item and now copies that list (400 KB) where it was in
   place. `tests/e2e/copies_test.roc` now wants exactly one list copied for `ItemCtx` and
   `SelItemCtx` (`one_copy!`, 400 to 600 KB). No protocol keeps the item unique and also
@@ -2844,7 +2844,7 @@ this pass made the combined tree green.
 
 Two costs of the core batch were not accepted: every web app grew 2.0 to 4.5 KB at `--opt=size`
 although none uses a gate, and an effectful item handler copied the parts of its item it wrote
-(`examples/copies.roc`: 400 KB). Both are fixed; this supersedes the "F1 cost" and "Web sizes"
+(`examples/copies/app.roc`: 400 KB). Both are fixed; this supersedes the "F1 cost" and "Web sizes"
 bullets of "Batch 1: core".
 
 - **Web host flavors with and without the gate engine.** `host.zig` has a comptime option
@@ -2905,7 +2905,7 @@ bullets of "Batch 1: core".
   list's setter cannot undo a length change; a placeholder in its slot breaks by-key setters).
   The check in `item_put` costs 230 to 280 B in apps with `Ctx` item handlers.
 - **Tests.** `tests/e2e/copies_test.roc`: `ItemCtx` and `SelItemCtx` are in place again
-  (`in_place!`, as before batch 1); `examples/copies.roc` has a third list (`menu`, an
+  (`in_place!`, as before batch 1); `examples/copies/app.roc` has a third list (`menu`, an
   `Html.each_computed`) where a `Ctx` item handler copies exactly its 400 KB list
   (`one_copy!`, `ComputedItemCtx`) and a plain item handler is in place (`ComputedItem`); law
   "ok 13". Mutation: expecting `in_place!` for `ComputedItemCtx` fails with 400,092 B.
@@ -3619,7 +3619,7 @@ extraction are not part of it.
   path. The capture check of the check host is off while an `Io` task that touched the model runs
   (its saved stack can hold model parts legally).
 - **Tests.** `packages/html` expects (handler shapes, render, task nodes in `TestHost.tasks()`);
-  `tests/e2e/search_test.roc` on `examples/search.roc` (pending writes before the task ends, task
+  `tests/e2e/search_test.roc` on `examples/search/app.roc` (pending writes before the task ends, task
   writes, latest-cancels-previous with an older slower response, an HTTP error status in the
   model, a form submit and a refused one, closing a panel cancels its task node and a running load
   (aborted at once, defer applied, no late write), reopening restarts the node, a task error
@@ -3707,7 +3707,7 @@ Core and the desktop are unchanged.
   canceled, not abandoned); R15 (no time watchdog, no busy detector); WebSocket (no Ping/Pong,
   close codes, no headers, no `Refused`); R2: a scope end closes connections with 1000. The
   rest of the previous note's list (R1, R12, R13) is closed; R9 is closed in part (above).
-- **Tests.** `tests/e2e/structured_test.roc` on `examples/structured.roc` (22 checks: `all!` in
+- **Tests.** `tests/e2e/structured_test.roc` on `examples/structured/app.roc` (22 checks: `all!` in
   order with parts as they arrive and in parallel, `all!` with a failing child, `race!`,
   `timeout!` both ways, nested `spawn!`/`await!` and awaiting twice, a supervisor task node whose
   scope ends its own child, closing the panel cancels the supervisor and its children with their
@@ -3716,17 +3716,17 @@ Core and the desktop are unchanged.
   one write, no lost update; fails with `now!`/`print!` back on `js_wait`), R13 (2000 yields
   fast), R15 (a task that ignores `Canceled` is abandoned), R9 (a task in a removed row that
   reads after its cancel ends quietly; it was reported as "stale each index" before), no tasks left, the render law);
-  `tests/e2e/sockets_test.roc` on `examples/sockets.roc` (13 echo steps: text, binary, buffered,
+  `tests/e2e/sockets_test.roc` on `examples/sockets/app.roc` (13 echo steps: text, binary, buffered,
   `receive_within!` timeout, ping, invalid close, server close 4001 with its closure twice, a
   send after it, the 1009 limit, a failed connect, `Io.restrict` without `net`; the server log;
   a panel's connection used by a handler's `send!`, closed with 1000 "scope ended" when the panel
   closes; a `Task.scope!` that closes its connection when it returns; nothing left open);
-  `tests/e2e/chat_test.roc` on `examples/chat.roc` (history and two sockets at once, typing over
+  `tests/e2e/chat_test.roc` on `examples/chat/app.roc` (history and two sockets at once, typing over
   the presence socket and its 3 s timer, a send from a submit handler broadcast back, a server
   kick and the reconnect, a send after it). `platforms/web/WebSocket.roc` expects
   (answer decoding). The dev server speaks WebSocket by hand (no npm package): `/ws/echo`,
   `/ws/chat`, `/ws/presence`, `/ws/log`, `/ws/kick`, `/api/history`.
-- **Same source on both platforms.** The task code of `examples/chat.roc` is
+- **Same source on both platforms.** The task code of `examples/chat/app.roc` is
   `examples/desktop/chat.roc`'s, byte for byte from `keep_open!` to `typed!`; the app header
   (the platform), `init!` (no command line: the page's own server) and the view (`Html`, not
   `Dvui`) differ, so the file itself does not build for the desktop.

@@ -2,7 +2,7 @@
 ; (`?nojspi`, platforms/web/www/test-nojspi.js) it starts and works as with it.
 (test "RD1a: without JSPI an app without tasks starts and works"
   (setup
-    (app "examples/counter.roc")
+    (app "examples/counter/app.roc")
     (page "/counter/?nojspi")
     (hosts web))
   (steps

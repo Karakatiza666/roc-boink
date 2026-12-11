@@ -9,7 +9,7 @@ import dvui.Dvui exposing [button, label, on_click, row, text, text_of, window]
 import core.View
 import core.Ctx
 
-# The counter of examples/counter.roc in the DVUI vocabulary, for its spec
+# The counter of examples/counter/app.roc in the DVUI vocabulary, for its spec
 # (specs/counter.scm on the dvui runner, docs/BOINK_SPECS.md 6.2): the same
 # order (+, the count, -), so the row's text is the div's text on the web.
 Model : { count : I64 }

@@ -12,7 +12,7 @@ import core.Template
 import random.Random
 import Bench
 
-# The js-framework-benchmark table app (examples/jsbench.roc) from a template:
+# The js-framework-benchmark table app (examples/jsbench/app.roc) from a template:
 # Bench.boink, compiled by boink (zig/boink/) to Bench.roc (docs/TEMPLATES_DESIGN.md).
 # The rows are `{#each ... select={selected}}`, the `each_sel` of layer 3.
 Model : Bench.Model

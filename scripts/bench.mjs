@@ -1,5 +1,5 @@
 // js-framework-benchmark operations on the block host, in headless Chromium:
-// examples/jsbench.roc (with ?nocheck, so no render law check runs). Each op is
+// examples/jsbench/app.roc (with ?nocheck, so no render law check runs). Each op is
 // timed in the page: "script" is the click (host and DOM writes), "total" adds forced style and
 // layout. The table gives the median of the runs.
 // Correctness: tests/e2e/jsbench_test.roc. Here each run only checks the row count.

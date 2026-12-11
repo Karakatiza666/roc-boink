@@ -3,7 +3,7 @@
 ; again gives none.
 (test "Parity media_change"
   (setup
-    (app "examples/scheme.roc")
+    (app "examples/scheme/app.roc")
     (bare)
     (hosts web blitz))
   (steps

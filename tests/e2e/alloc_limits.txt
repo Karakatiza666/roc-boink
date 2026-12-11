@@ -10,7 +10,7 @@
 # Recorded 2026-11-22, roc nightly 2026-11-15.
 # W2 (2026-11-22): stress.inc 110 26312 -> 132 29568 (speed, size). The inc changes the
 # key of the row switch, so the step compiles the "odd" branch for the first time, and the
-# branch of examples/stress.roc now has 11 label scopes (Html.scope) to build and lower.
+# branch of examples/stress/app.roc now has 11 label scopes (Html.scope) to build and lower.
 # W5 (2026-11-23): stress.inc 132 29568 -> 134 29864 (all L3 builds): every `each`,
 # `each_sel` and `each_with` has its stored mark (a label scope op) to build and lower in
 # the branch; the same with HEAD's stress.roc. stress.add 53 3264 -> 54 3328 without sets:
@@ -31,7 +31,7 @@
 # child (13 calls): todomvc.add 5 224 -> 18 2048. An update that keeps the count allocates
 # nothing more. All L3 builds (speed, size, l3-sets).
 # SE1 (2026-12-02): stress.inc 135 -> 138 calls (27,641 bytes; all L3 builds): an item write
-# refreshes a sibling each in full, so the plain `each` of examples/stress.roc allocates the
+# refreshes a sibling each in full, so the plain `each` of examples/stress/app.roc allocates the
 # id string of its 3 kept items that are not the writer's. Budgets are relaxed until 0.0.1;
 # BOINK_CONSOLIDATE SE2 takes the 3 calls back.
 

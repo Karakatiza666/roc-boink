@@ -3,7 +3,7 @@
 # docs/repro/roc-lambda-solve-crash.roc`. nightly-2026-10-11-7d256b9 builds it.
 # Trigger: a recursive effectful function that returns a tuple (or a record) and
 # takes an effectful callback, called from two `on_click_await` handlers in an
-# `each` item. In this file, one handler or a U64 result builds. examples/tasks.roc
+# `each` item. In this file, one handler or a U64 result builds. examples/tasks/app.roc
 # crashes the same way; there a U64 result alone is not enough, and no small
 # workaround was found. Not yet reported upstream.
 app [Model, main] {

@@ -772,7 +772,7 @@ Every run ends in the same page state as without reports (the smoke scripts read
 
 ### 15.5 Gates
 
-On `4a21c8c` with the V2 change, each a capped job (16 GB, 600 s), one at a time: `zig build boink-test` (every golden regenerated, the new `tests/boink/arms` with its expects, every example `boink check`), `boink-lsp-test` (the new hover cases), `e2e-templates` (20 of 20, with the build-and-exec roc shim), `e2e-web-1`, `e2e-web-2`, `l3-sets` (the first run failed `tests/e2e/stress_test.roc` with `Leak("3 1 112240 0", "3 1 112752 0")`: that test runs the L3 app `examples/stress.roc`, which boink does not build; the second run passed), `parity-web`, `dvui-tpl`, `blitz-host`, `blitz-test-2`, `blitz-test-3`: all pass. Then rebased on `5940965` (build.zig, ci.sh and DVUI docs only): `boink-test`, `boink-lsp-test` and `sizes` again. `markup.zig` is unchanged, so `scripts/blitz.sh specs_app` was not needed.
+On `4a21c8c` with the V2 change, each a capped job (16 GB, 600 s), one at a time: `zig build boink-test` (every golden regenerated, the new `tests/boink/arms` with its expects, every example `boink check`), `boink-lsp-test` (the new hover cases), `e2e-templates` (20 of 20, with the build-and-exec roc shim), `e2e-web-1`, `e2e-web-2`, `l3-sets` (the first run failed `tests/e2e/stress_test.roc` with `Leak("3 1 112240 0", "3 1 112752 0")`: that test runs the L3 app `examples/stress/app.roc`, which boink does not build; the second run passed), `parity-web`, `dvui-tpl`, `blitz-host`, `blitz-test-2`, `blitz-test-3`: all pass. Then rebased on `5940965` (build.zig, ci.sh and DVUI docs only): `boink-test`, `boink-lsp-test` and `sizes` again. `markup.zig` is unchanged, so `scripts/blitz.sh specs_app` was not needed.
 
 ### 15.6 Mutants
 

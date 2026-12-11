@@ -1,10 +1,10 @@
-; The colour scheme example (examples/scheme.roc; was tests/e2e/scheme_test.roc):
+; The colour scheme example (examples/scheme/app.roc; was tests/e2e/scheme_test.roc):
 ; `Html.on_scheme` and `Html.on_reduced_motion` give one turn each when they mount, with the
 ; browser's preference (the default here: light, no-preference); both subscriptions run.
 ; Web only: TestHost gives the media subscriptions no mount turn.
 (test "scheme: the mount turns of the scheme and motion subscriptions"
   (setup
-    (app "examples/scheme.roc")
+    (app "examples/scheme/app.roc")
     (hosts web))
   (steps
     (expect-text (css "#log") "scheme light, motion no-preference")

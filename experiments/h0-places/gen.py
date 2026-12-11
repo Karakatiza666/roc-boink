@@ -7,7 +7,7 @@ Writes <out>/<shape>/app.roc and <out>/<shape>/script.json for each shape:
   wide10k  500 components of 20 fields  (10,000 places)
 Every app also has `rows`, a list of 10 items (paths rows, rows[].n).
 Each place is one text hole in `scope("fJ", ...)` under `scope("cI", focus(lens, comp))`
-(the component pattern of examples/stress.roc). Its "+" button has no labels, so it
+(the component pattern of examples/stress/app.roc). Its "+" button has no labels, so it
 writes the scope around it (W7). The "0" button of a component (wide) or root (deep)
 writes that root field. Each row has a "+" that writes `[].n`.
 

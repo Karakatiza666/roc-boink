@@ -1,4 +1,4 @@
-; Markup the HTML parser changes, on examples/tables.roc (docs 11.9; was
+; Markup the HTML parser changes, on examples/tables/app.roc (docs 11.9; was
 ; tests/e2e/tables_test.roc): rows directly in a table get one tbody, also rows that an each
 ; adds, moves and removes; rows after a thead; options of a select; a div in a p. The render
 ; law holds after each update. A div in a p is not valid HTML: the live DOM is the view, the
@@ -8,7 +8,7 @@
 ; tbody, the thead's place and the debug check are the browser's and the check host's.
 (test "tables: rows in one implied tbody, a thead, options, a div in a p"
   (setup
-    (app "examples/tables.roc")
+    (app "examples/tables/app.roc")
     (hosts web))
   (steps
     (expect-law)

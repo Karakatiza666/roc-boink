@@ -1,7 +1,7 @@
 <script lang="roc">
 import core.Ctx
 
-# The template twin of examples/copies.roc (RL2b, tests/e2e/copies_test.roc): a handler with a
+# The template twin of examples/copies/app.roc (RL2b, tests/e2e/copies_test.roc): a handler with a
 # Ctx in an item appends to a list inside the item. boink writes the item through its model path
 # after the effects, so the item is not shared while it is written: the append is in place, in a
 # plain `{#each}` and in an `{#each}` over a filtered list.

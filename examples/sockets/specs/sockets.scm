@@ -1,4 +1,4 @@
-; WebSockets (examples/sockets.roc; was tests/e2e/sockets_test.roc): connect, send and
+; WebSockets (examples/sockets/app.roc; was tests/e2e/sockets_test.roc): connect, send and
 ; receive text and binary, the buffered amount, `receive_within!` timing out, what the
 ; browser cannot do (ping, a close code other than 1000 or 3000 to 4999), a server close,
 ; the message limit, a failed connect, `Io.restrict` without `net`; a connection owned by a
@@ -10,7 +10,7 @@
 ; not a spec check: tests/e2e/sockets_test.roc keeps them.
 (test "Sockets: the WebSocket interface, a panel's connection and a scoped one"
   (setup
-    (app "examples/sockets.roc")
+    (app "examples/sockets/app.roc")
     (hosts web))
   (steps
     (click (css "#echo"))

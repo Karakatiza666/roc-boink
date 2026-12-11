@@ -18,7 +18,7 @@ import core.TestHost
 
 Model : { count : I64, chain : Str }
 
-# The chain task of examples/await.roc: the second request sends the first body.
+# The chain task of examples/await/app.roc: the second request sends the first body.
 chain_task! : Await => (Model -> Model)
 chain_task! = |aw| {
 	first = aw.fetch!("/quote") ?? "none"

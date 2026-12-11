@@ -1,4 +1,4 @@
-; The upload example (examples/upload.roc; from Joy's upload_test): a picked file stays
+; The upload example (examples/upload/app.roc; from Joy's upload_test): a picked file stays
 ; in the browser. `files` sets it on the file input, `on_file_with` gets its FileInfo,
 ; `digest_file!` hashes it with crypto.subtle and `post_file!` sends it to serve.mjs's POST
 ; /upload (real time: bounded `until`s). `digest!` hashes bytes from Roc: sha256("abc").
@@ -7,7 +7,7 @@
 ; sha256sum.
 (test "Upload: a picked file is hashed, posted, saved; a dropped file is picked"
   (setup
-    (app "examples/upload.roc")
+    (app "examples/upload/app.roc")
     (hosts web)
     (file "notes.txt" "text/plain" "Joy streams these bytes straight from the browser. The wasm never copies them.\n")
     (file "drop.txt" "text/plain" "abc"))

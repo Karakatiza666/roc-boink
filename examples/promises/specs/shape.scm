@@ -1,9 +1,9 @@
-; examples/promises.roc (keys.scm says more): a shape handler (on_click_shape) that changes an
+; examples/promises/app.roc (keys.scm says more): a shape handler (on_click_shape) that changes an
 ; item that stays in the list. The render law breaks too, and a root handler that fixes the list
 ; tells nothing.
 (test "promises: a shape handler that changes a kept item"
   (setup
-    (app "examples/promises.roc")
+    (app "examples/promises/app.roc")
     (hosts web))
   (steps
     (click (css "#shape"))

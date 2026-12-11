@@ -27,14 +27,14 @@ Roc syntax changed a lot in 2026: before reading or writing Roc, call the `roc-s
 (nightly-2026-10-14) and gives wrong answers for this repo. Use the MCP only for syntax reference.
 
 The working tree may contain unrelated uncommitted changes from another session (build.zig, hostlib/alloc.zig,
-examples/tasks.roc, tests/alloc/, hostlib/test/). Never modify or revert them.
+examples/tasks/app.roc, tests/alloc/, hostlib/test/). Never modify or revert them.
 
 Boink today: a view is a value `View(Model)` built once; holes read the model; handlers are
 continuations `Model -> Model` (no Msg, no update). The block platform lowers the view to templates and the
 Zig host (wasm32) patches only changed DOM nodes. Effects: `packages/core/Ctx.roc` (callback effects with
 replies `X -> (s -> s)`) and `packages/core/Await.roc` (experimental direct-style tasks: a task suspends in
-place via JSPI and returns a write `s -> s` applied at the end). See `examples/tasks.roc`, `examples/promises.roc`,
-`examples/await.roc`, `examples/fetch.roc`, `examples/subs.roc`.
+place via JSPI and returns a write `s -> s` applied at the end). See `examples/tasks/app.roc`, `examples/promises/app.roc`,
+`examples/await/app.roc`, `examples/fetch/app.roc`, `examples/subs/app.roc`.
 
 ## The goal (the user's words, condensed)
 

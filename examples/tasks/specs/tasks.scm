@@ -1,4 +1,4 @@
-; Concurrent direct-style tasks and the waits of Await on examples/tasks.roc (docs 5.3). Many
+; Concurrent direct-style tasks and the waits of Await on examples/tasks/app.roc (docs 5.3). Many
 ; tasks wait at the same time; each recursed before its waits and checks its frames after
 ; them, so a wrong stack copy gives a count below the depth. The sleeps are on the test clock
 ; (`advance`; a task's next sleep starts when it resumes, so two sleeps in a row take two
@@ -8,7 +8,7 @@
 ; `stack_canary_ok`) and the `now!` check against the real time, until RT1i.
 (test "Tasks: concurrent waits, rows, a stack overflow, the waits of Await"
   (setup
-    (app "examples/tasks.roc")
+    (app "examples/tasks/app.roc")
     (hosts web)
     (file "notes.txt" "text/plain" "Joy streams these bytes straight from the browser. The wasm never copies them.\n"))
   (steps

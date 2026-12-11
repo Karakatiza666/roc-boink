@@ -6,7 +6,7 @@
 #
 # It builds at --opt=speed:
 #   1. the reduced app below;
-#   2. examples/tables.roc, examples/stress.roc and examples/todomvc/app.roc.
+#   2. examples/tables/app.roc, examples/stress/app.roc and examples/todomvc/app.roc.
 # Roc from nightly-2026-11-20-3b29392 on does not end post-check `lambda_solve` on these when
 # `Ctx.zoom`'s closures capture the whole zoom record (bug 10, roc-lang/roc#13686; packages/core
 # captures its fields since RN1b). Per nightly results: docs/gpu/roc-compiler-bugs.md,
@@ -28,7 +28,7 @@ if [ "${1:-}" = --inner ]; then
 	roc=$2
 	cd "$W/tree" || exit 2
 	bad=0
-	for app in reduced.roc counter.roc tables.roc stress.roc todomvc/app.roc; do
+	for app in reduced.roc counter/app.roc tables/app.roc stress/app.roc todomvc/app.roc; do
 		rm -f "$W/out.wasm"
 		t0=$(date +%s)
 		timeout 60 "$roc" build -j1 --no-cache --opt=speed --target=wasm32 --wasm-stack-size=1048576 \

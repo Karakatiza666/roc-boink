@@ -1,4 +1,4 @@
-; Direct-style tasks (examples/await.roc; was tests/e2e/await_test.roc): a task waits in
+; Direct-style tasks (examples/await/app.roc; was tests/e2e/await_test.roc): a task waits in
 ; place for a response, other events run while it waits, and its write goes to the model
 ; (and the item) of the time it ends. The requests are real (serve.mjs: /slow takes 2 s,
 ; /quote and /echo answer at once), so their checks are bounded `until`s; the sleeps are
@@ -7,7 +7,7 @@
 ; `(host expect running N)` reads the running tasks (`app.tasks()`).
 (test "Await: tasks wait in place while other events run; writes go to the model of their end"
   (setup
-    (app "examples/await.roc")
+    (app "examples/await/app.roc")
     (hosts web))
   (steps
     (click (css "#slow"))

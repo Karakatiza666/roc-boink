@@ -55,7 +55,7 @@ function routeFor(app, rest) {
   }
 }
 
-// Routes for the effect examples (examples/fetch.roc and upload.roc).
+// Routes for the effect examples (examples/fetch/app.roc and examples/upload/app.roc).
 // Absolute paths, so they are not app prefixes.
 function api(req, res, path) {
   if (req.method === 'GET' && path === '/quote') {
@@ -79,7 +79,7 @@ function api(req, res, path) {
     }, Number(after[1]));
     return true;
   }
-  // GET /search?q=<query> (examples/search.roc): the words that contain the query,
+  // GET /search?q=<query> (examples/search/app.roc): the words that contain the query,
   // one per line. A one-letter query takes 600 ms, a longer one 60 ms, so a newer
   // search answers before an older one; "boom" fails with 500.
   if (req.method === 'GET' && path === '/search') {
@@ -95,7 +95,7 @@ function api(req, res, path) {
     }, q.length <= 1 ? 600 : 60);
     return true;
   }
-  // POST /signup (examples/search.roc): after 400 ms, "welcome <name>", or 409 for "taken".
+  // POST /signup (examples/search/app.roc): after 400 ms, "welcome <name>", or 409 for "taken".
   if (req.method === 'POST' && path === '/signup') {
     const parts = [];
     req.on('data', (c) => parts.push(c));
@@ -118,7 +118,7 @@ function api(req, res, path) {
     });
     return true;
   }
-  // GET /api/history (examples/chat.roc): the chat history, "user\ttext" lines.
+  // GET /api/history (examples/chat/app.roc): the chat history, "user\ttext" lines.
   if (req.method === 'GET' && path === '/api/history') {
     res.writeHead(200, headers('text/plain'));
     res.end(history.join('\n'));
@@ -150,8 +150,8 @@ function api(req, res, path) {
   return false;
 }
 
-// ---- WebSockets (RFC 6455, by hand: Node has no server) for examples/chat.roc and
-// examples/sockets.roc. /ws/echo sends each message back; "close CODE REASON" makes
+// ---- WebSockets (RFC 6455, by hand: Node has no server) for examples/chat/app.roc and
+// examples/sockets/app.roc. /ws/echo sends each message back; "close CODE REASON" makes
 // the server close; "big N" sends a text of N bytes. /ws/chat sends each message to
 // every chat connection; /ws/presence the same for "typing\tuser" events.
 const history = ['bot\twelcome'];

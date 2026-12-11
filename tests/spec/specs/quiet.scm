@@ -5,7 +5,7 @@
 ; law at once would see the task still running there.
 (test "LW1 quiet: expect-law waits for the replies on their way"
   (setup
-    (app "examples/await.roc")
+    (app "examples/await/app.roc")
     (hosts web))
   (steps
     (click (css "#slow"))

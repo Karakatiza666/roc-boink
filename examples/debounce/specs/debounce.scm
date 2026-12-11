@@ -1,10 +1,10 @@
-; The debounce example (examples/debounce.roc; was tests/e2e/debounce_test.roc): each input
+; The debounce example (examples/debounce/app.roc; was tests/e2e/debounce_test.roc): each input
 ; starts the "search" timer again (`ctx.debounce!`, 200 ms), so three inputs run one search,
 ; with the last text; Cancel drops a waiting timer. The timer is on the test clock, so
 ; "nothing more happens" is an `advance` past its time and a check that nothing changed.
 (test "Debounce: three inputs run one search with the last text; cancel drops the timer"
   (setup
-    (app "examples/debounce.roc")
+    (app "examples/debounce/app.roc")
     (hosts native web))
   (steps
     (fill (css "#search") "j")

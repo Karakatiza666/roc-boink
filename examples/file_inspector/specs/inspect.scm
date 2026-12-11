@@ -3,7 +3,7 @@
 ; ids for the texts (ST1b). Inspect shows the file's SHA-256, the first line of its first 64
 ; bytes and its URL; Save Copy… saves the same bytes (recorded under the suggested name: no save
 ; dialog in a spec). A drop on the file button adds a second file; Clear drops both handles.
-; The html twin (examples/file_inspector.roc) runs inspect-html.scm on the web and the Blitz host:
+; The html twin (examples/file_inspector/app.roc) runs inspect-html.scm on the web and the Blitz host:
 ; on the web the digest and the read are real work, so its checks wait in `until`s, which the
 ; DVUI drivers run only on the real task layer (a `host real` line of their own), and its URL
 ; is a `blob:` one. An example spec with an html app must name `web` among its hosts

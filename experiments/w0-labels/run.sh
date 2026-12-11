@@ -20,7 +20,7 @@ cd "$root"
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 for app in todomvc stress; do
-  src=examples/stress.roc
+  src=examples/stress/app.roc
   [ $app = todomvc ] && src=examples/todomvc/app.roc
   scripts/roc-build-app.sh "$roc" size "$src" build/w0-rel-size/$app.wasm release || exit 1
   scripts/roc-build-app.sh "$roc" size experiments/w0-labels/$app/app.roc build/w0-ops-size/$app.wasm release || exit 1

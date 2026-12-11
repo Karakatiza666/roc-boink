@@ -1,7 +1,7 @@
 <script lang="roc">
 import random.Random
 
-# The model and the functions of examples/jsbench.roc: same rows, labels,
+# The model and the functions of examples/jsbench/app.roc: same rows, labels,
 # seed and ids. The selection is the row key ("" for none).
 Row : { id : U64, label : Str }
 

@@ -21,7 +21,7 @@ Labels: [source] read at path:line; [measured] run here (section 2.1); [inferred
 
 | Fact | Where |
 |---|---|
-| `examples/tables.roc` is about HTML table parsing (implied `tbody`), not a data table. No table type exists | [source] `examples/tables.roc:13-17` |
+| `examples/tables/app.roc` is about HTML table parsing (implied `tbody`), not a data table. No table type exists | [source] `examples/tables/app.roc:13-17` |
 | `examples/biglist`: 100,000 rows in `Html.each_window` over a stored list; no sort, no filter | [source] `examples/biglist/BigList.roc:5-24`, `app.roc:10-17` |
 | `each_window` reads `lens.read(s)` in its plan, its keys, and in the `get` of every item hole (`row_at` calls `plan(s)`). Over a computed lens (filter and sort) each of these reads computes the whole list again | [source] `packages/core/Lift.roc:278-290`, `:349` |
 | `each_computed` and `each_window` have no stored mark: every write that overlaps their label is a keys call and a reconcile | [source] writes doc `:159`, `:503`; `packages/core/Lift.roc:122-123` |

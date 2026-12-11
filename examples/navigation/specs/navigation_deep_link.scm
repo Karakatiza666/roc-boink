@@ -1,4 +1,4 @@
-; A deep link of the navigation app (examples/navigation.roc; was the end of
+; A deep link of the navigation app (examples/navigation/app.roc; was the end of
 ; tests/e2e/navigation_test.roc): the page opened with a query, as serve.mjs serves it;
 ; init! reads the query of the URL it starts with.
 (test "navigation: init! reads the query of a deep link"

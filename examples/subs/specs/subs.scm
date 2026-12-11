@@ -1,10 +1,10 @@
-; Subscription lifetimes on examples/subs.roc (was tests/e2e/subs_test.roc), on the test
+; Subscription lifetimes on examples/subs/app.roc (was tests/e2e/subs_test.roc), on the test
 ; clock (every 50 ms). A subscription runs while its block is mounted: it stops when a
 ; `show` hides its branch, when a `switch` changes the branch, and when its `each` item is
 ; removed; each item ticks on its own item, also after the items move.
 (test "subs: a subscription runs while its block is mounted"
   (setup
-    (app "examples/subs.roc")
+    (app "examples/subs/app.roc")
     (hosts native web))
   (steps
     ; One subscription in each item, one in the show branch, one in switch branch "a".

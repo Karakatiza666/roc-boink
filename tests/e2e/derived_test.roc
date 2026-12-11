@@ -1,4 +1,4 @@
-# A derived value on the check host (examples/derived.roc, op 16, docs/BOINK_CONSOLIDATE.md
+# A derived value on the check host (examples/derived/app.roc, op 16, docs/BOINK_CONSOLIDATE.md
 # 11.2, step K1). `half` is `n // 2`; the derive reads `n`, its two readers (the "half"
 # text and the `show` flag) read its place `half`. A write of `n` that keeps `half` runs the
 # derive and calls only the `n` hole; a write that changes it wakes its two readers too. A

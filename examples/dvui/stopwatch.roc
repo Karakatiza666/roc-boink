@@ -10,7 +10,7 @@ import core.View
 import core.Lens
 import core.Ctx
 
-# The stopwatch of examples/stopwatch.roc (the web) and examples/macos/stopwatch_tpl in the
+# The stopwatch of examples/stopwatch/app.roc (the web) and examples/macos/stopwatch_tpl in the
 # DVUI vocabulary, for the specs of examples/stopwatch/specs on the dvui and dvui-walk
 # runners (ST1b): `#clock` for the time, the same buttons and texts. `every` counts
 # hundredths of a second while it runs. The laps are kept in local storage under "laps", one

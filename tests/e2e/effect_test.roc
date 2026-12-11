@@ -1,4 +1,4 @@
-# A keyed task node (examples/effect.roc, docs/BOINK_CONSOLIDATE.md 4.2, steps X0 and X1).
+# A keyed task node (examples/effect/app.roc, docs/BOINK_CONSOLIDATE.md 4.2, steps X0 and X1).
 # The key changes 3 times (the `show` mounts the node with key "a", then "b", then "c"):
 # 3 tasks start, each with the key of its mount; the first two are canceled (their defers
 # apply, their task ends) and the third runs. The host compiles the node's branch one time

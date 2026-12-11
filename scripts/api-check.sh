@@ -6,8 +6,9 @@
 #
 #   scripts/api-check.sh [REF]     REF: a tag or commit (default: the newest tag, else HEAD)
 #
-# The old examples (examples/dvui/*.roc and examples/*.roc at REF, from `git archive`)
-# go to .tmp/api-check/REF/ with their headers pointing at this tree's platforms/ and
+# The old examples (examples/dvui/*.roc and the web apps at REF, from `git archive`: before
+# DOC1 examples/<name>.roc, since then examples/<name>/app.roc; the copies are always
+# examples/<name>/app.roc) go to .tmp/api-check/REF/ with their headers pointing at this tree's platforms/ and
 # packages/. Each is checked at REF too (same headers, REF's own packages), so an example
 # that was already broken there is not counted. Exit code: 0 compatible, 1 breaking
 # (the list is printed), 2 usage. Each `roc check` runs in a capped scope.
@@ -31,26 +32,50 @@ src=examples/dvui
 [ -d "$work/old/examples/dvui" ] || src=examples/desktop
 mkdir -p "$work/new/examples/dvui"
 cp "$work"/old/$src/*.roc "$work/new/examples/dvui/" 2>/dev/null || true
-cp "$work"/old/examples/*.roc "$work/new/examples/" 2>/dev/null || true
-# The files an example imports (`import "assets/dot.png" as ...`), at the same relative path.
-for pair in "$work/old/$src:$work/new/examples/dvui" "$work/old/examples:$work/new/examples"; do
-	from=${pair%%:*} to=${pair#*:}
-	for f in "$from"/*.roc; do
-		[ -f "$f" ] || continue
-		sed -n 's/^import[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | while IFS= read -r dep; do
-			mkdir -p "$(dirname "$to/$dep")"
-			cp "$from/$dep" "$to/$dep" || echo "[api-check] $f imports $dep, which is not there"
-		done
+# The web apps. oldrel[NEW]=OLD maps each copy to its place in REF's tree (the baseline check).
+declare -A oldrel
+for f in "$work"/old/examples/*.roc; do
+	[ -f "$f" ] || continue
+	n=$(basename "$f" .roc)
+	mkdir -p "$work/new/examples/$n"
+	cp "$f" "$work/new/examples/$n/app.roc"
+	oldrel[examples/$n/app.roc]=examples/$n.roc
+	# The files an app imports (`import "assets/dot.png" as ...`), at the same relative path.
+	sed -n 's/^import[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | while IFS= read -r dep; do
+		mkdir -p "$(dirname "$work/new/examples/$n/$dep")"
+		cp "$work/old/examples/$dep" "$work/new/examples/$n/$dep" || echo "[api-check] $f imports $dep, which is not there"
+	done
+done
+for f in "$work"/old/examples/*/app.roc; do
+	[ -f "$f" ] || continue
+	n=$(basename "$(dirname "$f")")
+	[ -e "$work/new/examples/$n/app.roc" ] && continue
+	cp -r "$work/old/examples/$n" "$work/new/examples/$n"
+	oldrel[examples/$n/app.roc]=examples/$n/app.roc
+done
+# The imported files of the DVUI examples, at the same relative path.
+from="$work/old/$src" to="$work/new/examples/dvui"
+for f in "$from"/*.roc; do
+	[ -f "$f" ] || continue
+	sed -n 's/^import[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | while IFS= read -r dep; do
+		mkdir -p "$(dirname "$to/$dep")"
+		cp "$from/$dep" "$to/$dep" || echo "[api-check] $f imports $dep, which is not there"
 	done
 done
 # Headers: the platform and package paths point at this tree (Roc wants relative paths).
-for f in "$work"/new/examples/dvui/*.roc "$work"/new/examples/*.roc; do
+for f in "$work"/new/examples/dvui/*.roc "$work"/new/examples/*/app.roc; do
 	[ -f "$f" ] || continue
-	python3 -I - "$f" "$root" "$src" <<'PY'
+	rel=${f#"$work"/new/}
+	old_rel=${oldrel[$rel]:-$rel}
+	python3 -I - "$f" "$root" "$src" "$old_rel" <<'PY'
 import os, re, sys
-f, root, src = sys.argv[1:]
+f, root, src, old_rel = sys.argv[1:]
 d = os.path.dirname(f)
-old_dir = os.path.join(root, os.path.relpath(d, os.path.join(os.path.dirname(f).split("/new/")[0], "new")))
+# The directory the file had at REF (this tree's layout), so its relative header paths resolve.
+if old_rel.startswith("examples/dvui/"):
+    old_dir = os.path.join(root, "examples", "dvui")
+else:
+    old_dir = os.path.join(root, os.path.dirname(old_rel))
 def fix(m):
     target = os.path.normpath(os.path.join(old_dir, m.group(2)))
     if src == "examples/desktop":
@@ -72,11 +97,11 @@ check() { # file -> 0 when `roc check` finds no errors
 
 broken=()
 checked=0
-for f in "$work"/new/examples/dvui/*.roc "$work"/new/examples/*.roc; do
+for f in "$work"/new/examples/dvui/*.roc "$work"/new/examples/*/app.roc; do
 	[ -f "$f" ] || continue
 	rel=${f#"$work"/new/}
 	# The baseline: the same example in REF's own tree.
-	old_rel=${rel/#examples\/dvui\//$src/}
+	old_rel=${oldrel[$rel]:-${rel/#examples\/dvui\//$src/}}
 	if ! check "$work/old/$old_rel"; then
 		echo "[api-check] skip $rel (does not check at $ref either)"
 		continue

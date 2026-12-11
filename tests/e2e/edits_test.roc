@@ -1,4 +1,4 @@
-# Edit reports (examples/edits.roc, docs/BOINK_WRITES.md 3.4 and W5): each
+# Edit reports (examples/edits/app.roc, docs/BOINK_WRITES.md 3.4 and W5): each
 # `on_edit` button changes the rows by one edit, and the DOM, the render law and, on the
 # check host, the promise check hold after it. The inner list of each row (its tags)
 # stays as it was: a report of the rows is not one of the tags. Every web host reads the

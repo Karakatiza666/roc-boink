@@ -1,4 +1,4 @@
-; The navigation app (examples/navigation.roc; was tests/e2e/navigation_test.roc) with the
+; The navigation app (examples/navigation/app.roc; was tests/e2e/navigation_test.roc) with the
 ; real History API: replace_url! keeps the history entry, push_url! adds one, the browser's
 ; Back fires popstate for on_url_change, and navigate! loads the page again, where init!
 ; reads the query from current_url! (?reloaded=1 has none). The spec starts at
@@ -8,7 +8,7 @@
 ; leaves. Web only: native has no page load. navigation_deep_link.scm opens a query.
 (test "navigation: replace, push, back and a page load"
   (setup
-    (app "examples/navigation.roc")
+    (app "examples/navigation/app.roc")
     (initial-location "/navigation/")
     (hosts web))
   (steps

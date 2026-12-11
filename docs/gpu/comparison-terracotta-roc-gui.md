@@ -100,7 +100,7 @@ view =
 	])
 ```
 
-**Terrocotta** (`examples/counter.roc`, condensed only by joining lines):
+**Terrocotta** (`examples/counter/app.roc`, condensed only by joining lines):
 
 ```roc
 Model : Program.State(AppModel, Msg)

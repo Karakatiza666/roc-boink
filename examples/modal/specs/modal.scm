@@ -1,4 +1,4 @@
-; The modal example (examples/modal.roc; was tests/e2e/modal_test.roc): show_modal! opens
+; The modal example (examples/modal/app.roc; was tests/e2e/modal_test.roc): show_modal! opens
 ; the <dialog> as a real modal (only showModal makes it match :modal; the open attribute
 ; alone does not). close_modal! closes it, also when the update removed `open` first: the page
 ; is not inert after it (a click reaches #open), #open has the focus again, and the dialog
@@ -8,7 +8,7 @@
 ; the top layer, `:modal` and the dialog's form).
 (test "modal: show_modal! opens a modal dialog, close_modal! closes it"
   (setup
-    (app "examples/modal.roc")
+    (app "examples/modal/app.roc")
     (hosts web blitz))
   (steps
     (expect-absent (css "#prompt"))

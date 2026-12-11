@@ -1,4 +1,4 @@
-; The fetch example (examples/fetch.roc; was tests/e2e/http_test.roc) with the browser's
+; The fetch example (examples/fetch/app.roc; was tests/e2e/http_test.roc) with the browser's
 ; own fetch against platforms/web/www/serve.mjs: a GET with a JSON body, a 404, a POST with
 ; a body and a header (the server sends the body back, and the x-test header as x-echo), a
 ; request that does not complete, and one past its 100 ms timeout (/slow). The replies come
@@ -7,7 +7,7 @@
 ; requests from stubs (fetch.scm).
 (test "http: real requests answered by the dev server"
   (setup
-    (app "examples/fetch.roc")
+    (app "examples/fetch/app.roc")
     (hosts web))
   (steps
     (expect-text (css "#state") "nothing yet")

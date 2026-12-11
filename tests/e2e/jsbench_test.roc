@@ -1,4 +1,4 @@
-# The js-framework-benchmark app on the block host (examples/jsbench.roc):
+# The js-framework-benchmark app on the block host (examples/jsbench/app.roc):
 # the DOM facts that Joy's tests/check_jsbench.mjs (niclas-ahden/joy) checks for its app,
 # with the render law after each update. scripts/bench.mjs times the same
 # operations with the law check off.

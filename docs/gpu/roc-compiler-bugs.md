@@ -36,7 +36,7 @@ both, `-j1`, each under `systemd-run ... MemoryMax=16G timeout 300` (logs: `.tmp
 | 1 | `Task.spawn!` without the erasure: `examples/desktop/mirrors.roc` at `--opt=speed` (3 runs `-j1`, 1 default `-j`; a copy of the tree) | SIGSEGV (`lambda_solve`), 4 of 4 | **builds**, 4 of 4 |
 | 2 | build `--opt=speed`, run | builds; "hit a runtime error" | **prints `[2.0]`** |
 | 3 | build `--opt=speed`, run | SIGSEGV (`lambda_solve`) | **builds, prints `1`** |
-| 3 | `examples/tasks.roc` (wasm32) and `tests/e2e/task_logic_test.roc` at `--opt=speed` | SIGSEGV (`lambda_solve`), both | **both build**; `tasks_test` and `task_logic_test` pass in the browser suite |
+| 3 | `examples/tasks/app.roc` (wasm32) and `tests/e2e/task_logic_test.roc` at `--opt=speed` | SIGSEGV (`lambda_solve`), both | **both build**; `tasks_test` and `task_logic_test` pass in the browser suite |
 | 4 | build `--opt=dev` | SIGTRAP (exit 133) | **builds** |
 | 5 | `await_for.patch` on a copy of the tree, `examples/desktop/counter.roc` at `--opt=speed` | SIGSEGV (`monotype`) | **builds** |
 | 6 | `roc check` | SIGSEGV, no work recorded | SIGSEGV, no work recorded (still open) |
@@ -62,7 +62,7 @@ default).
 |---|---|---|---|
 | 1 | SIGSEGV in `lir_gen` | `--specialize=yes` | Worked around in `Task.spawn!` (erase the child first; not needed on f25da45). [roc#13247](https://github.com/roc-lang/roc/issues/13247) |
 | 2 | Wrong code: "hit a runtime error" | `--specialize=yes` | Not hit by the platform; app code must avoid it. Correct on f25da45 and `main` at 54c51c9 (not filed) |
-| 3 | SIGSEGV in `lambda_solve` | `--specialize=yes` | `examples/tasks.roc` (web) at `--opt=speed`: builds on f25da45, 890d6c8 and 67e986d (the pin since RN1). [roc#13248](https://github.com/roc-lang/roc/issues/13248) |
+| 3 | SIGSEGV in `lambda_solve` | `--specialize=yes` | `examples/tasks/app.roc` (web) at `--opt=speed`: builds on f25da45, 890d6c8 and 67e986d (the pin since RN1). [roc#13248](https://github.com/roc-lang/roc/issues/13248) |
 | 4 | SIGTRAP, no output | `--specialize=no` | Worked around in `send_effect!` (top-level `write_reply!`; not needed on f25da45). [roc#13249](https://github.com/roc-lang/roc/issues/13249) |
 | 5 | SIGSEGV in `monotype` | `--opt=speed` | Worked around in `await_for` (calls the host directly; not needed on f25da45) |
 | 6 | `roc check` SIGSEGV, no work recorded | compile-time evaluation | Spike only. [roc#13250](https://github.com/roc-lang/roc/issues/13250) |
@@ -88,7 +88,7 @@ still hits the crash on f25da45. Each newer nightly, on Linux x86_64:
 - UB1 fixed: the repro `.tmp/rows3/roc-crash/upstream/run.sh` prints "Nothing is named xyz in this
   scope" and exits 1 in place of the SIGSEGV.
 - Probe: `examples/reduced.roc` (the reduced app of `scripts/roc-nightly-probe.sh`),
-  `examples/counter.roc`, `tables.roc`, `stress.roc` and `todomvc/app.roc` at `--opt=speed`
+  `examples/counter/app.roc`, `tables.roc`, `stress.roc` and `todomvc/app.roc` at `--opt=speed`
   (wasm32, `-j1`, `--no-cache`), each its own capped job with a 180 s limit.
 - A hang is a build that is still in the compiler after 180 s, at about 110 to 200 MiB (it does not
   grow). The same apps build at `--opt=size` and `--opt=dev`, and in 1 to 4 s on f25da45 and
@@ -98,7 +98,7 @@ still hits the crash on f25da45. Each newer nightly, on Linux x86_64:
 |---|---|---|---|---|
 | 2026-11-15-f25da45 (the pin until RN1) | no: SIGSEGV in `boxy_lowering` | no | no | yes |
 | 2026-11-18-a520eed | yes | no | `lir_gen`, all five probe apps | yes |
-| 2026-11-19-54c51c9 | yes | no | `lambda_solve` on `examples/tasks.roc` (bug 3); `lir_gen` on the bug 1 repro | yes |
+| 2026-11-19-54c51c9 | yes | no | `lambda_solve` on `examples/tasks/app.roc` (bug 3); `lir_gen` on the bug 1 repro | yes |
 | 2026-11-20-3b29392 | yes | reduced, tables, stress, todomvc | no | yes |
 | 2026-11-21-09f4dc3 | yes | reduced, tables, stress, todomvc | no | yes |
 | 2026-11-22-3350b1c | yes | reduced, tables, stress, todomvc | no | yes |
@@ -334,7 +334,7 @@ crashes; one closure, `h = |a| task(a + args.len())`, builds); `pair` returning 
 `U64` builds); the `if` in `pair` with the call of `f` in one branch (calling `f` unconditionally
 builds); the returned closure capturing `got` (`|_| "y"` builds).
 
-**How the repo hit it:** `examples/tasks.roc` (web block platform) and `tests/e2e/task_logic_test.roc`
+**How the repo hit it:** `examples/tasks/app.roc` (web block platform) and `tests/e2e/task_logic_test.roc`
 at `--opt=speed`, from `deep!` (returns `(good, all)`, takes a `wait!` closure, waits in one branch)
 called by `row_task!` from two `on_click_await` handlers that return `|r| { ..r, text: result(got) }`.
 Reduced from `tasks.roc` with `.tmp/web/t9.roc` on the web platform first.

@@ -23,7 +23,7 @@
 # killed by a spec of examples/stopwatch/specs (its app in the site of --build, as every mutant spec's).
 # The ports, task failures and timeouts (BOINK_SPECS 6.15, SP5e) have a runner mutant, five
 # served mutants of the page scripts (test-ports.js, test-clock.js, runtime.js) and three app
-# mutants (examples/ports.roc, examples/search.roc). The picked files, saves, `pointer-up` and
+# mutants (examples/ports/app.roc, examples/search/app.roc). The picked files, saves, `pointer-up` and
 # the web `drag` (BOINK_SPECS 6.17, SP5f) have a runner mutant each, killed by a spec of
 # examples/upload/specs, tests/spec/specs/steps.scm or examples/widgets/specs.
 # The debug check's steps (BOINK_SPECS 6.16, SP5g) have two host mutants (runtime.js on the second
@@ -249,8 +249,8 @@ need_build() {
 
 # need_app SPEC [other]: the html app of SPEC in the site's build/OPT (app_wasm, app_name).
 # --build takes it into its list (it builds the list at its end); a run fails when the build lacks
-# it. serve.mjs serves an app at /NAME/, NAME its file's name (examples/modal.roc, or
-# examples/modal/app.roc), so two apps of one name cannot both be on the site: the first in the
+# it. serve.mjs serves an app at /NAME/, NAME its directory's name (examples/modal/app.roc,
+# examples/stopwatch/app.roc), so two apps of one name cannot both be on the site: the first in the
 # list is, the next is built beside it (other/SOURCE.wasm), which only `other` takes (a served
 # mutant, whose server serves it in its place).
 need_app() {
@@ -830,7 +830,7 @@ EOF
 	done 3<scripts/spec-parity-mutants.txt
 	# SP5j: the stopwatch app that keeps its laps under another key, whose Reset removes
 	# another key, whose init! reads another key.
-	sw_app=examples/stopwatch.roc
+	sw_app=examples/stopwatch/app.roc
 	served_mutant 'the app stores its laps under another key' $sw/start-stop-reset.scm expect-storage $sw_app 'ctx.storage_set!("laps", encode(laps))' 'ctx.storage_set!("lap", encode(laps))'
 	served_mutant 'Reset removes another key' $sw/start-stop-reset.scm expect-no-storage $sw_app 'ctx.storage_remove!("laps")' 'ctx.storage_remove!("lap")'
 	served_mutant 'init! reads another key' $sw/reload.scm expect-count $sw_app 'ctx.storage_get!("laps",' 'ctx.storage_get!("lap",'
@@ -944,9 +944,9 @@ EOF
 	served_mutant 'the port hooks answer no call' examples/tasks/specs/tasks_port.scm expect-text $ports_js "if (a && a[0] === 'reply') return a[1];" ''
 	served_mutant 'the port hooks find no port map' examples/ports/specs/ports.scm 'error:the port hooks found no port map' platforms/web/www/runtime.js "outPorts.set('boink.focus', (v) => {" "outPorts.set('boink.focus-moved', (v) => {"
 	served_mutant 'the test clock fires no timeout' examples/debounce/specs/debounce.scm expect-text $clock $'        timeouts.delete(id);\n        fire(t[1]);' ''
-	served_mutant 'the ports app sends no level' examples/ports/specs/ports.scm expect-port-sent examples/ports.roc 'ctx.port_send!("level", (m + 1).to_str())' '{}'
-	served_mutant 'a failed request does not fail its task' examples/search/specs/search.scm until examples/search.roc '_ = io.get_text!("/search/missing")?' '_ = io.get_text!("/search/missing")'
-	served_mutant 'the click task crashes' examples/search/specs/search.scm expect-no-task-errors examples/search.roc $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tOk({})' $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tif n == 3 {\n\t\tcrash "count crashed"\n\t}\n\tOk({})'
+	served_mutant 'the ports app sends no level' examples/ports/specs/ports.scm expect-port-sent examples/ports/app.roc 'ctx.port_send!("level", (m + 1).to_str())' '{}'
+	served_mutant 'a failed request does not fail its task' examples/search/specs/search.scm until examples/search/app.roc '_ = io.get_text!("/search/missing")?' '_ = io.get_text!("/search/missing")'
+	served_mutant 'the click task crashes' examples/search/specs/search.scm expect-no-task-errors examples/search/app.roc $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tOk({})' $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tif n == 3 {\n\t\tcrash "count crashed"\n\t}\n\tOk({})'
 	# SP5g (BOINK_SPECS 6.16), on examples/promises/specs: the check host that never reads the
 	# debug check's report (no broken promise is told), and the render law that never fails.
 	ps=examples/promises/specs

@@ -12,9 +12,9 @@ import core.Ctx
 # The user's colour scheme and reduced motion preference in Roc (docs/COLOR_SCHEME_DESIGN.md).
 # `Html.on_scheme` and `Html.on_reduced_motion` give one turn when their node mounts, then one
 # turn for each change. The page colours come from CSS; Roc shows the values as text.
-# The Blitz copy of examples/scheme.roc (only the platform line differs). It is also the
+# The Blitz copy of examples/scheme/app.roc (only the platform line differs). It is also the
 # app of the theme check (tests/blitz/theme); the media parity specs
-# (tests/parity/specs/media_*.scm) run examples/scheme.roc on both spec runners:
+# (tests/parity/specs/media_*.scm) run examples/scheme/app.roc on both spec runners:
 # `#log` lists each turn; `#hide` removes the two subscriptions; `#renew` replaces them
 # with new ones in one update.
 Model : { scheme : [Light, Dark], reduce : Bool, log : List(Str), shown : Bool, gen : U64 }

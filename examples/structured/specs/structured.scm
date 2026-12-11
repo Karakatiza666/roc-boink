@@ -1,4 +1,4 @@
-; Structured concurrency (examples/structured.roc; was tests/e2e/structured_test.roc):
+; Structured concurrency (examples/structured/app.roc; was tests/e2e/structured_test.roc):
 ; `Task.all!`, `race!`, `timeout!`, `spawn!`/`await!` and `scope!` over JSPI tasks. A
 ; cancellation reaches the children (a closed panel, a newer `latest!`, a race loser, a
 ; timeout, a failed sibling) and their late writes never land; a crash cancels its tree
@@ -10,7 +10,7 @@
 ; was written. The /after/MS requests of `all!` are real, so that check is a bounded `until`.
 (test "Structured: all, race, timeout, spawn and scope cancel their children; failures are reported"
   (setup
-    (app "examples/structured.roc")
+    (app "examples/structured/app.roc")
     (hosts web))
   (steps
     ; A supervisor task node runs two tickers and a scope whose ticker it ends at 250 ms.

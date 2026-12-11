@@ -4,7 +4,7 @@
 ; (the shared page's root is empty).
 (test "RD1a: without JSPI an app with tasks that wait does not start"
   (setup
-    (app "examples/tasks.roc")
+    (app "examples/tasks/app.roc")
     (page "/tasks/?nojspi")
     (hosts web))
   (steps

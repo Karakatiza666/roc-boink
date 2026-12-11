@@ -1,10 +1,10 @@
-; The keyboard example (examples/keyboard.roc; was tests/e2e/keyboard_test.roc). Document
+; The keyboard example (examples/keyboard/app.roc; was tests/e2e/keyboard_test.roc). Document
 ; key subscriptions get the key events; an element's key handler runs and the event goes on
 ; to the document. "Stop listening" hides their `show` branches, so the listeners go away
 ; (no subscription, the count stays), and "Listen" mounts them again.
 (test "keyboard: document key subscriptions and element key handlers"
   (setup
-    (app "examples/keyboard.roc")
+    (app "examples/keyboard/app.roc")
     (hosts native web))
   (steps
     (press "s")

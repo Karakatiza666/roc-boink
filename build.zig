@@ -275,12 +275,12 @@ pub fn build(b: *std.Build) void {
     }
 
     // Apps. The lists come from the directories, so new apps need no edit here.
-    // Boink examples: examples/*.roc and examples/<name>/app.roc.
+    // Boink examples: examples/<name>/app.roc.
     const web_apps_step = b.step("web-apps", "Build the Boink examples to wasm (build/<opt>/)");
     const boink_out = b.fmt("build/{s}", .{opt});
     const flavor_name = if (boink_release) "release" else "check";
     // Its parts web-apps-1 to -N, one ci step each (CI6: all apps in one job took 544 s of the
-    // 600 s cap under load): app i of the sorted list (examples/*.roc, then examples/*/app.roc)
+    // 600 s cap under load): app i of the sorted list (examples/*/app.roc)
     // is in part i mod N + 1. Each part builds its apps (and the prerender of their <!--ssr-->
     // pages) between its stamp's begin and end (scripts/web-apps-stamp.sh): begin removes
     // build/<opt>/web-apps.stamp and the part's own stamp, end puts the part stamp in place.
@@ -307,13 +307,6 @@ pub fn build(b: *std.Build) void {
         b.step(b.fmt("web-apps-{s}", .{part}), b.fmt("Part {s} of web-apps: the apps i of the sorted list with i mod {d} = {d} (writes no web-apps.stamp: web-apps-stamp after all parts)", .{ part, web_app_parts, k })).dependOn(&part_end[k].step);
     }
     var app_index: usize = 0;
-    for (rocFiles(b, "examples")) |name| {
-        const k = app_index % web_app_parts;
-        app_index += 1;
-        const stem = name[0 .. name.len - ".roc".len];
-        const build_app = addApp(b, &part_end[k].step, host_step, roc, opt, b.fmt("examples/{s}", .{name}), b.fmt("{s}/{s}.wasm", .{ boink_out, stem }), boink_flavor);
-        build_app.step.dependOn(&part_begin[k].step);
-    }
     for (subDirs(b, "examples")) |app| {
         const k = app_index % web_app_parts;
         app_index += 1;
@@ -373,7 +366,7 @@ pub fn build(b: *std.Build) void {
     roc_test_ui.has_side_effects = true;
     test_roc.dependOn(&roc_test_ui.step);
     // The counter spec (examples/counter/specs/counter.scm) runs on the app itself in
-    // spec-native below (examples/counter.roc has no spec import: it builds from the release URLs).
+    // spec-native below (examples/counter/app.roc has no spec import: it builds from the release URLs).
     // The test page of the spec runners (tests/spec/spec_page.roc): its specs on the native runner.
     const roc_test_spec_page = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/spec/spec_page.roc" });
     roc_test_spec_page.has_side_effects = true;
@@ -1879,11 +1872,6 @@ fn webFlavor(b: *std.Build, src: []const u8, axes: flavor_gen.Axes) []const u8 {
         error.Anchor => std.debug.panic("platforms/web/main.roc changed: the {s} edit of zig/boink/src/flavor.zig finds {d} times, not once: {s}", .{ fail.axis, fail.count, fail.text }),
         else => std.debug.panic("platform flavor: {s}", .{@errorName(e)}),
     };
-}
-
-/// Names of the `.roc` files directly in `dir`, sorted.
-fn rocFiles(b: *std.Build, dir: []const u8) []const []const u8 {
-    return listDir(b, dir, .file, ".roc");
 }
 
 /// Names of the subdirectories of `dir` that hold an `app.roc`, sorted.

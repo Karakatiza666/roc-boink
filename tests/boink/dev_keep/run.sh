@@ -7,7 +7,7 @@
 # | Case | App                                  | Want                                            |
 # |------|--------------------------------------|-------------------------------------------------|
 # | 1    | examples/todomvc                     | `keep` in the copy's `App.{ ... }`; it saves JSON |
-# | 2    | examples/jsbench.roc                 | no `keep`; one line names `Random.Seed`, and    |
+# | 2    | examples/jsbench/app.roc             | no `keep`; one line names `Random.Seed`, and    |
 # |      |                                      | a second run says nothing (the same types)      |
 # | 3    | examples/todomvc with its own `keep` | the copy is the app; its `keep` saves           |
 # | 4    | examples/blitz/todos.roc (`keep`)  | `on main`; `dev: {}` in the copy's `App.{ ... }`  |
@@ -34,9 +34,9 @@ dev() { # app.roc log: boink dev for one build, with a time limit
 save() { timeout 60 node "$here/save.mjs" "$1"; }
 rm -rf "$work"
 mkdir -p "$work/todomvc" "$work/jsbench" "$work/own"
-# Copies four levels deep: each relative path of a header gets ../../ (../../../ for jsbench).
+# Copies four levels deep: each relative path of a header gets ../../.
 sed 's#"\.\./#"../../../#g' examples/todomvc/app.roc >"$work/todomvc/app.roc"
-sed 's#"\.\./#"../../../../#g' examples/jsbench.roc >"$work/jsbench/jsbench.roc"
+sed 's#"\.\./#"../../../#g' examples/jsbench/app.roc >"$work/jsbench/jsbench.roc"
 sed -e 's#"\.\./#"../../../#g' -e 's/^main = App\.{ init!, view }$/main = App.{ init!, view, keep }/' examples/todomvc/app.roc >"$work/own/app.roc"
 printf '\nkeep : Ctx.Keep(Model)\nkeep = { save: |_m| Ok("own"), load: |_text, fresh| Ok(fresh) }\n' >>"$work/own/app.roc"
 

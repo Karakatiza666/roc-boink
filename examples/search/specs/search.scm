@@ -1,4 +1,4 @@
-; Io task handlers (examples/search.roc; was tests/e2e/search_test.roc): `on_input_latest`,
+; Io task handlers (examples/search/app.roc; was tests/e2e/search_test.roc): `on_input_latest`,
 ; `on_submit_run`, `on_click_run`, `on_click_latest` and a task node. A handler's pending
 ; write shows before its task ends; a newer search cancels the older one in its request;
 ; closing a panel cancels its tasks (the request is aborted, the defer still applies); a
@@ -10,7 +10,7 @@
 ; request could have ended, so it cannot write later.
 (test "Search: Io task handlers write pending states, cancel older tasks and report errors"
   (setup
-    (app "examples/search.roc")
+    (app "examples/search/app.roc")
     (hosts web))
   (steps
     (expect-text (css "#ticks") "0")

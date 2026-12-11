@@ -35,7 +35,7 @@ sudo safaridriver --enable || { echo "safari-spec: safaridriver --enable failed"
 
 echo "== build"
 "$ZIG" build host || { echo "safari-spec: zig build host failed"; exit 1; }
-scripts/roc-build-app.sh "$ROC" "$opt" examples/await.roc "build/$opt/await.wasm" || exit 1
+scripts/roc-build-app.sh "$ROC" "$opt" examples/await/app.roc "build/$opt/await.wasm" || exit 1
 scripts/roc-build-app.sh "$ROC" "$opt" examples/hydrate/app.roc "build/$opt/hydrate.wasm" || exit 1
 node scripts/prerender.mjs "build/$opt/hydrate.wasm" "build/$opt/hydrate.html" || exit 1
 "$ROC" build $ROC_LOWER --output="$out/emit" tests/spec/emit.roc > "$out/emit.build" 2>&1

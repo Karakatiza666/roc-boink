@@ -1,4 +1,4 @@
-# The reads of examples/tasks.roc that no spec step has yet (until RT1i): the host's waiting
+# The reads of examples/tasks/app.roc that no spec step has yet (until RT1i): the host's waiting
 # tasks and saved stack bytes (`app.waiting()`, `app.saved()`), the late replies it dropped
 # (`app.dropped()`), the stack canary (`stack_canary_ok`) and `now!` against the real time.
 # The rest of the old test (the frames of each task, the rows, the overflow, the waits of
