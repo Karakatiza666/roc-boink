@@ -18,47 +18,25 @@ Boink is a UI framework for [Roc](https://roc-lang.org): [the Shpadoinkle archit
 
 ## A taste
 
-`Card.boink` is a component with a bindable `open` and a `title`. It shows `children` when open, and a `footer` slot with a fallback:
-
-```
-<script lang="roc" component>
-Binds : { open : Bool }
-Props : { title : Str }
-</script>
-
-<section class="card">
-	<h2 onclick={|_| open = !open}>{title}</h2>
-	{#if open}{@render children()}{/if}
-	<footer>{#render footer()}{:else}<i>no footer</i>{/render}</footer>
-</section>
-```
-
-`Counter.boink` uses it. Assigning to `count` is the handler: it writes the model. A handler that needs an effect names its context, `|_, ctx|`:
+A whole component, `Counter.boink`: assigning to `count` in a handler writes the model, and a handler that needs an effect names its context as a second parameter, `|_, ctx|`.
 
 ```
 <script lang="roc">
-import core.Ctx
-import Card
-
-Model : { count : I64, card : Card.Binds }
+Model : { count : I64 }
 </script>
-
 <script module lang="roc">
-init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { count: 0, card: { open: Bool.True } }
+init! = |_args, _ctx| { count: 0 }
 </script>
 
-<Card bind:open={card.open} title="Counter">
-	<div>
-		<button onclick={|_| count = count - 1}>-</button>
-		<b>{count}</b>
-		<button onclick={|_, ctx| ctx.log!("clicked at ${count.to_str()}"); count = count + 1}>+</button>
-	</div>
-	{#snippet footer()}{#if count > 9}<i>that is a lot</i>{/if}{/snippet}
-</Card>
+<div>
+	<button onclick={|_| count = count - 1}>-</button>
+	<b>{count}</b>
+	<button onclick={|_, ctx| ctx.log!("count was ${count.to_str()}"); count = count + 1}>+</button>
+	{#if count > 9}<p>That is a lot.</p>{/if}
+</div>
 ```
 
-Clicking `+` rewrites the number in the `<b>`, and when `count` passes 9, mounts the footer. Nothing else is touched.
+A click rewrites the number in the `<b>`, and the `<p>` is mounted when `count` passes 9; nothing else is touched. Components and slots are in the [guide](docs/GUIDE.md#components-bindable-props).
 
 ## Install
 
@@ -68,11 +46,11 @@ On Linux (x64, arm64), macOS on Apple silicon and Windows (x64), install `boink`
 tln tool install Karakatiza666/roc-boink/boink@0.0.2
 ```
 
-Always write `/boink` after the repository name. The bare repository name installs the tool as `roc-boink`. Talon takes the boink app bundle of the release, builds it with `roc build --opt` on the platform `roc-boink-tool`, and installs the executable as `boink`. On an Intel Mac the platform has the x64mac target, and the boink that roc builds from it works; `tln tool install` is not tested there yet.
+Always write `/boink` after the repository name. The bare repository name installs the tool as `roc-boink`. Talon takes the boink app bundle of the release, builds it with `roc build --opt` on the platform `roc-boink-tool`, and installs the executable as `boink`.
 
 You also need a [Roc nightly](https://github.com/roc-lang/roc/releases) (the pinned one is in [`.roc-version`](.roc-version)) on your `PATH`, or pass `--roc=<path>` to boink.
 
-To build boink and everything else from source, see [docs/DEVELOPING.md](docs/DEVELOPING.md#setup) (`scripts/fetch-tools.sh && tools/zig/zig build boink`, then `zig-out/bin/boink`).
+The tutorial and the examples follow the current main branch, so a released boink older than the next release may not accept every form; to build the latest boink from source, see [docs/DEVELOPING.md](docs/DEVELOPING.md#setup) (`scripts/fetch-tools.sh && tools/zig/zig build boink`, then `zig-out/bin/boink`).
 
 ## Quickstart
 
@@ -127,7 +105,7 @@ One model, one set of handlers, several targets. Each has a recipe with the comm
 
 ## The `boink` command
 
-`boink` compiles your templates into a copy of the app in `.boink/<app>/`, runs `roc` on it and reports errors at the `.boink` lines. `app.roc` defaults to `main.roc` when omitted.
+`boink` compiles your templates into a copy of the app in `.boink/<app>/`, runs `roc` on it and reports errors at the `.boink` lines. The app file defaults to `main.roc`; apps made by `boink new` use `app.roc`, so pass it.
 
 | Command | What it does |
 |---|---|
