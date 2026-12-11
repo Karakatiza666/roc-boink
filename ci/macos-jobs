@@ -10,6 +10,8 @@
 #              boink check of todomvc_tpl against the archived boink; x64mac links (runs under Rosetta if
 #              present); then tln-arm64mac (sha256 checked) installs boink through the fake GitHub API
 #              (scripts/boink-tool-mac.sh ci); the summary and logs in log-boinktool
+#   devmode    D3: boink dev on a copy of counter_tpl with the release host in a window (scripts/dev-macos.sh mac):
+#              a markup swap, a handler edit with the model kept, a swap against build 2; the log in log-devmode
 #   host       libhost.a (scripts/macos.sh host), counter_tpl linked, its symbol check
 #   app NAME   the apps job: the test host (scripts/macos.sh host test), then examples/macos/NAME
 #              built and run on tests/macos/<NAME less _tpl>.steps (scripts/macos.sh app NAME);
@@ -100,6 +102,7 @@ engine
 check
 typecheck
 host
+devmode
 app counter_tpl
 app todos_tpl
 app tasks_tpl

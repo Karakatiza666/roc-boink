@@ -5,7 +5,7 @@
 // Changed from upstream host/App.swift: no Reload (decision O6: no Command-R reload), no
 // `ROC_APPEARANCE` (step M20), no spec run (step M3), no benchmark (step M17); the engine
 // is the Zig adapter (`Host.start`, `Host.stop`); a test build runs a step list instead
-// (`BOINK_STEPS`, test/Steps.swift).
+// (`BOINK_STEPS`, test/Steps.swift); a dev build polls `boink dev`'s files (Dev.swift).
 
 import AppKit
 
@@ -55,7 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // first argument).
         loadStorage()
         host.start(flags: CommandLine.arguments.dropFirst().joined(separator: " "), check: driven)
-        window.center()
+        // A dev build (`boink dev`) takes the frame of the build before it (Dev.swift).
+        if !host.devStart() { window.center() }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         // Sized again for the screen it is shown on.

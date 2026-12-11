@@ -43,6 +43,11 @@
 //!                                be a no-op (it returns 0 and makes no record)
 //!     dump                       the tree, structure only (no sizes; decision O5)
 //!     render                     the static render (`View.render`) of the model
+//!     dev MS                     dev mode (`boink dev`, engine/dev.zig) for at most MS ms: a
+//!                                poll every 25 ms; a markup swap prints `dev swap`, its `=`
+//!                                line and the tree (`dump`); SIGTERM saves the state (no
+//!                                window place) and ends the run, exit 0. The transcript is
+//!                                flushed at each poll that did something
 //!
 //! The Swift host's step mode does `type`, `select` and `caret` with the field editor
 //! (C6: an equal value write leaves the caret where it is); here the caret is a model of
@@ -108,6 +113,8 @@ extern fn boink_engine_ops_clear() void;
 extern fn boink_engine_render(len: *usize) [*]const u8;
 extern fn boink_engine_check_report(len: *usize) [*]const u8;
 extern fn boink_engine_deinit() void;
+extern fn boink_engine_dev_poll() u32;
+extern fn boink_engine_dev_save(where: ?[*]const u8, len: usize) void;
 extern fn boink_engine_test_calls() u32;
 extern fn boink_engine_test_check_ns() u64;
 extern fn boink_engine_test_trace(len: *usize) [*]const u8;
@@ -1915,6 +1922,11 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const r = boink_engine_render(&n)[0..n];
         put(r);
         put("\n");
+    } else if (eq(u8, verb, "dev")) {
+        if (w.len != 2) return error.BadStep;
+        const ms = std.fmt.parseInt(i64, w[1], 10) catch return error.BadStep;
+        if (ms < 0) return error.BadStep;
+        devLoop(s, ms);
     } else if (eq(u8, verb, "advance")) {
         if (w.len != 2) return error.BadStep;
         const ms = std.fmt.parseInt(i64, w[1], 10) catch return error.BadStep;
@@ -1986,9 +1998,38 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
     }
 }
 
+/// The `dev MS` step: the poll of the Swift host (Dev.swift), headless.
+fn devLoop(s: *Sink, ms: i64) void {
+    flushOut();
+    var t: i64 = 0;
+    while (t < ms) : (t += 25) {
+        switch (boink_engine_dev_poll()) {
+            1 => {
+                s.sync();
+                put("dev swap\n");
+                s.summary();
+                s.resetCounts();
+                s.dump();
+                flushOut();
+            },
+            2 => {
+                boink_engine_dev_save(null, 0);
+                put("dev end\n");
+                boink_engine_ops_clear();
+                boink_engine_deinit();
+                flushOut();
+                std.c.exit(0);
+            },
+            else => {},
+        }
+        const ts: std.c.timespec = .{ .sec = 0, .nsec = 25 * std.time.ns_per_ms };
+        _ = std.c.nanosleep(&ts, null);
+    }
+}
+
 /// The steps that change nothing and have no `=` line.
 fn quietStep(verb: []const u8) bool {
-    for ([_][]const u8{ "dump", "render", "select", "caret" }) |q| if (std.mem.eql(u8, verb, q)) return true;
+    for ([_][]const u8{ "dump", "render", "select", "caret", "dev" }) |q| if (std.mem.eql(u8, verb, q)) return true;
     return false;
 }
 

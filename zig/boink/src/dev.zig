@@ -1,15 +1,15 @@
-//! `boink dev` on the web host and the Blitz host, levels 1 to 3 (docs/TEMPLATES_DESIGN.md
-//! 12.1, D1 to D3; docs/DEV-MODEL-KEEP.md 7).
+//! `boink dev` on the web host and the desktop hosts (Blitz, macOS), levels 1 to 3
+//! (docs/TEMPLATES_DESIGN.md 12.1, D1 to D3; docs/DEV-MODEL-KEEP.md 7).
 //!
-//!   boink dev [--host=web|blitz] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs]
-//!             [--no-host-build] [boink build options] app.roc [-- app arguments]
+//!   boink dev [--host=web|blitz|macos] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs]
+//!             [--no-host-build] [--link=SCRIPT] [boink build options] app.roc [-- app arguments]
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
 //! of the app directory's files (not subdirectories, no inotify), and on a change build
 //! again, or (level 2) send new markup with no build. What goes to the host is one message
 //! type (`Msg`), written two ways:
 //!
-//! | Msg      | Web (`dev.mjs`, one JSON line on its stdin) | Blitz (files next to `BOINK_DEV_STATE`)          |
+//! | Msg      | Web (`dev.mjs`, one JSON line on its stdin) | Desktop (files next to `BOINK_DEV_STATE`)        |
 //! |----------|---------------------------------------------|----------------------------------------------------|
 //! | `reload` | `{"type":"reload","build","nokeep"}`         | empty `dev-error`; SIGTERM (Windows: the quit file) |
 //! |          | (the page loads the new wasm)               | to the app; delete `dev-specs`; start the new exe  |
@@ -38,6 +38,12 @@
 //! Level 3: `--dev-keep` stages the app with `keep` in its `App.{ ... }` literal (main.zig
 //! `keepPlan`); the build's keep state is in `.boink/<app>.keep`. The release build is the
 //! same with or without dev mode.
+//! macOS (`--host=macos`, also the default for an app on `platforms/macos/`): the same files
+//! and restarts as Blitz (the engine adapter's `engine/dev.zig` reads them); the exe is
+//! `<app dir>/.boink/<app>/macos/<app>`, with no host build (the platform's `libhost.a` has
+//! dev mode, reached only through `roc_dev`). The dev build has level 2 (its `ops`).
+//! `--link=SCRIPT`: after each good build, `SCRIPT <output> <exe>` makes the program from the
+//! build's output (the macOS platform's Linux test host links the app's archive with it).
 
 const std = @import("std");
 const Io = std.Io;
@@ -60,9 +66,20 @@ const Opts = struct {
     host: ?Host = null,
     /// Blitz: do not run `scripts/blitz.sh host` first.
     no_host_build: bool = false,
+    /// A desktop host: the script that makes the program from the build's output.
+    link: ?[]const u8 = null,
 };
 
-const Host = enum { web, blitz };
+/// web: the page; blitz and macos: a desktop app that restarts (`Desk`).
+const Host = enum {
+    web,
+    blitz,
+    macos,
+
+    fn desk(h: Host) bool {
+        return h != .web;
+    }
+};
 
 pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !u8 {
     var o: Opts = .{};
@@ -88,6 +105,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             o.host = std.meta.stringToEnum(Host, x[7..]) orelse return usage(io);
         } else if (std.mem.eql(u8, x, "--no-host-build")) {
             o.no_host_build = true;
+        } else if (std.mem.startsWith(u8, x, "--link=")) {
+            o.link = x[7..];
         } else if (std.mem.eql(u8, x, "--")) {
             for (args[k + 1 ..]) |w| try app_args.append(a, w);
             break;
@@ -109,13 +128,17 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const app_src = cwd.readFileAlloc(io, app_path, a, .limited(1 << 20)) catch "";
     const plat = flavor.appPlatform(app_src);
     if (noDev(app_src)) |name| {
-        try say(io, "boink dev: the {s} platform has no dev mode (dev mode is on web and Blitz); build and run the app with `boink build {s}`\n", .{ name, app_path });
+        try say(io, "boink dev: the {s} platform has no dev mode (dev mode is on web, Blitz and macOS); build and run the app with `boink build {s}`\n", .{ name, app_path });
         return 2;
     }
-    // The host: --host, else the platform line of the app (web when it names neither).
-    const host: Host = o.host orelse if (plat != null and plat.?.platform == .blitz) .blitz else .web;
-    if (host == .blitz and (plat == null or plat.?.platform != .blitz)) {
-        try say(io, "boink dev: --host=blitz needs an app on platforms/blitz/main.roc\n", .{});
+    // The host: --host, else the platform line of the app (web when it names none of them).
+    const host: Host = o.host orelse if (plat) |p| switch (p.platform) {
+        .blitz => .blitz,
+        .macos => .macos,
+        else => .web,
+    } else .web;
+    if (host.desk() and (plat == null or !std.mem.eql(u8, @tagName(plat.?.platform), @tagName(host)))) {
+        try say(io, "boink dev: --host={s} needs an app on platforms/{s}/main.roc\n", .{ @tagName(host), @tagName(host) });
         return 2;
     }
     if (host == .web) {
@@ -150,7 +173,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     // user's own --replace-dep, stays at level 1.
     var level2 = false;
     const template = hasBoink(io, app_dir) or hasBuildFile(io, app_dir);
-    if (host == .blitz and template and !has_dep and keepm.appLiteral(app_src) != null) level2 = true;
+    if (host.desk() and template and !has_dep and keepm.appLiteral(app_src) != null) level2 = true;
     // Each build (`boink build --dev-keep`, main.zig) picks the same stage; this pick decides
     // level 2 and downloads a URL platform before the dev server starts (its dev.mjs).
     if (host == .web and !has_dep) {
@@ -161,7 +184,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         }
     }
 
-    var dev: Dev = .{ .io = io, .host = host, .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2 };
+    var dev: Dev = .{ .io = io, .host = host, .link = o.link, .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2 };
     var server: std.process.Child = undefined;
     if (host == .web) {
         const script = o.server orelse try findServer(a, io, env, self, app_src) orelse {
@@ -190,9 +213,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     } else {
         // A URL platform (a release bundle) carries its built host, whose dev mode the dev
         // build links; a path platform is a checkout's, whose host scripts/blitz.sh builds.
+        // The macOS platform's host library always has dev mode: no host build.
         const url = if (stage.platformString(app_src)) |spec| stage.isUrl(spec) else false;
-        const dir: ?[]const u8 = if (url or o.no_host_build) null else try findPlatform(a, io, self, .blitz, "main.roc");
-        if (!url and !o.no_host_build and dir == null) {
+        const dir: ?[]const u8 = if (url or o.no_host_build or host == .macos) null else try findPlatform(a, io, self, .blitz, "main.roc");
+        if (host == .blitz and !url and !o.no_host_build and dir == null) {
             try say(io, "boink dev: cannot find platforms/blitz/main.roc (the checkout whose host scripts/blitz.sh builds; give --no-host-build)\n", .{});
             return 2;
         }
@@ -221,7 +245,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             .specs = try std.fs.path.join(a, &.{ sdir, "dev-specs" }),
         };
         try env.put("BOINK_DEV_STATE", dev.desk.state);
-        try say(io, "boink dev: blitz, level {s} (watching {s}; state {s})\n", .{ if (level2) "2" else "1", app_dir, dev.desk.state });
+        try say(io, "boink dev: {s}, level {s} (watching {s}; state {s})\n", .{ @tagName(host), if (level2) "2" else "1", app_dir, dev.desk.state });
     }
     defer dev.end();
 
@@ -279,7 +303,7 @@ const Msg = union(enum) {
     specs: struct { build: u32, seq: u32, data: []const u8 },
 };
 
-/// The Blitz side of a session: the running app and the files next to its state.
+/// The desktop side of a session (Blitz, macOS): the running app and the files next to its state.
 const Desk = struct {
     env: *std.process.Environ.Map = undefined,
     args: []const []const u8 = &.{},
@@ -298,8 +322,10 @@ const Dev = struct {
     host: Host,
     /// Web: the dev server (dev.mjs).
     server: ?*std.process.Child = null,
-    /// Blitz: the app and its files.
+    /// Blitz, macOS: the app and its files.
     desk: Desk = .{},
+    /// `--link=SCRIPT`: makes the program from the build's output.
+    link: ?[]const u8 = null,
     self: []const u8,
     pass: []const []const u8,
     app: []const u8,
@@ -436,7 +462,13 @@ const Dev = struct {
         // roc exits 0 even when it reports errors, so its summary line decides (as in
         // scripts/roc-build-app.sh). A build with warnings only is good.
         if (made and errorsIn(report) == 0) {
-            // Web: the server serves app.wasm. Blitz: `reload` renames it once the old app ended.
+            // --link: the program from the build's output, in its place.
+            if (d.link) |script| if (!try d.linkOutput(a, script)) {
+                const text = "boink dev: the --link script failed";
+                try say(io, "{s} (build {d})\n", .{ text, d.builds });
+                return d.post(.{ .fail = text });
+            };
+            // Web: the server serves app.wasm. Desktop: `reload` renames it once the old app ended.
             if (d.host == .web) try Io.Dir.cwd().rename(d.next, Io.Dir.cwd(), try std.fs.path.join(a, &.{ d.out, "app.wasm" }), io);
             d.good = d.builds;
             _ = d.watch_arena.reset(.free_all);
@@ -461,6 +493,19 @@ const Dev = struct {
         if (std.mem.indexOf(u8, report, crash_prefix)) |at| text = try d.checkReport(a, report[at..]) orelse text;
         try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the {s} keeps the last good build\n", .{ text, d.builds, ms, if (d.host == .web) "page" else "app" });
         return d.post(.{ .fail = text });
+    }
+
+    /// `SCRIPT <next> <next>.link`, then the program in the place of the output. True when it ran.
+    fn linkOutput(d: *Dev, a: std.mem.Allocator, script: []const u8) !bool {
+        const linked = try std.fmt.allocPrint(a, "{s}.link", .{d.next});
+        const res = std.process.run(a, d.io, .{
+            .argv = &.{ script, d.next, linked },
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(120), .clock = .awake } },
+        }) catch return false;
+        if (res.stderr.len > 0) try say(d.io, "{s}", .{res.stderr});
+        if (!(res.term == .exited and res.term.exited == 0)) return false;
+        Io.Dir.cwd().rename(linked, Io.Dir.cwd(), d.next, d.io) catch return false;
+        return true;
     }
 
     /// `boink check` of the app with the build's check options, for a build that crashed roc:
@@ -508,7 +553,7 @@ const Dev = struct {
                 .fail => |t| try d.send("{{\"type\":\"fail\",\"text\":{f}}}\n", .{std.json.fmt(t, .{})}),
                 .specs => |x| try d.send("{{\"type\":\"specs\",\"build\":{d},\"seq\":{d},\"data\":{f}}}\n", .{ x.build, x.seq, std.json.fmt(x.data, .{}) }),
             },
-            .blitz => switch (m) {
+            .blitz, .macos => switch (m) {
                 .reload => |r| try d.restart(r.build),
                 .fail => |t| try writeFileAtomic(d.io, d.desk.err, &.{noColours(t)}),
                 .specs => |x| {
@@ -520,7 +565,7 @@ const Dev = struct {
         }
     }
 
-    /// Blitz `reload`: no overlay, the old app ends (its state and model written), no
+    /// Desktop `reload`: no overlay, the old app ends (its state and model written), no
     /// stale `dev-specs`, then the new build starts.
     fn restart(d: *Dev, build_n: u32) !void {
         const io = d.io;
@@ -580,7 +625,7 @@ const Dev = struct {
 
     /// The end of the session: the app ends; the server's stdin ends (so it ends too).
     fn end(d: *Dev) void {
-        if (d.host == .blitz) d.stopApp();
+        if (d.host.desk()) d.stopApp();
         if (d.server) |s| s.kill(d.io);
     }
 
@@ -854,12 +899,11 @@ pub fn findPlatform(a: std.mem.Allocator, io: Io, self: []const u8, p: flavor.Pl
     return null;
 }
 
-/// The platform of an app that has no dev mode (dvui, macOS), by its platform line.
+/// The platform of an app that has no dev mode (dvui), by its platform line.
 fn noDev(app_src: []const u8) ?[]const u8 {
     const spec = stage.platformString(app_src) orelse return null;
     if (stage.urlPlatform(spec)) |u| return switch (u) {
         .dvui => "dvui",
-        .macos => "macos",
         else => null,
     };
     if (stage.isUrl(spec)) return null;
@@ -868,15 +912,14 @@ fn noDev(app_src: []const u8) ?[]const u8 {
     if (!std.mem.eql(u8, std.fs.path.basenamePosix(top), "platforms")) return null;
     const name = std.fs.path.basenamePosix(dir);
     if (std.mem.eql(u8, name, "dvui")) return "dvui";
-    if (std.mem.eql(u8, name, "macos")) return "macos";
     return null;
 }
 
 test "noDev names the platforms without dev mode" {
     try std.testing.expectEqualStrings("dvui", noDev("app [main] { pf: platform \"../../platforms/dvui/main.roc\" }").?);
-    try std.testing.expectEqualStrings("macos", noDev("app [main] { pf: platform \"../platforms/macos/main.roc\" }").?);
+    try std.testing.expect(noDev("app [main] { pf: platform \"../platforms/macos/main.roc\" }") == null);
     try std.testing.expectEqualStrings("dvui", noDev("app [main] { pf: platform \"https://x/roc-boink-dvui-platform-H.tar.zst\" }").?);
-    try std.testing.expectEqualStrings("macos", noDev("app [main] { pf: platform \"https://x/roc-boink-macos-H.tar.zst\" }").?);
+    try std.testing.expect(noDev("app [main] { pf: platform \"https://x/roc-boink-macos-H.tar.zst\" }") == null);
     try std.testing.expect(noDev("app [main] { pf: platform \"https://x/roc-boink-blitz-H.tar.zst\" }") == null);
     try std.testing.expect(noDev("app [main] { pf: platform \"../../platforms/web/main.roc\" }") == null);
 }
@@ -908,7 +951,7 @@ fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
 }
 
 fn usage(io: Io) !u8 {
-    try say(io, "usage: boink dev [--host=web|blitz] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
+    try say(io, "usage: boink dev [--host=web|blitz|macos] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [--link=SCRIPT] [boink build options] app.roc [-- app arguments]\n", .{});
     return 2;
 }
 

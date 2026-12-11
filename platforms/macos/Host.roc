@@ -65,6 +65,11 @@ Host :: [].{
 	## Cancel the task with this key in `block`'s key table.
 	cancel_key! : U32, Str => {}
 
+	## Dev mode on (`boink dev`, `engine/dev.zig`): only an app whose `main` has `dev` calls
+	## it, so only such an app reaches the adapter's dev code (the poll, the swap, the model
+	## kept over a restart).
+	dev! : {} => {}
+
 	## The end of an await task (`View.await`, docs/BOINK_TASK_WRITES.md 4.3): the table of
 	## its settled part (op 0 its render closure, then the part), for the await whose
 	## pending part is block `block`, the task's owner. The host swaps it in for the

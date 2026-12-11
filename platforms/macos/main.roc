@@ -11,7 +11,9 @@
 ## (`ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)`). An app without
 ## `ops` stops at the start with a message (`view_for_host`), and `boink build` refuses
 ## it before roc runs. `view` stays for the static render (`roc_render`), which the replay
-## tests compare with. The fields `keep` and `dev` are not read. The second
+## tests compare with. A dev build (`boink dev` writes `dev: {}` into its copy of the app)
+## turns on the host's dev mode (`Host.dev!`) and reads `keep`: the model kept over a
+## rebuild and new markup swapped in with no build (`engine/dev.zig`). The second
 ## argument of `ops` is the settle of an await part (step M10, AW6 step 6.5b): it lowers
 ## the settled part with `Template.settled_await_checked` (the Blitz platform's ops
 ## flavor) and hands the table to the host (`Host.settle!`).
@@ -40,6 +42,8 @@ platform ""
 		"roc_drop_str": drop_str_for_host,
 		"roc_init": init_for_host!,
 		"roc_inspect": inspect_for_host,
+		"roc_keep_load": keep_load_for_host,
+		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
 		"roc_view": view_for_host,
 	}
@@ -47,6 +51,7 @@ platform ""
 		"roc_call": Host.call!,
 		"roc_cancel": Host.cancel!,
 		"roc_cancel_key": Host.cancel_key!,
+		"roc_dev": Host.dev!,
 		"roc_edit": Host.edit!,
 		"roc_env": Host.env!,
 		"roc_fail": Host.fail!,
@@ -94,9 +99,41 @@ import Worker
 # model layout. A boxed function takes one record and consumes it: the host adds
 # a reference to the model first when it keeps the model.
 
-# The root block has handle 0, so replies of `init!` go to the root.
+# The root block has handle 0, so replies of `init!` go to the root. A dev build first turns
+# on the host's dev mode (`Host.dev!`); a production build never names `roc_dev`.
 init_for_host! : Str => Box(Model)
-init_for_host! = |flags| Box.box(app_init!(flags, ctx_for(0)))
+init_for_host! = |flags| {
+	match main.?dev {
+		Ok(_) => Host.dev!({})
+		Err(MissingField) => {}
+	}
+	Box.box(app_init!(flags, ctx_for(0)))
+}
+
+# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild, with the
+# app's `keep`. Read only in a dev build (`main.?dev`), so the compiler drops `keep` and the
+# model's codec from a build without `dev`.
+keep_save_for_host : Box(Model) -> Try(Str, Str)
+keep_save_for_host = |b|
+	match main.?dev {
+		Ok(_) =>
+			match main.?keep {
+				Ok(keep) => (keep.save)(Box.unbox(b))
+				Err(MissingField) => Err("no keep")
+			}
+		Err(MissingField) => Err("no keep")
+	}
+
+keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
+keep_load_for_host = |text, b|
+	match main.?dev {
+		Ok(_) =>
+			match main.?keep {
+				Ok(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|k| Box.box(k))
+				Err(MissingField) => Err("no keep")
+			}
+		Err(MissingField) => Err("no keep")
+	}
 
 app_init! : Str, Ctx(Model) => Model
 app_init! = main.init!
@@ -203,8 +240,8 @@ http_task! = |block, r, method, url, headers, body, timeout| {
 	if a.status == 2 {
 		{}
 	} else {
-		status = if a.status == 3 0 else a.status
-		hs = if a.status >= 100 header_list(a.text) else []
+		status = if (a.status == 3) 0 else a.status
+		hs = if (a.status >= 100) header_list(a.text) else []
 		Host.write!(block, 0, Box.box(|{ model, env }| Box.unbox(r)({ model, env, status, headers: hs, body: a.body, time: 0, value: "" })))
 	}
 }

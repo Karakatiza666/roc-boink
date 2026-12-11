@@ -19,7 +19,7 @@ main = App.{ init!, view, ops, keep }   # the model kept over a rebuild in dev m
 | web (`platforms/web/`) | main.roc and three flavor files made from it | `init!`, `view`, `ops` (a template app runs its op list); `keep` in the check and dev flavors only | main.roc (check), release.roc, nosets-release.roc (test only), dev.roc (section 1.1) |
 | Blitz (`platforms/blitz/`) | main.roc | `init!`, `view`, `ops`; `dev` turns on the host's dev mode, and `keep` is read only under `dev` | none (section 1.2) |
 | DVUI (`platforms/dvui/`) | main.roc | `init!`, `view` (lowered at run time; a template app's `view` is its module's, `view = Counter.view`) | none (section 1.3) |
-| macOS (`platforms/macos/`) | main.roc | `init!`, `view` (the static render), `ops` (the op list the AppKit host draws from) | none (section 1.4) |
+| macOS (`platforms/macos/`) | main.roc | `init!`, `view` (the static render), `ops` (the op list the AppKit host draws from), `keep` and `dev` in a dev build | none (section 1.4) |
 | spec (`platforms/spec/`, test only) | main.roc | `init!`, `view` | none (section 1.5) |
 
 `boink flavor --list --platform=web|blitz` prints the flavor table of `zig/boink/src/flavor.zig`; its `appPlatform` reads an app's platform line (`platforms/web/<file>`, `platforms/blitz/main.roc`, `platforms/macos/main.roc`), which `boink dev` uses to pick its host and boink uses to refuse a macOS app without `ops`.
@@ -76,7 +76,7 @@ One main.roc and two hosts (the window host and the headless host, built from th
 
 ### 1.4 macOS (`platforms/macos/`)
 
-One main.roc. An app takes the same `App` shape and gives its view as template ops, `main = App.{ init!, view, ops }`: the `.boink` module's op list (`ops = Counter.ops`), or, for an L3 app, `ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)`. `view` stays for the static render that the replay tests compare with. An app without `ops` stops at the start with a message (the platform crashes in `roc_view`), and `boink build`, `check` and `dev` refuse it before roc runs when its directory has no `.boink` file (`NO TEMPLATE` at the `main =` line; `tests/boink/macos_no_ops`).
+One main.roc. An app takes the same `App` shape and gives its view as template ops, `main = App.{ init!, view, ops }`: the `.boink` module's op list (`ops = Counter.ops`), or, for an L3 app, `ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)`. `view` stays for the static render that the replay tests compare with. An app without `ops` stops at the start with a message (the platform crashes in `roc_view`), and `boink build`, `check` and `dev` refuse it before roc runs when its directory has no `.boink` file (`NO TEMPLATE` at the `main =` line; `tests/boink/macos_no_ops`). Dev mode is in the engine adapter (`engine/dev.zig`), reached only through `roc_dev` (`Host.dev!`), which the platform calls when `main` has `dev`; `boink dev` writes `dev: {}` (and a generated `keep`) into the staged copy, as on Blitz.
 
 ### 1.5 Spec (`platforms/spec/`, test only)
 

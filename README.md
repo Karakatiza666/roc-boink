@@ -198,7 +198,7 @@ view =
 	)
 ```
 
-Every platform takes this shape, `main : App(Model)` (core's `App`): the web, Blitz, DVUI and macOS platforms, and the test-only spec platform. `App` has `init!` and `view`, and the optional fields `ops` (a template app's op list, which boink generates), `keep` (the model kept over a rebuild in dev mode) and `dev` (written by `boink dev` only). A platform reads an optional field with `main.?ops`, and the compiler drops the code of a field the app does not give. DVUI lowers `view` and reads none of the optional fields; macOS draws from `ops`. `scripts/migrate-app-main.py FILE...` rewrites an old header `app [Model, init!, view(, ops)(, keep)]` to this form. Per platform: [docs/BUILD_FLAVORS.md](docs/BUILD_FLAVORS.md).
+Every platform takes this shape, `main : App(Model)` (core's `App`): the web, Blitz, DVUI and macOS platforms, and the test-only spec platform. `App` has `init!` and `view`, and the optional fields `ops` (a template app's op list, which boink generates), `keep` (the model kept over a rebuild in dev mode) and `dev` (written by `boink dev` only). A platform reads an optional field with `main.?ops`, and the compiler drops the code of a field the app does not give. DVUI lowers `view` and reads none of the optional fields; macOS draws from `ops` and reads `keep` and `dev` in a dev build. `scripts/migrate-app-main.py FILE...` rewrites an old header `app [Model, init!, view(, ops)(, keep)]` to this form. Per platform: [docs/BUILD_FLAVORS.md](docs/BUILD_FLAVORS.md).
 
 `examples/counter.roc` names only `core` and `html`, so it builds under the release URLs as it is, once its three header paths are the URLs of `header.roc`. The examples and test pages that name a package no release holds build in a checkout only: `examples/ssr` (`site`, the local `examples/ssr/lib`), `examples/plugin_tpl` and `examples/docs_md` (`plugin`, `md`), and the test pages that import `spec`.
 
@@ -655,7 +655,7 @@ boink new my-app                     # a web app; then: cd my-app && boink dev a
 boink new my-app --platform blitz    # then: cd my-app && boink dev app.roc
 ```
 
-`boink dev` (build, watch, a markup change with no build, the model kept over a build) runs on the web and Blitz platforms, from the release bundles with only `roc` and `boink`. The DVUI and macOS platforms have no dev mode: build and run their apps with `boink build app.roc`; `boink dev` on such an app stops with a message that says so.
+`boink dev` (build, watch, a markup change with no build, the model kept over a build) runs on the web, Blitz and macOS platforms, from the release bundles with only `roc` and `boink`. On macOS the window keeps its place over a build. The DVUI platform has no dev mode: build and run its apps with `boink build app.roc`; `boink dev` on such an app stops with a message that says so.
 
 | Flag | Meaning |
 |---|---|

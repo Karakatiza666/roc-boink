@@ -248,6 +248,18 @@ uint32_t boink_engine_file_add(const uint8_t *path, size_t path_len, const uint8
  * The tasks run before it returns. */
 void boink_engine_save_done(uint32_t id, uint16_t status, const uint8_t *where, size_t where_len);
 
+/* Dev mode (`boink dev`, engine/dev.zig): on only in a dev build of the app run with
+ * BOINK_DEV_STATE set. boink_engine_dev_on gives 1 when it is on (after boink_engine_start).
+ * Call boink_engine_dev_poll on the main thread, outside the engine, every 50 ms: 0 nothing,
+ * 1 new markup was swapped in (apply the batch, as after any entry), 2 the app got SIGTERM:
+ * call boink_engine_dev_save with the window's frame "X Y W H" (points, bottom-left origin),
+ * then quit. boink_engine_dev_place gives the frame the last build saved ("" none), for the
+ * window before it is shown. Without dev mode each one does nothing. */
+uint32_t boink_engine_dev_on(void);
+uint32_t boink_engine_dev_poll(void);
+void boink_engine_dev_save(const uint8_t *where, size_t where_len);
+const uint8_t *boink_engine_dev_place(size_t *len);
+
 /* Unmount and drop every Roc value the engine holds. The last call. */
 void boink_engine_deinit(void);
 

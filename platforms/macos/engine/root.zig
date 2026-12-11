@@ -32,6 +32,7 @@ const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
 const Store = @import("store");
 const workers = @import("workers.zig");
+const dev = @import("dev.zig");
 const guard = tasks.guard;
 
 comptime {
@@ -258,8 +259,10 @@ const Real = struct {
         var ret_desc: ?*const anyopaque = null;
         payload.callable_fn_ptr(&HOST, @ptrCast(ret), @ptrCast(arg), f.? + abi.roc_erased_callable_capture_offset, null, &ret_desc);
     }
+    /// `roc_init`, then the model kept over a rebuild in its place when dev mode has one.
     pub fn init(flags: []const u8) abi.RocBox {
-        return abi.roc_init(rocStr(flags));
+        const m = abi.roc_init(rocStr(flags));
+        return if (dev.boink_dev_table) |t| t.kept(m) else m;
     }
     pub fn view() abi.Template {
         return abi.roc_view();
@@ -475,6 +478,33 @@ export fn boink_engine_file_add(path_ptr: ?[*]const u8, path_len: usize, name_pt
 /// dismissed, 6 failed (`where` why). The tasks run before it returns.
 export fn boink_engine_save_done(id: u32, status: u16, where_ptr: ?[*]const u8, where_len: usize) callconv(.c) void {
     tasks.saveDone(id, status, bytes(where_ptr, where_len));
+}
+
+/// `Host.dev!`: the app is a dev build (`boink dev`); dev mode turns on when
+/// `BOINK_DEV_STATE` is set (`dev.zig`).
+export fn roc_dev() callconv(.c) void {
+    dev.on();
+}
+
+/// Dev mode (`dev.zig`): 1 when it is on (after `boink_engine_start`).
+export fn boink_engine_dev_on() callconv(.c) u32 {
+    return @intFromBool(dev.boink_dev_table != null);
+}
+/// 0 nothing; 1 new markup swapped in (apply the batch); 2 SIGTERM: save, then quit.
+export fn boink_engine_dev_poll() callconv(.c) u32 {
+    const t = dev.boink_dev_table orelse return 0;
+    return t.poll();
+}
+/// Save the state for the next build: the model, and the window's place `X Y W H`.
+export fn boink_engine_dev_save(where_ptr: ?[*]const u8, where_len: usize) callconv(.c) void {
+    const t = dev.boink_dev_table orelse return;
+    t.save(bytes(where_ptr, where_len));
+}
+/// The window's place `X Y W H` saved by the last build ("" none).
+export fn boink_engine_dev_place(len: *usize) callconv(.c) [*]const u8 {
+    const p = if (dev.boink_dev_table) |t| t.place() else "";
+    len.* = p.len;
+    return p.ptr;
 }
 
 export fn boink_engine_deinit() callconv(.c) void {

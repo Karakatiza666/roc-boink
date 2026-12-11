@@ -68,7 +68,9 @@
 #                      the T4 replay on the adapter, C2, C5, timers; the aarch64-macos
 #                      libboink_engine.a and its undefined symbols)
 #   macos-linux        zig build macos-linux-test (the macOS template apps and tests/macos/misplaced on the
-#                      Linux test host, each transcript against its tests/macos/NAME.out) and
+#                      Linux test host, each transcript against its tests/macos/NAME.out),
+#                      scripts/dev-macos.sh linux (boink dev on counter_tpl, D3: a markup swap, a handler
+#                      edit with the model kept, on the Linux test host) and
 #                      scripts/macos-misplaced-mutant.sh (the adapter without the misplaced hook must
 #                      fail misplaced.out), and scripts/release-macos.sh self-test (the macOS platform
 #                      bundle on a fake host: stubs, layout, roc bundle, and its mutants), and its
@@ -836,7 +838,7 @@ capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
 capped macos-upstream scripts/macos-upstream-check.sh
 capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test'
 capped macos-engine "${Z[@]}" macos-engine-test
-capped_jobs macos-linux "${Z[*]} macos-linux-test" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test"
+capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test"
 # run.sh finds the CLI (also in the main checkout's .tmp/tools from a worktree); exit 77 is a skip.
 if wanted grammar; then
 	t0=$(now)

@@ -151,6 +151,8 @@ pub fn Adapter(comptime R: type) type {
             pub const empty_str = R.empty_str;
             pub const hint_shape = "a .keeps_items() hint";
             pub const hint_gate = "each or focus";
+            /// Dev mode level 2 (`devSwap`, `dev.zig`): reached only through `roc_dev`.
+            pub const dev = true;
 
             pub const box = R.box;
             pub const increfModel = R.increfModel;
@@ -780,6 +782,29 @@ pub fn Adapter(comptime R: type) type {
             return REPORT_OUT.items;
         }
 
+        /// `E.devDeinit` once a swap ran (`devSwap`), for `deinit`: a call through it is no
+        /// reference to the dev code, which only `roc_dev` reaches.
+        var DEV_DEINIT: ?*const fn () void = null;
+
+        /// Dev mode level 2 (`dev.zig`): new markup from `boink dev` (the bytes of
+        /// zig/boink/src/markup.zig `encode`): a new root op list of this build from
+        /// `roc_view`, the specs compiled with its functions, the root mounted again with the
+        /// model. True when it swapped (records in the buffer); false: no change.
+        pub fn devSwap(s: []const u8) bool {
+            enter("boink_engine_dev_poll");
+            defer finish();
+            E.DBG_EVENT = "dev swap";
+            DEV_DEINIT = &E.devDeinit;
+            const view = R.view();
+            if (!E.devSwap(s, view)) {
+                R.dropTemplate(view);
+                return false;
+            }
+            // The engine drops it with `H.dropLowered` at the next swap, else `deinit`.
+            LOWERED.append(gpa, view) catch oom();
+            return true;
+        }
+
         /// Unmount everything (REMOVE records) and drop every Roc value the adapter holds.
         pub fn deinit() void {
             enter("boink_engine_deinit");
@@ -796,6 +821,9 @@ pub fn Adapter(comptime R: type) type {
             E.ENV_LIST = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
             E.ENV_OK = false;
             E.freeAllTemplates();
+            // After a swap: its op list, its strings and its view (which leaves LOWERED).
+            if (DEV_DEINIT) |f| f();
+            DEV_DEINIT = null;
             for (LOWERED.items) |t| R.dropTemplate(t);
             LOWERED.deinit(gpa);
             E.BLOCKS.deinit(gpa);

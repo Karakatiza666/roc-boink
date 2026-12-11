@@ -43,6 +43,7 @@ jobs:
       probe: ${{ steps.pick.outputs.probe }}
       stubprobe: ${{ steps.pick.outputs.stubprobe }}
       boinktool: ${{ steps.pick.outputs.boinktool }}
+      devmode: ${{ steps.pick.outputs.devmode }}
       apps: ${{ steps.pick.outputs.apps }}
       checks: ${{ steps.pick.outputs.checks }}
       specs: ${{ steps.pick.outputs.specs }}
@@ -84,6 +85,7 @@ jobs:
             out probe has probe
             out stubprobe has stubprobe
             out boinktool has boinktool
+            out devmode has devmode
             out apps list app
             out checks lines edit edit-mutant ax ax-mutant shot window keys tab tab-mutant pin-mutant fade-in-mutant reduce-motion-mutant swap-reduce-mutant swap-edge-mutant disclose-layout-mutant spring-mutant
             out specs list spec
@@ -1229,6 +1231,36 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
+  # D3, `boink dev` on a macOS app (scripts/dev-macos.sh mac): the release host, a copy of counter_tpl in
+  # a window; a markup swap with no build, a handler edit that restarts the app with the model kept, a
+  # second swap against build 2. The artifact has the log.
+  devmode:
+    needs: select
+    if: needs.select.outputs.devmode == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - name: host
+        shell: bash
+        run: scripts/macos.sh host 2>&1 | tee host.log
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: dev mode
+        shell: bash
+        run: scripts/dev-macos.sh mac tools/roc/roc 2>&1 | tee devmode.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-devmode
+          path: |
+            *.log
+            .tmp/dev-macos/dev.log
+          retention-days: 7
+
   # The run's jobs in one table (scripts/macos-summary.py), so that a job that never got a runner ("The job was not
   # acquired by Runner of type hosted even after multiple attempts": cancelled with no step run) shows apart from a
   # failure. It runs on ubuntu (no Mac minutes). It is red when a job failed, was cancelled, never ended, or
@@ -1236,7 +1268,7 @@ jobs:
   # skipped does not count. A capacity cancel is red: rerun the failed jobs.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, stubprobe, boinktool, outside, safari]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, stubprobe, boinktool, devmode, outside, safari]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

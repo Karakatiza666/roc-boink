@@ -52,7 +52,7 @@ const usage =
     \\       boink plugin pin [app.roc]
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
-    \\       boink dev [--host=web|blitz] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
+    \\       boink dev [--host=web|blitz|macos] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [--link=SCRIPT] [build options] app.roc [-- app arguments]
     \\
     ;
 
@@ -547,17 +547,13 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
         p.off = "the platform of the app has no dev mode";
         return p;
     };
-    if (base.platform == .macos) {
-        p.off = "the platform of the app has no dev mode";
-        return p;
-    }
     if (keepm.appLiteral(src) == null) {
         p.off = "`main` is not an `App.{ ... }` literal";
         try ctx.err.print(ctx.a, "boink: `main` of {s} is not an `App.{{ ... }}` literal: the build has no dev mode\n", .{p.app_file});
         return p;
     }
     p.literal = true;
-    p.dev = base.platform == .blitz;
+    p.dev = base.platform == .blitz or base.platform == .macos;
     if (keepm.literalHas(src, "keep")) {
         p.on = true; // the app's own `keep`
     } else if (keepm.defines(src, "keep")) {

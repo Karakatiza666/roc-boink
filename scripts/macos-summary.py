@@ -44,7 +44,7 @@ RULES = {
     "stubprobe": ["stubprobe"], "boinktool": ["boinktool"], "apps": ["apps", "checks"], "specs": ["specs", "bundles"], "lives": ["lives"],
     "timings": ["timings"], "releases": ["releases", "shots"], "outside": ["outside"], "safari": ["safari"],
     "axprobe": ["axprobe"], "keysprobe": ["keysprobe"], "release-bundle": ["release_bundle"],
-    "boink-macos-archive": ["release_bundle"], "macrepro": ["macrepro"],
+    "boink-macos-archive": ["release_bundle"], "macrepro": ["macrepro"], "devmode": ["devmode"],
 }
 
 
@@ -123,14 +123,14 @@ def _all(**over):
     """Every job of a full list: passed, but `probe`, `axprobe`, `stubprobe` and `boinktool` (not selected), skipped."""
     jobs = {n: _job(n, "success") for n in ("select", "engine", "check", "typecheck", "host", "apps (macos-15)", "specs (macos-15)", "timings",
                                             "lives", "releases (macos-15)", "release-bundle", "boink-macos-archive", "keysprobe", "outside", "safari")}
-    for n in ("probe", "axprobe", "stubprobe", "boinktool"):
+    for n in ("probe", "axprobe", "stubprobe", "boinktool", "devmode"):
         jobs[n] = _job(n, "skipped", 0)
     jobs.update(over)
     return list(jobs.values())
 
 
 SELECT = {k: "true" for k in ("engine", "check", "typecheck", "host", "outside", "safari", "keysprobe", "release_bundle", "timings")}
-SELECT.update({"probe": "false", "stubprobe": "false", "boinktool": "false", "axprobe": "false", "apps": '["counter_tpl"]', "checks": "[]", "specs": '["a b"]',
+SELECT.update({"probe": "false", "stubprobe": "false", "boinktool": "false", "devmode": "false", "axprobe": "false", "apps": '["counter_tpl"]', "checks": "[]", "specs": '["a b"]',
                "bundles": "[]", "lives": '["x"]', "releases": '["counter_tpl"]', "shots": "[]", "oses": '["macos-15"]'})
 
 
