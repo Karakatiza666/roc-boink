@@ -1,0 +1,42 @@
+<script lang="roc">
+import core.Ctx
+import core.Lens
+import html.Html
+import ui.Ui
+
+Model : { table : Ui.Table, people : List(Person) }
+
+Person : { id : U64, name : Str, age : U64 }
+
+table_lens : Lens(Model, Ui.Table)
+table_lens = Lens.new(|m| m.table, |m, f| { ..m, table: f(m.table) })
+
+people_lens : Lens(Model, List(Person))
+people_lens = Lens.new(|m| m.people, |m, f| { ..m, people: f(m.people) })
+
+cmp : U64, U64 -> [Before, Same, After]
+cmp = |a, b| if a < b Before else if a > b After else Same
+
+# The view of a `{@render}` without a type annotation, as apps write it. boink lowers it
+# through an annotated value of its own: unannotated, `--opt=speed` on Roc nightly 67e986d
+# did not finish in 600 s (WT1).
+people_table = Ui.table("table", "people", table_lens, people_lens, |p| p.id.to_str(), [
+	{ title: "Name", width: 160, cell: Html.text_of(|p| p.name), order: |_, _| Same },
+	{ title: "Age", width: 80, cell: Html.text_of(|p| p.age.to_str()), order: |a, b| cmp(a.age, b.age) },
+])
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	table: Ui.table_state(28, 168),
+	people: [{ id: 1, name: "Dora", age: 41 }, { id: 2, name: "Ada", age: 36 }, { id: 3, name: "Chen", age: 29 }],
+}
+</script>
+
+<!-- A Ui.table mounted with {@render} (WT1): the web-apps build at --opt=speed is the
+     regression check that boink's lowering of a rendered view stays fast. -->
+<main>
+	<p id="status">{people.len().to_str()} people</p>
+	{@render people_table}
+</main>

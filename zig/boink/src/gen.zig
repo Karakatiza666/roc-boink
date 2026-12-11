@@ -10032,9 +10032,18 @@ pub const Gen = struct {
             try o.ln(a, 0, try g.print("boink_raw : U64, (U32 -> Ctx({s})), (U32, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
             try o.ln(a, 0, "boink_raw = |boink_n, boink_cx, boink_settle!|");
             try o.ln(a, 1, "match boink_n {");
-            for (g.raw_ops.items, 0..) |r, k| try o.ln(a, 2, try g.print("{d} => Template.lower_settle({s}, boink_cx, boink_settle!)", .{ k, r }));
+            for (g.raw_ops.items, 0..) |_, k| try o.ln(a, 2, try g.print("{d} => Template.lower_settle(boink_raw_{d}, boink_cx, boink_settle!)", .{ k, k }));
             try o.ln(a, 2, "_ => Template.{ ops: [], gates: [] }");
             try o.ln(a, 1, "}");
+            // Each view as an annotated top-level value. Roc nightly 67e986d: `--opt=speed`
+            // (lambda-set specialization) of `lower_settle` on an unannotated top-level view
+            // with an `each_window` (`Ui.table`) did not finish in 600 s; annotated, 8 s.
+            // A local annotation or an annotated wrapper function does not help.
+            for (g.raw_ops.items, 0..) |r, k| {
+                try o.ln(a, 0, "");
+                try o.ln(a, 0, try g.print("boink_raw_{d} : View({s})", .{ k, M }));
+                try o.ln(a, 0, try g.print("boink_raw_{d} = {s}", .{ k, r }));
+            }
         }
         // The stubs, made one time for each op list.
         try o.ln(a, 0, "");

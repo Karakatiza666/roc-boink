@@ -87,9 +87,12 @@ boink_spec_0 = [
 boink_raw : U64, (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 boink_raw = |boink_n, boink_cx, boink_settle!|
 	match boink_n {
-		0 => Template.lower_settle(Lift.focus(Lens.new(|boink_m| boink_m.plain, |boink_m, boink_g| { ..boink_m, plain: boink_g(boink_m.plain) }), Plain.view), boink_cx, boink_settle!)
+		0 => Template.lower_settle(boink_raw_0, boink_cx, boink_settle!)
 		_ => Template.{ ops: [], gates: [] }
 	}
+
+boink_raw_0 : View(Model)
+boink_raw_0 = Lift.focus(Lens.new(|boink_m| boink_m.plain, |boink_m, boink_g| { ..boink_m, plain: boink_g(boink_m.plain) }), Plain.view)
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
 
