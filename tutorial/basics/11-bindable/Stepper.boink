@@ -1,0 +1,12 @@
+<script lang="roc" component>
+Binds : { n : I64 }
+
+Props : { label : Str }
+</script>
+
+<span>
+	{label}
+	<button onclick={|_| n = n - 1}>-</button>
+	<b>{n}</b>
+	<button onclick={|_| n = n + 1}>+</button>
+</span>

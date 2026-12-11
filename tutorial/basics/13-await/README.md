@@ -1,0 +1,34 @@
+# 13. Await
+
+Slow work should not freeze the page. `{#await}` shows one thing while a task runs and another when it ends.
+
+```html
+<script lang="roc">
+import core.Io
+
+square! : U64, Io({}) => Try(U64, [Canceled])
+square! = |n, io| {
+	io.sleep!(800)?
+	Ok(n * n)
+}
+</script>
+
+{#await |io| square!(n, io)}
+	<p>Thinking...</p>
+{:then answer}
+	<p>{n} squared is {answer}.</p>
+{/await}
+```
+
+A task is a function that gets an `io`, which has the effects a task may use, here `io.sleep!`. It ends with `Ok(value)` or `Err(error)`. The block shows its first part while the task runs, then the `{:then}` part with the value.
+
+The task reads `n`. When `n` changes, the old task is canceled, which is why the error type has `Canceled`, and a new one starts. Click the button a few times. You never see an old answer next to a new `n`.
+
+A real task would call `io.get_text!` to fetch something from the network. The web lessons do that. Add `{:catch err}` to show a failure.
+
+## Try it
+
+- Change the delay.
+- Make the task fail when `n` is 5: `Err(TooBig)` in the error type, then add `{:catch}`.
+
+Next: [14. Styles](../14-styles)

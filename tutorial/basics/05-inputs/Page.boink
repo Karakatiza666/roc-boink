@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { name : Str, loud : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { name: "", loud: Bool.False }
+</script>
+
+<main>
+	<input placeholder="Your name" bind:value={name} />
+	<label>
+		<input type="checkbox" bind:checked={loud} />
+		Shout
+	</label>
+	<p>Hello, {if loud name.with_ascii_uppercased() else name}</p>
+</main>

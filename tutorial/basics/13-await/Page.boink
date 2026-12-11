@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+Model : { n : U64 }
+
+square! : U64, Io({}) => Try(U64, [Canceled])
+square! = |n, io| {
+	io.sleep!(800)?
+	Ok(n * n)
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { n: 3 }
+</script>
+
+<main>
+	<button onclick={|_| n = n + 1}>n = {n}</button>
+	{#await |io| square!(n, io)}
+		<p>Thinking...</p>
+	{:then answer}
+		<p>{n} squared is {answer}.</p>
+	{/await}
+</main>

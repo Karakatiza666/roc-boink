@@ -1,0 +1,35 @@
+<script lang="roc">
+import core.Ctx
+
+Todo : { id : U64, text : Str }
+
+Model : { todos : List(Todo), draft : Str, next : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	todos: [{ id: 1, text: "Learn Boink" }, { id: 2, text: "Write an app" }],
+	draft: "",
+	next: 3,
+}
+</script>
+
+<main>
+	<input placeholder="What next?" bind:value={draft} />
+	<button onclick={|_| {
+		todos = todos.append({ id: next, text: draft })
+		next = next + 1
+		draft = ""
+	}}>Add</button>
+	<ul>
+		{#each todos as todo (todo.id)}
+			<li>
+				{todo.text}
+				<button onclick={|_| drop(todo)}>x</button>
+			</li>
+		{:else}
+			<li>Nothing to do.</li>
+		{/each}
+	</ul>
+</main>

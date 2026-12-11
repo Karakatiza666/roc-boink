@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { hot : Bool, size : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { hot: Bool.False, size: 24 }
+</script>
+
+
+<main>
+	<style>
+		.badge { padding: 0.3em 0.8em; border-radius: 1em; background: #dde; }
+		.badge.hot { background: #e53; color: white; }
+	</style>
+
+	<p class="badge" class:hot={hot} style:font-size={"${size.to_str()}px"}>
+		{if hot "Hot" else "Cool"}
+	</p>
+	<button onclick={|_| hot = !hot}>Toggle</button>
+	<button onclick={|_| size = size + 4}>Bigger</button>
+</main>

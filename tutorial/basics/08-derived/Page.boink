@@ -1,0 +1,33 @@
+<script lang="roc">
+import core.Ctx
+
+Item : { id : U64, name : Str, price : U64, qty : U64 }
+
+Model : { items : List(Item) }
+
+total : Model -> U64
+total = |m| m.items.fold(0, |sum, it| sum + it.price * it.qty)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	items: [
+		{ id: 1, name: "Tea", price: 3, qty: 1 },
+		{ id: 2, name: "Cake", price: 5, qty: 2 },
+	],
+}
+</script>
+
+<main>
+	<ul>
+		{#each items as it (it.id)}
+			{@const line = it.price * it.qty}
+			<li>
+				{it.name}: {it.qty} x {it.price} = {line}
+				<button onclick={|_| it.qty = it.qty + 1}>+</button>
+			</li>
+		{/each}
+	</ul>
+	<p>Total: {total(model)}</p>
+</main>

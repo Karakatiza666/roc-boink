@@ -1,0 +1,15 @@
+<script lang="roc" component>
+Binds : { open : Bool }
+
+Props : { title : Str }
+</script>
+
+<section>
+	<h2 onclick={|_| open = !open}>{title}</h2>
+	{#if open}
+		<div>{@render children()}</div>
+	{/if}
+	<footer>
+		{#render footer()}{:else}<i>No footer</i>{/render}
+	</footer>
+</section>

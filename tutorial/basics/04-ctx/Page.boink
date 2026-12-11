@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { status : Str, shown : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { status: "Ready", shown: 0 }
+</script>
+
+<main>
+	<p>{status}</p>
+	<button onclick={|_, ctx| {
+		status = "Working..."
+		ctx.after!(1500, |m| { ..m, status: "Done" })
+	}}>Start</button>
+	<button onclick={|_, ctx| {
+		shown = shown + 1
+		ctx.log!("shown ${shown.to_str()} times")
+	}}>Log</button>
+</main>

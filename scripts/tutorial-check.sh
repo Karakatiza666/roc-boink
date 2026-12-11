@@ -4,7 +4,7 @@
 #   scripts/tutorial-check.sh [web|desktop|DIR...]
 #
 # No argument or `web`: each tutorial/basics/NN-*/ and tutorial/web/NN-*/ with an app.roc gets
-# `boink check`, then `boink build` into .tmp/tutorial/ (a web lesson ends as a wasm file).
+# `boink check`, `boink test` when its .boink files have an `expect`, then `boink build` into .tmp/tutorial/ (a web lesson ends as a wasm file).
 # `desktop`: each tutorial/desktop/NN-*/ the same, on the Blitz platform (see desktop_build).
 # DIR...: just those lesson directories. A lesson fails when its check or build fails; the
 # script runs all of them, lists the failures and exits 1. It needs `zig build boink` and the
@@ -47,6 +47,10 @@ for d in "${dirs[@]}"; do
 	name=$(echo "${d#tutorial/}" | tr / -)
 	echo "[tutorial] $d: boink check"
 	if ! "$boink" check --roc="$ROC" "$d/app.roc"; then fails+=("$d (check)"); continue; fi
+	if grep -lq '^expect' "$d"/*.boink 2>/dev/null; then
+		echo "[tutorial] $d: boink test"
+		"$boink" test --roc="$ROC" "$d/app.roc" || { fails+=("$d (test)"); continue; }
+	fi
 	echo "[tutorial] $d: build"
 	if [ "$arg" = desktop ]; then
 		desktop_build "$d" "$out/$name" || fails+=("$d (build)")

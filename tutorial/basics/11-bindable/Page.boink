@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Ctx
+import Stepper
+
+Model : { adults : I64, kids : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { adults: 2, kids: 0 }
+</script>
+
+<main>
+	<Stepper label="Adults" bind:n={adults} />
+	<Stepper label="Kids" bind:n={kids} />
+	<p>Table for {adults + kids}.</p>
+	<button onclick={|_| kids = 0}>No kids</button>
+</main>

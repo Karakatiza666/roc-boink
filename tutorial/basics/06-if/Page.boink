@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { temp : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { temp: 18 }
+</script>
+
+<main>
+	<button onclick={|_| temp = temp - 5}>Colder</button>
+	<button onclick={|_| temp = temp + 5}>Warmer</button>
+	<p>{temp} degrees</p>
+	{#if temp < 10}
+		<p>Wear a coat.</p>
+	{:else if temp < 25}
+		<p>Nice weather.</p>
+	{:else}
+		<p>Find some shade.</p>
+	{/if}
+</main>

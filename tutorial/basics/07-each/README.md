@@ -1,0 +1,33 @@
+# 7. Each
+
+To show a list, use `{#each}`.
+
+```html
+<ul>
+	{#each todos as todo (todo.id)}
+		<li>
+			{todo.text}
+			<button onclick={|_| drop(todo)}>x</button>
+		</li>
+	{:else}
+		<li>Nothing to do.</li>
+	{/each}
+</ul>
+```
+
+`{#each todos as todo (todo.id)}` repeats its body for each item of the list `todos`, naming the current one `todo`.
+
+The part in parentheses is the **key**. It says what makes an item *this* item. When the list changes, Boink uses the keys to see which rows stayed, which are new and which went away, and it only touches those. Give every item a key that does not change, such as an id. Do not use the position.
+
+The `{:else}` part shows when the list is empty.
+
+Inside an item you may read and write its fields: `todo.text = "..."` works in a handler. `drop(todo)` removes the item from its list.
+
+The Add button builds a new item and appends it with `todos.append(...)`. It writes `next` too, so the next item gets a new id.
+
+## Try it
+
+- Add a button to each row that writes `todo.text = "${todo.text}!"`.
+- Make a button that reverses the list: `todos = todos.rev()`.
+
+Next: [8. Derived values](../08-derived)

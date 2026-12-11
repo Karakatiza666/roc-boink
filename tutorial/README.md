@@ -39,11 +39,37 @@ Web apps, one concept each.
 1. [Hello](basics/01-hello): markup and `{holes}`
 2. [State](basics/02-state): the model and a click handler
 3. [Handlers](basics/03-handlers): statements, `if`, several fields
+4. [Context](basics/04-ctx): handlers with effects
+5. [Inputs](basics/05-inputs): `bind:value` and `bind:checked`
+6. [If](basics/06-if): `{#if}`
+7. [Each](basics/07-each): `{#each}` and keys
+8. [Derived values](basics/08-derived): script functions and `{@const}`
+9. [Match](basics/09-match): `{#match}` on a tag union
+10. [Components](basics/10-components): props
+11. [Bindable props](basics/11-bindable): `bind:` on a component
+12. [Slots](basics/12-slots): children and named slots
+13. [Await](basics/13-await): tasks and `{#await}`
+14. [Styles](basics/14-styles): CSS, `class:` and `style:`
+15. [Testing](basics/15-testing): `boink test`
 
 ### The web
 
 Things only a browser does: requests, addresses, storage, keys, servers.
 
+1. [Fetch](web/01-fetch): `ctx.get!`
+2. [Storage](web/02-storage): local storage
+3. [Address](web/03-address): the URL and navigation
+4. [Keys](web/04-keys): keyboard handlers
+5. [Server rendering](web/05-ssr): render on the server, hydrate in the browser
+6. [Deploy](web/06-deploy): a release build on a static host
+
 ### Desktop
 
 The same apps in a native window, with Blitz.
+
+1. [First window](desktop/01-first-window)
+2. [Same view](desktop/02-same-view)
+3. [Dialogs](desktop/03-dialogs)
+4. [Keyboard](desktop/04-keyboard)
+5. [Pages](desktop/05-pages)
+6. [Release](desktop/06-release)

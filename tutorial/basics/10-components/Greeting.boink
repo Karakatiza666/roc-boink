@@ -1,0 +1,9 @@
+<script lang="roc" component>
+Binds : {}
+
+Props : { who : Str, excited : Bool }
+</script>
+
+<p class="greeting">
+	Hello, {who}{if excited "!" else "."}
+</p>
