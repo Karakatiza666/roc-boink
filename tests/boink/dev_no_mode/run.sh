@@ -4,6 +4,8 @@
 # nothing and starts no server. Usage: run.sh <boink> <roc> <work dir>.
 set -u
 boink=$1 work=$3
+# The release URLs of this version (build.zig.zon); only the file name decides the platform.
+version=$(cd "$(dirname "$0")/../../.." && scripts/zon-version.sh) || exit 1
 rm -rf "$work"
 mkdir -p "$work"
 fail=0
@@ -18,9 +20,9 @@ check() { # NAME PLATFORM-LINE WANT-PLATFORM [OPTION]
 	[ ! -e "$work/.boink" ] || { echo "$1 ${4:-}: boink dev made .boink/"; fail=1; rm -rf "$work/.boink"; }
 }
 check dvui_path ../../platforms/dvui/main.roc dvui
-check dvui_url https://github.com/Karakatiza666/roc-boink/releases/download/0.0.2/roc-boink-dvui-platform-8vNncThTCkyHU5F8PNVx9Z5mevMZyPGcy4Fe8e5mmzkf.tar.zst dvui
+check dvui_url https://github.com/Karakatiza666/roc-boink/releases/download/$version/roc-boink-dvui-platform-8vNncThTCkyHU5F8PNVx9Z5mevMZyPGcy4Fe8e5mmzkf.tar.zst dvui
 check macos_path ../../platforms/macos/main.roc macos
-check macos_url https://github.com/Karakatiza666/roc-boink/releases/download/0.0.2/roc-boink-macos-Dy5Nr2kJHodQaKi4FuWkGhcXfzMPDHiAZfMabg2E47oR.tar.zst macos
+check macos_url https://github.com/Karakatiza666/roc-boink/releases/download/$version/roc-boink-macos-Dy5Nr2kJHodQaKi4FuWkGhcXfzMPDHiAZfMabg2E47oR.tar.zst macos
 check dvui_blitz ../../platforms/dvui/main.roc dvui --host=blitz
 check macos_web ../../platforms/macos/main.roc macos --host=web
 exit $fail
