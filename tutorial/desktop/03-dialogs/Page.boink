@@ -1,0 +1,29 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { deleted : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { deleted: Bool.False }
+</script>
+
+<main>
+	{#if deleted}
+		<p>Gone.</p>
+	{:else}
+		<div>
+			<p>Your photos.</p>
+			<button onclick={|_, ctx| ctx.show_modal!("#confirm")}>Delete</button>
+		</div>
+	{/if}
+	<dialog id="confirm">
+		<p>Really delete?</p>
+		<button onclick={|_, ctx| {
+			ctx.close_modal!("#confirm")
+			deleted = Bool.True
+		}}>Yes</button>
+		<form method="dialog"><button>No</button></form>
+	</dialog>
+</main>

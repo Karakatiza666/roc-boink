@@ -8,7 +8,7 @@
 # `desktop`: each tutorial/desktop/NN-*/ the same, on the Blitz platform (see desktop_build).
 # DIR...: just those lesson directories. A lesson fails when its check or build fails; the
 # script runs all of them, lists the failures and exits 1. It needs `zig build boink` and the
-# web hosts (`zig build`), which it makes when they are not there. Run it capped: the ci
+# web hosts (`zig build`), which it makes when they are not there (`desktop`: the Blitz host). Run it capped: the ci
 # steps `tutorial` and `tutorial-desktop` do (scripts/ci.sh), or
 #   scripts/job.sh medium --timeout 600 -- scripts/tutorial-check.sh
 set -u
@@ -30,14 +30,16 @@ esac
 
 [ -x zig-out/bin/boink ] || "$ZIG" build -Droc="$ROC" boink || exit 1
 case $arg in
-	desktop) ;;
+	desktop) ls platforms/blitz/targets/*/libhost.a > /dev/null 2>&1 || scripts/blitz.sh host || exit 1 ;;
 	*) [ -f platforms/web/targets/wasm32/host.wasm ] || "$ZIG" build -Droc="$ROC" || exit 1 ;;
 esac
 boink=zig-out/bin/boink
 
-# desktop_build DIR OUT: the Blitz build of a desktop lesson.
+# desktop_build DIR OUT: the Blitz build of a desktop lesson: the app as a native executable
+# (never run here: it would open a window). Needs the Blitz host (scripts/blitz.sh host, heavy:
+# a cargo build, about 5.5 GiB and 160 s cold; the ci step tutorial-desktop is in HEAVY_STEPS).
 desktop_build() {
-	"$boink" build --roc="$ROC" --output="$2" "$1/app.roc"
+	"$boink" build --roc="$ROC" --opt=size --output="$2" "$1/app.roc"
 }
 
 fails=()

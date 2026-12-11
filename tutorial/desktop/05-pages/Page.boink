@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Ctx
+
+Route : [Home, About]
+
+Model : { page : Route }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { page: Home }
+</script>
+
+<main>
+	<nav>
+		<button onclick={|_| page = Home}>Home</button>
+		<button onclick={|_| page = About}>About</button>
+	</nav>
+	{#match page}
+		{:case Home}
+			<h1>Welcome</h1>
+		{:case About}
+			<h1>About this app</h1>
+	{/match}
+</main>

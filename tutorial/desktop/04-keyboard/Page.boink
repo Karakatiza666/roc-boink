@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { x : I64, y : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { x: 0, y: 0 }
+</script>
+
+<main>
+	<p>Use the arrow keys. Position: {x}, {y}</p>
+	<boink:window event="keydown" on={|key| {
+		if key == "ArrowLeft" { x = x - 1 }
+		if key == "ArrowRight" { x = x + 1 }
+		if key == "ArrowUp" { y = y - 1 }
+		if key == "ArrowDown" { y = y + 1 }
+	}} />
+</main>

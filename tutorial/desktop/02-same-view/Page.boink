@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { draft : Str, notes : List(Str) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { draft: "", notes: [] }
+</script>
+
+<main>
+	<h1>Notes</h1>
+	<input placeholder="A note" bind:value={draft} />
+	<button onclick={|_| if !draft.is_empty() { notes = notes.append(draft); draft = "" }}>Add</button>
+	<ul>
+		{#each notes as note (note)}
+			<li>{note}</li>
+		{:else}
+			<li><i>Nothing yet.</i></li>
+		{/each}
+	</ul>
+	<style>
+		main { font-family: sans-serif; margin: 16px; }
+		li { margin: 4px 0; }
+	</style>
+</main>

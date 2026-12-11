@@ -527,7 +527,7 @@ capped() {
 # 7.2 GiB; dvui-test-engine: zig build dvui-test-engine, 4.5 GiB; release-boink-tool: its zig build
 # boink-tool-host job, 5006 MiB with a cold host (CAP1, 2026-12-10; 4721 MiB in RC33)). With JOB_TIER=medium they take a
 # heavy slot; every other step keeps the tier of the run.
-HEAVY_STEPS=" blitz-host test-roc dvui-test-engine release-boink-tool "
+HEAVY_STEPS=" blitz-host tutorial-desktop test-roc dvui-test-engine release-boink-tool "
 
 # run_capped NAME CMD...: capped, also when NAME is not wanted (a step that a wanted step needs).
 # A step of HEAVY_STEPS runs in a heavy slot (16G) when the run has a JOB_TIER (the assignments
