@@ -54,7 +54,7 @@ search! = |q, io| {
 el("input", [on_input_latest("search", |q, m| { ..m, query: q, hits: "searching..." }, search!)], [])
 ```
 
-A wait (`request!`, `get_text!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors`, `app.taskFailures` (with the task path) and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search.roc`.
+A wait (`request!`, `get_text!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors`, `app.taskFailures` (with the task path) and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search/app.roc`.
 
 `pf.Task` (structured concurrency) and `pf.WebSocket` have the same API on the web, Blitz and DVUI platforms, so task code that uses them compiles for each:
 
@@ -73,7 +73,7 @@ Task.scope!(io, |s| {
 })
 ```
 
-`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured.roc`, `examples/sockets.roc`, `examples/chat.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
+`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured/app.roc`, `examples/sockets/app.roc`, `examples/chat/app.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
 
@@ -153,7 +153,7 @@ An await block shows a pending part while a task runs, then the part for its res
 | In a component on html (AW6.3, `examples/comps_tpl`) and on DVUI (AW6.3d, `examples/dvui_tpl/cards`): the task may read the component's state and props, and each use starts its own task. A component's parts read all: the label scope of the use's place gives their labels | AW6 |
 | A task that reads an `{#each}` item works in the op list (AW6.2), in an `{:then}` or `{:catch}` part (AW9.2, `examples/rows_tpl`) and on DVUI (AW9.3); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md)) | AW6 |
 
-The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`). Examples: `examples/search_tpl` (template), `examples/settles.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](BOINK_CONSOLIDATE.md) AW5, AW6.
+The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`). Examples: `examples/search_tpl` (template), `examples/settles/app.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](BOINK_CONSOLIDATE.md) AW5, AW6.
 
 ## Variants: `{#match}`
 

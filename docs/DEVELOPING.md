@@ -101,7 +101,7 @@ Each build and test job runs capped; the tiers, the slots and the measured peak 
 
 `platforms/web/` is the Roc platform for Boink apps on the web. The view is a value, `view : View(Model)`, built one time. Holes such as `text_of(|m| m.name)` read the model, and handlers such as `on_click(|m| ...)` are `Model -> Model`. After a handler, the Zig host calls only the holes of the scopes the write can reach and writes only the DOM nodes that changed, as in Solid and Svelte 5. There is no virtual DOM diff.
 
-`examples/counter.roc`, the smallest app:
+`examples/counter/app.roc`, the smallest app:
 
 ```roc
 app [Model, main] {
@@ -137,7 +137,7 @@ view =
 
 Every platform takes this shape, `main : App(Model)` (core's `App`): the web, Blitz, DVUI and macOS platforms, and the test-only spec platform. `App` has `init!` and `view`, and the optional fields `ops` (a template app's op list, which boink generates), `keep` (the model kept over a rebuild in dev mode) and `dev` (written by `boink dev` only). A platform reads an optional field with `main.?ops`, and the compiler drops the code of a field the app does not give. DVUI lowers `view` (its dev build draws from `ops` and reads `keep`); macOS draws from `ops` and reads `keep` and `dev` in a dev build. `scripts/migrate-app-main.py FILE...` rewrites an old header `app [Model, init!, view(, ops)(, keep)]` to this form. Per platform: [docs/BUILD_FLAVORS.md](BUILD_FLAVORS.md).
 
-`examples/counter.roc` names only `core` and `html`, so it builds under the release URLs as it is, once its three header paths are the URLs of `header.roc`. The examples and test pages that name a package no release holds build in a checkout only: `examples/ssr` (`site`, the local `examples/ssr/lib`), `examples/plugin_tpl` and `examples/docs_md` (`plugin`, `md`), and the test pages that import `spec`.
+`examples/counter/app.roc` names only `core` and `html`, so it builds under the release URLs as it is, once its three header paths are the URLs of `header.roc`. The examples and test pages that name a package no release holds build in a checkout only: `examples/ssr` (`site`, the local `examples/ssr/lib`), `examples/plugin_tpl` and `examples/docs_md` (`plugin`, `md`), and the test pages that import `spec`.
 
 | Command | Result |
 |---|---|
@@ -184,7 +184,7 @@ For views, precompiled hole tracking gives the same update granularity as signal
 |---|---|
 | Dependencies are static (boink read sets or lens scopes). Roc has no macros, so nothing records reads at run time | real limit |
 | No free-standing cells: one model | by design |
-| `computed`: a derived value that the engine caches and compares | engine built (K1, `5eec6e2`: the derive op, [examples/derived.roc](../examples/derived.roc)). The constructors `View.computed` and `Html.computed` are step K2, not built ([docs/BOINK_CONSOLIDATE.md:224](BOINK_CONSOLIDATE.md)) |
+| `computed`: a derived value that the engine caches and compares | engine built (K1, `5eec6e2`: the derive op, [examples/derived/app.roc](../examples/derived/app.roc)). The constructors `View.computed` and `Html.computed` are step K2, not built ([docs/BOINK_CONSOLIDATE.md:224](BOINK_CONSOLIDATE.md)) |
 | No `effect` outside the view. An effect is a keyed task node in the view (`View.effect`, `Html.effect`). Dirty state belongs to mounted template blocks | by design. In a template, `<boink:effect>` and a handler give a task its writers with `ctx.at(...)`, one write set for each place (step X2, [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 4.8) |
 
 ### Why it works
@@ -375,7 +375,7 @@ Then open <http://localhost:8788/counter/> or any other example by name.
 
 ## Add an app
 
-1. Create `examples/<name>.roc`, or `examples/<name>/app.roc` with optional modules next to it. Copy the header from `examples/counter.roc` (one more `../` in a directory).
+1. Create `examples/<name>/app.roc` with optional modules next to it. Copy the header from `examples/counter/app.roc` (the same depth, so the same `../` paths).
 2. Optional: `examples/<name>/www/index.html` (else the dev server uses `platforms/web/www/index.html`), and a browser test `tests/e2e/<name>_test.roc` or `examples/<name>/tests/*_test.roc`.
 
 `zig build` finds new apps without a change to `build.zig`.
