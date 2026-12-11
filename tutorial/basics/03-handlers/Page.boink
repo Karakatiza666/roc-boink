@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { count : I64, step : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0, step: 1 }
+</script>
+
+<main>
+	<p>{count}</p>
+	<button onclick={|_| count = count - step}>-</button>
+	<button onclick={|_| count = count + step}>+</button>
+	<button onclick={|_| {
+		step = step + 1
+		count = 0
+	}}>Faster, from zero</button>
+	<button onclick={|_| if count > 0 { count = 0 }}>Reset</button>
+</main>

@@ -1,0 +1,37 @@
+# 1. Hello
+
+A Boink page is a `.boink` file. It looks like HTML, with two additions: a `<script>` that describes your data, and `{curly braces}` that put Roc values into the page.
+
+```html
+<script lang="roc">
+import core.Ctx
+
+Model : { name : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { name: "world" }
+</script>
+
+<main>
+	<h1>Hello, {name}!</h1>
+	<p>2 + 3 = {2 + 3}</p>
+</main>
+```
+
+Everything your page knows lives in one value, the **model**. Here it is a record with one field, `name`. The first script says what the model looks like. The second one, `init!`, makes the first model when the page starts.
+
+In the markup, `{name}` shows the field `name`. Between the braces you can write any Roc expression, so `{2 + 3}` shows `5`.
+
+A page has exactly one root element, so we wrap the content in `<main>`.
+
+The file `app.roc` next to it connects the page to the web platform. It is the same in every lesson, and you can leave it alone.
+
+## Try it
+
+- Change `"world"` to your name and save. The page updates.
+- Show `{name.concat("!")}` in a paragraph.
+- Delete `<main>` and read the error that boink gives you.
+
+Next: [2. State](../02-state)

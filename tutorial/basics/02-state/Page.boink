@@ -1,0 +1,15 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { count : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
+</script>
+
+<main>
+	<p>Clicked {count} times.</p>
+	<button onclick={|_| count = count + 1}>Click me</button>
+</main>
