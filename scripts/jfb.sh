@@ -34,7 +34,7 @@
 #                                   the tables of the result files in the cache (median total
 #                                   time, memory, sizes) on stdout, and the run file
 #                                   perf/runs/<date>-jfb-<commit7>.tsv with the conditions.
-#                                   --readme also writes the short table into README.md
+#                                   --readme also writes the short table into docs/DEVELOPING.md
 #                                   (`jfb-table` marks) and the full table into
 #                                   perf/jfb/README.md (`jfb-full-table` marks).
 #                                   --check writes nothing into the READMEs: it fails when
@@ -328,8 +328,8 @@ tables() {
 	local run
 	run=$(ls perf/runs/*-jfb-*.tsv 2>/dev/null | tail -1)
 	[ -n "$run" ] || { echo "[jfb] tables: no run file in perf/runs"; return 0; }
-	table --check --from "$run" > /dev/null || die "FAIL the tables of README.md and perf/jfb/README.md are not the tables of $run"
-	echo "[jfb] tables: README.md and perf/jfb/README.md have the tables of $run"
+	table --check --from "$run" > /dev/null || die "FAIL the tables of docs/DEVELOPING.md and perf/jfb/README.md are not the tables of $run"
+	echo "[jfb] tables: docs/DEVELOPING.md and perf/jfb/README.md have the tables of $run"
 }
 
 cmd=${1:-}

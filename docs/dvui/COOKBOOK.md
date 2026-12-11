@@ -31,7 +31,7 @@ Which tool to use for an effect:
 | A start that depends on the model, or a cancel | `Dvui.on_click_with(\|m, ctx\| ...)` with `ctx.run!`, `ctx.latest!`, `ctx.cancel!` |
 | Several things at once inside a task | `pf.Task`: `spawn!`/`await!`, `all!`, `race!`, `timeout!`, `scope!` |
 
-The first three rows are the same on the web: `Html.task`, `effect`, `load`, the four `Html.on_*_run`/`on_*_latest` handlers and `Html.on_click_with` take the same arguments (README.md, "Tasks"). `pf.Task` and `pf.WebSocket` are on the web too, with the same API.
+The first three rows are the same on the web: `Html.task`, `effect`, `load`, the four `Html.on_*_run`/`on_*_latest` handlers and `Html.on_click_with` take the same arguments ([docs/GUIDE.md](../GUIDE.md#tasks)). `pf.Task` and `pf.WebSocket` are on the web too, with the same API.
 
 ## Many requests at once, each shown as it arrives
 

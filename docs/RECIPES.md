@@ -11,7 +11,7 @@ A Boink app is three layers plus the app's own code. The app code (its `Model`, 
 
 Because `core` and `html` need no platform, one app module can be built into a browser client and imported by a server at the same time. Recipes 2 and 3 use that.
 
-All commands run from the repo root after `scripts/fetch-tools.sh` (README, [Setup](../README.md#setup)).
+All commands run from the repo root after `scripts/fetch-tools.sh` ([Setup](DEVELOPING.md#setup)).
 
 ## Choose
 
@@ -170,7 +170,7 @@ python3 -m http.server -d build/site 8080          # or any static file server
 
 | Item | Rule |
 |---|---|
-| `runtime.js` | The release one has no comments, as `roc-boink-runtime.js` of a release (README, "Release"); a check build may serve the commented source |
+| `runtime.js` | The release one has no comments, as `roc-boink-runtime.js` of a release ([DEVELOPING.md](DEVELOPING.md#release-bundles-and-using-them)); a check build may serve the commented source |
 | Flavor | The word `release`: no render law and no debug exports. The platform reads the app's `main`: a template app (`main = App.{ init!, view, ops }`) runs the op list of its templates and has no static render, a hand-written app the lowered view |
 | Page | `mount({ wasm, root, flags, check: false })`. `check: true` only with a build without `release` (the check build). `restarts` (default 3) and `onFatal` (default `console.error`): see [Traps and restarts](#traps-and-restarts) |
 | `examples/spa/www` | `index.html` has an empty `<div id="app">` and no inline script; `boot.js` mounts with absolute URLs (`/runtime.js`, `/app.wasm`) and passes `location.pathname` as the flags. Write your own `boot.js` to pass other flags |
@@ -731,7 +731,7 @@ A project can use [roc-blueprint](https://github.com/lukewilliamboswell/roc-blue
 
 ## Markdown pages
 
-The markdown plugin (`plugins/markdown`) makes each `.md` file of an app a component. The complete example is `examples/docs_md`: three pages and a template that shows them. Rules: README, "The markdown plugin".
+The markdown plugin (`plugins/markdown`) makes each `.md` file of an app a component. The complete example is `examples/docs_md`: three pages and a template that shows them. Rules: [GUIDE.md](GUIDE.md#the-markdown-plugin).
 
 ### The plugin
 
@@ -803,11 +803,11 @@ boink tells each error at the `.md` file: `Intro.md:3:8` for a front matter valu
 
 ## Outside this repo
 
-The release bundles (README, [Release](../README.md#release)) are `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets` (the components, alias `ui`) and the web platform `roc-boink-web`, one URL for hand-written and template apps: `roc build` makes the production build, and `boink check`, `boink build --check` and `boink dev` build the same app on the check platform (check host and render law) and the dev platform that the bundle holds. With them:
+The release bundles ([Release bundles](DEVELOPING.md#release-bundles-and-using-them)) are `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets` (the components, alias `ui`) and the web platform `roc-boink-web`, one URL for hand-written and template apps: `roc build` makes the production build, and `boink check`, `boink build --check` and `boink dev` build the same app on the check platform (check host and render law) and the dev platform that the bundle holds. With them:
 
 | What | How |
 |---|---|
-| A hand-written web app (no `.boink` files) | The app header names the bundle URLs (`header.roc`) in place of the relative paths; build it with `roc build --target=wasm32 ...` as the README shows; host it as in recipe 1 or recipe 2, with `roc-boink-runtime.js` from the release |
-| A template app | The same header; `boink build` with the same options as `roc build`. The app gives `ops` in `main = App.{ init!, view, ops }` (README, Release); `.boink/` in `.gitignore` |
+| A hand-written web app (no `.boink` files) | The app header names the bundle URLs (`header.roc`) in place of the relative paths; build it with `roc build --target=wasm32 ...` as [DEVELOPING.md](DEVELOPING.md#release-bundles-and-using-them) shows; host it as in recipe 1 or recipe 2, with `roc-boink-runtime.js` from the release |
+| A template app | The same header; `boink build` with the same options as `roc build`. The app gives `ops` in `main = App.{ init!, view, ops }` ([DEVELOPING.md](DEVELOPING.md#release-bundles-and-using-them)); `.boink/` in `.gitignore` |
 | The server of recipe 2 | `examples/spa/server/main.roc` imports only basic-webserver and `http`, so it builds as it is outside the repo |
 | SSR with hydration, recipe 3 | The client's platform is `roc-boink-web`, the server's is basic-webserver. Client, server and the package of the page name the same `roc-boink-core` and `roc-boink-html` URLs; `boink build` builds the client and the server (each with the page module in its own copy, `.boink/<app>/pkg/site/`) |

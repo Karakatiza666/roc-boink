@@ -9,7 +9,7 @@
 //   NAME           a name of frameworks/keyed/. Not used with --from: the file names its frameworks
 //   --from FILE    read the run file FILE. The result files are not read, and no file is written
 //                  in perf/runs
-//   --readme       write the short table into README.md between the `jfb-table` marks, and the
+//   --readme       write the short table into docs/DEVELOPING.md between the `jfb-table` marks, and the
 //                  full table into perf/jfb/README.md between the `jfb-full-table` marks
 //   --check        write nothing into the two READMEs: stop when a table between the marks is
 //                  not the table of the run
@@ -280,7 +280,7 @@ const shortBlock = [...shortTable, '', `Conditions: the run of ${date} at commit
 console.log(`${shortBlock}\n\n${fullBlock}`);
 
 if (readme || check) {
-  for (const [rel, mark, block] of [['README.md', 'jfb-table', shortBlock], ['perf/jfb/README.md', 'jfb-full-table', fullBlock]]) {
+  for (const [rel, mark, block] of [['docs/DEVELOPING.md', 'jfb-table', shortBlock], ['perf/jfb/README.md', 'jfb-full-table', fullBlock]]) {
     const file = path.join(root, rel);
     const old = fs.readFileSync(file, 'utf8');
     const re = new RegExp(`(<!-- ${mark}:begin -->\\n)[\\s\\S]*?(<!-- ${mark}:end -->)`);

@@ -141,7 +141,7 @@ done
 header spa/app.roc roc-boink-web
 web spa
 # counter: examples/counter/app.roc as a user copies it, its three header paths made the release
-# URLs. The README calls it the smallest app, so it names only core and html: a path that no
+# URLs. docs/DEVELOPING.md calls it the smallest app, so it names only core and html: a path that no
 # release holds (a package such as spec) is left in the header and fails here.
 mkdir -p "$work/apps/counter"
 sed -e 's|^\tpf: platform "[^"]*"|\tpf: platform "@PLATFORM@"|' -e 's|^\tcore: "[^"]*"|\tcore: "@CORE@"|' -e 's|^\thtml: "[^"]*"|\thtml: "@HTML@"|' examples/counter/app.roc >"$work/apps/counter/app.roc"
