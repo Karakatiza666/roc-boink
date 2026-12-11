@@ -11,5 +11,5 @@ Props : { title : Str }
 	<button class="tog" onclick={|_| open = !open}>toggle</button>
 	<div class="head">{#render header()}{:else}<span class="fb">{title}</span>{/render}</div>
 	{#if open}{#render children()}{:else}<span class="none">none</span>{/render}{/if}
-	<div class="list">{@render extra()}<span class="last">last</span></div>
+	<div class="list">{#render extra()}{:else}{/render}<span class="last">last</span></div>
 </div>
