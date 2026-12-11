@@ -32,3 +32,5 @@ dist/
 __pycache__/
 # The CommonMark examples, made at test time by tests/plugin/markdown/spec.sh
 tests/plugin/markdown/commonmark.txt
+# boink dev and boink build: the per-app working directory (zig/boink/src/dev.zig)
+.boink/
