@@ -25,9 +25,9 @@ on:
         required: false
         default: ''
       version:
-        description: 'The release version a pre-release run builds (ignored with bundle_url)'
+        description: 'The release version a pre-release run builds (ignored with bundle_url). Empty: .version of build.zig.zon'
         required: false
-        default: '0.0.2'
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -47,10 +47,13 @@ jobs:
     if: ${{ inputs.bundle_url == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
-    env:
-      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v7
+      - name: Release version (build.zig.zon)
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: echo "VERSION=${INPUT_VERSION:-$(scripts/zon-version.sh)}" >> "$GITHUB_ENV"
       - name: Fetch tools
         run: scripts/fetch-tools.sh
       # release-platforms.sh: the two cross targets, llvm-ar and llvm-strip (rustup's llvm-tools).

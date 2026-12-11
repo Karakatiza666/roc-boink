@@ -231,7 +231,9 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.select.outputs.oses) }}
-    timeout-minutes: 15
+    # 25: a GitHub runner limit, not a local cap. The job ran 13 min in green runs and was
+    # cancelled at 15 min with "checks gated: 42 run, 0 failed" (all its work done).
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
@@ -640,10 +642,11 @@ jobs:
     if: needs.select.outputs.release_bundle == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      VERSION: 0.0.2
     steps:
       - uses: actions/checkout@v7
+      - name: Release version (build.zig.zon)
+        shell: bash
+        run: echo "VERSION=$(scripts/zon-version.sh)" >> "$GITHUB_ENV"
       - name: Fetch tools
         run: scripts/fetch-tools.sh
       - name: build and archive boink for aarch64-macos
@@ -682,13 +685,15 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     env:
-      VERSION: 0.0.2
       # The Swift of macOS 15 (Xcode 16.4, Swift 6.1.2, SDK 15.5), for this job only: Swift 6.2
       # and newer call runtime functions (swift_coroFrameAlloc) that macOS 15 does not have, and
       # apps must run on macOS 15. The stubs are generated from this Xcode's SDK.
       XCODE: Xcode_16.4.app
     steps:
       - uses: actions/checkout@v7
+      - name: Release version (build.zig.zon)
+        shell: bash
+        run: echo "VERSION=$(scripts/zon-version.sh)" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
       - name: test host, the control of the test code check
@@ -792,10 +797,12 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     env:
-      VERSION: 0.0.2
       XCODE: Xcode_16.4.app
     steps:
       - uses: actions/checkout@v7
+      - name: Release version (build.zig.zon)
+        shell: bash
+        run: echo "VERSION=$(scripts/zon-version.sh)" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
       - name: rustup's llvm-tools (llvm-ar, llvm-strip for scripts/release-normalize.py)

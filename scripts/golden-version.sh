@@ -11,6 +11,9 @@ v=$(scripts/zon-version.sh)
 files=$(git ls-files -z tests examples | xargs -0 grep -l '^## boink [^,]*, source hash ' 2>/dev/null || true)
 if [ "${1:-}" = "--check" ]; then
 	bad=$(for f in $files; do grep -q "^## boink $v, source hash " "$f" || echo "$f"; done)
+	# The workflows take the version from build.zig.zon (scripts/zon-version.sh): no literal.
+	lit=$(grep -nE "(VERSION: |default: ')[0-9]+\.[0-9]+\.[0-9]+" .github/workflows/*.yml || true)
+	[ -z "$lit" ] || { printf '%s\n' "$lit"; echo "golden-version: a workflow has a literal release version; use scripts/zon-version.sh" >&2; exit 1; }
 	[ -z "$bad" ] || { printf '%s\n' "$bad" | head -20; echo "golden-version: these goldens do not say boink $v (build.zig.zon). Run scripts/golden-version.sh" >&2; exit 1; }
 	exit 0
 fi

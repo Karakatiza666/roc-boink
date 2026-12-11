@@ -18,9 +18,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'The release version of the bundles'
+        description: 'The release version of the bundles. Empty: .version of build.zig.zon'
         required: false
-        default: '0.0.2'
+        default: ''
       talon:
         description: 'The Talon release (roc-talon/talon) whose tln installs boink; its sha256 must be in scripts/talon-pins.txt'
         required: false
@@ -36,10 +36,13 @@ jobs:
   bundles:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v7
+      - name: Release version (build.zig.zon)
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: echo "VERSION=${INPUT_VERSION:-$(scripts/zon-version.sh)}" >> "$GITHUB_ENV"
       - name: Fetch tools
         run: scripts/fetch-tools.sh
       - name: The boink tool hosts (every target of platforms/boink-tool/main.roc)
@@ -85,6 +88,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      - name: Release version (build.zig.zon)
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: echo "VERSION=${INPUT_VERSION:-$(scripts/zon-version.sh)}" >> "$GITHUB_ENV"
       - name: Fetch Roc (the pinned nightly, linux_arm64)
         run: |
           set -euo pipefail
@@ -113,8 +121,6 @@ jobs:
           name: boink-tool
           path: dist/
       - name: Build the app bundle, boink --version, boink check against the archived boink, tln tool install
-        env:
-          VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
           mkdir -p .tmp/ci-logs
@@ -122,8 +128,6 @@ jobs:
           scripts/boink-tool-smoke.sh dist/tool "$VERSION" "$PWD/dist/archived-boink-arm64" .tmp/smoke \
             "$PWD/.tmp/talon/tln" 2>&1 | tee .tmp/ci-logs/smoke.log
       - name: boink new through curl against a local server (BN1)
-        env:
-          VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
           mkdir -p .tmp/ci-logs
@@ -148,6 +152,11 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      - name: Release version (build.zig.zon)
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: echo "VERSION=${INPUT_VERSION:-$(scripts/zon-version.sh)}" >> "$GITHUB_ENV"
       # The pinned nightly (.roc-version), its Windows asset, as blitz-targets.yml x64mingw.
       - name: Fetch Roc
         run: |
@@ -186,8 +195,6 @@ jobs:
           name: boink-tool
           path: dist/
       - name: Build the app bundle, boink --version, boink check against the archived boink, tln tool install
-        env:
-          VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
           mkdir -p .tmp/ci-logs
@@ -195,8 +202,6 @@ jobs:
             "$PWD/dist/archived-boink.exe" .tmp/smoke "$PWD/.tmp/talon/tln.exe" 2>&1 | tee .tmp/ci-logs/smoke.log
       # curl.exe of Windows (boink runs curl.exe, never curl) against a local server.
       - name: boink new through curl.exe against a local server (BN1)
-        env:
-          VERSION: ${{ inputs.version }}
         run: |
           set -o pipefail
           mkdir -p .tmp/ci-logs
