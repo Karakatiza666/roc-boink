@@ -59,9 +59,17 @@
 #       (boink_tool_check, scripts/release-boink-tool.sh: the bundles' contents, then `tln tool
 #       install` through tests/release/talon_fake_api.py and `boink --version`). Then boink new
 #       (new_check: the release's boink makes a web, blitz and dvui app from urls.txt on a local
-#       server, and builds each). Then DVUI (dvui_check,
+#       server, and builds each). Then boink dev (tests/release/blitz_dev_url_test.sh: the
+#       release's boink runs `boink dev` on a new Blitz app headless). Then DVUI (dvui_check,
 #       scripts/release-dvui.sh: window and headless builds on the URL, run headless; the
 #       .boink app with the boink of `build`). Prints the sizes.
+#   scripts/release-platforms.sh blitz-dev RELEASE_DIR
+#       BD1: `boink dev` on a Blitz app with only roc and the release's boink. A copy of
+#       RELEASE_DIR (scripts/release.sh's: core, html) gets roc-boink-blitz (staged as above,
+#       the x64glibc host only) and the x86_64-linux boink archive; then
+#       tests/release/blitz_dev_url_test.sh on it (boink new, then boink dev headless: build 1,
+#       a markup swap with no build, a build that keeps the model). After the builds of
+#       scripts/package-blitz.sh (host, crt) and `scripts/release-tools.sh build-one x86_64-linux`.
 #   scripts/release-platforms.sh fetch RELEASE_DIR
 #       into the Roc cache of the caller's HOME (XDG_CACHE_HOME): every bundle of RELEASE_DIR,
 #       from a local server, by its kind. Then an app that names the release URLs builds with
@@ -497,6 +505,13 @@ check() { # [RELEASE_DIR]
 		echo "[release-platforms] FAIL: new: new_check"
 		fails=$((fails + 1))
 	fi
+	# boink dev (BD1): the release's boink runs dev mode on a new Blitz app from the URL bundle.
+	if BOINK= bash tests/release/blitz_dev_url_test.sh "$rel" "$w/blitz-dev"; then
+		echo "[release-platforms] blitz-dev: boink dev on a new Blitz app from the release (build, markup swap, build with the model kept)"
+	else
+		echo "[release-platforms] FAIL: blitz-dev: tests/release/blitz_dev_url_test.sh"
+		fails=$((fails + 1))
+	fi
 	# DVUI: its .boink app is built with the boink of `build` (unless BOINK names another).
 	BOINK=${BOINK:-$BLITZ_REL/boink/bin/boink} dvui_check "$rel" || fails=$((fails + 1))
 	[ $fails -eq 0 ] || die "$fails platform check(s) failed"
@@ -567,6 +582,48 @@ new_check() {
 	return $rc
 }
 
+# blitz_dev RELEASE_DIR: `boink dev` on a Blitz app from a release-shaped bundle (BD1). A copy
+# of RELEASE_DIR (a release of scripts/release.sh: core, html, manifest.json, urls.txt) gets
+# roc-boink-blitz staged as `VERSION` stages it, with the x64glibc host only (the host step of
+# scripts/package-blitz.sh), and boink-VERSION-x86_64-linux.tar.gz (tools_stage, tools_tar; the
+# binary of `scripts/release-tools.sh build-one x86_64-linux`). Then
+# tests/release/blitz_dev_url_test.sh on the copy: `boink new --platform=blitz`, then `boink dev`,
+# with no checkout reachable.
+blitz_dev() {
+	local src w rel version urls base core_url st file
+	src=$(cd "$1" && pwd)
+	w=$WORK/blitz-dev
+	rel=$w/rel
+	rm -rf "$w"
+	mkdir -p "$w"
+	cp -r "$src" "$rel"
+	version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$rel/manifest.json") || die "no version in $rel/manifest.json"
+	urls=$(manifest_urls "$rel" "$version") || exit 1
+	base=$(sed -n 1p <<< "$urls")
+	core_url=$(sed -n 2p <<< "$urls")
+	stage=$w/stage new=$rel home=$w/home
+	mkdir -p "$stage"
+	new_home "$home"
+	serve_pid=
+	trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2> /dev/null || true' EXIT
+	serve_dir "$rel" "$stage"
+	fetch "$home" "$stage" "${core_url##*/}" package || die "cannot fetch ${core_url##*/} from the local server"
+	kill "$serve_pid" 2> /dev/null || true
+	wait "$serve_pid" 2> /dev/null || true
+	serve_pid=
+	st=$stage/roc-boink-blitz
+	mkdir -p "$st"
+	BLITZ_TARGETS=x64glibc blitz_stage "$st" "$core_url"
+	one_core "$st" "$core_url" || die "the stage of blitz has a second core"
+	blitz_verify "$st" || die "the license files of the stage of blitz"
+	file=$(bundle roc-boink-blitz)
+	add_row "$rel" roc-boink-blitz "$file" "$base/$file" "$stage"
+	tools_stage x86_64-linux "$w/tools"
+	tools_tar "$w/tools" "$rel/boink-$version-x86_64-linux.tar.gz"
+	echo "[release-platforms] blitz-dev: $file ($(stat -c %s "$rel/$file") B, x64glibc only) and boink-$version-x86_64-linux.tar.gz in $rel" >&2
+	bash tests/release/blitz_dev_url_test.sh "$rel" "$w/test"
+}
+
 cmd=${1:-}
 case $cmd in
 steps)
@@ -584,6 +641,7 @@ build)
 	done < <(all_steps "$@")
 	;;
 check) shift; check "$@" ;;
+blitz-dev) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "blitz-dev RELEASE_DIR (a release of scripts/release.sh)"; blitz_dev "$2" ;;
 fetch)
 	[ $# -eq 2 ] && [ -f "$2/urls.txt" ] || die "fetch RELEASE_DIR (a directory with urls.txt)"
 	rel=$(cd "$2" && pwd)

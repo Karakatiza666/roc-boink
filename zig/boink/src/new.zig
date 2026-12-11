@@ -228,7 +228,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     for (template.files, out) |f, text| {
         try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ target, f.name }), .data = text });
     }
-    const next = if (std.mem.eql(u8, platform, "web")) "boink dev app.roc" else "boink build app.roc";
+    const next = if (std.mem.eql(u8, platform, "web") or std.mem.eql(u8, platform, "blitz")) "boink dev app.roc" else "boink build app.roc";
     var msg: std.ArrayList(u8) = .empty;
     try msg.print(a, "boink new: a {s} app in {s}. Next:\n  cd {s} && {s}\n", .{ platform, target, target, next });
     try Io.File.stdout().writeStreamingAll(io, msg.items);

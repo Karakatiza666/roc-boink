@@ -651,8 +651,10 @@ After the install, make an app:
 
 ```sh
 boink new my-app                     # a web app; then: cd my-app && boink dev app.roc
-boink new my-app --platform blitz    # then: cd my-app && boink build app.roc
+boink new my-app --platform blitz    # then: cd my-app && boink dev app.roc
 ```
+
+`boink dev` (build, watch, a markup change with no build, the model kept over a build) runs on the web and Blitz platforms, from the release bundles with only `roc` and `boink`. The DVUI and macOS platforms have no dev mode: build and run their apps with `boink build app.roc`; `boink dev` on such an app stops with a message that says so.
 
 | Flag | Meaning |
 |---|---|

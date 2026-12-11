@@ -108,6 +108,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const cwd = Io.Dir.cwd();
     const app_src = cwd.readFileAlloc(io, app_path, a, .limited(1 << 20)) catch "";
     const plat = flavor.appPlatform(app_src);
+    if (noDev(app_src)) |name| {
+        try say(io, "boink dev: the {s} platform has no dev mode (dev mode is on web and Blitz); build and run the app with `boink build {s}`\n", .{ name, app_path });
+        return 2;
+    }
     // The host: --host, else the platform line of the app (web when it names neither).
     const host: Host = o.host orelse if (plat != null and plat.?.platform == .blitz) .blitz else .web;
     if (host == .blitz and (plat == null or plat.?.platform != .blitz)) {
@@ -184,13 +188,17 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         try say(io, "boink dev: {s} (watching {s})\n", .{ url, app_dir });
         dev.server = &server;
     } else {
-        const dir = (try findPlatform(a, io, self, .blitz, "main.roc")) orelse {
-            try say(io, "boink dev: cannot find platforms/blitz/main.roc\n", .{});
+        // A URL platform (a release bundle) carries its built host, whose dev mode the dev
+        // build links; a path platform is a checkout's, whose host scripts/blitz.sh builds.
+        const url = if (stage.platformString(app_src)) |spec| stage.isUrl(spec) else false;
+        const dir: ?[]const u8 = if (url or o.no_host_build) null else try findPlatform(a, io, self, .blitz, "main.roc");
+        if (!url and !o.no_host_build and dir == null) {
+            try say(io, "boink dev: cannot find platforms/blitz/main.roc (the checkout whose host scripts/blitz.sh builds; give --no-host-build)\n", .{});
             return 2;
-        };
-        if (!o.no_host_build) {
+        }
+        if (dir) |pdir| {
             // The host library the build links (one host: its dev mode is linked by `dev`).
-            const script = try std.fs.path.resolveAlloc(a, &.{ dir, "..", "..", "scripts", "blitz.sh" });
+            const script = try std.fs.path.resolveAlloc(a, &.{ pdir, "..", "..", "scripts", "blitz.sh" });
             const what = "host";
             try say(io, "boink dev: scripts/blitz.sh {s}\n", .{what});
             var child = std.process.spawn(io, .{ .argv = &.{ script, what }, .stdout = .ignore }) catch |e| {
@@ -844,6 +852,33 @@ pub fn findPlatform(a: std.mem.Allocator, io: Io, self: []const u8, p: flavor.Pl
         if (Io.Dir.cwd().statFile(io, try std.fs.path.join(a, &.{ d, probe }), .{})) |_| return d else |_| {}
     }
     return null;
+}
+
+/// The platform of an app that has no dev mode (dvui, macOS), by its platform line.
+fn noDev(app_src: []const u8) ?[]const u8 {
+    const spec = stage.platformString(app_src) orelse return null;
+    if (stage.urlPlatform(spec)) |u| return switch (u) {
+        .dvui => "dvui",
+        .macos => "macos",
+        else => null,
+    };
+    if (stage.isUrl(spec)) return null;
+    const dir = std.fs.path.dirnamePosix(spec) orelse return null;
+    const top = std.fs.path.dirnamePosix(dir) orelse return null;
+    if (!std.mem.eql(u8, std.fs.path.basenamePosix(top), "platforms")) return null;
+    const name = std.fs.path.basenamePosix(dir);
+    if (std.mem.eql(u8, name, "dvui")) return "dvui";
+    if (std.mem.eql(u8, name, "macos")) return "macos";
+    return null;
+}
+
+test "noDev names the platforms without dev mode" {
+    try std.testing.expectEqualStrings("dvui", noDev("app [main] { pf: platform \"../../platforms/dvui/main.roc\" }").?);
+    try std.testing.expectEqualStrings("macos", noDev("app [main] { pf: platform \"../platforms/macos/main.roc\" }").?);
+    try std.testing.expectEqualStrings("dvui", noDev("app [main] { pf: platform \"https://x/roc-boink-dvui-platform-H.tar.zst\" }").?);
+    try std.testing.expectEqualStrings("macos", noDev("app [main] { pf: platform \"https://x/roc-boink-macos-H.tar.zst\" }").?);
+    try std.testing.expect(noDev("app [main] { pf: platform \"https://x/roc-boink-blitz-H.tar.zst\" }") == null);
+    try std.testing.expect(noDev("app [main] { pf: platform \"../../platforms/web/main.roc\" }") == null);
 }
 
 /// dev.mjs: in `dev/www/` of the app's URL platform bundle (roc's package cache, stage.zig),
