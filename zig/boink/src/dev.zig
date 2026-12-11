@@ -2,7 +2,7 @@
 //! (docs/TEMPLATES_DESIGN.md 12.1, D1 to D3; docs/DEV-MODEL-KEEP.md 7).
 //!
 //!   boink dev [--host=web|blitz|macos] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs]
-//!             [--no-host-build] [--link=SCRIPT] [boink build options] app.roc [-- app arguments]
+//!             [--no-host-build] [boink build options] app.roc [-- app arguments]
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
 //! of the app directory's files (not subdirectories, no inotify), and on a change build
@@ -42,8 +42,8 @@
 //! and restarts as Blitz (the engine adapter's `engine/dev.zig` reads them); the exe is
 //! `<app dir>/.boink/<app>/macos/<app>`, with no host build (the platform's `libhost.a` has
 //! dev mode, reached only through `roc_dev`). The dev build has level 2 (its `ops`).
-//! `--link=SCRIPT`: after each good build, `SCRIPT <output> <exe>` makes the program from the
-//! build's output (the macOS platform's Linux test host links the app's archive with it).
+//! `BOINK_DEV_LINK=SCRIPT` (tests only): after each good build, `SCRIPT <output> <exe>` makes the
+//! program from the build's output (the macOS platform's Linux test host links the app's archive with it).
 
 const std = @import("std");
 const Io = std.Io;
@@ -66,8 +66,6 @@ const Opts = struct {
     host: ?Host = null,
     /// Blitz: do not run `scripts/blitz.sh host` first.
     no_host_build: bool = false,
-    /// A desktop host: the script that makes the program from the build's output.
-    link: ?[]const u8 = null,
 };
 
 /// web: the page; blitz and macos: a desktop app that restarts (`Desk`).
@@ -105,8 +103,6 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             o.host = std.meta.stringToEnum(Host, x[7..]) orelse return usage(io);
         } else if (std.mem.eql(u8, x, "--no-host-build")) {
             o.no_host_build = true;
-        } else if (std.mem.startsWith(u8, x, "--link=")) {
-            o.link = x[7..];
         } else if (std.mem.eql(u8, x, "--")) {
             for (args[k + 1 ..]) |w| try app_args.append(a, w);
             break;
@@ -184,7 +180,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         }
     }
 
-    var dev: Dev = .{ .io = io, .host = host, .link = o.link, .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2 };
+    var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2 };
     var server: std.process.Child = undefined;
     if (host == .web) {
         const script = o.server orelse try findServer(a, io, env, self, app_src) orelse {
@@ -324,7 +320,7 @@ const Dev = struct {
     server: ?*std.process.Child = null,
     /// Blitz, macOS: the app and its files.
     desk: Desk = .{},
-    /// `--link=SCRIPT`: makes the program from the build's output.
+    /// `BOINK_DEV_LINK`: the script that makes the program from the build's output.
     link: ?[]const u8 = null,
     self: []const u8,
     pass: []const []const u8,
@@ -462,9 +458,9 @@ const Dev = struct {
         // roc exits 0 even when it reports errors, so its summary line decides (as in
         // scripts/roc-build-app.sh). A build with warnings only is good.
         if (made and errorsIn(report) == 0) {
-            // --link: the program from the build's output, in its place.
+            // BOINK_DEV_LINK: the program from the build's output, in its place.
             if (d.link) |script| if (!try d.linkOutput(a, script)) {
-                const text = "boink dev: the --link script failed";
+                const text = "boink dev: the BOINK_DEV_LINK script failed";
                 try say(io, "{s} (build {d})\n", .{ text, d.builds });
                 return d.post(.{ .fail = text });
             };
@@ -951,7 +947,7 @@ fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
 }
 
 fn usage(io: Io) !u8 {
-    try say(io, "usage: boink dev [--host=web|blitz|macos] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [--link=SCRIPT] [boink build options] app.roc [-- app arguments]\n", .{});
+    try say(io, "usage: boink dev [--host=web|blitz|macos] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
     return 2;
 }
 

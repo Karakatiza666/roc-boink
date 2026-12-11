@@ -52,7 +52,7 @@ const usage =
     \\       boink plugin pin [app.roc]
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
-    \\       boink dev [--host=web|blitz|macos] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [--link=SCRIPT] [build options] app.roc [-- app arguments]
+    \\       boink dev [--host=web|blitz|macos] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
     \\
     ;
 

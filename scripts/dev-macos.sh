@@ -5,7 +5,7 @@
 # `App.{ ... }`).
 #
 #   scripts/dev-macos.sh linux <roc> <libhost.a>   the Linux test host (zig build macos-linux):
-#                                                  boink dev --link= links the app's archive with
+#                                                  boink dev (BOINK_DEV_LINK) links the app's archive with
 #                                                  it; a step list clicks and runs `dev MS`
 #   scripts/dev-macos.sh mac <roc>                 the Mac: the real host (scripts/macos.sh host),
 #                                                  a window; no clicks, the log lines only
@@ -41,7 +41,6 @@ rm -rf "$w"
 mkdir -p "$w/app"
 cp examples/macos/counter_tpl/app.roc "$app"
 cp examples/macos/counter_tpl/Counter.boink "$tpl"
-link=()
 args=()
 if [ "$mode" = linux ]; then
 	host=${3:-}
@@ -51,7 +50,7 @@ if [ "$mode" = linux ]; then
 	# zig cc takes an archive by its extension: the build's output gets one.
 	printf '#!/bin/sh\ncp "$1" "$1.a" && "%s" cc -target x86_64-linux-gnu -o "$2" "%s" "$1.a"; c=$?; rm -f "$1.a"; exit $c\n' "$zig" "$host" >"$w/link.sh"
 	chmod +x "$w/link.sh"
-	link=(--link="$w/link.sh")
+	export BOINK_DEV_LINK=$w/link.sh
 	printf '%s\n' 'start' 'dump' 'click button "+"' 'click button "+"' 'click button "+"' 'dump' 'dev 400000' >"$steps"
 	args=(-- "$steps")
 fi
@@ -76,7 +75,7 @@ step() { # seconds regex message
 t0=$(date +%s)
 # boink's --max-seconds bounds the run; timeout (gtimeout on a Mac with coreutils) is a second bound.
 to=$(command -v timeout || command -v gtimeout || true)
-${to:+$to 500} "$boink" dev --roc="$roc" --max-builds=2 --max-seconds=400 ${link[@]+"${link[@]}"} "$app" ${args[@]+"${args[@]}"} >"$log" 2>&1 &
+${to:+$to 500} "$boink" dev --roc="$roc" --max-builds=2 --max-seconds=400 "$app" ${args[@]+"${args[@]}"} >"$log" 2>&1 &
 pid=$!
 step 300 'boink dev: started build 1' "1: build 1 starts"
 step 30 '\[host\] dev: on \(state .*, build 1\)' "1: the app is the dev build with BOINK_DEV_BUILD=1"
