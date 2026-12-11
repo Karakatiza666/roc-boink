@@ -1,9 +1,9 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
 # note: web/size settles.wasm (not a row here): its release wasm is +9 B over master since FL1 F4, accepted by the user 2026-12-10. The cause is the presence of the `Ok(ops)` arm of `match main.?ops` in view_for_host (codegen order in one function, same callees); the arm never runs for a plain app.
-# commit: 938d6757
-# date: 2026-12-10T06:42:45Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 3.66 4.02 2.50
+# commit: 4b861691
+# date: 2026-12-11T09:43:00Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 5.51 4.82 4.94
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
@@ -19,7 +19,7 @@ web/size/widgets.wasm	312027	332372
 web/size/jsbench_tpl.wasm	92927	93581
 web/size/todomvc_tpl.wasm	106556	111220
 web/speed/jsbench_tpl.wasm	115717	115891
-web/size/parts_tpl.wasm	117357	-
+web/size/parts_tpl.wasm	107446	-
 web/size/slots_nested_tpl.wasm	107910	-
 web/runtime.js.raw	77889	77926
 web/runtime.js.br	19803	19816
