@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { x : I64, last : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { x: 0, last: "" }
+</script>
+
+<main>
+	<boink:window event="keydown" on={|e| last = e} />
+	<p>Last key event: {last}</p>
+	<input placeholder="Type, press Enter" onkeydown={|e|
+		if e.key == "Enter" { x = x + 1 }
+	} />
+	<p>Enter pressed {x} times.</p>
+</main>

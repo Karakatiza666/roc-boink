@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { note : Str }
+
+restore : Try(Str, [Missing]) -> (Model -> Model)
+restore = |res| |m| { note: res ?? m.note }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, ctx| {
+	ctx.storage_get!("note", restore)
+	{ note: "" }
+}
+</script>
+
+<main>
+	<textarea bind:value={note}></textarea>
+	<button onclick={|_, ctx| ctx.storage_set!("note", note)}>Save</button>
+</main>

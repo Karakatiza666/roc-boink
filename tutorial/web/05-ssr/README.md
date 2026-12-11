@@ -1,0 +1,42 @@
+# 5. Server rendering
+
+So far the browser has made the whole page after it loaded the program. With **server rendering** the server sends the finished HTML for each request, so the text is there before any program runs. Then the browser starts your app and **hydrates** the page: it adopts the nodes that the server sent instead of making new ones, and your handlers start working.
+
+The page is the same Boink code in both places. It is a pure function of the model, so the server can run it too, and a server request gives the model: from the path, the query, or a database.
+
+This lesson is a tour of a bigger example, `examples/ssr`, because it needs three programs: the page, a browser client and a server.
+
+```
+examples/ssr/
+  lib/Page.boink     the model, the view, the handlers (shared)
+  client/app.roc     the browser app, which hydrates
+  server/main.roc    answers each request with the rendered page
+```
+
+Build it and run it:
+
+```sh
+scripts/ssr.sh build release
+scripts/ssr.sh serve release 8080
+curl -s 'http://127.0.0.1:8080/items/3?name=Ada'
+```
+
+The `curl` shows the server's HTML, with "Hello, Ada!" already in it. Open the same address in a browser and click the buttons: the page is alive.
+
+The server builds the model like this:
+
+```roc
+model = Page.init(Flags.decode(flags))
+Html.render(Page.view, model)
+```
+
+`init` is a plain function here, with no context, so it runs on the server. The browser gets the same flags and ends with the same model.
+
+## Try it
+
+- Open `/items/5?name=Grace` and view the page source.
+- Read `examples/ssr/lib/Page.boink`. It looks like any lesson in this tutorial.
+
+The full recipe, with the rules for hydration and the security headers, is [recipe 3 in docs/RECIPES.md](../../../docs/RECIPES.md#3-ssr-with-hydration).
+
+Next: [6. Deploy](../06-deploy)

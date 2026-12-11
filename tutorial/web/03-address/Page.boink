@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { url : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, ctx| {
+	ctx.current_url!(|u| |_| { url: u })
+	{ url: "" }
+}
+</script>
+
+<main>
+	<boink:url on={|e| url = e} />
+	<p>You are at {url}</p>
+	<button onclick={|_, ctx| ctx.push_url!("/cats?sort=age")}>Cats</button>
+	<button onclick={|_, ctx| ctx.push_url!("/dogs")}>Dogs</button>
+</main>
