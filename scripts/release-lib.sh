@@ -241,10 +241,11 @@ bundle() {
 # templates/new/PLATFORM/, into DIR/template/ (docs/RELEASING.md "template/ in a platform
 # bundle"). Its app.roc names each package by `{{<bundle name>}}`, not by a URL: no hash cycle.
 stage_template() {
+  # `/.`: every file, the template's .gitignore (`.boink/`) too.
   [ -d "templates/new/$1" ] || die "no templates/new/$1"
   rm -rf "$2/template"
   mkdir -p "$2/template"
-  cp "templates/new/$1"/* "$2/template/"
+  cp -r "templates/new/$1"/. "$2/template/"
 }
 
 # replace FILE OLD NEW: replace the text; fail when it is not there.
