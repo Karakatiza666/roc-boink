@@ -65,7 +65,7 @@ In a handler with a `Ctx`, a start mode says what happens when a task already ru
 | `ctx.first!(key, task!)` | Nothing starts: the running one wins | A double submit, a second click on a button whose request is still out |
 | `ctx.cancel!(key)` | It is canceled | A cancel button |
 
-`ctx.root()` is the same `Ctx` with the app's root block as the owner of the tasks it starts and the root's key table for its keys: `ctx.root().run!(save!)`, `ctx.root().first!("logout", logout!)`, `ctx.root().cancel!("logout")`. Such a task is not canceled when its page, `{#if}` branch or item goes (save on leave, log out, analytics); it ends with the app. It still writes the part of its handler while that part is there; a write after the part went is dropped (on the web the task also ends at that write; the desktop hosts run it on). The task's HTTP and other host calls do not depend on the part, so a save started this way finishes.
+`ctx.root()` is the same `Ctx` with the app's root block as the owner of the tasks it starts and the root's key table for its keys: `ctx.root().run!(save!)`, `ctx.root().first!("logout", logout!)`, `ctx.root().cancel!("logout")`. Such a task is not canceled when its page, `{#if}` branch or item goes (save on leave, log out, analytics); it ends with the app. It still writes the part of its handler while that part is there; its first read or write of the part after the part went cancels it there, and that write is dropped (on every platform). The task's HTTP and other host calls do not depend on the part, so a save started this way finishes.
 
 `pf.Task` (structured concurrency) and `pf.WebSocket` have the same API on the web, Blitz and DVUI platforms, so task code that uses them compiles for each:
 

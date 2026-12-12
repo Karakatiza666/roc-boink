@@ -102,14 +102,26 @@
     (click (css "#futs"))
     (advance 100)
     (expect-text (css "#futs-out") "a canceled, b")
-    ; ctx.root(): the row's root task writes its row, then outlives the row's removal; its
-    ; write after it is dropped, with no task error.
+    ; ctx.root().first!("save"): the row's root task writes its row and holds "save" in the
+    ; root's key table, so the top's root-first starts nothing.
     (click (css "#rows .save" :nth 0))
     (expect-text (css "#rows li") "r1:savingwatchremovesave")
+    (click (css "#root-first"))
+    (expect-text (css "#firsts") "2")
+    (advance 300)
+    (expect-text (css "#rows li") "r1:savedwatchremovesave")
+    ; Its end freed the key: the next save starts.
+    (click (css "#rows .save" :nth 0))
+    (expect-text (css "#rows li") "r1:savingwatchremovesave")
+    ; It outlives the row's removal; its write after it is dropped (the task ends there,
+    ; with no task error).
     (click (css "#rows .remove" :nth 0))
     (expect-count (css "#rows li") 0)
     (only web (host expect running 1))
     (advance 300)
     (only web (host expect running 0))
     (expect-no-task-errors)
+    ; That end freed the key too.
+    (click (css "#root-first"))
+    (expect-text (css "#firsts") "12")
     (expect-law)))

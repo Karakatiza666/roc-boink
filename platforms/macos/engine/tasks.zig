@@ -316,7 +316,12 @@ fn onEnd(t: *S.Task) void {
     const i = infoOf(t);
     t.info = null;
     workers.askerGone(t.id);
-    if (t.state == .crashed) {
+    if (t.state == .crashed and i.canceled and (t.why orelse .crash) == .crash) {
+        // R9 as on the web (this host keeps no snapshot of a freed block): a canceled task
+        // that reads through an `each` item that went traps there ("stale each index"); it
+        // was canceled, so it ends quietly, as if its read had been its last wait.
+        note("t{d} end (canceled) at: {s}", .{ i.serial, engine.crash_msg[0..engine.crash_len] });
+    } else if (t.state == .crashed) {
         const msg: []const u8 = switch (t.why orelse .crash) {
             .crash => engine.crash_msg[0..engine.crash_len],
             .guard_hit => "stack overflow (the stack guard)",
@@ -420,6 +425,7 @@ fn afterWrite() void {
 
 /// `Host.write!`. Takes the box.
 pub fn write(block: u32, tagged: u32, box: Callable) void {
+    partGone(block);
     const cur = current();
     const wmode = tagged & 0xff;
     const writes = A.writerSet(if (cur) |i| i.writes else A.actWrites(), tagged >> 8);
@@ -474,13 +480,23 @@ fn doSettle(ctx: *anyopaque) void {
     } else note("t{d} settle dropped (not a pending block)", .{who});
 }
 
+/// F4: a task of `Ctx.root` (owned by the root block) that reads or writes its part after
+/// the part went is canceled at that touch: the write is dropped, its next wait gives
+/// `Canceled` (as on the web and the other desktop hosts).
+fn partGone(block: u32) void {
+    const i = current() orelse return;
+    if (!i.canceled and i.owner == 0 and !A.live(block)) cancelTask(i, "part gone");
+}
+
 /// `Host.model!`: the model now, one reference for Roc.
-pub fn model(_: u32) abi.RocBox {
+pub fn model(block: u32) abi.RocBox {
+    partGone(block);
     return A.modelRef();
 }
 
 /// `Host.env!`: the block's env now (empty when it went).
 pub fn env(block: u32) EnvList {
+    partGone(block);
     var e: std.ArrayList(u64) = .empty;
     defer e.deinit(gpa);
     _ = A.envOf(block, &e);

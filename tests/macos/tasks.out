@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 3 PROTO 20 ATTRDEF 3 HANDLER 6 SLOT 2 CLONE 3 TEXT 2 ATTR 3 | views 10 calls 7 blocks 3
+= TEMPLATE 4 PROTO 26 ATTRDEF 4 HANDLER 8 SLOT 3 CLONE 4 TEXT 2 ATTR 4 | views 13 calls 9 blocks 4
 > dump
 (window
   (vstack :spacing "12" :padding "20 20 20 20"
@@ -11,15 +11,18 @@
       (button "Deep")
       (button "First"))
     (button "Slow")
-    (button "Keep")))
+    (button "Keep")
+    (hstack :spacing "8"
+      (button "Row keep")
+      (button "Drop"))))
 > click button "Load"
-= TEXT 2 TIMER 1 | views 0 calls 2 blocks 3 tasks 1
+= TEXT 2 TIMER 1 | views 0 calls 2 blocks 4 tasks 1
   @0 t1 start
   @0 t1 sleep 100
 > advance 50
-= | views 0 calls 0 blocks 3 tasks 1
+= | views 0 calls 0 blocks 4 tasks 1
 > click button "Load"
-= TEXT 1 TIMER 1 TIMER_CANCEL 1 | views 0 calls 2 blocks 3 tasks 1
+= TEXT 1 TIMER 1 TIMER_CANCEL 1 | views 0 calls 2 blocks 4 tasks 1
   @50 t1 cancel (key)
   @50 t2 start
   @50 t1 sleep: canceled
@@ -27,9 +30,9 @@
   @50 t1 end (canceled)
   @50 t2 sleep 100
 > advance 50
-= | views 0 calls 0 blocks 3 tasks 1
+= | views 0 calls 0 blocks 4 tasks 1
 > advance 50
-= TEXT 1 | views 0 calls 1 blocks 3
+= TEXT 1 | views 0 calls 1 blocks 4
   @150 t2 write (calls 1)
   @150 t2 write (calls 0)
   @150 t2 end
@@ -44,25 +47,28 @@
       (button "Deep")
       (button "First"))
     (button "Slow")
-    (button "Keep")))
+    (button "Keep")
+    (hstack :spacing "8"
+      (button "Row keep")
+      (button "Drop"))))
 > click button "Slow"
-= TIMER 1 | views 0 calls 0 blocks 3 tasks 1
+= TIMER 1 | views 0 calls 0 blocks 4 tasks 1
   @150 t3 start
   @150 t3 sleep 200
 > click button "Keep"
-= | views 0 calls 0 blocks 3 tasks 2
+= | views 0 calls 0 blocks 4 tasks 2
   @150 t4 start root
   @150 t4 sleep 200
 > click button "Hide"
-= REMOVE 2 | views 0 calls 2 blocks 1 tasks 1
+= REMOVE 2 | views 0 calls 2 blocks 2 tasks 1
   @150 t3 cancel (block gone)
   @150 t3 sleep: canceled
   @150 t3 write dropped (canceled)
   @150 t3 end (canceled)
 > advance 300
-= TEXT 1 | views 0 calls 8 blocks 1
-  @350 t4 write (calls 4)
-  @350 t4 write (calls 4)
+= TEXT 1 | views 0 calls 10 blocks 2
+  @350 t4 write (calls 5)
+  @350 t4 write (calls 5)
   @350 t4 end
 > dump
 (window
@@ -73,18 +79,21 @@
       (button "Load")
       (button "Hide")
       (button "Deep")
-      (button "First"))))
+      (button "First"))
+    (hstack :spacing "8"
+      (button "Row keep")
+      (button "Drop"))))
 > click button "Deep"
 log: task t5 crashed: stack overflow (the stack guard)
-= | views 0 calls 0 blocks 1
+= | views 0 calls 0 blocks 2
   @450 t5 start
   @450 t5 crashed: stack overflow (the stack guard)
 > click button "Load"
-= TEXT 2 TIMER 1 | views 0 calls 2 blocks 1 tasks 1
+= TEXT 2 TIMER 1 | views 0 calls 2 blocks 2 tasks 1
   @450 t6 start
   @450 t6 sleep 100
 > advance 100
-= TEXT 1 | views 0 calls 1 blocks 1
+= TEXT 1 | views 0 calls 1 blocks 2
   @550 t6 write (calls 1)
   @550 t6 write (calls 0)
   @550 t6 end
@@ -97,26 +106,40 @@ log: task t5 crashed: stack overflow (the stack guard)
       (button "Load")
       (button "Hide")
       (button "Deep")
-      (button "First"))))
+      (button "First"))
+    (hstack :spacing "8"
+      (button "Row keep")
+      (button "Drop"))))
 > click button "First"
-= TIMER 1 | views 0 calls 0 blocks 1 tasks 1
+= TIMER 1 | views 0 calls 0 blocks 2 tasks 1
   @550 t7 start
   @550 t7 sleep 100
 > advance 50
-= | views 0 calls 0 blocks 1 tasks 1
+= | views 0 calls 0 blocks 2 tasks 1
 > click button "First"
-= | views 0 calls 4 blocks 1 tasks 1
+= | views 0 calls 5 blocks 2 tasks 1
   @600 t8 start
   @600 t8 key first held
-  @600 t8 write (calls 4)
+  @600 t8 write (calls 5)
   @600 t8 end
 > advance 50
-= TEXT 1 | views 0 calls 8 blocks 1
-  @650 t7 write (calls 4)
-  @650 t7 write (calls 4)
+= TEXT 1 | views 0 calls 10 blocks 2
+  @650 t7 write (calls 5)
+  @650 t7 write (calls 5)
   @650 t7 end
 > advance 100
+= | views 0 calls 0 blocks 2
+> click button "Row keep"
+= TIMER 1 | views 0 calls 0 blocks 2 tasks 1
+  @750 t9 start root
+  @750 t9 sleep 200
+> click button "Drop"
+= REMOVE 1 | views 0 calls 1 blocks 1 tasks 1
+> advance 300
 = | views 0 calls 0 blocks 1
+  @950 t9 cancel (part gone)
+  @950 t9 write dropped (canceled)
+  @950 t9 end (canceled) at: boink: stale each index (Tasks.boink:90:2)
 > dump
 (window
   (vstack :spacing "12" :padding "20 20 20 20"

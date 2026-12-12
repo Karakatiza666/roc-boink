@@ -95,4 +95,14 @@ ok 93 click css "div.item button.remove" @0
 ok 94 host "expect" "running" "1"
 ok 95 advance 200
 ok 96 host "expect" "running" "0"
-passed 96 of 96
+ok 97 click css "#add"
+ok 98 expect-count css "div.item label.note" 1
+ok 99 click css "div.item button.save" @0
+ok 100 expect-text css "div.item label.note" @0 "saving"
+ok 101 advance 200
+ok 102 expect-text css "div.item label.note" @0 "saved"
+ok 103 click css "div.item button.save" @0
+ok 104 expect-text css "div.item label.note" @0 "saving"
+ok 105 advance 200
+ok 106 expect-text css "div.item label.note" @0 "saved"
+passed 106 of 106

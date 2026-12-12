@@ -13,7 +13,9 @@ import core.Writer
 # "first" with `first!` (F4): a second click while it runs starts nothing. `Keep` is inside
 # `{#if shown}` too, but `ctx.root()` makes its task the root block's: `Hide` does not cancel
 # it, and its write lands (`value` is a field of the model, which outlives the branch).
-Model : { value : Str, loads : U64, shown : Bool }
+# `Row keep` starts a root task in a row of `rows`; `Drop` removes the row and does not cancel
+# it; its write after the row went cancels it there, and the write is dropped.
+Model : { value : Str, loads : U64, shown : Bool, rows : List(U64) }
 
 load! : Io({}), Writer(Str) => Try({}, [Canceled])
 load! = |io, w| {
@@ -49,6 +51,14 @@ keep! = |io| {
 	Ok({})
 }
 
+# The root task of a row (a part of `rows`): its write after the row went is dropped.
+bump! : Io(U64) => Try({}, [Canceled])
+bump! = |io| {
+	io.sleep!(200)?
+	io.write!(|n| n + 100)
+	Ok({})
+}
+
 slow! : Io({}), Writer(Str) => Try({}, [Canceled])
 slow! = |io, w| {
 	io.sleep!(200)?
@@ -59,7 +69,7 @@ slow! = |io, w| {
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { value: "none", loads: 0, shown: Bool.True }
+init! = |_args, _ctx| { value: "none", loads: 0, shown: Bool.True, rows: [1] }
 </script>
 
 <vstack spacing={12} padding={All(20)}>
@@ -79,4 +89,10 @@ init! = |_args, _ctx| { value: "none", loads: 0, shown: Bool.True }
 		<button onclick={|_, ctx| ctx.at(value).run!(slow!)}>Slow</button>
 		<button onclick={|_, ctx| ctx.root().run!(keep!)}>Keep</button>
 	{/if}
+	{#each rows as row (row)}
+		<hstack spacing={8}>
+			<button onclick={|_, ctx| ctx.root().run!(bump!)}>Row keep</button>
+			<button onclick={|_| rows = rows.drop_if(|r| r == row)}>Drop</button>
+		</hstack>
+	{/each}
 </vstack>

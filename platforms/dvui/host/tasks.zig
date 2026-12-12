@@ -1567,6 +1567,7 @@ fn afterWrite() void {
 /// set (`E.writerSet`, X2b).
 pub fn write(block: u32, tagged: u32, box: Callable) void {
     if (mode == .record) guard.fatal("Host.write! with no scheduler running (a script needs `sim`)");
+    partGone(block);
     const cur = currentInfo();
     const wmode = tagged & 0xff;
     // The running task's set; else a handler's (its label scope) while its acts run; else all.
@@ -1631,9 +1632,18 @@ fn doSettle(ctx: *anyopaque) void {
     }
 }
 
+/// F4: a task of `Ctx.root` (owned by the root block) that reads or writes its part after
+/// the part went is canceled at that touch: the write is dropped, its next wait gives
+/// `Canceled` (as on the web, which has no snapshot for the read).
+fn partGone(block: u32) void {
+    const i = currentInfo() orelse return;
+    if (!i.canceled and i.owner.block == 0 and E.liveBlock(block) == null) cancelTask(i, "part gone");
+}
+
 /// `Host.model!`: the model now, or the snapshot of a freed block (R9).
 pub fn model(block: u32) abi.RocBox {
     if (mode == .record) guard.fatal("Host.model! with no scheduler running");
+    partGone(block);
     if (E.liveBlock(block) == null) if (snapOf(block)) |sn| {
         abi.increfBox(sn.model, 1);
         return sn.model;
@@ -1644,6 +1654,7 @@ pub fn model(block: u32) abi.RocBox {
 /// `Host.env!`: the block's env now, or the snapshot's (R9).
 pub fn env(block: u32) EnvList {
     if (mode == .record) guard.fatal("Host.env! with no scheduler running");
+    partGone(block);
     var e: std.ArrayList(u64) = .empty;
     defer e.deinit(gpa);
     if (!E.envOf(block, &e)) if (snapOf(block)) |sn| e.appendSlice(gpa, sn.env) catch oom();

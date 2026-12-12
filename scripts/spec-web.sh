@@ -814,6 +814,7 @@ EOF
 	# task that its row's removal cancels (the root owner of kind 65 ignored).
 	served_mutant 'first! cancels the running task' examples/structured/specs/structured.scm expect-text platforms/web/www/runtime.js 'if (first) return 7; else cancelTask(old);' 'cancelTask(old);'
 	served_mutant 'Fut.cancel! cancels all' examples/structured/specs/structured.scm expect-text platforms/web/host/host.zig '_ = task_ctl(@truncate(num), 1);' '_ = task_ctl(CUR_TASK, 1);'
+	served_mutant 'an ended task keeps its key' examples/structured/specs/structured.scm expect-text platforms/web/www/runtime.js '    if (t.key !== null && taskKeys.get(t.key) === t.id) taskKeys.delete(t.key);' ''
 	served_mutant 'a root task goes with its row' examples/structured/specs/structured.scm host platforms/web/host/host.zig '        if (kind == 165) ROOT_NEXT = true;' ''
 	clock=platforms/web/www/test-clock.js
 	served_mutant 'the test clock without its seek' tests/parity/specs/anim_clock.scm expect-css $clock 'else a.currentTime = t;' ';'

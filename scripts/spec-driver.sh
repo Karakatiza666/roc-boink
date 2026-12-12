@@ -229,10 +229,10 @@ SEEDS=20
 # error) at most these (the old SCHED_CALLS of scripts/blitz.sh): `SPEC MAX`. The ticker's
 # rows are in `Html.scope("@local", ...)` under a pair scope (W6, docs/gpu/blitz-design.md 12,
 # "Q12"): 233 is the W6 gate; rules: 139 calls with the DVUI app's labels (C4h), 902 without,
-# 160 the gate; F4's task-mode steps (first!, Fut.cancel!, ctx.root(), 21 steps, most of them
-# writes of a row under the `rows` scope) made it 183, so 210 is the gate.
+# 160 the gate; F4's task-mode steps (first!, Fut.cancel!, ctx.root(), 31 steps, most of them
+# writes of a row under the `rows` scope, and an added row) made it 237, so 270 is the gate.
 CALLS='tests/dvui/sched/ticker.scm 233
-tests/dvui/sched/rules.scm 210'
+tests/dvui/sched/rules.scm 270'
 
 # trace_lines ERR: the task trace of a run's standard error.
 trace_lines() { grep '^  @' "$1"; }

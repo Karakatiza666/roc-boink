@@ -176,7 +176,6 @@
   @3820 t22 write
   @3820 t22 write
   @3820 t22 end
-  @3820 cancel key save
   @3820 t25 start [on click] root
   @3820 t25 take key save
   @3820 t25 write
@@ -186,12 +185,26 @@
   @3820 t25 sleep: canceled
   @3820 t25 write dropped (canceled)
   @3820 t25 end (canceled)
-  @4020 cancel key save
   @4020 t26 start [on click] root
   @4020 t26 take key save
   @4020 t26 write
   @4020 t26 sleep 200
-  @4220 t26 write dropped (block gone)
-  @4220 t26 write dropped (block gone)
-  @4220 t26 end
-  @4220 exit: 26 task(s) started, 0 left, 0 fiber stack(s) in use
+  @4220 t26 cancel (part gone)
+  @4220 t26 write dropped (canceled)
+  @4220 t26 write dropped (canceled)
+  @4220 t26 end (canceled)
+  @4220 t27 start [on click] root
+  @4220 t27 take key save
+  @4220 t27 write
+  @4220 t27 sleep 200
+  @4420 t27 write
+  @4420 t27 write
+  @4420 t27 end
+  @4420 t28 start [on click] root
+  @4420 t28 take key save
+  @4420 t28 write
+  @4420 t28 sleep 200
+  @4620 t28 write
+  @4620 t28 write
+  @4620 t28 end
+  @4620 exit: 28 task(s) started, 0 left, 0 fiber stack(s) in use

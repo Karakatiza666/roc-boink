@@ -1633,6 +1633,7 @@ pub fn write(block: u32, tagged: u32, f: RocErasedCallable) {
     if mode() == Mode::Record {
         guard::fatal("Host.write! with no scheduler running (a script needs `sim`)");
     }
+    part_gone(block);
     let cur = current_info();
     let wmode = tagged & 0xff;
     // The running task's set; else a handler's (its label scope) while its acts run; else all.
@@ -1721,11 +1722,23 @@ pub fn settle_await(block: u32, table: *mut Template) {
     sched::call_on_main(&mut on_main);
 }
 
+/// F4: a task of `Ctx.root` (owned by the root block) that reads or writes its part after
+/// the part went is canceled at that touch: the write is dropped, its next wait gives
+/// `Canceled` (as on the web, which has no snapshot for the read).
+fn part_gone(block: u32) {
+    if let Some(i) = current_info() {
+        if !inf(i).canceled && inf(i).owner.block == 0 && !engine::live(block) {
+            cancel_task(i, "part gone");
+        }
+    }
+}
+
 /// `Host.model!`: the model now, or the snapshot of a freed block (R9).
 pub fn model(block: u32) -> RocBox {
     if mode() == Mode::Record {
         guard::fatal("Host.model! with no scheduler running");
     }
+    part_gone(block);
     if !engine::live(block) {
         if let Some(n) = snap_of(block) {
             let m = ts().snaps[n].model;
@@ -1741,6 +1754,7 @@ pub fn env(block: u32) -> RocListWith<u64, false> {
     if mode() == Mode::Record {
         guard::fatal("Host.env! with no scheduler running");
     }
+    part_gone(block);
     let e: Vec<u64> = if engine::live(block) {
         engine::env_vec(block)
     } else if let Some(n) = snap_of(block) {

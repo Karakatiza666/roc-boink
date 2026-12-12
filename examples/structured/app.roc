@@ -348,6 +348,13 @@ first_job! = |io| {
 	Ok({})
 }
 
+# A root task under "save" at the top: it starts only when no row's `save` holds the key.
+root_save! : Io(Model) => Try({}, [Canceled])
+root_save! = |io| {
+	io.write!(|m| { ..m, firsts: m.firsts + 10 })
+	Ok({})
+}
+
 # `Fut.cancel!`: of two children, the canceled one gives `Canceled`, its sibling its result.
 futs! : Io(Model) => Try({}, [Canceled])
 futs! = |io| {
@@ -373,8 +380,9 @@ futs! = |io| {
 }
 
 # `ctx.root()`: a row's task owned by the app's root block, so removing the row does not
-# cancel it. It writes the row while the row is there; on the web its first write after the
-# removal is dropped and ends it (a desktop host drops the write and runs on).
+# cancel it. It writes the row while the row is there; its first touch of the row after the
+# removal cancels it there, and that write is dropped. `first!` under "save" in the root's
+# key table: one save at a time across the rows and the top's `root-first`.
 save! : Io(Row) => Try({}, [Canceled])
 save! = |io| {
 	io.write!(|r| { ..r, seen: "saving" })
@@ -445,7 +453,7 @@ view =
 										class("save"),
 										on_click_with(
 											|r, ctx| {
-												ctx.root().run!(save!)
+												ctx.root().first!("save", save!)
 												r
 											},
 										),
@@ -468,6 +476,17 @@ view =
 				),
 			),
 			out("firsts", |m| m.firsts.to_str()),
+			# Under the key "save" of the root's key table, as a row's `save`.
+			button(
+				"root-first",
+				"Root first",
+				on_click_with(
+					|m, ctx| {
+						ctx.root().first!("save", root_save!)
+						m
+					},
+				),
+			),
 			button("futs", "Futs", on_click_run(|m| m, futs!)),
 			out("futs-out", |m| m.futs),
 		],

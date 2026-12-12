@@ -118,9 +118,22 @@
     (click (css "div.item button.unsave" :nth 0))
     (advance 200)
     (expect-text (css "div.item label.note" :nth 0) "saving")
-    ; A row's root task outlives its row; its write after the removal is dropped.
+    ; A row's root task outlives its row: the removal does not cancel it; its next touch of
+    ; the row does (its write is dropped). `save` is `first!`: this start after the cancel
+    ; by key shows that the cancel freed the key.
     (click (css "div.item button.save" :nth 0))
     (click (css "div.item button.remove" :nth 0))
     (only blitz dvui (host expect running 1))
     (advance 200)
-    (only blitz dvui (host expect running 0))))
+    (only blitz dvui (host expect running 0))
+    ; The key is free after the end by the part going, and after an end of its own.
+    (click (css "#add"))
+    (expect-count (css "div.item label.note") 1)
+    (click (css "div.item button.save" :nth 0))
+    (expect-text (css "div.item label.note" :nth 0) "saving")
+    (advance 200)
+    (expect-text (css "div.item label.note" :nth 0) "saved")
+    (click (css "div.item button.save" :nth 0))
+    (expect-text (css "div.item label.note" :nth 0) "saving")
+    (advance 200)
+    (expect-text (css "div.item label.note" :nth 0) "saved")))

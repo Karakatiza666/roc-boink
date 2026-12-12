@@ -398,7 +398,8 @@ row =
 			),
 			el("button", [class("go"), Html.on_click(|r| { ..r, status: "run" })], [text("Go")]),
 			el("button", [class("remove"), Html.on_click_remove({})], [text("x")]),
-			# Owned by the root block (F4): removing the row does not cancel it. Under the key
+			# Owned by the root block (F4): removing the row does not cancel it (its next touch of
+			# the row does). `first!` under the key
 			# "save" of the root's key table, so `unsave` (a row's handler) reaches it.
 			el(
 				"button",
@@ -406,7 +407,7 @@ row =
 					class("save"),
 					Html.on_click_with(
 						|r, ctx| {
-							ctx.root().latest!("save", save!)
+							ctx.root().first!("save", save!)
 							r
 						},
 					),

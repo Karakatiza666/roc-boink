@@ -10,6 +10,10 @@
 # it still runs. F4: `Keep` (`ctx.root()`, "start root") is not canceled by `Hide`: it runs
 # to its end and writes `value` ("kept"), a field of the model. `First` (`first!`): the click
 # at 50 ms starts nothing ("key first held"), so `loads` grows by one at 100 ms.
+# `Row keep` starts `keep!` with `ctx.root()` in a row; `Drop` removes the row, which does not
+# cancel it; its write after its sleep touches the gone row: it is canceled there ("cancel
+# (part gone)") and the write is dropped; the read of the gone row after it ends the canceled
+# task quietly (R9: this host keeps no snapshot of a freed block, as the web).
 start
 dump
 click button "Load"
@@ -32,5 +36,8 @@ advance 50
 click button "First"
 advance 50
 advance 100
+click button "Row keep"
+click button "Drop"
+advance 300
 dump
 render

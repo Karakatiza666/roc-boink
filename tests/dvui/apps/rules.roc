@@ -384,14 +384,15 @@ row =
 			),
 			Dvui.button([Dvui.class("go"), Dvui.on_click(|r| { ..r, status: "run" })], [Dvui.text("Go")]),
 			Dvui.button([Dvui.class("remove"), Dvui.on_click_remove({})], [Dvui.text("x")]),
-			# Owned by the root block (F4): removing the row does not cancel it. Under the key
+			# Owned by the root block (F4): removing the row does not cancel it (its next touch of
+			# the row does). `first!` under the key
 			# "save" of the root's key table, so `unsave` (a row's handler) reaches it.
 			Dvui.button(
 				[
 					Dvui.class("save"),
 					Dvui.on_click_with(
 						|r, ctx| {
-							ctx.root().latest!("save", save!)
+							ctx.root().first!("save", save!)
 							r
 						},
 					),

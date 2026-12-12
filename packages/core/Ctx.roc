@@ -167,8 +167,9 @@ Ctx(s) := {
 	## `ctx.root().run!(t)`, `.latest!(key, t)`, `.first!(key, t)`, `.cancel!(key)`.
 	## A navigation, or the unmount of this handler's block, does not cancel such
 	## a task (work that must outlive its page: save on leave, log out, analytics);
-	## it ends with the app. Its writes still go to this part: a write after the
-	## part went is dropped, as any write to a gone part.
+	## it ends with the app. Its writes still go to this part: its first read or
+	## write of the part after the part went cancels it there (its next wait gives
+	## `Canceled`), and that write is dropped, as any write to a gone part.
 	root : Ctx(s) -> Ctx(s)
 	root = |ctx| {
 		send!: |q| {
