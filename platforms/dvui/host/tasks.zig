@@ -82,6 +82,7 @@
 //!     expect now MS                      the virtual clock
 //!     max_tasks N                        lower the live-task limit (R15)
 //!     expect abandoned N                 tasks abandoned so far (crash, overflow, watchdog)
+//!     expect call KIND STATUS            the answer's status to kind KIND asked off a task (99 unknown: 3)
 //!     real                               start the real host (wall clock, HTTP, stdio)
 //!     wait MS                            (real) run the loop for MS ms of wall time
 //!
@@ -381,6 +382,18 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         max_tasks = std.fmt.parseInt(usize, w[1], 10) catch return badUsage("max_tasks N");
         return true;
     }
+    if (eq(u8, cmd, "expect") and w.len == 4 and eq(u8, w[1], "call")) {
+        // The host's answer to kind KIND asked off any task (the script runs outside one).
+        const k = std.fmt.parseInt(u32, w[2], 10) catch return badUsage("expect call KIND STATUS");
+        const want = std.fmt.parseInt(u16, w[3], 10) catch return badUsage("expect call KIND STATUS");
+        if (!needSim()) return true;
+        var args = Args{ .text_ = RocStr.empty(), .body_ = Bytes.empty() };
+        var r = call(k, 0, &args);
+        r.text.decref(&roc.host);
+        r.body.decref(&roc.host);
+        if (r.status != want) fail("call {d} off a task: expected status {d}, got {d}", .{ k, want, r.status });
+        return true;
+    }
     if (eq(u8, cmd, "expect") and w.len == 3 and eq(u8, w[1], "abandoned")) {
         const n = std.fmt.parseInt(usize, w[2], 10) catch return badUsage("expect abandoned N");
         const got = if (mode != .record) sched.stats.abandoned else 0;
@@ -478,7 +491,7 @@ var real: Real = .{};
 
 /// A task waiting for an IO completion (at most one wait per task).
 const Pending = struct {
-    kind: enum { http, stdin, ws_connect, ws_receive, job, watch, proc_read, proc_wait, chooser },
+    kind: enum { http, stdin, ws_connect, ws_receive, job, watch, proc_read, proc_wait, chooser, store },
     /// The HTTP op (`Http.submit`), to cancel it; the connection of a WebSocket wait.
     op: u64 = 0,
     /// The wait token (`sched.beginWait`).
@@ -1662,6 +1675,15 @@ pub fn call(kind: u32, num: u64, a: *Args) Answer {
     return callInner(kind, num, a);
 }
 
+/// The kinds `callInner` handles in a task only (the others off a task: print, storage,
+/// assets and the clocks, answered before).
+fn taskKind(kind: u32) bool {
+    return switch (kind) {
+        1, 2, 3, 10, 12, 13, 14, 15, 17, 30...41, 45, 46, 50...56 => true,
+        else => false,
+    };
+}
+
 fn waitingKind(kind: u32) bool {
     return switch (kind) {
         1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55 => true,
@@ -1683,8 +1705,8 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
     if (kind == 18) return answer(200, if (mode == .real) roc.sched.now() / ms else vnow / ms, "", "");
     if (kind == 19) return answer(200, 0, "", "");
     if (kind == 47) return if (envValue(a.text())) |v| answer(200, 0, v, "") else answer(7, 0, "", "");
-    // Storage and picked files (kinds 70 to 73, 80 to 84; core `Ctx.load!`, `Ctx.read_file!`).
-    if ((kind >= 70 and kind <= 73) or (kind >= 80 and kind <= 84)) return storeCall(kind, num, a);
+    // Storage and picked files (kinds 70 to 77, 80 to 84; core `Ctx.load!`, `Ctx.read_file!`).
+    if ((kind >= 70 and kind <= 77) or (kind >= 80 and kind <= 84)) return storeCall(kind, num, a);
     const i = currentInfo() orelse {
         // Off a task: only the kinds that never wait.
         switch (kind) {
@@ -1692,7 +1714,13 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
                 if (mode == .real) printReal(if (num == 2) .stderr else .stdout, a.text()) else note("{s} \"{s}\"", .{ if (num == 2) "eprint" else "print", a.text() });
                 return answer(200, 0, "", "");
             },
-            else => guard.fatal("Host.call!: this kind runs in a task"),
+            // A kind that runs in a task has no business off one; any other kind is unknown,
+            // which an answer says (3), as the in-task `else` does (a fatal ended the app).
+            else => {
+                if (taskKind(kind)) guard.fatal("Host.call!: this kind runs in a task");
+                note("kind {d}: unknown off a task", .{kind});
+                return answer(3, 0, "unknown host operation", "");
+            },
         }
     };
     if (kind != 3 and (kind == 1 or kind == 2 or kind == 10 or kind == 13)) i.busy_turns = 0;
@@ -3033,6 +3061,10 @@ const StoreFile = struct {
     /// A write job runs.
     writing: bool = false,
     serial: u64 = 0,
+    /// The tasks that wait for the next write to end (a changed area, answered after the
+    /// write), and those of the write that runs now.
+    waiters: std.ArrayList(completion.Waiter) = .empty,
+    flight: std.ArrayList(completion.Waiter) = .empty,
 };
 var store_file: StoreFile = .{};
 
@@ -3140,12 +3172,35 @@ fn storeTurnEnd() void {
     };
     store_file.dirty = false;
     store_file.writing = true;
+    store_file.flight.appendSlice(gpa, store_file.waiters.items) catch oom();
+    store_file.waiters.clearRetainingCapacity();
 }
 
 fn storeWritten(c: *completion.Completion) void {
     store_file.writing = false;
     // A write canceled at the exit: the flush writes the area.
     if (c.status == 2) store_file.dirty = true else if (c.status != 200) storeLog("the write of {s} failed ({s})", .{ store_file.path orelse "", c.text });
+    // The tasks that waited for this write: 200, 8 when the disk is full or over its quota,
+    // else 6 with the reason (a write canceled at the exit leaves them to their own end).
+    if (c.status != 2) {
+        const st: u16 = if (c.status == 200) 200 else if (std.mem.indexOf(u8, c.text, "NoSpaceLeft") != null or std.mem.indexOf(u8, c.text, "DiskQuota") != null) 8 else 6;
+        for (store_file.flight.items) |w| real.queue.post(w, st, 0, if (st == 200) "" else c.text, "") catch oom();
+    }
+    store_file.flight.clearRetainingCapacity();
+}
+
+/// A write of the local area (`num` 0) changed it and the area lives in a file: park the
+/// task until the write that carries the change has ended, then answer 200, 8 or 6 (the
+/// answer of `storeWritten`). Any other write answers at once.
+fn storeAnswerWrite(i: ?*Info, num: u64) Answer {
+    const ti = i orelse return answer(200, 0, "", "");
+    if (num != 0 or !store_file.dirty or store_file.path == null) return answer(200, 0, "", "");
+    const seq = sched.beginWait() orelse return waitStatus(false);
+    store_file.waiters.append(gpa, .{ .task = ti.id, .seq = seq }) catch oom();
+    pending.put(gpa, ti.id, .{ .kind = .store, .seq = seq }) catch oom();
+    const c = awaitCompletion(ti) orelse return waitStatus(false);
+    defer real.queue.destroy(c);
+    return answer(c.status, 0, c.text, "");
 }
 
 /// The exit (after the job pool stopped): the local area's last change, written now.
@@ -3167,10 +3222,31 @@ fn storeFlush() void {
 fn storeDeinit() void {
     store.deinit();
     if (store_file.path) |pth| gpa.free(pth);
+    store_file.waiters.deinit(gpa);
+    store_file.flight.deinit(gpa);
     store_file = .{};
     picks.clearAndFree(gpa);
     for (picked_ready.items) |pr| gpa.free(pr.text);
     picked_ready.clearAndFree(gpa);
+}
+
+/// Kind 75: `bytes` kept as standard padded base64 text, so the file stays one object of
+/// strings (the Blitz host reads it as it is).
+fn storeSetBytes(num: u64, key: []const u8, bytes: []const u8) void {
+    const enc = std.base64.standard.Encoder;
+    const text = gpa.alloc(u8, enc.calcSize(bytes.len)) catch oom();
+    defer gpa.free(text);
+    store.set(num, key, enc.encode(text, bytes));
+}
+
+/// Kind 76: every key of the area goes.
+fn storeClear(num: u64) void {
+    const m = &store.areas[if (num == 0) 0 else 1];
+    while (m.count() > 0) {
+        const k = gpa.dupe(u8, m.keys()[m.count() - 1]) catch oom();
+        defer gpa.free(k);
+        store.remove(num, k);
+    }
 }
 
 fn storeCall(kind: u32, num: u64, a: *Args) Answer {
@@ -3181,12 +3257,29 @@ fn storeCall(kind: u32, num: u64, a: *Args) Answer {
             storeLoad();
             return if (store.get(num, a.text())) |v| answer(200, 0, v, "") else answer(7, 0, "", "");
         },
-        71, 72 => {
+        71, 72, 75, 76 => {
             storeLoad();
             if (canceled) return answer(2, 0, "", "");
-            if (kind == 71) store.set(num, a.text(), a.body()) else store.remove(num, a.text());
-            return answer(200, 0, "", "");
+            switch (kind) {
+                71 => store.set(num, a.text(), a.body()),
+                72 => store.remove(num, a.text()),
+                75 => storeSetBytes(num, a.text(), a.body()),
+                else => storeClear(num),
+            }
+            return storeAnswerWrite(i, num);
         },
+        74 => {
+            storeLoad();
+            const v = store.get(num, a.text()) orelse return answer(7, 0, "", "");
+            const dec = std.base64.standard.Decoder;
+            const n = dec.calcSizeForSlice(v) catch return answer(6, 0, "not base64", "");
+            const buf = gpa.alloc(u8, n) catch oom();
+            defer gpa.free(buf);
+            dec.decode(buf, v) catch return answer(6, 0, "not base64", "");
+            return answer(200, 0, "", buf);
+        },
+        // Durable: the area is a file.
+        77 => return answer(200, 1, "", ""),
         73 => {
             storeLoad();
             const ks = store.keysText(num);
@@ -3205,7 +3298,6 @@ fn storeCall(kind: u32, num: u64, a: *Args) Answer {
     const ti = i orelse guard.fatal("Host.call!: this kind runs in a task");
     return if (kind == 82) fileSave(ti, num, a) else fileRead(ti, kind, num, a);
 }
-
 
 /// Kinds 80 (read) and 81 (digest) of handle `num`.
 fn fileRead(i: *Info, kind: u32, num: u64, a: *Args) Answer {
@@ -3305,11 +3397,11 @@ fn mimeOf(name: []const u8) []const u8 {
     const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return "";
     const ext = name[dot + 1 ..];
     const table = [_][2][]const u8{
-        .{ "txt", "text/plain" },        .{ "md", "text/markdown" },    .{ "html", "text/html" },
-        .{ "css", "text/css" },          .{ "js", "text/javascript" },  .{ "json", "application/json" },
-        .{ "csv", "text/csv" },          .{ "png", "image/png" },       .{ "jpg", "image/jpeg" },
-        .{ "jpeg", "image/jpeg" },       .{ "gif", "image/gif" },       .{ "svg", "image/svg+xml" },
-        .{ "pdf", "application/pdf" },   .{ "zip", "application/zip" },
+        .{ "txt", "text/plain" },      .{ "md", "text/markdown" },    .{ "html", "text/html" },
+        .{ "css", "text/css" },        .{ "js", "text/javascript" },  .{ "json", "application/json" },
+        .{ "csv", "text/csv" },        .{ "png", "image/png" },       .{ "jpg", "image/jpeg" },
+        .{ "jpeg", "image/jpeg" },     .{ "gif", "image/gif" },       .{ "svg", "image/svg+xml" },
+        .{ "pdf", "application/pdf" }, .{ "zip", "application/zip" },
     };
     for (table) |e| if (std.ascii.eqlIgnoreCase(ext, e[0])) return e[1];
     return "";

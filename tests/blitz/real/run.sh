@@ -307,7 +307,8 @@ fi
 
 # The store (ST1c): a first start writes the local area to <data dir>/boink-storage.json
 # (escapes, a removed key) and saves through the save chooser; a second start reads the key
-# back with no session key; a bad file is kept as `.bad` and the area starts empty.
+# back with no session key, a `Codec.bin` key (bytes: base64 text in the file) is stored and its
+# reply comes after the file is written; a bad file is kept as `.bad` and the area starts empty.
 SD=$DIR/store-data
 store_run() { # MODE: the output in $DIR/store-MODE.out, BOINK_CHECK's exit check
 	XDG_DATA_HOME="$SD" BOINK_APP_NAME=storeprobe BOINK_CHOOSER="$DIR/saved.txt" BOINK_CHECK=1 \
@@ -326,20 +327,20 @@ store_want() { # MODE TEXT...: the output's lines
 if ! store_run write; then
 	bad "storeprobe write: a nonzero exit"
 	cat "$DIR/store-write.out" "$DIR/store-write.err" | head -20
-elif store_want write "save saved" 'k v "quoted"' "line 2" "s 1" "keys=k"; then
+elif store_want write "save saved" "bin kept, flushed yes" "bin 5" 'k v "quoted"' "line 2" "s 1" "keys=bin,k"; then
 	got=$(cat "$SD/storeprobe/boink-storage.json" 2>/dev/null)
-	if [ "$got" != '{"k":"v \"quoted\"\nline 2"}' ]; then
+	if [ "$got" != '{"bin":"sQUAAAAAAAAA","k":"v \"quoted\"\nline 2"}' ]; then
 		bad "storeprobe write: boink-storage.json holds: $got"
 	elif [ "$(cat "$DIR/saved.txt" 2>/dev/null)" != "saved bytes" ]; then
 		bad "storeprobe write: the save chooser's file holds: $(cat "$DIR/saved.txt" 2>/dev/null)"
 	elif ! store_run read; then
 		bad "storeprobe read: a nonzero exit"
 		cat "$DIR/store-read.out" "$DIR/store-read.err" | head -20
-	elif store_want read 'k v "quoted"' "line 2" "s missing" "keys=k"; then
+	elif store_want read "bin 5" 'k v "quoted"' "line 2" "s missing" "keys=bin,k"; then
 		printf '{"k": 1}' > "$SD/storeprobe/boink-storage.json"
 		if ! store_run bad; then
 			bad "storeprobe on a bad file: a nonzero exit"
-		elif store_want bad "k missing" "s missing" "keys="; then
+		elif store_want bad "bin missing" "k missing" "s missing" "keys="; then
 			if [ "$(cat "$SD/storeprobe/boink-storage.json.bad" 2>/dev/null)" != '{"k": 1}' ] || ! grep -q 'kept as' "$DIR/store-bad.err"; then
 				bad "storeprobe on a bad file: no boink-storage.json.bad with its bytes, or no log line"
 			else

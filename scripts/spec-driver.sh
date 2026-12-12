@@ -510,6 +510,8 @@ if [ $mutant = 1 ]; then
 		kill_mutant tests/blitz/m3/todos.scm '{ ..t, done: v == "true" }).writes("[].done")' '{ ..t, done: v == "true", id: "${t.id}x" }).writes("[].done")' "a toggle under [].done that changes a key" 'broken promise: item label' "by the item label check" || exit 1
 		# ST1c: the store's host mutants (store.rs, BOINK_SPEC_MUTANT), each killed at its step.
 		kill_host_mutant examples/stopwatch/specs/reload.scm set-noop "a set (71) that writes nothing" '^fail 5 expect-storage ' "at expect-storage" || exit 1
+		# ST5: bytes (75) kept as they are, not as base64 text (stored_bin.scm step 7).
+		kill_host_mutant tests/spec/specs/stored_bin.scm bytes-raw "bytes (75) kept raw, not as base64" '^fail 7 expect-storage ' "at the base64 text of the count" || exit 1
 		kill_host_mutant examples/stopwatch/specs/reload.scm reload-keeps-engine "a reload that keeps the engine" '^fail 7 expect-subs ' "at expect-subs after the reload" || exit 1
 		kill_host_mutant tests/blitz/specs/files.scm files-no-handle "files with no handle" '^fail 6 expect-text ' "at the read of the picked file" || exit 1
 		kill_host_mutant tests/blitz/specs/files.scm save-unrecorded "a save (82) not recorded" '^fail 12 expect-saved ' "at expect-saved" || exit 1

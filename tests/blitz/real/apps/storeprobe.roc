@@ -18,7 +18,9 @@ import pf.Args
 # another, sets a session key and saves some bytes through the save chooser
 # (`BOINK_CHOOSER` names the file); then, in every mode, it prints the key, the session key
 # and the local keys. A second start (`read`) finds the key in `<data dir>/boink-storage.json`
-# and no session key.
+# and no session key. `bin` is a `Codec.bin` key (kinds 74 and 75: base64 text in the file): the
+# reply of its store! comes after the host has written the file, which the probe checks by
+# reading the file at once (`flushed yes`).
 Model : { mode : Str }
 
 main = App.{ init!, view }
@@ -35,6 +37,24 @@ gone = Stored.local("gone", Codec.text)
 tab : Stored(Str)
 tab = Stored.session("s", Codec.text)
 
+bin : Stored(U64)
+bin = Stored.local("bin", Codec.bin({}))
+
+# Whether the storage file holds `bin` right now (the data directory as the host takes it).
+file_has_bin! : Io(Model) => Bool
+file_has_bin! = |io| {
+	dir = io.op!(47, 0, "XDG_DATA_HOME", []).text
+	body = io.op!(30, 0, "${dir}/storeprobe/boink-storage.json", []).body
+	Str.from_utf8_lossy(body).contains("\"bin\":\"sQUAAAAAAAAA\"")
+}
+
+bin_text : Try(U64, [Canceled, Missing, Invalid(Str), Failed(Str)]) -> Str
+bin_text = |r|
+	match r {
+		Ok(n) => n.to_str()
+		Err(_) => "missing"
+	}
+
 main! : Io(Model) => Try({}, [Canceled])
 main! = |io| {
 	mode = io.read!(|m| m.mode)
@@ -50,7 +70,10 @@ main! = |io| {
 				Err(_) => "failed"
 			}
 		io.print!("save ${saved}")
+		wrote = if (io.store!(bin, 5) == Ok({})) "kept" else "refused"
+		io.print!("bin ${wrote}, flushed ${if (file_has_bin!(io)) "yes" else "no"}")
 	}
+	io.print!("bin ${bin_text(io.load!(bin))}")
 	io.print!("k ${io.load!(note) ?? "missing"}")
 	io.print!("s ${io.load!(tab) ?? "missing"}")
 	io.print!("keys=${Str.join_with(io.stored_keys!(Local) ?? [], ",")}")

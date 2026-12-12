@@ -1,4 +1,4 @@
-//! Local storage and picked files on the Blitz host (call kinds 70 to 73 and 80 to 84: core's
+//! Local storage and picked files on the Blitz host (call kinds 70 to 77 and 80 to 84: core's
 //! `Ctx.load!`, `Ctx.read_file!` and the rest; docs/BOINK_SPECS.md 6.13). The Blitz host
 //! follows the web host (`runtime.js`) where the hosts differ: an unknown handle answers 4 to
 //! a release (83), a canceled task's set, remove or save (71, 72, 82) answers 2 and writes
@@ -7,7 +7,10 @@
 //!
 //! - **Areas.** Area 0 is local storage, kept across starts; any other `num` is the session
 //!   area, kept in memory until the app quits. Values are strings; keys are listed in byte
-//!   order.
+//!   order. The bytes kinds (74 get, 75 set) keep a value as standard padded base64 text in
+//!   the same string maps, so the file stays one JSON object of strings (the DVUI host and
+//!   the other kinds read it as it is); 76 clears an area; 77 answers granted (a file is
+//!   durable).
 //! - **The local area's file.** `<data dir>/boink-storage.json` (`hostio::files::data_dir`:
 //!   `$XDG_DATA_HOME/<BOINK_APP_NAME or the executable's name>`), one JSON object of string
 //!   values with its keys sorted; the DVUI host of the same app reads and writes the same
@@ -16,9 +19,11 @@
 //!   remove marks the area dirty; at the end of a loop turn (`end_turn`) one snapshot goes to
 //!   the IO pool as an atomic write (`hostio::files`: a temporary file, fsync, rename, the
 //!   directory's fsync), one write in flight at a time, the newest snapshot last. The quit
-//!   writes what is left at once (`flush`, after the IO threads ended). A failed write is
-//!   logged (no quota, as UserDefaults). The simulation (`seed`) and spec mode keep the
-//!   local area in memory only.
+//!   writes what is left at once (`flush`, after the IO threads ended). A set, remove or
+//!   clear of the local area on the real host answers when that atomic write is done: the
+//!   task waits for the flush (`await_flush`), and the answer is 200, 8 (the disk is full or
+//!   over its quota) or 6 (any other failure of the write); it is logged too. The simulation
+//!   (`seed`) and spec mode keep the local area in memory only and answer at once.
 //! - **Picked files.** A handle per file the user picked (a click on `<input type=file>`:
 //!   the file chooser on its own thread, one file as the web reads one) or dropped on a file
 //!   input in a window: ids from 1, never reused in the process, at most `MAX_FILES` live (a
@@ -40,6 +45,9 @@ use crate::hostio::{self, Cancel, files, post, status};
 use blitz_dom::NodeId;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+
+/// The answer of a write the disk or the quota refused (core's `Quota`).
+pub const QUOTA: u16 = 8;
 
 /// Live picked files at most (as the web runner's and macOS's bound).
 pub const MAX_FILES: usize = 64;
@@ -76,7 +84,8 @@ pub fn enter_spec_mode() {
 }
 
 /// A host mutant of the spec gate is on (`BOINK_SPEC_MUTANT=NAME`, scripts/spec-driver.sh):
-/// `set-noop` (71 writes nothing), `reload-keeps-engine` (`reload` drops the handles only),
+/// `set-noop` (71 writes nothing), `bytes-raw` (75 keeps the bytes as they are, not as base64
+/// text), `reload-keeps-engine` (`reload` drops the handles only),
 /// `files-no-handle` (`files` and `drop` send the lines but keep no handle),
 /// `save-unrecorded` (82 records nothing), `digest-sha1` (81's SHA-256 is SHA-1),
 /// `files-unshown` (a file input does not show its files), `textarea-from-content` (a bound
@@ -147,6 +156,8 @@ struct Store {
     file: Option<Option<String>>,
     dirty: bool,
     writing: bool,
+    /// The tasks that wait for the next write of the local area to end (`await_flush`).
+    flushers: Vec<Waiter>,
     picked: Vec<Picked>,
     next_id: u32,
     waits: Vec<PickWait>,
@@ -169,6 +180,7 @@ fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
         file: None,
         dirty: false,
         writing: false,
+        flushers: Vec::new(),
         picked: Vec::new(),
         next_id: 1,
         waits: Vec::new(),
@@ -246,10 +258,11 @@ pub fn get(num: u64, key: &str) -> Option<String> {
     with(|s| area(s, num).get(key).cloned())
 }
 
-/// Kinds 71 (`value` Some) and 72 (None).
-pub fn set(num: u64, key: String, value: Option<String>) {
+/// Kinds 71 (`value` Some) and 72 (None). True when the local area changed and lives in a
+/// file: the caller waits for the write (`await_flush`) before it answers.
+pub fn set(num: u64, key: String, value: Option<String>) -> bool {
     if value.is_some() && mutant("set-noop") {
-        return;
+        return false;
     }
     with(|s| {
         let a = area(s, num);
@@ -257,10 +270,47 @@ pub fn set(num: u64, key: String, value: Option<String>) {
             Some(v) => a.insert(key, v.clone()).as_ref() != Some(&v),
             None => a.remove(&key).is_some(),
         };
-        if num == 0 && changed {
-            s.dirty = true;
-        }
+        mark(s, num, changed)
     })
+}
+
+/// A change of area `num` was made: the local area is dirty. True when a write of the file
+/// follows, so the answer waits for it.
+fn mark(s: &mut Store, num: u64, changed: bool) -> bool {
+    if num == 0 && changed {
+        s.dirty = true;
+        return matches!(s.file, Some(Some(_)));
+    }
+    false
+}
+
+/// Kind 74: the bytes of the base64 text under `key`. `None` is missing, `Some(Err)` text
+/// that is not base64.
+pub fn get_bytes(num: u64, key: &str) -> Option<Result<Vec<u8>, ()>> {
+    with(|s| area(s, num).get(key).map(|v| b64_decode(v).ok_or(())))
+}
+
+/// Kind 75: keep `bytes` under `key` as base64 text. True as for `set`.
+pub fn set_bytes(num: u64, key: String, bytes: &[u8]) -> bool {
+    let text = if mutant("bytes-raw") { String::from_utf8_lossy(bytes).into_owned() } else { b64_encode(bytes) };
+    set(num, key, Some(text))
+}
+
+/// Kind 76: remove every key of the area. True as for `set`.
+pub fn clear(num: u64) -> bool {
+    with(|s| {
+        let a = area(s, num);
+        let changed = !a.is_empty();
+        a.clear();
+        mark(s, num, changed)
+    })
+}
+
+/// A task waits for the next write of the local area to end: `w` is answered then (200, or
+/// 8 and 6 as `finish_write` says).
+pub fn await_flush(w: Waiter) -> Arc<Cancel> {
+    with(|s| s.flushers.push(w));
+    Cancel::new()
 }
 
 /// Kind 73: the keys of the area, `\n`-joined in byte order.
@@ -273,7 +323,8 @@ pub fn keys(num: u64) -> (u64, String) {
 
 /// The end of a loop turn of the real host: a dirty local area goes to the IO pool as one
 /// atomic write, unless one is in flight (its end, `write_done`, wakes the loop, whose
-/// next turn writes the newer snapshot).
+/// next turn writes the newer snapshot). The tasks that wait for a write (`await_flush`)
+/// are answered when this write has ended.
 pub fn end_turn() {
     let job = with(|s| {
         if !s.dirty || s.writing {
@@ -282,14 +333,23 @@ pub fn end_turn() {
         let Some(Some(path)) = &s.file else { return None };
         s.dirty = false;
         s.writing = true;
-        Some((path.clone(), encode(&s.local)))
+        Some((path.clone(), encode(&s.local), std::mem::take(&mut s.flushers)))
     });
-    let Some((path, text)) = job else { return };
+    let Some((path, text, waiters)) = job else { return };
     let q = hostio::queue();
     hostio::submit(move || {
-        write_logged(&path, text.into_bytes());
+        finish_write(&path, text.into_bytes(), waiters, |w, st, why| post(&q, w, st, 0, why, Vec::new()));
         post(&q, Waiter { task: WRITE_TASK, seq: 0 }, status::OK, 0, Vec::new(), Vec::new());
     });
+}
+
+/// Write `bytes` to `path`, and only then answer each waiting task: 200, or 8 when the disk
+/// is full or over its quota, else 6, with the reason as the text.
+fn finish_write(path: &str, bytes: Vec<u8>, waiters: Vec<Waiter>, mut answer: impl FnMut(Waiter, u16, Vec<u8>)) {
+    let (st, why) = write_logged(path, bytes);
+    for w in waiters {
+        answer(w, st, why.clone());
+    }
 }
 
 /// A store write ended (`tasks::drain`).
@@ -313,11 +373,67 @@ pub fn flush() {
     }
 }
 
-fn write_logged(path: &str, bytes: Vec<u8>) {
+/// The answer of a write of the file: (200, nothing), or (8 or 6, the reason); logged.
+fn write_logged(path: &str, bytes: Vec<u8>) -> (u16, Vec<u8>) {
     let r = files::run(files::Op::Write, path, bytes, 0, &Cancel::new());
-    if r.0 != status::OK {
-        eprintln!("[host] storage: cannot write {path} (status {}: {})", r.0, String::from_utf8_lossy(&r.2));
+    if r.0 == status::OK {
+        return (status::OK, Vec::new());
     }
+    eprintln!("[host] storage: cannot write {path} (status {}: {})", r.0, String::from_utf8_lossy(&r.2));
+    let why = String::from_utf8_lossy(&r.2).into_owned();
+    let st = if why.contains("NoSpaceLeft") || why.contains("QuotaExceeded") { QUOTA } else { status::FAILED };
+    (st, r.2)
+}
+
+// ---------------------------------------------------------------- base64
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Standard padded base64 (RFC 4648), as the web host keeps bytes.
+pub fn b64_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(B64[(n >> 18) as usize & 63] as char);
+        out.push(B64[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { B64[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+/// Standard padded base64, strictly: a length that is not a multiple of 4, another
+/// character, padding anywhere but the end, or bits left over in the last group is `None`.
+pub fn b64_decode(text: &str) -> Option<Vec<u8>> {
+    let t = text.as_bytes();
+    if t.len() % 4 != 0 {
+        return None;
+    }
+    let val = |c: u8| B64.iter().position(|x| *x == c).map(|i| i as u32);
+    let mut out = Vec::with_capacity(t.len() / 4 * 3);
+    for (i, g) in t.chunks(4).enumerate() {
+        let last = (i + 1) * 4 == t.len();
+        let pad = g.iter().rev().take_while(|c| **c == b'=').count();
+        if pad > 2 || (pad > 0 && !last) {
+            return None;
+        }
+        let mut n = 0u32;
+        for c in &g[..4 - pad] {
+            n = n << 6 | val(*c)?;
+        }
+        n <<= 6 * pad as u32;
+        if (pad == 1 && n & 0xff != 0) || (pad == 2 && n & 0xffff != 0) {
+            return None;
+        }
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
 }
 
 // ---------------------------------------------------------------- JSON
@@ -925,7 +1041,7 @@ mod tests {
         assert!(read_file(&path).is_empty(), "no file: empty");
         let mut m = BTreeMap::new();
         m.insert("k".to_string(), "v\n\"w\"".to_string());
-        write_logged(&path, encode(&m).into_bytes());
+        assert_eq!(write_logged(&path, encode(&m).into_bytes()).0, 200);
         assert_eq!(read_file(&path), m);
         // The write is atomic: no temporary file is left next to it.
         let names: Vec<String> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -954,6 +1070,55 @@ mod tests {
         assert_eq!(hex, "86501f780e3b0baedf53a16cae80a0defcffb5ce1bb167c09ebf9c4f2e669c87");
         assert_eq!(digest_path(&p, "MD5", &Cancel::new()).0, status::FAILED);
         assert_eq!(read_bytes(b"abcdef", "2\t2").3, b"cd");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn base64_vectors_and_strictness() {
+        for (raw, text) in [(&b""[..], ""), (b"f", "Zg=="), (b"fo", "Zm8="), (b"foo", "Zm9v"), (b"foob", "Zm9vYg=="), (&[0, 255, 254, 253], "AP/+/Q=="), (&[0xB1, 5, 0, 0, 0, 0, 0, 0, 0], "sQUAAAAAAAAA")] {
+            assert_eq!(b64_encode(raw), text);
+            assert_eq!(b64_decode(text).as_deref(), Some(raw));
+        }
+        for bad in ["Zg=", "Z!==", "Zg==Zg==", "Zh==", "Zm9=", "=Zg=", "Zg\n=", "Zm9vY", "====", "Z==="] {
+            assert!(b64_decode(bad).is_none(), "{bad:?} decoded");
+        }
+    }
+
+    #[test]
+    fn bytes_kinds_round_trip_as_base64_text() {
+        // 75 then 74 on both areas; the text kinds see the base64 text; 76 clears one area.
+        let bytes = [1u8, 2, 3, 250, 0, 255];
+        assert!(!set_bytes(0, "st5.bin".into(), &bytes), "memory only: no write to wait for");
+        assert!(!set_bytes(1, "st5.sess".into(), &[9]));
+        assert_eq!(get_bytes(0, "st5.bin"), Some(Ok(bytes.to_vec())));
+        assert_eq!(get(0, "st5.bin").as_deref(), Some("AQID+gD/"));
+        assert_eq!(get_bytes(1, "st5.bin"), None);
+        set(0, "st5.text".into(), Some("not base64!".into()));
+        assert_eq!(get_bytes(0, "st5.text"), Some(Err(())));
+        assert!(keys(1).1.split('\n').any(|k| k == "st5.sess"));
+        clear(1);
+        assert!(!keys(1).1.contains("st5.sess"));
+        assert_eq!(get_bytes(0, "st5.bin"), Some(Ok(bytes.to_vec())), "the local area is not cleared");
+    }
+
+    #[test]
+    fn a_waiting_task_is_answered_after_the_flush() {
+        let d = dir("flush");
+        let path = format!("{d}/{FILE_NAME}");
+        let mut m = BTreeMap::new();
+        m.insert("k".to_string(), "v".to_string());
+        let mut answered = Vec::new();
+        let text = encode(&m);
+        finish_write(&path, text.clone().into_bytes(), vec![Waiter { task: 1, seq: 7 }, Waiter { task: 2, seq: 8 }], |w, st, _| {
+            // At the answer the file holds the area: the write came first.
+            assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some(text.as_str()), "answered before the flush");
+            answered.push((w.task, st));
+        });
+        assert_eq!(answered, vec![(1, 200), (2, 200)]);
+        // A write that fails (the directory is gone) answers 6 to each, not 200.
+        let mut failed = Vec::new();
+        finish_write(&format!("{d}/gone/{FILE_NAME}"), Vec::new(), vec![Waiter { task: 3, seq: 1 }], |_, st, _| failed.push(st));
+        assert_eq!(failed, vec![status::FAILED]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

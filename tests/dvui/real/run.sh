@@ -251,10 +251,10 @@ store_run() { # N: one start of storeprobe; its stdout in store-N.out
 		timeout 30 "$STOREPROBE" --run > "$DIR/store-$1.out" 2> "$DIR/store-$1.err"
 }
 store_lines() { # RUNS: what one start prints after RUNS starts before it
-	printf 'runs before: %s\nlocal keys: quote,runs\nsession keys: tab,tab2\nrelease of no handle: 4\n' "$1"
+	printf 'runs before: %s\nlocal keys: bin,quote,runs\nsession keys: tab,tab2\nrelease of no handle: 4\nbin set: 200, flushed yes\nbin get: 177,5,0,0,0,0,0,0,0\nbin missing: 7, text read: 6\ndurable: 1\nclear session: 200, keys: \n' "$1"
 }
 store_file=$DIR/xdg-store/storeprobe/boink-storage.json
-store_json=$(printf '{\n  "quote": "a \\"b\\"\\n\\\\c",\n  "runs": "2"\n}')
+store_json=$(printf '{\n  "bin": "sQUAAAAAAAAA",\n  "quote": "a \\"b\\"\\n\\\\c",\n  "runs": "2"\n}')
 store_run 1; c1=$?
 store_run 2; c2=$?
 if [ $c1 -ne 0 ] || [ $c2 -ne 0 ]; then

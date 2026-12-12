@@ -57,8 +57,9 @@
 //!   until its child was reaped, and so does a scope's end for its spawned children (Q10:
 //!   the code after the cancel never sees the child alive). A script's `route` lines still answer requests
 //!   in both modes (no network then).
-//! - **Storage and picked files** (kinds 70 to 73 and 80 to 84, `store.rs`): the areas, the
-//!   release (83) and the URL (84) answer at once in any mode; a read or digest (80, 81) of a
+//! - **Storage and picked files** (kinds 70 to 77 and 80 to 84, `store.rs`): the areas, the
+//!   release (83), the URL (84) and the reads answer at once in any mode; a write (71, 72,
+//!   75, 76) of the local area waits for the file's atomic write on the real host; a read or digest (80, 81) of a
 //!   file the user picked waits for the IO pool as kind 30, a save (82) for the save chooser
 //!   then the write (the simulation: the script's next `chooser` answer); a canceled task's
 //!   set, remove or save answers 2 and writes nothing. The store's file is written at the end
@@ -75,6 +76,7 @@
 //!     expect now MS                      the virtual clock
 //!     max_tasks N                        lower the live-task limit (R15)
 //!     expect abandoned N                 tasks abandoned so far (crash, overflow, watchdog)
+//!     expect call KIND STATUS            the answer's status to kind KIND asked off a task (99 unknown: 3)
 //!     real                               start the real host (wall clock)
 //!     wait MS                            (real) run the loop for MS ms of wall time
 //!     ws URL accept|refuse|fail|send|close|drop ...   the scripted WebSocket peer
@@ -543,6 +545,22 @@ pub fn command(w: &[String]) -> bool {
             let got = ts().live.len();
             if n as usize != got {
                 fail(format!("running tasks: expected {n}, got {got}"));
+            }
+            true
+        }
+        "expect" if w.len() == 4 && w[1] == "call" => {
+            // The answer's status to kind KIND asked off a task (the script runs outside one).
+            let (Some(k), Some(want)) = (num(2), num(3)) else { return bad_usage("expect call KIND STATUS") };
+            if need_sim() {
+                let mut a = Args::new(RocStr::empty(), Bytes::empty());
+                let r = call(k as u32, 0, &mut a);
+                unsafe {
+                    r.text.decref(host());
+                    r.body.decref(host());
+                }
+                if u64::from(r.status) != want {
+                    fail(format!("call {k} off a task: expected status {want}, got {}", r.status));
+                }
             }
             true
         }
@@ -1808,27 +1826,46 @@ fn digest(alg: &str, bytes: &[u8]) -> Answer {
     answer(200, out.len() as u64, b"", &out)
 }
 
-/// Kinds 70 to 73, 83 and 84 (`store.rs`): answered at once. A canceled task's set or
-/// remove (71, 72) answers 2 and writes nothing (the web rule).
+/// Kinds 70 to 77, 83 and 84 (`store.rs`). A read answers at once. A write (71, 72, 75, 76)
+/// of the local area on the real host answers when its file is written (the task waits for
+/// the turn's flush: 200, 8 for a full disk or quota, 6 for any other failure); elsewhere
+/// (a spec, the simulation, session storage, a call off a task) at once. A canceled task's
+/// write answers 2 and changes nothing (the web rule).
 fn store_call(kind: u32, num: u64, a: &mut Args) -> Answer {
-    let canceled = current_info().is_some_and(|i| inf(i).canceled);
+    let info = current_info();
+    let canceled = info.is_some_and(|i| inf(i).canceled);
     match kind {
         70 => match store::get(num, &a.text()) {
             Some(v) => answer(200, 0, v.as_bytes(), b""),
             None => answer(7, 0, b"", b""),
         },
-        71 | 72 => {
+        74 => match store::get_bytes(num, &a.text()) {
+            Some(Ok(b)) => answer(200, 0, b"", &b),
+            Some(Err(())) => answer(6, 0, b"not base64", b""),
+            None => answer(7, 0, b"", b""),
+        },
+        71 | 72 | 75 | 76 => {
             if canceled {
                 return answer(2, 0, b"", b"");
             }
-            let value = (kind == 71).then(|| String::from_utf8_lossy(a.body.as_slice()).into_owned());
-            store::set(num, a.text(), value);
-            answer(200, 0, b"", b"")
+            let key = a.text();
+            let wait = match kind {
+                71 => store::set(num, key, Some(String::from_utf8_lossy(a.body.as_slice()).into_owned())),
+                72 => store::set(num, key, None),
+                75 => store::set_bytes(num, key, a.body.as_slice()),
+                _ => store::clear(num),
+            };
+            match info {
+                Some(i) if wait => done_answer(io_wait(i, |w| store::await_flush(w))),
+                _ => answer(200, 0, b"", b""),
+            }
         }
         73 => {
             let (n, keys) = store::keys(num);
             answer(200, n, b"", keys.as_bytes())
         }
+        // Durable: the area is a file.
+        77 => answer(200, 1, b"", b""),
         83 => answer(if store::release(num) { 200 } else { 4 }, 0, b"", b""),
         _ => match store::url(num) {
             Some(u) => answer(200, 0, u.as_bytes(), b""),
@@ -1995,7 +2032,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
     }
     // Storage and the picked files' release and URL (`store.rs`): at once, any mode, on or
     // off a task.
-    if matches!(kind, 70..=73 | 83 | 84) {
+    if matches!(kind, 70..=77 | 83 | 84) {
         return store_call(kind, num, a);
     }
     let m = mode();
@@ -2025,7 +2062,13 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
             }
             return answer(200, 0, b"", b"");
         }
-        guard::fatal("Host.call!: this kind runs in a task");
+        // A kind that runs in a task has no business off one; any other kind is unknown, which
+        // an answer says (3), as the DVUI host does.
+        if matches!(kind, 1 | 2 | 3 | 10 | 12 | 13 | 14 | 15 | 17 | 30..=41 | 45 | 46 | 50..=56) {
+            guard::fatal("Host.call!: this kind runs in a task");
+        }
+        note(format!("kind {kind}: unknown off a task"));
+        return answer(3, 0, b"unknown host operation", b"");
     };
     if matches!(kind, 1 | 2 | 10 | 13) {
         inf(i).busy_turns = 0;
