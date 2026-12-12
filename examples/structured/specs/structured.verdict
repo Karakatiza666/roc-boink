@@ -72,15 +72,16 @@ ok 70 click css "#root-first"
 ok 71 expect-text css "#firsts" "2"
 ok 72 advance 300
 ok 73 expect-text css "#rows li" "r1:savedwatchremovesave"
-ok 74 click css "#rows .save" @0
-ok 75 expect-text css "#rows li" "r1:savingwatchremovesave"
-ok 76 click css "#rows .remove" @0
-ok 77 expect-count css "#rows li" 0
-ok 78 host "expect" "running" "1"
-ok 79 advance 300
-ok 80 host "expect" "running" "0"
-ok 81 expect-no-task-errors
-ok 82 click css "#root-first"
-ok 83 expect-text css "#firsts" "12"
-ok 84 expect-law
-passed 84 of 84
+ok 74 click css "#first"
+ok 75 click css "#rows .save" @0
+ok 76 expect-text css "#rows li" "r1:savingwatchremovesave"
+ok 77 click css "#rows .remove" @0
+ok 78 expect-count css "#rows li" 0
+ok 79 host "expect" "running" "2"
+ok 80 advance 300
+ok 81 host "expect" "running" "0"
+ok 82 expect-no-task-errors
+ok 83 click css "#root-first"
+ok 84 expect-text css "#firsts" "13"
+ok 85 expect-law
+passed 85 of 85

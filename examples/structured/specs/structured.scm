@@ -110,18 +110,20 @@
     (expect-text (css "#firsts") "2")
     (advance 300)
     (expect-text (css "#rows li") "r1:savedwatchremovesave")
-    ; Its end freed the key: the next save starts.
+    ; Its end freed the key: the next save starts (a task started before it takes the id
+    ; the ended one had, so the save's own id differs from the one in the table).
+    (click (css "#first"))
     (click (css "#rows .save" :nth 0))
     (expect-text (css "#rows li") "r1:savingwatchremovesave")
     ; It outlives the row's removal; its write after it is dropped (the task ends there,
     ; with no task error).
     (click (css "#rows .remove" :nth 0))
     (expect-count (css "#rows li") 0)
-    (only web (host expect running 1))
+    (only web (host expect running 2))
     (advance 300)
     (only web (host expect running 0))
     (expect-no-task-errors)
     ; That end freed the key too.
     (click (css "#root-first"))
-    (expect-text (css "#firsts") "12")
+    (expect-text (css "#firsts") "13")
     (expect-law)))
