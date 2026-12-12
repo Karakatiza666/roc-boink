@@ -1,0 +1,107 @@
+<script lang="roc">
+import core.Ctx
+import html.Html
+
+# The template of tests/spec/specs/pointer.scm (row EV4): the typed pointer events, hover, the
+# wheel, capture, and the order of a toggle's `input`, `change` and `click` handlers (G2 to G7).
+# Each handler writes what it saw into a text, so a step can check it.
+Row : { id : U64, done : Bool }
+
+Model : { hov : Str, down : Str, up : Str, click : Str, aux : Str, menu : Str, seq : Str, kb : Str, lp : Str, taps : I64, wheel : Str, drag : Str, moves : I64, away : I64, ta : I64, tb : I64, a : Bool, b : Bool, p : Bool, q : Bool, size : Str, rows : List(Row), l1 : Str, l2 : Str, l3 : Str, l4 : Str, l5 : Str, l7 : Str }
+
+sign : Bool -> Str
+sign = |on| if on "+" else "-"
+
+mods_text : Html.Mods -> Str
+mods_text = |m| Str.join_with([(m.primary, " primary"), (m.shift, " shift"), (m.alt, " alt"), (m.secondary, " secondary")].keep_if(|(on, _)| on).map(|(_, w)| w), "")
+
+about : Html.PointerEvent -> Str
+about = |e| "${Str.inspect(e.button)} ${Str.inspect(e.kind)}${mods_text(e.mods)} id${e.id.to_str()} pr${e.pressure.to_str()} cl${e.clicks.to_str()}"
+
+flag : Bool -> Str
+flag = |on| if on "T" else "F"
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { hov: "", down: "", up: "", click: "", aux: "", menu: "", seq: "", kb: "", lp: "", taps: 0, wheel: "", drag: "", moves: 0, away: 0, ta: 0, tb: 0, a: Bool.False, b: Bool.False, p: Bool.False, q: Bool.False, size: "s", rows: [{ id: 1, done: Bool.False }, { id: 2, done: Bool.False }], l1: "", l2: "", l3: "", l4: "", l5: "", l7: "" }
+</script>
+
+<main>
+	<!-- hover: the chain of the pointer; it does not bubble, and a finger has none -->
+	<div id="outer" onhover={|on| hov = "${hov}O${sign(on)} "}>
+		<div id="mid" onhover={|on| hov = "${hov}M${sign(on)} "}>
+			<button id="inner" onhover={|on| hov = "${hov}I${sign(on)} "} onclick={|e| click = about(e)}>go</button>
+		</div>
+	</div>
+	<p id="hov">{hov}</p>
+
+	<!-- the event of every pointer handler -->
+	<div id="pad" onpointerdown={|e| down = about(e)} onpointerup={|e| up = about(e)} onclick={|e| click = about(e)} onauxclick={|e| aux = about(e)} oncontextmenu|prevent={|e| menu = about(e)}>pad</div>
+	<p id="down">{down}</p>
+	<p id="up">{up}</p>
+	<p id="click">{click}</p>
+	<p id="aux">{aux}</p>
+	<p id="menu">{menu}</p>
+
+	<!-- the order of one action's events -->
+	<div id="ctx" onpointerdown={|_| seq = "${seq}down "} onpointerup={|_| seq = "${seq}up "} onclick={|_| seq = "${seq}click "} onauxclick={|_| seq = "${seq}aux "} oncontextmenu|prevent={|_| seq = "${seq}menu "}>ctx</div>
+	<p id="seq">{seq}</p>
+
+	<!-- a key press that clicks -->
+	<button id="kb" onclick={|e| kb = Str.inspect(e.kind)}>kb</button>
+	<p id="kbout">{kb}</p>
+
+	<!-- a long press and a tap -->
+	<div id="lp" oncontextmenu|prevent={|e| lp = about(e)} onclick={|_| taps = taps + 1}>lp</div>
+	<p id="lpout">{lp}</p>
+	<p id="taps">{taps}</p>
+
+	<!-- the wheel and its zoom -->
+	<div id="wh" onwheel|prevent={|w| wheel = "${w.dy.to_str()} ${if w.zoom "zoom" else "scroll"}${mods_text(w.mods)}"}>wh</div>
+	<p id="wheel">{wheel}</p>
+
+	<!-- capture: the drag gets the moves and the end wherever the pointer goes (G7) -->
+	<div id="drag" onpointerdown|capture={|_| drag = "down"} onpointermove={|_| moves = moves + 1} onpointerup={|_| drag = "up"} onpointercancel={|_| drag = "cancel"}>drag</div>
+	<div id="away" onpointermove={|_| away = away + 1}>away</div>
+	<p id="dragout">{drag} {moves} {away}</p>
+
+	<!-- no capture: a finger's moves reach the next element -->
+	<div id="ta" onpointermove={|_| ta = ta + 1}>ta</div>
+	<div id="tb" onpointermove={|_| tb = tb + 1}>tb</div>
+	<p id="touch">{ta} {tb}</p>
+
+	<!-- G4: the row's click runs after the checkbox's change, and sees its value -->
+	<div id="r1" onclick={|_| l1 = "${l1}c${flag(a)} "}>
+		<input id="c1" type="checkbox" bind:checked={a} onchange={|_| l1 = "${l1}h${flag(a)} "} />
+	</div>
+	<p id="l1">{l1}</p>
+	<!-- the same with a change handler only: the row sees its write -->
+	<div id="r2" onclick={|_| l2 = "${l2}c${flag(b)} "}>
+		<input id="c2" type="checkbox" onchange={|v| { b = v == "true"; l2 = "${l2}h " }} />
+	</div>
+	<p id="l2">{l2}</p>
+	<!-- a row that the toggle removes: the list's click runs once, the row's does not -->
+	<ul id="r3" onclick={|_| l3 = "${l3}u "}>
+		{#each rows as row (row.id)}
+			{#if !row.done}
+				<li onclick={|_| l3 = "${l3}l "}><input type="checkbox" bind:checked={row.done} onchange={|_| l3 = "${l3}h "} /></li>
+			{/if}
+		{/each}
+	</ul>
+	<p id="l3">{l3}</p>
+	<!-- G5: a prevented click toggles nothing and its handlers run at once -->
+	<div id="r4" onclick|prevent={|_| l4 = "${l4}c "}>
+		<input id="c4" type="checkbox" bind:checked={p} onchange={|_| l4 = "${l4}h "} />
+	</div>
+	<p id="l4">{l4}</p>
+	<!-- an already selected radio button: its row's click runs, no change does -->
+	<div id="r5" onclick={|_| l5 = "${l5}c "}>
+		<input id="size-s" type="radio" name="size" value="s" bind:group={size} onchange={|_| l5 = "${l5}h "} />
+		<input id="size-m" type="radio" name="size" value="m" bind:group={size} />
+	</div>
+	<p id="l5">{l5}</p>
+	<!-- G6: a click on a label is one click, as its field's -->
+	<div id="r7" onclick={|_| l7 = "${l7}c "}><label><input id="c7" type="checkbox" bind:checked={q} /> label</label></div>
+	<p id="l7">{l7}</p>
+</main>

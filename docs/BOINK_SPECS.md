@@ -568,6 +568,22 @@ An app with tasks needs JSPI on the web; an app without tasks does not (docs/BOI
 | Mutants | Runner: the open that does not stop at `onFatal` (`nojspi_tasks.scm`). Served runtime.js mutants: no refusal, a refusal for every app, `onFatal` not called, each killed at the failing step of its spec (scripts/spec-web.sh lists them) |
 | Release | 0 B for the hook: runtime.js has no code for it, and `scripts/hold-check.sh` (run by `spec-web`) checks that the release flavor's files do not name `testNoJspi` |
 
+### 6.21 Built (EV4): pointer steps and options
+
+The pointer steps send the typed events of `core.Input` (docs/GUIDE.md "Events"). The native runner reads all of them; every other runner refuses a pointer option and the steps `context-click`, `long-press` and `pointer-cancel` (`Step.refusal`) until its host sends the pointer data.
+
+| Step | What the native runner does |
+|---|---|
+| `click LOC`, `pointer-down`, `pointer-up`, `pointer-move`, `pointer-cancel`, `wheel LOC DY` | The options follow the locator, in any order, each once: `:button primary\|middle\|secondary\|back\|forward`, `:mods "Primary+Shift"` (`Primary`, `Control`, `Alt`, `Shift`, `Meta`), `:kind mouse\|pen\|touch`, `:pressure 0.5`, `:id N`, `:clicks N` (`click`), `:zoom` (`wheel`). The defaults are the plain step: the primary button, no modifier, a mouse (pointer id 1, a pen 2, a finger 3). A line carries only the options that are not the default |
+| `click` | The pointer moves onto the element (the hover chain, none for a finger), `pointerdown`, the focus moves, `pointerup`, then `click`; another `:button` gives its `auxclick` (and `contextmenu` for `secondary`) in place of `click`. A toggle's click is in the order of G4 to G6: `input` and `change` handlers, then the `click` handlers on its path (the ones around an element the change removed still run); a `\|prevent` click handler on the path cancels the toggle (G5); a click on a label is the click of its field, once |
+| `context-click LOC` | `pointerdown`, `contextmenu`, `pointerup`, `auxclick` of the secondary button |
+| `long-press LOC [:ms N]` | A finger held for N ms (500) of virtual time: `pointerdown`, the clock runs, at 500 ms the `contextmenu` of a long press and `pointerup`, no click; a shorter hold is a tap and clicks |
+| `pointer-move` | The hover chain: `hover` false on the elements the pointer left, innermost first, then true on the ones it entered, outermost first (the event does not bubble), then `pointermove`. A finger, and a pointer captured by `\|capture`, move no chain |
+| `pointer-down`, `pointer-up`, `pointer-cancel` | A pointer that went down on an element with `onpointerdown\|capture` on its path sends its moves, its up and its cancel to that element wherever the step points, until the up or the cancel (G7) |
+| `wheel` | The `wheel` event with `dy` CSS px, `zoom` and the modifiers |
+
+The native runner has no layout: every element is a box of 100 x 100 CSS px at the origin and the point is its centre, so `x`, `y` and `local` are nominal; `time` is the virtual clock. A spec that compares coordinates runs on the hosts with a layout. `tests/spec/specs/pointer.scm` and `pointer_values.scm` (the template `tests/spec/pointer_tpl`) run on `native`.
+
 ## 7. Desktop and DVUI
 
 | Today | `.scm` |

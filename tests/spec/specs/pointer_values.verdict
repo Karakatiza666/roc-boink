@@ -1,0 +1,22 @@
+test "values: the order of a toggle's change and click handlers"
+ok 1 click css "#c1"
+ok 2 expect-text css "#l1" "hT cT"
+ok 3 click css "#c1"
+ok 4 expect-text css "#l1" "hT cT hF cF"
+ok 5 click css "#c2"
+ok 6 expect-text css "#l2" "h cT"
+ok 7 click css "#r3 input" @0
+ok 8 expect-text css "#l3" "h u"
+ok 9 expect-count css "#r3 input" 1
+ok 10 click css "#c4"
+ok 11 expect-text css "#l4" "c"
+ok 12 expect-checked css "#c4" false
+ok 13 click css "#size-s"
+ok 14 expect-text css "#l5" "c"
+ok 15 click css "#size-m"
+ok 16 expect-text css "#l5" "c c"
+ok 17 click css "#r7 label"
+ok 18 expect-text css "#l7" "c"
+ok 19 expect-checked css "#c7" true
+ok 20 expect-law
+passed 20 of 20

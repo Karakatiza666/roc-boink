@@ -167,13 +167,42 @@ Emit := [].{
 		}
 	}
 
+	## The options of a pointer step, in the order of `Step.ptr_opts`; none for the defaults.
+	ptr : Step.Ptr -> List(Str)
+	ptr = |o|
+		[
+			match o.button {
+				Auto => []
+				Primary => [":button", "primary"]
+				Middle => [":button", "middle"]
+				Secondary => [":button", "secondary"]
+				Back => [":button", "back"]
+				Forward => [":button", "forward"]
+			},
+			if (o.mods.is_empty()) [] else [":mods", Emit.quote(Str.join_with(o.mods, "+"))],
+			match o.kind {
+				Mouse => []
+				Pen => [":kind", "pen"]
+				Touch => [":kind", "touch"]
+			},
+			match o.pressure {
+				Auto => []
+				Set(p) => [":pressure", Emit.dec(p)]
+			},
+			if (o.clicks == 0) [] else [":clicks", o.clicks.to_str()],
+			if (o.id == 0) [] else [":id", o.id.to_str()],
+			if (o.zoom) [":zoom"] else [],
+		].join()
+
 	## A step's line, without an `only` prefix.
 	step : Step -> Str
 	step = |s| {
 		n = Step.name(s)
 		q = Emit.quote
 		args = match s {
-			Click(l) | DblClick(l) | Check(l) | Uncheck(l) | Focus(l) | Blur(l) | Submit(l) | PointerMove(l) | PointerDown(l) | PointerUp(l) | ExpectVisible(l) | ExpectAbsent(l) | ExpectFocused(l) => [Emit.loc(l)]
+			DblClick(l) | Check(l) | Uncheck(l) | Focus(l) | Blur(l) | Submit(l) | ExpectVisible(l) | ExpectAbsent(l) | ExpectFocused(l) => [Emit.loc(l)]
+			Click(l, o) | PointerMove(l, o) | PointerDown(l, o) | PointerUp(l, o) | PointerCancel(l, o) | ContextClick(l, o) => [Emit.loc(l)].concat(Emit.ptr(o))
+			LongPress(l, ms) => [Emit.loc(l)].concat(if (ms == 500) [] else [":ms", ms.to_str()])
 			Fill(l, t) | SelectOption(l, t) | ExpectText(l, t) | ExpectValue(l, t) | MarkNode(l, t) | ExpectSameNode(l, t) | ExpectAnim(l, t) => [Emit.loc(l), q(t)]
 			Press({ target, chord, code, composing, altgraph }) => {
 				at = match target {
@@ -228,7 +257,7 @@ Emit := [].{
 					Commit(t) => ["commit", q(t)]
 					ClearCommit(t) => ["clear-commit", q(t)]
 				}
-			Wheel(l, dy) => [Emit.loc(l), dy.to_str()]
+			Wheel(l, dy, o) => [Emit.loc(l), dy.to_str()].concat(Emit.ptr(o))
 			Slide(l, v) => [Emit.loc(l), Emit.dec(v)]
 			Scroll({ target, first, count }) => [Emit.loc(target), first.to_str(), count.to_str()]
 			ExpectRows(l, k) => [Emit.loc(l), k.to_str()]
@@ -433,7 +462,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 108 and spec.setup.len() == 9
+		Ok(spec) => spec.steps.len() == 115 and spec.setup.len() == 9
 		Err(_) => Bool.False
 	}
 }
@@ -526,7 +555,7 @@ expect {
 expect {
 	text = "(test \"r\" (setup (app \"a.roc\")) (steps (click (css \"#a\" :nth 1)) (expect-text (label \"x # y\") \"1\")))"
 	match Emit.driver(text, Blitz) {
-		Lines(lines) => Emit.read(lines).map_ok(|sp| sp.steps.map(|p| p.step)) == Ok([Click({ by: Css("#a"), nth: Nth(1) }), ExpectText({ by: Label("x # y"), nth: Unique }, "1")])
+		Lines(lines) => Emit.read(lines).map_ok(|sp| sp.steps.map(|p| p.step)) == Ok([Click({ by: Css("#a"), nth: Nth(1) }, Step.ptr0), ExpectText({ by: Label("x # y"), nth: Unique }, "1")])
 		Verdict(_) => Bool.False
 	}
 }
@@ -639,7 +668,7 @@ expect {
 		\\test "t"
 		\\
 		\\click css "#a" @1  # trailing comment
-	Emit.read(lines).map_ok(|s| s.steps.map(|p| p.step)) == Ok([Click({ by: Css("#a"), nth: Nth(1) })])
+	Emit.read(lines).map_ok(|s| s.steps.map(|p| p.step)) == Ok([Click({ by: Css("#a"), nth: Nth(1) }, Step.ptr0)])
 }
 
 read_problem : Str -> Str
@@ -653,7 +682,7 @@ expect read_problem("click label \"a\"\n") == "1:1: the step lines start with te
 expect read_problem("test \"t\"\nclick label \"a\" @1 @2\n") == "2:20: a line has one @n"
 expect read_problem("test \"t\"\nexpect-law @1\n") == "2:1: @1 without a locator"
 expect read_problem("test \"t\"\nclick label \"a\nb\n") == "2:13: unterminated string"
-expect read_problem("test \"t\"\nclick label \"a\" \"b\"\n") == "2:17: click has an extra argument b"
+expect read_problem("test \"t\"\ndblclick label \"a\" \"b\"\n") == "2:20: dblclick has an extra argument b"
 expect read_problem("test \"t\"\nclick\n") == "2:1: click needs a locator"
 expect read_problem("test \"t\"\nclick label \"a\"\nargs \"x\"\n") == "3:1: the setup line args comes after a step"
 expect read_problem("test \"t\"\nlabels\n") == "2:1: labels is a host step; put it in (only HOST ...)"
@@ -712,6 +741,16 @@ expect {
 	bad = Step.parse("(test \"g\" (steps (files (css \"x\") \"none.txt\")))")
 	match Step.parse(text) {
 		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec)) and bad.is_err() and Step.for_host(spec, Blitz).is_ok()
+		Err(_) => Bool.False
+	}
+}
+
+## Row EV4: the options of a pointer step are in its line, in the order of `Step.ptr_opts`, and
+## none for the defaults (the other runners' lines stay as they were).
+expect {
+	lines = "test \"p\"\nclick css \"#a\"\nclick css \"#a\" :button secondary :mods \"Primary+Shift\" :kind pen :pressure 0.5 :clicks 2 :id 3\ncontext-click css \"#a\" :kind touch\nlong-press css \"#a\"\nlong-press css \"#a\" :ms 300\npointer-cancel css \"#a\" :id 2\nwheel css \"#a\" -40 :mods \"Control\" :zoom\n"
+	match Emit.read(lines) {
+		Ok(sp) => Emit.lines(sp) == lines
 		Err(_) => Bool.False
 	}
 }

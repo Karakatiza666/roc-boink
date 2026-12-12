@@ -1,0 +1,53 @@
+test "pointers: hover chain, options, click order, wheel, capture, long press"
+ok 1 pointer-move css "#inner"
+ok 2 expect-text css "#hov" "O+ M+ I+"
+ok 3 pointer-move css "#pad"
+ok 4 expect-text css "#hov" "O+ M+ I+ I- M- O-"
+ok 5 pointer-move css "#inner"
+ok 6 pointer-move css "#outer"
+ok 7 expect-text css "#hov" "O+ M+ I+ I- M- O- O+ M+ I+ I- M-"
+ok 8 click css "#inner" :kind touch
+ok 9 expect-text css "#hov" "O+ M+ I+ I- M- O- O+ M+ I+ I- M-"
+ok 10 expect-text css "#click" "Primary Touch id3 pr0 cl1"
+ok 11 pointer-down css "#pad" :button secondary :mods "Primary+Shift" :kind pen :pressure 0.5 :id 7
+ok 12 expect-text css "#down" "Secondary Pen primary shift id7 pr0.5 cl0"
+ok 13 pointer-up css "#pad" :button secondary :kind pen :id 7
+ok 14 expect-text css "#up" "Secondary Pen id7 pr0 cl0"
+ok 15 click css "#pad" :mods "Alt" :clicks 2
+ok 16 expect-text css "#click" "Primary Mouse alt id1 pr0 cl2"
+ok 17 click css "#pad" :button middle
+ok 18 expect-text css "#aux" "Middle Mouse id1 pr0 cl1"
+ok 19 expect-text css "#click" "Primary Mouse alt id1 pr0 cl2"
+ok 20 context-click css "#pad" :mods "Shift"
+ok 21 expect-text css "#menu" "Secondary Mouse shift id1 pr0 cl0"
+ok 22 context-click css "#ctx"
+ok 23 click css "#ctx"
+ok 24 expect-text css "#seq" "down menu up aux down up click"
+ok 25 press css "#kb" "Enter"
+ok 26 expect-text css "#kbout" "Keyboard"
+ok 27 long-press css "#lp"
+ok 28 expect-text css "#lpout" "NoButton Touch id3 pr0 cl0"
+ok 29 expect-text css "#taps" "0"
+ok 30 long-press css "#lp" :ms 300
+ok 31 expect-text css "#taps" "1"
+ok 32 expect-text css "#lpout" "NoButton Touch id3 pr0 cl0"
+ok 33 wheel css "#wh" 120
+ok 34 expect-text css "#wheel" "120 scroll"
+ok 35 wheel css "#wh" -40 :mods "Control" :zoom
+ok 36 expect-text css "#wheel" "-40 zoom primary"
+ok 37 pointer-down css "#drag"
+ok 38 pointer-move css "#away"
+ok 39 expect-text css "#dragout" "down 1 0"
+ok 40 pointer-up css "#away"
+ok 41 expect-text css "#dragout" "up 1 0"
+ok 42 pointer-move css "#away"
+ok 43 expect-text css "#dragout" "up 1 1"
+ok 44 pointer-down css "#drag"
+ok 45 pointer-cancel css "#away"
+ok 46 expect-text css "#dragout" "cancel 1 1"
+ok 47 pointer-down css "#ta" :kind touch
+ok 48 pointer-move css "#tb" :kind touch
+ok 49 pointer-up css "#tb" :kind touch
+ok 50 expect-text css "#touch" "0 1"
+ok 51 expect-law
+passed 51 of 51

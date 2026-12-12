@@ -572,7 +572,7 @@ js_str = |s| {
 ## `back` and `forward` stay on the app's page, as on the native runner.
 step! = |page, st, s|
 	match s {
-		Click(loc) => page.find(selector(loc)).click!().map_err(Str.inspect).map_ok(|_| st)
+		Click(loc, _) => page.find(selector(loc)).click!().map_err(Str.inspect).map_ok(|_| st)
 		DblClick(loc) => Missing.dblclick!(page, selector(loc)).map_ok(|_| st)
 		Fill(loc, text) => page.find(selector(loc)).fill!(text).map_err(Str.inspect).map_ok(|_| st)
 		Check(loc) => Missing.set_checked!(page, selector(loc), Bool.True).map_ok(|_| st)
@@ -627,7 +627,9 @@ step! = |page, st, s|
 				_ = page.evaluate!("(() => { app.sendPort('boink.nav', 'pop\\n${at.to_str()}\\n' + location.pathname + location.search + location.hash); return '' })()").map_err(Str.inspect)?
 				Ok({ ..st, back: at, forward: st.forward - 1 })
 			}
-		PointerMove(loc) => page.find(selector(loc)).hover!().map_err(Str.inspect).map_ok(|_| st)
+		# The pointer options and these steps are refused for the web runner by `Step.refusal` (EV2 reads them).
+		PointerCancel(_, _) | ContextClick(_, _) | LongPress(_, _) => Err("the web runner sends no pointer data beyond a plain click yet")
+		PointerMove(loc, _) => page.find(selector(loc)).hover!().map_err(Str.inspect).map_ok(|_| st)
 		# A fresh start with the same store: the page's URL loaded again, the mount awaited,
 		# then the location the page had. The init script does not seed again; the test
 		# clock starts again at 0, and so does the runner's history.
@@ -658,8 +660,8 @@ step! = |page, st, s|
 				Ok(got) => Err("${Emit.quote(key)} is ${Emit.quote(got)}")
 				Err(Missing) => Ok(st)
 			}
-		PointerDown(loc) => Missing.pointer_down!(page, selector(loc)).map_ok(|_| st)
-		PointerUp(loc) => Missing.pointer_up!(page, selector(loc)).map_ok(|_| st)
+		PointerDown(loc, _) => Missing.pointer_down!(page, selector(loc)).map_ok(|_| st)
+		PointerUp(loc, _) => Missing.pointer_up!(page, selector(loc)).map_ok(|_| st)
 		# Picked files and saves (docs/BOINK_SPECS.md 6.17): the setup's files by name, set on a
 		# file input as a user's pick (Playwright `setInputFiles`: `input` and `change`), or
 		# dropped on the element (`Missing.drop!`); the app's saves through the saves hook.
@@ -856,7 +858,7 @@ step! = |page, st, s|
 			v = if (m == Reduce) "reduce" else "no-preference"
 			Missing.media!(page, "reducedMotion", v, "(prefers-reduced-motion: ${v})").map_ok(|_| { ..st, env: Bool.True })
 		}
-		Wheel(loc, dy) => Missing.wheel!(page, |script| on_loc!(page, loc, script), dy).map_ok(|_| st)
+		Wheel(loc, dy, _) => Missing.wheel!(page, |script| on_loc!(page, loc, script), dy).map_ok(|_| st)
 		# The served-page checks (docs/BOINK_SPECS.md 6.6): a GET of the URL each, outside
 		# the browser, so the response is the server's own (no cache, no redirect followed).
 		ExpectStatus({ url, status }) => {

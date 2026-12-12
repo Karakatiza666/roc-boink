@@ -366,6 +366,8 @@ State(s) : {
 	files : List({ id : U32, name : Str, mime : Str, bytes : List(U8) }),
 	next_file : U32,
 	saved : List({ name : Str, bytes : List(U8) }),
+	hover : List(U64),
+	held : List(PtrHeld),
 }
 
 # Why a step stopped: it failed, or it reached a handler with a Ctx (`run!`
@@ -415,6 +417,8 @@ start = |view, model, location| {
 	files: [],
 	next_file: 1,
 	saved: [],
+	hover: [],
+	held: [],
 }
 
 # The setup's seeded store and its files (`local-storage`, `session-storage`, `file`).
@@ -675,29 +679,241 @@ again = |st, node| {
 	Ok((d, e))
 }
 
+# A click from the keyboard (Enter or Space on a button, Space on a toggle): the click alone,
+# `kind` Keyboard.
 click : State(s), Dom, Dom.Elem -> Try(State(s), Stop(s))
-click = |st, d, e| {
-	st1 = move_focus(st, if (Dom.focusable(d, e)) Ok(e.node) else Err(NoFocus))?
-	st2 = match again(st1, e.node) {
-		Ok((d2, e2)) if Dom.is_toggle(e2) => toggle(st1, d2, e2)
-		_ => st1
+click = |st, _d, e| activate(st, e.node, Step.ptr0, 1, Bool.True)
+
+# ------------------------------------------------------- pointers (row EV4)
+
+# The pointers that are down: the pointer id, the W3C bit of its button and, for `|capture`,
+# the element that took it (the nearest `onpointerdown|capture` on the path of the press).
+PtrHeld : { id : U64, bits : I64, capture : Try(U64, [None]) }
+
+# The pointer id of a step: its `:id`, else one per kind (a mouse 1, a pen 2, a finger 3).
+ptr_id : Step.Ptr -> U64
+ptr_id = |o|
+	if o.id != 0 {
+		o.id
+	} else {
+		match o.kind {
+			Mouse => 1
+			Pen => 2
+			Touch => 3
+		}
 	}
-	st3 = event_at(st2, e.node, "click")?
-	st4 = if (Dom.is_toggle(e)) event_at(event_at(st3, e.node, "input")?, e.node, "change")? else st3
-	match again(st4, e.node) {
-		# A click on a label clicks its field.
-		Ok((d4, e4)) if e4.tag == "label" =>
-			match Dom.labelled(d4, e4) {
-				Ok(f) if !Dom.disabled(d4, f) => click(st4, d4, f)
-				_ => Ok(st4)
+
+# The modifier bits of the wire (`Input.mods_of`): the spec runner is not on Apple, so `Control`
+# is the primary modifier and `Meta` the secondary, as `key_data` has them.
+ptr_mods : Step.Ptr -> I64
+ptr_mods = |o| {
+	named = |m| o.mods.contains(m)
+	(if (named("Primary") or named("Control")) 1 else 0) + (if (named("Shift")) 2 else 0) + (if (named("Alt")) 4 else 0) + (if (named("Meta")) 8 else 0)
+}
+
+# The W3C button number of a button (the wire's `B` is that + 1), and its bit in `buttons`.
+button_index : [Auto, Primary, Middle, Secondary, Back, Forward] -> I64
+button_index = |b|
+	match b {
+		Auto | Primary => 0
+		Middle => 1
+		Secondary => 2
+		Back => 3
+		Forward => 4
+	}
+
+button_bit : [Auto, Primary, Middle, Secondary, Back, Forward] -> I64
+button_bit = |b|
+	match b {
+		Auto | Primary => 1
+		Secondary => 2
+		Middle => 4
+		Back => 8
+		Forward => 16
+	}
+
+# The pressure in thousandths: the step's `:pressure`, else `default`.
+ptr_pressure : Step.Ptr, I64 -> I64
+ptr_pressure = |o, default|
+	match o.pressure {
+		Set(p) => (p * 1000).to_i64_wrap()
+		Auto => default
+	}
+
+# What differs between the events of a pointer: the button (`B`), the buttons held (`BS`), the
+# click count, the pressure, a keyboard event, and whether it is a move (it carries its own
+# sample after `;`).
+Datum : { b : I64, bs : I64, cl : U64, p : I64, key : Bool, moved : Bool }
+
+# The wire of a pointer event (`Input.pointer`, ev-events 7). The native runner has no layout:
+# every element is a box of 100 x 100 CSS px at the origin, and the point is its centre, so
+# `x`, `y` and `local` are 50 and `local.width` and `height` 100 on every element. The time is
+# the virtual clock in microseconds.
+pointer_data : State(s), Step.Ptr, Datum -> Str
+pointer_data = |st, o, x| {
+	k = if (x.key) 3 else match o.kind {
+		Mouse => 0
+		Pen => 1
+		Touch => 2
+	}
+	id = ptr_id(o)
+	primary = match st.held.first() {
+		Ok(h) => h.id == id
+		Err(_) => Bool.True
+	}
+	f = ptr_mods(o) + (if (primary) 16 else 0)
+	t = (st.now * 1000).to_i64_wrap()
+	nums = [5000, 5000, 5000, 5000, 10000, 10000, 0, 0, x.b, x.bs, f, k, id.to_i64_wrap(), x.cl.to_i64_wrap(), t, x.p, 0, 0, 0, 0, 100, 100]
+	head = Str.join_with(nums.map(|n| n.to_str()), " ")
+	if (x.moved) "${head};5000 5000 5000 5000 ${x.p.to_str()} ${t.to_str()}" else head
+}
+
+# The node a pointer event of the step goes to: the element that captured the pointer while
+# it is still mounted, else `node` (G7).
+route : State(s), Step.Ptr, U64 -> U64
+route = |st, o, node|
+	match st.held.find_first(|h| h.id == ptr_id(o)) {
+		Ok(h) =>
+			match h.capture {
+				Ok(c) if Dom.get(Dom.of(st.host), c).is_ok() => c
+				_ => node
 			}
-		# A submit button submits its form.
-		Ok((d4, e4)) if Dom.is_submit(e4) =>
-			match Dom.form_of(d4, e4) {
-				Ok(f) => event_at(st4, f.node, "submit")
-				Err(_) => Ok(st4)
+		Err(_) => node
+	}
+
+# Move the pointer onto `e`: the elements it left get `hover` false (innermost first), the ones
+# it entered `hover` true (outermost first), each once; `hover` does not bubble.
+hover_to : State(s), Dom, Dom.Elem -> Try(State(s), Stop(s))
+hover_to = |st, d, e| {
+	now = Dom.ancestors(d, e).rev().append(e).map(|x| x.node)
+	left = st.hover.keep_if(|n| !now.contains(n)).rev()
+	entered = now.keep_if(|n| !st.hover.contains(n))
+	var $s = st
+	for n in left {
+		$s = fire($s, n, "hover", "false")?
+	}
+	for n in entered {
+		$s = fire($s, n, "hover", "true")?
+	}
+	Ok({ ..$s, hover: now })
+}
+
+# A press: the pointer is down (it takes the element that asks for `|capture`) and `pointerdown`.
+pointer_down : State(s), Step.Ptr, U64 -> Try(State(s), Stop(s))
+pointer_down = |st, o, node| {
+	id = ptr_id(o)
+	bit = button_bit(o.button)
+	held = st.held.keep_if(|h| h.id != id).append({ id, bits: bit, capture: TestHost.flagged(st.host, node, "pointerdown", 128) })
+	data = pointer_data(st, o, { b: button_index(o.button) + 1, bs: bit, cl: 0, p: ptr_pressure(o, 500), key: Bool.False, moved: Bool.False })
+	event_with({ ..st, held }, node, "pointerdown", data)
+}
+
+# The end of a press, `pointerup` or `pointercancel`: it goes to the capturing element, and the
+# pointer is up after it.
+pointer_end : State(s), Step.Ptr, U64, Str -> Try(State(s), Stop(s))
+pointer_end = |st, o, node, event| {
+	target = route(st, o, node)
+	b = if (event == "pointerup") button_index(o.button) + 1 else 0
+	data = pointer_data(st, o, { b, bs: 0, cl: 0, p: ptr_pressure(o, 0), key: Bool.False, moved: Bool.False })
+	st1 = event_with(st, target, event, data)?
+	Ok({ ..st1, held: st1.held.keep_if(|h| h.id != ptr_id(o)) })
+}
+
+# A click as a mouse, pen or finger makes it: the pointer moves onto the element (no hover for a
+# finger), goes down (the focus moves, as a press does), a secondary button asks for the context
+# menu, the pointer goes up, then the click (`click`), or the `auxclick` of another button.
+pointer_click : State(s), Dom, Dom.Elem, Step.Ptr, U64 -> Try(State(s), Stop(s))
+pointer_click = |st, d, e, o, clicks| {
+	st0 = if (o.kind == Touch) st else hover_to(st, d, e)?
+	st1 = pointer_down(st0, o, e.node)?
+	st2 = move_focus(st1, if (Dom.focusable(d, e)) Ok(e.node) else Err(NoFocus))?
+	st3 = if o.button == Secondary {
+		menu = pointer_data(st2, o, { b: 3, bs: 0, cl: 0, p: 0, key: Bool.False, moved: Bool.False })
+		event_with(st2, e.node, "contextmenu", menu)?
+	} else {
+		st2
+	}
+	st4 = pointer_end(st3, o, e.node, "pointerup")?
+	match o.button {
+		Auto | Primary => activate(st4, e.node, o, clicks, Bool.False)
+		_ => {
+			aux = pointer_data(st4, o, { b: button_index(o.button) + 1, bs: 0, cl: 1, p: 0, key: Bool.False, moved: Bool.False })
+			event_with(st4, e.node, "auxclick", aux)
+		}
+	}
+}
+
+# The click of an action on `node`, in the order of G4 to G6 on every host. A click on a label
+# of a field runs no handler: the field's click follows, once. On a checkbox or radio button the
+# click toggles it unless a `|prevent` handler is on its path (G5), and then its `input` and
+# `change` handlers run before the `click` handlers (G4); an element that a handler of the
+# change removed gets no click, the ones around it that stay do. A submit button then submits.
+activate : State(s), U64, Step.Ptr, U64, Bool -> Try(State(s), Stop(s))
+activate = |st, node, o, clicks, keyboard| {
+	d = Dom.of(st.host)
+	e = match Dom.get(d, node) {
+		Ok(x) => x
+		Err(_) => return Ok(st)
+	}
+	data = pointer_data(st, o, { b: 1, bs: 0, cl: clicks, p: 0, key: keyboard, moved: Bool.False })
+	prevented = TestHost.flagged(st.host, node, "click", 32).is_ok()
+	field = if (e.tag == "label") Dom.labelled(d, e) else Err(NoField)
+	match field {
+		Ok(f) if !Dom.disabled(d, f) => {
+			st1 = move_focus(st, if (Dom.focusable(d, f)) Ok(f.node) else Err(NoFocus))?
+			activate(st1, f.node, o, clicks, keyboard)
+		}
+		_ => {
+			already = Dom.input_type(e) == "radio" and checked_of(st, e)
+			if Dom.is_toggle(e) and !prevented and !already {
+				st1 = toggle(st, d, e)
+				st2 = event_at(event_at(st1, node, "input")?, node, "change")?
+				click_at(st2, [node].concat(e.up.rev()), data)
+			} else {
+				st1 = event_with(st, node, "click", data)?
+				match again(st1, node) {
+					Ok((d1, e1)) if Dom.is_submit(e1) and !prevented =>
+						match Dom.form_of(d1, e1) {
+							Ok(f) => event_at(st1, f.node, "submit")
+							Err(_) => Ok(st1)
+						}
+					_ => Ok(st1)
+				}
 			}
-		_ => Ok(st4)
+		}
+	}
+}
+
+# The click at the first of `nodes` (the element, then the ones around it, nearest first) that is
+# still mounted: a handler of the change may have removed the element.
+click_at : State(s), List(U64), Str -> Try(State(s), Stop(s))
+click_at = |st, nodes, data| {
+	d = Dom.of(st.host)
+	match nodes.find_first(|n| Dom.get(d, n).is_ok()) {
+		Ok(n) => event_with(st, n, "click", data)
+		Err(_) => Ok(st)
+	}
+}
+
+# The virtual time a finger must stay down for a long press (the contextmenu of touch hosts).
+long_press_ms : U64
+long_press_ms = 500
+
+# A touch held for `ms`: `pointerdown`, the virtual clock runs, and at the threshold the
+# `contextmenu` of a long press, then `pointerup`; a shorter touch is a tap and clicks.
+long_press : State(s), Dom, Dom.Elem, U64 -> Try(State(s), Stop(s))
+long_press = |st, d, e, ms| {
+	o = { ..Step.ptr0, kind: Touch }
+	st1 = pointer_down(st, o, e.node)?
+	st2 = move_focus(st1, if (Dom.focusable(d, e)) Ok(e.node) else Err(NoFocus))?
+	st3 = advance(st2, ms)?
+	if ms >= long_press_ms {
+		menu = pointer_data(st3, o, { b: 0, bs: 0, cl: 0, p: 0, key: Bool.False, moved: Bool.False })
+		st4 = event_with(st3, e.node, "contextmenu", menu)?
+		pointer_end(st4, o, e.node, "pointerup")
+	} else {
+		st4 = pointer_end(st3, o, e.node, "pointerup")?
+		activate(st4, e.node, o, 1, Bool.False)
 	}
 }
 
@@ -711,7 +927,7 @@ set_check = |st, loc, want| {
 		} else if checked_of(st, e) == want {
 			Ok(st)
 		} else {
-			st1 = click(st, d, e)?
+			st1 = pointer_click(st, d, e, Step.ptr0, 1)?
 			# The clicked element, also when the click removed it (a todo under a filter).
 			if (checked_at(st1, e.node) == Ok(want)) Ok(st1) else Err(Fail("the click did not change the checked state"))
 		}
@@ -723,7 +939,7 @@ set_check = |st, loc, want| {
 		if aria(st, e.node) == want {
 			Ok(st)
 		} else {
-			st1 = click(st, d, e)?
+			st1 = pointer_click(st, d, e, Step.ptr0, 1)?
 			if (aria(st1, e.node) == want) Ok(st1) else Err(Fail("the click did not change aria-checked"))
 		}
 	} else {
@@ -1485,17 +1701,26 @@ read = |st, loc| {
 step : State(s), Step -> Try(State(s), Stop(s))
 step = |st, s|
 	match s {
-		Click(loc) => {
+		Click(loc, o) => {
 			(d, e) = actionable(st, loc)?
-			click(st, d, e)
+			pointer_click(st, d, e, o, if (o.clicks == 0) 1 else o.clicks)
 		}
-		# As a browser: two clicks, then `dblclick`, each while the element is still there.
+		ContextClick(loc, o) => {
+			(d, e) = actionable(st, loc)?
+			pointer_click(st, d, e, { ..o, button: Secondary }, 1)
+		}
+		LongPress(loc, ms) => {
+			(d, e) = actionable(st, loc)?
+			long_press(st, d, e, ms)
+		}
+		# As a browser: two clicks (the second one counts 2), then `dblclick`, each while the
+		# element is still there.
 		DblClick(loc) => {
 			(d, e) = actionable(st, loc)?
-			st1 = click(st, d, e)?
+			st1 = pointer_click(st, d, e, Step.ptr0, 1)?
 			match again(st1, e.node) {
 				Ok((d1, e1)) => {
-					st2 = click(st1, d1, e1)?
+					st2 = pointer_click(st1, d1, e1, Step.ptr0, 2)?
 					match again(st2, e.node) {
 						Ok(_) => event_at(st2, e.node, "dblclick")
 						Err(_) => Ok(st2)
@@ -1571,17 +1796,38 @@ step = |st, s|
 				}
 				Err(_) => Err(Fail("there is no page to go forward to"))
 			}
-		PointerMove(loc) => {
-			(_, e) = actionable(st, loc)?
-			event_with(st, e.node, "pointermove", "0 0 0 0 0 0")
+		# A move: the hover chain (none for a finger, or while the pointer is captured), then the
+		# `pointermove` of the pointer, at the element that captured it, else the target.
+		PointerMove(loc, o) => {
+			(d, e) = actionable(st, loc)?
+			held = st.held.find_first(|h| h.id == ptr_id(o))
+			captured = match held {
+				Ok(h) => h.capture.is_ok()
+				Err(_) => Bool.False
+			}
+			st1 = if (o.kind == Touch or captured) st else hover_to(st, d, e)?
+			bits = match held {
+				Ok(h) => h.bits
+				Err(_) => 0
+			}
+			data = pointer_data(st1, o, { b: 0, bs: bits, cl: 0, p: ptr_pressure(o, if (bits != 0) 500 else 0), key: Bool.False, moved: Bool.True })
+			event_with(st1, route(st1, o, e.node), "pointermove", data)
 		}
-		PointerDown(loc) => {
+		PointerDown(loc, o) => {
 			(_, e) = actionable(st, loc)?
-			event_with(st, e.node, "pointerdown", "0 0 0 0 0 0")
+			pointer_down(st, o, e.node)
 		}
-		PointerUp(loc) => {
+		PointerUp(loc, o) => {
 			(_, e) = actionable(st, loc)?
-			event_with(st, e.node, "pointerup", "0 0 0 0 0 0")
+			pointer_end(st, o, e.node, "pointerup")
+		}
+		PointerCancel(loc, o) => {
+			(_, e) = actionable(st, loc)?
+			pointer_end(st, o, e.node, "pointercancel")
+		}
+		Wheel(loc, dy, o) => {
+			(_, e) = actionable(st, loc)?
+			event_with(st, e.node, "wheel", "5000 5000 0 ${(dy * 100).to_str()} 0 ${if (o.zoom) "1" else "0"} ${ptr_mods(o).to_str()}")
 		}
 		ExpectText(loc, want) => {
 			(_, e) = read(st, loc)?

@@ -27,8 +27,9 @@ Stats : { evals : U64, writes : U64, next : U64, each : U64, done : { evals : U6
 # (`Attr.writes`) change nothing here: a full write.
 Write : [Full, Select, Shape]
 
-# The origin of a handler's write: `up` is the scope of the list around its item.
-Origin : { up : Bool, write : Write }
+# The origin of a handler's write: `up` is the scope of the list around its item. `flags`:
+# the mode of the handler (`Attr.On`), which `flagged` reads (`|prevent`, `|capture`).
+Origin : { up : Bool, write : Write, flags : U16 }
 
 # The gate rule of a refresh (docs/gpu/improve-A-model.md, 1.4): the model
 # before the write, and whether gates apply. They apply after a full write,
@@ -43,7 +44,7 @@ LAttr(s) := [
 	LBool(Str, Out.Text(s), Bool),
 	LStyle(Str, Out.Text(s), Str),
 	LOn(Str, Origin, Out.Fn(s)),
-	LOnWith(Str, Ctx.Act(s)),
+	LOnWith(Str, U16, Ctx.Act(s)),
 	LNoop(Str),
 ]
 
@@ -283,7 +284,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	dispatch_given : TestHost(s), U64, Str, Str, List(s) -> Try((TestHost(s), U64), [NeedsCtx(TestHost.CtxCall(s)), NotModeled, NoNode])
 	dispatch_given = |h, node, event, ev, given| {
 		chain = elems(h.live, []).find_first(|c| node_of(c) == node) ? |_| NoNode
-		bubbles = !["focus", "blur", "mouseenter", "mouseleave"].contains(event)
+		bubbles = !["focus", "blur", "mouseenter", "mouseleave", "hover", "lock"].contains(event)
 		hops = if (bubbles) chain.map(|e| e.node).rev() else [node]
 		all = entries(h.live).keep_if(|e| e.event == event)
 		groups = hops.map(|n| all.keep_if(|e| node_of(e.chain) == n)).keep_if(|g| !g.is_empty())
@@ -313,6 +314,23 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 			$h = refresh_all($h, $m, g)
 		}
 		Ok(($h, $used))
+	}
+
+	## The nearest element on the path of `node` (itself, then its ancestors) that has a
+	## handler of `event` whose mode has a bit of `bits` (`Attr.On`: 32 `|prevent`, 128
+	## `|capture`), and its node. The spec runner reads the static flags of a click or a
+	## pointer press with it (G5, G7).
+	flagged : TestHost(s), U64, Str, U16 -> Try(U64, [None])
+	flagged = |h, node, event, bits| {
+		chain = match elems(h.live, []).find_first(|c| node_of(c) == node) {
+			Ok(c) => c
+			Err(_) => return Err(None)
+		}
+		all = entries(h.live).keep_if(|e| e.event == event and e.flags.bitwise_and(bits) != 0)
+		match chain.map(|e| e.node).rev().find_first(|n| all.any(|e| node_of(e.chain) == n)) {
+			Ok(n) => Ok(n)
+			Err(_) => Err(None)
+		}
 	}
 
 	## A handler that takes a Ctx, reached by `dispatch_given`: call `act` with
@@ -535,8 +553,8 @@ mount_attr = |a, model, env, st| {
 				(LDyn(n, f, Out.str(f, model, env)), hole)
 			}
 		# The event alone: write labels may follow it after a space (`Attr.writes`).
-		On(e, m, Pure(k)) => (LOn(event_of(e), { up: m.bitwise_and(1) != 0, write: write_of(m) }, k), st)
-		On(e, _, With(k)) => (LOnWith(event_of(e), k), st)
+		On(e, m, Pure(k)) => (LOn(event_of(e), { up: m.bitwise_and(1) != 0, write: write_of(m), flags: m }, k), st)
+		On(e, m, With(k)) => (LOnWith(event_of(e), m, k), st)
 		RemoveIf(e, _) | OnList(e, _) | Select(e) => (LNoop(e), st)
 	}
 }
@@ -684,7 +702,7 @@ refresh_attr = |a, model, env, st|
 			v = Out.str(f, model, env)
 			(LStyle(n, f, v), again(st, v == old))
 		}
-		LStatic(_, _) | LOn(_, _, _) | LOnWith(_, _) | LNoop(_) => (a, st)
+		LStatic(_, _) | LOn(_, _, _) | LOnWith(_, _, _) | LNoop(_) => (a, st)
 	}
 
 # The next step of the origin below `path`, when the origin is inside `path`.
@@ -965,7 +983,7 @@ resolved = |tag, las|
 				LStatic(n, v) | LDyn(n, _, v) | LProp(n, _, v) => if (View.refuses(tag, n, v)) Err(Off) else Ok(Pair(n, v))
 				LBool(n, _, b) => if (b and !View.refuses(tag, n, "")) Ok(Bare(n)) else Err(Off)
 				LStyle(n, _, v) => Ok(Style(n, v))
-				LOn(_, _, _) | LOnWith(_, _) | LNoop(_) => Err(Off)
+				LOn(_, _, _) | LOnWith(_, _, _) | LNoop(_) => Err(Off)
 			},
 	)
 
@@ -1225,7 +1243,7 @@ task_list = |live|
 Act(s) : [Pure(Out.Fn(s)), WithCtx(Ctx.Act(s)), Noop]
 
 # A mounted handler: its element (number and ancestor chain), event, env, origin scope path, and the kind of its write.
-Entry(s) : { elem : U64, chain : List(Elem), event : Str, env : List(U64), path : List(Step), write : Write, act : Act(s) }
+Entry(s) : { elem : U64, chain : List(Elem), event : Str, env : List(U64), path : List(Step), write : Write, flags : U16, act : Act(s) }
 
 is_noop : Act(s) -> Bool
 is_noop = |act|
@@ -1268,9 +1286,9 @@ walk = |live, env, path, chain, acc|
 				|a|
 					match a {
 						# An `up` write is the list around the item: the origin is the scope of the list.
-						LOn(e, o, k) => Ok({ elem: acc.n, chain: me, event: e, env, path: if (o.up) list_path(path) else path, write: o.write, act: Pure(k) })
-						LOnWith(e, k) => Ok({ elem: acc.n, chain: me, event: e, env, path, write: Full, act: WithCtx(k) })
-						LNoop(e) => Ok({ elem: acc.n, chain: me, event: e, env, path, write: Full, act: Noop })
+						LOn(e, o, k) => Ok({ elem: acc.n, chain: me, event: e, env, path: if (o.up) list_path(path) else path, write: o.write, flags: o.flags, act: Pure(k) })
+						LOnWith(e, m, k) => Ok({ elem: acc.n, chain: me, event: e, env, path, write: Full, flags: m, act: WithCtx(k) })
+						LNoop(e) => Ok({ elem: acc.n, chain: me, event: e, env, path, write: Full, flags: 0, act: Noop })
 						_ => Err(NotHandler)
 					},
 			)
@@ -1288,7 +1306,7 @@ walk = |live, env, path, chain, acc|
 				On(_, _, With(k)) => WithCtx(k)
 				_ => Noop
 			}
-			{ n: acc.n + 1, out: acc.out.append({ elem: acc.n, chain: me, event, env, path, write: Full, act }) }
+			{ n: acc.n + 1, out: acc.out.append({ elem: acc.n, chain: me, event, env, path, write: Full, flags: 0, act }) }
 		}
 	}
 

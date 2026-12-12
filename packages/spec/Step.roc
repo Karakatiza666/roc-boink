@@ -17,7 +17,9 @@ import Scm
 ## the arguments of a `.scm` form or the tokens of a canonical step line
 ## (`Emit`), so both spellings mean the same steps.
 Step := [
-	Click(Loc),
+	## A click: the pointer moves to the element, goes down and up, and the click follows
+	## (docs/BOINK_SPECS.md 3.1, row EV4). `Ptr`: the pointer options.
+	Click(Loc, Ptr),
 
 	## Two clicks and a `dblclick` on the element (the browser's double click).
 	DblClick(Loc),
@@ -36,11 +38,23 @@ Step := [
 	Navigate(Str),
 	Back,
 	Forward,
-	PointerMove(Loc),
-	PointerDown(Loc),
+	PointerMove(Loc, Ptr),
+	PointerDown(Loc, Ptr),
 
 	## A `pointerup` at the middle of the element, without the rest of a click.
-	PointerUp(Loc),
+	PointerUp(Loc, Ptr),
+
+	## A `pointercancel` of the pointer that is down (a lost capture, a system gesture).
+	PointerCancel(Loc, Ptr),
+
+	## A right click: `pointerdown`, `contextmenu`, `pointerup` and the `auxclick` of the
+	## secondary button.
+	ContextClick(Loc, Ptr),
+
+	## A touch held for `ms` of virtual time (`:ms`, 500 by default): `pointerdown`, then the
+	## `contextmenu` of a long press once 500 ms have passed, then `pointerup`; a shorter
+	## hold is a tap (`click`).
+	LongPress(Loc, U64),
 	ExpectText(Loc, Str),
 	ExpectValue(Loc, Str),
 	ExpectVisible(Loc),
@@ -100,7 +114,7 @@ Step := [
 	Scheme([Light, Dark]),
 	Motion([Reduce, NoPreference]),
 	Ime([Enable, Disable, Preedit({ text : Str, cursor : [AtEnd, At(U64)] }), Commit(Str), ClearCommit(Str)]),
-	Wheel(Loc, I64),
+	Wheel(Loc, I64, Ptr),
 	Drag({ target : Loc, from_x : Dec, from_y : Dec, to_x : Dec, to_y : Dec }),
 	ExpectRect({ target : Loc, x : Dec, y : Dec, width : Dec, height : Dec }),
 	Screenshot(Str),
@@ -164,6 +178,16 @@ Step := [
 	## platform's shortcut key: Control on the native, web and Blitz runners off Apple, Command
 	## on the macOS runner; `ctrl` and `meta` are the physical Control and Meta keys.
 	Chord : { ctrl : Bool, alt : Bool, shift : Bool, meta : Bool, primary : Bool, key : Str }
+
+	## The options of a pointer step (row EV4, `:button`, `:mods`, `:kind`, `:pressure`,
+	## `:clicks`, `:id`, `:zoom`): `Auto` and 0 are the step's own default (the primary
+	## button, no modifier, a mouse, the device's pressure, one click, the kind's own pointer
+	## id). `mods` are the names of a chord in the order Primary, Control, Alt, Shift, Meta.
+	Ptr : { button : [Auto, Primary, Middle, Secondary, Back, Forward], mods : List(Str), kind : [Mouse, Pen, Touch], pressure : [Auto, Set(Dec)], clicks : U64, id : U64, zoom : Bool }
+
+	## The options of a step that gives none.
+	ptr0 : Ptr
+	ptr0 = { button: Auto, mods: [], kind: Mouse, pressure: Auto, clicks: 0, id: 0, zoom: Bool.False }
 
 	## The runners (docs/BOINK_SPECS.md 1). `Dvui` is the DVUI spec driver on the
 	## engine, `DvuiWalk` the same driver on the DVUI walk (DVUI's testing
@@ -565,6 +589,10 @@ Step := [
 			(Web, Host({ words, .. })) if Step.web_host(words) => Err(Runs)
 			(Web, Until({ check: Host({ words, .. }), .. })) if Step.web_host(words) => Err(Runs)
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
+			# Row EV4: the pointer options and the new pointer steps are the native runner's
+			# until the web (EV2), Blitz (EV3), DVUI (EV8) and macOS (EV7) hosts send the pointer data.
+			(Web, ContextClick(_, _)) | (Web, LongPress(_, _)) | (Web, PointerCancel(_, _)) => Ok("the web runner sends no pointer data beyond a plain click yet; the native runner runs it")
+			(h, s) if h != Native and Step.pointer_options(s) => Ok("the ${Step.host_name(h)} runner sends no pointer options (:button, :mods, :kind, :pressure, :clicks, :id, :zoom) yet; the native runner runs them")
 			(Native, s) | (Blitz, s) | (Dvui, s) | (DvuiWalk, s) if Step.served(s) => Ok("a check of a served page (an HTTP response, hydration); the web runner reads it")
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
 			(Native, ExpectPendingEffects(_)) => Ok(no_effects)
@@ -598,19 +626,27 @@ Step := [
 			_ => Err(Runs)
 		}
 
+	## A pointer step with options: the runners but the native one refuse it (`refusal`).
+	pointer_options : Step -> Bool
+	pointer_options = |step|
+		match step {
+			Click(_, o) | PointerMove(_, o) | PointerDown(_, o) | PointerUp(_, o) | Wheel(_, _, o) => o != Step.ptr0
+			_ => Bool.False
+		}
+
 	## The steps the Blitz driver reads (the Blitz harness, `--boink-spec`;
 	## docs/BOINK_SPECS.md 6.2). A step not listed is refused (`refusal`), so a
 	## new step is refused until the driver reads it.
 	blitz_runs : Step -> Bool
 	blitz_runs = |step|
 		match step {
-			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Press(_) | Focus(_) | Blur(_) | PointerMove(_) => Bool.True
+			Click(_, _) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Press(_) | Focus(_) | Blur(_) | PointerMove(_, _) => Bool.True
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Wait(_) => Bool.True
 			Size(_) | Scheme(_) | Motion(_) | Ime(_) | Screenshot(_) | Mark(_) | Delta(_) | Labels => Bool.True
 			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) | Dispatch(_) => Bool.True
-			Wheel(_, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
+			Wheel(_, _, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
 			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) | ExpectEntry(_, _) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
 			Until({ check, .. }) => Step.blitz_runs(check)
@@ -624,7 +660,7 @@ Step := [
 	dvui_runs : Step -> Bool
 	dvui_runs = |step|
 		match step {
-			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) => Bool.True
+			Click(_, _) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) => Bool.True
 			Focus(_) | Blur(_) | ExpectFocused(_) => Bool.True
 			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
@@ -646,7 +682,7 @@ Step := [
 	macos_runs : Step -> Bool
 	macos_runs = |step|
 		match step {
-			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) | Advance(_) | Press(_) | PointerMove(_) => Bool.True
+			Click(_, _) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) | Advance(_) | Press(_) | PointerMove(_, _) => Bool.True
 			Focus(_) | Blur(_) | ExpectFocused(_) => Bool.True
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
@@ -667,7 +703,7 @@ Step := [
 	dvui_walk_runs : Step -> Bool
 	dvui_walk_runs = |step|
 		match step {
-			PointerMove(_) | ExpectVisible(_) | Scheme(_) => Bool.True
+			PointerMove(_, _) | ExpectVisible(_) | Scheme(_) => Bool.True
 			Until({ check, .. }) => Step.dvui_walk_runs(check)
 			_ => Step.dvui_runs(step)
 		}
@@ -699,7 +735,7 @@ Step := [
 	rendered : Step -> Bool
 	rendered = |step|
 		match step {
-			Size(_) | Scheme(_) | Motion(_) | Wheel(_, _) | ExpectRect(_) => Bool.True
+			Size(_) | Scheme(_) | Motion(_) | ExpectRect(_) => Bool.True
 			_ => Step.css_check(step)
 		}
 
@@ -718,7 +754,7 @@ Step := [
 	name : Step -> Str
 	name = |step|
 		match step {
-			Click(_) => "click"
+			Click(_, _) => "click"
 			DblClick(_) => "dblclick"
 			Fill(_, _) => "fill"
 			Check(_) => "check"
@@ -731,9 +767,12 @@ Step := [
 			Navigate(_) => "navigate"
 			Back => "back"
 			Forward => "forward"
-			PointerMove(_) => "pointer-move"
-			PointerDown(_) => "pointer-down"
-			PointerUp(_) => "pointer-up"
+			PointerMove(_, _) => "pointer-move"
+			PointerDown(_, _) => "pointer-down"
+			PointerUp(_, _) => "pointer-up"
+			PointerCancel(_, _) => "pointer-cancel"
+			ContextClick(_, _) => "context-click"
+			LongPress(_, _) => "long-press"
 			ExpectText(_, _) => "expect-text"
 			ExpectValue(_, _) => "expect-value"
 			ExpectVisible(_) => "expect-visible"
@@ -777,7 +816,7 @@ Step := [
 			Scheme(_) => "scheme"
 			Motion(_) => "motion"
 			Ime(_) => "ime"
-			Wheel(_, _) => "wheel"
+			Wheel(_, _, _) => "wheel"
 			Drag(_) => "drag"
 			ExpectRect(_) => "expect-rect"
 			Screenshot(_) => "screenshot"
@@ -1417,6 +1456,109 @@ Step := [
 		Ok((make(l), c1))
 	}
 
+	## A pointer step: a locator, then the options it allows (`ptr_opts`).
+	pointer : (Loc, Ptr -> Step), List(Str) -> (Cur -> Try((Step, Cur), Scm.Problem))
+	pointer = |make, allowed| |c| {
+		(l, c1) = Step.loc(c)?
+		(o, c2) = Step.ptr_opts(c1, allowed)?
+		Ok((make(l, o), c2))
+	}
+
+	## The pointer options left on the step, in any order, each once, only those of `allowed`:
+	## `:button primary|middle|secondary|back|forward`, `:mods "Primary+Shift"` (the names of a
+	## chord), `:kind mouse|pen|touch`, `:pressure 0.5` (0 to 1), `:clicks N` (the click count
+	## of the event), `:id N` (the pointer id) and `:zoom` (a wheel that is a pinch).
+	ptr_opts : Cur, List(Str) -> Try((Ptr, Cur), Scm.Problem)
+	ptr_opts = |c, allowed| {
+		var $c = c
+		var $o = Step.ptr0
+		var $seen = []
+		while Step.has_more($c) {
+			(i, co) = Step.item($c, "an option")?
+			at = Step.sx_of(i)
+			opt = match i {
+				F(sx) => Scm.symbol(sx, "an option")?
+				T(t) => t.text
+			}
+			if !allowed.contains(opt) {
+				return Err(Scm.bad(at, "${c.name} takes ${Str.join_with(allowed, ", ")}, got ${opt}"))
+			}
+			if $seen.contains(opt) {
+				return Err(Scm.bad(at, "${opt} is given twice"))
+			}
+			$seen = $seen.append(opt)
+			$c = co
+			match opt {
+				":button" => {
+					(b, cv) = Step.choice($c, ":button", [("primary", Primary), ("middle", Middle), ("secondary", Secondary), ("back", Back), ("forward", Forward)])?
+					$o = { ..$o, button: b }
+					$c = cv
+				}
+				":mods" => {
+					(t, cv) = Step.text($c, ":mods")?
+					names = ["Primary", "Control", "Alt", "Shift", "Meta"]
+					given = t.split_on("+")
+					for m in given {
+						if !names.contains(m) {
+							return Err(Scm.bad(at, ":mods names ${Step.or_list(names)} joined by +, got \"${t}\""))
+						}
+					}
+					if given.len() != names.keep_if(|m| given.contains(m)).len() {
+						return Err(Scm.bad(at, ":mods names a modifier twice: \"${t}\""))
+					}
+					$o = { ..$o, mods: names.keep_if(|m| given.contains(m)) }
+					$c = cv
+				}
+				":kind" => {
+					(k, cv) = Step.choice($c, ":kind", [("mouse", Mouse), ("pen", Pen), ("touch", Touch)])?
+					$o = { ..$o, kind: k }
+					$c = cv
+				}
+				":pressure" => {
+					(p, cv) = Step.dec($c, ":pressure")?
+					if p < 0 or p > 1 {
+						return Err(Scm.bad(at, ":pressure is 0 to 1"))
+					}
+					$o = { ..$o, pressure: Set(p) }
+					$c = cv
+				}
+				":clicks" => {
+					(n, cv) = Step.ordinal($c, ":clicks")?
+					$o = { ..$o, clicks: n }
+					$c = cv
+				}
+				":id" => {
+					(n, cv) = Step.ordinal($c, ":id")?
+					$o = { ..$o, id: n }
+					$c = cv
+				}
+				_ => {
+					$o = { ..$o, zoom: Bool.True }
+				}
+			}
+		}
+		Ok(($o, $c))
+	}
+
+	## `(long-press LOC)` or `(long-press LOC :ms N)`: how long the touch is held.
+	long_press : Cur -> Try((Step, Cur), Scm.Problem)
+	long_press = |c| {
+		(l, c1) = Step.loc(c)?
+		if !Step.has_more(c1) {
+			return Ok((LongPress(l, 500), c1))
+		}
+		(i, c2) = Step.item(c1, "an option")?
+		opt = match i {
+			F(sx) => Scm.symbol(sx, "an option")?
+			T(t) => t.text
+		}
+		if opt != ":ms" {
+			return Err(Scm.bad(Step.sx_of(i), "long-press takes :ms, got ${opt}"))
+		}
+		(ms, c3) = Step.uint(c2, ":ms")?
+		Ok((LongPress(l, ms), c3))
+	}
+
 	## A step of a locator and a text.
 	on_text : (Loc, Str -> Step), Str -> (Cur -> Try((Step, Cur), Scm.Problem))
 	on_text = |make, what| |c| {
@@ -1921,7 +2063,7 @@ Step := [
 	## Every step: its name, its argument count in a form and its grammar.
 	forms : List(Form)
 	forms = [
-		{ name: "click", arity: Exactly(1), parse: Step.on(|l| Click(l)) },
+		{ name: "click", arity: Any, parse: Step.pointer(|l, o| Click(l, o), [":button", ":mods", ":kind", ":pressure", ":clicks", ":id"]) },
 		{ name: "dblclick", arity: Exactly(1), parse: Step.on(|l| DblClick(l)) },
 		{ name: "fill", arity: Exactly(2), parse: Step.on_text(|l, t| Fill(l, t), "the text") },
 		{ name: "check", arity: Exactly(1), parse: Step.on(|l| Check(l)) },
@@ -1941,9 +2083,12 @@ Step := [
 		},
 		{ name: "back", arity: Exactly(0), parse: Step.bare(Back) },
 		{ name: "forward", arity: Exactly(0), parse: Step.bare(Forward) },
-		{ name: "pointer-move", arity: Exactly(1), parse: Step.on(|l| PointerMove(l)) },
-		{ name: "pointer-down", arity: Exactly(1), parse: Step.on(|l| PointerDown(l)) },
-		{ name: "pointer-up", arity: Exactly(1), parse: Step.on(|l| PointerUp(l)) },
+		{ name: "pointer-move", arity: Any, parse: Step.pointer(|l, o| PointerMove(l, o), [":button", ":mods", ":kind", ":pressure", ":id"]) },
+		{ name: "pointer-down", arity: Any, parse: Step.pointer(|l, o| PointerDown(l, o), [":button", ":mods", ":kind", ":pressure", ":id"]) },
+		{ name: "pointer-up", arity: Any, parse: Step.pointer(|l, o| PointerUp(l, o), [":button", ":mods", ":kind", ":pressure", ":id"]) },
+		{ name: "pointer-cancel", arity: Any, parse: Step.pointer(|l, o| PointerCancel(l, o), [":kind", ":id"]) },
+		{ name: "context-click", arity: Any, parse: Step.pointer(|l, o| ContextClick(l, o), [":mods", ":kind", ":pressure", ":id"]) },
+		{ name: "long-press", arity: Any, parse: Step.long_press },
 		{ name: "expect-text", arity: Exactly(2), parse: Step.on_text(|l, t| ExpectText(l, t), "the text") },
 		{ name: "expect-value", arity: Exactly(2), parse: Step.on_text(|l, t| ExpectValue(l, t), "the value") },
 		{ name: "expect-visible", arity: Exactly(1), parse: Step.on(|l| ExpectVisible(l)) },
@@ -2089,11 +2234,12 @@ Step := [
 		{ name: "ime", arity: Between(1, 3), parse: Step.ime },
 		{
 			name: "wheel",
-			arity: Exactly(2),
+			arity: Any,
 			parse: |c| {
 				(l, c1) = Step.loc(c)?
 				(dy, c2) = Step.int(c1, "the wheel delta")?
-				Ok((Wheel(l, dy), c2))
+				(o, c3) = Step.ptr_opts(c2, [":mods", ":zoom"])?
+				Ok((Wheel(l, dy, o), c3))
 			},
 		},
 		{
@@ -2639,7 +2785,7 @@ expect {
 		Ok(spec) =>
 			spec.name == "Counter: two clicks up, one down"
 				and spec.setup == []
-				and spec.steps.map(|p| p.step) == [Click(plus), ExpectCalls(1), Click(plus), Click({ by: Role({ role: "button", name: "-" }), nth: Unique }), ExpectText({ by: Label("count"), nth: Unique }, "1"), ExpectLaw, Size({ width: 320, height: 200, scale: 1 })]
+				and spec.steps.map(|p| p.step) == [Click(plus, Step.ptr0), ExpectCalls(1), Click(plus, Step.ptr0), Click({ by: Role({ role: "button", name: "-" }), nth: Unique }, Step.ptr0), ExpectText({ by: Label("count"), nth: Unique }, "1"), ExpectLaw, Size({ width: 320, height: 200, scale: 1 })]
 				and spec.steps.map(|p| p.only) == [[], [], [], [], [], [], [Blitz, Dvui]]
 				and spec.steps.map(|p| p.pos.line) == [3, 4, 5, 6, 7, 8, 9]
 		Err(_) => Bool.False
@@ -2655,7 +2801,7 @@ expect {
 		\\  (click (test-id "t" :nth 0))
 		\\  (click (role "link" :nth 1 :name "Home"))))
 	Step.parse(text).map_ok(|s| s.steps.map(|p| p.step))
-		== Ok([Click({ by: Css("#inc"), nth: Nth(2) }), Click({ by: Text("Hi"), nth: Unique }), Click({ by: TestId("t"), nth: Nth(0) }), Click({ by: Role({ role: "link", name: "Home" }), nth: Nth(1) })])
+		== Ok([Click({ by: Css("#inc"), nth: Nth(2) }, Step.ptr0), Click({ by: Text("Hi"), nth: Unique }, Step.ptr0), Click({ by: TestId("t"), nth: Nth(0) }, Step.ptr0), Click({ by: Role({ role: "link", name: "Home" }), nth: Nth(1) }, Step.ptr0)])
 }
 
 ## The steps of a spec, or none.
@@ -2689,7 +2835,7 @@ expect {
 	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
 	blitz = Step.for_host(spec, Blitz).map_ok(|ps| ps.map(|p| p.step))
 	native = Step.for_host(spec, Native).map_ok(|ps| ps.map(|p| p.step))
-	blitz == Ok([Click({ by: Label("a"), nth: Unique }), Labels]) and native == Ok([Click({ by: Label("a"), nth: Unique }), ExpectLaw])
+	blitz == Ok([Click({ by: Label("a"), nth: Unique }, Step.ptr0), Labels]) and native == Ok([Click({ by: Label("a"), nth: Unique }, Step.ptr0), ExpectLaw])
 }
 
 expect {
@@ -2705,7 +2851,7 @@ expect {
 	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
 	walk = Step.for_host(spec, DvuiWalk).map_ok(|ps| ps.map(|p| p.step))
 	engine = Step.for_host(spec, Dvui).map_err(Scm.describe)
-	walk == Ok([PointerMove({ by: Label("a"), nth: Unique }), Scheme(Dark), Host({ words: ["slide", "#s", "3"], nth: Unique })])
+	walk == Ok([PointerMove({ by: Label("a"), nth: Unique }, Step.ptr0), Scheme(Dark), Host({ words: ["slide", "#s", "3"], nth: Unique })])
 		and engine == Err("1:45: pointer-move does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts")
 		and Step.view_of(DvuiWalk) == Dvui
 		and Step.app_for({ name: "n", setup: [], steps: [] }, DvuiWalk) == Err("the dvui-walk runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))")
@@ -2765,7 +2911,7 @@ expect {
 expect problem_of("(test \"t\" (steps (fill (label \"a\") \"b)))") == "1:36: unterminated string"
 expect problem_of("(test \"t\" (steps (click (label \"a\")))))") == "1:39: expected exactly one top-level s-expression"
 expect problem_of("(test \"t\"\n  (steps\n    (click (label \"a\"))\n    (clik (label \"a\"))))") == "4:5: unknown step clik"
-expect problem_of("(test \"t\" (steps (click (label \"a\") (label \"b\"))))") == "1:18: click takes 1 argument(s), got 2"
+expect problem_of("(test \"t\" (steps (dblclick (label \"a\") (label \"b\"))))") == "1:18: dblclick takes 1 argument(s), got 2"
 expect problem_of("(test \"t\" (steps (click (button \"+\"))))") == "1:25: unknown locator kind button; expected role, label, text, test-id or css"
 expect problem_of("(test \"t\" (steps (click (role button))))") == "1:25: a role locator is (role ROLE :name \"NAME\"), optionally with :nth K"
 expect problem_of("(test \"t\" (steps\n  (labels)))") == "2:3: labels is a host step; put it in (only HOST ...)"
@@ -2818,7 +2964,7 @@ expect {
 	text =
 		\\(test "r" (steps (click (css "#a")) (expect-react "plus") (only web blitz (expect-react "drop" :skip holes writes :at-most all))))
 	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
-	spec.steps.map(|p| p.step) == [Click({ by: Css("#a"), nth: Unique }), ExpectReact({ name: "plus", at_most: [], skip: [] }), ExpectReact({ name: "drop", at_most: ["all"], skip: ["writes", "holes"] })]
+	spec.steps.map(|p| p.step) == [Click({ by: Css("#a"), nth: Unique }, Step.ptr0), ExpectReact({ name: "plus", at_most: [], skip: [] }), ExpectReact({ name: "drop", at_most: ["all"], skip: ["writes", "holes"] })]
 		and Step.for_host(spec, Dvui).is_ok()
 		and Step.for_host(spec, DvuiWalk).is_ok()
 		and Step.for_host(spec, Native).is_ok()
@@ -2845,7 +2991,7 @@ expect problem_of("(test \"t\" (steps (until 100 (expect-react \"a\"))))") == "1
 ## The action steps start a checkpoint's window; checks, marks, reports and staged answers do not.
 expect {
 	l = { by: Css("#a"), nth: Unique }
-	[Click(l), Advance(5), Wait(1), Fill(l, "x"), Reload, Host({ words: ["toggle", "#a"], nth: Unique })].all(Step.is_action)
+	[Click(l, Step.ptr0), Advance(5), Wait(1), Fill(l, "x"), Reload, Host({ words: ["toggle", "#a"], nth: Unique })].all(Step.is_action)
 		and ![ExpectLaw, ExpectReact({ name: "a", at_most: [], skip: [] }), ExpectText(l, "x"), Until({ ms: 5, check: ExpectLaw }), MarkNode(l, "m"), Mark("m"), Labels, Screenshot("a.png"), Dump, AnswerPort({ occurrence: 1, answer: TooLarge }), Host({ words: ["expect", "running", "0"], nth: Unique })].any(Step.is_action)
 }
 
@@ -3016,3 +3162,44 @@ expect {
 		and Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:96: dispatch does not run on web: a host step of another runner")
 }
 expect problem_of("(test \"d\" (steps (dispatch (css \"#a\") input \"x\")))") == "1:18: dispatch is a host step; put it in (only HOST ...)"
+
+## Row EV4: the pointer options, in a form and on a line, their errors, and the refusal on
+## every runner but the native one.
+expect {
+	spec = |body| Step.parse("(test \"p\" (steps ${body}))") ?? { name: "", setup: [], steps: [] }
+	one = |body| spec(body).steps.map(|p| p.step)
+	opts = { ..Step.ptr0, button: Secondary, mods: ["Primary", "Shift"], kind: Pen, pressure: Set(0.5), id: 4 }
+	a = { by: Css("#a"), nth: Unique }
+	one("(click (css \"#a\"))") == [Click(a, Step.ptr0)]
+		and one("(click (css \"#a\") :button secondary :mods \"Shift+Primary\" :kind pen :pressure 0.5 :id 4)") == [Click(a, opts)]
+		and one("(click (css \"#a\") :clicks 2)") == [Click(a, { ..Step.ptr0, clicks: 2 })]
+		and one("(context-click (css \"#a\") :kind touch)") == [ContextClick(a, { ..Step.ptr0, kind: Touch })]
+		and one("(long-press (css \"#a\"))") == [LongPress(a, 500)]
+		and one("(long-press (css \"#a\") :ms 300)") == [LongPress(a, 300)]
+		and one("(pointer-cancel (css \"#a\") :id 2)") == [PointerCancel(a, { ..Step.ptr0, id: 2 })]
+		and one("(wheel (css \"#a\") -40 :zoom :mods \"Control\")") == [Wheel(a, -40, { ..Step.ptr0, mods: ["Control"], zoom: Bool.True })]
+}
+
+expect problem_of("(test \"t\" (steps (click (css \"#a\") :zoom)))") == "1:36: click takes :button, :mods, :kind, :pressure, :clicks, :id, got :zoom"
+expect problem_of("(test \"t\" (steps (context-click (css \"#a\") :button middle)))") == "1:44: context-click takes :mods, :kind, :pressure, :id, got :button"
+expect problem_of("(test \"t\" (steps (click (css \"#a\") :id 1 :id 2)))") == "1:42: :id is given twice"
+expect problem_of("(test \"t\" (steps (click (css \"#a\") :mods \"Shift+Shift\")))") == "1:36: :mods names a modifier twice: \"Shift+Shift\""
+expect problem_of("(test \"t\" (steps (click (css \"#a\") :pressure 2)))") == "1:36: :pressure is 0 to 1"
+expect problem_of("(test \"t\" (steps (long-press (css \"#a\") :id 1)))") == "1:41: long-press takes :ms, got :id"
+
+## Only the native runner reads pointer options and the steps of a gesture.
+expect {
+	spec = |body| Step.parse("(test \"p\" (steps ${body}))") ?? { name: "", setup: [], steps: [] }
+	plain = spec("(click (css \"#a\"))")
+	opted = spec("(click (css \"#a\") :kind touch)")
+	long = spec("(long-press (css \"#a\"))")
+	Step.for_host(plain, Web).is_ok()
+		and Step.for_host(plain, Blitz).is_ok()
+		and Step.for_host(opted, Native).is_ok()
+		and Step.for_host(opted, Web).map_err(Scm.describe) == Err("1:18: click does not run on web: the web runner sends no pointer options (:button, :mods, :kind, :pressure, :clicks, :id, :zoom) yet; the native runner runs them; put it in (only ...) for the other hosts")
+		and Step.for_host(opted, Blitz).is_err()
+		and Step.for_host(opted, Macos).is_err()
+		and Step.for_host(long, Native).is_ok()
+		and Step.for_host(long, Web).is_err()
+		and Step.for_host(long, Blitz).is_err()
+}
