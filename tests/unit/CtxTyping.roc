@@ -2,6 +2,7 @@ import html.Html
 import core.View
 import core.Lens
 import core.Ctx
+import core.Remote
 
 ## Compile check: a reply is typed on the part it is registered in, through
 ## `each` and `focus`. A wrong reply type is a type error (see the doc, section 10).
@@ -67,3 +68,12 @@ page_lens : Lens(CtxTyping.Model, { title : Str })
 page_lens = Lens.new(|m| m.page, |m, f| { ..m, page: f(m.page) })
 
 expect Html.render(CtxTyping.view, { items: [{ id: "a", body: "x" }], page: { title: "t" } }) == "<div><!--boink:each--><button>x</button><!--/boink:each--><button>t</button></div>"
+
+## `Remote.of`: `Ok` is `Ready`, `Err` is `Failed`.
+expect {
+	ok : Remote(Str, [Oops])
+	ok = Remote.of(Ok("x"))
+	bad : Remote(Str, [Oops])
+	bad = Remote.of(Err(Oops))
+	ok == Ready("x") and bad == Failed(Oops)
+}
