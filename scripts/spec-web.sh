@@ -187,6 +187,9 @@ if [ $apps = 1 ]; then
 		specs=()
 		for s in examples/*/specs/*.scm; do
 			case $listed in *" $s "*) continue ;; esac
+			# A spec whose `(hosts ...)` leaves out web is another runner's (the web runner prints no lines for it).
+			h=$(grep -o '(hosts [^)]*)' "$s" | head -1)
+			case $h in "" | *" web"[\ \)]* | *" web") ;; *) continue ;; esac
 			if [ -n "$(app_of "$s")" ] || grep -q "(page \"/$(example_of "$s")/" "$s"; then specs+=("$s"); fi
 		done
 	fi

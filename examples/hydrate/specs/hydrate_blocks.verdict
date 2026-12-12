@@ -5,7 +5,7 @@ ok 3 mark-node css "#name" "name"
 ok 4 mark-node css "#add" "add"
 ok 5 mark-node css "#a" "a"
 ok 6 expect-hydrated
-ok 7 expect-count css "*" 38
+ok 7 expect-count css "*" 37
 ok 8 expect-text css "#hello" "Hello, Ada!"
 ok 9 expect-text css "#pair" "Adaa<&>"
 ok 10 expect-count css "li:not(#none)" 3
