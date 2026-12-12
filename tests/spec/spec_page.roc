@@ -6,9 +6,10 @@ app [Model, main] {
 }
 
 import core.App
-import html.Html exposing [attr, el, every, on, on_click, on_file, on_input, on_submit, on_url_change, text, text_of]
+import html.Html exposing [attr, el, every, on, on_click, on_file, on_input, on_submit, text, text_of]
 import core.View
 import core.Ctx
+import core.Router
 import spec.Native
 import "specs/locators.scm" as locators_spec : Str
 import "specs/steps.scm" as steps_spec : Str
@@ -16,8 +17,8 @@ import "specs/fields.scm" as fields_spec : Str
 
 # The test page of the spec runners (docs/BOINK_SPECS.md 6.1). specs/locators.scm: one
 # element for each locator kind (role, label by `<label for>`, `aria-label` and
-# `aria-labelledby`, text, test-id, css), an `every` (the test clock) and a `url`
-# subscription (`navigate`). specs/steps.scm: the steps of tests/spec/Missing.roc
+# `aria-labelledby`, text, test-id, css), an `every` (the test clock) and the port
+# `boink.nav` (`navigate`). specs/steps.scm: the steps of tests/spec/Missing.roc
 # (focus, blur, select-option, submit, pointer-down, pointer-up, dblclick, marks), press, and
 # a file input that counts its `drop` events (`drop` and `files` on it). Each spec runs on
 # the native runner (the expect below) and on the web runner (scripts/spec-web.sh),
@@ -74,7 +75,14 @@ view =
 			el("output", [attr("aria-labelledby", "tick-label")], [text_of(|m| "${m.ticks.to_str()} at ${m.at.to_str()}")]),
 			el("p", [attr("class", "path")], [text_of(|m| "at ${m.path}")]),
 			every(100, |t, m| { ..m, ticks: m.ticks + 1, at: t }),
-			on_url_change(|u, m| { ..m, path: u }),
+			Html.on_port(
+				"boink.nav",
+				|text, m|
+					match Router.event(text) {
+						Ok(Nav(Push(_, u))) | Ok(Nav(Replace(_, u))) | Ok(Nav(Pop(_, u))) => { ..m, path: u }
+						_ => m
+					},
+			),
 			Html.on_key_down(|e, m| { ..m, keys: key_text(e) }),
 		],
 	)

@@ -485,9 +485,6 @@ const E_TIMER: u32 = 3;
 const E_CANCEL: u32 = 4;
 const E_CALL: u32 = 5;
 const E_LOG: u32 = 8;
-const E_NAVIGATE: u32 = 9;
-const E_PUSH_URL: u32 = 10;
-const E_REPLACE_URL: u32 = 11;
 const E_PORT: u32 = 12;
 const E_SHOW_MODAL: u32 = 13;
 const E_CLOSE_MODAL: u32 = 14;
@@ -615,16 +612,6 @@ fn eText(code: u32, s: RocStr) void {
 
 export fn roc_log(s: RocStr) callconv(.c) void {
     eText(E_LOG, s);
-}
-export fn roc_navigate(s: RocStr) callconv(.c) void {
-    if (DEBUG and E.CHECK) tellRefused("navigate!", "", "href", slice(&s));
-    eText(E_NAVIGATE, s);
-}
-export fn roc_push_url(s: RocStr) callconv(.c) void {
-    eText(E_PUSH_URL, s);
-}
-export fn roc_replace_url(s: RocStr) callconv(.c) void {
-    eText(E_REPLACE_URL, s);
 }
 export fn roc_port(name: RocStr, value: RocStr) callconv(.c) void {
     eText(E_PORT, name);
@@ -1780,8 +1767,8 @@ fn tagOf(h: *const E.Hole) []const u8 {
     return slice(&op[0].a);
 }
 
-/// A console line when runtime.js refuses the value of this write (`refuses`), an attribute's
-/// or `navigate!`'s. No broken promise: the value can be any user's.
+/// A console line when runtime.js refuses the value of this write (`refuses`), an attribute's.
+/// No broken promise: the value can be any user's.
 fn tellRefused(place: []const u8, tag: []const u8, name: []const u8, value: []const u8) void {
     if (!lib.urls.refusesIn(tag, name, value)) return;
     const line = std.mem.concat(gpa, u8, &.{ "boink: refused ", if (lib.urls.isHandler(name)) "the handler text of " else "a javascript: URL in ", place, " (docs/RECIPES.md, \"XSS\"): ", value[0..@min(value.len, 60)] }) catch trap();

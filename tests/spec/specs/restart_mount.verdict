@@ -1,5 +1,5 @@
 test "Restart: a trap in a restart's mount takes the next restart, then onFatal"
-ok 1 click css "#arm"
+ok 1 navigate "/boom"
 ok 2 click css "#crash"
 ok 3 until 5000 host "expect" "fatal" "trap"
 ok 4 host "expect" "restarts" "3"

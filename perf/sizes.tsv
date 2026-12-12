@@ -21,8 +21,8 @@ web/size/todomvc_tpl.wasm	106556	111220
 web/speed/jsbench_tpl.wasm	115717	115891
 web/size/parts_tpl.wasm	107446	-
 web/size/slots_nested_tpl.wasm	107910	-
-web/runtime.js.raw	77889	77926
-web/runtime.js.br	19803	19816
+web/runtime.js.raw	77444	77926
+web/runtime.js.br	19739	19816
 dvui/headless/libhost.a	3645828	-
 blitz/libhost-release.a	211893312	-
 blitz/libhost-dist.a	54674904	-

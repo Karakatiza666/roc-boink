@@ -1,6 +1,6 @@
 # 5. Pages without a URL
 
-A web page has an address, and links change it. A desktop app has no address bar, so `ctx.navigate!`, `ctx.push_url!` and `<a href="/about">` do nothing here. Keep the place in the model instead:
+A web page has an address, and links change it. A desktop app has no address bar, so `Router.push!` and `<a href="/about">` do nothing here. Keep the place in the model instead:
 
 ```html
 <script lang="roc">

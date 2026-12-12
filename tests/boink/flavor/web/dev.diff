@@ -1,6 +1,6 @@
 --- main.roc
 +++ dev.roc
-@@ -52,11 +52,11 @@
+@@ -49,11 +49,11 @@
  		"roc_wait": Host.wait!,
  	}
  	targets: {

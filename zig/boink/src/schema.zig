@@ -824,7 +824,7 @@ pub const dvui_dev: Schema = blk: {
 pub const macos: Schema = resolve(macos_file);
 
 /// The Blitz target (NV1b): the html schema less what the Blitz host cannot do. A desktop
-/// app has no URL and no ports (`<boink:url>`, `<boink:port>`), and a `<select>` with
+/// app has no ports (`<boink:port>`), and a `<select>` with
 /// `multiple` or a `size` over 1 is drawn as a drop-down list of one choice. The web keeps
 /// them: this is a copy of `html` that names `platforms/blitz`, so a change of `html` is a
 /// change of Blitz too.
@@ -832,7 +832,7 @@ pub const blitz: Schema = blk: {
     var s = html;
     s.name = "blitz";
     s.platforms = &.{"platforms/blitz"};
-    const gone = [_][]const u8{ "port", "url" };
+    const gone = [_][]const u8{"port"};
     var kept: [html.subs.len]Sub = undefined;
     var n: usize = 0;
     for (html.subs) |x| {
@@ -844,7 +844,6 @@ pub const blitz: Schema = blk: {
     s.subs = &subs;
     s.refused_subs = &.{
         .{ .kind = "port", .doc = "Blitz has no ports: a desktop app has no page to send them. Keep the state in the model, and call the OS through `pf.Desktop`, `pf.File` and `pf.Process` (docs/RECIPES.md, \"Desktop on Blitz\")." },
-        .{ .kind = "url", .doc = "Blitz has no URL bar and no address: a desktop app has no URL to follow. Keep the place in the model (docs/RECIPES.md, \"Desktop on Blitz\")." },
     };
     s.refused_attrs = &.{
         .{ .tag = "select", .attr = "multiple", .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so `multiple` does nothing there. Use checkboxes for a choice of many (docs/RECIPES.md, \"Desktop on Blitz\")." },
@@ -1164,7 +1163,7 @@ test "schema: html includes core; the lookups" {
 
 test "schema: the subscriptions, core and html, in their order" {
     // By label, in the order of the schema; the list can grow (A9: `frame`).
-    const want = [_][]const u8{ "port", "every", "window", "url", "effect", "media", "frame" };
+    const want = [_][]const u8{ "port", "every", "window", "effect", "media", "frame" };
     var k: usize = 0;
     for (html.subs) |x| if (k < want.len and eql(x.word(), want[k])) {
         k += 1;
@@ -1176,7 +1175,7 @@ test "schema: the subscriptions, core and html, in their order" {
     try std.testing.expect(!core.isVoid("br") and core.directive("style") == null);
     const every = html.sub("every").?;
     try std.testing.expect(every.check == .int and eql(every.arg.?, "ms") and eql(every.unit, "milliseconds"));
-    try std.testing.expect(html.sub("port").?.event == .arg and html.sub("url").?.arg == null);
+    try std.testing.expect(html.sub("port").?.event == .arg);
     const media = html.sub("media").?;
     try std.testing.expect(media.check == .words and eql(media.words[0].name, "prefers-color-scheme"));
     try std.testing.expectEqualStrings("light", media.words[0].values[1]);
@@ -1326,10 +1325,10 @@ test "schema: target selection from the platform line (D6)" {
     // `--target=<name>`.
     try std.testing.expect(named("dvui") == &dvui and named("html") == &html);
     try std.testing.expect(named("core") == null and named("x64glibc") == null);
-    // NV1b: Blitz is html less `port` and `url`; the web keeps them.
-    try std.testing.expect(named("blitz") == &blitz and blitz.sub("port") == null and blitz.sub("url") == null and blitz.sub("every") != null);
-    try std.testing.expect(html.sub("port") != null and html.sub("url") != null and html.refused_attrs.len == 0);
-    try std.testing.expectEqual(html.subs.len - 2, blitz.subs.len);
+    // NV1b: Blitz is html less `port`; the web keeps it.
+    try std.testing.expect(named("blitz") == &blitz and blitz.sub("port") == null and blitz.sub("every") != null);
+    try std.testing.expect(html.sub("port") != null and html.refused_attrs.len == 0);
+    try std.testing.expectEqual(html.subs.len - 1, blitz.subs.len);
     try std.testing.expect(targets[0] == &html);
 }
 
@@ -1373,7 +1372,7 @@ test "schema: dvui is closed; its live values, flags, binds and builder" {
     // The window subscription: its events; port, every and task from core; no HTML kinds.
     const w = s.sub("window").?;
     try std.testing.expect(w.check == .words and w.event == .arg and eql(w.words[0].name, "files"));
-    try std.testing.expect(s.sub("every") != null and s.sub("effect").?.task and s.sub("url") == null and s.sub("media") == null and s.sub("frame") == null);
+    try std.testing.expect(s.sub("every") != null and s.sub("effect").?.task and s.sub("media") == null and s.sub("frame") == null);
     try std.testing.expect(s.isPass("hover") and !s.isPass("xlink"));
 }
 

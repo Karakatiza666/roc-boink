@@ -835,7 +835,7 @@ EOF
 	served_mutant 'Reset removes another key' $sw/start-stop-reset.scm expect-no-storage $sw_app 'ctx.storage_remove!("laps")' 'ctx.storage_remove!("lap")'
 	served_mutant 'init! reads another key' $sw/reload.scm expect-count $sw_app 'ctx.storage_get!("laps",' 'ctx.storage_get!("lap",'
 	# JF2: `javascript:` URLs (docs/RECIPES.md, "XSS"): runtime.js that refuses none in a hole, in
-	# a template, in navigate!, that keeps the good value, that reads a tab as part of the
+	# a template, that keeps the good value, that reads a tab as part of the
 	# scheme; a static render that refuses none.
 	served_mutant 'a hole refuses no URL' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'if (refuses(name, s, nameOf(n))) {' 'if (false) {'
 	served_mutant 'a template refuses no URL' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'if (!inert && refuses(a[1], v, tag)) continue;' ''
@@ -932,7 +932,6 @@ EOF
 	served_mutant 'runtime.js reads a tag with no prefix' tests/spec/specs/anim_urls.scm expect-law platforms/web/www/runtime.js '(^|:)(animate|set)' '^(animate|set)'
 	served_mutant 'the static render refuses no animated URL' tests/spec/specs/anim_urls.scm expect-law packages/core/View.roc 'local == "animate" or local == "set"' 'local == "" and tag == ""'
 	served_mutant 'the static render reads the first of the values only' tests/spec/specs/anim_urls.scm expect-law packages/core/View.roc 'v.split_on(";").any(is_script_url)' 'is_script_url(v)'
-	served_mutant 'navigate! refuses no URL' tests/spec/specs/urls.scm expect-document-title platforms/web/www/runtime.js "if (!refuses('href', e.text)) " ''
 	# SP5e (BOINK_SPECS 6.15): the port hooks that record no send, that send no message, that
 	# answer no port call; runtime.js whose first port is another, so the hooks find no Map of
 	# outgoing ports (the runner's error line, not a wrong count); the test clock whose timeouts

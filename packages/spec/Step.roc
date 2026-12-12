@@ -573,7 +573,6 @@ Step := [
 			(Native, RunEffect(_)) => Ok(no_effects)
 			(Native, AnswerPort(_)) => Ok(no_effects)
 			(Native, ExpectPortSent(_)) => Ok(no_effects)
-			(Native, ExpectTitle(_)) => Ok("TestHost has no document title")
 			(Native, ExpectNoTaskErrors) | (Native, ExpectTaskError(_)) => Ok("the native runner keeps no task failures")
 			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
 			(Native, ExpectPromise(_)) | (Native, ExpectLawFail(_)) => Ok("TestHost has no debug check: its broken promises and the render law's first failure are the check host's (web)")

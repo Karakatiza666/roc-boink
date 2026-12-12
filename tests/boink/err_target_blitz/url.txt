@@ -1,7 +1,0 @@
-── ● SUBSCRIPTION ── Url.boink:8:2
-
-8 | 	<boink:url on={|u| url = u} />
-    	^
-
-`<boink:url>`: Blitz has no URL bar and no address: a desktop app has no URL to follow. Keep the place in the model (docs/RECIPES.md, "Desktop on Blitz"). The subscriptions are `<boink:every>`, `<boink:window>`, `<boink:effect>`, `<boink:media>` and `<boink:frame>`.
-

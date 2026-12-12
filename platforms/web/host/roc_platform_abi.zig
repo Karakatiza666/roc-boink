@@ -1381,33 +1381,12 @@ pub const HostLogArgs = extern struct {
     arg0: RocStr,
 };
 
-/// Arguments for Host.navigate!
-/// Roc signature: Str => {}
-/// Refcounted fields are owned by the hosted function.
-pub const HostNavigateArgs = extern struct {
-    arg0: RocStr,
-};
-
 /// Arguments for Host.port!
 /// Roc signature: Str, Str => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostPortArgs = extern struct {
     arg0: RocStr,
     arg1: RocStr,
-};
-
-/// Arguments for Host.push_url!
-/// Roc signature: Str => {}
-/// Refcounted fields are owned by the hosted function.
-pub const HostPush_urlArgs = extern struct {
-    arg0: RocStr,
-};
-
-/// Arguments for Host.replace_url!
-/// Roc signature: Str => {}
-/// Refcounted fields are owned by the hosted function.
-pub const HostReplace_urlArgs = extern struct {
-    arg0: RocStr,
 };
 
 /// Arguments for Host.settle!
@@ -1688,13 +1667,6 @@ pub extern fn roc_http_file(arg0: u32, arg1: RocStr, arg2: RocStr, arg3: RocList
 ///     arg0.decref(roc_host);
 pub extern fn roc_log(arg0: RocStr) callconv(.c) void;
 
-/// Hosted symbol for Host.navigate!
-/// Roc signature: Str => {}
-/// Owned arguments. Release each exactly once before returning, unless it is
-/// moved into storage or into the result:
-///     arg0.decref(roc_host);
-pub extern fn roc_navigate(arg0: RocStr) callconv(.c) void;
-
 /// Hosted symbol for Host.port!
 /// Roc signature: Str, Str => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
@@ -1702,20 +1674,6 @@ pub extern fn roc_navigate(arg0: RocStr) callconv(.c) void;
 ///     arg0.decref(roc_host);
 ///     arg1.decref(roc_host);
 pub extern fn roc_port(arg0: RocStr, arg1: RocStr) callconv(.c) void;
-
-/// Hosted symbol for Host.push_url!
-/// Roc signature: Str => {}
-/// Owned arguments. Release each exactly once before returning, unless it is
-/// moved into storage or into the result:
-///     arg0.decref(roc_host);
-pub extern fn roc_push_url(arg0: RocStr) callconv(.c) void;
-
-/// Hosted symbol for Host.replace_url!
-/// Roc signature: Str => {}
-/// Owned arguments. Release each exactly once before returning, unless it is
-/// moved into storage or into the result:
-///     arg0.decref(roc_host);
-pub extern fn roc_replace_url(arg0: RocStr) callconv(.c) void;
 
 /// Hosted symbol for Host.settle!
 /// Roc signature: U32, Box(Template(rigid)) => {}

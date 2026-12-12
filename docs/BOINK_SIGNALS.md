@@ -151,7 +151,7 @@ A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for
 | `remove_if(event, p)`, `on_click_remove` | An item handler that deletes its own item. `each` lifts it to a list write | |
 | `on_list(event, f)`, `on_click_list` | An item handler that writes the whole list. Refreshes all items. Not in an `each_sel` item | |
 | `show`, `switch` | `(s -> Bool), Html(s)`, `(s -> Str), (Str -> Html(s))` | `eitherH`, routes |
-| Subscriptions | `every`, `on_window`, `keyboard`, `on_key_down`, `on_port`, `on_port_with`, `on_url_change`, `on_scheme`, `on_reduced_motion`, `on_frame` (5.2) | |
+| Subscriptions | `every`, `on_window`, `keyboard`, `on_key_down`, `on_port`, `on_port_with`, `on_scheme`, `on_reduced_motion`, `on_frame` (5.2) | |
 | `on_file`, `on_file_with` | File input change: `FileInfo` (`id`, `name`, `size`, `mime`). JS keeps the `File` | |
 | `on_click_await(task!)` | Experimental direct-style task (5.3) | |
 | `transition`, `intro`, `outro` | `Anim -> Attr(s)`, aliases of `Anim.transition`, `Anim.intro`, `Anim.outro` (core, since D3 of docs/BOINK_SCHEMA.md): the static attribute `data-boink-t`, `data-boink-in`, `data-boink-out` with the spec (`Anim.css({})`, `.global()`). The `.boink` form is `transition:css`, `in:css\|global`, `out:css`. The block of the element plays an intro when a refresh mounts it and leaves (its nodes stay, frozen, until the outro ended) when it goes (docs/ANIMATION_DESIGN.md 4.2, 8.3). Kinds: `Anim.css({})` (the app's CSS), and the built-ins `Anim.fade`, `fly`, `slide`, `scale`, `blur` of an options record with defaults (`fade({})`, `fly({ y: 20 })`; `.boink`: `in:fade={{ duration: 200 }}`), which the host plays as keyframes, instant under reduced motion unless `.always()` (`.boink`: `in:fade\|always`) (8.5), and `Anim.custom({ duration, css: \|t, u\| style })`, your own keyframes sampled when the view is built (`.boink`: `in:custom={spin}`). An easing can be `linear(...)` with stops (8.5.7) | Svelte `transition:` |
@@ -323,7 +323,7 @@ runtime.js runEffects: fetch(...)                              platforms/web/www
 | `debounce!(key, ms)`, `cancel!(key)` | `s -> s` | `timer!` (with a key), `cancel!` | 3, 4 |
 | `digest!`, `digest_file!` | `List(U8)` (empty on failure) | `digest!`, `digest_file!` | 5, 6 |
 | `current_url!` | `Str` | `url!` | 7 |
-| `log!`, `navigate!`, `push_url!`, `replace_url!` | none | same names | 8 to 11 |
+| `log!` | none | same name | 8 |
 | `port_send!` | none | `port!` | 12 |
 | `show_modal!`, `close_modal!` | none | same names | 13, 14 |
 | `spawn!(task!)` (experimental, 5.3) | the task's write | `task!` (the waits: `wait!`) | 15 |
@@ -352,7 +352,6 @@ A subscription is a view node `Sub(kind, arg, handler)`. The handler is an `On` 
 | `on_window(event, ...)` | `window` listener | key name of a key event, else "" |
 | `keyboard(event, keys, prevent, ...)`, `on_key_down` | `document` listener, key filter and `preventDefault` in JS | `KeyEvent` |
 | `on_port(name, ...)`, `on_port_with` | `app.sendPort(name, value)` | the value |
-| `on_url_change(...)` | `popstate` | the current URL |
 | `on_scheme(...)`, `on_reduced_motion(...)` (kind `media`, docs/COLOR_SCHEME_DESIGN.md) | `matchMedia` `change` listeners. The first value after the update that mounts the node (the `mounted` queue); a value only when it differs from the last one sent | `Light`/`Dark`; `Bool` (reduce) |
 | `on_frame(...)` (kind `frame`, docs/ANIMATION_DESIGN.md 8.7) | `requestAnimationFrame`, asked again after each frame while the node is mounted; the stop cancels the pending frame | the rAF time stamp in ms, `F64` |
 

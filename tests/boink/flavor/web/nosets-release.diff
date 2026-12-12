@@ -18,7 +18,7 @@
  		"roc_render": render_for_host,
  		"roc_render_page": page_for_host,
  		"roc_view": view_for_host,
-@@ -52,11 +50,11 @@
+@@ -49,11 +47,11 @@
  		"roc_wait": Host.wait!,
  	}
  	targets: {
@@ -32,7 +32,7 @@
  		},
  	}
  
-@@ -143,11 +141,7 @@
+@@ -137,11 +135,7 @@
  ## The view as template ops. The host compiles them (platforms/web/host/compile.zig).
  ## A template app gives `ops` (boink's op list); a plain app's `view` is lowered here.
  view_for_host : {} -> Template(Model)
@@ -45,7 +45,7 @@
  
  # The end of an await task (BOINK_TASK_WRITES 4.3): the table of the settled part goes to
  # the host, which swaps it in for the pending part of the await whose block is `block`.
-@@ -156,29 +150,19 @@
+@@ -150,29 +144,19 @@
  
  ## The static render of the model, for the render law check. "" in a release build.
  render_for_host : Box(Model) -> Str

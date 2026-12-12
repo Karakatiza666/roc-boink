@@ -18,7 +18,7 @@ Model : { count : U64, bad : Bool }
 
 main = App.{ init!, view }
 
-# A mount after `#arm` (the URL holds "boom") traps in the reply of `current_url!`, during
+# A mount after the spec went to "/boom" (the URL holds "boom") traps in the reply of `current_url!`, during
 # the mount.
 init! : Str, Ctx(Model) => Model
 init! = |_flags, ctx| {
@@ -64,15 +64,6 @@ view =
 			button("inc", on_click(|m| { ..m, count: m.count + 1 })),
 			button("crash", on_click(|m| crash_with(m, "a handler crashed"))),
 			button("bad", on_click(|m| { ..m, bad: Bool.True })),
-			button(
-				"arm",
-				on_click_with(
-					|m, ctx| {
-						ctx.push_url!("/boom")
-						m
-					},
-				),
-			),
 			# A reply that comes after a restart (serve.mjs answers /after/MS after MS ms of real
 			# time), and a task that waits on the test clock.
 			button(

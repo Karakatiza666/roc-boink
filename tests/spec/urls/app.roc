@@ -109,19 +109,6 @@ view =
 					show(|m| m.frame, el("p", [attr("id", "framed")], [el("iframe", [attr_of("src", url("iframe"))], []), el("embed", [attr_of("src", url("embed"))], []), el("object", [attr_of("data", url("object"))], [])])),
 				],
 			),
-			el(
-				"button",
-				[
-					attr("id", "navigate"),
-					on_click_with(
-						|m, ctx| {
-							ctx.navigate!(js("navigate"))
-							m
-						},
-					),
-				],
-				[text("navigate")],
-			),
 			# The text of an event handler: a hole, a property, a static attribute, a flag, one of
 			# SVG, and one that runs with no click.
 			el(

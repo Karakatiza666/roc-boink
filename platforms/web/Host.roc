@@ -30,12 +30,6 @@ Host :: [].{
 
 	log! : Str => {}
 
-	navigate! : Str => {}
-
-	push_url! : Str => {}
-
-	replace_url! : Str => {}
-
 	## port name, value.
 	port! : Str, Str => {}
 

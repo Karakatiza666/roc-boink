@@ -5,7 +5,7 @@ app [Model, main] {
 }
 
 import core.App
-import html.Html exposing [attr, attr_of, bool_of, class, class_of, each, el, every, focus, on_click, on_click_with, on_input, prop_of, scope, show, style_of, switch, text, text_of]
+import html.Html exposing [attr, attr_of, bool_of, class, class_of, each, el, every, focus, on_click, on_input, prop_of, scope, show, style_of, switch, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
@@ -94,19 +94,6 @@ view =
 			el("a", [attr("id", "link"), attr_of("href", |m| m.link)], [text("link")]),
 			# An animation cannot give a link that URL either.
 			el("svg", [attr("width", "90"), attr("height", "20")], [el("a", [attr("id", "svg-link"), attr("href", "#good")], [el("text", [attr("y", "15")], [text("link")]), el("set", [attr("attributeName", "href"), attr_of("to", |m| m.link)], [])])]),
-			el(
-				"button",
-				[
-					attr("id", "go"),
-					on_click_with(
-						|m, ctx| {
-							ctx.navigate!(m.link)
-							m
-						},
-					),
-				],
-				[text("go")],
-			),
 			every(100000, |_, m| { ..m, ticks: m.ticks + 1 }),
 		],
 	)

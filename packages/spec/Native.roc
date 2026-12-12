@@ -36,7 +36,9 @@ import React
 ## with the state a browser keeps beside the DOM: the value and checked state
 ## of each field (what the user typed or checked until the app writes a new
 ## value to the property; an element the app removed keeps its state), the focus,
-## the location and its history, virtual time (`advance`, `tick-interval`),
+## the location and its history (the router's port `boink.nav`: the stack of
+## `Router`, `navigate`, `back` and `forward` as the host's `push` and `pop` events),
+## the document title (`<boink:title>`), virtual time (`advance`, `tick-interval`),
 ## marked nodes, and staged HTTP stubs.
 ##
 ## Events go through `TestHost.dispatch_given`, with the data the web host
@@ -55,8 +57,8 @@ import React
 ## (`platforms/spec`, `zig build spec-native`, docs/BOINK_SPECS.md 16): the
 ## handlers with a Ctx run with a recording Ctx, and what they send is the
 ## effect layer: requests wait for `run-effect`, timers for `advance`, port
-## sends go to an outbox, URL changes move the location, tasks run to their
-## end after the step.
+## sends go to an outbox, the commands on `boink.nav` move the location and
+## are answered with their event, tasks run to their end after the step.
 Native := [].{
 
 	## The verdict lines of one run, and whether every step passed.
@@ -354,6 +356,7 @@ State(s) : {
 	outbox : List({ port : Str, value : Str }),
 	port_answers : List({ occurrence : U64, answer : [Reply(Str), Throw(Str), TooLarge, Timeout] }),
 	port_calls : U64,
+	pending : List(Str),
 	runs : List(Run(s)),
 	log : List(Str),
 	writers : List(U64),
@@ -402,6 +405,7 @@ start = |view, model, location| {
 	outbox: [],
 	port_answers: [],
 	port_calls: 0,
+	pending: [],
 	runs: [],
 	log: [],
 	writers: [],
@@ -446,7 +450,7 @@ app_value = |d, e|
 	if e.tag == "select" {
 		options = Dom.descendants(d, e).keep_if(|o| o.tag == "option")
 		chosen = options.find_first(|o| Dom.has_attr(o, "selected")) ?? (options.first() ?? e)
-		if chosen.tag == "option" option_value(chosen) else ""
+		if (chosen.tag == "option") option_value(chosen) else ""
 	} else if e.tag == "textarea" {
 		Dom.attr(e, "value") ?? Dom.text(e)
 	} else {
@@ -784,12 +788,12 @@ one_scalar = |bytes| {
 latin_block : U32 -> Bool
 latin_block = |c|
 	(c >= 0x1E00 and c <= 0x1EFF)
-	or (c >= 0x2C60 and c <= 0x2C7F)
-	or (c >= 0xA720 and c <= 0xA7FF)
-	or (c >= 0xAB30 and c <= 0xAB6F)
-	or (c >= 0xFF00 and c <= 0xFFEF)
-	or (c >= 0x10780 and c <= 0x107BF)
-	or (c >= 0x1DF00 and c <= 0x1DFFF)
+		or (c >= 0x2C60 and c <= 0x2C7F)
+		or (c >= 0xA720 and c <= 0xA7FF)
+		or (c >= 0xAB30 and c <= 0xAB6F)
+		or (c >= 0xFF00 and c <= 0xFFEF)
+		or (c >= 0x10780 and c <= 0x107BF)
+		or (c >= 0x1DF00 and c <= 0x1DFFF)
 
 expect shortcut_key("ы", "KeyS", Bool.False) == "s" and shortcut_key("Ы", "KeyS", Bool.True) == "s"
 expect shortcut_key("&", "Digit1", Bool.False) == "1" and shortcut_key("!", "Digit1", Bool.True) == "!"
@@ -875,11 +879,57 @@ press = |st, at, chord, code, composing, altgraph| {
 	key_event(st3, "keyup", chord, code, composing, altgraph)
 }
 
-# Fire the url subscriptions with the new location.
-go : State(s), Str, List(Str), List(Str) -> Try(State(s), Stop(s))
-go = |st, location, back, forward| {
-	(st1, _) = subs({ ..st, location, back, forward }, "url", |_| Bool.True, "url", location)?
+# The host's answer to a navigation: its event, `push\nINDEX\nURL` and the others
+# (`Router.event`), on the port `boink.nav`.
+nav_fire : State(s), Str -> Try(State(s), Stop(s))
+nav_fire = |st, event| {
+	(st1, _) = subs(st, "port", |a| a == "boink.nav", "port", event)?
 	Ok(st1)
+}
+
+# The entry index of the location: the entries before it.
+nav_at : State(s) -> U64
+nav_at = |st| st.back.len()
+
+# The title of the document: the text of the last `title` subscription (`<boink:title>`) in
+# document order, "" with none (the host keeps its own).
+title_of : State(s) -> Str
+title_of = |st|
+	match Dom.of(st.host).subscriptions().keep_if(|x| x.kind == "title").last() {
+		Ok(x) => x.arg
+		Err(_) => ""
+	}
+
+# A command of the port `boink.nav` (`Router.push!` and the others): the stack moves as the host's
+# does, and the event the host answers with waits in `pending` (`run_tasks!` delivers it). `start`,
+# `proceed` and `stay` are only recorded (in the outbox). A `go` past either end does nothing.
+nav_command : State(s), Str -> State(s)
+nav_command = |st, command| {
+	(verb, arg) = match command.split_first("\n") {
+		Ok(p) => (p.before, p.after)
+		Err(_) => (command, "")
+	}
+	at = nav_at(st)
+	match verb {
+		"push" => {
+			s1 = { ..st, location: arg, back: st.back.append(st.location), forward: [] }
+			{ ..s1, pending: s1.pending.append("push\n${nav_at(s1).to_str()}\n${arg}") }
+		}
+		"replace" => { ..st, location: arg, pending: st.pending.append("replace\n${at.to_str()}\n${arg}") }
+		"load" => { ..st, location: arg, back: st.back.append(st.location), forward: [] }
+		"go" => {
+			entries = st.back.append(st.location).concat(st.forward.rev())
+			target = match I64.from_str(arg) {
+				Ok(n) => (at.to_i64_wrap() + n).to_u64_try() ?? entries.len()
+				Err(_) => entries.len()
+			}
+			match entries.get(target) {
+				Ok(l) if target != at => { ..st, location: l, back: entries.sublist({ start: 0, len: target }), forward: entries.drop_first(target + 1).rev(), pending: st.pending.append("pop\n${target.to_str()}\n${l}") }
+				_ => st
+			}
+		}
+		_ => st
+	}
 }
 
 # Virtual time: the `every` subscriptions tick at the multiples of their period.
@@ -893,10 +943,13 @@ advance = |st, ms| {
 	var $ticks = 0.U64
 	while $st.now < stop {
 		periods = Dom.of($st.host).subscriptions().keep_if(|x| x.kind == "every").keep_oks(|x| U64.from_str(x.arg)).keep_if(|p| p > 0)
-		tick = periods.fold(stop + 1, |m, p| {
-			t = ($st.now // p + 1) * p
-			if (t < m) t else m
-		})
+		tick = periods.fold(
+			stop + 1,
+			|m, p| {
+				t = ($st.now // p + 1) * p
+				if (t < m) t else m
+			},
+		)
 		timer = $st.timers.fold(stop + 1, |m, t| if (t.due < m) t.due else m)
 		next = if (timer < tick) timer else tick
 		if next > stop {
@@ -982,7 +1035,7 @@ call_answer = |st, kind, num, text, bytes| {
 	# `time` 0, as the web host (it answers a `Call` with no number).
 	ok = time_payload(0)
 	no = { ..ok, status: 4 }
-	area = |store| if num != 0 st.session else store
+	area = |store| if (num != 0) st.session else store
 	file = st.files.find_first(|f| f.id.to_u64() == num)
 	match TestHost.call_op(kind, num, text, bytes) {
 		CurrentUrl => (st, { ..ok, value: st.location })
@@ -1050,7 +1103,7 @@ byte_order = |x, y| {
 		}
 		$i = $i + 1
 	}
-	if x.len() < y.len() Before else if x.len() > y.len() After else Same
+	if (x.len() < y.len()) Before else if (x.len() > y.len()) After else Same
 }
 
 # `files` and `drop`: the setup's files by name get handles (at most `max_files` live;
@@ -1092,9 +1145,8 @@ pick = |st, loc, names, dropped| {
 # wait for `run-effect`; a timer waits for `advance` (a key replaces the timer
 # with that key; 0 ms, `now!`, is answered now with the virtual clock); the
 # URL and digests are answered now; tasks run after the step; a cancel drops
-# the timer with its key; navigate, push and replace move the location (no
-# `url` subscription fires, as `pushState`); port sends go to the outbox; a
-# log line is kept. Dialogs, focus requests (7, 8, 9) and edit reports (10)
+# the timer with its key; port sends go to the outbox, and a command on `boink.nav` moves the
+# location and queues the host's event (`nav_command`); a log line is kept. Dialogs, focus requests (7, 8, 9) and edit reports (10)
 # are not modeled.
 absorb : State(s), List(TestHost.Sent(s)) -> State(s)
 absorb = |st, sent|
@@ -1118,9 +1170,10 @@ absorb = |st, sent|
 				Sent(Task(task), block) => { ..s1, runs: s1.runs.append({ task, block }) }
 				Said(1, key, _) => { ..s1, timers: s1.timers.keep_if(|t| t.key != key) }
 				Said(2, msg, _) => { ..s1, log: s1.log.append(msg) }
-				Said(3, url, _) | Said(4, url, _) => { ..s1, location: url, back: s1.back.append(s1.location), forward: [] }
-				Said(5, url, _) => { ..s1, location: url }
-				Said(6, port, value) => { ..s1, outbox: s1.outbox.append({ port, value }) }
+				Said(6, port, value) => {
+					noted = { ..s1, outbox: s1.outbox.append({ port, value }) }
+					if (port == "boink.nav") nav_command(noted, value) else noted
+				}
 				Said(_, _, _) => s1
 			},
 	)
@@ -1162,7 +1215,9 @@ settle! = |cell, st, f| {
 	Err("more than ${max_calls.to_str()} handlers with a Ctx in one step")
 }
 
-# Run the started tasks to their end, in order; a task's own starts run after it.
+# Run the started tasks to their end, in order; a task's own starts run after it. The events the
+# host answers navigation commands with (`pending`) are delivered to the port `boink.nav` after
+# the tasks, each as its own step (a handler of it may send more commands).
 # A task gets the spec's staged answers (`await_of`); its writes go through the
 # cell (`access_of`); its deferred writes apply when it ends, last first, then
 # its end write.
@@ -1170,12 +1225,20 @@ run_tasks! : Native.Cell(s), State(s) => Try(State(s), Str)
 run_tasks! = |cell, st| {
 	var $st = st
 	var $n = 0.U64
-	while !$st.runs.is_empty() {
+	while !$st.runs.is_empty() or !$st.pending.is_empty() {
 		if $n >= max_calls {
-			return Err("more than ${max_calls.to_str()} tasks after one step")
+			return Err("more than ${max_calls.to_str()} tasks and navigations after one step")
 		}
 		$n = $n + 1
 		match $st.runs {
+			[] => {
+				match $st.pending {
+					[event, .. as later] => {
+						$st = settle!(cell, { ..$st, pending: later }, |s| nav_fire(s, event))?
+					}
+					[] => {}
+				}
+			}
 			[r, .. as rest] => {
 				now = { ..$st, runs: rest }
 				(cell.hold!)({ host: now.host, defer: [], port_calls: now.port_calls, writers: [] })
@@ -1184,7 +1247,6 @@ run_tasks! = |cell, st| {
 				deferred = held.defer.rev().fold(held.host, |h, d| TestHost.reply(h, d, r.block))
 				$st = absorb(rehost({ ..now, port_calls: held.port_calls, writers: now.writers.concat(held.writers) }, TestHost.reply(deferred, end, r.block)), (cell.drain!)({}))
 			}
-			[] => {}
 		}
 	}
 	Ok($st)
@@ -1379,15 +1441,24 @@ step = |st, s|
 				Err(_) => Err(Fail("the element is not in a form"))
 			}
 		}
-		Navigate(location) => go(st, location, st.back.append(st.location), [])
+		Navigate(location) => {
+			moved = { ..st, location, back: st.back.append(st.location), forward: [] }
+			nav_fire(moved, "push\n${nav_at(moved).to_str()}\n${location}")
+		}
 		Back =>
 			match st.back.last() {
-				Ok(l) => go(st, l, st.back.drop_last(1), st.forward.append(st.location))
+				Ok(l) => {
+					moved = { ..st, location: l, back: st.back.drop_last(1), forward: st.forward.append(st.location) }
+					nav_fire(moved, "pop\n${nav_at(moved).to_str()}\n${l}")
+				}
 				Err(_) => Err(Fail("there is no page to go back to"))
 			}
 		Forward =>
 			match st.forward.last() {
-				Ok(l) => go(st, l, st.back.append(st.location), st.forward.drop_last(1))
+				Ok(l) => {
+					moved = { ..st, location: l, back: st.back.append(st.location), forward: st.forward.drop_last(1) }
+					nav_fire(moved, "pop\n${nav_at(moved).to_str()}\n${l}")
+				}
 				Err(_) => Err(Fail("there is no page to go forward to"))
 			}
 		PointerMove(loc) => {
@@ -1464,6 +1535,10 @@ step = |st, s|
 		}
 		ExpectLocation(want) => {
 			expect_true(st.location == want, "the location is ${Emit.quote(st.location)}")?
+			Ok(st)
+		}
+		ExpectTitle(want) => {
+			expect_true(title_of(st) == want, "the title is ${Emit.quote(title_of(st))}")?
 			Ok(st)
 		}
 		ExpectCount(loc, want) => {
@@ -1726,7 +1801,7 @@ reason = |r|
 	}
 
 # The effect layer on sends made by hand (`run!` takes them from a recording
-# Ctx): a request waits for its stub, a port send reaches the outbox, a push
+# Ctx): a request waits for its stub, a port send reaches the outbox, a command on `boink.nav`
 # moves the location, a debounced timer fires once on `advance`.
 expect {
 	view : View({ got : Str, ticks : U64 })
@@ -1735,7 +1810,7 @@ expect {
 	get = Sent(Reply(Http("GET", "/a", [], [], 0), |p| |m, _, _| { ..m, got: Str.from_utf8_lossy(p.body) }), TestHost.root)
 	tick : TestHost.Sent({ got : Str, ticks : U64 })
 	tick = Sent(Reply(Timer("k", 100), |_| |m, _, _| { ..m, ticks: m.ticks + 1 }), TestHost.root)
-	st0 = absorb(start(view, { got: "", ticks: 0 }, "/"), [get, Said(6, "out", "1"), Said(4, "/x", ""), tick, tick])
+	st0 = absorb(start(view, { got: "", ticks: 0 }, "/"), [get, Said(6, "out", "1"), Said(6, "boink.nav", "push\n/x"), tick, tick])
 	run = |steps| steps_on(st0, steps)
 	stub = StubHttp({ label: "a", url: "/a", status: 200, body: "hi", headers: [] })
 	done = run([ExpectPendingEffects(1), stub, RunEffect(1), ExpectPendingEffects(0), ExpectPortSent({ port: "out", index: 1, json: "1" }), Advance(150)])
@@ -1745,4 +1820,41 @@ expect {
 		Ok(st) => st.host.html() == "<p>hi 1</p>" and st.location == "/x" and st.back == ["/"] and reason(no_stub) == "no stub for GET /a" and reason(twice) == "effect 1 (GET /a) already ran"
 		Err(_) => Bool.False
 	}
+}
+
+# The router's host (`boink.nav`): `navigate`, `back` and `forward` answer with `push` and `pop`
+# events that carry the entry's index; a `replace` keeps the stack and a `push` adds to it;
+# `go` moves along it and does nothing past either end; `start` is only recorded. The commands
+# queue their event in `pending` (`run_tasks!` delivers it).
+expect {
+	view : View(Str)
+	view = View.Sub("port", "boink.nav", On("boink.nav", 0, Pure(|_, _, _, ev| ev)))
+	st0 = start(view, "", "/")
+	steps = |list| steps_on(st0, list)
+	last = |r|
+		match r {
+			Ok(st) => st.host.model()
+			Err(_) => "error"
+		}
+	at = |r|
+		match r {
+			Ok(st) => (st.location, st.back, st.forward)
+			Err(_) => ("", [], [])
+		}
+	run = |cmds| cmds.fold(st0, |s, c| nav_command(s, c))
+	pushed = steps([Navigate("/a")])
+	popped = steps([Navigate("/a"), Navigate("/b"), Back])
+	forwarded = steps([Navigate("/a"), Back, Forward])
+	moved = run(["push\n/a", "push\n/b", "replace\n/c", "go\n-1"])
+	past = run(["push\n/a", "go\n-5", "go\n3", "go\n0", "start\n\nfalse", "load\n/z"])
+	last(pushed) == "push\n1\n/a" and last(popped) == "pop\n1\n/a" and last(forwarded) == "pop\n1\n/a" and at(popped) == ("/a", ["/"], ["/b"]) and at(steps([Back])) == ("", [], []) and moved.pending == ["push\n1\n/a", "push\n2\n/b", "replace\n2\n/c", "pop\n1\n/a"] and moved.location == "/a" and moved.forward == ["/c"] and moved.back == ["/"] and past.pending == ["push\n1\n/a"] and past.location == "/z"
+}
+
+# The title is the last `title` subscription in document order, "" with none.
+expect {
+	one = |t| View.Sub("title", t, On("title", 0, Pure(|s, _, _, _| s)))
+	view : View(Str)
+	view = View.el("main", [], [one("First"), View.el("p", [], [one("Second")])])
+	st = start(view, "", "/")
+	title_of(st) == "Second" and title_of(start(View.el("p", [], []), "", "/")) == "" and reason(steps_on(st, [ExpectTitle("Second")])) == "ok" and reason(steps_on(st, [ExpectTitle("First")])) == "the title is \"Second\""
 }

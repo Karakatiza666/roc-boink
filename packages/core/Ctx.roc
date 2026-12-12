@@ -18,9 +18,9 @@ Ctx(s) := {
 	## implementation notes, phase 3 follow-up).
 	send! : Ctx.Send(s) => {},
 
-	## The effects without a reply. Kinds: 1 cancel (`a` key), 2 log, 3
-	## navigate, 4 push URL, 5 replace URL, 6 port (`a` name, `b` value), 7 show
-	## modal, 8 close modal (`a` selector).
+	## The effects without a reply. Kinds: 1 cancel (`a` key), 2 log, 6
+	## port (`a` name, `b` value; the router's commands are sends on `boink.nav`, see `Router`),
+	## 7 show modal, 8 close modal (`a` selector).
 	say! : U8, Str, Str => {},
 
 	## For `Io` tasks: `access!(mode, reply)` applies `reply` to the part
@@ -247,19 +247,6 @@ Ctx(s) := {
 	## reports for you. A host with read sets applies the reports; the others ignore them.
 	edit! : Ctx(s), Str, Str => {}
 	edit! = |ctx, op, nums| say!(ctx, 10, op, nums)
-
-	## Load `url` (a full page load). A `javascript:` URL is refused: nothing happens, and
-	## the check build prints it in the console (docs/RECIPES.md, "XSS").
-	navigate! : Ctx(s), Str => {}
-	navigate! = |ctx, url| say!(ctx, 3, url, "")
-
-	## Change the URL and add a history entry. No page load.
-	push_url! : Ctx(s), Str => {}
-	push_url! = |ctx, url| say!(ctx, 4, url, "")
-
-	## Change the URL in place. No page load, no history entry.
-	replace_url! : Ctx(s), Str => {}
-	replace_url! = |ctx, url| say!(ctx, 5, url, "")
 
 	## Send `value` to the JS handler of port `name` (`app.onPort`). A U+FEFF at the start of
 	## `value` reaches the handler; `JSON.parse` refuses such a text.

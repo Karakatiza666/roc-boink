@@ -601,24 +601,31 @@ step! = |page, st, s|
 		Focus(loc) => Missing.focus!(page, selector(loc)).map_ok(|_| st)
 		Blur(loc) => Missing.blur!(page, selector(loc)).map_ok(|_| st)
 		Submit(loc) => Missing.submit!(page, selector(loc)).map_ok(|_| st)
-		# An in-app move: `pushState`, then the `popstate` the url subscriptions hear.
+		# An in-app move, as the web's router host reports it on the port `boink.nav`: `pushState`
+		# with the entry's index, then the `push` event; Back and Forward go along the browser's
+		# history, then the `pop` event with that entry's index and URL (`Router.event`).
 		Navigate(location) => {
-			_ = page.evaluate!("(() => { history.pushState(null, '', ${js_str(location)}); dispatchEvent(new PopStateEvent('popstate')); return '' })()").map_err(Str.inspect)?
-			Ok({ ..st, back: st.back + 1, forward: 0 })
+			at = st.back + 1
+			_ = page.evaluate!("(() => { history.pushState({ i: ${at.to_str()} }, '', ${js_str(location)}); app.sendPort('boink.nav', 'push\\n${at.to_str()}\\n' + location.pathname + location.search + location.hash); return '' })()").map_err(Str.inspect)?
+			Ok({ ..st, back: at, forward: 0 })
 		}
 		Back =>
 			if st.back == 0 {
 				Err("there is no page to go back to")
 			} else {
 				page.go_back!().map_err(Str.inspect)?
-				Ok({ ..st, back: st.back - 1, forward: st.forward + 1 })
+				at = st.back - 1
+				_ = page.evaluate!("(() => { app.sendPort('boink.nav', 'pop\\n${at.to_str()}\\n' + location.pathname + location.search + location.hash); return '' })()").map_err(Str.inspect)?
+				Ok({ ..st, back: at, forward: st.forward + 1 })
 			}
 		Forward =>
 			if st.forward == 0 {
 				Err("there is no page to go forward to")
 			} else {
 				page.go_forward!().map_err(Str.inspect)?
-				Ok({ ..st, back: st.back + 1, forward: st.forward - 1 })
+				at = st.back + 1
+				_ = page.evaluate!("(() => { app.sendPort('boink.nav', 'pop\\n${at.to_str()}\\n' + location.pathname + location.search + location.hash); return '' })()").map_err(Str.inspect)?
+				Ok({ ..st, back: at, forward: st.forward - 1 })
 			}
 		PointerMove(loc) => page.find(selector(loc)).hover!().map_err(Str.inspect).map_ok(|_| st)
 		# A fresh start with the same store: the page's URL loaded again, the mount awaited,

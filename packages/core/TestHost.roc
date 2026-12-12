@@ -179,7 +179,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 
 	## Fire `event` on match `nth` of `selector`, with event data `ev`.
 	## A selector is compounds like `tag.class#id`, split by spaces for descendants.
-	## A subscription is an element with its kind as the tag ("every", "window", "key", "port", "url", "media").
+	## A subscription is an element with its kind as the tag ("every", "window", "key", "port", "media").
 	## Its event is the kind, or the window event.
 	## Only pure handlers run. A handler that takes a Ctx (for example a template
 	## handler with an edit statement, such as `rows = rows.swap(0, 2)`) crashes

@@ -242,9 +242,8 @@ ctx_for = |block| {
 			# engine at once, while the handler runs, and the refresh after the handler
 			# applies it to the stored eaches of the list the handler names with `=`.
 			10 => Host.edit!(a, b)
-			# `navigate!`, `push_url!`, `replace_url!` and `port_send!`: no URL and no ports
-			# here; the host logs the first call of each (NV1).
-			3 | 4 | 5 | 6 => {
+			# `port_send!`: no ports here; the host logs the first call (NV1).
+			6 => {
 				_ = Host.call!(58, kind.to_u64(), "", [])
 				{}
 			}

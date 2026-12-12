@@ -27,11 +27,11 @@ view = Clock.view
 start : Model
 start = { items: [{ id: 1, n: 0 }, { id: 2, n: 10 }], now: 0, resizes: 0, url: "/", query: "", polls: 0, found: "" }
 
-# A timer tick, a window event and a URL change write the model.
+# A timer tick and a window event write the model.
 expect {
-	h = TestHost.start(view, start).fire_on("every", 0, "every", "1234").fire_on("window", 0, "resize", "").fire_on("url", 0, "url", "/about")
+	h = TestHost.start(view, start).fire_on("every", 0, "every", "1234").fire_on("window", 0, "resize", "")
 	m = h.model()
-	m.now == 1234 and m.resizes == 1 and m.url == "/about" and h.lawful() and h.html().contains("<p>1234 1 /about 0 </p>")
+	m.now == 1234 and m.resizes == 1 and h.lawful() and h.html().contains("<p>1234 1 / 0 </p>")
 }
 
 # A port subscription in an item writes its item.

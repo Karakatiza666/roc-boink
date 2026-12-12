@@ -516,7 +516,7 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/blitz/specs/files.scm digest-sha1 "a digest (81) of SHA-1 for SHA-256" '^fail 7 expect-text ' "at the hash" || exit 1
 		# NV1: an ignored call that gives a line every time (ignored.rs), and an app whose port
 		# is never sent.
-		kill_host_mutant tests/blitz/ignored/ignored.scm ignored-every-time "an ignored call that is a line every time" '^fail 9 host "expect" "log" #' "at the second navigate!" || exit 1
+		kill_host_mutant tests/blitz/ignored/ignored.scm ignored-every-time "an ignored call that is a line every time" '^fail 7 host "expect" "log" #' "at the second port_send!" || exit 1
 		kill_mutant tests/blitz/ignored/ignored.scm 'ctx.port_send!("level", "1")' '{}' "an app that sends no port" '^fail [0-9]* host "expect" "log" "ignored port_send!' "at the port's line" || exit 1
 		# DF5, OP2: a link that opens any scheme (links.rs), and a target with a leading `-`
 		# that reaches the opener (hostio/desktop.rs). The spec host records the opener's

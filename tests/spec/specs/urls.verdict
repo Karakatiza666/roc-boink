@@ -35,27 +35,24 @@ ok 33 expect-document-title "Boink"
 ok 34 click css "#formaction"
 ok 35 wait 100
 ok 36 expect-document-title "Boink"
-ok 37 click css "#navigate"
-ok 38 wait 100
-ok 39 expect-document-title "Boink"
-ok 40 expect-count css "#table .refuse [onclick], #table .refuse [onerror], #table .refuse [onload], #table .refuse [onz], #table .refuse [once]" 0
-ok 41 expect-count css "#handlers [onclick], #handlers [onClick], #handlers [onfocus], #handlers [onerror]" 0
-ok 42 click css "#on-hole"
-ok 43 expect-document-title "Boink"
-ok 44 click css "#on-prop"
-ok 45 expect-document-title "Boink"
-ok 46 click css "#on-static"
-ok 47 expect-document-title "Boink"
-ok 48 click css "#on-svg"
-ok 49 expect-document-title "Boink"
-ok 50 click css "#frames"
-ok 51 expect-visible css "#framed"
-ok 52 wait 100
-ok 53 expect-count css "#framed [src], #framed [data]" 0
-ok 54 expect-document-title "Boink"
-ok 55 expect-law
-ok 56 click css "#bad"
-ok 57 expect-attr css "#hole" "href" "#good"
-ok 58 expect-count css "#framed [src], #framed [data]" 3
-ok 59 expect-law
-passed 59 of 59
+ok 37 expect-count css "#table .refuse [onclick], #table .refuse [onerror], #table .refuse [onload], #table .refuse [onz], #table .refuse [once]" 0
+ok 38 expect-count css "#handlers [onclick], #handlers [onClick], #handlers [onfocus], #handlers [onerror]" 0
+ok 39 click css "#on-hole"
+ok 40 expect-document-title "Boink"
+ok 41 click css "#on-prop"
+ok 42 expect-document-title "Boink"
+ok 43 click css "#on-static"
+ok 44 expect-document-title "Boink"
+ok 45 click css "#on-svg"
+ok 46 expect-document-title "Boink"
+ok 47 click css "#frames"
+ok 48 expect-visible css "#framed"
+ok 49 wait 100
+ok 50 expect-count css "#framed [src], #framed [data]" 0
+ok 51 expect-document-title "Boink"
+ok 52 expect-law
+ok 53 click css "#bad"
+ok 54 expect-attr css "#hole" "href" "#good"
+ok 55 expect-count css "#framed [src], #framed [data]" 3
+ok 56 expect-law
+passed 56 of 56

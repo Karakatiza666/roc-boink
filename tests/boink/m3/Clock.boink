@@ -27,7 +27,6 @@ init! = |_flags, _ctx| { items: [{ id: 1, n: 0 }, { id: 2, n: 10 }], now: 0, res
 <main>
 	<boink:every ms="1000" on={|e| now = I64.from_str(e) ?? now} />
 	<boink:window event="resize" on={|_| resizes = resizes + 1} />
-	<boink:url on={|e| url = e} />
 	<boink:effect name="poll" on={|_, ctx| ctx.run!(poll!)} />
 	<boink:effect key={query} on={|_, ctx| ctx.run!(|io| search!(query, io))} />
 	<p>{now} {resizes} {url} {polls} {found}</p>

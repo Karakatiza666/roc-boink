@@ -169,6 +169,43 @@ PY
       fail=1
     fi
   fi
+  # RT1: the router's host in the native runner (`boink.nav`, packages/spec/Native.roc), in a
+  # copy of the tree whose Native.roc has the mutant: examples/navigation/specs/navigation.scm
+  # fails at a step. `back` and `forward` that answer with no `pop`, and a `replace` that pushes.
+  nav_mutant() {
+    local what=$1 old=$2 new=$3 count=$4 dir=$5
+    local m
+    m="$(cd "$out" && pwd)/$dir"
+    rm -rf "$m"
+    mkdir -p "$m/platforms" "$m/examples/navigation"
+    cp -r packages "$m/packages"
+    cp -r platforms/web platforms/spec "$m/platforms/"
+    cp -r examples/navigation/specs examples/navigation/app.roc "$m/examples/navigation/"
+    mkdir -p "$m/tests/spec"
+    cp tests/spec/emit.roc "$m/tests/spec/"
+    ln -s "$PWD/scripts" "$m/scripts"
+    if ! python3 -I - "$m/packages/spec/Native.roc" "$old" "$new" "$count" <<'PY'; then
+import sys
+p, old, new, count = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+s = open(p).read()
+assert s.count(old) == count, "the router mutant does not apply: " + old
+open(p, "w").write(s.replace(old, new))
+PY
+      echo "spec-native: the mutant ($what) does not apply (Native.roc changed)" >&2
+      fail=1
+      return
+    fi
+    (cd "$m" && SPECS=examples/navigation/specs/navigation.scm timeout 300 bash platforms/spec/run.sh "$mroc" "$mzig" "$m/out" >"$m/log" 2>&1)
+    if killed=$(grep -m1 '^fail ' "$m/out/navigation.native" 2>/dev/null); then
+      echo "spec-native: mutant ($what) killed: $killed"
+    else
+      cat "$m/log" >&2
+      echo "spec-native: the mutant ($what) was not killed at a step" >&2
+      fail=1
+    fi
+  }
+  nav_mutant "back and forward fire no pop" 'nav_fire(moved, "pop\n${nav_at(moved).to_str()}\n${l}")' 'Ok(moved)' 2 mutant-nav-pop
+  nav_mutant "replace pushes" '"replace" => { ..st, location: arg, pending:' '"replace" => { ..st, location: arg, back: st.back.append(st.location), forward: [], pending:' 1 mutant-nav-replace
   # The record mutants (RT1c): react.scm's record with one native cell changed, checked
   # against its native output. "add" is `:at-most calls writes`, "plus" exact.
   # record_case WHAT CHECKPOINT KIND D WANT: the record with D added to that cell must give

@@ -1498,11 +1498,6 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
         ports.get(arg).set(id, go);
         return () => ports.get(arg).delete(id);
       }
-      case 'url': {
-        const f = () => go(currentUrl());
-        window.addEventListener('popstate', f);
-        return () => window.removeEventListener('popstate', f);
-      }
       // A task node (`View.task`): its handler starts the task after this update. The
       // host cancels the task when the node's block goes, so there is nothing to stop.
       case 'task':
@@ -1768,15 +1763,6 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
           break;
         case 8:
           console.log(e.text);
-          break;
-        case 9:
-          if (!refuses('href', e.text)) location.assign(e.text);
-          break;
-        case 10:
-          history.pushState(null, '', e.text);
-          break;
-        case 11:
-          history.replaceState(null, '', e.text);
           break;
         case 12:
           outPorts.get(e.name)?.(e.value);

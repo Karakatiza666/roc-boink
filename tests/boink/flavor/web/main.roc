@@ -39,10 +39,7 @@ platform ""
 		"roc_http": Host.http!,
 		"roc_http_file": Host.http_file!,
 		"roc_log": Host.log!,
-		"roc_navigate": Host.navigate!,
 		"roc_port": Host.port!,
-		"roc_push_url": Host.push_url!,
-		"roc_replace_url": Host.replace_url!,
 		"roc_settle": Host.settle!,
 		"roc_show_modal": Host.show_modal!,
 		"roc_spawn": Host.spawn!,
@@ -107,9 +104,6 @@ ctx_for = |block| {
 		match kind {
 			1 => Host.cancel!(a)
 			2 => Host.log!(a)
-			3 => Host.navigate!(a)
-			4 => Host.push_url!(a)
-			5 => Host.replace_url!(a)
 			6 => Host.port!(a, b)
 			7 => Host.show_modal!(a)
 			8 => Host.close_modal!(a)

@@ -524,10 +524,6 @@ Html :: [].{
 	on_port_with : Str, (Str, s, Ctx(s) => s) -> View(s)
 	on_port_with = |name, h!| Sub("port", name, On(name, 0, With(|s, _, _, ev, ctx| h!(ev, s, ctx))))
 
-	## Back and forward in the browser history. `k` gets the new URL (path, query and fragment).
-	on_url_change : (Str, s -> s) -> View(s)
-	on_url_change = |k| Sub("url", "", On("url", 0, Pure(|s, _, _, ev| k(ev, s))))
-
 	## The user's colour scheme (Media Queries 5 `prefers-color-scheme`): once when
 	## this node mounts, then on every change. `Light` when the system says nothing.
 	## For looks prefer CSS (`@media (prefers-color-scheme: dark)`); this is for logic.

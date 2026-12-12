@@ -1988,7 +1988,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         let ok = crate::ui::request_raise(&a.text());
         return answer(if ok { 200 } else { 7 }, 0, b"", b"");
     }
-    // `Ctx.navigate!`, `push_url!`, `replace_url!`, `port_send!` (NV1): a line, no effect.
+    // `Ctx.port_send!` (NV1): a line, no effect.
     if kind == 58 {
         crate::ignored::call(num);
         return answer(200, 0, b"", b"");

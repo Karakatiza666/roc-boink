@@ -1900,7 +1900,7 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
     for (want, attrs[0..want.len]) |w, it| try testing.expectEqualStrings(w, it.label);
     const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "\t<b") });
     // By label, in the schema's order; the list can grow (A9: `boink:frame`).
-    const want_tags = [_][]const u8{ "boink:port", "boink:every", "boink:window", "boink:url", "boink:effect", "boink:media", "boink:frame" };
+    const want_tags = [_][]const u8{ "boink:port", "boink:every", "boink:window", "boink:effect", "boink:media", "boink:frame" };
     var k: usize = 0;
     var n: usize = 0;
     for (tags) |it| if (std.mem.startsWith(u8, it.label, "boink:")) {

@@ -1,46 +1,59 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
-	url: "https://github.com/niclas-ahden/roc-url/releases/download/0.7.0/DCKNTirZCLugy1ZydPLrYpefR71RYq1HFUpgQVSNvaFy.tar.zst",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
-import html.Html exposing [attr, el, on_click_with, on_url_change, on_with, text, text_of]
+import html.Html exposing [attr, el, on_click_with, on_port, on_with, text, text_of]
 import core.View
 import core.Ctx
-import url.Uri
+import core.Codec
+import core.Router
 
-# The Joy navigation test app (niclas-ahden/joy) on the
-# block host: `replace_url!` as you type, `push_url!`, `navigate!` (a full
-# page load), and `on_url_change` for Back and Forward. `init!` reads the
-# query from `current_url!`.
-Model : Str
+# The navigation test app (niclas-ahden/joy) with the programmatic `Router`, no `routes/`: the
+# model keeps where the app is (`Router.Nav`), the host answers every navigation on the port
+# `boink.nav` (Back and Forward too), and the app writes its model in that one place.
+# `Router.replace!` as you type, `Router.push!`, and `Router.load!` (a full page load). The
+# query is typed: `Router.search` reads it as a record, `Router.with_search` writes it.
+# `init!` reads the URL the page starts with from `current_url!`.
+Model : { nav : Router.Nav }
 
 main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, ctx| {
-	ctx.current_url!(|u| |_| query_of(u))
-	""
+	ctx.current_url!(|u| |_| { nav: Router.start(u, 0) })
+	{ nav: Router.start("", 0) }
 }
 
-## The "q" parameter of a URL, percent-decoded.
-query_of : Str -> Str
-query_of = |u|
-	match u.split_first("?") {
-		Ok({ before: _, after }) => {
-			search = match after.split_first("#") {
-				Ok(p) => p.before
-				Err(_) => after
-			}
-			params = Uri.query_params(Uri.parse("?${search}"))
-			match params.find_first(|(k, _v)| k == "q") {
-				Ok((_k, v)) => v
-				Err(_) => ""
-			}
-		}
-		Err(_) => ""
+Search : { q : Try(Str, [Missing]) }
+
+## The "q" parameter of the URL the app is at, percent-decoded ("" when there is none).
+query_of : Model -> Str
+query_of = |m| {
+	found : Try(Search, [Invalid(Str)])
+	found = Router.search(m.nav, Codec.form({}))
+	match found {
+		Ok({ q: Ok(q) }) => q
+		_ => ""
+	}
+}
+
+## The address of this page with the query `?q=...` (the form of a `Search`).
+with_q : Model, Str -> Str
+with_q = |m, q| {
+	search : Search
+	search = { q: Ok(q) }
+	Router.with_search(Router.path(m.nav.url), Codec.form({}), search) ?? Router.path(m.nav.url)
+}
+
+## What the host reports: the model follows the URL.
+arrived : Str, Model -> Model
+arrived = |event, m|
+	match Router.event(event) {
+		Ok(Nav(e)) => { nav: Router.apply(m.nav, e) }
+		_ => m
 	}
 
 view : View(Model)
@@ -57,22 +70,22 @@ view =
 					attr("placeholder", "Search..."),
 					on_with(
 						"input",
-						|q, _, ctx| {
-							ctx.replace_url!("?q=${Uri.percent_encode(q)}")
-							q
+						|q, m, ctx| {
+							Router.replace!(ctx, with_q(m, q))
+							m
 						},
 					),
 				],
 				[],
 			),
-			el("p", [attr("id", "query")], [text_of(|m| "Current query: ${m}")]),
+			el("p", [attr("id", "query")], [text_of(|m| "Current query: ${query_of(m)}")]),
 			el(
 				"button",
 				[
 					attr("id", "push"),
 					on_click_with(
 						|m, ctx| {
-							ctx.push_url!("?demo=push")
+							Router.push!(ctx, "${Router.path(m.nav.url)}?demo=push")
 							m
 						},
 					),
@@ -85,14 +98,14 @@ view =
 					attr("id", "reload"),
 					on_click_with(
 						|m, ctx| {
-							ctx.navigate!("?reloaded=1")
+							Router.load!(ctx, "${Router.path(m.nav.url)}?reloaded=1")
 							m
 						},
 					),
 				],
 				[text("Reload with ?reloaded=1")],
 			),
-			on_url_change(|u, _| query_of(u)),
+			on_port("boink.nav", arrived),
 		],
 	)
 

@@ -46,9 +46,6 @@
     (click (css "#formaction"))
     (wait 100)
     (expect-document-title "Boink")
-    (click (css "#navigate"))
-    (wait 100)
-    (expect-document-title "Boink")
     ; An event handler is a Roc function: no text is one.
     (expect-count (css "#table .refuse [onclick], #table .refuse [onerror], #table .refuse [onload], #table .refuse [onz], #table .refuse [once]") 0)
     (expect-count (css "#handlers [onclick], #handlers [onClick], #handlers [onfocus], #handlers [onerror]") 0)

@@ -477,7 +477,6 @@
     .pass_prefixes = .{ "xlink", "xml", "xmlns" },
     .subs = .{
         .{ .kind = "window", .order = 3, .arg = "event", .event = .arg, .doc = "a window event: event, on" },
-        .{ .kind = "url", .order = 4, .doc = "the URL: on" },
         .{
             .kind = "media",
             .order = 6,

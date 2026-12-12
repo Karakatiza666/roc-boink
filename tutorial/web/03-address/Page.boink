@@ -1,26 +1,29 @@
 <script lang="roc">
 import core.Ctx
+import core.Router
 
-Model : { url : Str }
+Model : { nav : Router.Nav }
+
+## The model follows what the host reports: every navigation, Back and Forward too.
+arrived : Router.Nav, Str -> Router.Nav
+arrived = |nav, event|
+	match Router.event(event) {
+		Ok(Nav(e)) => Router.apply(nav, e)
+		_ => nav
+	}
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, ctx| {
-	ctx.current_url!(|u| |_| { url: u })
-	{ url: "" }
+	ctx.current_url!(|u| |_| { nav: Router.start(u, 0) })
+	{ nav: Router.start("", 0) }
 }
 </script>
 
 <main>
-	<boink:url on={|e| url = e} />
-	<p>You are at {url}</p>
-	<button onclick={|_, ctx| {
-		url = "/cats?sort=age"
-		ctx.push_url!(url)
-	}}>Cats</button>
-	<button onclick={|_, ctx| {
-		url = "/dogs"
-		ctx.push_url!(url)
-	}}>Dogs</button>
+	<boink:port name="boink.nav" on={|e| nav = arrived(nav, e)} />
+	<p>You are at {nav.url}</p>
+	<button onclick={|_, ctx| Router.push!(ctx, "/cats?sort=age")}>Cats</button>
+	<button onclick={|_, ctx| Router.push!(ctx, "/dogs")}>Dogs</button>
 </main>

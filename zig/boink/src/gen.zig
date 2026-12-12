@@ -6476,7 +6476,7 @@ pub const Gen = struct {
     /// The methods of `Ctx` that start no task and get no reply. A handler with writers may
     /// call them; its other tasks and replies would get the empty own set (X2b), so a
     /// handler with `ctx.at` starts every task with `ctx.at`.
-    const ctx_quiet = [_][]const u8{ "log!", "cancel!", "navigate!", "push_url!", "replace_url!", "port_send!", "show_modal!", "close_modal!", "focus!", "focus_last!" };
+    const ctx_quiet = [_][]const u8{ "log!", "cancel!", "port_send!", "show_modal!", "close_modal!", "focus!", "focus_last!" };
 
     /// The `ctx.at(...).run!(t)` and `ctx.at(...).latest!(k, t)` calls of `body`, each with
     /// its wrapper `boink_at_N` (written here), and the writer tokens of all of them in
@@ -11050,14 +11050,13 @@ test "SCRIPT URL (JU1): every literal is reported, a mixed value by its static s
     _ = try compile(a, lit, .{ .file = "M.boink", .module = "M", .schema = &sc }, &d3);
 }
 
-test "Blitz target (NV1b): port, url, a literal select multiple and size over 1 are refused; the web is not" {
+test "Blitz target (NV1b): port, a literal select multiple and size over 1 are refused; the web is not" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const head = "<script lang=\"roc\">\nModel : { u : Str, b : Bool }\n</script>\n";
     const bad = [_]struct { body: []const u8, title: []const u8, text: []const u8 }{
         .{ .body = "<main><boink:port name=\"p\" on={|e| u = e} /></main>", .title = "SUBSCRIPTION", .text = "`<boink:port>`: Blitz has no ports" },
-        .{ .body = "<main><boink:url on={|e| u = e} /></main>", .title = "SUBSCRIPTION", .text = "`<boink:url>`: Blitz has no URL bar" },
         .{ .body = "<main><select multiple><option>a</option></select></main>", .title = "REFUSED ATTRIBUTE", .text = "`<select multiple>`: Blitz draws" },
         .{ .body = "<main><select size=\"3\"></select></main>", .title = "REFUSED ATTRIBUTE", .text = "`<select size>`: Blitz draws" },
         .{ .body = "<main>{#if b}<select multiple=\"multiple\"></select>{/if}</main>", .title = "REFUSED ATTRIBUTE", .text = "`<select multiple>`" },
@@ -11559,7 +11558,7 @@ test "handler parameter (4.5, boink 0.15.0): `|e|` binds the event data, `|_|` b
         // No parameter: at the attribute, with the start rewritten.
         .{ .body = "<main><b onclick={n = n + 1}>x</b></main>", .title = "HANDLER PARAMETER", .text = "`onclick` needs a parameter before its statements: write `onclick={|_| n = n + 1}`.", .at = "onclick" },
         .{ .body = "<main><input onkeydown|shape={if event == \"Enter\" { s = \"\" }} /></main>", .title = "HANDLER PARAMETER", .text = "`onkeydown|shape` needs a parameter before its statements: write `onkeydown|shape={|event| if event == \"Enter\" { s = \"\" }}`.", .at = "onkeydown" },
-        .{ .body = "<main><boink:url on={s = event} /></main>", .title = "HANDLER PARAMETER", .text = "`on` needs a parameter before its statements: write `on={|event| s = event}`.", .at = "on=" },
+        .{ .body = "<main><boink:every ms=\"10\" on={s = event} /></main>", .title = "HANDLER PARAMETER", .text = "`on` needs a parameter before its statements: write `on={|event| s = event}`.", .at = "on=" },
         .{ .body = "<main><b onclick={|a, b, c| n = 1}>x</b></main>", .title = "HANDLER PARAMETER", .text = "A handler has the event's parameter, a name or `_`", .at = "|a" },
         // CTX1 (4.5.1): no implicit `ctx`; the hint gives the second parameter.
         .{ .body = "<main><b onclick={|_| ctx.log!(\"x\")}>x</b></main>", .title = "HANDLER PARAMETER", .text = "`ctx` is not bound: name the handler's `Ctx` as its second parameter, `{|_, ctx| ...}`", .at = "ctx." },
@@ -11654,10 +11653,10 @@ test "subscriptions (A9): the schema's `value` gives the handler's parameter; an
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const src = "<script lang=\"roc\">\nimport core.Motion\nModel : { bar : Motion, s : Str }\n</script>\n<main>{#if bar.moving()}<boink:frame on={|e| bar = bar.step(e)} />{/if}<boink:url on={|e| s = e} /><p>{bar.value()}</p></main>";
+    const src = "<script lang=\"roc\">\nimport core.Motion\nModel : { bar : Motion, s : Str }\n</script>\n<main>{#if bar.moving()}<boink:frame on={|e| bar = bar.step(e)} />{/if}<boink:port name=\"p\" on={|e| s = e} /><p>{bar.value()}</p></main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
-    for ([_][]const u8{ "Sub(\"frame\", \"\", boink_on(\"frame\", ", "e = F64.from_str(boink_ev) ?? 0\n", "e = boink_ev\n", "Sub(\"url\", \"\", boink_on(\"url\", " }) |n|
+    for ([_][]const u8{ "Sub(\"frame\", \"\", boink_on(\"frame\", ", "e = F64.from_str(boink_ev) ?? 0\n", "e = boink_ev\n", "Sub(\"port\", \"p\", boink_on(\"p\", " }) |n|
         if (std.mem.indexOf(u8, out.roc, n) == null) {
             std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
             return error.TestUnexpectedResult;

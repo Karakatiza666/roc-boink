@@ -18,7 +18,7 @@
  		"roc_render": render_for_host,
  		"roc_render_page": page_for_host,
  		"roc_view": view_for_host,
-@@ -52,11 +50,11 @@
+@@ -49,11 +47,11 @@
  		"roc_wait": Host.wait!,
  	}
  	targets: {
@@ -32,7 +32,7 @@
  		},
  	}
  
-@@ -156,29 +154,19 @@
+@@ -150,29 +148,19 @@
  
  ## The static render of the model, for the render law check. "" in a release build.
  render_for_host : Box(Model) -> Str

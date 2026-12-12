@@ -28,11 +28,6 @@ main! = |_args| {
 	expect_eq!(page, items_js, "i0: 0 i1: 1 i2: 0", ItemWrite)?
 	# The refused javascript: URLs, of the link and of the animation: a line of the check host each, no broken promise.
 	expect_eq!(page, "lines.filter((l) => l.startsWith('boink: refused')).join('|')", "boink: refused a javascript: URL in href (docs/RECIPES.md, \"XSS\"): javascript:void(document.title = 'ran')|boink: refused a javascript: URL in to (docs/RECIPES.md, \"XSS\"): javascript:void(document.title = 'ran')", RefusedLine)?
-	# The same URL in `navigate!`: refused, and one more line. The browser itself refuses it in
-	# pushState and replaceState (`push_url!`, `replace_url!`).
-	page.find("#go").click!()?
-	expect_eq!(page, "lines.filter((l) => l.startsWith('boink: refused')).at(-1)", "boink: refused a javascript: URL in navigate! (docs/RECIPES.md, \"XSS\"): javascript:void(document.title = 'ran')", RefusedNavigate)?
-	expect_eq!(page, "['pushState', 'replaceState'].map((f) => ['javascript:1', ' java\\tscript:1'].map((u) => { try { history[f](null, '', u); return 'moved'; } catch (e) { return e.name; } })).flat().join(' ')", "SecurityError SecurityError SecurityError SecurityError", PushState)?
 	expect_eq!(page, "app.promises.length", "0", NoPromise)?
 	browser.close!()?
 
