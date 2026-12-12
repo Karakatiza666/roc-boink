@@ -12,10 +12,17 @@
 //!   arrives later and is dropped as stale; the dialog itself stays until the user
 //!   closes it (SDL has no call to close a dialog). `what` 3 (ST1b, a file button's
 //!   `Dvui.file_button`) opens several files: the answer's text is their paths, one a line.
+//! - **Pen** (EV8, `pointer.zig`): an event watch reads SDL3's pen events before DVUI's
+//!   backend sees them (it reads the mouse events SDL also makes from a pen): while a pen is
+//!   near or down, `pointer.pen` has its id, pressure, barrel pressure, tilt and rotation (as
+//!   `twist`, 0 to 359), and the pointer events of the walk are kind `Pen`.
+//! - **Pointer lock** (EV8, `|lock`): `pointer.lock_hook` turns SDL's relative mouse mode on
+//!   (the cursor hidden, motion past the screen edge) and off.
 const std = @import("std");
 const dvui = @import("dvui");
 const completion = @import("completion.zig");
 const tasks = @import("tasks.zig");
+const pointer = @import("pointer.zig");
 
 const c = dvui.backend.c;
 const gpa = std.heap.c_allocator;
@@ -26,11 +33,60 @@ var window: ?*c.SDL_Window = null;
 pub fn install(w: *c.SDL_Window) void {
     window = w;
     tasks.os_hooks = .{ .clipboard_get = &clipboardGet, .clipboard_set = &clipboardSet, .choose = &choose };
+    pointer.lock_hook = &lockPointer;
+    _ = c.SDL_AddEventWatch(&penWatch, null);
 }
 
 pub fn uninstall() void {
+    c.SDL_RemoveEventWatch(&penWatch, null);
+    if (window) |wn| _ = c.SDL_SetWindowRelativeMouseMode(wn, false);
+    pointer.lock_hook = null;
+    pointer.pen = .{};
     window = null;
     tasks.os_hooks = .{};
+}
+
+fn lockPointer(on: bool) void {
+    if (window) |wn| _ = c.SDL_SetWindowRelativeMouseMode(wn, on);
+}
+
+/// SDL3's pen events, in the thread that pushes them (the UI thread for a pen), before the
+/// mouse events SDL makes from them reach DVUI.
+fn penWatch(_: ?*anyopaque, e: [*c]c.SDL_Event) callconv(.c) bool {
+    const ev = e.*;
+    switch (ev.type) {
+        c.SDL_EVENT_PEN_PROXIMITY_IN => pointer.pen = .{ .on = true, .id = penId(ev.pproximity.which) },
+        c.SDL_EVENT_PEN_PROXIMITY_OUT => pointer.pen = .{},
+        c.SDL_EVENT_PEN_DOWN, c.SDL_EVENT_PEN_UP, c.SDL_EVENT_PEN_MOTION => {
+            pointer.pen.on = true;
+            const which = switch (ev.type) {
+                c.SDL_EVENT_PEN_MOTION => ev.pmotion.which,
+                else => ev.ptouch.which,
+            };
+            pointer.pen.id = penId(which);
+        },
+        c.SDL_EVENT_PEN_AXIS => {
+            const v = ev.paxis.value;
+            pointer.pen.on = true;
+            pointer.pen.id = penId(ev.paxis.which);
+            switch (ev.paxis.axis) {
+                c.SDL_PEN_AXIS_PRESSURE => pointer.pen.pressure = v,
+                c.SDL_PEN_AXIS_TANGENTIAL_PRESSURE => pointer.pen.tangential = v,
+                c.SDL_PEN_AXIS_XTILT => pointer.pen.tilt_x = v,
+                c.SDL_PEN_AXIS_YTILT => pointer.pen.tilt_y = v,
+                // SDL: -180 to 179.9, clockwise, 0 up; the wire's twist: 0 to 359.
+                c.SDL_PEN_AXIS_ROTATION => pointer.pen.twist = if (v < 0) v + 360 else v,
+                else => {},
+            }
+        },
+        else => {},
+    }
+    return true;
+}
+
+/// The pointer id of a pen: past the touches' (3 to 12), one per SDL pen.
+fn penId(which: c.SDL_PenID) u64 {
+    return 16 + @as(u64, which);
 }
 
 fn clipboardGet() ?[]u8 {

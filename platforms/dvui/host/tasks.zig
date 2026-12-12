@@ -1725,6 +1725,12 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         root_next = true;
         return answer(200, 0, "", "");
     }
+    // EV8: a pointer effect of a handler (`Ctx.release_pointer!`, `Ctx.unlock_pointer!`): any
+    // mode, on or off a task; the walk applies it at its next frame.
+    if (kind == 85) {
+        pointerEffect(num, a.text());
+        return answer(200, 0, "", "");
+    }
     if (mode == .record) guard.fatal("Host.call! with no scheduler running (a script needs `sim`)");
     if (kind == 5) return answer(200, if (mode == .real) wallMs() else vnow / ms, "", "");
     if (kind == 16) return digest(a.text(), a.body());
@@ -2550,6 +2556,30 @@ pub const OsHooks = struct {
     choose: ?*const fn (queue: *completion.Queue, waiter: completion.Waiter, what: u64, spec: []const u8) bool = null,
 };
 pub var os_hooks: OsHooks = .{};
+
+/// EV8: the pointer effects of the handlers since the walk's last frame (`Ctx.release_pointer!`,
+/// say kind 13, and `Ctx.unlock_pointer!`, say kind 14; the platform sends them as call kind 85
+/// with `num` 1 and the pointer id, or `num` 2). The walk takes them at its next frame
+/// (`pointer.begin`), after the update, as a browser does.
+pub const PointerEffects = struct { release: [16]u64 = @splat(0), n: usize = 0, unlock: bool = false };
+var pointer_effects: PointerEffects = .{};
+
+pub fn takePointerEffects() PointerEffects {
+    const fx = pointer_effects;
+    pointer_effects = .{};
+    return fx;
+}
+
+fn pointerEffect(num: u64, text: []const u8) void {
+    if (num == 2) {
+        pointer_effects.unlock = true;
+        return;
+    }
+    const id = std.fmt.parseInt(u64, text, 10) catch return;
+    if (pointer_effects.n == pointer_effects.release.len) return;
+    pointer_effects.release[pointer_effects.n] = id;
+    pointer_effects.n += 1;
+}
 
 const TAG_WATCH: u64 = 1 << 62;
 const TAG_PROC: u64 = 1 << 61;

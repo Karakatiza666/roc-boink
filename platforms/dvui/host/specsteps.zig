@@ -438,7 +438,7 @@ const Spec = struct {
         const t = s.r.tree;
         const cmd = w[0];
         // A step with a locator first: its locator and the words after it.
-        const located = for ([_][]const u8{ "click", "fill", "check", "uncheck", "select-option", "submit", "expect-text", "expect-attr", "expect-no-attr", "expect-checked", "expect-disabled", "expect-count", "mark-node", "expect-same-node", "focus", "blur", "pointer-move", "expect-focused", "expect-visible", "dispatch", "files", "drop" }) |c| {
+        const located = for ([_][]const u8{ "click", "fill", "check", "uncheck", "select-option", "submit", "expect-text", "expect-attr", "expect-no-attr", "expect-checked", "expect-disabled", "expect-count", "mark-node", "expect-same-node", "focus", "blur", "pointer-move", "expect-focused", "expect-visible", "dispatch", "files", "drop", "pointer-down", "pointer-up", "pointer-cancel", "context-click", "long-press", "wheel" }) |c| {
             if (eq(u8, c, cmd)) break true;
         } else false;
         if (located) {
@@ -456,6 +456,13 @@ const Spec = struct {
                 const want = s.num(rest[0]) orelse return;
                 if (want != list.items.len) s.fail("{d} element(s) match", .{list.items.len});
                 return;
+            }
+            // EV8: the pointer steps with their options, on the walk (Step.dvui_walk_runs).
+            const ptr_step = for ([_][]const u8{ "pointer-down", "pointer-up", "pointer-cancel", "context-click", "long-press", "wheel" }) |c| {
+                if (eq(u8, c, cmd)) break true;
+            } else (eq(u8, cmd, "click") or eq(u8, cmd, "pointer-move")) and rest.len > 0;
+            if (ptr_step) {
+                if (walking) return s.pointerStep(cmd, l, rest) else return s.fail("a pointer step of the DVUI walk; this driver runs on the engine (Step.dvui_runs and this driver disagree)", .{});
             }
             if (eq(u8, cmd, "click")) {
                 const h = s.actionable(l) orelse return;
@@ -697,6 +704,64 @@ const Spec = struct {
         }
         if (eq(u8, cmd, "until")) return s.until(w, nth);
         s.fail("the dvui driver does not read this step (Step.dvui_runs and this driver disagree)", .{});
+    }
+
+    /// EV8: `click`, `pointer-move`, `pointer-down`, `pointer-up`, `pointer-cancel`,
+    /// `context-click` with the options of `Step.Ptr` (`:button`, `:mods`, `:kind`, `:pressure`,
+    /// `:clicks`, `:id`, `:zoom`), `long-press LOC [:ms N]` and `wheel LOC DY [options]`, through
+    /// DVUI's testing backend (`script.Dv.spec.pointer`). `:mods` names Primary (Control off
+    /// Apple), Control, Alt, Shift and Meta.
+    fn pointerStep(s: *Spec, cmd: []const u8, l: Loc, rest0: []const []const u8) void {
+        var rest = rest0;
+        var dy: f32 = 0;
+        if (eq(u8, cmd, "wheel")) {
+            if (rest.len == 0) return s.fail("usage: wheel LOC DY [options]", .{});
+            dy = std.fmt.parseFloat(f32, rest[0]) catch return s.fail("not a number: {s}", .{rest[0]});
+            rest = rest[1..];
+        }
+        var o: W.Ptr = .{};
+        var ms: u64 = 500;
+        var i: usize = 0;
+        while (i < rest.len) : (i += 1) {
+            const k = rest[i];
+            if (eq(u8, k, ":zoom")) {
+                o.zoom = true;
+                continue;
+            }
+            if (i + 1 >= rest.len) return s.fail("{s} needs a value", .{k});
+            i += 1;
+            const v = rest[i];
+            if (eq(u8, k, ":button")) {
+                const all = [_]struct { []const u8, @import("dvui").enums.Button }{ .{ "primary", .left }, .{ "middle", .middle }, .{ "secondary", .right }, .{ "back", .four }, .{ "forward", .five } };
+                o.button = for (all) |b| {
+                    if (eq(u8, v, b[0])) break b[1];
+                } else return s.fail("unknown button {s}", .{v});
+            } else if (eq(u8, k, ":mods")) {
+                const D = @import("dvui").enums.Mod;
+                const primary: D = if (@import("builtin").os.tag.isDarwin()) .lcommand else .lcontrol;
+                var it = std.mem.splitScalar(u8, v, '+');
+                while (it.next()) |m| {
+                    const bitv: D = if (eq(u8, m, "Primary")) primary else if (eq(u8, m, "Control")) .lcontrol else if (eq(u8, m, "Alt")) .lalt else if (eq(u8, m, "Shift")) .lshift else if (eq(u8, m, "Meta")) .lcommand else return s.fail("unknown modifier {s}", .{m});
+                    o.mods |= @backingInt(bitv);
+                }
+            } else if (eq(u8, k, ":kind")) {
+                o.kind = if (eq(u8, v, "touch")) .touch else if (eq(u8, v, "pen")) .pen else if (eq(u8, v, "mouse")) .mouse else return s.fail("unknown kind {s}", .{v});
+            } else if (eq(u8, k, ":pressure")) {
+                o.pressure = std.fmt.parseFloat(f32, v) catch return s.fail("not a number: {s}", .{v});
+            } else if (eq(u8, k, ":clicks")) {
+                o.clicks = std.fmt.parseInt(u32, v, 10) catch return s.fail("not a number: {s}", .{v});
+            } else if (eq(u8, k, ":id")) {
+                o.id = std.fmt.parseInt(u64, v, 10) catch return s.fail("not a number: {s}", .{v});
+            } else if (eq(u8, k, ":ms")) {
+                ms = std.fmt.parseInt(u64, v, 10) catch return s.fail("not a number: {s}", .{v});
+            } else return s.fail("unknown option {s}", .{k});
+        }
+        if (o.kind == .mouse and o.id > 1) return s.fail("the DVUI walk's mouse is pointer 1 (:id {d} needs :kind pen or touch)", .{o.id});
+        const h = (if (eq(u8, cmd, "pointer-move") or eq(u8, cmd, "pointer-cancel") or eq(u8, cmd, "wheel")) s.resolve(l) else s.actionable(l)) orelse return;
+        if (eq(u8, cmd, "long-press")) return W.longPress(s.r, h, ms);
+        if (eq(u8, cmd, "wheel")) return W.wheel(s.r, h, dy, o);
+        const act: W.PtrAct = if (eq(u8, cmd, "click")) .click else if (eq(u8, cmd, "pointer-move")) .move else if (eq(u8, cmd, "pointer-down")) .down else if (eq(u8, cmd, "pointer-up")) .up else if (eq(u8, cmd, "context-click")) .context else .cancel;
+        W.pointer(s.r, h, act, o);
     }
 
     /// `files LOC NAME...` / `drop LOC NAME...`: the setup's files picked (a handle each, the

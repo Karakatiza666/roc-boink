@@ -224,6 +224,16 @@ ctx_for = |block| {
 				{}
 			}
 			12 => Host.cancel_key!(0, a)
+			# EV8: `ctx.release_pointer!(id)` and `ctx.unlock_pointer!()`, applied by the walk at
+			# its next frame (call kind 85: 1 the release of pointer `a`, 2 the unlock).
+			13 => {
+				_ = Host.call!(85, 1, a, [])
+				{}
+			}
+			14 => {
+				_ = Host.call!(85, 2, "", [])
+				{}
+			}
 			# Navigation, ports and modals have no desktop meaning.
 			_ => {}
 		},

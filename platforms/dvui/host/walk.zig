@@ -65,6 +65,8 @@ const widgets3 = @import("widgets3.zig");
 /// Window decorations drawn by the host (Wayland without server-side decorations).
 const decor = @import("decor.zig");
 const tasks = @import("tasks.zig");
+/// EV8: pointer events of every node with a handler (`core.Input`).
+pub const pointer = @import("pointer.zig");
 /// CSS M1: the cascade on the tree (stylesheets, inline CSS), run before each walk.
 pub const style = @import("style.zig");
 /// CSS M3: Taffy layout (`layout.zig`) placed with `Options.rect` in `layout: css` windows.
@@ -360,6 +362,8 @@ pub const Walker = struct {
     /// headless; only `advance` and `frames` move them). The window host sets neither.
     tween_hold: ?i64 = null,
     tween_offset: i64 = 0,
+    /// EV8 (`pointer.zig`): captures, the lock, presses and click counts, the frame's records.
+    ptr: pointer.State = .{},
 
     pub fn init(gpa: std.mem.Allocator, tree: *Tree) Walker {
         const st = gpa.create(style.Styler) catch oom();
@@ -387,6 +391,7 @@ pub const Walker = struct {
         w.w3.deinit(w.gpa);
         w.place.deinit(w.gpa);
         w.tw_stack.deinit(w.gpa);
+        w.ptr.deinit(w.gpa);
         if (w.tree.styler == w.styler) w.tree.styler = null;
         w.styler.deinit();
         w.gpa.destroy(w.styler);
@@ -425,6 +430,7 @@ pub const Walker = struct {
         windows.begin(w);
         widgets.beginWalk(w);
         widgets3.beginWalk(w);
+        pointer.begin(w);
         // CSS M1: restyle what changed (stylesheets, classes, inline CSS, media).
         const wr = dvui.windowRect();
         w.styler.update(.{ .width = wr.w, .height = wr.h, .dark = w.dark orelse dvui.themeGet().dark, .reduced_motion = w.w3.reduced_motion, .scale = dvui.windowNaturalScale() });
@@ -438,6 +444,7 @@ pub const Walker = struct {
         windows.walkChildren(w);
         widgets.afterWalk(w);
         widgets3.afterWalk(w);
+        pointer.end(w);
         // E8e: a kept place whose item was not walked (removed, culled) plays nothing.
         w.tree.flip_first.clearRetainingCapacity();
         w.tree.dirty = false;
@@ -503,6 +510,12 @@ pub const Walker = struct {
     }
 
     pub fn push(w: *Walker, h: u32, event: []const u8, data: []const u8) void {
+        w.pushShown(h, event, data, data);
+    }
+
+    /// `push` with another text for the dispatch log (`Record.line`): a pointer record logs its
+    /// point and button, not its wire (EV8, `pointer.zig`).
+    pub fn pushShown(w: *Walker, h: u32, event: []const u8, data: []const u8, shown: []const u8) void {
         const n = w.node(h);
         // E8: a leaving node is not hit (its block is frozen: the engine would drop it too).
         if (w.leaving) return;
@@ -514,9 +527,9 @@ pub const Walker = struct {
         const a = w.arena.allocator();
         const id = w.tree.attrOf(h, "id");
         const line = std.fmt.allocPrint(a, "{s} {s}{s}{s}{s}{s}", .{
-            event,                                  w.tree.tagOf(h),
-            if (id != null) "#" else "",            id orelse "",
-            if (data.len > 0) " " else "",          data,
+            event,                          w.tree.tagOf(h),
+            if (id != null) "#" else "",    id orelse "",
+            if (shown.len > 0) " " else "", shown,
         }) catch oom();
         w.queue.append(w.gpa, .{ .node = h, .block = hd.block, .handler = hd.index, .event = event, .data = a.dupe(u8, data) catch oom(), .line = line }) catch oom();
     }
@@ -932,6 +945,8 @@ pub const Walker = struct {
             w.node(h).flags.focused = has;
         }
         if (td) |t| {
+            // EV8: the node's pointer events, after its subtree (the innermost node first).
+            if (t.visible) pointer.node(w, h, t.rect, t.id);
             if (n.style.tooltip) |tip| {
                 if (tip.len > 0) dvui.tooltip(@src(), .{ .active_rect = t.rect }, "{s}", .{tip}, .{ .id_extra = h });
             }
@@ -997,10 +1012,10 @@ pub const Walker = struct {
         bw.init(@src(), .{ .grayed = n.flags.disabled and !own }, o);
         if (pm == .root) place.layoutRoot(w, h, bw.data());
         bw.processEvents();
-        // Batch 2A: a change of hover is a `hover` record (`on_hover` on a button).
-        if (bw.hovered() != n.flags.hovered) {
+        // Batch 2A: a change of hover is a `hover` record (`on_hover` on a button); none from
+        // a finger (EV8).
+        if (bw.hovered() != n.flags.hovered and pointer.hover(w, h, bw.hovered())) {
             n.flags.hovered = bw.hovered();
-            if (w.tree.handlerOf(h, "hover") != null) w.push(h, "hover", if (n.flags.hovered) "true" else "false");
             w.styler.hoverChanged(h); // CSS M2: `group-hover:`
         }
         const d = bw.data();
@@ -1038,8 +1053,10 @@ pub const Walker = struct {
         if (pm == .root) place.endRoot(w, h, mark, bw.data());
         bw.drawFocus();
         const clicked = bw.clicked();
+        const brect = bw.data().borderRectScale().r;
         bw.deinit();
-        if (clicked) w.push(h, "click", "");
+        // EV8: a typed click (`Input.PointerEvent`): the mouse's or a finger's, else a key's.
+        if (clicked and w.tree.handlerOf(h, "click") != null) pointer.widgetClick(w, h, brect);
         // A file button (`Dvui.file_button`, ST1b): the click opens the chooser; its answer
         // is the node's `picked` event (the window loop, `tasks.takePicked`).
         if (clicked and w.tree.attrOf(h, "picks") != null) tasks.chooseFiles(h, n.gen);
@@ -1136,13 +1153,15 @@ pub const Walker = struct {
         const nn = w.node(h);
         if (tracked) {
             var hovered = false;
-            if (dvui.clicked(wd, .{ .hovered = &hovered, .hover_cursor = if (clickable) .hand else null })) {
-                w.push(h, "click", "");
+            // EV8: a click of the mouse or a finger is `pointer.node`'s (after this node, with
+            // the clicks around a value widget inside); DVUI's click here is a key's (Space or
+            // Enter on the focused container).
+            if (dvui.clickedEx(wd, .{ .hovered = &hovered, .hover_cursor = if (clickable) .hand else null })) |ev| {
+                if (ev == .key and clickable) pointer.keyClick(w, h, wd.borderRectScale().r);
             }
             const pressed = dvui.captured(wd.id);
-            if (hovered != nn.flags.hovered) {
+            if (hovered != nn.flags.hovered and pointer.hover(w, h, hovered)) {
                 nn.flags.hovered = hovered;
-                w.push(h, "hover", if (hovered) "true" else "false");
                 w.styler.hoverChanged(h); // CSS M2: `group-hover:`
                 dvui.refresh(null, @src(), wd.id);
             }
@@ -1337,8 +1356,8 @@ pub const Walker = struct {
             const hd = w.tree.handlerOf(s.node, s.event) orelse continue;
             const id = w.tree.attrOf(s.node, "id");
             const line = std.fmt.allocPrint(a, "{s} {s}{s}{s}{s}{s}", .{
-                s.event,                        w.tree.tagOf(s.node),
-                if (id != null) "#" else "",    id orelse "",
+                s.event,                         w.tree.tagOf(s.node),
+                if (id != null) "#" else "",     id orelse "",
                 if (s.data.len > 0) " " else "", s.data,
             }) catch oom();
             w.queue.append(w.gpa, .{ .node = s.node, .block = hd.block, .handler = hd.index, .event = s.event, .data = a.dupe(u8, s.data) catch oom(), .line = line }) catch oom();

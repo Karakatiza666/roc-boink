@@ -120,6 +120,8 @@ pub fn Engine(comptime Sink: type) type {
             pub const gpa = std.heap.c_allocator;
 
             pub const output = compile.Output.tree;
+            /// The handlers carry the `|capture`, samples and `|lock` flags (EV8, `Options.pointer`).
+            pub const pointer_flags = true;
             pub const gates = true;
             /// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11; C4b): the
             /// labels of `Dvui.scope` and `.writes`; unlabelled holes and handlers are all.
@@ -191,7 +193,7 @@ pub fn Engine(comptime Sink: type) type {
                 }
             }
             pub fn on(i: u32, hd: *const Core.Compiler.Handler, k: u32) void {
-                SINK.on(blk(i).base + hd.ref, hd.name, handleOf(i), k);
+                SINK.on(blk(i).base + hd.ref, hd.name, handleOf(i), k, .{ .capture = hd.capture, .samples = hd.samples, .lock = hd.lock });
             }
             pub fn sub(i: u32, sb: *const Core.Compiler.Sub, k: u32) void {
                 SINK.sub(blk(i).base + sb.ref, handleOf(i), k, sb.kind.asSlice(), sb.arg.asSlice());

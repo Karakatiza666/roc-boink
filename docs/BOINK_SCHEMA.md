@@ -828,7 +828,7 @@ The hint names the nearest known name, at most 2 edits away and fewer than half 
 | 5, 6: the bind table | one entry per element: `bind:value` on `text_input`, `text_area` (`input`); on `slider` (`change`, `decode = "F64.from_str({ev}) ?? 0"`); `bind:checked` on `checkbox`, `toggle` (13, `change`, `{ev} == "true"`); `bind:selected` on `select`, `radio_group`, `tabs` (12, `change`) |
 | 7: `View.node`, no `tbody` | `builder = .{ .call = "View.node" }` |
 | 8: no HTML void, raw or `style:` entries | left out. `class:` joins with `class` as in HTML (the host's stylesheet hooks) |
-| 9: events | `click`, `input`, `change`, `submit`, `focus`, `hover`, `close`, `dismiss`, `open`, `pointer`, `files`, `suggest`, `reorder` (`keydown` is a `key` subscription in DVUI, not an element event) |
+| 9: events | `click`, `input`, `change`, `submit`, `focus`, `hover`, `close`, `dismiss`, `open`, `files`, `picked`, `suggest`, `reorder`, and the pointer events `pointerdown`, `pointerup`, `pointermove`, `pointercancel`, `auxclick`, `contextmenu`, `wheel`, `lock` on every container, canvas, plot, button and label (`keydown` is a `key` subscription in DVUI, not an element event) |
 | 10: subscriptions | `window` with `check = .words`: `files`, `scheme`, `focus`, `appearance`, `quit`; `port`, `every`, `task` from core |
 | 11: target selection | code (17.1); build.zig `addSchemas` adds the module `dvui_boink` |
 | pass prefixes | `hover`, `pressed`, `focused`, `disabled`: the state props (`hover:bg="@accent"`) |

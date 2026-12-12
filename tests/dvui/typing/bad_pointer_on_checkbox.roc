@@ -4,8 +4,9 @@ app [Model, main] {
 	pf: platform "../../../platforms/dvui/main.roc",
 }
 
-# Batch 3B: on_pointer is a canvas's or a plot's.
-# expect: accepts_pointer | Dvui.Button
+# EV8: the pointer events go on a container, a canvas, a plot, a button or a label; not on a
+# value widget (a checkbox sends `change`).
+# expect: accepts_pointer | Dvui.Checkbox
 import core.App
 import dvui.Dvui
 import core.View
@@ -19,4 +20,4 @@ init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { n: 0, open: Bool.False }
 
 view : View(Model)
-view = Dvui.window([], [Dvui.button([Dvui.on_pointer(|_, m| m)], [Dvui.text("x")])])
+view = Dvui.window([], [Dvui.checkbox([Dvui.on_pointer(Down, |_, m| m)], [Dvui.text("x")])])

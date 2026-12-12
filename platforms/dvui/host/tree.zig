@@ -133,26 +133,29 @@ pub const Kind = enum(u8) {
 };
 
 const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
-    .{ "window", .window },         .{ "column", .column },       .{ "row", .row },
-    .{ "flow", .flow },             .{ "stack", .stack },         .{ "grid", .grid },
-    .{ "scroll", .scroll },         .{ "spacer", .spacer },       .{ "separator", .separator },
-    .{ "label", .label },           .{ "button", .button },       .{ "text_input", .text_input },
-    .{ "text_area", .text_area },   .{ "checkbox", .checkbox },   .{ "slider", .slider },
-    .{ "select", .select },         .{ "option", .option },       .{ "image", .image },
+    .{ "window", .window },             .{ "column", .column },       .{ "row", .row },
+    .{ "flow", .flow },                 .{ "stack", .stack },         .{ "grid", .grid },
+    .{ "scroll", .scroll },             .{ "spacer", .spacer },       .{ "separator", .separator },
+    .{ "label", .label },               .{ "button", .button },       .{ "text_input", .text_input },
+    .{ "text_area", .text_area },       .{ "checkbox", .checkbox },   .{ "slider", .slider },
+    .{ "select", .select },             .{ "option", .option },       .{ "image", .image },
     .{ "icon", .icon },
     // Batch 2A.
-    .{ "dialog", .dialog },         .{ "popover", .popover },     .{ "overlay_body", .overlay_body },
-    .{ "expander", .expander },     .{ "menu_bar", .menu_bar },   .{ "menu", .menu },
-    .{ "menu_item", .menu_item },   .{ "context_menu", .context_menu }, .{ "tabs", .tabs },
-    .{ "tab", .tab },               .{ "split", .split },         .{ "span", .span },
-    .{ "text_link", .text_link },   .{ "radio_group", .radio_group }, .{ "progress", .progress },
+                    .{ "dialog", .dialog },       .{ "popover", .popover },
+    .{ "overlay_body", .overlay_body }, .{ "expander", .expander },   .{ "menu_bar", .menu_bar },
+    .{ "menu", .menu },                 .{ "menu_item", .menu_item }, .{ "context_menu", .context_menu },
+    .{ "tabs", .tabs },                 .{ "tab", .tab },             .{ "split", .split },
+    .{ "span", .span },                 .{ "text_link", .text_link }, .{ "radio_group", .radio_group },
+    .{ "progress", .progress },
     // Batch 3B.
-    .{ "table", .table },           .{ "table_head", .table_head }, .{ "th", .th },
-    .{ "tr", .tr },                 .{ "canvas", .canvas },       .{ "plot", .plot },
-    .{ "reorder", .reorder },       .{ "toasts", .toasts },       .{ "field", .field },
+            .{ "table", .table },         .{ "table_head", .table_head },
+    .{ "th", .th },                     .{ "tr", .tr },               .{ "canvas", .canvas },
+    .{ "plot", .plot },                 .{ "reorder", .reorder },     .{ "toasts", .toasts },
+    .{ "field", .field },
     // Widgets 3.
-    .{ "tree_view", .tree_view },   .{ "tree_row", .tree_row },   .{ "color_picker", .color_picker },
-    .{ "range", .range },           .{ "toggle", .toggle },       .{ "animate", .animate },
+                  .{ "tree_view", .tree_view }, .{ "tree_row", .tree_row },
+    .{ "color_picker", .color_picker }, .{ "range", .range },         .{ "toggle", .toggle },
+    .{ "animate", .animate },
 });
 
 pub fn kindOfTag(tag: []const u8) Kind {
@@ -192,9 +195,13 @@ pub const Dirty = packed struct(u8) {
     _: u4 = 0,
 };
 
+/// The pointer modifiers of a handler (EV8): `|capture`, a reader of a move's samples and
+/// `|lock` (the compiler's `Handler.capture`, `samples`, `lock`, with `Options.pointer`).
+pub const PointerFlags = struct { capture: bool = false, samples: bool = false, lock: bool = false };
+
 /// One handler of a node: the event name, the block handle and the handler index for
-/// `engine.dispatch`.
-pub const Handler = struct { event: []const u8, block: u32, index: u32 };
+/// `engine.dispatch`, and its pointer modifiers.
+pub const Handler = struct { event: []const u8, block: u32, index: u32, ptr: PointerFlags = .{} };
 
 /// E8e: where a node was drawn (logical px, its border box's origin) and its generation.
 pub const Place = struct { gen: u32, x: f32, y: f32 };
@@ -568,9 +575,9 @@ pub const Tree = struct {
         return NONE;
     }
 
-    pub fn on(t: *Tree, h: u32, event: []const u8, block: u32, index: u32) void {
+    pub fn on(t: *Tree, h: u32, event: []const u8, block: u32, index: u32, ptr: PointerFlags) void {
         t.ops += 1;
-        t.node(h).handlers.append(t.gpa, .{ .event = event, .block = block, .index = index }) catch oom();
+        t.node(h).handlers.append(t.gpa, .{ .event = event, .block = block, .index = index, .ptr = ptr }) catch oom();
     }
 
     fn subKey(block: u32, index: u32) u64 {
@@ -793,7 +800,6 @@ pub const Tree = struct {
         for (t.nodes.items) |n| k += @intFromBool(n.live and n.flags.leaving);
         return k;
     }
-
 
     // ------------------------------------------------------------ links
 

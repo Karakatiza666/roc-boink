@@ -1334,10 +1334,10 @@ pub const Dv = if (!use_dvui) struct {
             const m = rest[0..plus];
             rest = rest[plus + 1 ..];
             const eq = std.mem.eql;
-            if (eq(u8, m, "ctrl")) mod |= @intFromEnum(dvui.enums.Mod.lcontrol) else if (eq(u8, m, "shift")) mod |= @intFromEnum(dvui.enums.Mod.lshift) else if (eq(u8, m, "alt")) mod |= @intFromEnum(dvui.enums.Mod.lalt) else return r.fail("unknown modifier {s}", .{m});
+            if (eq(u8, m, "ctrl")) mod |= @backingInt(dvui.enums.Mod.lcontrol) else if (eq(u8, m, "shift")) mod |= @backingInt(dvui.enums.Mod.lshift) else if (eq(u8, m, "alt")) mod |= @backingInt(dvui.enums.Mod.lalt) else return r.fail("unknown modifier {s}", .{m});
         }
         const code = std.meta.stringToEnum(dvui.enums.Key, rest) orelse return r.fail("unknown key {s}", .{rest});
-        dvui.testing.pressKey(code, @enumFromInt(mod)) catch return r.fail("DVUI key failed", .{});
+        dvui.testing.pressKey(code, @fromBackingInt(@intCast(mod))) catch return r.fail("DVUI key failed", .{});
     }
 
     /// The node's widget must have run the event in this step.
@@ -1476,6 +1476,116 @@ pub const Dv = if (!use_dvui) struct {
                 }
                 if (handled and !ran) r.fail("DVUI delivered no \"click\" to node {d} ({s}) or an ancestor with a click handler; records run:\n{s}", .{ h, r.tree.tagOf(h), walker.log.items });
             }
+            finish(r);
+        }
+
+        /// The options of a pointer step (EV8, `Step.Ptr`): the button, the modifiers (DVUI's
+        /// bits), the kind, a pen's pressure, the click count, the pointer id (a pen's, or a
+        /// finger's: 3 and up), a zoom of the wheel.
+        pub const Ptr = struct {
+            button: dvui.enums.Button = .left,
+            mods: u16 = 0,
+            kind: enum { mouse, pen, touch } = .mouse,
+            pressure: ?f32 = null,
+            clicks: u32 = 0,
+            id: u64 = 0,
+            zoom: bool = false,
+        };
+
+        /// What a pointer step does at the node's centre.
+        pub const PtrAct = enum { move, down, up, click, context, cancel };
+
+        fn ptrFinger(o: Ptr) dvui.enums.Button {
+            const k: u64 = if (o.id >= 3) o.id - 3 else 0;
+            return @fromBackingInt(@intCast(@backingInt(dvui.enums.Button.touch0) + @min(k, 9)));
+        }
+
+        /// The step's modifiers and pen, until `ptrEnd`.
+        fn ptrBegin(o: Ptr) void {
+            dvui.currentWindow().modifiers = @fromBackingInt(o.mods);
+            walk.pointer.pen = if (o.kind == .pen) .{ .on = true, .id = if (o.id != 0) o.id else 2, .pressure = o.pressure orelse 0 } else .{};
+        }
+
+        fn ptrEnd() void {
+            dvui.currentWindow().modifiers = .none;
+            walk.pointer.pen = .{};
+        }
+
+        /// A press or a release of `b` at `p` (a touch at its point, a mouse button where the
+        /// mouse is moved to with no motion event: a step's press moves nothing).
+        fn ptrButton(p: dvui.Point.Physical, b: dvui.enums.Button, a: dvui.Event.Mouse.Action) void {
+            const cw = dvui.currentWindow();
+            const wr = cw.data().rect;
+            const k = cw.natural_scale;
+            _ = cw.addEventPointer(.{ .button = b, .action = a, .xynorm = .{ .x = p.x / k / wr.w, .y = p.y / k / wr.h } }) catch {};
+        }
+
+        /// A pointer step (EV8): `pointer-move`, `pointer-down`, `pointer-up`, `click` with
+        /// options, `context-click`, `pointer-cancel` (every pointer canceled where it is, as
+        /// when the window loses the OS focus).
+        pub fn pointer(r: *Run, h: u32, act: PtrAct, o: Ptr) void {
+            begin(r);
+            const rect = rectOf(r, h) orelse return;
+            const p = rect.center();
+            const b: dvui.enums.Button = if (o.kind == .touch) ptrFinger(o) else o.button;
+            ptrBegin(o);
+            defer ptrEnd();
+            switch (act) {
+                .move => if (o.kind == .touch) {
+                    const cw = dvui.currentWindow();
+                    const wr = cw.data().rect;
+                    const k = cw.natural_scale;
+                    _ = cw.addEventTouchMotion(b, p.x / k / wr.w, p.y / k / wr.h, 0, 0) catch {};
+                } else {
+                    _ = dvui.currentWindow().addEventMouseMotion(.{ .pt = p }) catch {};
+                },
+                .down => ptrButton(p, b, .press),
+                .up => ptrButton(p, b, .release),
+                .click, .context => {
+                    const bb: dvui.enums.Button = if (act == .context) .right else b;
+                    for (0..@max(o.clicks, 1)) |_| {
+                        ptrButton(p, bb, .press);
+                        ptrButton(p, bb, .release);
+                    }
+                },
+                .cancel => {
+                    walk.pointer.requestCancel(&walker);
+                    dvui.refresh(null, @src(), null);
+                },
+            }
+            settle(r);
+            finish(r);
+        }
+
+        /// `long-press LOC :ms N`: a finger down at the node's centre for N ms, then up (the
+        /// walk's long press fires at 500 ms: `contextmenu`, and no click at the release).
+        pub fn longPress(r: *Run, h: u32, ms: u64) void {
+            begin(r);
+            const rect = rectOf(r, h) orelse return;
+            const p = rect.center();
+            ptrButton(p, .touch0, .press);
+            settle(r);
+            walk.pointer.heldFor(&walker, ms);
+            dvui.refresh(null, @src(), null);
+            settle(r);
+            ptrButton(p, .touch0, .release);
+            settle(r);
+            finish(r);
+        }
+
+        /// `wheel LOC DY`: the mouse over the node's centre, a wheel turn of DY CSS px (down
+        /// positive); `:zoom` without Control is a trackpad pinch of the same size.
+        pub fn wheel(r: *Run, h: u32, dy: f32, o: Ptr) void {
+            begin(r);
+            const rect = rectOf(r, h) orelse return;
+            ptrBegin(o);
+            defer ptrEnd();
+            _ = dvui.currentWindow().addEventMouseMotion(.{ .pt = rect.center() }) catch {};
+            const cw = dvui.currentWindow();
+            if (o.zoom and !cw.modifiers.control()) {
+                _ = cw.addEventGesture(.touch0, .{ .pinch_update = 1 - dy / 100 }) catch {};
+            } else _ = cw.addEventMouseWheel(-dy, .vertical, null) catch {};
+            settle(r);
             finish(r);
         }
 
@@ -2210,6 +2320,31 @@ pub const Dv = if (!use_dvui) struct {
                 begin(r);
                 if (!pointAt(r, h)) return true;
                 if (!eq(u8, cmd, "hover")) dvui.testing.click(if (eq(u8, cmd, "press")) .left else .right) catch {};
+                settle(r);
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "stroke")) {
+                // EV8: a press at (X0, Y0), N moves to (X1, Y1) in one frame, a release: one
+                // `pointermove` with N samples.
+                if (w.len != 7) return usage(r, "stroke SEL X0 Y0 X1 Y1 N [@n] (from the tag rect's corner)");
+                const h = r.pick(w[1], nth) orelse return true;
+                var v: [5]f32 = undefined;
+                for (&v, w[2..7]) |*x, s| x.* = num(r, s) orelse return true;
+                begin(r);
+                const rect = rectOf(r, h) orelse return true;
+                const p0 = rel(rect, v[0], v[1]);
+                const p1 = rel(rect, v[2], v[3]);
+                motion(p0);
+                button(.left, .press);
+                settle(r);
+                const n: usize = @intFromFloat(@max(1, @min(v[4], 64)));
+                for (1..n + 1) |k| {
+                    const t: f32 = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(n));
+                    motion(.{ .x = p0.x + (p1.x - p0.x) * t, .y = p0.y + (p1.y - p0.y) * t });
+                }
+                settle(r);
+                button(.left, .release);
                 settle(r);
                 finish(r);
                 return true;

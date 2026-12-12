@@ -403,9 +403,10 @@ fn menuItem(w: *Walker, h: u32, ctx: Ctx) void {
         dvui.labelNoFmt(@src(), a, .{}, lo);
     }
     row.deinit();
+    const mrect = mi.data().borderRectScale().r;
     mi.deinit();
     if (active and !n.flags.disabled) {
-        w.push(h, "click", "");
+        if (w.tree.handlerOf(h, "click") != null) walk_mod.pointer.widgetClick(w, h, mrect);
         if (dvui.MenuWidget.current()) |m| m.close();
     }
 }
@@ -618,7 +619,7 @@ fn link(w: *Walker, h: u32, ctx: Ctx) void {
     o.font = (o.font orelse dvui.Font.theme(.body)).withUnderline(.{});
     const text = w.joined(h);
     clearChildren(w, h);
-    if (dvui.labelClick(@src(), "{s}", .{text}, .{}, o)) w.push(h, "click", "");
+    if (dvui.labelClick(@src(), "{s}", .{text}, .{}, o) and w.tree.handlerOf(h, "click") != null) walk_mod.pointer.widgetClick(w, h, null);
 }
 
 // ---------------------------------------------------------------- rich text
@@ -679,7 +680,7 @@ fn runs(w: *Walker, tl: *dvui.TextLayoutWidget, h: u32, ctx: Ctx, base: dvui.Opt
                 const rs = tl.data().contentRectScale().rectToRectScale(r);
                 dvui.tag(tagName(w, h), .{ .id = tl.data().id, .rect = rs.r, .visible = true });
             }
-            if (clicked) w.push(h, "click", "");
+            if (clicked and w.tree.handlerOf(h, "click") != null) walk_mod.pointer.widgetClick(w, h, null);
         },
         else => {},
     }
@@ -882,7 +883,7 @@ fn keySubs(w: *Walker, phase: enum { before, after }, win: u32) void {
         if (ke.code == .tab or ke.code.isModifier()) continue;
         if (phase == .before) {
             const m = ke.mod;
-            const fkey = @intFromEnum(ke.code) >= @intFromEnum(dvui.enums.Key.f1) and @intFromEnum(ke.code) <= @intFromEnum(dvui.enums.Key.f25);
+            const fkey = @backingInt(ke.code) >= @backingInt(dvui.enums.Key.f1) and @backingInt(ke.code) <= @backingInt(dvui.enums.Key.f25);
             const modded = m.has(.lcontrol) or m.has(.rcontrol) or m.has(.lalt) or m.has(.ralt) or m.has(.lcommand) or m.has(.rcommand);
             if (!fkey and !modded) continue;
             var kit = cw.keybinds.valueIterator();
@@ -953,8 +954,6 @@ pub const State3 = struct {
     cols: std.AutoHashMapUnmanaged(u32, *Cols) = .empty,
     /// The last scheme sent to each `on_scheme` subscription (by block << 32 | index).
     scheme_sent: std.AutoHashMapUnmanaged(u64, bool) = .empty,
-    /// Canvases held by the pointer: the last move sent per node.
-    canvas_drag: std.AutoHashMapUnmanaged(u32, Slot(bool)) = .empty,
 
     pub fn deinit(s: *State3, gpa: Allocator) void {
         var it = s.cols.valueIterator();
@@ -964,7 +963,6 @@ pub const State3 = struct {
         }
         s.cols.deinit(gpa);
         s.scheme_sent.deinit(gpa);
-        s.canvas_drag.deinit(gpa);
     }
 };
 
@@ -1243,8 +1241,7 @@ fn shapeColor(s: ?[]const u8, ctx: Ctx) dvui.Color {
 
 /// A canvas: a box (the node's look; 200 x 120 unless sized) whose shapes are drawn
 /// from the `shapes` value (parsed in the frame; a bad line is skipped and reported
-/// once per change), clipped to it, and the pointer's presses, drags (while a button
-/// is held), releases and wheel turns as `pointer` records (`phase x y button`).
+/// once per change), clipped to it. Its pointer events are any node's (EV8, `pointer.zig`).
 fn canvas(w: *Walker, h: u32, ctx: Ctx) void {
     const n = w.tree.node(h);
     var o = w.options(h, ctx);
@@ -1264,7 +1261,6 @@ fn canvas(w: *Walker, h: u32, ctx: Ctx) void {
     }
     if (bad) |l| if (w.last_dirty.paint) w.tree.check("<canvas> shapes: bad shape \"{s}\"", .{l});
     dvui.clipSet(prev);
-    pointerEvents(w, h, b.data(), rs);
     b.deinit();
 }
 
@@ -1332,51 +1328,6 @@ fn drawShape(line: []const u8, rs: dvui.RectScale, ctx: Ctx, lifo: Allocator) bo
     return true;
 }
 
-/// Pointer records of a canvas or a plot (`on_pointer`): a press in the rect captures
-/// the mouse, moves are sent while captured (the last one of a frame), the release
-/// ends it; a wheel turn over the rect.
-fn pointerEvents(w: *Walker, h: u32, wd: *dvui.WidgetData, rs: dvui.RectScale) void {
-    if (w.tree.handlerOf(h, "pointer") == null) return;
-    const a = w.arena.allocator();
-    var last_move: ?dvui.Point.Physical = null;
-    for (dvui.events()) |*e| {
-        if (e.evt != .mouse or !dvui.eventMatchSimple(e, wd)) continue;
-        const me = e.evt.mouse;
-        const lx = (me.p.x - rs.r.x) / rs.s;
-        const ly = (me.p.y - rs.r.y) / rs.s;
-        const btn: u8 = switch (me.button) {
-            .left => 1,
-            .right => 2,
-            .middle => 3,
-            else => 0,
-        };
-        switch (me.action) {
-            .press => {
-                e.handle(@src(), wd);
-                dvui.captureMouse(wd, e.num);
-                w.push(h, "pointer", std.fmt.allocPrint(a, "down {d:.1} {d:.1} {d}", .{ lx, ly, btn }) catch oom());
-            },
-            .release => if (dvui.captured(wd.id)) {
-                e.handle(@src(), wd);
-                dvui.captureMouse(null, e.num);
-                if (last_move) |_| w.push(h, "pointer", std.fmt.allocPrint(a, "move {d:.1} {d:.1} 0", .{ lx, ly }) catch oom());
-                last_move = null;
-                w.push(h, "pointer", std.fmt.allocPrint(a, "up {d:.1} {d:.1} {d}", .{ lx, ly, btn }) catch oom());
-            },
-            .motion => if (dvui.captured(wd.id)) {
-                e.handle(@src(), wd);
-                last_move = me.p;
-            },
-            .wheel_y => |dy| {
-                e.handle(@src(), wd);
-                w.push(h, "pointer", std.fmt.allocPrint(a, "wheel:{d:.2} {d:.1} {d:.1} 0", .{ dy, lx, ly }) catch oom());
-            },
-            else => {},
-        }
-    }
-    if (last_move) |p| w.push(h, "pointer", std.fmt.allocPrint(a, "move {d:.1} {d:.1} 0", .{ (p.x - rs.r.x) / rs.s, (p.y - rs.r.y) / rs.s }) catch oom());
-}
-
 /// A plot: DVUI's plot with one line per series (`color\tlabel\tx y x y ...`).
 fn plot(w: *Walker, h: u32, ctx: Ctx) void {
     const n = w.tree.node(h);
@@ -1399,8 +1350,6 @@ fn plot(w: *Walker, h: u32, ctx: Ctx) void {
         s.stroke(1.5, col);
         s.deinit();
     }
-    const rs = p.box.data().contentRectScale();
-    pointerEvents(w, h, p.box.data(), rs);
     p.deinit();
 }
 

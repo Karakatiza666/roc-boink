@@ -11,7 +11,8 @@
 # runners: scripts/spec-verdict.sh compares up to each line's ` # ` (BOINK_SPECS 3.4).
 # Then mutants must fail the compare: the counter's app without its +1, the timers app with
 # a timer of 5 s (`kill_mutant`); on the walk also the walk spec's app with its key handler
-# logging another key (tests/dvui/specs/walk.scm); on the Blitz host also one app mutant for each
+# logging another key (tests/dvui/specs/walk.scm) and the four pointer mutants of the walk host
+# (EV8, BOINK_SPEC_MUTANT: pointer.zig); on the Blitz host also one app mutant for each
 # family of the typed parity checks (BOINK_SPECS 6.5), each killed at its typed check, and the
 # store's host mutants (ST1c: the spec's app on the spec host with BOINK_SPEC_MUTANT), and the
 # Blitz prototypes parsed by html5ever again (XS1d, BOINK_SPEC_MUTANT=parser-protos: the
@@ -399,7 +400,7 @@ kill_mutant() {
 	echo "spec-$host: mutant ($what) killed: $why"
 }
 
-# kill_host_mutant SPEC MUTANT WHAT FIRST AT (ST1c, blitz): the spec's own app on the spec
+# kill_host_mutant SPEC MUTANT WHAT FIRST AT (ST1c, blitz; EV8, dvui-walk): the spec's own app on the spec
 # host with BOINK_SPEC_MUTANT=MUTANT (a host mutant of store.rs, spec mode only) must fail the
 # spec at FIRST (an extended regular expression; AT names it).
 kill_host_mutant() {
@@ -495,6 +496,13 @@ if [ $mutant = 1 ]; then
 	# SP3c: the walk's keys (a key handler that logs another key).
 	if [ "$host" = dvui-walk ]; then
 		kill_mutant tests/dvui/specs/walk.scm 'log: "key ${e.key}"' 'log: "key ${e.key}?"' "the key handler logging another key" || exit 1
+		# EV8: the walk's pointer events (pointer.zig, BOINK_SPEC_MUTANT on the walk spec host): a
+		# row's click before the change of the checkbox in it (G4), `|capture` ignored (G7), a
+		# frame's moves with their last sample only, `local` in window coordinates.
+		kill_host_mutant tests/spec/specs/pointer_values.scm dvui-click-before-change "a row's click before its checkbox's change" '^fail 2 expect-text css "#l1" ' "at the first row's log" || exit 1
+		kill_host_mutant tests/spec/specs/pointer.scm dvui-capture-ignored "|capture ignored" '^fail 39 expect-text css "#dragout" ' "at the move of the captured drag" || exit 1
+		kill_host_mutant tests/dvui/specs/pointer_dvui.scm dvui-samples-last-only "a frame's moves with the last sample only" '^fail 2 expect-text css "#inkout" ' "at the stroke's samples" || exit 1
+		kill_host_mutant tests/dvui/specs/pointer_dvui.scm dvui-local-of-window "local in window coordinates" '^fail 2 expect-text css "#inkout" ' "at the press's local point" || exit 1
 	fi
 	# SP3e: the typed parity checks, one app mutant per family, each killed at its typed check
 	# (scripts/spec-web.sh kills the same mutants on the web runner).

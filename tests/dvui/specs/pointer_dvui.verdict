@@ -1,0 +1,14 @@
+test "DVUI pointer: local points, samples of a frame, pointer lock"
+ok 1 host "stroke" "#ink" "20" "30" "120" "80" "4"
+ok 2 expect-text css "#inkout" "20,30 4@120,80"
+ok 3 pointer-down css "#lk"
+ok 4 pointer-move css "#ink"
+ok 5 expect-text css "#lockout" "d0 lock+ mup"
+ok 6 press focused "Escape"
+ok 7 expect-text css "#lockout" "d0 lock+ mup lock-"
+ok 8 pointer-up css "#lk"
+ok 9 pointer-down css "#lk"
+ok 10 press css "#unlock" "Enter"
+ok 11 expect-text css "#lockout" "d0 lock+ mup lock- d0 lock+ lock-"
+ok 12 expect-law
+passed 12 of 12

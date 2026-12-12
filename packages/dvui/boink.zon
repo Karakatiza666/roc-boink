@@ -132,7 +132,7 @@
         .{ .tag = "tabs", .attr = "selected" },
     },
     // `on<event>`: the events that the host sends to an element (`Dvui.on_*`).
-    .events = .{ "click", "input", "change", "submit", "focus", "hover", "close", "dismiss", "open", "pointer", "files", "picked", "suggest", "reorder", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock" },
+    .events = .{ "click", "input", "change", "submit", "focus", "hover", "close", "dismiss", "open", "files", "picked", "suggest", "reorder", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
@@ -145,6 +145,9 @@
         .{ .tag = "tabs", .events = .{"click"}, .doc = "`onclick` on a `<tabs>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:selected` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text_input", .events = .{"click"}, .doc = "`onclick` on a `<text_input>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text_area", .events = .{"click"}, .doc = "`onclick` on a `<text_area>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
+        // EV8: a range (two knobs) and a color picker send `change` only, as a slider.
+        .{ .tag = "range", .events = .{"click"}, .doc = "`onclick` on a `<range>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "color_picker", .events = .{"click"}, .doc = "`onclick` on a `<color_picker>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
     },
     // EV5: the typed events, as html's (`import core.Input`): the pointer events and clicks are an
     // `Input.PointerEvent`, the wheel an `Input.WheelEvent`, `hover` and `lock` a `Bool`. An

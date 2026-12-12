@@ -5,6 +5,7 @@ import core.Lens
 import core.Ctx
 import core.Io
 import core.Remote
+import core.Input
 import Prop
 import Color
 import Style
@@ -80,6 +81,8 @@ Dvui :: [].{
 		accepts_click = |_| {}
 		accepts_hover : Container -> {}
 		accepts_hover = |_| {}
+		accepts_pointer : Container -> {}
+		accepts_pointer = |_| {}
 		accepts_font : Container -> {}
 		accepts_font = |_| {}
 	}
@@ -94,6 +97,8 @@ Dvui :: [].{
 		accepts_font = |_| {}
 		accepts_text_flow : Label -> {}
 		accepts_text_flow = |_| {}
+		accepts_pointer : Label -> {}
+		accepts_pointer = |_| {}
 	}
 
 	## The marker of `button`.
@@ -110,6 +115,8 @@ Dvui :: [].{
 		accepts_focus = |_| {}
 		accepts_hover : Button -> {}
 		accepts_hover = |_| {}
+		accepts_pointer : Button -> {}
+		accepts_pointer = |_| {}
 	}
 
 	## The marker of `text_input`.
@@ -381,14 +388,11 @@ Dvui :: [].{
 		Line({ x1 : F64, y1 : F64, x2 : F64, y2 : F64, width : F64, color : Color }),
 		Circle({ x : F64, y : F64, r : F64, fill : Color }),
 		Polyline({ points : List((F64, F64)), width : F64, color : Color }),
+
 		## Filled; the points go round a convex shape.
 		Polygon({ points : List((F64, F64)), fill : Color }),
 		Label({ x : F64, y : F64, text : Str, color : Color }),
 	]
-
-	## Batch 3B. A pointer event in a `canvas`, in its coordinates (`on_pointer`).
-	## `Move` comes only while a button is held (a drag); `button` 1 left, 2 right, 3 middle.
-	Pointer : { x : F64, y : F64, phase : [Down, Move, Up, Wheel(F64)], button : U8 }
 
 	## Batch 3B. A line of a `plot`.
 	Series : { label : Str, points : List((F64, F64)), color : Color }
@@ -401,11 +405,73 @@ Dvui :: [].{
 
 	## Batch 2A. A key of a `shortcut` (a misspelled key is a compile error).
 	Key : [
-		A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
-		Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
-		F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
-		Enter, Escape, Space, Backspace, Delete, Insert, Home, End, PageUp, PageDown,
-		Up, Down, Left, Right, Minus, Equal, Comma, Period, Slash,
+		A,
+		B,
+		C,
+		D,
+		E,
+		F,
+		G,
+		H,
+		I,
+		J,
+		K,
+		L,
+		M,
+		N,
+		O,
+		P,
+		Q,
+		R,
+		S,
+		T,
+		U,
+		V,
+		W,
+		X,
+		Y,
+		Z,
+		Digit0,
+		Digit1,
+		Digit2,
+		Digit3,
+		Digit4,
+		Digit5,
+		Digit6,
+		Digit7,
+		Digit8,
+		Digit9,
+		F1,
+		F2,
+		F3,
+		F4,
+		F5,
+		F6,
+		F7,
+		F8,
+		F9,
+		F10,
+		F11,
+		F12,
+		Enter,
+		Escape,
+		Space,
+		Backspace,
+		Delete,
+		Insert,
+		Home,
+		End,
+		PageUp,
+		PageDown,
+		Up,
+		Down,
+		Left,
+		Right,
+		Minus,
+		Equal,
+		Comma,
+		Period,
+		Slash,
 	]
 
 	# ---- windows ----
@@ -1029,7 +1095,7 @@ Dvui :: [].{
 
 	## Whether a `popover` or `expander` is open: the model owns it.
 	open_of : (s -> Bool) -> Prop(s, w) where [w.accepts_overlay : w -> {}]
-	open_of = |f| Prop.one(Hole(11, "open", View.str_fn(|m| if f(m) "true" else "false")))
+	open_of = |f| Prop.one(Hole(11, "open", View.str_fn(|m| if (f(m)) "true" else "false")))
 
 	## The user opened (True) or closed (False) an `expander`, or a hover `popover`
 	## opened or closed.
@@ -1141,7 +1207,7 @@ Dvui :: [].{
 	style_if = |cond, yes, no| {
 		a = Style.pack(yes.to_wire())
 		b = Style.pack(no.to_wire())
-		Prop.one(Hole(11, "style", View.str_fn(|m| if cond(m) a else b)))
+		Prop.one(Hole(11, "style", View.str_fn(|m| if (cond(m)) a else b)))
 	}
 
 	## A grid with one size per column (`Px`, `Fill`, `Fit`, `Pct`): `Fit` columns are
@@ -1179,7 +1245,7 @@ Dvui :: [].{
 				Pure(
 					|s, _, _, ev|
 						match ev.split_on("\t") {
-							[i, d] => k(U64.from_str(i) ?? 0, if d == "desc" Desc else Asc, s)
+							[i, d] => k(U64.from_str(i) ?? 0, if (d == "desc") Desc else Asc, s)
 							_ => s
 						},
 				),
@@ -1191,9 +1257,43 @@ Dvui :: [].{
 	canvas : List(Prop(s, Dvui.Canvas)), (s -> List(Dvui.Shape)) -> View(s)
 	canvas = |props, shapes| View.node("canvas", flat(props).append(Hole(11, "shapes", View.str_fn(|m| Str.join_with(shapes(m).map(shape_wire), "\n")))), [])
 
-	## A pointer press, drag, release or wheel in a `canvas` or `plot`.
-	on_pointer : (Dvui.Pointer, s -> s) -> Prop(s, w) where [w.accepts_pointer : w -> {}]
-	on_pointer = |k| Prop.one(On("pointer", 0, Pure(|s, _, _, ev| k(pointer_event(ev), s))))
+	## A handler of a pointer event on a container, a canvas, a plot, a button or a label:
+	## `Down` (`pointerdown`), `Up`, `Move`, `Cancel`, `Click`, `AuxClick` (the middle, back,
+	## forward or secondary button) or `ContextMenu` (the secondary button, a long press of a
+	## finger). It gets the `Input.PointerEvent` (`local`: the point in the node's box). The
+	## innermost node with a handler of the event gets it. For `|capture`, `|lock` or the
+	## samples of a move use `on_pointer_down` and `on_pointer_samples`.
+	on_pointer : [Down, Up, Move, Cancel, Click, AuxClick, ContextMenu], (Input.PointerEvent, s -> s) -> Prop(s, w) where [w.accepts_pointer : w -> {}]
+	on_pointer = |which, k| Prop.one(On(pointer_name(which), 0, Pure(|s, _, _, ev| k(Input.pointer(ev), s))))
+
+	## `on_pointer` that can start effects through the Ctx (`ctx.release_pointer!(e.id)`).
+	on_pointer_with : [Down, Up, Move, Cancel, Click, AuxClick, ContextMenu], (Input.PointerEvent, s, Ctx(s) => s) -> Prop(s, w) where [w.accepts_pointer : w -> {}]
+	on_pointer_with = |which, h!| Prop.one(On(pointer_name(which), 0, With(|s, _, _, ev, ctx| h!(Input.pointer(ev), s, ctx))))
+
+	## A `pointerdown` handler with the template's modifiers: `capture` (the node gets this
+	## pointer's moves, release and cancel wherever it goes, until the release or a cancel),
+	## `lock` (pointer lock: the cursor hidden, `e.movement` past the screen edge; Escape or
+	## `ctx.unlock_pointer!()` ends it) and `samples`.
+	on_pointer_down : { capture : Bool, lock : Bool, samples : Bool }, (Input.PointerEvent, s -> s) -> Prop(s, w) where [w.accepts_pointer : w -> {}]
+	on_pointer_down = |o, k| {
+		mode = (if (o.capture) 128.U16 else 0).bitwise_or(if (o.samples) 256 else 0).bitwise_or(if (o.lock) 512 else 0)
+		Prop.one(On("pointerdown", mode, Pure(|s, _, _, ev| k(if (o.samples) Input.pointer_samples(ev) else Input.pointer(ev), s))))
+	}
+
+	## A `pointermove` handler that gets every move of the frame (`e.samples`, oldest first,
+	## the last is this event): ink. `e.predicted` is empty on the desktop.
+	on_pointer_samples : (Input.PointerEvent, s -> s) -> Prop(s, w) where [w.accepts_pointer : w -> {}]
+	on_pointer_samples = |k| Prop.one(On("pointermove", 256, Pure(|s, _, _, ev| k(Input.pointer_samples(ev), s))))
+
+	## A wheel or trackpad scroll over the node (`Input.WheelEvent`, CSS px, down and right
+	## positive; `zoom` with Control or a pinch). A scroll around the node does not scroll.
+	on_wheel : (Input.WheelEvent, s -> s) -> Prop(s, w) where [w.accepts_pointer : w -> {}]
+	on_wheel = |k| Prop.one(On("wheel", 0, Pure(|s, _, _, ev| k(Input.wheel(ev), s))))
+
+	## The pointer lock that `on_pointer_down({ lock: Bool.True, .. })` asked for started
+	## (True) or ended (False: Escape, `ctx.unlock_pointer!()`, the window lost the focus).
+	on_lock : (Bool, s -> s) -> Prop(s, w) where [w.accepts_pointer : w -> {}]
+	on_lock = |k| Prop.one(On("lock", 0, Pure(|s, _, _, ev| k(ev == "true", s))))
 
 	## Lines of points with axes (DVUI's plot): `Dvui.plot([], |m| [{ label: "cpu", points: m.cpu, color: Token(Primary) }])`.
 	plot : List(Prop(s, Dvui.Canvas)), (s -> List(Dvui.Series)) -> View(s)
@@ -1224,7 +1324,7 @@ Dvui :: [].{
 	## The system's color scheme: once when this node mounts, then on every change
 	## (`Light` when the system says nothing). For looks prefer `theme_auto`.
 	on_scheme : ([Light, Dark], s -> s) -> View(s)
-	on_scheme = |k| Sub("window", "scheme", On("scheme", 0, Pure(|s, _, _, ev| k(if ev == "dark" Dark else Light, s))))
+	on_scheme = |k| Sub("window", "scheme", On("scheme", 0, Pure(|s, _, _, ev| k(if (ev == "dark") Dark else Light, s))))
 
 	## The accessible name of the node (screen readers through DVUI's AccessKit) and a
 	## test locator (`click name "Save"` in scripts).
@@ -1482,7 +1582,7 @@ Dvui :: [].{
 	## (every task is canceled, its `defer!` writes run). It cannot keep the app open:
 	## for the main window's close button use `on_close`.
 	on_quit : (Dvui.QuitReason, s -> s) -> View(s)
-	on_quit = |k| Sub("window", "quit", On("quit", 0, Pure(|s, _, _, ev| k(if ev == "window" LastWindow else System, s))))
+	on_quit = |k| Sub("window", "quit", On("quit", 0, Pure(|s, _, _, ev| k(if (ev == "window") LastWindow else System, s))))
 
 	## Changes of the node's colors (`bg`, `fg`, `border`: a hover, a press, a focus,
 	## a model value) and of its opacity move over `ms` milliseconds instead of at
@@ -1535,7 +1635,7 @@ Dvui :: [].{
 			[
 				Hole(11, "key", View.str_fn(t.key)),
 				Hole(11, "depth", View.str_fn(|a| (t.depth)(a).to_str())),
-				Hole(11, "branch", View.str_fn(|a| if (t.branch)(a) "true" else "false")),
+				Hole(11, "branch", View.str_fn(|a| if ((t.branch)(a)) "true" else "false")),
 			],
 			[item],
 		)
@@ -1656,29 +1756,27 @@ Dvui :: [].{
 	## column's size says): a drag of a header border writes the dragged column's width.
 	column_widths : Lens(s, List(U32)) -> Prop(s, w) where [w.accepts_columns : w -> {}]
 	column_widths = |lens|
-		Prop.many(
-			[
-				Hole(11, "col_widths", View.str_fn(|m| Str.join_with(lens.read(m).map(|x| x.to_str()), " "))),
-				On(
-					"colresize",
-					0,
-					Pure(
-						|s, _, _, ev|
-							match ev.split_on("\t") {
-								[i, px] => lens.modify(s, |l| set_width(l, U64.from_str(i) ?? 0, U32.from_str(px) ?? 0))
-								_ => s
-							},
-					),
+		Prop.many([
+			Hole(11, "col_widths", View.str_fn(|m| Str.join_with(lens.read(m).map(|x| x.to_str()), " "))),
+			On(
+				"colresize",
+				0,
+				Pure(
+					|s, _, _, ev|
+						match ev.split_on("\t") {
+							[i, px] => lens.modify(s, |l| set_width(l, U64.from_str(i) ?? 0, U32.from_str(px) ?? 0))
+							_ => s
+						},
 				),
-			],
-		)
+			),
+		])
 }
 
 # Widgets 3: `light|dark\t0|1\tscale` (the host's `appearance` event).
 appearance_event : Str -> Dvui.Appearance
 appearance_event = |ev|
 	match ev.split_on("\t") {
-		[sch, rm, sc] => { scheme: if sch == "dark" Dark else Light, reduced_motion: rm == "1", scale: F64.from_str(sc) ?? 1 }
+		[sch, rm, sc] => { scheme: if (sch == "dark") Dark else Light, reduced_motion: rm == "1", scale: F64.from_str(sc) ?? 1 }
 		_ => { scheme: Light, reduced_motion: Bool.False, scale: 1 }
 	}
 
@@ -1720,7 +1818,7 @@ move_item = |l, from, before|
 		Err(_) => l
 		Ok(x) => {
 			rest = l.drop_at(from)
-			at = if before > from before - 1 else before
+			at = if (before > from) before - 1 else before
 			rest.take_first(at).append(x).concat(rest.drop_first(at))
 		}
 	}
@@ -1729,7 +1827,7 @@ move_item = |l, from, before|
 cw : Color -> Str
 cw = |c| {
 	w = c.to_wire()
-	if w == "" "-" else w
+	if (w == "") "-" else w
 }
 
 points_wire : List((F64, F64)) -> Str
@@ -1751,19 +1849,18 @@ shape_wire = |sh|
 series_wire : Dvui.Series -> Str
 series_wire = |s| "${cw(s.color)}\t${s.label.replace_each("\t", " ").replace_each("\n", " ")}\t${points_wire(s.points)}"
 
-# `phase x y button` (phase down, move, up, or wheel:DY).
-pointer_event : Str -> Dvui.Pointer
-pointer_event = |ev| {
-	parts = ev.split_on(" ")
-	num = |i| F64.from_str(parts.get(i) ?? "") ?? 0
-	ph = parts.get(0) ?? ""
-	phase =
-		if ph == "down" Down
-		else if ph == "up" Up
-		else if ph.starts_with("wheel:") Wheel(F64.from_str(ph.drop_prefix("wheel:")) ?? 0)
-		else Move
-	{ x: num(1), y: num(2), phase, button: U8.from_str(parts.get(3) ?? "") ?? 0 }
-}
+# The event of a pointer handler (`Dvui.on_pointer`).
+pointer_name : [Down, Up, Move, Cancel, Click, AuxClick, ContextMenu] -> Str
+pointer_name = |which|
+	match which {
+		Down => "pointerdown"
+		Up => "pointerup"
+		Move => "pointermove"
+		Cancel => "pointercancel"
+		Click => "click"
+		AuxClick => "auxclick"
+		ContextMenu => "contextmenu"
+	}
 
 # The core attributes of a widget's props (the types are erased here, once).
 flat : List(Prop(s, w)) -> List(Attr(s))
@@ -1794,7 +1891,7 @@ tab_content = |list, k|
 # "ctrl+shift+s": the modifiers in a fixed order, then the DVUI key name.
 shortcut_wire : List(Dvui.Mod), Dvui.Key -> Str
 shortcut_wire = |mods, key| {
-	m = |md, name| if mods.contains(md) "${name}+" else ""
+	m = |md, name| if (mods.contains(md)) "${name}+" else ""
 	"${m(Ctrl, "ctrl")}${m(Shift, "shift")}${m(Alt, "alt")}${m(Cmd, "cmd")}${key_name(key)}"
 }
 
@@ -1992,15 +2089,23 @@ expect View.render(Dvui.column([], [Dvui.radio_group([Dvui.selected_of(|m| m)], 
 # Batch 3B: model-dependent styles, grid columns, tables, canvas, plots, drops, a11y.
 expect View.render(Dvui.column([Dvui.style_of(|m| Style.new.pad(m))], []), 4) == "<column style=\"pad\t4\"></column>"
 expect View.render(Dvui.button([Dvui.style_if(|m| m, Style.new.bg(Token(Primary)), Style.new)], []), Bool.True) == "<button style=\"bg\t@primary\"></button>"
-expect View.render(Dvui.button([Dvui.styled_of(|m, st| Style.new.radius(m).bg(if st.hovered Token(PrimaryHover) else Token(Primary)))], []), 3) == "<button style=\"bg\t@primary\nradius\t3\nhover:bg\t@primary_hover\"></button>"
+expect View.render(Dvui.button([Dvui.styled_of(|m, st| Style.new.radius(m).bg(if (st.hovered) Token(PrimaryHover) else Token(Primary)))], []), 3) == "<button style=\"bg\t@primary\nradius\t3\nhover:bg\t@primary_hover\"></button>"
 expect View.render(Dvui.grid_cols([Px(80), Fill, Fit, Pct(20)], [], []), {}) == "<grid cols=\"4\" col_sizes=\"80 fill fit 20%\"></grid>"
 expect move_item([1, 2, 3, 4], 0, 3) == [2, 3, 1, 4] and move_item([1, 2, 3, 4], 3, 0) == [4, 1, 2, 3] and move_item([1, 2, 3], 1, 3) == [1, 3, 2]
 expect View.render(Dvui.canvas([], |m| [Rect({ x: 1, y: 2, w: 3, h: 4, fill: Token(Primary) }), Polyline({ points: m, width: 2, color: Default })]), [(0, 0), (5, 5)]) == "<canvas shapes=\"R 1 2 3 4 @primary\nP 2 - 0 0 5 5\"></canvas>"
-expect pointer_event("wheel:-1 3 4 0") == { x: 3, y: 4, phase: Wheel(-1), button: 0 } and pointer_event("down 1.5 2 1").phase == Down
+# EV8: the pointer handlers' events and mode bits (128 `|capture`, 256 samples, 512 `|lock`).
+expect {
+	evs = [Dvui.on_pointer(Down, |_, m| m), Dvui.on_pointer_down({ capture: Bool.True, lock: Bool.True, samples: Bool.False }, |_, m| m), Dvui.on_pointer_samples(|_, m| m), Dvui.on_pointer(AuxClick, |_, m| m), Dvui.on_wheel(|_, m| m)].join_map(|p| p.attrs()).map(
+		|a| match a {
+			On(e, mode, _) => "${e} ${mode.to_str()}"
+			_ => "?"
+		},
+	)
+	evs == ["pointerdown 0", "pointerdown 640", "pointermove 256", "auxclick 0", "wheel 0"]
+}
 expect View.render(Dvui.field("Email", Dvui.text_input([Dvui.a11y("mail")])), {}) == "<field caption=\"Email\" gap=\"2\"><label fg=\"@text_muted\">Email</label><text_input a11y=\"mail\"></text_input></field>"
 expect View.render(Dvui.image(Asset.from_bytes("a", []), [Dvui.fit(Cover)]), {}) == "<image src=\"a\" fit=\"cover\"></image>"
 expect View.render(Dvui.plot([], |_| [{ label: "a", points: [(0, 1)], color: 0x102030 }]), {}) == "<plot series=\"#102030ff\ta\t0 1\"></plot>"
-
 
 # Widgets 3: window subscriptions, transitions, tree view, pickers, range, toggle, tables.
 expect View.render(Dvui.column([], [Dvui.on_window_focus(|_, m| m), Dvui.on_appearance(|_, m| m), Dvui.on_quit(|_, m| m)]), {}) == "<column></column>"
@@ -2018,12 +2123,12 @@ expect {
 	m : { l : List(Str), open : List(Str) }
 	m = { l: ["a", "a/b"], open: ["a"] }
 	lens = Lens.new(|s| s.l, |s, f| { ..s, l: f(s.l) })
-	out = View.render(Dvui.tree_view([Dvui.expanded_of(|s| s.open), Dvui.indent(12)], lens, { key: |k| k, depth: |k| if k.contains("/") 1 else 0, branch: |k| !k.contains("/") }, Dvui.text_of(|k| k)), m)
+	out = View.render(Dvui.tree_view([Dvui.expanded_of(|s| s.open), Dvui.indent(12)], lens, { key: |k| k, depth: |k| if (k.contains("/")) 1 else 0, branch: |k| !k.contains("/") }, Dvui.text_of(|k| k)), m)
 	out == "<tree_view expanded=\"a\" indent=\"12\"><tree_row key=\"a\" depth=\"0\" branch=\"true\">a</tree_row><tree_row key=\"a/b\" depth=\"1\" branch=\"false\">a/b</tree_row></tree_view>"
 }
-expect View.render(Dvui.image_of(|m| if m Asset.from_bytes("on", []) else Asset.from_bytes("off", []), []), Bool.False) == "<image src=\"off\"></image>"
+expect View.render(Dvui.image_of(|m| if (m) Asset.from_bytes("on", []) else Asset.from_bytes("off", []), []), Bool.False) == "<image src=\"off\"></image>"
 # CSS M1: inline CSS from a literal, stylesheets.
 expect View.render(Dvui.column([Dvui.style("gap: 8px; padding: 4px")], []), {}) == "<column css=\"gap: 8px; padding: 4px\"></column>"
-expect View.render(Dvui.label([Dvui.style_of(|m| if m "text-decoration: line-through" else "")], []), Bool.True) == "<label style=\"css\ttext-decoration: line-through\"></label>"
+expect View.render(Dvui.label([Dvui.style_of(|m| if (m) "text-decoration: line-through" else "")], []), Bool.True) == "<label style=\"css\ttext-decoration: line-through\"></label>"
 expect View.render(Dvui.window([Dvui.stylesheet("row { gap: 2px }")], []), {}) == "<window stylesheet=\"row { gap: 2px }\"></window>"
 expect View.render(Dvui.window([Dvui.stylesheet_of(|m| m)], []), ".a { color: red }") == "<window stylesheet=\".a { color: red }\"></window>"

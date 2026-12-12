@@ -1,19 +1,20 @@
-; Typed pointer events (row EV4, docs/BOINK_SPECS.md 3.1 "Pointer steps"): tests/spec/pointer_tpl.
-; Both tests run on the native runner only: the web (EV2) and Blitz (EV3) hosts do not send
-; the pointer data of core.Input yet, and the DVUI (EV8) runner reads none of the options
-; (Step.refusal refuses a pointer option, `context-click`, `long-press` and `pointer-cancel` on
-; every runner but the native one and the macOS one, which has its own spec: a Mac has no finger,
-; examples/macos/pointer_tpl/specs/pointer.scm). When EV2 and EV3 land they remove
-; those refusals for their runner, add `web` and `blitz` to the hosts below, and run the steps
-; here with real geometry: the native runner has no layout, so its points and `local` are
-; nominal (a box of 100 x 100 at the origin per element). The steps that need no layout are the
-; ones to compare: the order of the events, the hover chain, the options (button, mods, kind,
-; pressure, id, clicks), the capture routing, the long-press threshold and the order of a
-; toggle's input, change and click handlers.
+; Typed pointer events (rows EV4 and EV8, docs/BOINK_SPECS.md 3.1 "Pointer steps"): tests/spec/pointer_tpl
+; (Pointer.boink, and dvui.roc with the same ids for the DVUI walk). The web (EV2) and Blitz (EV3)
+; runners refuse a pointer option, `context-click`, `long-press` and `pointer-cancel` until their
+; hosts send the pointer data; when they land they add their runner to the hosts below. The macOS
+; runner has its own spec, as a Mac has no finger (examples/macos/pointer_tpl/specs/pointer.scm).
+; The native runner has no layout: its points and `local` are nominal (a box of 100 x 100 at the
+; origin per element), so these steps check what needs no layout: the order of the events, the
+; hover chain, the options (button, mods, kind, pressure, id, clicks), the capture routing, the
+; long-press threshold and the order of a toggle's input, change and click handlers. The DVUI walk
+; runs every step with its real geometry (its local points: tests/dvui/specs/pointer_dvui.scm); a
+; press of a step presses where the element is with no move of the pointer, and `pointer-cancel`
+; cancels the pointer where it is, as a window that loses the OS focus.
 (test "pointers: hover chain, options, click order, wheel, capture, long press"
   (setup
     (app "tests/spec/pointer_tpl/app.roc")
-    (hosts native))
+    (app "tests/spec/pointer_tpl/dvui.roc" dvui)
+    (hosts native dvui-walk))
   (steps
     ; hover: the chain enters outermost first and leaves innermost first, each element once
     (pointer-move (css "#inner"))

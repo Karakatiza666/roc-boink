@@ -15,6 +15,7 @@ import dvui.Color
 import core.View
 import core.Ctx
 import core.Lens
+import core.Input
 
 # The batch 2A widgets in one window: a menu bar (a submenu, accelerator hints), typed
 # shortcuts, tabs, a split pane with a model-owned ratio, rich text with a link, a radio
@@ -205,12 +206,17 @@ city_key = |r| {
 	byte(0) * 65536 + byte(1) * 256 + byte(2)
 }
 
-on_draw : Dvui.Pointer, Model -> Model
-on_draw = |p, m|
-	match p.phase {
-		Down => { ..m, points: [(p.x, p.y)] }
-		Move => { ..m, points: m.points.append((p.x, p.y)) }
-		_ => m
+# A stroke: the press takes the pointer (`capture`), so the drag's moves come here wherever it
+# goes; each move adds every point of its frame (`samples`).
+draw_start : Input.PointerEvent, Model -> Model
+draw_start = |e, m| { ..m, points: [(e.local.x, e.local.y)] }
+
+draw_move : Input.PointerEvent, Model -> Model
+draw_move = |e, m|
+	if e.buttons.primary {
+		{ ..m, points: m.points.concat(e.samples.map(|p| (p.local_x, p.local_y))) }
+	} else {
+		m
 	}
 
 data : View(Model)
@@ -232,7 +238,7 @@ data =
 				[Dvui.gap(8)],
 				[
 					Dvui.canvas(
-						[Dvui.id("sketch"), Dvui.width(Px(200)), Dvui.height(Px(110)), Dvui.bg(Token(SurfaceSubtle)), Dvui.radius(4), Dvui.on_pointer(on_draw)],
+						[Dvui.id("sketch"), Dvui.width(Px(200)), Dvui.height(Px(110)), Dvui.bg(Token(SurfaceSubtle)), Dvui.radius(4), Dvui.on_pointer_down({ capture: Bool.True, lock: Bool.False, samples: Bool.False }, draw_start), Dvui.on_pointer_samples(draw_move)],
 						|m| [Label({ x: 6, y: 4, text: "Draw here", color: Token(TextMuted) }), Polyline({ points: m.points, width: 2, color: Token(Primary) })],
 					),
 					Dvui.plot([Dvui.width(Px(200)), Dvui.height(Px(110))], |m| [{ label: "level", points: [(0, 0), (1, m.level / 2), (2, m.level), (3, m.level / 3)], color: Token(Primary) }]),
@@ -281,7 +287,7 @@ more =
 	Dvui.column(
 		[Dvui.gap(8), Dvui.pad(8), Dvui.width(Fill)],
 		[
-			Dvui.label([Dvui.id("look")], [Dvui.text_of(|m| "${m.look}, ${if m.focused "focused" else "in the background"}")]),
+			Dvui.label([Dvui.id("look")], [Dvui.text_of(|m| "${m.look}, ${if (m.focused) "focused" else "in the background"}")]),
 			Dvui.row(
 				[Dvui.gap(12)],
 				[
@@ -299,7 +305,7 @@ more =
 				[
 					Dvui.range_slider(0, 100, [Dvui.id("span"), Dvui.width(Px(180)), Dvui.range_step(1), Dvui.range_of(|m| (m.lo, m.hi)), Dvui.on_range(|a, b, m| { ..m, lo: a, hi: b })]),
 					Dvui.text_of(|m| "${m.lo.to_str()} to ${m.hi.to_str()}"),
-					Dvui.toggle_switch([Dvui.id("wifi"), Dvui.checked_of(|m| m.wifi), Dvui.on_toggle(|v, m| { ..m, wifi: v, status: if v "Wi-Fi on" else "Wi-Fi off" })], [Dvui.text("Wi-Fi")]),
+					Dvui.toggle_switch([Dvui.id("wifi"), Dvui.checked_of(|m| m.wifi), Dvui.on_toggle(|v, m| { ..m, wifi: v, status: if (v) "Wi-Fi on" else "Wi-Fi off" })], [Dvui.text("Wi-Fi")]),
 				],
 			),
 			Dvui.flow(
@@ -369,7 +375,7 @@ view =
 					Dvui.shortcut([Ctrl], D, |m| { ..m, confirm: True }),
 					Dvui.shortcut([], F1, say("No help yet")),
 					Dvui.on_window_focus(|f, m| { ..m, focused: f }),
-					Dvui.on_appearance(|a, m| { ..m, look: "${if a.scheme == Dark "Dark" else "Light"}, scale ${a.scale.to_str()}${if a.reduced_motion ", reduced motion" else ""}" }),
+					Dvui.on_appearance(|a, m| { ..m, look: "${if (a.scheme == Dark) "Dark" else "Light"}, scale ${a.scale.to_str()}${if (a.reduced_motion) ", reduced motion" else ""}" }),
 				],
 			),
 		],
