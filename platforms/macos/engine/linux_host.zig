@@ -662,6 +662,9 @@ const Sink = struct {
                 const kind = S.s1(arena, op);
                 if (std.mem.eql(u8, kind, "media")) {
                     s.medias.append(gpa, .{ .block = op.b, .index = op.c }) catch oom();
+                } else if (std.mem.eql(u8, kind, "storage")) {
+                    // `View.persist`: the host keeps the subscription and fires none (a change of the
+                    // suite by another process is not observed yet).
                 } else if (std.mem.eql(u8, kind, "every")) {
                     const period = std.fmt.parseInt(i64, S.s2(arena, op), 10) catch 0;
                     if (period > 0) s.everies.append(gpa, .{ .block = op.b, .index = op.c, .period = period, .due = s.now + period }) catch oom();

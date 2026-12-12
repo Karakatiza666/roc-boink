@@ -142,6 +142,7 @@ Step := [
 	Reload,
 	ExpectStorage(Str, Str),
 	ExpectNoStorage(Str),
+	StorageChanged({ key : Str, value : Try(Str, [Removed]) }),
 	ExpectSaved(Str, Str),
 	ExpectCss({ target : Loc, prop : Str, value : Str }),
 	ExpectAnimating(Bool),
@@ -648,7 +649,7 @@ Step := [
 			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) | Dispatch(_) => Bool.True
 			Wheel(_, _, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
 			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) | ExpectEntry(_, _) => Bool.True
-			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
+			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) | StorageChanged(_) => Bool.True
 			Until({ check, .. }) => Step.blitz_runs(check)
 			_ => Bool.False
 		}
@@ -665,7 +666,7 @@ Step := [
 			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
 			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) | Dispatch(_) | ExpectSubs(_) => Bool.True
-			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
+			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) | StorageChanged(_) => Bool.True
 			Until({ check, .. }) => Step.dvui_runs(check)
 			_ => Bool.False
 		}
@@ -844,6 +845,7 @@ Step := [
 			Reload => "reload"
 			ExpectStorage(_, _) => "expect-storage"
 			ExpectNoStorage(_) => "expect-no-storage"
+			StorageChanged(_) => "storage-changed"
 			ExpectSaved(_, _) => "expect-saved"
 			ExpectCss(_) => "expect-css"
 			ExpectAnimating(_) => "expect-animating"
@@ -2432,6 +2434,23 @@ Step := [
 				Ok((ExpectNoStorage(k), c1))
 			},
 		},
+		# Another tab or window changed a key of the local area (`View.persist`'s `storage`
+		# subscription): `(storage-changed KEY VALUE)` sets the key (VALUE as the store holds it:
+		# the text, or the base64 of a bytes value) and fires the subscription, `(storage-changed
+		# KEY)` removes it. The change comes from outside: the app's own writes fire nothing.
+		{
+			name: "storage-changed",
+			arity: Between(1, 2),
+			parse: |c| {
+				(k, c1) = Step.text(c, "the key")?
+				if Step.has_more(c1) {
+					(v, c2) = Step.text(c1, "the value")?
+					Ok((StorageChanged({ key: k, value: Ok(v) }), c2))
+				} else {
+					Ok((StorageChanged({ key: k, value: Err(Removed) }), c1))
+				}
+			},
+		},
 		{
 			name: "expect-saved",
 			arity: Exactly(2),
@@ -2893,6 +2912,18 @@ expect {
 		and Step.setup_refusal(spec, Dvui) == Ok({})
 		and Step.for_host(spec, Dvui).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.for_host(saved, DvuiWalk).map_ok(|ps| ps.len()) == Ok(3)
+}
+
+## `storage-changed` (ST8): a key another window changed, with a value or (one word) removed; it
+## runs on the web, native, Blitz and DVUI runners and not on the macOS one.
+expect {
+	spec = Step.parse("(test \"s\" (steps (storage-changed \"k\" \"v\") (storage-changed \"k\")))") ?? { name: "", setup: [], steps: [] }
+	steps = spec.steps.map(|p| p.step)
+	steps == [StorageChanged({ key: "k", value: Ok("v") }), StorageChanged({ key: "k", value: Err(Removed) })]
+		and [Web, Native, Blitz, Dvui, DvuiWalk].all(|h| Step.for_host(spec, h).map_ok(|ps| ps.len()) == Ok(2))
+		and Step.for_host(spec, Macos).is_err()
+		and Step.parse("(test \"s\" (steps (storage-changed)))").is_err()
+		and Step.parse("(test \"s\" (steps (storage-changed \"a\" \"b\" \"c\")))").is_err()
 }
 
 ## SP5f: `pointer-up` is a core step (native and web; the Blitz and DVUI drivers refuse it);

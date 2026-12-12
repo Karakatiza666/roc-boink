@@ -56,6 +56,12 @@ Stored(a) := { name : Str, area : Stored.Area, codec : Codec(a) }.{
 			Failed(why) => "The storage failed: ${why}"
 		}
 
+	## For core `View.persist`: the argument of its `storage` subscription, `AREA` (0 local, 1
+	## session), a tab and the key name. A host fires the subscription (with an empty event) when
+	## another tab or process changes that key (on the web the `storage` event of the area).
+	sub_arg : Stored(a) -> Str
+	sub_arg = |st| "${Stored.area_num(st.area).to_str()}\t${st.name}"
+
 	## For core `Ctx` and `Io`: the number of an area in a host call (`num`: 0 local, 1 session).
 	area_num : Stored.Area -> U64
 	area_num = |a|

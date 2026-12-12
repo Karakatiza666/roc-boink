@@ -263,7 +263,7 @@ initial_location = |spec|
 # web, Blitz, DVUI and macOS task layers do, and the failure would have no reason.
 task_refusal : State(s), Step.Placed -> Try(Str, [NoTasks])
 task_refusal = |st, p|
-	match TestHost.tasks(st.host) {
+	match TestHost.tasks(st.host).keep_if(|t| !is_persist(t)) {
 		[] => Err(NoTasks)
 		[first, .. as rest] => {
 			more = if (rest.is_empty()) "" else " and ${rest.len().to_str()} more"
@@ -368,6 +368,7 @@ State(s) : {
 	saved : List({ name : Str, bytes : List(U8) }),
 	hover : List(U64),
 	held : List(PtrHeld),
+	started : List((U64, Str)),
 }
 
 # Why a step stopped: it failed, or it reached a handler with a Ctx (`run!`
@@ -419,6 +420,7 @@ start = |view, model, location| {
 	saved: [],
 	hover: [],
 	held: [],
+	started: [],
 }
 
 # The setup's seeded store and its files (`local-storage`, `session-storage`, `file`).
@@ -1536,6 +1538,14 @@ settle! = |cell, st, f| {
 	Err("more than ${max_calls.to_str()} handlers with a Ctx in one step")
 }
 
+# The persist task nodes mounted whose start no step has called yet (by node and label: a node
+# that mounts again has a new identity, and a new change a new label).
+unstarted : State(s) -> List({ node : U64, label : Str, act : Ctx.Act(s), env : List(U64) })
+unstarted = |st| TestHost.task_starts(st.host).keep_if(|t| is_persist(t.label) and !st.started.contains((t.node, t.label)))
+
+is_persist : Str -> Bool
+is_persist = |label| label.starts_with("persist ")
+
 # Run the started tasks to their end, in order; a task's own starts run after it. The events the
 # host answers navigation commands with (`pending`) are delivered to the port `boink.nav` after
 # the tasks, each as its own step (a handler of it may send more commands).
@@ -1546,18 +1556,29 @@ run_tasks! : Native.Cell(s), State(s) => Try(State(s), Str)
 run_tasks! = |cell, st| {
 	var $st = st
 	var $n = 0.U64
-	while !$st.runs.is_empty() or !$st.pending.is_empty() {
+	while !$st.runs.is_empty() or !$st.pending.is_empty() or !unstarted($st).is_empty() {
 		if $n >= max_calls {
 			return Err("more than ${max_calls.to_str()} tasks and navigations after one step")
 		}
 		$n = $n + 1
 		match $st.runs {
 			[] => {
-				match $st.pending {
-					[event, .. as later] => {
-						$st = settle!(cell, { ..$st, pending: later }, |s| nav_fire(s, event))?
+				match unstarted($st) {
+					# A task node of `View.persist`, as a host starts it when the node mounts (a handler that
+					# sends replies only): its sends go the way a handler's do.
+					[a, ..] => {
+						$st = { ..$st, started: $st.started.append((a.node, a.label)) }
+						ctx = TestHost.recorder(cell.record!, access_of(cell, TestHost.root), TestHost.root)
+						_ = (a.act)(TestHost.model($st.host), a.env, 0, "", ctx)
+						$st = absorb($st, (cell.drain!)({}))
 					}
-					[] => {}
+					[] =>
+						match $st.pending {
+							[event, .. as later] => {
+								$st = settle!(cell, { ..$st, pending: later }, |s| nav_fire(s, event))?
+							}
+							[] => {}
+						}
 				}
 			}
 			[r, .. as rest] => {
@@ -1966,6 +1987,16 @@ step = |st, s|
 				Ok(o) => Err(Fail("send ${index.to_str()} on ${Emit.quote(port)} is ${Emit.quote(o.value)}"))
 				Err(_) => Err(Fail("${sent.len().to_str()} send(s) on ${Emit.quote(port)}"))
 			}
+		}
+		# Another tab changed a key: the store has it, and the subscriptions of the key fire (none
+		# is not an error: the app does not keep that key).
+		StorageChanged({ key, value }) => {
+			store = match value {
+				Ok(v) => st.storage.insert(key, v)
+				Err(Removed) => st.storage.remove(key)
+			}
+			(st1, _) = subs({ ..st, storage: store }, "storage", |a| a == "0\t${key}", "storage", "")?
+			Ok(st1)
 		}
 		Files({ target, names }) => pick(st, target, names, Bool.False)
 		Drop({ target, names }) => pick(st, target, names, Bool.True)

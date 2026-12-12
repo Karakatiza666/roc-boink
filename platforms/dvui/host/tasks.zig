@@ -3485,6 +3485,12 @@ pub const spec_run = struct {
         return store.get(0, key);
     }
 
+    /// `storage-changed KEY [VALUE]`: another window changed (or, with no value, removed) a key
+    /// of the local area.
+    pub fn changed(key: []const u8, value: ?[]const u8) void {
+        if (value) |v| store.put(0, key, v) else store.remove(0, key);
+    }
+
     pub fn saved(name: []const u8) ?[]const u8 {
         return store.savedAs(name);
     }

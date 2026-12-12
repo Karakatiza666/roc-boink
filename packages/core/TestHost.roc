@@ -145,6 +145,13 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 			Err(_) => crash "no await with this number"
 		}
 
+	## The task nodes mounted now that a runner may start itself: their identity (`node`), their
+	## label ("name key"), their handler and the env of their block, in document order. The
+	## spec runner of `Native` starts those of `View.persist` (the label "persist N": a handler
+	## that sends replies only), as a host does at a mount.
+	task_starts : TestHost(s) -> List({ node : U64, label : Str, act : Ctx.Act(s), env : List(U64) })
+	task_starts = |h| task_subs_of(h.live, [])
+
 	## The task nodes mounted now, in document order, as "name key" (a
 	## `task` has the key "", an `effect` the name ""): which tasks this
 	## model runs, and with which keys. The test host runs no task.
@@ -1223,6 +1230,18 @@ task_ctx = |model, env, aw| {
 	say!: |_, _, _| {},
 	access!: |_, _| (model, env),
 }
+
+# The task nodes of `live` with a handler that has a Ctx, in document order, with their env.
+task_subs_of : Live(s), List(U64) -> List({ node : U64, label : Str, act : Ctx.Act(s), env : List(U64) })
+task_subs_of = |live, env|
+	match live {
+		LSub(node, "task", label, On(_, _, With(act))) => [{ node, label, act, env }]
+		LText(_) | LHole(_, _) | LSub(_, _, _, _) => []
+		LEl(_, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_subs_of(c, env)))
+		LEach(_, _, items, _) => items.fold_with_index([], |acc, (k, li), i| acc.concat(task_subs_of(li, env.append(View.item_at(k, i)))))
+		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(task_subs_of(c, env)))
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => task_subs_of(lc, env)
+	}
 
 task_list : Live(s) -> List(Str)
 task_list = |live|

@@ -489,7 +489,7 @@ mounted! = |page, location| {
 of_store : Step -> Bool
 of_store = |step|
 	match step {
-		Reload | ExpectStorage(_, _) | ExpectNoStorage(_) => Bool.True
+		Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | StorageChanged(_) => Bool.True
 		_ => Bool.False
 	}
 
@@ -655,6 +655,18 @@ step! = |page, st, s|
 				Ok(got) => Err("${Emit.quote(key)} is ${Emit.quote(got)}")
 				Err(Missing) => Err("no ${Emit.quote(key)} in storage")
 			}
+		# Another tab's write, as the browser tells this page of it: the key changes in the local
+		# store and a `storage` event of that area follows (the page's own writes fire none).
+		StorageChanged({ key, value }) => {
+			full = "${prefix_js(js_str(st.url))} + ${js_str(key)}"
+			(set, new_value) =
+				match value {
+					Ok(v) => ("localStorage.setItem(${full}, ${js_str(v)})", js_str(v))
+					Err(Removed) => ("localStorage.removeItem(${full})", "null")
+				}
+			page.evaluate!("(() => { ${set}; window.dispatchEvent(new StorageEvent('storage', { key: ${full}, newValue: ${new_value}, storageArea: localStorage })) })()").map_err(Str.inspect)?
+			Ok(st)
+		}
 		ExpectNoStorage(key) =>
 			match stored_value!(page, st, key)? {
 				Ok(got) => Err("${Emit.quote(key)} is ${Emit.quote(got)}")

@@ -624,6 +624,25 @@ const Spec = struct {
             if (tasks.spec_run.stored(w[1])) |got| s.fail("\"{s}\" is \"{s}\"", .{ w[1], got });
             return;
         }
+        // Another window changed a key of the local area (`View.persist`): the store has it, and
+        // the `storage` subscriptions of the key fire (none is not an error).
+        if (eq(u8, cmd, "storage-changed") and (w.len == 2 or w.len == 3)) {
+            tasks.spec_run.changed(w[1], if (w.len == 3) w[2] else null);
+            const arg = std.fmt.allocPrint(gpa, "0\t{s}", .{w[1]}) catch oom();
+            defer gpa.free(arg);
+            var nodes: std.ArrayList(u32) = .empty;
+            defer nodes.deinit(gpa);
+            t.select("storage", &nodes);
+            // The nodes first: a handler may unmount others.
+            var hits: std.ArrayList(u32) = .empty;
+            defer hits.deinit(gpa);
+            for (nodes.items) |h| {
+                const rec = t.subs.get(@as(u64, t.node(h).sub_block) << 32 | t.node(h).sub_index) orelse continue;
+                if (eq(u8, rec.arg, arg)) hits.append(gpa, h) catch oom();
+            }
+            for (hits.items) |h| s.r.fire(h, "storage", "");
+            return;
+        }
         if (eq(u8, cmd, "expect-saved") and w.len == 3) {
             const got = tasks.spec_run.saved(w[1]) orelse {
                 const names = tasks.spec_run.savedNames();

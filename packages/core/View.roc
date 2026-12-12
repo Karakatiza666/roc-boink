@@ -6,6 +6,7 @@ import Ctx
 import Io
 import Lens
 import Remote
+import Stored
 
 ## A view: a template with holes that read the model. Build it one time.
 ## Its meaning is `render`: one model in, one page out.
@@ -192,6 +193,29 @@ View(s) := [
 				Ok({})
 			},
 		)
+
+	## Keep the value at `lens` in `stored` for as long as this node is mounted:
+	## - at mount, read it: a stored value replaces the model's, a missing one keeps the
+	##   model's (the model's initial value is the default); nothing is written at mount;
+	## - after each change of the value (`==`), store it. A value that came from the store (the
+	##   read, another tab) is stored back as the same bytes: a write that changes nothing;
+	## - when another tab or process changes the key, put its value in the model; when it
+	##   removes the key, report `Removed` (the model keeps its value);
+	## - a read or write error goes to `on_problem` (`Stored.describe` words it).
+	##
+	## One node of the model-syncing family (`View.title`, `View.leave`; the template element
+	## `<boink:persist stored={...} bind:value={...} onproblem={...} />` lowers to this call:
+	## `View.persist(stored, <lens of the bind path>, <the onproblem handler as a function of the
+	## problem and the model>)`). It shows nothing. Replies only (`Ctx`): it runs where tasks
+	## do not (the web without JSPI).
+	##
+	## How: a derive of the value whose child (a new one at each change, mounted again by the
+	## host) is the task node `persist N`, N the number of the change: its handler reads at
+	## number 0 and stores after, and the `storage` subscription beside it (`Stored.sub_arg`).
+	## The task node is the host's start at mount and at each change; both run replies only, so
+	## nothing here waits.
+	persist : Stored(a), Lens(s, a), (Stored.Problem, s -> s) -> View(s) where [a.is_eq : a, a -> Bool]
+	persist = |st, lens, on_problem| persist_derive(st, lens, on_problem, Err(None), 0)
 
 	## Show `child` only when `f` is true.
 	show : (s -> Bool), View(s) -> View(s)
@@ -563,6 +587,102 @@ derive_of = |f, child, old|
 				_ => Ok((child(v), derive_of(f, child, Ok(v))))
 			}
 		},
+	)
+
+# The derive of `persist`: `n` is the generation of the child it gives next (0 at mount).
+persist_derive : Stored(a), Lens(s, a), (Stored.Problem, s -> s), Try(a, [None]), U64 -> View(s) where [a.is_eq : a, a -> Bool]
+persist_derive = |st, lens, on_problem, old, n|
+	Derive(
+		|m, _, _| {
+			v = lens.read(m)
+			match old {
+				Ok(o) if o == v => Err(Same)
+				_ => Ok((persist_node(st, lens, on_problem, n), persist_derive(st, lens, on_problem, Ok(v), n + 1)))
+			}
+		},
+	)
+
+# The child of generation `n`: two subscriptions in one view, an `each` of two items whose
+# item is a switch on the item's place: place 0 is the task node `persist n` (its handler reads
+# the key at generation 0, else stores the value) and place 1 the subscription to other tabs'
+# changes of the key. The derive gives a new child (so the host mounts it again, and the task
+# node starts again) at each change of the value. A node of a view has one root, and only a
+# handler writes (an await's start has the empty write set), hence the two items.
+persist_node : Stored(a), Lens(s, a), (Stored.Problem, s -> s), U64 -> View(s)
+persist_node = |st, lens, on_problem, n|
+	Each(
+		|_, _, _| ["0", "1"],
+		Switch(
+			0,
+			|_, env, _| (env.last() ?? 0).to_str(),
+			|place|
+				if place == "0" {
+					Sub(
+						"task",
+						"persist ${n.to_str()}",
+						On(
+							"task",
+							0,
+							With(
+								|m, _, _, _, ctx| {
+									if n == 0 {
+										ctx.load!(
+											st,
+											|r|
+												|m2|
+													match r {
+														Ok(v) => lens.modify(m2, |_| v)
+														Err(Missing) => m2
+														Err(Invalid(why)) => on_problem(Invalid(why), m2)
+														Err(Failed(why)) => on_problem(Failed(why), m2)
+													},
+										)
+									} else {
+										ctx.store!(
+											st,
+											lens.read(m),
+											|r|
+												|m2|
+													match r {
+														Ok({}) => m2
+														Err(Quota) => on_problem(Quota, m2)
+														Err(Unencodable(why)) => on_problem(Unencodable(why), m2)
+														Err(Failed(why)) => on_problem(Failed(why), m2)
+													},
+										)
+									}
+									m
+								},
+							),
+						),
+					)
+				} else {
+					Sub(
+						"storage",
+						Stored.sub_arg(st),
+						On(
+							"storage",
+							0,
+							With(
+								|m, _, _, _, ctx| {
+									ctx.load!(
+										st,
+										|r|
+											|m2|
+												match r {
+													Ok(v) => lens.modify(m2, |_| v)
+													Err(Missing) => on_problem(Removed, m2)
+													Err(Invalid(why)) => on_problem(Invalid(why), m2)
+													Err(Failed(why)) => on_problem(Failed(why), m2)
+												},
+									)
+									m
+								},
+							),
+						),
+					)
+				},
+		),
 	)
 
 # A task node: a subscription of kind "task" whose handler starts the task.

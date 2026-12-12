@@ -1,5 +1,7 @@
+import core.Codec
 import core.Lens
 import core.Lift
+import core.Stored
 import core.TestHost
 import core.View
 import html.Html
@@ -334,4 +336,28 @@ expect {
 	view = Html.el("div", [], [add, Html.each_window([Html.attr("id", "box")], rows, |r| r, win, Html.el("p", [], [Html.text_of(|r| r)]))])
 	h = TestHost.start(view, { rows: ["a", "b", "c", "d", "e"], win: { ..Html.list_window(10, 20), overscan: 0 } }).fire_on("button", 0, "click", "")
 	h.count("#box p") == 3 and h.html().contains("<p>x</p><p>a</p><p>b</p>") and !h.html().contains("<p>c</p>") and h.lawful()
+}
+
+# View.persist (ST8): at mount one task node "persist 0" (the change number) and the `storage` subscription of the
+# key (area 0, a tab, the name); it shows nothing; a changed value is a new number (the
+# host starts the node again), the same value is not; a write that touches nothing else keeps it.
+expect {
+	theme = Stored.local("prefs.theme", Codec.text)
+	lens = Lens.new(|m| m.theme, |m, f| { ..m, theme: f(m.theme) })
+	view = Html.el("p", [], [View.persist(theme, lens, |_, m| m), Html.text_of(|m| m.theme)])
+	h0 = TestHost.start(view, { theme: "light", n: 0 })
+	h1 = h0.write(|m| { ..m, n: 1 })
+	h2 = h1.write(|m| { ..m, theme: "dark" })
+	h3 = h2.write(|m| { ..m, theme: "dark", n: 2 })
+	h4 = h3.write(|m| { ..m, theme: "light" })
+	storage = |h| h.dom().map(|n| match n { El(e) => e.children.keep_if(|c| match c { Sub(x) => x.kind == "storage" and x.arg == "0\tprefs.theme", _ => Bool.False }).len(), _ => 0 })
+	h0.tasks() == ["persist 0"] and h1.tasks() == ["persist 0"] and h2.tasks() == ["persist 1"] and h3.tasks() == ["persist 1"] and h4.tasks() == ["persist 2"] and storage(h0) == [1] and storage(h4) == [1] and h0.html() == "<p>light</p>" and h2.html() == "<p>dark</p>" and Stored.sub_arg(theme) == "0\tprefs.theme"
+}
+
+# The session area is 1 in the subscription's argument.
+expect {
+	tab = Stored.session("tab", Codec.text)
+	lens = Lens.new(|m| m.t, |m, f| { ..m, t: f(m.t) })
+	h = TestHost.start(View.persist(tab, lens, |_, m| m), { t: "" })
+	h.tasks() == ["persist 0"] and Stored.sub_arg(tab) == "1\ttab"
 }

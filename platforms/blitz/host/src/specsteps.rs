@@ -1122,6 +1122,17 @@ impl Spec {
                     (None, None) => {}
                 }
             }
+            "storage-changed" => {
+                let (key, value) = match w.as_slice() {
+                    [_, key] => (key, None),
+                    [_, key, value] => (key, Some(value.as_str())),
+                    _ => return Err("usage: storage-changed \"KEY\" [\"VALUE\"]".into()),
+                };
+                crate::store::changed_local(key, value);
+                let p = ui::storage_event(cur(), &format!("0\t{key}"));
+                ui::run(cur(), p, &mut self.r.log);
+                self.r.settle();
+            }
             "expect-saved" => {
                 let [_, name, want] = w.as_slice() else { return Err("usage: expect-saved \"NAME\" \"TEXT\"".into()) };
                 match crate::store::saved(name) {

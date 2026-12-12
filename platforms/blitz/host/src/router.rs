@@ -314,6 +314,16 @@ pub fn fire_window_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut 
     }
 }
 
+/// Fire the `storage` subscriptions whose arg is `arg` (`AREA\tKEY`: a key another window or
+/// process changed; `View.persist`), in a stable order.
+pub fn fire_storage_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut Vec<Pending>, arg: &str) {
+    let mut hits: Vec<(u32, u32)> = subs.iter().filter(|(_, (k, a))| k == "storage" && a == arg).map(|(&k, _)| k).collect();
+    hits.sort();
+    for (b, i) in hits {
+        out.push(Pending::Fire { kind: "storage".into(), block: b, sub: i, data: String::new() });
+    }
+}
+
 impl EventHandler for Router<'_> {
     fn handle_event(&mut self, chain: &[NodeId], event: &mut DomEvent, doc: &mut dyn Document, st: &mut EventState) {
         let guard = doc.inner();

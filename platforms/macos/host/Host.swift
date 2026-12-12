@@ -309,6 +309,10 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// The `media` subscriptions by SUB block and index (`prefers-color-scheme`, step M20a): the
     /// appearance each was told last (empty: not yet), and the observer of the app's appearance.
     var media: [UInt64: String] = [:]
+    /// The `storage` subscriptions by SUB block and index (`View.persist`: `AREA\tKEY`). The host
+    /// keeps them and fires none: another process's change of the suite is not observed yet, so
+    /// an app that keeps a value with `View.persist` reads it at the mount and stores its changes.
+    var storageSubs: [UInt64: String] = [:]
     var appearanceObserver: NSKeyValueObservation?
     /// The animation player (Anim.swift).
     lazy var anim = AnimPlayer(self)

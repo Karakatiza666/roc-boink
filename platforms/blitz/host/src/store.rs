@@ -996,6 +996,18 @@ pub fn saved(name: &str) -> Result<Vec<u8>, Vec<String>> {
     })
 }
 
+/// `(storage-changed KEY VALUE)`, `(storage-changed KEY)`: another window changed the local
+/// area's `key` (set to `value`, or removed). The app's own writes go through the kinds 71 and 75.
+#[cfg(feature = "spec")]
+pub fn changed_local(key: &str, value: Option<&str>) {
+    with(|s| {
+        match value {
+            Some(v) => s.local.insert(key.to_string(), v.to_string()),
+            None => s.local.remove(key),
+        };
+    })
+}
+
 /// `expect-storage`, `expect-no-storage`: the local area's value of `key`.
 #[cfg(feature = "spec")]
 pub fn local(key: &str) -> Option<String> {

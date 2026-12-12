@@ -218,6 +218,8 @@ Emit := [].{
 			ExpectStorage(k, v) | ExpectSaved(k, v) => [q(k), q(v)]
 			ExpectPromise(t) | ExpectLawFail(t) => [q(t)]
 			ExpectNoStorage(k) => [q(k)]
+			StorageChanged({ key, value: Ok(v) }) => [q(key), q(v)]
+			StorageChanged({ key, value: Err(Removed) }) => [q(key)]
 			ExpectAttr({ target, name, value }) => [Emit.loc(target), q(name), q(value)]
 			ExpectNoAttr({ target, name }) => [Emit.loc(target), q(name)]
 			ExpectChecked(l, b) | ExpectDisabled(l, b) => [Emit.loc(l), if (b) "true" else "false"]
@@ -725,7 +727,7 @@ expect {
 ## drop, reload and check, as canonical lines and back; a pick names a file of the setup.
 expect {
 	text =
-		\\(test "f" (setup (local-storage "laps" "[1]") (session-storage "tab" "2") (file "a.txt" "text/plain" "hi")) (steps (files (role button :name "Choose") "a.txt") (drop (css "drop-zone") "a.txt") (reload) (expect-storage "laps" "[1]") (expect-no-storage "x") (expect-saved "a.txt" "hi")))
+		\\(test "f" (setup (local-storage "laps" "[1]") (session-storage "tab" "2") (file "a.txt" "text/plain" "hi")) (steps (files (role button :name "Choose") "a.txt") (drop (css "drop-zone") "a.txt") (reload) (expect-storage "laps" "[1]") (expect-no-storage "x") (storage-changed "k" "v") (storage-changed "k") (expect-saved "a.txt" "hi")))
 	want =
 		\\test "f"
 		\\local-storage "laps" "[1]"
@@ -736,6 +738,8 @@ expect {
 		\\reload
 		\\expect-storage "laps" "[1]"
 		\\expect-no-storage "x"
+		\\storage-changed "k" "v"
+		\\storage-changed "k"
 		\\expect-saved "a.txt" "hi"
 		\\
 	bad = Step.parse("(test \"g\" (steps (files (css \"x\") \"none.txt\")))")

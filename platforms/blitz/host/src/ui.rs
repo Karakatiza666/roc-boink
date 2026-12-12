@@ -373,6 +373,17 @@ pub fn window_event(k: usize, name: &str, data: &str) -> Vec<Pending> {
     out
 }
 
+/// The `storage` subscriptions of window `k` for the key `arg` (`AREA\tKEY`) that another
+/// window or process changed (the spec step `storage-changed`).
+#[cfg(feature = "spec")]
+pub fn storage_event(k: usize, arg: &str) -> Vec<Pending> {
+    let own = subs_of(k);
+    let v = view::v();
+    let mut out = Vec::new();
+    router::fire_storage_subs(own.as_ref().unwrap_or(&v.dom.subs), &mut out, arg);
+    out
+}
+
 /// The time spent in Roc and the engine for the events `run` dispatched (ns), for the
 /// harness's `BOINK_UI_TIMES` lines (desktop work queue Q5).
 pub static ENGINE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
