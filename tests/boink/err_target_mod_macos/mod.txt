@@ -3,5 +3,5 @@
 8 | 	<button onclick|prevent={|_| n = n + 1}>+</button>
     	               ^
 
-`onclick|prevent`: the macos target cannot honor `|prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Remove `|prevent`.
+`onclick|prevent`: `|prevent` goes only on `onwheel` and `oncontextmenu`: the AppKit controls do their action before the event gets to the handler, so there is no default action to prevent; only `onwheel` (no scroll) and `oncontextmenu` (no menu) have one. Remove `|prevent`.
 

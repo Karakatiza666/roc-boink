@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# JF4m: the macos target refuses `|prevent` and takes `|stop` (its schema's `handler_mods` is
-# `stop`). Usage: run.sh <boink> <roc> <work dir>.
+# JF4m, EV5: the macos target refuses `|prevent` except on `onwheel` and `oncontextmenu` (its
+# schema's `handler_mods_on`) and takes `|stop`. Usage: run.sh <boink> <roc> <work dir>.
 #   1. Mod.boink, `onclick|prevent` on a macos `<button>`: boink emit fails with exactly mod.txt,
 #      the boink error MODIFIER at the bar (the AppKit controls do their action before the
 #      handler gets the event, so there is no default action to prevent);
