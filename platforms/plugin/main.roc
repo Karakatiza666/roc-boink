@@ -1,6 +1,6 @@
 platform ""
 	requires {
-		plugins : List(Use)
+		build : Build
 	}
 	exposes []
 	packages {
@@ -27,9 +27,11 @@ platform ""
 	}
 
 import plugin.BoinkPlugin exposing [Diag, Env, Input, Opt, Output, Started, Use]
+import plugin.Build
+import plugin.Web
 import Host
 
-# The boink plugin platform (PL1): an app's `Build.roc` is `app [plugins]` on it, and boink
+# The boink plugin platform (PL1): an app's `Build.roc` is `app [build]` on it, and boink
 # builds it into the runner. The runner answers boink's requests, one JSON object per line
 # (zig/boink/src/plugin.zig), until `finish` or the end of the input. Every hook is pure; the
 # host only moves the lines. A crash in a hook ends the runner with a `crash` reply (the
@@ -72,6 +74,7 @@ main_for_host! = |_version| {
 				Ok({ op: "transform" }) => Host.write_line!(transform($started, line))
 				Ok({ op: "load" }) => Host.write_line!(load($started, line))
 				Ok({ op: "update" }) => Host.write_line!(update($started, line))
+				Ok({ op: "web" }) => Host.write_line!(web_reply(build.web))
 				Ok({ op: "finish" }) => {
 					Host.write_line!(Encoding.Json.to_str({ ok: Bool.True }))
 					$done = Bool.True
@@ -86,6 +89,15 @@ main_for_host! = |_version| {
 
 failed : Str -> Str
 failed = |text| Encoding.Json.to_str({ ok: Bool.False, error: text })
+
+## The reply line of `web`: what the app's `Build.roc` says a web build writes (`Web`).
+web_reply : Web -> Str
+web_reply = |w| {
+	p = w.parts()
+	Encoding.Json.to_str({ ok: Bool.True, shape: p.shape, path: p.path, base: p.base, urls: p.urls })
+}
+
+expect web_reply(Web.site("dist").base("/docs")) == "{\"base\":\"/docs\",\"ok\":true,\"path\":\"dist\",\"shape\":\"site\",\"urls\":\"path\"}"
 
 ## `configure` of every plugin of the list, in order: the reply, and the started plugins.
 ## The first plugin whose `configure` fails stops it.
@@ -105,7 +117,7 @@ configure = |line| {
 			var $infos = infos
 			var $started = none
 			var $error = ""
-			for u in plugins {
+			for u in build.plugins {
 				if $error == "" {
 					match u {
 						Roc({ name, start }) =>

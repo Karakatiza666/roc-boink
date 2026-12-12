@@ -84,7 +84,7 @@ rm -rf "$d"
 cp -r examples/plugin_tpl "$d"
 rm -rf "$d/.boink"
 mv "$d/Page.up" "$d/hello.txt"
-sed -i 's|^\tBoinkPlugin.use(Upper.plugin, .*|&\n\tExe({ name: "vpage", path: "../../tests/plugin/exe/vpage", sha256: "", options: [] }),|' "$d/Build.roc"
+sed -i 's|^\t\tBoinkPlugin.use(Upper.plugin, .*|&\n\t\tExe({ name: "vpage", path: "../../tests/plugin/exe/vpage", sha256: "", options: [] }),|' "$d/Build.roc"
 sed -i 's/^import Page$/import Hello/; s/Page\./Hello./g' "$d/app.roc"
 "$boink" plugin pin "$d/app.roc" > "$log" 2>&1 || { say "vpage: boink plugin pin failed"; sed 's/^/    /' "$log"; fail=1; }
 "$boink" dev --roc="$roc" --port="$port" --max-seconds=200 "$d/app.roc" > "$log" 2>&1 &

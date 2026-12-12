@@ -14,8 +14,11 @@
 # | noplug  | `boink check --no-plugins`             | Page.up fails: claimed, and no plugin runs     |
 # | verify  | `boink check --verify-plugins`         | passes (Upper is deterministic)                |
 # | roc     | `{n + "x"}` in Page.up                 | roc's error at Page.up:15                     |
-# | config  | `prefix: ""`                           | PLUGIN CONFIG at Build.roc:14                 |
-# | diags   | an empty Page.up                       | the plugin's EMPTY FILE at Page.up:1:1        |
+# | config  | `prefix: ""`                           | PLUGIN CONFIG at Build.roc:16                 |
+# | web-path | `web: Web.site("www/out")`            | WEB PATH at Build.roc:16                      |
+# | web-base | `Web.site("dist").base("docs/")`      | WEB BASE at Build.roc:16                      |
+# | web-hash | `Web.single(..).base("/docs").urls(Hash)` | the warning WEB BASE HASH at Build.roc:16; the check passes |
+# | diags   | an empty Page.up                      | the plugin's EMPTY FILE at Page.up:1:1        |
 # | build   | `prefix: 3`                            | roc's report on Build.roc; no runner          |
 # | crash   | tests/plugin/bad, `crash` in X.bad     | PLUGIN CRASH at X.bad with the crash text     |
 # | spin    | tests/plugin/bad, `spin` in X.bad      | PLUGIN LIMIT (time, BOINK_PLUGIN_TIMEOUT_MS=1500) |
@@ -146,7 +149,29 @@ expect roc $? "$out/roc/Page.up:15:"
 copy config
 sed -i 's/prefix: "made by upper"/prefix: ""/' "$out/config/Build.roc"
 check config
-expect config $? "── ● PLUGIN CONFIG ── $out/config/Build.roc:14:" '`prefix` is empty'
+expect config $? "── ● PLUGIN CONFIG ── $out/config/Build.roc:16:" '`prefix` is empty'
+
+# web: the `web` field of Build.roc (RT16a), asked of the runner after `configure` and checked.
+# webcase CASE WEB: a copy whose Build.roc has `web: WEB` (line 16).
+webcase() {
+	copy "$1"
+	sed -i "s|^import plugin.Build\$|&\nimport plugin.Web|; s|^build = Build.{\$|&\n\t\tweb: $2,|" "$out/$1/Build.roc"
+}
+webcase web-path 'Web.site("www/out")'
+check web-path
+expect web-path $? "── ● WEB PATH ── $out/web-path/Build.roc:16:" 'The output path `www/out` of `Web` is inside `www`'
+webcase web-base 'Web.site("dist").base("docs/")'
+check web-base
+expect web-base $? "── ● WEB BASE ── $out/web-base/Build.roc:16:" 'The base `docs/` of `Web` does not start with `/`'
+# A base with Hash URLs is a warning; the check passes. A good web value passes silently.
+webcase web-hash 'Web.single("app.html").base("/docs").urls(Hash)'
+if ! check web-hash; then
+	bad "web-hash: boink check failed; WEB BASE HASH is a warning" web-hash
+elif ! grep -qF "── ○ WEB BASE HASH ── $out/web-hash/Build.roc:16:" "$out/web-hash.log"; then
+	bad "web-hash: no WEB BASE HASH warning at Build.roc:16" web-hash
+else
+	say "web-hash ok"
+fi
 
 # diags: the plugin's own messages, at the file.
 copy diags
@@ -198,7 +223,7 @@ fi
 exe_copy() {
 	copy "$1"
 	mv "$out/$1/Page.up" "$out/$1/Page.ex"
-	sed -i 's|^\tBoinkPlugin.use(Upper.plugin, .*|&\n\tExe({ name: "banner", path: "../../../tests/plugin/exe/banner", sha256: "", options: [Str("banner", "made by exe")] }),|' "$out/$1/Build.roc"
+	sed -i 's|^\t\tBoinkPlugin.use(Upper.plugin, .*|&\n\t\tExe({ name: "banner", path: "../../../tests/plugin/exe/banner", sha256: "", options: [Str("banner", "made by exe")] }),|' "$out/$1/Build.roc"
 	if ! "$boink" plugin pin "$out/$1/app.roc" > "$out/$1.pin" 2>&1; then
 		bad "$1: boink plugin pin failed" "$1"
 	elif ! grep -qF "  ../../../tests/plugin/exe/banner" "$out/$1.pin" || ! grep -qF "sha256: \"$(sha256sum tests/plugin/exe/banner | cut -c1-64)\"" "$out/$1/Build.roc"; then
@@ -223,12 +248,12 @@ expect exe-roc $? "$out/exe-roc/Page.ex:15:"
 exe_copy exe-pin
 sed -i 's/sha256: "[0-9a-f]*"/sha256: "00ff"/' "$out/exe-pin/Build.roc"
 check exe-pin
-expect exe-pin $? "── ● PLUGIN PIN ── $out/exe-pin/Build.roc:15:" "pinned  00ff" "boink plugin pin"
+expect exe-pin $? "── ● PLUGIN PIN ── $out/exe-pin/Build.roc:17:" "pinned  00ff" "boink plugin pin"
 [ -d "$out/exe-pin/.boink/app" ] && [ -n "$(ls "$out/exe-pin/.boink/app"/*.boink 2> /dev/null)" ] && bad "exe-pin: a template was made" exe-pin
 exe_copy exe-opt
 sed -i 's/Str("banner", "made by exe")/Str("banner", "")/' "$out/exe-opt/Build.roc"
 check exe-opt
-expect exe-opt $? "── ● PLUGIN CONFIG ── $out/exe-opt/Build.roc:15:" '`banner` is empty'
+expect exe-opt $? "── ● PLUGIN CONFIG ── $out/exe-opt/Build.roc:17:" '`banner` is empty'
 
 # md: the markdown plugin (PL2). Page.md has the scripts and markup of Page.up, and markdown.
 md_copy() { # CASE: the ok case with the markdown plugin and tests/plugin/markdown/Page.md

@@ -1,7 +1,8 @@
 //! The plugin runner (PL1 P8, P9): an app's `Build.roc` is a Roc app on the boink plugin
-//! platform (platforms/plugin) whose one export is `plugins : List(Use)`. boink builds it
+//! platform (platforms/plugin) whose one export is `build : Build` (`plugins` and `web`). boink builds it
 //! with roc into the runner, starts the runner once per run, and speaks the protocol of
-//! plugin.zig with it: `configure` once, then `transform` per claimed file, then `finish`.
+//! plugin.zig with it: `configure` once, `web` once (what a web build writes), then
+//! `transform` per claimed file, then `finish`.
 //!
 //! The runner is cached by a key (`key`): the bytes of `Build.roc`, the roc and boink
 //! versions, the target, the `.roc` files of each path package of its header (the
@@ -18,6 +19,7 @@
 //! | a crash in a hook (`crash`, an overflow)   | `PLUGIN CRASH` at the input file                |
 //! | the time, output or memory limit           | `PLUGIN LIMIT` at the input file; boink stops the runner by its PID |
 //! | a reply that is not a reply                | `PLUGIN RUNNER` at the input file               |
+//! | a `Web` with an unusable path or base      | `WEB PATH`, `WEB BASE` at the `web` of Build.roc |
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -311,6 +313,9 @@ pub const Loaded = struct {
     /// One process per Exe plugin, in the order of the list.
     exes: []const *Runner = &.{},
     plugins: []const pluginm.Transformer,
+    /// What a web build writes (`Build.roc`'s `web`); the default when the app has no
+    /// `Build.roc` or no `web` field.
+    web: pluginm.Web = .{},
 
     /// `finish` to the runner and to each Exe plugin.
     pub fn finish(l: Loaded) void {
@@ -364,9 +369,13 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
         r.finish();
         return null;
     }
+    const web = try loadWeb(a, err, r, build_path, build_src) orelse {
+        r.finish();
+        return null;
+    };
     var list: std.ArrayList(pluginm.Transformer) = .empty;
     var exes: std.ArrayList(*Runner) = .empty;
-    var loaded: Loaded = .{ .runner = r, .plugins = &.{} };
+    var loaded: Loaded = .{ .runner = r, .plugins = &.{}, .web = web };
     for (c.plugins) |info| {
         if (std.mem.eql(u8, info.kind, "builtin")) {
             var d: diagm.Diag = .{ .gpa = a, .file = build_path, .src = build_src };
@@ -401,6 +410,53 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
     loaded.exes = exes.items;
     loaded.plugins = list.items;
     return loaded;
+}
+
+/// The `Web` of `Build.roc`: the reply of `web`, checked. Null after a message (`WEB PATH`,
+/// `WEB BASE`, or a runner that did not answer). With `urls(Hash)` the base is not used
+/// (the document's own path is the base): it is dropped with a warning (`WEB BASE HASH`)
+/// and the base reads `/`.
+fn loadWeb(a: std.mem.Allocator, err: *std.ArrayList(u8), r: *Runner, build_path: []const u8, build_src: []const u8) !?pluginm.Web {
+    const what: What = .{ .hook = "web", .file = build_path, .src = build_src };
+    const reply = try r.request(try pluginm.encode(a, pluginm.WebRequest{}), "", what) orelse return null;
+    if (try r.failure(reply, "", what)) return null;
+    const got = pluginm.decode(pluginm.WebReply, a, reply) catch null;
+    var w = (if (got) |g| pluginm.webOf(g) else null) orelse {
+        try r.tell(what, "PLUGIN RUNNER", "The {s} gave a reply to `web` that is not a web reply:\n\n    {s}", .{ r.who, reply[0..@min(reply.len, 200)] });
+        return null;
+    };
+    var d: diagm.Diag = .{ .gpa = a, .file = build_path, .src = build_src };
+    const at = webAt(build_src);
+    if (try pluginm.webPathProblem(a, w.path)) |msg| {
+        if (d.report(at, "WEB PATH", "{s}", .{msg}) == error.OutOfMemory) return error.OutOfMemory;
+        try err.appendSlice(a, d.out.items);
+        return null;
+    }
+    if (try pluginm.webBaseProblem(a, w.base)) |msg| {
+        if (d.report(at, "WEB BASE", "{s}", .{msg}) == error.OutOfMemory) return error.OutOfMemory;
+        try err.appendSlice(a, d.out.items);
+        return null;
+    }
+    if (w.urls == .hash and !std.mem.eql(u8, w.base, "/")) {
+        try d.warn(at, "WEB BASE HASH", "The base `{s}` of `Web` is ignored with `urls(Hash)`: hash URLs live in the document's own path, whatever it is. Remove `.base(...)`, or use `urls(Path)`.", .{w.base});
+        try err.appendSlice(a, d.out.items);
+        w.base = "/";
+    }
+    return w;
+}
+
+/// The place of the `web` of `Build.roc` for a message: the first line that names `web:` or
+/// `Web.`, else the line of `build =`, else the start.
+fn webAt(src: []const u8) usize {
+    var at: usize = 0;
+    var fallback: usize = 0;
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |l| : (at += l.len + 1) {
+        if (std.mem.indexOf(u8, l, "Web.") != null or std.mem.indexOf(u8, l, "web:") != null)
+            return at + (std.mem.indexOfNone(u8, l, " \t") orelse 0);
+        if (fallback == 0 and std.mem.startsWith(u8, l, "build =")) fallback = at;
+    }
+    return fallback;
 }
 
 fn configError(a: std.mem.Allocator, err: *std.ArrayList(u8), build_path: []const u8, build_src: []const u8, name: []const u8, text: []const u8) !void {
@@ -551,7 +607,7 @@ pub fn pin(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), out: *std.Arra
 }
 
 /// The place of plugin `name` in `Build.roc`: the first line that has `use(` and the name
-/// (in any case, as `Upper.plugin` for `upper`), else the line of `plugins =`, else the start.
+/// (in any case, as `Upper.plugin` for `upper`), else the line of `build =`, else the start.
 fn useAt(src: []const u8, name: []const u8) usize {
     var at: usize = 0;
     var fallback: usize = 0;
@@ -562,7 +618,7 @@ fn useAt(src: []const u8, name: []const u8) usize {
         // An `Exe` or `Builtin` entry: the line of `name: "<name>"`.
         if (std.mem.indexOf(u8, l, "name:") != null) if (std.mem.indexOf(u8, l, name)) |k| if (k > 0 and l[k - 1] == '"' and k + name.len < l.len and l[k + name.len] == '"')
             return at + (std.mem.indexOfNone(u8, l, " \t") orelse 0);
-        if (fallback == 0 and std.mem.startsWith(u8, l, "plugins =")) fallback = at;
+        if (fallback == 0 and std.mem.startsWith(u8, l, "build =")) fallback = at;
     }
     return fallback;
 }
@@ -639,7 +695,7 @@ test "pinSites: the path and the sha256 place of each Exe entry" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const src = "plugins = [\n\tBoinkPlugin.use(Upper.plugin, {}),\n\tExe({ name: \"x\", path: \"tools/x.sh\", sha256: \"old\", options: [] }),\n\tExe(\n\t\t{\n\t\t\tname: \"y\",\n\t\t\tpath: \"y\",\n\t\t\tsha256: \"\",\n\t\t},\n\t),\n\tMyExe({ path: \"no\", sha256: \"no\" }),\n]\n";
+    const src = "build = Build.{ plugins: [\n\tBoinkPlugin.use(Upper.plugin, {}),\n\tExe({ name: \"x\", path: \"tools/x.sh\", sha256: \"old\", options: [] }),\n\tExe(\n\t\t{\n\t\t\tname: \"y\",\n\t\t\tpath: \"y\",\n\t\t\tsha256: \"\",\n\t\t},\n\t),\n\tMyExe({ path: \"no\", sha256: \"no\" }),\n]\n";
     const got = try pinSites(a, src);
     try std.testing.expectEqual(@as(usize, 2), got.len);
     try std.testing.expectEqualStrings("tools/x.sh", got[0].path);
@@ -649,14 +705,20 @@ test "pinSites: the path and the sha256 place of each Exe entry" {
 }
 
 test "useAt: an Exe entry at its name line" {
-    const src = "plugins = [\n\tExe(\n\t\t{\n\t\t\tname: \"icons\",\n\t\t\tpath: \"icons-x\",\n";
+    const src = "build = Build.{ plugins: [\n\tExe(\n\t\t{\n\t\t\tname: \"icons\",\n\t\t\tpath: \"icons-x\",\n";
     try std.testing.expectEqual(std.mem.indexOf(u8, src, "name: \"icons\"").?, useAt(src, "icons"));
 }
 
 test "useAt: the line of the plugin's use, else the list" {
-    const src = "app [plugins] { up: \"u\" }\nplugins =\n\t[\n\t\tBoinkPlugin.use(Upper.plugin, {}),\n\t]\n";
+    const src = "app [build] { up: \"u\" }\nbuild =\n\tBuild.{ plugins: [\n\t\tBoinkPlugin.use(Upper.plugin, {}),\n\t] }\n";
     try std.testing.expectEqual(std.mem.indexOf(u8, src, "BoinkPlugin.use").?, useAt(src, "upper"));
-    try std.testing.expectEqual(std.mem.indexOf(u8, src, "plugins =").?, useAt(src, "other"));
+    try std.testing.expectEqual(std.mem.indexOf(u8, src, "build =").?, useAt(src, "other"));
+}
+test "webAt: the line of the web field, else build =" {
+    const src = "app [build] {}\nbuild = Build.{\n\tplugins: [],\n\tweb: Web.site(\"dist\").base(\"docs\"),\n}\n";
+    try std.testing.expectEqual(std.mem.indexOf(u8, src, "web:").?, webAt(src));
+    const bare = "app [build] {}\nbuild = Build.{}\n";
+    try std.testing.expectEqual(std.mem.indexOf(u8, bare, "build =").?, webAt(bare));
 }
 
 test "key: changes with Build.roc, roc, and a plugin's .roc file; not with other files" {
@@ -670,10 +732,10 @@ test "key: changes with Build.roc, roc, and a plugin's .roc file; not with other
     try tmp.dir.createDirPath(io, "up");
     try tmp.dir.writeFile(io, .{ .sub_path = "up/main.roc", .data = "package [Up] {}\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "up/Up.roc", .data = "Up :: [].{}\n" });
-    const src = "app [plugins] { up: \"up/main.roc\" }\nplugins = []\n";
+    const src = "app [build] { up: \"up/main.roc\" }\nbuild = Build.{}\n";
     const k0 = try key(a, io, dir, src, "roc 1");
     try std.testing.expectEqual(k0, try key(a, io, dir, src, "roc 1"));
-    try std.testing.expect(k0 != try key(a, io, dir, "app [plugins] { up: \"up/main.roc\" }\nplugins = [ ]\n", "roc 1"));
+    try std.testing.expect(k0 != try key(a, io, dir, "app [build] { up: \"up/main.roc\" }\nbuild = Build.{ }\n", "roc 1"));
     try std.testing.expect(k0 != try key(a, io, dir, src, "roc 2"));
     try tmp.dir.writeFile(io, .{ .sub_path = "up/notes.txt", .data = "x" });
     try std.testing.expectEqual(k0, try key(a, io, dir, src, "roc 1"));

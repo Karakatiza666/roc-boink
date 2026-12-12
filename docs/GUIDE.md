@@ -270,21 +270,26 @@ A plugin lets an app use a source format that boink does not read itself (markdo
 An app declares its plugins in `Build.roc`, next to `app.roc`. It is a small Roc app on the boink plugin platform, so roc checks the options of each plugin:
 
 ```roc
-app [plugins] {
+app [build] {
 	pf: platform "../../platforms/plugin/main.roc",
 	plugin: "../../packages/plugin/main.roc",
 	upper: "plugins/upper/main.roc",
 }
 
-import plugin.BoinkPlugin exposing [Use]
+import plugin.BoinkPlugin
+import plugin.Build
 import upper.Upper
 
-plugins : List(Use)
-plugins = [
-	BoinkPlugin.use(Upper.plugin, { prefix: "made by upper", strict: Bool.True }),
-	Exe({ name: "banner", path: "tools/banner", sha256: "...", options: [Str("banner", "hello")] }),
-]
+build : Build
+build = Build.{
+	plugins: [
+		BoinkPlugin.use(Upper.plugin, { prefix: "made by upper", strict: Bool.True }),
+		Exe({ name: "banner", path: "tools/banner", sha256: "...", options: [Str("banner", "hello")] }),
+	],
+}
 ```
+
+`Build` has two optional fields: `plugins` (none by default) and `web`, what a web build writes (below).
 
 `Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt` (Linux x64). A plugin package then names the same `roc-boink-plugin-api` URL. The plugin platform's target is x64musl: its host has no C library, so roc links the plugin runner as one static executable that runs on any x86_64 Linux.
 
@@ -303,6 +308,24 @@ plugins = [
 
 In `boink dev`, a prose edit in a file that a plugin claims is a markup swap with no build, as for a `.boink` file. So is a markup change of a virtual module, when a file that its `load` named in `deps` changes. A change of `Build.roc` or of a plugin's code makes a new runner. In the editor, `boink lsp` gives the diagnostics of a file that a plugin claims as you type: the plugin's errors and boink's errors, at the line and column of that file, from the buffer and not from the saved file. On save, it also gives roc's errors in the file's holes. Hover and go to definition work in a hole of that file, at its lines: hover gives the type of a name, and definition goes to its place in the script. When the plugin runner is not built yet, the file shows one note while the runner builds in the background; typing does not wait for it. Example: `examples/plugin_tpl` (the Roc plugin `Upper` for `.up` files). How to write a plugin: [docs/RECIPES.md](RECIPES.md) "Plugins". Rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.9a.
 
+### What a web build writes
+
+The `web` field of `Build` says where a web build goes and under which URL path the app is served. `Web` is a builder, and every call is optional:
+
+```roc
+build : Build
+build = Build.{ web: Web.site("dist").base("/docs") }
+```
+
+| Call | Meaning |
+|---|---|
+| `Web.site(dir)` | A site: a directory, relative to the app directory. The default is `Web.site("dist")` |
+| `Web.single(file)` | One HTML file, relative to the app directory |
+| `.base("/docs")` | The URL path the app is served under, `/` by default. It starts with `/` and does not end with `/` (`/` itself is fine); no `?`, `#` or `..` (`WEB BASE`) |
+| `.urls(Hash)` | Hash URLs (`#/posts/3`) instead of history URLs (`Path`, the default). A base is not used with `Hash` (`WEB BASE HASH`, a warning: the base is ignored) |
+
+An output path outside the app directory, the app directory itself, or inside `.boink`, `www` or `routes` is `WEB PATH`. An app with no `Build.roc` gets `Web.site("dist")` at base `/`. boink asks the runner of `Build.roc` for the value (the request `web`, after `configure`); the other platforms (Blitz, DVUI, macOS) build bundles and ignore `web`.
+
 ### The markdown plugin
 
 The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file of an app a template. Add it to `Build.roc`:
@@ -312,7 +335,7 @@ md: "../../plugins/markdown/main.roc",
 ```
 
 ```roc
-plugins = [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })]
+build = Build.{ plugins: [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })] }
 ```
 
 | Item | Rule |

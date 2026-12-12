@@ -149,6 +149,110 @@ pub const UpdateRequest = struct {
 
 pub const Updated = struct { ok: bool, modules: []const []const u8 = &.{} };
 
+/// `web` (RT16a): what the app's `Build.roc` says a web build writes.
+pub const WebRequest = struct { op: []const u8 = "web" };
+
+/// The reply to `web`: the parts of the `Web` value as text (packages/plugin/Web.roc `parts`).
+pub const WebReply = struct {
+    ok: bool,
+    shape: []const u8 = "site",
+    path: []const u8 = "dist",
+    base: []const u8 = "/",
+    urls: []const u8 = "path",
+};
+
+/// What a web build writes (the `web` field of `Build.roc`'s `Build`): the default of an app
+/// with no `Build.roc` or no `web` field is a site in `dist` at base `/` with Path URLs.
+pub const Web = struct {
+    shape: enum { site, single } = .site,
+    /// The output, relative to the app directory: a directory (`site`) or a file (`single`).
+    path: []const u8 = "dist",
+    /// The URL path the app is served under: `/`, or `/docs` (no trailing `/`).
+    base: []const u8 = "/",
+    urls: enum { path, hash } = .path,
+};
+
+/// The `Web` of a `web` reply; null when `shape` or `urls` is a word it does not know.
+pub fn webOf(r: WebReply) ?Web {
+    return .{
+        .shape = if (std.mem.eql(u8, r.shape, "site")) .site else if (std.mem.eql(u8, r.shape, "single")) .single else return null,
+        .path = r.path,
+        .base = r.base,
+        .urls = if (std.mem.eql(u8, r.urls, "path")) .path else if (std.mem.eql(u8, r.urls, "hash")) .hash else return null,
+    };
+}
+
+/// The directories of an app that a web build must not write into.
+const web_reserved = [_][]const u8{ ".boink", "www", "routes" };
+
+/// A message (title `WEB PATH`) when the output path of a `Web` cannot be used: empty, or
+/// absolute, or not inside the app directory (a `..` that climbs out of it), or the app
+/// directory itself, or inside `.boink`, `www` or `routes`; null when it is fine. The text
+/// is the whole message, ready for `Diag.report`.
+pub fn webPathProblem(a: std.mem.Allocator, path: []const u8) !?[]const u8 {
+    const why: []const u8 = blk: {
+        if (path.len == 0) break :blk "is empty";
+        if (path[0] == '/' or path[0] == '\\' or (path.len > 1 and path[1] == ':')) break :blk "is not relative to the app directory";
+        // The names left after `.` and `..`; a `..` with none left climbs out.
+        var stack: [64][]const u8 = undefined;
+        var n: usize = 0;
+        var parts = std.mem.tokenizeAny(u8, path, "/\\");
+        while (parts.next()) |p| {
+            if (std.mem.eql(u8, p, ".")) continue;
+            if (std.mem.eql(u8, p, "..")) {
+                if (n == 0) break :blk "is outside the app directory";
+                n -= 1;
+                continue;
+            }
+            if (n == stack.len) break :blk "is nested too deep";
+            stack[n] = p;
+            n += 1;
+        }
+        if (n == 0) break :blk "is the app directory itself";
+        for (web_reserved) |r| if (std.mem.eql(u8, stack[0], r))
+            break :blk try std.fmt.allocPrint(a, "is inside `{s}`, which boink uses for something else", .{r});
+        break :blk "";
+    };
+    if (why.len == 0) return null;
+    return try std.fmt.allocPrint(a, "The output path `{s}` of `Web` {s}. Give a directory (or file) name inside the app directory, such as `dist`; `.boink`, `www` and `routes` belong to boink and the app.", .{ path, why });
+}
+
+/// A message (title `WEB BASE`) when the base of a `Web` is not a URL path to serve under:
+/// it must start with `/`, have no `?`, `#` or `..` segment, and end with no `/` unless it
+/// is `/` itself; null when it is fine.
+pub fn webBaseProblem(a: std.mem.Allocator, base: []const u8) !?[]const u8 {
+    const why: []const u8 = blk: {
+        if (base.len == 0 or base[0] != '/') break :blk "does not start with `/`";
+        if (std.mem.indexOfAny(u8, base, "?#") != null) break :blk "has a `?` or a `#`";
+        var parts = std.mem.splitScalar(u8, base, '/');
+        while (parts.next()) |p| if (std.mem.eql(u8, p, "..")) break :blk "has a `..` segment";
+        if (base.len > 1 and base[base.len - 1] == '/') break :blk "ends with `/`";
+        break :blk "";
+    };
+    if (why.len == 0) return null;
+    return try std.fmt.allocPrint(a, "The base `{s}` of `Web` {s}. A base is the URL path the app is served under, as `/docs` (or `/` for the root of the host), with no `/` at its end.", .{ base, why });
+}
+
+test "web: the reply, the path and the base" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const w = webOf(try decode(WebReply, a, "{\"base\":\"/docs\",\"ok\":true,\"path\":\"out\",\"shape\":\"single\",\"urls\":\"hash\"}")).?;
+    try std.testing.expect(w.shape == .single and w.urls == .hash);
+    try std.testing.expectEqualStrings("/docs", w.base);
+    try std.testing.expect(webOf(.{ .ok = true, .shape = "tree" }) == null);
+    try std.testing.expect(try webPathProblem(a, "dist") == null);
+    try std.testing.expect(try webPathProblem(a, "out/site") == null);
+    try std.testing.expect(try webPathProblem(a, "./dist/") == null);
+    try std.testing.expect(try webPathProblem(a, "a/../dist") == null);
+    for ([_][]const u8{ "", ".", "/abs", "../x", "a/../../x", ".boink", ".boink/x", "www", "www/out", "routes", "a/../www" }) |bad|
+        try std.testing.expect(try webPathProblem(a, bad) != null);
+    try std.testing.expect(try webBaseProblem(a, "/") == null);
+    try std.testing.expect(try webBaseProblem(a, "/docs/v1") == null);
+    for ([_][]const u8{ "", "docs", "/docs/", "/a?b", "/a#b", "/a/../b", "/.." }) |bad|
+        try std.testing.expect(try webBaseProblem(a, bad) != null);
+}
+
 /// One request as a protocol line (with its newline).
 pub fn encode(a: std.mem.Allocator, msg: anytype) ![]u8 {
     const s = try std.json.Stringify.valueAlloc(a, msg, .{});

@@ -66,6 +66,9 @@ const Ctx = struct {
     /// The plugins of the app, in the order of its list (PL1, plugin.zig): from the runner of
     /// its `Build.roc` (runner.zig); empty when it has none.
     plugins: []const pluginm.Transformer = &.{},
+    /// What a web build writes: the `web` of the app's `Build.roc` (RT16a), checked; the
+    /// default (a site in `dist`, base `/`, Path URLs) when it has none.
+    web: pluginm.Web = .{},
     /// `--verify-plugins`: each transform runs twice, with no cache, and the outputs must be
     /// the same (design 6).
     verify_plugins: bool = false,
@@ -249,6 +252,7 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     }) orelse return 1;
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
+    ctx.web = loaded.web;
     var table = try pluginTable(ctx) orelse return 1;
     const dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name });
     try Io.Dir.cwd().createDirPath(ctx.io, dir);
@@ -728,6 +732,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }) orelse return 1;
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
+    ctx.web = loaded.web;
     if (!no_plugins) try writeClaims(ctx, claims_path);
     const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
     const virtuals = for (ctx.plugins) |p| {

@@ -711,11 +711,13 @@ An Exe plugin is any program. It reads one JSON object per line on stdin and wri
 ### The app
 
 ```roc
-plugins : List(Use)
-plugins = [
-	BoinkPlugin.use(Upper.plugin, { prefix: "made by upper", strict: Bool.True }),
-	Exe({ name: "banner", path: "tools/banner", sha256: "", options: [Str("banner", "hello")] }),
-]
+build : Build
+build = Build.{
+	plugins: [
+		BoinkPlugin.use(Upper.plugin, { prefix: "made by upper", strict: Bool.True }),
+		Exe({ name: "banner", path: "tools/banner", sha256: "", options: [Str("banner", "hello")] }),
+	],
+}
 ```
 
 Then run `boink plugin pin app.roc` to write the `sha256` of `tools/banner`, and run it again after each change of that file: boink does not run an Exe plugin whose file changed. `boink build app.roc` and `boink dev app.roc` then work as for an app with `.boink` files. In the editor, `boink lsp` shows the plugin's errors and boink's errors in a claimed file (`Post.md`) as you type, and roc's errors on save, at the lines of that file. Hover and go to definition work in a hole of that file, at its lines. `boink explain --app=app.roc Post.md` shows what each hole of the file reads and each handler writes, at its line in `Post.md`.
@@ -738,17 +740,18 @@ The markdown plugin (`plugins/markdown`) makes each `.md` file of an app a compo
 `Build.roc`, next to `app.roc`:
 
 ```roc
-app [plugins] {
+app [build] {
 	md: "../../plugins/markdown/main.roc",
 	pf: platform "../../platforms/plugin/main.roc",
 	plugin: "../../packages/plugin/main.roc",
 }
 
-import plugin.BoinkPlugin exposing [Use]
+import plugin.BoinkPlugin
+import plugin.Build
 import md.Markdown
 
-plugins : List(Use)
-plugins = [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })]
+build : Build
+build = Build.{ plugins: [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })] }
 ```
 
 ### A page
