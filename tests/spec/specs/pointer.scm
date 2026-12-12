@@ -1,8 +1,9 @@
 ; Typed pointer events (row EV4, docs/BOINK_SPECS.md 3.1 "Pointer steps"): tests/spec/pointer_tpl.
 ; Both tests run on the native runner only: the web (EV2) and Blitz (EV3) hosts do not send
-; the pointer data of core.Input yet, and the DVUI (EV8) and macOS (EV7) runners read none of
-; the options (Step.refusal refuses a pointer option, `context-click`, `long-press` and
-; `pointer-cancel` on every runner but the native one). When EV2 and EV3 land they remove
+; the pointer data of core.Input yet, and the DVUI (EV8) runner reads none of the options
+; (Step.refusal refuses a pointer option, `context-click`, `long-press` and `pointer-cancel` on
+; every runner but the native one and the macOS one, which has its own spec: a Mac has no finger,
+; examples/macos/pointer_tpl/specs/pointer.scm). When EV2 and EV3 land they remove
 ; those refusals for their runner, add `web` and `blitz` to the hosts below, and run the steps
 ; here with real geometry: the native runner has no layout, so its points and `local` are
 ; nominal (a box of 100 x 100 at the origin per element). The steps that need no layout are the

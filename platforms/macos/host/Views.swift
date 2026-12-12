@@ -1079,7 +1079,8 @@ extension Host {
         if n.attrs["submit"] != nil {
             submit(from: n)
         } else {
-            dispatch("click", at: n)
+            // Its own `click`; the elements around it get theirs after the release (Pointer.swift).
+            buttonClick(n)
         }
     }
 

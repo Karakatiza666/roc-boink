@@ -160,6 +160,11 @@ pub const WINDOW_N: u32 = 2;
 /// `|stop` (mode bit 64). The engine ORs them over the acts of one event (`Handler`).
 pub const PREVENT_N: u32 = 4;
 pub const STOP_N: u32 = 8;
+/// The `n` bits of a pointer handler (EV1): `|capture` (Roc mode bit 128), a handler that reads the
+/// samples of a move (mode bit 256) and `|lock` (mode bit 512).
+pub const CAPTURE_N: u32 = 16;
+pub const SAMPLES_N: u32 = 32;
+pub const LOCK_N: u32 = 64;
 /// The wire of the modifiers: the top two bits of the handler word of a host's ON op
 /// (`Handler.wire`). No engine has 2^30 handlers in a template, so the index keeps its bits.
 pub const WIRE_PREVENT: u32 = 1 << 30;
@@ -500,6 +505,9 @@ pub const Options = struct {
     /// The HTML output tells `misplaced` for each MISPLACED op (Blitz, `H.misplaced_report`).
     /// false (the web, whose apps carry no such op): the call is not compiled in, 0 B.
     misplaced: bool = false,
+    /// The host reads the `|capture`, samples and `|lock` flags of a pointer handler (EV1:
+    /// `Handler.capture`, `samples`, `lock`; macOS). false (the web): not compiled in, 0 B.
+    pointer: bool = false,
 };
 
 /// `Op` has the fields code, n, a, b (type `S`) and text, keys, act, branch (type `F`).
@@ -509,6 +517,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
     const html = opts.output == .html;
     const use_gates = opts.gates;
     const use_sets = opts.sets;
+    const PFlag = if (opts.pointer) bool else void;
+    const pflag_off: PFlag = if (opts.pointer) false else {};
     return struct {
         /// A hole on a node ref. A boolean hole gives "" for false. HTML: the style
         /// holes of an element come last, one after the other. Tree: `attr` is the
@@ -569,6 +579,24 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             window: bool = false,
             prevent: bool = false,
             stop: bool = false,
+            /// EV1: `|capture`, a samples reader, `|lock` of one act of the event (ORed as `prevent`);
+            /// `Options.pointer` hosts only, else no field (0 B).
+            capture: PFlag = pflag_off,
+            samples: PFlag = pflag_off,
+            lock: PFlag = pflag_off,
+
+            /// The mode of a host that has no wire word of the ON op (macOS): the mode bits and the
+            /// modifier bits of `Attr.On` (32 `|prevent`, 64 `|stop`, 128 `|capture`, 256 samples,
+            /// 512 `|lock`).
+            pub fn modeWord(h: *const @This()) u32 {
+                var m: u32 = @as(u32, h.mode) | (if (h.prevent) @as(u32, 32) else 0) | (if (h.stop) @as(u32, 64) else 0);
+                if (opts.pointer) {
+                    if (h.capture) m |= 128;
+                    if (h.samples) m |= 256;
+                    if (h.lock) m |= 512;
+                }
+                return m;
+            }
 
             /// The handler word of the ON op: index `k`, `WIRE_PREVENT` and `WIRE_STOP`.
             pub fn wire(h: *const @This(), k: u32) u32 {
@@ -1964,6 +1992,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         window = window and c.ops[j].n & WINDOW_N != 0;
                         h.prevent = h.prevent or c.ops[j].n & PREVENT_N != 0;
                         h.stop = h.stop or c.ops[j].n & STOP_N != 0;
+                        if (opts.pointer) {
+                            h.capture = h.capture or c.ops[j].n & CAPTURE_N != 0;
+                            h.samples = h.samples or c.ops[j].n & SAMPLES_N != 0;
+                            h.lock = h.lock or c.ops[j].n & LOCK_N != 0;
+                        }
                         h.mode |= m & MODE_UP;
                         all &= m;
                     }

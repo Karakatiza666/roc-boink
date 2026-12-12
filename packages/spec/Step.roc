@@ -591,9 +591,12 @@ Step := [
 			(Web, Until({ check: Host({ words, .. }), .. })) if Step.web_host(words) => Err(Runs)
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
 			# Row EV4: the pointer options and the new pointer steps are the native runner's
-			# until the web (EV2), Blitz (EV3), DVUI (EV8) and macOS (EV7) hosts send the pointer data.
+			# until the web (EV2), Blitz (EV3) and DVUI (EV8) hosts send the pointer data. The macOS
+			# runner (EV7) runs them all but a finger: a Mac has no touch screen.
+			(Macos, LongPress(_, _)) => Ok("a Mac has no touch screen: the macOS runner has no finger to hold; the native runner runs it")
+			(Macos, s) if Step.touch_option(s) => Ok("a Mac has no touch screen: the macOS runner sends a mouse and a pen (:kind mouse|pen); the native runner runs :kind touch")
 			(Web, ContextClick(_, _)) | (Web, LongPress(_, _)) | (Web, PointerCancel(_, _)) => Ok("the web runner sends no pointer data beyond a plain click yet; the native runner runs it")
-			(h, s) if h != Native and Step.pointer_options(s) => Ok("the ${Step.host_name(h)} runner sends no pointer options (:button, :mods, :kind, :pressure, :clicks, :id, :zoom) yet; the native runner runs them")
+			(h, s) if h != Native and h != Macos and Step.pointer_options(s) => Ok("the ${Step.host_name(h)} runner sends no pointer options (:button, :mods, :kind, :pressure, :clicks, :id, :zoom) yet; the native runner runs them")
 			(Native, s) | (Blitz, s) | (Dvui, s) | (DvuiWalk, s) if Step.served(s) => Ok("a check of a served page (an HTTP response, hydration); the web runner reads it")
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
 			(Native, ExpectPendingEffects(_)) => Ok(no_effects)
@@ -627,7 +630,15 @@ Step := [
 			_ => Err(Runs)
 		}
 
-	## A pointer step with options: the runners but the native one refuse it (`refusal`).
+	## A pointer step with `:kind touch` (`refusal` for the macOS runner).
+	touch_option : Step -> Bool
+	touch_option = |step|
+		match step {
+			Click(_, o) | PointerMove(_, o) | PointerDown(_, o) | PointerUp(_, o) | PointerCancel(_, o) | ContextClick(_, o) | Wheel(_, _, o) => o.kind == Touch
+			_ => Bool.False
+		}
+
+	## A pointer step with options: the runners but the native and macOS ones refuse it (`refusal`).
 	pointer_options : Step -> Bool
 	pointer_options = |step|
 		match step {
@@ -684,6 +695,7 @@ Step := [
 	macos_runs = |step|
 		match step {
 			Click(_, _) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) | Advance(_) | Press(_) | PointerMove(_, _) => Bool.True
+			PointerDown(_, _) | PointerUp(_, _) | PointerCancel(_, _) | ContextClick(_, _) | Wheel(_, _, _) => Bool.True
 			Focus(_) | Blur(_) | ExpectFocused(_) => Bool.True
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
@@ -3218,7 +3230,20 @@ expect problem_of("(test \"t\" (steps (click (css \"#a\") :mods \"Shift+Shift\")
 expect problem_of("(test \"t\" (steps (click (css \"#a\") :pressure 2)))") == "1:36: :pressure is 0 to 1"
 expect problem_of("(test \"t\" (steps (long-press (css \"#a\") :id 1)))") == "1:41: long-press takes :ms, got :id"
 
-## Only the native runner reads pointer options and the steps of a gesture.
+## The macOS runner (EV7) reads the pointer options and the steps of a mouse and a pen, not a finger's.
+expect {
+	spec = |body| Step.parse("(test \"p\" (steps ${body}))") ?? { name: "", setup: [], steps: [] }
+	pen = spec("(pointer-down (css \"#a\") :button secondary :mods \"Primary+Shift\" :kind pen :pressure 0.5 :id 7)")
+	steps = spec("(context-click (css \"#a\")) (pointer-cancel (css \"#a\")) (wheel (css \"#a\") -40 :zoom :mods \"Control\") (click (css \"#a\") :clicks 2)")
+	touch = spec("(pointer-move (css \"#a\") :kind touch)")
+	Step.for_host(pen, Macos).is_ok()
+		and Step.for_host(steps, Macos).is_ok()
+		and Step.for_host(touch, Macos).map_err(Scm.describe) == Err("1:18: pointer-move does not run on macos: a Mac has no touch screen: the macOS runner sends a mouse and a pen (:kind mouse|pen); the native runner runs :kind touch; put it in (only ...) for the other hosts")
+		and Step.for_host(spec("(long-press (css \"#a\"))"), Macos).is_err()
+		and Step.for_host(pen, Web).is_err()
+}
+
+## Only the native and macOS runners read pointer options; only the native one the steps of a finger.
 expect {
 	spec = |body| Step.parse("(test \"p\" (steps ${body}))") ?? { name: "", setup: [], steps: [] }
 	plain = spec("(click (css \"#a\"))")
@@ -3230,6 +3255,7 @@ expect {
 		and Step.for_host(opted, Web).map_err(Scm.describe) == Err("1:18: click does not run on web: the web runner sends no pointer options (:button, :mods, :kind, :pressure, :clicks, :id, :zoom) yet; the native runner runs them; put it in (only ...) for the other hosts")
 		and Step.for_host(opted, Blitz).is_err()
 		and Step.for_host(opted, Macos).is_err()
+		and Step.for_host(spec("(click (css \"#a\") :kind pen)"), Macos).is_ok()
 		and Step.for_host(long, Native).is_ok()
 		and Step.for_host(long, Web).is_err()
 		and Step.for_host(long, Blitz).is_err()

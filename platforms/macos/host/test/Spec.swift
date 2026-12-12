@@ -579,14 +579,47 @@ extension StepRun {
         // Actions: one event at the element.
         probe.reset()
         switch verb {
-        case "click", "submit":
+        case "submit":
             guard args.isEmpty else { throw Stop.bad }
+            try send(n, verb, "")
+        case "click", "context-click":
             if verb == "click", n.name == Host.elementName("row"), let box = n.parent?.view as? ListBox {
                 // A click on a table row selects it, as the user does: the table's selection.
+                guard args.isEmpty else { throw Stop.bad }
                 box.select(n)
-            } else {
-                try send(n, verb, "")
+                break
             }
+            // Any other element gets the pointer's click (EV7): the pointer moves onto it, goes down and up.
+            let (parsed, _, pressure) = try pointerOptions(args, at: n)
+            var i = parsed
+            if verb == "context-click" { i.button = 3 }
+            let path = host.nodePath(of: n)
+            pointerHover(i, path)
+            var down = i
+            down.pressure = pressure ?? 0.5
+            var count = host.pointerDown(down, path: path).count
+            var up = i
+            up.pressure = pressure ?? 0
+            count += host.pointerUp(up, path: path, spec: true)
+            if count == 0 { throw fail("no click handler on \(StepRun.tag(n))") }
+        case "pointer-down", "pointer-up", "pointer-cancel":
+            let (parsed, _, pressure) = try pointerOptions(args, at: n)
+            var i = parsed
+            let path = host.nodePath(of: n)
+            switch verb {
+            case "pointer-down":
+                i.pressure = pressure ?? 0.5
+                host.pointerDown(i, path: path)
+            case "pointer-up":
+                i.pressure = pressure ?? 0
+                host.pointerUp(i, path: path, spec: true)
+            default:
+                host.pointerCancel(i, path: path)
+            }
+        case "wheel":
+            guard let first = args.first, let dy = Int(first) else { throw Stop.bad }
+            let (i, zoom, _) = try pointerOptions(Array(args.dropFirst()), at: n)
+            host.wheel(path: host.nodePath(of: n), x: i.x, y: i.y, dx: 0, dy: Double(dy), zoom: zoom || i.mods & 8 != 0, mods: i.mods)
         case "scroll":
             // The list scrolled so row FIRST is the first in sight; the list then reports
             // the rows it sees (A5). COUNT is the Linux test host's, which has no table.
@@ -597,9 +630,15 @@ extension StepRun {
             settleLists()
         case "pointer-move":
             // The pointer is at the element: the hover chain changes (Hover.swift `hover`),
-            // without the window server, as upstream's `hover` step does.
-            guard args.isEmpty else { throw Stop.bad }
-            host.hover(host.chain(under: host.shownView(n)), time: Bench.now())
+            // without the window server, as upstream's `hover` step does, then its `pointermove`
+            // (a samples reader's held moves go out at once).
+            let (parsed, _, pressure) = try pointerOptions(args, at: n)
+            var i = parsed
+            i.button = 0
+            let pressing = host.pointers.held[i.id].map { $0.bits != 0 } ?? false
+            i.pressure = pressure ?? (pressing ? 0.5 : 0)
+            host.pointerMoved(i, path: host.nodePath(of: n))
+            host.flushMoves()
         case "focus":
             // The element becomes the window's first responder; one that takes no focus keeps
             // it where it was (the Linux host's `takesFocus`).
@@ -735,6 +774,73 @@ extension StepRun {
             with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
             isARepeat: false, keyCode: code)
+    }
+
+    /// The pointer options after the locator of a pointer step (`Step.Ptr`): `:button`, `:mods`, `:kind`
+    /// (mouse or pen), `:pressure`, `:id`, `:clicks` and `:zoom`. The point is the centre of the element's
+    /// box, the time now; the button is the primary one. The linux_host.zig `parsePtr` twin.
+    func pointerOptions(_ args: [String], at n: Node) throws -> (PointerInput, Bool, Double?) {
+        var i = PointerInput()
+        i.button = 1
+        var zoom = false
+        var pressure: Double?
+        var id = 0
+        var k = 0
+        while k < args.count {
+            let key = args[k]
+            k += 1
+            if key == ":zoom" {
+                zoom = true
+                continue
+            }
+            guard k < args.count else { throw Stop.bad }
+            let v = args[k]
+            k += 1
+            switch key {
+            case ":button":
+                guard let b = ["primary", "middle", "secondary", "back", "forward"].firstIndex(of: v) else { throw Stop.bad }
+                i.button = b + 1
+            case ":mods":
+                guard StepRun.isQuoted(v) else { throw Stop.bad }
+                for m in StepRun.unquoted(v).split(separator: "+") {
+                    switch m {
+                    case "Primary", "Meta": i.mods |= 1
+                    case "Shift": i.mods |= 2
+                    case "Alt": i.mods |= 4
+                    case "Control": i.mods |= 8
+                    default: throw Stop.bad
+                    }
+                }
+            case ":kind":
+                switch v {
+                case "mouse": i.kind = 0
+                case "pen": i.kind = 1
+                default: throw Stop.bad
+                }
+            case ":pressure":
+                guard let p = Double(v) else { throw Stop.bad }
+                pressure = p
+            case ":id":
+                guard let x = Int(v) else { throw Stop.bad }
+                id = x
+            case ":clicks":
+                guard let x = Int(v) else { throw Stop.bad }
+                i.clicks = x
+            default:
+                throw Stop.bad
+            }
+        }
+        i.id = id != 0 ? id : (i.kind == 1 ? 2 : 1)
+        let b = host.box(of: n)
+        i.x = Double(b.midX)
+        i.y = Double(b.midY)
+        i.time = Bench.now()
+        return (i, zoom, pressure)
+    }
+
+    /// The pointer moves onto the element's path: the hover chain, unless the pointer is captured or locked.
+    func pointerHover(_ i: PointerInput, _ path: [Node]) {
+        if host.pointers.held[i.id]?.capture == nil, host.pointers.lock == nil { host.hover(host.hoverChain(path), time: i.time) }
     }
 
     /// A key down of `word` through the application's event path, so the key monitor of

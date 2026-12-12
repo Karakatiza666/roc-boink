@@ -123,6 +123,7 @@ spec gallery_tpl controls
 spec gallery_tpl ranges
 spec gallery_tpl styles-text
 spec gallery_tpl hover
+spec pointer_tpl pointer
 spec gallery_tpl shortcuts
 spec http_fetch_tpl answer
 spec http_fetch_tpl timeout-cancel

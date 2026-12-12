@@ -245,7 +245,14 @@ extension Host {
         for _ in 0..<Int(head.c) {
             let h = next(UInt32(BOINK_OP_HANDLER))
             guard Int(h.a) < protos.count else { fatal("TEMPLATE \(head.a): a HANDLER on proto \(h.a) of \(protos.count)") }
-            protos[Int(h.a)].listeners[Host.string(strings, h.s1_off, h.s1_len)] = Listener(handler: h.b, mode: h.c)
+            let event = Host.string(strings, h.s1_off, h.s1_len)
+            protos[Int(h.a)].listeners[event] = Listener(handler: h.b, mode: h.c)
+            // Pointer events (Pointer.swift): the monitor does nothing until a handler of one is mounted
+            // (a button's own `click` needs no monitor), and a samples reader turns the coalescing off.
+            if event != "click" || protos[Int(h.a)].name != Host.elementName("button") {
+                if ["click", "auxclick", "contextmenu", "pointerdown", "pointerup", "pointermove", "pointercancel", "wheel"].contains(event) { pointers.used = true }
+            }
+            if h.c & 256 != 0 { NSEvent.isMouseCoalescingEnabled = false }
         }
         for _ in 0..<Int(head.d) {
             let slot = next(UInt32(BOINK_OP_SLOT))

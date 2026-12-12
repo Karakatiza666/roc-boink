@@ -282,6 +282,11 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// of key downs it has seen (a spec run checks that its key reached it).
     var keyMonitor: Any?
     var keysHeard = 0
+    /// The local monitor of mouse, wheel, pinch and pen events, the observer of the window's resign, and
+    /// what the pointer keeps between events (Pointer.swift).
+    var pointerMonitor: Any?
+    var resignObserver: NSObjectProtocol?
+    var pointers = PointerState()
     /// Layout constraints the host made for a view, by view and purpose.
     var constraints: [ObjectIdentifier: [String: NSLayoutConstraint]] = [:]
     /// Views a framed stack places by frame (Frames.swift).
@@ -382,6 +387,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         // (a row, a {#key} block). Set once; the content view is never replaced.
         window.autorecalculatesKeyViewLoop = true  // key view loop (tab-mutant)
         listenForShortcuts()
+        listenForPointers()
         // The answers of HTTP requests enter the engine as turns of this host (Http.swift).
         http.host = self
         // The app's appearance, set by the system or forced (`NSApp.appearance`): each `media`
@@ -448,6 +454,11 @@ final class Host: NSObject, NSTextFieldDelegate {
         halted = true
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
+        pointerMonitor = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
+        endLock()
         http.cancelAll()
         for timer in timers.values { timer.invalidate() }
         for source in sources.values { source.invalidate() }
@@ -492,6 +503,8 @@ final class Host: NSObject, NSTextFieldDelegate {
             // After the events: a new `media` subscription, or a change of the appearance.
             if !applying && !halted { reportMedia() }
         } while !queued.isEmpty && !halted
+        // After the events: the pointer lock that `ctx.unlock_pointer!()` asked to end.
+        if !applying && !halted { settlePointer() }
     }
 
     /// `boink_engine_dispatch`: 1 when the handler ran, 0 when its block is gone.
@@ -593,6 +606,7 @@ final class Host: NSObject, NSTextFieldDelegate {
                 v.removeFromSuperview()
             }
             if !hovered.isEmpty { hovered.removeAll { $0 === d } }
+            forgetPointer(d)
         }
     }
 }

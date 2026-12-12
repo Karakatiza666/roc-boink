@@ -222,6 +222,10 @@ ctx_for = |block| {
 				{}
 			}
 			12 => Host.cancel_key!(0, a)
+			# A captured pointer lets go (`a` its id) and the pointer lock ends: the host's state
+			# (`Host.call!` kinds 90 and 91, answered at once).
+			13 => pointer!(90, a)
+			14 => pointer!(91, "")
 			# Navigation, ports, modals and focus by selector have no macOS meaning yet.
 			_ => {}
 		},
@@ -234,6 +238,14 @@ ctx_for = |block| {
 		}
 		(Box.unbox(Host.model!(block)), Host.env!(block))
 	},
+}
+
+# The pointer asks of a handler (`Ctx.say!` kinds 13 and 14): `Host.call!` of kind 90 (a captured
+# pointer lets go, `text` its id) or 91 (the pointer lock ends); the answer is nothing to read.
+pointer! : U32, Str => {}
+pointer! = |kind, text| {
+	_answer = Host.call!(kind, 0, text, [])
+	{}
 }
 
 # The task of an HTTP effect (`ctx.get!`, `ctx.request!`): kind 1 of `Host.call!` as `Io.request!`

@@ -1100,6 +1100,31 @@ test "a handler prevents (stops) when one op of its event has n 4 (8); the wire 
     try tt.expectEqual(@as(u32, 3), t.handlers[2].wire(3));
 }
 
+const CP = Compiler(TOp, TS, u32, tstr, .{ .output = .html, .gates = false, .sets = true, .pointer = true });
+const OutP = OutOf(CP);
+
+test "a pointer handler keeps |capture, a samples reader and |lock of its ops (n 16, 32, 64); modeWord gives the Attr.On mode bits (EV1, EV7)" {
+    var out = OutP{};
+    defer out.deinit();
+    defer CP.freePaths(tt.allocator);
+    var capture = op(ON, "pointerdown", "", 5);
+    capture.n = compile.CAPTURE_N | compile.PREVENT_N;
+    var samples = op(ON, "pointermove", "", 6);
+    samples.n = compile.SAMPLES_N | compile.STOP_N;
+    var lock = op(ON, "pointerup", "", 7);
+    lock.n = compile.LOCK_N;
+    const r = try CP.compile(tt.allocator, &.{ el("b", 0), capture, samples, lock, op(ON, "click", "", 8) }, &TGATES, &out, OutP.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(@as(usize, 4), t.handlers.len);
+    try tt.expect(t.handlers[0].capture and !t.handlers[0].samples and !t.handlers[0].lock);
+    try tt.expect(!t.handlers[1].capture and t.handlers[1].samples and !t.handlers[1].lock);
+    try tt.expect(!t.handlers[2].capture and !t.handlers[2].samples and t.handlers[2].lock);
+    try tt.expectEqual(@as(u32, 128 + 32), t.handlers[0].modeWord() & ~@as(u32, 7));
+    try tt.expectEqual(@as(u32, 256 + 64), t.handlers[1].modeWord() & ~@as(u32, 7));
+    try tt.expectEqual(@as(u32, 512), t.handlers[2].modeWord() & ~@as(u32, 7));
+    try tt.expectEqual(@as(u32, 0), t.handlers[3].modeWord() & ~@as(u32, 7));
+}
+
 test "an each_with under a pair scope watches the shared side; in its items `@local` writes the left side and `@shared` the right; without a pair `@shared` is the field `shared` and the each watches all (W4, W6)" {
     var out = OutS{};
     defer out.deinit();

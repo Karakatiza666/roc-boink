@@ -121,4 +121,19 @@ if [ $mutant = 1 ]; then
 	fi
 	echo "spec-macos: Linux fallback mutant killed: $(grep -m1 '^fail ' "$work/out/fade-rows.mutant" | sed 's/ # .*//')"
 fi
+if [ $mutant = 1 ]; then
+	# The pointer mutants (EV7), in the test host: `click-before-action` (the elements around a control get
+	# its click before the control's change: G4) and `capture-ignored` (a captured pointer's moves and end go
+	# to the element under the step, not the capturing one: G7) must each fail pointer.scm.
+	s=examples/macos/pointer_tpl/specs/pointer.scm
+	exe=$work/bin/$(echo examples/macos/pointer_tpl/app.roc | tr / _ | sed 's/\.roc$//')
+	for m in click-before-action capture-ignored; do
+		BOINK_LINUX_MUTANT=$m run_lines "$exe" "$work/lines/pointer.txt" "$work/out/pointer.$m" || exit 1
+		if scripts/spec-verdict.sh macos "$s" "$work/out/pointer.$m" 2>/dev/null; then
+			echo "spec-macos: the pointer mutant $m was not killed" >&2
+			exit 1
+		fi
+		echo "spec-macos: pointer mutant $m killed: $(grep -m1 -E '^fail ' "$work/out/pointer.$m")"
+	done
+fi
 echo "spec-macos: ok"

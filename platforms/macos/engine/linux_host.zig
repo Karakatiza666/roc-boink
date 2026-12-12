@@ -253,7 +253,7 @@ export fn boink_host_log(level: u32, ptr: [*]const u8, len: usize) void {
 
 const PAttr = struct { code: u32, name: []const u8, value: []const u8 };
 const Proto = struct { kind: u32, parent: u32, name: []const u8, attrs: []PAttr };
-const Handler = struct { proto: u32, index: u32, event: []const u8 };
+const Handler = struct { proto: u32, index: u32, event: []const u8, mode: u32 };
 const Tmpl = struct { protos: []Proto, handlers: []Handler };
 
 /// The AppKit counters that this host models from the table's decisions (Lists.swift), the
@@ -424,6 +424,13 @@ const Sink = struct {
     /// The nodes under the pointer that listen for `hover` (handle, gen), outermost first
     /// (`pointer-move`; Hover.swift's `hovered`).
     hovered: std.ArrayList([2]u32) = .empty,
+    /// The pointers that are down (EV7, Pointer.swift `held`), the element that holds the pointer
+    /// lock (handle, gen), and the variants of the two engine mutants (`BOINK_LINUX_MUTANT`:
+    /// `click-before-action`, `capture-ignored`; scripts/spec-macos.sh).
+    held: std.ArrayList(Held) = .empty,
+    locked: [2]u32 = .{ NONE, 0 },
+    mutant_click_first: bool = false,
+    mutant_capture: bool = false,
     /// Spec mode: the animation player (the Swift host's rules, `anim_eval.zig` values).
     /// Off in the step list mode, whose `left` step ends the outros.
     anim_on: bool = false,
@@ -459,7 +466,12 @@ const Sink = struct {
         var s = Sink{};
         // `BOINK_APPEARANCE=dark|light`: the system appearance of a run (light without it).
         if (std.c.getenv("BOINK_APPEARANCE")) |v| s.dark = std.mem.eql(u8, std.mem.span(v), "dark");
-        if (std.c.getenv("BOINK_LINUX_MUTANT")) |v| s.mutant_fallback = std.mem.eql(u8, std.mem.span(v), "fallback");
+        if (std.c.getenv("BOINK_LINUX_MUTANT")) |v| {
+            const m = std.mem.span(v);
+            s.mutant_fallback = std.mem.eql(u8, m, "fallback");
+            s.mutant_click_first = std.mem.eql(u8, m, "click-before-action");
+            s.mutant_capture = std.mem.eql(u8, m, "capture-ignored");
+        }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
     }
@@ -614,7 +626,7 @@ const Sink = struct {
                 for (handlers) |*h| {
                     const ho = S.next(o, &k, ops.HANDLER);
                     s.count(ho.code);
-                    h.* = .{ .proto = ho.a, .index = ho.b, .event = S.s1(arena, ho) };
+                    h.* = .{ .proto = ho.a, .index = ho.b, .event = S.s1(arena, ho), .mode = ho.c };
                 }
                 for (0..op.d) |_| s.count(S.next(o, &k, ops.SLOT).code);
                 while (s.tmpls.items.len <= op.a) s.tmpls.append(gpa, null) catch oom();
@@ -1488,6 +1500,16 @@ const Sink = struct {
         for (t.handlers) |hd| if (hd.proto == proto and std.mem.eql(u8, hd.event, event)) return .{ n.block, hd.index };
         return null;
     }
+
+    /// The mode word of the handler of `event` on `h` (`Attr.On`: 32 `|prevent`, 64 `|stop`, 128
+    /// `|capture`, 256 a samples reader, 512 `|lock`), null without one.
+    fn modeOf(s: *Sink, h: u32, event: []const u8) ?u32 {
+        const n = s.node(h);
+        const t = s.tmpls.items[n.tmpl].?;
+        const proto = h - n.base;
+        for (t.handlers) |hd| if (hd.proto == proto and std.mem.eql(u8, hd.event, event)) return hd.mode;
+        return null;
+    }
 };
 
 // ---------------------------------------------------------------------------
@@ -1626,6 +1648,7 @@ fn send(s: *Sink, h: u32, event: []const u8, data: []const u8) Bad!void {
         const check: i64 = @intCast(boink_engine_test_check_ns());
         errPrint("time {s} engine_us {d} check_us {d} sync_us {d}\n", .{ event, @divTrunc(t1 - t0 - check, 1000), @divTrunc(check, 1000), @divTrunc(monoNs() - t1, 1000) });
     }
+    try afterTurn(s);
 }
 
 /// The wire word of a spec chord (`Control+Alt+Shift+Meta+KEY`, the canonical key syntax of
@@ -1687,6 +1710,8 @@ fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
 /// with no Command and no Control key is left to a text field or text area that has the
 /// focus (the text-entry rule, Shortcuts.swift `hearKey`).
 fn hearKey(s: *Sink, word: []const u8) Bad!void {
+    // Escape ends the pointer lock (the key monitor of Shortcuts.swift `hear`).
+    if (s.locked[0] != NONE and std.mem.eql(u8, word, "escape")) return endLock(s);
     if (std.mem.indexOf(u8, word, "cmd+") == null and std.mem.indexOf(u8, word, "ctrl+") == null and
         alive(s, s.focus)) return;
     var found: std.ArrayList(u32) = .empty;
@@ -1733,6 +1758,365 @@ fn pointerMove(s: *Sink, h: u32) Bad!void {
         if (alive(s, live.items[i])) try send(s, live.items[i][0], "hover", "leave");
     }
     for (next.items[kept..]) |e| if (alive(s, e)) try send(s, e[0], "hover", "enter");
+}
+
+// ---------------------------------------------------------------------------
+// Pointer events (EV7): the model of platforms/macos/host/Pointer.swift
+// ---------------------------------------------------------------------------
+//
+// The same rules as the Swift host's event monitor, on nominal geometry (this host has no
+// layout: every element is a box of 100 x 100 CSS px at the origin, and a point is its centre, as
+// the native runner has it) and the fake clock:
+//
+// - an event goes to the elements on the path from the target up, each handler once, the nearest
+//   first; a handler with `|stop` ends the walk after it (hover and lock do not bubble);
+// - a press is a pointer that is down (`held`); the nearest `onpointerdown|capture` on its path
+//   takes it: its moves, up and cancel go to that element, and its path, until the up or the
+//   cancel (G7); the nearest `onpointerdown|lock` locks it (`lock` true, `lock` false on the end);
+// - a control (button, checkbox) acts when the pointer goes up on it, before `pointerup`: a button's
+//   own `click`, a checkbox's `change`; then `pointerup`, then the `click` of the elements around
+//   it, so every handler of one action sees the committed value (G4). Another element gets
+//   `pointerup`, then `click` (`auxclick` for another button) on the common ancestor of the press
+//   and the release; a secondary press sends `contextmenu` after `pointerdown`.
+
+const MODE_STOP: u32 = 64;
+const MODE_CAPTURE: u32 = 128;
+const MODE_SAMPLES: u32 = 256;
+const MODE_LOCK: u32 = 512;
+
+/// A pointer that is down: its id, the W3C bits of the buttons held, the element it went down on
+/// and the one that captured it (handle, gen; NONE for none).
+const Held = struct { id: u32, bits: u32, down: [2]u32, capture: [2]u32 };
+
+/// The options of a pointer step (`Step.Ptr`): the button (the wire's `B`: 1 primary, 2 middle, 3
+/// secondary, 4 back, 5 forward), the modifier bits of the wire (1 Command, 2 Shift, 4 Option, 8
+/// Control), the kind (0 mouse, 1 pen), the pressure in thousandths, the pointer id (0: the kind's),
+/// the click count (0: 1) and the zoom of a wheel.
+const Ptr = struct { button: u32 = 1, mods: u32 = 0, kind: u32 = 0, pressure: ?i64 = null, id: u32 = 0, clicks: u32 = 0, zoom: bool = false };
+
+/// What the engine asked of the pointer in the last turn (`boink_host_pointer`): 1 let the pointer
+/// `id` go, 2 end the lock. They run after the turn (`afterTurn`).
+const PointerCall = struct { what: u32, id: u64 };
+var POINTER_CALLS: [16]PointerCall = undefined;
+var POINTER_N: usize = 0;
+
+export fn boink_host_pointer(what: u32, id: u64) void {
+    if (POINTER_N < POINTER_CALLS.len) {
+        POINTER_CALLS[POINTER_N] = .{ .what = what, .id = id };
+        POINTER_N += 1;
+    }
+}
+
+/// The options after the locator of a pointer step. `:kind touch` and `:ms` are not read here (the
+/// spec layer refuses them for this runner).
+fn parsePtr(w: []const []const u8) Bad!Ptr {
+    const eq = std.mem.eql;
+    var o = Ptr{};
+    var i: usize = 0;
+    while (i < w.len) : (i += 1) {
+        const k = w[i];
+        if (eq(u8, k, ":zoom")) {
+            o.zoom = true;
+            continue;
+        }
+        if (i + 1 >= w.len) return error.BadStep;
+        i += 1;
+        const v = w[i];
+        if (eq(u8, k, ":button")) {
+            const names = [_][]const u8{ "primary", "middle", "secondary", "back", "forward" };
+            o.button = for (names, 1..) |nm, b| {
+                if (eq(u8, v, nm)) break @intCast(b);
+            } else return error.BadStep;
+        } else if (eq(u8, k, ":mods")) {
+            if (!isQuoted(v)) return error.BadStep;
+            var it = std.mem.tokenizeScalar(u8, v[1..], '+');
+            while (it.next()) |m| {
+                if (eq(u8, m, "Primary") or eq(u8, m, "Meta")) o.mods |= 1 else if (eq(u8, m, "Shift")) o.mods |= 2 else if (eq(u8, m, "Alt")) o.mods |= 4 else if (eq(u8, m, "Control")) o.mods |= 8 else return error.BadStep;
+            }
+        } else if (eq(u8, k, ":kind")) {
+            o.kind = if (eq(u8, v, "mouse")) 0 else if (eq(u8, v, "pen")) 1 else return error.BadStep;
+        } else if (eq(u8, k, ":pressure")) {
+            const f = std.fmt.parseFloat(f64, v) catch return error.BadStep;
+            o.pressure = @intFromFloat(@round(f * 1000));
+        } else if (eq(u8, k, ":id")) {
+            o.id = std.fmt.parseInt(u32, v, 10) catch return error.BadStep;
+        } else if (eq(u8, k, ":clicks")) {
+            o.clicks = std.fmt.parseInt(u32, v, 10) catch return error.BadStep;
+        } else return error.BadStep;
+    }
+    return o;
+}
+
+fn ptrId(o: Ptr) u32 {
+    return if (o.id != 0) o.id else if (o.kind == 1) 2 else 1;
+}
+
+/// The W3C bit of the button `b` (the wire's `B`).
+fn buttonBit(b: u32) u32 {
+    return switch (b) {
+        1 => 1,
+        2 => 4,
+        3 => 2,
+        4 => 8,
+        else => 16,
+    };
+}
+
+/// The wire of a pointer event (docs ev-events 7): the point is the centre of the nominal box, the
+/// time the fake clock in microseconds. With `samples`, the move's one sample follows after `;`.
+fn pointerWire(s: *const Sink, o: Ptr, b: u32, bs: u32, cl: u32, p: i64, samples: bool) []u8 {
+    var out: std.ArrayList(u8) = .empty;
+    const t = s.now * 1000;
+    out.print(gpa, "5000 5000 5000 5000 10000 10000 0 0 {d} {d} {d} {d} {d} {d} {d} {d} 0 0 0 0 100 100", .{ b, bs, o.mods | 16, o.kind, ptrId(o), cl, t, p }) catch oom();
+    if (samples) out.print(gpa, ";5000 5000 5000 5000 {d} {d}", .{ p, t }) catch oom();
+    return out.items;
+}
+
+fn heldOf(s: *Sink, id: u32) ?*Held {
+    for (s.held.items) |*h| if (h.id == id) return h;
+    return null;
+}
+
+fn dropHeld(s: *Sink, id: u32) void {
+    for (s.held.items, 0..) |h, i| if (h.id == id) {
+        _ = s.held.orderedRemove(i);
+        return;
+    };
+}
+
+/// The element that captured the pointer, while it is mounted (the mutant `capture-ignored`
+/// never retargets).
+fn captureOf(s: *const Sink, h: ?*Held) ?[2]u32 {
+    if (s.mutant_capture) return null;
+    const x = h orelse return null;
+    return if (x.capture[0] != NONE and alive(s, x.capture)) x.capture else null;
+}
+
+/// The elements from `h` up (not the window), as (handle, gen).
+fn pathOf(s: *Sink, h: u32) std.ArrayList([2]u32) {
+    var out: std.ArrayList([2]u32) = .empty;
+    var cur = h;
+    while (cur != NONE and cur != 0) {
+        const n = s.node(cur);
+        out.append(gpa, .{ cur, n.gen }) catch oom();
+        cur = n.parent;
+    }
+    return out;
+}
+
+/// One event at `h`, once; false when it has no handler or its block is gone.
+fn fire(s: *Sink, h: u32, event: []const u8, data: []const u8) Bad!bool {
+    const r = s.route(h, event) orelse return false;
+    if (boink_engine_dispatch(r[0], r[1], data.ptr, data.len) == 0) return false;
+    s.calls += boink_engine_test_calls();
+    s.sync();
+    try afterTurn(s);
+    return true;
+}
+
+/// `event` to the handlers on `chain`, the nearest first; a handler with `|stop` ends the walk. A
+/// samples reader gets `with_samples` when there is one. The number of handlers that ran.
+fn bubble(s: *Sink, chain: []const [2]u32, event: []const u8, data: []const u8, with_samples: ?[]const u8) Bad!u32 {
+    var n: u32 = 0;
+    for (chain) |e| {
+        if (!alive(s, e)) continue;
+        const mode = s.modeOf(e[0], event) orelse continue;
+        const d = if (mode & MODE_SAMPLES != 0) (with_samples orelse data) else data;
+        if (try fire(s, e[0], event, d)) n += 1;
+        if (mode & MODE_STOP != 0) break;
+    }
+    return n;
+}
+
+/// The nearest element at or above `h` with a `lock` handler gets `on`.
+fn tellLock(s: *Sink, h: [2]u32, on: bool) Bad!void {
+    var chain = pathOf(s, h[0]);
+    defer chain.deinit(gpa);
+    for (chain.items) |e| {
+        if (s.route(e[0], "lock") != null) {
+            _ = try fire(s, e[0], "lock", if (on) "true" else "false");
+            return;
+        }
+    }
+}
+
+fn endLock(s: *Sink) Bad!void {
+    const l = s.locked;
+    if (l[0] == NONE) return;
+    s.locked = .{ NONE, 0 };
+    if (alive(s, l)) try tellLock(s, l, false);
+}
+
+/// The calls the engine made in the turn that ended (`Ctx.release_pointer!`, `unlock_pointer!`).
+fn afterTurn(s: *Sink) Bad!void {
+    while (POINTER_N > 0) {
+        const c = POINTER_CALLS[0];
+        std.mem.copyForwards(PointerCall, POINTER_CALLS[0 .. POINTER_N - 1], POINTER_CALLS[1..POINTER_N]);
+        POINTER_N -= 1;
+        if (c.what == 1) {
+            if (heldOf(s, @intCast(c.id))) |h| h.capture = .{ NONE, 0 };
+        } else try endLock(s);
+    }
+}
+
+/// The pointer moves onto `h`: the hover chain, unless the pointer is captured or locked.
+fn ptrHover(s: *Sink, h: u32, o: Ptr) Bad!void {
+    if (captureOf(s, heldOf(s, ptrId(o))) == null and s.locked[0] == NONE) try pointerMove(s, h);
+}
+
+fn ptrMove(s: *Sink, h: u32, o: Ptr) Bad!u32 {
+    const held = heldOf(s, ptrId(o));
+    const cap = captureOf(s, held);
+    try ptrHover(s, h, o);
+    const target: u32 = if (cap) |c| c[0] else if (s.locked[0] != NONE and alive(s, s.locked)) s.locked[0] else h;
+    const bits: u32 = if (held) |x| x.bits else 0;
+    const p: i64 = o.pressure orelse if (bits != 0) 500 else 0;
+    const plain = pointerWire(s, o, 0, bits, 0, p, false);
+    defer gpa.free(plain);
+    const smp = pointerWire(s, o, 0, bits, 0, p, true);
+    defer gpa.free(smp);
+    var chain = pathOf(s, target);
+    defer chain.deinit(gpa);
+    return bubble(s, chain.items, "pointermove", plain, smp);
+}
+
+fn ptrDown(s: *Sink, h: u32, o: Ptr) Bad!u32 {
+    const id = ptrId(o);
+    if (heldOf(s, id) == null) s.held.append(gpa, .{ .id = id, .bits = 0, .down = .{ h, s.node(h).gen }, .capture = .{ NONE, 0 } }) catch oom();
+    const held = heldOf(s, id).?;
+    held.bits |= buttonBit(o.button);
+    var chain = pathOf(s, h);
+    defer chain.deinit(gpa);
+    var lock: ?[2]u32 = null;
+    held.capture = .{ NONE, 0 };
+    for (chain.items) |e| {
+        const mode = s.modeOf(e[0], "pointerdown") orelse continue;
+        if (mode & MODE_CAPTURE != 0 and held.capture[0] == NONE) held.capture = e;
+        if (mode & MODE_LOCK != 0 and lock == null) lock = e;
+    }
+    const bits = held.bits;
+    const down = pointerWire(s, o, o.button, bits, 0, o.pressure orelse 500, false);
+    defer gpa.free(down);
+    var n = try bubble(s, chain.items, "pointerdown", down, null);
+    if (o.button == 3) {
+        const menu = pointerWire(s, o, 3, bits, 0, 0, false);
+        defer gpa.free(menu);
+        n += try bubble(s, chain.items, "contextmenu", menu, null);
+    }
+    if (lock) |l| {
+        s.locked = l;
+        try tellLock(s, l, true);
+    }
+    return n;
+}
+
+fn isControl(name: []const u8) bool {
+    for ([_][]const u8{ "button", "checkbox", "slider", "dropdown", "segmented", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
+    return false;
+}
+
+/// The first element of `a`'s path that is on `b`'s too (handle, gen), or null.
+fn commonAncestor(s: *Sink, a: [2]u32, b: u32) ?[2]u32 {
+    if (!alive(s, a)) return null;
+    var pa = pathOf(s, a[0]);
+    defer pa.deinit(gpa);
+    var pb = pathOf(s, b);
+    defer pb.deinit(gpa);
+    for (pa.items) |x| for (pb.items) |y| if (x[0] == y[0]) return x;
+    return null;
+}
+
+/// A control's own action at the release: a button's `click` (a form's `submit` for a submit
+/// button), a checkbox's `change` to the opposite of its state.
+fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
+    const n = s.node(h);
+    if (std.mem.eql(u8, n.name, "button")) {
+        if (Sink.attrOf(n, "submit") != null) {
+            var cur = n.parent;
+            while (cur != NONE and cur != 0 and !std.mem.eql(u8, s.node(cur).name, "form")) cur = s.node(cur).parent;
+            if (cur != NONE and cur != 0 and try fire(s, cur, "submit", "")) return 1;
+            return 0;
+        }
+        const w = pointerWire(s, o, 1, 0, if (o.clicks == 0) 1 else o.clicks, 0, false);
+        defer gpa.free(w);
+        return @intFromBool(try fire(s, h, "click", w));
+    }
+    if (std.mem.eql(u8, n.name, "checkbox")) return @intFromBool(try fire(s, h, "change", if (checked(n)) "false" else "true"));
+    return 0;
+}
+
+fn ptrUp(s: *Sink, h: u32, o: Ptr) Bad!u32 {
+    const id = ptrId(o);
+    const held = heldOf(s, id);
+    const cap = captureOf(s, held);
+    const target: u32 = if (cap) |c| c[0] else h;
+    const down: [2]u32 = if (held) |x| x.down else .{ h, s.node(h).gen };
+    const bit = buttonBit(o.button);
+    const rest: u32 = if (held) |x| x.bits & ~bit else 0;
+    const up = pointerWire(s, o, o.button, rest, 0, o.pressure orelse 0, false);
+    defer gpa.free(up);
+    var chain = pathOf(s, target);
+    defer chain.deinit(gpa);
+    // The click goes to the common ancestor of the press and the release (the capturing element
+    // when captured).
+    const ct = commonAncestor(s, down, target);
+    const same_control = if (ct) |c| (c[0] == target and down[0] == target and isControl(s.node(c[0]).name)) else false;
+    var click_chain: std.ArrayList([2]u32) = .empty;
+    defer click_chain.deinit(gpa);
+    if (ct) |c| {
+        var full = pathOf(s, c[0]);
+        defer full.deinit(gpa);
+        // A control's own click is its action (`controlActs`): the click goes to the elements around it.
+        const skip: usize = if (same_control) 1 else 0;
+        click_chain.appendSlice(gpa, full.items[skip..]) catch oom();
+    }
+    const clicks: u32 = if (o.clicks == 0) 1 else o.clicks;
+    const click_wire = pointerWire(s, o, o.button, 0, clicks, 0, false);
+    defer gpa.free(click_wire);
+    const click_event: []const u8 = if (o.button == 1) "click" else "auxclick";
+    const acts = same_control and o.button == 1;
+    var n: u32 = 0;
+    // Mutant `click-before-action`: the elements around a control get its click before the action.
+    if (s.mutant_click_first and acts) n += try bubble(s, click_chain.items, click_event, click_wire, null);
+    if (acts) n += try controlActs(s, target, o);
+    n += try bubble(s, chain.items, "pointerup", up, null);
+    if (held) |x| {
+        x.bits = rest;
+        if (rest == 0) dropHeld(s, id);
+    }
+    if (!(s.mutant_click_first and acts)) n += try bubble(s, click_chain.items, click_event, click_wire, null);
+    return n;
+}
+
+fn ptrCancel(s: *Sink, h: u32, o: Ptr) Bad!u32 {
+    const id = ptrId(o);
+    const cap = captureOf(s, heldOf(s, id));
+    const w = pointerWire(s, o, 0, 0, 0, 0, false);
+    defer gpa.free(w);
+    var chain = pathOf(s, if (cap) |c| c[0] else h);
+    defer chain.deinit(gpa);
+    const n = try bubble(s, chain.items, "pointercancel", w, null);
+    dropHeld(s, id);
+    return n;
+}
+
+/// `wheel LOC DY`: `X Y DX DY DZ Z F` with the point at the box's centre; Control (the physical
+/// key) with the wheel, or `:zoom`, is a zoom.
+fn ptrWheel(s: *Sink, h: u32, dy: i64, o: Ptr) Bad!u32 {
+    var buf: [96]u8 = undefined;
+    const zoom = o.zoom or o.mods & 8 != 0;
+    const w = std.fmt.bufPrint(&buf, "5000 5000 0 {d} 0 {d} {d}", .{ dy * 100, @intFromBool(zoom), o.mods }) catch return error.BadStep;
+    var chain = pathOf(s, h);
+    defer chain.deinit(gpa);
+    return bubble(s, chain.items, "wheel", w, null);
+}
+
+/// A click as a person makes it: the pointer moves onto the element, goes down and up.
+fn ptrClick(s: *Sink, h: u32, o: Ptr) Bad!void {
+    try ptrHover(s, h, o);
+    var n = try ptrDown(s, h, o);
+    n += try ptrUp(s, h, o);
+    if (n == 0) return failf("no click handler on {s}", .{s.node(h).name});
 }
 
 fn advance(s: *Sink, ms: i64) Bad!void {
@@ -2507,9 +2891,27 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
     // Actions: one event at the element.
     s.resetCounts();
     if (eq(u8, verb, "click")) {
-        if (args.len != 0) return error.BadStep;
-        // A click on a table row selects it.
-        return send(s, h, if (eq(u8, n.name, "row")) "select" else "click", "");
+        // A click on a table row selects it; any other element gets the pointer's click (EV7).
+        if (eq(u8, n.name, "row")) return send(s, h, "select", "");
+        return ptrClick(s, h, try parsePtr(args));
+    } else if (eq(u8, verb, "context-click")) {
+        var o = try parsePtr(args);
+        o.button = 3;
+        return ptrClick(s, h, o);
+    } else if (eq(u8, verb, "pointer-down")) {
+        _ = try ptrDown(s, h, try parsePtr(args));
+        return;
+    } else if (eq(u8, verb, "pointer-up")) {
+        _ = try ptrUp(s, h, try parsePtr(args));
+        return;
+    } else if (eq(u8, verb, "pointer-cancel")) {
+        _ = try ptrCancel(s, h, try parsePtr(args));
+        return;
+    } else if (eq(u8, verb, "wheel")) {
+        if (args.len < 1) return error.BadStep;
+        const dy = std.fmt.parseInt(i64, args[0], 10) catch return error.BadStep;
+        _ = try ptrWheel(s, h, dy, try parsePtr(args[1..]));
+        return;
     } else if (eq(u8, verb, "scroll")) {
         // The list's own report: "FIRST COUNT", the first row in sight and the rows in sight (A5).
         if (args.len != 2) return error.BadStep;
@@ -2544,8 +2946,8 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return send(s, h, "input", text);
     } else if (eq(u8, verb, "pointer-move")) {
         // The pointer is at the element: the hover chain changes (Hover.swift `hover`).
-        if (args.len != 0) return error.BadStep;
-        return pointerMove(s, h);
+        _ = try ptrMove(s, h, try parsePtr(args));
+        return;
     } else if (eq(u8, verb, "focus")) {
         // The element becomes the window's first responder; one that takes no focus keeps it
         // where it was, as `makeFirstResponder` refuses it.

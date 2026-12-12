@@ -72,6 +72,8 @@ extension Host {
     /// the tree's order, and takes it (true), with or without a handler.
     func hearKey(_ word: String) -> Bool {
         if halted { return false }
+        // Escape ends the pointer lock (Pointer.swift).
+        if lockKey(word) { return true }
         let chorded = word.contains("cmd+") || word.contains("ctrl+")
         if !chorded, let editor = window.firstResponder as? NSText, editor.isEditable { return false }
         let name = Host.elementName("shortcut")

@@ -532,6 +532,8 @@ fn waitStatus(ok: bool) Answer {
     return answer(if (ok) 200 else 2, 0, "");
 }
 
+extern fn boink_host_pointer(what: u32, id: u64) void;
+
 /// `Host.call!` (DESIGN 5.3). Borrows `text` and `body`; the caller drops both arguments.
 pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
     switch (kind) {
@@ -571,6 +573,16 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         // Durable storage: UserDefaults persists itself, so it is always granted (`num` 1).
         77 => return answer(200, 1, ""),
         80, 81, 84 => return fileCall(kind, num, text),
+        // The pointer (EV7): `Ctx.release_pointer!` (say kind 13) and `Ctx.unlock_pointer!` (14) as
+        // call kinds 90 and 91, `text` the pointer id; the host sets its state, no wait.
+        90 => {
+            boink_host_pointer(1, std.fmt.parseInt(u64, text, 10) catch 0);
+            return answer(200, 0, "");
+        },
+        91 => {
+            boink_host_pointer(2, 0);
+            return answer(200, 0, "");
+        },
         83 => return answer(if (store.release(num)) 200 else 4, 0, ""),
         11, 14 => {
             if (current()) |i| if (i.canceled) return answer(200, 0, "");

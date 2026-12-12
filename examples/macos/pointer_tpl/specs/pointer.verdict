@@ -1,0 +1,60 @@
+test "pointers: hover chain, options, click order, wheel, capture, lock"
+ok 1 pointer-move css "box" @2
+ok 2 expect-text css "text" @0 "O+ M+ I+"
+ok 3 pointer-move css "box" @3
+ok 4 expect-text css "text" @0 "O+ M+ I+ I- M- O-"
+ok 5 pointer-down css "box" @3 :button secondary :mods "Primary+Shift" :kind pen :pressure 0.5 :id 7
+ok 6 expect-text css "text" @1 "Secondary Pen primary shift id7 pr0.5 cl0"
+ok 7 expect-text css "text" @5 "Secondary Pen primary shift id7 pr0 cl0"
+ok 8 pointer-up css "box" @3 :button secondary :kind pen :id 7
+ok 9 expect-text css "text" @2 "Secondary Pen id7 pr0 cl0"
+ok 10 expect-text css "text" @4 "Secondary Pen id7 pr0 cl1"
+ok 11 click css "box" @3 :mods "Alt" :clicks 2
+ok 12 expect-text css "text" @3 "Primary Mouse alt id1 pr0 cl2"
+ok 13 click css "box" @3 :button middle
+ok 14 expect-text css "text" @4 "Middle Mouse id1 pr0 cl1"
+ok 15 expect-text css "text" @3 "Primary Mouse alt id1 pr0 cl2"
+ok 16 context-click css "box" @3 :mods "Shift"
+ok 17 expect-text css "text" @5 "Secondary Mouse shift id1 pr0 cl0"
+ok 18 context-click css "box" @4
+ok 19 click css "box" @4
+ok 20 expect-text css "text" @6 "down menu up aux down up click"
+ok 21 wheel css "box" @5 120
+ok 22 expect-text css "text" @7 "120 scroll"
+ok 23 wheel css "box" @5 -40 :mods "Control" :zoom
+ok 24 expect-text css "text" @7 "-40 zoom secondary"
+ok 25 pointer-down css "box" @6
+ok 26 pointer-move css "box" @7
+ok 27 expect-text css "text" @8 "down 1 0"
+ok 28 pointer-up css "box" @7
+ok 29 expect-text css "text" @8 "up 1 0"
+ok 30 pointer-move css "box" @7
+ok 31 expect-text css "text" @8 "up 1 1"
+ok 32 pointer-down css "box" @6
+ok 33 pointer-cancel css "box" @7
+ok 34 expect-text css "text" @8 "cancel 1 1"
+ok 35 pointer-down css "box" @9
+ok 36 pointer-move css "box" @7
+ok 37 pointer-up css "box" @7
+ok 38 expect-text css "text" @10 "0"
+ok 39 pointer-down css "box" @8
+ok 40 expect-text css "text" @9 "locked"
+ok 41 pointer-up css "box" @8
+ok 42 expect-text css "text" @9 "free"
+ok 43 pointer-down css "box" @8
+ok 44 expect-text css "text" @9 "locked"
+ok 45 press focused "Escape"
+ok 46 expect-text css "text" @9 "free"
+ok 47 pointer-up css "box" @8
+ok 48 pointer-move css "box" @10
+ok 49 expect-text css "text" @11 "samples 1"
+ok 50 click css "checkbox" @0
+ok 51 expect-text css "text" @12 "hT cT"
+ok 52 click css "checkbox" @0
+ok 53 expect-text css "text" @12 "hT cT hF cF"
+ok 54 click css "checkbox" @1
+ok 55 expect-text css "text" @13 "h cT"
+ok 56 click role button "go"
+ok 57 expect-text css "text" @14 "button box"
+ok 58 expect-law
+passed 58 of 58

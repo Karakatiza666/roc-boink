@@ -142,6 +142,8 @@ pub fn Adapter(comptime R: type) type {
             pub const gpa = R.gpa;
 
             pub const output = compile.Output.tree;
+            /// The HANDLER record's mode carries the `|capture`, samples and `|lock` bits (EV7).
+            pub const pointer_flags = true;
             pub const gates = false;
             pub const sets = true;
             pub const debug = true;
@@ -194,7 +196,7 @@ pub fn Adapter(comptime R: type) type {
                         _ = emit(ops.ATTRDEF, .{ a.code, @intCast(k), 0, 0 }, bstr(R.slice(a.name)), bstr(if (a.code == compile.STATIC) R.slice(a.value) else ""));
                     }
                 }
-                for (t.handlers, 0..) |hd, k| _ = emit(ops.HANDLER, .{ hd.ref, @intCast(k), hd.mode, 0 }, bstr(hd.name), .{});
+                for (t.handlers, 0..) |hd, k| _ = emit(ops.HANDLER, .{ hd.ref, @intCast(k), hd.modeWord(), 0 }, bstr(hd.name), .{});
                 for (t.slots) |sl| _ = emit(ops.SLOT, .{ sl.ref, sl.kind, sl.child, @intFromBool(isList(sl.kind)) }, .{}, .{});
             }
             pub fn clone(ti: u32, base: u32, before: u32) void {

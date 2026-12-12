@@ -1,0 +1,87 @@
+<script lang="roc">
+import core.Ctx
+import core.Input
+
+# The pointer events of the macOS host (row EV7): the typed events, the hover chain, the wheel,
+# `|capture`, `|lock`, `ctx.release_pointer!`, `ctx.unlock_pointer!`, and the order of a control's
+# action and the click of the elements around it (G4). Each handler writes what it saw into a
+# text, so a spec can check it: the texts come first, in the order of the Model, then the boxes.
+Model : { hov : Str, down : Str, up : Str, click : Str, aux : Str, menu : Str, seq : Str, wheel : Str, drag : Str, moves : I64, away : I64, lock : Str, rel : Str, relmoves : I64, samples : Str, a : Bool, b : Bool, l1 : Str, l2 : Str, l3 : Str }
+
+sign : Bool -> Str
+sign = |on| if on "+" else "-"
+
+mods_text : Input.Mods -> Str
+mods_text = |m| Str.join_with([(m.primary, " primary"), (m.shift, " shift"), (m.alt, " alt"), (m.secondary, " secondary")].keep_if(|(on, _)| on).map(|(_, w)| w), "")
+
+about : Input.PointerEvent -> Str
+about = |e| "${Str.inspect(e.button)} ${Str.inspect(e.kind)}${mods_text(e.mods)} id${e.id.to_str()} pr${e.pressure.to_str()} cl${e.clicks.to_str()}"
+
+flag : Bool -> Str
+flag = |on| if on "T" else "F"
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { hov: "", down: "", up: "", click: "", aux: "", menu: "", seq: "", wheel: "", drag: "", moves: 0, away: 0, lock: "", rel: "", relmoves: 0, samples: "", a: Bool.False, b: Bool.False, l1: "", l2: "", l3: "" }
+</script>
+
+<vstack spacing={4} padding={All(8)}>
+	<text>{hov}</text>
+	<text>{down}</text>
+	<text>{up}</text>
+	<text>{click}</text>
+	<text>{aux}</text>
+	<text>{menu}</text>
+	<text>{seq}</text>
+	<text>{wheel}</text>
+	<text>{drag} {moves} {away}</text>
+	<text>{lock}</text>
+	<text>{rel} {relmoves}</text>
+	<text>{samples}</text>
+	<text>{l1}</text>
+	<text>{l2}</text>
+	<text>{l3}</text>
+
+	<!-- hover: the chain of the pointer; it does not bubble -->
+	<box onhover={|on| hov = "${hov}O${sign(on)} "}>
+		<box onhover={|on| hov = "${hov}M${sign(on)} "}>
+			<box onhover={|on| hov = "${hov}I${sign(on)} "} onclick={|e| click = about(e)}><text>inner</text></box>
+		</box>
+	</box>
+
+	<!-- the event of every pointer handler; `|prevent` on the menu: no menu -->
+	<box onpointerdown={|e| down = about(e)} onpointerup={|e| up = about(e)} onclick={|e| click = about(e)} onauxclick={|e| aux = about(e)} oncontextmenu|prevent={|e| menu = about(e)}><text>pad</text></box>
+
+	<!-- the order of one action's events -->
+	<box onpointerdown={|_| seq = "${seq}down "} onpointerup={|_| seq = "${seq}up "} onclick={|_| seq = "${seq}click "} onauxclick={|_| seq = "${seq}aux "} oncontextmenu|prevent={|_| seq = "${seq}menu "}><text>ctx</text></box>
+
+	<!-- the wheel and its zoom; `|prevent`: the monitor takes the event, no scroll -->
+	<box onwheel|prevent={|w| wheel = "${w.dy.to_str()} ${if w.zoom "zoom" else "scroll"}${mods_text(w.mods)}"}><text>wheel</text></box>
+
+	<!-- capture: the drag gets the moves and the end wherever the pointer goes (G7) -->
+	<box onpointerdown|capture={|_| drag = "down"} onpointermove={|_| moves = moves + 1} onpointerup={|_| drag = "up"} onpointercancel={|_| drag = "cancel"}><text>drag</text></box>
+	<box onpointermove={|_| away = away + 1}><text>away</text></box>
+
+	<!-- lock: the press locks the pointer, the release (or Escape) ends it -->
+	<box onpointerdown|lock={|_| lock = "pressed"} onpointerup={|_, ctx| ctx.unlock_pointer!()} onlock={|on| lock = if on "locked" else "free"}><text>lock</text></box>
+
+	<!-- release_pointer!: the app lets the captured pointer go, so the moves come to the element under it -->
+	<box onpointerdown|capture={|e, ctx| ctx.release_pointer!(e.id)} onpointermove={|_| relmoves = relmoves + 1}><text>rel</text></box>
+
+	<!-- the samples of a move: one on a host that sends a move at a time -->
+	<box onpointermove={|e| samples = "samples ${e.samples.len().to_str()}"}><text>samples</text></box>
+
+	<!-- G4: the row's click runs after the checkbox's change, and sees its value -->
+	<box onclick={|_| l1 = "${l1}c${flag(a)} "}>
+		<checkbox title="a" bind:checked={a} onchange={|_| l1 = "${l1}h${flag(a)} "} />
+	</box>
+	<!-- the same with a change handler only: the row sees its write -->
+	<box onclick={|_| l2 = "${l2}c${flag(b)} "}>
+		<checkbox title="b" onchange={|v| { b = v == "true"; l2 = "${l2}h " }} />
+	</box>
+	<!-- a button acts first, then the elements around it get the click -->
+	<box onclick={|_| l3 = "${l3}box "}>
+		<button onclick={|_| l3 = "${l3}button "}>go</button>
+	</box>
+</vstack>

@@ -304,6 +304,12 @@ void boink_host_storage_write(const uint8_t *key, size_t key_len, const uint8_t 
 void boink_host_save(uint32_t id, const uint8_t *name, size_t name_len, const uint8_t *body, size_t body_len,
                      const uint8_t *path, size_t path_len);
 
+/* The app asks for the pointer (Ctx.release_pointer!, say kind 13; Ctx.unlock_pointer!, say kind
+ * 14): `what` 1 lets the pointer `id` go (a capture of `|capture` ends, no event), 2 ends the pointer
+ * lock (`id` 0). Called on the main thread, inside the handler's turn: set the state only, and send
+ * the `lock` event after the turn. */
+void boink_host_pointer(uint32_t what, uint64_t id);
+
 #ifdef __cplusplus
 }
 #endif

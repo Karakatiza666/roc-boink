@@ -45,6 +45,8 @@ extension Host {
     /// at `time` (`systemUptime`; a driven move is now).
     func pointer(at point: NSPoint, time: Double = Bench.now()) {
         bench?.moved(time)
+        // The pointer is captured or locked: its moves go to one element, and no chain changes (Pointer.swift).
+        if pointers.lock != nil || pointers.held.values.contains(where: { $0.capture != nil }) { return }
         guard let content = window.contentView, let frame = content.superview else { return }
         let hit = content.hitTest(frame.convert(point, from: nil))
         hover(chain(under: hit), time: time)
