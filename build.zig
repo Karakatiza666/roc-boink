@@ -342,6 +342,12 @@ pub fn build(b: *std.Build) void {
     const roc_test_layers = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/unit/main.roc" });
     roc_test_layers.has_side_effects = true;
     test_roc.dependOn(&roc_test_layers.step);
+    // The mutants of packages/valid (VA2): each edit must fail `roc test` of tests/unit; it runs roc
+    // itself, inside this step's capped job (8 s).
+    const valid_mutants = b.addSystemCommand(&.{ "python3", "tests/unit/valid_mutants.py" });
+    valid_mutants.has_side_effects = true;
+    valid_mutants.step.dependOn(&roc_test_layers.step);
+    test_roc.dependOn(&valid_mutants.step);
     const roc_test_boink = b.addSystemCommand(&.{ roc, "test", roc_lower, "platforms/web/main.roc" });
     roc_test_boink.has_side_effects = true;
     test_roc.dependOn(&roc_test_boink.step);

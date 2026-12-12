@@ -255,3 +255,39 @@ expect {
 	b = Time.from_str("10:00") ?? a
 	a < b and !(b < a)
 }
+
+# `url`: an absolute URL with a host.
+expect {
+	u = Text.new({}).url()
+	ok = ["https://example.com", "http://a.b/c?d=1#e", "ftp://h", "git+ssh://host:22/x"].all(|s| u.parse(s) == Ok(s))
+	not_urls = ["", "example.com", "https://", "https:///x", "://x", "1http://x", "https://a b", "http:/x", "https://?q"].all(|s| only(u.parse(s)) == Err(NotUrl))
+	ok and not_urls
+}
+
+# `step`: a multiple (integers, Dec), a zero step allows all, and the hint carries it.
+expect {
+	n = Num.new({}).step(5.U8)
+	n.parse(Ok(0)) == Ok(0) and n.parse(Ok(15)) == Ok(15) and only(n.parse(Ok(7))) == Err(NotStep("5")) and n.report(Ok(5)).hints.map(|h| h.step) == ["5"]
+}
+expect {
+	d = Num.new({}).step(0.25.Dec)
+	d.parse(Ok(1.75.Dec)) == Ok(1.75.Dec) and only(d.parse(Ok(1.3.Dec))) == Err(NotStep("0.25")) and Num.new({}).step(0.U8).parse(Ok(7)) == Ok(7)
+}
+expect only(Num.new({}).step(3.I64).parse(Ok(-4))) == Err(NotStep("3")) and Num.new({}).step(3.I64).parse(Ok(-6)) == Ok(-6)
+
+# `max_items`: `TooMany` before the rows' issues, the hint's `max_len`, and a list of exactly `n` passes.
+expect {
+	l = Text.new({}).min_len(1).list(|_, n| n.to_str()).max_items(2)
+	l.parse(["a", "b"]) == Ok(["a", "b"]) and l.parse(["a", "b", ""]) == Err([{ path: "", code: TooMany(2) }, { path: "2", code: Required }]) and l.report(["a"]).hints.any(|h| h.max_len == 2 and h.path == "")
+}
+
+# `parse_with!` runs `more!` only on a passing parse (an effect, so an expect cannot call it: the
+# decision after `more!` is `Schema.settle`, with its own expects in Schema.roc).
+parse_with_check! : {} => Try(Str, List(Checked.Issue([Taken])))
+parse_with_check! = |{}| Text.new({}).min_len(2).schema().parse_with!("bob", |_| [])
+
+# `problem`: the 422 body of `Form`, with the text of each code escaped.
+expect {
+	text = |c| Checked.en(c, |Quoted| "say \"hi\"\\\n")
+	Checked.problem([{ path: "email", code: Required }, { path: "rows.1.label", code: Custom(Quoted) }], text) == "{\"errors\":[{\"path\":\"email\",\"message\":\"Required\"},{\"path\":\"rows.1.label\",\"message\":\"say \\\"hi\\\"\\\\\\n\"}]}" and Checked.problem([], text) == "{\"errors\":[]}"
+}

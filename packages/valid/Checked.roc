@@ -99,6 +99,14 @@ Checked(a, e) := { out : Try(a, List(Checked.Issue(e))), hints : List(Checked.Hi
 	report : Checked(a, e) -> Checked.Report(a, e)
 	report = |c| { output: c.out, hints: c.hints }
 
+	## The body of a 422 response that `Form` reads: `{"errors":[{"path":"email","message":"..."}]}`,
+	## one entry per issue, `text` giving the message of a code (`|c| Checked.en(c, custom)`).
+	problem : List(Checked.Issue(e)), (Checked.Code(e) -> Str) -> Str
+	problem = |issues, text| {
+		entry = |i| "{\"path\":${quote(i.path)},\"message\":${quote(text(i.code))}}"
+		"{\"errors\":[${Str.join_with(issues.map(entry), ",")}]}"
+	}
+
 	## English text of a code; `custom` gives the app's own (`|Taken| "That name is taken"`).
 	en : Checked.Code(e), (e -> Str) -> Str
 	en = |code, custom|
@@ -122,3 +130,7 @@ Checked(a, e) := { out : Try(a, List(Checked.Issue(e))), hints : List(Checked.Hi
 
 join : Str, Str -> Str
 join = |key, path| if (path == "") key else "${key}.${path}"
+
+# A JSON string: quotes, backslashes, newlines, returns and tabs are escaped.
+quote : Str -> Str
+quote = |t| "\"${t.replace_each("\\", "\\\\").replace_each("\"", "\\\"").replace_each("\n", "\\n").replace_each("\r", "\\r").replace_each("\t", "\\t")}\""

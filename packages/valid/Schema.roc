@@ -60,6 +60,36 @@ Schema(i, o, e) := { run : i -> Checked(o, e) }.{
 		},
 	}
 
+	## At most `n` items: `TooMany(n)` at the list, before the rows' own issues. The hint's
+	## `max_len` is `n`.
+	max_items : Schema(List(i), List(o), e), U64 -> Schema(List(i), List(o), e)
+	max_items = |s, n| {
+		run: |items| {
+			c = (s.run)(items)
+			hint = { ..Checked.blank({}), max_len: n }
+			if items.len() > n {
+				rows =
+					match c.out {
+						Err(is) => is
+						Ok(_) => []
+					}
+				{ out: Err([{ path: "", code: TooMany(n) }].concat(rows)), hints: c.hints.append(hint) }
+			} else {
+				{ ..c, hints: c.hints.append(hint) }
+			}
+		},
+	}
+
+	## `parse`, then `more!` on the output when the schema passed: its issues (a name that is
+	## taken, found by a database lookup) are the result. The closure carries its own context, so
+	## the package names no effect type.
+	parse_with! : Schema(i, o, e), i, (o => List(Checked.Issue(e))) => Try(o, List(Checked.Issue(e)))
+	parse_with! = |s, v, more!|
+		match (s.run)(v).to_try() {
+			Ok(o) => settle(o, more!(o))
+			Err(is) => Err(is)
+		}
+
 	## A step that may fail: the base of every transform that can reject.
 	try_map : Schema(i, o, e), (o -> Try(p, Checked.Code(e))) -> Schema(i, p, e)
 	try_map = |s, f| {
@@ -96,3 +126,14 @@ Schema(i, o, e) := { run : i -> Checked(o, e) }.{
 		},
 	}
 }
+
+# The output, or the issues `more!` found after it.
+settle : o, List(Checked.Issue(e)) -> Try(o, List(Checked.Issue(e)))
+settle = |o, found|
+	match found {
+		[] => Ok(o)
+		_ => Err(found)
+	}
+
+expect settle(7, []) == Ok(7)
+expect settle(7, [{ path: "n", code: Required }]) == Err([{ path: "n", code: Required }])

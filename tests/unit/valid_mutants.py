@@ -1,4 +1,8 @@
-import subprocess, shutil, os
+# Mutants of packages/valid: each edit of the package must make `roc test` fail. Run by the
+# test-roc step (zig build test-roc), inside its capped job, so roc runs here directly; alone:
+#   scripts/job.sh heavy -- python3 tests/unit/valid_mutants.py
+# Exits 1 when a mutant survives or does not apply.
+import subprocess, shutil, os, sys
 
 root = os.getcwd()
 muts = [
@@ -17,6 +21,21 @@ muts = [
     ("a rule's note never reaches the hint", "packages/valid/Checked.roc", 'hints: c.hints.map(r.note)', 'hints: c.hints'),
     ("accepted lets false through", "packages/valid/Value.roc", 'test: |b| if (b) Ok(b) else Err(Required)', 'test: |b| Ok(b)'),
     ("under: a path joined without the key", "packages/valid/Checked.roc", 'path: join(key, i.path) }', 'path: i.path }'),
+    ("url: a text with a space passes", "packages/valid/Text.roc", 'head and rest and host and !t.contains(" ")', 'head and rest and host'),
+    ("url: an empty host passes", "packages/valid/Text.roc", 'host = !after.is_empty() and !after.starts_with("/") and', 'host = !after.is_empty() and'),
+    ("url: a scheme may start with a digit", "packages/valid/Text.roc", 'head = scheme.first().map_ok(letter) == Ok(Bool.True)', 'head = !scheme.is_empty()'),
+    ("step: the multiple test inverted", "packages/valid/Num.roc", 'v.rem_by(s).is_zero()) Ok(v)', '!v.rem_by(s).is_zero()) Ok(v)'),
+    ("step: the code names the value, not the step", "packages/valid/Num.roc", 'Err(NotStep(s.to_str()))', 'Err(NotStep(v.to_str()))'),
+    ("step: a zero step is not allowed through", "packages/valid/Num.roc", 'if (s.is_zero() or v.rem_by(s).is_zero())', 'if (v.rem_by(s).is_zero())'),
+    ("step: the hint drops the step", "packages/valid/Num.roc", 'note: |h| { ..h, step: s.to_str() } })', 'note: |h| h })'),
+    ("max_items off by one", "packages/valid/Schema.roc", 'if items.len() > n {', 'if items.len() >= n {'),
+    ("max_items: TooMany reported as TooFew", "packages/valid/Schema.roc", 'code: TooMany(n) }]', 'code: TooFew(n) }]'),
+    ("max_items: the hint drops the limit", "packages/valid/Schema.roc", 'hint = { ..Checked.blank({}), max_len: n }', 'hint = Checked.blank({})'),
+    ("settle: more! issues are dropped", "packages/valid/Schema.roc", '_ => Err(found)', '_ => Ok(o)'),
+    ("settle: a pass is an error", "packages/valid/Schema.roc", '[] => Ok(o)', '[] => Err(found)'),
+    ("problem: a quote is not escaped", "packages/valid/Checked.roc", r'.replace_each("\"", "\\\"")', ''),
+    ("problem: the path and message keys swapped", "packages/valid/Checked.roc", r'${quote(i.path)},\"message\":${quote(text(i.code))}', r'${quote(text(i.code))},\"message\":${quote(i.path)}'),
+    ("problem: entries joined with a space", "packages/valid/Checked.roc", 'Str.join_with(issues.map(entry), ",")', 'Str.join_with(issues.map(entry), ", ")'),
 ]
 killed = 0
 for name, f, a, b in muts:
@@ -32,10 +51,11 @@ for name, f, a, b in muts:
         print("NOT APPLIED:", name)
         continue
     open(p, "w").write(s.replace(a, b, 1))
-    r = subprocess.run(["scripts/job.sh", "heavy", "--timeout", "120", "--", "tools/roc/roc", "test", d + "/t/main.roc"], capture_output=True, text=True)
+    r = subprocess.run(["timeout", "120", "tools/roc/roc", "test", "--specialize=yes", d + "/t/main.roc"], capture_output=True, text=True)
     out = r.stdout + r.stderr
     ok = "All (" in out and "passed" in out and "failed" not in out
     if not ok:
         killed += 1
     print("SURVIVED" if ok else "killed", "-", name, "|", [l for l in out.splitlines() if "fail" in l.lower() or "error" in l.lower()][:1])
 print(killed, "of", len(muts))
+sys.exit(0 if killed == len(muts) else 1)

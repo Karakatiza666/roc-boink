@@ -11,41 +11,45 @@ Text(e) := { run : Str -> Checked(Str, e) }.{
 	new = |{}| { run: |v| { out: Ok(v), hints: [Checked.blank({})] } }
 
 	## The base of every rule: `r` tests the value and notes itself in the hint.
-	step : Text(e), Checked.Rule(Str, e) -> Text(e)
-	step = |t, r| { run: |v| (t.run)(v).apply(r) }
+	rule : Text(e), Checked.Rule(Str, e) -> Text(e)
+	rule = |t, r| { run: |v| (t.run)(v).apply(r) }
 
 	trim : Text(e) -> Text(e)
-	trim = |t| t.step({ test: |s| Ok(s.trim()), note: |h| h })
+	trim = |t| t.rule({ test: |s| Ok(s.trim()), note: |h| h })
 
 	lower : Text(e) -> Text(e)
-	lower = |t| t.step({ test: |s| Ok(s.with_ascii_lowercased()), note: |h| h })
+	lower = |t| t.rule({ test: |s| Ok(s.with_ascii_lowercased()), note: |h| h })
 
 	required : Text(e) -> Text(e)
-	required = |t| t.step({ test: |s| if (s.is_empty()) Err(Required) else Ok(s), note: |h| { ..h, required: Bool.True } })
+	required = |t| t.rule({ test: |s| if (s.is_empty()) Err(Required) else Ok(s), note: |h| { ..h, required: Bool.True } })
 
 	min_len : Text(e), U64 -> Text(e)
 	min_len = |t, n|
-		t.step({
+		t.rule({
 			test: |s| if (chars(s) < n) Err(if (s.is_empty()) Required else TooShort(n)) else Ok(s),
 			note: |h| { ..h, required: h.required or n > 0, min_len: h.min_len.max(n) },
 		})
 
 	max_len : Text(e), U64 -> Text(e)
 	max_len = |t, n|
-		t.step({
+		t.rule({
 			test: |s| if (chars(s) > n) Err(TooLong(n)) else Ok(s),
 			note: |h| { ..h, max_len: if (h.max_len == 0) n else h.max_len.min(n) },
 		})
 
 	email : Text(e) -> Text(e)
-	email = |t| t.step({ test: |s| if (is_email(s)) Ok(s) else Err(NotEmail), note: |h| h })
+	email = |t| t.rule({ test: |s| if (is_email(s)) Ok(s) else Err(NotEmail), note: |h| h })
+
+	## An absolute URL with a host (`https://example.com/a`): a scheme, `://`, a host, no space.
+	url : Text(e) -> Text(e)
+	url = |t| t.rule({ test: |s| if (is_url(s)) Ok(s) else Err(NotUrl), note: |h| h })
 
 	one_of : Text(e), List(Str) -> Text(e)
-	one_of = |t, xs| t.step({ test: |s| if (xs.contains(s)) Ok(s) else Err(NotOneOf(xs)), note: |h| h })
+	one_of = |t, xs| t.rule({ test: |s| if (xs.contains(s)) Ok(s) else Err(NotOneOf(xs)), note: |h| h })
 
 	## The app's own rule: `check(|s| !s.contains(" "), HasSpace)` gives `Custom(HasSpace)`.
 	check : Text(e), (Str -> Bool), e -> Text(e)
-	check = |t, ok, e| t.step({ test: |s| if (ok(s)) Ok(s) else Err(Custom(e)), note: |h| h })
+	check = |t, ok, e| t.rule({ test: |s| if (ok(s)) Ok(s) else Err(Custom(e)), note: |h| h })
 
 	## The text after the rules, or the first issue.
 	parse : Text(e), Str -> Try(Str, List(Checked.Issue(e)))
@@ -95,4 +99,20 @@ is_email = |t|
 	match t.split_on("@") {
 		[local, domain] => !local.is_empty() and !domain.is_empty() and domain.split_on(".").all(|l| !l.is_empty()) and !t.contains(" ")
 		_ => Bool.False
+	}
+
+# The scheme (a letter, then letters, digits, `+`, `-`, `.`), `://`, and a host that is not empty
+# (the text after `://` does not start with `/`, `?` or `#`), with no space anywhere.
+is_url : Str -> Bool
+is_url = |t|
+	match t.split_first("://") {
+		Ok({ before, after }) => {
+			letter = |b| (b >= 97 and b <= 122) or (b >= 65 and b <= 90)
+			scheme = before.to_utf8()
+			head = scheme.first().map_ok(letter) == Ok(Bool.True)
+			rest = scheme.all(|b| letter(b) or (b >= 48 and b <= 57) or b == 43 or b == 45 or b == 46)
+			host = !after.is_empty() and !after.starts_with("/") and !after.starts_with("?") and !after.starts_with("#")
+			head and rest and host and !t.contains(" ")
+		}
+		Err(_) => Bool.False
 	}

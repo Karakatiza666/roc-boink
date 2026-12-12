@@ -22,18 +22,23 @@ Num(n, e) := { run : Checked.Entry(n) -> Checked(n, e) }.{
 		}
 
 	## The base of every rule: `r` tests the value and notes itself in the hint.
-	step : Num(n, e), Checked.Rule(n, e) -> Num(n, e)
-	step = |x, r| { run: |entry| (x.run)(entry).apply(r) }
+	rule : Num(n, e), Checked.Rule(n, e) -> Num(n, e)
+	rule = |x, r| { run: |entry| (x.run)(entry).apply(r) }
 
 	min : Num(n, e), n -> Num(n, e) where [n.is_lt : n, n -> Bool, n.to_str : n -> Str]
-	min = |x, lo| x.step({ test: |v| if (v < lo) Err(Below(lo.to_str())) else Ok(v), note: |h| { ..h, min: lo.to_str() } })
+	min = |x, lo| x.rule({ test: |v| if (v < lo) Err(Below(lo.to_str())) else Ok(v), note: |h| { ..h, min: lo.to_str() } })
 
 	max : Num(n, e), n -> Num(n, e) where [n.is_lt : n, n -> Bool, n.to_str : n -> Str]
-	max = |x, hi| x.step({ test: |v| if (hi < v) Err(Above(hi.to_str())) else Ok(v), note: |h| { ..h, max: hi.to_str() } })
+	max = |x, hi| x.rule({ test: |v| if (hi < v) Err(Above(hi.to_str())) else Ok(v), note: |h| { ..h, max: hi.to_str() } })
+
+	## A multiple of `s` (`step(5)`: 0, 5, 10), `NotStep` otherwise; the hint's `step` is `s`. A
+	## step of zero allows every value. Needs `rem_by`, so `Date` and `Time` have no `step`.
+	step : Num(n, e), n -> Num(n, e) where [n.rem_by : n, n -> n, n.is_zero : n -> Bool, n.to_str : n -> Str]
+	step = |x, s| x.rule({ test: |v| if (s.is_zero() or v.rem_by(s).is_zero()) Ok(v) else Err(NotStep(s.to_str())), note: |h| { ..h, step: s.to_str() } })
 
 	## The app's own rule: `check(|n| n % 2 == 0, Odd)` gives `Custom(Odd)`.
 	check : Num(n, e), (n -> Bool), e -> Num(n, e)
-	check = |x, ok, e| x.step({ test: |v| if (ok(v)) Ok(v) else Err(Custom(e)), note: |h| h })
+	check = |x, ok, e| x.rule({ test: |v| if (ok(v)) Ok(v) else Err(Custom(e)), note: |h| h })
 
 	## The number after the rules, or the first issue.
 	parse : Num(n, e), Checked.Entry(n) -> Try(n, List(Checked.Issue(e)))

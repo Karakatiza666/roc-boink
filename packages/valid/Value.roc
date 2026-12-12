@@ -11,20 +11,20 @@ Value(a, e) := { run : a -> Checked(a, e) }.{
 	new = |{}| { run: |v| { out: Ok(v), hints: [Checked.blank({})] } }
 
 	## The base of every rule: `r` tests the value and notes itself in the hint.
-	step : Value(a, e), Checked.Rule(a, e) -> Value(a, e)
-	step = |t, r| { run: |v| (t.run)(v).apply(r) }
+	rule : Value(a, e), Checked.Rule(a, e) -> Value(a, e)
+	rule = |t, r| { run: |v| (t.run)(v).apply(r) }
 
 	## A `Bool` that must be true (terms accepted): `Required` when it is not.
 	accepted : Value(Bool, e) -> Value(Bool, e)
-	accepted = |t| t.step({ test: |b| if (b) Ok(b) else Err(Required), note: |h| { ..h, required: Bool.True } })
+	accepted = |t| t.rule({ test: |b| if (b) Ok(b) else Err(Required), note: |h| { ..h, required: Bool.True } })
 
 	## One of `options`: `NotOneOf` (with the options as text) otherwise.
 	one_of : Value(a, e), List(a) -> Value(a, e) where [a.to_str : a -> Str, a.is_eq : a, a -> Bool]
-	one_of = |t, options| t.step({ test: |x| if (options.contains(x)) Ok(x) else Err(NotOneOf(options.map(|o| o.to_str()))), note: |h| h })
+	one_of = |t, options| t.rule({ test: |x| if (options.contains(x)) Ok(x) else Err(NotOneOf(options.map(|o| o.to_str()))), note: |h| h })
 
 	## The app's own rule: `check(|n| n % 2 == 0, Odd)` gives `Custom(Odd)`.
 	check : Value(a, e), (a -> Bool), e -> Value(a, e)
-	check = |t, ok, e| t.step({ test: |x| if (ok(x)) Ok(x) else Err(Custom(e)), note: |h| h })
+	check = |t, ok, e| t.rule({ test: |x| if (ok(x)) Ok(x) else Err(Custom(e)), note: |h| h })
 
 	## The value after the rules, or the first issue.
 	parse : Value(a, e), a -> Try(a, List(Checked.Issue(e)))
