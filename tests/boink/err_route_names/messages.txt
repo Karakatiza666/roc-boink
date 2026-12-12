@@ -1,0 +1,7 @@
+── ● NAME CLASH ── Bad.boink:3:24
+
+3 | Model : { draft : Str, root : Str }
+                           ^
+
+`root` is a field of `Model` and the state of the layout `RoutesLayout` above this page: rename the field.
+

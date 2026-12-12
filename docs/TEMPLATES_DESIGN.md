@@ -328,7 +328,7 @@ oninput={|text, c| c.log!(text); draft = text}           # any name
 | Not used | A `Ctx` parameter the body does not read still makes the act a `Ctx` act. Prefer one parameter |
 | Name | Checked as the event's parameter (4.4): a model field, a prop, `model`, a template name in scope, a Roc keyword or a `boink_` name is `NAME CLASH` or `HANDLER PARAMETER`. The two parameters have different names. `ctx` is not reserved: a field, a prop or a `<script>` name may be `ctx` |
 | `ctx` with no parameter | A handler that reads `ctx` with no `Ctx` parameter (the form before 0.0.3) is boink error `HANDLER PARAMETER`, which gives the rewrite: `` `ctx` is not bound: name the handler's `Ctx` as its second parameter, `onclick={\|_, ctx\| ...}`. `` |
-| Components | The handlers of a component are pure (version 3): a `Ctx` parameter there is boink error `COMPONENT` |
+| Components | The handlers of a component are pure (version 3): a `Ctx` parameter there is boink error `COMPONENT`. A page or layout of `routes/` (4.6, RT2) is the exception: its handlers take the root's `Ctx` |
 | Items of a part value or a payload | A handler with a `Ctx` parameter in an item of an `{#each}` over an `{#await}` part value or a `{:case}` payload is `AWAIT EACH` or `MATCH EACH`, at the parameter |
 | Language server | Hover on the parameter gives `Ctx(Model)` (in an item `Ctx(Item)`); completion offers it in the body and offers no `ctx` in a handler without it; the `HANDLER PARAMETER` error above is a diagnostic at the name |
 
@@ -394,9 +394,22 @@ boink_view = |boink_step, boink_props| View.el(...)
 | `modes` of a bind | a mask on the write modes the component infers for itself (5.6): `7` at the root; `5` (no quiet bit) when the part holds a list an `{#each}` shows or a key reads (since boink 0.14.0 the only quiet bit is a `select`'s, mode 3); `1` in an item, where a handler of the parent would have mode 0 or 1. A handler's mode is masked by the `modes` of the binds it writes only (`U8.bitwise_and(5, boink_props.count.modes)`) |
 | the write base | one named path for each bind (`\u(2)count:/... step:/...`): the engine joins a relative label to the path of the bind of its first segment (docs/BOINK_WRITES.md 3.1) |
 
-A bind is one path. A component that works on a record as a whole has one bind of the record type (`Binds : { c : Counted }`, `<Card bind:c={a} />`); a component that reads separate fields has one bind for each field. A parent that stores the part writes the type `Child.Binds` (`total : Counter.Binds`) and binds each field. A component with no binds has no `Binds`. The records are structural, so the component's functions have no annotations on the binds' functions; `roc check` of the use site types them. A component has no `Ctx` handlers in version 2. Props are functions of `(boink_m, boink_env, boink_d)`, so a prop can read an item.
+A bind is one path. A component that works on a record as a whole has one bind of the record type (`Binds : { c : Counted }`, `<Card bind:c={a} />`); a component that reads separate fields has one bind for each field. A parent that stores the part writes the type `Child.Binds` (`total : Counter.Binds`) and binds each field. A component with no binds has no `Binds`. The records are structural, so the component's functions have no annotations on the binds' functions; `roc check` of the use site types them. A component has no `Ctx` handlers (a page or a layout has, below). Props are functions of `(boink_m, boink_env, boink_d)`, so a prop can read an item.
 
 Errors of a use: a `bind:` that is not a field of `Binds`, a value prop given as a bind, a field of `Binds` with no `bind:` (COMPONENT PROP, errors, from the scope check); a `bind:` value that is not a path or not a place, such as a derived value (BIND). A type mismatch of a bind is roc's, at the props record of the use: `boink check` maps it to the tag of the use (golden err_bind_type); roc's text names the field.
+
+#### Pages and layouts (RT2)
+
+A route file, `routes/.../Page.boink` or `Layout.boink`, is a component that the router uses (gen `Options.route`; the route scan gives its role, the type of its parameters and the layouts above it). Its `<script lang="roc">` is not marked `component`, and its state is `Model`:
+
+| Name in the file | What | Writable |
+|---|---|---|
+| the fields of `Model` | bindable props: the router binds each one (`bind:likes={m.likes}`), so a write is labelled with its own path | yes |
+| one name per layout above it (`root`, `posts`) | a bindable prop of that layout's `Model` type (`bind:root={layouts.root}`); boink imports the layout's module | yes |
+| `params` | a value prop: the record of the parameters of its segments (only when they have some) | no |
+| `route`, `nav` | value props: the current `Route` and the `Router.Nav`; boink imports `Route` and `core.Router` when the file names them | no |
+
+Its handlers may take a `Ctx`, the root's (also in an `{#each}` item: there is no item `Ctx` in a route file), so `Router.push!(ctx, ...)`, `ctx.log!` and tasks work as at the top of an app template. `ctx.at(...)` names its `Model` fields and the layouts' names (`ctx.at(likes, user: root.user)`): each writer reaches its place through the bind's `get` and `over` with the env of the handler's call, and its token is relative (`>likes`), so the engine joins it to the use's write base as a handler label. A handler with a `Ctx` that writes a bind has its mode masked by the bind's `modes`, from the table `boink_modes_with`. The `<script module>` defines `init` (its state from `params`, or for the root layout from the flags: `Str -> Model`), required with a `Model` and refused without one, and the optional `guard`; both are members of the module (`RoutesPostsIdPage.init`) for the router. A layout renders the pages below it with `{@render children()}`, its one slot; a page has no slot. Errors: NAME CLASH (a `Model` field named `params`, `route`, `nav` or a layout's name; two layouts with one name), `PAGE` or `LAYOUT` (`component`, `model=`, `Binds` or `Props` in its script; `init` missing, or out of `<script module>`; a slot), PLACE (`ctx.at` of something else). `boink emit` and `explain` of a route file take `--route=page|layout`, `--route-params=<type>` and `--route-layouts=<name>:<Module>,...`; a template that uses route files takes `--route-sibling=<Module>;page|layout[;<type>[;<layouts>]]` for each (golden `tests/boink/routes_page`).
 
 #### Children (JF7)
 

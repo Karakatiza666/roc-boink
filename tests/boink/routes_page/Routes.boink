@@ -1,0 +1,61 @@
+<script lang="roc">
+import core.Router
+import Route
+import RoutesLayout
+import RoutesPostsLayout
+import RoutesPage
+import RoutesPostsIdPage
+
+# RT2: the router template of this tree, in the shape RT3 generates (rt-router.md 7), with no
+# port and no effect: each page and layout field bound one by one, each layout above a file
+# bound by its name.
+Page : [Index, PostsTree(Posts)]
+
+Posts : [PostsId({ id : U64 }, RoutesPostsIdPage.Model)]
+
+Layouts : { root : RoutesLayout.Model, posts : RoutesPostsLayout.Model }
+
+Model : { nav : Router.Nav, route : Route, page : Page, layouts : Layouts }
+
+page_of : Route -> Page
+page_of = |r| match r {
+	Index => Index
+	PostsId(p) => PostsTree(PostsId(p, RoutesPostsIdPage.init(p)))
+}
+
+verdict : Model -> [Show, Redirect(Route)]
+verdict = |m| match m.page {
+	PostsTree(PostsId(p, _)) => RoutesPostsIdPage.guard(p, m.layouts)
+	_ => Show
+}
+
+is_shown : Model -> Bool
+is_shown = |m| match verdict(m) {
+	Show => Bool.True
+	Redirect(_) => Bool.False
+}
+</script>
+
+<script module lang="roc">
+start : Str -> Model
+start = |flags| {
+	r = Route.parse(flags)
+	{ nav: Router.start(flags, 0), route: r, page: page_of(r), layouts: { root: RoutesLayout.init(""), posts: RoutesPostsLayout.init({}) } }
+}
+</script>
+
+<div style="display: contents">
+	<RoutesLayout bind:user={layouts.root.user} bind:count={layouts.root.count} route={route} nav={nav}>
+		{#if is_shown(model)}
+			{#match page}
+				{:case Index}<RoutesPage route={route} nav={nav} bind:root={layouts.root} />
+				{:case PostsTree(sub)}
+					<RoutesPostsLayout bind:filter={layouts.posts.filter} bind:tags={layouts.posts.tags} bind:root={layouts.root} route={route} nav={nav}>
+						{#match sub}
+							{:case PostsId(p, m)}<RoutesPostsIdPage bind:likes={m.likes} bind:draft={m.draft} params={p} route={route} nav={nav} bind:root={layouts.root} bind:posts={layouts.posts} />
+						{/match}
+					</RoutesPostsLayout>
+			{/match}
+		{/if}
+	</RoutesLayout>
+</div>

@@ -1,0 +1,57 @@
+<script lang="roc">
+import core.Io
+import core.Writer
+
+# RT2: a page (`routes/posts/[id=U64]/Page.boink`): its `Model` fields are bare names,
+# `params`, `route` and `nav` are its props, and each layout above it is a name (`root`,
+# `posts`). `ctx.at(likes)` gives the task a writer of the page's `likes`, wherever the
+# router keeps it.
+Model : { likes : I64, draft : Str }
+
+count_likes! : U64, Io({}), Writer(I64) => Try({}, [Canceled])
+count_likes! = |id, _io, w| {
+	w.write!(|_| id.to_i64_wrap() * 10)
+	Ok({})
+}
+
+count_both! : Io({}), Writer({ likes : I64, count : I64 }) => Try({}, [Canceled])
+count_both! = |_io, w| {
+	w.write!(|b| { likes: b.likes + 1, count: b.count + 1 })
+	Ok({})
+}
+
+title! : U64, Io({}) => Try(Str, [Canceled])
+title! = |id, _io| Ok("Post ${id.to_str()}")
+</script>
+
+<script module lang="roc">
+init : { id : U64 } -> Model
+init = |_params| { likes: 0, draft: "" }
+
+guard : { id : U64 }, { root : RoutesLayout.Model, posts : RoutesPostsLayout.Model } -> [Show, Redirect(Route)]
+guard = |_params, layouts| if layouts.root.user == "" Redirect(Index) else Show
+</script>
+
+<article id="post">
+	<h2 id="title">Post {params.id} at {nav.url}</h2>
+	<button id="like" onclick={|_| likes = likes + 1}>Like ({likes})</button>
+	<textarea id="draft" bind:value={draft}></textarea>
+	<button id="next" onclick={|_, ctx| Router.push!(ctx, Route.href(PostsId({ id: params.id + 1 })))}>Next</button>
+	<button id="load" onclick={|_, ctx| ctx.at(likes).run!(|io, w| count_likes!(params.id, io, w))}>Load</button>
+	<button id="load-both" onclick={|_, ctx| ctx.at(both: (likes, root.count)).run!(|io, w| count_both!(io, w.both))}>Load both</button>
+	{#await |io| title!(params.id, io)}
+		<p id="loading">Loading</p>
+	{:then t}
+		<button id="keep" onclick={|_, ctx| {
+			ctx.log!(t)
+			draft = t
+		}}>{t}</button>
+	{/await}
+	<button id="save" onclick={|_, ctx| {
+		ctx.log!("saved ${draft}")
+		draft = ""
+	}}>Save</button>
+	<button id="set-user" onclick={|_| root.user = "from-page"}>set user</button>
+	<button id="set-filter" onclick={|_| posts.filter = draft}>filter</button>
+	<span id="is-index">{if route == Index "index" else "post"}</span>
+</article>

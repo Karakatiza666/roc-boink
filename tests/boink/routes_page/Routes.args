@@ -1,0 +1,4 @@
+--route-sibling=RoutesLayout;layout
+--route-sibling=RoutesPostsLayout;layout;;root:RoutesLayout
+--route-sibling=RoutesPage;page;;root:RoutesLayout
+--route-sibling=RoutesPostsIdPage;page;{ id : U64 };root:RoutesLayout,posts:RoutesPostsLayout

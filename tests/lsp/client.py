@@ -228,6 +228,8 @@ def check_messages(srv):
         boinks = sorted(f for f in os.listdir(d) if f.endswith(".boink"))
         if not boinks:
             continue  # only template cases are LSP message cases; boink CLI goldens on .roc files are boink-test cases
+        if any(f.endswith(".args") for f in os.listdir(d)):
+            continue  # a route file (RT2) gets its role from `boink emit` flags; the server learns it from the route scan (RT3)
         boink = boinks[0]
         path = os.path.join(d, boink)
         text = srv.open(path)

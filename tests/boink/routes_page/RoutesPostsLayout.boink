@@ -1,0 +1,23 @@
+<script lang="roc">
+# RT2: a layout below the root (`routes/posts/Layout.boink`): its own state, and the root
+# layout's state as the name `root`. A handler in an item takes the root's `Ctx` too.
+Model : { filter : Str, tags : List(Str) }
+</script>
+
+<script module lang="roc">
+init : {} -> Model
+init = |_| { filter: "", tags: ["a", "b"] }
+</script>
+
+<section id="posts-layout">
+	<input id="filter" bind:value={filter} />
+	<span id="posts-user">{root.user}</span>
+	<button id="posts-home" onclick={|_, ctx| Router.push!(ctx, Route.href(Index))}>Home</button>
+	{#each tags as t (t)}
+		<button class="tag" onclick={|_, ctx| {
+			ctx.log!(t)
+			filter = t
+		}}>{t}</button>
+	{/each}
+	{@render children()}
+</section>

@@ -1364,10 +1364,42 @@ pub const Options = struct {
     /// and `upstream.source` (`Post.md`) its source. Each map line and each `# file:line:col`
     /// comment then names the plugin's source. Null: the template is the source.
     upstream: ?*const srcmap.Map = null,
+    /// A route file (docs/TEMPLATES_DESIGN.md 4.6, "Pages and layouts", RT2): `routes/.../Page.boink` or
+    /// `Layout.boink`, as the route scan gives it. Null: a template or a component.
+    route: ?Route = null,
 };
 
-/// `explain`: with `Options.explain`, the report of `boink explain`.
-pub const Output = struct { roc: []const u8, map: []const u8, explain: []const u8 = "" };
+/// The role of a route file and the names it gets from its place in the `routes/` tree (RT2).
+/// The template compiles as a component whose bindable props are the fields of its `Model`
+/// (the router binds each one, `bind:likes={m.likes}`) and one per ancestor layout (that
+/// layout's `Model`, `bind:root={layouts.root}`), and whose value props are `params` (when
+/// its segments have parameters), `route : Route` and `nav : Router.Nav`. Its handlers may
+/// take a `Ctx`: the root's, as at the top of an app template.
+pub const Route = struct {
+    role: Role,
+    /// The Roc type of `params`, the record of the parameters of the file's segments
+    /// (`{ id : U64 }`); "" when there are none (no `params`).
+    params: []const u8 = "",
+    /// The ancestor layouts, root first: the name of each one's state in this file (`root`,
+    /// `posts`) and its module (`RoutesLayout`, `RoutesPostsLayout`). Not the layout itself.
+    layouts: []const Layout = &.{},
+
+    pub const Role = enum { page, layout };
+    pub const Layout = struct { name: []const u8, module: []const u8 };
+
+    pub fn word(r: Route) []const u8 {
+        return @tagName(r.role);
+    }
+};
+
+/// What a route file defines in its `<script module>` (RT2), for the generated router (RT3):
+/// `init` (from the params, or for the root layout from the flags, to its `Model`) and
+/// `guard` (`Params, Layouts -> [Show, Redirect(Route)]`).
+pub const RouteFns = struct { model: bool = false, init: bool = false, guard: bool = false };
+
+/// `explain`: with `Options.explain`, the report of `boink explain`. `route`: for a route
+/// file (`Options.route`), its `Model` and the functions its module script defines.
+pub const Output = struct { roc: []const u8, map: []const u8, explain: []const u8 = "", route: RouteFns = .{} };
 
 /// A handler or a label scope, for `boink explain`: where, what, its set (writes or labels).
 /// `kind` and `len` for the leaves and runs of a handler body (`write`, `run`; the length of its text).
@@ -1719,6 +1751,12 @@ pub const Gen = struct {
         };
         for (roles) |r| if (std.mem.eql(u8, r[0], n)) return r[1];
         return "a parameter";
+    }
+
+    /// A component whose handlers are pure: every component but a route file (RT2), whose
+    /// handlers may take the root's `Ctx`.
+    fn pureComponent(g: *const Gen) bool {
+        return g.component and g.opts.route == null;
     }
 
     fn isReserved(g: *Gen, n: []const u8) bool {
@@ -2683,11 +2721,12 @@ pub const Gen = struct {
         const c = at.ctx orelse return;
         const cname = c.text(g.src);
         if (std.mem.eql(u8, cname, "_")) return;
-        const each = g.innermostEach();
+        // RT2: in a page or layout the `Ctx` is the root's, in an item too (no zoom).
+        const each = if (g.opts.route != null) null else g.innermostEach();
         if (check) {
             if (std.mem.eql(u8, cname, name)) return g.fail(c.start, "NAME CLASH", "`{s}` is both parameters of this handler: rename one.", .{name});
             try g.paramName(cname, c.start);
-            if (g.component) return g.fail(c.start, "COMPONENT", "A handler with a `Ctx` parameter in a component: not yet, the handlers of a component are pure for now.", .{});
+            if (g.pureComponent()) return g.fail(c.start, "COMPONENT", "A handler with a `Ctx` parameter in a component: not yet, the handlers of a component are pure for now.", .{});
             // AW6.4, JF5: the item's `Ctx` would write an item that is constant in its part,
             // or whose place does not stay when the case changes.
             if (each) |id| if (g.eachPay(id)) {
@@ -3324,7 +3363,7 @@ pub const Gen = struct {
                             try g.pushParam(at, "", true);
                             const body = try g.handlerBody(at, el);
                             if (g.needsCtx(at, &body)) {
-                                if (g.component) return g.fail(at.value.expr.span.start, "COMPONENT", "A handler with a `Ctx` (an effect statement) in a component: not yet, the handlers of a component are pure for now.", .{});
+                                if (g.pureComponent()) return g.fail(at.value.expr.span.start, "COMPONENT", "A handler with a `Ctx` (an effect statement) in a component: not yet, the handlers of a component are pure for now.", .{});
                             }
                             try g.noteBody(&body, at.value.expr.span.start);
                             g.scope.shrinkRetainingCapacity(before);
@@ -4033,7 +4072,7 @@ pub const Gen = struct {
         // against the component's slot table.
         {
             const tag = el.tag.text(g.src);
-            if (g.opts.comps) |cs| if (cs.read(cs.ctx, tag)) |text| if (try scopem.componentSlotsWith(g.a, text, cs)) |slots| {
+            if (g.opts.comps) |cs| if (try cs.slotsOf(g.a, tag)) |slots| {
                 const found = try scopem.checkSlots(g.a, g.src, el, tag, slots);
                 if (found.len > 0) return g.fail(found[0].start, found[0].title, "{s}", .{found[0].message});
             };
@@ -4286,8 +4325,7 @@ pub const Gen = struct {
     /// The slot table of component `tag` (JF7), null without its source.
     fn slotsOf(g: *Gen, tag: []const u8) E!?[]const scopem.Slot {
         const cs = g.opts.comps orelse return null;
-        const text = cs.read(cs.ctx, tag) orelse return null;
-        return scopem.componentSlotsWith(g.a, text, cs);
+        return cs.slotsOf(g.a, tag);
     }
 
     const ContentState = struct { scope_len: usize, framed: bool };
@@ -4346,7 +4384,7 @@ pub const Gen = struct {
     fn lowerContent(g: *Gen, el: *const parse.Element, tag: []const u8, use: UseReads) E!?[]const Give {
         var names: std.ArrayList([]const u8) = .empty;
         if (g.opts.comps) |cs| {
-            if (cs.read(cs.ctx, tag)) |text| if (try scopem.componentSlotsWith(g.a, text, cs)) |slots| for (slots) |sl| try names.append(g.a, sl.name);
+            if (try cs.slotsOf(g.a, tag)) |slots| for (slots) |sl| try names.append(g.a, sl.name);
         } else {
             for (el.kids) |k| switch (k) {
                 .snippet => |x| try names.append(g.a, x.name.text(g.src)),
@@ -5463,7 +5501,7 @@ pub const Gen = struct {
         }.lt);
         const json = g.opts.explain == .json;
         var o: std.ArrayList(u8) = .empty;
-        if (json) try o.appendSlice(g.a, "[\n") else if (g.component) try o.print(g.a, "{s}: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).\n", .{g.sourceName()});
+        if (json) try o.appendSlice(g.a, "[\n") else if (g.component) try o.print(g.a, "{s}: a {s}: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).\n", .{ g.sourceName(), if (g.opts.route) |r| try g.print("{s} (a component of the router, RT2)", .{r.word()}) else "component" });
         for (rows.items, 0..) |r, k| {
             const at = g.explainAt(r.pos);
             const lc = at.lc;
@@ -6387,7 +6425,13 @@ pub const Gen = struct {
             // `ctx.at(...).run!(t)`: `t` goes to its wrapper, `boink_at_N(t)` (X2).
             for (g.cur_at) |site| if (site.arg == i or site.end == i) {
                 if (s.span) |sp| try s.line.copy(g.a, buf, sp, t.start, body.mapped);
-                try s.line.s(g.a, if (site.arg == i) try g.print("boink_at_{d}(", .{site.helper}) else ")");
+                if (site.arg == i and g.component) {
+                    // RT2: the binds' `Scope`s and the place of the call (`bindWriterOf`).
+                    g.markProps();
+                    g.markEnv();
+                    g.markD();
+                    try s.line.s(g.a, try g.print("boink_at_{d}(boink_props, boink_env, boink_d, ", .{site.helper}));
+                } else try s.line.s(g.a, if (site.arg == i) try g.print("boink_at_{d}(", .{site.helper}) else ")");
                 s.span = t.start;
             };
             if (use_at[i]) |u| if (g.resolve(body.uses[u].name)) |k| {
@@ -6689,11 +6733,14 @@ pub const Gen = struct {
                 if (tokens.items.len > 0) try tokens.append(g.a, ' ');
                 try tokens.append(g.a, '>');
                 const ls = try g.labelsOf(m);
+                // In a route file (RT2) the labels are relative: the engine joins them to the
+                // write base of the use, as the handler's own labels (`underScope`).
+                const root: []const u8 = if (g.component) "" else "/";
                 if (ls.len == 0) try tokens.append(g.a, '/') else {
                     var it = std.mem.splitScalar(u8, ls, ' ');
                     var first = true;
                     while (it.next()) |l| {
-                        try tokens.print(g.a, "{s}/{s}", .{ if (first) "" else "+", l });
+                        try tokens.print(g.a, "{s}{s}{s}", .{ if (first) "" else "+", root, l });
                         first = false;
                     }
                 }
@@ -6790,7 +6837,9 @@ pub const Gen = struct {
         const text = body.buf[toks[0].start..toks[toks.len - 1].end];
         const p = try g.asPath(body.buf, toks) orelse
             return g.fail(pos, "PLACE", "`{s}` is not a path: `ctx.at` takes paths of the model (`hits`, `feed.items`), `name: path`, groups `name: (a, b)` and `model`.", .{try g.shortText(text)});
-        const pl = try g.place(p.root, p.path) orelse
+        const pl = try g.place(p.root, p.path) orelse if (g.opts.route) |r|
+            return g.fail(pos, "PLACE", "`{s}` is not a field of this {s}'s `Model` or the name of a layout above it: in a {s}, `ctx` is the root's, so `ctx.at` names {s}.", .{ try g.shortText(text), r.word(), r.word(), try g.atNames() })
+        else
             return g.fail(pos, "PLACE", "`{s}` is not a model field or an item: `ctx.at` names the places the task writes.", .{p.root});
         const segs: []const []const u8 = switch (pl.root) {
             .field => |f| blk: {
@@ -6802,6 +6851,12 @@ pub const Gen = struct {
             .item, .part, .arg => pl.path,
             .payload => return g.fail(pos, "PLACE", "`{s}` is a payload name of a `{{#match}}` case: `ctx.at` names paths of the model. Name the path of the match value.", .{try g.shortText(text)}),
         };
+        // RT2: the `Ctx` of a page or layout is the root's, also in an item: `ctx.at` names
+        // its state's fields and the layouts' names, whose places the router binds.
+        if (g.opts.route) |r| {
+            if (pl.root != .field) return g.fail(pos, "PLACE", "`{s}` is not a field of this {s}'s `Model` or the name of a layout above it: in a {s}, `ctx` is the root's, so `ctx.at` names {s}.", .{ try g.shortText(text), r.word(), r.word(), try g.atNames() });
+            return .{ .place = pl, .segs = segs, .last = segs[segs.len - 1] };
+        }
         if (g.innermostEach()) |id| {
             const item = g.eaches.items[id].item_name;
             if (pl.root != .item or pl.root.item != id)
@@ -6823,7 +6878,11 @@ pub const Gen = struct {
         try g.addImport("import core.Writer");
         const n: u32 = @intCast(g.at_helpers.items.len);
         var o: Buf = .{};
-        try o.f(g.a, "boink_at_{d} = |boink_t!| |boink_io|\n", .{n});
+        // In a route file (RT2) a writer reaches its place through the `Scope` of the bind,
+        // with the env and depth of the handler's call.
+        if (g.component) {
+            try o.f(g.a, "boink_at_{d} = |boink_props, boink_env, boink_d, boink_t!| |boink_io|\n", .{n});
+        } else try o.f(g.a, "boink_at_{d} = |boink_t!| |boink_io|\n", .{n});
         if (ws.len == 1 and !ws[0].named) {
             try o.s(g.a, "\tboink_t!(Io.effects(boink_io), ");
             try g.writerOf(&o, ws[0], base, 1);
@@ -6849,6 +6908,7 @@ pub const Gen = struct {
     /// `Writer.of(boink_io, k, lens)` of `w`, the lines after the first at `depth` tabs. The
     /// lenses write in place (`{ ..s, f: f(s.f) }`, docs/BOINK_TASK_WRITES.md Y0.6 row 3).
     fn writerOf(g: *Gen, o: *Buf, w: AtWriter, k: u32, depth: usize) E!void {
+        if (g.component) return g.bindWriterOf(o, w, k, depth);
         const tabs = "\t\t\t\t\t\t\t\t";
         if (!w.group) {
             const segs = w.segs[0];
@@ -6892,6 +6952,59 @@ pub const Gen = struct {
         if (top.items.len > 0) {
             try o.f(g.a, "{s}\t\t\t{{ ..{s}{s} }}\n", .{ t, cur, top.items });
         } else try o.f(g.a, "{s}\t\t\t{s}\n", .{ t, cur });
+        try o.f(g.a, "{s}\t\t}},\n{s}\t),\n{s})", .{ t, t, t });
+    }
+
+    /// The names `ctx.at` takes in a route file (RT2): its `Model` fields and the names of
+    /// the layouts above it.
+    fn atNames(g: *Gen) ![]const u8 {
+        var names: std.ArrayList([]const u8) = .empty;
+        for (g.fields) |f| try names.append(g.a, try g.print("`{s}`", .{f.name}));
+        if (names.items.len == 0) return "nothing: this file has no state and no layout above it";
+        return joinAnd(g.a, names.items);
+    }
+
+    /// A read of the path `segs` (a bind's name, then fields) of a route file through the
+    /// bind's `Scope`: `(boink_props.root.get)(boink_s, boink_env, boink_d).user`.
+    fn bindRead(g: *Gen, segs: []const []const u8) ![]const u8 {
+        return g.joinPath(try g.print("(boink_props.{s}.get)(boink_s, boink_env, boink_d)", .{segs[0]}), segs[1..]);
+    }
+
+    /// `bindRead`'s update: `(boink_props.root.over)(s, boink_env, boink_d, |boink_v| ...)`.
+    /// The value at the path becomes `boink_f(old)`, or `put` when it is given.
+    fn bindOver(g: *Gen, s: []const u8, segs: []const []const u8, put: ?[]const u8) ![]const u8 {
+        const head = try g.print("(boink_props.{s}.over)({s}, boink_env, boink_d, ", .{ segs[0], s });
+        if (segs.len == 1) return g.print("{s}{s})", .{ head, if (put) |p| try g.print("|_| {s}", .{p}) else "boink_f" });
+        const new = put orelse try g.print("boink_f({s})", .{try g.joinPath("boink_v", segs[1..])});
+        const up = try g.pathUpdate("boink_v", segs[1..], try Buf.of(g.a, new));
+        return g.print("{s}|boink_v| {s})", .{ head, up.text.items });
+    }
+
+    /// `writerOf` in a route file (RT2): the lens reads and writes through the binds' `Scope`s
+    /// (their places are where the router keeps the state), with the env and depth of the
+    /// handler's call. A group writes its paths one after the other, in one write.
+    fn bindWriterOf(g: *Gen, o: *Buf, w: AtWriter, k: u32, depth: usize) E!void {
+        const tabs = "\t\t\t\t\t\t\t\t";
+        if (!w.group) {
+            const segs = w.segs[0];
+            try o.f(g.a, "Writer.of(boink_io, {d}, Lens.new(|boink_s| {s}, |boink_s, boink_f| {s}))", .{ k, try g.bindRead(segs), try g.bindOver("boink_s", segs, null) });
+            return;
+        }
+        var rec: std.ArrayList(u8) = .empty;
+        try rec.appendSlice(g.a, "{ ");
+        for (w.segs, w.fields, 0..) |sg, f, x| try rec.print(g.a, "{s}{s}: {s}", .{ if (x > 0) ", " else "", f, try g.bindRead(sg) });
+        try rec.appendSlice(g.a, " }");
+        const t = tabs[0..depth];
+        try o.f(g.a, "Writer.of(\n{s}\tboink_io,\n{s}\t{d},\n{s}\tLens.new(\n", .{ t, t, k, t });
+        try o.f(g.a, "{s}\t\t|boink_s| {s},\n", .{ t, rec.items });
+        try o.f(g.a, "{s}\t\t|boink_s, boink_f| {{\n{s}\t\t\tboink_g = boink_f({s})\n", .{ t, t, rec.items });
+        var cur: []const u8 = "boink_s";
+        for (w.segs, w.fields, 0..) |sg, f, x| {
+            const nv = try g.print("boink_s{d}", .{x + 1});
+            try o.f(g.a, "{s}\t\t\t{s} = {s}\n", .{ t, nv, try g.bindOver(cur, sg, try g.print("boink_g.{s}", .{f})) });
+            cur = nv;
+        }
+        try o.f(g.a, "{s}\t\t\t{s}\n", .{ t, cur });
         try o.f(g.a, "{s}\t\t}},\n{s}\t),\n{s})", .{ t, t, t });
     }
 
@@ -7110,6 +7223,7 @@ pub const Gen = struct {
         if (with) {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
+            if (mode != 0 and g.component) g.acts_with.items[idx].modes = try g.bindModes(deps);
             return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .writers = ats.tokens, .prevent = prevent, .stop = stop, .capture = capture, .samples = samples, .lock = lock };
         }
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
@@ -7440,6 +7554,7 @@ pub const Gen = struct {
             return g.print("On(\"{s}\", {s}, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p{d}({d}, {s}, boink_m, boink_env, boink_d, boink_ev){s}))", .{ event, masked, p, h.idx, vs, if (g.acts_mask) ".0" else "" });
         }
         const cn = g.cnArg();
+        if (h.with and g.component) return g.print("boink_on_with(boink_step, boink_props, {s}\"{s}\", {s}, {d})", .{ cn, event, masked, h.idx });
         if (h.with) return g.print("boink_on_with({s}\"{s}\", {d}, {d})", .{ cn, event, @as(u16, mode) | flags, h.idx });
         if (g.component) return g.print("boink_on(boink_step, boink_props, {s}\"{s}\", {s}, {d})", .{ cn, event, masked, h.idx });
         return g.print("boink_on({s}\"{s}\", {d}, {d})", .{ cn, event, @as(u16, mode) | flags, h.idx });
@@ -9564,7 +9679,7 @@ pub const Gen = struct {
         if (mainArms(g.acts_with.items) > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- handlers with a Ctx ----");
-            const sig = try g.print("U64, {s}{s}, List(U64), U64, Str, Ctx({s}) => {s}", .{ cs, g.model, g.model, g.model });
+            const sig: ?[]const u8 = if (g.component) null else try g.print("U64, {s}{s}, List(U64), U64, Str, Ctx({s}) => {s}", .{ cs, g.model, g.model, g.model });
             const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@backingInt(Table.acts_with)]) "boink_ev" else "_boink_ev", if (g.uses_ctx) "boink_ctx" else "_boink_ctx" });
             try g.table_(&o, "boink_acts_with!", sig, ps, g.acts_with.items, "handler");
         }
@@ -9590,6 +9705,11 @@ pub const Gen = struct {
             }
             if (mainArms(g.acts.items) > 0) {
                 try o.ln(a, 0, try g.print("boink_on = |boink_step, boink_props, {s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, {s}boink_m, boink_env, boink_d, boink_ev)))", .{ cnp, cnp }));
+                try o.ln(a, 0, "");
+            }
+            // RT2: a route file's handlers with the root's `Ctx`.
+            if (mainArms(g.acts_with.items) > 0) {
+                try o.ln(a, 0, try g.print("boink_on_with = |boink_step, boink_props, {s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_step, boink_props, {s}boink_m, boink_env, boink_d, boink_ev, boink_ctx)))", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (g.used_scope) {
@@ -10157,6 +10277,14 @@ pub const Gen = struct {
     fn compModes(g: *const Gen) bool {
         if (!g.component) return false;
         for (g.acts.items) |arm| if (arm.part == null and arm.modes != null) return true;
+        return g.compModesWith();
+    }
+
+    /// `compModes` for the acts with the root's `Ctx` of a route file (RT2): their own table,
+    /// `boink_modes_with`.
+    fn compModesWith(g: *const Gen) bool {
+        if (!g.component) return false;
+        for (g.acts_with.items) |arm| if (arm.part == null and arm.modes != null) return true;
         return false;
     }
 
@@ -10336,6 +10464,14 @@ pub const Gen = struct {
             for (g.acts.items, 0..) |arm, k| if (arm.part == null) if (arm.modes) |m| try o.ln(a, 2, try g.print("{d} => {s}", .{ k, m }));
             try o.ln(a, 2, "_ => 7");
             try o.ln(a, 1, "}");
+            if (g.compModesWith()) {
+                try o.ln(a, 0, "");
+                try o.ln(a, 0, "boink_modes_with = |boink_props, boink_i|");
+                try o.ln(a, 1, "match boink_i {");
+                for (g.acts_with.items, 0..) |arm, k| if (arm.part == null) if (arm.modes) |m| try o.ln(a, 2, try g.print("{d} => {s}", .{ k, m }));
+                try o.ln(a, 2, "_ => 7");
+                try o.ln(a, 1, "}");
+            }
         }
         // One op from its spec.
         const cx = if (any_with or g.acts_mask or g.branch_tables.items.len > 0 or g.op_settle) "boink_cx" else "_boink_cx";
@@ -10404,9 +10540,11 @@ pub const Gen = struct {
         }
         if (mainArms(g.acts.items) > 0 or any_with) {
             const ab = try g.print("boink_ab({s}boink_o.i{s})", .{ if (g.acts_mask) cnp else sp, if (g.acts_mask) ", boink_cx" else "" });
-            const wb = try g.print("Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block))))", .{cnp});
+            const wb = try g.print("Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block))))", .{if (C) sp else cnp});
             const act = if (!any_with) ab else if (mainArms(g.acts.items) == 0) wb else try g.print("if (boink_o.j == 1) {s} else {s}", .{ wb, ab });
-            const code = if (g.compModes()) "if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_modes(boink_props, boink_o.i)) else boink_code" else "boink_code";
+            const code = if (g.compModesWith())
+                "if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, if (boink_o.j == 1) boink_modes_with(boink_props, boink_o.i) else boink_modes(boink_props, boink_o.i)) else boink_code"
+            else if (g.compModes()) "if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_modes(boink_props, boink_o.i)) else boink_code" else "boink_code";
             try o.ln(a, 2, try g.print("8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => {{ code: {s}, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: {s}, branch: boink_st.branch }}", .{ code, act }));
         }
         try o.ln(a, 2, "_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }");
@@ -10715,23 +10853,32 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
             g.component = s.component;
         }
     }
-    const pk = private orelse return diag.report(0, "NO MODEL", "There is no `<script lang=\"roc\">` with the model type `Model`.", .{});
-    const pinfo = infos.items[pk];
+    const pk = private orelse if (opts.route != null) blk: {
+        // A route file with no `<script>`: no state, no script names.
+        g.component = true;
+        break :blk null;
+    } else return diag.report(0, "NO MODEL", "There is no `<script lang=\"roc\">` with the model type `Model`.", .{});
+    const empty_info: parse.ScriptInfo = .{ .imports = &.{}, .aliases = &.{}, .names = &.{}, .first_line = 0, .copy = .{ .start = 0, .end = 0 } };
+    const pinfo = if (pk) |k| infos.items[k] else empty_info;
+    const pstart: u32 = if (pk) |k| file.scripts[k].body.start else 0;
+    if (opts.route) |r| try routeScript(&g, r, file.scripts, pk);
     g.aliases = pinfo.aliases;
-    try g.scanFns(pinfo.copy, file.scripts, false);
+    if (pk != null) try g.scanFns(pinfo.copy, file.scripts, false);
     for (file.scripts, infos.items) |s, inf| if (s.module) try g.scanFns(inf.copy, file.scripts, true);
     for (pinfo.aliases) |al| {
         if (std.mem.eql(u8, al.name, g.model)) {
-            g.fields = (try parse.recordFields(a, al.body)) orelse return diag.report(file.scripts[pk].body.start, "MODEL", "`{s}` is not a record type.", .{g.model});
+            g.fields = (try parse.recordFields(a, al.body)) orelse return diag.report(pstart, "MODEL", "`{s}` is not a record type.", .{g.model});
             break;
         }
-    } else if (!g.component) return diag.report(file.scripts[pk].body.start, "NO MODEL", "`<script>` has no type alias `{s} : {{ ... }}`.", .{g.model});
+    } else if (!g.component) return diag.report(pstart, "NO MODEL", "`<script>` has no type alias `{s} : {{ ... }}`.", .{g.model});
+    var route_fns: RouteFns = .{};
+    if (opts.route) |r| route_fns = try routeNames(&g, r, file.scripts, infos.items);
     // A component's `Binds` (CB1) is optional: without it, no bindable prop.
     // A field is a local of the generated code (`count = boink_m.count`): it must not be one of its names.
-    for (g.fields) |fl| if (g.isReserved(fl.name) or std.mem.startsWith(u8, fl.name, "boink_")) return diag.report(file.scripts[pk].body.start, "NAME CLASH", "The field `{s}` of `{s}` is a name of the generated code: rename the field.", .{ fl.name, g.model });
+    for (g.fields) |fl| if (g.isReserved(fl.name) or std.mem.startsWith(u8, fl.name, "boink_")) return diag.report(pstart, "NAME CLASH", "The field `{s}` of `{s}` is a name of the generated code: rename the field.", .{ fl.name, g.model });
     if (g.component) for (pinfo.aliases) |al| if (std.mem.eql(u8, al.name, "Props")) {
-        g.props = (try parse.recordFields(a, al.body)) orelse return diag.report(file.scripts[pk].body.start, "PROPS", "`Props` is not a record type.", .{});
-        for (g.props) |p| if (g.isField(p.name)) return diag.report(file.scripts[pk].body.start, "NAME CLASH", "`{s}` is a field of `{s}` and of `Props`: rename one.", .{ p.name, g.model });
+        g.props = (try parse.recordFields(a, al.body)) orelse return diag.report(pstart, "PROPS", "`Props` is not a record type.", .{});
+        for (g.props) |p| if (g.isField(p.name)) return diag.report(pstart, "NAME CLASH", "`{s}` is a field of `{s}` and of `Props`: rename one.", .{ p.name, g.model });
         // A prop is a local of the generated code too (PM1: `model` is a name of it).
         for (g.props) |p| {
             if (g.isReserved(p.name)) return diag.report(g.fieldPos(p.name), "NAME CLASH", "The prop `{s}` is a name of the generated code ({s}): rename the prop, for example `{s}_value`.", .{ p.name, Gen.reservedRole(p.name), p.name });
@@ -10762,7 +10909,8 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
         if (std.mem.eql(u8, s.name.text(src), t.name.text(src))) return diag.report(s.name.start, "SNIPPET", "A second snippet `{s}` (the first is at {f}).", .{ s.name.text(src), diag.loc(t.name.start) });
     };
     g.snippets = snippets.items;
-    if (g.component) g.own_slots = (try scopem.componentSlotsWith(a, src, opts.comps)) orelse &.{};
+    if (g.component) g.own_slots = (try scopem.componentSlotsAs(a, src, opts.comps, opts.route != null)) orelse &.{};
+    if (opts.route) |r| try routeSlots(&g, r);
     // One root node (snippet definitions aside).
     var roots: std.ArrayList(*const parse.Node) = .empty;
     for (file.nodes) |*n| {
@@ -10792,7 +10940,139 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
             } else return diag.report(0, "SCOPE CHECK", "boink: the component `{s}` was lowered, but scope.componentsUsed misses it. This is a boink bug: please report it.", .{tag});
         }
     }
-    return g.emit(lowered[0], file.scripts, infos.items);
+    var out = try g.emit(lowered[0], file.scripts, infos.items);
+    out.route = route_fns;
+    return out;
+}
+
+/// The slots of a route file (RT2): a layout renders the pages below it with
+/// `{@render children()}`, once; a page has no slots.
+fn routeSlots(g: *Gen, r: Route) E!void {
+    switch (r.role) {
+        .page => if (g.own_slots.len > 0) {
+            const sl = g.own_slots[0];
+            return g.diag.report(sl.at, "PAGE", "`{s}` is not a snippet of this page, and a page has no slots: only a layout renders the pages below it, with `{{@render children()}}`.", .{sl.name});
+        },
+        .layout => {
+            for (g.own_slots) |sl| if (!std.mem.eql(u8, sl.name, scopem.default_slot) or sl.params > 0)
+                return g.diag.report(sl.at, "LAYOUT", "A layout has one slot, the pages below it: `{{@render children()}}`. `{s}` is not a snippet of this layout.", .{sl.name});
+            if (g.own_slots.len == 0) return g.diag.report(0, "LAYOUT", "A layout renders the pages below it with `{{@render children()}}`: this one has none, so no page would show.", .{});
+        },
+    }
+}
+
+/// `src` has the word `w` (a name with no letter, digit or `_` on either side).
+fn namesWord(src: []const u8, w: []const u8) bool {
+    var from: usize = 0;
+    while (std.mem.indexOfPos(u8, src, from, w)) |at| {
+        from = at + 1;
+        const before = at > 0 and (std.ascii.isAlphanumeric(src[at - 1]) or src[at - 1] == '_' or src[at - 1] == '.');
+        const end = at + w.len;
+        const after = end < src.len and (std.ascii.isAlphanumeric(src[end]) or src[end] == '_');
+        if (!before and !after) return true;
+    }
+    return false;
+}
+
+/// The error title of a route file's own rules: `PAGE` or `LAYOUT`.
+fn routeTitle(r: Route) []const u8 {
+    return switch (r.role) {
+        .page => "PAGE",
+        .layout => "LAYOUT",
+    };
+}
+
+/// A route file (RT2) compiles as a component: its `<script>` is not marked `component` and
+/// its state is `Model` (no `model=`), which the router binds field by field.
+fn routeScript(g: *Gen, r: Route, scripts: []const parse.Script, pk: ?usize) E!void {
+    g.component = true;
+    g.model = "Model";
+    const k = pk orelse return;
+    const s = scripts[k];
+    const w = r.word();
+    if (s.component) return g.diag.report(s.body.start, routeTitle(r), "A {s} is not marked `component`: remove it from the `<script>`. Its state is its `Model`, which the router binds field by field.", .{w});
+    if (!std.mem.eql(u8, s.model, "Model")) return g.diag.report(s.body.start, routeTitle(r), "A {s}'s state is the type `Model`: remove `model=\"{s}\"` and name the type `Model`.", .{ w, s.model });
+}
+
+/// The names of a route file (RT2), after its `Model` fields: the bindable props are those
+/// fields and the state of each ancestor layout; the value props are `params` (when the
+/// segments have parameters), `route` and `nav`. A clash among them is NAME CLASH. Its
+/// `<script module>` gives `init` (needed with a `Model`, refused without) and `guard`.
+fn routeNames(g: *Gen, r: Route, scripts: []const parse.Script, infos: []const parse.ScriptInfo) E!RouteFns {
+    const a = g.a;
+    const w = r.word();
+    const title = routeTitle(r);
+    var pstart: u32 = 0;
+    var has_model = false;
+    for (scripts, infos) |s, inf| if (!s.module) {
+        pstart = s.body.start;
+        for (inf.aliases) |al| {
+            if (std.mem.eql(u8, al.name, "Model")) has_model = true;
+            if (std.mem.eql(u8, al.name, "Binds")) return g.diag.report(s.body.start, title, "`Binds` in a {s}: its state is its `Model`, which the router binds field by field, and the state of each layout above it is a name here. It has no other bindable props.", .{w});
+            if (std.mem.eql(u8, al.name, "Props")) return g.diag.report(s.body.start, title, "`Props` in a {s}: its props are {s}`route` and `nav`, which the router gives.", .{ w, if (r.params.len > 0) "`params`, " else "" });
+        }
+    };
+    // The value props the router gives.
+    var props: std.ArrayList(parse.Field) = .empty;
+    if (r.params.len > 0) try props.append(a, .{ .name = "params", .ty = r.params });
+    try props.append(a, .{ .name = "route", .ty = "Route" });
+    try props.append(a, .{ .name = "nav", .ty = "Router.Nav" });
+    const what = struct {
+        fn of(name: []const u8) []const u8 {
+            if (std.mem.eql(u8, name, "params")) return "the parameters of its route (`params`)";
+            if (std.mem.eql(u8, name, "route")) return "the current route (`route : Route`)";
+            return "the navigation state (`nav : Router.Nav`)";
+        }
+    };
+    for (g.fields) |fl| {
+        for (props.items) |p| if (std.mem.eql(u8, fl.name, p.name))
+            return g.diag.report(g.fieldPos(fl.name), "NAME CLASH", "`{s}` is a field of `Model` and the name of {s}, which the router gives every {s}: rename the field.", .{ fl.name, what.of(p.name), w });
+        for (r.layouts) |l| if (std.mem.eql(u8, fl.name, l.name))
+            return g.diag.report(g.fieldPos(fl.name), "NAME CLASH", "`{s}` is a field of `Model` and the state of the layout `{s}` above this {s}: rename the field.", .{ fl.name, l.module, w });
+    }
+    // The ancestor layouts' states: bindable props of their `Model` types.
+    var fields: std.ArrayList(parse.Field) = .empty;
+    try fields.appendSlice(a, g.fields);
+    for (r.layouts, 0..) |l, i| {
+        for (r.layouts[0..i]) |m| if (std.mem.eql(u8, m.name, l.name))
+            return g.diag.report(pstart, "NAME CLASH", "Two layouts above this {s} have the state name `{s}` (`{s}` and `{s}`): rename the directory of one.", .{ w, l.name, m.module, l.module });
+        for (props.items) |p| if (std.mem.eql(u8, l.name, p.name))
+            return g.diag.report(pstart, "NAME CLASH", "The layout `{s}` above this {s} has the state name `{s}`, the name of {s}: rename its directory.", .{ l.module, w, l.name, what.of(p.name) });
+        if (lex.isKeyword(l.name) or g.isReserved(l.name) or std.mem.startsWith(u8, l.name, "boink_"))
+            return g.diag.report(pstart, "NAME CLASH", "The layout `{s}` above this {s} has the state name `{s}`, which is a Roc keyword or a name of the generated code: rename its directory.", .{ l.module, w, l.name });
+        try fields.append(a, .{ .name = l.name, .ty = try std.fmt.allocPrint(a, "{s}.Model", .{l.module}) });
+        try g.addImport(try std.fmt.allocPrint(a, "import {s}", .{l.module}));
+    }
+    g.fields = fields.items;
+    g.props = props.items;
+    // The types of `route` and `nav`, which a route file names with no import of its own:
+    // `Route` (the app's, RT3) and `core.Router`, imported when its text names them.
+    for ([_][2][]const u8{ .{ "Route", "import Route" }, .{ "Router", "import core.Router" } }) |m| {
+        if (!namesWord(g.src, m[0])) continue;
+        var mine = false;
+        for (infos) |inf| for (inf.imports) |im| {
+            if (std.mem.eql(u8, im, m[1]) or std.mem.startsWith(u8, im, try std.fmt.allocPrint(a, "{s} ", .{m[1]}))) mine = true;
+        };
+        if (!mine) try g.addImport(m[1]);
+    }
+    // `init` and `guard` are members of the module, for the router: in `<script module>`.
+    var fns: RouteFns = .{ .model = has_model };
+    var init_at: ?u32 = null;
+    for (scripts, infos) |s, inf| for (inf.names) |n| {
+        const name = n.text(g.src);
+        const is_init = std.mem.eql(u8, name, "init");
+        if (!is_init and !std.mem.eql(u8, name, "guard")) continue;
+        if (!s.module) return g.diag.report(n.start, title, "`{s}` goes in the `<script module>` of a {s}: the router calls it from outside, as `Module.{s}`.", .{ name, w, name });
+        if (is_init) {
+            fns.init = true;
+            init_at = n.start;
+        } else fns.guard = true;
+    };
+    const root = r.role == .layout and r.layouts.len == 0;
+    const from: []const u8 = if (root) "Str" else if (r.params.len > 0) r.params else "{}";
+    if (has_model and !fns.init) return g.diag.report(pstart, title, "A {s} with a `Model` has `init` in its `<script module>`, which makes its state: `init : {s} -> Model`.", .{ w, from });
+    if (!has_model) if (init_at) |p| return g.diag.report(p, title, "`init` makes the state of a {s}, and this one has no `Model`: remove `init`, or declare `Model : {{ ... }}` in its `<script>`.", .{w});
+    return fns;
 }
 
 fn nodeStart(n: parse.Node) u32 {
@@ -12689,6 +12969,91 @@ test "component settle (AW6.3a, D1): every component's `ops` takes the settle; t
     var d4: Diag = .{ .gpa = a, .file = "Q.boink", .src = plain };
     const q = try compile(a, plain, .{ .file = "Q.boink", .module = "Q", .schema = &schemam.html }, &d4);
     try std.testing.expect(std.mem.indexOf(u8, q.roc, "boink_template = |boink_cx, _boink_settle!|") != null);
+}
+
+test "route files (RT2): a page or layout is a component with the router's names, its handlers may take the root's `Ctx`, and its names do not clash" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const page: Route = .{ .role = .page, .params = "{ id : U64 }", .layouts = &.{ .{ .name = "root", .module = "RoutesLayout" }, .{ .name = "posts", .module = "RoutesPostsLayout" } } };
+    const layout: Route = .{ .role = .layout };
+    const model = "<script lang=\"roc\">\nModel : { likes : I64, tags : List(Str) }\n</script>\n<script module lang=\"roc\">\ninit : { id : U64 } -> Model\ninit = |_| { likes: 0, tags: [] }\n</script>\n";
+    const Bad = struct { src: []const u8, r: Route = page, title: []const u8, text: []const u8, at: []const u8 };
+    for ([_]Bad{
+        // NAME CLASH: a field and a name the router gives, or the state of a layout above.
+        .{ .src = "<script lang=\"roc\">\nModel : { route : Str }\n</script>\n<script module lang=\"roc\">\ninit = |_| { route: \"\" }\n</script>\n<p>{route}</p>", .title = "NAME CLASH", .text = "`route` is a field of `Model` and the name of the current route (`route : Route`), which the router gives every page: rename the field.", .at = "route :" },
+        .{ .src = "<script lang=\"roc\">\nModel : { params : Str }\n</script>\n<script module lang=\"roc\">\ninit = |_| { params: \"\" }\n</script>\n<p>{params}</p>", .title = "NAME CLASH", .text = "`params` is a field of `Model` and the name of the parameters of its route (`params`), which the router gives every page: rename the field.", .at = "params :" },
+        .{ .src = "<script lang=\"roc\">\nModel : { nav : Str }\n</script>\n<script module lang=\"roc\">\ninit = |_| { nav: \"\" }\n</script>\n<p>{nav}</p>", .r = layout, .title = "NAME CLASH", .text = "`nav` is a field of `Model` and the name of the navigation state (`nav : Router.Nav`), which the router gives every layout: rename the field.", .at = "nav :" },
+        .{ .src = "<script lang=\"roc\">\nModel : { posts : Str }\n</script>\n<script module lang=\"roc\">\ninit = |_| { posts: \"\" }\n</script>\n<p>{posts}</p>", .title = "NAME CLASH", .text = "`posts` is a field of `Model` and the state of the layout `RoutesPostsLayout` above this page: rename the field.", .at = "posts :" },
+        .{ .src = "<script lang=\"roc\">\nx = 1\n</script>\n<p>{x}</p>", .r = .{ .role = .page, .layouts = &.{ .{ .name = "auth", .module = "RoutesAuthLayout" }, .{ .name = "auth", .module = "RoutesAdminAuthLayout" } } }, .title = "NAME CLASH", .text = "Two layouts above this page have the state name `auth` (`RoutesAuthLayout` and `RoutesAdminAuthLayout`): rename the directory of one.", .at = "\nx = 1" },
+        .{ .src = "<script lang=\"roc\">\nx = 1\n</script>\n<p>{x}</p>", .r = .{ .role = .page, .params = "{ id : U64 }", .layouts = &.{.{ .name = "params", .module = "RoutesParamsLayout" }} }, .title = "NAME CLASH", .text = "The layout `RoutesParamsLayout` above this page has the state name `params`, the name of the parameters of its route (`params`): rename its directory.", .at = "\nx = 1" },
+        .{ .src = "<script lang=\"roc\">\nnav = 1\n</script>\n<p>{nav}</p>", .title = "NAME CLASH", .text = "`nav` is a prop and a definition in `<script>`: rename one.", .at = "nav = 1" },
+        // The script of a route file: not a component, its state is `Model`, no `Binds` or `Props`.
+        .{ .src = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "A page is not marked `component`: remove it from the `<script>`. Its state is its `Model`, which the router binds field by field.", .at = "\nBinds" },
+        .{ .src = "<script lang=\"roc\">\nBinds : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "`Binds` in a page: its state is its `Model`, which the router binds field by field, and the state of each layout above it is a name here. It has no other bindable props.", .at = "\nBinds" },
+        .{ .src = "<script lang=\"roc\">\nProps : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "`Props` in a page: its props are `params`, `route` and `nav`, which the router gives.", .at = "\nProps" },
+        // `init` with a `Model`, in `<script module>`; `guard` there too.
+        .{ .src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "A page with a `Model` has `init` in its `<script module>`, which makes its state: `init : { id : U64 } -> Model`.", .at = "\nModel" },
+        .{ .src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>", .r = layout, .title = "LAYOUT", .text = "A layout with a `Model` has `init` in its `<script module>`, which makes its state: `init : Str -> Model`.", .at = "\nModel" },
+        .{ .src = "<script module lang=\"roc\">\ninit = |_| {}\n</script>\n<p>x</p>", .title = "PAGE", .text = "`init` makes the state of a page, and this one has no `Model`: remove `init`, or declare `Model : { ... }` in its `<script>`.", .at = "init =" },
+        .{ .src = "<script lang=\"roc\">\nguard = |_, _| Show\n</script>\n<p>x</p>", .title = "PAGE", .text = "`guard` goes in the `<script module>` of a page: the router calls it from outside, as `Module.guard`.", .at = "guard =" },
+        // Slots: a layout renders `children`, a page none.
+        .{ .src = "<div>{@render children()}</div>", .title = "PAGE", .text = "`children` is not a snippet of this page, and a page has no slots: only a layout renders the pages below it, with `{@render children()}`.", .at = "{@render" },
+        .{ .src = "<div>x</div>", .r = layout, .title = "LAYOUT", .text = "A layout renders the pages below it with `{@render children()}`: this one has none, so no page would show.", .at = "<div>" },
+        .{ .src = "<div>{@render side()}{@render children()}</div>", .r = layout, .title = "LAYOUT", .text = "A layout has one slot, the pages below it: `{@render children()}`. `side` is not a snippet of this layout.", .at = "{@render side" },
+        // `ctx.at` in a route file names its fields and the layouts' names.
+        .{ .src = model ++ "<button onclick={|_, ctx| ctx.at(params).run!(|_io, _w| Ok({}))}>x</button>", .title = "PLACE", .text = "`params` is not a field of this page's `Model` or the name of a layout above it: in a page, `ctx` is the root's, so `ctx.at` names `likes`, `tags`, `root` and `posts`.", .at = "params)" },
+        .{ .src = model ++ "<ul>{#each tags as t (t)}<li onclick={|_, ctx| ctx.at(t).run!(|_io, _w| Ok({}))}>{t}</li>{/each}</ul>", .title = "PLACE", .text = "`t` is not a field of this page's `Model` or the name of a layout above it: in a page, `ctx` is the root's, so `ctx.at` names `likes`, `tags`, `root` and `posts`.", .at = "t).run" },
+    }) |c| {
+        var d: Diag = .{ .gpa = a, .file = "P.boink", .src = c.src };
+        if (compile(a, c.src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .route = c.r }, &d)) |_| {} else |e| switch (e) {
+            error.Reported => {},
+            else => return e,
+        }
+        if (d.items.items.len == 0) {
+            std.debug.print("no error for:\n{s}\n", .{c.src});
+            return error.TestUnexpectedResult;
+        }
+        const m = d.items.items[0];
+        std.testing.expectEqualStrings(c.title, m.title) catch |e| {
+            std.debug.print("for:\n{s}\n{s}\n", .{ c.src, m.body });
+            return e;
+        };
+        try std.testing.expectEqualStrings(c.text, m.body);
+        try std.testing.expectEqual(std.mem.indexOf(u8, c.src, c.at).?, m.pos);
+    }
+    // A page: the router's props and the layouts' binds are names; a handler with the root's
+    // `Ctx` (here in an item too) is an act with the `Ctx` whose mode is masked by the binds it
+    // writes; `ctx.at` writes through the bind's `Scope`, its token relative to the use's base.
+    const src = model ++ "<div><h1>{params.id} {nav.url} {root.user}</h1>" ++
+        "<b onclick|shape={|_, ctx| { ctx.log!(\"x\"); tags = tags.append(\"t\") }}>a</b>" ++
+        "<i onclick={|_, ctx| ctx.at(likes, user: root.user).run!(|_io, _w| Ok({}))}>b</i>" ++
+        "<ul>{#each tags as t (t)}<li onclick={|_, ctx| Router.push!(ctx, t)}>{t}</li>{/each}</ul></div>";
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .route = page }, &d);
+    for ([_][]const u8{
+        "import RoutesLayout\nimport RoutesPostsLayout\nimport core.Router\n",
+        "boink_on_with(boink_step, boink_props, \"click tags\", U8.bitwise_and(4, boink_props.tags.modes).to_u16(), 0)",
+        "boink_on_with(boink_step, boink_props, \"click >likes >root.user\", 0, 1)",
+        "boink_modes_with = |boink_props, boink_i|\n\tmatch boink_i {\n\t\t0 => boink_props.tags.modes\n\t\t_ => 7\n",
+        "if (boink_o.j == 1) boink_modes_with(boink_props, boink_o.i) else boink_modes(boink_props, boink_o.i)",
+        "boink_at_0 = |boink_props, boink_env, boink_d, boink_t!| |boink_io|",
+        "likes: Writer.of(boink_io, 0, Lens.new(|boink_s| (boink_props.likes.get)(boink_s, boink_env, boink_d), |boink_s, boink_f| (boink_props.likes.over)(boink_s, boink_env, boink_d, boink_f))),",
+        "user: Writer.of(boink_io, 1, Lens.new(|boink_s| (boink_props.root.get)(boink_s, boink_env, boink_d).user, |boink_s, boink_f| (boink_props.root.over)(boink_s, boink_env, boink_d, |boink_v| { ..boink_v, user: boink_f(boink_v.user) }))),",
+        "boink_ctx.run!(boink_at_0(boink_props, boink_env, boink_d, |_io, _w| Ok({})))",
+        "Router.push!(boink_ctx, boink_item_0(",
+        "boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(",
+        "Box.box(boink_acts_with!(boink_o.i, boink_step, boink_props, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block)))",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    try std.testing.expectEqual(RouteFns{ .model = true, .init = true, .guard = false }, out.route);
+    // A component that is not a route file keeps pure handlers.
+    const comp = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<button onclick={|_, ctx| ctx.log!(\"x\")}>{n}</button>";
+    var d2: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
+    try std.testing.expectError(error.Reported, compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.html }, &d2));
+    try std.testing.expectEqualStrings("COMPONENT", d2.items.items[0].title);
 }
 
 test "component binds (CB1): `model` and `model=` are refused in a component; a handler's labels and write modes come from the binds it writes" {

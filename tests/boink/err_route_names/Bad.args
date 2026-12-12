@@ -1,0 +1,3 @@
+--route=page
+--route-params={ id : U64 }
+--route-layouts=root:RoutesLayout

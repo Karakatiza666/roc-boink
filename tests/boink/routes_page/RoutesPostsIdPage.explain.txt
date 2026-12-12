@@ -1,0 +1,20 @@
+RoutesPostsIdPage.boink: a page (a component of the router, RT2): its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
+RoutesPostsIdPage.boink:36:23  hole  text  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+RoutesPostsIdPage.boink:36:38  hole  text  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+RoutesPostsIdPage.boink:37:33  handler  click, no list  writes likes
+RoutesPostsIdPage.boink:37:59  hole  text  reads likes
+RoutesPostsIdPage.boink:38:35  hole  bind:value  reads draft
+RoutesPostsIdPage.boink:38:35  handler  bind:value (input), no list  writes draft
+RoutesPostsIdPage.boink:39:38  handler  click, no list  writes nothing
+RoutesPostsIdPage.boink:40:38  handler  click, no list  writes nothing
+RoutesPostsIdPage.boink:40:45  writer  likes  writes likes
+RoutesPostsIdPage.boink:41:43  handler  click, no list  writes nothing
+RoutesPostsIdPage.boink:41:50  writer  both: (likes, root.count)  writes likes root.count
+RoutesPostsIdPage.boink:42:10  hole  {#await} key (the model names the task reads)  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+RoutesPostsIdPage.boink:44:2  scope  {:then} part  reads nothing (its root is in the scope of its `{#await}`: a hole that reads only part values is in `/@part`)
+RoutesPostsIdPage.boink:45:39  handler  click, no list  writes draft
+RoutesPostsIdPage.boink:48:7  hole  text  reads nothing
+RoutesPostsIdPage.boink:50:38  handler  click, no list  writes draft
+RoutesPostsIdPage.boink:54:37  handler  click, no list  writes root.user
+RoutesPostsIdPage.boink:55:39  handler  click, no list  writes posts.filter
+RoutesPostsIdPage.boink:56:23  hole  text  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)

@@ -11,6 +11,8 @@
 #   report.txt: `boink check app.roc` in a copy of the case reports exactly this
 #   (roc's errors mapped back to the .boink and .roc files, docs/TEMPLATES_DESIGN.md 5.9),
 #   with exit 1, or exit 2 when the report has only warnings.
+# Foo.args, one argument a line, gives `boink emit` and `boink explain` of Foo.boink its flags: a
+# route file (`--route=page`, RT2) or a template that uses one (`--route-sibling=...`).
 # A case with outputs may also hold Foo.explain.txt or Foo.explain.json: `boink explain`
 # of Foo.boink (with --json for the second) gives exactly that (docs/BOINK_WRITES.md W3).
 # `boink explain` of every .boink of those cases and of examples/ also checks that the
@@ -93,7 +95,8 @@ for case in tests/boink/*/; do
       echo "FAIL $name: report differs"; cat "$work/$name.diff"; fail=1; continue
     fi
   elif [ -f "$case/messages.txt" ]; then
-    got=$(cd "$work/$name" && timeout 20 "$boink" emit "$base.boink" 2>&1 >/dev/null)
+    args=(); [ -f "$case/$base.args" ] && mapfile -t args < "$case/$base.args"
+    got=$(cd "$work/$name" && timeout 20 "$boink" emit "${args[@]}" "$base.boink" 2>&1 >/dev/null)
     status=$?
     want=0; grep -q '●' "$case/messages.txt" && want=1
     if [ $status -ne $want ]; then echo "FAIL $name: exit $status, want $want"; fail=1; continue; fi
@@ -104,19 +107,20 @@ for case in tests/boink/*/; do
     ok=1
     for one in "$case"*.boink; do
       b=$(basename "$one" .boink)
-      if ! (cd "$work/$name" && timeout 20 "$boink" emit --out=. "$b.boink"); then echo "FAIL $name: boink failed on $b.boink"; ok=0; fail=1; continue; fi
+      args=(); [ -f "$case/$b.args" ] && mapfile -t args < "$case/$b.args"
+      if ! (cd "$work/$name" && timeout 20 "$boink" emit "${args[@]}" --out=. "$b.boink"); then echo "FAIL $name: boink failed on $b.boink"; ok=0; fail=1; continue; fi
       for f in "$b.roc" "$b.roc.map"; do
         if ! diff -u "$case/$f" "$work/$name/$f" >"$work/$name.diff"; then
           echo "FAIL $name: $f differs"; head -60 "$work/$name.diff"; ok=0; fail=1
         fi
       done
-      if ! scope=$(cd "$work/$name" && timeout 20 "$boink" explain "$b.boink" 2>&1 >/dev/null); then
+      if ! scope=$(cd "$work/$name" && timeout 20 "$boink" explain "${args[@]}" "$b.boink" 2>&1 >/dev/null); then
         echo "FAIL $name: explain of $b.boink (the scope check)"; printf '%s\n' "$scope" | head -12; ok=0; fail=1
       fi
       for kind in txt json; do
         [ -f "$case/$b.explain.$kind" ] || continue
         flag=; [ $kind = json ] && flag=--json
-        if ! (cd "$work/$name" && timeout 20 "$boink" explain $flag "$b.boink") | diff -u "$case/$b.explain.$kind" - >"$work/$name.explain.diff"; then
+        if ! (cd "$work/$name" && timeout 20 "$boink" explain $flag "${args[@]}" "$b.boink") | diff -u "$case/$b.explain.$kind" - >"$work/$name.explain.diff"; then
           echo "FAIL $name: $b.explain.$kind differs"; head -40 "$work/$name.explain.diff"; ok=0; fail=1
         fi
       done

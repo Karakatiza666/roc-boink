@@ -350,6 +350,22 @@ fn nameList(a: Allocator, fields: []const parse.Field) Allocator.Error![]const u
 pub const Components = struct {
     ctx: *anyopaque,
     read: *const fn (ctx: *anyopaque, name: []const u8) ?[]const u8,
+    /// RT2: the role and names of the sibling `name` when it is a route file (a page or a
+    /// layout, from the route scan, RT3), else null. A route file is a component whose
+    /// `<script>` is not marked `component`.
+    route: ?*const fn (ctx: *anyopaque, name: []const u8) ?gen.Route = null,
+
+    pub fn routeOf(cs: Components, name: []const u8) ?gen.Route {
+        const f = cs.route orelse return null;
+        return f(cs.ctx, name);
+    }
+
+    /// The slot table of the component `name` (`componentSlotsWith` of its text), null
+    /// without its text or when it is not a component.
+    pub fn slotsOf(cs: Components, a: Allocator, name: []const u8) Allocator.Error!?[]const Slot {
+        const text = cs.read(cs.ctx, name) orelse return null;
+        return componentSlotsIn(a, text, cs, 0, cs.routeOf(name) != null);
+    }
 };
 
 /// A finding of `checkFocus`: a focus call whose literal id no element has.
@@ -612,18 +628,21 @@ pub const default_slot = "children";
 /// The slots of a component template (the text of `Tag.boink`), in source order, each once;
 /// null when the text is not a component or does not parse.
 pub fn componentSlots(a: Allocator, src: []const u8) Allocator.Error!?[]const Slot {
-    return componentSlotsIn(a, src, null, 0);
+    return componentSlotsIn(a, src, null, 0, false);
 }
 
 /// `componentSlots` with the sources of the components the template uses: a slot that the
 /// template forwards as a root of the content of a one-root slot of another component is a
 /// one-root slot too (`root`), so its own content is checked at its use.
 pub fn componentSlotsWith(a: Allocator, src: []const u8, comps: ?Components) Allocator.Error!?[]const Slot {
-    return componentSlotsIn(a, src, comps, 0);
+    return componentSlotsIn(a, src, comps, 0, false);
 }
 
-/// `depth`: the uses followed so far (a limit, so that a cycle of templates ends).
-fn componentSlotsIn(a: Allocator, src: []const u8, comps: ?Components, depth: u8) Allocator.Error!?[]const Slot {
+/// What a route file declares (RT2), as `componentDecl` gives a component's: its bindable
+/// props are the fields of its `Model` and one per layout above it, its value props
+/// `params` (when its segments have parameters), `route` and `nav`. Null when it does not
+/// parse or `Model` is not a record.
+pub fn routeDecl(a: Allocator, src: []const u8, r: gen.Route) Allocator.Error!?Decl {
     const diagm = @import("diag.zig");
     var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
@@ -631,15 +650,47 @@ fn componentSlotsIn(a: Allocator, src: []const u8, comps: ?Components, depth: u8
         error.OutOfMemory => return error.OutOfMemory,
         error.Reported => return null,
     };
-    for (file.scripts) |sc| {
-        if (sc.module or !sc.component) continue;
-        var snips: std.ArrayList([]const u8) = .empty;
-        try snippetNames(a, src, file.nodes, &snips);
-        var out: std.ArrayList(Slot) = .empty;
-        try slotsIn(a, src, file.nodes, snips.items, true, false, &out, .{ .comps = comps, .depth = depth });
-        return out.items;
-    }
-    return null;
+    var binds: std.ArrayList(parse.Field) = .empty;
+    for (file.scripts) |s| if (!s.module) {
+        const info = try parse.scanScript(a, src, s.body);
+        for (info.aliases) |al| if (std.mem.eql(u8, al.name, "Model")) {
+            try binds.appendSlice(a, try parse.recordFields(a, al.body) orelse return null);
+        };
+    };
+    for (r.layouts) |l| try binds.append(a, .{ .name = l.name, .ty = try std.fmt.allocPrint(a, "{s}.Model", .{l.module}) });
+    var props: std.ArrayList(parse.Field) = .empty;
+    if (r.params.len > 0) try props.append(a, .{ .name = "params", .ty = r.params });
+    try props.append(a, .{ .name = "route", .ty = "Route" });
+    try props.append(a, .{ .name = "nav", .ty = "Router.Nav" });
+    return .{ .props = props.items, .binds = binds.items };
+}
+
+/// `componentSlotsWith`, and with `route` the text is a route file (RT2), a component whose
+/// `<script>` is not marked `component` (a layout's `{@render children()}`).
+pub fn componentSlotsAs(a: Allocator, src: []const u8, comps: ?Components, route: bool) Allocator.Error!?[]const Slot {
+    return componentSlotsIn(a, src, comps, 0, route);
+}
+
+/// `depth`: the uses followed so far (a limit, so that a cycle of templates ends).
+fn componentSlotsIn(a: Allocator, src: []const u8, comps: ?Components, depth: u8, route: bool) Allocator.Error!?[]const Slot {
+    const diagm = @import("diag.zig");
+    var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+    const file = ps.parseFile() catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => return null,
+    };
+    // A route file is a component with or without a `<script>` (RT2).
+    var is_comp = route;
+    for (file.scripts) |sc| if (!sc.module and sc.component) {
+        is_comp = true;
+    };
+    if (!is_comp) return null;
+    var snips: std.ArrayList([]const u8) = .empty;
+    try snippetNames(a, src, file.nodes, &snips);
+    var out: std.ArrayList(Slot) = .empty;
+    try slotsIn(a, src, file.nodes, snips.items, true, false, &out, .{ .comps = comps, .depth = depth });
+    return out.items;
 }
 
 /// The names of the snippets of a template: not those at a component use (slot content).
@@ -792,7 +843,7 @@ fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []co
             const cs = cx.comps orelse continue;
             if (cx.depth >= 16) continue;
             const text = cs.read(cs.ctx, el.tag.text(src)) orelse continue;
-            const theirs = (try componentSlotsIn(a, text, cs, cx.depth + 1)) orelse continue;
+            const theirs = (try componentSlotsIn(a, text, cs, cx.depth + 1, cs.routeOf(el.tag.text(src)) != null)) orelse continue;
             try forwardRoots(a, src, el.kids, el.tag.text(src), default_slot, theirs, out);
             for (el.kids) |k| if (k == .snippet) try forwardRoots(a, src, k.snippet.body, el.tag.text(src), k.snippet.name.text(src), theirs, out);
         },

@@ -47,6 +47,8 @@ const usage =
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
     \\       boink emit --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] [--parts] <file a plugin claims, or a virtual module>
     \\       boink explain [--json] [--target=<target>] <file.boink>
+    \\       (emit and explain of a route file: --route=page|layout [--route-params=<type>] [--route-layouts=<name>:<Module>,...];
+    \\        of a template that uses one: --route-sibling=<Module>;page|layout[;<params type>[;<name>:<Module>,...]])
     \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
     \\       boink lsp
     \\       boink plugin pin [app.roc]
@@ -87,6 +89,14 @@ const Ctx = struct {
     /// `--out=<dir>` (emit): write `<dir>/Foo.roc` and `<dir>/Foo.roc.map` for each
     /// `Foo.boink` instead of printing one module (test fixtures, tools).
     emit_out: ?[]const u8 = null,
+    /// `--route=page|layout`, `--route-params=<type>`, `--route-layouts=<name>:<Module>,...`
+    /// (emit, explain): compile the file as a route file with these names (gen `Route`, RT2).
+    /// The route scan (RT3) gives them for the files of `routes/`.
+    route: ?gen.Route = null,
+    /// The route files among the siblings of the compiled template (gen `Route`, RT2):
+    /// `--route-sibling=<Module>:page|layout` (emit, explain); the route scan (RT3) gives
+    /// them for an app with `routes/`. A use of one is a use of a component.
+    route_siblings: std.StringHashMapUnmanaged(gen.Route) = .empty,
     /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
     claimed_boink: []const u8 = "",
     claimed_map: []const u8 = "",
@@ -165,6 +175,24 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
                 ctx.parts = true;
                 continue;
             }
+            if (std.mem.startsWith(u8, x, "--route-sibling=")) {
+                // `<Module>;<page|layout>[;<params type>[;<name>:<Module>,...]]`.
+                const v = x["--route-sibling=".len..];
+                var it = std.mem.splitScalar(u8, v, ';');
+                const name = it.first();
+                const role = std.meta.stringToEnum(gen.Route.Role, it.next() orelse "") orelse {
+                    try ctx.err.print(ctx.a, "boink: --route-sibling takes <Module>;page|layout[;<params type>[;<name>:<Module>,...]], not `{s}`\n", .{v});
+                    return 2;
+                };
+                const params = it.next() orelse "";
+                const layouts = (try routeLayouts(ctx, it.next() orelse "")) orelse return 2;
+                try ctx.route_siblings.put(ctx.a, name, .{ .role = role, .params = params, .layouts = layouts });
+                continue;
+            }
+            if (std.mem.startsWith(u8, x, "--route")) {
+                if (!try routeFlag(ctx, x)) return 2;
+                continue;
+            }
             if (!std.mem.startsWith(u8, x, "--target=")) {
                 try rest.append(ctx.a, x);
                 continue;
@@ -194,6 +222,42 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "new")) return @import("new.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     try ctx.err.appendSlice(ctx.a, usage);
     return 2;
+}
+
+/// `--route=page|layout`, `--route-params=<type>` or `--route-layouts=<name>:<Module>,...`
+/// into `ctx.route`; false after an error message.
+fn routeFlag(ctx: *Ctx, x: []const u8) !bool {
+    var r: gen.Route = ctx.route orelse .{ .role = .page };
+    if (std.mem.startsWith(u8, x, "--route=")) {
+        r.role = std.meta.stringToEnum(gen.Route.Role, x["--route=".len..]) orelse {
+            try ctx.err.print(ctx.a, "boink: --route takes page or layout, not `{s}`\n", .{x["--route=".len..]});
+            return false;
+        };
+    } else if (std.mem.startsWith(u8, x, "--route-params=")) {
+        r.params = x["--route-params=".len..];
+    } else if (std.mem.startsWith(u8, x, "--route-layouts=")) {
+        r.layouts = (try routeLayouts(ctx, x["--route-layouts=".len..])) orelse return false;
+    } else {
+        try ctx.err.print(ctx.a, "boink: unknown flag `{s}`\n", .{x});
+        return false;
+    }
+    ctx.route = r;
+    return true;
+}
+
+/// `<name>:<Module>,...`, the layouts above a route file, root first; null after an error message.
+fn routeLayouts(ctx: *Ctx, text: []const u8) !?[]const gen.Route.Layout {
+    var ls: std.ArrayList(gen.Route.Layout) = .empty;
+    var it = std.mem.splitScalar(u8, text, ',');
+    while (it.next()) |one| {
+        if (one.len == 0) continue;
+        const colon = std.mem.indexOfScalar(u8, one, ':') orelse {
+            try ctx.err.print(ctx.a, "boink: the layouts of a route file are <name>:<Module> pairs, not `{s}`\n", .{one});
+            return null;
+        };
+        try ls.append(ctx.a, .{ .name = one[0..colon], .module = one[colon + 1 ..] });
+    }
+    return ls.items;
 }
 
 /// emit and explain, after `--target`.
@@ -380,8 +444,8 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
         return null;
     };
     var sib: Siblings = .{ .ctx = ctx, .dir = dir };
-    const comps: scopem.Components = .{ .ctx = &sib, .read = Siblings.read };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null }, &d) catch |e| switch (e) {
+    const comps: scopem.Components = .{ .ctx = &sib, .read = Siblings.read, .route = Siblings.route };
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -412,7 +476,7 @@ fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, dir: []const u8, src: []const
         } else {
             const p = try std.fmt.allocPrint(ctx.a, "{s}/{s}.boink", .{ dir, u.name });
             const csrc = Io.Dir.cwd().readFileAlloc(ctx.io, p, ctx.a, .limited(16 << 20)) catch continue;
-            const decl = try scopem.componentDecl(ctx.a, csrc) orelse continue;
+            const decl = (if (ctx.route_siblings.get(u.name)) |r| try scopem.routeDecl(ctx.a, csrc, r) else try scopem.componentDecl(ctx.a, csrc)) orelse continue;
             try comps.append(ctx.a, .{ .name = u.name, .props = decl.props, .binds = decl.binds });
         }
     }
@@ -425,14 +489,14 @@ fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, dir: []const u8, src: []const
     };
     // KT4: a focus call's literal id that no element has (scope.zig `checkFocus`).
     var sib: Siblings = .{ .ctx = ctx, .dir = dir };
-    for (try scopem.checkFocus(ctx.a, sc, src, file, .{ .ctx = &sib, .read = Siblings.read })) |x| switch (d.report(x.start, x.title, "{s}", .{x.message})) {
+    for (try scopem.checkFocus(ctx.a, sc, src, file, .{ .ctx = &sib, .read = Siblings.read, .route = Siblings.route })) |x| switch (d.report(x.start, x.title, "{s}", .{x.message})) {
         error.Reported => {},
         else => |e| return e,
     };
     // MW1: nestings that the browser's HTML parser changes (content.zig), warnings.
-    for (try contentm.check(ctx.a, sc, src, file, .{ .ctx = &sib, .read = Siblings.read })) |x| try d.warn(x.start, x.title, "{s}", .{x.message});
+    for (try contentm.check(ctx.a, sc, src, file, .{ .ctx = &sib, .read = Siblings.read, .route = Siblings.route })) |x| try d.warn(x.start, x.title, "{s}", .{x.message});
     // KT5: roles, states and properties, id references (aria.zig), warnings.
-    for (try ariam.check(ctx.a, sc, src, file, .{ .ctx = &sib, .read = Siblings.read })) |x| try d.warn(x.start, x.title, "{s}", .{x.message});
+    for (try ariam.check(ctx.a, sc, src, file, .{ .ctx = &sib, .read = Siblings.read, .route = Siblings.route })) |x| try d.warn(x.start, x.title, "{s}", .{x.message});
 }
 
 /// The sibling component templates of a template's directory, from the disk (scope.zig
@@ -444,6 +508,10 @@ const Siblings = struct {
         const s: *Siblings = @ptrCast(@alignCast(p));
         const path = std.fmt.allocPrint(s.ctx.a, "{s}/{s}.boink", .{ s.dir, name }) catch return null;
         return Io.Dir.cwd().readFileAlloc(s.ctx.io, path, s.ctx.a, .limited(16 << 20)) catch null;
+    }
+    fn route(p: *anyopaque, name: []const u8) ?gen.Route {
+        const s: *Siblings = @ptrCast(@alignCast(p));
+        return s.ctx.route_siblings.get(name);
     }
 };
 

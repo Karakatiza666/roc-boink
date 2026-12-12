@@ -1,0 +1,11 @@
+<script lang="roc">
+# RT2: a page whose state has a field named as the layout above it.
+Model : { draft : Str, root : Str }
+</script>
+
+<script module lang="roc">
+init : { id : U64 } -> Model
+init = |_| { draft: "", root: "" }
+</script>
+
+<p>{draft} {root}</p>

@@ -1,0 +1,21 @@
+<script lang="roc">
+# RT2: the root layout (`routes/Layout.boink`). Its state is `Model`; the router binds
+# each field. `route` and `nav` are its props; a handler may take the root's `Ctx`.
+Model : { user : Str, count : I64 }
+</script>
+
+<script module lang="roc">
+init : Str -> Model
+init = |_rest| { user: "", count: 0 }
+</script>
+
+<div id="root-layout">
+	<nav>
+		<a id="home" href={Route.href(Index)} class:active={route == Index}>Home</a>
+		{#if Router.can_back(nav)}<button id="back" onclick={|_, ctx| Router.go!(ctx, -1)}>Back</button>{/if}
+		<button id="logout" onclick={|_| user = ""}>Log out</button>
+		<button id="inc" onclick={|_| count = count + 1}>{count}</button>
+		<span id="user">{user}</span>
+	</nav>
+	<main>{@render children()}</main>
+</div>

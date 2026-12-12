@@ -1,0 +1,2 @@
+<!-- RT2: a page with no script (`routes/Page.boink`): no state, the root layout's as `root`. -->
+<h1 id="index">Index, {root.user}</h1>
