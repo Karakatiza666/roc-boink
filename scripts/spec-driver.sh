@@ -412,11 +412,11 @@ kill_host_mutant() {
 	[ -x "$exe" ] || build_app "$root" "$app" "$exe" "$1" || return 1
 	out=$work/out/$(key "$s").host-mutant-$mutant
 	run_lines "$exe" "$s" "$lines" "$out" BOINK_SPEC_MUTANT="$mutant" || return 1
-	if ! grep -m1 -E '^(fail|error) ' "$out" | grep -qE "$first"; then
-		echo "spec-$host: the host mutant ($what) was not killed $at: $(grep -m1 -E '^(fail|error) ' "$out" || echo 'it passed')" >&2
+	if ! grep -a -m1 -E '^(fail|error) ' "$out" | grep -qE "$first"; then
+		echo "spec-$host: the host mutant ($what) was not killed $at: $(grep -a -m1 -E '^(fail|error) ' "$out" || echo 'it passed')" >&2
 		return 1
 	fi
-	echo "spec-$host: host mutant ($what) killed: $(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')"
+	echo "spec-$host: host mutant ($what) killed: $(grep -a -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')"
 }
 
 # kill_fatal_host_mutant SPEC MUTANT WHAT MSG (XS1d, blitz): the spec's own app on the spec host
