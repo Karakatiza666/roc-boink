@@ -307,7 +307,7 @@ fi
 
 # The store (ST1c): a first start writes the local area to <data dir>/boink-storage.json
 # (escapes, a removed key) and saves through the save chooser; a second start reads the key
-# back with no session key, a `Codec.bin` key (bytes: base64 text in the file) is stored and its
+# back with no session key, a `Codec.msgpack` key (bytes: base64 text in the file) is stored and its
 # reply comes after the file is written; a bad file is kept as `.bad` and the area starts empty.
 SD=$DIR/store-data
 store_run() { # MODE: the output in $DIR/store-MODE.out, BOINK_CHECK's exit check
@@ -329,7 +329,7 @@ if ! store_run write; then
 	cat "$DIR/store-write.out" "$DIR/store-write.err" | head -20
 elif store_want write "save saved" "bin kept, flushed yes" "bin 5" 'k v "quoted"' "line 2" "s 1" "keys=bin,k"; then
 	got=$(cat "$SD/storeprobe/boink-storage.json" 2>/dev/null)
-	if [ "$got" != '{"bin":"sQUAAAAAAAAA","k":"v \"quoted\"\nline 2"}' ]; then
+	if [ "$got" != '{"bin":"BQ==","k":"v \"quoted\"\nline 2"}' ]; then
 		bad "storeprobe write: boink-storage.json holds: $got"
 	elif [ "$(cat "$DIR/saved.txt" 2>/dev/null)" != "saved bytes" ]; then
 		bad "storeprobe write: the save chooser's file holds: $(cat "$DIR/saved.txt" 2>/dev/null)"

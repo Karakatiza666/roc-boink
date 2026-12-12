@@ -1,10 +1,10 @@
-import Bin
+import MsgPack
 import FormUrl
 
 ## `Codec(a)`: how a value of type `a` becomes bytes and comes back, as one value that
 ## storage (`Stored`), HTTP bodies and replies (fetch) and forms take. The format is chosen
 ## where the `Codec` is made, once for an app: `Codec.json({})` (readable, the format of
-## HTTP APIs), `Codec.bin({})` (compact, exact for `I64`, `U64` and `Dec`), `Codec.text`
+## HTTP APIs), `Codec.msgpack({})` (MessagePack: compact, exact for `I64`, `U64` and `Dec`), `Codec.text`
 ## (a `Str` as it is), `Codec.bytes(media_type)` (raw bytes), `Codec.form({})` (a flat record
 ## as `application/x-www-form-urlencoded`).
 ##
@@ -13,7 +13,7 @@ import FormUrl
 ## its codec once and every key uses it:
 ##
 ## ```roc
-## codec = |{}| Codec.bin({})
+## codec = |{}| Codec.msgpack({})
 ##
 ## theme : Codec([Light, Dark])
 ## theme = codec({})
@@ -34,7 +34,7 @@ Codec(a) := {
 
 	## The type as JSON text (`application/json`). `Unencodable(reason)` carries the
 	## builtin's reason for a value JSON cannot hold (`NaN`, an infinity). A number above
-	## 2^53 is exact here, but another reader of the text may lose it: use `Codec.bin` for
+	## 2^53 is exact here, but another reader of the text may lose it: use `Codec.msgpack` for
 	## storage.
 	json : {} -> Codec(a) where [a.Json.Encodable(err), a.Json.Parseable([InvalidJson(Str)])]
 	json = |{}| Codec.{
@@ -47,20 +47,22 @@ Codec(a) := {
 		text: Bool.True,
 	}
 
-	## The type in `Bin` (`application/x-boink-bin`, see `Bin`): a third of the size of JSON
-	## in a 4-field record, exact for every number, never `Unencodable`.
-	bin : {} -> Codec(a) where [a.Bin.Encodable([]), a.Bin.Parseable(Bin.Err)]
-	bin = |{}| Codec.{
-		encode: |v| Ok(Bin.encode(v)),
+	## The type as MessagePack (`application/msgpack`, see `MsgPack`): plain MessagePack bytes
+	## that any MessagePack reader can read, smaller than JSON text for typical values, exact
+	## for every number, never `Unencodable`. A stored value has no version byte: version it by
+	## its key name or `or_older`.
+	msgpack : {} -> Codec(a) where [a.MsgPack.Encodable([]), a.MsgPack.Parseable(MsgPack.Err)]
+	msgpack = |{}| Codec.{
+		encode: |v| Ok(MsgPack.encode(v)),
 		decode: |raw|
-			Bin.parse(raw).map_err(
+			MsgPack.parse(raw).map_err(
 				|e|
 					match e {
-						InvalidBin(at) => Invalid("bin: invalid at byte ${at.to_str()}")
-						MissingField(name) => Invalid("bin: missing field ${name}")
+						InvalidMsgPack(at) => Invalid("msgpack: invalid at byte ${at.to_str()}")
+						MissingField => Invalid("msgpack: missing field")
 					},
 			),
-		media_type: "application/x-boink-bin",
+		media_type: "application/msgpack",
 		text: Bool.False,
 	}
 

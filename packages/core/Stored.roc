@@ -1,7 +1,7 @@
 import Codec
 
 ## `Stored(a)`: a typed value in the app's storage, as its name, its area and its codec. The
-## codec is chosen where the key is made, once for an app (`Codec.bin({})`, `Codec.json({})`,
+## codec is chosen where the key is made, once for an app (`Codec.msgpack({})`, `Codec.json({})`,
 ## `Codec.text`), so a call site names the key and nothing else:
 ##
 ## ```roc

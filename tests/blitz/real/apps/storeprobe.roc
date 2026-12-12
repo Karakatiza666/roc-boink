@@ -18,7 +18,7 @@ import pf.Args
 # another, sets a session key and saves some bytes through the save chooser
 # (`BOINK_CHOOSER` names the file); then, in every mode, it prints the key, the session key
 # and the local keys. A second start (`read`) finds the key in `<data dir>/boink-storage.json`
-# and no session key. `bin` is a `Codec.bin` key (kinds 74 and 75: base64 text in the file): the
+# and no session key. `bin` is a `Codec.msgpack` key (kinds 74 and 75: base64 text in the file): the
 # reply of its store! comes after the host has written the file, which the probe checks by
 # reading the file at once (`flushed yes`).
 Model : { mode : Str }
@@ -38,14 +38,14 @@ tab : Stored(Str)
 tab = Stored.session("s", Codec.text)
 
 bin : Stored(U64)
-bin = Stored.local("bin", Codec.bin({}))
+bin = Stored.local("bin", Codec.msgpack({}))
 
 # Whether the storage file holds `bin` right now (the data directory as the host takes it).
 file_has_bin! : Io(Model) => Bool
 file_has_bin! = |io| {
 	dir = io.op!(47, 0, "XDG_DATA_HOME", []).text
 	body = io.op!(30, 0, "${dir}/storeprobe/boink-storage.json", []).body
-	Str.from_utf8_lossy(body).contains("\"bin\":\"sQUAAAAAAAAA\"")
+	Str.from_utf8_lossy(body).contains("\"bin\":\"BQ==\"")
 }
 
 bin_text : Try(U64, [Canceled, Missing, Invalid(Str), Failed(Str)]) -> Str

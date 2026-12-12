@@ -13,8 +13,8 @@ import core.Stored
 import core.Codec
 
 # The app of tests/spec/specs/persist.scm (ST8): `View.persist` keeps three fields of the model
-# in storage, a text key (`theme`), a `Codec.bin` key (`n`, kinds 74 and 75: base64 text in the
-# local area) and a `Codec.bin` key the setup seeds with bytes that do not decode (`bad`).
+# in storage, a text key (`theme`), a `Codec.msgpack` key (`n`, kinds 74 and 75: base64 text in the
+# local area) and a `Codec.msgpack` key the setup seeds with bytes that do not decode (`bad`).
 # Nothing reads storage in `init!`: the node reads at mount, stores after a change, takes
 # another tab's change (the spec step `storage-changed`) and reports a problem into `note`.
 Model : { theme : Str, n : U64, bad : U64, note : Str, clicks : U64 }
@@ -25,10 +25,10 @@ theme_key : Stored(Str)
 theme_key = Stored.local("theme", Codec.text)
 
 n_key : Stored(U64)
-n_key = Stored.local("n", Codec.bin({}))
+n_key = Stored.local("n", Codec.msgpack({}))
 
 bad_key : Stored(U64)
-bad_key = Stored.local("bad", Codec.bin({}))
+bad_key = Stored.local("bad", Codec.msgpack({}))
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { theme: "light", n: 0, bad: 3, note: "", clicks: 0 }

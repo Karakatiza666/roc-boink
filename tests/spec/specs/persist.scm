@@ -1,5 +1,5 @@
-; `View.persist` (ST8) on the runners that model the store: a text key (`theme`), a `Codec.bin` key
-; (`n`: base64 text in the local area) and a `Codec.bin` key whose seeded bytes do not decode
+; `View.persist` (ST8) on the runners that model the store: a text key (`theme`), a `Codec.msgpack` key
+; (`n`: base64 text in the local area) and a `Codec.msgpack` key whose seeded bytes (0xC1, a byte MessagePack never uses) do not decode
 ; (`bad`). The node reads at mount (the seeded `theme` replaces the model's `light`; `n` is
 ; missing, so the model keeps 0 and nothing is written: a write at mount would leave a key
 ; `n`), stores after a change (not after a change of another field), takes another window's
@@ -13,7 +13,7 @@
     (hosts native blitz dvui)
     (seed 1)
     (local-storage "theme" "dark")
-    (local-storage "bad" "eA=="))
+    (local-storage "bad" "wQ=="))
   (steps
     (expect-text (css "#theme") "theme: dark")
     (expect-text (css "#n") "n: 0")
@@ -21,19 +21,19 @@
     (expect-text (css "#note") "note: invalid")
     (expect-storage "theme" "dark")
     (expect-no-storage "n")
-    (expect-storage "bad" "eA==")
+    (expect-storage "bad" "wQ==")
     (click (role button :name "Click"))
     (expect-no-storage "n")
     (click (role button :name "Inc"))
     (expect-text (css "#n") "n: 1")
-    (expect-storage "n" "sQEAAAAAAAAA")
+    (expect-storage "n" "AQ==")
     (click (role button :name "Light"))
     (expect-text (css "#theme") "theme: light")
     (expect-storage "theme" "light")
     (storage-changed "theme" "dark")
     (expect-text (css "#theme") "theme: dark")
     (expect-storage "theme" "dark")
-    (storage-changed "n" "sQcAAAAAAAAA")
+    (storage-changed "n" "Bw==")
     (expect-text (css "#n") "n: 7")
     (storage-changed "other" "x")
     (storage-changed "theme")

@@ -11,7 +11,7 @@ import core.Ctx
 import core.Stored
 import core.Codec
 
-# The app of tests/spec/specs/stored_bin.scm (ST5): a `Stored` with `Codec.bin`, so the host
+# The app of tests/spec/specs/stored_msgpack.scm (ST5): a `Stored` with `Codec.msgpack`, so the host
 # keeps the bytes (kinds 74 and 75: base64 text in the local area). `init!` reads the count,
 # a key whose text is not base64 and a key that is not there; "Add" stores count + 1 and
 # shows the reply (it comes after the host has written); "Tab" stores a session key; "Keys"
@@ -22,16 +22,16 @@ Model : { n : U64, state : Str, bad : Str, none : Str, keys : Str, durable : Str
 main = App.{ init!, view }
 
 count : Stored(U64)
-count = Stored.local("count", Codec.bin({}))
+count = Stored.local("count", Codec.msgpack({}))
 
 bad : Stored(U64)
-bad = Stored.local("bad", Codec.bin({}))
+bad = Stored.local("bad", Codec.msgpack({}))
 
 none : Stored(U64)
-none = Stored.local("none", Codec.bin({}))
+none = Stored.local("none", Codec.msgpack({}))
 
 tab : Stored(U64)
-tab = Stored.session("tab", Codec.bin({}))
+tab = Stored.session("tab", Codec.msgpack({}))
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, ctx| {

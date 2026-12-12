@@ -22,10 +22,10 @@ theme_key : Stored(Str)
 theme_key = Stored.local("theme", Codec.text)
 
 n_key : Stored(U64)
-n_key = Stored.local("n", Codec.bin({}))
+n_key = Stored.local("n", Codec.msgpack({}))
 
 bad_key : Stored(U64)
-bad_key = Stored.local("bad", Codec.bin({}))
+bad_key = Stored.local("bad", Codec.msgpack({}))
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { theme: "light", n: 0, bad: 3, note: "", clicks: 0 }

@@ -61,31 +61,38 @@ expect {
 	c.decode("{".to_utf8()).is_err() and c.decode([0xFF, 0xFE]) == Err(Invalid("not UTF-8")) and c.decode("[]".to_utf8()).is_err()
 }
 
-# ------------------------------------------------------------------ bin
+# ------------------------------------------------------------------ msgpack
 
 expect {
 	c : Codec(Rec)
-	c = Codec.bin({})
+	c = Codec.msgpack({})
 	c.decode(c.encode(rec) ?? []) == Ok(rec)
 }
 
 expect {
 	c : Codec(I64)
-	c = Codec.bin({})
-	c.encode(-1) == Ok([0xB1, 255, 255, 255, 255, 255, 255, 255, 255]) and c.media_type == "application/x-boink-bin" and !c.text
+	c = Codec.msgpack({})
+	c.encode(-1) == Ok([0xFF]) and c.media_type == "application/msgpack" and !c.text
 }
 
-# The reason names the byte or the field.
+# The record is a MessagePack map of its field names, as any MessagePack reader sees it.
+expect {
+	c : Codec({ n : U8 })
+	c = Codec.msgpack({})
+	c.encode({ n: 5 }) == Ok([0x81, 0xA1, 0x6E, 0x05])
+}
+
+# The reason names the byte, or the missing field.
 expect {
 	c : Codec(I64)
-	c = Codec.bin({})
-	c.decode([0xB1, 1, 2]) == Err(Invalid("bin: invalid at byte 1")) and c.decode([]) == Err(Invalid("bin: invalid at byte 0"))
+	c = Codec.msgpack({})
+	c.decode([0xD3, 1, 2]) == Err(Invalid("msgpack: invalid at byte 1")) and c.decode([]) == Err(Invalid("msgpack: invalid at byte 0"))
 }
 
 expect {
 	c : Codec({ a : U8, b : U8 })
-	c = Codec.bin({})
-	c.decode([0xB1, 1, 1, 0x61, 1, 5]) == Err(Invalid("bin: missing field b"))
+	c = Codec.msgpack({})
+	c.decode([0x81, 0xA1, 0x61, 5]) == Err(Invalid("msgpack: missing field"))
 }
 
 # ------------------------------------------------------------------ text and bytes
@@ -132,10 +139,23 @@ expect {
 	new : Codec(Prefs)
 	new = Codec.json({})
 	older : Codec(OldPrefs)
-	older = Codec.bin({})
+	older = Codec.msgpack({})
 	bytes = "{\"size\":3}".to_utf8()
 	c = new.or_older(older, upgrade)
 	c.decode(bytes).is_err() and c.decode(bytes) == new.decode(bytes) and c.decode(bytes) != older.decode(bytes).map_ok(upgrade)
+}
+
+# MessagePack carries no version: the old record (no `size`) still reads as the new one when
+# the new reader's field is optional-by-`or_older`, and the next write is the new form.
+expect {
+	mp_new : Codec(Prefs)
+	mp_new = Codec.msgpack({})
+	mp_old : Codec(OldPrefs)
+	mp_old = Codec.msgpack({})
+	c = mp_new.or_older(mp_old, upgrade)
+	old_bytes = mp_old.encode({ dark: Bool.True }) ?? []
+	new_bytes = mp_new.encode({ dark: Bool.True, size: 3 }) ?? []
+	c.decode(old_bytes) == Ok({ dark: Bool.True, size: 12 }) and c.decode(new_bytes) == Ok({ dark: Bool.True, size: 3 }) and c.encode({ dark: Bool.True, size: 3 }) == Ok(new_bytes) and mp_new.decode(old_bytes).is_err()
 }
 
 # A chain: the third form reads through two upgrades.
@@ -162,14 +182,14 @@ Celsius := { tenths : I64 }.{
 
 expect {
 	c : Codec(Celsius)
-	c = Codec.bin({}).map(Celsius.from_tenths, Celsius.tenths_of)
+	c = Codec.msgpack({}).map(Celsius.from_tenths, Celsius.tenths_of)
 	t = Celsius.from_tenths(-215)
-	c.encode(t) == Codec.bin({}).encode(-215.I64) and c.decode(c.encode(t) ?? []).map_ok(Celsius.tenths_of) == Ok(-215) and c.media_type == "application/x-boink-bin" and !c.text
+	c.encode(t) == Codec.msgpack({}).encode(-215.I64) and c.decode(c.encode(t) ?? []).map_ok(Celsius.tenths_of) == Ok(-215) and c.media_type == "application/msgpack" and !c.text
 }
 
 # A failure of the inner codec comes through.
 expect {
 	c : Codec(Celsius)
-	c = Codec.bin({}).map(Celsius.from_tenths, Celsius.tenths_of)
+	c = Codec.msgpack({}).map(Celsius.from_tenths, Celsius.tenths_of)
 	c.decode([]).is_err()
 }
