@@ -288,7 +288,12 @@ fn loadRoutes(ctx: *Ctx, app_dir: []const u8) !bool {
         try ctx.err.print(ctx.a, "boink: {s}: the app has `{s}/`, which makes the modules `{s}` and `{s}`: rename `{s}`\n", .{ try routesm.shown(ctx.a, app_dir, p), routesm.dir_name, routesm.route_module, routesm.routes_module, p });
         clash = true;
     };
-    if (clash) return false;
+    if (clash) {
+        // Kept, so the next file named on the command line does not say it again.
+        ctx.routes = .{ .errors = 1 };
+        ctx.routes_app = app_dir;
+        return false;
+    }
     const sc = ctx.target orelse try schemam.forFile(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, "app.roc" }));
     const t = try routesm.scan(ctx.a, entries, .{ .web = ctx.web, .modules = try routesm.appModules(ctx.a, ctx.io, app_dir), .schema = sc });
     try ctx.err.appendSlice(ctx.a, try t.print(ctx.a, app_dir));

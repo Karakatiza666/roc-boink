@@ -62,3 +62,20 @@ expect {
 	t = h.html()
 	t.contains("<span id=\"route\">/a/b/c</span>") and !t.contains("<p ") and !t.contains("<h1") and h.lawful()
 }
+
+# A route with an optional parameter, built outside `Route.roc`: with an annotation, without one,
+# and from a parameter. The index page links to `/5/items` and `/items` the same way.
+seven : Route
+seven = NItems({ n: Ok(7) })
+
+missing = NItems({ n: Err(Missing) })
+
+link : Try(U64, [Missing]) -> Str
+link = |n| Route.href(NItems({ n: n }))
+
+expect Route.href(seven) == "/7/items" and Route.href(missing) == "/items" and link(Ok(3)) == "/3/items" and link(Err(Missing)) == "/items"
+expect {
+	h = TestHost.start(view, at("/", ""))
+	t = h.html()
+	t.contains("href=\"/5/items\"") and t.contains("href=\"/items\"")
+}

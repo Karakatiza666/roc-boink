@@ -1,1 +1,15 @@
-<h1 id="index">Index</h1>
+<script lang="roc">
+import core.Router
+
+five : Route
+five = NItems({ n: Ok(5) })
+</script>
+
+<div>
+	<h1 id="index">Index</h1>
+	<a id="five" href={Route.href(NItems({ n: Ok(5) }))}>five</a>
+	<a id="none" href={Route.href(NItems({ n: Err(Missing) }))}>none</a>
+	<a id="typed" href={Route.href(five)}>typed</a>
+	<button id="go" onclick={|_, ctx| Router.push!(ctx, Route.href(NItems({ n: Err(Missing) })))}>go</button>
+	<button id="go5" onclick={|_, ctx| Router.push!(ctx, Route.href(NItems({ n: Ok(5) })))}>go5</button>
+</div>
