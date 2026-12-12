@@ -321,6 +321,13 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// keeps them and fires none: another process's change of the suite is not observed yet, so
     /// an app that keeps a value with `View.persist` reads it at the mount and stores its changes.
     var storageSubs: [UInt64: String] = [:]
+    /// The `title` subscriptions (`<boink:title>`, RT10) by SUB block and index in SUB order: the
+    /// last one is the window's title, and `titleBase` is the title before the first.
+    /// A stopped title stays in its place until the batch ends: the title that starts next in the batch
+    /// (the same node remounted by a change of its text) takes that place (`titleGone`).
+    var titles: [(key: UInt64, text: String, alive: Bool)] = []
+    var titleGone: Int?
+    var titleBase = ""
     var appearanceObserver: NSKeyValueObservation?
     /// The animation player (Anim.swift).
     lazy var anim = AnimPlayer(self)

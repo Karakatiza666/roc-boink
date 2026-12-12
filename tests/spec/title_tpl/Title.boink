@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/title.scm (row RT10): `<boink:title>` in the root and in a
+# block. The last mounted title shows; when it goes, the one before it shows again.
+Model : { n : I64, detail : Bool, extra : Bool, mark : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 0, detail: Bool.False, extra: Bool.False, mark: "" }
+</script>
+
+<main>
+	<boink:title>Count {n}{mark}</boink:title>
+	{#if detail}
+		<boink:title>Detail {n}</boink:title>
+	{/if}
+	{#if extra}
+		<boink:title>Extra</boink:title>
+	{/if}
+	<button data-testid="inc" onclick={|_| n = n + 1}>+</button>
+	<button data-testid="detail" onclick={|_| detail = !detail}>detail</button>
+	<button data-testid="extra" onclick={|_| extra = !extra}>extra</button>
+	<button data-testid="mark" onclick={|_| mark = "${mark}!"}>mark</button>
+	<p data-testid="n">{n}</p>
+</main>

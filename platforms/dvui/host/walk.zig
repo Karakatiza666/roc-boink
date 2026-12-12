@@ -875,7 +875,7 @@ pub const Walker = struct {
                 cc.tokens = parseTheme(w.arena.allocator(), windows.themeSrc(&n.style, w.dark), &dvui.currentWindow().theme);
                 windows.loadFaces(w, h);
                 // The app-drawn title bar and frame on Wayland without xdg-decoration (`decor.zig`).
-                var df = decor.begin(h, n.style.title orelse "Boink");
+                var df = decor.begin(h, (if (h == w.win.main) w.tree.title() else null) orelse n.style.title orelse "Boink");
                 w.walkContainer(h, cc);
                 decor.end(&df);
             },

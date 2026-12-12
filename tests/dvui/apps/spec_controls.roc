@@ -37,5 +37,7 @@ view =
 					label([Dvui.id("sent")], [text_of(|m| "sent ${m.sent}")]),
 				],
 			),
+			# `<boink:title>` of a template: the window's title is the last mounted one (RT10).
+			View.title(|m| "Controls: ${m.name}"),
 		],
 	)

@@ -998,6 +998,8 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
     if (std.mem.startsWith(u8, tag, "boink:")) {
         // The argument attribute, `key` of the task node, then the handler `on`.
         if (subOf(sc, tag)) |x| {
+            // `<boink:title>text</boink:title>` has no attributes (RT10).
+            if (x.text) return;
             if (x.arg) |n| try out.append(a, .{ .label = n, .kind = K.property });
             if (x.task) try out.append(a, .{ .label = "key", .kind = K.property });
         }

@@ -176,6 +176,14 @@ extension Host {
         case UInt32(BOINK_OP_SUB):
             subscribe(op.b, op.c, s1(), s2())
         case UInt32(BOINK_OP_UNSUB):
+            if let i = titles.firstIndex(where: { $0.key == Host.sourceKey(op.b, op.c) }) {
+                titles[i].alive = false
+                titleGone = i
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
             if media.removeValue(forKey: Host.sourceKey(op.b, op.c)) != nil || storageSubs.removeValue(forKey: Host.sourceKey(op.b, op.c)) != nil {
                 #if BOINK_TEST
                 fakeClock?.subs -= 1
@@ -399,6 +407,11 @@ extension Host {
     /// row's views when it first shows it (`realize`); so is a part inside a row that has
     /// no views yet. A part inside a block made in the same batch was made with it.
     private func finishBatch() {
+        if titleGone != nil || titles.contains(where: { !$0.alive }) {
+            titleGone = nil
+            titles.removeAll { !$0.alive }
+            window.title = titles.last?.text ?? titleBase
+        }
         let tops = fresh
         fresh = []
         for top in tops {
@@ -484,6 +497,18 @@ extension Host {
         if kind == "port" {
             // The router's `boink.nav` (RT6): the engine adapter delivers its events after the
             // handler that sent the command (engine/nav.zig); the host has no source to start.
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
+        if kind == "title" {
+            // `<boink:title>`: the window shows the last mounted title; with none, the title it had.
+            if titles.isEmpty { titleBase = window.title }
+            let entry = (key: Host.sourceKey(block, index), text: arg, alive: true)
+            if let i = titleGone { titles[i] = entry } else { titles.append(entry) }
+            titleGone = nil
+            window.title = titles.last { $0.alive }?.text ?? titleBase
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif

@@ -294,6 +294,19 @@ View(s) := [
 	render : View(s), s -> Str
 	render = |view, model| render_at(view, model, [], plain_mode, Html, NoPick)
 
+	## The title node of a view: the title of the window, or of the document in a browser.
+	## The last one mounted shows; when it goes, the one before it shows again. With none
+	## mounted the host keeps its own title. A change of `f(model)` replaces the title.
+	## It is `<boink:title>` of a template, and it writes nothing.
+	title : (s -> Str) -> View(s)
+	title = |f| Switch(0, View.str_fn(f), |txt| Sub("title", txt, On("title", 0, Pure(|s, _, _, _| s))))
+
+	## The title that a page shows (`View.title`), as a server's shell puts it in `<title>`:
+	## the text of the last title node in document order, `""` with none. The text is plain:
+	## escape it in HTML. An `{#await}` shows its pending part, as the page a server sends.
+	title_of : View(s), s -> Str
+	title_of = |view, model| titles_at(view, model, []).last() ?? ""
+
 	## The page a server sends (`Html.render`), with hydration markers: `render` with the
 	## nodes of each region between its markers (`region`, M9). `render` is the plain print.
 	render_page : View(s), s -> Str
@@ -793,6 +806,29 @@ render_at = |node, model, env, mode, ns, pick| {
 			part = render_at(p, model, env, mode, ns, pick)
 			if (mode.law) "\u(2)${part}\u(3)" else View.region("await", part, mode.marks)
 		}
+	}
+}
+
+# The texts of the title nodes of a view in document order (`View.title_of`): the same walk as
+# `render_at`, so the title of an await is the one of its pending part. Only `title_of` calls it,
+# so an app that does not ask for a title has none of it.
+titles_at : View(s), s, List(U64) -> List(Str)
+titles_at = |node, model, env| {
+	text = holes_of(node).map(|h| h(model, env, 0)).first() ?? ""
+	match node {
+		El(_, _, cs) => cs.join_map(|c| titles_at(c, model, env))
+		Each(keys, item) | EachBy(_, keys, _, item) => keys(model, env, 0).fold_with_index([], |out, k, i| out.concat(titles_at(item, model, env.append(View.item_at(k, i)))))
+		Show(_, c) => if (text != "") titles_at(c, model, env) else []
+		Switch(_, _, branch) => titles_at(branch(text), model, env)
+		Keyed(_, c) | Gate(_, c) => titles_at(c, model, env)
+		Sub(kind, arg, _) => if (kind == "title") [arg] else []
+		Derive(g) =>
+			match g(model, env, 0) {
+				Ok((c, _)) => titles_at(c, model, env)
+				Err(_) => []
+			}
+		Await(_, p, _) => titles_at(p, model, env)
+		_ => []
 	}
 }
 

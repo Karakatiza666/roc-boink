@@ -2440,7 +2440,7 @@ expect {
 
 # The title is the last `title` subscription in document order, "" with none.
 expect {
-	one = |t| View.Sub("title", t, On("title", 0, Pure(|s, _, _, _| s)))
+	one = |t| View.title(|_| t)
 	view : View(Str)
 	view = View.el("main", [], [one("First"), View.el("p", [], [one("Second")])])
 	st = start(view, "", "/")

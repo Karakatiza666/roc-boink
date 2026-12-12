@@ -622,6 +622,12 @@ const Spec = struct {
         if (eq(u8, cmd, "expect-writes") and w.len == 2) return s.expectNum(w[1], t.ops);
         if (eq(u8, cmd, "expect-blocks") and w.len == 2) return s.expectNum(w[1], E.liveBlocks());
         if (eq(u8, cmd, "expect-subs") and w.len == 2) return s.expectNum(w[1], t.subs.count());
+        // RT10: the last mounted `<boink:title>`, "" with none (the window keeps its own title).
+        if (eq(u8, cmd, "expect-document-title") and w.len == 2) {
+            const got = t.title() orelse "";
+            if (!eq(u8, got, w[1])) s.fail("the title is \"{s}\"", .{got});
+            return;
+        }
         if (eq(u8, cmd, "expect-storage") and w.len == 3) {
             const got = tasks.spec_run.stored(w[1]) orelse return s.fail("no \"{s}\" in storage", .{w[1]});
             if (!eq(u8, got, w[2])) s.fail("\"{s}\" is \"{s}\"", .{ w[1], got });

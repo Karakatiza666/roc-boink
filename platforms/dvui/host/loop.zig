@@ -459,7 +459,7 @@ fn frame() u32 {
     if (st.quit) quitSubs("system");
     // The main window's title, only when it changed (6.13).
     if (firstWindow(&st.tree)) |w| {
-        const t = w.style.title orelse "";
+        const t = st.tree.title() orelse w.style.title orelse "";
         if (!std.mem.eql(u8, t, st.title.items)) {
             st.title.clearRetainingCapacity();
             st.title.appendSlice(gpa, t) catch oom();

@@ -5398,6 +5398,7 @@ pub const Gen = struct {
                 return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: {s} The subscriptions are {s}.", .{ tag, why, list });
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are {s}.", .{ tag, list });
         };
+        if (sub.text) return g.lowerTitle(el, tag, sub);
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
         var on: ?*const parse.Attr = null;
@@ -5466,8 +5467,47 @@ pub const Gen = struct {
         return .{ .sub = .{ .kind = kind, .arg = try g.strLit(arg orelse ""), .on = h, .key = null } };
     }
 
+    /// RT10, `<boink:title>text {hole}</boink:title>`: a subscription whose argument is the text.
+    /// The text is a key hole, so a change of it remounts the node: the host stops the old title
+    /// and starts the new one (the shape of the keyed task node, with no handler).
+    fn lowerTitle(g: *Gen, el: *const parse.Element, tag: []const u8, sub: *const schemam.Sub) E!VNode {
+        if (el.attrs.len > 0)
+            return g.fail(el.attrs[0].name.start, "SUBSCRIPTION", "`<{s}>` takes no attributes: write `<{s}>text with {{holes}}</{s}>`.", .{ tag, tag, tag });
+        var codes: std.ArrayList(Code) = .empty;
+        var r: Buf = .{};
+        try r.s(g.a, "Str.join_with([");
+        var loc: ?u32 = null;
+        var first = true;
+        for (el.kids, 0..) |k, i| {
+            if (!first) try r.s(g.a, ", ");
+            switch (k) {
+                .text => |t| {
+                    var txt = try decode(g.a, t.text(g.src));
+                    if (i == 0) txt = std.mem.trimStart(u8, txt, " \t\r\n");
+                    if (i + 1 == el.kids.len) txt = std.mem.trimEnd(u8, txt, " \t\r\n");
+                    try r.s(g.a, try g.strLit(txt));
+                },
+                .expr => |e| {
+                    if (loc == null) loc = e.span.start;
+                    try codes.append(g.a, g.exprCode(e));
+                    try r.buf(g.a, try g.wrapped("boink_str", g.exprCode(e)));
+                },
+                else => return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` holds text and `{{holes}}` only.", .{tag}),
+            }
+            first = false;
+        }
+        try r.s(g.a, "], \"\")");
+        const kh = try g.textHole(loc orelse el.open, "<boink:title>", codes.items, r);
+        const on: HRef = .{ .event = "title", .mode = 0, .idx = 0, .with = false, .deps = g.holeDeps(kh) };
+        return .{ .sub = .{ .kind = sub.kind, .arg = "\"\"", .on = on, .key = kh } };
+    }
+
     /// `Sub("port", "ping", boink_on(...))`, or the task node under its key.
     fn subText(g: *Gen, x: @FieldType(VNode, "sub")) ![]const u8 {
+        if (std.mem.eql(u8, x.kind, "title")) {
+            const kn = try g.keyName();
+            return g.print("Switch(0, {s}, |{s}| Sub(\"title\", {s}, On(\"title\", 0, Pure(|boink_m, _, _, _| boink_m))))", .{ try g.tRef(x.key.?), kn, kn });
+        }
         const h = try g.hrefText(x.on);
         if (x.key) |kh| {
             // `"name ${boink_key}"`: the literal of the name, then the key.
@@ -10872,7 +10912,7 @@ pub const Gen = struct {
     const BranchT = union(enum) {
         keyed: u32, // spec list id, for any key (`{#key}`)
         arms: []const u32, // spec list ids for keys "0", "1", ...
-        task: struct { name_lit: []const u8, act: u32, n: u64 }, // `<boink:effect key>`
+        task: struct { name_lit: []const u8, act: u32, n: u64, title: bool = false }, // `<boink:effect key>`, `<boink:title>`
     };
 
     /// A new spec list; its id is taken before its branches', so the root list is 0.
@@ -11110,7 +11150,7 @@ pub const Gen = struct {
             },
             .sub => |x| if (x.key) |kh| {
                 g.op_cx = true;
-                try g.branch_tables.append(g.a, .{ .task = .{ .name_lit = x.arg, .act = x.on.idx, .n = g.subN(x.on) } });
+                try g.branch_tables.append(g.a, .{ .task = .{ .name_lit = x.arg, .act = x.on.idx, .n = g.subN(x.on), .title = std.mem.eql(u8, x.kind, "title") } });
                 // The key hole's read set (X2): a write that misses it does not call it.
                 try out.append(g.a, try g.spec(6, 0, e, try g.holeSets(kh), kh, g.branch_tables.items.len - 1));
             } else {
@@ -11460,7 +11500,7 @@ pub const Gen = struct {
                     }
                     try o.ln(a, 2, line.items);
                 },
-                .task => |t| try o.ln(a, 2, try g.print("{d} => [{s}{{ c: 8, n: {d}, a: \"task\", b: \"{s} ${{boink_key}}\", i: {d}, j: 1 }}]", .{ k, if (labelled) table_spec ++ ", " else "", t.n, t.name_lit[1 .. t.name_lit.len - 1], t.act })),
+                .task => |t| if (t.title) try o.ln(a, 2, try g.print("{d} => [{{ c: 8, n: 0, a: \"title\", b: boink_key, i: 0, j: 0 }}]", .{k})) else try o.ln(a, 2, try g.print("{d} => [{s}{{ c: 8, n: {d}, a: \"task\", b: \"{s} ${{boink_key}}\", i: {d}, j: 1 }}]", .{ k, if (labelled) table_spec ++ ", " else "", t.n, t.name_lit[1 .. t.name_lit.len - 1], t.act })),
             };
             try o.ln(a, 2, "_ => []");
             try o.ln(a, 1, "}");

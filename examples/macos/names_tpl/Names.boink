@@ -5,7 +5,8 @@ import core.Ctx
 # The text field has a placeholder too, which is a hint and no name. The channel names the
 # slider, so a hole gives its name; with no channel the slider has none.
 # The image, progress bar, list, checkbox and buttons below have a text, title or symbol of
-# their own; `aria-label` wins over it. With no star name the image's name is its symbol.
+# their own; `aria-label` wins over it. With no star name the image's name is its symbol. The
+# window's title follows the fruit (`<boink:title>`).
 Model : { name : Str, note : Str, gain : I64, fruit : Str, size : Str, channel : Str, star : Str, done : Bool, files : U64 }
 </script>
 
@@ -15,6 +16,7 @@ init! = |_args, _ctx| { name: "", note: "", gain: 40, fruit: "Apple", size: "Sma
 </script>
 
 <vstack spacing={12} padding={All(16)} align={Fill} width={AtLeast(320)}>
+	<boink:title>Names: {fruit}</boink:title>
 	<text-field bind:value={name} placeholder="Ada Lovelace" aria-label="Name" />
 	<text-area bind:value={note} aria-label="Note" height={Between({ min: 80, max: 200 })} />
 	<slider min={-12} max={100} bind:value={gain} aria-label={channel} />

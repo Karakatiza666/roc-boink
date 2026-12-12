@@ -377,6 +377,10 @@ const Every = struct { block: u32, index: u32, period: i64, due: i64 };
 /// last, null before its first report.
 const Media = struct { block: u32, index: u32, last: ?bool = null };
 
+/// A `title` subscription (`<boink:title>`, RT10): the text it sets; the last mounted one is the
+/// window's title.
+const TitleSub = struct { block: u32, index: u32, text: []u8, alive: bool = true };
+
 /// A block of a LEAVE record: its handle and its first and last node.
 const Leaving = struct { block: u32, first: u32, last: u32 };
 
@@ -406,6 +410,10 @@ const Sink = struct {
     /// The `media` subscriptions, and whether the system appearance is dark (`BOINK_APPEARANCE`,
     /// the `scheme` step).
     medias: std.ArrayList(Media) = .empty,
+    /// The mounted `title` subscriptions in SUB order.
+    titles: std.ArrayList(TitleSub) = .empty,
+    /// The title that stopped last in this batch keeps its place: the title that starts next takes it.
+    title_gone: ?usize = null,
     dark: bool = false,
     /// The blocks that wait for `left` (LEAVE, in order), and the handles of those that
     /// revived (REVIVE) since the last `left late`.
@@ -547,6 +555,19 @@ const Sink = struct {
     }
 
     /// The batch of the last entry: apply every record, then clear the buffer.
+    /// The end of a batch: the stopped titles go.
+    fn endTitles(s: *Sink) void {
+        s.title_gone = null;
+        var i: usize = s.titles.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (!s.titles.items[i].alive) {
+                gpa.free(s.titles.items[i].text);
+                _ = s.titles.orderedRemove(i);
+            }
+        }
+    }
+
     fn sync(s: *Sink) void {
         var n: usize = 0;
         var an: usize = 0;
@@ -554,6 +575,7 @@ const Sink = struct {
         const arena = boink_engine_arena(&an)[0..an];
         var k: usize = 0;
         while (k < o.len) k = s.apply(arena, o, k);
+        s.endTitles();
         boink_engine_ops_clear();
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
@@ -688,6 +710,13 @@ const Sink = struct {
                 const kind = S.s1(arena, op);
                 if (std.mem.eql(u8, kind, "media")) {
                     s.medias.append(gpa, .{ .block = op.b, .index = op.c }) catch oom();
+                } else if (std.mem.eql(u8, kind, "title")) {
+                    const t: TitleSub = .{ .block = op.b, .index = op.c, .text = gpa.dupe(u8, S.s2(arena, op)) catch oom() };
+                    if (s.title_gone) |i| {
+                        gpa.free(s.titles.items[i].text);
+                        s.titles.items[i] = t;
+                        s.title_gone = null;
+                    } else s.titles.append(gpa, t) catch oom();
                 } else if (std.mem.eql(u8, kind, "storage")) {
                     // `View.persist`: the host keeps the subscription and fires none (a change of the
                     // suite by another process is not observed yet).
@@ -712,6 +741,11 @@ const Sink = struct {
                 };
                 for (s.everies.items, 0..) |e, i| if (e.block == op.b and e.index == op.c) {
                     _ = s.everies.orderedRemove(i);
+                    break;
+                };
+                for (s.titles.items, 0..) |*t, i| if (t.alive and t.block == op.b and t.index == op.c) {
+                    t.alive = false;
+                    s.title_gone = i;
                     break;
                 };
             },
@@ -2833,6 +2867,13 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (eq(u8, verb, "expect-writes")) return expectNum("writes", writes(s), want);
         if (eq(u8, verb, "expect-blocks")) return expectNum("blocks", boink_engine_live_blocks(), want);
         return expectNum("subs", s.subs, want);
+    }
+    if (eq(u8, verb, "expect-document-title")) {
+        // `expect-document-title "T"`: the window's title, the text of the last mounted `<boink:title>`.
+        if (rest.len != 1 or !isQuoted(rest[0])) return error.BadStep;
+        const got: []const u8 = if (s.titles.items.len == 0) "" else s.titles.items[s.titles.items.len - 1].text;
+        if (!eq(u8, got, rest[0][1..])) return failf("the title is \"{s}\"", .{got});
+        return;
     }
     if (eq(u8, verb, "expect-appkit")) {
         // `expect-appkit COUNTER MIN MAX` (step M17). This host has no AppKit: it counts the

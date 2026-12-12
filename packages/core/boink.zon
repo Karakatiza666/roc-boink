@@ -11,5 +11,8 @@
         // The task node `<boink:effect>` is built in (key, Ctx handler, the writers of
         // `ctx.at`); the entry says the host has tasks. Its op is a `Sub("task", ...)`.
         .{ .kind = "task", .tag = "effect", .order = 5, .arg = "name", .task = true, .doc = "a task node: name or key, on; `ctx.at(paths).run!(|io, w| ...)` gives the task its writers" },
+        // The title of the window or document: the text of the element, with holes; the last mounted
+        // one shows (`View.title`).
+        .{ .kind = "title", .order = 8, .text = true, .doc = "the window title: text with holes, the last mounted shows" },
     },
 }

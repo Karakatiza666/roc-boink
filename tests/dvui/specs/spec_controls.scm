@@ -5,8 +5,10 @@
 (test "Controls: fill, check, select and marks on DVUI"
   (setup (app "tests/dvui/apps/spec_controls.roc" dvui))
   (steps
+    (expect-document-title "Controls: ")
     (fill (label "Name") "Ada")
     (expect-text (css "#greeting") "Hello Ada")
+    (expect-document-title "Controls: Ada")
     (check (role checkbox :name "I agree"))
     (expect-checked (role checkbox :name "I agree") true)
     (expect-text (css "#agreed") "agreed true")

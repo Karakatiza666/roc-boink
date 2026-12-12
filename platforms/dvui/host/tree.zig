@@ -284,12 +284,19 @@ pub const TaskEvent = struct {
 };
 
 const SubRec = struct { node: u32, task: bool, arg: []const u8 };
+const TitleRec = struct { key: u64, text: []u8, alive: bool = true };
 
 pub const Tree = struct {
     gpa: Allocator,
     nodes: std.ArrayList(Node) = .empty,
     tmpls: std.ArrayList(?Tmpl) = .empty,
     subs: std.AutoHashMapUnmanaged(u64, SubRec) = .empty,
+    /// RT10: the mounted `<boink:title>` subscriptions in SUB order (key, text, owned); the last one
+    /// is the main window's title.
+    titles: std.ArrayList(TitleRec) = .empty,
+    /// The title that stopped last keeps its place until the batch ends (`title`): the one that
+    /// starts next takes it, so a title whose text changed does not move.
+    title_gone: ?usize = null,
     task_events: std.ArrayList(TaskEvent) = .empty,
     /// Check lines (unknown tags, prop names, bad values), one per line.
     checks: std.ArrayList(u8) = .empty,
@@ -331,6 +338,8 @@ pub const Tree = struct {
         };
         t.tmpls.deinit(gpa);
         t.subs.deinit(gpa);
+        for (t.titles.items) |x| gpa.free(x.text);
+        t.titles.deinit(gpa);
         t.task_events.deinit(gpa);
         t.checks.deinit(gpa);
         t.tween.deinit();
@@ -593,13 +602,40 @@ pub const Tree = struct {
         const task = n.kind == .task;
         t.subs.put(t.gpa, subKey(block, index), .{ .node = h, .task = task, .arg = arg }) catch oom();
         if (task) t.task_events.append(t.gpa, .{ .what = .mount, .block = block, .index = index, .node = h, .arg = arg }) catch oom();
-        _ = kind;
+        if (std.mem.eql(u8, kind, "title")) {
+            const rec: TitleRec = .{ .key = subKey(block, index), .text = t.gpa.dupe(u8, arg) catch oom() };
+            if (t.title_gone) |i| {
+                t.gpa.free(t.titles.items[i].text);
+                t.titles.items[i] = rec;
+                t.title_gone = null;
+            } else t.titles.append(t.gpa, rec) catch oom();
+        }
+    }
+
+    /// The text of the last mounted `<boink:title>` (RT10); null with none: the window keeps its own title.
+    /// A read is after a batch: the stopped titles go.
+    pub fn title(t: *Tree) ?[]const u8 {
+        t.title_gone = null;
+        var i: usize = t.titles.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (!t.titles.items[i].alive) {
+                t.gpa.free(t.titles.items[i].text);
+                _ = t.titles.orderedRemove(i);
+            }
+        }
+        return if (t.titles.items.len == 0) null else t.titles.items[t.titles.items.len - 1].text;
     }
 
     /// Subscription `index` of block `block` stopped (its block is freed).
     pub fn unsub(t: *Tree, block: u32, index: u32) void {
         t.ops += 1;
         const rec = (t.subs.fetchRemove(subKey(block, index)) orelse @panic("tree: unsub of an unknown subscription")).value;
+        for (t.titles.items, 0..) |*x, i| if (x.alive and x.key == subKey(block, index)) {
+            x.alive = false;
+            t.title_gone = i;
+            break;
+        };
         if (rec.task) t.task_events.append(t.gpa, .{ .what = .free, .block = block, .index = index, .node = rec.node, .arg = rec.arg }) catch oom();
     }
 

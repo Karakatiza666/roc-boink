@@ -305,6 +305,17 @@ Html :: [].{
 	effect : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
 	effect = |key, task!| View.effect(key, task!)
 
+	## The title of the window, or of the document in a browser (`View.title`): the last
+	## mounted title node shows, and with none the host keeps its own. A change of `f(model)`
+	## replaces it. `<boink:title>` of a template is this node.
+	title : (s -> Str) -> View(s)
+	title = |f| View.title(f)
+
+	## The title that `Html.render` shows (`View.title_of`): the text of the last title node
+	## of the page, `""` with none. A server puts it in the shell's `<title>`, escaped.
+	title_of : View(s), s -> Str
+	title_of = |view, model| View.title_of(view, model)
+
 	## Keep a `Remote` loaded from `key(model)` (`View.load`): `Loading` when the
 	## key changes, then `Ready` or `Failed`; a stale load never writes.
 	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
@@ -813,6 +824,17 @@ expect {
 	view = Html.el("form", [Html.on_submit(|v, m| "${m}${v}"), Html.on_submit_run(|v, m| "${m}${v}", |_, _| Ok({}))], [Html.el("button", [Html.on_click_run(|m| m, |_| Ok({}))], [Html.text("go")])])
 	Html.render(view, "") == "<form><button>go</button></form>"
 }
+
+# A title node is a subscription of kind title whose argument is the text; the page shows the last
+# one in document order, and the plain print has none of it.
+title_view : View({ n : U64, on : Bool })
+title_view = Html.el("main", [], [Html.title(|m| "Todos ${m.n.to_str()}"), Html.show(|m| m.on, Html.title(|_| "Details")), Html.el("p", [], [Html.text("x")])])
+
+expect Html.title_of(title_view, { n: 2, on: Bool.False }) == "Todos 2" and Html.title_of(title_view, { n: 2, on: Bool.True }) == "Details"
+expect Html.title_of(Html.el("p", [], []), { n: 0, on: Bool.False }) == ""
+expect TestHost.start(title_view, { n: 2, on: Bool.False }).count("title") == 1 and TestHost.start(title_view, { n: 2, on: Bool.True }).count("title") == 2
+expect Html.render(title_view, { n: 2, on: Bool.False }) == "<main><!--boink:switch--><!--/boink:switch--><!--boink:show--><!--/boink:show--><p>x</p></main>"
+expect TestHost.start(title_view, { n: 2, on: Bool.True }).lawful()
 
 # Task nodes are core task nodes: a task, a keyed task (`effect`), a load.
 expect {

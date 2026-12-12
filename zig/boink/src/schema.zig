@@ -265,6 +265,9 @@ pub const Sub = struct {
     event: enum { kind, arg } = .kind,
     /// The built-in task node (`key={e}`, a `Ctx` handler, the argument is optional).
     task: bool = false,
+    /// RT10 (`<boink:title>`): the argument is the text of the element, with holes; the node
+    /// has no handler and no attributes.
+    text: bool = false,
     /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
     /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
     value: []const u8 = "",
@@ -1452,7 +1455,7 @@ test "schema: the subscriptions, core and html, in their order" {
     };
     try std.testing.expectEqual(want.len, k);
     // core alone: no HTML kind, no HTML element.
-    try std.testing.expectEqual(@as(usize, 3), core.subs.len);
+    try std.testing.expectEqual(@as(usize, 4), core.subs.len);
     try std.testing.expect(core.sub("window") == null and core.sub("effect").?.task and core.sub("task") == null and eql(core.sub("effect").?.kind, "task"));
     try std.testing.expect(!core.isVoid("br") and core.directive("style") == null);
     const every = html.sub("every").?;

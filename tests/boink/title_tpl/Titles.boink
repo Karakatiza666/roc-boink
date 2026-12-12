@@ -1,0 +1,39 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+User : { id : U64, name : Str }
+
+Model : { open : U64, detail : Bool, id : U64 }
+
+fetch_user! : U64, Io({}) => Try(User, [Canceled])
+fetch_user! = |id, io| {
+	io.sleep!(10)?
+	Ok({ id, name: "user ${id.to_str()}" })
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { open: 2, detail: Bool.False, id: 1 }
+</script>
+
+<main>
+	<boink:title>Todos ({open} open)</boink:title>
+	{#if detail}
+		<boink:title>
+			Details
+		</boink:title>
+	{/if}
+	{#await |io| fetch_user!(id, io)}
+		<p>
+			<boink:title>Loading user {id}</boink:title>
+			Loading
+		</p>
+	{:then user}
+		<p>
+			<boink:title>{user.name} &amp; {id}</boink:title>
+			{user.name}
+		</p>
+	{/await}
+</main>

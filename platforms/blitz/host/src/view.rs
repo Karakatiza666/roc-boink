@@ -32,6 +32,10 @@ pub struct View {
     pub media: HashMap<(u32, u32), Media>,
     /// The order of the next `media` SUB, so that mount values go out in op order.
     media_seq: u64,
+    /// The `title` subscriptions (`<boink:title>`) in SUB order: the last one is the main window's
+    /// title, and the title before the first one is `title_base`.
+    titles: Vec<((u32, u32), String, bool)>,
+    title_base: String,
     /// The `frame` subscriptions (docs/ANIMATION_DESIGN.md 8.7) in SUB order.
     pub frame: Vec<Frame>,
     /// The order of the next `frame` SUB (a SUB again after an UNSUB is a new subscription).
@@ -119,6 +123,8 @@ pub fn v() -> &'static mut View {
                 every: HashMap::new(),
                 media: HashMap::new(),
                 media_seq: 0,
+                titles: Vec::new(),
+                title_base: String::new(),
                 frame: Vec::new(),
                 frame_seq: 0,
                 frame_no: 0,
@@ -147,6 +153,9 @@ pub fn flush() {
         b.apply_all(&ops);
     }
     APPLY_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    let mut retitle = false;
+    // The title that stopped last in this flush keeps its place: the one that starts next takes it.
+    let mut title_gone: Option<usize> = None;
     for op in &ops {
         // A HOLE writes nothing: not an op of the dumps or the step lines' counts.
         if matches!(op, Op::Hole { .. }) {
@@ -165,11 +174,35 @@ pub fn flush() {
                 let period = crate::ui::every_period(arg);
                 v.every.insert((*block, *index), (period, Instant::now() + period));
             }
+            Op::Sub { block, index, kind, arg } if kind == "title" => {
+                if v.titles.is_empty() {
+                    v.title_base = v.blitz.as_mut().map(|b| b.main().shell.title()).unwrap_or_default();
+                }
+                let t = ((*block, *index), arg.clone(), true);
+                match title_gone.take() {
+                    Some(i) => v.titles[i] = t,
+                    None => v.titles.push(t),
+                }
+                retitle = true;
+            }
             Op::Unsub { block, index } => {
                 v.starts.retain(|s| s != &(*block, *index));
                 v.every.remove(&(*block, *index));
+                if let Some(i) = v.titles.iter().position(|t| t.2 && t.0 == (*block, *index)) {
+                    v.titles[i].2 = false;
+                    title_gone = Some(i);
+                    retitle = true;
+                }
             }
             _ => {}
+        }
+    }
+    // RT10: the main window shows the last mounted title, else the title it had before the first.
+    if retitle {
+        v.titles.retain(|t| t.2);
+        let t = v.titles.last().map(|t| t.1.clone()).unwrap_or_else(|| v.title_base.clone());
+        if let Some(b) = v.blitz.as_mut() {
+            b.main().shell.set_title(&t);
         }
     }
     // With no Blitz document (the M0 driver) nothing plays: every leave ends at once

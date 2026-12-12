@@ -494,6 +494,12 @@ extension StepRun {
             let most = Int(try num(rest[2]))
             if got < fewest || got > most { throw fail("\(counter): got \(got)") }
             return
+        case "expect-document-title":
+            // The window's title: the text of the last mounted `<boink:title>`, "" with none.
+            guard rest.count == 1, StepRun.isQuoted(rest[0]) else { throw Stop.bad }
+            let got = host.titles.last { $0.alive }?.text ?? ""
+            if got != StepRun.unquoted(rest[0]) { throw fail("the title is \"\(got)\"") }
+            return
         case "expect-calls", "expect-writes", "expect-blocks", "expect-subs":
             guard rest.count == 1 else { throw Stop.bad }
             let want = try num(rest[0])

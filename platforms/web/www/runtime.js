@@ -408,6 +408,15 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   const { law, promises } = life.records;
   // Running subscriptions: "block:index" -> stop function.
   const subs = new Map();
+  // The titles of the mounted `<boink:title>` nodes (the page's own title first): the last shows. A
+  // stopped title keeps its place until the update ends, and the title that starts next takes it, so
+  // a title whose text changed does not move (`gone`).
+  let titles = [[document.title]];
+  let gone;
+  const showTitle = () => {
+    document.title = (titles = titles.filter((t) => t.length)).at(-1)[0];
+    gone = 0;
+  };
   // Port listeners: name -> Set of "block:index". JS handlers of outgoing ports: name -> function.
   const ports = new Map();
   const outPorts = new Map();
@@ -534,6 +543,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       const [id, stop, send] = mounted.shift();
       if (subs.get(id) === stop) send();
     }
+    if (gone) showTitle();
   }
 
   // Modes of `run`. SCAN: make the templates, collect the clones and text values, write no DOM.
@@ -1539,6 +1549,16 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
         return () => {
           on = false;
           cancelAnimationFrame(h);
+        };
+      }
+      case 'title': {
+        const t = gone || [];
+        t[0] = arg;
+        gone || titles.push(t);
+        showTitle();
+        return () => {
+          t.length = 0;
+          gone = t;
         };
       }
       default:
@@ -2663,6 +2683,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   life.drop = () => {
     owned.abort();
     for (const stop of subs.values()) stop();
+    if (gone) showTitle();
     for (const t of keyed.values()) clearTimeout(t.handle);
     for (const s of sockets.values()) wsClose(s, 1001, 'the app restarts');
     for (const f of files.values()) if (f.url) URL.revokeObjectURL(f.url);
