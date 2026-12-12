@@ -831,8 +831,11 @@ fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, tag: []const u8, a
         }
         if (!has(sc.handler_mods, w)) return diag.report(bar, "MODIFIER", "`{s}`: the {s} target cannot honor `|{s}`: {s}. Remove `|{s}`.", .{ name, sc.name, w, sc.handlerModDoc(w), w });
         // EV1: `|capture` and `|lock` only on the events of `handler_mods_on` (`onpointerdown`).
-        if (sc.handlerModOn(w)) |on| if (!has(on, at.arg.text(src)))
+        if (sc.handlerModOn(w)) |on| if (!has(on, at.arg.text(src))) {
+            const why = sc.handlerModOnDoc(w);
+            if (why.len > 0) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` goes only on {s}: {s}. Remove `|{s}`.", .{ name, w, try schemam.listText(a, on, "on", ""), why, w });
             return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` goes only on {s}: the pointer that goes down there is the one it takes. Write `onpointerdown|{s}={{|e| ...}}`.", .{ name, w, try schemam.listText(a, on, "on", ""), w });
+        };
     }
 }
 
@@ -11082,7 +11085,12 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
         // The target check: dvui for good, macos `|prevent` for good (it honors `|stop`).
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|prevent={|_| n = 1}>x</button></window>", .text = "`onclick|prevent`: the dvui target cannot honor `|prevent`: its host sends an event to one handler and has no default action to prevent. Remove `|prevent`.", .at = "|prevent" },
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|stop={|_| n = 1}>x</button></window>", .text = "`onclick|stop`: the dvui target cannot honor `|stop`: its host sends an event to one handler only. Remove `|stop`.", .at = "|stop" },
-        .{ .sc = &schemam.macos, .body = "<vstack><button onclick|prevent={|_| n = 1}>x</button></vstack>", .text = "`onclick|prevent`: the macos target cannot honor `|prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Remove `|prevent`.", .at = "|prevent" },
+        .{ .sc = &schemam.macos, .body = "<vstack><button onclick|prevent={|_| n = 1}>x</button></vstack>", .text = "`onclick|prevent`: `|prevent` goes only on `onwheel` and `oncontextmenu`: the AppKit controls do their action before the event gets to the handler, so there is no default action to prevent; only `onwheel` (no scroll) and `oncontextmenu` (no menu) have one. Remove `|prevent`.", .at = "|prevent" },
+        // EV5: macOS `|prevent` goes on `onwheel` and `oncontextmenu` only; `|capture` and `|lock` on `onpointerdown` on both.
+        .{ .sc = &schemam.macos, .body = "<vstack><box onpointerdown|prevent={|_| n = 1}>x</box></vstack>", .text = "`onpointerdown|prevent`: `|prevent` goes only on `onwheel` and `oncontextmenu`:", .at = "|prevent" },
+        .{ .sc = &schemam.macos, .body = "<vstack><box onpointerup|lock={|_| n = 1}>x</box></vstack>", .text = "`onpointerup|lock`: `|lock` goes only on `onpointerdown`:", .at = "|lock" },
+        .{ .sc = &schemam.dvui, .body = "<window><column onclick|capture={|_| n = 1}>x</column></window>", .text = "`onclick|capture`: `|capture` goes only on `onpointerdown`:", .at = "|capture" },
+        .{ .sc = &schemam.dvui, .body = "<window><column onwheel|prevent={|_| n = 1}>x</column></window>", .text = "`onwheel|prevent`: the dvui target cannot honor `|prevent`:", .at = "|prevent" },
     };
     for (cases) |c| {
         const src = try std.mem.concat(a, u8, &.{ head, c.body });
@@ -11911,9 +11919,9 @@ test "XS1: a name that is `on` and a letter, in any case, is a handler; its even
         .{ .sc = &schemam.html, .body = "<main><b onclck={|_| n = 1}>x</b></main>", .title = "UNKNOWN EVENT", .text = "`onclck`: the html target sends no event `clck`. Did you mean `onclick`? The events are the `events` list of the html schema. A custom element event goes on an element whose tag has a hyphen (`<sl-input>`), or has a hyphen in its name (`onsl-change`); its name is lower-case letters, digits and `-`. A name that starts with `on` and a letter, in any case, is an event handler, never a plain attribute.", .at = "onclck" },
         .{ .sc = &schemam.html, .body = "<main><b onFoo={|_| n = 1}>x</b></main>", .title = "UNKNOWN EVENT", .text = "`onFoo`: the html target sends no event `foo`.", .at = "onFoo" },
         .{ .sc = &schemam.dvui, .body = "<window><button onClick={|_| n = 1}>x</button></window>", .title = "EVENT CASE", .text = "`onClick`: an event handler is written in lower case: `onclick={|_| ...}`.", .at = "onClick" },
-        .{ .sc = &schemam.dvui, .body = "<window><button onKeyup={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onKeyup`: the dvui target sends no event `keyup`. The events are `onclick`", .at = "onKeyup" },
+        .{ .sc = &schemam.dvui, .body = "<window><button onKeyup={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onKeyup`: the dvui target sends no event `keyup`. The events are the `events` list of the dvui schema.", .at = "onKeyup" },
         .{ .sc = &schemam.macos, .body = "<vstack><button onClick={|_| n = 1}>x</button></vstack>", .title = "EVENT CASE", .text = "`onClick`: an event handler is written in lower case: `onclick={|_| ...}`.", .at = "onClick" },
-        .{ .sc = &schemam.macos, .body = "<vstack><button onkeydown={|_| n = 1}>x</button></vstack>", .title = "UNKNOWN EVENT", .text = "`onkeydown`: the macos target sends no event `keydown`. The events are `onclick`", .at = "onkeydown" },
+        .{ .sc = &schemam.macos, .body = "<vstack><button onkeydown={|_| n = 1}>x</button></vstack>", .title = "UNKNOWN EVENT", .text = "`onkeydown`: the macos target sends no event `keydown`. The events are the `events` list of the macos schema.", .at = "onkeydown" },
     };
     for (cases) |c| {
         const src = try std.mem.concat(a, u8, &.{ head, c.body });
@@ -11965,7 +11973,7 @@ test "CE1: custom element events on html; the case of the whole name; ON ATTRIBU
         // A known event keeps today's titles for a text value.
         .{ .body = "<main><b onclick=\"go()\">x</b></main>", .title = "HANDLER", .text = "`onclick` needs statements in braces", .at = "onclick" },
         // Closed schemas have no custom events: a hyphen does not help.
-        .{ .sc = &schemam.dvui, .body = "<window><button onmy-x={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onmy-x`: the dvui target sends no event `my-x`. The events are `onclick`", .at = "onmy-x" },
+        .{ .sc = &schemam.dvui, .body = "<window><button onmy-x={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onmy-x`: the dvui target sends no event `my-x`. The events are the `events` list of the dvui schema.", .at = "onmy-x" },
         .{ .sc = &schemam.dvui, .body = "<window><button one=\"x\">x</button></window>", .title = "ON ATTRIBUTE", .text = "`one` starts with `on` and a letter: a template reads such a name as an event handler, never as a plain attribute. Use another name (`data-one`).", .at = "one" },
         .{ .sc = &schemam.macos, .body = "<vstack><button onmy-x={|_| n = 1}>x</button></vstack>", .title = "UNKNOWN EVENT", .text = "`onmy-x`: the macos target sends no event `my-x`.", .at = "onmy-x" },
     };
@@ -12050,7 +12058,7 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
         .{ .body = "<window><label font_siz=\"24\">{n}</label></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`font_siz` is not an attribute of `<label>` in the dvui target. Did you mean `font_size`?", .at = "font_siz" },
         .{ .body = "<window><label value={s}>x</label></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`value` is not an attribute of `<label>` in the dvui target.", .at = "value" },
         .{ .body = "<window><button hover:bgg=\"#fff\">x</button></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`hover:bgg` is not an attribute of `<button>` in the dvui target. Did you mean `bg`?", .at = "hover:", .html = false },
-        .{ .body = "<window><button onkeyup={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onkeyup`: the dvui target sends no event `keyup`. The events are `onclick`", .at = "onkeyup" },
+        .{ .body = "<window><button onkeyup={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onkeyup`: the dvui target sends no event `keyup`. The events are the `events` list of the dvui schema.", .at = "onkeyup" },
         .{ .body = "<window><label style:color={s}>x</label></window>", .title = "UNKNOWN DIRECTIVE", .text = "`style:color`: there is no directive `style:`.", .at = "style:", .html = false },
         // T8: a `bind:` on an element with no entry names the elements that have it.
         .{ .body = "<window><label bind:value={s}>x</label></window>", .title = "BIND", .text = "`bind:value`: `<label>` has no `bind:` entry in the dvui target. `bind:value` is on `<text_input>`, `<text_area>` and `<slider>`.", .at = "bind:", .html = false },

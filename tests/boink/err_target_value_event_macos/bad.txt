@@ -1,0 +1,42 @@
+── ● VALUE EVENT ── Bad.boink:9:40
+
+9 | 	<checkbox title="a" bind:checked={on} onclick={|_| n = n + 1} />
+    	                                      ^
+
+`onclick` on a `<checkbox>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:10:45
+
+10 | 	<slider min={0} max={9} bind:value={level} onclick={|_| n = n + 1} />
+     	                                           ^
+
+`onclick` on a `<slider>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:11:46
+
+11 | 	<dropdown choices={["a"]} bind:value={pick} onclick={|_| n = n + 1} />
+     	                                            ^
+
+`onclick` on a `<dropdown>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:12:47
+
+12 | 	<segmented choices={["a"]} bind:value={pick} onclick={|_| n = n + 1} />
+     	                                             ^
+
+`onclick` on a `<segmented>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:13:32
+
+13 | 	<text-field bind:value={name} onclick={|_| n = n + 1} />
+     	                              ^
+
+`onclick` on a `<text-field>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:14:31
+
+14 | 	<text-area bind:value={name} onclick={|_| n = n + 1} />
+     	                             ^
+
+`onclick` on a `<text-area>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change.
+

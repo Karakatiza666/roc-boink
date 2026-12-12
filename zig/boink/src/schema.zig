@@ -300,7 +300,12 @@ pub const ValueEvent = struct {
 };
 
 /// EV1: a handler modifier that only some events take (`|capture` on `onpointerdown`).
-pub const ModOn = struct { name: []const u8, on: []const []const u8 };
+pub const ModOn = struct {
+    name: []const u8,
+    on: []const []const u8,
+    /// Why the other events refuse it (EV5, `|prevent` on macOS); empty: the pointer-down text.
+    doc: []const u8 = "",
+};
 
 /// What a string literal compared with an event field is checked against (KE1, KE4).
 pub const FieldCheck = enum { none, key_value, key_code };
@@ -643,6 +648,12 @@ pub const Schema = struct {
     pub fn handlerModOn(s: *const Schema, word: []const u8) ?[]const []const u8 {
         for (s.handler_mods_on) |m| if (eql(m.name, word)) return m.on;
         return null;
+    }
+
+    /// The reason that `|word` is refused on an event outside `handlerModOn` (EV5); "" : none.
+    pub fn handlerModOnDoc(s: *const Schema, word: []const u8) []const u8 {
+        for (s.handler_mods_on) |m| if (eql(m.name, word)) return m.doc;
+        return "";
     }
 
     /// The replacement of the retired event `event` (EV1); null: not retired.
@@ -1243,6 +1254,16 @@ test "schema: html includes core; the lookups" {
     try std.testing.expect(s.isEvent("hover") and s.isEvent("lock") and s.isEvent("auxclick"));
     try std.testing.expect(eql(s.handlerModOn("capture").?[0], "pointerdown") and s.handlerModOn("prevent") == null);
     try std.testing.expect(blitz.retired("touchstart") != null and blitz.value_events.len == s.value_events.len and dvui.retired_events.len == 0);
+    // EV5: the same ten events and typed values on macOS and DVUI; `|capture` and `|lock` on
+    // `onpointerdown`; macOS takes `|prevent` on `onwheel` and `oncontextmenu` only, DVUI none.
+    inline for (.{ macos, dvui }) |t| {
+        try std.testing.expect(eql(t.eventValue("pointermove").?.value_type, "Input.PointerEvent") and t.eventValue("click") == t.eventValue("auxclick").?);
+        try std.testing.expect(eql(t.eventValue("wheel").?.value_type, "Input.WheelEvent") and eql(t.eventValue("hover").?.value_type, "Bool") and eql(t.eventValue("lock").?.value_type, "Bool"));
+        try std.testing.expect(t.isEvent("pointerdown") and t.isEvent("pointercancel") and t.isEvent("contextmenu") and t.isEvent("lock") and t.value_events.len > 0);
+        try std.testing.expect(eql(t.handlerModOn("capture").?[0], "pointerdown") and eql(t.handlerModOn("lock").?[0], "pointerdown"));
+    }
+    try std.testing.expect(macos.handlerModOn("prevent").?.len == 2 and has(macos.handlerModOn("prevent").?, "wheel") and has(macos.handlerModOn("prevent").?, "contextmenu"));
+    try std.testing.expect(!has(dvui.handler_mods, "prevent") and !has(dvui.handler_mods, "stop") and has(macos.handler_mods, "stop"));
     try std.testing.expect(kv.field("key").?.check == .key_value and kv.field("code").?.check == .key_code and kv.field("mods").?.subfields.len == 4);
     try std.testing.expectEqual(@as(usize, 284), s.key_values.len);
     try std.testing.expect(s.isKeyValue("Enter") and s.isKeyValue("F12") and s.isKeyValue("F24") and s.isKeyValue("Soft9") and s.isKeyValue("Process"));

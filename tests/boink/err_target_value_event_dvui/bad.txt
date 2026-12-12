@@ -1,0 +1,56 @@
+── ● VALUE EVENT ── Bad.boink:10:31
+
+10 | 		<checkbox bind:checked={on} onclick={|_| n = n + 1} />
+     		                            ^
+
+`onclick` on a `<checkbox>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:11:29
+
+11 | 		<toggle bind:checked={on} onclick={|_| n = n + 1} />
+     		                          ^
+
+`onclick` on a `<toggle>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:12:30
+
+12 | 		<slider bind:value={level} onclick={|_| n = n + 1} />
+     		                           ^
+
+`onclick` on a `<slider>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:13:32
+
+13 | 		<select bind:selected={pick} onclick={|_| n = n + 1}><option key="a">a</option></select>
+     		                             ^
+
+`onclick` on a `<select>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:selected` or `onchange={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:14:37
+
+14 | 		<radio_group bind:selected={pick} onclick={|_| n = n + 1}><option key="a">a</option></radio_group>
+     		                                  ^
+
+`onclick` on a `<radio_group>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:selected` or `onchange={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:15:30
+
+15 | 		<tabs bind:selected={pick} onclick={|_| n = n + 1}><tab key="a">a</tab></tabs>
+     		                           ^
+
+`onclick` on a `<tabs>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:selected` or `onchange={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:16:33
+
+16 | 		<text_input bind:value={name} onclick={|_| n = n + 1} />
+     		                              ^
+
+`onclick` on a `<text_input>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change.
+
+── ● VALUE EVENT ── Bad.boink:17:32
+
+17 | 		<text_area bind:value={name} onclick={|_| n = n + 1} />
+     		                             ^
+
+`onclick` on a `<text_area>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change.
+

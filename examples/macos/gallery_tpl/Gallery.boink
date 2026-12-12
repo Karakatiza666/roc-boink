@@ -8,11 +8,11 @@ import macos.Mac
 # pointer is over it (`hover`), and the window shortcuts Command-N and Command-K (C4).
 Model : { tab : Str, fruit : Str, level : I64, gain : I64, zoom : I64, busy : Bool, notes : Str, presses : I64, pointed : Str }
 
-# The swatch `name` under the pointer: it names itself on `enter`, and clears the caption on
-# `leave` unless another swatch has named itself since.
-named : Str, Str, Str -> Str
-named = |event, shown, name|
-	if event == "enter" {
+# The swatch `name` under the pointer: it names itself when the pointer enters, and clears the
+# caption when it leaves unless another swatch has named itself since.
+named : Bool, Str, Str -> Str
+named = |entered, shown, name|
+	if entered {
 		name
 	} else if shown == name {
 		""

@@ -19,7 +19,15 @@
     .awaits = true,
     // The handler modifiers `|prevent` and `|stop` (JF4): the DVUI host sends an event to the
     // one widget that DVUI reports, with no bubbling, and its immediate-mode widgets have no
-    // default action to cancel. It refuses both, for good; `handler_mods` stays empty.
+    // default action to cancel. It refuses both, for good.
+    // EV5: `|capture` and `|lock` on `onpointerdown` (as html's). `prevent` and `stop` stay
+    // refused for good: DVUI has no default action to prevent (a handled wheel event does not
+    // scroll) and sends an event to one widget only.
+    .handler_mods = .{ "capture", "lock" },
+    .handler_mods_on = .{
+        .{ .name = "capture", .on = .{"pointerdown"} },
+        .{ .name = "lock", .on = .{"pointerdown"} },
+    },
     .handler_mods_doc = .{
         .{ .name = "prevent", .doc = "its host sends an event to one handler and has no default action to prevent" },
         .{ .name = "stop", .doc = "its host sends an event to one handler only" },
@@ -121,7 +129,151 @@
         .{ .tag = "tabs", .attr = "selected" },
     },
     // `on<event>`: the events that the host sends to an element (`Dvui.on_*`).
-    .events = .{ "click", "input", "change", "submit", "focus", "hover", "close", "dismiss", "open", "pointer", "files", "picked", "suggest", "reorder" },
+    .events = .{ "click", "input", "change", "submit", "focus", "hover", "close", "dismiss", "open", "pointer", "files", "picked", "suggest", "reorder", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock" },
+    // EV5 (G1): on a value control the event that is its value change has no handler: the
+    // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
+    // send `input` or `change`, so an `onclick` on them compiles and never runs.
+    .value_events = .{
+        .{ .tag = "checkbox", .events = .{"click"}, .doc = "`onclick` on a `<checkbox>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "toggle", .events = .{"click"}, .doc = "`onclick` on a `<toggle>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "slider", .events = .{"click"}, .doc = "`onclick` on a `<slider>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "select", .events = .{"click"}, .doc = "`onclick` on a `<select>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:selected` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "radio_group", .events = .{"click"}, .doc = "`onclick` on a `<radio_group>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:selected` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "tabs", .events = .{"click"}, .doc = "`onclick` on a `<tabs>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:selected` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "text_input", .events = .{"click"}, .doc = "`onclick` on a `<text_input>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "text_area", .events = .{"click"}, .doc = "`onclick` on a `<text_area>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
+    },
+    // EV5: the typed events, as html's (`import core.Input`): the pointer events and clicks are an
+    // `Input.PointerEvent`, the wheel an `Input.WheelEvent`, `hover` and `lock` a `Bool`. An
+    // `onpointermove` handler that reads `e.samples` or `e.predicted`, or passes `e` on whole,
+    // gets `Input.pointer_samples` and the samples flag, so the host sends them.
+    .event_values = .{
+        // EV1: the pointer events and clicks are an `Input.PointerEvent` (core `Input`). An
+        // `onpointermove` handler that reads `e.samples` or `e.predicted`, or passes `e` on
+        // whole, gets `Input.pointer_samples` and the samples flag, so the host sends them.
+        .{
+            .events = .{ "pointerdown", "pointerup", "pointermove", "pointercancel", "click", "auxclick", "contextmenu" },
+            .value = "Input.pointer({ev})",
+            .value_type = "Input.PointerEvent",
+            .import = "import core.Input",
+            .when_read = .{ .events = .{"pointermove"}, .fields = .{ "samples", "predicted" }, .value = "Input.pointer_samples({ev})" },
+            .doc = "the pointer event: `x`, `y`, `local`, `button`, `buttons`, `mods`, `kind`, `clicks`, pen data and samples (CSS px, F64)",
+            .fields = .{
+                .{ .name = "x", .ty = "F64", .doc = "the point in the viewport, CSS px" },
+                .{ .name = "y", .ty = "F64", .doc = "the point in the viewport, CSS px" },
+                .{
+                    .name = "local",
+                    .ty = "{ x : F64, y : F64, width : F64, height : F64 }",
+                    .doc = "the point in the border box of the element whose handler runs, and that box's size",
+                    .subfields = .{
+                        .{ .name = "x", .ty = "F64", .doc = "from the box's left edge" },
+                        .{ .name = "y", .ty = "F64", .doc = "from the box's top edge" },
+                        .{ .name = "width", .ty = "F64", .doc = "the box's width" },
+                        .{ .name = "height", .ty = "F64", .doc = "the box's height" },
+                    },
+                },
+                .{
+                    .name = "movement",
+                    .ty = "{ x : F64, y : F64 }",
+                    .doc = "the move since the last event of this pointer (also under a pointer lock)",
+                    .subfields = .{
+                        .{ .name = "x", .ty = "F64", .doc = "right is positive" },
+                        .{ .name = "y", .ty = "F64", .doc = "down is positive" },
+                    },
+                },
+                .{ .name = "button", .ty = "Input.Button", .doc = "the button of a down, up or click: `Primary`, `Middle`, `Secondary`, `Back`, `Forward`; `NoButton` for a move" },
+                .{
+                    .name = "buttons",
+                    .ty = "Input.Buttons",
+                    .doc = "the buttons held (`e.buttons.primary` in a move: a drag)",
+                    .subfields = .{
+                        .{ .name = "primary", .ty = "Bool", .doc = "the main button, a finger or a pen's tip" },
+                        .{ .name = "secondary", .ty = "Bool", .doc = "the right button" },
+                        .{ .name = "middle", .ty = "Bool", .doc = "the wheel button" },
+                        .{ .name = "back", .ty = "Bool", .doc = "the Back button" },
+                        .{ .name = "forward", .ty = "Bool", .doc = "the Forward button" },
+                    },
+                },
+                .{
+                    .name = "mods",
+                    .ty = "Input.Mods",
+                    .doc = "the modifier keys that are down; `e.mods == { ..Html.no_mods, shift: Bool.True }` is exactly Shift",
+                    .subfields = .{
+                        .{ .name = "primary", .ty = "Bool", .doc = "Command on Apple, Control elsewhere" },
+                        .{ .name = "shift", .ty = "Bool", .doc = "Shift" },
+                        .{ .name = "alt", .ty = "Bool", .doc = "Alt; Option on Apple" },
+                        .{ .name = "secondary", .ty = "Bool", .doc = "Control on Apple; the Windows, Super or Meta key elsewhere" },
+                    },
+                },
+                .{ .name = "kind", .ty = "Input.PointerKind", .doc = "`Mouse`, `Pen`, `Touch`, or `Keyboard` for a click or menu from a key (its point is the element's centre)" },
+                .{ .name = "id", .ty = "U64", .doc = "the pointer's id: one per finger" },
+                .{ .name = "is_primary", .ty = "Bool", .doc = "the first finger of a touch, or the mouse or pen" },
+                .{ .name = "clicks", .ty = "U64", .doc = "1 on a click, 2 on the second click of a double click, 3 on a triple; 0 for other events" },
+                .{ .name = "time", .ty = "F64", .doc = "ms on the host's monotonic clock" },
+                .{ .name = "pressure", .ty = "F64", .doc = "0 to 1 (0.5 for a mouse with a button down)" },
+                .{ .name = "tangential_pressure", .ty = "F64", .doc = "a pen's barrel pressure, -1 to 1" },
+                .{
+                    .name = "tilt",
+                    .ty = "{ x : F64, y : F64 }",
+                    .doc = "a pen's tilt in degrees, -90 to 90 on each axis (`Input.altitude_azimuth(e)` converts)",
+                    .subfields = .{
+                        .{ .name = "x", .ty = "F64", .doc = "toward the right is positive" },
+                        .{ .name = "y", .ty = "F64", .doc = "toward the user is positive" },
+                    },
+                },
+                .{ .name = "twist", .ty = "F64", .doc = "a pen's rotation on its axis in degrees, 0 to 359" },
+                .{
+                    .name = "contact",
+                    .ty = "{ width : F64, height : F64 }",
+                    .doc = "the contact's size in CSS px (1 x 1 for a mouse)",
+                    .subfields = .{
+                        .{ .name = "width", .ty = "F64", .doc = "CSS px" },
+                        .{ .name = "height", .ty = "F64", .doc = "CSS px" },
+                    },
+                },
+                .{ .name = "samples", .ty = "List(Input.Sample)", .doc = "in `onpointermove`, the samples since the last call, oldest first, the last one this event (ink); empty elsewhere" },
+                .{ .name = "predicted", .ty = "List(Input.Sample)", .doc = "in `onpointermove`, the browser's guess of the next samples; empty off the web" },
+            },
+        },
+        .{
+            .events = .{"wheel"},
+            .value = "Input.wheel({ev})",
+            .value_type = "Input.WheelEvent",
+            .import = "import core.Input",
+            .doc = "the wheel or trackpad scroll: `dx`, `dy`, `dz` in CSS px, `zoom`, `mods`",
+            .fields = .{
+                .{ .name = "x", .ty = "F64", .doc = "the point in the viewport, CSS px" },
+                .{ .name = "y", .ty = "F64", .doc = "the point in the viewport, CSS px" },
+                .{ .name = "dx", .ty = "F64", .doc = "the scroll to the right, CSS px (lines and pages converted)" },
+                .{ .name = "dy", .ty = "F64", .doc = "the scroll down, CSS px (lines and pages converted)" },
+                .{ .name = "dz", .ty = "F64", .doc = "the scroll away from the user, CSS px" },
+                .{ .name = "zoom", .ty = "Bool", .doc = "a trackpad pinch, or Control (the physical key) with the wheel: a zoom request" },
+                .{
+                    .name = "mods",
+                    .ty = "Input.Mods",
+                    .doc = "the modifier keys that are down",
+                    .subfields = .{
+                        .{ .name = "primary", .ty = "Bool", .doc = "Command on Apple, Control elsewhere" },
+                        .{ .name = "shift", .ty = "Bool", .doc = "Shift" },
+                        .{ .name = "alt", .ty = "Bool", .doc = "Alt; Option on Apple" },
+                        .{ .name = "secondary", .ty = "Bool", .doc = "Control on Apple; the Windows, Super or Meta key elsewhere" },
+                    },
+                },
+            },
+        },
+        .{
+            .events = .{"hover"},
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "true when the mouse or a pen enters the element, false when it leaves",
+        },
+        .{
+            .events = .{"lock"},
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "true when the pointer lock of `onpointerdown|lock` starts, false when it ends (Escape, `ctx.unlock_pointer!()`)",
+        },
+    },
     // `bind:<name>={path}` (docs/BOINK_SCHEMA.md 16): one entry per element, so a bind on an
     // element that does not send the event is an error. The handler writes `decode` of the
     // event text `{ev}` (empty: the text).

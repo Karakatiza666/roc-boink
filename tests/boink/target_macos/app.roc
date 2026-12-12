@@ -17,7 +17,7 @@ Model : Gallery.Model
 main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { name: "", note: "", on: Bool.True, level: 50, pick: "Low", items: [], wide: Bool.False, over: Bool.False, heard: "" }
+init! = |_args, _ctx| { name: "", note: "", on: Bool.True, level: 50, pick: "Low", items: [], wide: Bool.False, over: Bool.False, heard: "", pos: 0.0, taps: 0, samples: 0, locked: Bool.False }
 
 view : View(Model)
 view = Gallery.view

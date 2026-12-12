@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+# EV5: the typed events of the DVUI schema (`.events` and `.event_values` in
+# packages/dvui/boink.zon), as html's: the pointer events and clicks are an
+# `Input.PointerEvent`, the wheel an `Input.WheelEvent`, `hover` and `lock` a `Bool`.
+# `|capture` and `|lock` go on `onpointerdown`.
+Model : { x : F64, taps : U64, samples : U64, over : Bool, locked : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { x: 0.0, taps: 0, samples: 0, over: Bool.False, locked: Bool.False }
+</script>
+
+<window title="Pointer">
+	<column id="pad" gap="4" onpointerdown|capture={|e| x = e.local.x} onpointermove={|e| samples = e.samples.len()} onpointerup={|e| x = e.x} onpointercancel={|_| x = 0.0} onclick={|e| taps = e.clicks} onauxclick={|e| x = e.y} oncontextmenu={|e| x = e.movement.x} onwheel={|e| x = e.dy} onhover={|on| over = on} onlock={|on| locked = on}>
+		<row onpointerdown|lock={|_| locked = Bool.True}>
+			<label id="x">{x}</label>
+		</row>
+	</column>
+</window>

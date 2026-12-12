@@ -33,7 +33,7 @@ init! = |args, _ctx| { grid: if args == "build" build(100) else [], side: 100 }
 		{#each grid as line (line.id)}
 			<hstack spacing={1}>
 				{#each line.cells as cell (cell.id)}
-					<hover onhover={|e| cell.hot = e == "enter"}>
+					<hover onhover={|e| cell.hot = e}>
 						<box fill={if cell.hot Orange else Blue} radius={0} padding={Zero} width={Fixed(6)} height={Fixed(6)} />
 					</hover>
 				{/each}

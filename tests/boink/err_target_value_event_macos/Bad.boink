@@ -1,0 +1,17 @@
+<script lang="roc">
+Model : { n : I64, on : Bool, level : I64, name : Str, pick : Str }
+</script>
+
+<!-- EV5 (G1): AppKit sends `click` only from a button's action; the other controls send `input`
+     or `change`, so an `onclick` on them is the error VALUE EVENT, all reported. Allowed: a click
+     on a button or a box, the other pointer events on a control. -->
+<vstack>
+	<checkbox title="a" bind:checked={on} onclick={|_| n = n + 1} />
+	<slider min={0} max={9} bind:value={level} onclick={|_| n = n + 1} />
+	<dropdown choices={["a"]} bind:value={pick} onclick={|_| n = n + 1} />
+	<segmented choices={["a"]} bind:value={pick} onclick={|_| n = n + 1} />
+	<text-field bind:value={name} onclick={|_| n = n + 1} />
+	<text-area bind:value={name} onclick={|_| n = n + 1} />
+	<button onclick={|_| n = n + 1}>ok</button>
+	<box onclick={|e| n = n + e.clicks.to_i64()}><checkbox title="b" bind:checked={on} onpointerdown={|_| n = 2} /></box>
+</vstack>

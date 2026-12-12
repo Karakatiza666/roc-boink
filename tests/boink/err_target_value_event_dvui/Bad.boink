@@ -1,0 +1,21 @@
+<script lang="roc">
+Model : { n : I64, on : Bool, level : F64, name : Str, pick : Str }
+</script>
+
+<!-- EV5 (G1): the DVUI host sends `change` or `input` from a value widget, never `click`, so an
+     `onclick` on it is the error VALUE EVENT, all reported. Allowed: a click on a button or a
+     column, the other pointer events on a widget. -->
+<window>
+	<column>
+		<checkbox bind:checked={on} onclick={|_| n = n + 1} />
+		<toggle bind:checked={on} onclick={|_| n = n + 1} />
+		<slider bind:value={level} onclick={|_| n = n + 1} />
+		<select bind:selected={pick} onclick={|_| n = n + 1}><option key="a">a</option></select>
+		<radio_group bind:selected={pick} onclick={|_| n = n + 1}><option key="a">a</option></radio_group>
+		<tabs bind:selected={pick} onclick={|_| n = n + 1}><tab key="a">a</tab></tabs>
+		<text_input bind:value={name} onclick={|_| n = n + 1} />
+		<text_area bind:value={name} onclick={|_| n = n + 1} />
+		<button onclick={|_| n = n + 1}>ok</button>
+		<column onclick={|e| n = n + e.clicks.to_i64()}><checkbox bind:checked={on} onpointerdown={|_| n = 2} /></column>
+	</column>
+</window>

@@ -7,7 +7,7 @@ import macos.Mac
 # in packages/macos/boink.zon fails roc check of this case.
 Item : { id : U64, title : Str, done : Bool }
 
-Model : { name : Str, note : Str, on : Bool, level : I64, pick : Str, items : List(Item), wide : Bool, over : Bool, heard : Str }
+Model : { name : Str, note : Str, on : Bool, level : I64, pick : Str, items : List(Item), wide : Bool, over : Bool, heard : Str, pos : F64, taps : U64, samples : U64, locked : Bool }
 </script>
 
 <vstack spacing={12} padding={All(16)} align={Fill} distribution={Gravity} width={if wide Fill else AtLeast(320)} height={Auto} squeeze={Standard}>
@@ -45,10 +45,14 @@ Model : { name : Str, note : Str, on : Bool, level : I64, pick : Str, items : Li
 		</list>
 	</scroll>
 	<divider />
-	<hover onhover={|e| over = e == "enter"}>
+	<hover onhover={|e| over = e}>
 		<asset-image asset="logo.png" aria-label="Logo" scaling={Fit} width={Fixed(64)} />
 	</hover>
 	<asset-image asset="mark.png" scaling="original" />
+	<!-- EV5: the ten events (typed as html's), `|capture` and `|lock` on `onpointerdown`, `|prevent` on `onwheel` and `oncontextmenu` only. -->
+	<box onpointerdown|capture={|e| pos = e.local.x} onpointermove={|e| samples = e.samples.len()} onpointerup={|e| pos = e.x} onpointercancel={|_| pos = 0.0} onclick={|e| taps = e.clicks} onauxclick={|e| pos = e.y} oncontextmenu|prevent={|e| pos = e.movement.x} onwheel|prevent={|e| pos = e.dy} onhover={|h| over = h} onlock={|l| locked = l}>
+		<box onpointerdown|lock={|_| locked = Bool.True} />
+	</box>
 	<hstack align="center">
 		<button bezel="accessory-bar" role="cancel" onclick={|_| heard = ""}>Clear</button>
 		<text-field value={heard} bezel="square" aria-label={name} />
