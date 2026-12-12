@@ -14,6 +14,7 @@ import dvui.Theme
 import core.View
 import core.Ctx
 import core.Lens
+import core.Input
 
 # Batch 3B on DVUI's testing backend (tests/dvui/scripts/extras.scm) and in a window
 # (tests/dvui/window/extras.txt): model-dependent styles (one packed hole), state
@@ -178,7 +179,7 @@ draw_page =
 			Dvui.scope(
 				"/points /pointer",
 				Dvui.canvas(
-					[Dvui.id("cv"), Dvui.width(Px(200)), Dvui.height(Px(120)), Dvui.bg(Token(SurfaceSubtle)), Dvui.on_pointer(on_pointer)],
+					[Dvui.id("cv"), Dvui.width(Px(200)), Dvui.height(Px(120)), Dvui.bg(Token(SurfaceSubtle)), Dvui.on_pointer(Down, on_pointer("down")), Dvui.on_pointer(Move, on_pointer("move")), Dvui.on_pointer(Up, on_pointer("up")), Dvui.on_wheel(on_wheel)],
 					|m|
 						[
 							Rect({ x: 10, y: 10, w: 40, h: 20, fill: Token(Primary) }),
@@ -194,18 +195,23 @@ draw_page =
 		],
 	)
 
-on_pointer : Dvui.Pointer, Model -> Model
-on_pointer = |p, m| {
-	ph =
-		match p.phase {
-			Down => "down"
-			Move => "move"
-			Up => "up"
-			Wheel(_) => "wheel"
+on_pointer : Str -> (Input.PointerEvent, Model -> Model)
+on_pointer = |ph| |e, m| {
+	# A move draws while the primary button is held (a hover move does not).
+	draws = ph == "down" or (ph == "move" and e.buttons.primary)
+	points = if (draws) m.points.append((e.local.x, e.local.y)) else m.points
+	button =
+		match e.button {
+			Primary => "1"
+			Middle => "2"
+			Secondary => "3"
+			_ => "0"
 		}
-	points = if (p.phase == Down or p.phase == Move) m.points.append((p.x, p.y)) else m.points
-	{ ..m, points, pointer: "${ph} ${p.button.to_str()} n=${points.len().to_str()}" }
+	{ ..m, points, pointer: "${ph} ${button} n=${points.len().to_str()}" }
 }
+
+on_wheel : Input.WheelEvent, Model -> Model
+on_wheel = |_, m| { ..m, pointer: "wheel 0 n=${m.points.len().to_str()}" }
 
 forms_page : View(Model)
 forms_page =
