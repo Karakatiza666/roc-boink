@@ -27,7 +27,7 @@ Host :: [].{
 	## Drop the timer with this key.
 	cancel! : Str => {}
 
-	## An effect that this stage of the host does not run (a digest, the URL, a file upload).
+	## An effect that this stage of the host does not run (a digest, the URL).
 	## The host calls the reply after the turn with status 0 and empty fields, as a
 	## failed request, so the app does not wait for ever.
 	fail! : U32, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}

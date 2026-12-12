@@ -1,2 +1,2 @@
-test "Fetch: stubbed requests answered by run-effect"
-error 8:5: expect-pending-effects does not run on web: HTTP stubs come with SP5 (roc-playwright with_routes!); put it in (only ...) for the other hosts
+test "Fetch: stubbed requests answered at once"
+error 8:5: stub-http does not run on web: HTTP stubs come with SP5 (roc-playwright with_routes!); put it in (only ...) for the other hosts

@@ -1,5 +1,6 @@
 <script lang="roc">
 import core.Ctx
+import core.Http
 import core.Io
 import core.Writer
 import macos.Mac
@@ -10,7 +11,7 @@ import macos.Mac
 # (`latest!`): a second Fetch cancels the first task, which cancels its request. Cancel cancels
 # the task by its key. The task reads the page with `io.request!` (kind 1 of `Host.call!`: URLSession
 # off the main thread, the answer back on the main thread). Ping sends a GET through
-# `ctx.get!` (the `Ctx` effect `Http`), which the platform runs as a task of the block too.
+# `ctx.run!(Http.get(url).task(...))`, a task of the block too.
 Got : { badge : Str, fill : Mac.Color, status : Str, preview : Str }
 
 Model : { url : Str, timeout : Bool, serial : U64, active : Bool, got : Got, ping : Str }
@@ -57,12 +58,12 @@ fetch! = |url, timed, io, w| {
 	Ok({})
 }
 
-pinged : Try(Ctx.Response, Ctx.HttpErr) -> Str
+pinged : Try(Http.Response, Http.Problem) -> Str
 pinged = |r|
 	match r {
 		Ok(res) => "Ping: ${res.status.to_str()}, ${size(res.body.len())}"
-		Err(HttpErr(Timeout)) => "Ping: timeout"
-		Err(HttpErr(NetworkError)) => "Ping: network error"
+		Err(Timeout) => "Ping: timeout"
+		Err(_) => "Ping: network error"
 	}
 </script>
 
@@ -93,7 +94,7 @@ init! = |_args, _ctx| { url: "https://example.com/", timeout: Bool.False, serial
 			</form>
 			<hstack spacing={8}>
 				<checkbox title="Time out after 2 s" bind:checked={timeout} />
-				<button onclick={|_, ctx| ctx.get!(url, |r| |s| { ..s, ping: pinged(r) })}>Ping</button>
+				<button onclick={|_, ctx| ctx.run!(Http.get(url).task(Http.response, |r| |s| { ..s, ping: pinged(r) }))}>Ping</button>
 				<text color={SecondaryLabel}>{ping}</text>
 			</hstack>
 		</vstack>

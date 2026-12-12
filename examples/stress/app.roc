@@ -9,6 +9,7 @@ import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, on_
 import core.View
 import core.Lens
 import core.Ctx
+import core.Http
 
 # A test app for the review of the block host (tests/e2e/stress_test.roc):
 # items with a selection, a `switch` as the item (its anchor is the first node
@@ -102,7 +103,7 @@ row_branch = |key|
 							on_click_with(
 								|w, ctx| {
 									id = Html.Sel.item(w).id
-									ctx.get!("/quote", |r| |v| v.map(|x| { ..x, n: x.n + (if (r.is_ok()) 1000 else 2000) }))
+									ctx.run!(Http.get("/quote").task(Http.response, |r| |v| v.map(|x| { ..x, n: x.n + (if (r.is_ok()) 1000 else 2000) })))
 									ctx.debounce!("d-${id}", 20, |v| v.map(|x| { ..x, n: x.n + 7 }))
 									ctx.digest!(Sha256, id.to_utf8(), |h| |v| v.map(|x| { ..x, n: x.n + h.len().to_i64_wrap() }))
 									w

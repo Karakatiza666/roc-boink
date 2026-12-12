@@ -8,10 +8,11 @@ import core.App
 import html.Html exposing [attr, el, on_click_with, on_file_with, text, text_of]
 import core.View
 import core.Ctx
+import core.Http
 
 # The Joy upload example (niclas-ahden/joy) on the block host. The
 # picked file stays in the browser: `digest_file!` hashes it with Web Crypto
-# and `post_file!` sends it to POST /upload. `digest!` hashes bytes from the model.
+# and `Http.post(..).file_body(..)` sends it to POST /upload. `digest!` hashes bytes from the model.
 # `save_copy!` saves the picked file again and `save_file!` saves bytes from the model
 # (the browser's download of a `blob:` URL).
 Model : { file : [NoFile, Picked(Html.FileInfo)], hash : Str, upload : Str, text_hash : Str, saved : Str }
@@ -74,15 +75,15 @@ view =
 						|m, ctx|
 							match m.file {
 								Picked(info) => {
-									ctx.post_file!(
-										"/upload",
-										info.id,
-										[{ name: "x-file-name", value: info.name }],
-										|r| |m2|
-											match r {
-												Ok(resp) => { ..m2, upload: "upload status ${resp.status.to_str()}" }
-												Err(_) => { ..m2, upload: "upload failed" }
-											},
+									ctx.run!(
+										Http.post("/upload").file_body(info.id).header("x-file-name", info.name).task(
+											Http.response,
+											|r| |m2|
+												match r {
+													Ok(resp) => { ..m2, upload: "upload status ${resp.status.to_str()}" }
+													Err(_) => { ..m2, upload: "upload failed" }
+												},
+										),
 									)
 									{ ..m, upload: "uploading..." }
 								}

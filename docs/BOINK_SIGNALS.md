@@ -303,13 +303,12 @@ Roc writes in place when the refcount is 1. 20,000 writes to a 100,000-element l
 | Reply call | Each hosted function with a reply gets the same `Box(({ model, env, status, headers, body, time, value } -> Box(Model)))` (`platforms/web/Host.roc:14`). The platform makes it at one place (`main.roc:77`). The host fills the fields of the effect (`replyArg`, `host.zig:1296`) and calls it (`applyReply`, `host.zig:1302`) |
 
 ```
-handler: ctx.get!(url, reply)                                  packages/core/Ctx.roc:59
-  -> (ctx.send!)(Http("GET", url, ...), reply')                ctx_for, platforms/web/main.roc:76
-  -> Host.http!(block, ..., one reply box)                     main.roc:79
-  -> roc_http: keep (block, reply, kind) under an id, queue    platforms/web/host/host.zig:884
-runtime.js runEffects: fetch(...)                              platforms/web/www/runtime.js:690
-  -> reply_http(id, status, headers, body)                     host.zig:1244
-  -> headerList: "name\tvalue" lines to a Roc list, live only  host.zig:1214
+handler: ctx.after!(ms, reply)                                 packages/core/Ctx.roc
+  -> (ctx.send!)(Timer("", ms), reply')                        ctx_for, platforms/web/main.roc
+  -> Host.timer!(block, ..., one reply box)                    main.roc
+  -> roc_timer: keep (block, reply, kind) under an id, queue   platforms/web/host/host.zig
+runtime.js runEffects: setTimeout(...)                         platforms/web/www/runtime.js
+  -> reply_time(id, now)                                       host.zig
   -> takeReply: block live? env of the block                   host.zig:1185
   -> applyReply: call the boxed reply, model consumed          host.zig:1302
   -> refresh from the root (4.6)
@@ -317,8 +316,6 @@ runtime.js runEffects: fetch(...)                              platforms/web/www
 
 | `Ctx` method | Reply | Hosted function | Effect code |
 |---|---|---|---|
-| `request!`, `get!`, `post!` | `Try(Response, [HttpErr([Timeout, NetworkError])])` | `http!` | 1 |
-| `post_file!` | same | `http_file!` | 2 |
 | `after!(ms)`, `now!` | `s -> s`, `I64` | `timer!` (key "") | 3 |
 | `debounce!(key, ms)`, `cancel!(key)` | `s -> s` | `timer!` (with a key), `cancel!` | 3, 4 |
 | `digest!`, `digest_file!` | `List(U8)` (empty on failure) | `digest!`, `digest_file!` | 5, 6 |

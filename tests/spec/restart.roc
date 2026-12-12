@@ -10,6 +10,7 @@ import core.View
 import core.Attr
 import core.Ctx
 import core.Io
+import core.Http
 
 # KT6: after a trap outside a task the web runtime starts a fresh instance on the same page,
 # up to the mount option `restarts` (tests/spec/specs/restart*.scm). Each crash depends on
@@ -70,7 +71,7 @@ view =
 				"late",
 				on_click_with(
 					|m, ctx| {
-						ctx.get!("/after/300", |_| |n| { ..n, count: n.count + 100 })
+						ctx.run!(Http.get("/after/300").task(Http.empty, |_| |n| { ..n, count: n.count + 100 }))
 						ctx.run!(later!)
 						m
 					},

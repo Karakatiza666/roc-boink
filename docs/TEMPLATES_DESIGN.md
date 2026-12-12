@@ -531,7 +531,7 @@ A task that writes the model gets its writers from the place where it starts, ne
 | not a path, not a place | an argument is not a path, or its root is not a model field, an item or `model` |
 | not a path of the item | in an `{#each}`, a path that is not under the innermost item |
 | no task | `ctx.at(...)` with no `.run!(t)`, `.latest!(k, t)` or `.first!(k, t)`, or with no task in it; `ctx.at(...)` in a write |
-| another `Ctx` task | a handler with `ctx.at` that also uses its `Ctx` parameter for another task or a reply (`ctx.run!`, `ctx.after!`, `ctx.get!`, or `ctx` as a value): with the empty own set it would write nothing. The methods with no reply (`log!`, `cancel!`, `navigate!`, `focus!`, ...) are allowed |
+| another `Ctx` task | a handler with `ctx.at` that also uses its `Ctx` parameter for another task or a reply (`ctx.run!`, `ctx.after!`, or `ctx` as a value): with the empty own set it would write nothing. The methods with no reply (`log!`, `cancel!`, `navigate!`, `focus!`, ...) are allowed |
 | two handlers of one event | two handlers of one event on one element, and one has writers: the host reads the writer list of the first act only (X2b.2 choice 2) |
 
 `ctx.run!(t)` with no `ctx.at` stays: `t : Io(Model) => ...`, the root writer as the only one (R6); its writes have the handler's set ("all" outside a scope). There is no `writes=` attribute.

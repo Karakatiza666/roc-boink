@@ -277,19 +277,6 @@ send_effect! : U32, Ctx.Effect, (Ctx.Payload -> Out.Reply(Model)) => {}
 send_effect! = |block, e, reply| {
 	start! = |key, task!| Host.start!(block, key, Box.box(|{}| task!(io_for(block))))
 	match e {
-		Http(method, url, headers, body, timeout_ms) =>
-			start!(
-				"",
-				|io| {
-					r = io.request!({ url, method, headers, body, timeout_ms })
-					p = match r {
-						Ok(res) => { status: res.status, headers: res.headers, body: res.body, time: 0, value: "" }
-						Err(HttpErr(Timeout)) => no_payload(1)
-						Err(_) => no_payload(0)
-					}
-					write_reply!(io, reply, p)
-				},
-			)
 		Timer(key, ms) =>
 			start!(
 				key,
@@ -300,8 +287,7 @@ send_effect! = |block, e, reply| {
 					}
 				},
 			)
-		# No browser file ids and no URL (kind 6 answers an empty one) on the Blitz host.
-		HttpFile(_, _, _, _) => start!("", |io| write_reply!(io, reply, no_payload(0)))
+		# No URL (kind 6 answers an empty one) on this host.
 		Call(6, _, _, _) => start!("", |io| write_reply!(io, reply, no_payload(200)))
 		# A host operation (docs/gpu/DESIGN.md 5.3): the host's `Io.call!` answers it.
 		Call(kind, num, text, bytes) => start!("", |io| write_reply!(io, reply, call_payload(io.op!(kind, num, text, bytes))))

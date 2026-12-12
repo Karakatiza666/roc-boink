@@ -68,29 +68,16 @@ Ctx(s) := {
 	## no platform's `ctx_for` grows. Kinds used here: 6 the current URL, 16 a digest,
 	## 81 the digest of a picked file. `TestHost.call_op` names them in tests.
 	Effect : [
-		Http(Str, Str, List({ name : Str, value : Str }), List(U8), U64),
-		HttpFile(Str, Str, List({ name : Str, value : Str }), U32),
 		Timer(Str, U64),
 		Call(U32, U64, Str, List(U8)),
 	]
 
-	## The reply data of all effects. Each effect sets its fields: HTTP
-	## `status`, `headers`, `body`; a timer `time`; a `Call` all but `headers`.
+	## The reply data of all effects. Each effect sets its fields: a timer `time`;
+	## a `Call` all but `headers`.
 	Payload : { status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str }
 
 	## A handler with a Ctx: model, env, depth, event data, ctx.
 	Act(s) : (s, List(U64), U64, Str, Ctx(s) => s)
-
-	Header : { name : Str, value : Str }
-
-	## An HTTP response. A 4xx or 5xx status is a response too.
-	Response : { status : U16, headers : List(Ctx.Header), body : List(U8) }
-
-	## The request did not complete, or its timeout ran out.
-	HttpErr : [HttpErr([Timeout, NetworkError])]
-
-	## `timeout_ms` 0 means no timeout.
-	Request : { method : Str, url : Str, headers : List(Ctx.Header), body : List(U8), timeout_ms : U64 }
 
 	Algorithm : [Sha1, Sha256, Sha384, Sha512]
 
@@ -103,22 +90,6 @@ Ctx(s) := {
 	## `{ save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }`.
 	## An alias, so a record of this type is a `Keep` with no conversion.
 	Keep(s) : { save : s -> Try(Str, Str), load : Str, s -> Try(s, Str) }
-
-	## Send `req`. `reply` gets the response or the transport error.
-	request! : Ctx(s), Ctx.Request, (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	request! = |ctx, req, reply| (ctx.send!)(Reply(Http(req.method, req.url, req.headers, req.body, req.timeout_ms), |p| to_fn(reply(http_try(p)))))
-
-	## GET `url`.
-	get! : Ctx(s), Str, (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	get! = |ctx, url, reply| (ctx.send!)(Reply(Http("GET", url, [], [], 0), |p| to_fn(reply(http_try(p)))))
-
-	## POST `body` to `url`.
-	post! : Ctx(s), Str, List(U8), (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	post! = |ctx, url, body, reply| (ctx.send!)(Reply(Http("POST", url, [], body, 0), |p| to_fn(reply(http_try(p)))))
-
-	## POST the picked file `file` (from `Html.on_file`) to `url`. The bytes stay in the browser.
-	post_file! : Ctx(s), Str, U32, List(Ctx.Header), (Try(Ctx.Response, Ctx.HttpErr) -> (s -> s)) => {}
-	post_file! = |ctx, url, file, headers, reply| (ctx.send!)(Reply(HttpFile("POST", url, headers, file), |p| to_fn(reply(http_try(p)))))
 
 	## Run `reply` after `ms` milliseconds.
 	after! : Ctx(s), U64, (s -> s) => {}
@@ -490,20 +461,6 @@ value_of = |p|
 to_fn : (s -> s) -> Out.Reply(s)
 to_fn = |f| |s, _, _| f(s)
 
-# The raw status is also the transport channel: 0 did not complete, 1 timed out.
-http_try : Ctx.Payload -> Try({ status : U16, headers : List({ name : Str, value : Str }), body : List(U8) }, [HttpErr([Timeout, NetworkError])])
-http_try = |p|
-	match p {
-		{ status, headers, body, time: _, value: _ } =>
-			if status == 0 {
-				Err(HttpErr(NetworkError))
-			} else if status == 1 {
-				Err(HttpErr(Timeout))
-			} else {
-				Ok({ status, headers, body })
-			}
-	}
-
 algorithm_name : [Sha1, Sha256, Sha384, Sha512] -> Str
 algorithm_name = |alg|
 	match alg {
@@ -514,14 +471,3 @@ algorithm_name = |alg|
 	}
 
 expect Ctx.to_hex([0x00, 0x0F, 0xDE, 0xAD]) == "000fdead"
-
-expect {
-	label = |t|
-		match t {
-			Ok(r) => "ok:${r.status.to_str()}"
-			Err(HttpErr(Timeout)) => "timeout"
-			Err(HttpErr(NetworkError)) => "network"
-		}
-	raw = |status| { status, headers: [], body: [], time: 0, value: "" }
-	label(http_try(raw(0))) == "network" and label(http_try(raw(1))) == "timeout" and label(http_try(raw(404))) == "ok:404"
-}

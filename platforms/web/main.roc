@@ -36,8 +36,6 @@ platform ""
 		"roc_cancel": Host.cancel!,
 		"roc_close_modal": Host.close_modal!,
 		"roc_edit": Host.edit!,
-		"roc_http": Host.http!,
-		"roc_http_file": Host.http_file!,
 		"roc_log": Host.log!,
 		"roc_port": Host.port!,
 		"roc_settle": Host.settle!,
@@ -53,7 +51,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "anchor_kinds"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "start", "dispatch", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "anchor_kinds"],
 		},
 	}
 
@@ -91,8 +89,6 @@ ctx_for = |block| {
 			Reply(e, reply) => {
 				r = Box.box(|{ model, env, status, headers, body, time, value }| apply(model, reply({ status, headers, body, time, value }), env))
 				match e {
-					Http(m, u, h, b, t) => Host.http!(block, m, u, h, b, t, r)
-					HttpFile(m, u, h, f) => Host.http_file!(block, m, u, h, f, r)
 					Timer(k, ms) => Host.timer!(block, k, ms, r)
 					Call(k, n, t, b) => Host.call!(block, k, n, t, b, r)
 				}

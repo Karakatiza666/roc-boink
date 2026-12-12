@@ -5,9 +5,12 @@ app [Model, main] {
 }
 
 import core.App
-import html.Html exposing [attr, el, on_click_with, text, text_of]
+import html.Html exposing [attr, el, on_click_run, text, text_of]
 import core.View
 import core.Ctx
+import core.Http
+import core.Codec
+import core.Io
 
 # The Joy fetch test app (niclas-ahden/joy) on the block host,
 # plus a POST with headers, a request that does not complete, and a timeout.
@@ -19,7 +22,7 @@ main = App.{ init!, view }
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { state: "nothing yet" }
 
-shown : Try(Ctx.Response, Ctx.HttpErr) -> Str
+shown : Try(Http.Response, Http.Problem) -> Str
 shown = |result|
 	match result {
 		Ok(resp) if resp.status == 200 =>
@@ -28,16 +31,16 @@ shown = |result|
 				Err(e) => "error: Failed to decode: ${Str.inspect(e)}"
 			}
 		Ok(resp) => "error: Request failed with status ${resp.status.to_str()}"
-		Err(HttpErr(Timeout)) => "error: The request timed out"
-		Err(HttpErr(NetworkError)) => "error: The request never completed"
+		Err(Timeout) => "error: The request timed out"
+		Err(_) => "error: The request never completed"
 	}
 
-echoed : Try(Ctx.Response, Ctx.HttpErr) -> Str
+echoed : Try(Http.Response, Http.Problem) -> Str
 echoed = |result|
 	match result {
 		Ok(resp) => {
-			tag = match resp.headers.find_first(|h| h.name == "x-echo") {
-				Ok(h) => h.value
+			tag = match Http.header_of(resp, "x-echo") {
+				Ok(v) => v
 				Err(_) => "no header"
 			}
 			"echo ${resp.status.to_str()}: ${Str.from_utf8_lossy(resp.body)} (${tag})"
@@ -45,21 +48,9 @@ echoed = |result|
 		Err(_) => "error"
 	}
 
-button : Str, Str, (Ctx(Model) => {}) -> View(Model)
-button = |id, label, start!|
-	el(
-		"button",
-		[
-			attr("id", id),
-			on_click_with(
-				|_, ctx| {
-					start!(ctx)
-					{ state: "loading" }
-				},
-			),
-		],
-		[text(label)],
-	)
+button : Str, Str, (Io(Model) => Try({}, [Canceled])) -> View(Model)
+button = |id, label, task!|
+	el("button", [attr("id", id), on_click_run(|_| { state: "loading" }, task!)], [text(label)])
 
 view : View(Model)
 view =
@@ -67,15 +58,11 @@ view =
 		"div",
 		[],
 		[
-			button("load", "Load", |ctx| ctx.get!("/quote", |r| |_| { state: shown(r) })),
-			button("load-missing", "Load a 404", |ctx| ctx.get!("/missing/quote", |r| |_| { state: shown(r) })),
-			button(
-				"post",
-				"Post",
-				|ctx| ctx.request!({ method: "POST", url: "/echo", headers: [{ name: "x-test", value: "yes" }], body: "hello".to_utf8(), timeout_ms: 0 }, |r| |_| { state: echoed(r) }),
-			),
-			button("unreachable", "No server", |ctx| ctx.get!("http://127.0.0.1:1/quote", |r| |_| { state: shown(r) })),
-			button("slow", "Too slow", |ctx| ctx.request!({ method: "GET", url: "/slow", headers: [], body: [], timeout_ms: 100 }, |r| |_| { state: shown(r) })),
+			button("load", "Load", Http.get("/quote").task(Http.response, |r| |_| { state: shown(r) })),
+			button("load-missing", "Load a 404", Http.get("/missing/quote").task(Http.response, |r| |_| { state: shown(r) })),
+			button("post", "Post", Http.post("/echo").header("x-test", "yes").body(Codec.text, "hello").timeout_ms(0).task(Http.response, |r| |_| { state: echoed(r) })),
+			button("unreachable", "No server", Http.get("http://127.0.0.1:1/quote").task(Http.response, |r| |_| { state: shown(r) })),
+			button("slow", "Too slow", Http.get("/slow").timeout_ms(100).task(Http.response, |r| |_| { state: shown(r) })),
 			el("p", [attr("id", "state")], [text_of(|m| m.state)]),
 		],
 	)

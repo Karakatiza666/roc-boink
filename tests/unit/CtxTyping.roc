@@ -3,6 +3,7 @@ import core.View
 import core.Lens
 import core.Ctx
 import core.Remote
+import core.Http
 
 ## Compile check: a reply is typed on the part it is registered in, through
 ## `each` and `focus`. A wrong reply type is a type error (see the doc, section 10).
@@ -26,7 +27,7 @@ CtxTyping :: [].{
 						[
 							Html.on_click_with(
 								|i, ctx| {
-									ctx.get!("/item/${i.id}", |r| |it| { ..it, body: body_of(r) })
+									ctx.run!(Http.get("/item/${i.id}").task(Http.response, |r| |it| { ..it, body: body_of(r) }))
 									{ ..i, body: "loading" }
 								},
 							),
@@ -54,7 +55,7 @@ CtxTyping :: [].{
 		)
 }
 
-body_of : Try(Ctx.Response, Ctx.HttpErr) -> Str
+body_of : Try(Http.Response, Http.Problem) -> Str
 body_of = |r|
 	match r {
 		Ok(resp) => Str.from_utf8_lossy(resp.body)

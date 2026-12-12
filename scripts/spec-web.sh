@@ -1056,11 +1056,11 @@ EOF
 	# trapped instance's count (restart.scm). No limit: onFatal never comes (restart_limit.scm).
 	# A trap in a restart's mount not counted: the restarts loop, bounded here at 200 mounts so
 	# the mutant ends (restart_mount.scm). A call into the ended instance (its late reply) not
-	# dropped: it updates and checks its view against the new instance's page (restart_late.scm).
+	# dropped: the reply of a task's request (`ioWait`) updates and checks its view against the new instance's page (restart_late.scm).
 	served_mutant 'a trap does not restart' tests/spec/specs/restart.scm expect-text platforms/web/www/runtime.js '      run({ ...options, hydrate: false });' ''
 	served_mutant 'the restarts have no limit' tests/spec/specs/restart_limit.scm host platforms/web/www/runtime.js 'if (app.restarts >= limit) {' 'if (false) {'
 	served_mutant 'a trap in the mount of a restart is not counted' tests/spec/specs/restart_mount.scm until platforms/web/www/runtime.js '      app.restarts++;' '      if (life.up) app.restarts++; else if ((globalThis.spins = (globalThis.spins ?? 0) + 1) > 200) return;'
-	served_mutant 'a late reply reaches the ended instance' tests/spec/specs/restart_late.scm expect-law platforms/web/www/runtime.js '    if (life.dead) return false;' ''
+	served_mutant 'a late reply reaches the ended instance' tests/spec/specs/restart_late.scm expect-no-task-errors platforms/web/www/runtime.js $'    if (life.dead) return never();\n    if (k !== 63 && (canceled' '    if (k !== 63 && (canceled'
 	# RD1a: an app with tasks does not start without JSPI (runtime.js `restartable`). No
 	# refusal: the tasks app starts and onFatal is never called (nojspi_tasks.scm). A refusal for
 	# every app: the counter does not start (nojspi_plain.scm). onFatal not called: the refused page
@@ -1068,6 +1068,8 @@ EOF
 	served_mutant 'no refusal without JSPI' tests/spec/specs/nojspi_tasks.scm host platforms/web/www/runtime.js "if (!JSPI && WebAssembly.Module.imports(module).some((i) => i.name === 'js_wait')) {" 'if (false) {'
 	served_mutant 'a refusal without JSPI for every app' tests/spec/specs/nojspi_plain.scm expect-text platforms/web/www/runtime.js "if (!JSPI && WebAssembly.Module.imports(module).some((i) => i.name === 'js_wait')) {" 'if (!JSPI) {'
 	served_mutant 'the refusal does not call onFatal' tests/spec/specs/nojspi_tasks.scm 'error:the app did not mount' platforms/web/www/runtime.js '    options.onFatal?.(e);' ''
+	# F1: kind 1 of the web host drops every `boink-` header (a directive, never sent); /upload answers 400 to one.
+	served_mutant 'a boink- header that goes to the server' examples/upload/specs/upload.scm until platforms/web/www/runtime.js "else if (!name.startsWith('boink-')) headers[name]" 'else headers[name]'
 fi
 
 # --build: the apps of the list (the specs' apps, then those of the mutants' specs), the hydrate

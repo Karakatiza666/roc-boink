@@ -1,12 +1,13 @@
 <script lang="roc">
 import core.Ctx
+import core.Http
 
 Model : { text : Str, state : [Idle, Loading, Failed] }
 
-loaded : Try(Ctx.Response, Ctx.HttpErr) -> (Model -> Model)
+loaded : Try(Str, Http.Problem) -> (Model -> Model)
 loaded = |res| |m|
 	match res {
-		Ok(r) => { text: Str.from_utf8_lossy(r.body), state: Idle }
+		Ok(text) => { text, state: Idle }
 		Err(_) => { ..m, state: Failed }
 	}
 </script>
@@ -19,7 +20,7 @@ init! = |_args, _ctx| { text: "nothing yet", state: Idle }
 <main>
 	<button onclick={|_, ctx| {
 		state = Loading
-		ctx.get!("/message.txt", loaded)
+		ctx.run!(Http.get("/message.txt").task(Http.as_text, loaded))
 	}}>Fetch</button>
 	<p>{text}</p>
 	{#if state == Loading}<p>Loading...</p>{/if}

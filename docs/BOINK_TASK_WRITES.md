@@ -57,7 +57,7 @@ So most of the mechanism exists. The gaps: the set is per task, L3 scope labels 
 | R4 | One path gives `io : Io({})` and one `Writer(T)` (`clock! : Io({}), Writer(I64) => ...`), the same form as several writers; there is no `Io(T)` task form (user decision 2 after Y0b) |
 | R5 | A child task is started on `io` (`io.run!`, `Task.all!`) and writes through the writers it captures, with their sets: the host gives a child its parent's writer list. No narrowed writer until a `Writer.focus` is needed (Y0b.3). A narrower `Io` never makes a wider set |
 | R6 | The root model is a writer too: `model` in `ctx.at(...)` gives `w.model : Io(Model)`, and each write through it is "all" for that write only. `ctx.run!` with no `.at` is the same with `model` as the only writer. Both are legal and listed by `boink explain` (3.6) |
-| R7 | The same mechanism serves a task that a handler starts (an async handler, X2b), a task node (`<boink:effect>`, `Html.effect_at`), and their replies (`.get!`, `.after!`): each carries its writer list, and the host keeps it with the task |
+| R7 | The same mechanism serves a task that a handler starts (an async handler, X2b), a task node (`<boink:effect>`, `Html.effect_at`), and their replies (`.after!`, `Http`'s `.task`): each carries its writer list, and the host keeps it with the task |
 
 R1 to R7 do not depend on where the task's code lives. boink reads the start site, never the task.
 
@@ -960,7 +960,7 @@ Built 2026-11-27 on `5a95a9e` (X2b), rebased on `3a8e6bd` (C4h; it changes no bo
 | 1 | Writer tokens are root paths (`>/hits`), not relative (`>hits`) | A task node at a switch-branch root takes the label scope around the switch (C4b), and the DVUI view puts scopes around nodes; a root path is the same set in every scope. The engine reads both (`underScope`) |
 | 2 | One path with a name (`ctx.at(hits: search.results)`) gives a record, not the writer itself | The name is then a field name; only an unnamed single path is R4's plain `Writer(T)` |
 | 3 | In an `{#each}`, `ctx.at` takes paths of the innermost item only | `ctx` is the item's there (`Ctx.zoom`), so the task's `Io` is `Io(Item)`; a root path would need a second `Io` of the same task. PLACE error otherwise |
-| 4 | A handler with `ctx.at` may not start another task or reply through `ctx` (`ctx.run!`, `ctx.after!`, `ctx.get!`, `ctx` as a value) | With writer tokens its tasks get the empty own set (Y0b.5), so such a task's writes would wake nothing. The methods with no reply (`log!`, `cancel!`, `navigate!`, `push_url!`, `replace_url!`, `port_send!`, `show_modal!`, `close_modal!`, `focus!`, `focus_last!`) stay |
+| 4 | A handler with `ctx.at` may not start another task or reply through `ctx` (`ctx.run!`, `ctx.after!`, `ctx` as a value) | With writer tokens its tasks get the empty own set (Y0b.5), so such a task's writes would wake nothing. The methods with no reply (`log!`, `cancel!`, `navigate!`, `push_url!`, `replace_url!`, `port_send!`, `show_modal!`, `close_modal!`, `focus!`, `focus_last!`) stay |
 | 5 | Two `ctx.at` calls in one handler share one writer list: the second numbers its writers after the first | The engine keeps one list per event (X2b.2 choice 2) |
 | 6 | Two handlers of one event on one element, one with writers: PLACE error | The host reads the list of the first act only (X2b.2 choice 2) |
 | 7 | `ctx.run!(t)` with no `ctx.at` stays (`Io(Model)`, R6) | 3.6: legal; the m3 golden keeps it |

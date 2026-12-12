@@ -5,10 +5,11 @@ app [Model, main] {
 }
 
 import core.App
-import html.Html exposing [el, text, text_of, prop_of, attr, on, on_input, on_click_with, focus]
+import html.Html exposing [el, text, text_of, prop_of, attr, on, on_input, on_click_run, focus]
 import core.View
 import core.Lens
 import core.Ctx
+import core.Http
 
 # The calculator of the Shpadoinkle tutorial. Each part view only
 # knows its own state. `focus` (liftC) connects it to the Model through a
@@ -27,26 +28,12 @@ op_select =
 		[el("option", [attr("value", "Add")], [text("+")]), el("option", [attr("value", "Sub")], [text("-")]), el("option", [attr("value", "Mul")], [text("*")])],
 	)
 
-# An effectful handler: the reply is applied to the state at reply time.
+# A task started by the click: the reply is applied to the state at reply time.
 fetch_btn : View(Str)
 fetch_btn =
 	el(
 		"button",
-		[
-			on_click_with(
-				|_, ctx| {
-					ctx.get!(
-						"answer",
-						|r| |_|
-							match r {
-								Ok(resp) => Str.from_utf8_lossy(resp.body)
-								Err(_) => "error"
-							},
-					)
-					"loading"
-				},
-			),
-		],
+		[on_click_run(|_| "loading", Http.get("answer").task(Http.as_text, |r| |_| r ?? "error"))],
 		[text("fetch")],
 	)
 

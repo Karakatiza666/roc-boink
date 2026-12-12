@@ -34,7 +34,7 @@ Update, release 0.0.1 (2026-11-19): step 2 of the plan (8) is done in this form.
 
 ```
   app.roc (plain Roc)
-      |  Html.el, Html.each, Html.focus, Lens.new, Ctx.get!
+      |  Html.el, Html.each, Html.focus, Lens.new, Ctx.after!
       v
  +-------------------- package/ (one module tree) ---------------------+
  | L3  HTML frontend   Html.el, class_of, on_click, key_event, tbody    |

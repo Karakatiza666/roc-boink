@@ -816,7 +816,7 @@ After each step that can run app code (mount, every action, `navigate`, `advance
 |---|---|
 | A step that reaches a `Ctx` handler | `TestHost.dispatch_with!` with `recorder(cell.record!, access!, env)` |
 | `stub-http`, `stub-http-reject` | Staged (as SP1); a stub answers a request by URL |
-| `run-effect N` | Pending effect N gets its stub as a `Ctx.Payload` (`status` 0 network error, 1 timeout, as `http_try`), `TestHost.reply(h, reply(payload), env)`, then drain. No stub: `fail ... # no stub for GET /a`. A request made by a task (already answered at its start): `ok` when it was answered |
+| `run-effect N` | Pending effect N gets its stub as a `Ctx.Payload` (`status` 0 network error, 1 timeout), `TestHost.reply(h, reply(payload), env)`, then drain. No stub: `fail ... # no stub for GET /a`. A request made by a task (already answered at its start): `ok` when it was answered |
 | `expect-pending-effects N` | The pending effects. Now a native core step |
 | `advance MS` | As SP1 for `every`, then the due timers in due order, each replied and drained |
 | `emit-port NAME JSON` | `dispatch_with!` on the `port` subscription (a `Ctx` port handler now runs) |

@@ -466,10 +466,8 @@ fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
 // type. The reply carries the handle of the block that started it, so it is
 // dropped when that block is gone.
 // Entry: code, then fields. A string or bytes field is inline (length, words).
-//   HTTP 1: id, method, url, n headers, (name, value)*, timeout lo, hi, body
-//   HTTP_FILE 2: id, method, url, n headers, (name, value)*, file id
 //   TIMER 3: id, key, ms lo, hi | CANCEL 4: key, scope (the key table of the handler)
-//   CALL 5: id, kind, num lo, hi, text, bytes (a `Ctx.Effect` `Call`; 6 and 7 are free)
+//   CALL 5: id, kind, num lo, hi, text, bytes (a `Ctx.Effect` `Call`; 1, 2, 6 and 7 are free)
 //   LOG 8, NAVIGATE 9, PUSH_URL 10, REPLACE_URL 11: text
 //   PORT 12: name, value | SHOW_MODAL 13, CLOSE_MODAL 14: selector
 //   TASK 15: id, starter (a direct-style task; the task that started it, or NONE)
@@ -479,8 +477,6 @@ fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
 //   write changed no DOM)
 // ---------------------------------------------------------------------------
 
-const E_HTTP: u32 = 1;
-const E_HTTP_FILE: u32 = 2;
 const E_TIMER: u32 = 3;
 const E_CANCEL: u32 = 4;
 const E_CALL: u32 = 5;
@@ -497,7 +493,7 @@ const E_WROTE: u32 = 18;
 /// `call`: the answer of a `Call` (status, number, text, bytes); `task_fn`: a
 /// direct-style task that did not run yet; `task`: the reply it gave (its end write);
 /// `deferred`: an `io.defer!` write, applied when its scope ends (R8).
-const ReplyKind = enum(u8) { http, time, call, task_fn, task, deferred };
+const ReplyKind = enum(u8) { time, call, task_fn, task, deferred };
 /// A task also has an owner (its block, or NONE once canceled: then its waits
 /// give status 2 and its writes are dropped), and `io` once it read or wrote the model.
 /// `deps`: the write set of the handler that started it (`E.ACT_DEPS`, paths, or its
@@ -514,12 +510,7 @@ var FREE_REPLIES: std.ArrayList(u32) = .empty;
 var EFFECTS = lib.wordbuf.WordBuf{};
 var STAT_DROPPED: u32 = 0;
 
-const HeaderList = @typeInfo(@TypeOf(abi.roc_http)).@"fn".param_types[3].?;
-const Header = mem.ListElem(HeaderList);
-comptime {
-    _ = mem.fieldOff(Header, "name", RocStr);
-    _ = mem.fieldOff(Header, "value", RocStr);
-}
+const HeaderList = abi.RocList(abi.__AnonStruct_82a96c5d55d63488);
 
 inline fn epush(w: u32) void {
     EFFECTS.push(lib.wordbuf.EFFECTS_INITIAL, w);
@@ -540,16 +531,6 @@ fn eU64(v: u64) void {
     epush(@truncate(v >> 32));
 }
 
-fn eHeaders(hs: HeaderList) void {
-    const items = hs.items();
-    epush(@intCast(items.len));
-    for (items) |*h| {
-        eBytes(slice(&h.name));
-        eBytes(slice(&h.value));
-    }
-    hs.deinit(ROC_HOST);
-}
-
 /// Keep a reply and push the head of its entry: code, reply id. Returns the id.
 fn eReply(code: u32, block: u32, f: Callable, kind: ReplyKind) u32 {
     // A reply or task started while a task runs (a child) keeps the task's set: the writers
@@ -566,24 +547,6 @@ fn eReply(code: u32, block: u32, f: Callable, kind: ReplyKind) u32 {
     epush(code);
     epush(id);
     return id;
-}
-
-export fn roc_http(block: u32, method: RocStr, url: RocStr, headers: HeaderList, body: abi.RocListWith(u8, false), timeout: u64, f: Callable) callconv(.c) void {
-    _ = eReply(E_HTTP, block, f, .http);
-    eStr(method);
-    eStr(url);
-    eHeaders(headers);
-    eU64(timeout);
-    eBytes(body.items());
-    body.decref(ROC_HOST);
-}
-
-export fn roc_http_file(block: u32, method: RocStr, url: RocStr, headers: HeaderList, file: u32, f: Callable) callconv(.c) void {
-    _ = eReply(E_HTTP_FILE, block, f, .http);
-    eStr(method);
-    eStr(url);
-    eHeaders(headers);
-    epush(file);
 }
 
 export fn roc_timer(block: u32, key: RocStr, ms: u64, f: Callable) callconv(.c) void {
@@ -1103,54 +1066,6 @@ fn bytesFrom(ptr: usize, len: usize) abi.RocListWith(u8, false) {
         return .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
     }
     return .{ .elements_ptr = @ptrFromInt(ptr), .length = len, .capacity_or_alloc_ptr = len << 1 };
-}
-
-/// The response headers from JS, "name\tvalue" lines in the js_alloc block at
-/// `ptr` (which it frees), as a Roc list. A line without a tab is not a header;
-/// a value can hold a tab. The host splits them, so Roc has no parse code (docs 7.2).
-fn headerList(ptr: usize, len: usize) HeaderList {
-    // Pass 1 counts the headers, pass 2 fills the list.
-    var list = HeaderList.empty();
-    var pass: u32 = 0;
-    while (pass < 2) : (pass += 1) {
-        var n: usize = 0;
-        var line: usize = 0;
-        var tab: usize = 0;
-        var i: usize = 0;
-        while (i <= len) : (i += 1) {
-            const c: u8 = if (i == len) '\n' else mem.rd8(ptr + i);
-            if (c == '\t' and tab == 0) tab = i + 1;
-            if (c != '\n') continue;
-            if (tab != 0) {
-                if (pass == 1) list.elements_ptr.?[n] = .{
-                    .name = StrOps.copied(ptr + line, tab - 1 - line),
-                    .value = StrOps.copied(ptr + tab, i - tab),
-                };
-                n += 1;
-            }
-            line = i + 1;
-            tab = 0;
-        }
-        if (pass == 0) list = HeaderList.allocate(n, ROC_HOST);
-    }
-    if (ptr != 0) lib.alloc.hostDealloc(ptr - 4);
-    return list;
-}
-
-/// An HTTP response: status, headers as "name\tvalue" lines, body. Returns 1 when there are ops to apply.
-export fn reply_http(id: u32, status: u32, hp: usize, hl: usize, bp: usize, bl: usize) u32 {
-    const body = bytesFrom(bp, bl);
-    const r = takeReply(id, .http) orelse {
-        if (hp != 0) lib.alloc.hostDealloc(hp - 4);
-        body.decref(ROC_HOST);
-        return 0;
-    };
-    var arg = replyArg();
-    arg.status = @truncate(status);
-    arg.headers = headerList(hp, hl);
-    arg.body = body;
-    applyReply(r.f, &arg, r.deps);
-    return 1;
 }
 
 /// A timer: the time in ms since the Unix epoch.

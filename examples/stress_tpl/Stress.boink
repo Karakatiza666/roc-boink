@@ -1,6 +1,7 @@
 <script lang="roc">
 import core.Ctx
 import core.Await
+import core.Http
 
 # The model and the functions of examples/stress/app.roc. The rows are an
 # `{#each ... select={sel}}` whose item is a `{#key}` on the parity of `n`, with
@@ -39,7 +40,7 @@ sel_next = |cur, rs| {
 # Effects with replies to the item: HTTP, a debounce (a new one drops the old reply), a digest.
 fx! : Ctx(Row), Str => {}
 fx! = |cx, id| {
-	cx.get!("/quote", |res| |r| { ..r, n: r.n + (if res.is_ok() 1000 else 2000) })
+	cx.run!(Http.get("/quote").task(Http.response, |res| |r| { ..r, n: r.n + (if res.is_ok() 1000 else 2000) }))
 	cx.debounce!("d-${id}", 20, |r| { ..r, n: r.n + 7 })
 	cx.digest!(Sha256, id.to_utf8(), |h| |r| { ..r, n: r.n + h.len().to_i64_wrap() })
 }

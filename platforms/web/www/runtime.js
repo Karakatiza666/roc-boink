@@ -1567,20 +1567,11 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
       return v;
     };
     const u64 = () => w[i++] + w[i++] * 4294967296;
-    const headers = () => {
-      const h = {};
-      for (let k = w[i++]; k > 0; k--) h[text()] = text();
-      return h;
-    };
     while (i < n) {
       const code = w[i++];
       const e = { code };
-      if (code === 1 || code === 2 || code === 3 || code === 5 || (code >= 15 && code <= 17)) e.id = w[i++];
-      if (code === 1) {
-        Object.assign(e, { method: text(), url: text(), headers: headers(), timeout: u64() });
-        [e.body, i] = inlineBytes(w, i);
-      } else if (code === 2) Object.assign(e, { method: text(), url: text(), headers: headers(), file: w[i++] });
-      else if (code === 3) Object.assign(e, { key: text(), ms: u64() });
+      if (code === 3 || code === 5 || (code >= 15 && code <= 17)) e.id = w[i++];
+      if (code === 3) Object.assign(e, { key: text(), ms: u64() });
       else if (code === 5) {
         Object.assign(e, { kind: w[i++], num: u64(), text: text() });
         [e.data, i] = inlineBytes(w, i);
@@ -1601,33 +1592,11 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
   }
 
   // Replies. The host drops a reply when its block is gone.
-  function replyHttp(id, status, headers, body) {
-    if (guarded(() => x.reply_http(id, status, ...writeStr(headers.map(([k, v]) => `${k}\t${v}`).join('\n')), ...writeBytes(body)))) apply();
-  }
   function replyTime(id) {
     if (guarded(() => x.reply_time(id, Date.now()))) apply();
   }
   function replyCall(id, status, text = '', body = new Uint8Array(), num = 0) {
     if (guarded(() => x.reply_call(id, status, num >>> 0, Math.floor(num / 4294967296), ...writeStr(text), ...writeBytes(body)))) apply();
-  }
-
-  // A fetch. Status 0: no response. Status 1: the timeout ran out.
-  function http(e, body) {
-    const opts = { method: e.method, headers: e.headers };
-    if (body != null && !(body instanceof Uint8Array && body.length === 0)) opts.body = body;
-    let timer = null;
-    let late = false;
-    if (e.timeout > 0) {
-      const c = new AbortController();
-      opts.signal = c.signal;
-      timer = setTimeout(() => ((late = true), c.abort()), e.timeout);
-    }
-    fetch(e.url, opts)
-      .then((r) => r.arrayBuffer().then((buf) => [r.status, [...r.headers.entries()], new Uint8Array(buf)]))
-      .then(
-        ([status, hs, b]) => (clearTimeout(timer), replyHttp(e.id, status, hs, b)),
-        () => (clearTimeout(timer), replyHttp(e.id, late ? 1 : 0, [], new Uint8Array())),
-      );
   }
 
   // Storage (70 get, 71 set, 72 remove, 73 keys; `num` 1 the session area; keys under the
@@ -1737,15 +1706,6 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
     drainEffects();
     for (const e of queued.splice(0)) {
       switch (e.code) {
-        case 1:
-          http(e, e.body);
-          break;
-        case 2: {
-          const f = files.get(e.file);
-          if (f) http(e, f);
-          else replyHttp(e.id, 0, [], new Uint8Array());
-          break;
-        }
         case 3:
           if (e.key === '') setTimeout(() => replyTime(e.id), e.ms);
           else {
@@ -2120,19 +2080,24 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
       else if (k === 20) return alive(await wsConnect(t, num, text, out, stop));
       else if (k === 23 || k === 24) return alive(await wsReceive(num, k === 24 ? Number(text) : -1, out, stop));
       else {
-        // "METHOD URL\nname\tvalue..."; `boink-max-bytes` is the body limit, not a header.
+        // "METHOD URL\nname\tvalue..."; a `boink-` name is a directive for the host, not a header:
+        // `boink-max-bytes` the body limit, `boink-file` the picked file that is the body.
         const [first, ...lines] = text.split('\n');
         const sp = first.indexOf(' ');
         const headers = {};
         let max = Infinity;
+        let file;
         for (const line of lines) {
           const tab = line.indexOf('\t');
           if (tab < 0) continue;
-          if (line.slice(0, tab) === 'boink-max-bytes') max = Number(line.slice(tab + 1));
-          else headers[line.slice(0, tab)] = line.slice(tab + 1);
+          const name = line.slice(0, tab);
+          if (name === 'boink-max-bytes') max = Number(line.slice(tab + 1));
+          else if (name === 'boink-file' && !(file = files.get(Number(line.slice(tab + 1))))) throw 0;
+          else if (!name.startsWith('boink-')) headers[name] = line.slice(tab + 1);
         }
         const opts = { method: first.slice(0, sp), headers, signal: ac.signal };
-        if (c.length > 0) opts.body = c;
+        if (file) opts.body = file;
+        else if (c.length > 0) opts.body = c;
         let late = false;
         const timer = num > 0 ? setTimeout(() => ((late = true), ac.abort()), num) : null;
         try {

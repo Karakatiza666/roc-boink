@@ -142,8 +142,10 @@ function api(req, res, path) {
   if (req.method === 'POST' && path === '/upload') {
     req.resume();
     req.on('end', () => {
-      res.writeHead(200, headers('text/plain'));
-      res.end('ok');
+      // A `boink-` request header is a directive for the host; it never goes to a server.
+      const leaked = Object.keys(req.headers).some((h) => h.startsWith('boink-'));
+      res.writeHead(leaked ? 400 : 200, headers('text/plain'));
+      res.end(leaked ? 'a boink- header reached the server' : 'ok');
     });
     return true;
   }

@@ -56,7 +56,7 @@ import React
 ## steps are refused (`Step.refusal`). `run!` runs on the spec platform
 ## (`platforms/spec`, `zig build spec-native`, docs/BOINK_SPECS.md 16): the
 ## handlers with a Ctx run with a recording Ctx, and what they send is the
-## effect layer: requests wait for `run-effect`, timers for `advance`, port
+## effect layer: a task's request is answered at once by its stub, timers wait for `advance`, port
 ## sends go to an outbox, the commands on `boink.nav` move the location and
 ## are answered with their event, tasks run to their end after the step.
 Native := [].{
@@ -378,7 +378,7 @@ Stop(s) : [Fail(Str), Halt(TestHost.CtxCall(s))]
 # The model a Ctx handler gave and what it sent.
 Given(s) : { model : s, sent : List(TestHost.Sent(s)) }
 
-# A request (`Ctx.Effect` `Http`, `HttpFile`), waiting for `run-effect` until `done`.
+# A request waiting for `run-effect` until `done`.
 Request(s) : { method : Str, url : Str, reply : (Ctx.Payload -> Out.Reply(s)), block : TestHost.Block, done : Bool }
 
 # A timer (`after!`, `debounce!` with its key), due at virtual time `due`.
@@ -1225,7 +1225,7 @@ stub_for = |stubs, url| {
 	$found
 }
 
-# A response as `Ctx` sees it: status 0 a network error, 1 a timeout (`Ctx.http_try`).
+# A response as a stub gives it: status 0 a network error, 1 a timeout.
 http_payload : Answer, U64 -> Ctx.Payload
 http_payload = |answer, now|
 	match answer {
@@ -1464,8 +1464,7 @@ pick = |st, loc, names, dropped| {
 	}
 }
 
-# Take what handlers sent, in send order (docs/BOINK_SPECS.md 16.5): requests
-# wait for `run-effect`; a timer waits for `advance` (a key replaces the timer
+# Take what handlers sent, in send order (docs/BOINK_SPECS.md 16.5): a timer waits for `advance` (a key replaces the timer
 # with that key; 0 ms, `now!`, is answered now with the virtual clock); the
 # URL and digests are answered now; tasks run after the step; a cancel drops
 # the timer with its key; port sends go to the outbox, and a command on `boink.nav` moves the
@@ -1477,8 +1476,6 @@ absorb = |st, sent|
 		st,
 		|s1, x|
 			match x {
-				Sent(Reply(Http(method, url, _, _, _), reply), block) => { ..s1, requests: s1.requests.append({ method, url, reply, block, done: Bool.False }) }
-				Sent(Reply(HttpFile(method, url, _, _), reply), block) => { ..s1, requests: s1.requests.append({ method, url, reply, block, done: Bool.False }) }
 				Sent(Reply(Timer(key, ms), reply), block) =>
 					if ms == 0 {
 						rehost(s1, TestHost.reply(s1.host, reply(time_payload(s1.now)), block))
@@ -2188,23 +2185,19 @@ reason = |r|
 	}
 
 # The effect layer on sends made by hand (`run!` takes them from a recording
-# Ctx): a request waits for its stub, a port send reaches the outbox, a command on `boink.nav`
-# moves the location, a debounced timer fires once on `advance`.
+# Ctx): a port send reaches the outbox, a command on `boink.nav` moves the location, a
+# debounced timer fires once on `advance`, and `run-effect` of a request that was never sent fails.
 expect {
 	view : View({ got : Str, ticks : U64 })
 	view = View.el("p", [], [View.text_of(|m| "${m.got} ${m.ticks.to_str()}")])
-	get : TestHost.Sent({ got : Str, ticks : U64 })
-	get = Sent(Reply(Http("GET", "/a", [], [], 0), |p| |m, _, _| { ..m, got: Str.from_utf8_lossy(p.body) }), TestHost.root)
 	tick : TestHost.Sent({ got : Str, ticks : U64 })
 	tick = Sent(Reply(Timer("k", 100), |_| |m, _, _| { ..m, ticks: m.ticks + 1 }), TestHost.root)
-	st0 = absorb(start(view, { got: "", ticks: 0 }, "/"), [get, Said(6, "out", "1"), Said(6, "boink.nav", "push\n/x"), tick, tick])
+	st0 = absorb(start(view, { got: "", ticks: 0 }, "/"), [Said(6, "out", "1"), Said(6, "boink.nav", "push\n/x"), tick, tick])
 	run = |steps| steps_on(st0, steps)
-	stub = StubHttp({ label: "a", url: "/a", status: 200, body: "hi", headers: [] })
-	done = run([ExpectPendingEffects(1), stub, RunEffect(1), ExpectPendingEffects(0), ExpectPortSent({ port: "out", index: 1, json: "1" }), Advance(150)])
+	done = run([ExpectPendingEffects(0), ExpectPortSent({ port: "out", index: 1, json: "1" }), Advance(150)])
 	no_stub = run([RunEffect(1)])
-	twice = run([stub, RunEffect(1), RunEffect(1)])
 	match done {
-		Ok(st) => st.host.html() == "<p>hi 1</p>" and st.location == "/x" and st.back == ["/"] and reason(no_stub) == "no stub for GET /a" and reason(twice) == "effect 1 (GET /a) already ran"
+		Ok(st) => st.host.html() == "<p> 1</p>" and st.location == "/x" and st.back == ["/"] and reason(no_stub) == "no effect 1: 0 sent"
 		Err(_) => Bool.False
 	}
 }

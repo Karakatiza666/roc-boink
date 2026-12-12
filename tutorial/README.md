@@ -56,7 +56,7 @@ Web apps, one concept each.
 
 Things only a browser does: requests, addresses, storage, keys, servers.
 
-1. [Fetch](web/01-fetch): `ctx.get!`
+1. [Fetch](web/01-fetch): `Http.get` and `ctx.run!`
 2. [Storage](web/02-storage): local storage
 3. [Address](web/03-address): the URL and navigation
 4. [Keys](web/04-keys): keyboard handlers

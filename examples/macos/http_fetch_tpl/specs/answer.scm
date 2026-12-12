@@ -3,8 +3,8 @@
 ; `run-effect` answers it from its stub (the rules of the native runner); Cancel is enabled
 ; only while the request runs. Upstream ends on an `expect-dump` of the laid-out window and
 ; checks the request with `expect-request`; here the checks are the app's own texts and the
-; count of waiting requests. Fetch is the form's `submit`. Ping sends the same URL through `ctx.get!`, the `Ctx` effect
-; `Http`, which the platform runs as a task of the block.
+; count of waiting requests. Fetch is the form's `submit`. Ping sends the same URL through
+; `ctx.run!(Http.get(url).task(...))`, a task of the block.
 (test "HTTP fetch: a 200 answer"
   (setup
     (app "examples/macos/http_fetch_tpl/app.roc" macos))
