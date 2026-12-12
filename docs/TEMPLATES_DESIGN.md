@@ -486,6 +486,7 @@ A task that writes the model gets its writers from the place where it starts, ne
 | `ctx.at(..., model)` | the root writer `model : Writer(Model)`: each write through it writes all (R6, token `>/`) |
 | `ctx.at(it.n, it)` in an `{#each}` | paths of the innermost item (the `Ctx` parameter is the item's there, 4.3): writers of `Io(Item)`, which find the item with the env at write time |
 | `.latest!(key, t)` | as `.run!`, and a new task with the same key cancels the older one (`Ctx.latest!`) |
+| `.first!(key, t)` | as `.run!`, unless a task with the same key runs: then nothing starts (`Ctx.first!`, F4) |
 
 | Lowering | Form |
 |---|---|
@@ -502,7 +503,7 @@ A task that writes the model gets its writers from the place where it starts, ne
 | name clash | two writers have one name, or a writer is named `io`; the message gives the `name: path` form |
 | not a path, not a place | an argument is not a path, or its root is not a model field, an item or `model` |
 | not a path of the item | in an `{#each}`, a path that is not under the innermost item |
-| no task | `ctx.at(...)` with no `.run!(t)` or `.latest!(k, t)`, or with no task in it; `ctx.at(...)` in a write |
+| no task | `ctx.at(...)` with no `.run!(t)`, `.latest!(k, t)` or `.first!(k, t)`, or with no task in it; `ctx.at(...)` in a write |
 | another `Ctx` task | a handler with `ctx.at` that also uses its `Ctx` parameter for another task or a reply (`ctx.run!`, `ctx.after!`, `ctx.get!`, or `ctx` as a value): with the empty own set it would write nothing. The methods with no reply (`log!`, `cancel!`, `navigate!`, `focus!`, ...) are allowed |
 | two handlers of one event | two handlers of one event on one element, and one has writers: the host reads the writer list of the first act only (X2b.2 choice 2) |
 

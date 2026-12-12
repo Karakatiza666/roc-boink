@@ -1225,7 +1225,7 @@ const Helper = struct { comment: []const u8, text: Buf };
 /// source is a path (a stored list, shown index for index): the op has `n` 1 (the view,
 /// mode bit 8), and the host frees the item without a keys call (docs/BOINK_WRITES.md 3.3).
 /// `arms`: the V tokens after the static set in the op's `b` (`#b0 #7`), "" for none.
-/// A `ctx.at(...).run!(t)` or `.latest!(k, t)` call in a handler body, by token: `ctx`, the
+/// A `ctx.at(...).run!(t)`, `.latest!(k, t)` or `.first!(k, t)` call in a handler body, by token: `ctx`, the
 /// `)` of `at`, the first token of `t`, the `)` of the call; `helper`: its `boink_at_N`.
 const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper: u32 };
 
@@ -6685,7 +6685,7 @@ pub const Gen = struct {
     /// handler with `ctx.at` starts every task with `ctx.at`.
     const ctx_quiet = [_][]const u8{ "log!", "cancel!", "port_send!", "show_modal!", "close_modal!", "focus!", "focus_last!" };
 
-    /// The `ctx.at(...).run!(t)` and `ctx.at(...).latest!(k, t)` calls of `body`, each with
+    /// The `ctx.at(...).run!(t)`, `.latest!(k, t)` and `.first!(k, t)` calls of `body`, each with
     /// its wrapper `boink_at_N` (written here), and the writer tokens of all of them in
     /// call order: one writer list for the handler, so each wrapper numbers its writers
     /// from where the one before it stops.
@@ -6717,13 +6717,14 @@ pub const Gen = struct {
             if (i + 3 >= tk.len or tk[i + 3].kind != .lparen) return g.fail(pos, "PLACE", "`ctx.at` takes the paths the task writes: `ctx.at(hits, busy).run!(|io, w| ...)`.", .{});
             const close = lex.matching(tk, i + 3) orelse return g.fail(pos, "PLACE", "`ctx.at(` has no `)`.", .{});
             const meth: []const u8 = if (close + 3 < tk.len and tk[close + 1].kind == .dot and tk[close + 2].kind == .lower and tk[close + 3].kind == .lparen) buf[tk[close + 2].start..tk[close + 2].end] else "";
-            const latest = std.mem.eql(u8, meth, "latest!");
-            if (!latest and !std.mem.eql(u8, meth, "run!"))
-                return g.fail(pos, "PLACE", "`ctx.at(...)` starts a task: `ctx.at(...).run!(|io, w| ...)`, or `ctx.at(...).latest!(key, |io, w| ...)`.", .{});
+            // The start modes with a key (`latest!`, F4's `first!`) take it before the task.
+            const keyed = std.mem.eql(u8, meth, "latest!") or std.mem.eql(u8, meth, "first!");
+            if (!keyed and !std.mem.eql(u8, meth, "run!"))
+                return g.fail(pos, "PLACE", "`ctx.at(...)` starts a task: `ctx.at(...).run!(|io, w| ...)`, or with a key `ctx.at(...).latest!(key, |io, w| ...)` or `ctx.at(...).first!(key, |io, w| ...)`.", .{});
             const end = lex.matching(tk, close + 3) orelse return g.fail(pos, "PLACE", "`.{s}(` has no `)`.", .{meth});
             var arg = close + 4;
-            if (latest) arg = (lex.findTop(tk[0..end], close + 4, .comma) orelse end) + 1;
-            if (arg >= end) return g.fail(pos, "PLACE", "`ctx.at(...).{s}` needs the task: {s}`|io, w| ...`.", .{ meth, if (latest) "a key, then " else "" });
+            if (keyed) arg = (lex.findTop(tk[0..end], close + 4, .comma) orelse end) + 1;
+            if (arg >= end) return g.fail(pos, "PLACE", "`ctx.at(...).{s}` needs the task: {s}`|io, w| ...`.", .{ meth, if (keyed) "a key, then " else "" });
             const ws = try g.atWriters(body, i + 4, close, pos);
             const what = try g.shortText(buf[t.start..tk[close].end]);
             const helper = try g.atHelper(ws, base, pos, what);

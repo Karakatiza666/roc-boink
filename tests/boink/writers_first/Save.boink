@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+Model : { saves : U64, busy : Bool }
+
+# A save that a second click does not start again while it runs (`first!`, F4).
+save! : Io({}), { saves : Writer(U64), busy : Writer(Bool) } => Try({}, [Canceled])
+save! = |io, w| {
+	w.busy.write!(|_| Bool.True)
+	w.busy.defer!(|_| Bool.False)
+	io.sleep!(5)?
+	w.saves.write!(|n| n + 1)
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { saves: 0, busy: Bool.False }
+</script>
+
+<main>
+	<button onclick={|_, ctx| ctx.at(saves, busy).first!("save", save!)}>Save</button>
+	<p>{saves} {if busy "busy" else "idle"}</p>
+</main>
