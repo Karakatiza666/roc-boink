@@ -21,7 +21,9 @@ Ctx(s) := {
 
 	## The effects without a reply. Kinds: 1 cancel (`a` key), 2 log, 6
 	## port (`a` name, `b` value; the router's commands are sends on `boink.nav`, see `Router`),
-	## 7 show modal, 8 close modal (`a` selector).
+	## 7 show modal, 8 close modal (`a` selector), 9 focus, 10 edit report, 13 release
+	## a captured pointer (`a` its id), 14 end the pointer lock. 3 to 5 are free since
+	## the router; 11 and 12 belong to the task modes.
 	say! : U8, Str, Str => {},
 
 	## For `Io` tasks: `access!(mode, reply)` applies `reply` to the part
@@ -281,12 +283,12 @@ Ctx(s) := {
 	## after this update: its moves go to the element under it again, and the capturing
 	## element gets no `pointerup` or `pointercancel` for it.
 	release_pointer! : Ctx(s), U64 => {}
-	release_pointer! = |ctx, id| say!(ctx, 11, id.to_str(), "")
+	release_pointer! = |ctx, id| say!(ctx, 13, id.to_str(), "")
 
 	## End the pointer lock of an `onpointerdown|lock` handler, after this update. The
 	## element's `onlock` gets false.
 	unlock_pointer! : Ctx(s) => {}
-	unlock_pointer! = |ctx| say!(ctx, 12, "", "")
+	unlock_pointer! = |ctx| say!(ctx, 14, "", "")
 
 	## Experimental (docs 11.8): run `task!` after this handler, in direct
 	## style. It can wait in place (`aw.fetch!(url)`). Its result is the write,
