@@ -548,6 +548,9 @@ pub fn command(w: &[String]) -> bool {
             }
             true
         }
+        // Spec hosts only: `call` from the script would keep every kind (the HTTP client
+        // included) linked into a release host that never calls it (+2.3 MB in a counter).
+        #[cfg(feature = "spec")]
         "expect" if w.len() == 4 && w[1] == "call" => {
             // The answer's status to kind KIND asked off a task (the script runs outside one).
             let (Some(k), Some(want)) = (num(2), num(3)) else { return bad_usage("expect call KIND STATUS") };
