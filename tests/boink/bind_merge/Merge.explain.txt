@@ -1,0 +1,24 @@
+Merge.boink:18:28  hole  bind:value  reads text
+Merge.boink:18:28  handler  bind:value (input), merged into the handler  writes text
+Merge.boink:18:47  handler  input, no list  writes text seen
+Merge.boink:20:28  hole  bind:value  reads text
+Merge.boink:20:28  handler  bind:value (input), merged into the handler  writes text
+Merge.boink:20:47  handler  input, no list  writes text echo
+Merge.boink:22:41  handler  input, no list  writes text mark
+Merge.boink:22:66  hole  bind:value  reads text
+Merge.boink:22:66  handler  bind:value (input), merged into the handler  writes text
+Merge.boink:24:46  hole  bind:checked  reads on
+Merge.boink:24:46  handler  bind:checked (change), merged into the handler  writes on
+Merge.boink:24:64  handler  change, no list  writes on seen_on
+Merge.boink:26:28  hole  bind:value  reads text
+Merge.boink:26:28  handler  bind:value (input), no list  writes text
+Merge.boink:26:46  handler  blur, no list  writes mark
+Merge.boink:28:3  keys  {#each rows as row (row.id)}  reads rows
+Merge.boink:30:40  hole  bind:value  reads rows.name
+Merge.boink:30:40  handler  bind:value (input), merged into the handler  writes rows[].name
+Merge.boink:30:63  handler  input, item  writes rows[].name rows[].seen
+Merge.boink:33:6  hole  bind:value  reads text
+Merge.boink:33:13  hole  text  reads seen
+Merge.boink:33:20  hole  text  reads echo
+Merge.boink:33:27  hole  text  reads seen_on
+Merge.boink:33:37  hole  text  reads mark

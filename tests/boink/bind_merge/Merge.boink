@@ -1,0 +1,34 @@
+<script lang="roc">
+Row : { id : U64, name : Str, seen : Str }
+
+Model : { text : Str, seen : Str, echo : Str, on : Bool, seen_on : Str, mark : Str, rows : List(Row) }
+</script>
+
+<script module lang="roc">
+import core.Ctx
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { text: "", seen: "", echo: "", on: Bool.False, seen_on: "", mark: "", rows: [{ id: 1, name: "", seen: "" }] }
+</script>
+
+<!-- FM2 (EV G2): a `bind:` and a handler of the same event on one element are one act. The
+     bind's write comes first, so the handler reads the new value. -->
+<main>
+	<!-- bind:value with oninput: `seen` is the text just written. -->
+	<input id="t" bind:value={text} oninput={|_| seen = text} />
+	<!-- The handler reads the event too; the bind decodes it, the handler's `e` is the same text. -->
+	<input id="e" bind:value={text} oninput={|e| echo = e} />
+	<!-- The handler is written before the bind: still one act, the write first. -->
+	<input id="r" type="text" oninput={|_| mark = text} bind:value={text} />
+	<!-- bind:checked with onchange. -->
+	<input id="c" type="checkbox" bind:checked={on} onchange={|_| seen_on = if on "on" else "off"} />
+	<!-- A bind with another event's handler stays two handlers. -->
+	<input id="k" bind:value={text} onblur={|_| mark = "blur"} />
+	<ul>
+		{#each rows as row (row.id)}
+			<!-- In an item: the bind writes the item's field, the handler copies it. -->
+			<li><input class="item" bind:value={row.name} oninput={|_| row.seen = row.name} /></li>
+		{/each}
+	</ul>
+	<p>{text}|{seen}|{echo}|{seen_on}|{mark}</p>
+</main>

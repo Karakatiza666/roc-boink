@@ -1470,7 +1470,7 @@ pub const Gen = struct {
     /// The depth of `prelude` in `prelude` (the names of its blocks).
     own_depth: u32 = 0,
     /// The handler's parameter, when the act being rendered reads it.
-    cur_param: ?[]const u8 = null,
+    cur_params: std.ArrayList([]const u8) = .empty,
     /// The typed event of the handler being lowered (KE1, schema `event_values`), if any.
     cur_typed: ?*const schemam.EventValue = null,
     /// For `boink explain` and the language server: the leaves and runs of handlers.
@@ -4313,7 +4313,7 @@ pub const Gen = struct {
         const kind = sub.kind;
         // The event the host gives the handler: the argument (a port name, a window event), else the kind.
         const event = if (sub.event == .arg) arg.? else kind;
-        const h = try g.handler(at, el, event, sub.value);
+        const h = try g.handler(at, el, event, sub.value, null);
         if (sub.task) {
             if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<{s}>` starts the task: `on={{|_, ctx| ctx.at(paths).run!(|io, w| ...)}}`.", .{tag});
             // The writer tokens of its `ctx.at` tasks lead the argument (X2b): `>/hits name key`.
@@ -5853,7 +5853,8 @@ pub const Gen = struct {
             },
             .event => {
                 // Bound once at the start of the act (`renderBody`).
-                g.cur_param = name;
+                for (g.cur_params.items) |n| if (std.mem.eql(u8, n, name)) return name;
+                try g.cur_params.append(g.a, name);
                 return name;
             },
             .prop => |pname| {
@@ -6283,9 +6284,9 @@ pub const Gen = struct {
     /// its lines, then `$boink_m`. With `reports`, the V reports (15.1): the mask with the
     /// base bit first, then each arm's bit before its first leaf. `with`: the act has the
     /// `Ctx` and reports its mask at its end; a pure act returns it (`Gen.acts_mask`).
-    fn renderBody(g: *Gen, body: *const Body, reports: bool, with: bool) E!Block {
+    fn renderBody(g: *Gen, body: *const Body, pre: ?*const Body, reports: bool, with: bool) E!Block {
         var blk: Block = .{};
-        g.cur_param = null;
+        g.cur_params.clearRetainingCapacity();
         g.act_consts.clearRetainingCapacity();
         try blk.lines.append(g.a, try Buf.of(g.a, try g.print("var {s} = boink_m", .{mvar})));
         // The reports (BOINK_RUN_WRITES 3.2, 15.1): an act with arms reports its mask once, at
@@ -6295,6 +6296,8 @@ pub const Gen = struct {
             arms = true;
         };
         if (reports) try blk.lines.append(g.a, try Buf.of(g.a, if (arms) try g.print("var {s} = 1.U64", .{avar}) else "Ctx.edit!(boink_ctx, \"arm\", \"1\")"));
+        // FM2 (EV G2): the write of a merged `bind:` comes first, in the same act.
+        if (pre) |pb| for (pb.leaves) |lf| for (try g.renderLeaf(lf, pb.uses)) |l| try blk.lines.append(g.a, l);
         if (body.toks.len == 0) {
             // `bind:`: one write, made by boink.
             for (body.leaves) |lf| for (try g.renderLeaf(lf, body.uses)) |l| try blk.lines.append(g.a, l);
@@ -6304,11 +6307,12 @@ pub const Gen = struct {
             try blk.lines.append(g.a, o);
         }
         // The handler's parameter, when the body reads it: `e = ev` (a subscription's value of `ev`).
-        if (g.cur_param) |name| {
+        for (g.cur_params.items) |name| {
             const k = g.resolve(name).?.event;
             g.uses_ev[@backingInt(g.table)] = true;
-            if (g.cur_typed) |t| if (t.import.len > 0) try g.addImport(t.import);
-            const v = if (g.cur_typed) |t| try std.mem.replaceOwned(u8, g.a, t.value, "{ev}", "boink_ev") else if (k.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, k, "{ev}", "boink_ev");
+            const typed = if (std.mem.eql(u8, name, bind_event)) null else g.cur_typed;
+            if (typed) |t| if (t.import.len > 0) try g.addImport(t.import);
+            const v = if (typed) |t| try std.mem.replaceOwned(u8, g.a, t.value, "{ev}", "boink_ev") else if (k.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, k, "{ev}", "boink_ev");
             try blk.lines.insert(g.a, if (reports) 2 else 1, try Buf.of(g.a, try g.print("{s} = {s}", .{ name, v })));
         }
         try blk.lines.insertSlice(g.a, 0, g.act_consts.items);
@@ -6801,7 +6805,11 @@ pub const Gen = struct {
     /// `sub`: the handler of a subscription (its op has no labels; no edit reports).
     /// `value`: a subscription's `event` expression (schema `Sub.value`), or null for an
     /// element's handler.
-    fn handler(g: *Gen, at: *const parse.Attr, el: *const parse.Element, event: []const u8, value: ?[]const u8) E!HRef {
+    ///
+    /// `pre`: the `bind:` of the same event on `el` (FM2, EV G2). The bind's write and the handler
+    /// are one act, the write first, so the body sees the written value. The handler's
+    /// analyses (write set, mode, edits, arms) see the leaves of both.
+    fn handler(g: *Gen, at: *const parse.Attr, el: *const parse.Element, event: []const u8, value: ?[]const u8, pre: ?*const parse.Attr) E!HRef {
         const sub = value != null;
         const before = g.scope.items.len;
         // KE1: the typed event of an element handler (`onkeydown`: an `Html.KeyEvent`).
@@ -6812,10 +6820,29 @@ pub const Gen = struct {
             const name = p.text(g.src);
             if (!std.mem.eql(u8, name, "_")) try g.checkTyped(t, name, at.value.expr.toks);
         };
+        if (pre) |pa| try g.pushParam(pa, "", false);
         try g.pushParam(at, value orelse if (typed) |t| t.value else "", false);
         defer g.scope.shrinkRetainingCapacity(before);
         const body = try g.handlerBody(at, el);
-        const deps = try g.writeSet(body.leaves);
+        const pbody: ?Body = if (pre) |pa| try g.handlerBody(pa, el) else null;
+        // What the analyses see: the bind's write first, then the handler's leaves and runs.
+        var an = body;
+        if (pbody) |pb| {
+            const nl = pb.leaves.len;
+            const leaves = try g.a.alloc(Leaf, nl + body.leaves.len);
+            @memcpy(leaves[0..nl], pb.leaves);
+            for (body.leaves, 0..) |lf, k| {
+                leaves[nl + k] = lf;
+                leaves[nl + k].run += @intCast(pb.runs.len);
+            }
+            const runs = try g.a.alloc(BodyRun, pb.runs.len + body.runs.len);
+            @memcpy(runs[0..pb.runs.len], pb.runs);
+            for (body.runs, 0..) |r, k| runs[pb.runs.len + k] = .{ .first = r.first + @as(u32, @intCast(nl)), .len = r.len, .arm = r.arm };
+            an.leaves = leaves;
+            an.runs = runs;
+            an.flat = body.flat and pb.flat;
+        }
+        const deps = try g.writeSet(an.leaves);
         // Its `ctx.at` tasks: their writers and the tokens of the writer list (X2).
         const ats = try g.atSites(&body);
         g.cur_at = ats.sites;
@@ -6825,14 +6852,14 @@ pub const Gen = struct {
         var edits: []const []const u8 = &.{};
         var labels: []const u8 = "";
         if (!sub) {
-            edits = try g.editLists(&body);
+            edits = try g.editLists(&an);
             if (edits.len > 0) labels = try g.labelsOf(deps);
             if (labels.len == 0) edits = &.{};
         }
         g.cur_edits = edits;
         defer g.cur_edits = &.{};
         // V's run reports (docs/BOINK_RUN_WRITES.md 3.2, 15), with `Options.arm_reports`.
-        const arms = if (sub) null else try g.armTokens(&body, deps, edits.len > 0);
+        const arms = if (sub) null else try g.armTokens(&an, deps, edits.len > 0);
         // An act with the `Ctx` (an edit report, an effect, a `Ctx` parameter) is in the table
         // with the `Ctx`, and reports its arms itself. Any other act is pure, so `TestHost` runs
         // it: with arms it returns its mask too, and the op's act reports it (V2, 15.1).
@@ -6845,13 +6872,13 @@ pub const Gen = struct {
         g.act_guard = g.case_stack.items.len > 0;
         defer g.act_guard = false;
         const pair = arms != null and !with;
-        const blk = if (g.act_guard) try g.guardAct(try g.renderBody(&body, arms != null, with), pair) else try g.renderBody(&body, arms != null, with);
+        const blk = if (g.act_guard) try g.guardAct(try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with), pair) else try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with);
         var mode: u8 = undefined;
         var what: []const u8 = undefined;
         const directive = if (g.attrKind(at.*) == .bind) try g.print("{s}:{s} ({s})", .{ at.prefix, at.arg.text(g.src), event }) else event;
         switch (modeOf(at.*, g.src)) {
             .none => {
-                const mi = try g.inferMode(&body, at.value.expr.span.start);
+                const mi = try g.inferMode(&an, at.value.expr.span.start);
                 mode = mi.mode;
                 what = try g.print("{s}, {s}", .{ directive, mi.word });
             },
@@ -6859,12 +6886,12 @@ pub const Gen = struct {
                 mode = switch (modeOf(at.*, g.src)) {
                     .shape => 4,
                     // In an item, a write of its own list: the origin is the list, as without `|full` (EL1).
-                    else => if (try g.writesOwnList(&body)) 1 else 0,
+                    else => if (try g.writesOwnList(&an)) 1 else 0,
                 };
                 what = try g.print("{s}|{s}", .{ directive, @tagName(modeOf(at.*, g.src)) });
             },
         }
-        const drop_self = modeOf(at.*, g.src) == .none and try g.onlyDropsSelf(&body);
+        const drop_self = modeOf(at.*, g.src) == .none and try g.onlyDropsSelf(&an);
         if (drop_self) what = try g.print("{s}, drop self", .{what});
         // The handler modifiers (JF4); `checkMods` refused them where the target cannot honor them.
         const prevent = hasMod(at.*, g.src, "prevent");
@@ -6900,6 +6927,7 @@ pub const Gen = struct {
         }
         try g.ex_handlers.append(g.a, .{ .pos = at.value.expr.span.start, .what = what, .deps = deps });
         try g.explainLeaves(&body, at.value.expr.span.start, arms != null);
+        if (pbody) |*pb| try g.ex_handlers.append(g.a, .{ .pos = pre.?.value.expr.span.start, .what = try g.print("{s}:{s} ({s}), merged into the handler", .{ pre.?.prefix, pre.?.arg.text(g.src), event }), .deps = try g.writeSet(pb.leaves) });
         if (with) {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
@@ -7526,7 +7554,9 @@ pub const Gen = struct {
                 .on => {
                     if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "HANDLER", "`on={{|e| ...}}` is the handler of a subscription (`<boink:port>`, ...): on an element, name the event (`onclick`).", .{});
                     try g.checkHandlerValue(at, el);
-                    const h = try g.handler(at, el, at.arg.text(g.src), null);
+                    // FM2: the handler of an event that a `bind:` of the element has is merged into it.
+                    if (g.boundBy(el, at) != null) continue;
+                    const h = try g.handler(at, el, at.arg.text(g.src), null, null);
                     try g.oneWriterList(out.items, h, at.name.start);
                     try out.append(g.a, .{ .on = h });
                 },
@@ -7542,7 +7572,7 @@ pub const Gen = struct {
                     const more = [1]Piece{.{ .key = "attr", .code = u.attr }};
                     const h = try g.textHole(e.span.start, what, codes[0..if (u.hole) 2 else 1], try g.pattern(b.value, "", c, more[0..if (u.attr != null) 1 else 0]));
                     try out.append(g.a, .{ .hole = .{ .kind = b.hole, .name = b.propName(), .idx = h } });
-                    const bh = try g.handler(at, el, b.event, null);
+                    const bh = try g.handler(g.mergedOn(el, b.event) orelse at, el, b.event, null, if (g.mergedOn(el, b.event) != null) at else null);
                     try g.oneWriterList(out.items, bh, at.name.start);
                     try out.append(g.a, .{ .on = bh });
                 },
@@ -7625,6 +7655,21 @@ pub const Gen = struct {
             }
         }
         return out.toOwnedSlice(g.a);
+    }
+
+    /// The first handler `on<event>` of `el` (FM2): it runs in the act of a `bind:` of that event.
+    fn mergedOn(g: *Gen, el: *const parse.Element, event: []const u8) ?*const parse.Attr {
+        for (el.attrs) |*x| if (g.attrKind(x.*) == .on and std.mem.eql(u8, x.arg.text(g.src), event)) return x;
+        return null;
+    }
+
+    /// The `bind:` of `el` whose act the handler `on` is merged into (FM2), or null.
+    fn boundBy(g: *Gen, el: *const parse.Element, on: *const parse.Attr) ?*const parse.Attr {
+        for (el.attrs) |*x| if (g.attrKind(x.*) == .bind) {
+            const b = g.opts.schema.bindOf(el.tag.text(g.src), x.arg.text(g.src), g.statics(el) catch return null) orelse continue;
+            if (g.mergedOn(el, b.event) == on) return x;
+        };
+        return null;
     }
 
     /// Handlers of one event share the writer list of the first (X2b.2 choice 2): with

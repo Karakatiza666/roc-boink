@@ -12,5 +12,14 @@ ok 10 fill css "#t-field" "x"
 ok 11 expect-text css "#text" "x"
 ok 12 expect-text css "#clicks" "3"
 ok 13 expect-text css "#outer" "0"
-ok 14 expect-law
-passed 14 of 14
+ok 14 fill css "#m-field" "hi"
+ok 15 expect-text css "#seen" "hi"
+ok 16 fill css "#m-rev" "yo"
+ok 17 expect-text css "#rev" "yo"
+ok 18 click css "#m-box"
+ok 19 expect-checked css "#m-box" true
+ok 20 expect-text css "#seen-ok" "on"
+ok 21 click css "#m-box"
+ok 22 expect-text css "#seen-ok" "off"
+ok 23 expect-law
+passed 23 of 23
