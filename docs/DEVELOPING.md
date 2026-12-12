@@ -284,6 +284,7 @@ A user of a release takes two things: the URL of the platform bundle, which an a
 | `roc-boink-core-<hash>.tar.zst` | The core package |
 | `roc-boink-html-<hash>.tar.zst` | The HTML package |
 | `roc-boink-html-widgets-<hash>.tar.zst` | The components package (`packages/ui` with `ui.css`, alias `ui`) |
+| `roc-boink-valid-<hash>.tar.zst` | The validation package (`packages/valid`, alias `valid`; it depends on nothing, so a server can import it) |
 | `roc-boink-web-<hash>.tar.zst` | The web platform, one bundle for every app (hand-written or with templates) and every stage. Its root is the platform with the release host, so `roc build` makes the production build. `check/` is the platform with the check host and the render law check, and `dev/` the platform of `boink dev` with the files of its server (`www/dev.mjs`, `www/dev-client.js`, `www/runtime.js`, `www/index.html`); `boink check`, `boink build --check` and `boink dev` build on them |
 | `roc-boink-runtime.js` | The browser runtime, without its comments: the file a page hosts, for a release build and a check build alike. The same file is `www/runtime.js` of `roc-boink-web`; `dev/www/` keeps the commented source |
 | `urls.txt` | One line per bundle: name, then URL |

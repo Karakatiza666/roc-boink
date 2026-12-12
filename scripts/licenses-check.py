@@ -23,7 +23,7 @@ for p in rows:
 if len(set(rows)) != len(rows):
     bad.append("licenses/joy/README.md lists a path twice")
 
-shipped = ["hostlib", "platforms/web", "platforms/macos", "packages/core", "packages/html", "packages/ui", "packages/macos"]
+shipped = ["hostlib", "platforms/web", "platforms/macos", "packages/core", "packages/html", "packages/ui", "packages/valid", "packages/macos"]
 files = [os.path.join(d, f) for r in shipped for d, _, fs in os.walk(r) for f in fs if re.search(r"\.(zig|roc|js|mjs|html|css)$", f)]
 # Made from platforms/web/main.roc by zig build (zig/boink/src/flavor.zig): not a source.
 made = subprocess.run(["git", "check-ignore", "--no-index", *files], capture_output=True, text=True).stdout.split()

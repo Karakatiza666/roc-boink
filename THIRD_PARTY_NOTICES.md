@@ -13,6 +13,7 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | The boink tool platform `roc-boink-tool` (`libhost.a` per target, and the Windows import libs), or a boink built with it | Zig (with musl and LLVM compiler-rt), mingw-w64 (the Windows import libs `kernel32.lib` and `ntdll.lib`); the bundle has their texts in `licenses/boink/` |
 | The package `roc-boink-plugin-api` | none of its own |
 | The package `roc-boink-html-widgets` | none of its own (an app with it uses the two packages above) |
+| The package `roc-boink-valid` | none |
 | The package `roc-boink-appkit` (the macOS controls) | none of its own (an app with it uses `roc-boink-core`) |
 | The tree-sitter grammar for `.boink` | tree-sitter (generated parser and its headers) |
 | The VS Code extension (`boink-vscode-VERSION.vsix`) | vscode-languageclient with its protocol libraries, minimatch, semver, brace-expansion and balanced-match (bundled in `dist/extension.js`); the VSIX has these notices as `THIRD_PARTY_NOTICES.md`. Its grammar tests (not shipped) use the CSS grammar of VS Code, `editors/vscode/test/grammar/vendor/` |

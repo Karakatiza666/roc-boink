@@ -10,13 +10,14 @@ The files of a release keep their names. The URLs in `manifest.json` are `base_u
 
 Every file goes into `dist/VERSION/`, and from there to the release page. A release page has no directories.
 
-**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are thirteen: six packages, six platforms and one app.
+**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are fourteen: seven packages, six platforms and one app.
 
 | Bundle | Kind in `manifest.json` | Made by | Row in `urls.txt` |
 |---|---|---|---|
 | `roc-boink-core` | package | `scripts/release.sh` | yes |
 | `roc-boink-html` | package | `scripts/release.sh` | yes |
 | `roc-boink-html-widgets` | package | `scripts/release.sh` | yes |
+| `roc-boink-valid` | package | `scripts/release.sh` | yes |
 | `roc-boink-appkit` | package | `scripts/release.sh` | yes |
 | `roc-boink-web` | platform | `scripts/release.sh` | yes |
 | `roc-boink-blitz` | platform | `scripts/release-platforms.sh VERSION` | yes |
@@ -269,7 +270,7 @@ With `bundle_url` (the release URL of `roc-boink-blitz`), the jobs take `urls.tx
 
 A release is byte-reproducible: two builds of the same commit, with the same pinned tools, give the same assets. Most of them are path-independent; two hosts are reproducible only at the same checkout path.
 
-- Path-independent (identical across checkout paths and machines): `roc-boink-web`, `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`, `roc-boink-plugin-api`, `roc-boink-plugin`, `roc-boink-tool`, `roc-boink-dvui`, `roc-boink-dvui-platform`, `roc-boink-appkit`, the boink app bundle, the four `boink-VERSION-TARGET.tar.gz` archives and the `.vsix`, with their rows in `urls.txt`, `manifest.json` and `SHA256SUMS`.
+- Path-independent (identical across checkout paths and machines): `roc-boink-web`, `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`, `roc-boink-valid`, `roc-boink-plugin-api`, `roc-boink-plugin`, `roc-boink-tool`, `roc-boink-dvui`, `roc-boink-dvui-platform`, `roc-boink-appkit`, the boink app bundle, the four `boink-VERSION-TARGET.tar.gz` archives and the `.vsix`, with their rows in `urls.txt`, `manifest.json` and `SHA256SUMS`.
 - Same path only: `targets/{x64glibc,arm64glibc,x64mingw}/libhost.a` of `roc-boink-blitz`, and so the Blitz bundle's hash and its rows in `urls.txt`, `manifest.json`, `SHA256SUMS` and `header-blitz.roc`; and `libhost.a` of the macOS platform bundle. Why: cargo hashes a path dependency outside the workspace root (the Blitz host's `../sched` and its `[patch]` sources under `.tmp/blitz/*-src`) by its absolute path into `-C metadata`, which goes into symbol names; on macOS, the Swift and Zig objects keep a layout or a hash that comes from the compile directory, even after stripping. To reproduce them, rebuild at the same checkout path: `/home/runner/work/roc-boink/roc-boink` for a CI build (GitHub's workspace path), or the same local path. For 0.0.6: a cargo workspace for the Blitz host, and on the Mac Swift's `-file-compilation-dir`/`-debug-prefix-map` and a fixed Zig compile directory.
 
 Two scripts make it so:

@@ -3,6 +3,9 @@
 #   roc-boink-core                 the core package (layer 2): packages/core
 #   roc-boink-html                 the HTML package (layer 3): packages/html
 #   roc-boink-html-widgets         the components package: packages/ui (alias `ui`)
+#   roc-boink-valid                the validation package: packages/valid (alias `valid`); it
+#                                  depends on nothing, so a Roc server shares a schema with
+#                                  the client
 #   roc-boink-appkit               the macOS controls package: packages/macos (alias `macos`;
 #                                  the macOS platform bundle names it, scripts/release-macos.sh)
 #   roc-boink-web                  the web platform (layer 1), one bundle for every stage of an
@@ -119,6 +122,13 @@ fetch "$home" "$stage" "$html_file" package
 ui_file=$(bundle roc-boink-html-widgets)
 ui_url="$base/$ui_file"
 
+# The validation package: no dependency (not even core), no edit of its header.
+mkdir "$stage/roc-boink-valid"
+cp packages/valid/*.roc "$stage/roc-boink-valid/"
+notices "$stage/roc-boink-valid"
+valid_file=$(bundle roc-boink-valid)
+valid_url="$base/$valid_file"
+
 # The macOS controls on layer 3: packages/macos. The Mac job makes the same bundle itself
 # (scripts/release-macos.sh); scripts/release-check-macos.sh compares the two manifests.
 mkdir "$stage/roc-boink-appkit"
@@ -179,6 +189,7 @@ cat >"$new/urls.txt" <<TXT
 roc-boink-core $core_url
 roc-boink-html $html_url
 roc-boink-html-widgets $ui_url
+roc-boink-valid $valid_url
 roc-boink-appkit $base/$appkit_file
 roc-boink-web $base/$web
 TXT
@@ -187,6 +198,7 @@ cat >"$new/header.roc" <<ROC
 # \`ops\`: \`main = App.{ init!, view, ops }\`. \`roc build\` makes the production build; \`boink dev\`
 # and \`boink check\` build on the check and dev platforms of the same bundle. The components:
 # ui: "$ui_url"
+# valid: "$valid_url"
 app [Model, main] {
 	pf: platform "$base/$web",
 	core: "$core_url",
@@ -197,7 +209,7 @@ ROC
 # header has a path dependency, which would be a second core.
 for f in "$stage"/roc-boink-*/main.roc "$web_dir"/{check,dev}/main.roc "$new"/header.roc; do
   ! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$f" >&2 || die "$f has a path dependency"
-  [ "$f" = "$stage/roc-boink-core/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"
+  [ "$f" = "$stage/roc-boink-core/main.roc" ] || [ "$f" = "$stage/roc-boink-valid/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"
 done
 
 commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
@@ -283,6 +295,12 @@ printf 'import ui.Ui\n\nlabel : View(Model)\nlabel = Html.el("style", [], [Html.
 log=$(roc_in "$check_home" check $ROC_LOWER "$stage/check/roc-boink-web.roc" 2>&1) || true
 grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on roc-boink-html-widgets failed"; }
 echo "ok   roc-boink-html-widgets: roc check of an app" >&2
+# The validation package beside them: an app imports a schema module from it.
+sed -i "s|^\tui: |\tvalid: \"$valid_url\",\n&|" "$stage/check/roc-boink-web.roc"
+printf 'import valid.Schema\nimport valid.Text\n\ncheck_name = |v| Schema.parse(Text.schema(Text.min_len(Text.new({}), 2)), v)\n' >>"$stage/check/roc-boink-web.roc"
+log=$(roc_in "$check_home" check $ROC_LOWER "$stage/check/roc-boink-web.roc" 2>&1) || true
+grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on roc-boink-valid failed"; }
+echo "ok   roc-boink-valid: roc check of an app" >&2
 # A template app (its `main` gives `ops`) names the same URL.
 check_app roc-boink-web header.roc "$ops"
 (cd "$new" && sha256sum --quiet -c SHA256SUMS) || die "SHA256SUMS does not match"
