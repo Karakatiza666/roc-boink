@@ -2,6 +2,7 @@
 ## boink 0.0.3, source hash 91b8173b24ebeec4
 import core.View
 import core.Attr
+import core.Input
 import core.Ctx
 import core.Template
 
@@ -88,7 +89,7 @@ boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, bo
 		# Kid.boink:17:38 click, no list
 		0 => {
 			var $boink_m = boink_m
-			ev = boink_ev
+			ev = Input.pointer(boink_ev)
 			$boink_m = (boink_props.log.over)($boink_m, boink_env, boink_d, |log| log.concat(match ev { _ => "k" }))
 			$boink_m
 		}

@@ -52,7 +52,7 @@ boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev, boink_ctx
 	}
 
 # ---- tree ----
-boink_on_with : Str, U8, U64 -> Attr(Model)
+boink_on_with : Str, U16, U64 -> Attr(Model)
 boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
 boink_view : View(Model)

@@ -64,7 +64,7 @@ boink_view = |boink_step, boink_props, boink_sl|
 	View.el(
 		"p",
 		[Static("class", "ix")],
-		(boink_sl.list)({ p0: boink_arg_0_0(boink_step, boink_props), p1: boink_arg_0_1(boink_step, boink_props) }, boink_step + 0).concat([View.el("button", [Static("class", "rot"), boink_on(boink_step, boink_props, "click xs", 0, 0)], [View.text("rot")]), View.el("button", [Static("class", "cut"), boink_on(boink_step, boink_props, "click xs", U8.bitwise_and(4, boink_props.xs.modes), 1)], [View.text("cut")])]),
+		(boink_sl.list)({ p0: boink_arg_0_0(boink_step, boink_props), p1: boink_arg_0_1(boink_step, boink_props) }, boink_step + 0).concat([View.el("button", [Static("class", "rot"), boink_on(boink_step, boink_props, "click xs", 0, 0)], [View.text("rot")]), View.el("button", [Static("class", "cut"), boink_on(boink_step, boink_props, "click xs", U8.bitwise_and(4, boink_props.xs.modes).to_u16(), 1)], [View.text("cut")])]),
 	)
 
 # ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----

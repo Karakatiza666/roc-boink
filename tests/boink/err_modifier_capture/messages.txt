@@ -1,0 +1,7 @@
+── ● MODIFIER ── Bad.boink:7:48
+
+7 | 	<div onpointerdown|capture={|_| n = 1} onclick|capture={|_| n = n + 1}>x</div>
+    	                                              ^
+
+`onclick|capture`: `|capture` goes only on `onpointerdown`: the pointer that goes down there is the one it takes. Write `onpointerdown|capture={|e| ...}`.
+

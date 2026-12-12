@@ -63,7 +63,7 @@ boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view = |boink_step, boink_props|
-	View.el("ul", [Static("class", "tags")], [Each(boink_k(boink_step, boink_props, 0), View.el("li", [Static("class", "tag"), boink_on(boink_step, boink_props, "click tags", U8.bitwise_and(8, boink_props.tags.modes), 0)], []))])
+	View.el("ul", [Static("class", "tags")], [Each(boink_k(boink_step, boink_props, 0), View.el("li", [Static("class", "tag"), boink_on(boink_step, boink_props, "click tags", U8.bitwise_and(8, boink_props.tags.modes).to_u16(), 0)], []))])
 
 # ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
 # The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as

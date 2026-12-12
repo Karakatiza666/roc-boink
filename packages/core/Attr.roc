@@ -24,11 +24,13 @@ Attr(s) := [
 	## (`Ctx.Zoom.drop_self`; the op has it as `n` 1, docs/BOINK_WRITES.md 3.3);
 	## 16, window move: the scroll and pin handlers of a windowed each, which write
 	## the window only, so the rows they mount or unmount play no animation (the op
-	## has it as `n` 2, docs/ANIMATION_DESIGN.md 4.7).
+	## has it as `n` 2, docs/ANIMATION_DESIGN.md 4.7); 32 `|prevent` and 64 `|stop` (JF4, `n`
+	## 4 and 8); 128 `|capture`, 256 samples (the handler reads `e.samples`) and 512 `|lock` of
+	## a pointer handler (`Html.on_pointer_down`; `n` 16, 32 and 64).
 	## Event names are a contract between a frontend and its platform.
 	## The function is `Pure(Out.Fn(s))`, or `With(Ctx.Act(s))` for a handler
 	## that gets a Ctx. One variant for both: each variant costs code in each lift.
-	On(Str, U8, [Pure(Out.Fn(s)), With(Ctx.Act(s))]),
+	On(Str, U16, [Pure(Out.Fn(s)), With(Ctx.Act(s))]),
 
 	## Remove the nearest `each` item when the test is true.
 	RemoveIf(Str, Out.Pred(s)),
@@ -68,7 +70,7 @@ Attr(s) := [
 }
 
 # Set a mode bit of a handler. The op code is 20 + the mode, so codes stay in 20 to 27.
-with_mode : Attr(s), U8 -> Attr(s)
+with_mode : Attr(s), U16 -> Attr(s)
 with_mode = |a, bit|
 	match a {
 		On(e, m, f) => On(e, m.bitwise_or(bit), f)

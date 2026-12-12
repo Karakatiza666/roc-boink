@@ -3,6 +3,7 @@
 import core.View
 import core.Attr
 import Kid
+import core.Input
 import core.Ctx
 import core.Template
 
@@ -160,7 +161,7 @@ boink_acts = |boink_i, boink_m, _boink_env, _boink_d, boink_ev|
 		# GenNames.boink:48:40 click, no list
 		0 => {
 			var $boink_m = boink_m
-			ev = boink_ev
+			ev = Input.pointer(boink_ev)
 			$boink_m = boink_over_log($boink_m, |log| log.concat(match ev { _ => "h" }))
 			($boink_m, 0)
 		}
@@ -184,7 +185,7 @@ boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
 boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
-boink_on : Str, U8, U64 -> Attr(Model)
+boink_on : Str, U16, U64 -> Attr(Model)
 boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev).0))
 
 boink_view : View(Model)

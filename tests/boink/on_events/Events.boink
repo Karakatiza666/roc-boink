@@ -4,5 +4,5 @@ Model : { n : I64, over : Bool }
 
 <main>
 	<button onclick={|_| n = n + 1}>{n}</button>
-	<p onpointerenter={|_| over = Bool.True} onpointerleave={|_| over = Bool.False} on-x="1" data-on="2">{if over "in" else "out"}</p>
+	<p onhover={|on| over = on} on-x="1" data-on="2">{if over "in" else "out"}</p>
 </main>

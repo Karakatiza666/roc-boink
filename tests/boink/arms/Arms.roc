@@ -214,10 +214,10 @@ boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
 boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
-boink_on : Str, U8, U64 -> Attr(Model)
+boink_on : Str, U16, U64 -> Attr(Model)
 boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev).0))
 
-boink_on_with : Str, U8, U64 -> Attr(Model)
+boink_on_with : Str, U16, U64 -> Attr(Model)
 boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
 boink_view : View(Model)

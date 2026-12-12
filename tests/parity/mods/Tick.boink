@@ -5,7 +5,7 @@ Binds : { n : I64, changes : I64, on : Bool }
 </script>
 
 <span>
-	<input id="c-prevent" type="checkbox" checked={on} onclick|prevent={|_| n = n + 1.I64} onchange={|_| changes = changes + 1.I64} />
+	<span onclick|prevent={|_| n = n + 1.I64}><input id="c-prevent" type="checkbox" checked={on} onchange={|_| changes = changes + 1.I64} /></span>
 	<button id="c-stop" onclick|stop={|_| n = n + 1.I64}>stop</button>
 	<b id="c-n">{n}</b>
 	<b id="c-changes">{changes}</b>

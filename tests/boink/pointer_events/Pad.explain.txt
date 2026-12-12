@@ -1,0 +1,23 @@
+Pad.boink:24:43  handler  pointerdown, no list, capture  writes at n
+Pad.boink:24:43  rest  writes nothing
+Pad.boink:24:45  write  at = e.local.x  writes at
+Pad.boink:24:45  arm 0  writes at n
+Pad.boink:24:61  write  n = e.clicks  writes n
+Pad.boink:24:96  handler  pointermove, no list, samples  writes ink
+Pad.boink:24:142  handler  pointerup, no list  writes at
+Pad.boink:24:166  handler  hover, no list  writes over
+Pad.boink:24:178  hole  text  reads at
+Pad.boink:25:35  handler  pointermove, no list, samples  writes ink
+Pad.boink:25:78  handler  wheel, no list, prevent  writes zoom
+Pad.boink:25:119  hole  text  reads ink
+Pad.boink:25:125  hole  text  reads zoom
+Pad.boink:26:36  handler  pointermove, no list  writes at
+Pad.boink:26:36  rest  writes nothing
+Pad.boink:26:59  arm 0  writes at
+Pad.boink:26:81  hole  text  reads n
+Pad.boink:27:39  handler  pointerdown, no list, lock  writes n
+Pad.boink:27:59  handler  lock, no list  writes locked
+Pad.boink:27:99  handler  contextmenu, no list, prevent  writes n
+Pad.boink:27:129  handler  auxclick, no list  writes n
+Pad.boink:27:166  hole  text  reads locked
+Pad.boink:27:199  hole  text  reads over

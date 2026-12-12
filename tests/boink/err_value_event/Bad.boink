@@ -1,0 +1,21 @@
+<script lang="roc">
+Model : { n : I64, on : Bool, pick : Str, kind : Str }
+</script>
+
+<!-- EV1 (G1): on a value element the event that is its value change has no handler (VALUE
+     EVENT), all of them reported; a `type` that is a hole is a warning. Allowed: a click on a
+     text input, a label of no control, the row around a checkbox; the other pointer events
+     on a checkbox. -->
+<main>
+	<input type="checkbox" bind:checked={on} onclick={|_| n = n + 1} />
+	<input type="RADIO" value="a" bind:group={pick} onclick={|_| n = n + 1} />
+	<input type="range" onclick={|_| n = n + 1} />
+	<select bind:value={pick} onclick={|_| n = n + 1}><option onclick={|_| n = n + 1}>a</option></select>
+	<label for="x" onclick={|_| n = n + 1}>x</label>
+	<label onclick={|_| n = n + 1}>{#if on}<input type="checkbox" />{/if}</label>
+	<input type={kind} onclick={|_| n = n + 1} />
+	<input onclick={|_| n = n + 1} />
+	<input type="hidden" onclick={|_| n = n + 1} />
+	<label onclick={|_| n = n + 1}><input type="hidden" />plain</label>
+	<li onclick={|e| if e.mods.shift { n = n + 1 }}><input type="checkbox" bind:checked={on} oncontextmenu|prevent={|_| n = 0} onpointerdown={|_| n = 2} /></li>
+</main>

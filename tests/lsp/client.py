@@ -392,7 +392,7 @@ def check_complete(srv):
     in_tag = srv.at("textDocument/completion", feat, ln, col + 3)
     first = ["bind:value", "bind:checked", "bind:group", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick", "onabort"]
     expect_order("complete: schema order of directives and events in a tag", {"items": [{"label": l} for l in labels(in_tag)[:len(first)]]}, first)
-    expect_labels("complete: the known html events (XS1)", in_tag, ["onpointerdown", "ontouchstart", "ontransitionend", "onfullscreenerror"])
+    expect_labels("complete: the known html events (XS1); EV1: not the retired ones", in_tag, ["onpointerdown", "onhover", "onlock", "ontransitionend", "onfullscreenerror"], ["ontouchstart", "onmouseover", "onkeypress"])
     # The static directives of packages/core/boink.zon (D3); `animate:` is not in the schema.
     expect_labels("complete: static directives in a tag, no animate:", srv.at("textDocument/completion", feat, ln, col + 3), ["transition:", "in:", "out:"], ["animate:"])
     srv.edit(feat, (ln, col), (ln, col + 3), "<b", 8)
@@ -457,6 +457,20 @@ def check_complete(srv):
     srv.edit(forms, (ln, col - 3), (ln, col - 3), "mods.", 4)
     expect_labels("complete: the modifiers after e.mods.", srv.at("textDocument/completion", forms, ln, col + 2), ["primary", "shift", "alt", "secondary"], ["key"])
     srv.close(forms)
+    # EV1: a pointer handler's parameter is an `Input.PointerEvent`, a wheel handler's an
+    # `Input.WheelEvent`; their fields and the fields of `local` come from the schema.
+    pad = os.path.join(ROOT, "tests/boink/pointer_events/Pad.boink")
+    text = srv.open(pad)
+    H = lambda *p: srv.at("textDocument/hover", pad, *p)
+    expect_hover("hover: a pointer handler's parameter is an Input.PointerEvent", H(*pos_of(text, "at = e")), ["e : Input.PointerEvent"], ["e : Str"])
+    expect_hover("hover: a wheel handler's parameter is an Input.WheelEvent", H(*pos_of(text, "if w")), ["w : Input.WheelEvent"])
+    expect_hover("hover: a field of the pointer event", H(*pos_of(text, "n = e.cl")), ["e.clicks : U64", "double click"])
+    ln, col = pos_of(text, "at = e.local.x")
+    srv.edit(pad, (ln, col - 7), (ln, col), "", 2)
+    expect_labels("complete: the fields of a pointer event after e.", srv.at("textDocument/completion", pad, ln, col - 7), ["x", "local", "button", "buttons", "mods", "kind", "clicks", "pressure", "tilt", "samples"], ["key", "at"])
+    srv.edit(pad, (ln, col - 7), (ln, col - 7), "local.", 3)
+    expect_labels("complete: the fields of e.local.", srv.at("textDocument/completion", pad, ln, col - 1), ["x", "y", "width", "height"], ["clicks"])
+    srv.close(pad)
     clock = os.path.join(ROOT, "tests/boink/m3/Clock.boink")
     text = srv.open(clock)
     expect_labels("complete: subscription arguments", srv.at("textDocument/completion", clock, *pos_of(text, '<boink:every ')), ["ms", "on"])

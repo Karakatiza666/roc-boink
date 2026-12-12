@@ -9,7 +9,7 @@ Model : { n : I64, url : Str }
 	<a href="/x" onclick={|_| n = n + 1}>link</a>
 	<a href={url} onclick={|_| n = n + 1}>link</a>
 	<a role="button" onclick={|_| n = n + 1}>role</a>
-	<a onmouseover={|_| n = n + 1}>hover</a>
+	<a onhover={|_| n = n + 1}>hover</a>
 	<a class="x">plain</a>
 	<button onclick={|_| n = n + 1}>button</button>
 </main>

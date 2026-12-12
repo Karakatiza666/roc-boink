@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { n : I64 }
+</script>
+
+<!-- EV1: `|capture` and `|lock` go only on `onpointerdown`. -->
+<main>
+	<div onpointerdown|capture={|_| n = 1} onclick|capture={|_| n = n + 1}>x</div>
+</main>

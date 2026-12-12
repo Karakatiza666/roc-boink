@@ -1851,8 +1851,9 @@ test "lsp_analyze: `<boink:frame>` (A9): the tag, its one attribute, the type of
     try testing.expectEqualStrings("Str, the event data", detail(in_media));
     const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/F.boink", .text = src, .position = pointAfter(src, "bar.step(") })).?;
     try testing.expect(std.mem.indexOf(u8, h.contents.value, "t : F64") != null);
-    // An element's handler: its parameter is the event text.
-    const el = "<p onclick={|ev2| n = ev2}>x</p>";
+    // An element's handler of an untyped event: its parameter is the event text (EV1: a
+    // click is an `Input.PointerEvent`).
+    const el = "<p oninput={|ev2| n = ev2}>x</p>";
     const hp = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/E.boink", .text = el, .position = pointAfter(el, "n = ev") })).?;
     try testing.expect(std.mem.indexOf(u8, hp.contents.value, "ev2 : Str") != null);
     // Its `Ctx` parameter (4.5.1), any name.

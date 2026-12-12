@@ -1,0 +1,56 @@
+── ● VALUE EVENT ── Bad.boink:10:43
+
+10 | 	<input type="checkbox" bind:checked={on} onclick={|_| n = n + 1} />
+     	                                         ^
+
+`onclick` on a checkbox is its value change. Read it with `bind:checked` or `onchange={|on| ...}`; a click handler on the row around it runs after the change and sees the new value.
+
+── ● VALUE EVENT ── Bad.boink:11:50
+
+11 | 	<input type="RADIO" value="a" bind:group={pick} onclick={|_| n = n + 1} />
+     	                                                ^
+
+`onclick` on a radio is its value change. Read it with `bind:group` or `onchange={|on| ...}`; a click handler on the row around it runs after the change and sees the new value.
+
+── ● VALUE EVENT ── Bad.boink:12:22
+
+12 | 	<input type="range" onclick={|_| n = n + 1} />
+     	                    ^
+
+`onclick` on a range is its value change: a press sets the value. Read it with `bind:value` or `oninput={|v| ...}`.
+
+── ● VALUE EVENT ── Bad.boink:13:28
+
+13 | 	<select bind:value={pick} onclick={|_| n = n + 1}><option onclick={|_| n = n + 1}>a</option></select>
+     	                          ^
+
+`onclick` on a `<select>` is its value change: the choice is the change, and Blitz sends no click for it. Read it with `bind:value` or `onchange={|v| ...}`.
+
+── ● VALUE EVENT ── Bad.boink:13:60
+
+13 | 	<select bind:value={pick} onclick={|_| n = n + 1}><option onclick={|_| n = n + 1}>a</option></select>
+     	                                                          ^
+
+`onclick` on an `<option>` is the value change of its `<select>`: the choice is the change, and Blitz sends no click for it. Read it with `bind:value` or `onchange={|v| ...}` on the `<select>`.
+
+── ● VALUE EVENT ── Bad.boink:14:17
+
+14 | 	<label for="x" onclick={|_| n = n + 1}>x</label>
+     	               ^
+
+`onclick` on a `<label>` of a control: the browser sends the label's click on to its control, so the click is the control's value change. Put the handler on the control (`onchange`), or on an element around the label.
+
+── ● VALUE EVENT ── Bad.boink:15:9
+
+15 | 	<label onclick={|_| n = n + 1}>{#if on}<input type="checkbox" />{/if}</label>
+     	       ^
+
+`onclick` on a `<label>` of a control: the browser sends the label's click on to its control, so the click is the control's value change. Put the handler on the control (`onchange`), or on an element around the label.
+
+── ○ VALUE EVENT ── Bad.boink:16:21
+
+16 | 	<input type={kind} onclick={|_| n = n + 1} />
+     	                   ^
+
+`onclick` on an `<input>` whose `type` is a hole: on a checkbox, radio or range the click is the value change, and boink cannot tell the type. Write the `type` as text, or read the value with `bind:` or `onchange`.
+

@@ -277,6 +277,17 @@ Ctx(s) := {
 	focus_last! : Ctx(s), Str => {}
 	focus_last! = |ctx, selector| say!(ctx, 9, selector, "last")
 
+	## Release the pointer `id` (`e.id`) that an `onpointerdown|capture` handler took,
+	## after this update: its moves go to the element under it again, and the capturing
+	## element gets no `pointerup` or `pointercancel` for it.
+	release_pointer! : Ctx(s), U64 => {}
+	release_pointer! = |ctx, id| say!(ctx, 11, id.to_str(), "")
+
+	## End the pointer lock of an `onpointerdown|lock` handler, after this update. The
+	## element's `onlock` gets false.
+	unlock_pointer! : Ctx(s) => {}
+	unlock_pointer! = |ctx| say!(ctx, 12, "", "")
+
 	## Experimental (docs 11.8): run `task!` after this handler, in direct
 	## style. It can wait in place (`aw.fetch!(url)`). Its result is the write,
 	## applied to the model when the task ends. Needs JSPI in the browser.

@@ -190,7 +190,7 @@ boink_part_0 = |boink_step, boink_props, boink_v0|
 			View.text(" "),
 			View.el("u", [], [boink_scope("n", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(4, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d)))]),
 			View.el("button", [Static("class", "again"), On("click q", 0, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(1, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d, boink_ev)))], [View.text("again")]),
-			Each(|boink_m, boink_env, boink_d| boink_keys_p0(0, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d), View.el("em", [Static("class", "tag"), On("click tags", U8.bitwise_and(8, boink_props.tags.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(2, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d, boink_ev)))], [boink_scope("tags", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(5, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d)))])),
+			Each(|boink_m, boink_env, boink_d| boink_keys_p0(0, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d), View.el("em", [Static("class", "tag"), On("click tags", U8.bitwise_and(8, boink_props.tags.modes).to_u16(), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(2, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d, boink_ev)))], [boink_scope("tags", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(5, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d)))])),
 			Await(
 				|boink_m, boink_env, boink_d| boink_texts_p0(6, boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d),
 				View.text(""),

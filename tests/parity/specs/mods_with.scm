@@ -5,7 +5,7 @@
     (hosts web blitz)
     (bare))
   (steps
-    ; `|prevent` on the checkbox: its click handler runs, the click does not toggle it, so no `change`.
+    ; `|prevent` on the span around the checkbox: its click handler runs, the click does not toggle it, so no `change`.
     (click (css "#w-prevent"))
     (expect-checked (css "#w-prevent") false)
     (expect-text (css "#clicks") "1")

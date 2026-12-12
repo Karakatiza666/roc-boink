@@ -19,7 +19,14 @@
     // The handler modifiers (JF4): both hosts honor them. `|prevent`: the web host calls
     // `preventDefault`, Blitz cancels the default action (a checkbox toggle, a link, a submit).
     // `|stop`: the handler is the last on the event's path (`stopPropagation`).
-    .handler_mods = .{ "prevent", "stop" },
+    // EV1: `|capture` (the element takes the pointer: its moves, up and cancel come to it
+    // wherever the pointer goes, until up or cancel) and `|lock` (pointer lock: `e.movement`
+    // past the screen edge), on `onpointerdown` only (`handler_mods_on`).
+    .handler_mods = .{ "prevent", "stop", "capture", "lock" },
+    .handler_mods_on = .{
+        .{ .name = "capture", .on = .{"pointerdown"} },
+        .{ .name = "lock", .on = .{"pointerdown"} },
+    },
     // Custom element events (CE1): `<sl-input onsl-change={|v| ...}>` compiles though
     // `sl-change` is not in `events`: the tag or the event name has a hyphen. The runtime
     // listens to any event type.
@@ -221,27 +228,60 @@
     },
     // `on<event>`: the events of a handler. The language server completes them, and any other
     // `on<event>` is a boink error (XS1). The first nine are the common ones; then the event
-    // handlers of the HTML standard (GlobalEventHandlers), then the Pointer Events, Touch
-    // Events, UI Events (focus, composition), CSS Animations and Transitions, Selection and
-    // Fullscreen events. The runtime listens to any event type on the root (capture).
+    // handlers of the HTML standard (GlobalEventHandlers), then the pointer events (EV1: one
+    // family for the mouse, a pen and a finger; `hover` from `pointerenter`/`pointerleave`,
+    // `lock` the edges of a pointer lock), UI Events (focus, composition), CSS Animations and
+    // Transitions, Selection and Fullscreen events. The runtime listens to any event type on
+    // the root (capture).
     .events = .{
         "click", "input", "change", "keydown", "keyup", "blur", "focus", "submit", "dblclick",
         "abort", "auxclick", "beforeinput", "beforematch", "beforetoggle", "cancel", "canplay",
         "canplaythrough", "close", "command", "contextlost", "contextmenu", "contextrestored",
         "copy", "cuechange", "cut", "drag", "dragend", "dragenter", "dragleave", "dragover",
         "dragstart", "drop", "durationchange", "emptied", "ended", "error", "formdata", "invalid",
-        "keypress", "load", "loadeddata", "loadedmetadata", "loadstart", "mousedown", "mouseenter",
-        "mouseleave", "mousemove", "mouseout", "mouseover", "mouseup", "paste", "pause", "play",
+        "load", "loadeddata", "loadedmetadata", "loadstart", "paste", "pause", "play",
         "playing", "progress", "ratechange", "reset", "resize", "scroll", "scrollend",
         "securitypolicyviolation", "seeked", "seeking", "select", "slotchange", "stalled",
         "suspend", "timeupdate", "toggle", "volumechange", "waiting", "wheel", "pointerdown",
-        "pointerup", "pointermove", "pointerover", "pointerout", "pointerenter", "pointerleave",
-        "pointercancel", "pointerrawupdate", "gotpointercapture", "lostpointercapture",
-        "touchstart", "touchend", "touchmove", "touchcancel", "focusin", "focusout",
+        "pointerup", "pointermove", "pointercancel", "hover", "lock", "focusin", "focusout",
         "compositionstart", "compositionupdate", "compositionend", "animationstart", "animationend",
         "animationiteration", "animationcancel", "transitionrun", "transitionstart",
         "transitionend", "transitioncancel", "selectstart", "selectionchange", "fullscreenchange",
         "fullscreenerror",
+    },
+    // EV1: the event names that a template refuses (UNKNOWN EVENT), each with what replaces
+    // it: one event for one meaning. `Html.on` in a plain view keeps any name.
+    .retired_events = .{
+        .{ .name = "mousedown", .use = "write `onpointerdown`: one event for the mouse, a pen and a finger (`e.kind == Mouse` for the mouse alone). On touch the browser also sends mouse events, so a handler of both runs twice." },
+        .{ .name = "mouseup", .use = "write `onpointerup`: one event for the mouse, a pen and a finger (`e.kind == Mouse` for the mouse alone). On touch the browser also sends mouse events, so a handler of both runs twice." },
+        .{ .name = "mousemove", .use = "write `onpointermove`: one event for the mouse, a pen and a finger (`e.kind == Mouse` for the mouse alone). On touch the browser also sends mouse events, so a handler of both runs twice." },
+        .{ .name = "mouseover", .use = "write `onhover={|on| ...}`: true when the mouse or a pen enters the element, false when it leaves; `onpointermove` for the point. `mouseover` and `mouseout` also fire on each child that the pointer crosses." },
+        .{ .name = "mouseout", .use = "write `onhover={|on| ...}`: true when the mouse or a pen enters the element, false when it leaves; `onpointermove` for the point. `mouseover` and `mouseout` also fire on each child that the pointer crosses." },
+        .{ .name = "mouseenter", .use = "write `onhover={|on| ...}`: true when the mouse or a pen enters the element, false when it leaves; `onpointermove` for the point." },
+        .{ .name = "mouseleave", .use = "write `onhover={|on| ...}`: true when the mouse or a pen enters the element, false when it leaves; `onpointermove` for the point." },
+        .{ .name = "pointerover", .use = "write `onhover={|on| ...}`: true when the mouse or a pen enters the element, false when it leaves; `onpointermove` for the point. `pointerover` and `pointerout` also fire on each child that the pointer crosses." },
+        .{ .name = "pointerout", .use = "write `onhover={|on| ...}`: true when the mouse or a pen enters the element, false when it leaves; `onpointermove` for the point. `pointerover` and `pointerout` also fire on each child that the pointer crosses." },
+        .{ .name = "pointerenter", .use = "write `onhover={|on| ...}`: true when the mouse or a pen enters the element, false when it leaves; `onpointermove` for the point." },
+        .{ .name = "pointerleave", .use = "write `onhover={|on| ...}`: true when the mouse or a pen enters the element, false when it leaves; `onpointermove` for the point." },
+        .{ .name = "touchstart", .use = "write `onpointerdown` and test `e.kind == Touch`: each finger is a pointer (`e.id`), and `Input.Pointers` gives pinch, rotation and pan." },
+        .{ .name = "touchmove", .use = "write `onpointermove` and test `e.kind == Touch`: each finger is a pointer (`e.id`), and `Input.Pointers` gives pinch, rotation and pan." },
+        .{ .name = "touchend", .use = "write `onpointerup` and test `e.kind == Touch`: each finger is a pointer (`e.id`), and `Input.Pointers` gives pinch, rotation and pan." },
+        .{ .name = "touchcancel", .use = "write `onpointercancel` and test `e.kind == Touch`: each finger is a pointer (`e.id`), and `Input.Pointers` gives pinch, rotation and pan." },
+        .{ .name = "pointerrawupdate", .use = "write `onpointermove` and read `e.samples`: every sample since the last call, oldest first (and `e.predicted`, the browser's guess of the next ones)." },
+        .{ .name = "gotpointercapture", .use = "write `onpointerdown|capture`: its handler runs when the element takes the pointer." },
+        .{ .name = "lostpointercapture", .use = "a pointer taken with `onpointerdown|capture` always ends with `onpointerup` or `onpointercancel` on the element that took it; `ctx.release_pointer!(e.id)` gives it back before that." },
+        .{ .name = "keypress", .use = "write `onkeydown`: `keypress` is deprecated, and browsers send it only for keys that type text (not for Escape or the arrows)." },
+    },
+    // EV1 (G1): on a value element the event that is its value change has no handler: the
+    // error VALUE EVENT. An `<input>` whose `type` is a hole gets a warning.
+    .value_events = .{
+        .{ .tag = "input", .types = .{"checkbox"}, .events = .{"click"}, .doc = "`onclick` on a checkbox is its value change. Read it with `bind:checked` or `onchange={|on| ...}`; a click handler on the row around it runs after the change and sees the new value." },
+        .{ .tag = "input", .types = .{"radio"}, .events = .{"click"}, .doc = "`onclick` on a radio is its value change. Read it with `bind:group` or `onchange={|on| ...}`; a click handler on the row around it runs after the change and sees the new value." },
+        .{ .tag = "input", .types = .{"range"}, .events = .{"click"}, .doc = "`onclick` on a range is its value change: a press sets the value. Read it with `bind:value` or `oninput={|v| ...}`." },
+        .{ .tag = "select", .events = .{"click"}, .doc = "`onclick` on a `<select>` is its value change: the choice is the change, and Blitz sends no click for it. Read it with `bind:value` or `onchange={|v| ...}`." },
+        .{ .tag = "option", .events = .{"click"}, .doc = "`onclick` on an `<option>` is the value change of its `<select>`: the choice is the change, and Blitz sends no click for it. Read it with `bind:value` or `onchange={|v| ...}` on the `<select>`." },
+        .{ .tag = "optgroup", .events = .{"click"}, .doc = "`onclick` on an `<optgroup>` is the value change of its `<select>`: the choice is the change, and Blitz sends no click for it. Read it with `bind:value` or `onchange={|v| ...}` on the `<select>`." },
+        .{ .tag = "label", .labels = true, .events = .{"click"}, .doc = "`onclick` on a `<label>` of a control: the browser sends the label's click on to its control, so the click is the control's value change. Put the handler on the control (`onchange`), or on an element around the label." },
     },
     // KE1: the typed event of a handler. The parameter of `onkeydown` and `onkeyup` is an
     // `Html.KeyEvent`, decoded from the wire KE1 by `value` (one decoder for every handler).
@@ -271,6 +311,131 @@
                 },
                 .{ .name = "repeat", .ty = "Bool", .doc = "an auto-repeat keydown" },
             },
+        },
+        // EV1: the pointer events and clicks are an `Input.PointerEvent` (core `Input`). An
+        // `onpointermove` handler that reads `e.samples` or `e.predicted`, or passes `e` on
+        // whole, gets `Input.pointer_samples` and the samples flag, so the host sends them.
+        .{
+            .events = .{ "pointerdown", "pointerup", "pointermove", "pointercancel", "click", "auxclick", "contextmenu" },
+            .value = "Input.pointer({ev})",
+            .value_type = "Input.PointerEvent",
+            .import = "import core.Input",
+            .when_read = .{ .events = .{"pointermove"}, .fields = .{ "samples", "predicted" }, .value = "Input.pointer_samples({ev})" },
+            .doc = "the pointer event: `x`, `y`, `local`, `button`, `buttons`, `mods`, `kind`, `clicks`, pen data and samples (CSS px, F64)",
+            .fields = .{
+                .{ .name = "x", .ty = "F64", .doc = "the point in the viewport, CSS px" },
+                .{ .name = "y", .ty = "F64", .doc = "the point in the viewport, CSS px" },
+                .{
+                    .name = "local",
+                    .ty = "{ x : F64, y : F64, width : F64, height : F64 }",
+                    .doc = "the point in the border box of the element whose handler runs, and that box's size",
+                    .subfields = .{
+                        .{ .name = "x", .ty = "F64", .doc = "from the box's left edge" },
+                        .{ .name = "y", .ty = "F64", .doc = "from the box's top edge" },
+                        .{ .name = "width", .ty = "F64", .doc = "the box's width" },
+                        .{ .name = "height", .ty = "F64", .doc = "the box's height" },
+                    },
+                },
+                .{
+                    .name = "movement",
+                    .ty = "{ x : F64, y : F64 }",
+                    .doc = "the move since the last event of this pointer (also under a pointer lock)",
+                    .subfields = .{
+                        .{ .name = "x", .ty = "F64", .doc = "right is positive" },
+                        .{ .name = "y", .ty = "F64", .doc = "down is positive" },
+                    },
+                },
+                .{ .name = "button", .ty = "Input.Button", .doc = "the button of a down, up or click: `Primary`, `Middle`, `Secondary`, `Back`, `Forward`; `NoButton` for a move" },
+                .{
+                    .name = "buttons",
+                    .ty = "Input.Buttons",
+                    .doc = "the buttons held (`e.buttons.primary` in a move: a drag)",
+                    .subfields = .{
+                        .{ .name = "primary", .ty = "Bool", .doc = "the main button, a finger or a pen's tip" },
+                        .{ .name = "secondary", .ty = "Bool", .doc = "the right button" },
+                        .{ .name = "middle", .ty = "Bool", .doc = "the wheel button" },
+                        .{ .name = "back", .ty = "Bool", .doc = "the Back button" },
+                        .{ .name = "forward", .ty = "Bool", .doc = "the Forward button" },
+                    },
+                },
+                .{
+                    .name = "mods",
+                    .ty = "Input.Mods",
+                    .doc = "the modifier keys that are down; `e.mods == { ..Html.no_mods, shift: Bool.True }` is exactly Shift",
+                    .subfields = .{
+                        .{ .name = "primary", .ty = "Bool", .doc = "Command on Apple, Control elsewhere" },
+                        .{ .name = "shift", .ty = "Bool", .doc = "Shift" },
+                        .{ .name = "alt", .ty = "Bool", .doc = "Alt; Option on Apple" },
+                        .{ .name = "secondary", .ty = "Bool", .doc = "Control on Apple; the Windows, Super or Meta key elsewhere" },
+                    },
+                },
+                .{ .name = "kind", .ty = "Input.PointerKind", .doc = "`Mouse`, `Pen`, `Touch`, or `Keyboard` for a click or menu from a key (its point is the element's centre)" },
+                .{ .name = "id", .ty = "U64", .doc = "the pointer's id: one per finger" },
+                .{ .name = "is_primary", .ty = "Bool", .doc = "the first finger of a touch, or the mouse or pen" },
+                .{ .name = "clicks", .ty = "U64", .doc = "1 on a click, 2 on the second click of a double click, 3 on a triple; 0 for other events" },
+                .{ .name = "time", .ty = "F64", .doc = "ms on the host's monotonic clock" },
+                .{ .name = "pressure", .ty = "F64", .doc = "0 to 1 (0.5 for a mouse with a button down)" },
+                .{ .name = "tangential_pressure", .ty = "F64", .doc = "a pen's barrel pressure, -1 to 1" },
+                .{
+                    .name = "tilt",
+                    .ty = "{ x : F64, y : F64 }",
+                    .doc = "a pen's tilt in degrees, -90 to 90 on each axis (`Input.altitude_azimuth(e)` converts)",
+                    .subfields = .{
+                        .{ .name = "x", .ty = "F64", .doc = "toward the right is positive" },
+                        .{ .name = "y", .ty = "F64", .doc = "toward the user is positive" },
+                    },
+                },
+                .{ .name = "twist", .ty = "F64", .doc = "a pen's rotation on its axis in degrees, 0 to 359" },
+                .{
+                    .name = "contact",
+                    .ty = "{ width : F64, height : F64 }",
+                    .doc = "the contact's size in CSS px (1 x 1 for a mouse)",
+                    .subfields = .{
+                        .{ .name = "width", .ty = "F64", .doc = "CSS px" },
+                        .{ .name = "height", .ty = "F64", .doc = "CSS px" },
+                    },
+                },
+                .{ .name = "samples", .ty = "List(Input.Sample)", .doc = "in `onpointermove`, the samples since the last call, oldest first, the last one this event (ink); empty elsewhere" },
+                .{ .name = "predicted", .ty = "List(Input.Sample)", .doc = "in `onpointermove`, the browser's guess of the next samples; empty off the web" },
+            },
+        },
+        .{
+            .events = .{"wheel"},
+            .value = "Input.wheel({ev})",
+            .value_type = "Input.WheelEvent",
+            .import = "import core.Input",
+            .doc = "the wheel or trackpad scroll: `dx`, `dy`, `dz` in CSS px, `zoom`, `mods`",
+            .fields = .{
+                .{ .name = "x", .ty = "F64", .doc = "the point in the viewport, CSS px" },
+                .{ .name = "y", .ty = "F64", .doc = "the point in the viewport, CSS px" },
+                .{ .name = "dx", .ty = "F64", .doc = "the scroll to the right, CSS px (lines and pages converted)" },
+                .{ .name = "dy", .ty = "F64", .doc = "the scroll down, CSS px (lines and pages converted)" },
+                .{ .name = "dz", .ty = "F64", .doc = "the scroll away from the user, CSS px" },
+                .{ .name = "zoom", .ty = "Bool", .doc = "a trackpad pinch, or Control (the physical key) with the wheel: a zoom request" },
+                .{
+                    .name = "mods",
+                    .ty = "Input.Mods",
+                    .doc = "the modifier keys that are down",
+                    .subfields = .{
+                        .{ .name = "primary", .ty = "Bool", .doc = "Command on Apple, Control elsewhere" },
+                        .{ .name = "shift", .ty = "Bool", .doc = "Shift" },
+                        .{ .name = "alt", .ty = "Bool", .doc = "Alt; Option on Apple" },
+                        .{ .name = "secondary", .ty = "Bool", .doc = "Control on Apple; the Windows, Super or Meta key elsewhere" },
+                    },
+                },
+            },
+        },
+        .{
+            .events = .{"hover"},
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "true when the mouse or a pen enters the element, false when it leaves (a finger has no hover)",
+        },
+        .{
+            .events = .{"lock"},
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "true when the pointer lock of `onpointerdown|lock` starts, false when it ends (Escape, `ctx.unlock_pointer!()`)",
         },
     },
     // KE1: the named key values of the W3C Recommendation "UI Events KeyboardEvent key Values",

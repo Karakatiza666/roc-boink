@@ -226,8 +226,9 @@ lower_attr = |at, pf, st, a|
 		# Codes 11 to 14: the hole kind is the code.
 		Hole(k, n, f) => a.append(op_with(k, n, "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch }))
 		# Codes 20 to 27: the handler mode (bits 1, 2, 4) is the code minus 20. Mode bit 8,
-		# drop self (a `remove_if` in a stored list), is `n` 1 (docs/BOINK_WRITES.md 3.3).
-		On(e, m, h) => a.append({ ..op_with(20 + m.bitwise_and(7), e, "", { text: st.text, keys: st.keys, act: act_box(h, pf.ctx), branch: st.branch }), n: m.div_trunc_by(8).to_u32() })
+		# drop self (a `remove_if` in a stored list), is `n` 1 (docs/BOINK_WRITES.md 3.3); `n` is the
+		# mode over 8 (`Attr.On`).
+		On(e, m, h) => a.append({ ..op_with(20 + m.bitwise_and(7).to_u8_wrap(), e, "", { text: st.text, keys: st.keys, act: act_box(h, pf.ctx), branch: st.branch }), n: m.div_trunc_by(8).to_u32() })
 		_ => a
 	}
 

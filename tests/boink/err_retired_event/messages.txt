@@ -1,0 +1,7 @@
+── ● UNKNOWN EVENT ── Bad.boink:7:7
+
+7 | 	<div ontouchstart={|_| n = n + 1}>x</div>
+    	     ^
+
+`ontouchstart`: the html target has no event `touchstart`: write `onpointerdown` and test `e.kind == Touch`: each finger is a pointer (`e.id`), and `Input.Pointers` gives pinch, rotation and pan.
+

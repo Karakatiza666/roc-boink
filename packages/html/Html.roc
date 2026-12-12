@@ -10,6 +10,7 @@ import core.Remote
 import core.TestHost
 import Anim
 import core.Motion
+import core.Input
 
 ## The HTML frontend (layer 3): element, attribute and event names over the
 ## core IR (`View`). A namespace of functions, so the `View` type and its
@@ -76,6 +77,47 @@ Html :: [].{
 
 	on_dblclick : (s -> s) -> Attr(s)
 	on_dblclick = |k| On("dblclick", 0, Pure(|s, _, _, _| k(s)))
+
+	## A handler of a pointer event: `Down` (`pointerdown`), `Up`, `Move`, `Cancel`, `Click`,
+	## `AuxClick` (the middle, back, forward or secondary button) or `ContextMenu` (the
+	## secondary button, a long press, the menu key). It gets the `Html.PointerEvent`.
+	## For `|capture`, `|lock` or the samples of a move use `on_pointer_down` and
+	## `on_pointer_samples`.
+	on_pointer : [Down, Up, Move, Cancel, Click, AuxClick, ContextMenu], (Html.PointerEvent, s -> s) -> Attr(s)
+	on_pointer = |which, k| On(pointer_event(which), 0, Pure(|s, _, _, ev| k(Input.pointer(ev), s)))
+
+	## `on_pointer` that can start effects through the Ctx (`ctx.release_pointer!(e.id)`).
+	on_pointer_with : [Down, Up, Move, Cancel, Click, AuxClick, ContextMenu], (Html.PointerEvent, s, Ctx(s) => s) -> Attr(s)
+	on_pointer_with = |which, h!| On(pointer_event(which), 0, With(|s, _, _, ev, ctx| h!(Input.pointer(ev), s, ctx)))
+
+	## A `pointerdown` handler with the template's modifiers: `capture` (`onpointerdown|capture`:
+	## the element gets this pointer's moves, up and cancel wherever it goes, until up or
+	## cancel), `lock` (`onpointerdown|lock`: pointer lock, `e.movement` past the screen
+	## edge) and `samples` (the event has its `samples` and `predicted`).
+	on_pointer_down : { capture : Bool, lock : Bool, samples : Bool }, (Html.PointerEvent, s -> s) -> Attr(s)
+	on_pointer_down = |o, k| {
+		mode = (if o.capture 128.U16 else 0).bitwise_or(if o.samples 256 else 0).bitwise_or(if o.lock 512 else 0)
+		On("pointerdown", mode, Pure(|s, _, _, ev| k(if o.samples Input.pointer_samples(ev) else Input.pointer(ev), s)))
+	}
+
+	## A `pointermove` handler that gets the samples since the last call (`e.samples`, oldest
+	## first, the last is this event) and the host's predicted ones (`e.predicted`): ink.
+	on_pointer_samples : (Html.PointerEvent, s -> s) -> Attr(s)
+	on_pointer_samples = |k| On("pointermove", 256, Pure(|s, _, _, ev| k(Input.pointer_samples(ev), s)))
+
+	## A wheel or trackpad scroll handler (`Html.WheelEvent`). In a template,
+	## `onwheel|prevent` also stops the scroll of the page.
+	on_wheel : (Html.WheelEvent, s -> s) -> Attr(s)
+	on_wheel = |k| On("wheel", 0, Pure(|s, _, _, ev| k(Input.wheel(ev), s)))
+
+	## The mouse or pen is over the element (true) or left it (false). A finger has no hover.
+	on_hover : (Bool, s -> s) -> Attr(s)
+	on_hover = |k| On("hover", 0, Pure(|s, _, _, ev| k(ev == "true", s)))
+
+	## The pointer lock that `on_pointer_down({ lock: Bool.True, .. })` asked for started
+	## (true) or ended (false: Escape, `ctx.unlock_pointer!()`, the window lost the focus).
+	on_lock : (Bool, s -> s) -> Attr(s)
+	on_lock = |k| On("lock", 0, Pure(|s, _, _, ev| k(ev == "true", s)))
 
 	on_blur : (s -> s) -> Attr(s)
 	on_blur = |k| On("blur", 0, Pure(|s, _, _, _| k(s)))
@@ -460,12 +502,18 @@ Html :: [].{
 	## AltGraph is down (not on Apple, where Option is `alt`).
 	KeyEvent : { key : Str, code : Str, mods : Html.Mods, repeat : Bool }
 
-	## The modifier keys that are down. Caps Lock and Num Lock are not modifiers here.
-	## `primary` is Command on Apple (macOS, iOS, iPadOS) and Control elsewhere;
+	## The modifier keys that are down (`Input.Mods`: the same type for keys, pointers and
+	## the wheel). `primary` is Command on Apple (macOS, iOS, iPadOS) and Control elsewhere;
 	## `secondary` is Control on Apple and the Windows, Super or Meta key elsewhere;
 	## `alt` is Option on Apple. Compare the whole set with `==`:
 	## `e.mods == { ..Html.no_mods, primary: Bool.True }` is exactly Primary.
-	Mods : { primary : Bool, shift : Bool, alt : Bool, secondary : Bool }
+	Mods : Input.Mods
+
+	## A pointer or click event (`Input.PointerEvent`).
+	PointerEvent : Input.PointerEvent
+
+	## A wheel or trackpad scroll event (`Input.WheelEvent`).
+	WheelEvent : Input.WheelEvent
 
 	## No modifier key. `{ ..Html.no_mods, primary: Bool.True }` is exactly Primary.
 	no_mods : Html.Mods
@@ -604,6 +652,19 @@ expect key_wire("a\tKeyA\t5").flags == 0 and key_wire("\tA").flags == 1 and key_
 
 mods_of : U64 -> Html.Mods
 mods_of = |f| { primary: U64.bitwise_and(f, 1) != 0, shift: U64.bitwise_and(f, 2) != 0, alt: U64.bitwise_and(f, 4) != 0, secondary: U64.bitwise_and(f, 8) != 0 }
+
+# The event of a pointer handler (`Html.on_pointer`).
+pointer_event : [Down, Up, Move, Cancel, Click, AuxClick, ContextMenu] -> Str
+pointer_event = |which|
+	match which {
+		Down => "pointerdown"
+		Up => "pointerup"
+		Move => "pointermove"
+		Cancel => "pointercancel"
+		Click => "click"
+		AuxClick => "auxclick"
+		ContextMenu => "contextmenu"
+	}
 
 # `keydown` and `keyup` are typed (`Html.on_key`); a handler of the raw text crashes when
 # the view is built.
@@ -938,3 +999,41 @@ unique = |r|
 		Ok(l) => l
 		Err(_) => []
 	}
+
+# `Html.Mods` is `Input.Mods`: a key event's mods compare with a pointer event's.
+expect Html.key_data("s\tKeyS\tA").mods == Input.pointer("0 0 0 0 0 0 0 0 0 0 1").mods
+
+# The pointer handlers decode the wire.
+expect {
+	view : View({ at : F64, n : U64, hover : Bool })
+	view = Html.el(
+		"div",
+		[
+			Html.attr("id", "d"),
+			Html.on_pointer(Down, |e, m| { ..m, at: e.x }),
+			Html.on_pointer(Click, |e, m| { ..m, n: e.clicks }),
+			Html.on_hover(|on, m| { ..m, hover: on }),
+			Html.on_wheel(|w, m| { ..m, at: m.at + w.dy }),
+		],
+		[Html.text_of(|m| "${m.at.to_str()} ${m.n.to_str()} ${if m.hover "in" else "out"}")],
+	)
+	h = TestHost.start(view, { at: 0.0, n: 0, hover: Bool.False })
+		.fire_on("#d", 0, "pointerdown", "1250 0")
+		.fire_on("#d", 0, "click", "0 0 0 0 0 0 0 0 1 0 0 0 0 2")
+		.fire_on("#d", 0, "hover", "true")
+		.fire_on("#d", 0, "wheel", "0 0 0 150")
+	h.html() == "<div id=\"d\">14 2 in</div>"
+}
+
+# `on_pointer_down` sets the mode bits of its modifiers: 128 `|capture`, 256 samples, 512
+# `|lock` (`n` 16, 32 and 64 of the op).
+expect {
+	modes = [Html.on_pointer_down({ capture: Bool.True, lock: Bool.False, samples: Bool.False }, |_, m| m), Html.on_pointer_down({ capture: Bool.False, lock: Bool.True, samples: Bool.True }, |_, m| m), Html.on_pointer_samples(|_, m| m), Html.on_pointer(AuxClick, |_, m| m)].map(
+		|a|
+			match a {
+				On(e, mode, _) => "${e} ${mode.to_str()}"
+				_ => ""
+			},
+	)
+	modes == ["pointerdown 128", "pointerdown 768", "pointermove 256", "auxclick 0"]
+}

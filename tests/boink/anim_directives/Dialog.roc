@@ -73,7 +73,7 @@ boink_acts = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev|
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
 boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
-boink_on : Str, U8, U64 -> Attr(Model)
+boink_on : Str, U16, U64 -> Attr(Model)
 boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)

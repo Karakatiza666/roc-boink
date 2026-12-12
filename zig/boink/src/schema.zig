@@ -260,6 +260,10 @@ pub const EventValue = struct {
     /// The import that `value` needs (`import html.Html`).
     import: []const u8 = "",
     fields: []const EventField = &.{},
+    /// EV1: a second decoder for a handler that reads one of `fields` (`e.samples`), or that
+    /// uses its parameter whole (a function it calls may read them). Such a handler's op
+    /// has the samples flag, so the host sends the extra data. Null: `value` always.
+    when_read: ?WhenRead = null,
     doc: []const u8 = "",
 
     pub fn field(v: *const EventValue, name: []const u8) ?*const EventField {
@@ -267,6 +271,36 @@ pub const EventValue = struct {
         return null;
     }
 };
+
+/// EV1: the decoder of an `EventValue` for a handler that reads one of `fields`.
+pub const WhenRead = struct {
+    /// The events whose hosts send the extra data (`pointermove`); empty: every event of the
+    /// `EventValue`. On another event the fields are empty and `value` is used.
+    events: []const []const u8 = &.{},
+    fields: []const []const u8,
+    /// The Roc expression of the whole value, one `{ev}`: `Input.pointer_samples({ev})`.
+    value: []const u8,
+};
+
+/// EV1: an event name that templates refuse, as UNKNOWN EVENT with `use` (what replaces it)
+/// in the message. `Html.on` in a plain view keeps any name.
+pub const RetiredEvent = struct { name: []const u8, use: []const u8 };
+
+/// EV1 (G1): on a value element the events that are its value change have no handler: the
+/// error VALUE EVENT with `doc`. `types`: the static `type` values the entry is for (empty:
+/// any element `tag`); a `type` that is a hole is a warning when some entry of the tag has
+/// `types`. `labels`: only an element that labels a control (a `for` attribute, or a
+/// labelable element or a component in it): a `<label>` whose click the browser forwards.
+pub const ValueEvent = struct {
+    tag: []const u8,
+    types: []const []const u8 = &.{},
+    labels: bool = false,
+    events: []const []const u8,
+    doc: []const u8,
+};
+
+/// EV1: a handler modifier that only some events take (`|capture` on `onpointerdown`).
+pub const ModOn = struct { name: []const u8, on: []const []const u8 };
 
 /// What a string literal compared with an event field is checked against (KE1, KE4).
 pub const FieldCheck = enum { none, key_value, key_code };
@@ -526,6 +560,10 @@ pub const Schema = struct {
     events: []const []const u8 = &.{},
     /// KE1: the typed events of element handlers (`onkeydown`: `Html.KeyEvent`).
     event_values: []const EventValue = &.{},
+    /// EV1: the event names that templates refuse, each with its replacement. Not in `events`.
+    retired_events: []const RetiredEvent = &.{},
+    /// EV1 (G1): the handlers that a value element refuses (`onclick` on a checkbox).
+    value_events: []const ValueEvent = &.{},
     /// KE1: the named key values (W3C UI Events key values) of a field with `check`.
     key_values: []const []const u8 = &.{},
     /// KE4: the W3C code values, for a field with `check = .key_code`.
@@ -566,6 +604,10 @@ pub const Schema = struct {
     /// `doc` of its entry (no period) is the reason in the MODIFIER message. A modifier
     /// with no entry gets a generic reason. The frontend's own, as `handler_mods`.
     handler_mods_doc: []const Mod = &.{},
+    /// EV1: the handler modifiers of `handler_mods` that only some events take (`|capture`
+    /// and `|lock` on `onpointerdown`); another event with one is a MODIFIER error. The
+    /// frontend's own, as `handler_mods`.
+    handler_mods_on: []const ModOn = &.{},
     /// HE1: the elements whose content takes no hole, at any depth: no text hole, attribute
     /// hole, handler, directive, block, `{@render}`, component or `<boink:*>` node. The
     /// element's own attributes may be holes. The frontend's own, as `window`.
@@ -593,7 +635,20 @@ pub const Schema = struct {
     /// The reason of the MODIFIER error for the handler modifier `word`.
     pub fn handlerModDoc(s: *const Schema, word: []const u8) []const u8 {
         for (s.handler_mods_doc) |m| if (eql(m.name, word)) return m.doc;
+        if (eql(word, "capture") or eql(word, "lock")) return "its host has no pointer capture or pointer lock";
         return "its host has no prevent or stop";
+    }
+
+    /// The events that the handler modifier `word` goes on (EV1); null: any event.
+    pub fn handlerModOn(s: *const Schema, word: []const u8) ?[]const []const u8 {
+        for (s.handler_mods_on) |m| if (eql(m.name, word)) return m.on;
+        return null;
+    }
+
+    /// The replacement of the retired event `event` (EV1); null: not retired.
+    pub fn retired(s: *const Schema, event: []const u8) ?[]const u8 {
+        for (s.retired_events) |r| if (eql(r.name, event)) return r.use;
+        return null;
     }
 
     /// The `hole_free` entry of `tag` (HE1).
@@ -894,8 +949,10 @@ pub fn resolve(comptime s: Schema) Schema {
         if (f.script_urls != .keep) @compileError("boink schema `" ++ inc ++ "`: `script_urls` is for a frontend; an included schema cannot set it");
         if (f.hole_free.len > 0) @compileError("boink schema `" ++ inc ++ "`: `hole_free` is for a frontend; an included schema cannot set it");
         if (f.window != null) @compileError("boink schema `" ++ inc ++ "`: `window` is for a frontend; an included schema cannot set it");
-        if (f.handler_mods.len > 0 or f.handler_mods_doc.len > 0) @compileError("boink schema `" ++ inc ++ "`: `handler_mods` is for a frontend; an included schema cannot set it");
+        if (f.handler_mods.len > 0 or f.handler_mods_doc.len > 0 or f.handler_mods_on.len > 0) @compileError("boink schema `" ++ inc ++ "`: `handler_mods` is for a frontend; an included schema cannot set it");
+        if (f.retired_events.len > 0 or f.value_events.len > 0) @compileError("boink schema `" ++ inc ++ "`: `retired_events` and `value_events` are for a frontend; an included schema cannot set them");
     }
+    if (eventsError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
     // A static directive with no `module` imports the engine.
     var dirs: [r.directives.len]Directive = r.directives[0..r.directives.len].*;
     for (&dirs) |*d| if (d.form == .static and d.module.len == 0) {
@@ -981,6 +1038,35 @@ pub fn resolve(comptime s: Schema) Schema {
     }
     if (windowError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
     return r;
+}
+
+/// What is wrong with the EV1 event tables of the resolved schema `r` (`retired_events`,
+/// `value_events`, `handler_mods_on`, `when_read`); null: nothing. `resolve` makes it a
+/// compile error; the tests call it directly.
+fn eventsError(comptime r: Schema) ?[]const u8 {
+    @setEvalBranchQuota(1_000_000);
+    for (r.retired_events, 0..) |x, i| {
+        if (has(r.events, x.name)) return "`" ++ x.name ++ "` is in `events` and in `retired_events`";
+        if (x.use.len == 0) return "the retired event `" ++ x.name ++ "` needs `use`: what replaces it";
+        for (r.retired_events[0..i]) |y| if (eql(x.name, y.name)) return "two retired events `" ++ x.name ++ "`";
+    }
+    for (r.value_events) |v| {
+        if (v.events.len == 0 or v.doc.len == 0) return "the value events of `" ++ v.tag ++ "` need `events` and `doc`";
+        for (v.events) |e| if (!has(r.events, e)) return "the value event `" ++ e ++ "` of `" ++ v.tag ++ "` is not in `events`";
+        if (r.closed and r.element(v.tag) == null) return "the value events name `" ++ v.tag ++ "`, not an element";
+    }
+    for (r.handler_mods_on) |m| {
+        if (!has(r.handler_mods, m.name)) return "`handler_mods_on` names `|" ++ m.name ++ "`, not in `handler_mods`";
+        if (m.on.len == 0) return "`|" ++ m.name ++ "` of `handler_mods_on` needs `on`";
+        for (m.on) |e| if (!has(r.events, e)) return "`|" ++ m.name ++ "` goes on `" ++ e ++ "`, not in `events`";
+    }
+    for (r.event_values) |v| if (v.when_read) |w| {
+        if (w.fields.len == 0) return "a `when_read` of `" ++ v.value_type ++ "` needs `fields`";
+        for (w.fields) |f| if (v.field(f) == null) return "the `when_read` field `" ++ f ++ "` is not a field of `" ++ v.value_type ++ "`";
+        if (std.mem.count(u8, w.value, "{ev}") != 1) return "the `when_read` value of `" ++ v.value_type ++ "` needs `{ev}` one time";
+        for (w.events) |e| if (!has(v.events, e)) return "the `when_read` event `" ++ e ++ "` is not an event of `" ++ v.value_type ++ "`";
+    };
+    return null;
 }
 
 /// What is wrong with the `window` entry of the resolved schema `r`; null: nothing (or no
@@ -1102,6 +1188,23 @@ pub fn listText(a: std.mem.Allocator, names: []const []const u8, pre: []const u8
 
 // ---- tests ----
 
+test "schema: the EV1 event tables are checked" {
+    const ok: Schema = .{ .name = "t", .events = &.{ "a", "b" }, .handler_mods = &.{"capture"}, .handler_mods_on = &.{.{ .name = "capture", .on = &.{"a"} }}, .retired_events = &.{.{ .name = "c", .use = "write `ona`" }}, .value_events = &.{.{ .tag = "x", .events = &.{"a"}, .doc = "d" }} };
+    try std.testing.expect(comptime eventsError(ok) == null);
+    comptime var bad = ok;
+    bad.retired_events = &.{.{ .name = "a", .use = "x" }};
+    try std.testing.expectEqualStrings("`a` is in `events` and in `retired_events`", comptime eventsError(bad).?);
+    bad = ok;
+    bad.value_events = &.{.{ .tag = "x", .events = &.{"z"}, .doc = "d" }};
+    try std.testing.expectEqualStrings("the value event `z` of `x` is not in `events`", comptime eventsError(bad).?);
+    bad = ok;
+    bad.handler_mods_on = &.{.{ .name = "lock", .on = &.{"a"} }};
+    try std.testing.expectEqualStrings("`handler_mods_on` names `|lock`, not in `handler_mods`", comptime eventsError(bad).?);
+    bad = ok;
+    bad.event_values = &.{.{ .events = &.{"a"}, .value = "f({ev})", .value_type = "T", .fields = &.{.{ .name = "s", .ty = "L" }}, .when_read = .{ .fields = &.{"q"}, .value = "g({ev})" } }};
+    try std.testing.expectEqualStrings("the `when_read` field `q` is not a field of `T`", comptime eventsError(bad).?);
+}
+
 test "schema: html includes core; the lookups" {
     const s = &html;
     try std.testing.expect(s.isVoid("br") and s.isVoid("input") and !s.isVoid("div"));
@@ -1127,7 +1230,19 @@ test "schema: html includes core; the lookups" {
     // KE1: `onkeydown` and `onkeyup` take an `Html.KeyEvent`; the key values of W3C.
     const kv = s.eventValue("keyup").?;
     try std.testing.expectEqualStrings("Html.KeyEvent", kv.value_type);
-    try std.testing.expect(kv == s.eventValue("keydown").? and s.eventValue("click") == null and s.eventValue("keypress") == null);
+    try std.testing.expect(kv == s.eventValue("keydown").? and s.eventValue("input") == null and s.eventValue("keypress") == null);
+    // EV1: the pointer events and clicks are an `Input.PointerEvent`, with the samples decoder
+    // for a move that reads them; the wheel, hover and lock are typed too.
+    const pe = s.eventValue("click").?;
+    try std.testing.expectEqualStrings("Input.PointerEvent", pe.value_type);
+    try std.testing.expect(pe == s.eventValue("pointermove").? and pe == s.eventValue("contextmenu").? and pe.field("local").?.subfields.len == 4);
+    try std.testing.expectEqualStrings("Input.pointer_samples({ev})", pe.when_read.?.value);
+    try std.testing.expect(eql(s.eventValue("wheel").?.value_type, "Input.WheelEvent") and eql(s.eventValue("hover").?.value_type, "Bool"));
+    // EV1: retired names with their replacement, value events, `|capture` on `onpointerdown`.
+    try std.testing.expect(s.retired("mouseover") != null and s.retired("keypress") != null and s.retired("click") == null and !s.isEvent("touchstart"));
+    try std.testing.expect(s.isEvent("hover") and s.isEvent("lock") and s.isEvent("auxclick"));
+    try std.testing.expect(eql(s.handlerModOn("capture").?[0], "pointerdown") and s.handlerModOn("prevent") == null);
+    try std.testing.expect(blitz.retired("touchstart") != null and blitz.value_events.len == s.value_events.len and dvui.retired_events.len == 0);
     try std.testing.expect(kv.field("key").?.check == .key_value and kv.field("code").?.check == .key_code and kv.field("mods").?.subfields.len == 4);
     try std.testing.expectEqual(@as(usize, 284), s.key_values.len);
     try std.testing.expect(s.isKeyValue("Enter") and s.isKeyValue("F12") and s.isKeyValue("F24") and s.isKeyValue("Soft9") and s.isKeyValue("Process"));
@@ -1158,7 +1273,7 @@ test "schema: html includes core; the lookups" {
     try std.testing.expect(s.bindOf("input", "value", &radio).?.refuse.len > 0 and s.bindOf("input", "checked", &radio).?.refuse.len > 0);
     try std.testing.expect(s.bindOf("input", "value", &box) == v and s.bindOf("input", "checked", &box) == c and s.bindOf("input", "value", &text) == v);
     try std.testing.expect(s.bindOf("div", "checked", &radio) == c);
-    try std.testing.expectEqual(@as(usize, 104), s.events.len);
+    try std.testing.expectEqual(@as(usize, 87), s.events.len);
 }
 
 test "schema: the subscriptions, core and html, in their order" {

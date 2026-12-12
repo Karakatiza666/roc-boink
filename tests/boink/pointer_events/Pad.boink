@@ -1,0 +1,28 @@
+<script lang="roc">
+Model : { at : F64, n : U64, ink : U64, zoom : F64, over : Bool, locked : Bool }
+</script>
+
+<script module lang="roc">
+import core.Ctx
+import core.Input
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { at: 0.0, n: 0, ink: 0, zoom: 1.0, over: Bool.False, locked: Bool.False }
+
+# A function that gets the whole event may read its samples: the move handler that calls
+# it gets them too.
+stroke : U64, Input.PointerEvent -> U64
+stroke = |k, e| k + e.samples.len()
+</script>
+
+<!-- EV1: the pointer events are an `Input.PointerEvent`, the wheel an `Input.WheelEvent`,
+     `hover` and `lock` a `Bool`. `|capture` and `|lock` set the op's flags (mode 128 and 512,
+     `n` 16 and 64); a move handler that reads `e.samples` or passes `e` on gets
+     `Input.pointer_samples` and the samples flag (mode 256, `n` 32); one that reads other
+     fields gets `Input.pointer`. -->
+<main>
+	<div id="pad" onpointerdown|capture={|e| { at = e.local.x; n = e.clicks }} onpointermove={|e| ink = ink + e.samples.len()} onpointerup={|e| at = e.x} onhover={|on| over = on}>{at}</div>
+	<div id="ink" onpointermove={|e| ink = stroke(ink, e)} onwheel|prevent={|w| zoom = if w.zoom zoom + w.dy else zoom}>{ink} {zoom}</div>
+	<div id="drag" onpointermove={|e| if e.buttons.primary { at = e.movement.x }}>{n}</div>
+	<b id="lock" onpointerdown|lock={|_| n = 9} onlock={|on| locked = on} oncontextmenu|prevent={|e| n = e.clicks} onauxclick={|e| n = if e.button == Middle 7 else 8}>{if locked "locked" else "free"} {if over "over" else "out"}</b>
+</main>

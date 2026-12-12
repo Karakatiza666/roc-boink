@@ -44,5 +44,5 @@ boink_view = |boink_step, boink_props, boink_sl|
 	View.node(
 		"column",
 		[Static("class", "ix")],
-		(boink_sl.list)({ p0: boink_arg_0_0(boink_step, boink_props) }, boink_step + 0).concat([View.node("button", [Static("class", "cut"), boink_on(boink_step, boink_props, "click xs", U8.bitwise_and(4, boink_props.xs.modes), 0)], [View.text("cut")])]),
+		(boink_sl.list)({ p0: boink_arg_0_0(boink_step, boink_props) }, boink_step + 0).concat([View.node("button", [Static("class", "cut"), boink_on(boink_step, boink_props, "click xs", U8.bitwise_and(4, boink_props.xs.modes).to_u16(), 0)], [View.text("cut")])]),
 	)

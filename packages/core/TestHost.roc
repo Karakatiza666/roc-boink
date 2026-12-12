@@ -546,7 +546,7 @@ mount_attr = |a, model, env, st| {
 event_of : Str -> Str
 event_of = |e| e.split_on(" ").first() ?? e
 
-write_of : U8 -> Write
+write_of : U16 -> Write
 write_of = |m| if (m.bitwise_and(3) == 3) Select else if (m.bitwise_and(4) != 0) Shape else Full
 
 mount_list : List(View(s)), s, List(U64), List(Step), Stats -> (List(Live(s)), Stats)

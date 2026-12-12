@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { n : I64 }
+</script>
+
+<!-- EV1: a retired event is UNKNOWN EVENT with what replaces it. -->
+<main>
+	<div ontouchstart={|_| n = n + 1}>x</div>
+</main>

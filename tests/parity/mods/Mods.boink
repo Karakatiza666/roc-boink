@@ -3,7 +3,9 @@ import core.Ctx
 import Tick
 
 # JF4: `clicks` counts the handlers with a modifier, `changes` the changes of the checkboxes
-# (the default action of a click on one), `outer` the handlers on the ancestors.
+# (the default action of a click on one), `outer` the handlers on the ancestors. A checkbox's
+# click is its value change (EV1, VALUE EVENT), so the `|prevent` of its click is on a
+# `<span>` around it: it cancels the toggle all the same (the flags of the path are ORed).
 Model : { clicks : I64, changes : I64, outer : I64, on : Bool, text : Str, draft : Str, seen : Str, rev : Str, ok : Bool, seen_ok : Str, tick : Tick.Binds }
 </script>
 
@@ -15,18 +17,18 @@ init! = |_flags, _ctx| { clicks: 0, changes: 0, outer: 0, on: Bool.False, text: 
 <main>
 	<p><b id="clicks">{clicks}</b> <b id="changes">{changes}</b> <b id="outer">{outer}</b> <b id="text">{text}</b> <b id="seen">{seen}</b> <b id="rev">{rev}</b> <b id="seen-ok">{seen_ok}</b></p>
 	<div id="plain" onclick={|_| outer = outer + 1}>
-		<input id="p-prevent" type="checkbox" checked={on} onclick|prevent={|_| clicks = clicks + 1} onchange={|_| changes = changes + 1} />
+		<span onclick|prevent={|_| clicks = clicks + 1}><input id="p-prevent" type="checkbox" checked={on} onchange={|_| changes = changes + 1} /></span>
 		<button id="p-stop" onclick|stop={|_| clicks = clicks + 1}>stop</button>
 	</div>
 	<div id="comp" onclick={|_| outer = outer + 1}>
 		<Tick bind:n={tick.n} bind:changes={tick.changes} bind:on={tick.on} />
 	</div>
 	<div id="with" onclick={|_| outer = outer + 1}>
-		<input id="w-prevent" type="checkbox" checked={on} onclick|prevent={|_, ctx| ctx.log!("w-prevent"); clicks = clicks + 1} onchange={|_| changes = changes + 1} />
+		<span onclick|prevent={|_, ctx| ctx.log!("w-prevent"); clicks = clicks + 1}><input id="w-prevent" type="checkbox" checked={on} onchange={|_| changes = changes + 1} /></span>
 		<button id="w-stop" onclick|stop={|_, ctx| ctx.log!("w-stop"); clicks = clicks + 1}>stop</button>
 	</div>
 	<div id="both" onclick={|_| outer = outer + 1}>
-		<input id="b-both" type="checkbox" checked={on} onclick|prevent|stop={|_| clicks = clicks + 1} onchange={|_| changes = changes + 1} />
+		<span onclick|prevent|stop={|_| clicks = clicks + 1}><input id="b-both" type="checkbox" checked={on} onchange={|_| changes = changes + 1} /></span>
 	</div>
 	<div id="around" onclick|prevent={|_| clicks = clicks + 1}>
 		<input id="a-box" type="checkbox" checked={on} onchange={|_| changes = changes + 1} />
