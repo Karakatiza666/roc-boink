@@ -13,6 +13,7 @@ import html.Html exposing [attr, each, el, text_of]
 import core.View
 import core.Await
 import core.Ctx
+import core.Io
 import core.Lens
 import core.TestHost
 
@@ -58,7 +59,9 @@ main! = |_args| {
 	if !w2.lawful() {
 		Err(RenderLaw(w2.html()))
 	}?
-	Stdout.line!("task logic: 3 checks passed")
+	# The start modes (F4): each op and say! of the tasks below prints a line.
+	modes!({})
+	Stdout.line!("task logic: 4 checks passed")
 }
 
 expect_eq! = |got, want, label| if got == want Ok({}) else Err(Mismatch(label, got))
@@ -86,4 +89,57 @@ waits_task! = |aw| {
 	p = aw.port_call!("double", "21") ?? "none"
 	q = aw.port_call!("missing", "1") ?? "none"
 	|i| { ..i, text: "${h} ${f} ${t.to_str()} ${u} ${p} ${q}" }
+}
+
+# A host for the start modes: kind 117 (`io.op!(17, ...)`, take the key) answers 7, held,
+# for the key "held" and 200 for any other; a task runs at once.
+modes_aw : Await
+modes_aw = Await.new(
+	|kind, num, a, _, _| {
+		_ = Stdout.line!("op ${kind.to_str()} ${num.to_str()} ${a}")
+		{ status: if (a == "held") 7 else 200, body: [] }
+	},
+)
+
+modes_ctx : Ctx(Model)
+modes_ctx = {
+	send!: |q|
+		match q {
+			Task(task!) => {
+				_ = task!(modes_aw)
+				{}
+			}
+			Reply(_, _) => {}
+		},
+	say!: |kind, a, _| {
+		_ = Stdout.line!("say ${kind.to_str()} ${a}")
+		{}
+	},
+	access!: |_, _| ({ count: 0, chain: "" }, []),
+}
+
+ran! : Str => (Io(Model) => Try({}, [Canceled]))
+ran! = |name| |_io| {
+	_ = Stdout.line!("ran ${name}")
+	Ok({})
+}
+
+# `first!` takes its key in first-wins mode (num 1) and runs only on 200; `latest!` cancels
+# (say 1) and takes it in newest-wins mode (num 0); `root()` says 11 before a task start and
+# makes a cancel the root's (say 12); `io.first!` starts a child in first-wins mode.
+modes! : {} => {}
+modes! = |{}| {
+	modes_ctx.first!("free", ran!("first free"))
+	modes_ctx.first!("held", ran!("first held"))
+	modes_ctx.latest!("k", ran!("latest"))
+	modes_ctx.root().run!(ran!("root run"))
+	modes_ctx.root().first!("held", ran!("root first held"))
+	modes_ctx.root().cancel!("k")
+	modes_ctx.run!(
+		|io| {
+			io.first!("held", ran!("io first held"))
+			io.first!("free", ran!("io first free"))
+			Ok({})
+		},
+	)
 }

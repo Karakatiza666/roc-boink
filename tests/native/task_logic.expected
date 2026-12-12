@@ -1,1 +1,15 @@
-task logic: 3 checks passed
+op 117 1 free
+ran first free
+op 117 1 held
+say 1 k
+op 117 0 k
+ran latest
+say 11 
+ran root run
+say 11 
+op 117 1 held
+say 12 k
+op 117 1 held
+op 117 1 free
+ran io first free
+task logic: 4 checks passed
