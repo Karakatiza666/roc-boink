@@ -1,4 +1,5 @@
 import Bin
+import FormUrl
 
 ## `Codec(a)`: how a value of type `a` becomes bytes and comes back, as one value that
 ## storage (`Stored`), HTTP bodies and replies (fetch) and forms take. The format is chosen
@@ -61,6 +62,20 @@ Codec(a) := {
 			),
 		media_type: "application/x-boink-bin",
 		text: Bool.False,
+	}
+
+	## A flat record, or a `Dict` of `Str` to `Str` or `List(Str)`, as an HTML form body or a
+	## URL's query (`application/x-www-form-urlencoded`, see `FormUrl`): a field is a `key=value`
+	## pair, a `List` field repeats its key, a `Try(_, [Missing])` or `?:` field is absent when
+	## missing. A nested record, a tuple or a tag with a payload is `Unencodable("form: nested")`.
+	## `decode` reads `+` and `%20` as a space and skips keys the record lacks.
+	form : {} -> Codec(a) where [a.FormUrl.Encodable(FormUrl.EncodeErr), a.FormUrl.Parseable(FormUrl.Err)]
+	form = |{}| Codec.{
+		encode: |v| FormUrl.encode(v),
+		decode: |raw|
+			FormUrl.parse(raw).map_err(|InvalidForm(why)| Invalid(why)),
+		media_type: "application/x-www-form-urlencoded",
+		text: Bool.True,
 	}
 
 	## A `Str` as its UTF-8 bytes, no quotes (`text/plain; charset=utf-8`): the codec of a
