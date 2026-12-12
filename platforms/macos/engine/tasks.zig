@@ -23,7 +23,7 @@
 //!   (`boink_engine_http_done`, `wakeIf`), the way the DVUI real host's completions do;
 //!   its timeout is a scheduler timer (the fake clock in step runs), and a canceled task
 //!   cancels its request (`boink_host_http_cancel`). Storage and picked files (kinds 70 to
-//!   73, 80 to 84; M11, M13) are the store's (hostlib/store.zig), at once; a save (82)
+//!   77, 80 to 84; M11, M13) are the store's (hostlib/store.zig), at once; a save (82)
 //!   waits for the save panel the same way (`boink_host_save`, `boink_engine_save_done`).
 //!   Every other kind answers status 0 at once.
 //! - **Running**: the adapter calls `run` at the end of every entry. It runs turns while
@@ -535,6 +535,19 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             defer gpa.free(ks);
             return answerBytes(200, 0, "", ks);
         },
+        74 => return getBytes(num, text),
+        75 => {
+            if (canceledTask()) return answer(2, 0, "");
+            setBytes(num, text, body);
+            return answer(200, 0, "");
+        },
+        76 => {
+            if (canceledTask()) return answer(2, 0, "");
+            clearArea(num);
+            return answer(200, 0, "");
+        },
+        // Durable storage: UserDefaults persists itself, so it is always granted (`num` 1).
+        77 => return answer(200, 1, ""),
         80, 81, 84 => return fileCall(kind, num, text),
         83 => return answer(if (store.release(num)) 200 else 4, 0, ""),
         11, 14 => {
@@ -574,6 +587,41 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
             return answer(0, 0, "not on the macOS host yet");
         },
+    }
+}
+
+// Kinds 74 to 76: bytes are kept as standard padded base64 text in the same maps (and the
+// `boink.storage` dictionary) as kinds 70 and 71, so one key reads either way. There is no
+// quota on this host (UserDefaults), so no write answers 8.
+
+/// Kind 74: the bytes of a key; 7 missing, 6 when the stored text is not base64.
+fn getBytes(num: u64, key: []const u8) Answer {
+    const v = store.get(num, key) orelse return answer(7, 0, "");
+    const dec = std.base64.standard.Decoder;
+    const n = dec.calcSizeForSlice(v) catch return answer(6, 0, "not base64");
+    const buf = gpa.alloc(u8, n) catch oom();
+    defer gpa.free(buf);
+    dec.decode(buf, v) catch return answer(6, 0, "not base64");
+    return answerBytes(200, 0, "", buf);
+}
+
+/// Kind 75: store `bytes` as base64 text.
+fn setBytes(num: u64, key: []const u8, bytes: []const u8) void {
+    const enc = std.base64.standard.Encoder;
+    const buf = gpa.alloc(u8, enc.calcSize(bytes.len)) catch oom();
+    defer gpa.free(buf);
+    store.set(num, key, enc.encode(buf, bytes));
+}
+
+/// Kind 76: remove every key of the area (each removal is written back).
+fn clearArea(num: u64) void {
+    const m = &store.areas[if (num == 0) 0 else 1];
+    const ks = gpa.alloc([]u8, m.count()) catch oom();
+    defer gpa.free(ks);
+    for (m.keys(), 0..) |k, n| ks[n] = gpa.dupe(u8, k) catch oom();
+    for (ks) |k| {
+        store.remove(num, k);
+        gpa.free(k);
     }
 }
 

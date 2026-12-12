@@ -1,5 +1,5 @@
 // Storage and picked files (steps M11 and M13; core `Ctx.load!`, `Ctx.read_file!` and
-// the rest, `Io.call!` kinds 70 to 73 and 80 to 84, docs/gpu/DESIGN.md 5.3).
+// the rest, `Io.call!` kinds 70 to 77 and 80 to 84, docs/gpu/DESIGN.md 5.3).
 //
 // The engine keeps the store and the table of picked files (platforms/macos/engine/store.zig)
 // and answers the reads there. This side does only what needs AppKit or the defaults
@@ -7,7 +7,10 @@
 // - Storage: the app's local store is the dictionary `boink.storage` of its defaults (the
 //   suite `BOINK_STORAGE_SUITE`, else the standard defaults). `loadStorage` gives it to the
 //   engine before the start; `boink_host_storage_write` writes each change back. A test build
-//   never reads or writes the defaults: a spec seeds its own store (`local-storage`).
+//   never reads or writes the defaults: a spec seeds its own store (`local-storage`). A bytes
+//   value (kinds 74 and 75) is the string of its standard padded base64, so the dictionary
+//   holds strings only and `loadStorage` needs no case for it; kind 76 arrives as one
+//   write per removed key.
 // - Picking: `ui-file-button` opens an NSOpenPanel, `ui-drop-zone` takes dropped file URLs.
 //   Each file is added to the engine by its path (`boink_engine_file_add`), and the element
 //   gets one `files` event: the refused count, then `ID\tSIZE\tMIME\tNAME` lines (core

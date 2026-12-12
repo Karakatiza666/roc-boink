@@ -24,6 +24,24 @@ probe! = |io, w| {
 	Ok({})
 }
 
+# Bytes (kinds 74 to 77): a value set as bytes reads back as the same bytes, and as base64 text
+# (kind 70) in the store; a text value that is not base64 answers 6; clearing the area removes
+# every key; durable storage is granted.
+bytes! : Io({}), Writer(Str) => Try({}, [Canceled])
+bytes! = |io, w| {
+	set = io.op!(75, 0, "bin", [1, 2, 3, 250]).status
+	back = io.op!(74, 0, "bin", [])
+	as_text = io.op!(70, 0, "bin", []).text
+	_ = io.op!(71, 0, "txt", "not base64!".to_utf8())
+	bad = io.op!(74, 0, "txt", []).status
+	missing = io.op!(74, 0, "none", []).status
+	durable = io.op!(77, 0, "", []).num
+	cleared = io.op!(76, 0, "", []).status
+	after = io.op!(74, 0, "bin", []).status
+	w.write!(|_| "set ${set.to_str()} back ${Str.join_with(back.body.map(|b| b.to_str()), ",")} text ${as_text} bad ${bad.to_str()} missing ${missing.to_str()} durable ${durable.to_str()} cleared ${cleared.to_str()} after ${after.to_str()}")
+	Ok({})
+}
+
 job_a! : Io({}), Writer(Str) => Try({}, [Canceled])
 job_a! = |io, w| {
 	# The sleep is canceled by B; A does not stop there.
@@ -52,6 +70,7 @@ init! = |_args, _ctx| { value: "none" }
 	<text>{value}</text>
 	<hstack spacing={8}>
 		<button onclick={|_, ctx| ctx.at(value).run!(probe!)}>Probe</button>
+		<button onclick={|_, ctx| ctx.at(value).run!(bytes!)}>Bytes</button>
 		<button onclick={|_, ctx| ctx.at(value).latest!("job", job_a!)}>Start A</button>
 		<button onclick={|_, ctx| ctx.at(value).latest!("job", job_b!)}>Start B</button>
 	</hstack>

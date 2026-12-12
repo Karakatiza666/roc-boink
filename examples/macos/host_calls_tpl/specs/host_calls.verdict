@@ -9,5 +9,9 @@ ok 7 expect-visible text "b finished"
 ok 8 expect-storage "b" "written"
 ok 9 expect-no-storage "a"
 ok 10 expect-storage "r" "x"
-ok 11 expect-law
-passed 11 of 11
+ok 11 click role button "Bytes"
+ok 12 expect-visible text "set 200 back 1,2,3,250 text AQID+g== bad 6 missing 7 durable 1 cleared 200 after 7"
+ok 13 expect-no-storage "r"
+ok 14 expect-no-storage "bin"
+ok 15 expect-law
+passed 15 of 15
