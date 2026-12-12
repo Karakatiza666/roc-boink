@@ -64,8 +64,8 @@ pub fn addModules(b: *std.Build, m: *std.Build.Module, root: []const u8, version
 }
 
 /// The module `new_files` of `boink new` (BN1, zig/boink/src/new.zig): each directory of
-/// templates/new/ is a template (its name is the `--platform` value), with every file in it,
-/// The files are copied into a generated directory and embedded from there, so only their
+/// templates/new/ is a template (its name is the `--platform` value), with every file in it
+/// (a file in a subdirectory is named `dir/file`). The files are copied into a generated directory and embedded from there, so only their
 /// content counts. They are the one source of the template text.
 fn newFiles(b: *std.Build, root: []const u8) *std.Build.Module {
     const Cache = struct {
@@ -89,7 +89,7 @@ fn newFiles(b: *std.Build, root: []const u8) *std.Build.Module {
     const top = b.fmt("{s}templates/new", .{root});
     for (sortedNames(b, top, .directory)) |p| {
         w.put(&src, b, b.fmt("    .{{ .platform = \"{s}\", .files = &.{{\n", .{p}));
-        for (sortedNames(b, b.fmt("{s}/{s}", .{ top, p }), .file)) |f| {
+        for (templateFiles(b, b.fmt("{s}/{s}", .{ top, p }), "")) |f| {
             _ = wf.addCopyFile(b.path(b.fmt("{s}/{s}/{s}", .{ top, p, f })), b.fmt("t/{s}/{s}", .{ p, f }));
             w.put(&src, b, b.fmt("        .{{ .name = \"{s}\", .text = @embedFile(\"t/{s}/{s}\") }},\n", .{ f, p, f }));
         }
@@ -100,6 +100,18 @@ fn newFiles(b: *std.Build, root: []const u8) *std.Build.Module {
     Cache.owner = b;
     Cache.mod = b.createModule(.{ .root_source_file = file });
     return Cache.mod;
+}
+
+/// The files under the directory `dir` (relative to the build root) as paths from `dir` with `/`,
+/// in sorted order: the files of `dir` first, then each subdirectory's.
+fn templateFiles(b: *std.Build, dir: []const u8, prefix: []const u8) []const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (sortedNames(b, dir, .file)) |f| out.append(b.allocator, b.fmt("{s}{s}", .{ prefix, f })) catch @panic("OOM");
+    for (sortedNames(b, dir, .directory)) |d| {
+        const sub = templateFiles(b, b.fmt("{s}/{s}", .{ dir, d }), b.fmt("{s}{s}/", .{ prefix, d }));
+        out.appendSlice(b.allocator, sub) catch @panic("OOM");
+    }
+    return out.items;
 }
 
 /// The names of the entries of `kind` in the directory `dir` (relative to the build root), sorted.

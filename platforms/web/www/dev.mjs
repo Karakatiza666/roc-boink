@@ -124,6 +124,7 @@ http
       }
       let file;
       if (url === '/__boink/dev.js') file = path.join(here, 'dev-client.js');
+      else if (url === '/router.js') file = path.join(here, 'router.js');
       else if (url === '/app.wasm') file = path.join(buildDir, 'app.wasm');
       else if (/^\/[A-Za-z0-9_.-]+$/.test(url) && !url.startsWith('/.')) file = path.join(www, url);
       if (file) {

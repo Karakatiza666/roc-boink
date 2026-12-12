@@ -21,7 +21,8 @@
 # Apps keep short header aliases (`pf`, `core`, `html`, `ui`): Roc aliases cannot contain `-`.
 # The runtime.js of roc-boink-web's root and roc-boink-runtime.js (the file a page hosts, for a
 # check build too) has no comments (scripts/strip-js-comments.mjs, SJ1); dev/www/ keeps
-# platforms/web/www/runtime.js as it is, for `boink dev`.
+# platforms/web/www/runtime.js as it is, for `boink dev`. The router's add-on, router.js, is
+# the same: www/router.js of the bundle and the asset roc-boink-router.js (RT4).
 #
 # Usage: scripts/release.sh [version] [base_url] [out_dir]   (an empty argument: the default)
 #   version   MAJOR.MINOR.PATCH, default .version of build.zig.zon (scripts/zon-version.sh)
@@ -171,7 +172,8 @@ platform "$web_dir/dev" dev
 # `boink dev` (dev.mjs serves that runtime.js; boink finds dev.mjs there).
 mkdir "$web_dir/www" "$web_dir/dev/www"
 strip_runtime "$web_dir/www/runtime.js"
-cp platforms/web/www/{runtime.js,dev.mjs,dev-client.js,index.html} "$web_dir/dev/www/"
+strip_runtime "$web_dir/www/router.js" platforms/web/www/router.js
+cp platforms/web/www/{runtime.js,router.js,dev.mjs,dev-client.js,index.html} "$web_dir/dev/www/"
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
 stage_template web "$web_dir"
@@ -179,6 +181,7 @@ web=$(bundle roc-boink-web)
 
 # The runtime a page hosts, the release's: without comments, also for a check build's page.
 strip_runtime "$new/roc-boink-runtime.js"
+strip_runtime "$new/roc-boink-router.js" platforms/web/www/router.js
 notices "$new"
 # A release page has no directories: licenses/joy/LICENSE is licenses-joy-LICENSE there.
 list=$(cd "$new" && find licenses -type f)
@@ -235,6 +238,7 @@ for line in open(os.path.join(new, "urls.txt")):
         sys.exit(f"{name}: main.roc starts with {head!r}, not platform or package")
     add(name, file, url, kind=head, hash=file[len(name) + 1:-len(".tar.zst")])
 add("roc-boink-runtime.js", "roc-boink-runtime.js", base + "/roc-boink-runtime.js")
+add("roc-boink-router.js", "roc-boink-router.js", base + "/roc-boink-router.js")
 with open(os.path.join(new, "manifest.json"), "w") as f:
     json.dump({"version": version, "commit": commit, "run": run, "roc": roc, "base_url": base, "files": files}, f, indent=2)
     f.write("\n")

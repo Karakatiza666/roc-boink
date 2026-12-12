@@ -262,6 +262,7 @@ The full results, the conditions and the steps to record a run: [perf/jfb/README
 ```sh
 boink new my-app                     # a web app; then: cd my-app && boink dev app.roc
 boink new my-app --platform blitz    # then: cd my-app && boink dev app.roc
+boink new my-app --routes            # a routed web app: routes/ with a layout, a page, about and a not-found page
 ```
 
 `boink dev` (build, watch, a markup change with no build, the model kept over a build) runs on the web, Blitz, macOS and DVUI platforms, from the release bundles with only `roc` and `boink`. On macOS the window keeps its place over a build.
@@ -269,6 +270,7 @@ boink new my-app --platform blitz    # then: cd my-app && boink dev app.roc
 | Flag | Meaning |
 |---|---|
 | `--platform=NAME` | The platform of the app: `web` (the default), `blitz`, `dvui` or `macos`. The names are the directories of `templates/new/`. |
+| `--routes` | A routed web app (web only): `routes/Layout.boink`, `routes/Page.boink`, `routes/about/Page.boink` and `routes/[...path]/Page.boink` (the not-found page) beside `app.roc`, and a `.gitignore` of `.boink/` and `dist/`; no `Build.roc` (the defaults are a site in `dist/` at `/`). Its template is `templates/new/web-routes/`, which is not a `--platform` name. |
 | `--urls=FILE` | Take the bundle URLs from FILE, a `urls.txt` or a `manifest-macos.json`, and do not download them. |
 
 The directory must be empty or must not exist. boink writes `app.roc`, `Counter.boink` (a counter) and `.gitignore` (the one line `.boink/`: the generated modules live in the hidden copy `.boink/<app>/`) from the template of the platform, and prints the next step (`boink dev app.roc` for web and Blitz, `boink build app.roc` for DVUI and macOS). The header of `app.roc` names the bundles of the release of this boink: boink downloads `urls.txt` of its own version from the GitHub release (`manifest-macos.json` for `macos`) with `curl`, which follows redirects. The download has a time limit of 60 s. Without `curl`, use `--urls`. A dev build of boink has no release, so it needs `--urls`. The environment variable `BOINK_RELEASE_BASE` replaces the base URL `https://github.com/Karakatiza666/roc-boink/releases/download/`. It is a test hook: the release check uses it to point boink at a local server. boink uses only HTTPS, also after a redirect; plain HTTP is allowed only for a base on `http://127.0.0.1`. A downloaded list must be the one of this release: every URL must start with the download URL of this version.
@@ -287,6 +289,7 @@ A user of a release takes two things: the URL of the platform bundle, which an a
 | `roc-boink-valid-<hash>.tar.zst` | The validation package (`packages/valid`, alias `valid`; it depends on nothing, so a server can import it) |
 | `roc-boink-web-<hash>.tar.zst` | The web platform, one bundle for every app (hand-written or with templates) and every stage. Its root is the platform with the release host, so `roc build` makes the production build. `check/` is the platform with the check host and the render law check, and `dev/` the platform of `boink dev` with the files of its server (`www/dev.mjs`, `www/dev-client.js`, `www/runtime.js`, `www/index.html`); `boink check`, `boink build --check` and `boink dev` build on them |
 | `roc-boink-runtime.js` | The browser runtime, without its comments: the file a page hosts, for a release build and a check build alike. The same file is `www/runtime.js` of `roc-boink-web`; `dev/www/` keeps the commented source |
+| `roc-boink-router.js` | The router's add-on, without its comments (`www/router.js` of `roc-boink-web`; `dev/www/` keeps the commented source). A hand-written page that uses `core.Router` passes it to `mount` as `addons: { router: () => import('./roc-boink-router.js') }` |
 | `urls.txt` | One line per bundle: name, then URL |
 | `manifest.json` | Version, commit, Roc version, base URL, and for each bundle and the runtime: name, hash, file, URL, SHA-256, bytes |
 | `header.roc` | An app header with the web platform and both packages, for a hand-written app and a template app alike |

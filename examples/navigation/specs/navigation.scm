@@ -1,15 +1,15 @@
 ; The navigation app (examples/navigation/app.roc; was tests/e2e/navigation_test.roc) with the
 ; programmatic `Router`: `Router.replace!` keeps the history entry, `Router.push!` adds one, the
 ; host answers each with its event on the port `boink.nav` (and `back` with a `pop`), and
-; `Router.load!` loads another page. `back` goes back only over entries the runner made, so the
-; app's push is the entry it leaves. The query is typed: `Router.search` reads `?q=`.
-; Native only: the browser's host of the router answers the same events there.
-; navigation_deep_link.scm opens a query on the web.
+; `Router.load!` loads another page. `back` goes back only over the app's own entries (the
+; browser's history, which router.js reports with each entry's index). The query is typed: `Router.search` reads `?q=`.
+; Native and web: the browser's host of the router (router.js) answers the same events there.
+; navigation_deep_link.scm opens a query on the web (the page URL; the web only).
 (test "navigation: replace, push, back and a page load"
   (setup
     (app "examples/navigation/app.roc")
     (initial-location "/navigation/")
-    (hosts native))
+    (hosts web native))
   (steps
     (fill (css "#search") "first")
     (fill (css "#search") "hats on")

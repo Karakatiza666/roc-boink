@@ -292,7 +292,7 @@ run! = |page, base, source, k| {
 			},
 	)
 	# `failures`, `errors`: the task failures the task checks saw (`taskFailures`, `taskErrors`).
-	var $st = { back: 0.U64, forward: 0.U64, env: Bool.False, base, url: page_url, start, store, failures: 0.U64, errors: 0.U64, saves, files }
+	var $st = { forward: 0.U64, env: Bool.False, base, url: page_url, start, store, failures: 0.U64, errors: 0.U64, saves, files }
 	var $lines = [head]
 	var $failed = 0.U64
 	var $n = 0.U64
@@ -601,31 +601,30 @@ step! = |page, st, s|
 		Focus(loc) => Missing.focus!(page, selector(loc)).map_ok(|_| st)
 		Blur(loc) => Missing.blur!(page, selector(loc)).map_ok(|_| st)
 		Submit(loc) => Missing.submit!(page, selector(loc)).map_ok(|_| st)
-		# An in-app move, as the web's router host reports it on the port `boink.nav`: `pushState`
-		# with the entry's index, then the `push` event; Back and Forward go along the browser's
-		# history, then the `pop` event with that entry's index and URL (`Router.event`).
+		# An in-app move, as a person makes it: a click on a link to the location, which
+		# `router.js` takes as a push (the entry's index, then the event on `boink.nav`). Back
+		# and Forward go along the browser's history and `router.js` reports each `pop` with its
+		# entry's index and URL. An app with no router (nobody took the click) gets a plain `pushState`. The runner only counts the pages after the entry, so both stay
+		# on the app's page as on the native runner (the entry index 0 is the app's first).
 		Navigate(location) => {
-			at = st.back + 1
-			_ = page.evaluate!("(() => { history.pushState({ i: ${at.to_str()} }, '', ${js_str(location)}); app.sendPort('boink.nav', 'push\\n${at.to_str()}\\n' + location.pathname + location.search + location.hash); return '' })()").map_err(Str.inspect)?
-			Ok({ ..st, back: at, forward: 0 })
+			_ = page.evaluate!("(() => { const a = document.createElement('a'); a.href = ${js_str(location)}; a.addEventListener('click', () => a.remove()); document.addEventListener('click', (e) => { if (!e.defaultPrevented) { e.preventDefault(); history.pushState(null, '', a.href) } }, { once: true }); document.getElementById('app').append(a); a.click(); return '' })()").map_err(Str.inspect)?
+			Ok({ ..st, forward: 0 })
 		}
-		Back =>
-			if st.back == 0 {
+		Back => {
+			at = page.evaluate!("String(history.state?.i ?? 0)").map_err(Str.inspect)?
+			if (at == "0") {
 				Err("there is no page to go back to")
 			} else {
 				page.go_back!().map_err(Str.inspect)?
-				at = st.back - 1
-				_ = page.evaluate!("(() => { app.sendPort('boink.nav', 'pop\\n${at.to_str()}\\n' + location.pathname + location.search + location.hash); return '' })()").map_err(Str.inspect)?
-				Ok({ ..st, back: at, forward: st.forward + 1 })
+				Ok({ ..st, forward: st.forward + 1 })
 			}
+		}
 		Forward =>
 			if st.forward == 0 {
 				Err("there is no page to go forward to")
 			} else {
 				page.go_forward!().map_err(Str.inspect)?
-				at = st.back + 1
-				_ = page.evaluate!("(() => { app.sendPort('boink.nav', 'pop\\n${at.to_str()}\\n' + location.pathname + location.search + location.hash); return '' })()").map_err(Str.inspect)?
-				Ok({ ..st, back: at, forward: st.forward - 1 })
+				Ok({ ..st, forward: st.forward - 1 })
 			}
 		# The pointer options and these steps are refused for the web runner by `Step.refusal` (EV2 reads them).
 		PointerCancel(_, _) | ContextClick(_, _) | LongPress(_, _) => Err("the web runner sends no pointer data beyond a plain click yet")
@@ -647,7 +646,7 @@ step! = |page, st, s|
 			if st.saves {
 				Missing.saves!(page)?
 			}
-			Ok({ ..st, back: 0, forward: 0, failures: 0, errors: 0 })
+			Ok({ ..st, forward: 0, failures: 0, errors: 0 })
 		}
 		ExpectStorage(key, want) =>
 			match stored_value!(page, st, key)? {

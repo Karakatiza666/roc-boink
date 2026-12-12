@@ -1,0 +1,26 @@
+test "router: links, the entry index, refused URLs and scroll"
+ok 1 size 800 600 1
+ok 2 expect-current-location "/router?early=1"
+ok 3 expect-text css "#where" "/router?early=1 at 0"
+ok 4 click css "#about"
+ok 5 expect-current-location "/router/about"
+ok 6 expect-text css "#where" "/router/about at 1"
+ok 7 click css "#slash"
+ok 8 expect-current-location "/router/slash"
+ok 9 expect-text css "#where" "/router/slash at 2"
+ok 10 click css "#push-js"
+ok 11 click css "#push-x"
+ok 12 expect-text css "#where" "/router/x?n=1 at 3"
+ok 13 expect-document-title "Boink"
+ok 14 press css "#where" "End"
+ok 15 expect-scroll 0 2400
+ok 16 click css "#deep"
+ok 17 expect-text css "#where" "/router/deep at 4"
+ok 18 expect-scroll 0 0
+ok 19 back
+ok 20 expect-text css "#where" "/router/x?n=1 at 3"
+ok 21 expect-scroll 0 2400
+ok 22 back
+ok 23 expect-text css "#where" "/router/slash at 2"
+ok 24 expect-law
+passed 24 of 24

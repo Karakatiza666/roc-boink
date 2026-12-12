@@ -1,0 +1,26 @@
+app [Model, main] {
+	pf: platform "{{roc-boink-web}}",
+	core: "{{roc-boink-core}}",
+	html: "{{roc-boink-html}}",
+}
+
+import core.App
+import core.View
+import core.Ctx
+import core.Template
+import Routes
+
+# The router that boink makes from routes/: a page is a Page.boink, a layout a Layout.boink,
+# and the folders are the URLs. `Routes.init!`, `Routes.view` and `Routes.ops` are the app.
+Model : Routes.Model
+
+main = App.{ init!, view, ops }
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Routes.init!(flags, ctx)
+
+view : View(Model)
+view = Routes.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Routes.ops

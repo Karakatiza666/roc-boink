@@ -387,7 +387,7 @@ function restartable(module, options) {
 // One instance of the app's module. `life`: its restart number `n` and the `limit`, `dead`
 // once it trapped, `trap` (called on a trap), `drop` (set here: what it owns goes), the
 // page's `records` and port handlers (`ports`, `calls`).
-async function boot(module, { wasm, root, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':' }, life) {
+async function boot(module, { wasm, root, addons, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':' }, life) {
   // The wait imports need the instance, so they call `wait` and `ioCall` (below) late.
   const instance = await WebAssembly.instantiate(module, imports(module, (...a) => wait(...a), (...a) => ioCall(...a)));
   const x = instance.exports;
@@ -424,6 +424,11 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
     const el = v.startsWith('last') ? all[all.length - 1] : all[0];
     if (el) setTimeout(focusOn, 0, el);
   });
+  // Add-ons (RT4, EV2): the first use of a port that has one (a subscription, a command) loads it
+  // with the page's importer, `await addons[name]()`, and calls `name(sendPort, root)`, which gives
+  // the port's handler. Each command goes through the load, so they run in order.
+  const nav = (v) => (nav.f ??= addons.router().then((m) => m.router(sendPort, root))).then((f) => f(v));
+  outPorts.set('boink.nav', nav);
   for (const [name, f] of life.ports) outPorts.set(name, f);
   // Files picked in file inputs, by id. The bytes stay in JS.
   const files = new Map();
@@ -1494,6 +1499,7 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
       }
       case 'port': {
         const id = `${block}:${index}`;
+        if (arg === 'boink.nav') nav();
         if (!ports.has(arg)) ports.set(arg, new Map());
         ports.get(arg).set(id, go);
         return () => ports.get(arg).delete(id);

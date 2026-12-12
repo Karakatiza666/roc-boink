@@ -20,6 +20,11 @@
 Exit 1 with a message on the first problem."""
 import json, os, re, sys
 
+def tree(d):
+    """The files under D as sorted paths from D with `/` (a template may have subdirectories)."""
+    return sorted(os.path.relpath(os.path.join(r, f), d).replace(os.sep, "/") for r, _, fs in os.walk(d) for f in fs)
+
+
 PLACE = re.compile(rb"\{\{([^{}]*)\}\}")
 HEADER = re.compile(rb"\Aapp \[[^\]]*\] \{\n((?:\t[a-z_][a-z0-9_]*: (?:platform )?\"[^\"\n]*\",\n)+)\}\n")
 ENTRY = re.compile(rb'\t([a-z_][a-z0-9_]*): (?:platform )?"([^"\n]*)",\n')
@@ -32,7 +37,7 @@ def rules(tdir, urls):
             sys.exit(f"rule 3: the row {row.decode()} has the URL {url.decode()}, not .../{row.decode()}-<hash>.tar.zst")
     n = 0
     for p in sorted(os.listdir(tdir)):
-        names = sorted(os.listdir(os.path.join(tdir, p)))
+        names = tree(os.path.join(tdir, p))
         if "app.roc" not in names:
             sys.exit(f"{tdir}/{p} has no app.roc")
         for f in names:
@@ -90,7 +95,7 @@ def main():
     if cmd == "resolve" and len(args) >= 2:
         urls, n = rows(args[1:]), 0
         for p in sorted(os.listdir(args[0])):
-            for f in sorted(os.listdir(os.path.join(args[0], p))):
+            for f in tree(os.path.join(args[0], p)):
                 path = os.path.join(args[0], p, f)
                 text = open(path, "rb").read()
                 fill(text, urls, path)
@@ -100,7 +105,7 @@ def main():
         rules(args[0], rows(args[1:]))
     elif cmd == "compare" and len(args) >= 3:
         tdir, out, urls = args[0], args[1], rows(args[2:])
-        want, got = sorted(os.listdir(tdir)), sorted(os.listdir(out))
+        want, got = tree(tdir), tree(out)
         if want != got:
             sys.exit(f"{out} has the files {got}, not {want}")
         for f in want:

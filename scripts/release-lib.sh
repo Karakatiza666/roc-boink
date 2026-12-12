@@ -260,10 +260,12 @@ open(path, "w").write(s.replace(old, new))
 PY
 }
 
-# strip_runtime OUT: platforms/web/www/runtime.js without its comments into OUT, the runtime.js
-# of a release (scripts/strip-js-comments.mjs; the check platforms keep the comments).
+# strip_runtime OUT [FILE]: platforms/web/www/runtime.js (or its add-on FILE, router.js) without its
+# comments into OUT, the runtime.js of a release (scripts/strip-js-comments.mjs; the check
+# platforms keep the comments).
 strip_runtime() {
-  node scripts/strip-js-comments.mjs platforms/web/www/runtime.js "$1" || die "the comments of runtime.js were not stripped"
+  local src=${2:-platforms/web/www/runtime.js}
+  node scripts/strip-js-comments.mjs "$src" "$1" || die "the comments of $src were not stripped"
 }
 
 # notices DIR: the license files into DIR (a bundle or the release itself): LICENSE,

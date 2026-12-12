@@ -1,4 +1,4 @@
-//! `boink new <dir> [--platform=<name>] [--urls=<file>]`: a new app from a template (BN1).
+//! `boink new <dir> [--platform=<name>] [--routes] [--urls=<file>]`: a new app from a template (BN1).
 //!
 //! The templates are the directories of templates/new/ (zig/boink/build.zig `newFiles` embeds
 //! them): the name of the directory is the `--platform` value. A template names each package by
@@ -11,6 +11,10 @@
 //! replaces it (a test hook: the release check serves the release directory on 127.0.0.1).
 //! `--urls FILE` reads the list from a file instead: a urls.txt (`name url` lines) or a
 //! manifest.json (`files`: `name`, `url`). A dev build has no release and needs `--urls`.
+//!
+//! `--routes` (RT4) makes a routed web app: the template `web-routes` (a `routes/` tree of a
+//! layout, a page, an `about` page and a not-found page, and no Build.roc: the defaults are a
+//! site in dist/ at /). It is not a `--platform` value.
 
 const std = @import("std");
 const Io = std.Io;
@@ -22,14 +26,20 @@ pub const release_base = "https://github.com/Karakatiza666/roc-boink/releases/do
 /// The time limit of the download, in seconds.
 const fetch_seconds = 60;
 
+/// The template that `--routes` selects (the web one).
+const routes_template = "web-routes";
+
 /// The `--platform` values, from the embedded template list: `web|blitz|...`.
 pub const platforms = blk: {
     var s: []const u8 = "";
-    for (files.templates, 0..) |t, i| s = s ++ (if (i > 0) "|" else "") ++ t.platform;
+    for (files.templates) |t| {
+        if (std.mem.eql(u8, t.platform, routes_template)) continue;
+        s = s ++ (if (s.len > 0) "|" else "") ++ t.platform;
+    }
     break :blk s;
 };
 
-pub const usage_line = "boink new <dir> [--platform=" ++ platforms ++ "] [--urls=<file>]";
+pub const usage_line = "boink new <dir> [--platform=" ++ platforms ++ "] [--routes] [--urls=<file>]";
 
 pub const Url = struct { name: []const u8, url: []const u8 };
 
@@ -147,6 +157,7 @@ fn checkPrefix(io: Io, urls: []const Url, source: []const u8, prefix: []const u8
 pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !u8 {
     var platform: []const u8 = "web";
     var urls_path: ?[]const u8 = null;
+    var routes = false;
     var dir: ?[]const u8 = null;
     var k: usize = 0;
     while (k < args.len) : (k += 1) {
@@ -156,6 +167,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         } else if (std.mem.eql(u8, x, "--platform") and k + 1 < args.len) {
             k += 1;
             platform = args[k];
+        } else if (std.mem.eql(u8, x, "--routes")) {
+            routes = true;
         } else if (std.mem.startsWith(u8, x, "--urls=")) {
             urls_path = x["--urls=".len..];
         } else if (std.mem.eql(u8, x, "--urls") and k + 1 < args.len) {
@@ -172,8 +185,13 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         say(io, "boink new: no directory\nusage: {s}\n", .{usage_line});
         return 2;
     };
+    if (routes and !std.mem.eql(u8, platform, "web")) {
+        say(io, "boink new: --routes makes a web app (--platform=web), not a {s} app\n", .{platform});
+        return 2;
+    }
+    const wanted = if (routes) routes_template else platform;
     const template = for (files.templates) |t| {
-        if (std.mem.eql(u8, t.platform, platform)) break t;
+        if (std.mem.eql(u8, t.platform, wanted) and (routes or !std.mem.eql(u8, t.platform, routes_template))) break t;
     } else {
         say(io, "boink new: no platform `{s}`: the platforms are {s}\n", .{ platform, platforms });
         return 2;
@@ -226,11 +244,14 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     if (!try isEmpty(io, target)) return 1;
     try cwd.createDirPath(io, target);
     for (template.files, out) |f, text| {
-        try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ target, f.name }), .data = text });
+        const path = try std.fs.path.join(a, &.{ target, f.name });
+        if (std.fs.path.dirname(path)) |parent| try cwd.createDirPath(io, parent);
+        try cwd.writeFile(io, .{ .sub_path = path, .data = text });
     }
-    const next = if (std.mem.eql(u8, platform, "web") or std.mem.eql(u8, platform, "blitz")) "boink dev app.roc" else "boink build app.roc";
+    const next = if (routes) "boink dev app.roc" else if (std.mem.eql(u8, platform, "web") or std.mem.eql(u8, platform, "blitz")) "boink dev app.roc" else "boink build app.roc";
     var msg: std.ArrayList(u8) = .empty;
-    try msg.print(a, "boink new: a {s} app in {s}. Next:\n  cd {s} && {s}\n", .{ platform, target, target, next });
+    try msg.print(a, "boink new: a {s}{s} app in {s}. Next:\n  cd {s} && {s}\n", .{ if (routes) "routed " else "", platform, target, target, next });
+    if (routes) try msg.appendSlice(a, "  boink build app.roc writes the site into dist/ (RECIPES, \"Deploy a site\": the base path, the fallback, one file)\n");
     try Io.File.stdout().writeStreamingAll(io, msg.items);
     return 0;
 }

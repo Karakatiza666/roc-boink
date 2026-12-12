@@ -109,7 +109,7 @@ One model, one set of handlers, several targets. Each has a recipe with the comm
 
 | Command | What it does |
 |---|---|
-| `boink new DIR [--platform=web\|blitz\|dvui\|macos] [--urls=FILE]` | A new counter app from a template |
+| `boink new DIR [--platform=web\|blitz\|dvui\|macos] [--routes] [--urls=FILE]` | A new counter app from a template; `--routes` a routed web app |
 | `boink dev [--host=web\|blitz\|macos\|dvui] [--port=N] [--no-host-build] [build options] app.roc [-- app args]` | Build, serve or run, watch, and reload; a markup change needs no build and the model is kept. `--port` is the web server's (default 8788) |
 | `boink check [options] [app.roc]` | Type-check with the templates compiled |
 | `boink build [options] [app.roc]` | Build the app. Takes the options of `roc build`; `--check` makes the check build (render law on, for the browser tests), `--headless` builds a DVUI app on its headless platform |

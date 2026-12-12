@@ -1,0 +1,74 @@
+app [Model, main] {
+	pf: platform "../../../platforms/web/main.roc",
+	core: "../../../packages/core/main.roc",
+	html: "../../../packages/html/main.roc",
+}
+
+import core.App
+import html.Html exposing [attr, el, on_click_with, on_port, text, text_of]
+import core.View
+import core.Ctx
+import core.Router
+
+# The app of tests/spec/specs/router.scm (RT4): the web router host, `platforms/web/www/router.js`.
+# It starts under the base `/router` (the router drops the trailing slash of the page's URL),
+# sends a command in `init!` (it waits for the add-on), shows where the router says the app is,
+# and has a link, a link with a trailing slash, a button for a `javascript:` URL, a button for a
+# push and a tall page (`#deep` is near its end) for the scroll rules.
+Model : { nav : Router.Nav }
+
+main = App.{ init!, view }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, ctx| {
+	Router.start!(ctx, { base: "/router", transitions: Bool.False, urls: Path })
+	Router.replace!(ctx, "/router/?early=1")
+	{ nav: Router.start("/router/", 0) }
+}
+
+arrived : Str, Model -> Model
+arrived = |event, m|
+	match Router.event(event) {
+		Ok(Nav(e)) => { nav: Router.apply(m.nav, e) }
+		_ => m
+	}
+
+view : View(Model)
+view =
+	el(
+		"div",
+		[attr("style", "position:absolute;top:0;left:0;height:3000px")],
+		[
+			el("p", [attr("id", "where")], [text_of(|m| "${m.nav.url} at ${m.nav.at.to_str()}")]),
+			el("a", [attr("id", "about"), attr("href", "/router/about")], [text("About")]),
+			el("a", [attr("id", "slash"), attr("href", "/router/slash/")], [text("Slash")]),
+			el(
+				"button",
+				[
+					attr("id", "push-x"),
+					on_click_with(
+						|m, ctx| {
+							Router.push!(ctx, "/router/x?n=1")
+							m
+						},
+					),
+				],
+				[text("Push x")],
+			),
+			el(
+				"button",
+				[
+					attr("id", "push-js"),
+					on_click_with(
+						|m, ctx| {
+							Router.push!(ctx, "javascript:document.title='pwned'")
+							m
+						},
+					),
+				],
+				[text("Push javascript")],
+			),
+			el("a", [attr("id", "deep"), attr("href", "/router/deep"), attr("style", "position:absolute;top:2800px")], [text("Deep")]),
+			on_port("boink.nav", arrived),
+		],
+	)

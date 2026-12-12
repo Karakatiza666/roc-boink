@@ -31,6 +31,8 @@ function routeFor(app, rest) {
       return { files: [`${ex}/www/style.css`], type: 'text/css' };
     case '/runtime.js':
       return { files: ['platforms/web/www/runtime.js'], type: 'text/javascript' };
+    case '/router.js':
+      return { files: ['platforms/web/www/router.js'], type: 'text/javascript' };
     case '/test-clock.js':
       return { files: ['platforms/web/www/test-clock.js'], type: 'text/javascript' };
     case '/test-resub.js':
@@ -242,8 +244,13 @@ http
       return res.end();
     }
     const app = path.slice(1, at);
-    const route = /^[a-z0-9_]+$/.test(app) ? routeFor(app, path.slice(at)) : null;
-    for (const file of route?.files ?? []) {
+    const route0 = /^[a-z0-9_]+$/.test(app) ? routeFor(app, path.slice(at)) : null;
+    // The history fallback of a routed app (RT4): a request for a page (`accept: text/html`)
+    // under the app's prefix, with no file extension and no file of that name, gets the app's
+    // page, whose relative URLs (`'./runtime.js'`) then point at the prefix.
+    const wantsPage = req.method === 'GET' && /^[a-z0-9_]+$/.test(app) && (req.headers.accept ?? '').includes('text/html') && !/\.[^/]*$/.test(path.slice(at));
+    const shell = wantsPage ? { ...routeFor(app, '/'), shell: true } : null;
+    for (const [route, file] of [...(route0?.files ?? []).map((f) => [route0, f]), ...(shell?.files ?? []).map((f) => [shell, f])]) {
       try {
         let body = await readFile(file);
         // A page with the marker gets the static render of its app (hydration, docs 11.7).
@@ -294,6 +301,7 @@ http
         if (route.type === 'text/html' && url.searchParams.has('quiet')) {
           body = body.toString().replace('<script', '<script src="test-quiet.js"></script>\n  <script');
         }
+        if (route.shell) body = body.toString().replaceAll("'./", `'/${app}/`).replace(/src="([a-z-]+\.js)"/g, `src="/${app}/$1"`);
         res.writeHead(200, headers(route.type));
         return res.end(body);
       } catch {}

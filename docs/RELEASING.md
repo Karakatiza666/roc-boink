@@ -50,7 +50,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 
 | File | Made by |
 |---|---|
-| `roc-boink-runtime.js`, the browser runtime a page hosts | `scripts/release.sh` |
+| `roc-boink-runtime.js`, the browser runtime a page hosts, and `roc-boink-router.js`, the router's add-on (`Router` apps; the page's mount option `addons`) | `scripts/release.sh` |
 | `manifest.json`: version, commit, Roc version, base URL, and the name, hash, file, URL, sha256 and size of every bundle, the runtime and the archives | `scripts/release.sh`; the platform and tools steps add their rows |
 | `manifest-macos.json`: the same for the macOS half (core, appkit and the macOS platform) | `scripts/release-macos.sh bundle VERSION` on the Mac; it lands in `dist/macos-VERSION/` and is copied (section 3) |
 | `urls.txt`: one line for each bundle that an app header names, the name then the URL | `scripts/release.sh`; the platform steps add their rows |

@@ -1,0 +1,5 @@
+<nav>
+	<a href={Route.href(Index)} class:active={route == Index}>Home</a>
+	<a href={Route.href(About)} class:active={route == About}>About</a>
+</nav>
+<main>{@render children()}</main>

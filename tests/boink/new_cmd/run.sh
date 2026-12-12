@@ -7,7 +7,7 @@
 #    strings, 2 no roc: entry, 3 keys are rows of the lists, 5 no filled URL), and each app.roc
 #    parses (roc fmt of a copy); mutants: a placeholder in Counter.boink, one in the app.roc
 #    body, a roc: entry, an https:// URL, a key that is no row, each fails.
-# 2. For each platform: `boink new --urls` writes the template with only its placeholders
+# 2. (--routes: the web-routes template, subdirectories, not a --platform value, web only.) For each platform: `boink new --urls` writes the template with only its placeholders
 #    replaced (compare, byte for byte); mutant: an output with one more byte fails.
 # 3. The messages: a dir that is not empty (names the dir), a dev build without --urls (a
 #    versioned boink: no server on the base, and no curl on PATH), a row
@@ -22,8 +22,9 @@ chk="python3 -I $root/scripts/boink-new-check.py"
 rm -rf "$work"; mkdir -p "$work"
 fail=0
 bad() { echo "FAIL new_cmd: $*"; fail=1; }
-platforms=$(ls "$root/templates/new" | LC_ALL=C sort | paste -sd'|')
-[ "$platforms" = "blitz|dvui|macos|web" ] || bad "templates/new has $platforms"
+templates=$(ls "$root/templates/new" | LC_ALL=C sort | paste -sd'|')
+[ "$templates" = "blitz|dvui|macos|web|web-routes" ] || bad "templates/new has $templates"
+platforms="blitz|dvui|macos|web"
 $chk resolve "$root/templates/new" "$here/urls.txt" "$here/manifest-macos.json" || bad "resolve"
 cp -r "$root/templates/new" "$work/tpl-mut"
 sed -i 's/{{roc-boink-core}}/{{roc-boink-nope}}/' "$work/tpl-mut/web/app.roc"
@@ -31,7 +32,7 @@ if $chk resolve "$work/tpl-mut" "$here/urls.txt" "$here/manifest-macos.json" 2> 
 grep -q 'roc-boink-nope' "$work/mut1.log" || bad "mutant: no message names roc-boink-nope"
 lists="$here/urls.txt $here/manifest-macos.json"
 $chk rules "$root/templates/new" $lists || bad "rules"
-for p in web blitz dvui macos; do
+for p in web web-routes blitz dvui macos; do
   cp "$root/templates/new/$p/app.roc" "$work/parse-$p.roc"
   "$2" fmt "$work/parse-$p.roc" > "$work/parse-$p.log" 2>&1 || bad "$p/app.roc does not parse: $(cat "$work/parse-$p.log")"
 done
@@ -52,6 +53,18 @@ for p in web blitz dvui macos; do
   $chk compare "$root/templates/new/$p" "$work/$p" "$u" || bad "compare $p"
   ! grep -q '{{' "$work/$p"/* || bad "$p: a placeholder is left"
 done
+# `--routes`: the web-routes template, with its subdirectories (routes/about/Page.boink ...).
+if ! out=$(timeout 20 "$boink" new "$work/routed" --routes --urls="$here/urls.txt" 2>&1); then bad "boink new --routes: $out"
+else
+  grep -qF "cd $work/routed && boink dev app.roc" <<< "$out" || bad "routes: no next step in: $out"
+  $chk compare "$root/templates/new/web-routes" "$work/routed" "$here/urls.txt" || bad "compare routes"
+  [ -f "$work/routed/routes/about/Page.boink" ] && [ -f "$work/routed/routes/[...path]/Page.boink" ] && [ -f "$work/routed/.gitignore" ] && [ ! -e "$work/routed/Build.roc" ] || bad "routes: the files are not the routed template's"
+fi
+msg=$(timeout 20 "$boink" new "$work/r2" --routes --platform=blitz --urls="$here/urls.txt" 2>&1) && bad "--routes with blitz was taken"
+grep -qF -- "--routes makes a web app" <<< "$msg" || bad "routes blitz: $msg"
+[ ! -e "$work/r2" ] || bad "--routes with blitz wrote $work/r2"
+msg=$(timeout 20 "$boink" new "$work/r3" --platform=web-routes --urls="$here/urls.txt" 2>&1) && bad "web-routes as a platform was taken"
+grep -qF "the platforms are $platforms" <<< "$msg" || bad "web-routes as a platform: $msg"
 cp -r "$work/web" "$work/web-mut"; printf ' ' >> "$work/web-mut/app.roc"
 if $chk compare "$root/templates/new/web" "$work/web-mut" "$here/urls.txt" 2> /dev/null; then bad "mutant: a changed output passed compare"; fi
 # The messages.
@@ -86,6 +99,6 @@ grep -qF -- "--urls manifest-macos.json" <<< "$msg" || bad "macos hint: $msg"
 msg=$(timeout 20 "$boink" new "$work/x" --platform=foo 2>&1) && bad "an unknown platform was taken"
 grep -qF "the platforms are $platforms" <<< "$msg" || bad "unknown platform: $msg"
 msg=$(timeout 20 "$boink" 2>&1)
-grep -qF "boink new <dir> [--platform=$platforms] [--urls=<file>]" <<< "$msg" || bad "usage: $msg"
+grep -qF "boink new <dir> [--platform=$platforms] [--routes] [--urls=<file>]" <<< "$msg" || bad "usage: $msg"
 [ $fail = 0 ] && echo "[new_cmd] passed"
 exit $fail
