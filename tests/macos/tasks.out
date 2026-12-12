@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 2 PROTO 15 ATTRDEF 3 HANDLER 4 SLOT 1 CLONE 2 TEXT 2 ATTR 3 | views 8 calls 6 blocks 2
+= TEMPLATE 3 PROTO 20 ATTRDEF 3 HANDLER 6 SLOT 2 CLONE 3 TEXT 2 ATTR 3 | views 10 calls 7 blocks 3
 > dump
 (window
   (vstack :spacing "12" :padding "20 20 20 20"
@@ -8,16 +8,18 @@
     (hstack :spacing "8"
       (button "Load")
       (button "Hide")
-      (button "Deep"))
-    (button "Slow")))
+      (button "Deep")
+      (button "First"))
+    (button "Slow")
+    (button "Keep")))
 > click button "Load"
-= TEXT 2 TIMER 1 | views 0 calls 2 blocks 2 tasks 1
+= TEXT 2 TIMER 1 | views 0 calls 2 blocks 3 tasks 1
   @0 t1 start
   @0 t1 sleep 100
 > advance 50
-= | views 0 calls 0 blocks 2 tasks 1
+= | views 0 calls 0 blocks 3 tasks 1
 > click button "Load"
-= TEXT 1 TIMER 1 TIMER_CANCEL 1 | views 0 calls 2 blocks 2 tasks 1
+= TEXT 1 TIMER 1 TIMER_CANCEL 1 | views 0 calls 2 blocks 3 tasks 1
   @50 t1 cancel (key)
   @50 t2 start
   @50 t1 sleep: canceled
@@ -25,9 +27,9 @@
   @50 t1 end (canceled)
   @50 t2 sleep 100
 > advance 50
-= | views 0 calls 0 blocks 2 tasks 1
+= | views 0 calls 0 blocks 3 tasks 1
 > advance 50
-= TEXT 1 | views 0 calls 1 blocks 2
+= TEXT 1 | views 0 calls 1 blocks 3
   @150 t2 write (calls 1)
   @150 t2 write (calls 0)
   @150 t2 end
@@ -39,43 +41,53 @@
     (hstack :spacing "8"
       (button "Load")
       (button "Hide")
-      (button "Deep"))
-    (button "Slow")))
+      (button "Deep")
+      (button "First"))
+    (button "Slow")
+    (button "Keep")))
 > click button "Slow"
-= TIMER 1 | views 0 calls 0 blocks 2 tasks 1
+= TIMER 1 | views 0 calls 0 blocks 3 tasks 1
   @150 t3 start
   @150 t3 sleep 200
+> click button "Keep"
+= | views 0 calls 0 blocks 3 tasks 2
+  @150 t4 start root
+  @150 t4 sleep 200
 > click button "Hide"
-= REMOVE 1 TIMER_CANCEL 1 | views 0 calls 1 blocks 1
+= REMOVE 2 | views 0 calls 2 blocks 1 tasks 1
   @150 t3 cancel (block gone)
   @150 t3 sleep: canceled
   @150 t3 write dropped (canceled)
   @150 t3 end (canceled)
 > advance 300
-= | views 0 calls 0 blocks 1
+= TEXT 1 | views 0 calls 8 blocks 1
+  @350 t4 write (calls 4)
+  @350 t4 write (calls 4)
+  @350 t4 end
 > dump
 (window
   (vstack :spacing "12" :padding "20 20 20 20"
-    (text "loaded at 1700000000150")
+    (text "kept")
     (text "2")
     (hstack :spacing "8"
       (button "Load")
       (button "Hide")
-      (button "Deep"))))
+      (button "Deep")
+      (button "First"))))
 > click button "Deep"
-log: task t4 crashed: stack overflow (the stack guard)
+log: task t5 crashed: stack overflow (the stack guard)
 = | views 0 calls 0 blocks 1
-  @450 t4 start
-  @450 t4 crashed: stack overflow (the stack guard)
+  @450 t5 start
+  @450 t5 crashed: stack overflow (the stack guard)
 > click button "Load"
 = TEXT 2 TIMER 1 | views 0 calls 2 blocks 1 tasks 1
-  @450 t5 start
-  @450 t5 sleep 100
+  @450 t6 start
+  @450 t6 sleep 100
 > advance 100
 = TEXT 1 | views 0 calls 1 blocks 1
-  @550 t5 write (calls 1)
-  @550 t5 write (calls 0)
-  @550 t5 end
+  @550 t6 write (calls 1)
+  @550 t6 write (calls 0)
+  @550 t6 end
 > dump
 (window
   (vstack :spacing "12" :padding "20 20 20 20"
@@ -84,6 +96,36 @@ log: task t4 crashed: stack overflow (the stack guard)
     (hstack :spacing "8"
       (button "Load")
       (button "Hide")
-      (button "Deep"))))
+      (button "Deep")
+      (button "First"))))
+> click button "First"
+= TIMER 1 | views 0 calls 0 blocks 1 tasks 1
+  @550 t7 start
+  @550 t7 sleep 100
+> advance 50
+= | views 0 calls 0 blocks 1 tasks 1
+> click button "First"
+= | views 0 calls 4 blocks 1 tasks 1
+  @600 t8 start
+  @600 t8 key first held
+  @600 t8 write (calls 4)
+  @600 t8 end
+> advance 50
+= TEXT 1 | views 0 calls 8 blocks 1
+  @650 t7 write (calls 4)
+  @650 t7 write (calls 4)
+  @650 t7 end
+> advance 100
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "12" :padding "20 20 20 20"
+    (text "loaded at 1700000000550")
+    (text "4")
+    (hstack :spacing "8"
+      (button "Load")
+      (button "Hide")
+      (button "Deep")
+      (button "First"))))
 > render
-<vstack spacing="12" padding="20 20 20 20"><text>loaded at 1700000000550</text><text>3</text><hstack spacing="8"><button>Load</button><button>Hide</button><button>Deep</button></hstack></vstack>
+<vstack spacing="12" padding="20 20 20 20"><text>loaded at 1700000000550</text><text>4</text><hstack spacing="8"><button>Load</button><button>Hide</button><button>Deep</button><button>First</button></hstack></vstack>

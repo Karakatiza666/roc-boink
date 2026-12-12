@@ -10,13 +10,16 @@ import core.View
 import core.Ctx
 import core.Io
 import core.Lens
+import pf.Task
 
 # The scheduler's rule app (phase 10, tests/dvui/sched/rules.scm): owners (a
 # handler's block, a task node, an `each` item), cancel by key (`ctx.latest!`,
 # `ctx.cancel!`, `io.latest!` sharing the key table), a `show`n task node, a write
 # that makes its own task stale (R7), a stale read after the item is removed (R9),
 # handler first (R4), the yield budget (R13), `when!`, an `io.run!` sibling that
-# outlives its starter, and `defer!`.
+# outlives its starter, `defer!`, and the task modes of F4: `ctx.first!` (the
+# running task wins), `Fut.cancel!` (one child), `ctx.root()` (an item's task
+# that outlives its item, and a cancel in the root's key table).
 Row : { id : Str, name : Str, status : Str, count : U64, note : Str }
 
 Model : {
@@ -31,6 +34,8 @@ Model : {
 	sum : U64,
 	presses : U64,
 	reached : Str,
+	firsts : U64,
+	futs : Str,
 }
 
 main = App.{ init!, view }
@@ -48,6 +53,8 @@ init! = |_args, _ctx| {
 	sum: 0,
 	presses: 0,
 	reached: "no",
+	firsts: 0,
+	futs: "",
 }
 
 row_of : U64 -> Row
@@ -87,6 +94,48 @@ compute! = |io| {
 		$i = $i + 1
 	}
 	io.write!(|m| { ..m, sum: $s })
+	Ok({})
+}
+
+# `ctx.first!` (F4): a press while this runs under its key starts nothing.
+first_job! : Io(Model) => Try({}, [Canceled])
+first_job! = |io| {
+	io.sleep!(300)?
+	io.write!(|m| { ..m, firsts: m.firsts + 1 })
+	Ok({})
+}
+
+# `Fut.cancel!` (F4): of two children, the canceled one gives `Canceled`, its sibling its result.
+futs! : Io(Model) => Try({}, [Canceled])
+futs! = |io| {
+	a = Task.spawn!(
+		io,
+		|c| {
+			c.sleep!(100)?
+			Ok("a")
+		},
+	)
+	b = Task.spawn!(
+		io,
+		|c| {
+			c.sleep!(100)?
+			Ok("b")
+		},
+	)
+	a.cancel!()
+	ra = a.await!() ?? "a canceled"
+	rb = b.await!() ?? "b canceled"
+	io.write!(|m| { ..m, futs: "${ra}, ${rb}" })
+	Ok({})
+}
+
+# `ctx.root()` (F4): a row's task owned by the app's root block. It writes the row; after the
+# row is removed it runs on, and its writes are dropped.
+save! : Io(Row) => Try({}, [Canceled])
+save! = |io| {
+	io.write!(|r| { ..r, note: "saving" })
+	io.sleep!(200)?
+	io.write!(|r| { ..r, note: "saved" })
 	Ok({})
 }
 
@@ -266,6 +315,38 @@ view =
 					Dvui.scope("reached", Dvui.label([Dvui.id("reached")], [Dvui.text_of(|m| m.reached)])),
 					Dvui.button([Dvui.id("add"), Dvui.on_click(|m| { ..m, rows: m.rows.append(row_of(m.next)), next: m.next + 1 }).writes("rows next")], [Dvui.text("Add")]),
 					Dvui.scope("rows", Dvui.column([Dvui.id("rows")], [Dvui.each(rows_lens, |r| r.id, row)])),
+					Dvui.scope(
+						"firsts",
+						Dvui.button(
+							[
+								Dvui.id("first"),
+								Dvui.on_click_with(
+									|m, ctx| {
+										ctx.first!("first", first_job!)
+										m
+									},
+								),
+							],
+							[Dvui.text("First")],
+						),
+					),
+					Dvui.scope("firsts", Dvui.label([Dvui.id("firsts")], [Dvui.text_of(|m| m.firsts.to_str())])),
+					Dvui.scope(
+						"futs",
+						Dvui.button(
+							[
+								Dvui.id("futs"),
+								Dvui.on_click_with(
+									|m, ctx| {
+										ctx.run!(futs!)
+										m
+									},
+								),
+							],
+							[Dvui.text("Futs")],
+						),
+					),
+					Dvui.scope("futs", Dvui.label([Dvui.id("futs-out")], [Dvui.text_of(|m| m.futs)])),
 				],
 			),
 		],
@@ -303,6 +384,32 @@ row =
 			),
 			Dvui.button([Dvui.class("go"), Dvui.on_click(|r| { ..r, status: "run" })], [Dvui.text("Go")]),
 			Dvui.button([Dvui.class("remove"), Dvui.on_click_remove({})], [Dvui.text("x")]),
+			# Owned by the root block (F4): removing the row does not cancel it. Under the key
+			# "save" of the root's key table, so `unsave` (a row's handler) reaches it.
+			Dvui.button(
+				[
+					Dvui.class("save"),
+					Dvui.on_click_with(
+						|r, ctx| {
+							ctx.root().latest!("save", save!)
+							r
+						},
+					),
+				],
+				[Dvui.text("Save")],
+			),
+			Dvui.button(
+				[
+					Dvui.class("unsave"),
+					Dvui.on_click_with(
+						|r, ctx| {
+							ctx.root().cancel!("save")
+							r
+						},
+					),
+				],
+				[Dvui.text("Unsave")],
+			),
 			# R7: the write of "done" hides this task's own node, so the task is
 			# canceled at that write: "late" is dropped, the next wait gives Canceled.
 			Dvui.show(

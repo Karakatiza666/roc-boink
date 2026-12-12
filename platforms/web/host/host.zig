@@ -502,10 +502,13 @@ const ReplyKind = enum(u8) { http, time, call, task_fn, task, deferred };
 /// give status 2 and its writes are dropped), and `io` once it read or wrote the model.
 /// `deps`: the write set of the handler that started it (`E.ACT_DEPS`, paths, or its
 /// writer list, `Compiler.writerSet`), made a mask when the reply is applied (a host with
-/// sets; nothing on the others). A task's child keeps its parent's.
+/// sets; nothing on the others). A task's child keeps its parent's. `root`: a task of
+/// `Ctx.root` (F4): the root block owns it, its key table is the root's (anchor 0), and
+/// it runs when its block went before it started; its children and the tasks it starts
+/// are root tasks too.
 const Deps = if (SETS) u64 else void;
 const ALL_DEPS: Deps = if (SETS) std.math.maxInt(u64) else {};
-const Reply = struct { block: u32, f: Callable, kind: ReplyKind, owner: u32 = NONE, io: bool = false, deps: Deps = ALL_DEPS };
+const Reply = struct { block: u32, f: Callable, kind: ReplyKind, owner: u32 = NONE, io: bool = false, root: bool = false, deps: Deps = ALL_DEPS };
 var REPLIES: std.ArrayList(Reply) = .empty;
 var FREE_REPLIES: std.ArrayList(u32) = .empty;
 var EFFECTS = lib.wordbuf.WordBuf{};
@@ -754,8 +757,13 @@ var CUR_SCOPE: u32 = 0;
 /// model parts on their saved stacks, so the capture check waits until there are none.
 var IO_TASKS: u32 = 0;
 
+/// `Ctx.root` (F4, `Io` kind 65): the next task started is a root task.
+var ROOT_NEXT: bool = false;
+
 export fn roc_task(block: u32, f: Callable) callconv(.c) void {
     var owner = CUR_OWNER;
+    var root = ROOT_NEXT;
+    ROOT_NEXT = false;
     if (CUR_TASK != NONE) {
         // R6: a canceled task starts nothing. A task's child belongs to the task's owner.
         if (!taskLive(CUR_TASK)) {
@@ -763,9 +771,11 @@ export fn roc_task(block: u32, f: Callable) callconv(.c) void {
             return;
         }
         owner = REPLIES.items[CUR_TASK].owner;
+        root = root or REPLIES.items[CUR_TASK].root;
     }
     const id = eReply(E_TASK, block, f, .task_fn);
-    REPLIES.items[id].owner = owner;
+    REPLIES.items[id].owner = if (root) 0 else owner;
+    REPLIES.items[id].root = root;
     // The starter, for the task path in errors (R12).
     epush(CUR_TASK);
 }
@@ -785,6 +795,7 @@ export fn roc_spawn(f: Callable) callconv(.c) u64 {
     const r = REPLIES.items[p];
     const id = eReply(E_SPAWN, r.block, f, .task_fn);
     REPLIES.items[id].owner = r.owner;
+    REPLIES.items[id].root = r.root;
     epush(p);
     return id;
 }
@@ -806,13 +817,14 @@ noinline fn taskLive(id: u32) bool {
 
 /// JS asks or tells about task `id` (one export, so an app pays one entry). op 0:
 /// 1 while it is not canceled (JS aborts the wait of one that is); 1: cancel it (a
-/// key; its next wait gives status 2); 2: its anchor, the block of its key table.
+/// key; its next wait gives status 2); 2: its anchor, the block of its key table (0, the
+/// root's, for a root task and outside a task).
 export fn task_ctl(id: u32, op: u32) u32 {
     if (id >= REPLIES.items.len or REPLIES.items[id].f == null) return 0;
     const r = &REPLIES.items[id];
     switch (op) {
         1 => r.owner = NONE,
-        2 => return r.block,
+        2 => return if (r.root) 0 else r.block,
         else => {},
     }
     return @intFromBool(taskLive(id));
@@ -842,6 +854,10 @@ export fn roc_access(tagged: u32, f: Callable) callconv(.c) TaskArg {
         REPLIES.items[id].io = true;
         IO_TASKS += 1;
     }
+    // A root task (`Ctx.root`) that reads or writes its part after the part went: the write
+    // is dropped and the task is canceled here, so the stale read of an `each` item that
+    // may follow ends it quietly (R9 on the web), as it ends a canceled task.
+    if (REPLIES.items[id].root and liveBlock(REPLIES.items[id].block) == null) REPLIES.items[id].owner = NONE;
     if (mode == 0 and taskLive(id)) {
         if (liveBlock(REPLIES.items[id].block)) |i| {
             writeFrom(i);
@@ -877,9 +893,11 @@ extern "env" fn js_io(kind: u32, num: f64, ap: usize, al: usize, cp: usize, cl: 
 /// mode probe 0, now 5, stdin 10, print 11, cancel a key 12, task error 14, exit 15,
 /// take a key 17, monotonic 18, network probe 19, WebSocket send 21, 22, close 25,
 /// buffered amount 28, scope open 62. `NO_WAIT_HI` bit k: `Io` kind 64 + k (wait kind
-/// 164 + k): storage 70 to 73, save 82, release 83, file URL 84 (one u128 mask made examples/shared 575 B bigger).
+/// 164 + k): cancel a child 64 (`Fut.cancel!`) and the root owner 65 (`Ctx.root`), both
+/// done here (JS answers 3), storage 70 to 73, save 82, release 83, file URL 84 (one u128
+/// mask made examples/shared 575 B bigger).
 const NO_WAIT: u64 = 1 << 0 | 1 << 5 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 14 | 1 << 15 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 21 | 1 << 22 | 1 << 25 | 1 << 28 | 1 << 62;
-const NO_WAIT_HI: u32 = 0xf << 6 | 7 << 18;
+const NO_WAIT_HI: u32 = 3 | 0xf << 6 | 7 << 18;
 
 fn noWait(kind: u32) bool {
     const k = kind -% 100;
@@ -893,6 +911,13 @@ export fn roc_wait(kind: u32, num: u64, a: RocStr, b: RocStr, c: abi.RocListWith
     const cs = c.items();
     const task = CUR_TASK;
     if (noWait(kind)) {
+        if (kind == 165) ROOT_NEXT = true;
+        // `Fut.cancel!` (kind 64): the child is canceled here; the next update (a WROTE effect
+        // asks for one) aborts its wait, and its scopes cancel its own children as it unwinds.
+        if (kind == 164) {
+            _ = task_ctl(@truncate(num), 1);
+            epush(E_WROTE);
+        }
         var out = [2]u32{ 0, 0 };
         if (DEBUG) IN_IO = true;
         const status = js_io(kind, @floatFromInt(num), @intFromPtr(as.ptr), as.len, @intFromPtr(cs.ptr), cs.len, @intFromPtr(&out), task);
@@ -943,7 +968,8 @@ fn runTask(id: u32) u32 {
     if (id >= REPLIES.items.len) trap();
     const r = REPLIES.items[id];
     if (r.f == null or r.kind != .task_fn) trap();
-    if (liveBlock(r.block) == null) {
+    // A root task runs also when its block went (its writes through it are dropped).
+    if (!r.root and liveBlock(r.block) == null) {
         drop_reply(id);
         STAT_DROPPED += 1;
         return 0;

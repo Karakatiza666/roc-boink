@@ -50,8 +50,29 @@ ok 48 click css "#rows .watch" @1
 ok 49 click css "#rows .remove" @1
 ok 50 advance 300
 ok 51 expect-count css "#rows li" 1
-ok 52 expect-text css "#rows li" "r1:seen r1watchremove"
+ok 52 expect-text css "#rows li" "r1:seen r1watchremovesave"
 ok 53 expect-no-task-errors
 ok 54 host "expect" "running" "0"
-ok 55 expect-law
-passed 55 of 55
+ok 55 click css "#first"
+ok 56 advance 100
+ok 57 click css "#first"
+ok 58 advance 200
+ok 59 expect-text css "#firsts" "1"
+ok 60 advance 200
+ok 61 expect-text css "#firsts" "1"
+ok 62 click css "#first"
+ok 63 advance 300
+ok 64 expect-text css "#firsts" "2"
+ok 65 click css "#futs"
+ok 66 advance 100
+ok 67 expect-text css "#futs-out" "a canceled, b"
+ok 68 click css "#rows .save" @0
+ok 69 expect-text css "#rows li" "r1:savingwatchremovesave"
+ok 70 click css "#rows .remove" @0
+ok 71 expect-count css "#rows li" 0
+ok 72 host "expect" "running" "1"
+ok 73 advance 300
+ok 74 host "expect" "running" "0"
+ok 75 expect-no-task-errors
+ok 76 expect-law
+passed 76 of 76

@@ -309,6 +309,8 @@ struct State {
     live: Vec<*mut Info>,
     serial: u32,
     keys: Vec<KeyEntry>,
+    /// Kind 65 (`Ctx.root`, F4): the next `Host.start!` is owned by the root block.
+    root_next: bool,
     snaps: Vec<Snap>,
     /// Live tasks whose env block is not the root (`engine::keep_before` while > 0).
     item_tasks: usize,
@@ -382,6 +384,7 @@ impl State {
             live: Vec::new(),
             serial: 0,
             keys: Vec::new(),
+            root_next: false,
             snaps: Vec::new(),
             item_tasks: 0,
             parked: Vec::new(),
@@ -638,7 +641,7 @@ fn enable_sim(seed: u64) {
 fn start_recorded() {
     let rec = std::mem::take(&mut ts().recorded);
     for (block, key, task, act) in rec {
-        start_task_as(block, &key, task, act);
+        start_task_as(block, &key, task, act, false);
     }
 }
 
@@ -1279,16 +1282,20 @@ fn snap_of(bh: u32) -> Option<usize> {
 
 /// Start a task (`Host.start!`). Takes the box.
 pub fn start_task(block: u32, key: &str, task: RocErasedCallable) {
+    // `Ctx.root` (kind 65 just before): the root block owns the task.
+    let root = std::mem::take(&mut ts().root_next);
     let act = engine::act().map(|a| (a, engine::act_writes()));
     if mode() == Mode::Record {
-        ts().recorded.push((block, key.to_string(), task, act));
+        // Started with no act, a recorded task is the root's.
+        ts().recorded.push((block, key.to_string(), task, if root { None } else { act }));
         return;
     }
-    start_task_as(block, key, task, act);
+    start_task_as(block, key, task, act, root);
 }
 
-/// `start_task` with the act that started the task (None: a task or `init!` did).
-fn start_task_as(block: u32, key: &str, task: RocErasedCallable, act: Option<(engine::Act, u64)>) {
+/// `start_task` with the act that started the task (None: a task or `init!` did); `root`:
+/// owned by the root block, which keeps its key table (`Ctx.root`).
+fn start_task_as(block: u32, key: &str, task: RocErasedCallable, act: Option<(engine::Act, u64)>, root: bool) {
     let mut owner = Owner { block: 0, sub: NONE };
     let mut path = String::new();
     let mut writes = engine::ALL_WRITES;
@@ -1316,6 +1323,9 @@ fn start_task_as(block: u32, key: &str, task: RocErasedCallable, act: Option<(en
         path = format!("{} > {}", inf(cur).path, if key.is_empty() { "run" } else { key });
     } else {
         path.push_str("init");
+    }
+    if root {
+        owner = Owner { block: 0, sub: NONE };
     }
     if ts().live.len() >= ts().max_tasks {
         // R15: a refused start is a task canceled at once.
@@ -1362,7 +1372,7 @@ fn start_task_as(block: u32, key: &str, task: RocErasedCallable, act: Option<(en
     let id = sched::spawn_detached(Body::Unit(task), i as *mut c_void);
     inf(i).id = id;
     unsafe { (*sched::get(id).unwrap()).label = inf(i).serial };
-    note(format!("t{} start [{}]{}{}", inf(i).serial, inf(i).path, if key.is_empty() { "" } else { " key " }, key));
+    note(format!("t{} start [{}]{}{}{}", inf(i).serial, inf(i).path, if key.is_empty() { "" } else { " key " }, key, if root { " root" } else { "" }));
     if !key.is_empty() {
         enter_key(i, key);
     }
@@ -2023,6 +2033,11 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         }
         return answer(200, 0, b"", b"");
     }
+    // `Ctx.root` (F4): the next `Host.start!` is owned by the root block; any mode.
+    if kind == 65 {
+        ts().root_next = true;
+        return answer(200, 0, b"", b"");
+    }
     // `Window.focus!` (M6): raise the window showing the first match of a selector.
     if kind == 57 {
         let ok = crate::ui::request_raise(&a.text());
@@ -2157,8 +2172,26 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
                 return answer(200, 0, b"", b"");
             }
             let k = a.text();
+            // `num` 1 (`first!`): a live task that holds the key keeps it; this one gets 7.
+            if num & 1 != 0 {
+                if let Some(n) = find_key(inf(i).anchor, &k) {
+                    let id = ts().keys[n].id;
+                    if id != inf(i).id && info_by_id(id).is_some_and(|o| !inf(o).canceled) {
+                        note(format!("t{serial} key {k} held"));
+                        return answer(7, 0, b"", b"");
+                    }
+                }
+            }
             note(format!("t{serial} take key {k}"));
             enter_key(i, &k);
+            answer(200, 0, b"", b"")
+        }
+        64 => {
+            // `Fut.cancel!`: the child `num` and its descendants (R6).
+            if let Some(c) = info_by_id(num) {
+                note(format!("t{serial} cancel t{}", inf(c).serial));
+                cancel_task(c, "fut");
+            }
             answer(200, 0, b"", b"")
         }
         30..=41 | 45 | 46 | 50..=56 => {

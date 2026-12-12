@@ -7,7 +7,9 @@
 # first task, so nothing is written at 100 ms, and the new task writes at 150 ms. `Slow`
 # is inside {#if shown}: `Hide` frees its block, which cancels its task before its write.
 # `Deep` recurses until its stack runs out: the task is abandoned (R14), and a click after
-# it still runs.
+# it still runs. F4: `Keep` (`ctx.root()`, "start root") is not canceled by `Hide`: it runs
+# to its end and writes `value` ("kept"), a field of the model. `First` (`first!`): the click
+# at 50 ms starts nothing ("key first held"), so `loads` grows by one at 100 ms.
 start
 dump
 click button "Load"
@@ -17,11 +19,18 @@ advance 50
 advance 50
 dump
 click button "Slow"
+click button "Keep"
 click button "Hide"
 advance 300
 dump
 click button "Deep"
 click button "Load"
+advance 100
+dump
+click button "First"
+advance 50
+click button "First"
+advance 50
 advance 100
 dump
 render

@@ -851,7 +851,7 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 14 | task error | `text` the inspected error | 200 | no |
 | 15 | exit | `num` code | 200 (the caller is then canceled) | no |
 | 16 | digest | `text` `SHA-1`/`SHA-256`/`SHA-384`/`SHA-512`; `body` bytes | `body` the hash | no |
-| 17 | take a key | `text` key | 200: the task with that key in the key table of the running task's owner is canceled, and the running task is entered under the key (`ctx.latest!`, `io.latest!`) | no |
+| 17 | take a key | `text` key; `num` 0, or 1 first wins | 200: the task with that key in the key table of the running task's owner is canceled, and the running task is entered under the key (`ctx.latest!`, `io.latest!`). With `num` 1 (`ctx.first!`, `io.first!`, F4): 7 when another live task holds the key (it keeps it; the caller ends without running), else 200 as above | no |
 | 18 | monotonic clock (batch 3C, `Timer.monotonic!`) | — | `num` ms on `CLOCK_MONOTONIC` (the virtual clock in the simulation) | no |
 | 19 | network probe (batch 3C) | — | 200 (`Io.restrict` without `net` answers 3: `WebSocket.connect!` asks it first) | no |
 | 30 | read a file (`pf.File`) | `text` path, `num` max bytes (0: 256 MiB) | 200 and `body`; 4 not found, 5 denied, 6 other (`text`), 8 too large | yes |
@@ -867,6 +867,8 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 51 | spawn a child | as 50 (no stdin) | 200, `num` id (owned by the innermost scope) | no |
 | 52, 55 | its next stdout line; its exit | `num` id | 52: 200 `body`, 0 end; 55: 200 `num` code | yes |
 | 53, 54, 56 | write its stdin; close it; SIGTERM | `num` id (53: `body`) | 200, 3 gone | no |
+| 64 | cancel a child (`Fut.cancel!`, pf.Task; F4) | `num` the child's id | 200: the child and its descendants are canceled (R6); its siblings and the caller run on; nothing for an ended child | no |
+| 65 | the root owner (`Ctx.root`, F4; from a handler) | — | 200: the next task this handler starts (`Host.start!`, web `roc_task`) is owned by the root block, and its keys are in the root's key table. It is canceled only at the exit; a write through its block after the block went is dropped (the web also cancels it at that write) | no |
 | 70 | storage get, text (`Ctx.load!` of a `Stored` with a text codec) | `num` 0 local, any other value session; `text` key | 200 `text` the value, 7 missing, 6 failed (`text` the reason) | no |
 | 71, 72 | storage set, text (`store!`); remove (`forget!`) | `num` as 70; `text` key; 71: `body` the value (UTF-8) | 200; 8 the store is full (71); 6 failed (`text` the reason); 2 the task was canceled, nothing written | no |
 | 73 | storage keys (`stored_keys!`) | `num` as 70 | 200, `body` the keys sorted, one per line; 6 failed | no |

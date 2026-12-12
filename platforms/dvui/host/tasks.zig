@@ -190,6 +190,14 @@ var started_count: usize = 0;
 
 const KeyEntry = struct { anchor: u32, key: []u8, id: TaskId };
 var keys: std.ArrayList(KeyEntry) = .empty;
+/// Kind 65 (`Ctx.root`, F4): the next `Host.start!` is owned by the root block.
+var root_next: bool = false;
+
+/// Read and clear the root flag of kind 65 (a recorded start with no act is the root's).
+pub fn takeRoot() bool {
+    defer root_next = false;
+    return root_next;
+}
 
 /// R9: the model and env of a freed block, while tasks that read through it run.
 const Snap = struct { block: u32, model: abi.RocBox, env: []u64, refs: u32 };
@@ -455,7 +463,7 @@ fn enable(t: *tree_mod.Tree, seed: u64) void {
     const rec = hosted.started.toOwnedSlice(gpa) catch oom();
     defer gpa.free(rec);
     for (rec) |r| {
-        startTaskAs(r.block, r.key, r.task, r.act);
+        startTaskAs(r.block, r.key, r.task, r.act, false);
         gpa.free(r.key);
         if (r.act) |x| gpa.free(x.act.event);
     }
@@ -543,7 +551,7 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     const rec = hosted.started.toOwnedSlice(gpa) catch oom();
     defer gpa.free(rec);
     for (rec) |r| {
-        startTaskAs(r.block, r.key, r.task, r.act);
+        startTaskAs(r.block, r.key, r.task, r.act, false);
         gpa.free(r.key);
         if (r.act) |x| gpa.free(x.act.event);
     }
@@ -1253,7 +1261,8 @@ fn nearestId(block: u32, index: u32) ?[]const u8 {
 
 /// Start a task (`Host.start!`). Takes the key and the box.
 pub fn startTask(block: u32, key: []const u8, box: Callable) void {
-    startTaskAs(block, key, box, if (E.ACT) |a| .{ .act = a, .writes = E.actWrites() } else null);
+    const root = takeRoot();
+    startTaskAs(block, key, box, if (E.ACT) |a| .{ .act = a, .writes = E.actWrites() } else null, root);
 }
 
 /// The act a start had (record mode keeps it until `sim` or `real`), with its write set.
@@ -1267,8 +1276,9 @@ pub fn recordAct() ?RecordedAct {
     return r;
 }
 
-/// `startTask` with the act that started the task (null: a task or `init!` did).
-fn startTaskAs(block: u32, key: []const u8, box: Callable, act: ?RecordedAct) void {
+/// `startTask` with the act that started the task (null: a task or `init!` did); `root`:
+/// owned by the root block, which keeps its key table (`Ctx.root`).
+fn startTaskAs(block: u32, key: []const u8, box: Callable, act: ?RecordedAct, root: bool) void {
     var owner: Owner = .{ .block = 0, .sub = NONE };
     var path: std.ArrayList(u8) = .empty;
     var writes: u64 = E.actWrites();
@@ -1294,6 +1304,7 @@ fn startTaskAs(block: u32, key: []const u8, box: Callable, act: ?RecordedAct) vo
     } else {
         path.appendSlice(gpa, "init") catch oom();
     }
+    if (root) owner = .{ .block = 0, .sub = NONE };
     if (live.items.len >= max_tasks) {
         // R15: a refused start is a task canceled at once.
         note("start refused (max_tasks {d}) [{s}]", .{ max_tasks, path.items });
@@ -1320,7 +1331,7 @@ fn startTaskAs(block: u32, key: []const u8, box: Callable, act: ?RecordedAct) vo
     }
     i.id = sched.spawnDetached(.{ .unit = box }, i);
     sched.get(i.id).?.label = i.serial;
-    note("t{d} start [{s}]{s}{s}", .{ i.serial, i.path, if (key.len > 0) " key " else "", key });
+    note("t{d} start [{s}]{s}{s}{s}", .{ i.serial, i.path, if (key.len > 0) " key " else "", key, if (root) " root" else "" });
     jsonStart(i);
     if (key.len > 0) enterKey(i, key);
 }
@@ -1698,6 +1709,11 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         assets_mod.put(a.text(), a.body());
         return answer(200, 0, "", "");
     }
+    // `Ctx.root` (F4): the next `Host.start!` is owned by the root block; any mode.
+    if (kind == 65) {
+        root_next = true;
+        return answer(200, 0, "", "");
+    }
     if (mode == .record) guard.fatal("Host.call! with no scheduler running (a script needs `sim`)");
     if (kind == 5) return answer(200, if (mode == .real) wallMs() else vnow / ms, "", "");
     if (kind == 16) return digest(a.text(), a.body());
@@ -1787,8 +1803,26 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         30...41, 45, 46, 50...56 => return resCall(i, kind, num, a),
         17 => {
             if (i.canceled) return answer(200, 0, "", "");
+            // `num` 1 (`first!`): a live task that holds the key keeps it; this one gets 7.
+            if (num & 1 != 0) {
+                if (findKey(i.anchor, a.text())) |n| {
+                    const id = keys.items[n].id;
+                    if (infoById(id)) |o| if (o != i and !o.canceled) {
+                        note("t{d} key {s} held", .{ i.serial, a.text() });
+                        return answer(7, 0, "", "");
+                    };
+                }
+            }
             note("t{d} take key {s}", .{ i.serial, a.text() });
             enterKey(i, a.text());
+            return answer(200, 0, "", "");
+        },
+        64 => {
+            // `Fut.cancel!`: the child `num` and its descendants (R6).
+            if (infoById(num)) |c| {
+                note("t{d} cancel t{d}", .{ i.serial, c.serial });
+                cancelTask(c, "fut");
+            }
             return answer(200, 0, "", "");
         },
         else => {

@@ -21,9 +21,10 @@ Ctx(s) := {
 
 	## The effects without a reply. Kinds: 1 cancel (`a` key), 2 log, 6
 	## port (`a` name, `b` value; the router's commands are sends on `boink.nav`, see `Router`),
-	## 7 show modal, 8 close modal (`a` selector), 9 focus, 10 edit report, 13 release
-	## a captured pointer (`a` its id), 14 end the pointer lock. 3 to 5 are free since
-	## the router; 11 and 12 belong to the task modes.
+	## 7 show modal, 8 close modal (`a` selector), 9 focus, 10 edit report, 11 the
+	## next task start is owned by the app's root block (`root`), 12 cancel (`a` key)
+	## in the root block's key table, 13 release a captured pointer (`a` its id), 14 end
+	## the pointer lock. 3 to 5 are free since the router.
 	say! : U8, Str, Str => {},
 
 	## For `Io` tasks: `access!(mode, reply)` applies `reply` to the part
@@ -140,7 +141,7 @@ Ctx(s) := {
 	## Start `task!` after this handler: it sees the handler's write. It is
 	## owned by this handler's block and ends at the latest when the block goes.
 	run! : Ctx(s), (Io(s) => Try({}, [Canceled, ..e])) => {}
-	run! = |ctx, task!| start!(ctx, "", |io| finish!(io, task!(io)))
+	run! = |ctx, task!| start!(ctx, "", 0, |io| finish!(io, task!(io)))
 
 	## Start `task!` under `key`. The running task with the same key in this
 	## key table (this item, or the top level) is canceled first: the latest
@@ -149,7 +150,36 @@ Ctx(s) := {
 	latest! : Ctx(s), Str, (Io(s) => Try({}, [Canceled, ..e])) => {}
 	latest! = |ctx, key, task!| {
 		Ctx.cancel!(ctx, key)
-		start!(ctx, key, |io| finish!(io, task!(io)))
+		start!(ctx, key, 0, |io| finish!(io, task!(io)))
+	}
+
+	## Start `task!` under `key`, unless a task runs under `key` in this key
+	## table: then this call does nothing, and the running one wins. A double
+	## submit, a second click on a button whose request is still out, a load
+	## that is already loading. `latest!`'s twin (there the newest wins); the
+	## tasks share one table, so `first!`, `latest!`, `io.first!` and
+	## `io.latest!` with one key see each other, and `cancel!(key)` frees the key.
+	first! : Ctx(s), Str, (Io(s) => Try({}, [Canceled, ..e])) => {}
+	first! = |ctx, key, task!| start!(ctx, key, 1, |io| finish!(io, task!(io)))
+
+	## This `Ctx` with the app's root block as the owner of the tasks it starts,
+	## and the root's key table for its keys. Every start mode works on it:
+	## `ctx.root().run!(t)`, `.latest!(key, t)`, `.first!(key, t)`, `.cancel!(key)`.
+	## A navigation, or the unmount of this handler's block, does not cancel such
+	## a task (work that must outlive its page: save on leave, log out, analytics);
+	## it ends with the app. Its writes still go to this part: a write after the
+	## part went is dropped, as any write to a gone part.
+	root : Ctx(s) -> Ctx(s)
+	root = |ctx| {
+		send!: |q| {
+			match q {
+				Task(_) => say!(ctx, 11, "", "")
+				Reply(_, _) => {}
+			}
+			(ctx.send!)(q)
+		},
+		say!: |kind, a, b| (ctx.say!)(if (kind == 1) 12 else kind, a, b),
+		access!: ctx.access!,
 	}
 
 	## Hash `bytes` with Web Crypto. `reply` gets the hash, or no bytes on failure.
@@ -347,18 +377,18 @@ lift_reply : Out.Reply(a), Over(s, a), U64 -> Out.Reply(s)
 lift_reply = |f, over, step| |s, env, d| over(s, env, d, |a| f(a, env, d + step))
 
 # Start an `Io` task as a direct-style task of the platform. Under a key, the
-# task first takes the key (kind 17). Its end write is the identity.
-start! : Ctx(s), Str, (Io(s) => {}) => {}
-start! = |ctx, key, task!|
+# task first takes the key (kind 17). `mode` 1 takes it only when no task holds
+# it: else the host answers 7 and the task ends without running (`first!`).
+# Its end write is the identity.
+start! : Ctx(s), Str, U64, (Io(s) => {}) => {}
+start! = |ctx, key, mode, task!|
 	(ctx.send!)(
 		Task(
 			|aw| {
-				io = Io.of_task(aw, ctx.access!, |k, child!| start!(ctx, k, child!))
-				if key != "" {
-					_ = io.op!(17, 0, key, [])
-					{}
+				io = Io.of_task(aw, ctx.access!, |k, child!| start!(ctx, k, 0, child!))
+				if key == "" or io.op!(17, mode, key, []).status == 200 {
+					task!(io)
 				}
-				task!(io)
 				|s, _, _| s
 			},
 		),

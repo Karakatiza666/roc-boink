@@ -10,6 +10,7 @@ import core.View
 import core.Ctx
 import core.Io
 import core.Lens
+import pf.Task
 
 # tests/dvui/apps/rules.roc with an html view (tests/dvui/sched/rules.scm); the labels and task
 # logic are the DVUI app's. The scheduler's rule app: owners (a
@@ -17,7 +18,9 @@ import core.Lens
 # `ctx.cancel!`, `io.latest!` sharing the key table), a `show`n task node, a write
 # that makes its own task stale (R7), a stale read after the item is removed (R9),
 # handler first (R4), the yield budget (R13), `when!`, an `io.run!` sibling that
-# outlives its starter, and `defer!`.
+# outlives its starter, `defer!`, and the task modes of F4: `ctx.first!` (the
+# running task wins), `Fut.cancel!` (one child), `ctx.root()` (an item's task
+# that outlives its item, and a cancel in the root's key table).
 Row : { id : Str, name : Str, status : Str, count : U64, note : Str }
 
 Model : {
@@ -32,6 +35,8 @@ Model : {
 	sum : U64,
 	presses : U64,
 	reached : Str,
+	firsts : U64,
+	futs : Str,
 }
 
 main = App.{ init!, view }
@@ -49,6 +54,8 @@ init! = |_args, _ctx| {
 	sum: 0,
 	presses: 0,
 	reached: "no",
+	firsts: 0,
+	futs: "",
 }
 
 row_of : U64 -> Row
@@ -88,6 +95,48 @@ compute! = |io| {
 		$i = $i + 1
 	}
 	io.write!(|m| { ..m, sum: $s })
+	Ok({})
+}
+
+# `ctx.first!` (F4): a press while this runs under its key starts nothing.
+first_job! : Io(Model) => Try({}, [Canceled])
+first_job! = |io| {
+	io.sleep!(300)?
+	io.write!(|m| { ..m, firsts: m.firsts + 1 })
+	Ok({})
+}
+
+# `Fut.cancel!` (F4): of two children, the canceled one gives `Canceled`, its sibling its result.
+futs! : Io(Model) => Try({}, [Canceled])
+futs! = |io| {
+	a = Task.spawn!(
+		io,
+		|c| {
+			c.sleep!(100)?
+			Ok("a")
+		},
+	)
+	b = Task.spawn!(
+		io,
+		|c| {
+			c.sleep!(100)?
+			Ok("b")
+		},
+	)
+	a.cancel!()
+	ra = a.await!() ?? "a canceled"
+	rb = b.await!() ?? "b canceled"
+	io.write!(|m| { ..m, futs: "${ra}, ${rb}" })
+	Ok({})
+}
+
+# `ctx.root()` (F4): a row's task owned by the app's root block. It writes the row; after the
+# row is removed it runs on, and its writes are dropped.
+save! : Io(Row) => Try({}, [Canceled])
+save! = |io| {
+	io.write!(|r| { ..r, note: "saving" })
+	io.sleep!(200)?
+	io.write!(|r| { ..r, note: "saved" })
 	Ok({})
 }
 
@@ -276,6 +325,40 @@ view =
 					Html.scope("reached", el("label", [attr("id", "reached")], [text_of(|m| m.reached)])),
 					el("button", [attr("id", "add"), Html.on_click(|m| { ..m, rows: m.rows.append(row_of(m.next)), next: m.next + 1 }).writes("rows next")], [text("Add")]),
 					Html.scope("rows", el("div", [attr("id", "rows")], [Html.each(rows_lens, |r| r.id, row)])),
+					Html.scope(
+						"firsts",
+						el(
+							"button",
+							[
+								attr("id", "first"),
+								Html.on_click_with(
+									|m, ctx| {
+										ctx.first!("first", first_job!)
+										m
+									},
+								),
+							],
+							[text("First")],
+						),
+					),
+					Html.scope("firsts", el("label", [attr("id", "firsts")], [text_of(|m| m.firsts.to_str())])),
+					Html.scope(
+						"futs",
+						el(
+							"button",
+							[
+								attr("id", "futs"),
+								Html.on_click_with(
+									|m, ctx| {
+										ctx.run!(futs!)
+										m
+									},
+								),
+							],
+							[text("Futs")],
+						),
+					),
+					Html.scope("futs", el("label", [attr("id", "futs-out")], [text_of(|m| m.futs)])),
 				],
 			),
 		],
@@ -315,6 +398,34 @@ row =
 			),
 			el("button", [class("go"), Html.on_click(|r| { ..r, status: "run" })], [text("Go")]),
 			el("button", [class("remove"), Html.on_click_remove({})], [text("x")]),
+			# Owned by the root block (F4): removing the row does not cancel it. Under the key
+			# "save" of the root's key table, so `unsave` (a row's handler) reaches it.
+			el(
+				"button",
+				[
+					class("save"),
+					Html.on_click_with(
+						|r, ctx| {
+							ctx.root().latest!("save", save!)
+							r
+						},
+					),
+				],
+				[text("Save")],
+			),
+			el(
+				"button",
+				[
+					class("unsave"),
+					Html.on_click_with(
+						|r, ctx| {
+							ctx.root().cancel!("save")
+							r
+						},
+					),
+				],
+				[text("Unsave")],
+			),
 			# R7: the write of "done" hides this task's own node, so the task is
 			# canceled at that write: "late" is dropped, the next wait gives Canceled.
 			Html.show(

@@ -146,7 +146,7 @@ export fn roc_start(block: u32, key: abi.RocStr, task: abi.RocErasedCallable) ca
     }
     const k = std.heap.c_allocator.dupe(u8, key.asSlice()) catch guard.fatal("out of memory");
     key.decref(&roc.host);
-    started.append(std.heap.c_allocator, .{ .block = block, .key = k, .task = task, .act = tasks.recordAct() }) catch guard.fatal("out of memory");
+    started.append(std.heap.c_allocator, .{ .block = block, .key = k, .task = task, .act = if (tasks.takeRoot()) null else tasks.recordAct() }) catch guard.fatal("out of memory");
 }
 /// `Host.settle!`: the end of an await's task, with the table of its settled part (owned).
 export fn roc_settle(block: u32, table: @typeInfo(@TypeOf(abi.roc_settle)).@"fn".param_types[1].?) callconv(.c) void {

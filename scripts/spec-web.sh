@@ -809,6 +809,12 @@ EOF
 	# (task_trap_window.scm).
 	served_mutant 'a resume before the abort keeps the trapped stack' tests/spec/specs/task_trap.scm expect-task-error platforms/web/host/host.zig $'    idleStack();\n    // A resume inside another call' '    // A resume inside another call'
 	served_mutant 'a start before the abort runs on the trapped stack' tests/spec/specs/task_trap_window.scm expect-task-error platforms/web/host/host.zig $'    if (DEBUG and IN_IO) nestedTask();\n    idleStack();' '    if (DEBUG and IN_IO) nestedTask();'
+	# F4, the task modes (examples/structured): `first!` that starts a second task while one runs
+	# under its key (newest wins), `Fut.cancel!` that cancels its caller's whole tree, and a root
+	# task that its row's removal cancels (the root owner of kind 65 ignored).
+	served_mutant 'first! cancels the running task' examples/structured/specs/structured.scm expect-text platforms/web/www/runtime.js 'if (first) return 7; else cancelTask(old);' 'cancelTask(old);'
+	served_mutant 'Fut.cancel! cancels all' examples/structured/specs/structured.scm expect-text platforms/web/host/host.zig '_ = task_ctl(@truncate(num), 1);' '_ = task_ctl(CUR_TASK, 1);'
+	served_mutant 'a root task goes with its row' examples/structured/specs/structured.scm host platforms/web/host/host.zig '        if (kind == 165) ROOT_NEXT = true;' ''
 	clock=platforms/web/www/test-clock.js
 	served_mutant 'the test clock without its seek' tests/parity/specs/anim_clock.scm expect-css $clock 'else a.currentTime = t;' ';'
 	served_mutant 'the test clock without its frame count' tests/parity/specs/frame_tween.scm expect-frames $clock '      frames++;' ''

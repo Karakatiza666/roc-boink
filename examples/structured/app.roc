@@ -5,7 +5,7 @@ app [Model, main] {
 }
 
 import core.App
-import html.Html exposing [attr, class, each, el, on_click, on_click_latest, on_click_remove, on_click_run, show, text, text_of]
+import html.Html exposing [attr, class, each, el, on_click, on_click_latest, on_click_remove, on_click_run, on_click_with, show, text, text_of]
 import core.View
 import core.Attr
 import core.Ctx
@@ -40,6 +40,8 @@ Model : {
 	yields : Str,
 	stubborn : Bool,
 	rows : List(Row),
+	firsts : U64,
+	futs : Str,
 }
 
 main = App.{ init!, view }
@@ -66,6 +68,8 @@ init! = |_flags, _ctx| {
 	yields: "",
 	stubborn: Bool.False,
 	rows: ["r1", "r2"].map(|id| { id, seen: "" }),
+	firsts: 0,
+	futs: "",
 }
 
 # A write that must never land: the task that makes it was canceled before.
@@ -335,6 +339,50 @@ watch! = |io| {
 	Ok({})
 }
 
+# ---- the task modes (F4). `ctx.first!`: a click while this runs under its key starts nothing.
+
+first_job! : Io(Model) => Try({}, [Canceled])
+first_job! = |io| {
+	io.sleep!(300)?
+	io.write!(|m| { ..m, firsts: m.firsts + 1 })
+	Ok({})
+}
+
+# `Fut.cancel!`: of two children, the canceled one gives `Canceled`, its sibling its result.
+futs! : Io(Model) => Try({}, [Canceled])
+futs! = |io| {
+	a = Task.spawn!(
+		io,
+		|c| {
+			c.sleep!(100)?
+			Ok("a")
+		},
+	)
+	b = Task.spawn!(
+		io,
+		|c| {
+			c.sleep!(100)?
+			Ok("b")
+		},
+	)
+	a.cancel!()
+	ra = a.await!() ?? "a canceled"
+	rb = b.await!() ?? "b canceled"
+	io.write!(|m| { ..m, futs: "${ra}, ${rb}" })
+	Ok({})
+}
+
+# `ctx.root()`: a row's task owned by the app's root block, so removing the row does not
+# cancel it. It writes the row while the row is there; on the web its first write after the
+# removal is dropped and ends it (a desktop host drops the write and runs on).
+save! : Io(Row) => Try({}, [Canceled])
+save! = |io| {
+	io.write!(|r| { ..r, seen: "saving" })
+	io.sleep!(300)?
+	io.write!(|r| { ..r, seen: "saved" })
+	Ok({})
+}
+
 rows : Lens(Model, List(Row))
 rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 
@@ -391,10 +439,36 @@ view =
 								text_of(|r| "${r.id}:${r.seen}"),
 								el("button", [class("watch"), on_click_run(|r| r, watch!)], [text("watch")]),
 								el("button", [class("remove"), on_click_remove({})], [text("remove")]),
+								el(
+									"button",
+									[
+										class("save"),
+										on_click_with(
+											|r, ctx| {
+												ctx.root().run!(save!)
+												r
+											},
+										),
+									],
+									[text("save")],
+								),
 							],
 						),
 					),
 				],
 			),
+			button(
+				"first",
+				"First",
+				on_click_with(
+					|m, ctx| {
+						ctx.first!("first", first_job!)
+						m
+					},
+				),
+			),
+			out("firsts", |m| m.firsts.to_str()),
+			button("futs", "Futs", on_click_run(|m| m, futs!)),
+			out("futs-out", |m| m.futs),
 		],
 	)

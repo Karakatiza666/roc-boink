@@ -93,4 +93,34 @@
     (click (css "div.item button.remove" :nth 1))
     (expect-count (css "div.item label.name") 1)
     (expect-text (css "div.item label.name" :nth 0) "row 2")
+    (only blitz dvui (host expect running 0))
+    ; ctx.first! (F4): a press while the first task runs starts nothing; the first writes at
+    ; 300 ms (newest-wins would write at 400, both would write twice).
+    (click (css "#first"))
+    (advance 100)
+    (click (css "#first"))
+    (advance 200)
+    (expect-text (css "#firsts") "1")
+    (advance 200)
+    (expect-text (css "#firsts") "1")
+    ; Once it ended, the key is free again.
+    (click (css "#first"))
+    (advance 300)
+    (expect-text (css "#firsts") "2")
+    ; Fut.cancel!: the canceled child gives Canceled, its sibling runs on.
+    (click (css "#futs"))
+    (advance 100)
+    (expect-text (css "#futs-out") "a canceled, b")
+    ; ctx.root(): a row's root task writes its row; ctx.root().cancel! in a row's handler
+    ; reaches it in the root's key table ("saved" never comes).
+    (click (css "div.item button.save" :nth 0))
+    (expect-text (css "div.item label.note" :nth 0) "saving")
+    (click (css "div.item button.unsave" :nth 0))
+    (advance 200)
+    (expect-text (css "div.item label.note" :nth 0) "saving")
+    ; A row's root task outlives its row; its write after the removal is dropped.
+    (click (css "div.item button.save" :nth 0))
+    (click (css "div.item button.remove" :nth 0))
+    (only blitz dvui (host expect running 1))
+    (advance 200)
     (only blitz dvui (host expect running 0))))

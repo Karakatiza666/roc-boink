@@ -122,6 +122,8 @@ var live: std.ArrayList(*Info) = .empty;
 var serial: u32 = 0;
 const KeyEntry = struct { anchor: u32, key: []u8, id: TaskId };
 var keys: std.ArrayList(KeyEntry) = .empty;
+/// Kind 65 (`Ctx.root`, F4): the next `Host.start!` is owned by the root block.
+var root_next = false;
 /// Tasks parked until the next model write (kind 13).
 var parked: std.ArrayList(S.Waker) = .empty;
 
@@ -346,6 +348,9 @@ fn onEnd(t: *S.Task) void {
 
 /// `Host.start!`. Takes the box.
 pub fn start(block: u32, key: []const u8, box: Callable) void {
+    // `Ctx.root` (kind 65 just before): the root block owns it and keeps its key.
+    const root = root_next;
+    root_next = false;
     var owner: u32 = 0;
     var writes: u64 = A.actWrites();
     if (A.ACT_BLOCK != NONE) {
@@ -359,6 +364,7 @@ pub fn start(block: u32, key: []const u8, box: Callable) void {
         owner = cur.owner;
         writes = cur.writes;
     } else owner = block;
+    if (root) owner = 0;
     const at_init = A.E.liveBlock(0) == null;
     const anchor = if (at_init) 0 else A.taskAnchor(owner) orelse {
         note("start dropped (owner gone)", .{});
@@ -371,7 +377,7 @@ pub fn start(block: u32, key: []const u8, box: Callable) void {
     live.append(gpa, i) catch oom();
     i.id = sched.spawnDetached(.{ .unit = box }, i);
     sched.get(i.id).?.label = i.serial;
-    note("t{d} start{s}{s}", .{ i.serial, if (key.len > 0) " key " else "", key });
+    note("t{d} start{s}{s}{s}", .{ i.serial, if (key.len > 0) " key " else "", key, if (root) " root" else "" });
     if (key.len > 0) enterKey(i, key);
 }
 
@@ -555,6 +561,11 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             engine.log(text);
             return answer(200, 0, "");
         },
+        // `Ctx.root` (F4): the next `Host.start!` is owned by the root block.
+        65 => {
+            root_next = true;
+            return answer(200, 0, "");
+        },
         else => {},
     }
     const i = current() orelse guard.fatal("Host.call!: this kind runs in a task");
@@ -576,7 +587,20 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return answer(200, 0, "");
         },
         17 => {
-            if (!i.canceled) enterKey(i, text);
+            if (i.canceled) return answer(200, 0, "");
+            // `num` 1 (`first!`): a live task that holds the key keeps it; this one gets 7.
+            if (num & 1 != 0) {
+                if (findKey(i.anchor, text)) |n| {
+                    const id = keys.items[n].id;
+                    for (live.items) |o| {
+                        if (o.id == id and o != i and !o.canceled) {
+                            note("t{d} key {s} held", .{ i.serial, text });
+                            return answer(7, 0, "");
+                        }
+                    }
+                }
+            }
+            enterKey(i, text);
             return answer(200, 0, "");
         },
         1 => return http(i, num, text, body),

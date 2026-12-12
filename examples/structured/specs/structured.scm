@@ -82,7 +82,34 @@
     (click (css "#rows .remove" :nth 1))
     (advance 300)
     (expect-count (css "#rows li") 1)
-    (expect-text (css "#rows li") "r1:seen r1watchremove")
+    (expect-text (css "#rows li") "r1:seen r1watchremovesave")
     (expect-no-task-errors)
     (only web (host expect running 0))
+    ; ctx.first! (F4): a click while the first task runs starts nothing; the first writes at
+    ; 300 ms (newest-wins would write at 400, both would write twice).
+    (click (css "#first"))
+    (advance 100)
+    (click (css "#first"))
+    (advance 200)
+    (expect-text (css "#firsts") "1")
+    (advance 200)
+    (expect-text (css "#firsts") "1")
+    ; Once it ended, the key is free again.
+    (click (css "#first"))
+    (advance 300)
+    (expect-text (css "#firsts") "2")
+    ; Fut.cancel!: the canceled child gives Canceled, its sibling runs on.
+    (click (css "#futs"))
+    (advance 100)
+    (expect-text (css "#futs-out") "a canceled, b")
+    ; ctx.root(): the row's root task writes its row, then outlives the row's removal; its
+    ; write after it is dropped, with no task error.
+    (click (css "#rows .save" :nth 0))
+    (expect-text (css "#rows li") "r1:savingwatchremovesave")
+    (click (css "#rows .remove" :nth 0))
+    (expect-count (css "#rows li") 0)
+    (only web (host expect running 1))
+    (advance 300)
+    (only web (host expect running 0))
+    (expect-no-task-errors)
     (expect-law)))

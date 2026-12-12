@@ -56,6 +56,17 @@ el("input", [on_input_latest("search", |q, m| { ..m, query: q, hits: "searching.
 
 A wait (`request!`, `get_text!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors`, `app.taskFailures` (with the task path) and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search/app.roc`.
 
+In a handler with a `Ctx`, a start mode says what happens when a task already runs under the same key. A key belongs to a key table: the one of the handler's `{#each}` item, or the top level's. `io.run!`, `io.latest!`, `io.first!` and `io.cancel!` do the same from a task, in the same table. On every platform (web, Blitz, DVUI, macOS):
+
+| Start | When a task runs under `key` | Use |
+|---|---|---|
+| `ctx.run!(task!)` | (no key) | Fire and forget, owned by the handler's block |
+| `ctx.latest!(key, task!)` | It is canceled, the new one starts: the newest wins | Search as you type, autosave, a restartable timer |
+| `ctx.first!(key, task!)` | Nothing starts: the running one wins | A double submit, a second click on a button whose request is still out |
+| `ctx.cancel!(key)` | It is canceled | A cancel button |
+
+`ctx.root()` is the same `Ctx` with the app's root block as the owner of the tasks it starts and the root's key table for its keys: `ctx.root().run!(save!)`, `ctx.root().first!("logout", logout!)`, `ctx.root().cancel!("logout")`. Such a task is not canceled when its page, `{#if}` branch or item goes (save on leave, log out, analytics); it ends with the app. It still writes the part of its handler while that part is there; a write after the part went is dropped (on the web the task also ends at that write; the desktop hosts run it on). The task's HTTP and other host calls do not depend on the part, so a save started this way finishes.
+
 `pf.Task` (structured concurrency) and `pf.WebSocket` have the same API on the web, Blitz and DVUI platforms, so task code that uses them compiles for each:
 
 ```roc
@@ -73,7 +84,7 @@ Task.scope!(io, |s| {
 })
 ```
 
-`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured/app.roc`, `examples/sockets/app.roc`, `examples/chat/app.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
+`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. `fut.cancel!()` cancels one child (and the tasks it started) and leaves its siblings running; its `await!` then gives `Err(Canceled)`, and nothing happens to a child that ended. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured/app.roc`, `examples/sockets/app.roc`, `examples/chat/app.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
 

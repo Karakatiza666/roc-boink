@@ -398,6 +398,20 @@ Io(s) :: {
 	latest! : Io(s), Str, (Io(s) => Try({}, [Canceled, ..e])) => {}
 	latest! = |io, key, task!| (io.start!)(key, |c| finish!(c, task!(c)))
 
+	## Start `task!` under `key`, owned as `run!`, unless a task runs under
+	## `key` in the same key table: then nothing starts, and the running one
+	## wins (`ctx.first!`, which shares the table).
+	first! : Io(s), Str, (Io(s) => Try({}, [Canceled, ..e])) => {}
+	first! = |io, key, task!|
+		(io.start!)(
+			"",
+			|c| {
+				if (c.call!)(17, 1, key, []).status == 200 {
+					finish!(c, task!(c))
+				}
+			},
+		)
+
 	## Cancel the task with this key in this key table, if it runs.
 	cancel! : Io(s), Str => {}
 	cancel! = |io, key| {

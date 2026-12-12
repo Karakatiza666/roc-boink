@@ -109,6 +109,13 @@ ctx_for = |block| {
 			8 => Host.close_modal!(a)
 			# An edit report (W5): the host applies it to the lists the handler names with `=`.
 			10 => Host.edit!(a, b)
+			# `Ctx.root` (F4): kind 65 makes the root block the owner of the next task this
+			# handler starts (`a` is ""); kind 12 outside a task cancels key `a` in the root's
+			# key table. One call site: every app with a handler links this match.
+			11 | 12 => {
+				_ = Host.wait!(if (kind == 11) 165 else 112, 0, a, "", [])
+				{}
+			}
 			# `Ctx.focus!`: a port of runtime.js itself, `b` "first" or "last".
 			_ => Host.port!("boink.focus", "${b} ${a}")
 		},

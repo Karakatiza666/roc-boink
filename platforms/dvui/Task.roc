@@ -27,6 +27,19 @@ Task :: [].{
 						Err(Canceled)
 					}
 			}
+
+		## Cancel the child and the tasks it started: its `await!` gives
+		## `Canceled`. Its siblings and this task run on. Nothing when it ended.
+		cancel! : Task.Fut(a) => {}
+		cancel! = |fut|
+			match fut {
+				Done(_) => {}
+				# Kind 64: cancel a child.
+				Running(id) => {
+					_ = Host.call!(64, id, "", [])
+					{}
+				}
+			}
 	}
 
 	## Start `child!` now, beside this task. Await it later.

@@ -72,4 +72,27 @@ ok 70 click css "div.item button.remove" @1
 ok 71 expect-count css "div.item label.name" 1
 ok 72 expect-text css "div.item label.name" @0 "row 2"
 ok 73 host "expect" "running" "0"
-passed 73 of 73
+ok 74 click css "#first"
+ok 75 advance 100
+ok 76 click css "#first"
+ok 77 advance 200
+ok 78 expect-text css "#firsts" "1"
+ok 79 advance 200
+ok 80 expect-text css "#firsts" "1"
+ok 81 click css "#first"
+ok 82 advance 300
+ok 83 expect-text css "#firsts" "2"
+ok 84 click css "#futs"
+ok 85 advance 100
+ok 86 expect-text css "#futs-out" "a canceled, b"
+ok 87 click css "div.item button.save" @0
+ok 88 expect-text css "div.item label.note" @0 "saving"
+ok 89 click css "div.item button.unsave" @0
+ok 90 advance 200
+ok 91 expect-text css "div.item label.note" @0 "saving"
+ok 92 click css "div.item button.save" @0
+ok 93 click css "div.item button.remove" @0
+ok 94 host "expect" "running" "1"
+ok 95 advance 200
+ok 96 host "expect" "running" "0"
+passed 96 of 96

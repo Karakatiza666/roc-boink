@@ -1938,11 +1938,13 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
     cancelTask(id);
   }
 
-  // Kind 17: the task with this key in the task's key table is canceled, and this task takes the key.
-  function takeKey(task, key) {
+  // Kind 17: the task with this key in the task's key table is canceled, and this task takes the
+  // key. `first` (`num` 1, `first!`): the task with the key keeps it, and this one gets 7 (an
+  // entry leaves the table at a cancel by key, and at its task's end).
+  function takeKey(task, key, first) {
     const k = `${x.task_ctl(task, 2)}\n${key}`;
     const old = taskKeys.get(k);
-    if (old !== undefined && old !== task) cancelTask(old);
+    if (old !== undefined && old !== task) if (first) return 7; else cancelTask(old);
     taskKeys.set(k, task);
     const t = ioTasks.get(task);
     if (t) {
@@ -2005,8 +2007,7 @@ async function boot(module, { wasm, root, flags = '', check = false, hydrate = f
       case 19:
         return 200;
       case 17:
-        if (live) takeKey(task, text);
-        return 200;
+        return (live && takeKey(task, text, num)) || 200;
       case 62: {
         // Open a scope (`Task.scope!`). The spawns and defers so far go to the old one.
         drainEffects();

@@ -215,6 +215,13 @@ ctx_for = |block| {
 			2 => Host.log!(a)
 			# An edit report (W5): the host passes it to the engine during the handler.
 			10 => Host.edit!(a, b)
+			# `Ctx.root` (F4): kind 65 makes the root block the owner of the next task this
+			# handler starts; a key is canceled in the root's key table (block 0).
+			11 => {
+				_ = Host.call!(65, 0, "", [])
+				{}
+			}
+			12 => Host.cancel_key!(0, a)
 			# Navigation, ports, modals and focus by selector have no macOS meaning yet.
 			_ => {}
 		},
