@@ -225,11 +225,12 @@ def check_messages(srv):
     cases = sorted(c for c in os.listdir(os.path.join(ROOT, "tests/boink")) if os.path.exists(os.path.join(ROOT, "tests/boink", c, "messages.txt")))
     for case in cases:
         d = os.path.join(ROOT, "tests/boink", case)
+        if os.path.isdir(os.path.join(d, "routes")):
+            check_route_messages(srv, case, d)
+            continue
         boinks = sorted(f for f in os.listdir(d) if f.endswith(".boink"))
         if not boinks:
             continue  # only template cases are LSP message cases; boink CLI goldens on .roc files are boink-test cases
-        if any(f.endswith(".args") for f in os.listdir(d)):
-            continue  # a route file (RT2) gets its role from `boink emit` flags; the server learns it from the route scan (RT3)
         boink = boinks[0]
         path = os.path.join(d, boink)
         text = srv.open(path)
@@ -245,6 +246,36 @@ def check_messages(srv):
             fail(f"messages {case}", f"\n--- want\n{want}\n--- got\n{got}")
         else:
             ok(f"messages {case}")
+
+
+HEADER = re.compile(r"^── [●○] [A-Z ]+ ── (.+):\d+:\d+$")
+
+
+def check_route_messages(srv, case, d):
+    """RT3: a route tree's messages, file by file: the server knows each file's role and names
+    from the route scan (the scan's own messages, ROUTE CLASH ..., at the file they name)."""
+    want = open(os.path.join(d, "messages.txt"), encoding="utf-8").read().rstrip()
+    blocks = [b.rstrip() for b in re.split(r"(?m)^(?=── )", want) if b.strip()]
+    files = []
+    for b in blocks:
+        m = HEADER.match(b.split("\n", 1)[0])
+        if m and m.group(1) not in files:
+            files.append(m.group(1))
+    for rel in files:
+        path = os.path.join(d, rel)
+        text = srv.open(path)
+        diags = srv.diagnostics(uri(path), 10)
+        srv.close(path)
+        srv.diagnostics(uri(path), 5)
+        if diags is None:
+            fail(f"messages {case} {rel}", "no diagnostics in 10 s")
+            continue
+        mine = "\n\n".join(b for b in blocks if HEADER.match(b.split("\n", 1)[0]).group(1) == rel)
+        got = boink_format(diags, text, rel).rstrip()
+        if got != mine:
+            fail(f"messages {case} {rel}", f"\n--- want\n{mine}\n--- got\n{got}")
+        else:
+            ok(f"messages {case} {rel}")
 
 
 def check_const_place(srv):

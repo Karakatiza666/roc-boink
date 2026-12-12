@@ -1,0 +1,22 @@
+<script lang="roc">
+# The root layout (`routes/Layout.boink`): its state is `root` in every page; `init` gets
+# the flags after the URL and the history index.
+Model : { user : Str, count : I64 }
+</script>
+
+<script module lang="roc">
+init : Str -> Model
+init = |rest| { user: rest, count: 0 }
+</script>
+
+<div id="root-layout">
+	<nav>
+		<a id="home" href={Route.href(Index)} class:active={route == Index}>Home</a>
+		<a id="about" href={Route.href(About)}>About</a>
+		{#if Router.can_back(nav)}<button id="back" onclick={|_, ctx| Router.go!(ctx, -1)}>Back</button>{/if}
+		<button id="logout" onclick={|_| user = ""}>Log out</button>
+		<button id="inc" onclick={|_| count = count + 1}>{count}</button>
+		<span id="user">{user}</span>
+	</nav>
+	<main>{@render children()}</main>
+</div>

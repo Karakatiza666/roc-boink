@@ -21,6 +21,9 @@
     // A closed vocabulary: an element, an attribute or an `on<event>` that is not here is a
     // boink error at its place.
     .closed = true,
+    // RT3: the neutral group, the root of the generated router template (`Routes.boink`): a
+    // plain vertical stack around the root layout.
+    .group = .{ .tag = "vstack" },
     // `{#await}` (step M10, docs/BOINK_TASK_WRITES.md AW6.5b): the macOS platform settles
     // await parts (`Host.settle!`; the task runs on the engine adapter's scheduler).
     .awaits = true,

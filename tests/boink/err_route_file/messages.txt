@@ -1,0 +1,7 @@
+── ● ROUTE FILE ── routes/Card.boink:1:1
+
+1 | <script lang="roc" component>
+    ^
+
+`Card.boink` is not a route file: `routes/` holds `Page.boink` (a URL) and `Layout.boink` (what wraps the pages below it) only. Put components and other modules next to `app.roc`.
+

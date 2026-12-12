@@ -1,0 +1,1 @@
+<a id="home" href={Route.href(Index)}>Home</a>

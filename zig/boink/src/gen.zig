@@ -1383,6 +1383,9 @@ pub const Route = struct {
     /// The ancestor layouts, root first: the name of each one's state in this file (`root`,
     /// `posts`) and its module (`RoutesLayout`, `RoutesPostsLayout`). Not the layout itself.
     layouts: []const Layout = &.{},
+    /// The type modules of the app that `params` names (`[slug=Slug]` gives `Slug`): imported
+    /// with the file's own imports.
+    types: []const []const u8 = &.{},
 
     pub const Role = enum { page, layout };
     pub const Layout = struct { name: []const u8, module: []const u8 };
@@ -11048,8 +11051,12 @@ fn routeNames(g: *Gen, r: Route, scripts: []const parse.Script, infos: []const p
     g.props = props.items;
     // The types of `route` and `nav`, which a route file names with no import of its own:
     // `Route` (the app's, RT3) and `core.Router`, imported when its text names them.
-    for ([_][2][]const u8{ .{ "Route", "import Route" }, .{ "Router", "import core.Router" } }) |m| {
-        if (!namesWord(g.src, m[0])) continue;
+    var wanted: std.ArrayList([2][]const u8) = .empty;
+    try wanted.appendSlice(a, &.{ .{ "Route", "import Route" }, .{ "Router", "import core.Router" } });
+    // The app types of `params` (RT3), which its type names whether the text does or not.
+    for (r.types) |t| try wanted.append(a, .{ "", try std.fmt.allocPrint(a, "import {s}", .{t}) });
+    for (wanted.items) |m| {
+        if (m[0].len > 0 and !namesWord(g.src, m[0])) continue;
         var mine = false;
         for (infos) |inf| for (inf.imports) |im| {
             if (std.mem.eql(u8, im, m[1]) or std.mem.startsWith(u8, im, try std.fmt.allocPrint(a, "{s} ", .{m[1]}))) mine = true;
@@ -11070,7 +11077,9 @@ fn routeNames(g: *Gen, r: Route, scripts: []const parse.Script, infos: []const p
         } else fns.guard = true;
     };
     const root = r.role == .layout and r.layouts.len == 0;
-    const from: []const u8 = if (root) "Str" else if (r.params.len > 0) r.params else "{}";
+    // A layout's state lives as long as the app: only the root's `init` gets something (the
+    // flags after the URL and the history index); a page's `init` gets its parameters.
+    const from: []const u8 = if (root) "Str" else if (r.role == .page and r.params.len > 0) r.params else "{}";
     if (has_model and !fns.init) return g.diag.report(pstart, title, "A {s} with a `Model` has `init` in its `<script module>`, which makes its state: `init : {s} -> Model`.", .{ w, from });
     if (!has_model) if (init_at) |p| return g.diag.report(p, title, "`init` makes the state of a {s}, and this one has no `Model`: remove `init`, or declare `Model : {{ ... }}` in its `<script>`.", .{w});
     return fns;

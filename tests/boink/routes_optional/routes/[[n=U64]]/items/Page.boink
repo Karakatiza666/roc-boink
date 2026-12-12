@@ -1,0 +1,1 @@
+<p id="items">Items {Str.inspect(params.n)}</p>

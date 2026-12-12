@@ -1,0 +1,19 @@
+<script lang="roc">
+Model : { likes : I64, draft : Str }
+</script>
+
+<script module lang="roc">
+init : { id : U64 } -> Model
+init = |_params| { likes: 0, draft: "" }
+
+guard : { id : U64 }, { root : RoutesLayout.Model, posts : RoutesPostsLayout.Model } -> [Show, Redirect(Route)]
+guard = |_params, layouts| if (layouts.root.user == "") Redirect(Login) else Show
+</script>
+
+<article id="post">
+	<h2 id="title">Post {params.id} at {nav.url}</h2>
+	<button id="like" onclick={|_| likes = likes + 1}>Like ({likes})</button>
+	<textarea id="draft" bind:value={draft}></textarea>
+	<button id="set-filter" onclick={|_| posts.filter = draft}>filter</button>
+	<a id="next" href={Route.href(PostsId({ id: params.id + 1 }))}>Next</a>
+</article>

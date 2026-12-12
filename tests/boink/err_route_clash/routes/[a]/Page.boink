@@ -1,0 +1,2 @@
+<!-- RT3: `/[a]` and `/[b]` (two `Str` parameters) match the same URLs: ROUTE CLASH at the second. -->
+<p>{params.a}</p>

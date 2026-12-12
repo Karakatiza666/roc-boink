@@ -1,0 +1,4 @@
+<button id="login" onclick={|_| {
+	root.user = "ann"
+	auth.tries = auth.tries + 1
+}}>Log in</button>

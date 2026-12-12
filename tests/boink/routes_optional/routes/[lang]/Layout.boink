@@ -1,0 +1,19 @@
+<script lang="roc">
+# A layout below a parameter: it gets `params` (its own segments' parameters) and keeps its
+# state for the app's lifetime (`init` from `{}`).
+Model : { seen : I64 }
+</script>
+
+<script module lang="roc">
+init : {} -> Model
+init = |_| { seen: 0 }
+
+guard : { lang : Str }, { root : RoutesLayout.Model } -> [Show, Redirect(Route)]
+guard = |params, _layouts| if (params.lang == "xx") Redirect(Index) else Show
+</script>
+
+<section id="lang">
+	<span id="lang-name">{params.lang}</span>
+	<button id="seen" onclick={|_| seen = seen + 1}>{seen}</button>
+	{@render children()}
+</section>

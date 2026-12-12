@@ -170,7 +170,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     // the dev build (`dev: {}` in the copy's `App.{ ... }`) has it. Another platform, or the
     // user's own --replace-dep, stays at level 1.
     var level2 = false;
-    const template = hasBoink(io, app_dir) or hasBuildFile(io, app_dir);
+    const template = hasBoink(io, app_dir) or hasBuildFile(io, app_dir) or hasRoutes(io, app_dir);
     if (host.desk() and template and !has_dep and keepm.appLiteral(app_src) != null) level2 = true;
     // Each build (`boink build --dev-keep`, main.zig) picks the same stage; this pick decides
     // level 2 and downloads a URL platform before the dev server starts (its dev.mjs).
@@ -863,7 +863,30 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
         const h = stampFile(io, dir, e.name);
         if (claimedBy(e.name, w.claims)) sum.boink +%= h else sum.other +%= h;
     }
+    // The route tree (RT3): a file added, removed or edited there is a build (level 1). Its
+    // files are components of the router, and level 2 swaps no component module.
+    stampTree(io, dir, "routes", &sum.other, 0);
     return sum;
+}
+
+/// Every file below `rel` of `dir` (its path and its stamp) into `sum`; `depth` bounds a cycle
+/// of links.
+fn stampTree(io: Io, dir: Io.Dir, rel: []const u8, sum: *u64, depth: u8) void {
+    if (depth > 32) return;
+    var sub = dir.openDir(io, rel, .{ .iterate = true }) catch return;
+    defer sub.close(io);
+    var it = sub.iterate();
+    while (it.next(io) catch null) |e| {
+        if (e.name.len == 0 or e.name[0] == '.') continue;
+        var h = std.hash.Wyhash.init(depth);
+        h.update(rel);
+        sum.* +%= h.final();
+        switch (e.kind) {
+            .directory => stampTree(io, sub, e.name, sum, depth + 1),
+            .file, .sym_link => sum.* +%= stampFile(io, sub, e.name),
+            else => {},
+        }
+    }
 }
 
 fn isDep(dir_path: []const u8, name: []const u8, deps: []const []const u8) bool {
@@ -890,6 +913,15 @@ pub fn hasBuildFile(io: Io, dir_path: []const u8) bool {
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{}) catch return false;
     defer dir.close(io);
     _ = dir.statFile(io, runnerm.build_file, .{}) catch return false;
+    return true;
+}
+
+/// The app has a route tree (RT3): `routes/` next to `app.roc`.
+pub fn hasRoutes(io: Io, dir_path: []const u8) bool {
+    var dir = Io.Dir.cwd().openDir(io, dir_path, .{}) catch return false;
+    defer dir.close(io);
+    var sub = dir.openDir(io, "routes", .{}) catch return false;
+    sub.close(io);
     return true;
 }
 

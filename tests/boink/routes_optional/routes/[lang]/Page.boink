@@ -1,0 +1,1 @@
+<p id="lang-page">Home in {params.lang}</p>

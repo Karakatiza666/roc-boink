@@ -1,0 +1,13 @@
+<script lang="roc">
+Model : { tries : I64 }
+</script>
+
+<script module lang="roc">
+init : {} -> Model
+init = |_| { tries: 0 }
+</script>
+
+<section id="auth">
+	<span id="tries">{tries}</span>
+	{@render children()}
+</section>

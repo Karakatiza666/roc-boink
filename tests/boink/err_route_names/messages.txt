@@ -1,4 +1,4 @@
-── ● NAME CLASH ── Bad.boink:3:24
+── ● NAME CLASH ── routes/[id=U64]/Page.boink:3:24
 
 3 | Model : { draft : Str, root : Str }
                            ^

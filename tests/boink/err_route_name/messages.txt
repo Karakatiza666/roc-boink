@@ -1,0 +1,14 @@
+── ● ROUTE NAME ── routes/_boink/Page.boink:1:1
+
+1 | <!-- RT3: `_boink` is the directory of boink's own files in a site (RT16): ROUTE NAME. -->
+    ^
+
+The segment `_boink` is the directory of boink's own files in a site: rename the directory.
+
+── ● ROUTE NAME ── routes/if/Layout.boink:1:1
+
+1 | <script lang="roc">
+    ^
+
+This layout's state is named by its directory, `if`, which is a Roc keyword: rename the directory (for example `if_page`).
+

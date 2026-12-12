@@ -1,0 +1,14 @@
+<script lang="roc">
+Model : { filter : Str }
+</script>
+
+<script module lang="roc">
+init : {} -> Model
+init = |_| { filter: "" }
+</script>
+
+<section id="posts-layout">
+	<input id="filter" bind:value={filter} />
+	<span id="posts-user">{root.user}</span>
+	{@render children()}
+</section>

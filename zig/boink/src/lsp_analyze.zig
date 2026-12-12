@@ -25,6 +25,7 @@ const scopem = @import("scope.zig");
 const contentm = @import("content.zig");
 const ariam = @import("aria.zig");
 const tw = @import("typewalk.zig");
+const routesm = @import("routes.zig");
 
 pub const Position = struct { line: u32, character: u32 };
 pub const Range = struct { start: Position, end: Position };
@@ -106,15 +107,36 @@ pub const Diagnosed = struct {
 
 /// The messages `boink emit` gives for this text, as diagnostics.
 pub fn diagnose(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Diagnosed {
-    return (try diagnoseText(a, &schemam.html, path, src, null)).r;
+    return (try diagnoseText(a, &schemam.html, path, src, null, null)).r;
+}
+
+/// A route file (RT3): the tree of its app (read from the disk, the open buffers winning)
+/// and its entry, which give it its role, names and module.
+/// `file` is null for a file in the tree that is not a route file (ROUTE FILE).
+const RouteHit = struct { tree: routesm.Tree, file: ?routesm.File, rel: []const u8, app_dir: []const u8 };
+
+fn routeHit(a: Allocator, io: Io, req: Request) Allocator.Error!?RouteHit {
+    const at = routesm.appOf(req.path) orelse return null;
+    const disk = (routesm.readDisk(a, io, at.app_dir) catch return null) orelse return null;
+    const entries = try a.dupe(routesm.Entry, disk);
+    for (entries) |*e| {
+        const p = try std.fs.path.join(a, &.{ at.app_dir, e.rel });
+        if (std.mem.eql(u8, p, req.path)) e.text = req.text else for (req.open) |d| if (std.mem.eql(u8, d.path, p)) {
+            e.text = d.text;
+        };
+    }
+    const modules = routesm.appModules(a, io, at.app_dir) catch &.{};
+    const tree = try routesm.scan(a, entries, .{ .modules = modules, .schema = req.schema });
+    return .{ .tree = tree, .file = if (tree.byRel(at.rel)) |f| f.* else null, .rel = at.rel, .app_dir = at.app_dir };
 }
 
 const Compiled = struct { r: Diagnosed, file: ?parse.File, compiled: bool };
 
 /// `comps`: the sources of the components it uses, for the checks of their slots (JF7).
-fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: []const u8, comps: ?scopem.Components) Allocator.Error!Compiled {
+fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: []const u8, comps: ?scopem.Components, hit: ?RouteHit) Allocator.Error!Compiled {
     const base = std.fs.path.basename(path);
-    const module = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
+    const rf: ?routesm.File = if (hit) |h| h.file else null;
+    const module = if (rf) |f| f.module else if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
     var out: std.ArrayList(Diagnostic) = .empty;
     if (fileNameProblem(module)) |why| {
         try out.append(a, .{ .range = rangeOf(src, 0, 0), .severity = 1, .code = "FILE NAME", .message = why });
@@ -126,7 +148,17 @@ fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: 
         error.Reported => null,
     };
     var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
-    const compiled = if (gen.compile(a, src, .{ .file = base, .module = module, .schema = sc, .comps = comps }, &d)) |_| true else |e| switch (e) {
+    // The route scan's own messages at this file (RT3): ROUTE CLASH, ROUTE NAME, ...
+    if (hit) |h| for (h.tree.messages) |m| if (std.mem.eql(u8, m.rel, h.rel)) try out.append(a, .{
+        .range = rangeOf(src, m.pos, wordEnd(src, m.pos)),
+        .severity = if (m.kind == .err) 1 else 2,
+        .code = m.title,
+        .message = m.body,
+    });
+    const route: ?gen.Route = if (rf) |f| f.route else null;
+    // A file of a tree with errors has no names: as `boink emit`, only the scan's messages.
+    if (hit != null and rf == null) return .{ .r = .{ .parsed = file != null, .diagnostics = out.items }, .file = file, .compiled = false };
+    const compiled = if (gen.compile(a, src, .{ .file = base, .module = module, .schema = sc, .comps = comps, .route = route }, &d)) |_| true else |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Reported => false,
     };
@@ -141,7 +173,7 @@ fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: 
 /// diagnoses a template again after an edit of a component it uses (`uses`).
 pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnosed {
     var an = try Analyzer.init(a, io, req);
-    const c = try diagnoseText(a, req.schema, req.path, req.text, .{ .ctx = &an, .read = Analyzer.componentFor });
+    const c = try diagnoseText(a, req.schema, req.path, req.text, .{ .ctx = &an, .read = Analyzer.componentFor, .route = Analyzer.routeFor }, an.route);
     var r = c.r;
     const file = c.file orelse return r;
     const uses = try scopem.componentsUsed(a, req.text, file.nodes);
@@ -153,8 +185,9 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
         } else {
             try names.append(a, u.name);
             const p = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ an.dir, u.name });
-            const csrc = an.read(p) orelse continue;
-            const decl = try scopem.componentDecl(a, csrc) orelse continue;
+            const rf: ?routesm.File = if (an.route) |h| if (h.tree.byModule(u.name)) |f| f.* else null else null;
+            const csrc = if (rf) |f| f.src else an.read(p) orelse continue;
+            const decl = (if (rf) |f| try scopem.routeDecl(a, csrc, f.route) else try scopem.componentDecl(a, csrc)) orelse continue;
             try comps.append(a, .{ .name = u.name, .props = decl.props, .binds = decl.binds });
         }
     }
@@ -428,11 +461,26 @@ const Analyzer = struct {
     self: *Module,
     modules: std.StringHashMapUnmanaged(*Module) = .empty,
     walker: tw.Walker,
+    /// A route file (RT3): its tree and names; its siblings are in the app directory.
+    route: ?RouteHit = null,
 
     fn init(a: Allocator, io: Io, req: Request) !Analyzer {
         const self = try a.create(Module);
         self.* = try scanModule(a, req.path, req.text, true);
         var an: Analyzer = .{ .a = a, .io = io, .req = req, .dir = std.fs.path.dirname(req.path) orelse ".", .self = self, .walker = .{ .a = a, .loader = .{ .ctx = undefined, .read = readFor, .sibling = siblingFor } } };
+        // A route file (RT3): a component whose names are its `Model` fields, the layouts above
+        // it, `params`, `route` and `nav` (scope.zig `routeDecl`), beside the app's modules.
+        if (try routeHit(a, io, req)) |h| {
+            an.route = h;
+            an.dir = h.app_dir;
+            const f = h.file orelse return an;
+            self.component = true;
+            self.model = "Model";
+            if (try scopem.routeDecl(a, req.text, f.route)) |decl| {
+                self.fields = decl.binds;
+                self.props = decl.props;
+            }
+        }
         // A package module (`core.Mod`) of a template: the packages of its app.
         if (an.read(try std.fmt.allocPrint(a, "{s}/app.roc", .{an.dir}))) |app| an.walker.packages = tw.appHeader(app);
         return an;
@@ -447,7 +495,15 @@ const Analyzer = struct {
     /// The text of the sibling component `name` (`Counter.boink`): scope.zig `Components`.
     fn componentFor(p: *anyopaque, name: []const u8) ?[]const u8 {
         const an: *Analyzer = @ptrCast(@alignCast(p));
+        if (an.route) |h| if (h.tree.byModule(name)) |f| return f.src;
         return an.read(std.fmt.allocPrint(an.a, "{s}/{s}.boink", .{ an.dir, name }) catch return null);
+    }
+
+    /// The role and names of the route file `name` of the tree (scope.zig `Components.route`).
+    fn routeFor(p: *anyopaque, name: []const u8) ?gen.Route {
+        const an: *Analyzer = @ptrCast(@alignCast(p));
+        const h = an.route orelse return null;
+        return if (h.tree.byModule(name)) |f| f.route else null;
     }
 
     fn readFor(p: *anyopaque, path: []const u8) ?[]const u8 {
@@ -473,6 +529,12 @@ const Analyzer = struct {
     fn module(an: *Analyzer, name: []const u8) ?*Module {
         if (an.modules.get(name)) |m| return m;
         const m = an.a.create(Module) catch return null;
+        // A route file of the tree (`RoutesLayout`, RT3), by its module name.
+        if (an.route) |h| if (h.tree.byModule(name)) |f| {
+            m.* = scanModule(an.a, std.fs.path.join(an.a, &.{ h.app_dir, f.rel }) catch return null, f.src, true) catch return null;
+            an.modules.put(an.a, name, m) catch return null;
+            return m;
+        };
         const boink = std.fmt.allocPrint(an.a, "{s}/{s}.boink", .{ an.dir, name }) catch return null;
         if (an.read(boink)) |text| {
             m.* = scanModule(an.a, boink, text, true) catch return null;
@@ -1438,7 +1500,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
         range = rangeOf(src, ctx.attr_name.start, h.end);
     };
     // The read or write set of the hole, handler, keys or label scope around the point.
-    if (try explainAt(a, req, src, off)) |text| {
+    if (try explainAt(a, req, src, off, if (an.route) |h| h.file else null)) |text| {
         if (md.items.len > 0) try md.appendSlice(a, "\n---\n\n");
         try md.appendSlice(a, text);
     }
@@ -1572,11 +1634,12 @@ fn directiveHover(a: Allocator, sc: *const schemam.Schema, src: []const u8, star
 }
 
 /// The `boink explain` rows of the innermost part around `off`, as Markdown.
-fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Error!?[]const u8 {
+/// `rf`: the file is a route file (RT3), compiled with its names.
+fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32, rf: ?routesm.File) Allocator.Error!?[]const u8 {
     const base = std.fs.path.basename(req.path);
-    const module = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
+    const module = if (rf) |f| f.module else if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
     var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
-    const out = gen.compile(a, src, .{ .file = base, .module = module, .explain = .json, .schema = req.schema }, &d) catch |e| switch (e) {
+    const out = gen.compile(a, src, .{ .file = base, .module = module, .explain = .json, .schema = req.schema, .route = if (rf) |f| f.route else null }, &d) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Reported => return null, // boink rejects the text: its diagnostic says why
     };

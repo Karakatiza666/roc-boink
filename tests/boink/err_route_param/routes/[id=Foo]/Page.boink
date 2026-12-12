@@ -1,0 +1,2 @@
+<!-- RT3: `Foo` is no integer type and no type module of the app: ROUTE PARAM. -->
+<p>{params.id}</p>

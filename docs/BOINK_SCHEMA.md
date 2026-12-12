@@ -1558,3 +1558,11 @@ The parameter is a record, so a compare with a string is an error. `e == "Enter"
 In a key handler, a string literal compared with a field that has `check` (`e.key == "Entr"`, `"Entr" == e.key`, an arm of `match e.key`) that has more than one character must be a key value. Else boink gives the error KEY VALUE with the nearest name: `` `"Entr"` is not a key value; did you mean `"Enter"`? `` One character is not checked: it is the character that the key gives (`"s"`, `"&"`, `"ы"`). The families `F` and digits and `Soft` and digits pass (the list names `F1` to `F12` and `Soft1` to `Soft4`; higher numbers have the same form). `e.code` literals are not checked.
 
 DVUI and macOS do not set these fields: their key events do not change.
+
+## 26. The neutral group: schema field `group` (RT3)
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `group` | `{ tag, attrs }` | none | an element that holds siblings with no box of its own, with its literal attributes as markup: the root of the router template that the route scan writes (`Routes.boink`, docs/TEMPLATES_DESIGN.md 4.6), which holds the port `boink.nav`, the guard's effect and the root layout. html: `div` with `style="display: contents"`, so the app's CSS sees the root layout's element; macOS: `vstack`; DVUI: `column` |
+
+It is the frontend's own: an included schema cannot set it, and in a closed vocabulary `tag` is one of its elements (compile errors in `resolve`).

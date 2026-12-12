@@ -399,6 +399,11 @@ pub const Spacer = struct {
 /// The focus events on the root element of an item that pin its row in the window.
 pub const Pin = struct { in: []const u8, out: []const u8 };
 
+/// The neutral group of a frontend (RT3): an element of the schema with its literal
+/// attributes as markup (`style="display: contents"`), which lays out its children as if it
+/// were not there.
+pub const Group = struct { tag: []const u8 = "", attrs: []const u8 = "" };
+
 /// The windowed list of a frontend (docs/BOINK_SCHEMA.md 22). No entry: `window=` is an error.
 pub const Window = struct {
     mode: WindowMode = .lift,
@@ -630,6 +635,10 @@ pub const Schema = struct {
     content: ?Content = null,
     /// KT5: the WAI-ARIA tables; null: no ARIA warnings. The frontend's own.
     aria: ?Aria = null,
+    /// RT3: the neutral group, the element that holds siblings with no box of its own: the root
+    /// of the generated router template (`Routes.boink`), which holds the port, the guard
+    /// effect and the root layout. The frontend's own.
+    group: Group = .{},
 
     /// The reason that the target refuses `<boink:<w>>`; null: it is not a refused kind.
     pub fn refusedSub(s: *const Schema, w: []const u8) ?[]const u8 {
@@ -957,6 +966,7 @@ pub fn resolve(comptime s: Schema) Schema {
         if (!f.awaits) @compileError("boink schema `" ++ inc ++ "`: `awaits` is for a frontend; an included schema cannot set it");
         if (f.aria != null) @compileError("boink schema `" ++ inc ++ "`: `aria` is for a frontend; an included schema cannot set it");
         if (f.content != null) @compileError("boink schema `" ++ inc ++ "`: `content` is for a frontend; an included schema cannot set it");
+        if (f.group.tag.len > 0) @compileError("boink schema `" ++ inc ++ "`: `group` is for a frontend; an included schema cannot set it");
         if (f.script_urls != .keep) @compileError("boink schema `" ++ inc ++ "`: `script_urls` is for a frontend; an included schema cannot set it");
         if (f.hole_free.len > 0) @compileError("boink schema `" ++ inc ++ "`: `hole_free` is for a frontend; an included schema cannot set it");
         if (f.window != null) @compileError("boink schema `" ++ inc ++ "`: `window` is for a frontend; an included schema cannot set it");
@@ -1048,6 +1058,7 @@ pub fn resolve(comptime s: Schema) Schema {
         for (r.void_elements ++ r.raw_text ++ r.raw_content) |t| if (r.element(t) == null) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t ++ "` is not an element");
     }
     if (windowError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
+    if (r.group.tag.len > 0 and r.closed and r.element(r.group.tag) == null) @compileError("boink schema `" ++ s.name ++ "`: the `group` `" ++ r.group.tag ++ "` is not an element");
     return r;
 }
 

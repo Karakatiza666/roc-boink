@@ -1,0 +1,4 @@
+<ul id="posts">
+	<li><a href={Route.href(PostsId({ id: 1 }))}>Post 1</a></li>
+	<li><a href={Route.href(PostsRest({ rest: ["x", "y"] }))}>Elsewhere</a></li>
+</ul>

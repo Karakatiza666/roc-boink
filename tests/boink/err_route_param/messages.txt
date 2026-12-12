@@ -1,0 +1,14 @@
+── ● ROUTE PARAM ── routes/[id=Foo]/Page.boink:1:1
+
+1 | <!-- RT3: `Foo` is no integer type and no type module of the app: ROUTE PARAM. -->
+    ^
+
+The type `Foo` of the parameter `id` is not `Str`, an integer type (`U8` to `U64`, `I8` to `I64`) or a type module of the app (`Foo.roc` next to `app.roc`, with `from_str : Str -> Try(Foo, _)` and `to_str : Foo -> Str`).
+
+── ● ROUTE PARAM ── routes/[...rest]/x/Page.boink:1:1
+
+1 | <!-- RT3: a rest segment is the last of its branch: ROUTE PARAM. -->
+    ^
+
+`[...rest]` takes the rest of the path, so it is the last segment of its branch: `x` cannot be below it.
+

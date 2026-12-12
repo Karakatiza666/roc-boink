@@ -1,0 +1,7 @@
+── ● ROUTE CLASH ── routes/[b]/Page.boink:1:1
+
+1 | <p>{params.b}</p>
+    ^
+
+This page and `routes/[a]/Page.boink` (`/[a]`) match the same URLs: rename a static segment, or give a parameter a type.
+

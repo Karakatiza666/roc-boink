@@ -1,0 +1,1695 @@
+//! The route scan (RT3, docs/TEMPLATES_DESIGN.md 4.6 "Pages and layouts"): the `routes/` tree
+//! of an app becomes route files with their names (gen `Route`, RT2), the module `Route.roc`
+//! (one tag per page, `parse` and `href`) and the router template `Routes.boink`.
+//!
+//! A directory is a URL segment: `about/` a static one, `[slug]/` a `Str` parameter,
+//! `[id=U64]/` a typed one (`U8` to `U64`, `I8` to `I64`, or a type module of the app with
+//! `from_str` and `to_str`), `[[lang]]/` an optional one (`Try(T, [Missing])`), `[...rest]/`
+//! the rest of the path (`List(Str)`, last), `(group)/` a layout level with no segment. The
+//! role files are `Page.boink` (a URL) and `Layout.boink` (wraps what is below it). Any other
+//! file there is ROUTE FILE; two pages that match the same URLs are ROUTE CLASH; a name that
+//! makes no Roc tag, module or record field is ROUTE NAME; a bad parameter is ROUTE PARAM. A
+//! tree whose pages do not match every URL gets the tag `NotFound(Str)` and the warning
+//! ROUTE FALLBACK.
+//!
+//! The text made here is plain Roc and `.boink`: what an app could write by hand on top of
+//! `core.Router` (the router without files).
+
+const std = @import("std");
+const Io = std.Io;
+const Allocator = std.mem.Allocator;
+const gen = @import("gen.zig");
+const parse = @import("parse.zig");
+const diagm = @import("diag.zig");
+const lex = @import("lex.zig");
+const schemam = @import("schema.zig");
+const pluginm = @import("plugin.zig");
+
+/// The directory of the tree, next to `app.roc`.
+pub const dir_name = "routes";
+
+/// The modules the scan makes: `Route.roc` (`Route`) and the router template (`Routes`).
+pub const route_module = "Route";
+pub const routes_module = "Routes";
+
+/// A file of the tree: its path from the app directory (`routes/posts/Page.boink`, `/`
+/// between names) and its text (`.boink` files; "" for others).
+pub const Entry = struct { rel: []const u8, text: []const u8 };
+
+pub const Options = struct {
+    /// The `web` of `Build.roc` (RT16a): the base path or `#` is the prefix of every URL.
+    web: pluginm.Web = .{},
+    /// The type modules of the app directory (`Slug` for `Slug.roc`): the types a parameter
+    /// may name besides the integers.
+    modules: []const []const u8 = &.{},
+    /// The frontend: its neutral group is the router template's root element.
+    schema: *const schemam.Schema = &schemam.html,
+};
+
+pub const Msg = struct {
+    /// The file, from the app directory, and its text (the source line of the message).
+    rel: []const u8,
+    src: []const u8,
+    kind: enum { err, warning },
+    pos: u32 = 0,
+    title: []const u8,
+    body: []const u8,
+};
+
+/// A route file and what it compiles with.
+pub const File = struct {
+    rel: []const u8,
+    src: []const u8,
+    /// `RoutesPostsIdPage`: the module of `routes/posts/[id=U64]/Page.boink`.
+    module: []const u8,
+    route: gen.Route,
+};
+
+pub const Tree = struct {
+    files: []const File = &.{},
+    /// `Route.roc` and `Routes.boink` (empty after an error).
+    route_roc: []const u8 = "",
+    routes_boink: []const u8 = "",
+    messages: []const Msg = &.{},
+    errors: u32 = 0,
+
+    pub fn byModule(t: *const Tree, module: []const u8) ?*const File {
+        for (t.files) |*f| if (std.mem.eql(u8, f.module, module)) return f;
+        return null;
+    }
+
+    pub fn byRel(t: *const Tree, rel: []const u8) ?*const File {
+        for (t.files) |*f| if (std.mem.eql(u8, f.rel, rel)) return f;
+        return null;
+    }
+
+    /// The messages in Roc's format; each file named from `app_dir` (`.`: as is).
+    pub fn print(t: *const Tree, a: Allocator, app_dir: []const u8) ![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        for (t.messages) |m| {
+            var d: diagm.Diag = .{ .gpa = a, .file = try shown(a, app_dir, m.rel), .src = m.src };
+            switch (m.kind) {
+                .err => switch (d.report(m.pos, m.title, "{s}", .{m.body})) {
+                    error.Reported => {},
+                    error.OutOfMemory => return error.OutOfMemory,
+                },
+                .warning => try d.warn(m.pos, m.title, "{s}", .{m.body}),
+            }
+            try out.appendSlice(a, d.out.items);
+        }
+        return out.items;
+    }
+};
+
+/// `rel` as the user names it: under `app_dir` unless that is `.`.
+pub fn shown(a: Allocator, app_dir: []const u8, rel: []const u8) ![]const u8 {
+    if (std.mem.eql(u8, app_dir, ".") or app_dir.len == 0) return rel;
+    return std.fs.path.join(a, &.{ app_dir, rel });
+}
+
+/// The app directory of a route file's path (`app/routes/posts/Page.boink` gives `app`,
+/// `routes/Page.boink` gives `.`) and the file's path from it; null when no directory of
+/// the path is `routes`.
+pub fn appOf(path: []const u8) ?struct { app_dir: []const u8, rel: []const u8 } {
+    var at: usize = 0;
+    var found: ?usize = null;
+    var it = std.mem.splitScalar(u8, path, '/');
+    while (it.next()) |part| {
+        if (found == null and std.mem.eql(u8, part, dir_name) and it.index != null) found = at;
+        at += part.len + 1;
+    }
+    const k = found orelse return null;
+    return .{ .app_dir = if (k == 0) "." else path[0 .. k - 1], .rel = path[k..] };
+}
+
+/// The files of `<app_dir>/routes/`, each `.boink` with its text, sorted; null when there
+/// is no such directory.
+pub fn readDisk(a: Allocator, io: Io, app_dir: []const u8) !?[]const Entry {
+    const root = try std.fs.path.join(a, &.{ app_dir, dir_name });
+    var d = Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch return null;
+    d.close(io);
+    var out: std.ArrayList(Entry) = .empty;
+    try walk(a, io, app_dir, dir_name, &out);
+    std.mem.sort(Entry, out.items, {}, struct {
+        fn lt(_: void, x: Entry, y: Entry) bool {
+            return std.mem.lessThan(u8, x.rel, y.rel);
+        }
+    }.lt);
+    return out.items;
+}
+
+fn walk(a: Allocator, io: Io, app_dir: []const u8, rel: []const u8, out: *std.ArrayList(Entry)) !void {
+    var d = Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ app_dir, rel }), .{ .iterate = true }) catch return;
+    defer d.close(io);
+    var it = d.iterate();
+    while (try it.next(io)) |e| {
+        if (e.name.len == 0 or e.name[0] == '.') continue;
+        const sub = try std.fmt.allocPrint(a, "{s}/{s}", .{ rel, e.name });
+        switch (e.kind) {
+            .directory => try walk(a, io, app_dir, sub, out),
+            .file, .sym_link => {
+                const text = if (std.mem.endsWith(u8, e.name, ".boink"))
+                    d.readFileAlloc(io, e.name, a, .limited(16 << 20)) catch ""
+                else
+                    "";
+                try out.append(a, .{ .rel = sub, .text = text });
+            },
+            else => {},
+        }
+    }
+}
+
+/// The type modules of `app_dir` (`Slug.roc` gives `Slug`), for parameter types.
+pub fn appModules(a: Allocator, io: Io, app_dir: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var d = Io.Dir.cwd().openDir(io, app_dir, .{ .iterate = true }) catch return out.items;
+    defer d.close(io);
+    var it = d.iterate();
+    while (try it.next(io)) |e| {
+        if (!(e.kind == .file or e.kind == .sym_link) or !std.mem.endsWith(u8, e.name, ".roc")) continue;
+        const stem = e.name[0 .. e.name.len - ".roc".len];
+        if (stem.len > 0 and std.ascii.isUpper(stem[0])) try out.append(a, try a.dupe(u8, stem));
+    }
+    return out.items;
+}
+
+// ---- the tree ----
+
+const Kind = enum { static, param, optional, rest, group };
+
+/// A directory as a segment. `name`: the static text, the parameter or the group name;
+/// `ty`: a parameter's type, "" for `Str`.
+const Seg = struct { kind: Kind, name: []const u8, ty: []const u8 = "" };
+
+const Param = struct { name: []const u8, kind: Kind, ty: []const u8 };
+
+const Role = gen.Route.Role;
+
+/// What a route file declares: its `Model` fields (null: no `Model`), `guard`.
+const Info = struct { fields: ?[]const parse.Field = null, guard: bool = false };
+
+const FileX = struct {
+    rel: []const u8,
+    src: []const u8,
+    node: usize,
+    role: Role,
+    info: Info = .{},
+    module: []const u8 = "",
+};
+
+const Node = struct {
+    rel: []const u8,
+    name: []const u8,
+    parent: ?usize,
+    seg: ?Seg = null,
+    page: ?usize = null,
+    layout: ?usize = null,
+    kids: std.ArrayList(usize) = .empty,
+    bad: bool = false,
+    /// The segments from the root (groups included), the parameters among them.
+    segs: []const Seg = &.{},
+    params: []const Param = &.{},
+    /// With a layout: its state name (`posts`, `root`), its key in `Layouts` and its tree tag.
+    state: []const u8 = "",
+    key: []const u8 = "",
+    tree_tag: []const u8 = "",
+};
+
+const Scan = struct {
+    a: Allocator,
+    opts: Options,
+    nodes: std.ArrayList(Node) = .empty,
+    files: std.ArrayList(FileX) = .empty,
+    msgs: std.ArrayList(Msg) = .empty,
+    errors: u32 = 0,
+    entries: []const Entry = &.{},
+
+    fn err(s: *Scan, rel: []const u8, src: []const u8, title: []const u8, comptime fmt: []const u8, args: anytype) !void {
+        s.errors += 1;
+        try s.msgs.append(s.a, .{ .rel = rel, .src = src, .kind = .err, .title = title, .body = try std.fmt.allocPrint(s.a, fmt, args) });
+    }
+
+    fn fileErr(s: *Scan, f: usize, title: []const u8, comptime fmt: []const u8, args: anytype) !void {
+        try s.err(s.files.items[f].rel, s.files.items[f].src, title, fmt, args);
+    }
+
+    fn nodeOf(s: *Scan, rel: []const u8, parent: ?usize) !usize {
+        for (s.nodes.items, 0..) |n, k| if (std.mem.eql(u8, n.rel, rel)) return k;
+        const name = if (std.mem.lastIndexOfScalar(u8, rel, '/')) |k| rel[k + 1 ..] else "";
+        try s.nodes.append(s.a, .{ .rel = rel, .name = name, .parent = parent });
+        const k = s.nodes.items.len - 1;
+        if (parent) |p| try s.nodes.items[p].kids.append(s.a, k);
+        return k;
+    }
+
+    /// The first route file at or below node `k`: where a message about its directory goes.
+    fn firstFile(s: *Scan, k: usize) ?usize {
+        const n = s.nodes.items[k];
+        if (n.layout) |f| return f;
+        if (n.page) |f| return f;
+        for (n.kids.items) |c| if (s.firstFile(c)) |f| return f;
+        return null;
+    }
+
+    fn done(s: *Scan, files: []const File, route_roc: []const u8, routes_boink: []const u8) Tree {
+        return .{ .files = files, .route_roc = route_roc, .routes_boink = routes_boink, .messages = s.msgs.items, .errors = s.errors };
+    }
+
+    fn markBad(s: *Scan, k: usize) void {
+        s.nodes.items[k].bad = true;
+        for (s.nodes.items[k].kids.items) |c| s.markBad(c);
+    }
+};
+
+const Variant = struct {
+    page: usize, // file index
+    items: []const Item,
+};
+
+const Item = struct {
+    cls: enum { static, str, typed, rest },
+    /// Static text, or the type of a typed parameter.
+    text: []const u8 = "",
+    /// The parameter's index in its page's parameters.
+    param: usize = 0,
+    opt: bool = false,
+
+    fn rank(i: Item) u8 {
+        return switch (i.cls) {
+            .static => 0,
+            .typed => if (i.opt) 3 else 1,
+            .str => if (i.opt) 4 else 2,
+            .rest => 5,
+        };
+    }
+
+    fn sameClass(x: Item, y: Item) bool {
+        if (x.cls != y.cls) return false;
+        return switch (x.cls) {
+            .static, .typed => std.mem.eql(u8, x.text, y.text),
+            .str, .rest => true,
+        };
+    }
+};
+
+/// A page as the generator needs it.
+const PageX = struct {
+    file: usize,
+    tag: []const u8,
+    params: []const Param,
+    /// The layouts from the root down to the page's own (nodes with a `Layout.boink`).
+    chain: []const usize,
+    variants: std.ArrayList(Variant) = .empty,
+};
+
+const words_sep = "-_.~";
+
+/// The words of a name: split at `-`, `_`, `.` and `~`.
+fn words(a: Allocator, name: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.tokenizeAny(u8, name, words_sep);
+    while (it.next()) |w| try out.append(a, w);
+    return out.items;
+}
+
+fn upperCamel(a: Allocator, o: *std.ArrayList(u8), name: []const u8) !void {
+    for (try words(a, name)) |w| {
+        try o.append(a, std.ascii.toUpper(w[0]));
+        try o.appendSlice(a, w[1..]);
+    }
+}
+
+fn snake(a: Allocator, o: *std.ArrayList(u8), name: []const u8) !void {
+    for (try words(a, name)) |w| {
+        if (o.items.len > 0) try o.append(a, '_');
+        for (w, 0..) |c, k| {
+            if (k > 0 and std.ascii.isUpper(c) and !std.ascii.isUpper(w[k - 1])) try o.append(a, '_');
+            try o.append(a, std.ascii.toLower(c));
+        }
+    }
+}
+
+/// Roc's reserved words, and the header words, which name no field or variable.
+const roc_words = [_][]const u8{ "app", "module", "package", "platform", "exposing", "requires", "provides", "imports", "with", "hosted", "interface", "generates" };
+
+fn isRocWord(name: []const u8) bool {
+    if (lex.isKeyword(name)) return true;
+    for (roc_words) |w| if (std.mem.eql(u8, w, name)) return true;
+    return false;
+}
+
+fn isLowerName(name: []const u8) bool {
+    if (name.len == 0 or !std.ascii.isLower(name[0])) return false;
+    for (name) |c| if (!(std.ascii.isLower(c) or std.ascii.isDigit(c) or c == '_')) return false;
+    return true;
+}
+
+const int_types = [_][]const u8{ "U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64" };
+
+fn isInt(ty: []const u8) bool {
+    for (int_types) |t| if (std.mem.eql(u8, t, ty)) return true;
+    return false;
+}
+
+/// A static segment: letters, digits and `-._~` (no percent-encoding needed).
+fn isStaticText(name: []const u8) bool {
+    if (name.len == 0) return false;
+    for (name) |c| if (!(std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, words_sep, c) != null)) return false;
+    return true;
+}
+
+/// The segment of a directory name, or why it is not one (title and sentence).
+fn segOf(s: *Scan, name: []const u8) !union(enum) { ok: Seg, bad: struct { title: []const u8, why: []const u8 } } {
+    const a = s.a;
+    if (name.len >= 2 and name[0] == '(' and name[name.len - 1] == ')') {
+        const g = name[1 .. name.len - 1];
+        if (!isStaticText(g) or !std.ascii.isAlphabetic(g[0])) return .{ .bad = .{ .title = "ROUTE NAME", .why = try std.fmt.allocPrint(a, "The group `{s}` is not a name: a group is `(name)`, letters, digits, `-` and `_`, starting with a letter.", .{name}) } };
+        return .{ .ok = .{ .kind = .group, .name = g } };
+    }
+    if (name.len > 0 and name[0] == '[') {
+        var kind: Kind = .param;
+        var body: []const u8 = undefined;
+        if (std.mem.startsWith(u8, name, "[[") and std.mem.endsWith(u8, name, "]]") and name.len > 4) {
+            kind = .optional;
+            body = name[2 .. name.len - 2];
+        } else if (std.mem.startsWith(u8, name, "[...") and std.mem.endsWith(u8, name, "]") and name.len > 5) {
+            kind = .rest;
+            body = name[4 .. name.len - 1];
+        } else if (name[name.len - 1] == ']' and name.len > 2) {
+            body = name[1 .. name.len - 1];
+        } else return .{ .bad = .{ .title = "ROUTE PARAM", .why = try std.fmt.allocPrint(a, "`{s}` is not a segment: a parameter is `[name]` or `[name=Type]`, an optional one `[[name]]`, the rest of the path `[...name]`.", .{name}) } };
+        const eq = std.mem.indexOfScalar(u8, body, '=');
+        const pname = if (eq) |k| body[0..k] else body;
+        const ty = if (eq) |k| body[k + 1 ..] else "";
+        if (!isLowerName(pname) or isRocWord(pname))
+            return .{ .bad = .{ .title = "ROUTE PARAM", .why = try std.fmt.allocPrint(a, "The parameter `{s}` of `{s}` is not a Roc field name: lower case letters, digits and `_`, starting with a letter, and not a Roc keyword.", .{ pname, name }) } };
+        if (kind == .rest and ty.len > 0)
+            return .{ .bad = .{ .title = "ROUTE PARAM", .why = try std.fmt.allocPrint(a, "The rest of the path `{s}` is a `List(Str)` of its segments, with no type: write `[...{s}]`.", .{ name, pname }) } };
+        const t: []const u8 = if (std.mem.eql(u8, ty, "Str")) "" else ty;
+        if (t.len > 0 and !isInt(t)) {
+            const known = for (s.opts.modules) |m| {
+                if (std.mem.eql(u8, m, t)) break true;
+            } else false;
+            if (!known) return .{ .bad = .{ .title = "ROUTE PARAM", .why = try std.fmt.allocPrint(a, "The type `{s}` of the parameter `{s}` is not `Str`, an integer type (`U8` to `U64`, `I8` to `I64`) or a type module of the app (`{s}.roc` next to `app.roc`, with `from_str : Str -> Try({s}, _)` and `to_str : {s} -> Str`).", .{ t, pname, t, t, t }) } };
+        }
+        return .{ .ok = .{ .kind = kind, .name = pname, .ty = t } };
+    }
+    if (!isStaticText(name)) return .{ .bad = .{ .title = "ROUTE NAME", .why = try std.fmt.allocPrint(a, "The directory `{s}` is not a URL segment: a static segment has letters, digits and `-._~` (a parameter is `[name]`, a group `(name)`).", .{name}) } };
+    if (std.mem.eql(u8, name, "_boink")) return .{ .bad = .{ .title = "ROUTE NAME", .why = "The segment `_boink` is the directory of boink's own files in a site: rename the directory." } };
+    return .{ .ok = .{ .kind = .static, .name = name } };
+}
+
+fn paramType(a: Allocator, p: Param) ![]const u8 {
+    const t: []const u8 = if (p.ty.len == 0) "Str" else p.ty;
+    return switch (p.kind) {
+        .optional => std.fmt.allocPrint(a, "Try({s}, [Missing])", .{t}),
+        .rest => "List(Str)",
+        else => t,
+    };
+}
+
+/// `{ id : U64, lang : Try(Str, [Missing]) }`, or "" for none.
+fn paramsType(a: Allocator, ps: []const Param) ![]const u8 {
+    if (ps.len == 0) return "";
+    var o: std.ArrayList(u8) = .empty;
+    try o.appendSlice(a, "{ ");
+    for (ps, 0..) |p, k| {
+        if (k > 0) try o.appendSlice(a, ", ");
+        try o.print(a, "{s} : {s}", .{ p.name, try paramType(a, p) });
+    }
+    try o.appendSlice(a, " }");
+    return o.items;
+}
+
+fn appTypes(a: Allocator, ps: []const Param, out: *std.ArrayList([]const u8)) !void {
+    for (ps) |p| if (p.ty.len > 0 and !isInt(p.ty)) {
+        for (out.items) |x| {
+            if (std.mem.eql(u8, x, p.ty)) break;
+        } else try out.append(a, p.ty);
+    };
+}
+
+fn infoOf(a: Allocator, src: []const u8) !Info {
+    var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+    const file = ps.parseFile() catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => return .{},
+    };
+    var info: Info = .{};
+    for (file.scripts) |sc| {
+        const si = try parse.scanScript(a, src, sc.body);
+        if (!sc.module) {
+            for (si.aliases) |al| if (std.mem.eql(u8, al.name, "Model")) {
+                info.fields = (try parse.recordFields(a, al.body)) orelse &.{};
+            };
+        } else for (si.names) |n| if (std.mem.eql(u8, n.text(src), "guard")) {
+            info.guard = true;
+        };
+    }
+    return info;
+}
+
+/// The URL pattern of a page as the user wrote it (`/posts/[id=U64]`), for messages.
+fn patternText(a: Allocator, segs: []const Seg) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    for (segs) |sg| switch (sg.kind) {
+        .group => {},
+        .static => try o.print(a, "/{s}", .{sg.name}),
+        .param => try o.print(a, "/[{s}{s}{s}]", .{ sg.name, if (sg.ty.len > 0) "=" else "", sg.ty }),
+        .optional => try o.print(a, "/[[{s}{s}{s}]]", .{ sg.name, if (sg.ty.len > 0) "=" else "", sg.ty }),
+        .rest => try o.print(a, "/[...{s}]", .{sg.name}),
+    };
+    if (o.items.len == 0) try o.append(a, '/');
+    return o.items;
+}
+
+pub fn scan(a: Allocator, entries: []const Entry, opts: Options) !Tree {
+    var s: Scan = .{ .a = a, .opts = opts, .entries = entries };
+    _ = try s.nodeOf(dir_name, null);
+    // The files and directories.
+    for (entries) |e| {
+        if (!std.mem.startsWith(u8, e.rel, dir_name ++ "/")) continue;
+        var parent: usize = 0;
+        var it = std.mem.splitScalar(u8, e.rel[dir_name.len + 1 ..], '/');
+        var at: usize = dir_name.len;
+        var last: []const u8 = "";
+        while (it.next()) |part| {
+            if (it.index == null) {
+                last = part;
+                break;
+            }
+            at += 1 + part.len;
+            parent = try s.nodeOf(e.rel[0..at], parent);
+        }
+        const role: ?Role = if (std.mem.eql(u8, last, "Page.boink")) .page else if (std.mem.eql(u8, last, "Layout.boink")) .layout else null;
+        if (role) |r| {
+            try s.files.append(a, .{ .rel = e.rel, .src = e.text, .node = parent, .role = r, .info = try infoOf(a, e.text) });
+            const f = s.files.items.len - 1;
+            switch (r) {
+                .page => s.nodes.items[parent].page = f,
+                .layout => s.nodes.items[parent].layout = f,
+            }
+        } else {
+            try s.err(e.rel, e.text, "ROUTE FILE", "`{s}` is not a route file: `{s}/` holds `Page.boink` (a URL) and `Layout.boink` (what wraps the pages below it) only. Put components and other modules next to `app.roc`.", .{ last, dir_name });
+        }
+    }
+    // The segments.
+    for (s.nodes.items, 0..) |*n0, k| {
+        _ = n0;
+        if (k == 0) continue;
+        const n = &s.nodes.items[k];
+        if (n.bad) continue;
+        switch (try segOf(&s, n.name)) {
+            .ok => |sg| n.seg = sg,
+            .bad => |b| {
+                if (s.firstFile(k)) |f| try s.fileErr(f, b.title, "{s}", .{b.why});
+                s.markBad(k);
+            },
+        }
+    }
+    // Parameters and names, root down (a node's parent comes before it).
+    for (s.nodes.items, 0..) |_, k| {
+        const n = &s.nodes.items[k];
+        if (n.bad) continue;
+        var segs: std.ArrayList(Seg) = .empty;
+        var params: std.ArrayList(Param) = .empty;
+        if (n.parent) |p| {
+            try segs.appendSlice(a, s.nodes.items[p].segs);
+            try params.appendSlice(a, s.nodes.items[p].params);
+        }
+        if (n.seg) |sg| {
+            if (s.nodes.items[n.parent.?].segs.len > 0) {
+                const prev = s.nodes.items[n.parent.?].segs;
+                for (prev) |q| if (q.kind == .rest) {
+                    if (s.firstFile(k)) |f| try s.fileErr(f, "ROUTE PARAM", "`[...{s}]` takes the rest of the path, so it is the last segment of its branch: `{s}` cannot be below it.", .{ q.name, n.name });
+                    s.markBad(k);
+                    break;
+                };
+                if (n.bad) continue;
+            }
+            try segs.append(a, sg);
+            if (sg.kind == .param or sg.kind == .optional or sg.kind == .rest) {
+                for (params.items) |q| if (std.mem.eql(u8, q.name, sg.name)) {
+                    if (s.firstFile(k)) |f| try s.fileErr(f, "ROUTE PARAM", "Two segments of this path are the parameter `{s}`: rename one.", .{sg.name});
+                    s.markBad(k);
+                    break;
+                };
+                if (n.bad) continue;
+                try params.append(a, .{ .name = sg.name, .kind = sg.kind, .ty = sg.ty });
+            }
+        }
+        n.segs = segs.items;
+        n.params = params.items;
+    }
+    // Module names.
+    for (s.files.items, 0..) |*f, k| {
+        const n = s.nodes.items[f.node];
+        if (n.bad) continue;
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(a, routes_module);
+        for (n.segs) |sg| try upperCamel(a, &o, sg.name);
+        try o.appendSlice(a, if (f.role == .page) "Page" else "Layout");
+        f.module = o.items;
+        for (s.files.items[0..k]) |g| if (std.mem.eql(u8, g.module, f.module)) {
+            try s.fileErr(k, "ROUTE NAME", "This file and `{s}` both make the module `{s}`: rename one of their directories.", .{ g.rel, f.module });
+            f.module = "";
+            break;
+        };
+    }
+    // Layouts: state names, keys and tree tags.
+    for (s.nodes.items, 0..) |*n, k| {
+        const lf = n.layout orelse continue;
+        if (n.bad or s.files.items[lf].module.len == 0) continue;
+        if (k == 0) {
+            n.state = "root";
+            n.key = "root";
+            continue;
+        }
+        var st: std.ArrayList(u8) = .empty;
+        try snake(a, &st, n.seg.?.name);
+        var key: std.ArrayList(u8) = .empty;
+        var tag: std.ArrayList(u8) = .empty;
+        for (n.segs) |sg| {
+            try snake(a, &key, sg.name);
+            try upperCamel(a, &tag, sg.name);
+        }
+        try tag.appendSlice(a, "Tree");
+        n.state = st.items;
+        n.key = key.items;
+        n.tree_tag = tag.items;
+        if (isRocWord(n.state) or !isLowerName(n.state)) {
+            try s.fileErr(lf, "ROUTE NAME", "This layout's state is named by its directory, `{s}`, which {s}: rename the directory (for example `{s}_page`).", .{ n.state, if (isRocWord(n.state)) "is a Roc keyword" else "is not a Roc field name", n.state });
+            n.state = "";
+        } else if (std.mem.eql(u8, n.key, "root")) {
+            try s.fileErr(lf, "ROUTE NAME", "This layout's state would be `root`, the name of the root layout's state (`{s}/Layout.boink`): rename the directory.", .{dir_name});
+            n.state = "";
+        }
+    }
+    // Pages: tags, parameters, layouts above.
+    var pages: std.ArrayList(PageX) = .empty;
+    for (s.files.items, 0..) |f, k| {
+        if (f.role != .page or f.module.len == 0) continue;
+        const n = s.nodes.items[f.node];
+        if (n.bad) continue;
+        var tag: std.ArrayList(u8) = .empty;
+        for (n.segs) |sg| if (sg.kind != .group) try upperCamel(a, &tag, sg.name);
+        if (tag.items.len == 0) try tag.appendSlice(a, "Index");
+        if (!std.ascii.isUpper(tag.items[0])) {
+            try s.fileErr(k, "ROUTE NAME", "This page's route tag would be `{s}`, which is not a Roc tag: a tag starts with a letter. Rename the first static directory of its path.", .{tag.items});
+            continue;
+        }
+        var chain: std.ArrayList(usize) = .empty;
+        var at: ?usize = f.node;
+        while (at) |x| : (at = s.nodes.items[x].parent) if (s.nodes.items[x].layout != null) try chain.insert(a, 0, x);
+        try pages.append(a, .{ .file = k, .tag = tag.items, .params = n.params, .chain = chain.items });
+    }
+    // Tag names: one per page, and none that a tree of the same union or `NotFound` has.
+    for (pages.items, 0..) |p, k| {
+        for (pages.items[0..k]) |q| if (std.mem.eql(u8, p.tag, q.tag)) {
+            try s.fileErr(p.file, "ROUTE NAME", "This page and `{s}` both make the route tag `{s}` (a tag joins the static segments and parameter names of the path): rename a directory of one.", .{ s.files.items[q.file].rel, p.tag });
+            break;
+        };
+        for (s.nodes.items) |n| if (n.tree_tag.len > 0 and std.mem.eql(u8, n.tree_tag, p.tag)) {
+            try s.fileErr(p.file, "ROUTE NAME", "This page's route tag `{s}` is the tag of the layout `{s}` in the router's page union: rename a directory.", .{ p.tag, s.files.items[n.layout.?].rel });
+        };
+    }
+    // Layout states: unique keys.
+    for (s.nodes.items, 0..) |n, k| {
+        if (n.key.len == 0) continue;
+        for (s.nodes.items[0..k]) |m| if (std.mem.eql(u8, m.key, n.key)) {
+            try s.fileErr(n.layout.?, "ROUTE NAME", "This layout and `{s}` both keep their state as `{s}` in the router's `Layouts`: rename a directory.", .{ s.files.items[m.layout.?].rel, n.key });
+        };
+    }
+    if (s.errors > 0) return s.done(&.{}, "", "");
+    // The variants of each page: one per choice of its optional segments.
+    var variants: std.ArrayList(Variant) = .empty;
+    for (pages.items, 0..) |*p, pi| {
+        const segs = s.nodes.items[s.files.items[p.file].node].segs;
+        var opts_n: usize = 0;
+        for (segs) |sg| if (sg.kind == .optional) {
+            opts_n += 1;
+        };
+        if (opts_n > 6) {
+            try s.fileErr(p.file, "ROUTE PARAM", "This path has {d} optional segments: at most 6.", .{opts_n});
+            continue;
+        }
+        var mask: usize = 0;
+        while (mask < (@as(usize, 1) << @intCast(opts_n))) : (mask += 1) {
+            var items: std.ArrayList(Item) = .empty;
+            var oi: usize = 0;
+            var pk: usize = 0;
+            for (segs) |sg| switch (sg.kind) {
+                .group => {},
+                .static => try items.append(a, .{ .cls = .static, .text = sg.name }),
+                .param => {
+                    try items.append(a, if (sg.ty.len == 0) .{ .cls = .str, .param = pk } else .{ .cls = .typed, .text = sg.ty, .param = pk });
+                    pk += 1;
+                },
+                .optional => {
+                    // Bit set: the segment is absent.
+                    if (mask & (@as(usize, 1) << @intCast(oi)) == 0)
+                        try items.append(a, if (sg.ty.len == 0) .{ .cls = .str, .param = pk, .opt = true } else .{ .cls = .typed, .text = sg.ty, .param = pk, .opt = true });
+                    oi += 1;
+                    pk += 1;
+                },
+                .rest => {
+                    try items.append(a, .{ .cls = .rest, .param = pk });
+                    pk += 1;
+                },
+            };
+            const v: Variant = .{ .page = pi, .items = items.items };
+            try p.variants.append(a, v);
+            try variants.append(a, v);
+        }
+    }
+    // Two pages (or two variants of one) that match the same URLs.
+    for (variants.items, 0..) |v, k| for (variants.items[0..k]) |w| {
+        if (v.items.len != w.items.len) continue;
+        const same = for (v.items, w.items) |x, y| {
+            if (!x.sameClass(y)) break false;
+        } else true;
+        if (!same) continue;
+        const pv = pages.items[v.page];
+        const pw = pages.items[w.page];
+        const pat = try patternText(a, s.nodes.items[s.files.items[pw.file].node].segs);
+        if (v.page == w.page) {
+            try s.fileErr(pv.file, "ROUTE CLASH", "Two choices of the optional segments of this page (`{s}`) match the same URLs: a URL with one of them cannot say which. Make one of them a required or a static segment.", .{pat});
+        } else {
+            try s.fileErr(pv.file, "ROUTE CLASH", "This page and `{s}` (`{s}`) match the same URLs: rename a static segment, or give a parameter a type.", .{ s.files.items[pw.file].rel, pat });
+        }
+        break;
+    };
+    if (s.errors > 0) return s.done(&.{}, "", "");
+    std.mem.sort(Variant, variants.items, {}, variantLess);
+    // The pages in priority order (each by its first variant): the order of `Route`'s tags
+    // and of every list made from the pages.
+    {
+        var new_of = try a.alloc(?usize, pages.items.len);
+        @memset(new_of, null);
+        var ordered: std.ArrayList(PageX) = .empty;
+        for (variants.items) |v| if (new_of[v.page] == null) {
+            new_of[v.page] = ordered.items.len;
+            try ordered.append(a, pages.items[v.page]);
+        };
+        for (variants.items) |*v| v.page = new_of[v.page].?;
+        for (ordered.items) |*p| for (p.variants.items) |*v| {
+            v.page = new_of[v.page].?;
+        };
+        pages = ordered;
+    }
+    // A page that every URL it could match reaches first through others never matches.
+    var cover: Cover = .{};
+    var catch_all = false;
+    for (variants.items) |v| {
+        if (cover.full()) {
+            const p = pages.items[v.page];
+            try s.fileErr(p.file, "ROUTE CLASH", "This page never matches: the pages before it in priority (static segments first, then typed, `Str`, optional and rest segments) match every URL already.", .{});
+            continue;
+        }
+        cover.add(v.items, false);
+    }
+    catch_all = cover.full();
+    if (s.errors > 0) return s.done(&.{}, "", "");
+    if (!catch_all) {
+        const at: ?usize = if (s.nodes.items[0].layout) |f| f else if (s.nodes.items[0].page) |f| f else if (s.files.items.len > 0) 0 else null;
+        if (at) |f| {
+            try s.msgs.append(a, .{ .rel = s.files.items[f].rel, .src = s.files.items[f].src, .kind = .warning, .title = "ROUTE FALLBACK", .body = try std.fmt.allocPrint(a, "No page matches every URL, so a URL that no page matches is `Route.NotFound` and shows the root layout with no page in it. Add a not-found page: `{s}/[...path]/Page.boink`.", .{dir_name}) });
+        }
+    }
+    var g: Gen = .{ .s = &s, .pages = pages.items, .variants = variants.items, .not_found = !catch_all };
+    const route_roc = try g.routeRoc();
+    const routes_boink = try g.routesBoink();
+    // The route files and their names (gen `Route`).
+    var files: std.ArrayList(File) = .empty;
+    var types: std.ArrayList([]const u8) = .empty;
+    for (s.files.items) |f| {
+        const n = s.nodes.items[f.node];
+        var layouts: std.ArrayList(gen.Route.Layout) = .empty;
+        var at: ?usize = if (f.role == .page) f.node else n.parent;
+        while (at) |x| : (at = s.nodes.items[x].parent) {
+            const m = s.nodes.items[x];
+            if (m.layout) |lf| if (s.files.items[lf].info.fields != null) try layouts.insert(a, 0, .{ .name = m.state, .module = s.files.items[lf].module });
+        }
+        types.clearRetainingCapacity();
+        try appTypes(a, n.params, &types);
+        try files.append(a, .{ .rel = f.rel, .src = f.src, .module = f.module, .route = .{
+            .role = f.role,
+            .params = try paramsType(a, n.params),
+            .layouts = layouts.items,
+            .types = try a.dupe([]const u8, types.items),
+        } });
+    }
+    return s.done(files.items, route_roc, routes_boink);
+}
+
+fn variantLess(_: void, x: Variant, y: Variant) bool {
+    const n = @max(x.items.len, y.items.len);
+    var k: usize = 0;
+    while (k < n) : (k += 1) {
+        if (k >= x.items.len) return true; // the shorter first (an end before a rest)
+        if (k >= y.items.len) return false;
+        const a = x.items[k];
+        const b = y.items[k];
+        if (a.rank() != b.rank()) return a.rank() < b.rank();
+        const o = std.mem.order(u8, a.text, b.text);
+        if (o != .eq) return o == .lt;
+    }
+    return x.page < y.page;
+}
+
+/// Which lengths of segment lists the patterns so far match whatever the segments: a list of
+/// `Str` patterns of length n matches all lists of n segments; with a rest after k of them,
+/// all lists of k or more. Static and typed segments match only some lists.
+const Cover = struct {
+    lens: u64 = 0,
+    from: ?usize = null,
+
+    fn add(c: *Cover, items: []const Item, typed_as_str: bool) void {
+        var k: usize = 0;
+        for (items) |it| switch (it.cls) {
+            .str => k += 1,
+            .typed => if (typed_as_str) {
+                k += 1;
+            } else return,
+            .static => return,
+            .rest => {
+                if (c.from == null or k < c.from.?) c.from = k;
+                return;
+            },
+        };
+        if (k < 64) c.lens |= @as(u64, 1) << @intCast(k);
+    }
+
+    fn full(c: Cover) bool {
+        const f = c.from orelse return false;
+        var n: usize = 0;
+        while (n < f) : (n += 1) if (n >= 64 or c.lens & (@as(u64, 1) << @intCast(n)) == 0) return false;
+        return true;
+    }
+};
+
+const Gen = struct {
+    s: *Scan,
+    pages: []const PageX,
+    variants: []const Variant,
+    not_found: bool,
+
+    fn prefix(g: *const Gen) []const u8 {
+        const w = g.s.opts.web;
+        if (w.urls == .hash) return "#";
+        if (std.mem.eql(u8, w.base, "/")) return "";
+        return w.base;
+    }
+
+    fn fileOf(g: *const Gen, p: PageX) FileX {
+        return g.s.files.items[p.file];
+    }
+
+    fn segsOf(g: *const Gen, p: PageX) []const Seg {
+        return g.s.nodes.items[g.fileOf(p).node].segs;
+    }
+
+    // ---- Route.roc ----
+
+    fn routeRoc(g: *Gen) ![]const u8 {
+        const a = g.s.a;
+        var o: std.ArrayList(u8) = .empty;
+        const pre = g.prefix();
+        try o.print(a, "## Generated by boink from {s}/: the route of each page, `parse` and `href`. Do not\n## edit: a page is a `Page.boink` under {s}/.\nimport core.Router\n", .{ dir_name, dir_name });
+        var types: std.ArrayList([]const u8) = .empty;
+        for (g.pages) |p| try appTypes(a, p.params, &types);
+        for (types.items) |t| try o.print(a, "import {s}\n", .{t});
+        try o.appendSlice(a, "\n## Where the app is: one tag per page, its parameters as a record.\nRoute := [");
+        for (g.pages, 0..) |p, k| {
+            if (k > 0) try o.appendSlice(a, ", ");
+            try o.appendSlice(a, p.tag);
+            if (p.params.len > 0) try o.print(a, "({s})", .{try paramsType(a, p.params)});
+        }
+        if (g.not_found) try o.print(a, "{s}NotFound(Str)", .{if (g.pages.len > 0) ", " else ""});
+        try o.appendSlice(a, "].{\n\tis_eq : _\n\n");
+        // href
+        try o.print(a, "\t## The URL of a route: {s}its segments, each percent-encoded, with no trailing `/`.\n", .{if (pre.len == 0) "" else try std.fmt.allocPrint(a, "`{s}`, then ", .{pre})});
+        try o.appendSlice(a, "\thref : Route -> Str\n\thref = |r|\n\t\tmatch r {\n");
+        var needs_opt = false;
+        for (g.pages) |p| {
+            try o.print(a, "\t\t\t{s}{s} => at({s})\n", .{ p.tag, if (p.params.len > 0) "(q)" else "", try g.hrefList(p, &needs_opt) });
+        }
+        if (g.not_found) try o.print(a, "\t\t\tNotFound(path) => {s}\n", .{if (pre.len == 0) "path" else try std.fmt.allocPrint(a, "\"{s}${{path}}\"", .{pre})});
+        try o.appendSlice(a, "\t\t}\n\n");
+        // parse
+        try o.print(a, "\t## The route of a URL{s}: its path against each page in priority order (static\n\t## segments first, then typed, `Str`, optional and rest segments). One trailing `/` is\n\t## ignored.{s}\n", .{
+            if (pre.len == 0) "" else try std.fmt.allocPrint(a, " (with `{s}` before its path or not)", .{pre}),
+            if (g.not_found) " A URL that no page matches is `NotFound(path)`." else "",
+        });
+        try o.appendSlice(a, "\tparse : Str -> Route\n");
+        const url = if (pre.len == 0) "url" else "unprefixed(url)";
+        if (g.not_found) {
+            try o.print(a, "\tparse = |url| {{\n\t\tpath = Router.path({s})\n\t\tparse_0(Router.segments(path), path)\n\t}}\n}}\n", .{url});
+        } else {
+            try o.print(a, "\tparse = |url| parse_0(Router.segments({s}))\n}}\n", .{url});
+        }
+        // at
+        try o.appendSlice(a, "\n# The URL of the segments.\nat : List(Str) -> Str\n");
+        if (pre.len == 0 or std.mem.eql(u8, pre, "#")) {
+            try o.print(a, "at = |segments| \"{s}/${{Str.join_with(segments, \"/\")}}\"\n", .{pre});
+        } else {
+            try o.print(a, "at = |segments| if (segments == []) \"{s}\" else \"{s}/${{Str.join_with(segments, \"/\")}}\"\n", .{ pre, pre });
+        }
+        if (needs_opt) try o.appendSlice(a, "\n# An optional segment: none when it is missing.\nopt : Try(Str, [Missing]) -> List(Str)\nopt = |t|\n\tmatch t {\n\t\tOk(s) => [s]\n\t\tErr(Missing) => []\n\t}\n");
+        if (pre.len > 0) {
+            try o.print(a, "\n# The URL less `{s}` when it starts with it{s}.\nunprefixed : Str -> Str\n", .{ pre, if (std.mem.eql(u8, pre, "#")) "" else " as a whole segment" });
+            if (std.mem.eql(u8, pre, "#")) {
+                try o.appendSlice(a, "unprefixed = |url| url.drop_prefix(\"#\")\n");
+            } else {
+                try o.print(a, "unprefixed = |url| {{\n\trest = url.drop_prefix(\"{s}\")\n\tif (url.starts_with(\"{s}\") and (rest == \"\" or rest.starts_with(\"/\") or rest.starts_with(\"?\") or rest.starts_with(\"#\"))) rest else url\n}}\n", .{ pre, pre });
+            }
+        }
+        try g.parseFns(&o);
+        try g.expects(&o);
+        return o.items;
+    }
+
+    /// The segments of a page's URL as a `List(Str)` expression (`q` is its parameters).
+    fn hrefList(g: *const Gen, p: PageX, needs_opt: *bool) ![]const u8 {
+        const a = g.s.a;
+        var pieces: std.ArrayList([]const u8) = .empty;
+        var singles: std.ArrayList([]const u8) = .empty;
+        const flush = struct {
+            fn f(al: Allocator, ps: *std.ArrayList([]const u8), ss: *std.ArrayList([]const u8)) !void {
+                if (ss.items.len == 0) return;
+                var t: std.ArrayList(u8) = .empty;
+                try t.append(al, '[');
+                for (ss.items, 0..) |x, k| {
+                    if (k > 0) try t.appendSlice(al, ", ");
+                    try t.appendSlice(al, x);
+                }
+                try t.append(al, ']');
+                try ps.append(al, t.items);
+                ss.clearRetainingCapacity();
+            }
+        }.f;
+        for (g.segsOf(p)) |sg| switch (sg.kind) {
+            .group => {},
+            .static => try singles.append(a, try std.fmt.allocPrint(a, "\"{s}\"", .{sg.name})),
+            .param => try singles.append(a, try encoded(a, try std.fmt.allocPrint(a, "q.{s}", .{sg.name}), sg.ty)),
+            .optional => {
+                try flush(a, &pieces, &singles);
+                needs_opt.* = true;
+                const f = if (sg.ty.len == 0) "Router.encode_segment" else try std.fmt.allocPrint(a, "|v| {s}", .{try encoded(a, "v", sg.ty)});
+                try pieces.append(a, try std.fmt.allocPrint(a, "opt(q.{s}.map_ok({s}))", .{ sg.name, f }));
+            },
+            .rest => {
+                try flush(a, &pieces, &singles);
+                try pieces.append(a, try std.fmt.allocPrint(a, "q.{s}.map(Router.encode_segment)", .{sg.name}));
+            },
+        };
+        try flush(a, &pieces, &singles);
+        if (pieces.items.len == 0) return "[]";
+        if (pieces.items.len == 1) return pieces.items[0];
+        var t: std.ArrayList(u8) = .empty;
+        try t.appendSlice(a, "List.join([");
+        for (pieces.items, 0..) |x, k| {
+            if (k > 0) try t.appendSlice(a, ", ");
+            try t.appendSlice(a, x);
+        }
+        try t.appendSlice(a, "])");
+        return t.items;
+    }
+
+    /// The parse functions: one `match` per run of arms up to an arm with a typed segment,
+    /// whose `from_str` failing goes on to the next function.
+    fn parseFns(g: *const Gen, o: *std.ArrayList(u8)) !void {
+        const a = g.s.a;
+        const args: []const u8 = if (g.not_found) "segments, path" else "segments";
+        const sig: []const u8 = if (g.not_found) "List(Str), Str -> Route" else "List(Str) -> Route";
+        var k: usize = 0;
+        var fn_no: usize = 0;
+        while (true) {
+            try o.print(a, "\n{s}parse_{d} : {s}\nparse_{d} = |{s}|\n\tmatch segments {{\n", .{
+                if (fn_no == 0) "# The pages in priority order.\n" else "",
+                fn_no,
+                sig,
+                fn_no,
+                args,
+            });
+            // Where a URL goes that no arm here takes: the next function, or `NotFound`.
+            var cover: Cover = .{};
+            var more = false;
+            while (k < g.variants.len) {
+                const v = g.variants[k];
+                k += 1;
+                cover.add(v.items, true);
+                const next = if (k < g.variants.len) try std.fmt.allocPrint(a, "parse_{d}({s})", .{ fn_no + 1, args }) else "NotFound(path)";
+                if (try g.arm(o, v, next)) {
+                    more = k < g.variants.len;
+                    break;
+                }
+            }
+            if (!cover.full()) {
+                if (more) {
+                    try o.print(a, "\t\t_ => parse_{d}({s})\n", .{ fn_no + 1, args });
+                } else if (g.not_found) {
+                    try o.appendSlice(a, "\t\t_ => NotFound(path)\n");
+                }
+            }
+            try o.appendSlice(a, "\t}\n");
+            fn_no += 1;
+            if (!more) break;
+        }
+    }
+
+    /// One arm of a parse function; true when it has a typed segment (its function ends).
+    fn arm(g: *const Gen, o: *std.ArrayList(u8), v: Variant, next: []const u8) !bool {
+        const a = g.s.a;
+        const p = g.pages[v.page];
+        var pat: std.ArrayList(u8) = .empty;
+        try pat.append(a, '[');
+        var typed: std.ArrayList(Item) = .empty;
+        for (v.items, 0..) |it, k| {
+            if (k > 0) try pat.appendSlice(a, ", ");
+            switch (it.cls) {
+                .static => try pat.print(a, "\"{s}\"", .{it.text}),
+                .str => try pat.print(a, "p{d}", .{it.param}),
+                .typed => {
+                    try pat.print(a, "p{d}", .{it.param});
+                    try typed.append(a, it);
+                },
+                .rest => try pat.print(a, ".. as p{d}", .{it.param}),
+            }
+        }
+        try pat.append(a, ']');
+        // The value: the page's tag and its parameters.
+        var val: std.ArrayList(u8) = .empty;
+        try val.appendSlice(a, p.tag);
+        if (p.params.len > 0) {
+            try val.appendSlice(a, "({ ");
+            for (p.params, 0..) |pr, k| {
+                if (k > 0) try val.appendSlice(a, ", ");
+                const item: ?Item = for (v.items) |it| {
+                    if (it.cls != .static and it.param == k) break it;
+                } else null;
+                const x = if (item) |it| try std.fmt.allocPrint(a, "{s}{d}", .{ if (it.cls == .typed) "v" else "p", k }) else "";
+                if (pr.kind == .optional) {
+                    if (item == null) try val.print(a, "{s}: Err(Missing)", .{pr.name}) else try val.print(a, "{s}: Ok({s})", .{ pr.name, x });
+                } else try val.print(a, "{s}: {s}", .{ pr.name, x });
+            }
+            try val.appendSlice(a, " })");
+        }
+        if (typed.items.len == 0) {
+            try o.print(a, "\t\t{s} => {s}\n", .{ pat.items, val.items });
+            return false;
+        }
+        try o.print(a, "\t\t{s} =>\n", .{pat.items});
+        if (typed.items.len == 1) {
+            const it = typed.items[0];
+            try o.print(a, "\t\t\tmatch {s}.from_str(p{d}) {{\n\t\t\t\tOk(v{d}) => {s}\n\t\t\t\tErr(_) => {s}\n\t\t\t}}\n", .{ it.text, it.param, it.param, val.items, next });
+        } else {
+            var sc: std.ArrayList(u8) = .empty;
+            var ok: std.ArrayList(u8) = .empty;
+            for (typed.items, 0..) |it, k| {
+                if (k > 0) {
+                    try sc.appendSlice(a, ", ");
+                    try ok.appendSlice(a, ", ");
+                }
+                try sc.print(a, "{s}.from_str(p{d})", .{ it.text, it.param });
+                try ok.print(a, "Ok(v{d})", .{it.param});
+            }
+            try o.print(a, "\t\t\tmatch ({s}) {{\n\t\t\t\t({s}) => {s}\n\t\t\t\t_ => {s}\n\t\t\t}}\n", .{ sc.items, ok.items, val.items, next });
+        }
+        return true;
+    }
+
+    /// `expect Route.parse(Route.href(r)) == r` for one value of each tag (both choices of
+    /// an optional segment), when that URL goes to its own page: a page before it in
+    /// priority may take the sample URL (a `[slug]` takes the sample of a `[...rest]` below
+    /// it), and an app type has no sample.
+    fn expects(g: *const Gen, o: *std.ArrayList(u8)) !void {
+        const a = g.s.a;
+        var first = true;
+        for (g.pages, 0..) |p, pi| {
+            var done = false;
+            for (p.variants.items) |v| {
+                if (done and !hasOpt(p)) break;
+                // The sample segments: each parameter's sample text; a rest takes 0 to 2.
+                var rest_n: usize = 0;
+                while (rest_n <= 2) : (rest_n += 1) {
+                    const segs = try g.sample(v, rest_n) orelse break;
+                    const hit = g.firstMatch(segs) orelse break;
+                    if (hit != pi) {
+                        if (!hasRest(v)) break;
+                        continue;
+                    }
+                    if (first) try o.appendSlice(a, "\n# A route's URL parses back to the route.\n");
+                    first = false;
+                    const val = try g.sampleValue(p, v, rest_n);
+                    try o.print(a, "expect Route.parse(Route.href({s})) == {s}\n", .{ val, val });
+                    done = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    fn hasOpt(p: PageX) bool {
+        for (p.params) |pr| if (pr.kind == .optional) return true;
+        return false;
+    }
+
+    fn hasRest(v: Variant) bool {
+        for (v.items) |it| if (it.cls == .rest) return true;
+        return false;
+    }
+
+    /// The decoded segments of a variant's sample URL: `a b` for a `Str`, `1` for an
+    /// integer; null for an app type.
+    fn sample(g: *const Gen, v: Variant, rest_n: usize) !?[]const []const u8 {
+        const a = g.s.a;
+        var out: std.ArrayList([]const u8) = .empty;
+        for (v.items) |it| switch (it.cls) {
+            .static => try out.append(a, it.text),
+            .str => try out.append(a, "a b"),
+            .typed => {
+                if (!isInt(it.text)) return null;
+                try out.append(a, "1");
+            },
+            .rest => {
+                var k: usize = 0;
+                while (k < rest_n) : (k += 1) try out.append(a, "a b");
+            },
+        };
+        return out.items;
+    }
+
+    /// The page that `parse` gives for decoded segments: the first variant in priority
+    /// order whose pattern and types take them; null when it depends on an app type.
+    fn firstMatch(g: *const Gen, segs: []const []const u8) ?usize {
+        for (g.variants) |v| {
+            var k: usize = 0;
+            const ok = for (v.items) |it| {
+                switch (it.cls) {
+                    .rest => {
+                        k = segs.len;
+                        break true;
+                    },
+                    else => {},
+                }
+                if (k >= segs.len) break false;
+                const x = segs[k];
+                k += 1;
+                switch (it.cls) {
+                    .static => if (!std.mem.eql(u8, x, it.text)) break false,
+                    .str => {},
+                    .typed => {
+                        if (!isInt(it.text)) return null;
+                        if (!intText(x, it.text[0] == 'I')) break false;
+                    },
+                    .rest => unreachable,
+                }
+            } else k == segs.len;
+            if (ok) return v.page;
+        }
+        return null;
+    }
+
+    fn sampleValue(g: *const Gen, p: PageX, v: Variant, rest_n: usize) ![]const u8 {
+        const a = g.s.a;
+        if (p.params.len == 0) return p.tag;
+        var o: std.ArrayList(u8) = .empty;
+        try o.print(a, "{s}({{ ", .{p.tag});
+        for (p.params, 0..) |pr, k| {
+            if (k > 0) try o.appendSlice(a, ", ");
+            const present = for (v.items) |it| {
+                if (it.cls != .static and it.param == k) break true;
+            } else false;
+            const one: []const u8 = if (pr.ty.len == 0) "\"a b\"" else "1";
+            switch (pr.kind) {
+                .optional => if (present) try o.print(a, "{s}: Ok({s})", .{ pr.name, one }) else try o.print(a, "{s}: Err(Missing)", .{pr.name}),
+                .rest => {
+                    try o.print(a, "{s}: [", .{pr.name});
+                    var n: usize = 0;
+                    while (n < rest_n) : (n += 1) try o.print(a, "{s}\"a b\"", .{if (n > 0) ", " else ""});
+                    try o.append(a, ']');
+                },
+                else => try o.print(a, "{s}: {s}", .{ pr.name, one }),
+            }
+        }
+        try o.appendSlice(a, " })");
+        return o.items;
+    }
+
+    // ---- Routes.boink ----
+
+    /// A level of the page union: the root, or a layout's subtree.
+    fn levelOf(g: *const Gen, node: usize) usize {
+        var at: ?usize = g.s.nodes.items[node].parent;
+        while (at) |x| : (at = g.s.nodes.items[x].parent) if (g.s.nodes.items[x].layout != null) return x;
+        return 0;
+    }
+
+    /// The level that holds a page: its own directory's layout, else the nearest above.
+    fn pageLevel(_: *const Gen, p: PageX) usize {
+        return if (p.chain.len > 0) p.chain[p.chain.len - 1] else 0;
+    }
+
+    /// The tree levels below level `lv` (nodes with a layout whose level is `lv`).
+    fn subLevels(g: *const Gen, lv: usize) ![]const usize {
+        var out: std.ArrayList(usize) = .empty;
+        for (g.s.nodes.items, 0..) |n, k| {
+            if (k == 0 or n.layout == null or n.bad) continue;
+            if (g.levelOf(k) == lv) try out.append(g.s.a, k);
+        }
+        return out.items;
+    }
+
+    fn layoutFile(g: *const Gen, node: usize) FileX {
+        return g.s.files.items[g.s.nodes.items[node].layout.?];
+    }
+
+    fn hasModel(g: *const Gen, node: usize) bool {
+        const lf = g.s.nodes.items[node].layout orelse return false;
+        return g.s.files.items[lf].info.fields != null;
+    }
+
+    /// The union type of level `lv` (`Page` for the root, else the layout's tree tag).
+    fn unionName(g: *const Gen, lv: usize) []const u8 {
+        return if (lv == 0) "Page" else g.s.nodes.items[lv].tree_tag;
+    }
+
+    fn pageTypeArgs(g: *const Gen, p: PageX) ![]const u8 {
+        const a = g.s.a;
+        var o: std.ArrayList(u8) = .empty;
+        const f = g.fileOf(p);
+        if (p.params.len > 0) try o.appendSlice(a, try paramsType(a, p.params));
+        if (f.info.fields != null) {
+            if (o.items.len > 0) try o.appendSlice(a, ", ");
+            try o.print(a, "{s}.Model", .{f.module});
+        }
+        return o.items;
+    }
+
+    fn unionType(g: *const Gen, lv: usize) ![]const u8 {
+        const a = g.s.a;
+        var o: std.ArrayList(u8) = .empty;
+        try o.print(a, "{s} : [", .{g.unionName(lv)});
+        var first = true;
+        for (g.pages) |p| if (g.pageLevel(p) == lv) {
+            if (!first) try o.appendSlice(a, ", ");
+            first = false;
+            const args = try g.pageTypeArgs(p);
+            try o.appendSlice(a, p.tag);
+            if (args.len > 0) try o.print(a, "({s})", .{args});
+        };
+        for (try g.subLevels(lv)) |sub| {
+            if (!first) try o.appendSlice(a, ", ");
+            first = false;
+            const n = g.s.nodes.items[sub];
+            try o.appendSlice(a, n.tree_tag);
+            if (n.params.len > 0) try o.print(a, "({s}, {s})", .{ try paramsType(a, n.params), n.tree_tag }) else try o.print(a, "({s})", .{n.tree_tag});
+        }
+        if (lv == 0 and g.not_found) {
+            if (!first) try o.appendSlice(a, ", ");
+            try o.appendSlice(a, "NotFound");
+        }
+        try o.appendSlice(a, "]\n");
+        return o.items;
+    }
+
+    /// `{ lang: p.lang }`: a layout's parameters from its page's `p`.
+    fn layoutParams(g: *const Gen, node: usize) ![]const u8 {
+        const a = g.s.a;
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(a, "{ ");
+        for (g.s.nodes.items[node].params, 0..) |pr, k| {
+            if (k > 0) try o.appendSlice(a, ", ");
+            try o.print(a, "{s}: p.{s}", .{ pr.name, pr.name });
+        }
+        try o.appendSlice(a, " }");
+        return o.items;
+    }
+
+    /// The trees from the root level down to a page's level (`levels` of its chain, the
+    /// root layout left out).
+    fn trees(_: *const Gen, p: PageX) []const usize {
+        if (p.chain.len > 0 and p.chain[0] == 0) return p.chain[1..];
+        return p.chain;
+    }
+
+    /// The value of the page union for a page: its trees, then its tag.
+    fn pageValue(g: *const Gen, p: PageX) ![]const u8 {
+        const a = g.s.a;
+        var o: std.ArrayList(u8) = .empty;
+        const ts = g.trees(p);
+        for (ts) |t| {
+            const n = g.s.nodes.items[t];
+            if (n.params.len > 0) try o.print(a, "{s}({s}, ", .{ n.tree_tag, try g.layoutParams(t) }) else try o.print(a, "{s}(", .{n.tree_tag});
+        }
+        const f = g.fileOf(p);
+        try o.appendSlice(a, p.tag);
+        const has_p = p.params.len > 0;
+        const has_m = f.info.fields != null;
+        if (has_p or has_m) {
+            try o.append(a, '(');
+            if (has_p) try o.appendSlice(a, "p");
+            if (has_m) try o.print(a, "{s}{s}.init({s})", .{ if (has_p) ", " else "", f.module, if (has_p) "p" else "{}" });
+            try o.append(a, ')');
+        }
+        for (ts) |_| try o.append(a, ')');
+        return o.items;
+    }
+
+    /// The pattern of a page in the page union; `bind_p`: bind its parameters to `p`.
+    fn pagePattern(g: *const Gen, p: PageX, bind_p: bool) ![]const u8 {
+        const a = g.s.a;
+        var o: std.ArrayList(u8) = .empty;
+        const ts = g.trees(p);
+        for (ts) |t| {
+            const n = g.s.nodes.items[t];
+            if (n.params.len > 0) try o.print(a, "{s}(_, ", .{n.tree_tag}) else try o.print(a, "{s}(", .{n.tree_tag});
+        }
+        try o.appendSlice(a, p.tag);
+        const has_p = p.params.len > 0;
+        const has_m = g.fileOf(p).info.fields != null;
+        if (has_p or has_m) {
+            try o.append(a, '(');
+            if (has_p) try o.appendSlice(a, if (bind_p) "p" else "_");
+            if (has_m) try o.appendSlice(a, if (has_p) ", _" else "_");
+            try o.append(a, ')');
+        }
+        for (ts) |_| try o.append(a, ')');
+        return o.items;
+    }
+
+    /// `{ root: m.layouts.root, posts: m.layouts.posts }`: the states of the layouts above
+    /// `node` (with `self`, its own too), as its file names them.
+    fn layoutsArg(g: *const Gen, chain: []const usize) ![]const u8 {
+        const a = g.s.a;
+        var o: std.ArrayList(u8) = .empty;
+        var n: usize = 0;
+        for (chain) |c| if (g.hasModel(c)) {
+            try o.print(a, "{s}{s}: m.layouts.{s}", .{ if (n > 0) ", " else "{ ", g.s.nodes.items[c].state, g.s.nodes.items[c].key });
+            n += 1;
+        };
+        if (n == 0) return "{}";
+        try o.appendSlice(a, " }");
+        return o.items;
+    }
+
+    fn routesBoink(g: *Gen) ![]const u8 {
+        const a = g.s.a;
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(a, "<script lang=\"roc\">\nimport core.Router\nimport Route\n");
+        var types: std.ArrayList([]const u8) = .empty;
+        for (g.pages) |p| try appTypes(a, p.params, &types);
+        for (g.s.nodes.items) |n| if (!n.bad) if (n.layout) |lf| {
+            try o.print(a, "import {s}\n", .{g.s.files.items[lf].module});
+        };
+        for (g.pages) |p| try o.print(a, "import {s}\n", .{g.fileOf(p).module});
+        for (types.items) |t| try o.print(a, "import {s}\n", .{t});
+        try o.print(a, "\n# Generated by boink from {s}/: the router of the app (docs/TEMPLATES_DESIGN.md 4.6). Do not\n# edit: the pages and layouts are the files under {s}/.\n", .{ dir_name, dir_name });
+        // The page union, level by level.
+        try o.appendSlice(a, try g.unionType(0));
+        var levels: std.ArrayList(usize) = .empty;
+        try levels.appendSlice(a, try g.subLevels(0));
+        var li: usize = 0;
+        while (li < levels.items.len) : (li += 1) {
+            const lv = levels.items[li];
+            try o.appendSlice(a, "\n");
+            try o.appendSlice(a, try g.unionType(lv));
+            try levels.appendSlice(a, try g.subLevels(lv));
+        }
+        // Layouts and Model.
+        try o.appendSlice(a, "\nLayouts : {");
+        var nl: usize = 0;
+        for (g.s.nodes.items, 0..) |n, k| if (!n.bad and g.hasModel(k)) {
+            try o.print(a, "{s}{s} : {s}.Model", .{ if (nl > 0) ", " else " ", n.key, g.layoutFile(k).module });
+            nl += 1;
+        };
+        try o.appendSlice(a, if (nl > 0) " }\n" else "}\n");
+        try o.appendSlice(a, "\nModel : { nav : Router.Nav, route : Route, page : Page, layouts : Layouts }\n");
+        // page_of
+        try o.appendSlice(a, "\n# Each page's state from its parameters (its `init`), in the trees of its layouts.\npage_of : Route -> Page\npage_of = |r|\n\tmatch r {\n");
+        for (g.pages) |p| try o.print(a, "\t\t{s}{s} => {s}\n", .{ p.tag, if (p.params.len > 0) "(p)" else "", try g.pageValue(p) });
+        if (g.not_found) try o.appendSlice(a, "\t\tNotFound(_) => NotFound\n");
+        try o.appendSlice(a, "\t}\n");
+        // verdict_of
+        try g.verdictFn(&o);
+        try o.appendSlice(a, "\n" ++
+            "is_shown : Model -> Bool\n" ++
+            "is_shown = |m|\n" ++
+            "\tmatch verdict_of(m) {\n" ++
+            "\t\tShow => Bool.True\n" ++
+            "\t\tRedirect(_) => Bool.False\n" ++
+            "\t}\n" ++
+            "\n" ++
+            "# The key of the guard effect: \"\" while the page shows, else where it sends the app.\n" ++
+            "verdict_key : Model -> Str\n" ++
+            "verdict_key = |m|\n" ++
+            "\tmatch verdict_of(m) {\n" ++
+            "\t\tShow => \"\"\n" ++
+            "\t\tRedirect(r) => Route.href(r)\n" ++
+            "\t}\n" ++
+            "\n" ++
+            "enforce! : Model, Ctx(Model) => {}\n" ++
+            "enforce! = |m, ctx|\n" ++
+            "\tmatch verdict_of(m) {\n" ++
+            "\t\tRedirect(r) => Router.replace!(ctx, Route.href(r))\n" ++
+            "\t\tShow => {}\n" ++
+            "\t}\n" ++
+            "\n" ++
+            "# A navigation the host reports on `boink.nav`: the new `nav`, its route, and a new page\n" ++
+            "# state only for a new route value (a query or fragment change keeps the page's state).\n" ++
+            "next : Model, Str -> { nav : Router.Nav, route : Route, page : Page }\n" ++
+            "next = |m, e|\n" ++
+            "\tmatch Router.event(e) {\n" ++
+            "\t\tOk(Nav(ev)) => {\n" ++
+            "\t\t\tnav = Router.apply(m.nav, ev)\n" ++
+            "\t\t\tr = Route.parse(nav.url)\n" ++
+            "\t\t\t{ nav, route: r, page: if (r == m.route) m.page else page_of(r) }\n" ++
+            "\t\t}\n" ++
+            "\t\tOk(Held(ev)) => { nav: { ..m.nav, held: Held(ev) }, route: m.route, page: m.page }\n" ++
+            "\t\tOk(Stay) => { nav: { ..m.nav, held: None }, route: m.route, page: m.page }\n" ++
+            "\t\tErr(BadEvent) => { nav: m.nav, route: m.route, page: m.page }\n" ++
+            "\t}\n" ++
+            "</script>\n" ++
+            "\n" ++
+            "<script module lang=\"roc\">\n" ++
+            "# The first model from the flags: line 1 the URL, line 2 the history index, the rest\n" ++
+            "# for the root layout's `init`.\n" ++
+            "start : Str -> Model\n" ++
+            "start = |flags| {\n" ++
+            "\tlines = flags.split_on(\"\\n\")\n" ++
+            "\turl = lines.get(0) ?? \"/\"\n" ++
+            "\tr = Route.parse(url)\n");
+        try o.appendSlice(a, "\t{ nav: Router.start(url, U64.from_str(lines.get(1) ?? \"0\") ?? 0), route: r, page: page_of(r), layouts: ");
+        if (nl == 0) try o.appendSlice(a, "{}") else {
+            try o.appendSlice(a, "{ ");
+            var k2: usize = 0;
+            for (g.s.nodes.items, 0..) |n, k| if (!n.bad and g.hasModel(k)) {
+                const arg: []const u8 = if (k == 0) "Str.join_with(lines.drop_first(2), \"\\n\")" else "{}";
+                try o.print(a, "{s}{s}: {s}.init({s})", .{ if (k2 > 0) ", " else "", n.key, g.layoutFile(k).module, arg });
+                k2 += 1;
+            };
+            try o.appendSlice(a, " }");
+        }
+        try o.appendSlice(a, " }\n}\n");
+        const w = g.s.opts.web;
+        try o.print(a, "\n" ++
+            "# The guards of the shown page, root layout down: `Show`, or the route to replace it with.\n" ++
+            "verdict : Model -> [Show, Redirect(Route)]\n" ++
+            "verdict = |m| verdict_of(m)\n" ++
+            "\n" ++
+            "init! : Str, Ctx(Model) => Model\n" ++
+            "init! = |flags, ctx| {{\n" ++
+            "\tRouter.start!(ctx, {{ base: \"{s}\", transitions: Bool.False, urls: {s} }})\n" ++
+            "\tstart(flags)\n" ++
+            "}}\n" ++
+            "</script>\n" ++
+            "\n", .{ w.base, if (w.urls == .hash) "Hash" else "Path" });
+        // The template.
+        const grp = g.s.opts.schema.group;
+        try o.print(a, "<{s}{s}{s}>\n", .{ grp.tag, if (grp.attrs.len > 0) " " else "", grp.attrs });
+        try o.appendSlice(a, "\t<boink:port name=\"boink.nav\" on={|e| {\n" ++
+            "\t\tn = next(model, e)\n" ++
+            "\t\tnav = n.nav\n" ++
+            "\t\troute = n.route\n" ++
+            "\t\tpage = n.page\n" ++
+            "\t}} />\n" ++
+            "\t<boink:effect key={verdict_key(model)} on={|_, ctx| enforce!(model, ctx)} />\n");
+        var ind: usize = 1;
+        const root_layout = g.s.nodes.items[0].layout != null;
+        if (root_layout) {
+            try o.appendNTimes(a, '\t', ind);
+            try o.print(a, "<{s}{s} route={{route}} nav={{nav}}>\n", .{ g.layoutFile(0).module, try g.fieldBinds(0, "layouts.root") });
+            ind += 1;
+        }
+        try o.appendNTimes(a, '\t', ind);
+        try o.appendSlice(a, "{#if is_shown(model)}\n");
+        try g.matchLevel(&o, 0, "page", ind + 1, 0);
+        try o.appendNTimes(a, '\t', ind);
+        try o.appendSlice(a, "{/if}\n");
+        if (root_layout) {
+            try o.appendNTimes(a, '\t', ind - 1);
+            try o.print(a, "</{s}>\n", .{g.layoutFile(0).module});
+        }
+        try o.print(a, "</{s}>\n", .{grp.tag});
+        return o.items;
+    }
+
+    /// ` bind:user={layouts.root.user}`, one per field of a layout's `Model`.
+    fn fieldBinds(g: *const Gen, node: usize, at: []const u8) ![]const u8 {
+        const a = g.s.a;
+        var o: std.ArrayList(u8) = .empty;
+        const fields = g.layoutFile(node).info.fields orelse return "";
+        for (fields) |f| try o.print(a, " bind:{s}={{{s}.{s}}}", .{ f.name, at, f.name });
+        return o.items;
+    }
+
+    /// ` bind:root={layouts.root}`, one per layout with a `Model` in `chain`.
+    fn layoutBinds(g: *const Gen, chain: []const usize) ![]const u8 {
+        const a = g.s.a;
+        var o: std.ArrayList(u8) = .empty;
+        for (chain) |c| if (g.hasModel(c)) try o.print(a, " bind:{s}={{layouts.{s}}}", .{ g.s.nodes.items[c].state, g.s.nodes.items[c].key });
+        return o.items;
+    }
+
+    /// The layouts strictly above a layout node, root first.
+    fn above(g: *const Gen, node: usize) ![]const usize {
+        var out: std.ArrayList(usize) = .empty;
+        var at: ?usize = g.s.nodes.items[node].parent;
+        while (at) |x| : (at = g.s.nodes.items[x].parent) if (g.s.nodes.items[x].layout != null) try out.insert(g.s.a, 0, x);
+        return out.items;
+    }
+
+    fn matchLevel(g: *const Gen, o: *std.ArrayList(u8), lv: usize, on: []const u8, ind: usize, depth: usize) !void {
+        const a = g.s.a;
+        try o.appendNTimes(a, '\t', ind);
+        try o.print(a, "{{#match {s}}}\n", .{on});
+        for (g.pages) |p| if (g.pageLevel(p) == lv) {
+            const f = g.fileOf(p);
+            const has_p = p.params.len > 0;
+            const fields = f.info.fields;
+            const m_used = if (fields) |fs| fs.len > 0 else false;
+            try o.appendNTimes(a, '\t', ind + 1);
+            try o.print(a, "{{:case {s}", .{p.tag});
+            if (has_p or fields != null) {
+                try o.append(a, '(');
+                if (has_p) try o.appendSlice(a, "p");
+                if (fields != null) try o.print(a, "{s}{s}", .{ if (has_p) ", " else "", if (m_used) "m" else "_" });
+                try o.append(a, ')');
+            }
+            try o.print(a, "}}<{s}", .{f.module});
+            if (fields) |fs| for (fs) |fl| try o.print(a, " bind:{s}={{m.{s}}}", .{ fl.name, fl.name });
+            if (has_p) try o.appendSlice(a, " params={p}");
+            try o.print(a, " route={{route}} nav={{nav}}{s} />\n", .{try g.layoutBinds(p.chain)});
+        };
+        for (try g.subLevels(lv)) |sub| {
+            const n = g.s.nodes.items[sub];
+            const sname = if (depth == 0) "sub" else try std.fmt.allocPrint(a, "sub{d}", .{depth + 1});
+            const lname = if (depth == 0) "lp" else try std.fmt.allocPrint(a, "lp{d}", .{depth + 1});
+            try o.appendNTimes(a, '\t', ind + 1);
+            if (n.params.len > 0) try o.print(a, "{{:case {s}({s}, {s})}}\n", .{ n.tree_tag, lname, sname }) else try o.print(a, "{{:case {s}({s})}}\n", .{ n.tree_tag, sname });
+            const lf = g.layoutFile(sub);
+            try o.appendNTimes(a, '\t', ind + 2);
+            try o.print(a, "<{s}{s}{s} route={{route}} nav={{nav}}{s}>\n", .{
+                lf.module,
+                try g.fieldBinds(sub, try std.fmt.allocPrint(a, "layouts.{s}", .{n.key})),
+                if (n.params.len > 0) try std.fmt.allocPrint(a, " params={{{s}}}", .{lname}) else "",
+                try g.layoutBinds(try g.above(sub)),
+            });
+            try g.matchLevel(o, sub, sname, ind + 3, depth + 1);
+            try o.appendNTimes(a, '\t', ind + 2);
+            try o.print(a, "</{s}>\n", .{lf.module});
+        }
+        if (lv == 0 and g.not_found) {
+            try o.appendNTimes(a, '\t', ind + 1);
+            try o.appendSlice(a, "{:case NotFound}\n");
+        }
+        try o.appendNTimes(a, '\t', ind);
+        try o.appendSlice(a, "{/match}\n");
+    }
+
+    /// `verdict_of`: the guards of the shown page, root layout down.
+    fn verdictFn(g: *const Gen, o: *std.ArrayList(u8)) !void {
+        const a = g.s.a;
+        const Arm = struct { pat: []const u8, expr: []const u8 };
+        var arms: std.ArrayList(Arm) = .empty;
+        var multi = false;
+        var all = true;
+        for (g.pages) |p| {
+            var calls: std.ArrayList([]const u8) = .empty;
+            var uses_p = false;
+            for (p.chain) |c| {
+                const lf = g.layoutFile(c);
+                if (!lf.info.guard) continue;
+                const n = g.s.nodes.items[c];
+                if (n.params.len > 0) uses_p = true;
+                try calls.append(a, try std.fmt.allocPrint(a, "{s}.guard({s}, {s})", .{ lf.module, if (n.params.len > 0) try g.layoutParams(c) else "{}", try g.layoutsArg(try g.above(c)) }));
+            }
+            const f = g.fileOf(p);
+            if (f.info.guard) {
+                if (p.params.len > 0) uses_p = true;
+                try calls.append(a, try std.fmt.allocPrint(a, "{s}.guard({s}, {s})", .{ f.module, if (p.params.len > 0) "p" else "{}", try g.layoutsArg(p.chain) }));
+            }
+            if (calls.items.len == 0) {
+                all = false;
+                continue;
+            }
+            try arms.append(a, .{ .pat = try g.pagePattern(p, uses_p), .expr = try joinVerdicts(a, calls.items, &multi) });
+        }
+        // `NotFound`: the root layout's guard.
+        if (g.not_found) {
+            if (g.s.nodes.items[0].layout != null and g.layoutFile(0).info.guard) {
+                try arms.append(a, .{ .pat = "NotFound", .expr = try std.fmt.allocPrint(a, "{s}.guard({{}}, {{}})", .{g.layoutFile(0).module}) });
+            } else all = false;
+        }
+        if (multi) try o.appendSlice(a, "\n" ++
+            "# The first verdict that is not `Show`.\n" ++
+            "first_redirect : List([Show, Redirect(Route)]) -> [Show, Redirect(Route)]\n" ++
+            "first_redirect = |verdicts|\n" ++
+            "\tmatch verdicts.keep_if(|v| v != Show) {\n" ++
+            "\t\t[v, ..] => v\n" ++
+            "\t\t[] => Show\n" ++
+            "\t}\n");
+        try o.appendSlice(a, "\n# The guards of the shown page, root layout down: `Show`, or the route to replace it with.\nverdict_of : Model -> [Show, Redirect(Route)]\n");
+        if (arms.items.len == 0) {
+            try o.appendSlice(a, "verdict_of = |_m| Show\n");
+            return;
+        }
+        try o.appendSlice(a, "verdict_of = |m|\n\tmatch m.page {\n");
+        for (arms.items) |x| try o.print(a, "\t\t{s} => {s}\n", .{ x.pat, x.expr });
+        if (!all) try o.appendSlice(a, "\t\t_ => Show\n");
+        try o.appendSlice(a, "\t}\n");
+    }
+};
+
+/// `x` reads as an integer: digits, with a `-` first when `signed`.
+fn intText(x: []const u8, signed: bool) bool {
+    const d = if (signed and x.len > 0 and x[0] == '-') x[1..] else x;
+    if (d.len == 0) return false;
+    for (d) |c| if (!std.ascii.isDigit(c)) return false;
+    return true;
+}
+
+fn joinVerdicts(a: Allocator, calls: []const []const u8, multi: *bool) ![]const u8 {
+    if (calls.len == 1) return calls[0];
+    multi.* = true;
+    var o: std.ArrayList(u8) = .empty;
+    try o.appendSlice(a, "first_redirect([");
+    for (calls, 0..) |c, k| {
+        if (k > 0) try o.appendSlice(a, ", ");
+        try o.appendSlice(a, c);
+    }
+    try o.appendSlice(a, "])");
+    return o.items;
+}
+
+/// A parameter's value as a URL segment: an integer as is, any other type encoded.
+fn encoded(a: Allocator, x: []const u8, ty: []const u8) ![]const u8 {
+    if (isInt(ty)) return std.fmt.allocPrint(a, "{s}.to_str()", .{x});
+    if (ty.len > 0) return std.fmt.allocPrint(a, "Router.encode_segment({s}.to_str())", .{x});
+    return std.fmt.allocPrint(a, "Router.encode_segment({s})", .{x});
+}
+
+// ---- tests ----
+
+fn testScan(a: Allocator, rels: []const []const u8, opts: Options) !Tree {
+    var es: std.ArrayList(Entry) = .empty;
+    for (rels) |r| {
+        const text: []const u8 = if (std.mem.endsWith(u8, r, "Layout.boink")) "<script lang=\"roc\">\nModel : { open : Bool }\n</script>\n<main>{@render children()}</main>\n" else "<p>x</p>\n";
+        try es.append(a, .{ .rel = r, .text = text });
+    }
+    return scan(a, es.items, opts);
+}
+
+test "routes: modules, tags, parameters and the layouts above a page" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const t = try testScan(a, &.{ "routes/Layout.boink", "routes/Page.boink", "routes/(auth)/Layout.boink", "routes/(auth)/login/Page.boink", "routes/posts/[id=U64]/Page.boink", "routes/[[lang]]/docs/Page.boink", "routes/[...path]/Page.boink" }, .{});
+    try std.testing.expectEqual(@as(u32, 0), t.errors);
+    const post = t.byRel("routes/posts/[id=U64]/Page.boink").?;
+    try std.testing.expectEqualStrings("RoutesPostsIdPage", post.module);
+    try std.testing.expectEqualStrings("{ id : U64 }", post.route.params);
+    try std.testing.expectEqual(@as(usize, 1), post.route.layouts.len);
+    try std.testing.expectEqualStrings("root", post.route.layouts[0].name);
+    const login = t.byRel("routes/(auth)/login/Page.boink").?;
+    try std.testing.expectEqualStrings("RoutesAuthLoginPage", login.module);
+    try std.testing.expectEqualStrings("auth", login.route.layouts[1].name);
+    try std.testing.expectEqualStrings("{ lang : Try(Str, [Missing]) }", t.byRel("routes/[[lang]]/docs/Page.boink").?.route.params);
+    // Tags: a group adds nothing; the root catch-all leaves no `NotFound`.
+    for ([_][]const u8{ "Login", "PostsId({ id : U64 })", "LangDocs({ lang : Try(Str, [Missing]) })", "Path({ path : List(Str) })" }) |tag|
+        try std.testing.expect(std.mem.indexOf(u8, t.route_roc, tag) != null);
+    try std.testing.expect(std.mem.indexOf(u8, t.route_roc, "NotFound") == null);
+    try std.testing.expect(std.mem.indexOf(u8, t.routes_boink, "<div style=\"display: contents\">") != null);
+}
+
+test "routes: priority, static before typed before Str before rest" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const t = try testScan(a, &.{ "routes/[slug]/Page.boink", "routes/[id=U64]/Page.boink", "routes/new/Page.boink", "routes/[...rest]/Page.boink" }, .{});
+    try std.testing.expectEqual(@as(u32, 0), t.errors);
+    const r = t.route_roc;
+    const new = std.mem.indexOf(u8, r, "[\"new\"] => New").?;
+    const id = std.mem.indexOf(u8, r, "match U64.from_str(p0)").?;
+    const slug = std.mem.indexOf(u8, r, "[p0] => Slug({ slug: p0 })").?;
+    const rest = std.mem.indexOf(u8, r, "[.. as p0] => Rest({ rest: p0 })").?;
+    try std.testing.expect(new < id and id < slug and slug < rest);
+}
+
+test "routes: the base path or `#` before every URL" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = try testScan(a, &.{"routes/about/Page.boink"}, .{ .web = .{ .base = "/docs" } });
+    try std.testing.expect(std.mem.indexOf(u8, base.route_roc, "\"/docs/${Str.join_with(segments, \"/\")}\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, base.routes_boink, "base: \"/docs\"") != null);
+    const hash = try testScan(a, &.{"routes/about/Page.boink"}, .{ .web = .{ .urls = .hash } });
+    try std.testing.expect(std.mem.indexOf(u8, hash.route_roc, "\"#/${Str.join_with(segments, \"/\")}\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, hash.routes_boink, "urls: Hash") != null);
+}
+
+test "routes: the scan's errors and the fallback warning" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { rels: []const []const u8, title: []const u8, at: []const u8 };
+    for ([_]Case{
+        .{ .rels = &.{ "routes/[a]/Page.boink", "routes/[b]/Page.boink" }, .title = "ROUTE CLASH", .at = "routes/[b]/Page.boink" },
+        .{ .rels = &.{ "routes/[[a]]/[[b]]/Page.boink", "routes/[...p]/Page.boink" }, .title = "ROUTE CLASH", .at = "routes/[[a]]/[[b]]/Page.boink" },
+        .{ .rels = &.{ "routes/Card.boink", "routes/Page.boink" }, .title = "ROUTE FILE", .at = "routes/Card.boink" },
+        .{ .rels = &.{"routes/match/Layout.boink"}, .title = "ROUTE NAME", .at = "routes/match/Layout.boink" },
+        .{ .rels = &.{ "routes/posts-id/Page.boink", "routes/posts/[id]/Page.boink" }, .title = "ROUTE NAME", .at = "routes/posts/[id]/Page.boink" },
+        .{ .rels = &.{"routes/[id=Slug]/Page.boink"}, .title = "ROUTE PARAM", .at = "routes/[id=Slug]/Page.boink" },
+        .{ .rels = &.{"routes/[...a=U8]/Page.boink"}, .title = "ROUTE PARAM", .at = "routes/[...a=U8]/Page.boink" },
+        .{ .rels = &.{ "routes/[x]/[x]/Page.boink", "routes/Page.boink" }, .title = "ROUTE PARAM", .at = "routes/[x]/[x]/Page.boink" },
+        .{ .rels = &.{ "routes/Page.boink", "routes/[s]/[...r]/Page.boink", "routes/[...p]/Page.boink" }, .title = "ROUTE CLASH", .at = "routes/[...p]/Page.boink" },
+    }) |c| {
+        const t = try testScan(a, c.rels, .{});
+        std.testing.expect(t.errors > 0) catch |e| {
+            std.debug.print("no error for {s}\n", .{c.at});
+            return e;
+        };
+        const m = for (t.messages) |m| {
+            if (m.kind == .err) break m;
+        } else unreachable;
+        try std.testing.expectEqualStrings(c.title, m.title);
+        try std.testing.expectEqualStrings(c.at, m.rel);
+    }
+    // An app type module makes a parameter type.
+    try std.testing.expectEqual(@as(u32, 0), (try testScan(a, &.{"routes/[id=Slug]/Page.boink"}, .{ .modules = &.{"Slug"} })).errors);
+    // No catch-all: a warning, and `NotFound`.
+    const t = try testScan(a, &.{ "routes/Layout.boink", "routes/about/Page.boink" }, .{});
+    try std.testing.expectEqual(@as(u32, 0), t.errors);
+    try std.testing.expectEqualStrings("ROUTE FALLBACK", t.messages[0].title);
+    try std.testing.expectEqualStrings("routes/Layout.boink", t.messages[0].rel);
+    try std.testing.expect(std.mem.indexOf(u8, t.route_roc, "NotFound(Str)") != null);
+}
+
+test "routes: the app directory of a route file" {
+    try std.testing.expectEqualStrings(".", appOf("routes/Page.boink").?.app_dir);
+    try std.testing.expectEqualStrings("examples/app", appOf("examples/app/routes/x/Page.boink").?.app_dir);
+    try std.testing.expectEqualStrings("routes/x/Page.boink", appOf("examples/app/routes/x/Page.boink").?.rel);
+    try std.testing.expect(appOf("examples/app/Page.boink") == null);
+}

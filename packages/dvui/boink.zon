@@ -43,6 +43,9 @@
     // A closed vocabulary: an element, an attribute or an `on<event>` that is not here is a
     // boink error at its place, not a check line of the host at run time.
     .closed = true,
+    // RT3: the neutral group, the root of the generated router template (`Routes.boink`): a
+    // plain column around the root layout.
+    .group = .{ .tag = "column" },
     // Each element of the host. `attrs`: its live state attributes, besides `attributes`.
     .elements = .{
         .{ .name = "window" },

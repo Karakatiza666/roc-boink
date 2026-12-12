@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# RT3: a component in routes/: only Page.boink and Layout.boink go there (ROUTE FILE).
+Props : { title : Str }
+</script>
+
+<h2>{title}</h2>

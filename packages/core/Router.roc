@@ -9,7 +9,7 @@ import Codec
 ##
 ## | Command (`Router.push!` ...) | Text sent on `boink.nav` | The host answers with |
 ## |---|---|---|
-## | `start!` | `start\nBASE\nTRANSITIONS` | nothing |
+## | `start!` | `start\nBASE\nTRANSITIONS\nURLS` (`Path` or `Hash`) | nothing |
 ## | `push!` | `push\nURL` | `push\nINDEX\nURL` |
 ## | `replace!` | `replace\nURL` | `replace\nINDEX\nURL` |
 ## | `go!` | `go\nN` | `pop\nINDEX\nURL` (nothing past either end) |
@@ -152,11 +152,16 @@ Router := [Router].{
 		Ok("${Router.path(href)}${if (q == "") "" else "?${q}"}${frag}")
 	}
 
-	## Tell the host the base path of the app's URLs and whether a route change runs in a
-	## view transition. The first command of a routed app; a host that has neither ignores it.
-	start! : Ctx(s), { base : Str, transitions : Bool } => {}
-	start! = |ctx, { base, transitions }|
-		Router.send!(ctx, "start\n${base}\n${if (transitions) "true" else "false"}")
+	## Tell the host the base path of the app's URLs, whether a route change runs in a view
+	## transition, and the URL form: history URLs (`Path`, `/posts/3` under the base) or hash
+	## URLs (`Hash`, `#/posts/3`). The first command of a routed app (the generated `Routes`
+	## sends it from `Build.roc`'s `Web`); a host that keeps no URLs ignores it.
+	start! : Ctx(s), { base : Str, transitions : Bool, urls : [Path, Hash] } => {}
+	start! = |ctx, { base, transitions, urls }|
+		Router.send!(ctx, "start\n${base}\n${if (transitions) "true" else "false"}\n${match urls {
+				Path => "Path"
+				Hash => "Hash"
+			}}")
 
 	## A new history entry. `href` of another origin is a full load.
 	push! : Ctx(s), Str => {}

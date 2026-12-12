@@ -10,6 +10,11 @@
 //!   boink emit <file.boink>                    print the generated Roc to stdout
 //!   boink emit --out=<dir> <file.boink>...      write <dir>/Foo.roc and <dir>/Foo.roc.map of each
 //!       (test fixtures and tools; an app's builds use the copy in .boink/, add `.boink/` to .gitignore)
+//!   An app with `routes/` (RT3, routes.zig): its pages and layouts compile as route files with
+//!       their names from the scan (`routes/posts/[id=U64]/Page.boink` is `RoutesPostsIdPage`),
+//!       and the copy gets `Route.roc` and the router template `Routes` (its text `Routes.boink`
+//!       stays there); `boink emit|explain [--app=app.roc] Route|Routes` give them, with the
+//!       base path of the app's `Build.roc`.
 //!   --target=<name> (emit, explain, check, build, test, run): the frontend schema
 //!       (`html`, `dvui`); without it, the platform line of the app picks it (schema.zig
 //!       `forApp`, `forFile`; docs/BOINK_SCHEMA.md 17.1). For check, build, test and run, a
@@ -35,6 +40,7 @@ const srcmap = @import("srcmap.zig");
 const pluginm = @import("plugin.zig");
 const runnerm = @import("runner.zig");
 const stagem = @import("stage.zig");
+const routesm = @import("routes.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -47,8 +53,10 @@ const usage =
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
     \\       boink emit --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] [--parts] <file a plugin claims, or a virtual module>
     \\       boink explain [--json] [--target=<target>] <file.boink>
-    \\       (emit and explain of a route file: --route=page|layout [--route-params=<type>] [--route-layouts=<name>:<Module>,...];
-    \\        of a template that uses one: --route-sibling=<Module>;page|layout[;<params type>[;<name>:<Module>,...]])
+    \\       boink emit|explain [--app=<app.roc> [--roc=<roc>]] [--out=<dir>] Route|Routes|routes/.../Page.boink ...
+    \\       (the route tree of the app: `Route.roc`, the router template, a page or a layout with its names from the scan;
+    \\        by hand, as a route file: --route=page|layout [--route-params=<type>] [--route-layouts=<name>:<Module>,...];
+    \\        a template that uses one: --route-sibling=<Module>;page|layout[;<params type>[;<name>:<Module>,...]])
     \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
     \\       boink lsp
     \\       boink plugin pin [app.roc]
@@ -97,6 +105,12 @@ const Ctx = struct {
     /// `--route-sibling=<Module>:page|layout` (emit, explain); the route scan (RT3) gives
     /// them for an app with `routes/`. A use of one is a use of a component.
     route_siblings: std.StringHashMapUnmanaged(gen.Route) = .empty,
+    /// The route tree of the app (RT3, routes.zig): its files, `Route.roc` and `Routes.boink`;
+    /// null when the app has no `routes/`. `routes_app`: the app directory it was read from.
+    routes: ?routesm.Tree = null,
+    routes_app: []const u8 = "",
+    /// The module and source name of the next `compileText`, when not its file's (RT3).
+    compile_as: ?struct { module: []const u8, file: []const u8 } = null,
     /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
     claimed_boink: []const u8 = "",
     claimed_map: []const u8 = "",
@@ -260,13 +274,121 @@ fn routeLayouts(ctx: *Ctx, text: []const u8) !?[]const gen.Route.Layout {
     return ls.items;
 }
 
+/// The route tree of `app_dir` (RT3, routes.zig) into `ctx.routes`, its messages into
+/// `ctx.err`, and its files' names into `ctx.route_siblings`. False after an error. An app
+/// with no `routes/` gives true and no tree.
+fn loadRoutes(ctx: *Ctx, app_dir: []const u8) !bool {
+    if (ctx.routes) |t| if (std.mem.eql(u8, ctx.routes_app, app_dir)) return t.errors == 0;
+    const entries = try routesm.readDisk(ctx.a, ctx.io, app_dir) orelse return true;
+    // The modules the tree makes are not the app's own.
+    var clash = false;
+    for ([_][]const u8{ routesm.route_module, routesm.routes_module }) |m| for ([_][]const u8{ ".roc", ".boink" }) |ext| {
+        const p = try std.fmt.allocPrint(ctx.a, "{s}{s}", .{ m, ext });
+        Io.Dir.cwd().access(ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, p }), .{}) catch continue;
+        try ctx.err.print(ctx.a, "boink: {s}: the app has `{s}/`, which makes the modules `{s}` and `{s}`: rename `{s}`\n", .{ try routesm.shown(ctx.a, app_dir, p), routesm.dir_name, routesm.route_module, routesm.routes_module, p });
+        clash = true;
+    };
+    if (clash) return false;
+    const sc = ctx.target orelse try schemam.forFile(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, "app.roc" }));
+    const t = try routesm.scan(ctx.a, entries, .{ .web = ctx.web, .modules = try routesm.appModules(ctx.a, ctx.io, app_dir), .schema = sc });
+    try ctx.err.appendSlice(ctx.a, try t.print(ctx.a, app_dir));
+    ctx.routes = t;
+    ctx.routes_app = app_dir;
+    for (t.files) |f| try ctx.route_siblings.put(ctx.a, f.module, f.route);
+    return t.errors == 0;
+}
+
+/// A route file of `ctx.routes` compiled (its module name and names from the scan).
+fn compileRoute(ctx: *Ctx, f: routesm.File, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
+    const saved = ctx.route;
+    defer ctx.route = saved;
+    ctx.route = f.route;
+    ctx.compile_as = .{ .module = f.module, .file = f.rel };
+    return compileText(ctx, f.src, try routesm.shown(ctx.a, ctx.routes_app, f.rel), ctx.routes_app, explain, null);
+}
+
+/// The router template of `ctx.routes` compiled, named `path` (`Routes.boink`, or its copy
+/// in the stage).
+fn compileRoutes(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
+    const t = ctx.routes orelse return null;
+    ctx.compile_as = .{ .module = routesm.routes_module, .file = routesm.routes_module ++ ".boink" };
+    return compileText(ctx, t.routes_boink, path, ctx.routes_app, explain, null);
+}
+
+/// What `boink emit` and `boink explain` name: a `.boink` file (a route file when it is in
+/// the `routes/` tree of its app and no `--route=` flag says otherwise), or, with no
+/// extension, `Routes` (the router template) or `Route` (`Route.roc`) of the app (`--app=`'s
+/// directory, else the current one). `roc_text`: the text is Roc (`Route`), not compiled.
+const Named = union(enum) { out: gen.Output, roc_text: []const u8, failed };
+
+fn compileNamed(ctx: *Ctx, file: []const u8, explain: @FieldType(gen.Options, "explain")) !Named {
+    if (std.fs.path.extension(file).len == 0) {
+        const app_dir = if (ctx.emit_app) |app| std.fs.path.dirname(app) orelse "." else ".";
+        if (!try loadRoutes(ctx, app_dir)) return .failed;
+        const t = ctx.routes orelse {
+            try ctx.err.print(ctx.a, "boink: {s}: the app has no `{s}/`, so no module `{s}`\n", .{ file, routesm.dir_name, file });
+            return .failed;
+        };
+        if (std.mem.eql(u8, file, routesm.route_module)) {
+            if (explain != .none) {
+                try ctx.err.print(ctx.a, "boink: `{s}` is a Roc module (`Route.roc`), not a template: explain `{s}`\n", .{ file, routesm.routes_module });
+                return .failed;
+            }
+            return .{ .roc_text = t.route_roc };
+        }
+        if (std.mem.eql(u8, file, routesm.routes_module)) {
+            return if (try compileRoutes(ctx, try std.fmt.allocPrint(ctx.a, "{s}.boink", .{routesm.routes_module}), explain)) |r| .{ .out = r } else .failed;
+        }
+        try ctx.err.print(ctx.a, "boink: `{s}` is not a file: the modules with no file are `{s}` and `{s}` (an app with `{s}/`)\n", .{ file, routesm.route_module, routesm.routes_module, routesm.dir_name });
+        return .failed;
+    }
+    if (ctx.route == null) if (routesm.appOf(file)) |at| {
+        if (!try loadRoutes(ctx, at.app_dir)) return .failed;
+        if (ctx.routes) |t| if (t.byRel(at.rel)) |f| return if (try compileRoute(ctx, f.*, explain)) |r| .{ .out = r } else .failed;
+    };
+    return if (try compileFileWith(ctx, file, explain)) |r| .{ .out = r } else .failed;
+}
+
+fn isRoutesName(f: []const u8) bool {
+    return std.mem.eql(u8, f, routesm.route_module) or std.mem.eql(u8, f, routesm.routes_module);
+}
+
+/// `--app=`: what a web build writes (its base path is the prefix of `Route.roc`), from the
+/// runner of its `Build.roc` when it has one.
+fn loadWeb(ctx: *Ctx) !bool {
+    const app = ctx.emit_app orelse return true;
+    const loaded = (runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+        .roc = ctx.emit_roc orelse ctx.env.get("ROC") orelse "roc",
+        .app_dir = std.fs.path.dirname(app) orelse ".",
+        .name = std.fs.path.stem(app),
+        .schema = schemaName(ctx, app),
+        .limits = pluginLimits(ctx),
+        .env = ctx.env,
+        .build = !ctx.no_build,
+    }) catch |e| switch (e) {
+        error.RunnerNotBuilt => return false,
+        else => return e,
+    }) orelse return false;
+    defer loaded.finish();
+    ctx.web = loaded.web;
+    return true;
+}
+
 /// emit and explain, after `--target`.
 fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
+    // `Route` and `Routes` (RT3) with `--app=`: the base path of its `Build.roc`.
+    for (args[2..]) |f| if (isRoutesName(f)) {
+        if (!try loadWeb(ctx)) return 1;
+        break;
+    };
     if (std.mem.eql(u8, cmd, "emit")) if (ctx.emit_out) |out| return emitOut(ctx, out, args[2..]);
     if (std.mem.eql(u8, cmd, "emit") and args.len == 3) {
-        if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, args[2], ".boink")) return emitClaimed(ctx, app, args[2], .none);
-        const r = try compileFile(ctx, args[2]) orelse return 1;
-        try Io.File.stdout().writeStreamingAll(ctx.io, r.roc);
+        if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, args[2], ".boink") and !isRoutesName(args[2])) return emitClaimed(ctx, app, args[2], .none);
+        switch (try compileNamed(ctx, args[2], .none)) {
+            .out => |r| try Io.File.stdout().writeStreamingAll(ctx.io, r.roc),
+            .roc_text => |t| try Io.File.stdout().writeStreamingAll(ctx.io, t),
+            .failed => return 1,
+        }
         return 0;
     }
     // The read and write labels of each part (docs/BOINK_WRITES.md W3); `--json`
@@ -274,9 +396,11 @@ fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "explain") and (args.len == 3 or (args.len == 4 and std.mem.eql(u8, args[2], "--json")))) {
         const json = args.len == 4;
         const file = args[args.len - 1];
-        if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, file, ".boink")) return emitClaimed(ctx, app, file, if (json) .json else .text);
-        const r = try compileFileWith(ctx, file, if (json) .json else .text) orelse return 1;
-        try Io.File.stdout().writeStreamingAll(ctx.io, r.explain);
+        if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, file, ".boink") and !isRoutesName(file)) return emitClaimed(ctx, app, file, if (json) .json else .text);
+        switch (try compileNamed(ctx, file, if (json) .json else .text)) {
+            .out => |r| try Io.File.stdout().writeStreamingAll(ctx.io, r.explain),
+            else => return 1,
+        }
         return 0;
     }
     try ctx.err.appendSlice(ctx.a, usage);
@@ -371,11 +495,27 @@ fn emitOut(ctx: *Ctx, out: []const u8, files: []const [:0]const u8) !u8 {
     var failed = false;
     try Io.Dir.cwd().createDirPath(ctx.io, out);
     for (files) |f| {
-        const r = try compileFile(ctx, f) orelse {
-            failed = true;
-            continue;
+        const r = switch (try compileNamed(ctx, f, .none)) {
+            .out => |r| r,
+            .roc_text => |t| {
+                // `Route`: `Route.roc` as is.
+                try writeIfChanged(ctx, try std.fmt.allocPrint(ctx.a, "{s}/{s}.roc", .{ out, f }), t);
+                continue;
+            },
+            .failed => {
+                failed = true;
+                continue;
+            },
         };
-        const base = std.fs.path.basename(f[0 .. f.len - ".boink".len]);
+        // The module: `Routes` (and its text, `Routes.boink`), a route file's (RT3), else the
+        // file's name.
+        var base = std.fs.path.stem(f);
+        if (isRoutesName(f)) {
+            try writeIfChanged(ctx, try std.fmt.allocPrint(ctx.a, "{s}/{s}.boink", .{ out, f }), ctx.routes.?.routes_boink);
+            base = f;
+        } else if (routesm.appOf(f)) |at| if (ctx.routes) |t| if (std.mem.eql(u8, ctx.routes_app, at.app_dir)) if (t.byRel(at.rel)) |rf| {
+            base = rf.module;
+        };
         try writeIfChanged(ctx, try std.fmt.allocPrint(ctx.a, "{s}/{s}.roc", .{ out, base }), r.roc);
         try writeIfChanged(ctx, try std.fmt.allocPrint(ctx.a, "{s}/{s}.roc.map", .{ out, base }), r.map);
     }
@@ -431,8 +571,11 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
 /// comments and every message (boink's and the post-compile checks') name the plugin's
 /// source through `up.map`.
 fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, explain: @FieldType(gen.Options, "explain"), up: ?diagm.Diag.Upstream) !?gen.Output {
-    const base = std.fs.path.basename(path);
-    const module = base[0 .. base.len - ".boink".len];
+    // A route file or the router template (RT3): its module and source name from the scan.
+    const named = ctx.compile_as;
+    ctx.compile_as = null;
+    const base = if (named) |n| n.file else std.fs.path.basename(path);
+    const module = if (named) |n| n.module else base[0 .. base.len - ".boink".len];
     var d: diagm.Diag = .{ .gpa = ctx.a, .file = path, .src = src, .up = up };
     const sc = ctx.target orelse try schemam.forFile(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ dir, base }));
     if (module.len == 0 or !std.ascii.isUpper(module[0])) {
@@ -474,8 +617,8 @@ fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, dir: []const u8, src: []const
         for (comps.items) |c| {
             if (std.mem.eql(u8, c.name, u.name)) break;
         } else {
-            const p = try std.fmt.allocPrint(ctx.a, "{s}/{s}.boink", .{ dir, u.name });
-            const csrc = Io.Dir.cwd().readFileAlloc(ctx.io, p, ctx.a, .limited(16 << 20)) catch continue;
+            var rs: Siblings = .{ .ctx = ctx, .dir = dir };
+            const csrc = Siblings.read(&rs, u.name) orelse continue;
             const decl = (if (ctx.route_siblings.get(u.name)) |r| try scopem.routeDecl(ctx.a, csrc, r) else try scopem.componentDecl(ctx.a, csrc)) orelse continue;
             try comps.append(ctx.a, .{ .name = u.name, .props = decl.props, .binds = decl.binds });
         }
@@ -506,6 +649,8 @@ const Siblings = struct {
     dir: []const u8,
     fn read(p: *anyopaque, name: []const u8) ?[]const u8 {
         const s: *Siblings = @ptrCast(@alignCast(p));
+        // A route file (RT3): by its module name, from the tree of the app.
+        if (s.ctx.routes) |*t| if (t.byModule(name)) |f| return f.src;
         const path = std.fmt.allocPrint(s.ctx.a, "{s}/{s}.boink", .{ s.dir, name }) catch return null;
         return Io.Dir.cwd().readFileAlloc(s.ctx.io, path, s.ctx.a, .limited(16 << 20)) catch null;
     }
@@ -824,7 +969,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             },
         }
     } else if (!user_dep and (check_stage or dev_keep)) {
-        const template = boinks.items.len > 0 or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir);
+        const template = boinks.items.len > 0 or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);
         const which: stagem.Stage = if (dev_keep and template) .dev else .check;
         const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
         switch (try stagem.pick(ctx.a, ctx.io, ctx.env, roc, app, app_src, which)) {
@@ -840,7 +985,8 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         }
     }
     const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| (try templatePackages(ctx, app_dir, app_src)).len > 0 else |_| false;
-    if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep and !pkgs) {
+    const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
+    if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep and !pkgs and !has_routes) {
         // No templates: plain roc, with the terminal.
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
@@ -854,6 +1000,8 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     } else |_| {};
     // A DVUI dev build has the op list (`schema.dvui_dev`): its level 2 swaps it.
     if (dev_keep and ctx.target == &schemam.dvui) ctx.target = &schemam.dvui_dev;
+    // The route tree (RT3): its files, `Route.roc` and the router template join the copy.
+    if (!try loadRoutes(ctx, app_dir)) return 1;
     var kp: ?KeepPlan = if (dev_keep) try keepPlan(ctx, app, app_dir) else null;
     var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, claimed, if (kp) |*p| p else null) orelse return 1;
     flushErr(ctx);
@@ -1350,6 +1498,42 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         try keep.put(ctx.a, map_name, {});
         try st.boink.put(ctx.a, roc_name, f);
     }
+    // The route tree (RT3): each route file's module, `Route.roc`, and the router template,
+    // whose text stays in the copy for reading (roc's report names it there).
+    if (at == null) if (ctx.routes) |t| {
+        for (t.files) |f| {
+            const r = try compileRoute(ctx, f, .none) orelse {
+                failed = true;
+                continue;
+            };
+            const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{f.module});
+            const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{f.module});
+            types +%= hashTypes(r.roc);
+            try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
+            try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
+            try keep.put(ctx.a, roc_name, {});
+            try keep.put(ctx.a, map_name, {});
+            try st.boink.put(ctx.a, roc_name, try routesm.shown(ctx.a, app_dir, f.rel));
+        }
+        const route_name = routesm.route_module ++ ".roc";
+        types +%= hashTypes(t.route_roc);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, route_name }), t.route_roc);
+        try keep.put(ctx.a, route_name, {});
+        const text_name = routesm.routes_module ++ ".boink";
+        const text_path = try std.fs.path.join(ctx.a, &.{ dir, text_name });
+        try writeIfChanged(ctx, text_path, t.routes_boink);
+        try keep.put(ctx.a, text_name, {});
+        if (try compileRoutes(ctx, text_path, .none)) |r| {
+            const roc_name = routesm.routes_module ++ ".roc";
+            const map_name = routesm.routes_module ++ ".roc.map";
+            types +%= hashTypes(r.roc);
+            try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
+            try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
+            try keep.put(ctx.a, roc_name, {});
+            try keep.put(ctx.a, map_name, {});
+            try st.boink.put(ctx.a, roc_name, text_path);
+        } else failed = true;
+    };
     // Files that a plugin claims (PL1): the plugin's `.boink` output stays in the copy, for
     // reading and for `boink emit`. First `update` with the files that changed.
     if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) failed = true;
@@ -2335,6 +2519,7 @@ test {
     _ = srcmap;
     _ = pluginm;
     _ = runnerm;
+    _ = routesm;
     _ = @import("scope.zig");
     _ = @import("schema.zig");
     _ = @import("dev.zig");

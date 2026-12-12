@@ -1,0 +1,6 @@
+<script module lang="roc">
+guard : { lang : Str }, { root : RoutesLayout.Model, lang : RoutesLangLayout.Model } -> [Show, Redirect(Route)]
+guard = |_params, layouts| if (layouts.root.user == "") Redirect(New) else Show
+</script>
+
+<p id="lang-about">About in {params.lang}, seen {lang.seen}</p>

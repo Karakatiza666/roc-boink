@@ -11,6 +11,7 @@
 #   report.txt: `boink check app.roc` in a copy of the case reports exactly this
 #   (roc's errors mapped back to the .boink and .roc files, docs/TEMPLATES_DESIGN.md 5.9),
 #   with exit 1, or exit 2 when the report has only warnings.
+# A case with routes/ is a route tree (RT3): see the branch below.
 # Foo.args, one argument a line, gives `boink emit` and `boink explain` of Foo.boink its flags: a
 # route file (`--route=page`, RT2) or a template that uses one (`--route-sibling=...`).
 # A case with outputs may also hold Foo.explain.txt or Foo.explain.json: `boink explain`
@@ -76,6 +77,48 @@ for case in tests/boink/*/; do
   name=$(basename "$case")
   if [ -f "$case/run.sh" ]; then
     if timeout 900 bash "$case/run.sh" "$boink" "$roc" "$work/$name"; then echo "PASS $name"; else echo "FAIL $name"; fail=1; fi
+    continue
+  fi
+  # A route tree (RT3): `routes/` next to app.roc. `boink emit --app=app.roc --out=...` of
+  # `Route`, `Routes` and every route file gives either exactly messages.txt, or the case's
+  # Route.roc, Routes.boink, and Foo.roc and Foo.roc.map of each module (then `roc check` and
+  # `roc test` of its app.roc, as above). A Build.roc gives the base path (RT16a).
+  if [ -d "$case/routes" ]; then
+    # The work copy has the sources only: the case's outputs are compared with out/.
+    rm -rf "$work/$name"; cp -rL "$case" "$work/$name"; rm -f "$work/$name"/*.roc.map "$work/$name"/Route.roc "$work/$name"/Routes*.roc "$work/$name"/Routes.boink
+    mapfile -t rfiles < <(cd "$work/$name" && find routes -name '*.boink' | LC_ALL=C sort)
+    emit=(timeout 300 "$boink" emit --app=app.roc --roc="$roc" --out=out Route Routes "${rfiles[@]}")
+    if [ -f "$case/messages.txt" ]; then
+      got=$(cd "$work/$name" && "${emit[@]}" 2>&1 >/dev/null)
+      status=$?
+      want=0; grep -q '●' "$case/messages.txt" && want=1
+      if [ $status -ne $want ]; then echo "FAIL $name: exit $status, want $want"; printf '%s\n' "$got" | head -20; fail=1; continue; fi
+      if ! diff -u <(printf '%s\n' "$(cat "$case/messages.txt")") <(printf '%s\n' "$got") >"$work/$name.diff"; then
+        echo "FAIL $name: messages differ"; cat "$work/$name.diff"; fail=1; continue
+      fi
+      echo "PASS $name"; continue
+    fi
+    if ! (cd "$work/$name" && "${emit[@]}"); then echo "FAIL $name: boink failed on the route tree"; fail=1; continue; fi
+    ok=1
+    for f in "$work/$name"/out/*; do
+      b=$(basename "$f")
+      if [ ! -f "$case/$b" ]; then echo "FAIL $name: boink made $b, which the case has not"; ok=0; fail=1; continue; fi
+    done
+    for f in "$case"*.roc "$case"*.roc.map "$case"Routes.boink; do
+      b=$(basename "$f"); case $b in app.roc | Build.roc) continue ;; esac
+      if ! diff -u "$f" "$work/$name/out/$b" >"$work/$name.diff"; then
+        echo "FAIL $name: $b differs"; head -60 "$work/$name.diff"; ok=0; fail=1
+      fi
+    done
+    for f in Routes "${rfiles[@]}"; do
+      if ! scope=$(cd "$work/$name" && timeout 60 "$boink" explain --app=app.roc --roc="$roc" "$f" 2>&1 >/dev/null); then
+        echo "FAIL $name: explain of $f (the scope check)"; printf '%s\n' "$scope" | head -12; ok=0; fail=1
+      fi
+    done
+    [ $ok = 1 ] || continue
+    roc_check "$case/app.roc"
+    roc_test "$case/app.roc"
+    echo "PASS $name"
     continue
   fi
   tpl=$(ls "$case"*.boink 2>/dev/null | head -1)
