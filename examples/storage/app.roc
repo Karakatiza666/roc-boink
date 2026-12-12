@@ -5,13 +5,16 @@ app [Model, main] {
 }
 
 import core.App
-import html.Html exposing [attr, el, text, on_click]
+import html.Html exposing [attr, el, on_click, text]
 import core.Ctx
 import core.Io
 import core.View
+import core.Stored
+import core.Codec
 
 # Storage in direct-style tasks on the web (docs/gpu/DESIGN.md 5.3, kinds 70 to 73 and 82
-# to 84), tested by tests/e2e/storage_test.roc.
+# to 84), tested by tests/e2e/storage_test.roc. The counter is a `Stored(U64)` in JSON, the
+# keys of the late tasks are plain strings (`Codec.text`).
 # - `#a` and `#b`: two tasks that start at the mount, in one turn. Each reads "n" and
 #   writes n + 1. A storage call does not wait, so no task runs between the read and the
 #   write of another: they give 1 and 2, and "n" is 2.
@@ -28,10 +31,18 @@ main = App.{ init!, view }
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { shown: Bool.False }
 
+counter : Stored(U64)
+counter = Stored.local("n", Codec.json({}))
+
 bump! : Str, Io({}) => Try(Str, [Canceled])
 bump! = |_k, io| {
-	n = U64.from_str(io.storage_get!("n") ?? "0") ?? 0
-	io.storage_set!("n", (n + 1).to_str())
+	n =
+		match io.load!(counter) {
+			Ok(v) => v
+			Err(Canceled) => return Err(Canceled)
+			Err(_) => 0
+		}
+	_ = io.store!(counter, n + 1)
 	Ok((n + 1).to_str())
 }
 
@@ -41,7 +52,7 @@ bump! = |_k, io| {
 write_after! : Str, Io({}) => Try(Str, [Canceled])
 write_after! = |key, io| {
 	_ = io.get_text!("/after/500")
-	io.storage_set!(key, "written")
+	_ = io.store!(Stored.local(key, Codec.text), "written")
 	Ok(key)
 }
 

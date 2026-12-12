@@ -22,7 +22,7 @@ commit, and how to reproduce it.
   embedded assets (`asset:` and relative URLs). Any other URL (http, https, file) is refused
   and not fetched.
 - **Files.** `File.write!` replaces a file atomically (a temporary file in the same
-  directory, synced, renamed). The app's stored data (`Ctx.storage_set!`) is a JSON file in
+  directory, synced, renamed). The app's stored data (`Ctx.store!`) is a JSON file in
   `$XDG_DATA_HOME/<app>/` (`BOINK_APP_NAME` or the executable's name), unencrypted, on the
   user's machine.
 - **Limits.** HTTP response bodies (256 MiB, `Io.Request.max_bytes`), WebSocket messages

@@ -2,6 +2,7 @@
 import Out
 import Await
 import Io
+import Stored
 
 ## The capability a handler gets to start effects (docs/BOINK_SIGNALS.md, 5.1).
 ## The fields are the primitives of the platform: `send!` takes an `Effect`
@@ -174,36 +175,39 @@ Ctx(s) := {
 	picked : Str -> { files : List(Ctx.FileInfo), refused : U64 }
 	picked = |ev| Io.picked(ev)
 
-	## The value of `key` in the app's local storage (the browser's `localStorage`,
-	## UserDefaults on macOS; kept across starts). Values are strings; a typed value
-	## is the app's codec: `Json.to_str_try(v)` to set, `Json.parse(text)` after a get.
-	storage_get! : Ctx(s), Str, (Try(Str, [Missing]) -> (s -> s)) => {}
-	storage_get! = |ctx, key, reply| (ctx.send!)(Reply(Call(70, 0, key, []), |p| to_fn(reply(stored(p)))))
+	## Read `stored`: its value, or why there is none (`Missing`: nothing stored; `Invalid`:
+	## the bytes do not decode; `Failed`: the host could not read). `r ?? m.x` keeps a value,
+	## a `match` reads the reason.
+	load! : Ctx(s), Stored(a), (Try(a, Stored.ReadErr) -> (s -> s)) => {}
+	load! = |ctx, st, reply| (ctx.send!)(Reply(Call(Stored.get_kind(st), Stored.area_num(st.area), st.name, []), |p| to_fn(reply(read_stored(st, p)))))
 
-	## Keep `value` under `key` in local storage. No reply: the host logs a failed
-	## write (quota, denied).
-	storage_set! : Ctx(s), Str, Str => {}
-	storage_set! = |ctx, key, value| (ctx.send!)(Reply(Call(71, 0, key, value.to_utf8()), ignore))
+	## Keep `value` in `stored`. The reply says whether it was kept (`Quota`: the store is full;
+	## `Unencodable`: the value has no encoding; `Failed`: the host could not write). A reply
+	## that ignores the result is `|_| |m| m`. The reply comes when the host has written.
+	store! : Ctx(s), Stored(a), a, (Try({}, Stored.WriteErr) -> (s -> s)) => {}
+	store! = |ctx, st, value, reply|
+		match Stored.encode(st, value) {
+			Ok(bytes) => (ctx.send!)(Reply(Call(Stored.set_kind(st), Stored.area_num(st.area), st.name, bytes), |p| to_fn(reply(wrote_stored(p)))))
+			Err(Unencodable(why)) => (ctx.send!)(Reply(Timer("", 0), |_| to_fn(reply(Err(Unencodable(why))))))
+		}
 
-	## Remove `key` from local storage.
-	storage_remove! : Ctx(s), Str => {}
-	storage_remove! = |ctx, key| (ctx.send!)(Reply(Call(72, 0, key, []), ignore))
+	## Remove `stored`. The reply says whether the host could.
+	forget! : Ctx(s), Stored(a), (Try({}, [Failed(Str)]) -> (s -> s)) => {}
+	forget! = |ctx, st, reply| (ctx.send!)(Reply(Call(72, Stored.area_num(st.area), st.name, []), |p| to_fn(reply(done_stored(p)))))
 
-	## The app's keys in local storage, sorted.
-	storage_keys! : Ctx(s), (List(Str) -> (s -> s)) => {}
-	storage_keys! = |ctx, reply| (ctx.send!)(Reply(Call(73, 0, "", []), |p| to_fn(reply(Str.from_utf8_lossy(body_of(p)).split_on("\n").keep_if(|k| k != "")))))
+	## The app's keys in an area, sorted.
+	stored_keys! : Ctx(s), Stored.Area, (Try(List(Str), [Failed(Str)]) -> (s -> s)) => {}
+	stored_keys! = |ctx, area, reply| (ctx.send!)(Reply(Call(73, Stored.area_num(area), "", []), |p| to_fn(reply(keys_stored(p)))))
 
-	## `storage_get!` in the session area: kept until the app quits (the tab closes).
-	session_get! : Ctx(s), Str, (Try(Str, [Missing]) -> (s -> s)) => {}
-	session_get! = |ctx, key, reply| (ctx.send!)(Reply(Call(70, 1, key, []), |p| to_fn(reply(stored(p)))))
+	## Remove every key of the app in an area (the app's keys only: other apps on the same
+	## origin keep theirs).
+	clear_stored! : Ctx(s), Stored.Area, (Try({}, [Failed(Str)]) -> (s -> s)) => {}
+	clear_stored! = |ctx, area, reply| (ctx.send!)(Reply(Call(76, Stored.area_num(area), "", []), |p| to_fn(reply(done_stored(p)))))
 
-	## `storage_set!` in the session area.
-	session_set! : Ctx(s), Str, Str => {}
-	session_set! = |ctx, key, value| (ctx.send!)(Reply(Call(71, 1, key, value.to_utf8()), ignore))
-
-	## `storage_remove!` in the session area.
-	session_remove! : Ctx(s), Str => {}
-	session_remove! = |ctx, key| (ctx.send!)(Reply(Call(72, 1, key, []), ignore))
+	## Ask the browser not to evict the app's storage (`navigator.storage.persist()`); `Ok(Bool.False)`
+	## when it refuses. The native hosts keep the storage in a file and answer `Ok(Bool.True)`.
+	durable_storage! : Ctx(s), (Try(Bool, [Failed(Str)]) -> (s -> s)) => {}
+	durable_storage! = |ctx, reply| (ctx.send!)(Reply(Call(77, 0, "", []), |p| to_fn(reply(durable_stored(p)))))
 
 	## The bytes of the picked file `file`. A file over 256 MiB is `TooLarge`: read
 	## a range of it.
@@ -376,11 +380,36 @@ body_of = |p|
 ignore : Ctx.Payload -> Out.Reply(s)
 ignore = |_| |s, _, _| s
 
-# A storage get: 200 the value, else missing.
-stored : Ctx.Payload -> Try(Str, [Missing])
-stored = |p|
+# Storage answers (`Stored` reads the status, the text and the body).
+read_stored : Stored(a), Ctx.Payload -> Try(a, Stored.ReadErr)
+read_stored = |st, p|
 	match p {
-		{ status, value, headers: _, body: _, time: _ } => if status == 200 Ok(value) else Err(Missing)
+		{ status, value, body, headers: _, time: _ } => Stored.read(st, status, value, body)
+	}
+
+wrote_stored : Ctx.Payload -> Try({}, Stored.WriteErr)
+wrote_stored = |p|
+	match p {
+		{ status, value, body: _, headers: _, time: _ } => Stored.wrote(status, value)
+	}
+
+done_stored : Ctx.Payload -> Try({}, [Failed(Str)])
+done_stored = |p|
+	match p {
+		{ status, value, body: _, headers: _, time: _ } => Stored.done(status, value)
+	}
+
+keys_stored : Ctx.Payload -> Try(List(Str), [Failed(Str)])
+keys_stored = |p|
+	match p {
+		{ status, value, body, headers: _, time: _ } => if (status == 200) Ok(Stored.keys(body)) else Err(Failed(value))
+	}
+
+# Durable storage: 200 with `time` 1 granted, 0 refused.
+durable_stored : Ctx.Payload -> Try(Bool, [Failed(Str)])
+durable_stored = |p|
+	match p {
+		{ status, value, time, body: _, headers: _ } => if (status == 200) Ok(time == 1) else Err(Failed(value))
 	}
 
 # A picked-file answer: 4 gone, 8 too large (the size in `time`), else unreadable (the text).
@@ -406,7 +435,7 @@ text_try = |p|
 
 # A save answer: 200 where it went, 7 dismissed.
 saved : Ctx.Payload -> Try([Saved(Str), Dismissed], Ctx.FileErr)
-saved = |p| if p.status == 7 Ok(Dismissed) else file_try(p).map_ok(|a| Saved(a.text))
+saved = |p| if (p.status == 7) Ok(Dismissed) else file_try(p).map_ok(|a| Saved(a.text))
 
 value_of : Ctx.Payload -> Str
 value_of = |p|

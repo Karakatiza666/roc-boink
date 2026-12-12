@@ -1,4 +1,4 @@
-// Storage and picked files (steps M11 and M13; core `Ctx.storage_get!`, `Ctx.read_file!` and
+// Storage and picked files (steps M11 and M13; core `Ctx.load!`, `Ctx.read_file!` and
 // the rest, `Io.call!` kinds 70 to 73 and 80 to 84, docs/gpu/DESIGN.md 5.3).
 //
 // The engine keeps the store and the table of picked files (platforms/macos/engine/store.zig)

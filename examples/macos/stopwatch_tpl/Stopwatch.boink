@@ -1,13 +1,19 @@
 <script lang="roc">
 import core.Ctx
+import core.Stored
+import core.Codec
 
 # The stopwatch example of roc-native-macos (examples/stopwatch) as a .boink template on the
 # macOS platform (step M11). `every` counts hundredths of a second while it runs (on the spec
 # runner's fake clock, so a spec reads exact times). The laps are kept in the app's local
-# store under "laps", one time a line (`Ctx.storage_set!`; UserDefaults on the Mac): `init!`
-# reads them back (`Ctx.storage_get!`), so a reload keeps them. Reset clears them.
+# store under "laps", one time a line (`Ctx.store!`; UserDefaults on the Mac): `init!`
+# reads them back (`Ctx.load!`), so a reload keeps them. Reset clears them.
 # A lap: its number (1 the first) and its time.
 Lap : { n : U64, cs : U64 }
+
+# The laps as one value of the app's storage: text, one time a line.
+laps_store : Stored(Str)
+laps_store = Stored.local("laps", Codec.text)
 
 Model : { cs : U64, running : Bool, laps : List(Lap) }
 
@@ -48,7 +54,7 @@ laps_label = |laps|
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, ctx| {
-	ctx.storage_get!("laps", |r| |m| { ..m, laps: r.map_ok(decode) ?? [] })
+	ctx.load!(laps_store, |r| |m| { ..m, laps: r.map_ok(decode) ?? [] })
 	{ cs: 0, running: Bool.False, laps: [] }
 }
 </script>
@@ -62,10 +68,10 @@ init! = |_args, ctx| {
 			cs = 0
 			running = Bool.False
 			laps = []
-			ctx.storage_remove!("laps")
+			ctx.forget!(laps_store, |_| |m| m)
 		}}>Reset</button>
 		<button enabled={running} onclick={|_, ctx| {
-			ctx.storage_set!("laps", encode(lapped(laps, cs)))
+			ctx.store!(laps_store, encode(lapped(laps, cs)), |_| |m| m)
 			laps = lapped(laps, cs)
 		}}>Lap</button>
 		<button onclick={|_| running = !running}>{if running "Stop" else "Start"}</button>

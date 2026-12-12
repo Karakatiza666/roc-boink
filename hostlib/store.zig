@@ -1,4 +1,4 @@
-//! Storage and picked files of a native host (core `Ctx.storage_get!` and the rest, `Io.call!`
+//! Storage and picked files of a native host (core `Ctx.load!` and the rest, `Io.call!`
 //! kinds 70 to 73 and 80 to 84, docs/gpu/DESIGN.md 5.3). The macOS engine adapter keeps both
 //! here (steps M11 and M13); the host performs only what needs the OS (a file dialog, the
 //! store's backing file or database). A host makes one `Store` with its `Hooks`; hostlib's

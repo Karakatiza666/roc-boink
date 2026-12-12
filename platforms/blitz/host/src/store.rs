@@ -1,5 +1,5 @@
 //! Local storage and picked files on the Blitz host (call kinds 70 to 73 and 80 to 84: core's
-//! `Ctx.storage_get!`, `Ctx.read_file!` and the rest; docs/BOINK_SPECS.md 6.13). The Blitz host
+//! `Ctx.load!`, `Ctx.read_file!` and the rest; docs/BOINK_SPECS.md 6.13). The Blitz host
 //! follows the web host (`runtime.js`) where the hosts differ: an unknown handle answers 4 to
 //! a release (83), a canceled task's set, remove or save (71, 72, 82) answers 2 and writes
 //! nothing (`tasks.rs`), an area `num` other than 0 is the session area, and a digest (81)

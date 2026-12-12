@@ -831,9 +831,9 @@ EOF
 	# SP5j: the stopwatch app that keeps its laps under another key, whose Reset removes
 	# another key, whose init! reads another key.
 	sw_app=examples/stopwatch/app.roc
-	served_mutant 'the app stores its laps under another key' $sw/start-stop-reset.scm expect-storage $sw_app 'ctx.storage_set!("laps", encode(laps))' 'ctx.storage_set!("lap", encode(laps))'
-	served_mutant 'Reset removes another key' $sw/start-stop-reset.scm expect-no-storage $sw_app 'ctx.storage_remove!("laps")' 'ctx.storage_remove!("lap")'
-	served_mutant 'init! reads another key' $sw/reload.scm expect-count $sw_app 'ctx.storage_get!("laps",' 'ctx.storage_get!("lap",'
+	served_mutant 'the app stores its laps under another key' $sw/start-stop-reset.scm expect-storage $sw_app 'Stored.local("laps", Codec.text)' 'Stored.local("lap", Codec.text)'
+	served_mutant 'Reset removes another key' $sw/start-stop-reset.scm expect-no-storage $sw_app 'ctx.forget!(laps_store, ' 'ctx.forget!(Stored.local("lap", Codec.text), '
+	served_mutant 'init! reads another key' $sw/reload.scm expect-count $sw_app 'ctx.load!(laps_store,' 'ctx.load!(Stored.local("lap", Codec.text),'
 	# JF2: `javascript:` URLs (docs/RECIPES.md, "XSS"): runtime.js that refuses none in a hole, in
 	# a template, that keeps the good value, that reads a tab as part of the
 	# scheme; a static render that refuses none.

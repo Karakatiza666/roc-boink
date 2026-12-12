@@ -1,21 +1,26 @@
 <script lang="roc">
 import core.Ctx
+import core.Stored
+import core.Codec
 
 Model : { note : Str }
 
-restore : Try(Str, [Missing]) -> (Model -> Model)
+note_key : Stored(Str)
+note_key = Stored.local("note", Codec.text)
+
+restore : Try(Str, Stored.ReadErr) -> (Model -> Model)
 restore = |res| |m| { note: res ?? m.note }
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, ctx| {
-	ctx.storage_get!("note", restore)
+	ctx.load!(note_key, restore)
 	{ note: "" }
 }
 </script>
 
 <main>
 	<textarea bind:value={note}></textarea>
-	<button onclick={|_, ctx| ctx.storage_set!("note", note)}>Save</button>
+	<button onclick={|_, ctx| ctx.store!(note_key, note, |_| |m| m)}>Save</button>
 </main>

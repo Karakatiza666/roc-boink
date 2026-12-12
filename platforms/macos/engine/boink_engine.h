@@ -231,7 +231,7 @@ void boink_engine_http_done(uint32_t id, uint16_t status, const uint8_t *head, s
  * waiting). The tasks run before it returns. */
 void boink_engine_work_done(void);
 
-/* Storage (M11; core Ctx.storage_get! and the rest): an entry of the app's local store (`area`
+/* Storage (M11; core Ctx.load! and the rest): an entry of the app's local store (`area`
  * 0) or its session store (1), with no write back. Load the app's defaults dictionary with it
  * before boink_engine_start. The store outlives boink_engine_deinit. */
 void boink_engine_storage_put(uint32_t area, const uint8_t *key, size_t key_len, const uint8_t *value,

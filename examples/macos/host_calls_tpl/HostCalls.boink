@@ -2,6 +2,8 @@
 import core.Ctx
 import core.Io
 import core.Writer
+import core.Stored
+import core.Codec
 
 # The host calls of MC7 (storage and picked files follow the web): `Probe` runs one task that
 # makes the calls whose answers the web fixed: a release and a digest of a handle that is not
@@ -26,8 +28,8 @@ job_a! : Io({}), Writer(Str) => Try({}, [Canceled])
 job_a! = |io, w| {
 	# The sleep is canceled by B; A does not stop there.
 	_ = io.sleep!(100)
-	io.storage_set!("a", "written")
-	io.storage_remove!("r")
+	_ = io.store!(Stored.local("a", Codec.text), "written")
+	_ = io.forget!(Stored.local("r", Codec.text))
 	w.write!(|_| "a finished")
 	Ok({})
 }
@@ -35,7 +37,7 @@ job_a! = |io, w| {
 job_b! : Io({}), Writer(Str) => Try({}, [Canceled])
 job_b! = |io, w| {
 	io.sleep!(100)?
-	io.storage_set!("b", "written")
+	_ = io.store!(Stored.local("b", Codec.text), "written")
 	w.write!(|_| "b finished")
 	Ok({})
 }

@@ -339,22 +339,25 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## needs no change here.
 	Sent(s) : [Sent(Ctx.Send(s), TestHost.Block), Said(U8, Str, Str)]
 
-	## A `Call` effect (`Ctx.Effect`) by name, so a test reads `StorageGet("laps")`, not
+	## A `Call` effect (`Ctx.Effect`) by name, so a test reads `StoredGet(Local, "laps")`, not
 	## `Call(70, 0, "laps", [])`. The kinds of docs/gpu/DESIGN.md 5.3: 6 the current URL,
-	## 16 a digest, 70 to 73 storage (`num` 0 local, any other the session, as the web host), 80 to 84 picked files
-	## (read, digest, save, release, URL). Test code: a release build does not reach it, so it costs no bytes there.
+	## 16 a digest, 70 to 79 storage (`num` 0 local, any other the session, as the web host: 70 and
+	## 71 text, 72 remove, 73 keys, 74 and 75 bytes, 76 clear an area, 77 durable storage, 78 take
+	## and 79 release an exclusive lock), 80 to 84 picked files (read, digest, save, release, URL). Test code: a release build does not reach it, so it costs no bytes there.
 	CallOp : [
 		CurrentUrl,
 		Digest(Str, List(U8)),
 		DigestFile(Str, U32),
-		StorageGet(Str),
-		StorageSet(Str, Str),
-		StorageRemove(Str),
-		StorageKeys,
-		SessionGet(Str),
-		SessionSet(Str, Str),
-		SessionRemove(Str),
-		SessionKeys,
+		StoredGet([Local, Session], Str),
+		StoredSet([Local, Session], Str, Str),
+		StoredGetBytes([Local, Session], Str),
+		StoredSetBytes([Local, Session], Str, List(U8)),
+		StoredRemove([Local, Session], Str),
+		StoredKeys([Local, Session]),
+		StoredClear([Local, Session]),
+		StoredDurable,
+		StoredLock(Str),
+		StoredUnlock(U64),
 		ReadFile(U32),
 		ReadRange(U32, U64, U64),
 		SaveFile(Str, List(U8)),
@@ -371,14 +374,23 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 			(6, _) => CurrentUrl
 			(16, _) => Digest(text, bytes)
 			(81, _) => DigestFile(text, num.to_u32_wrap())
-			(70, 0) => StorageGet(text)
-			(70, _) => SessionGet(text)
-			(71, 0) => StorageSet(text, Str.from_utf8_lossy(bytes))
-			(71, _) => SessionSet(text, Str.from_utf8_lossy(bytes))
-			(72, 0) => StorageRemove(text)
-			(72, _) => SessionRemove(text)
-			(73, 0) => StorageKeys
-			(73, _) => SessionKeys
+			(70, 0) => StoredGet(Local, text)
+			(70, _) => StoredGet(Session, text)
+			(71, 0) => StoredSet(Local, text, Str.from_utf8_lossy(bytes))
+			(71, _) => StoredSet(Session, text, Str.from_utf8_lossy(bytes))
+			(72, 0) => StoredRemove(Local, text)
+			(72, _) => StoredRemove(Session, text)
+			(73, 0) => StoredKeys(Local)
+			(73, _) => StoredKeys(Session)
+			(74, 0) => StoredGetBytes(Local, text)
+			(74, _) => StoredGetBytes(Session, text)
+			(75, 0) => StoredSetBytes(Local, text, bytes)
+			(75, _) => StoredSetBytes(Session, text, bytes)
+			(76, 0) => StoredClear(Local)
+			(76, _) => StoredClear(Session)
+			(77, _) => StoredDurable
+			(78, _) => StoredLock(text)
+			(79, _) => StoredUnlock(num)
 			(80, _) =>
 				match text.split_on("\t") {
 					[a, b] => ReadRange(num.to_u32_wrap(), U64.from_str(a) ?? 0, U64.from_str(b) ?? 0)
@@ -1515,7 +1527,7 @@ expect {
 }
 
 # `call_op` names the `Call` effects a recording Ctx sees: `digest!` and `current_url!`
-# send kinds 16 and 6; a storage get of the design table reads as `StorageGet`; any
+# send kinds 16 and 6; a storage get of the design table reads as `StoredGet`; any
 # `num` but 0 is the session area, as on the web host.
 expect {
 	digest = TestHost.call_op(16, 0, "SHA-256", [1, 2])
@@ -1524,6 +1536,7 @@ expect {
 	set = TestHost.call_op(71, 1, "tab", "x".to_utf8())
 	other = TestHost.call_op(99, 3, "t", [])
 	session = [TestHost.call_op(70, 2, "k", []), TestHost.call_op(72, 5, "k", []), TestHost.call_op(73, 9, "", [])]
+	bytes = [TestHost.call_op(74, 0, "b", []), TestHost.call_op(75, 1, "b", [1]), TestHost.call_op(76, 1, "", []), TestHost.call_op(77, 0, "", []), TestHost.call_op(78, 0, "l", []), TestHost.call_op(79, 4, "", [])]
 	files = [TestHost.call_op(80, 3, "", []), TestHost.call_op(80, 3, "0\t64", []), TestHost.call_op(82, 0, "a.txt", [1]), TestHost.call_op(82, 3, "b", []), TestHost.call_op(83, 3, "", []), TestHost.call_op(84, 3, "", [])]
-	digest == Digest("SHA-256", [1, 2]) and url == CurrentUrl and get == StorageGet("laps") and set == SessionSet("tab", "x") and other == Other(99, 3, "t", []) and session == [SessionGet("k"), SessionRemove("k"), SessionKeys] and files == [ReadFile(3), ReadRange(3, 0, 64), SaveFile("a.txt", [1]), SaveCopy(3, "b"), ReleaseFile(3), FileUrl(3)]
+	digest == Digest("SHA-256", [1, 2]) and url == CurrentUrl and get == StoredGet(Local, "laps") and set == StoredSet(Session, "tab", "x") and other == Other(99, 3, "t", []) and session == [StoredGet(Session, "k"), StoredRemove(Session, "k"), StoredKeys(Session)] and bytes == [StoredGetBytes(Local, "b"), StoredSetBytes(Session, "b", [1]), StoredClear(Session), StoredDurable, StoredLock("l"), StoredUnlock(4)] and files == [ReadFile(3), ReadRange(3, 0, 64), SaveFile("a.txt", [1]), SaveCopy(3, "b"), ReleaseFile(3), FileUrl(3)]
 }

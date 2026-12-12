@@ -8,6 +8,8 @@ import core.App
 import html.Html exposing [attr, el, on, on_click_with, on_file_with, text, text_of]
 import core.View
 import core.Ctx
+import core.Stored
+import core.Codec
 
 # The app of tests/blitz/specs/files.scm (ST1c, docs/BOINK_SPECS.md 6.13): local and
 # session storage, and a picked file on the Blitz host (call kinds 70 to 73, 80 to 84). A
@@ -31,11 +33,20 @@ Model : {
 
 main = App.{ init!, view }
 
+seeded : Stored(Str)
+seeded = Stored.local("seeded", Codec.text)
+
+picked : Stored(Str)
+picked = Stored.local("picked", Codec.text)
+
+tab : Stored(Str)
+tab = Stored.session("tab", Codec.text)
+
 init! : Str, Ctx(Model) => Model
 init! = |_flags, ctx| {
-	ctx.storage_get!("seeded", |r| |m| { ..m, seeded: r ?? "none" })
-	ctx.storage_get!("picked", |r| |m| { ..m, picked: r ?? "none" })
-	ctx.session_get!("tab", |r| |m| { ..m, session: r ?? "none" })
+	ctx.load!(seeded, |r| |m| { ..m, seeded: r ?? "none" })
+	ctx.load!(picked, |r| |m| { ..m, picked: r ?? "none" })
+	ctx.load!(tab, |r| |m| { ..m, session: r ?? "none" })
 	{ file: 0, info: "no file", text: "", part: "", hash: "", url: "", saved: "", keys: "", seeded: "", picked: "", session: "", drops: 0 }
 }
 
@@ -122,22 +133,22 @@ view =
 			button(
 				"Store",
 				|m, ctx| {
-					ctx.storage_set!("picked", "hello.txt")
-					ctx.session_set!("tab", "3")
+					ctx.store!(picked, "hello.txt", |_| |m2| m2)
+					ctx.store!(tab, "3", |_| |m2| m2)
 					m
 				},
 			),
 			button(
 				"Keys",
 				|m, ctx| {
-					ctx.storage_keys!(|ks| |m2| { ..m2, keys: Str.join_with(ks, ",") })
+					ctx.stored_keys!(Local, |ks| |m2| { ..m2, keys: Str.join_with(ks ?? [], ",") })
 					m
 				},
 			),
 			button(
 				"Forget",
 				|m, ctx| {
-					ctx.storage_remove!("picked")
+					ctx.forget!(picked, |_| |m2| m2)
 					m
 				},
 			),

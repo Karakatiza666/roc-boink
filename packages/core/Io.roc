@@ -2,6 +2,7 @@
 import Lens
 import Out
 import Await
+import Stored
 
 ## The capability of a running task: a direct-style function that waits in
 ## place, on its own fiber.
@@ -225,47 +226,49 @@ Io(s) :: {
 
 	# ------------------------------------------------------------ storage
 
-	## The value of `key` in the app's local storage (kept across starts: the
-	## browser's `localStorage`, UserDefaults on macOS). Values are strings; a
-	## typed value is the app's codec (`Json.to_str_try`, `Json.parse`).
-	storage_get! : Io(s), Str => Try(Str, [Missing])
-	storage_get! = |io, key| stored((io.call!)(70, 0, key, []))
-
-	## Keep `value` under `key` in local storage. A failed write (quota, denied) is
-	## logged by the host.
-	storage_set! : Io(s), Str, Str => {}
-	storage_set! = |io, key, value| {
-		_ = (io.call!)(71, 0, key, value.to_utf8())
-		{}
+	## Read `stored`: its value, or why there is none (`Missing`, `Invalid`, `Failed`).
+	load! : Io(s), Stored(a) => Try(a, [Canceled, Missing, Invalid(Str), Failed(Str)])
+	load! = |io, st| {
+		r = (io.call!)(Stored.get_kind(st), Stored.area_num(st.area), st.name, [])
+		if (r.status == 2) Err(Canceled) else Stored.read(st, r.status, r.text, r.body).map_err(|e| e)
 	}
 
-	## Remove `key` from local storage.
-	storage_remove! : Io(s), Str => {}
-	storage_remove! = |io, key| {
-		_ = (io.call!)(72, 0, key, [])
-		{}
+	## Keep `value` in `stored`: `Quota` when the store is full, `Unencodable` when the value has
+	## no encoding, `Failed` when the host could not write. A canceled task writes nothing.
+	store! : Io(s), Stored(a), a => Try({}, [Canceled, Quota, Unencodable(Str), Failed(Str)])
+	store! = |io, st, value| {
+		bytes = Stored.encode(st, value)?
+		r = (io.call!)(Stored.set_kind(st), Stored.area_num(st.area), st.name, bytes)
+		if (r.status == 2) Err(Canceled) else Stored.wrote(r.status, r.text).map_err(|e| e)
 	}
 
-	## The app's keys in local storage, sorted.
-	storage_keys! : Io(s) => List(Str)
-	storage_keys! = |io| key_list((io.call!)(73, 0, "", []))
-
-	## `storage_get!` in the session area: kept until the app quits (the tab closes).
-	session_get! : Io(s), Str => Try(Str, [Missing])
-	session_get! = |io, key| stored((io.call!)(70, 1, key, []))
-
-	## `storage_set!` in the session area.
-	session_set! : Io(s), Str, Str => {}
-	session_set! = |io, key, value| {
-		_ = (io.call!)(71, 1, key, value.to_utf8())
-		{}
+	## Remove `stored`.
+	forget! : Io(s), Stored(a) => Try({}, [Canceled, Failed(Str)])
+	forget! = |io, st| {
+		r = (io.call!)(72, Stored.area_num(st.area), st.name, [])
+		if (r.status == 2) Err(Canceled) else Stored.done(r.status, r.text).map_err(|e| e)
 	}
 
-	## `storage_remove!` in the session area.
-	session_remove! : Io(s), Str => {}
-	session_remove! = |io, key| {
-		_ = (io.call!)(72, 1, key, [])
-		{}
+	## The app's keys in an area, sorted.
+	stored_keys! : Io(s), Stored.Area => Try(List(Str), [Canceled, Failed(Str)])
+	stored_keys! = |io, area| {
+		r = (io.call!)(73, Stored.area_num(area), "", [])
+		if (r.status == 2) Err(Canceled) else if (r.status == 200) Ok(Stored.keys(r.body)) else Err(Failed(r.text))
+	}
+
+	## Remove every key of the app in an area (the app's keys only).
+	clear_stored! : Io(s), Stored.Area => Try({}, [Canceled, Failed(Str)])
+	clear_stored! = |io, area| {
+		r = (io.call!)(76, Stored.area_num(area), "", [])
+		if (r.status == 2) Err(Canceled) else Stored.done(r.status, r.text).map_err(|e| e)
+	}
+
+	## Ask the browser not to evict the app's storage; `Ok(Bool.False)` when it refuses. The
+	## native hosts answer `Ok(Bool.True)`.
+	durable_storage! : Io(s) => Try(Bool, [Canceled, Failed(Str)])
+	durable_storage! = |io| {
+		r = (io.call!)(77, 0, "", [])
+		if (r.status == 2) Err(Canceled) else if (r.status == 200) Ok(r.num == 1) else Err(Failed(r.text))
 	}
 
 	# ------------------------------------------------------------ picked files
@@ -523,14 +526,6 @@ algorithm_name = |alg|
 		Sha512 => "SHA-512"
 	}
 
-# The answer of a storage get: 200 the value, else missing.
-stored : Io.Answer -> Try(Str, [Missing])
-stored = |a| if a.status == 200 Ok(a.text) else Err(Missing)
-
-# The keys of a storage `keys` answer: one per line.
-key_list : Io.Answer -> List(Str)
-key_list = |a| Str.from_utf8_lossy(a.body).split_on("\n").keep_if(|k| k != "")
-
 # An answer of a picked-file kind as a result: 2 canceled, 4 gone, 8 too large
 # (`num` the size), any other failure unreadable (`text`).
 file_answer : Io.Answer -> Try(Io.Answer, [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
@@ -549,7 +544,7 @@ file_bytes = |a| file_answer(a).map_ok(|x| x.body)
 
 # A save answer: 200 where it went, 7 dismissed.
 saved : Io.Answer -> Try([Saved(Str), Dismissed], [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
-saved = |a| if a.status == 7 Ok(Dismissed) else file_answer(a).map_ok(|x| Saved(x.text))
+saved = |a| if (a.status == 7) Ok(Dismissed) else file_answer(a).map_ok(|x| Saved(x.text))
 
 expect {
 	p = Io.picked("1\n3\t21\ttext/plain\thello.txt\n4\t0\t\tempty")
@@ -559,7 +554,7 @@ expect {
 
 expect {
 	a = |status, text| { status, num: 21, text, body: [1] }
-	saved(a(200, "/tmp/x")) == Ok(Saved("/tmp/x")) and saved(a(7, "")) == Ok(Dismissed) and file_bytes(a(8, "")) == Err(TooLarge(21)) and file_bytes(a(4, "")) == Err(Gone) and stored(a(7, "")) == Err(Missing)
+	saved(a(200, "/tmp/x")) == Ok(Saved("/tmp/x")) and saved(a(7, "")) == Ok(Dismissed) and file_bytes(a(8, "")) == Err(TooLarge(21)) and file_bytes(a(4, "")) == Err(Gone)
 }
 
 # An `Await` answer of kind 100 + k as an `Io.Answer` (`of_task`).

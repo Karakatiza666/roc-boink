@@ -867,9 +867,13 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 51 | spawn a child | as 50 (no stdin) | 200, `num` id (owned by the innermost scope) | no |
 | 52, 55 | its next stdout line; its exit | `num` id | 52: 200 `body`, 0 end; 55: 200 `num` code | yes |
 | 53, 54, 56 | write its stdin; close it; SIGTERM | `num` id (53: `body`) | 200, 3 gone | no |
-| 70 | storage get (`Ctx.storage_get!`, `session_get!`) | `num` 0 local, any other value session; `text` key | 200 `text` the value, 7 missing | no |
-| 71, 72 | storage set; remove | `num` as 70; `text` key; 71: `body` the value | 200 (6 the store failed: web quota; 2 the task was canceled, nothing written) | no |
-| 73 | storage keys | `num` as 70 | 200, `body` the keys sorted, one per line | no |
+| 70 | storage get, text (`Ctx.load!` of a `Stored` with a text codec) | `num` 0 local, any other value session; `text` key | 200 `text` the value, 7 missing, 6 failed (`text` the reason) | no |
+| 71, 72 | storage set, text (`store!`); remove (`forget!`) | `num` as 70; `text` key; 71: `body` the value (UTF-8) | 200; 8 the store is full (71); 6 failed (`text` the reason); 2 the task was canceled, nothing written | no |
+| 73 | storage keys (`stored_keys!`) | `num` as 70 | 200, `body` the keys sorted, one per line; 6 failed | no |
+| 74 | storage get, bytes (`load!` of a `Stored` with a binary codec) | `num` as 70; `text` key | 200 `body` the bytes (the stores keep them as base64 text); 7 missing; 6 failed or not base64 | no |
+| 75 | storage set, bytes (`store!`) | `num` as 70; `text` key; `body` the bytes | 200; 8 the store is full; 6 failed; 2 the task was canceled, nothing written | no |
+| 76 | clear an area (`clear_stored!`): the app's keys only | `num` as 70 | 200; 6 failed | no |
+| 77 | durable storage (`durable_storage!`): ask the host not to evict the app's storage | | 200, `num` 1 granted, 0 refused; 6 failed | yes (web: `navigator.storage.persist()`) |
 | 80 | read a picked file (`Ctx.read_file!`, `read_file_range!`) | `num` the file id; `text` `""` the whole file, or `START\tLEN` | 200 `body`; 4 no such file (released, or a reload), 6 unreadable (`text`), 8 a whole read over 256 MiB (`num` the size) | yes (web); no (macOS: the engine reads on the main thread) |
 | 81 | digest of a picked file (`Ctx.digest_file!`) | `num` the file id; `text` as 16 | 200 `body` the hash; 4, 6 as 80; no size bound (a file is hashed in chunks) | as 80 |
 | 82 | save (`Ctx.save_file!`, `save_copy!`) | `num` 0 saves `body`, a file id saves a copy of it; `text` the suggested name | 200 `text` where it went (web: always 200 and the name, a download), 7 dismissed, 4 no such file, 6 failed | yes (macOS: the save panel) |
@@ -886,7 +890,7 @@ on the IO pool, as kind 30) and on DVUI (hostlib/store.zig in `tasks.zig`: the l
 `<data dir>/boink-storage.json`, written atomically on the job pool at the end of a turn and at the exit;
 `Dvui.file_button`, a drop on an `on_picked` node; real reads, digests and saves on the job pool; ST1b). On the
 web, 70 to 73 and 82 to 84 do not wait (`NO_WAIT_HI` in host.zig, the plain import `js_io`): no other task runs
-between a task's `storage_get!` and its `storage_set!`. A canceled task's 71, 72 and 82 are dropped (status 2,
+between a task's `load!` and its `store!`. A canceled task's 71, 72 and 82 are dropped (status 2,
 nothing written or saved). The web keys are under the mount option `storagePrefix` (default: the path of the
 wasm URL and `:`, so the dev server's `boink-dev-keep` and the keys of another app on the origin are out of reach). A
 picked file reaches the app as a handle in an event's payload: the refused count (past 64 live files),

@@ -1035,7 +1035,6 @@ call_answer = |st, kind, num, text, bytes| {
 	# `time` 0, as the web host (it answers a `Call` with no number).
 	ok = time_payload(0)
 	no = { ..ok, status: 4 }
-	area = |store| if (num != 0) st.session else store
 	file = st.files.find_first(|f| f.id.to_u64() == num)
 	match TestHost.call_op(kind, num, text, bytes) {
 		CurrentUrl => (st, { ..ok, value: st.location })
@@ -1045,16 +1044,30 @@ call_answer = |st, kind, num, text, bytes| {
 				Ok(f) => (st, { ..ok, body: digest(st.stubs, alg, f.bytes) })
 				Err(_) => (st, no)
 			}
-		StorageGet(key) | SessionGet(key) =>
-			match area(st.storage).get(key) {
+		StoredGet(which, key) =>
+			match stored_in(st, which).get(key) {
 				Ok(v) => (st, { ..ok, value: v })
 				Err(_) => (st, { ..ok, status: 7 })
 			}
-		StorageSet(key, v) => ({ ..st, storage: st.storage.insert(key, v) }, ok)
-		SessionSet(key, v) => ({ ..st, session: st.session.insert(key, v) }, ok)
-		StorageRemove(key) => ({ ..st, storage: st.storage.remove(key) }, ok)
-		SessionRemove(key) => ({ ..st, session: st.session.remove(key) }, ok)
-		StorageKeys | SessionKeys => (st, { ..ok, body: Str.join_with(sorted(area(st.storage).keys()), "\n").to_utf8() })
+		StoredSet(which, key, v) => (with_stored(st, which, stored_in(st, which).insert(key, v)), ok)
+		StoredGetBytes(which, key) =>
+			match stored_in(st, which).get(key) {
+				Ok(v) =>
+					match b64_decode(v) {
+						Ok(raw) => (st, { ..ok, body: raw })
+						Err(_) => (st, { ..ok, status: 6, value: "not base64" })
+					}
+				Err(_) => (st, { ..ok, status: 7 })
+			}
+		StoredSetBytes(which, key, raw) => (with_stored(st, which, stored_in(st, which).insert(key, b64_encode(raw))), ok)
+		StoredRemove(which, key) => (with_stored(st, which, stored_in(st, which).remove(key)), ok)
+		StoredKeys(which) => (st, { ..ok, body: Str.join_with(sorted(stored_in(st, which).keys()), "\n").to_utf8() })
+		StoredClear(which) => (with_stored(st, which, Dict.empty()), ok)
+		# Durable storage is granted (`time` 1); a lock is taken at once (the lock table of
+		# `io.exclusive!` is a task's, `io_answer`).
+		StoredDurable => (st, { ..ok, time: 1 })
+		StoredLock(_) => (st, { ..ok, time: 1 })
+		StoredUnlock(_) => (st, ok)
 		ReadFile(_) =>
 			match file {
 				Ok(f) => (st, { ..ok, body: f.bytes })
@@ -1083,6 +1096,98 @@ call_answer = |st, kind, num, text, bytes| {
 			}
 		Other(_, _, _, _) => (st, no)
 	}
+}
+
+# The store of an area (text; a bytes value is its base64, as the web host's `localStorage`).
+stored_in : State(s), [Local, Session] -> Dict(Str, Str)
+stored_in = |st, which|
+	match which {
+		Local => st.storage
+		Session => st.session
+	}
+
+with_stored : State(s), [Local, Session], Dict(Str, Str) -> State(s)
+with_stored = |st, which, store|
+	match which {
+		Local => { ..st, storage: store }
+		Session => { ..st, session: store }
+	}
+
+b64_alphabet : List(U8)
+b64_alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".to_utf8()
+
+# Standard padded base64 (test code: the hosts do it for the apps).
+b64_encode : List(U8) -> Str
+b64_encode = |raw| {
+	var $out = []
+	var $i = 0.U64
+	while $i < raw.len() {
+		left = raw.len() - $i
+		n = (raw.get($i) ?? 0).to_u32() * 65536 + (raw.get($i + 1) ?? 0).to_u32() * 256 + (raw.get($i + 2) ?? 0).to_u32()
+		sextet = |shift| b64_alphabet.get((n // shift % 64).to_u64()) ?? 0
+		$out = $out.append(sextet(262144)).append(sextet(4096))
+		$out = $out.append(if (left > 1) sextet(64) else 61)
+		$out = $out.append(if (left > 2) sextet(1) else 61)
+		$i = $i + 3
+	}
+	Str.from_utf8_lossy($out)
+}
+
+b64_val : U8 -> Try(U32, [BadBase64])
+b64_val = |c| {
+	if c >= 65 and c <= 90 {
+		Ok((c - 65).to_u32())
+	} else if c >= 97 and c <= 122 {
+		Ok((c - 71).to_u32())
+	} else if c >= 48 and c <= 57 {
+		Ok((c + 4).to_u32())
+	} else if c == 43 {
+		Ok(62)
+	} else if c == 47 {
+		Ok(63)
+	} else {
+		Err(BadBase64)
+	}
+}
+
+b64_decode : Str -> Try(List(U8), [BadBase64])
+b64_decode = |src| {
+	chars = src.to_utf8()
+	n = chars.len()
+	if n % 4 != 0 {
+		return Err(BadBase64)
+	}
+	var $out = []
+	var $i = 0.U64
+	while $i < n {
+		at = $i
+		last = at + 4 == n
+		val = |k| {
+			ch = chars.get(at + k) ?? 0
+			if ch == 61 and last and k >= 2 {
+				Ok(0)
+			} else {
+				b64_val(ch)
+			}
+		}
+		v = val(0)? * 262144 + val(1)? * 4096 + val(2)? * 64 + val(3)?
+		pads = if last and (chars.get(at + 2) ?? 0) == 61 {
+			2
+		} else if last and (chars.get(at + 3) ?? 0) == 61 {
+			1
+		} else {
+			0
+		}
+		$out = $out.append((v // 65536 % 256).to_u8_wrap())
+		if pads < 2 {
+			$out = $out.append((v // 256 % 256).to_u8_wrap())
+		}
+		if pads < 1 {
+			$out = $out.append((v % 256).to_u8_wrap())
+		}
+		$i = $i + 4
+	}
+	Ok($out)
 }
 
 # Strings in byte order (storage keys).
@@ -1335,6 +1440,11 @@ io_answer = |st, kind, text, _|
 		pack(0, 0, "", [])
 	} else if kind == 13 {
 		pack(2, 0, "", [])
+	} else if kind == 70 or kind == 74 {
+		# A task's storage is not modeled: nothing is stored.
+		pack(7, 0, "", [])
+	} else if kind == 77 {
+		pack(200, 1, "", [])
 	} else {
 		pack(200, 0, "", [])
 	}
@@ -1857,4 +1967,31 @@ expect {
 	view = View.el("main", [], [one("First"), View.el("p", [], [one("Second")])])
 	st = start(view, "", "/")
 	title_of(st) == "Second" and title_of(start(View.el("p", [], []), "", "/")) == "" and reason(steps_on(st, [ExpectTitle("Second")])) == "ok" and reason(steps_on(st, [ExpectTitle("First")])) == "the title is \"Second\""
+}
+
+# Base64 as the web host keeps bytes (RFC 4648 vectors), and the bytes kinds 74 and 75 round trip
+# through the spec-local store as base64 text, readable as text by kind 70.
+expect {
+	b64_encode([]) == "" and b64_encode("f".to_utf8()) == "Zg==" and b64_encode("fo".to_utf8()) == "Zm8=" and b64_encode("foo".to_utf8()) == "Zm9v" and b64_encode("foob".to_utf8()) == "Zm9vYg==" and b64_encode([0, 255, 254, 253]) == "AP/+/Q=="
+}
+
+expect {
+	b64_decode("") == Ok([]) and b64_decode("Zg==") == Ok("f".to_utf8()) and b64_decode("Zm8=") == Ok("fo".to_utf8()) and b64_decode("Zm9vYg==") == Ok("foob".to_utf8()) and b64_decode("AP/+/Q==") == Ok([0, 255, 254, 253]) and b64_decode("Zg=") == Err(BadBase64) and b64_decode("Z!==") == Err(BadBase64)
+}
+
+expect {
+	view : View({})
+	view = View.el("p", [], [])
+	st0 = start(view, {}, "/")
+	(st1, set) = call_answer(st0, 75, 0, "b", [1, 2, 3, 250])
+	(st2, got) = call_answer(st1, 74, 0, "b", [])
+	(_, text) = call_answer(st2, 70, 0, "b", [])
+	(_, other) = call_answer(st2, 74, 1, "b", [])
+	(st3, _) = call_answer(st2, 75, 1, "s", [9])
+	(_, keys) = call_answer(st3, 73, 1, "", [])
+	(st4, _) = call_answer(st3, 76, 1, "", [])
+	(_, keys4) = call_answer(st4, 73, 1, "", [])
+	(_, keys0) = call_answer(st4, 73, 0, "", [])
+	(_, durable) = call_answer(st0, 77, 0, "", [])
+	set.status == 200 and got.status == 200 and got.body == [1, 2, 3, 250] and text.value == "AQID+g==" and other.status == 7 and keys.body == "s".to_utf8() and keys4.body == [] and keys0.body == "b".to_utf8() and durable.time == 1
 }

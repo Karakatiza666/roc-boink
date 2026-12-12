@@ -1164,7 +1164,7 @@ copy! = |io| {
 - **The desktop**: `Desktop.open!(io, url_or_path)` (`xdg-open`), `Desktop.notify!(io, title, body)` (`notify-send`), `Desktop.env!(io, name)`.
 - **Tests**: in the simulation, `file`, `process`, `chooser` and `clipboard` lines script all of it ([TESTING.md](TESTING.md#time-network-and-hosts)); nothing touches the machine.
 - File drops onto the window are `Dvui.on_files` / `on_files_dropped` (paths); read them with `File.read!`.
-- Files as handles, as a web file input gives them: `Dvui.file_button("Choose files…", [Dvui.on_picked(|got, m| ...)])` opens the system's chooser, and a drop on an `on_picked` node picks too; `got` is `Ctx.picked`'s record, and `Ctx.read_file!`, `digest_file!`, `save_copy!`, `file_url!` and `release_file!` take a file's `id` (at most 64 live). Local storage (`Ctx.storage_get!` and the rest) is kept in `<data dir>/boink-storage.json`.
+- Files as handles, as a web file input gives them: `Dvui.file_button("Choose files…", [Dvui.on_picked(|got, m| ...)])` opens the system's chooser, and a drop on an `on_picked` node picks too; `got` is `Ctx.picked`'s record, and `Ctx.read_file!`, `digest_file!`, `save_copy!`, `file_url!` and `release_file!` take a file's `id` (at most 64 live). Local storage (`Ctx.load!` and the rest) is kept in `<data dir>/boink-storage.json`.
 
 ## Timers that do not drift, debounce, throttle
 

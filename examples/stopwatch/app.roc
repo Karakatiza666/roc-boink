@@ -9,15 +9,21 @@ import html.Html exposing [attr, bool_of, each, el, every, on_click, on_click_wi
 import core.View
 import core.Lens
 import core.Ctx
+import core.Stored
+import core.Codec
 
 # The stopwatch of examples/macos/stopwatch_tpl (step M11) on the web, for the specs of
 # examples/stopwatch/specs (the macOS app's, with `#clock` for the time). `every` counts
 # hundredths of a second while it runs (on the spec runners' test clock, so a spec reads
 # exact times). The laps are kept in local storage under "laps", one time a line
-# (`Ctx.storage_set!`): `init!` reads them back (`Ctx.storage_get!`), so a reload keeps
+# (`Ctx.store!`): `init!` reads them back (`Ctx.load!`), so a reload keeps
 # them. Reset clears them.
 # A lap: its number (1 the first) and its time.
 Lap : { n : U64, cs : U64 }
+
+# The laps as one value of the app's storage: text, one time a line.
+laps_store : Stored(Str)
+laps_store = Stored.local("laps", Codec.text)
 
 Model : { cs : U64, running : Bool, laps : List(Lap) }
 
@@ -25,7 +31,7 @@ main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, ctx| {
-	ctx.storage_get!("laps", |r| |m| { ..m, laps: r.map_ok(decode) ?? [] })
+	ctx.load!(laps_store, |r| |m| { ..m, laps: r.map_ok(decode) ?? [] })
 	{ cs: 0, running: Bool.False, laps: [] }
 }
 
@@ -71,7 +77,7 @@ view =
 				[
 					on_click_with(
 						|_m, ctx| {
-							ctx.storage_remove!("laps")
+							ctx.forget!(laps_store, |_| |s| s)
 							{ cs: 0, running: Bool.False, laps: [] }
 						},
 					),
@@ -85,7 +91,7 @@ view =
 					on_click_with(
 						|m, ctx| {
 							laps = lapped(m.laps, m.cs)
-							ctx.storage_set!("laps", encode(laps))
+							ctx.store!(laps_store, encode(laps), |_| |s| s)
 							{ ..m, laps }
 						},
 					),

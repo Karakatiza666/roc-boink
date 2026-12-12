@@ -8,6 +8,8 @@ import core.App
 import core.Io
 import core.Ctx
 import core.View
+import core.Stored
+import core.Codec
 import html.Html exposing [el]
 import pf.Args
 
@@ -24,14 +26,23 @@ main = App.{ init!, view }
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { mode: Args.first_or(args, "read") }
 
+note : Stored(Str)
+note = Stored.local("k", Codec.text)
+
+gone : Stored(Str)
+gone = Stored.local("gone", Codec.text)
+
+tab : Stored(Str)
+tab = Stored.session("s", Codec.text)
+
 main! : Io(Model) => Try({}, [Canceled])
 main! = |io| {
 	mode = io.read!(|m| m.mode)
 	if mode == "write" {
-		io.storage_set!("k", "v \"quoted\"\nline 2")
-		io.storage_set!("gone", "x")
-		io.storage_remove!("gone")
-		io.session_set!("s", "1")
+		_ = io.store!(note, "v \"quoted\"\nline 2")
+		_ = io.store!(gone, "x")
+		_ = io.forget!(gone)
+		_ = io.store!(tab, "1")
 		saved =
 			match io.save_file!("note.txt", "saved bytes".to_utf8()) {
 				Ok(Saved(_)) => "saved"
@@ -40,9 +51,9 @@ main! = |io| {
 			}
 		io.print!("save ${saved}")
 	}
-	io.print!("k ${io.storage_get!("k") ?? "missing"}")
-	io.print!("s ${io.session_get!("s") ?? "missing"}")
-	io.print!("keys=${Str.join_with(io.storage_keys!(), ",")}")
+	io.print!("k ${io.load!(note) ?? "missing"}")
+	io.print!("s ${io.load!(tab) ?? "missing"}")
+	io.print!("keys=${Str.join_with(io.stored_keys!(Local) ?? [], ",")}")
 	Ok({})
 }
 

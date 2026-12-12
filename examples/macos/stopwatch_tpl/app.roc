@@ -10,7 +10,7 @@ import core.Ctx
 import core.Template
 import Stopwatch
 
-# A stopwatch (step M11): laps kept in the app's store (`Ctx.storage_set!`), so a reload keeps them.
+# A stopwatch (step M11): laps kept in the app's store (`Ctx.store!`), so a reload keeps them.
 Model : Stopwatch.Model
 
 main = App.{ init!, view, ops }

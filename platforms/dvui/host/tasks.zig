@@ -1683,7 +1683,7 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
     if (kind == 18) return answer(200, if (mode == .real) roc.sched.now() / ms else vnow / ms, "", "");
     if (kind == 19) return answer(200, 0, "", "");
     if (kind == 47) return if (envValue(a.text())) |v| answer(200, 0, v, "") else answer(7, 0, "", "");
-    // Storage and picked files (kinds 70 to 73, 80 to 84; core `Ctx.storage_get!`, `Ctx.read_file!`).
+    // Storage and picked files (kinds 70 to 73, 80 to 84; core `Ctx.load!`, `Ctx.read_file!`).
     if ((kind >= 70 and kind <= 73) or (kind >= 80 and kind <= 84)) return storeCall(kind, num, a);
     const i = currentInfo() orelse {
         // Off a task: only the kinds that never wait.
