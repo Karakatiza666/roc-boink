@@ -10,3 +10,44 @@
 # task code in web apps at --opt=size (roc-lang/roc#13690). build.zig (`roc_lower`) and boink
 # (zig/boink/src/main.zig `rocArgv`) pass the same flag.
 ROC_LOWER=--specialize=yes
+
+# The roc cache of this core (TI1). After a change to a module of packages/core, `roc` can crash
+# (a segfault in the post-check monotype pass) on the incremental cache that earlier builds left
+# in ~/.cache/roc: its entries of the modules that import the core module are stale. So roc runs
+# on a cache keyed by a hash of the core's sources: XDG_CACHE_HOME=<main checkout>/.tmp/roc-cache/<hash>,
+# which holds the compiler's incremental entries (compat-*, files-*) of that core only, and links
+# the downloaded packages, toolchains and talon pins of ~/.cache/roc (never rebuilt per core).
+# A change to the core starts an empty cache (one cold build: the price of no stale entry); the
+# same core in any worktree shares one. zig keeps its global cache in ~/.cache/zig (its default
+# follows XDG_CACHE_HOME), so ZIG_GLOBAL_CACHE_DIR is set to the one it used before. A caller that
+# set XDG_CACHE_HOME itself (a sandbox's HOME, a cold cache by hand) keeps it; ROC_CACHE_KEY=off
+# turns the keying off. The four newest cache directories stay; older ones go after two days.
+roc_cache_key() {
+	local here home_cache common base key dir old n
+	[ "${ROC_CACHE_KEY:-}" != off ] || return 0
+	home_cache=${HOME:-}/.cache
+	[ -z "${XDG_CACHE_HOME:-}" ] || [ "$XDG_CACHE_HOME" = "$home_cache" ] || return 0
+	here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || return 0
+	[ -d "$here/packages/core" ] || return 0
+	key=$(cd "$here" && find packages/core -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+	[ -n "$key" ] || return 0
+	common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+	if [ -n "$common" ]; then base=$(dirname "$common")/.tmp; else base=$here/.tmp; fi
+	base=$base/roc-cache
+	dir=$base/$key
+	if [ ! -d "$dir/roc" ]; then
+		mkdir -p "$dir/roc" || return 0
+		for old in packages toolchains talon; do
+			if [ -e "$home_cache/roc/$old" ] && [ ! -e "$dir/roc/$old" ]; then ln -s "$home_cache/roc/$old" "$dir/roc/$old"; fi
+		done
+		n=0
+		for old in $(ls -1t "$base" 2>/dev/null); do
+			n=$((n + 1))
+			if [ "$n" -gt 4 ] && [ "$old" != "$key" ] && [ -n "$(find "$base/$old" -maxdepth 0 -mtime +2 2>/dev/null)" ]; then rm -rf "${base:?}/$old"; fi
+		done
+	fi
+	touch "$dir"
+	export ZIG_GLOBAL_CACHE_DIR=${ZIG_GLOBAL_CACHE_DIR:-$home_cache/zig}
+	export XDG_CACHE_HOME=$dir
+}
+roc_cache_key

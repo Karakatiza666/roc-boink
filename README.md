@@ -181,6 +181,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build spec-dvui-mutants` (5 mutants; 140 s) | 352 MiB | medium |
 | `zig build dvui-tpl` | 1.3 GiB | medium |
 | `zig build macos-engine-test` | 265 MiB | medium |
+| ci step `macos-linux-spec` (`zig build macos-linux-spec`: the macOS specs on the Linux test host and their mutants; 145 to 163 s warm; 514 MiB warm, about 5 GiB with a cold boink and test host, so `HEAVY_STEPS`, TI1) | 5 GiB cold | heavy |
 | ci step `grammar` (`editors/tree-sitter-boink/test/run.sh`; under a second) | 26 MiB | medium |
 | ci step `vscode` (editors/vscode: `npm ci`, check, test, the grammar tests, the VSIX, `tests/release/vscode_test.sh`; six jobs, 4 to 6 s with the npm cache warm) | 50 to 533 MiB (`npm ci` the most) | medium |
 | `zig build spec-blitz` (Blitz host already built; 264 to 466 s, so ci runs it in two parts) | 3.2 GiB (3.9 GiB when it rebuilt the spec flavor of the host crate) | medium |

@@ -172,31 +172,36 @@ PY
   # RT1: the router's host in the native runner (`boink.nav`, packages/spec/Native.roc), in a
   # copy of the tree whose Native.roc has the mutant: examples/navigation/specs/navigation.scm
   # fails at a step. `back` and `forward` that answer with no `pop`, and a `replace` that pushes.
-  nav_mutant() {
-    local what=$1 old=$2 new=$3 count=$4 dir=$5
+  # native_mutant WHAT OLD NEW COUNT DIR SPEC FILE...: the same in a copy of the tree with SPEC's
+  # files (its .scm, its .verdict and the FILEs, paths of the tree). nav_mutant is it for navigation.scm.
+  native_mutant() {
+    local what=$1 old=$2 new=$3 count=$4 dir=$5 spec=$6 f
+    shift 6
     local m
     m="$(cd "$out" && pwd)/$dir"
     rm -rf "$m"
-    mkdir -p "$m/platforms" "$m/examples/navigation"
+    mkdir -p "$m/platforms" "$m/tests/spec"
     cp -r packages "$m/packages"
     cp -r platforms/web platforms/spec "$m/platforms/"
-    cp -r examples/navigation/specs examples/navigation/app.roc "$m/examples/navigation/"
-    mkdir -p "$m/tests/spec"
     cp tests/spec/emit.roc "$m/tests/spec/"
+    for f in "$spec" "${spec%.scm}.verdict" "$@"; do
+      mkdir -p "$m/$(dirname "$f")"
+      cp -r "$f" "$m/$f"
+    done
     ln -s "$PWD/scripts" "$m/scripts"
     if ! python3 -I - "$m/packages/spec/Native.roc" "$old" "$new" "$count" <<'PY'; then
 import sys
 p, old, new, count = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 s = open(p).read()
-assert s.count(old) == count, "the router mutant does not apply: " + old
+assert s.count(old) == count, "the mutant does not apply: " + old
 open(p, "w").write(s.replace(old, new))
 PY
       echo "spec-native: the mutant ($what) does not apply (Native.roc changed)" >&2
       fail=1
       return
     fi
-    (cd "$m" && SPECS=examples/navigation/specs/navigation.scm timeout 300 bash platforms/spec/run.sh "$mroc" "$mzig" "$m/out" >"$m/log" 2>&1)
-    if killed=$(grep -m1 '^fail ' "$m/out/navigation.native" 2>/dev/null); then
+    (cd "$m" && SPECS=$spec timeout 300 bash platforms/spec/run.sh "$mroc" "$mzig" "$m/out" >"$m/log" 2>&1)
+    if killed=$(grep -m1 '^fail ' "$m/out/$(basename "$spec" .scm).native" 2>/dev/null); then
       echo "spec-native: mutant ($what) killed: $killed"
     else
       cat "$m/log" >&2
@@ -204,8 +209,18 @@ PY
       fail=1
     fi
   }
+  nav_mutant() { native_mutant "$1" "$2" "$3" "$4" "$5" examples/navigation/specs/navigation.scm examples/navigation/app.roc; }
   nav_mutant "back and forward fire no pop" 'nav_fire(moved, "pop\n${nav_at(moved).to_str()}\n${l}")' 'Ok(moved)' 2 mutant-nav-pop
   nav_mutant "replace pushes" '"replace" => { ..st, location: arg, pending:' '"replace" => { ..st, location: arg, back: st.back.append(st.location), forward: [], pending:' 1 mutant-nav-replace
+  # F5: the stubs of the native runner, in the same copy of the tree: a stub answer that ignores
+  # its `:after`, an `expect-request :count` that accepts any number of requests, and a header
+  # match that ignores the value; tests/spec/specs/fetch_stub.scm fails at a step.
+  stub_mutant() { native_mutant "$1" "$2" "$3" "$4" "$5" tests/spec/specs/fetch_stub.scm tests/spec/fetch_stub.roc; }
+  stub_mutant "a stub answers at once, its :after ignored" 'Ok(x) => x.after
+			Err(_) => 0' 'Ok(_) => 0
+			Err(_) => 0' 1 mutant-stub-after
+  stub_mutant "expect-request :count accepts any count" 'expect_true(got == want.count,' 'expect_true(got >= 1,' 1 mutant-stub-count
+  stub_mutant "a request header matches on its name only" ' and g.value == h.value))' '))' 1 mutant-stub-header
   # The record mutants (RT1c): react.scm's record with one native cell changed, checked
   # against its native output. "add" is `:at-most calls writes`, "plus" exact.
   # record_case WHAT CHECKPOINT KIND D WANT: the record with D added to that cell must give

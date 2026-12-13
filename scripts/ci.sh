@@ -82,6 +82,9 @@
 #                      signature of each page, and their mutants), and scripts/macos-repro.py
 #                      --self-test (RB1's compare on fixtures and mutants); five jobs,
 #                      each a medium job (peaks 2.2, 1.6 and 0.4 GiB, measured; boink-archive-self-test not measured, small)
+#   macos-linux-spec   zig build macos-linux-spec (scripts/spec-macos.sh: every spec of examples/macos/*/specs
+#                      and the hidden-item specs of tests/spec/specs on the Linux test host, each verdict
+#                      against its golden, and the host mutants; a heavy step, TI1)
 #   grammar            editors/tree-sitter-boink/test/run.sh (the .boink grammar; skipped without
 #                      the tree-sitter CLI)
 #   vscode             the VS Code extension (editors/vscode): npm ci (the network, as npm needs),
@@ -397,7 +400,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build tutorial tutorial-desktop glue plugin-e2e apps-1 apps-2 apps-3 test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build tutorial tutorial-desktop glue plugin-e2e apps-1 apps-2 apps-3 test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -525,9 +528,10 @@ capped() {
 # HEAVY_STEPS: the steps whose peak is over the 4 GB of a medium job (blitz-host: a cold cargo
 # build of the Blitz host, 5.4 GiB; test-roc: a roc test of tests/unit/main.roc without the cache,
 # 7.2 GiB; dvui-test-engine: zig build dvui-test-engine, 4.5 GiB; release-boink-tool: its zig build
-# boink-tool-host job, 5006 MiB with a cold host (CAP1, 2026-12-10; 4721 MiB in RC33)). With JOB_TIER=medium they take a
+# boink-tool-host job, 5006 MiB with a cold host (CAP1, 2026-12-10; 4721 MiB in RC33); macos-linux-spec: zig build
+# macos-linux-spec with boink and the Linux test host cold, about 5 GiB, TI1). With JOB_TIER=medium they take a
 # heavy slot; every other step keeps the tier of the run.
-HEAVY_STEPS=" blitz-host tutorial tutorial-desktop test-roc dvui-test-engine release-boink-tool "
+HEAVY_STEPS=" blitz-host tutorial tutorial-desktop test-roc dvui-test-engine release-boink-tool macos-linux-spec "
 
 # run_capped NAME CMD...: capped, also when NAME is not wanted (a step that a wanted step needs).
 # A step of HEAVY_STEPS runs in a heavy slot (16G) when the run has a JOB_TIER (the assignments
@@ -846,6 +850,7 @@ capped macos-upstream scripts/macos-upstream-check.sh
 capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test'
 capped macos-engine "${Z[@]}" macos-engine-test
 capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test" "python3 -I scripts/macos-swift-names.py --self-test" "python3 -I scripts/macos-swift-names.py"
+capped macos-linux-spec "${Z[@]}" macos-linux-spec
 # run.sh finds the CLI (also in the main checkout's .tmp/tools from a worktree); exit 77 is a skip.
 if wanted grammar; then
 	t0=$(now)

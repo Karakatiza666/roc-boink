@@ -20,7 +20,9 @@
 # Exit 0 when the lines equal the golden, 1 when they differ (a diff on stderr), 2 on misuse.
 #
 # BLESS=1 writes the golden from OUTPUT instead: a refusal by HOST goes to NAME.HOST.verdict,
-# any other lines to NAME.verdict (and a stale NAME.HOST.verdict is removed). It writes no
+# any other lines to NAME.verdict (and a stale NAME.HOST.verdict, a refusal that HOST no longer
+# makes, is removed; a NAME.HOST.verdict of HOST's own lines, where `only` blocks give HOST other
+# steps than the other runners, is written in place and NAME.verdict stays). It writes no
 # counts: those go into the record only through scripts/react.sh update.
 set -u
 [ $# -ge 3 ] || { echo "usage: spec-verdict.sh HOST SPEC.scm OUTPUT [GOLDEN]" >&2; exit 2; }
@@ -37,13 +39,20 @@ if [ "$(printf '%s\n' "$lines" | wc -l)" = 1 ] && printf '%s\n' "$lines" | grep 
 		*) exit 0 ;;
 	esac
 fi
+# is_refusal LINES: the second line is a refusal by HOST (`Step.refusal`, `Step.app_for`).
+is_refusal() { printf '%s\n' "$1" | sed -n 2p | grep -Eq "^error [0-9]+:[0-9]+: ([a-z-]+ does not run on $host: |the $host runner needs )"; }
 refused=0
-printf '%s\n' "$lines" | sed -n 2p | grep -Eq "^error [0-9]+:[0-9]+: ([a-z-]+ does not run on $host: |the $host runner needs )" && refused=1
+is_refusal "$lines" && refused=1
 
 if [ -n "${BLESS:-}" ] && [ $# -lt 4 ]; then
 	if [ $refused = 1 ]; then
 		printf '%s\n' "$lines" >"$base.$host.verdict"
 		echo "spec-verdict: wrote $base.$host.verdict ($host refuses the spec)"
+	elif [ -f "$base.$host.verdict" ] && ! is_refusal "$(cat "$base.$host.verdict")"; then
+		# HOST's own lines (`only` blocks give it other steps than the other runners): its golden
+		# stays its own, the shared one is not touched.
+		printf '%s\n' "$lines" >"$base.$host.verdict"
+		echo "spec-verdict: wrote $base.$host.verdict ($host has its own lines)"
 	else
 		printf '%s\n' "$lines" >"$base.verdict"
 		rm -f "$base.$host.verdict"
