@@ -51,6 +51,7 @@ fetch! = |url, timed, io, w| {
 		Ok(r) => { badge: r.status.to_str(), fill: look(r.status), status: "#${n.to_str()}: ${size(r.body.len())} from ${url}", preview: preview(r.body) }
 		Err(HttpErr(Timeout)) => failed(n, "TIMEOUT", "no answer within 2 s")
 		Err(HttpErr(Network(why))) => failed(n, "NETWORK", why)
+		Err(HttpErr(_)) => failed(n, "ERROR", "no response")
 		Err(Canceled) => return Err(Canceled)
 	}
 	w.got.write!(|_| got)
