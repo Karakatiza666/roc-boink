@@ -1436,20 +1436,35 @@ const Gen = struct {
             "\t}\n" ++
             "</script>\n" ++
             "\n" ++
-            "<script module lang=\"roc\">\n" ++
-            "# The first model from the flags: line 1 the URL, line 2 the history index, the rest\n" ++
-            "# for the root layout's `init`.\n" ++
-            "start : Str -> Model\n" ++
-            "start = |flags| {\n" ++
-            "\tlines = flags.split_on(\"\\n\")\n" ++
-            "\turl = lines.get(0) ?? \"/\"\n" ++
-            "\tr = Route.parse(url)\n");
-        try o.appendSlice(a, "\t{ nav: Router.start(url, U64.from_str(lines.get(1) ?? \"0\") ?? 0), route: r, page: page_of(r), layouts: ");
+            "<script module lang=\"roc\">\n");
+        // RT5: the Blitz host passes the app's arguments (one a line); `--route=URL` is the deep link.
+        const blitz = std.mem.eql(u8, g.s.opts.schema.name, "blitz");
+        if (blitz) {
+            try o.appendSlice(a, "# The first model from the app's arguments, one a line: `--route=URL` gives the URL (`/` with\n" ++
+                "# none); the root layout's `init` gets the arguments.\n" ++
+                "start : Str -> Model\n" ++
+                "start = |flags| {\n" ++
+                "\turl =\n" ++
+                "\t\tmatch flags.split_on(\"\\n\").find_first(|l| l.starts_with(\"--route=\")) {\n" ++
+                "\t\t\tOk(l) => l.drop_prefix(\"--route=\")\n" ++
+                "\t\t\tErr(NotFound) => \"/\"\n" ++
+                "\t\t}\n" ++
+                "\tr = Route.parse(url)\n");
+        } else {
+            try o.appendSlice(a, "# The first model from the flags: line 1 the URL, line 2 the history index, the rest\n" ++
+                "# for the root layout's `init`.\n" ++
+                "start : Str -> Model\n" ++
+                "start = |flags| {\n" ++
+                "\tlines = flags.split_on(\"\\n\")\n" ++
+                "\turl = lines.get(0) ?? \"/\"\n" ++
+                "\tr = Route.parse(url)\n");
+        }
+        try o.appendSlice(a, if (blitz) "\t{ nav: Router.start(url, 0), route: r, page: page_of(r), layouts: " else "\t{ nav: Router.start(url, U64.from_str(lines.get(1) ?? \"0\") ?? 0), route: r, page: page_of(r), layouts: ");
         if (nl == 0) try o.appendSlice(a, "{}") else {
             try o.appendSlice(a, "{ ");
             var k2: usize = 0;
             for (g.s.nodes.items, 0..) |n, k| if (!n.bad and g.hasModel(k)) {
-                const arg: []const u8 = if (k == 0) "Str.join_with(lines.drop_first(2), \"\\n\")" else "{}";
+                const arg: []const u8 = if (k != 0) "{}" else if (blitz) "flags" else "Str.join_with(lines.drop_first(2), \"\\n\")";
                 try o.print(a, "{s}{s}: {s}.init({s})", .{ if (k2 > 0) ", " else "", n.key, g.layoutFile(k).module, arg });
                 k2 += 1;
             };

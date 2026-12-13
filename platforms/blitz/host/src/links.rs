@@ -12,8 +12,10 @@
 //!   program (`file:`, `smb:`, `ms-*:`, an app's own), so it is an allow list.
 //! - **An `href` the URL parser refuses** (`https://`, `https://a b/`): one log line, with the
 //!   `href` as written (Blitz patch 0069 calls `unparsable_link`).
-//! - **A URL inside the app** (`/about`: the base URL's scheme, `asset:`): the app has no
-//!   page to go to; one log line. A desktop app changes its model in `on_click`.
+//! - **A URL inside the app** (`/about`: the base URL's scheme, `asset:`): with an app that
+//!   listens to the router's port (`<boink:port name="boink.nav">`), a plain click is a `push` of
+//!   that URL (`nav.rs`); otherwise the app has no page to go to: one log line, and a desktop app
+//!   changes its model in `on_click`.
 //!
 //! The allow list is for links only: `Desktop.open!` (`hostio::desktop`) takes any scheme, as
 //! the app's code chose the target. hostlib/test/urls.txt has the spellings the tests read.
@@ -41,6 +43,25 @@ impl NavigationProvider for Links {
 
 fn follow(url: &Url) {
     let scheme = url.scheme();
+    // A link inside the app is a navigation of the router's port (RT5), when the click is a plain
+    // one and the app listens to `boink.nav`. A fragment of the page is Blitz's own scroll.
+    if scheme == "asset" && crate::nav::active() && !crate::store::mutant("nav-links-not-taken") {
+        if !crate::nav::take_plain() {
+            report(format!("link not opened: {} (a link with a modifier key, a target, download or rel=external has no other window to open in)", shown(url.as_str())));
+            return;
+        }
+        let mut href = url.path().to_string();
+        if let Some(q) = url.query() {
+            href.push('?');
+            href.push_str(q);
+        }
+        if let Some(f) = url.fragment() {
+            href.push('#');
+            href.push_str(f);
+        }
+        crate::nav::push(&href, crate::ui::scroll_y());
+        return;
+    }
     if OPENS.contains(&scheme) || crate::store::mutant("links-any-scheme") {
         crate::hostio::desktop::open_link(url.as_str());
     } else if scheme == "asset" {
@@ -48,6 +69,15 @@ fn follow(url: &Url) {
         report(format!("link not opened: {} (the app has no page of that address: change the model in on_click)", shown(path)));
     } else {
         report(format!("link not opened: {} (only http, https and mailto links open)", shown(url.as_str())));
+    }
+}
+
+/// A URL that is not the app's, from `Router.push!` or `Router.load!` (RT5): opened as a link to it
+/// is.
+pub fn open_text(href: &str) {
+    match Url::parse(href) {
+        Ok(url) => follow(&url),
+        Err(_) => report(format!("link not opened: {} (the address could not be parsed)", written(href))),
     }
 }
 

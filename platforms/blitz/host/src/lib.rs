@@ -75,6 +75,8 @@ pub mod ignored;
 /// What a click on an `<a href>` does (DF5).
 pub mod links;
 pub mod motion;
+/// The router's port `boink.nav` (RT5).
+pub mod nav;
 pub mod opdom;
 /// The list of a `<select>` (DF1).
 pub mod select;

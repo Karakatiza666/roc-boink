@@ -80,6 +80,9 @@ pub enum Pending {
     /// of a `details`): nothing to dispatch; `ui::run` shows the model's value in it after the
     /// batch when a handler of the field ran.
     Edited(Edit),
+    /// The router's port has events to deliver (`nav::take_events`): a link or a gesture made
+    /// them while Blitz handled the input, with no Roc run (`ui::run` delivers them).
+    Nav,
 }
 
 pub struct Router<'a> {
@@ -314,6 +317,28 @@ pub fn fire_window_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut 
     }
 }
 
+/// Fire the `port` subscriptions of the router (`boink.nav`) with the event text `data`, in a
+/// stable order (RT5).
+pub fn fire_nav_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut Vec<Pending>, data: &str) {
+    let mut hits: Vec<(u32, u32)> = subs.iter().filter(|(_, (k, a))| k == "port" && a == "boink.nav").map(|(&k, _)| k).collect();
+    hits.sort();
+    for (b, i) in hits {
+        out.push(Pending::Fire { kind: "port".into(), block: b, sub: i, data: data.to_string() });
+    }
+}
+
+/// Whether a click on a link is one the app takes as a navigation (RT5): the main button with no
+/// modifier key, on an `<a>` with no `target` other than `_self`, no `download` and no
+/// `rel=external` (the rules of `router.js`). The nearest `<a href>` of the chain; true with none.
+fn plain_link_click(d: &BaseDocument, chain: &[NodeId], p: &blitz_traits::events::BlitzPointerEvent) -> bool {
+    use blitz_traits::events::MouseEventButton;
+    let Some(a) = chain.iter().find(|n| d.get_node(**n).and_then(|x| x.element_data()).is_some_and(|e| &*e.name.local == "a" && e.attr(local_name!("href")).is_some())) else { return true };
+    let e = d.get_node(*a).unwrap().element_data().unwrap();
+    let target_ok = e.attr(local_name!("target")).is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("_self"));
+    let external = e.attr(local_name!("rel")).is_some_and(|r| r.split_whitespace().any(|w| w.eq_ignore_ascii_case("external")));
+    p.button == MouseEventButton::Main && p.mods.is_empty() && target_ok && e.attr(local_name!("download")).is_none() && !external
+}
+
 /// Fire the `storage` subscriptions whose arg is `arg` (`AREA\tKEY`: a key another window or
 /// process changed; `View.persist`), in a stable order.
 pub fn fire_storage_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut Vec<Pending>, arg: &str) {
@@ -427,6 +452,10 @@ impl EventHandler for Router<'_> {
                 self.dispatch(chain, name, &data, st);
                 if event.bubbles {
                     self.fire_window(name, "");
+                }
+                // The click's rules for a link inside the app (`nav::take_plain`, `links.rs`).
+                if let DomEventData::Click(p) = &event.data {
+                    crate::nav::note_click(plain_link_click(d, chain, p));
                 }
                 // A click on a file input opens the file chooser (its default action).
                 if name == "click" && !st.is_cancelled() && is_file_input(d, target) {

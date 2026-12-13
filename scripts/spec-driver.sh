@@ -529,6 +529,10 @@ if [ $mutant = 1 ]; then
 		# is never sent.
 		kill_host_mutant tests/blitz/ignored/ignored.scm ignored-every-time "an ignored call that is a line every time" '^fail 7 host "expect" "log" #' "at the second port_send!" || exit 1
 		kill_mutant tests/blitz/ignored/ignored.scm 'ctx.port_send!("level", "1")' '{}' "an app that sends no port" '^fail [0-9]* host "expect" "log" "ignored port_send!' "at the port's line" || exit 1
+		# RT5: the router's port on Blitz (nav.rs): a link inside the app that is no navigation, and a
+		# Back that moves nothing.
+		kill_host_mutant examples/navigation/specs/navigation_blitz.scm nav-links-not-taken "a link inside the app that is no navigation" '^fail [0-9]* expect-current-location "/navigation/about"' "at the link's location" || exit 1
+		kill_host_mutant examples/navigation/specs/navigation_blitz.scm nav-go-ignored "a Back that moves nothing" '^fail [0-9]* back' "at the first Back" || exit 1
 		# DF5, OP2: a link that opens any scheme (links.rs), and a target with a leading `-`
 		# that reaches the opener (hostio/desktop.rs). The spec host records the opener's
 		# arguments and starts nothing.

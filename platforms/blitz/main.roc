@@ -249,9 +249,10 @@ ctx_for = |block| {
 				{}
 			}
 			12 => Host.cancel_key!(0, a)
-			# `port_send!`: no ports here; the host logs the first call (NV1).
+			# `port_send!` (RT5): the port `boink.nav` is the router's; the host answers its
+			# commands with events (`nav.rs`). Any other port: the host logs the first call (NV1).
 			6 => {
-				_ = Host.call!(58, kind.to_u64(), "", [])
+				_ = Host.call!(58, kind.to_u64(), a, b.to_utf8())
 				{}
 			}
 			# `Ctx.show_modal!` and `close_modal!` (DF6): the host shows or closes the dialog
@@ -287,8 +288,6 @@ send_effect! = |block, e, reply| {
 					}
 				},
 			)
-		# No URL (kind 6 answers an empty one) on this host.
-		Call(6, _, _, _) => start!("", |io| write_reply!(io, reply, no_payload(200)))
 		# A host operation (docs/gpu/DESIGN.md 5.3): the host's `Io.call!` answers it.
 		Call(kind, num, text, bytes) => start!("", |io| write_reply!(io, reply, call_payload(io.op!(kind, num, text, bytes))))
 	}

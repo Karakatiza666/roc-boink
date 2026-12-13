@@ -220,6 +220,7 @@ pub fn init(check: bool) {
 
 /// `roc_init` with `flags`, the view, the root block. Ops go to the buffer.
 pub fn start(flags: &str) {
+    crate::nav::init(flags);
     unsafe { boink_engine_start(flags.as_ptr(), flags.len()) }
 }
 

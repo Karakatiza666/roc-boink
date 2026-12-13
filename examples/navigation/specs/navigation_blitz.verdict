@@ -1,0 +1,31 @@
+test "navigation: the Blitz host's history, links and Back"
+ok 1 expect-current-location "/navigation/"
+ok 2 fill css "#search" "first"
+ok 3 fill css "#search" "hats on"
+ok 4 expect-current-location "/navigation/?q=hats+on"
+ok 5 click css "#push"
+ok 6 expect-current-location "/navigation/?demo=push"
+ok 7 expect-text css "#query" "Current query:"
+ok 8 click css "#about"
+ok 9 expect-current-location "/navigation/about"
+ok 10 back
+ok 11 expect-current-location "/navigation/?demo=push"
+ok 12 back
+ok 13 expect-current-location "/navigation/?q=hats+on"
+ok 14 expect-text css "#query" "Current query: hats on"
+ok 15 forward
+ok 16 expect-current-location "/navigation/?demo=push"
+ok 17 press focused "Alt+ArrowLeft"
+ok 18 expect-text css "#query" "Current query: hats on"
+ok 19 press focused "Alt+ArrowRight"
+ok 20 expect-text css "#query" "Current query:"
+ok 21 forward
+ok 22 expect-current-location "/navigation/about"
+ok 23 host "expect" "opened"
+ok 24 click css "#docs"
+ok 25 host "expect" "opened" "xdg-open" "https://example.com/docs"
+ok 26 expect-current-location "/navigation/about"
+ok 27 click css "#reload"
+ok 28 host "expect" "log" "not loaded: /navigation/about?reloaded=1 (a desktop app has no page to load; use Router.push!)"
+ok 29 expect-law
+passed 29 of 29

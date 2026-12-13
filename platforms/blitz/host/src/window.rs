@@ -976,6 +976,9 @@ impl ApplicationHandler for App {
                 let b = match &button {
                     ButtonSource::Mouse(MouseButton::Left) => MouseEventButton::Main,
                     ButtonSource::Mouse(MouseButton::Right) => MouseEventButton::Secondary,
+                    // The browser's Back and Forward buttons (RT5: `nav::gesture`).
+                    ButtonSource::Mouse(MouseButton::Back) => MouseEventButton::Fourth,
+                    ButtonSource::Mouse(MouseButton::Forward) => MouseEventButton::Fifth,
                     ButtonSource::Mouse(_) => MouseEventButton::Auxiliary,
                     _ => MouseEventButton::Main,
                 };

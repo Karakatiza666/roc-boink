@@ -358,6 +358,12 @@ impl Spec {
     /// the tasks end, the engine is torn down and started again with the same flags in the
     /// same document and window, the picked files go (their ids go on), the store, the saves
     /// and the clocks stay. The checkpoint window starts at the new mount (the native rule).
+    /// The router's events a step made go to the app (`ui::run` delivers them).
+    fn deliver_nav(&mut self) {
+        ui::run(cur(), vec![Pending::Nav], &mut self.r.log);
+        self.r.settle();
+    }
+
     fn reload(&mut self) -> Result<(), String> {
         crate::store::drop_handles();
         if crate::store::mutant("reload-keeps-engine") {
@@ -1142,6 +1148,26 @@ impl Spec {
                 }
             }
             "reload" => self.reload()?,
+            // The router's port (RT5, `nav.rs`): `navigate` is a push as `Router.push!` makes it, `back` and
+            // `forward` the host's history, and `expect-current-location` the entry's URL.
+            "navigate" => {
+                let [_, url] = w.as_slice() else { return Err("usage: navigate \"URL\"".into()) };
+                crate::nav::push(url, ui::scroll_y());
+                self.deliver_nav();
+            }
+            "back" | "forward" => {
+                if !crate::nav::go(if cmd == "back" { -1 } else { 1 }, ui::scroll_y()) {
+                    return Err(format!("there is no page to go {} to", if cmd == "back" { "back" } else { "forward" }));
+                }
+                self.deliver_nav();
+            }
+            "expect-current-location" => {
+                let [_, want] = w.as_slice() else { return Err("usage: expect-current-location \"URL\"".into()) };
+                let got = crate::nav::current();
+                if got != *want {
+                    return Err(format!("the location is {}", quote(&got)));
+                }
+            }
             _ => return Err(format!("the Blitz driver does not read {cmd} (Step.blitz_runs and this driver disagree)")),
         }
         self.taken(f0)
@@ -1208,6 +1234,8 @@ pub fn run(path: &str, check: bool) -> i32 {
     // The lines: `test "NAME"`, the setup lines, then the steps.
     let mut head = None;
     let mut flags = String::new();
+    // `(initial-location URL)`: the app starts at that route (`--route=`, the router's first entry).
+    let mut route: Option<String> = None;
     let mut seed: Option<String> = None;
     let mut files: Vec<(String, String, String)> = Vec::new();
     let mut stored: Vec<(bool, String, String)> = Vec::new();
@@ -1236,6 +1264,7 @@ pub fn run(path: &str, check: bool) -> i32 {
             match t.w[0].as_str() {
                 "app" => {}
                 "args" if t.w.len() == 2 => flags = t.w[1].clone(),
+                "initial-location" if t.w.len() == 2 => route = Some(t.w[1].clone()),
                 // `(seed N)`: the task layer's simulation with that seed (the old `sim N`).
                 "seed" if t.w.len() == 2 => seed = Some(t.w[1].clone()),
                 // `(file NAME TYPE TEXT)`: a file of the task layer's simulated file system, and
@@ -1257,6 +1286,9 @@ pub fn run(path: &str, check: bool) -> i32 {
         println!("error 1:1: no test line in {path}");
         return 2;
     };
+    if let Some(r) = route {
+        flags = if flags.is_empty() { format!("--route={r}") } else { format!("{flags}\n--route={r}") };
+    }
     let mut stdout = std::io::stdout().lock();
     let _ = writeln!(stdout, "{head}");
 

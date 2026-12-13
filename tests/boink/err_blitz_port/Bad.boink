@@ -1,5 +1,5 @@
 <script lang="roc">
-# NV1b: Blitz has no ports (the language server shows the same message).
+# NV1b, RT5: the only port of a Blitz app is the router's `boink.nav` (the language server shows the same message).
 Model : { last : Str }
 </script>
 

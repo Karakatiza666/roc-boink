@@ -2057,10 +2057,19 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         let ok = crate::ui::request_raise(&a.text());
         return answer(if ok { 200 } else { 7 }, 0, b"", b"");
     }
-    // `Ctx.port_send!` (NV1): a line, no effect.
+    // `Ctx.port_send!`: the router's port `boink.nav` moves the host's history (RT5, `nav.rs`);
+    // any other port is a line, no effect (NV1).
     if kind == 58 {
-        crate::ignored::call(num);
+        if num == 6 && a.text() == "boink.nav" {
+            crate::nav::command(&String::from_utf8_lossy(&a.body()), crate::ui::scroll_y());
+        } else {
+            crate::ignored::call(num);
+        }
         return answer(200, 0, b"", b"");
+    }
+    // `Ctx.current_url!`: the URL of the history entry (RT5).
+    if kind == 6 {
+        return answer(200, 0, crate::nav::current().as_bytes(), b"");
     }
     // Storage and the picked files' release and URL (`store.rs`): at once, any mode, on or
     // off a task.

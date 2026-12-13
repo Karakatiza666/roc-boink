@@ -16,7 +16,8 @@ import core.Router
 # `boink.nav` (Back and Forward too), and the app writes its model in that one place.
 # `Router.replace!` as you type, `Router.push!`, and `Router.load!` (a full page load). The
 # query is typed: `Router.search` reads it as a record, `Router.with_search` writes it.
-# `init!` reads the URL the page starts with from `current_url!`.
+# `init!` reads the URL the page starts with from `current_url!`. Two links: one inside the app
+# (the web's router.js and the Blitz host take its click as a push) and one to another site.
 Model : { nav : Router.Nav }
 
 main = App.{ init!, view }
@@ -105,6 +106,8 @@ view =
 				],
 				[text("Reload with ?reloaded=1")],
 			),
+			el("a", [attr("id", "about"), attr("href", "/navigation/about")], [text("About")]),
+			el("a", [attr("id", "docs"), attr("href", "https://example.com/docs")], [text("Docs")]),
 			on_port("boink.nav", arrived),
 		],
 	)

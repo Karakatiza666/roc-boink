@@ -12664,7 +12664,7 @@ test "Blitz target (NV1b): port, a literal select multiple and size over 1 are r
     const a = arena.allocator();
     const head = "<script lang=\"roc\">\nModel : { u : Str, b : Bool }\n</script>\n";
     const bad = [_]struct { body: []const u8, title: []const u8, text: []const u8 }{
-        .{ .body = "<main><boink:port name=\"p\" on={|e| u = e} /></main>", .title = "SUBSCRIPTION", .text = "`<boink:port>`: Blitz has no ports" },
+        .{ .body = "<main><boink:port name=\"p\" on={|e| u = e} /></main>", .title = "SUBSCRIPTION", .text = "`name` of `<boink:port>` is `boink.nav`, not `p`." },
         .{ .body = "<main><select multiple><option>a</option></select></main>", .title = "REFUSED ATTRIBUTE", .text = "`<select multiple>`: Blitz draws" },
         .{ .body = "<main><select size=\"3\"></select></main>", .title = "REFUSED ATTRIBUTE", .text = "`<select size>`: Blitz draws" },
         .{ .body = "<main>{#if b}<select multiple=\"multiple\"></select>{/if}</main>", .title = "REFUSED ATTRIBUTE", .text = "`<select multiple>`" },

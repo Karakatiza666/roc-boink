@@ -1027,7 +1027,8 @@ pub const dvui_dev: Schema = blk: {
 pub const macos: Schema = resolve(macos_file);
 
 /// The Blitz target (NV1b): the html schema less what the Blitz host cannot do. A desktop
-/// app has no ports (`<boink:port>`), and a `<select>` with
+/// app has one port, the router's `boink.nav` (RT5; `<boink:port>` of another name has no page
+/// to send to), and a `<select>` with
 /// `multiple` or a `size` over 1 is drawn as a drop-down list of one choice. The web keeps
 /// them: this is a copy of `html` that names `platforms/blitz`, so a change of `html` is a
 /// change of Blitz too.
@@ -1040,19 +1041,18 @@ pub const blitz: Schema = blk: {
         nw.orphans = false;
         s.form = nw;
     }
-    const gone = [_][]const u8{"port"};
     var kept: [html.subs.len]Sub = undefined;
-    var n: usize = 0;
-    for (html.subs) |x| {
-        if (has(&gone, x.word())) continue;
-        kept[n] = x;
-        n += 1;
+    for (html.subs, 0..) |x, i| {
+        kept[i] = x;
+        // Only the router's port: the name is one of the words, which add no value.
+        if (eql(x.word(), "port")) {
+            kept[i].check = .words;
+            kept[i].words = &.{.{ .name = "boink.nav", .values = &.{} }};
+            kept[i].doc = "the router's port `boink.nav` (Blitz has no other port: a desktop app has no page to send them; keep the state in the model and call the OS through `pf.Desktop`, `pf.File` and `pf.Process`)";
+        }
     }
-    const subs = kept[0..n].*;
+    const subs = kept;
     s.subs = &subs;
-    s.refused_subs = &.{
-        .{ .kind = "port", .doc = "Blitz has no ports: a desktop app has no page to send them. Keep the state in the model, and call the OS through `pf.Desktop`, `pf.File` and `pf.Process` (docs/RECIPES.md, \"Desktop on Blitz\")." },
-    };
     s.refused_attrs = &.{
         .{ .tag = "select", .attr = "multiple", .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so `multiple` does nothing there. Use checkboxes for a choice of many (docs/RECIPES.md, \"Desktop on Blitz\")." },
         .{ .tag = "select", .attr = "size", .over = 1, .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so a `size` over 1 does nothing there. Remove `size`, or use radio buttons (docs/RECIPES.md, \"Desktop on Blitz\")." },
@@ -1611,9 +1611,11 @@ test "schema: target selection from the platform line (D6)" {
     try std.testing.expect(named("dvui") == &dvui and named("html") == &html);
     try std.testing.expect(named("core") == null and named("x64glibc") == null);
     // NV1b: Blitz is html less `port`; the web keeps it.
-    try std.testing.expect(named("blitz") == &blitz and blitz.sub("port") == null and blitz.sub("every") != null);
+    try std.testing.expect(named("blitz") == &blitz and blitz.sub("every") != null);
     try std.testing.expect(html.sub("port") != null and html.refused_attrs.len == 0);
-    try std.testing.expectEqual(html.subs.len - 1, blitz.subs.len);
+    // RT5: the port stays, for the router's name only.
+    try std.testing.expect(blitz.sub("port").?.check == .words and eql(blitz.sub("port").?.words[0].name, "boink.nav") and html.sub("port").?.check == .any);
+    try std.testing.expectEqual(html.subs.len, blitz.subs.len);
     try std.testing.expect(targets[0] == &html);
 }
 

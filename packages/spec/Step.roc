@@ -493,8 +493,8 @@ Step := [
 		}
 	}
 
-	## Why a runner cannot take a spec's setup: the Blitz and DVUI
-	## platforms have no location for `initial-location`. Every runner
+	## Why a runner cannot take a spec's setup: the DVUI platform has no location for
+	## `initial-location` (Blitz has the router's history, RT5). Every runner
 	## seeds the store (`local-storage`, `session-storage`; ST1b, ST1c).
 	setup_refusal : Spec, Host -> Try({}, Str)
 	setup_refusal = |spec, host| {
@@ -506,7 +506,7 @@ Step := [
 				},
 		)
 		match host {
-			Blitz | Dvui | DvuiWalk if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the ${if (host == Blitz) "Blitz" else "DVUI"} platform has no location")
+			Dvui | DvuiWalk if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the DVUI platform has no location")
 			_ => Ok({})
 		}
 	}
@@ -629,7 +629,6 @@ Step := [
 			(Native, s) if Step.rendered(s) => Ok("TestHost has no layout, style or animation clock (the web and Blitz runners have)")
 			(Native, ExpectEntry(_, _)) => Ok("the native runner does not read it yet")
 			(Native, s) if Step.is_host(s) => Ok("a host step of another runner")
-			(Blitz, Navigate(_)) | (Blitz, Back) | (Blitz, Forward) | (Blitz, ExpectLocation(_)) => Ok("the Blitz platform has no location")
 			(Dvui, Navigate(_)) | (Dvui, Back) | (Dvui, Forward) | (Dvui, ExpectLocation(_)) => Ok("the DVUI platform has no location")
 			(DvuiWalk, Navigate(_)) | (DvuiWalk, Back) | (DvuiWalk, Forward) | (DvuiWalk, ExpectLocation(_)) => Ok("the DVUI platform has no location")
 			(Blitz, EmitPort(_)) | (Blitz, AnswerPort(_)) | (Blitz, ExpectPortSent(_)) => Ok("the Blitz platform has no ports")
@@ -674,6 +673,7 @@ Step := [
 			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Wait(_) => Bool.True
 			Size(_) | Scheme(_) | Motion(_) | Ime(_) | Screenshot(_) | Mark(_) | Delta(_) | Labels => Bool.True
 			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) | Dispatch(_) => Bool.True
+			Navigate(_) | Back | Forward | ExpectLocation(_) => Bool.True
 			Wheel(_, _, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
 			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) | ExpectEntry(_, _) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) | StorageChanged(_) => Bool.True

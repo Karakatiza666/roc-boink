@@ -299,9 +299,12 @@ impl Dom {
             }
             Op::Sub { block, index, kind, arg } => {
                 self.subs.insert((*block, *index), (kind.clone(), arg.clone()));
+                crate::nav::sub_changed(kind, arg, true);
             }
             Op::Unsub { block, index } => {
-                self.subs.remove(&(*block, *index));
+                if let Some((kind, arg)) = self.subs.remove(&(*block, *index)) {
+                    crate::nav::sub_changed(&kind, &arg, false);
+                }
             }
         }
     }

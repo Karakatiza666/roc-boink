@@ -11,6 +11,7 @@
 
 use crate::blitzview::{Blitz, BlitzView};
 use crate::engine;
+use crate::nav;
 use crate::router::{self, Pending, Router};
 use crate::view;
 use blitz_dom::EventDriver;
@@ -55,12 +56,40 @@ fn subs_of(k: usize) -> Option<HashMap<(u32, u32), (String, String)>> {
     Some(v.dom.subs.iter().filter(|((blk, _), _)| block_window(b, *blk) == k).map(|(a, c)| (*a, c.clone())).collect())
 }
 
+/// The scroll of the main window's document (what a history entry keeps).
+pub fn scroll_y() -> f64 {
+    view::v().blitz.as_mut().and_then(|b| b.win(0)).map_or(0.0, |v| v.doc.viewport_scroll().y)
+}
+
+/// The scroll the router's last navigation asks for, and the focus of a new page's first
+/// `[autofocus]` (`nav::take_scroll`).
+fn after_navigation() {
+    let (to, new_page) = nav::take_scroll();
+    if let (Some(y), Some(v)) = (to, view::v().blitz.as_mut().and_then(|b| b.win(0))) {
+        let mut s = v.doc.viewport_scroll();
+        s.y = y;
+        v.doc.set_viewport_scroll(s);
+        v.mark_dirty();
+    }
+    if new_page {
+        request_focus("[autofocus]".to_string(), false);
+    }
+}
+
 /// Hand one event of window `k` to Blitz; what the router recorded (no Roc ran). A Tab or a
 /// press outside the focused field that composes commits its composition first (IM2,
 /// `commit_composition`).
 pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
     if late_commit(k, &ev) {
         return Vec::new();
+    }
+    // Back and forward (RT5: Alt+Left, Alt+Right, the mouse buttons 4 and 5), for an app that
+    // listens to the router's port.
+    if nav::active() {
+        if let Some(d) = nav::gesture(&ev) {
+            nav::go(d, scroll_y());
+            return vec![Pending::Nav];
+        }
     }
     let mut out = if leaves_field(k, &ev) { commit_composition(k) } else { Vec::new() };
     out.extend(deliver_one(k, ev));
@@ -220,6 +249,9 @@ fn deliver_one(k: usize, ev: UiEvent) -> Vec<Pending> {
     }
     open_choosers(k);
     crate::select::open_requested(k, closed_by_press);
+    if nav::waiting() {
+        out.push(Pending::Nav);
+    }
     out
 }
 
@@ -267,6 +299,9 @@ pub fn deliver_dom(k: usize, ev: blitz_traits::events::DomEvent) -> Vec<Pending>
     EventDriver::new(doc, r).handle_dom_event(ev);
     open_choosers(k);
     crate::select::open_requested(k, None);
+    if nav::waiting() {
+        out.push(Pending::Nav);
+    }
     out
 }
 
@@ -415,6 +450,16 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
             edits.push(e);
             continue;
         }
+        // The router's events wait for `apply_after`, which delivers them (RT5).
+        if matches!(p, Pending::Nav) {
+            if moves < 16 {
+                moves += 1;
+                for (i, m) in apply_after(log).into_iter().enumerate() {
+                    queue.insert(i, m);
+                }
+            }
+            continue;
+        }
         // The writes of an `input` or `change` handler, of the tasks it starts that run at
         // once, and the showing of the model's value after the batch answer the user's edit
         // of the field: they join its undo step (Blitz patch 0056).
@@ -434,12 +479,16 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
             // The time an `every` gets is not golden.
             Pending::Fire { kind, block, sub, data } if kind == "every" => ("sub every (time)".to_string(), engine::fire(*block, *sub, data)),
             Pending::Fire { kind, block, sub, data } => (format!("sub {kind} {data:?}"), engine::fire(*block, *sub, data)),
-            Pending::Edited(_) => unreachable!(),
+            Pending::Edited(_) | Pending::Nav => unreachable!(),
         };
         ENGINE_NS.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
         view::flush();
         crate::tasks::after_dispatch();
         view::flush();
+        // A navigation of the router: the page moved, so the scroll and the focus follow (RT5).
+        if matches!(&p, Pending::Fire { kind, .. } if kind == "port") {
+            after_navigation();
+        }
         if let Pending::Dispatch { event, at: Some(at), answers, .. } = &p {
             if live && EDIT_EVENTS.contains(&event.as_str()) {
                 own.push(*at);
@@ -663,6 +712,10 @@ pub fn blur_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
 fn apply_after(log: &mut Vec<String>) -> Vec<Pending> {
     let reqs: Vec<After> = std::mem::take(&mut *AFTER.lock().unwrap());
     let mut out = Vec::new();
+    // The router's events, to the subscriptions of its port (RT5).
+    for text in nav::take_events() {
+        router::fire_nav_subs(&view::v().dom.subs, &mut out, &text);
+    }
     let acting = ACTING.load(Ordering::Relaxed);
     for req in reqs {
         let (sel, last, modal) = match req {
