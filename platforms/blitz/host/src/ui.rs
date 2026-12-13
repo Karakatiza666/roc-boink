@@ -729,7 +729,7 @@ fn apply_after(log: &mut Vec<String>) -> Vec<Pending> {
                 // The acting window first, then the others in order.
                 let here: Vec<(usize, blitz_dom::NodeId)> = list.iter().copied().filter(|(k, _)| *k == acting).collect();
                 let pool = if here.is_empty() { list } else { here };
-                if last { pool.last().copied() } else { pool.first().copied() }
+                if last || crate::store::mutant("focus-picks-last") { pool.last().copied() } else { pool.first().copied() }
             }
             Err(e) => {
                 log.push(format!("  {} {sel:?}: {e}", if modal.is_some() { "modal" } else { "focus" }));

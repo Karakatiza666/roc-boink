@@ -1124,6 +1124,33 @@ impl Run {
                     return Err(format!("checked of {}: {got:?}, expected {}", w[1], w[2]));
                 }
             }
+            // FM5: the element's AccessKit node, as an assistive technology reads it: `expect invalid
+            // SEL true|false|grammar|spelling` is its invalid state (a missing state is `false`),
+            // `expect described-by SEL ID` that the node of the element `#ID` describes it.
+            ("invalid", 3) | ("described-by", 3) => {
+                let n = self.find(&w[1], nth)?;
+                view::flush();
+                let k = cur();
+                let Some(v) = ui::win(k) else { return Err("no window".into()) };
+                v.resolve();
+                let Some(node) = crate::a11y::node_of(v, n) else { return Err(format!("{} is not in the accessibility tree", w[1])) };
+                if w[0] == "invalid" {
+                    let got = match node.invalid() {
+                        None => "false",
+                        Some(accesskit::Invalid::True) => "true",
+                        Some(accesskit::Invalid::Grammar) => "grammar",
+                        Some(accesskit::Invalid::Spelling) => "spelling",
+                    };
+                    if got != w[2] {
+                        return Err(format!("invalid of {}: {got}, expected {}", w[1], w[2]));
+                    }
+                } else {
+                    let target = ui::all().query_all(&format!("#{}", w[2])).map_err(|e| format!("{e}"))?.first().map(|(_, t)| t.as_u64());
+                    if !target.is_some_and(|t| node.described_by().iter().any(|d| d.0 == t)) {
+                        return Err(format!("{} is not described by #{}", w[1], w[2]));
+                    }
+                }
+            }
             ("attr", 4) => {
                 let n = self.find(&w[1], nth)?;
                 let got = b().attr(n, &w[2]);

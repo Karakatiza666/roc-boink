@@ -9,7 +9,10 @@
 //! - a node with a `click` handler (any element the app made clickable, not only the
 //!   roles Blitz knows) offers the Click action;
 //! - an `<a>` with no `href` and a `click` handler is a link named from its content
-//!   (`clickable_anchor`), as Chromium and Firefox expose it (AX3).
+//!   (`clickable_anchor`), as Chromium and Firefox expose it (AX3);
+//! - `aria-invalid` is the node's invalid state (`invalid`, FM5: Blitz's tree has the other
+//!   states of patch 0010 but not this one). `aria-describedby` is Blitz's own: the nodes the ids
+//!   name are the node's `described_by`.
 //!
 //! The adapter stays dormant until an assistive technology asks for the tree
 //! (`InitialTreeRequested`, the whole tree); from then on the window loop sends, after a
@@ -207,8 +210,8 @@ pub fn update_tree(view: &mut BlitzView, retitled: bool) -> Option<TreeUpdate> {
 }
 
 /// What the host adds to Blitz's nodes: the window named by its title, the Click action on
-/// every node with a `click` handler, SetValue on text fields, and a file input as a button
-/// (`file_input`).
+/// every node with a `click` handler, SetValue on text fields, a file input as a button
+/// (`file_input`), and the invalid state (`invalid`).
 fn complete(view: &BlitzView, t: &mut TreeUpdate) {
     let title = view.shell.title();
     for (id, node) in t.nodes.iter_mut() {
@@ -229,11 +232,37 @@ fn complete(view: &BlitzView, t: &mut TreeUpdate) {
         if crate::router::is_file_input(&view.doc, n) {
             file_input(view, n, node);
         }
+        invalid(view, n, node);
         let text_field = view.doc.get_node(n).and_then(|d| d.element_data()).is_some_and(|e| e.text_input_data().is_some() && e.attr(blitz_dom::local_name!("readonly")).is_none());
         if text_field && !node.is_disabled() {
             node.add_action(Action::SetValue);
         }
     }
+}
+
+/// FM5: `aria-invalid` (`true`, `grammar` or `spelling`; `false` and a missing attribute are valid,
+/// as are the values ARIA does not know) is the node's invalid state, which AT-SPI, UIA and
+/// NSAccessibility read from it. A form's generated wiring writes it (a `Bool` hint, `"true"` or
+/// `"false"` on the wire) once the field's issue shows.
+fn invalid(view: &BlitzView, n: NodeId, node: &mut accesskit::Node) {
+    if crate::store::mutant("a11y-no-invalid") {
+        return;
+    }
+    // Not every node of the tree is an element of the document (text runs).
+    let Some(v) = view.doc.get_node(n).and_then(|d| d.element_data()).and_then(|e| e.attr(blitz_dom::local_name!("aria-invalid"))) else { return };
+    match v.trim().to_ascii_lowercase().as_str() {
+        "true" => node.set_invalid(accesskit::Invalid::True),
+        "grammar" => node.set_invalid(accesskit::Invalid::Grammar),
+        "spelling" => node.set_invalid(accesskit::Invalid::Spelling),
+        _ => {}
+    }
+}
+
+/// The AccessKit node of element `n` of a window's document (the whole tree, for the spec step
+/// `expect invalid`).
+pub fn node_of(view: &BlitzView, n: NodeId) -> Option<accesskit::Node> {
+    let t = tree(view);
+    t.nodes.into_iter().find(|(id, _)| id.0 == n.as_u64()).map(|(_, node)| node)
 }
 
 /// An `<a>` with no `href` and no `role` that has a `click` handler. HTML-AAM maps an `a`
@@ -496,6 +525,36 @@ mod tests {
         let t = u.frame(b.main(), false).expect("the pick is sent");
         let n = node(&b, &t, 0).expect("the input is sent");
         assert_eq!((n.label(), n.description(), n.value()), (Some("Choose file"), Some("hello.txt"), Some("hello.txt")));
+    }
+
+    /// FM5: `aria-invalid` is the node's invalid state (`true`, `grammar`, `spelling`; `false` and
+    /// no attribute are valid) and follows a change of the attribute; `aria-describedby` names
+    /// the message element (Blitz's own mapping).
+    #[test]
+    fn aria_invalid_is_the_invalid_state() {
+        let mut b = Blitz::new(400, 300, 1.0, Fonts::Bundled);
+        let html = "<input aria-invalid=\"true\" aria-describedby=\"m\"><input aria-invalid=\"false\"><input aria-invalid=\"spelling\"><input><small id=\"m\">Name is required</small>";
+        b.apply_all(&[
+            Op::Template { id: 0, html: html.into(), refs: vec![vec![0], vec![1], vec![2], vec![3], vec![4]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+        ]);
+        let node = |b: &Blitz, t: &TreeUpdate, h: u32| {
+            let id = AkId(b.node_of(h).unwrap().1.as_u64());
+            t.nodes.iter().find(|(i, _)| *i == id).map(|(_, n)| n.clone())
+        };
+        let mut u = Updates::default();
+        b.main().resolve();
+        let t = u.whole(b.main()).unwrap();
+        let of = |h| node(&b, &t, h).unwrap().invalid();
+        use accesskit::Invalid::{Spelling, True};
+        assert_eq!((of(0), of(1), of(2), of(3)), (Some(True), None, Some(Spelling), None));
+        let msg = AkId(b.node_of(4).unwrap().1.as_u64());
+        assert_eq!(node(&b, &t, 0).unwrap().described_by(), [msg], "the message element describes the field");
+        b.main().doc.clear_changes();
+        b.apply_all(&[Op::Attr { h: 1, name: "aria-invalid".into(), value: "true".into() }, Op::Attr { h: 0, name: "aria-invalid".into(), value: "false".into() }]);
+        b.main().resolve();
+        let t = u.frame(b.main(), false).expect("the change is sent");
+        assert_eq!((node(&b, &t, 1).unwrap().invalid(), node(&b, &t, 0).unwrap().invalid()), (Some(True), None), "follows the attribute");
     }
 
     /// AX3: an `<a>` with no `href` and a `click` handler is a link named from its content,
