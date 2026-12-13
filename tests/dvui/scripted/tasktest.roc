@@ -3,14 +3,15 @@
 app [main!] { core: "../../../packages/core/main.roc" }
 
 import core.Io
+import core.Http
 
-search! : Str, Io(s) => Try(List(Str), [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+search! : Str, Io(s) => Try(List(Str), Http.Error)
 search! = |q, io|
 	if q.trim() == "" {
 		Ok([])
 	} else {
 		io.sleep!(250)?
-		body = io.get_text!("https://search.example.com/?q=${q}")?
+		body = Http.get("https://search.example.com/?q=${q}").send!(io, Http.as_text)?
 		Ok(body.split_on("\n").drop_if(|l| l == ""))
 	}
 

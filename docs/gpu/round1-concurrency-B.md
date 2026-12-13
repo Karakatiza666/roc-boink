@@ -15,7 +15,7 @@ All Roc in this document type-checks with `roc check` on nightly-2026-11-18 agai
 | Who does I/O | A worker pool (`std.Io.Threaded`, blocking calls): HTTP(S), DNS, connect, TLS, socket reads and writes, stdin, stdout. Timers are on the main loop |
 | How results come back | A worker pushes a completion onto a lock-free queue and wakes the UI loop (eventfd, `glfwPostEmptyEvent`, `SDL_PushEvent`, `dvui.refresh(window)`, Gooey's `Job.post`). The loop resumes the fiber on the main thread |
 | How a task changes the UI | `io.write!(|m| ...)` applies the write to the model at once. The frame renders once, after the running fibers wait again |
-| Roc API | `Io(s)`: `write!`, `sleep!`, `request!`, `get_text!`, `read_line!`, `print!`; fork/join `spawn!`/`Fut.await!`, `all!`, `race!`, `both!`, `timeout!`; keyed tasks `latest!` (latest wins) and `cancel!`; a view node `task(key, task!)` whose lifetime is its mount |
+| Roc API | `Io(s)`: `write!`, `sleep!`, `send!`, `read_line!`, `print!`; fork/join `spawn!`/`Fut.await!`, `all!`, `race!`, `both!`, `timeout!`; keyed tasks `latest!` (latest wins) and `cancel!`; a view node `task(key, task!)` whose lifetime is its mount |
 | Cancellation | Structured, not manual: a task ends with its view node or block, a keyed task ends when a newer one with its key starts, a child ends with its parent. A canceled task gets `Err(Canceled)` at its next wait. No `AbortController` to thread through |
 | Websockets | The host gives roc-websocket a byte stream (TCP, plus TLS for `wss://`); the pure `Client` of roc-websocket does the protocol. One task owns the `Conn` and receives; any task or handler sends with a `Sender` (a plain value) |
 | `std.Io.Evented` (io_uring) | Not usable: in Zig 0.17 its `netConnectIp`, `netLookup`, `netAccept` are `...Unavailable` (`lib/std/Io/Uring.zig:774-786`), and it schedules fibers on several threads with work stealing |
@@ -78,7 +78,7 @@ about 20 lines.
 | Crash (`roc_crashed` in a task) | Report, mark the task failed, switch to the loop. Its Roc allocations leak; the app runs on | Tested: 1 of 1000 tasks crashes, 999 right |
 | Budget | 72 KB to 77 KB of RSS per parked task of 300 levels (53 KB stack + its heap strings). 10 000 parked tasks: 700 MB | 7.2 |
 
-Why fibers and not a continuation per wait: a task is direct-style code (`body = io.get_text!(url)?`), and a
+Why fibers and not a continuation per wait: a task is direct-style code (`body = Http.get(url).send!(io, Http.as_text)?`), and a
 wait can be deep in a call (inside roc-websocket's `receive!`, which calls `read_up_to!` several times per
 frame). With callbacks, roc-websocket's `Client` could not be used at all.
 
@@ -155,8 +155,7 @@ Io(s) :: { block : U32, write! : (s -> s) => {} }.{
 	sleep! : Io(s), U64 => Try({}, [Canceled])
 	now! : Io(s) => I64
 
-	request! : Io(s), Io.Request => Try(Io.Response, Io.HttpErr)
-	get_text! : Io(s), Str => Try(Str, [HttpErr([Timeout, Network(Str)]), Canceled, Status(U16), BadUtf8])
+	send! : Http, Io(s), Http.Expect(a) => Try(a, Http.Error)
 
 	spawn! : Io(s), (Io(s) => a) => Fut(a)
 	all! : Io(s), List((Io(s) => a)) => Try(List(a), [Canceled])
@@ -261,7 +260,7 @@ set_state = |m, url, state| { ..m, sources: m.sources.map(|s| if s.url == url { 
 fetch_one! : Io(Model), Str => Try(U64, [Canceled])
 fetch_one! = |io, url| {
 	started = io.now!()
-	match io.timeout!(10_000, |c| c.get_text!(url)) {
+	match io.timeout!(10_000, |c| Http.get(url).send!(c, Http.as_text)) {
 		Ok(Ok(body)) => {
 			size = body.count_utf8_bytes()
 			ms = io.now!() - started
@@ -449,7 +448,7 @@ presence_socket! = |io| {
 ## The history, once, over HTTPS: one "user\ttext" per line.
 history! : Io(Model) => Try({}, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
 history! = |io| {
-	body = io.get_text!("https://${api}/api/history?limit=50")?
+	body = Http.get("https://${api}/api/history?limit=50").send!(io, Http.as_text)?
 	old = body.split_on("\n").drop_if(|l| l == "").map(|l| l.replace_each("\t", ": "))
 	io.write!(|m| { ..m, messages: old.concat(m.messages), status: "ready" })
 	Ok({})
@@ -529,7 +528,7 @@ search! : Io(Model), Str => Try({}, [Canceled, HttpErr([Timeout, Network(Str)]),
 search! = |io, query| {
 	io.sleep!(250)? # the debounce: a newer keystroke cancels the task here
 	io.write!(|m| { ..m, status: "searching ${query}..." })
-	body = io.get_text!("https://api.example.com/search?q=${percent(query)}")? # canceled in flight too
+	body = Http.get("https://api.example.com/search?q=${percent(query)}").send!(io, Http.as_text)? # canceled in flight too
 	found = body.split_on("\n").drop_if(|l| l == "")
 	io.write!(|m| { ..m, results: found, status: "${found.len().to_str()} results" })
 	Ok({})

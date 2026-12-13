@@ -1,6 +1,7 @@
 <script lang="roc">
 import core.Ctx
 import core.Io
+import core.Http
 
 # Item tasks on DVUI (docs/dvui/TEMPLATES.md "`{#await}` on DVUI"; step AW9.3 of
 # docs/BOINK_TASK_WRITES.md). Each row of the `{#each}` has an `{#await}` whose task reads
@@ -11,14 +12,14 @@ import core.Io
 # The `{:then}` part shows the whole row (`{Str.inspect(row)}`): a whole item reads its list
 # (`/rows`), so every write of the list or of an item calls it (AW13). The script rows.txt
 # routes the URLs.
-Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+Fail : Http.Error
 
 Row : { id : U64, q : Str, n : U64 }
 
 Model : { rows : List(Row), other : U64 }
 
 look! : Str, Io({}) => Try(Str, Fail)
-look! = |q, io| io.get_text!("http://rows.test/q/${q}")
+look! = |q, io| Http.get("http://rows.test/q/${q}").send!(io, Http.as_text)
 
 # Move the first row to the end: a named function, so the write is a plain write of `rows`
 # (a reorder with no edit report: the engine calls the keys hole). The swap button is an

@@ -986,7 +986,7 @@ EOF
 	served_mutant 'the port hooks find no port map' examples/ports/specs/ports.scm 'error:the port hooks found no port map' platforms/web/www/runtime.js "outPorts.set('boink.focus', (v) => {" "outPorts.set('boink.focus-moved', (v) => {"
 	served_mutant 'the test clock fires no timeout' examples/debounce/specs/debounce.scm expect-text $clock $'        timeouts.delete(id);\n        fire(t[1]);' ''
 	served_mutant 'the ports app sends no level' examples/ports/specs/ports.scm expect-port-sent examples/ports/app.roc 'ctx.port_send!("level", (m + 1).to_str())' '{}'
-	served_mutant 'a failed request does not fail its task' examples/search/specs/search.scm until examples/search/app.roc '_ = io.get_text!("/search/missing")?' '_ = io.get_text!("/search/missing")'
+	served_mutant 'a failed request does not fail its task' examples/search/specs/search.scm until examples/search/app.roc '_ = Http.get("/search/missing").send!(io, Http.as_text).map_err(|e| if (e == Canceled) Canceled else Failed(Http.message(e)))?' '_ = Http.get("/search/missing").send!(io, Http.as_text).map_err(|e| if (e == Canceled) Canceled else Failed(Http.message(e)))'
 	served_mutant 'the click task crashes' examples/search/specs/search.scm expect-no-task-errors examples/search/app.roc $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tOk({})' $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tif n == 3 {\n\t\tcrash "count crashed"\n\t}\n\tOk({})'
 	# SP5g (BOINK_SPECS 6.16), on examples/promises/specs: the check host that never reads the
 	# debug check's report (no broken promise is told), and the render law that never fails.

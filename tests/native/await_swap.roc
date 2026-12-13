@@ -21,6 +21,7 @@ import core.View
 import core.Template
 import core.Ctx
 import core.Io
+import core.Http
 import core.Lens
 import core.Lift
 import core.Await
@@ -35,9 +36,9 @@ Model : { id : Str, count : U64, picked : Str, prefs : { lang : Str } }
 
 User : { id : Str, name : Str }
 
-fetch_user! : Str, Io({}) => Try(User, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+fetch_user! : Str, Io({}) => Try(User, Http.Error)
 fetch_user! = |uid, io| {
-	body = io.get_text!("/user/${uid}")?
+	body = Http.get("/user/${uid}").send!(io, Http.as_text)?
 	Ok({ id: uid, name: body })
 }
 
@@ -46,7 +47,7 @@ prefs_view : View({ lang : Str })
 prefs_view =
 	View.await(
 		|p| p.lang,
-		|k, io| io.get_text!("/hello/${k}"),
+		|k, io| Http.get("/hello/${k}").send!(io, Http.as_text),
 		View.el("i", [], [View.text("...")]),
 		|hi| View.el("b", [], [View.text(hi), View.text_of(|p| " [${p.lang}]")]),
 		|_| View.text("no greeting"),

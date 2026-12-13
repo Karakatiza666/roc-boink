@@ -269,7 +269,7 @@ search! : Str, Io(Model) => Try(List(Str), SearchErr)
 search! = |q, io| {
 	io.sleep!(250)?                                   # the debounce: a new query cancels this wait
 	api = io.read!(|m| m.api)
-	body = io.get_text!("${api}/?q=${q}")?            # aborted on cancel
+	body = Http.get("${api}/?q=${q}").send!(io, Http.as_text)?            # aborted on cancel
 	Ok(body.split_on("\n").drop_if(|l| l == ""))
 }
 # in view:
@@ -280,7 +280,7 @@ Dvui.load(|m| m.query, hits_lens, search!),           # Remote: Loading / Ready 
 
 ```roc
 counts = Task.all!(io, urls.map(|url| |c| panel!(c, url)))?
-# panel!: Task.timeout!(io, 5_000, |c| c.get_text!(url)), then io.write! its own panel
+# panel!: Task.timeout!(io, 5_000, |c| Http.get(url).send!(c, Http.as_text)), then io.write! its own panel
 Dvui.task_of(|m| m.round.to_str(), |_, io| load_all!(io)),   # "Reload" bumps round: the old load is canceled
 ```
 
@@ -371,7 +371,7 @@ roc-gui's version runs today, across a dozen real apps.
 
 | | Ours | Terrocotta | roc-gui |
 |---|---|---|---|
-| HTTP | `io.request!`, `get_text!` (direct style); `ctx.get!` with a reply | none | `client.send!` in `run`, then `resolve` |
+| HTTP | `Http.get(url).send!(io, Http.as_text)` (direct style); `ctx.get!` with a reply | none | `client.send!` in `run`, then `resolve` |
 | Timers | `io.sleep!`, `every`, `ctx.after!`, `debounce!` | per-frame `OnInput` | `Timer.start!` handle, `next!` in a re-issued task |
 | Subscriptions | View nodes with block lifetime (`every`, `on_key_down`, `shortcut`, `task`) | none | Recursive tasks |
 | WebSocket | `pf.WebSocket` (roc-websocket), owned by a scope | none | TCP only (`Tcp.roc`), no WebSocket |
@@ -570,7 +570,7 @@ Dvui.button([Dvui.on_click_run(|m| { ..m, status: "sending" }, submit!)], [Dvui.
 
 submit! = |io| {
 	m = io.read!(|x| x)
-	r = io.request!({ url: "${m.api}/signup", method: "POST", body: body(m).to_utf8() })
+	r = Http.post("${m.api}/signup").body(Codec.bytes("application/octet-stream"), body(m).to_utf8()).send!(io, Http.response)
 	io.write!(|s| { ..s, status: match r { Ok(resp) => "sent: ${resp.status.to_str()}", Err(_) => "network error" } })
 	Ok({})
 }

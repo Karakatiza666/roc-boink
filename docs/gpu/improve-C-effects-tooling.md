@@ -383,7 +383,7 @@ submit! = |io| {
 	m = io.read!(|x| x)
 	body = "{\"name\":\"${m.name}\",\"email\":\"${m.email}\"}"
 	status =
-		match io.request!({ url: "${m.api}/signup", method: "POST", body: body.to_utf8() }) {
+		match Http.post("${m.api}/signup").body(Codec.bytes("application/octet-stream"), body.to_utf8()).send!(io, Http.response) {
 			Ok(resp) => "sent: ${resp.status.to_str()}"
 			Err(Canceled) => return Err(Canceled)
 			Err(_) => "network error"
@@ -532,7 +532,7 @@ restrict = |io, allow| {
 
 # app code
 lib_io = io.restrict({ net: Bool.True, stdio: Bool.False, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False })
-_ = lib_io.get_text!("https://fmt.example.com/?q=x") ? |e| FmtErr(e)
+_ = Http.get("https://fmt.example.com/?q=x").send!(lib_io, Http.as_text) ? |e| FmtErr(e)
 ```
 
 **Limits of A2.**
@@ -646,7 +646,7 @@ it too (`terrocotta/.roc-version`).
 
 | Resource | Ours (desktop) | roc-gui | Terrocotta (via roc-ray) |
 |---|---|---|---|
-| HTTP(S) | `io.request!`, abort on cancel, redirects, CA bundle | `Http.Client.send!` (origin grant, `Config` with `timeout_ms ?? 30_000`, `max_response_bytes ?? 1 MiB`, `max_redirects ?? 3`) | none |
+| HTTP(S) | `Http.send!`, abort on cancel, redirects, CA bundle | `Http.Client.send!` (origin grant, `Config` with `timeout_ms ?? 30_000`, `max_response_bytes ?? 1 MiB`, `max_redirects ?? 3`) | none |
 | WebSocket | `pf.WebSocket` (roc-websocket) | TCP only (`Tcp.roc`) | none |
 | stdio, exit | `read_line!`, `print!`, `eprint!`, `exit!` | none | none |
 | Files read/list | **none** | `Files.Dir.Read.list!/read!/open_dir!`, `File.Read.read!` | `io.files().open_dir!`, `read_text!`, `write_text!` |
@@ -1034,7 +1034,7 @@ footgun).
 | Item | Rival source | Proposal | Rec. |
 |---|---|---|---|
 | `on_open` (an action after the first frame, before input) | roc-gui `Program.roc` `Config.on_open` | ours: `init!` gets a `Ctx` and can `ctx.run!`; a `task` node at the root does the same. Document it as the "first screen loads" pattern; no API | docs |
-| HTTP limits with defaults (`max_response_bytes ?? 1 MiB`, `max_redirects ?? 3`) | roc-gui `Http.roc` `Config` | add `max_bytes ?: U64` to `Io.Request` (host refuses with `HttpErr(TooLarge)`); today a large body is read whole | P3, hours |
+| HTTP limits with defaults (`max_response_bytes ?? 1 MiB`, `max_redirects ?? 3`) | roc-gui `Http.roc` `Config` | add `max_bytes ?: U64` to `Http` (host refuses with `HttpErr(TooLarge)`); today a large body is read whole | P3, hours |
 | "A task that resolves to another task requires another `await-task`": explicit completion counting | roc-gui specifications | covered by `expect counters` (T1) | with T1 |
 | Recents list kept by the platform | roc-gui `Access.recent!`, `remember_file!` | `File.data_dir!` + app code is enough for now | no |
 | Deterministic frame capture for docs (`io.capture().start!`, `--capture`) | Terrocotta `examples/ide/App.roc:85-86`, roc-ray | `screenshot NAME` in window scripts (T1) produces doc images too | with phase 14/16 |

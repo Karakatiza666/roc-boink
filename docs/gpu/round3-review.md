@@ -532,7 +532,7 @@ apply = |p, got| {
 ## The snapshot of `symbols` on one exchange.
 snapshot! : Io(a), Str, List(Str) => Try(List((Str, Str)), [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
 snapshot! = |io, host, symbols| {
-	body = io.get_text!("https://${host}/snapshot?s=${Str.join_with(symbols, ",")}")?
+	body = Http.get("https://${host}/snapshot?s=${Str.join_with(symbols, ",")}").send!(io, Http.as_text)?
 	Ok(body.split_on("\n").keep_oks(parse_quote))
 }
 
@@ -776,7 +776,7 @@ fill = |p, got| {
 
 snapshot! : Io(a), Str, List(Str) => Try(List((Str, Str)), [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
 snapshot! = |io, host, symbols| {
-	body = io.get_text!("https://${host}/snapshot?s=${Str.join_with(symbols, ",")}")?
+	body = Http.get("https://${host}/snapshot?s=${Str.join_with(symbols, ",")}").send!(io, Http.as_text)?
 	Ok(body.split_on("\n").keep_oks(parse_quote))
 }
 
@@ -976,7 +976,7 @@ upload! = |io, item| {
 	parts = (item.size + part - 1) // part
 	var $i = 0.U64
 	while $i < parts {
-		res = io.request!({ url: "https://up.example.com/${item.id}?part=${$i.to_str()}", method: "PUT", body: List.repeat(0, part) })
+		res = Http.put("https://up.example.com/${item.id}?part=${$i.to_str()}").body(Codec.bytes("application/octet-stream"), List.repeat(0, part)).send!(io, Http.response)
 		match res {
 			Ok(r) if r.status < 300 => {
 				sent = ($i + 1) * part
@@ -1129,7 +1129,7 @@ upload! = |io| {
 	parts = (item.size + part - 1) // part
 	var $i = 0.U64
 	while $i < parts {
-		res = io.request!({ url: "https://up.example.com/${item.id}?part=${$i.to_str()}", method: "PUT", body: List.repeat(0, part) })
+		res = Http.put("https://up.example.com/${item.id}?part=${$i.to_str()}").body(Codec.bytes("application/octet-stream"), List.repeat(0, part)).send!(io, Http.response)
 		match res {
 			Ok(r) if r.status < 300 => {
 				sent = (($i + 1) * part).min(item.size)
@@ -1238,7 +1238,7 @@ set = |m, name, f| { ..m, fields: m.fields.map(|x| if x.name == name f(x) else x
 ## The server's verdict on one value.
 verdict! : Io(s), Str, Str => Try(Check, [Canceled])
 verdict! = |io, name, value|
-	match io.get_text!("https://api.example.com/validate/${name}?v=${value}") {
+	match Http.get("https://api.example.com/validate/${name}?v=${value}").send!(io, Http.as_text) {
 		Ok("ok") => Ok(Valid)
 		Ok(why) => Ok(Invalid(why))
 		Err(Canceled) => Err(Canceled)
@@ -1301,7 +1301,7 @@ submit! = |io| {
 	if fields.all(|f| f.check == Valid) {
 		io.write!(|m| { ..m, submit: Posting })
 		body = Str.join_with(fields.map(|f| "${f.name}=${f.value}"), "&")
-		match io.request!({ url: "https://api.example.com/signup", method: "POST", body: body.to_utf8() }) {
+		match Http.post("https://api.example.com/signup").body(Codec.bytes("application/octet-stream"), body.to_utf8()).send!(io, Http.response) {
 			Ok(r) if r.status < 300 => io.write!(|m| { ..m, submit: Sent })
 			Ok(r) => io.write!(|m| { ..m, submit: Error("HTTP ${r.status.to_str()}") })
 			Err(Canceled) => return Err(Canceled)
@@ -1417,7 +1417,7 @@ check! : Str, Io(Field) => Try({}, [Canceled])
 check! = |value, io| {
 	name = io.read!(|f| f.name)
 	verdict =
-		match io.get_text!("https://api.example.com/validate/${name}?v=${value}") {
+		match Http.get("https://api.example.com/validate/${name}?v=${value}").send!(io, Http.as_text) {
 			Ok("ok") => Valid
 			Ok(why) => Invalid(why)
 			Err(Canceled) => return Err(Canceled)
@@ -1435,7 +1435,7 @@ submit! = |io| {
 		io.write!(|m| { ..m, submit: Posting })
 		body = Str.join_with(fields.map(|f| "${f.name}=${f.value}"), "&")
 		next =
-			match io.request!({ url: "https://api.example.com/signup", method: "POST", body: body.to_utf8() }) {
+			match Http.post("https://api.example.com/signup").body(Codec.bytes("application/octet-stream"), body.to_utf8()).send!(io, Http.response) {
 				Ok(r) if r.status < 300 => Sent
 				Ok(r) => Error("HTTP ${r.status.to_str()}")
 				Err(Canceled) => return Err(Canceled)
@@ -1519,7 +1519,7 @@ window = 8
 ## await gives a plain value.
 one! : Io(Model), Str => Try(Str, [Canceled])
 one! = |io, url| {
-	r = io.request!({ url: url })
+	r = Http.get(url).send!(io, Http.response)
 	io.write!(|m| { ..m, done: m.done + 1, failed: if r.is_ok() m.failed else m.failed + 1 })
 	match r {
 		Ok(res) => Ok("${res.status.to_str()} ${url}")
@@ -1609,7 +1609,7 @@ window = 8
 
 one! : Io(Model), Str => Try(Str, [Canceled])
 one! = |io, url| {
-	r = io.request!({ url: url })
+	r = Http.get(url).send!(io, Http.response)
 	io.write!(|m| { ..m, done: m.done + 1, failed: if r.is_ok() m.failed else m.failed + 1 })
 	match r {
 		Ok(res) => Ok("${res.status.to_str()} ${url}")
@@ -1683,7 +1683,7 @@ init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0 }
 
 fetch! : Io(Model), Str => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
-fetch! = |io, url| io.get_text!(url)
+fetch! = |io, url| Http.get(url).send!(io, Http.as_text)
 
 parse! : Io(Model), Str => Try(Str, [Canceled, Parse])
 parse! = |io, s| {
@@ -1703,7 +1703,7 @@ p2! : Io(Model) => Try({}, _)
 p2! = |io| {
 	opened = WebSocket.connect!(io, { url: "wss://x" })?
 	_ = opened.conn.send!(Text("hi"))?
-	_ = io.get_text!("https://x")?
+	_ = Http.get("https://x").send!(io, Http.as_text)?
 	Ok({})
 }
 

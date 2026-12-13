@@ -44,10 +44,10 @@ click #bad
 expect calls 2
 expect text #loading "Loading bad"
 advance 100
-expect text #error "Status(404)"
+expect text #error "HttpErr(Status({ body: [], headers: [], status: 404, url: \"\" }))"
 click #other
 expect calls 1
 advance 2000
 expect running 0
-expect text #error "Status(404)"
+expect text #error "HttpErr(Status({ body: [], headers: [], status: 404, url: \"\" }))"
 expect law

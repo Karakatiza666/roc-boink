@@ -104,7 +104,7 @@ expect text #loading "Searching fail"
 expect law
 advance 100
 expect calls 1
-expect text #why "Status(404)"
+expect text #why "The server answered 404"
 expect count #got 0
 expect law
 # An await in `{#if}`: shown, it starts its task; hidden while the task runs, the task is

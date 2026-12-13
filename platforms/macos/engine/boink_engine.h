@@ -238,7 +238,7 @@ const uint8_t *boink_engine_render(size_t *len);
  * `*len` 0 when none. */
 const uint8_t *boink_engine_check_report(size_t *len);
 
-/* An HTTP answer (M12, the task layer of Io.request!): request `id` that the engine gave
+/* An HTTP answer (M12, the task layer of Http.send!): request `id` that the engine gave
  * boink_host_http_start. Call it on the main thread, outside the engine, once per request that
  * was not canceled. status 0: a network error, `head` is the message; 1: a timeout (the
  * engine times a request out itself, on the scheduler's clock, and calls
@@ -300,7 +300,7 @@ void boink_host_log(uint32_t level, const uint8_t *msg, size_t len);
  * task's fiber. */
 int64_t boink_host_now(void);
 
-/* Start an HTTP request (Io.request!, kind 1). `req` is "METHOD URL" and then one line
+/* Start an HTTP request (Http.send!, kind 1). `req` is "METHOD URL" and then one line
  * "name\tvalue" per header (separated by \n); `body` the request body. Perform it off the
  * main thread and answer it on the main thread with boink_engine_http_done. Called on the
  * main thread, from a task's fiber. */

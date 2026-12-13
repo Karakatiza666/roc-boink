@@ -7,6 +7,7 @@ app [Model, main] {
 
 import core.App
 import core.Io
+import core.Http
 import core.Ctx
 import core.View
 import dvui.Dvui
@@ -151,10 +152,10 @@ on_presence! = |io, text|
 	}
 
 ## The history, once, over HTTPS, at the same time as the sockets connect.
-history! : Io(Model) => Try({}, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+history! : Io(Model) => Try({}, Http.Error)
 history! = |io| {
 	api = io.read!(|m| m.api)
-	body = io.get_text!("${api}/api/history?limit=50")?
+	body = Http.get("${api}/api/history?limit=50").send!(io, Http.as_text)?
 	old = body.split_on("\n").drop_if(|l| l == "").map(|l| l.replace_each("\t", ": "))
 	io.write!(|m| { ..m, messages: old.concat(m.messages), status: "ready" })
 	Ok({})

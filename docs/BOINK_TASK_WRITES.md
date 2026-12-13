@@ -125,7 +125,7 @@ search! = |q, io, w| {
 	w.busy.defer!(|_| Bool.False)
 	var $tries = 0.U64
 	while $tries < 4 {
-		match io.get_text!("/search?q=${q}") {
+		match Http.get("/search?q=${q}").send!(io, Http.as_text) {
 			Ok(body) => {
 				w.shown.write!(|_| { hits: body.split_on("\n"), error: "" })
 				return Ok({})
@@ -163,7 +163,7 @@ load_feed! = |src, io, w| {
 	var $page = 0.U64
 	var $more = Bool.True
 	while $more {
-		match io.get_text!("${src}?page=${$page.to_str()}") {
+		match Http.get("${src}?page=${$page.to_str()}").send!(io, Http.as_text) {
 			Ok("") => { $more = Bool.False }
 			Ok(body) => {
 				got = body.split_on("\n").map_with_index(|t, i| { id: $page * 100 + i, title: t })
@@ -195,8 +195,8 @@ Sets: `w.items` writes `feed.items`, `w.progress` writes `feed.progress`. The tw
 board! : Str, Io({}), { user : Io(Str), posts : Io(List(Str)) } => Try({}, [Canceled])
 board! = |uid, io, w| {
 	_ = Task.all!(io, [
-		|c| { u = c.get_text!("/user/${uid}") ?? "?"; w.user.write!(|_| u); Ok({}) },
-		|c| { p = c.get_text!("/posts/${uid}") ?? ""; w.posts.write!(|_| p.split_on("\n")); Ok({}) },
+		|c| { u = Http.get("/user/${uid}").send!(c, Http.as_text) ?? "?"; w.user.write!(|_| u); Ok({}) },
+		|c| { p = Http.get("/posts/${uid}").send!(c, Http.as_text) ?? ""; w.posts.write!(|_| p.split_on("\n")); Ok({}) },
 	])?
 	Ok({})
 }
@@ -445,7 +445,7 @@ Where the +21,675 B of an app with no await go (`aw_base`, each row one change l
 |---|---|
 | Every L3 app, as patched | +21,675 B, with no await. Not acceptable as it is (K1 accepted +1,297 to +1,595 B). The 11,073 B of the variant, the lift arm and the field is about 40 times K1's `Derive` arm in a plain app (about 265 B, consolidate doc 14.4); the cause is not found here (no `--debug` build was made). Likely parts [inferred]: the `Lift` arm lifts the settled part inside an effectful closure, so a second copy of `lift` (consolidate doc 14.4 found the same for `lower_node`); the new `List(Box(...))` field in every `Template` record and its drop code; the boxed `Try(View(s), ...)` result |
 | The task's `Io({})` and child start | 9,702 B, in every app with the variant, because `lower_node` links `settle_box`. An app that already starts tasks has `Io.of_task` and `Ctx.latest!` already [inferred], so for it the cost is near the 11 KB row |
-| First await | +13,484 B (P1 - P0): `fetch_user!`, `get_text!` and the HTTP parts of `Io`, the three parts of the view |
+| First await | +13,484 B (P1 - P0): `fetch_user!`, `Http.send!` and the HTTP parts of `Io`, the three parts of the view |
 | Next await | +1,933 B |
 | Against today's form | P1 is 8,745 B over T0. T0 pays the task path too (+26,414 over B0) |
 | The render closure | Must come from the platform's `Law`: made from `View.render_in` it puts the static render in a release build, +17,181 B (P1c) |
@@ -654,7 +654,7 @@ Group writes (`y0_feedw` against Y0.3): every row is the same to the byte. The g
 | `read!` | `w.busy.read!(g)`: mode 2 of the stored function | In the +327 B of Y0b.1 row 2, per writer type, used or not. Not per use |
 | `when!` | `w.busy.when!(g)`: a method over modes 3 and 4. Same meaning as `Io.when!` (yield, read, wait for a model write, read again) | Per use only: +630 B at the first use against +470 for `Io(Bool)`. The method is generic, so a writer type that never waits pays nothing for it beyond row 2 |
 | Child start at its place (`w.busy.run!(\|c\| ...)` with `c : Io(Bool)`; R5) | No: a `Writer(a)` cannot make an `Io(a)`. A child starts on the effects `Io({})` (`io.run!`, `Task.all!`) and captures the writers | 0: the captured writer keeps its set and the child is still owned by the task (`y0_swc` and `y0_swwc` are the same in calls, allocations and law). Lost: handing a child a function typed `Io(T) => ...` that writes through its argument. R5 shrinks to "a child writes through the writers it captures" |
-| Effects on the writer (`w.busy.sleep!`, `w.busy.get_text!`) | No: effects go through `io : Io({})` | 0. This is R1 as written: effects through `io`, writes through `w` |
+| Effects on the writer (`w.busy.sleep!`, `w.busy.send!`) | No: effects go through `io : Io({})` | 0. This is R1 as written: effects through `io`, writes through `w` |
 | `Io.focus` of a writer (a narrower writer, R5) | Not built. A `Writer.focus(w, lens) -> Writer(b)` method that composes `access!` is possible | [inferred] per use only, as `when!` |
 | `Io.restrict` | Applies to `io : Io({})`; a writer has no effects to restrict | 0 |
 

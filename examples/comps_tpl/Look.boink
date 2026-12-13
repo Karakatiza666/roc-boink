@@ -3,6 +3,7 @@
 # the state field `q` and the prop `label`, so its default key is both, and each use starts
 # its own task, bound to its own state and props at the start.
 import core.Io
+import core.Http
 
 Binds : { q : Str, n : U64, tags : List(Str) }
 
@@ -10,12 +11,12 @@ Props : { label : Str }
 
 # The dev server answers `/after/<ms>` after <ms> milliseconds: a query that starts with
 # "slow" takes 2 s. An empty query fails at once (the `{:catch}` part).
-look! : Str, Str, Io({}) => Try(Str, [Canceled, Missing(Str), HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+look! : Str, Str, Io({}) => Try(Str, [Canceled, Missing(Str), HttpErr(Http.Problem)])
 look! = |q, label, io|
 	if q == "" {
 		Err(Missing(label))
 	} else {
-		body = io.get_text!(if q.starts_with("slow") "/after/2000" else "/after/300")?
+		body = Http.get(if q.starts_with("slow") "/after/2000" else "/after/300").send!(io, Http.as_text)?
 		Ok("${label} ${q}: ${body}")
 	}
 </script>

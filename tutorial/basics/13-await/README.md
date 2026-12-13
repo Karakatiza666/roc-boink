@@ -35,7 +35,7 @@ A task is a function that gets an `io`, which has the effects a task may use, he
 
 The task reads `n`. When `n` changes, the old task is canceled, which is why the error type has `Canceled`, and a new one starts. Click the button a few times. You never see an old answer next to a new `n`.
 
-A real task would call `io.get_text!` to fetch something from the network. The web lessons do that. Add `{:catch err}` to show a failure.
+A real task would call `Http.get(url).send!` to fetch something from the network. The web lessons do that. Add `{:catch err}` to show a failure.
 
 ## Try it
 

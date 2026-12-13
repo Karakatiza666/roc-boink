@@ -6,6 +6,7 @@ app [Model, main] {
 
 import core.App
 import core.Io
+import core.Http
 import core.Ctx
 import core.View
 import html.Html exposing [attr, el, text, text_of]
@@ -44,7 +45,7 @@ set_state = |m, url, state| { ..m, panels: m.panels.map(|p| if (p.url == url) { 
 ## and gives its count (0 when it failed), so one failure costs one panel.
 panel! : Io(Model), Str => Try(U64, [Canceled])
 panel! = |io, url| {
-	got = Task.timeout!(io, 5_000, |c| c.get_text!(url))
+	got = Task.timeout!(io, 5_000, |c| Http.get(url).send!(c, Http.as_text))
 	(state, count) =
 		match got {
 			Ok(body) =>
@@ -54,6 +55,7 @@ panel! = |io, url| {
 				}
 			Err(Canceled) => return Err(Canceled)
 			Err(TimedOut) => (Failed("timed out"), 0)
+			Err(HttpErr(Status(r))) => (Failed("Status(${r.status.to_str()})"), 0)
 			Err(other) => (Failed(Str.inspect(other)), 0)
 		}
 	io.write!(|m| set_state(m, url, state))

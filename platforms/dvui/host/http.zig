@@ -54,7 +54,7 @@ pub const Request = struct {
     /// 0: no timeout. Counted from `submit`, including the time queued.
     timeout_ms: u64 = 30_000,
     /// A smaller body limit than `Options.max_body` (0: that one). The kind-1 text gives it
-    /// as the pseudo header `boink-max-bytes` (`Io.Request.max_bytes`), which is not sent.
+    /// as the pseudo header `boink-max-bytes` (`Http.max_bytes`), which is not sent.
     max_body: usize = 0,
 
     /// Parse the kind-1 text of `Io.call!` (DESIGN.md 5.3): `"METHOD URL\nname\tvalue\n..."`.

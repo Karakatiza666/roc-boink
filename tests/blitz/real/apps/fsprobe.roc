@@ -7,6 +7,7 @@ app [Model, main] {
 
 import core.App
 import core.Io
+import core.Http
 import core.Ctx
 import core.View
 import html.Html exposing [el, text_of]
@@ -361,7 +362,7 @@ restricted! = |io| {
 			_ => "?"
 		}
 	h =
-		match lib.request!({ url: "${base}/d/eu" }) {
+		match Http.get("${base}/d/eu").send!(lib, Http.response) {
 			Err(HttpErr(Network(why))) => why
 			_ => "?"
 		}
@@ -375,13 +376,13 @@ restricted! = |io| {
 	child = Task.spawn!(lib, |c| File.read!(c, "/etc/hostname").map_err(|_| Denied))
 	io.print!("restrict child ${if (child.await!() == Err(Denied)) "denied" else "?"}")
 	limited =
-		match io.request!({ url: "${base}/d/eu", max_bytes: 1 }) {
+		match Http.get("${base}/d/eu").max_bytes(1).send!(io, Http.response) {
 			Err(HttpErr(Network(why))) => why
 			Ok(r) => "status ${r.status.to_str()}"
 			Err(_) => "?"
 		}
 	full =
-		match io.request!({ url: "${base}/d/eu", max_bytes: 2 }) {
+		match Http.get("${base}/d/eu").max_bytes(2).send!(io, Http.response) {
 			Ok(r) => Str.from_utf8_lossy(r.body)
 			Err(_) => "?"
 		}

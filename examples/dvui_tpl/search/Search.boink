@@ -1,21 +1,22 @@
 <script lang="roc">
 import core.Ctx
 import core.Io
+import core.Http
 
 # A search with `{#await}` on DVUI (docs/dvui/TEMPLATES.md "`{#await}` on DVUI"; step AW6.1b
 # of docs/BOINK_TASK_WRITES.md). The script search.txt routes the URLs: a query "slow" takes
 # 2 s, a query "fail" is a 404.
 Model : { query : Str, retry : U64, count : U64, other : U64, shown : Bool }
 
-Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+Fail : Http.Error
 
 search! : Str, Io({}) => Try(Str, Fail)
-search! = |q, io| io.get_text!("http://search.test/q/${q}")
+search! = |q, io| Http.get("http://search.test/q/${q}").send!(io, Http.as_text)
 
 # The detail of a hit: the nested await of the `{:then}` part.
 detail! : Str, U64, Io({}) => Try(Str, Fail)
 detail! = |hits, n, io| {
-	body = io.get_text!("http://search.test/detail")?
+	body = Http.get("http://search.test/detail").send!(io, Http.as_text)?
 	Ok("${body} ${n.to_str()} of ${hits}")
 }
 
@@ -59,7 +60,7 @@ init! = |_args, _ctx| { query: "a", retry: 0, count: 0, other: 0, shown: Bool.Fa
 				{/await}
 			</column>
 		{:catch err}
-			<label id="why">{Str.inspect(err)}</label>
+			<label id="why">{Http.message(err)}</label>
 		{/await}
 		{#await |io| search!("once", io) then t}
 			<label id="short">{t}</label>

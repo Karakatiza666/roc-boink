@@ -8,6 +8,7 @@ import core.App
 import html.Html exposing [attr, el, on_click, on_click_with, text, text_of]
 import core.Ctx
 import core.Io
+import core.Http
 import core.View
 import core.Stored
 import core.Codec
@@ -108,7 +109,7 @@ bin! = |_k, io| {
 # task settles nothing, whatever its result (TC3): the host drops its settle.
 write_after! : Str, Io({}) => Try(Str, [Canceled])
 write_after! = |key, io| {
-	_ = io.get_text!("/after/500")
+	_ = Http.get("/after/500").send!(io, Http.as_text)
 	_ = io.store!(Stored.local(key, Codec.text), "written")
 	Ok(key)
 }

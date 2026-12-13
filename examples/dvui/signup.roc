@@ -12,6 +12,8 @@ import pf.Args
 import core.View
 import core.Ctx
 import core.Io
+import core.Http
+import core.Codec
 
 # A sign-up form: text inputs, a slider, a select, a checkbox, a button
 # disabled until the form is valid and styled per status from theme roles,
@@ -113,7 +115,7 @@ submit! = |io| {
 	m = io.read!(|x| x)
 	body = "{\"name\":\"${m.name}\",\"email\":\"${m.email}\",\"country\":\"${m.country}\"}"
 	status =
-		match io.request!({ url: "${m.api}/signup", method: "POST", body: body.to_utf8() }) {
+		match Http.post("${m.api}/signup").body(Codec.bytes("application/json"), body.to_utf8()).send!(io, Http.response) {
 			Ok(resp) => "sent: ${resp.status.to_str()}"
 			Err(Canceled) => return Err(Canceled)
 			Err(_) => "network error"

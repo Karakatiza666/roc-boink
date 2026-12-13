@@ -6,6 +6,7 @@ app [Model, main] {
 
 import core.App
 import core.Io
+import core.Http
 import core.Ctx
 import core.Lens
 import core.Remote
@@ -18,7 +19,8 @@ import core.TestHost
 # cancels the old task, in its sleep (that is the debounce) or in its request
 # (aborted on its worker); a canceled task's writes are dropped, so a stale
 # response can never land. No request ids, no AbortController.
-SearchErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+# A response outside 2xx is `Status(code)`; any other failure of the request is `Failed` with its message.
+SearchErr : [Canceled, Status(U16), Failed(Str)]
 
 Model : { api : Str, query : Str, hits : Remote(List(Str), SearchErr), other : Str, other_hits : List(Str) }
 
@@ -35,6 +37,14 @@ init = |api| { api, query: "", hits: Idle, other: "", other_hits: [] }
 hits_lens : Lens(Model, Remote(List(Str), SearchErr))
 hits_lens = Lens.new(|m| m.hits, |m, f| { ..m, hits: f(m.hits) })
 
+search_err : Http.Error -> SearchErr
+search_err = |e|
+	match e {
+		Canceled => Canceled
+		HttpErr(Status(r)) => Status(r.status)
+		other => Failed(Http.message(other))
+	}
+
 search! : Str, Io(Model) => Try(List(Str), SearchErr)
 search! = |q, io|
 	if q.trim() == "" {
@@ -42,7 +52,7 @@ search! = |q, io|
 	} else {
 		io.sleep!(250)?
 		api = io.read!(|m| m.api)
-		body = io.get_text!("${api}/?q=${q}")?
+		body = Http.get("${api}/?q=${q}").send!(io, Http.as_text).map_err(search_err)?
 		Ok(body.split_on("\n").drop_if(|l| l == ""))
 	}
 

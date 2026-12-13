@@ -5,7 +5,6 @@ The compiler messages below are copied from `roc check` runs of nightly-2026-11-
 - [Compile errors](#compile-errors)
   - [Typed props](#typed-props)
   - [`each` or `focus` and equality](#each-or-focus-and-equality)
-  - [`{ url }` is a block, not a record](#-url--is-a-block-not-a-record)
   - [Warnings: `roc check` exits with code 2](#warnings-roc-check-exits-with-code-2)
 - [Run-time problems](#run-time-problems)
   - [Law violations and broken promises](#law-violations-and-broken-promises)
@@ -153,27 +152,6 @@ don't support is_eq:
 `core.Remote` has no `==` either, so an item with a `Remote` field fails in the same way (`The type is: { data: Remote(Str, [Canceled]), id: Str }`). For the same reason, `m.hits == Loading` does not compile: `match` on it instead.
 
 **Fix:** `Dvui.each_any` / `Dvui.focus_any` (no gate). Another fix is to keep the function or the `Remote` outside the item.
-
-### `{ url }` is a block, not a record
-
-```
-── ✗ type mismatch ──────────────────────────────────────────────
-
-The first argument being passed to this function has the wrong type.
-
-r = io.request!({ url })
-                ^^^^^^^
-
-This argument has the type:
-
-    Str
-
-But request! needs the first argument to be:
-
-    Io.Request
-```
-
-A single name in braces is a block that returns `url`. **Fix:** `{ url: url }`. Field punning works with two or more fields (`{ url, method: "PUT" }`).
 
 ### Warnings: `roc check` exits with code 2
 

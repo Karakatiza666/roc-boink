@@ -11,7 +11,7 @@ import Lens
 ## search! = |q, io, w| {
 ##     w.busy.write!(|_| Bool.True)
 ##     w.busy.defer!(|_| Bool.False)
-##     body = io.get_text!("/search?q=${q}")?
+##     body = Http.get("/search?q=${q}").send!(io, Http.as_text)?
 ##     w.hits.write!(|_| body.split_on("\n"))
 ##     Ok({})
 ## }

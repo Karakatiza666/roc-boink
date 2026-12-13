@@ -363,8 +363,8 @@ A subscription is a view node `Sub(kind, arg, handler)`. The handler is an `On` 
 
 ```roc
 el("button", [on_click_await(|aw| {
-	first = aw.fetch!("/quote") ?? "none"          # waits in place
-	r = aw.request!("POST", "/echo", first.to_utf8())
+	first = fetch!(aw, "/quote") ?? "none"          # waits in place
+	r = aw.op!(1, 0, "POST", "/echo", first.to_utf8())
 	|s| { ..s, chain: Str.from_utf8_lossy(r.body) }  # the write, applied at the end
 })], [text("chain")])
 ```
@@ -372,7 +372,7 @@ el("button", [on_click_await(|aw| {
 ```
 click -> on_click_await handler (sync): ctx.spawn!(task) -> roc_task: effect TASK id
 runEffects -> runTask(id): WebAssembly.promising(run_task)(id)      TOP := stack pointer
-  run_task -> task(aw) -> aw.fetch! -> Host.wait! -> roc_wait
+  run_task -> task(aw) -> fetch! -> Host.wait! -> roc_wait
     waitBegin: copy [sp, TOP) to the heap, stack pointer := TOP
     js_wait (Suspending) ... the wasm stack of the task waits
       other events, replies, subscriptions and other tasks run on the stack below TOP
@@ -385,7 +385,7 @@ then finish_task(id) -> the reply with the model and env of that time -> refresh
 
 | Part | Location |
 |---|---|
-| `Await`: one primitive `wait!(kind, number, a, b, c)`; methods `request!`, `fetch!`, `sleep!`, `digest!`, `digest_file!`, `now!`, `current_url!`, `port_call!`; `scripted` (for tests) | `packages/core/Await.roc:20`; `scripted` `:33`, `sleep!` `:48`, `request!` `:55`, `fetch!` `:59`, `digest!` `:70`, `digest_file!` `:74`, `now!` `:78`, `current_url!` `:82`, `port_call!` `:88` |
+| `Await`: one primitive `wait!(kind, number, a, b, c)`; methods `sleep!`, `digest!`, `digest_file!`, `now!`, `current_url!`, `port_call!`; `scripted` (for tests) | `packages/core/Await.roc:20`; `scripted` `:33`, `sleep!` `:48`, `digest!` `:70`, `digest_file!` `:74`, `now!` `:78`, `current_url!` `:82`, `port_call!` `:88` |
 | `Ctx.spawn!(task!)`, `task! : Await => (s -> s)`; `send!(Task(..))` | `packages/core/Ctx.roc:130`, `:21` |
 | `Html.on_click_await` | `packages/html/Html.roc:122` |
 | Platform: `Host.task!` with a box that runs the task; `Host.wait!` | `platforms/web/main.roc:97`, `await_for` `:101`; `platforms/web/Host.roc:51`, `:55` |
@@ -405,7 +405,7 @@ Waits. All go through the one import `js_wait(kind, num, a, b, c, out)`: one hos
 
 | `Await` method | Kind | Result | JS |
 |---|---|---|---|
-| `request!(method, url, body)`, `fetch!(url)` | 1 | status (0: no response) and body | `fetch` |
+| `op!(1, 0, method, url, body)` (the apps that wait on HTTP wrap it) | 1 | status (0: no response) and body | `fetch` |
 | `sleep!(ms)` | 2 | none | `setTimeout` |
 | `digest!(alg, bytes)` | 3 | hash, no bytes on failure | `crypto.subtle.digest` |
 | `digest_file!(alg, file)` | 4 | hash of the picked file, no bytes on failure | `crypto.subtle.digest` of the `File` |

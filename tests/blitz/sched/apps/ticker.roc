@@ -6,6 +6,7 @@ app [Model, main] {
 
 import core.App
 import core.Io
+import core.Http
 import core.Ctx
 import core.Lens
 import core.View
@@ -85,9 +86,9 @@ fill = |p, got| {
 	{ ..p, local: fresh.fold(p.local, put) }
 }
 
-snapshot! : Io(a), Str, List(Str) => Try(List((Str, Str)), [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+snapshot! : Io(a), Str, List(Str) => Try(List((Str, Str)), Http.Error)
 snapshot! = |io, base, symbols| {
-	body = io.get_text!("${base}/snapshot?s=${Str.join_with(symbols, ",")}")?
+	body = Http.get("${base}/snapshot?s=${Str.join_with(symbols, ",")}").send!(io, Http.as_text)?
 	Ok(body.split_on("\n").keep_oks(parse_quote))
 }
 

@@ -35,6 +35,14 @@ Model : {
 	no_port : Str,
 }
 
+# The experimental `Await` has no HTTP call of its own: kind 1 of `wait!` is a request (status 0: no
+# response). The body as text, or `NetworkError`.
+fetch! : Await, Str => Try(Str, [NetworkError])
+fetch! = |aw, url| {
+	r = aw.op!(1, 0, "GET", url, [])
+	if r.status == 0 Err(NetworkError) else Ok(Str.from_utf8_lossy(r.body))
+}
+
 main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
@@ -163,7 +171,7 @@ view =
 							frame("task-b", 200),
 							100,
 							|a| {
-								_ = a.fetch!("/after/300")
+								_ = fetch!(a, "/after/300")
 								{}
 							},
 						)

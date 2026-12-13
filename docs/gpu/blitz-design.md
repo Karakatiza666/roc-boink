@@ -516,7 +516,7 @@ the list with `expect refused URL`). Reasons: no tracking or network traffic the
 for, the same rendering offline, deterministic tests.
 
 - **Images from data** need no new API: a task that got image bytes at run time (its own
-  `io.request!`, a file) calls `Desktop.add_assets!` with them (call kind 48 works from a task)
+  `Http.send!`, a file) calls `Desktop.add_assets!` with them (call kind 48 works from a task)
   and then writes the `src` as `asset:NAME`; the attribute change makes Blitz load it
   (`tests/blitz/m4/images`). A small `Image.from_bytes` helper in `packages/html` (like DVUI's
   `Asset`) would remove the hand-written `name`/`bytes` type; not needed for M4.

@@ -289,7 +289,7 @@ import dvui.Dvui
 
 Todo : { id : Str, title : Str, done : Bool }
 
-HintErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+HintErr : Http.Error
 
 Model : { api : Str, todos : List(Todo), draft : Str, next : U64, goal : I64, hints : Remote(List(Str), HintErr) }
 
@@ -317,7 +317,7 @@ hints! = |draft, io|
 	} else {
 		io.sleep!(300)?
 		api = io.read!(|m| m.api)
-		body = io.get_text!("${api}/hints?q=${draft}")?
+		body = Http.get("${api}/hints?q=${draft}").send!(io, Http.as_text)?
 		Ok(body.split_on("\n").drop_if(|l| l == ""))
 	}
 
@@ -431,7 +431,7 @@ import dvui.Dvui
 
 Todo : { id : Str, title : Str, done : Bool }
 
-HintErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+HintErr : Http.Error
 
 Model : { api : Str, todos : List(Todo), draft : Str, next : U64, goal : I64, hints : Remote(List(Str), HintErr), left : U64, saving : Bool, status : Str }
 
@@ -462,7 +462,7 @@ hints! = |draft, io|
 	} else {
 		io.sleep!(300)?
 		api = io.read!(|m| m.api)
-		body = io.get_text!("${api}/hints?q=${draft}")?
+		body = Http.get("${api}/hints?q=${draft}").send!(io, Http.as_text)?
 		Ok(body.split_on("\n").drop_if(|l| l == ""))
 	}
 
@@ -485,7 +485,7 @@ save! = |io| {
 	(api, todos) = io.read!(|m| (m.api, m.todos))
 	body = Str.join_with(todos.map(|t| t.title), "\n")
 	status =
-		match io.request!({ url: "${api}/save", method: "POST", body: body.to_utf8() }) {
+		match Http.post("${api}/save").body(Codec.bytes("text/plain"), body.to_utf8()).send!(io, Http.response) {
 			Ok(r) if r.status < 300 => "saved"
 			Ok(r) => "save failed: HTTP ${r.status.to_str()}"
 			Err(Canceled) => return Err(Canceled)
@@ -611,7 +611,7 @@ What a task can do with its `io : Io(Model)`:
 | `io.write!(\|m\| ...)` | change the model now; the next frame shows it | no |
 | `io.defer!(\|m\| ...)` | change the model when the task ends, however it ends | no |
 | `io.sleep!(ms)` | wait | yes |
-| `io.request!(req)`, `io.get_text!(url)` | HTTP(S) | yes |
+| `Http.get(url).send!(io, expectation)` | HTTP(S) | yes |
 | `io.when!(\|m\| ...)` | wait until a function of the model is `Ok` | yes |
 | `io.read_line!()`, `io.print!(text)` | stdin, stdout | `read_line!` waits |
 

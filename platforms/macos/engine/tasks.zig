@@ -874,7 +874,7 @@ pub fn workDone() void {
 
 // ---------------------------------------------------------------- HTTP (kind 1, M12)
 //
-// `Io.request!`: `call!(1, timeout_ms, "METHOD URL\nname\tvalue\n...", body)`. The answer:
+// `Http.send!`: `call!(1, timeout_ms, "METHOD URL\nname\tvalue\n...", body)`. The answer:
 // status 0 a network error (text: the message), 1 a timeout, 2 canceled, else the HTTP
 // status with the response headers as text (`name\tvalue` lines) and the body. A task waits
 // in place; Swift performs the transfer off the main thread and answers on the main thread

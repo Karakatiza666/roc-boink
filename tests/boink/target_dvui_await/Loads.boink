@@ -5,13 +5,14 @@
 # hole, handler labels. Here: the default key (`key`), a nested await with `key=` in the
 # `{:then}` part, a `{:catch}` part with a handler, and the short form.
 import core.Io
+import core.Http
 
-Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+Fail : Http.Error
 
 Model : { key : Str, count : U64, retry : U64, other : U64 }
 
 load! : Str, Io({}) => Try(Str, Fail)
-load! = |k, io| io.get_text!("http://a.test/k/${k}")
+load! = |k, io| Http.get("http://a.test/k/${k}").send!(io, Http.as_text)
 </script>
 
 <window title="awaits">

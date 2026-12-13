@@ -145,7 +145,7 @@ The design and its reasons are in [docs/gpu/DESIGN.md](../gpu/DESIGN.md). Sectio
 
 ## Platform resources
 
-Besides HTTP (`io.request!`), stdio and WebSockets, tasks reach the machine through these modules. Each takes the task's `Io`; every wait is a cancellation point; what a call starts (a watch, a child process) belongs to the task and ends with it.
+Besides HTTP (`Http`'s `send!`), stdio and WebSockets, tasks reach the machine through these modules. Each takes the task's `Io`; every wait is a cancellation point; what a call starts (a watch, a child process) belongs to the task and ends with it.
 
 | Module | Functions |
 |---|---|

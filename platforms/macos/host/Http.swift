@@ -1,5 +1,5 @@
 // From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0 (see platforms/macos/LICENSE-UPL)
-// HTTP requests (`Io.request!`, kind 1 of `Host.call!`; step M12), performed off the main
+// HTTP requests (`Http.send!`, kind 1 of `Host.call!`; step M12), performed off the main
 // thread by URLSession. Adapted from upstream's host/Http.swift (roc-native-macos), with the
 // engine's task layer in place of upstream's effect protocol.
 //
@@ -334,7 +334,7 @@ let http = HttpTransport()
 
 // MARK: - Host callbacks (boink_engine.h)
 
-/// Start request `id` (`Io.request!`): called on the main thread, from a task's fiber.
+/// Start request `id` (`Http.send!`): called on the main thread, from a task's fiber.
 @_cdecl("boink_host_http_start")
 public func boinkHostHttpStart(_ id: UInt32, _ req: UnsafePointer<UInt8>?, _ reqLen: Int, _ body: UnsafePointer<UInt8>?, _ bodyLen: Int) {
     let text = (req != nil && reqLen > 0) ? String(decoding: UnsafeBufferPointer(start: req, count: reqLen), as: UTF8.self) : ""

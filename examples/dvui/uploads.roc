@@ -6,6 +6,8 @@ app [Model, main] {
 
 import core.App
 import core.Io
+import core.Http
+import core.Codec
 import core.Ctx
 import core.Lens
 import core.View
@@ -63,7 +65,7 @@ upload! = |io| {
 	parts = (item.size + part - 1) // part
 	var $i = 0.U64
 	while $i < parts {
-		res = io.request!({ url: "${item.url}?part=${$i.to_str()}", method: "PUT", body: List.repeat(0, part) })
+		res = Http.put("${item.url}?part=${$i.to_str()}").body(Codec.bytes("application/octet-stream"), List.repeat(0, part)).send!(io, Http.response)
 		match res {
 			Ok(r) if r.status < 300 => {
 				sent = (($i + 1) * part).min(item.size)

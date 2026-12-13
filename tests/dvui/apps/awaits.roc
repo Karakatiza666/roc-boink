@@ -8,6 +8,7 @@ import core.App
 import dvui.Dvui
 import core.Ctx
 import core.Io
+import core.Http
 import core.View
 
 # Await blocks on the DVUI platform (docs/BOINK_TASK_WRITES.md 4.3, step AW2;
@@ -24,30 +25,30 @@ main = App.{ init!, view }
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { key: "a", shown: Bool.False, late: Bool.False, count: 0 }
 
-Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+Fail : Http.Error
 
 main_task! : Str, Io({}) => Try(Str, Fail)
 main_task! = |k, io| {
 	if k == "a" {
 		io.run!(
 			|c| {
-				_ = c.get_text!("http://a.test/child")?
+				_ = Http.get("http://a.test/child").send!(c, Http.as_text)?
 				Ok({})
 			},
 		)
 	}
-	body = io.get_text!("http://a.test/k/${k}")?
+	body = Http.get("http://a.test/k/${k}").send!(io, Http.as_text)?
 	Ok("${k}:${body}")
 }
 
 get! : Str, Io({}) => Try(Str, Fail)
-get! = |k, io| io.get_text!("http://a.test/${k}")
+get! = |k, io| Http.get("http://a.test/${k}").send!(io, Http.as_text)
 
 # Ignores the answer of its wait and ends `Ok`, also when it was canceled (TC3): the host
 # drops the settle of a canceled task, whatever its result.
 ignore! : Str, Io({}) => Try(Str, Fail)
 ignore! = |k, io| {
-	_ = io.get_text!("http://a.test/${k}")
+	_ = Http.get("http://a.test/${k}").send!(io, Http.as_text)
 	Ok(k)
 }
 

@@ -34,7 +34,7 @@ ok 32 fill css "#name" "taken"
 ok 33 click css "#send"
 ok 34 until 5000 expect-text css "#signup-status" "refused: 409"
 ok 35 click css "#broken"
-ok 36 until 5000 expect-task-error "task: Status(404)"
+ok 36 until 5000 expect-task-error "task: Failed(\"The server answered 404\")"
 ok 37 click css "#rows .check" @1
 ok 38 click css "#rows .check" @2
 ok 39 expect-text css "#rows li" @0 "a:idlecheckremove"

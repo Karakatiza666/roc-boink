@@ -6,6 +6,8 @@ app [Model, main] {
 
 import core.App
 import core.Io
+import core.Http
+import core.Codec
 import core.Ctx
 import core.Lens
 import core.View
@@ -53,7 +55,7 @@ check! : Str, Io(Field) => Try({}, [Canceled])
 check! = |value, io| {
 	url = io.read!(|f| f.url)
 	verdict =
-		match io.get_text!("${url}?v=${value}") {
+		match Http.get("${url}?v=${value}").send!(io, Http.as_text) {
 			Ok("ok") => Valid
 			Ok(why) => Invalid(why)
 			Err(Canceled) => return Err(Canceled)
@@ -72,7 +74,7 @@ submit! = |io| {
 		api = io.read!(|m| m.api)
 		body = Str.join_with(fields.map(|f| "${f.name}=${f.value}"), "&")
 		next =
-			match io.request!({ url: "${api}/signup", method: "POST", body: body.to_utf8() }) {
+			match Http.post("${api}/signup").body(Codec.bytes("application/x-www-form-urlencoded"), body.to_utf8()).send!(io, Http.response) {
 				Ok(r) if r.status < 300 => Sent
 				Ok(r) => Error("HTTP ${r.status.to_str()}")
 				Err(Canceled) => return Err(Canceled)

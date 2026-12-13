@@ -58,7 +58,7 @@ Every task has an owner. When the owner goes, the task is canceled. Nothing outl
 - **Swallowing `Canceled` by accident is harmless.** The next wait gives it again, and writes are dropped anyway. Still, the usual arm is `Err(Canceled) => return Err(Canceled)`.
 - A canceled request is aborted on its worker. A canceled `read_line!` or `receive!` loses nothing: the line or message stays queued for the next reader.
 
-**Waits:** `sleep!`, `yield!`, `request!`, `get_text!`, `read_line!`, `when!`, `await!`, `all!`, `race!`, `timeout!`, the end of `scope!`, `WebSocket.connect!`, `receive!`, `receive_within!`.
+**Waits:** `sleep!`, `yield!`, `send!`, `read_line!`, `when!`, `await!`, `all!`, `race!`, `timeout!`, the end of `scope!`, `WebSocket.connect!`, `receive!`, `receive_within!`.
 **Not waits:** `write!`, `defer!`, `read!`, `now!`, `print!`, `eprint!`, `exit!`, `run!`, `latest!`, `cancel!`, `spawn!`, `send!`, `close!`, `ping!`, `pong!`, `buffered_amount!`.
 
 Handlers never wait. Call a waiting function in a task.

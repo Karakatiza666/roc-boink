@@ -19,12 +19,20 @@ import core.TestHost
 
 Model : { count : I64, chain : Str }
 
+# The experimental `Await` has no HTTP call of its own: kind 1 of `wait!` is a request (status 0: no
+# response). The body as text, or `NetworkError`.
+fetch! : Await, Str => Try(Str, [NetworkError])
+fetch! = |aw, url| {
+	r = aw.op!(1, 0, "GET", url, [])
+	if r.status == 0 Err(NetworkError) else Ok(Str.from_utf8_lossy(r.body))
+}
+
 # The chain task of examples/await/app.roc: the second request sends the first body.
 chain_task! : Await => (Model -> Model)
 chain_task! = |aw| {
-	first = aw.fetch!("/quote") ?? "none"
+	first = fetch!(aw, "/quote") ?? "none"
 	aw.sleep!(100)
-	r = aw.request!("POST", "/echo", first.to_utf8())
+	r = aw.op!(1, 0, "POST", "/echo", first.to_utf8())
 	|s| { ..s, chain: "${r.status.to_str()} ${Str.from_utf8_lossy(r.body)} at ${s.count.to_str()}" }
 }
 

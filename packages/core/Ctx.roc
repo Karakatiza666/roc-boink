@@ -293,7 +293,7 @@ Ctx(s) := {
 	unlock_pointer! = |ctx| say!(ctx, 14, "", "")
 
 	## Experimental (docs 11.8): run `task!` after this handler, in direct
-	## style. It can wait in place (`aw.fetch!(url)`). Its result is the write,
+	## style. It can wait in place (`aw.sleep!(ms)`). Its result is the write,
 	## applied to the model when the task ends. Needs JSPI in the browser.
 	spawn! : Ctx(s), (Await => (s -> s)) => {}
 	spawn! = |ctx, task!| (ctx.send!)(Task(|aw| to_fn(task!(aw))))

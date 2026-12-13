@@ -4,6 +4,7 @@ import core.View
 import core.Attr
 import core.Ctx
 import core.Io
+import core.Http
 
 # ---- <script lang="roc">, Loads.boink:2 (verbatim) ----
 # AW6.1a (docs/BOINK_TASK_WRITES.md "AW6.1a result"): `{#await}` in the DVUI view lowering.
@@ -13,12 +14,12 @@ import core.Io
 # `{:then}` part, a `{:catch}` part with a handler, and the short form.
 import core.Io
 
-Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+Fail : Http.Error
 
 Model : { key : Str, count : U64, retry : U64, other : U64 }
 
 load! : Str, Io({}) => Try(Str, Fail)
-load! = |k, io| io.get_text!("http://a.test/k/${k}")
+load! = |k, io| Http.get("http://a.test/k/${k}").send!(io, Http.as_text)
 
 # ---- module ----
 Loads :: [].{

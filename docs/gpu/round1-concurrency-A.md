@@ -117,8 +117,7 @@ Io(s) :: {
 commit!    : Io(s), (s -> s) => {}
 peek!      : Io(s), (s -> a) => a
 sleep!     : Io(s), U64 => Try({}, [Cancelled])
-request!   : Io(s), Io.Request => Try(Io.Response, [Cancelled, HttpErr([Timeout, NetworkError])])
-get_text!  : Io(s), Str => Try(Str, [Cancelled, HttpErr([Timeout, NetworkError]), BadUtf8])
+send!  : Http, Io(s), Http.Expect(a) => Try(a, Http.Error)
 now!       : Io(s) => I64
 read_line! : Io(s) => Try(Str, [Cancelled, EndOfInput])
 print!     : Io(s), Str => {}
@@ -357,7 +356,7 @@ load! = |io, url|
 		io,
 		5000,
 		|i| {
-			body = i.get_text!(url)?
+			body = Http.get(url).send!(i, Http.as_text)?
 			visits = U64.from_str(body.trim()) ? |_| BadStats
 			Ok({ visits: visits })
 		},
@@ -558,7 +557,7 @@ connect! = |io, id| {
 }
 
 history! = |io, id| {
-	body = io.get_text!("https://chat.example.com/rooms/${id}/history")?
+	body = Http.get("https://chat.example.com/rooms/${id}/history").send!(io, Http.as_text)?
 	Ok(
 		body.split_on("\n").keep_oks(
 			|row|
@@ -719,7 +718,7 @@ search! = |io, q|
 		Ok([])
 	} else {
 		io.sleep!(250)?
-		body = io.get_text!("https://search.example.com/?q=${q}")?
+		body = Http.get("https://search.example.com/?q=${q}").send!(io, Http.as_text)?
 		Ok(body.split_on("\n"))
 	}
 

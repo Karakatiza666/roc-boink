@@ -15,7 +15,7 @@ look! = |q, label, io|
 	if q == "" {
 		Err(Missing(label))
 	} else {
-		body = io.get_text!(if q.starts_with("slow") "/after/2000" else "/after/300")?
+		body = io.get_data!(if q.starts_with("slow") "/after/2000" else "/after/300")?
 		Ok("${label} ${q}: ${body}")
 	}
 </script>

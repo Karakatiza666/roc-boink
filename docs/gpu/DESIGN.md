@@ -273,27 +273,11 @@ Io(s) :: { call!, write!, model!, start! }.{   # fields: 3.2
 }
 ```
 
-### 4.2 HTTP (part of `Io`)
+### 4.2 HTTP
 
-```roc
-	Header : { name : Str, value : Str }
-
-	## Left out: `method` GET, no `headers`, no `body`, `timeout_ms` 30 s (0: none).
-	Request : { url : Str, method ?: Str, headers ?: List(Io.Header), body ?: List(U8), timeout_ms ?: U64 }
-
-	## A 4xx or 5xx is a response too.
-	Response : { status : U16, headers : List(Io.Header), body : List(U8) }
-
-	## The request did not complete (`Network`), or its timeout ran out.
-	HttpErr : [HttpErr([Timeout, Network(Str)]), Canceled]
-
-	## Send a request and wait for the response. Canceling the task aborts
-	## the request.
-	request! : Io(s), Io.Request => Try(Io.Response, Io.HttpErr)
-
-	## GET `url`, the body as text. A status other than 2xx is `Status(code)`.
-	get_text! : Io(s), Str => Try(Str, [HttpErr([Timeout, Network(Str)]), Canceled, Status(U16), BadUtf8])
-```
+HTTP is a value, `Http` (`packages/core/Http.roc`): `Http.get(url).send!(io, Http.as_text)`. `send!` is a wait that
+gives `Try(a, Http.Error)`; canceling the task aborts the request. A 4xx or 5xx is `HttpErr(Status(response))` for the
+expectations that read a body, and a response for `Http.response`.
 
 HTTPS uses the system CA bundle (`/etc/ssl/certs/ca-certificates.crt`, loaded at the first HTTPS
 request); the environment variable `BOINK_CA_FILE` adds a PEM file (tests use it for their self-signed
@@ -461,7 +445,7 @@ of `Io.of_task` (4.1); the block platform's `access!` crashes. Methods:
 ```
 
 On the desktop every reply effect of `Ctx` is implemented in Roc as a task (`platforms/desktop/main.roc`,
-`ctx_for`): an HTTP reply is `io.request!` then a write of the reply; `after!` is a sleep; `debounce!` is
+`ctx_for`): an HTTP reply is `Http.send!` then a write of the reply; `after!` is a sleep; `debounce!` is
 a sleep under its key (so `ctx.cancel!` reaches it); a `Call` (`digest!`, `digest_file!`, `current_url!`)
 is `io.op!` of its kind, but kind 6 answers an empty URL; `HttpFile` answers "no result" (browser-only). The experimental `Await` (`Ctx.spawn!`) runs as a task
 over the same kinds. So the host has one async mechanism.
@@ -816,7 +800,7 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | # | Rule |
 |---|---|
 | R1 | **One Roc thread.** Only one piece of Roc code runs at a time. A task's code between two waits is atomic with respect to handlers and other tasks: a `read!` then a `write!` with no wait between is a compare-and-set |
-| R2 | **Waits** (cancellation points): `sleep!`, `yield!`, `request!`, `get_text!`, `read_line!`, `when!`, `await!`, `all!`, `race!`, `timeout!`, the end of `scope!`, `WebSocket.connect!`, `receive!`, `receive_within!`. **Not waits**: `write!`, `defer!`, `read!`, `now!`, `print!`, `eprint!`, `exit!`, `run!`, `latest!`, `cancel!`, `spawn!`, `send!`, `close!`, `ping!`, `pong!`, `buffered_amount!`. Handlers never wait; `receive!` on the main stack crashes with "WebSocket.receive! waits: call it in a task" |
+| R2 | **Waits** (cancellation points): `sleep!`, `yield!`, `send!`, `read_line!`, `when!`, `await!`, `all!`, `race!`, `timeout!`, the end of `scope!`, `WebSocket.connect!`, `receive!`, `receive_within!`. **Not waits**: `write!`, `defer!`, `read!`, `now!`, `print!`, `eprint!`, `exit!`, `run!`, `latest!`, `cancel!`, `spawn!`, `send!`, `close!`, `ping!`, `pong!`, `buffered_amount!`. Handlers never wait; `receive!` on the main stack crashes with "WebSocket.receive! waits: call it in a task" |
 | R3 | **Writes apply at once**, in program order, to the one model box (in place), through the task's zoom with the env at the time of the write. The engine refreshes after each write as after a handler (holes, `show`, `switch`, `each`, `task_of` keys). A `read!` after a `write!` sees it. A write for a freed part is dropped |
 | R4 | **Handler first.** A handler's write applies before any task it starts runs; the started task's first `read!` sees it |
 | R5 | **Order.** Completions resume tasks in completion order (FIFO). Same-time completions are ordered by a seed in the simulation host (8.4) |
@@ -3475,7 +3459,7 @@ pass verified it, fixed what was wrong and did the rest.
   `Try(Str, [Empty])`. `Desktop.open!`/`notify!` return `Try({}, [OpenFailed(Str), Canceled])`
   (they wait for `xdg-open`/`notify-send`, which can be missing). `Process.Cmd` has
   `max_output ?: U64`; `Proc` has `close_stdin!` and `kill!`. A denied `Io.restrict` call is
-  status 3 (`denied: <kind>`); `Io.request!` maps it to `HttpErr(Network(..))`, so the error
+  status 3 (`denied: <kind>`); `Http.send!` maps it to `HttpErr(Network(..))`, so the error
   types did not grow. Kind 19 (a probe) lets `WebSocket.connect!` honour a restriction.
 - **Choosers.** In a window SDL3's file dialogs (`SDL_ShowFileDialogWithProperties`: the desktop
   portal over D-Bus, else zenity; DVUI's SDL build compiles SDL's unix dialog sources); the
@@ -3534,7 +3518,7 @@ pass verified it, fixed what was wrong and did the rest.
   attribute string (it would need base64 at view build). The app tarball ships `assets/` next
   to the binary instead: fonts are found there (2B), but **images are read from the working
   directory only** (`widgets.readFile`): for area B.
-- **Small items.** `Io.Request.max_bytes` (the pseudo header `boink-max-bytes`, never sent);
+- **Small items.** `Http.max_bytes` (the pseudo header `boink-max-bytes`, never sent);
   `BOINK_CA_FILE` relative paths made absolute at the start with a clear line when unreadable
   (follow-up 8); the cookbook's `lookup` test exists and runs in `desktop-test-sched`, and
   `scripts/cookbook-files.py check` keeps the two cookbook blocks equal to the files (follow-up

@@ -6,6 +6,7 @@ app [Model, main] {
 
 import core.App
 import core.Io
+import core.Http
 import core.Ctx
 import core.Lens
 import core.Remote
@@ -14,7 +15,7 @@ import core.TestHost
 import dvui.Dvui
 import pf.Args
 
-LoadErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+LoadErr : Http.Error
 
 Model : { api : Str, query : Str, hits : Remote(Str, LoadErr) }
 
@@ -33,7 +34,7 @@ search! : Str, Io(Model) => Try(Str, LoadErr)
 search! = |q, io| {
 	io.sleep!(250)?
 	api = io.read!(|m| m.api)
-	io.get_text!("${api}/?q=${q}")
+	Http.get("${api}/?q=${q}").send!(io, Http.as_text)
 }
 
 view : View(Model)

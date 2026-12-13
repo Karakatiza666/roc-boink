@@ -4,6 +4,7 @@ import core.View
 import core.Attr
 import core.Ctx
 import core.Io
+import core.Http
 
 # ---- <script lang="roc">, Items.boink:2 (verbatim) ----
 # AW9.3 (docs/BOINK_TASK_WRITES.md "AW9.3 result"): an `{#await}` whose task reads an
@@ -19,14 +20,14 @@ import core.Io
 # the rows shift (the swap, a drop).
 import core.Io
 
-Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+Fail : Http.Error
 
 Row : { id : U64, q : Str, n : U64 }
 
 Model : { rows : List(Row), other : U64 }
 
 look! : Str, Io({}) => Try(Str, Fail)
-look! = |q, io| io.get_text!("http://items.test/q/${q}")
+look! = |q, io| Http.get("http://items.test/q/${q}").send!(io, Http.as_text)
 
 # ---- module ----
 Items :: [].{

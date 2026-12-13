@@ -188,7 +188,7 @@ await, then, catch, the short form, key=
 {:catch err}
 	<p>{Str.inspect(err)}</p>
 {/await}
-{#await |io| io.get_text!("/a") then text}{text}{/await}
+{#await |io| io.get_data!("/a") then text}{text}{/await}
 {#await |io| load!(io)}{:then}{/await}
 
 ---

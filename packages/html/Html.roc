@@ -6,6 +6,7 @@ import core.Lens
 import core.Ctx
 import core.Await
 import core.Io
+import core.Http
 import core.Remote
 import core.TestHost
 import Anim
@@ -327,7 +328,7 @@ Html :: [].{
 	## nothing of the model, so it writes nothing. The parts can read the model and have
 	## handlers, which can use the value. A new key cancels the running task and shows
 	## `pending` again; to retry, put a counter in the key. The static render is `pending`.
-	## `await(|m| m.id, |id, io| io.get_text!("/user/${id}"), text("Loading..."), |name| text(name), |e| text(Str.inspect(e)))`
+	## `await(|m| m.id, |id, io| Http.get("/user/${id}").send!(io, Http.as_text), text("Loading..."), |name| text(name), |e| text(Str.inspect(e)))`
 	await : (s -> Str), (Str, Io({}) => Try(v, [Canceled, ..e])), View(s), (v -> View(s)), ([Canceled, ..e] -> View(s)) -> View(s)
 	await = |key, task!, pending, then, catch| View.await(key, task!, pending, then, catch)
 

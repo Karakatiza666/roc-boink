@@ -11,15 +11,16 @@
 # index (`{i}`, `/rows#`, IX1): the each has the index mark, so the engine refreshes it when
 # the rows shift (the swap, a drop).
 import core.Io
+import core.Http
 
-Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+Fail : Http.Error
 
 Row : { id : U64, q : Str, n : U64 }
 
 Model : { rows : List(Row), other : U64 }
 
 look! : Str, Io({}) => Try(Str, Fail)
-look! = |q, io| io.get_text!("http://items.test/q/${q}")
+look! = |q, io| Http.get("http://items.test/q/${q}").send!(io, Http.as_text)
 </script>
 
 <window title="items">

@@ -4,6 +4,7 @@ import core.View
 import core.Attr
 import core.Ctx
 import core.Io
+import core.Http
 
 # ---- <script lang="roc">, Child.boink:2 (verbatim) ----
 # AW6.3d (docs/BOINK_TASK_WRITES.md "AW6.3 result"): an `{#await}` in a component on the
@@ -13,14 +14,14 @@ import core.Io
 # the module that uses it) gives the labels.
 import core.Io
 
-Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+Fail : Http.Error
 
 Binds : { q : Str, n : U64 }
 
 Props : { label : Str }
 
 look! : Str, Str, Io({}) => Try(Str, Fail)
-look! = |label, q, io| io.get_text!("http://comp.test/${label}/${q}")
+look! = |label, q, io| Http.get("http://comp.test/${label}/${q}").send!(io, Http.as_text)
 
 # ---- module ----
 Child :: [].{

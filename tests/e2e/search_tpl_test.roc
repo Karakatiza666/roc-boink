@@ -62,7 +62,7 @@ main! = |_args| {
 
 	# The catch part: a 404.
 	page.find("#q").fill!("fail")?
-	wait_eq!(page, text_of("why"), "Status(404)", Catch, 40)?
+	wait_eq!(page, text_of("why"), "The server answered 404", Catch, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + ${awaits("2")}", "5|4|1", CatchCounts)?
 	law!(page, LawCatch)?
 

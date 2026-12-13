@@ -10,6 +10,8 @@ import pf.Args
 import core.View
 import core.Ctx
 import core.Io
+import core.Http
+import core.Codec
 
 # examples/dvui/signup.roc with an html view (tests/dvui/sched/signup.scm). The model,
 # the handlers and the task are the DVUI example's, unchanged. View: slider -> input
@@ -106,7 +108,7 @@ submit! = |io| {
 	m = io.read!(|x| x)
 	body = "{\"name\":\"${m.name}\",\"email\":\"${m.email}\",\"country\":\"${m.country}\"}"
 	status =
-		match io.request!({ url: "${m.api}/signup", method: "POST", body: body.to_utf8() }) {
+		match Http.post("${m.api}/signup").body(Codec.bytes("application/json"), body.to_utf8()).send!(io, Http.response) {
 			Ok(resp) => "sent: ${resp.status.to_str()}"
 			Err(Canceled) => return Err(Canceled)
 			Err(_) => "network error"

@@ -4,6 +4,7 @@
 # `init` below is the only place a model is made, from the flags only (Flags.roc).
 import html.Html
 import core.Io
+import core.Http
 import Flags
 import Percent
 
@@ -38,8 +39,8 @@ items_of = |n| {
 ## every path) as its pending part; the browser adopts that part and starts this task once,
 ## after hydration. The task binds `name` at its start (D3): a name from the query is a
 ## refcounted string that the waiting task holds by design (BOINK_CONSOLIDATE TC2).
-greet! : Str, Io({}) => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
-greet! = |name, io| io.get_text!("/api/greet?name=${Percent.encode(name)}")
+greet! : Str, Io({}) => Try(Str, Http.Error)
+greet! = |name, io| Http.get("/api/greet?name=${Percent.encode(name)}").send!(io, Http.as_text)
 
 page_of : Str, Str -> Model
 page_of = |path, query| Page.init(Flags.make({ path, query, motd: "m" }))
@@ -93,7 +94,7 @@ init = |f| {
 		{:then text}
 			<span id="greet-ok">{text}</span>
 		{:catch err}
-			<span id="greet-err">{Str.inspect(err)}</span>
+			<span id="greet-err">{Http.message(err)}</span>
 		{/await}
 	</p>
 	<ul id="items">

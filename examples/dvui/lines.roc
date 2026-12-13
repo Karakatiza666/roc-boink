@@ -6,6 +6,7 @@ app [Model, main] {
 
 import core.App
 import core.Io
+import core.Http
 import core.Ctx
 import core.View
 import dvui.Dvui
@@ -25,7 +26,7 @@ window = 8
 
 one! : Io(Model), Str => Try(Str, [Canceled])
 one! = |io, url| {
-	r = io.request!({ url: url })
+	r = Http.get(url).send!(io, Http.response)
 	io.write!(|m| { ..m, done: m.done + 1, failed: if (r.is_ok()) m.failed else m.failed + 1 })
 	match r {
 		Ok(res) => Ok("${res.status.to_str()} ${url}")

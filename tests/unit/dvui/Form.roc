@@ -1,6 +1,8 @@
 import dvui.Dvui
 import core.View
 import core.Io
+import core.Http
+import core.Codec
 import dvui.Style
 import core.TestHost
 
@@ -70,7 +72,7 @@ submit! = |io| {
 	m = io.read!(|x| x)
 	body = "{\"name\":\"${m.name}\",\"email\":\"${m.email}\",\"country\":\"${m.country}\"}"
 	status =
-		match io.request!({ url: "https://example.com/signup", method: "POST", body: body.to_utf8() }) {
+		match Http.post("https://example.com/signup").body(Codec.bytes("application/json"), body.to_utf8()).send!(io, Http.response) {
 			Ok(resp) => "sent: ${resp.status.to_str()}"
 			Err(Canceled) => return Err(Canceled)
 			Err(_) => "network error"

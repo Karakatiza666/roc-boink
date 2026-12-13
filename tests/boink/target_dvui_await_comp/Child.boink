@@ -5,15 +5,16 @@
 # A component's view writes no labels: its parts read all, and the use's place scope (in
 # the module that uses it) gives the labels.
 import core.Io
+import core.Http
 
-Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+Fail : Http.Error
 
 Binds : { q : Str, n : U64 }
 
 Props : { label : Str }
 
 look! : Str, Str, Io({}) => Try(Str, Fail)
-look! = |label, q, io| io.get_text!("http://comp.test/${label}/${q}")
+look! = |label, q, io| Http.get("http://comp.test/${label}/${q}").send!(io, Http.as_text)
 </script>
 
 <column class="child">

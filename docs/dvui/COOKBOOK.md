@@ -69,7 +69,7 @@ init! = |args, _ctx| {
 panel! : Io(Model), Str => Try(U64, [Canceled])
 panel! = |io, url| {
 	(text, count) =
-		match Task.timeout!(io, 5_000, |c| c.get_text!(url)) {
+		match Task.timeout!(io, 5_000, |c| Http.get(url).send!(c, Http.as_text)) {
 			Ok(body) =>
 				match U64.from_str(body.trim()) {
 					Ok(n) => (n.to_str(), n)
@@ -137,7 +137,7 @@ import core.View
 import dvui.Dvui
 import pf.Args
 
-SearchErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+SearchErr : Http.Error
 
 Model : { api : Str, query : Str, hits : Remote(List(Str), SearchErr), other : Str, other_hits : List(Str) }
 
@@ -157,7 +157,7 @@ search! = |q, io|
 	} else {
 		io.sleep!(250)?
 		api = io.read!(|m| m.api)
-		body = io.get_text!("${api}/?q=${q}")?
+		body = Http.get("${api}/?q=${q}").send!(io, Http.as_text)?
 		Ok(body.split_on("\n").drop_if(|l| l == ""))
 	}
 
@@ -260,7 +260,7 @@ run_job! = |io| {
 	io.defer!(|j| if (j.status == Running) { ..j, status: Failed("stopped") } else j)
 	url = io.read!(|j| j.url)
 	next =
-		match io.request!({ url, method: "PUT", body: [] }) {
+		match Http.put(url).send!(io, Http.response) {
 			Ok(r) if r.status < 300 => Done
 			Ok(r) => Failed("HTTP ${r.status.to_str()}")
 			Err(Canceled) => return Err(Canceled)
@@ -364,7 +364,7 @@ check! : Str, Io(Field) => Try({}, [Canceled])
 check! = |value, io| {
 	name = io.read!(|f| f.name)
 	verdict =
-		match io.get_text!("https://api.example.com/validate/${name}?v=${value}") {
+		match Http.get("https://api.example.com/validate/${name}?v=${value}").send!(io, Http.as_text) {
 			Ok("ok") => Valid
 			Ok(why) => Invalid(why)
 			Err(Canceled) => return Err(Canceled)
@@ -384,7 +384,7 @@ submit! = |io| {
 		api = io.read!(|m| m.api)
 		body = Str.join_with(fields.map(|f| "${f.name}=${f.value}"), "&")
 		next =
-			match io.request!({ url: "${api}/signup", method: "POST", body: body.to_utf8() }) {
+			match Http.post("${api}/signup").body(Codec.bytes("application/x-www-form-urlencoded"), body.to_utf8()).send!(io, Http.response) {
 				Ok(r) if r.status < 300 => Sent
 				Ok(r) => Error("HTTP ${r.status.to_str()}")
 				Err(Canceled) => return Err(Canceled)
@@ -593,7 +593,7 @@ init! = |_args, _ctx| { read: 0, done: 0 }
 ## One URL: its status line (a failure is a line too).
 fetch! : Io(Model), Str => Try(Str, [Canceled])
 fetch! = |io, url| {
-	r = io.request!({ url: url })
+	r = Http.get(url).send!(io, Http.response)
 	io.write!(|m| { ..m, done: m.done + 1 })
 	match r {
 		Ok(res) => Ok("${res.status.to_str()} ${url}")
@@ -1264,7 +1264,7 @@ import core.TestHost
 import dvui.Dvui
 import pf.Args
 
-LoadErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+LoadErr : Http.Error
 
 Model : { api : Str, query : Str, hits : Remote(Str, LoadErr) }
 
@@ -1283,7 +1283,7 @@ search! : Str, Io(Model) => Try(Str, LoadErr)
 search! = |q, io| {
 	io.sleep!(250)?
 	api = io.read!(|m| m.api)
-	io.get_text!("${api}/?q=${q}")
+	Http.get("${api}/?q=${q}").send!(io, Http.as_text)
 }
 
 view : View(Model)

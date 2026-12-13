@@ -10,6 +10,8 @@ import core.View
 import core.Attr
 import core.Ctx
 import core.Io
+import core.Http
+import core.Codec
 import core.Lens
 
 # Io task handlers on the web (docs/gpu/DESIGN.md, phase 18): the same
@@ -60,10 +62,10 @@ init! = |_flags, _ctx| {
 search! : Str, Io(Model) => Try({}, [Canceled])
 search! = |q, io| {
 	hits =
-		match io.get_text!("/search?q=${q}") {
+		match Http.get("/search?q=${q}").send!(io, Http.as_text) {
 			Ok(body) => if (body == "") "no hits" else body
 			Err(Canceled) => return Err(Canceled)
-			Err(Status(code)) => "error: ${code.to_str()}"
+			Err(HttpErr(Status(r))) => "error: ${r.status.to_str()}"
 			Err(_) => "error: network"
 		}
 	io.write!(|m| { ..m, hits, searches: m.searches + 1 })
@@ -75,7 +77,7 @@ search! = |q, io| {
 signup! : Str, Io(Model) => Try({}, [Canceled])
 signup! = |name, io| {
 	status =
-		match io.request!({ url: "/signup", method: "POST", body: name.to_utf8() }) {
+		match Http.post("/signup").body(Codec.text, name).send!(io, Http.response) {
 			Ok(resp) if resp.status == 200 => Str.from_utf8_lossy(resp.body)
 			Ok(resp) => "refused: ${resp.status.to_str()}"
 			Err(Canceled) => return Err(Canceled)
@@ -104,7 +106,7 @@ slow_load! : Io(Model) => Try({}, [Canceled])
 slow_load! = |io| {
 	io.defer!(|m| { ..m, busy: Bool.False })
 	loaded =
-		match io.get_text!("/after/1500") {
+		match Http.get("/after/1500").send!(io, Http.as_text) {
 			Ok(body) => body
 			Err(Canceled) => return Err(Canceled)
 			Err(_) => "load failed"
@@ -113,11 +115,11 @@ slow_load! = |io| {
 	Ok({})
 }
 
-# A task error: a 404 is `Status(404)`, the task ends with it, and the runtime
-# reports it (`app.taskErrors`, the console).
-broken! : Io(Model) => Try({}, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+# A task error: a 404 is `HttpErr(Status(response))`, which this task turns into `Failed` with its
+# message; the task ends with it, and the runtime reports it (`app.taskErrors`, the console).
+broken! : Io(Model) => Try({}, [Canceled, Failed(Str)])
 broken! = |io| {
-	_ = io.get_text!("/search/missing")?
+	_ = Http.get("/search/missing").send!(io, Http.as_text).map_err(|e| if (e == Canceled) Canceled else Failed(Http.message(e)))?
 	Ok({})
 }
 

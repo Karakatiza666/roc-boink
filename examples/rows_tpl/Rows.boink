@@ -1,6 +1,7 @@
 <script lang="roc">
 import core.Ctx
 import core.Io
+import core.Http
 import core.Writer
 
 Row : { id : U64, q : Str, n : U64, t : U64 }
@@ -11,9 +12,9 @@ Model : { rows : List(Row), other : U64, probe : Bool, tag : Str }
 # the nested task in its `{:then}` part (AW9.2) reads it too, with "/2" after it.
 # The dev server answers `/after/<ms>` after <ms> milliseconds: a query that starts with
 # "slow" takes 2 s, so the nested task of a "slow" row runs 2 s after its own task settles.
-look! : Str, Io({}) => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+look! : Str, Io({}) => Try(Str, Http.Error)
 look! = |q, io| {
-	body = io.get_text!(if q.starts_with("slow") "/after/2000" else "/after/300")?
+	body = Http.get(if q.starts_with("slow") "/after/2000" else "/after/300").send!(io, Http.as_text)?
 	Ok("${q}: ${body}")
 }
 

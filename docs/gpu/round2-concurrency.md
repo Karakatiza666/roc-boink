@@ -118,10 +118,7 @@ Io(s) :: {
 	now! : Io(s) => I64
 
 	## Send a request and wait for the response.
-	request! : Io(s), Io.Request => Try(Io.Response, Io.HttpErr)
-
-	## GET `url`, the body as text. A status other than 2xx is `Status(code)`.
-	get_text! : Io(s), Str => Try(Str, [HttpErr([Timeout, Network(Str)]), Canceled, Status(U16), BadUtf8])
+	send! : Http, Io(s), Http.Expect(a) => Try(a, Http.Error)
 
 	## The next line of standard input, without its line end.
 	read_line! : Io(s) => Try(Str, [Eof, Canceled])
@@ -496,7 +493,7 @@ set_state = |m, url, state| { ..m, panels: m.panels.map(|p| if p.url == url { ..
 ## and gives its count (0 when it failed), so one failure costs one panel.
 panel! : Io(Model), Str => Try(U64, [Canceled])
 panel! = |io, url| {
-	got = Task.timeout!(io, 5_000, |c| c.get_text!(url))
+	got = Task.timeout!(io, 5_000, |c| Http.get(url).send!(c, Http.as_text))
 	(state, count) =
 		match got {
 			Ok(body) =>
@@ -681,7 +678,7 @@ on_presence! = |io, text|
 ## The history, once, over HTTPS, at the same time as the sockets connect.
 history! : Io(Model) => Try({}, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
 history! = |io| {
-	body = io.get_text!("https://${api}/api/history?limit=50")?
+	body = Http.get("https://${api}/api/history?limit=50").send!(io, Http.as_text)?
 	old = body.split_on("\n").drop_if(|l| l == "").map(|l| l.replace_each("\t", ": "))
 	io.write!(|m| { ..m, messages: old.concat(m.messages), status: "ready" })
 	Ok({})
@@ -793,7 +790,7 @@ search! = |q, io|
 		Ok([])
 	} else {
 		io.sleep!(250)?
-		body = io.get_text!("https://search.example.com/?q=${q}")?
+		body = Http.get("https://search.example.com/?q=${q}").send!(io, Http.as_text)?
 		Ok(body.split_on("\n").drop_if(|l| l == ""))
 	}
 
@@ -903,7 +900,7 @@ search! = |q, io|
 		Ok([])
 	} else {
 		io.sleep!(250)?
-		body = io.get_text!("https://search.example.com/?q=${q}")?
+		body = Http.get("https://search.example.com/?q=${q}").send!(io, Http.as_text)?
 		Ok(body.split_on("\n").drop_if(|l| l == ""))
 	}
 

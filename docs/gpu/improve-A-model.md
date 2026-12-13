@@ -426,7 +426,7 @@ Each step adds at most two ideas. Each step is one runnable `examples/desktop/` 
 2. **Form.** `text_input` with `value_of` and `on_input`, `show`, `disabled_of`. Plain handlers only.
 3. **List.** A `List(Todo)` model, `Lens.new`, `each(lens, key, item)`, an item `View(Todo)` with `on_toggle(|b, t| { ..t, done: b })` and `on_click_remove({})`. "The item never knows its index." This is the strongest contrast with both rivals (report 2.2).
 4. **Component.** A module `Counter :: [].{ Model, init, inc, view }` used twice with `focus` (`stub/apps/Counter.roc` and `pages_after.roc`). This is roc-gui's own progression ("Begin by splitting a large render function into ordinary helper functions. Introduce a translation when…", `docs/platform-api.adoc:709-712`).
-5. **Load data.** `load(|m| m.query, hits_lens, search!)` with `Remote`, and `io.get_text!` (`search.roc`).
+5. **Load data.** `load(|m| m.query, hits_lens, search!)` with `Remote`, and `Http.get(url).send!` (`search.roc`).
 
 After that, the "next hour" page covers `task`/`task_of`, `Task.scope!`, `each_sel`, shared composables, policies and the hint methods.
 

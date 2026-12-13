@@ -14,6 +14,7 @@ import html.Html exposing [attr, el, text, text_of, on_click]
 import core.View
 import core.Await
 import core.Io
+import core.Http
 import core.Lens
 import core.TestHost
 
@@ -23,9 +24,9 @@ Model : { id : Str, count : U64, picked : Str, prefs : { lang : Str }, rows : Li
 
 User : { id : Str, name : Str }
 
-fetch_user! : Str, Io({}) => Try(User, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+fetch_user! : Str, Io({}) => Try(User, Http.Error)
 fetch_user! = |uid, io| {
-	body = io.get_text!("/user/${uid}")?
+	body = Http.get("/user/${uid}").send!(io, Http.as_text)?
 	Ok({ id: uid, name: body })
 }
 
@@ -34,7 +35,7 @@ prefs_view : View({ lang : Str })
 prefs_view =
 	Html.await(
 		|p| p.lang,
-		|k, io| io.get_text!("/hello/${k}"),
+		|k, io| Http.get("/hello/${k}").send!(io, Http.as_text),
 		el("i", [], [text("...")]),
 		|hi| el("b", [], [text(hi), text_of(|p| " [${p.lang}]")]),
 		|_| text("no greeting"),
@@ -49,7 +50,7 @@ row_view =
 		[
 			Html.await(
 				|r| r.id,
-				|k, io| io.get_text!("/row/${k}"),
+				|k, io| Http.get("/row/${k}").send!(io, Http.as_text),
 				text("row..."),
 				|t| el("span", [], [text(t), text_of(|r| " ${r.note}")]),
 				|e| text(Str.inspect(e)),

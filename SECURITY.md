@@ -25,7 +25,7 @@ commit, and how to reproduce it.
   directory, synced, renamed). The app's stored data (`Ctx.store!`) is a JSON file in
   `$XDG_DATA_HOME/<app>/` (`BOINK_APP_NAME` or the executable's name), unencrypted, on the
   user's machine.
-- **Limits.** HTTP response bodies (256 MiB, `Io.Request.max_bytes`), WebSocket messages
+- **Limits.** HTTP response bodies (256 MiB, `Http.max_bytes`), WebSocket messages
   (16 MiB by default), file reads (256 MiB, `File.read_max!`), `Process.run!` output (16 MiB)
   and a spawned child's unread output (1 MiB) are bounded.
 
@@ -51,7 +51,7 @@ commit, and how to reproduce it.
 - **The log and crash files** (`$XDG_STATE_HOME/<app>/`) hold the host's error lines, task
   paths and error values (`Str.inspect` of the error), which can contain data the app
   handled. They stay on the user's machine; nothing is sent anywhere.
-- **Limits.** HTTP response bodies are bounded (256 MiB, `Io.Request.max_bytes`), WebSocket
+- **Limits.** HTTP response bodies are bounded (256 MiB, `Http.max_bytes`), WebSocket
   messages (16 MiB by default), file reads (256 MiB, `File.read_max!`), `Process.run!`
   output (16 MiB), and a spawned child's unread output (1 MiB; the child then blocks).
 

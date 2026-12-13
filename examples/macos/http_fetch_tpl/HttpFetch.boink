@@ -9,7 +9,7 @@ import macos.Mac
 # macOS platform (step M12): a URL field, Fetch and Cancel, a checkbox for a 2 s timeout, a
 # badge with the status, and the start of the body. Fetch starts a task under the key "fetch"
 # (`latest!`): a second Fetch cancels the first task, which cancels its request. Cancel cancels
-# the task by its key. The task reads the page with `io.request!` (kind 1 of `Host.call!`: URLSession
+# the task by its key. The task reads the page with `Http.get(url).send!` (kind 1 of `Host.call!`: URLSession
 # off the main thread, the answer back on the main thread). Ping sends a GET through
 # `ctx.run!(Http.get(url).task(...))`, a task of the block too.
 Got : { badge : Str, fill : Mac.Color, status : Str, preview : Str }
@@ -47,7 +47,7 @@ fetch! : Str, Bool, Io({}), Fetch => Try({}, [Canceled])
 fetch! = |url, timed, io, w| {
 	n = w.serial.read!(|s| s)
 	w.got.write!(|_| { badge: "...", fill: Gray, status: "Fetching ${url} (#${n.to_str()})...", preview: "" })
-	got = match io.request!({ url, timeout_ms: if timed 2000 else 0 }) {
+	got = match Http.get(url).timeout_ms(if timed 2000 else 0).send!(io, Http.response) {
 		Ok(r) => { badge: r.status.to_str(), fill: look(r.status), status: "#${n.to_str()}: ${size(r.body.len())} from ${url}", preview: preview(r.body) }
 		Err(HttpErr(Timeout)) => failed(n, "TIMEOUT", "no answer within 2 s")
 		Err(HttpErr(Network(why))) => failed(n, "NETWORK", why)

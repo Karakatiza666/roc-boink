@@ -32,7 +32,7 @@ Image := { name : Str, bytes : List(U8) }.{
 	bytes = |Image.{ bytes: b, .. }| b
 }
 
-## Bytes the app got at run time (here made in place; a real app would `io.request!` them).
+## Bytes the app got at run time (here made in place; a real app would `Http.send!` them).
 dot : Str
 dot = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\" fill=\"#c03\"/></svg>"
 

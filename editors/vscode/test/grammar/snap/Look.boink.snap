@@ -173,7 +173,7 @@
 #   ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc keyword.control.roc
 #       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc
 #        ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc punctuation.section.braces.begin.roc
->		body = io.get_text!(if q.starts_with("slow") "/after/2000" else "/after/300")?
+>		body = io.get_data!(if q.starts_with("slow") "/after/2000" else "/after/300")?
 #^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc
 #  ^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc variable.other.readwrite.roc
 #      ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc meta.braces.roc

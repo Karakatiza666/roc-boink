@@ -29,22 +29,11 @@ Io(s) :: {
 	start! : Str, (Io(s) => {}) => {},
 }.{
 
+	Header : { name : Str, value : Str }
+
 	## The answer of one host operation (`call!`): status, number, text, bytes.
 	## Status 2 means canceled for every kind that waits.
 	Answer : { status : U16, num : U64, text : Str, body : List(U8) }
-
-	Header : { name : Str, value : Str }
-
-	## Left out: `method` GET, no `headers`, no `body`, `timeout_ms` 30 s (0: none),
-	## `max_bytes` the host's limit (desktop: 256 MiB). A response body over
-	## `max_bytes` fails the request with `HttpErr(Network("BodyTooLarge"))`.
-	Request : { url : Str, method ?: Str, headers ?: List(Io.Header), body ?: List(U8), timeout_ms ?: U64, max_bytes ?: U64 }
-
-	## A 4xx or 5xx is a response too.
-	Response : { status : U16, headers : List(Io.Header), body : List(U8) }
-
-	## The request did not complete (`Network`), or its timeout ran out.
-	HttpErr : [HttpErr([Timeout, Network(Str)]), Canceled]
 
 	## For platforms: an `Io` from its four primitives. `write!` gets a mode
 	## (0 now, 1 when the current scope ends) and a write of the part that also
@@ -189,40 +178,6 @@ Io(s) :: {
 	## Milliseconds since the Unix epoch (virtual in the simulation host).
 	now! : Io(s) => I64
 	now! = |io| (io.call!)(5, 0, "", []).num.to_i64_wrap()
-
-	# ------------------------------------------------------------ HTTP
-
-	## Send a request and wait for the response. Canceling the task aborts
-	## the request.
-	request! : Io(s), Io.Request => Try(Io.Response, Io.HttpErr)
-	request! = |io, req| {
-		limit = match req.?max_bytes {
-			Ok(n) => [{ name: "boink-max-bytes", value: n.to_str() }]
-			Err(_) => []
-		}
-		headers = (req.?headers ?? []).concat(limit)
-		head = Str.join_with(headers.map(|h| "${h.name}\t${h.value}"), "\n")
-		r = (io.call!)(1, req.?timeout_ms ?? 30_000, "${req.?method ?? "GET"} ${req.url}\n${head}", req.?body ?? [])
-		match r.status {
-			0 => Err(HttpErr(Network(r.text)))
-			1 => Err(HttpErr(Timeout))
-			2 => Err(Canceled)
-			# Denied by `restrict` (no HTTP status is below 100).
-			3 => Err(HttpErr(Network(r.text)))
-			status => Ok({ status, headers: header_list(r.text), body: r.body })
-		}
-	}
-
-	## GET `url`, the body as text. A status other than 2xx is `Status(code)`.
-	get_text! : Io(s), Str => Try(Str, [HttpErr([Timeout, Network(Str)]), Canceled, Status(U16), BadUtf8])
-	get_text! = |io, url| {
-		res = io.request!({ url: url })?
-		if res.status >= 200 and res.status < 300 {
-			Str.from_utf8(res.body).map_err(|_| BadUtf8)
-		} else {
-			Err(Status(res.status))
-		}
-	}
 
 	# ------------------------------------------------------------ storage
 
@@ -595,16 +550,6 @@ le_u64 = |bytes| bytes.rev().fold(0, |acc, b| acc * 256 + b.to_u64())
 
 canceled_or_ok : Io.Answer -> Try({}, [Canceled])
 canceled_or_ok = |r| if (r.status == 2) Err(Canceled) else Ok({})
-
-header_list : Str -> List({ name : Str, value : Str })
-header_list = |text|
-	text.split_on("\n").keep_oks(
-		|line|
-			match line.split_first("\t") {
-				Ok({ before, after }) => Ok({ name: before, value: after })
-				Err(e) => Err(e)
-			},
-	)
 
 expect le_u64([1, 2]) == 513
 

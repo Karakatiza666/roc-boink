@@ -1,6 +1,7 @@
 <script lang="roc">
 import core.Ctx
 import core.Io
+import core.Http
 
 # SW1 (docs/BOINK_WRITES.md 3.4, W5): handlers that change a list only by edit statements
 # report each edit (`Ctx.edit!`, `Ctx.say!` kind 10); the DVUI platform passes the report
@@ -17,8 +18,8 @@ Item : { id : U64, q : Str }
 
 Model : { rows : List(Row), items : List(Item), next : U64 }
 
-look! : Str, Io({}) => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
-look! = |q, io| io.get_text!("http://swap.test/q/${q}")
+look! : Str, Io({}) => Try(Str, Http.Error)
+look! = |q, io| Http.get("http://swap.test/q/${q}").send!(io, Http.as_text)
 
 row_of : U64 -> Row
 row_of = |i| { id: i, name: "r${i.to_str()}" }

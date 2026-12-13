@@ -42,7 +42,7 @@ A handler can start an `Io` task: direct-style code that waits in place (JSPI, `
 search! : Str, Io(Model) => Try({}, [Canceled])
 search! = |q, io| {
 	hits =
-		match io.get_text!("/search?q=${q}") {
+		match Http.get("/search?q=${q}").send!(io, Http.as_text) {
 			Ok(body) => body
 			Err(Canceled) => return Err(Canceled)
 			Err(_) => "error"
@@ -54,7 +54,7 @@ search! = |q, io| {
 el("input", [on_input_latest("search", |q, m| { ..m, query: q, hits: "searching..." }, search!)], [])
 ```
 
-A wait (`request!`, `get_text!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors`, `app.taskFailures` (with the task path) and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search/app.roc`.
+A wait (`send!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors`, `app.taskFailures` (with the task path) and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search/app.roc`.
 
 In a handler with a `Ctx`, a start mode says what happens when a task already runs under the same key. A key belongs to a key table: the one of the handler's `{#each}` item, or the top level's. `io.run!`, `io.latest!`, `io.first!` and `io.cancel!` do the same from a task, in the same table. On every platform (web, Blitz, DVUI, macOS):
 
@@ -74,7 +74,7 @@ import pf.Task
 import pf.WebSocket
 
 # Three requests at once; the first error cancels the others.
-parts = Task.all!(io, [|c| c.get_text!("/a"), |c| c.get_text!("/b"), |c| c.get_text!("/c")])?
+parts = Task.all!(io, [|c| Http.get("/a").send!(c, Http.as_text), |c| Http.get("/b").send!(c, Http.as_text), |c| Http.get("/c").send!(c, Http.as_text)])?
 
 # A connection for the life of a scope: it closes when the scope returns.
 Task.scope!(io, |s| {

@@ -6,6 +6,7 @@ app [Model, main] {
 
 import core.App
 import core.Io
+import core.Http
 import core.Ctx
 import core.View
 import html.Html exposing [attr, el, text, text_of]
@@ -37,7 +38,7 @@ init = |base| { base, names: ["roc", "zig", "dvui"], sizes: "", notice: "", roun
 ## The body of `url`, any failure but `Canceled` as a message.
 text! : Io(Model), Str => Try(Str, [Canceled])
 text! = |io, url|
-	match io.get_text!(url) {
+	match Http.get(url).send!(io, Http.as_text) {
 		Ok(body) => Ok(body.trim())
 		Err(Canceled) => Err(Canceled)
 		Err(other) => Ok("failed (${Str.inspect(other)})")

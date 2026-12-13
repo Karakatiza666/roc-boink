@@ -13,11 +13,19 @@ import core.Await
 
 # Experimental direct-style tasks (docs 11.8), tested by
 # examples/await/specs/await.scm. A task waits in place for a response
-# (`aw.fetch!(url)`) and gives the write at the end. It does not hold the
+# (`fetch!(aw, url)`) and gives the write at the end. It does not hold the
 # model, so other events run while it waits.
 Item : { id : Str, text : Str }
 
 Model : { count : I64, status : Str, quote : Str, chain : Str, nap : Str, items : List(Item) }
+
+# The experimental `Await` has no HTTP call of its own: kind 1 of `wait!` is a request (status 0: no
+# response). The body as text, or `NetworkError`.
+fetch! : Await, Str => Try(Str, [NetworkError])
+fetch! = |aw, url| {
+	r = aw.op!(1, 0, "GET", url, [])
+	if r.status == 0 Err(NetworkError) else Ok(Str.from_utf8_lossy(r.body))
+}
 
 main = App.{ init!, view }
 
@@ -41,7 +49,7 @@ item_view =
 					class("load"),
 					on_click_await(
 						|aw| {
-							body = aw.fetch!("/slow") ?? "error"
+							body = fetch!(aw, "/slow") ?? "error"
 							|i| { ..i, text: "${i.id}: ${body}" }
 						},
 					),
@@ -67,7 +75,7 @@ view =
 						|m, ctx| {
 							ctx.spawn!(
 								|aw| {
-									body = aw.fetch!("/slow") ?? "error"
+									body = fetch!(aw, "/slow") ?? "error"
 									|s| { ..s, status: "done", quote: body }
 								},
 							)
@@ -84,8 +92,8 @@ view =
 					attr("id", "chain"),
 					on_click_await(
 						|aw| {
-							first = aw.fetch!("/quote") ?? "none"
-							r = aw.request!("POST", "/echo", first.to_utf8())
+							first = fetch!(aw, "/quote") ?? "none"
+							r = aw.op!(1, 0, "POST", "/echo", first.to_utf8())
 							|s| { ..s, chain: "${r.status.to_str()} ${Str.from_utf8_lossy(r.body)}" }
 						},
 					),

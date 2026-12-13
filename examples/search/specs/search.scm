@@ -51,9 +51,9 @@
     (fill (css "#name") "taken")
     (click (css "#send"))
     (until 5000 (expect-text (css "#signup-status") "refused: 409"))
-    ; A task that ends with an error (a 404 is `Status(404)`) is reported.
+    ; A task that ends with an error (a 404 is `Failed("The server answered 404")`) is reported.
     (click (css "#broken"))
-    (until 5000 (expect-task-error "task: Status(404)"))
+    (until 5000 (expect-task-error "task: Failed(\"The server answered 404\")"))
     ; Tasks in `each` items write their own item; removing an item cancels its task.
     (click (css "#rows .check" :nth 1))
     (click (css "#rows .check" :nth 2))

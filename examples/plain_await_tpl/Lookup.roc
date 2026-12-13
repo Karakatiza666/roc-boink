@@ -1,4 +1,5 @@
 import core.View
+import core.Http
 import html.Html exposing [attr, el, on_click, text, text_of]
 
 # A plain layer 3 view with an await, for `{@render Lookup.view at look}` (AW11). The key
@@ -19,7 +20,7 @@ Lookup :: [].{
 				Html.await(
 					|m| m.id.to_str(),
 					|k, io| {
-						body = io.get_text!("/after/500")?
+						body = Http.get("/after/500").send!(io, Http.as_text)?
 						Ok("${k}: ${body}")
 					},
 					el("p", [attr("id", "loading")], [text("Loading "), text_of(|m| m.id.to_str())]),

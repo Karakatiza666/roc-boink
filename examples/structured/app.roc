@@ -10,6 +10,7 @@ import core.View
 import core.Attr
 import core.Ctx
 import core.Io
+import core.Http
 import core.Lens
 import pf.Task
 
@@ -81,7 +82,7 @@ late! = |io, what| io.write!(|m| { ..m, late: m.late.append(what) })
 
 fetch_part! : Io(Model), Str => Try(Str, [Canceled, Failed])
 fetch_part! = |io, ms|
-	match io.get_text!("/after/${ms}") {
+	match Http.get("/after/${ms}").send!(io, Http.as_text) {
 		Ok(body) => {
 			io.write!(|m| { ..m, parts: m.parts.append(body) })
 			Ok(body)

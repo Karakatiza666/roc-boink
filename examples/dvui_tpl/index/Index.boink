@@ -1,6 +1,7 @@
 <script lang="roc">
 import core.Ctx
 import core.Io
+import core.Http
 
 # IX1 (docs/BOINK_WRITES.md 3.3): each row shows its index (`{i}`) in the item and in the
 # `{:then}` part of its `{#await}`. A hole that reads only the index reads the index path
@@ -13,8 +14,8 @@ Row : { id : U64, q : Str, n : U64, tags : List(Str) }
 
 Model : { rows : List(Row), next : U64 }
 
-look! : Str, Io({}) => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
-look! = |q, io| io.get_text!("http://index.test/q/${q}")
+look! : Str, Io({}) => Try(Str, Http.Error)
+look! = |q, io| Http.get("http://index.test/q/${q}").send!(io, Http.as_text)
 
 row_of : U64 -> Row
 row_of = |k| { id: k, q: "q${k.to_str()}", n: 0, tags: ["t"] }
