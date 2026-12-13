@@ -1,5 +1,5 @@
 // The site that `boink dev` serves (RT16d), run by scripts/dev-web.sh: node dev_site.mjs <url of
-// the base> <port>. The app is the routed template (templates/new/web-routes) with
+// the base> [--no-browser]. The app is the routed template (templates/new/web-routes) with
 // `Web.site("dist").base("/docs")` and a `www/` with a subdirectory (img/logo.svg):
 //   1. `/` redirects to the base;
 //   2. the base path answers the shell, the boot is boink's (`_boink/boot.js`), unhashed;
@@ -49,6 +49,9 @@ r = await get(`${base}/style.css`);
 check(r.status === 200 && r.headers.get('content-type') === 'text/css', 'a top-level www/ file is served');
 r = await get(`${base}/_boink/nope.js`);
 check(r.status === 404, '_boink/ serves only boink\'s files');
+
+// scripts/dev-web-mutants.sh: the fetch checks only (a mutant's browser checks fail slowly).
+if (process.argv[3] === '--no-browser') process.exit(fails ? 1 : 0);
 
 const browser = await chromium.launch({ env: browserEnv() });
 const page = await browser.newPage();

@@ -31,22 +31,38 @@ assert s.count(old) == 1, "mutant text not found once: " + old
 open(dst, "w").write(s.replace(old, new))
 PY
 	log=$m/dev.log
-	node "$m/dev.mjs" "$port" "$root/$rt/www" "$out" >"$log" 2>&1 </dev/null &
+	# dev.mjs ends when its stdin ends (boink stopped): a pipe that stays open for the check.
+	local hold spid
+	exec {hold}< <(sleep 130)
+	spid=$!
+	node "$m/dev.mjs" "$port" "$root/$rt/www" "$out" >"$log" 2>&1 <&"$hold" &
 	pid=$!
+	up=0
 	for _ in $(seq 100); do
-		(echo > "/dev/tcp/127.0.0.1/$port") 2>/dev/null && break
+		(echo > "/dev/tcp/127.0.0.1/$port") 2>/dev/null && { up=1; break; }
 		sleep 0.1
 	done
+	if [ $up = 0 ]; then
+		echo "FAIL mutant $name: the server did not start ($(head -c 200 "$log"))"
+		bad=1
+		kill "$pid" "$spid" 2>/dev/null
+		exec {hold}<&-
+		return
+	fi
 	PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
-		timeout 120 node tests/e2e/dev_site.mjs "http://127.0.0.1:$port" >"$m/site.out" 2>&1
+		timeout 120 node tests/e2e/dev_site.mjs "http://127.0.0.1:$port" --no-browser >"$m/site.out" 2>&1
 	rc=$?
-	kill "$pid" 2>/dev/null
+	kill "$pid" "$spid" 2>/dev/null
 	wait "$pid" 2>/dev/null
+	exec {hold}<&-
 	if [ $rc = 0 ]; then
 		echo "FAIL mutant $name: dev_site.mjs passed"
 		bad=1
+	elif killed=$(grep -m1 '^FAIL' "$m/site.out"); then
+		echo "PASS mutant $name killed: $killed"
 	else
-		echo "PASS mutant $name killed: $(grep -m1 '^FAIL' "$m/site.out" || echo "exit $rc")"
+		echo "FAIL mutant $name: dev_site.mjs failed without a failed check (exit $rc; $(head -c 200 "$m/site.out"))"
+		bad=1
 	fi
 }
 mutant base ".then((t) => t.trim() || '/', () => '/')" ".then(() => '/', () => '/')"
