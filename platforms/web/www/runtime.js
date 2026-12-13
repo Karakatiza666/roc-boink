@@ -427,7 +427,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   // Add-ons (RT4, EV2): the first use of a port that has one (a subscription, a command) loads it
   // with the page's importer, `await addons[name]()`, and calls `name(sendPort, root)`, which gives
   // the port's handler. Each command goes through the load, so they run in order.
-  const nav = (v) => (nav.f ??= addons.router().then((m) => m.router(sendPort, root))).then((f) => f(v));
+  const nav = (v) => (nav.f ??= (addons?.router?.() ?? Promise.reject(new Error('boink: the page gave no add-on "router" (mount option addons)'))).then((m) => m.router(sendPort, root))).then((f) => f(v));
   outPorts.set('boink.nav', nav);
   for (const [name, f] of life.ports) outPorts.set(name, f);
   // Files picked in file inputs, by id. The bytes stay in JS.
