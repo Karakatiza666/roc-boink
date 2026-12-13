@@ -40,6 +40,8 @@ pub fn reset(first: []const u8) void {
     notes.clearRetainingCapacity();
     if (load_url) |l| gpa.free(l);
     load_url = null;
+    if (focus_sel) |f| gpa.free(f);
+    focus_sel = null;
     at = 0;
     urls.append(gpa, dupe(first)) catch oom();
 }
@@ -162,13 +164,22 @@ pub fn takeLoad() ?[]u8 {
 // What the app asked of the host (the host reads it after the turn: `boink_engine_ask`)
 // ---------------------------------------------------------------------------
 
+/// A focus request (`Ctx.focus!`, say kind 9): `first` or `last`, a newline and the selector (`#id` or `[invalid]`), owned.
+var focus_sel: ?[]u8 = null;
+
+/// `ctx.focus!(selector)`: the host moves the first responder after the turn.
+pub fn askFocus(selector: []const u8) void {
+    if (focus_sel) |f| gpa.free(f);
+    focus_sel = dupe(selector);
+}
+
 /// One ask: `kind` 1, 2, 3 a navigation (push, replace, pop) with the entries before and after;
-/// 4 a URL for the system to open (`text`); 0 nothing.
+/// 4 a URL for the system to open (`text`); 5 a focus request (`text` `first\nSELECTOR` or `last\nSELECTOR`); 0 nothing.
 pub const Ask = struct { kind: u32 = 0, from: u32 = 0, to: u32 = 0, text: []const u8 = "" };
 
 var ask_buf: ?[]u8 = null;
 
-/// The next ask, oldest first (navigations, then a load); the text is valid
+/// The next ask, oldest first (navigations, then a load, then a focus); the text is valid
 /// until the next call.
 pub fn ask() Ask {
     if (ask_buf) |b| gpa.free(b);
@@ -181,6 +192,11 @@ pub fn ask() Ask {
     if (takeLoad()) |l| {
         ask_buf = l;
         return .{ .kind = 4, .text = l };
+    }
+    if (focus_sel) |f| {
+        focus_sel = null;
+        ask_buf = f;
+        return .{ .kind = 5, .text = f };
     }
     return .{};
 }
@@ -216,15 +232,17 @@ test "push, replace, go and the events" {
     const l = takeLoad().?;
     defer free(l);
     try std.testing.expectEqualStrings("https://example.com/x", l);
-    // The asks: the moves in order, then the load, then the load.
+    // The asks: the moves in order, then the load, then the focus request.
     reset("/");
     command("push\n/a");
     command("go\n-1");
     command("load\nhttps://example.com");
+    askFocus("first\n[invalid]");
     const want_asks = [_]Ask{
         .{ .kind = 1, .from = 0, .to = 1 },
         .{ .kind = 3, .from = 1, .to = 0 },
         .{ .kind = 4, .text = "https://example.com" },
+        .{ .kind = 5, .text = "first\n[invalid]" },
         .{},
     };
     for (want_asks) |w| {

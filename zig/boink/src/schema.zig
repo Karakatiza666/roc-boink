@@ -56,6 +56,10 @@ pub const Bind = struct {
     /// `{value}` the path and `{option}` the option's value. Empty: none.
     option_prop: []const u8 = "",
     option_flag: []const u8 = "",
+    /// FM11: the attribute of the element that holds the list of titles (macOS `choices`), for
+    /// an element whose choices are an attribute and not child elements: `{options}` in `value`
+    /// and `decode` is that attribute's expression (it must be a hole). Not with `options`.
+    options_attr: []const u8 = "",
     doc: []const u8 = "",
 
     /// The kinds of the field type of a `bind:` (FM10). `entry`: `Bind.Entry(t)`, a typed
@@ -1137,7 +1141,7 @@ pub fn resolve(comptime s: Schema) Schema {
         // FM10: `select multiple` has no hole of its own: each option has its flag hole.
         if ((b.hole == 0 and b.option_prop.len == 0) or b.event.len == 0) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` needs a `hole` and an `event`");
         if (b.hole != 0 and std.mem.count(u8, b.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of `bind:" ++ b.name ++ "` needs `{value}` one time");
-        if (b.options.len == 0 and (std.mem.indexOf(u8, b.value, "{options}") != null or std.mem.indexOf(u8, b.decode, "{options}") != null)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` uses `{options}` and needs `options`");
+        if (b.options.len == 0 and b.options_attr.len == 0 and (std.mem.indexOf(u8, b.value, "{options}") != null or std.mem.indexOf(u8, b.decode, "{options}") != null)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` uses `{options}` and needs `options`");
         if (b.options.len > 0 and (std.mem.indexOf(u8, b.option_value, "{option}") == null or std.mem.indexOf(u8, b.option_value, "{options}") == null)) @compileError("boink schema `" ++ s.name ++ "`: the `option_value` of `bind:" ++ b.name ++ "` needs `{option}` and `{options}`");
         if ((b.option_prop.len == 0) != (b.option_flag.len == 0) or (b.option_prop.len > 0 and b.options.len == 0)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` has `option_prop` and `option_flag` together, with `options`");
         if (b.attr.len == 0 and (std.mem.indexOf(u8, b.value, "{attr}") != null or std.mem.indexOf(u8, b.decode, "{attr}") != null)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` uses `{attr}` and needs `attr`");

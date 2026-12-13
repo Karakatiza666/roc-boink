@@ -204,7 +204,9 @@ const uint8_t *boink_engine_nav_url(size_t *len);
 /* What the app asked of the host in the turn that just ran; call until it returns 0 (read
  * only; main thread, outside the engine). 1, 2 or 3: a navigation (push, replace, pop) from
  * entry `from` to entry `to` (scroll positions are kept per entry); 4: open `text` with the
- * system (a `Router.load!`, or a push to another origin). `text` is valid until the next call. */
+ * system (a `Router.load!`, or a push to another origin); 5: `ctx.focus!`, `text` the
+ * "first\nSELECTOR" or "last\nSELECTOR" (`#id` or `[invalid]`): the first (or last) matching view in key-view order becomes the first
+ * responder. `text` is valid until the next call. */
 uint32_t boink_engine_ask(uint32_t *from, uint32_t *to, const uint8_t **text, size_t *len);
 
 /* Timer `id` (a TIMER record) is due; `now_ms`: ms since the Unix epoch. 1: its reply

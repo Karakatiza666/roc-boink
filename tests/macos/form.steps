@@ -1,0 +1,14 @@
+# examples/macos/form_tpl on the Linux test host (FM11; the step verbs:
+# platforms/macos/engine/linux_host.zig). `maxlength` is the Name field's formatter: typing past
+# 12 characters is refused, character by character, so the field keeps 12 and an `input`
+# event is sent only for the characters that fit. Typing into Email moves the focus there, and
+# Name stops editing: its `blur` touches it ("A" has one character), which shows its message,
+# and `invalid` is set on it.
+start
+type text-field "Name" "abcdefghij"
+type text-field "Name" "klmnopq"
+type text-field "Name" "z"
+dump
+fill text-field "Name" "A"
+type text-field "Email" "a"
+dump

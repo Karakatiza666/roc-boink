@@ -449,9 +449,13 @@ const Sink = struct {
     /// table model's `animatedChange` always falls through to `noteNumberOfRowsChanged`, the
     /// Swift bug of MA1 (Lists.swift `animatedChange` returning nil). fade-rows.scm must fail.
     mutant_fallback: bool = false,
-    /// `BOINK_LINUX_MUTANT=route-dropped` (scripts/spec-macos.sh): the host's own history moves
-    /// reach no engine (a route change is dropped).
+    /// `BOINK_LINUX_MUTANT=route-dropped|focus-last|blur-silent` (scripts/spec-macos.sh): the
+    /// host's own history moves reach no engine (a route change is dropped), a focus request takes
+    /// the last match and not the first (the first invalid field), and a field that loses the focus
+    /// sends no `blur` (the touch).
     mutant_route: bool = false,
+    mutant_focus_last: bool = false,
+    mutant_blur: bool = false,
     /// The table of each `list` (Lists.swift `ListBox`), by the list's handle, and the AppKit
     /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
     tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
@@ -479,6 +483,8 @@ const Sink = struct {
             s.mutant_click_first = std.mem.eql(u8, m, "click-before-action");
             s.mutant_capture = std.mem.eql(u8, m, "capture-ignored");
             s.mutant_route = std.mem.eql(u8, m, "route-dropped");
+            s.mutant_focus_last = std.mem.eql(u8, m, "focus-last");
+            s.mutant_blur = std.mem.eql(u8, m, "blur-silent");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
@@ -1978,9 +1984,42 @@ fn afterTurn(s: *Sink) Bad!void {
         var len: usize = 0;
         const kind = boink_engine_ask(&from, &to, &text, &len);
         if (kind == 0) break;
-        _ = text;
-        _ = len;
+        if (kind == 5) try focusBySelector(s, text[0..len]);
     }
+}
+
+/// An element a focus request may reach: the controls that take the first responder.
+fn focusTarget(n: *const Node) bool {
+    if (n.kind != ops.PROTO_ELEMENT) return false;
+    const eq = std.mem.eql;
+    if (!(eq(u8, n.name, "text-field") or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "slider"))) return false;
+    return !eq(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
+}
+
+/// The first (or last) element in the tree's order that `sel` matches and that takes the focus:
+/// `#id` (its `id` attribute) or `[invalid]` (its `invalid` attribute is true).
+fn findBySelector(s: *Sink, h: u32, sel: []const u8, last: bool, found: *u32) void {
+    if (found.* != NONE and !last) return;
+    const n = s.node(h);
+    if (h != 0 and focusTarget(n)) {
+        const hit = if (sel.len > 1 and sel[0] == '#')
+            std.mem.eql(u8, Sink.attrOf(n, "id") orelse "\x00", sel[1..])
+        else if (std.mem.eql(u8, sel, "[invalid]"))
+            std.mem.eql(u8, Sink.attrOf(n, "invalid") orelse "false", "true")
+        else
+            false;
+        if (hit) found.* = h;
+    }
+    for (n.kids.items) |k| findBySelector(s, k, sel, last, found);
+}
+
+/// `ctx.focus!(selector)` (`first\nSELECTOR` or `last\nSELECTOR`): the first or last matching
+/// element becomes the first responder (the Swift host's `focusBySelector`).
+fn focusBySelector(s: *Sink, text: []const u8) Bad!void {
+    const nl = std.mem.indexOfScalar(u8, text, '\n') orelse return;
+    var found: u32 = NONE;
+    findBySelector(s, 0, text[nl + 1 ..], s.mutant_focus_last or std.mem.eql(u8, text[0..nl], "last"), &found);
+    if (found != NONE and !hasFocus(s, found)) try moveFocus(s, found);
 }
 
 /// The pointer moves onto `h`: the hover chain, unless the pointer is captured or locked.
@@ -2247,6 +2286,17 @@ fn windowedRow(s: *Sink, h: u32) u32 {
 /// when it is still mounted, the row it entered `focusin` (Lists.swift `focusMoved`), so the
 /// engine keeps the focused row mounted (the `pin` of the schema's `window`).
 fn moveFocus(s: *Sink, to: u32) Bad!void {
+    const old = s.focus;
+    try moveFocusTo(s, to);
+    // FM11: a text field or text area that stops being the first responder sends `blur`
+    // (`controlTextDidEndEditing`, `textDidEndEditing`; Views.swift).
+    if (!s.mutant_blur and old[0] != NONE and old[0] != to and alive(s, old) and s.route(old[0], "blur") != null) {
+        const name = s.node(old[0]).name;
+        if (std.mem.eql(u8, name, "text-field") or std.mem.eql(u8, name, "text-area")) try send(s, old[0], "blur", "");
+    }
+}
+
+fn moveFocusTo(s: *Sink, to: u32) Bad!void {
     if (to == NONE) {
         s.focus = .{ NONE, 0 };
     } else {
@@ -2348,7 +2398,14 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const l = try locate(s, w[1 .. w.len - 1]);
         if (1 + l.used + 1 != w.len) return error.BadStep;
         const value = try focusField(s, l.h);
-        const text = w[w.len - 1][1..];
+        var text = w[w.len - 1][1..];
+        // FM11: `maxlength` (the field's `MaxLength` formatter, Views.swift) refuses each typed
+        // character that would pass it.
+        if (Sink.attrOf(s.node(l.h), "maxlength")) |m| {
+            const limit = std.fmt.parseInt(usize, m, 10) catch value.len + text.len;
+            text = text[0..@min(text.len, limit -| value.len)];
+            if (text.len == 0) return;
+        }
         const data = std.mem.concat(gpa, u8, &.{ value[0..s.caret], text, value[s.caret..] }) catch oom();
         defer gpa.free(data);
         s.caret += text.len;

@@ -716,6 +716,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "tasks", .module = "Tasks" },
         .{ .name = "about", .module = "About" },
         .{ .name = "search", .module = "Search" },
+        // FM11: the form of examples/macos/form_tpl: `maxlength` typing, the blur touch and `invalid`.
+        .{ .name = "form", .module = "Signup" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         // FL1 F5: an app without `ops` stops in `roc_view`, before a view is made (the

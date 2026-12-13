@@ -585,9 +585,14 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return answer(200, 0, "");
         },
         // The router (RT6): a command of the port `boink.nav` (say kind 6, `nav.zig`); its event
-        // is delivered after the handler.
+        // is delivered after the handler. And `ctx.focus!` (say kind 9): the host moves the
+        // first responder after the turn (`boink_engine_ask`).
         92 => {
             nav.command(text);
+            return answer(200, 0, "");
+        },
+        93 => {
+            nav.askFocus(text);
             return answer(200, 0, "");
         },
         83 => return answer(if (store.release(num)) 200 else 4, 0, ""),

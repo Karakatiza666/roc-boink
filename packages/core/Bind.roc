@@ -7,6 +7,7 @@
 ## | range, color | a type with `from_str`, `to_str` | `to_str` | `value` |
 ## | select, option values | the options' type | `option_key` | `option` |
 ## | `select multiple` | `List(t)` | each option's `selected` | `options` |
+## | macOS dropdown, segmented with `values` | the values' type | `choice_title` | `choice` |
 Bind :: [].{
 
 	## What a text-entry input holds when the field wants a typed value: `""` is `Empty`,
@@ -70,8 +71,32 @@ Bind :: [].{
 			Ok(n) => n.to_str()
 			Err(_) => ""
 		}
+
+	## A pop-up's or segmented control's choice (macOS `choices` and `values`, two lists of one
+	## length): the value at the place of the chosen title; the old value for a title that is not
+	## listed. A title that is listed twice stands for its first place.
+	choice : Str, List(Str), List(t), t -> t
+	choice = |text, titles, vals, old|
+		match titles.find_first_index(|x| x == text) {
+			Ok(n) => vals.get(n) ?? old
+			Err(_) => old
+		}
+
+	## The title that shows `v`: the one at the place of `v` among `values` ("" when none).
+	choice_title : List(Str), List(t), t -> Str where [t.is_eq : t, t -> Bool]
+	choice_title = |titles, vals, v|
+		match vals.find_first_index(|o| o == v) {
+			Ok(n) => titles.get(n) ?? ""
+			Err(_) => ""
+		}
 }
 
+expect {
+	plans : List([Free, Pro, Team])
+	plans = [Free, Pro, Team]
+	titles = ["Free", "Pro", "Team"]
+	Bind.choice("Pro", titles, plans, Free) == Pro and Bind.choice("x", titles, plans, Team) == Team and Bind.choice_title(titles, plans, Team) == "Team" and Bind.choice_title(titles, [Free], Pro) == ""
+}
 expect Bind.entry("42") == Ok(42.U8)
 expect Bind.entry(" 42 ") == Ok(42.U8)
 expect {

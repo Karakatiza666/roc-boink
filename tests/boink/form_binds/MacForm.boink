@@ -3,8 +3,10 @@ import core.Form
 
 Code : [Required, Server(Str)]
 
+Plan : [Free, Pro]
+
 ## The draft of a macOS form: the same `Form` and `check` as on the web.
-Draft := { name : Str, agree : Bool, plan : Str, level : I64 }.{
+Draft := { name : Str, agree : Bool, plan : Plan, tier : Str, level : U8 }.{
 	check : Draft -> Form.Report({ name : Str }, Code)
 	check = |d| {
 		all = (if (d.name.is_empty()) [{ path: "name", code: Required }] else []).concat(if (d.agree) [] else [{ path: "agree", code: Required }])
@@ -15,13 +17,16 @@ Draft := { name : Str, agree : Bool, plan : Str, level : I64 }.{
 Model : { signup : Form(Draft, Code) }
 </script>
 
-<!-- FM3 on macOS: the key and `edit` in each bind's act; a choice (checkbox, dropdown,
-     segmented, slider) is touched there too. A text field is touched by the submit. -->
+<!-- FM3 and FM11 on macOS: the key and `edit` in each bind's act; a choice (checkbox, dropdown,
+     segmented, slider) is touched there too, a text field on `blur`. Each bound view has
+     `invalid={...}` and the form's focus effect focuses the first `[invalid]` view. The dropdown
+     binds a `Plan` through `values` (parallel to `choices`), the slider a `U8`. -->
 <vstack>
 	<form onsubmit={|_| signup = signup.touch("")}>
-		<text-field bind:value={signup.draft.name} aria-label="Name" />
+		<text-field bind:value={signup.draft.name} maxlength={20} aria-label="Name" />
 		<checkbox title="I agree" bind:checked={signup.draft.agree} />
-		<dropdown choices={["free", "pro"]} bind:value={signup.draft.plan} aria-label="Plan" />
+		<dropdown choices={["free", "pro"]} values={[Free, Pro]} bind:value={signup.draft.plan} aria-label="Plan" />
+		<segmented choices={["a", "b"]} bind:value={signup.draft.tier} aria-label="Tier" />
 		<slider min={0} max={10} bind:value={signup.draft.level} aria-label="Level" />
 		<button submit>Save</button>
 	</form>

@@ -3175,6 +3175,22 @@ pub const Gen = struct {
         if (b.import.len > 0) try g.addImport(b.import);
         var u: BindUse = .{ .b = b };
         if (b.options.len > 0) u.opts = try g.optionList(el, b);
+        // FM11: the titles are an attribute of the element (macOS `choices={[...]}`).
+        if (b.options_attr.len > 0) {
+            for (el.attrs) |*x| {
+                if (x.form != .plain or !std.mem.eql(u8, x.name.text(g.src), b.options_attr)) continue;
+                const e = switch (x.value) {
+                    .expr => |e| e,
+                    else => break,
+                };
+                try g.checkBoinkNames(g.src, e.toks);
+                const c = g.exprCode(e);
+                for (try g.uses(c)) |us| try g.checkUnbound(us.name, us.start, c.buf, c.toks, false);
+                u.opts = c;
+                break;
+            }
+            if (u.opts == null) return g.fail(at.name.start, "BIND TYPE", "`{s}` of a typed field needs `{s}={{...}}` on this `<{s}>`: the list of titles, with a `values={{...}}` list of the field's values of the same length.", .{ what, b.options_attr, tag });
+        }
         if (b.attr.len == 0) return u;
         for (el.attrs) |*x| {
             if (x.form != .plain or !std.mem.eql(u8, x.name.text(g.src), b.attr)) continue;
@@ -3467,8 +3483,10 @@ pub const Gen = struct {
     /// reads it, so it is not a hole of the element.
     fn bindReads(g: *Gen, el: *const parse.Element, name: []const u8) !bool {
         for (el.attrs) |x| if (g.attrKind(x) == .bind) {
-            const b = g.opts.schema.bindOf(el.tag.text(g.src), x.arg.text(g.src), try g.statics(el)) orelse continue;
-            if (b.refuse.len == 0 and std.mem.eql(u8, b.attr, name)) return true;
+            // The entry that the bind's field type picks (FM11: a typed dropdown reads `values`).
+            const ty = try g.bindType(&x);
+            const b = g.opts.schema.bindOfType(el.tag.text(g.src), x.arg.text(g.src), try g.statics(el), if (ty) |t| t.kind else null) orelse continue;
+            if (b.refuse.len == 0 and b.attr.len > 0 and std.mem.eql(u8, b.attr, name)) return true;
         };
         return false;
     }
@@ -8739,7 +8757,9 @@ pub const Gen = struct {
                         const h = try g.textHole(e.span.start, what, codes.items, try g.pattern(b.value, "", c, more.items));
                         try out.append(g.a, .{ .hole = .{ .kind = b.hole, .name = b.propName(), .idx = h } });
                     }
-                    if (u.opts) |o| g.opt_next = .{ .b = b, .opts = o, .path = c };
+                    if (u.opts) |o| {
+                        if (b.options.len > 0) g.opt_next = .{ .b = b, .opts = o, .path = c };
+                    }
                     const bh = try g.handler(g.mergedOn(el, b.event) orelse at, el, b.event, null, if (g.mergedOn(el, b.event) != null) at else null, .{});
                     try g.oneWriterList(out.items, bh, at.name.start);
                     try out.append(g.a, .{ .on = bh });

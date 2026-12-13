@@ -3,6 +3,7 @@
 import core.View
 import core.Attr
 import macos.Mac
+import core.Bind
 import core.Input
 import core.Ctx
 import core.Template
@@ -52,6 +53,9 @@ boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, items: boink_
 # ---- root field writes that read the old value ----
 boink_over_items : Model, (List(Item) -> List(Item)) -> Model
 boink_over_items = |boink_m, boink_f| { ..boink_m, items: boink_f(boink_m.items) }
+
+boink_over_level : Model, (I64 -> I64) -> Model
+boink_over_level = |boink_m, boink_f| { ..boink_m, level: boink_f(boink_m.level) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
@@ -149,71 +153,76 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 		38 => I64.to_str(0)
 		# Gallery.boink:32:23 max, also Gallery.boink:33:17
 		39 => I64.to_str(100)
-		# Gallery.boink:32:40 bind:value, also Gallery.boink:33:29
+		# Gallery.boink:32:40 bind:value
 		40 => {
+			level = boink_m.level
+			level.to_str()
+		}
+		# Gallery.boink:33:29 value
+		41 => {
 			level = boink_m.level
 			boink_str(level)
 		}
 		# Gallery.boink:33:42 size
-		41 => Mac.control_size_word(Mini)
+		42 => Mac.control_size_word(Mini)
 		# Gallery.boink:35:21 choices
-		42 => Mac.choices_word(["Low", "High"])
+		43 => Mac.choices_word(["Low", "High"])
 		# Gallery.boink:35:50 bind:value, also Gallery.boink:36:55
-		43 => {
+		44 => {
 			pick = boink_m.pick
 			boink_str(pick)
 		}
 		# Gallery.boink:36:22 choices
-		44 => Mac.choices_word(["Day", "Week", "Month"])
+		45 => Mac.choices_word(["Day", "Week", "Month"])
 		# Gallery.boink:36:91 size
-		45 => Mac.control_size_word(Regular)
+		46 => Mac.control_size_word(Regular)
 		# Gallery.boink:37:26 opening-height
-		46 => U32.to_str(240)
+		47 => U32.to_str(240)
 		# Gallery.boink:37:40 spacing
-		47 => U32.to_str(4)
+		48 => U32.to_str(4)
 		# Gallery.boink:37:52 padding
-		48 => Mac.insets_word(Zero)
+		49 => Mac.insets_word(Zero)
 		# Gallery.boink:37:66 height
-		49 => Mac.length_word(AtMost(400))
+		50 => Mac.length_word(AtMost(400))
 		# Gallery.boink:38:25 opening-height
-		50 => U32.to_str(320)
+		51 => U32.to_str(320)
 		# Gallery.boink:38:37 width
-		51 => Mac.length_word(Fill)
+		52 => Mac.length_word(Fill)
 		# Gallery.boink:40:19 spacing
-		52 => U32.to_str(6)
+		53 => U32.to_str(6)
 		# Gallery.boink:40:31 padding
-		53 => Mac.insets_word(All(2))
+		54 => Mac.insets_word(All(2))
 		# Gallery.boink:40:46 align
-		54 => Mac.vertical_align_word(Center)
+		55 => Mac.vertical_align_word(Center)
 		# Gallery.boink:41:23 title
-		55 => {
+		56 => {
 			item = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(item.title)
 		}
 		# Gallery.boink:41:44 checked
-		56 => {
+		57 => {
 			item = boink_item_0(boink_m, boink_env, boink_d)
 			if (item.done) "true" else "false"
 		}
 		# Gallery.boink:42:20 role
-		57 => Mac.role_word(Destructive)
+		58 => Mac.role_word(Destructive)
 		# Gallery.boink:42:40 bezel
-		58 => Mac.bezel_word(Borderless)
+		59 => Mac.bezel_word(Borderless)
 		# Gallery.boink:42:58 icon
-		59 => Mac.icon_word(NoIcon)
+		60 => Mac.icon_word(NoIcon)
 		# Gallery.boink:42:81 title-display
-		60 => Mac.title_display_word(Hidden)
+		61 => Mac.title_display_word(Hidden)
 		# Gallery.boink:49:60 scaling
-		61 => Mac.image_scaling_word(Fit)
+		62 => Mac.image_scaling_word(Fit)
 		# Gallery.boink:49:72 width
-		62 => Mac.length_word(Fixed(64))
+		63 => Mac.length_word(Fixed(64))
 		# Gallery.boink:58:22 value
-		63 => {
+		64 => {
 			heard = boink_m.heard
 			boink_str(heard)
 		}
 		# Gallery.boink:60:18 keys
-		64 => Mac.keys_word([Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)])
+		65 => Mac.keys_word([Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)])
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Gallery.boink"
 	}
 
@@ -261,7 +270,7 @@ boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 		4 => {
 			var $boink_m = boink_m
 			boink_bound = boink_ev
-			$boink_m = { ..$boink_m, level: I64.from_str(boink_bound) ?? 0 }
+			$boink_m = boink_over_level($boink_m, |level| Bind.value(boink_bound, level))
 			$boink_m
 		}
 		# Gallery.boink:35:50 bind:value (change), no list
@@ -434,26 +443,26 @@ boink_view =
 			View.node("checkbox", [Static("title", "Enabled"), Hole(11, "checked", boink_t(25)), boink_on("change", 0, 3), Hole(11, "title-display", boink_t(36)), Static("enabled", "true"), Hole(11, "size", boink_t(37))], []),
 			View.node("checkbox", [Static("title", "Static"), Static("checked", "false")], []),
 			View.node("slider", [Hole(11, "min", boink_t(38)), Hole(11, "max", boink_t(39)), Hole(12, "value", boink_t(40)), boink_on("input", 0, 4), Hole(11, "enabled", boink_t(25)), Static("size", "small"), Static("aria-label", "Level")], []),
-			View.node("progress", [Hole(11, "max", boink_t(39)), Hole(11, "value", boink_t(40)), Hole(11, "size", boink_t(41))], []),
+			View.node("progress", [Hole(11, "max", boink_t(39)), Hole(11, "value", boink_t(41)), Hole(11, "size", boink_t(42))], []),
 			View.node("progress", [Static("indeterminate", ""), Static("value", "1")], []),
-			View.node("dropdown", [Hole(11, "choices", boink_t(42)), Hole(12, "value", boink_t(43)), boink_on("change", 0, 5), Static("enabled", "false"), Static("size", "mini"), Static("aria-label", "Pick")], []),
-			View.node("segmented", [Hole(11, "choices", boink_t(44)), Hole(12, "value", boink_t(43)), boink_on("change", 0, 6), Hole(11, "size", boink_t(45)), Static("aria-label", "Span")], []),
+			View.node("dropdown", [Hole(11, "choices", boink_t(43)), Hole(12, "value", boink_t(44)), boink_on("change", 0, 5), Static("enabled", "false"), Static("size", "mini"), Static("aria-label", "Pick")], []),
+			View.node("segmented", [Hole(11, "choices", boink_t(45)), Hole(12, "value", boink_t(44)), boink_on("change", 0, 6), Hole(11, "size", boink_t(46)), Static("aria-label", "Span")], []),
 			View.node(
 				"scroll",
-				[Hole(11, "opening-height", boink_t(46)), Hole(11, "spacing", boink_t(47)), Hole(11, "padding", boink_t(48)), Hole(11, "height", boink_t(49))],
+				[Hole(11, "opening-height", boink_t(47)), Hole(11, "spacing", boink_t(48)), Hole(11, "padding", boink_t(49)), Hole(11, "height", boink_t(50))],
 				[
 					View.node(
 						"list",
-						[Hole(11, "opening-height", boink_t(50)), Hole(11, "width", boink_t(51))],
+						[Hole(11, "opening-height", boink_t(51)), Hole(11, "width", boink_t(52))],
 						[
 							Each(
 								boink_k(0),
 								View.node(
 									"row",
-									[Hole(11, "spacing", boink_t(52)), Hole(11, "padding", boink_t(53)), Hole(11, "align", boink_t(54)), boink_on("select", 0, 7)],
+									[Hole(11, "spacing", boink_t(53)), Hole(11, "padding", boink_t(54)), Hole(11, "align", boink_t(55)), boink_on("select", 0, 7)],
 									[
-										View.node("checkbox", [Hole(11, "title", boink_t(55)), Hole(11, "checked", boink_t(56))], []),
-										View.node("button", [Hole(11, "role", boink_t(57)), Hole(11, "bezel", boink_t(58)), Hole(11, "icon", boink_t(59)), Hole(11, "title-display", boink_t(60)), boink_on("click", 1, 8)], [View.text("Remove")]),
+										View.node("checkbox", [Hole(11, "title", boink_t(56)), Hole(11, "checked", boink_t(57))], []),
+										View.node("button", [Hole(11, "role", boink_t(58)), Hole(11, "bezel", boink_t(59)), Hole(11, "icon", boink_t(60)), Hole(11, "title-display", boink_t(61)), boink_on("click", 1, 8)], [View.text("Remove")]),
 									],
 								),
 							),
@@ -462,7 +471,7 @@ boink_view =
 				],
 			),
 			View.node("divider", [], []),
-			View.node("hover", [boink_on("hover", 0, 9)], [View.node("asset-image", [Static("asset", "logo.png"), Static("aria-label", "Logo"), Hole(11, "scaling", boink_t(61)), Hole(11, "width", boink_t(62))], [])]),
+			View.node("hover", [boink_on("hover", 0, 9)], [View.node("asset-image", [Static("asset", "logo.png"), Static("aria-label", "Logo"), Hole(11, "scaling", boink_t(62)), Hole(11, "width", boink_t(63))], [])]),
 			View.node("asset-image", [Static("asset", "mark.png"), Static("scaling", "original")], []),
 			View.node("box", [boink_on("pointerdown", 128, 10), boink_on("pointermove", 256, 11), boink_on("pointerup", 0, 12), boink_on("pointercancel", 0, 13), boink_on("click", 0, 14), boink_on("auxclick", 0, 15), boink_on("contextmenu", 32, 16), boink_on("wheel", 32, 17), boink_on("hover", 0, 18), boink_on("lock", 0, 19)], [View.node("box", [boink_on("pointerdown", 512, 20)], [])]),
 			View.node(
@@ -470,10 +479,10 @@ boink_view =
 				[Static("align", "center")],
 				[
 					View.node("button", [Static("bezel", "accessory-bar"), Static("role", "cancel"), boink_on("click", 0, 21)], [View.text("Clear")]),
-					View.node("text-field", [Hole(12, "value", boink_t(63)), Static("bezel", "square"), Hole(11, "aria-label", boink_t(16))], []),
+					View.node("text-field", [Hole(12, "value", boink_t(64)), Static("bezel", "square"), Hole(11, "aria-label", boink_t(16))], []),
 				],
 			),
-			View.node("shortcut", [Hole(11, "keys", boink_t(64)), boink_on("key", 0, 22)], []),
+			View.node("shortcut", [Hole(11, "keys", boink_t(65)), boink_on("key", 0, 22)], []),
 		],
 	)
 
@@ -585,47 +594,47 @@ boink_spec_0 = [
 	{ c: 10, n: 0, a: "aria-label", b: "Level", i: 0, j: 0 },
 	{ c: 1, n: 0, a: "progress", b: "", i: 0, j: 0 },
 	{ c: 11, n: 0, a: "max", b: "0", i: 39, j: 0 },
-	{ c: 11, n: 0, a: "value", b: "32", i: 40, j: 0 },
-	{ c: 11, n: 0, a: "size", b: "0", i: 41, j: 0 },
+	{ c: 11, n: 0, a: "value", b: "32", i: 41, j: 0 },
+	{ c: 11, n: 0, a: "size", b: "0", i: 42, j: 0 },
 	{ c: 1, n: 0, a: "progress", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "indeterminate", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "value", b: "1", i: 0, j: 0 },
 	{ c: 1, n: 0, a: "dropdown", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "choices", b: "0", i: 42, j: 0 },
-	{ c: 12, n: 0, a: "value", b: "64", i: 43, j: 0 },
+	{ c: 11, n: 0, a: "choices", b: "0", i: 43, j: 0 },
+	{ c: 12, n: 0, a: "value", b: "64", i: 44, j: 0 },
 	{ c: 20, n: 0, a: "change", b: "64", i: 5, j: 0 },
 	{ c: 10, n: 0, a: "enabled", b: "false", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "size", b: "mini", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "aria-label", b: "Pick", i: 0, j: 0 },
 	{ c: 1, n: 0, a: "segmented", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "choices", b: "0", i: 44, j: 0 },
-	{ c: 12, n: 0, a: "value", b: "64", i: 43, j: 0 },
+	{ c: 11, n: 0, a: "choices", b: "0", i: 45, j: 0 },
+	{ c: 12, n: 0, a: "value", b: "64", i: 44, j: 0 },
 	{ c: 20, n: 0, a: "change", b: "64", i: 6, j: 0 },
-	{ c: 11, n: 0, a: "size", b: "0", i: 45, j: 0 },
+	{ c: 11, n: 0, a: "size", b: "0", i: 46, j: 0 },
 	{ c: 10, n: 0, a: "aria-label", b: "Span", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "scroll", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "opening-height", b: "0", i: 46, j: 0 },
-	{ c: 11, n: 0, a: "spacing", b: "0", i: 47, j: 0 },
-	{ c: 11, n: 0, a: "padding", b: "0", i: 48, j: 0 },
-	{ c: 11, n: 0, a: "height", b: "0", i: 49, j: 0 },
+	{ c: 11, n: 0, a: "opening-height", b: "0", i: 47, j: 0 },
+	{ c: 11, n: 0, a: "spacing", b: "0", i: 48, j: 0 },
+	{ c: 11, n: 0, a: "padding", b: "0", i: 49, j: 0 },
+	{ c: 11, n: 0, a: "height", b: "0", i: 50, j: 0 },
 	{ c: 1, n: 1, a: "list", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "opening-height", b: "0", i: 50, j: 0 },
-	{ c: 11, n: 0, a: "width", b: "0", i: 51, j: 0 },
+	{ c: 11, n: 0, a: "opening-height", b: "0", i: 51, j: 0 },
+	{ c: 11, n: 0, a: "width", b: "0", i: 52, j: 0 },
 	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
 	{ c: 4, n: 0, a: "", b: "4", i: 0, j: 0 },
 	{ c: 1, n: 2, a: "row", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "spacing", b: "0", i: 52, j: 0 },
-	{ c: 11, n: 0, a: "padding", b: "0", i: 53, j: 0 },
-	{ c: 11, n: 0, a: "align", b: "0", i: 54, j: 0 },
+	{ c: 11, n: 0, a: "spacing", b: "0", i: 53, j: 0 },
+	{ c: 11, n: 0, a: "padding", b: "0", i: 54, j: 0 },
+	{ c: 11, n: 0, a: "align", b: "0", i: 55, j: 0 },
 	{ c: 20, n: 0, a: "select", b: "128", i: 7, j: 0 },
 	{ c: 1, n: 0, a: "checkbox", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "title", b: "256", i: 55, j: 0 },
-	{ c: 11, n: 0, a: "checked", b: "512", i: 56, j: 0 },
+	{ c: 11, n: 0, a: "title", b: "256", i: 56, j: 0 },
+	{ c: 11, n: 0, a: "checked", b: "512", i: 57, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "role", b: "0", i: 57, j: 0 },
-	{ c: 11, n: 0, a: "bezel", b: "0", i: 58, j: 0 },
-	{ c: 11, n: 0, a: "icon", b: "0", i: 59, j: 0 },
-	{ c: 11, n: 0, a: "title-display", b: "0", i: 60, j: 0 },
+	{ c: 11, n: 0, a: "role", b: "0", i: 58, j: 0 },
+	{ c: 11, n: 0, a: "bezel", b: "0", i: 59, j: 0 },
+	{ c: 11, n: 0, a: "icon", b: "0", i: 60, j: 0 },
+	{ c: 11, n: 0, a: "title-display", b: "0", i: 61, j: 0 },
 	{ c: 21, n: 0, a: "click", b: "4", i: 8, j: 0 },
 	{ c: 2, n: 0, a: "Remove", b: "", i: 0, j: 0 },
 	{ c: 1, n: 0, a: "divider", b: "", i: 0, j: 0 },
@@ -634,8 +643,8 @@ boink_spec_0 = [
 	{ c: 1, n: 0, a: "asset-image", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "asset", b: "logo.png", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "aria-label", b: "Logo", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "scaling", b: "0", i: 61, j: 0 },
-	{ c: 11, n: 0, a: "width", b: "0", i: 62, j: 0 },
+	{ c: 11, n: 0, a: "scaling", b: "0", i: 62, j: 0 },
+	{ c: 11, n: 0, a: "width", b: "0", i: 63, j: 0 },
 	{ c: 1, n: 0, a: "asset-image", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "asset", b: "mark.png", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "scaling", b: "original", i: 0, j: 0 },
@@ -660,11 +669,11 @@ boink_spec_0 = [
 	{ c: 20, n: 0, a: "click", b: "32768", i: 21, j: 0 },
 	{ c: 2, n: 0, a: "Clear", b: "", i: 0, j: 0 },
 	{ c: 1, n: 0, a: "text-field", b: "", i: 0, j: 0 },
-	{ c: 12, n: 0, a: "value", b: "32768", i: 63, j: 0 },
+	{ c: 12, n: 0, a: "value", b: "32768", i: 64, j: 0 },
 	{ c: 10, n: 0, a: "bezel", b: "square", i: 0, j: 0 },
 	{ c: 11, n: 0, a: "aria-label", b: "2", i: 16, j: 0 },
 	{ c: 1, n: 0, a: "shortcut", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "keys", b: "0", i: 64, j: 0 },
+	{ c: 11, n: 0, a: "keys", b: "0", i: 65, j: 0 },
 	{ c: 20, n: 0, a: "key", b: "32768", i: 22, j: 0 },
 ]
 

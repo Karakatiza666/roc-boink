@@ -226,6 +226,8 @@ ctx_for = |block| {
 			# command (`a` the port, `b` the text) moves the history, and the event comes back on
 			# the app's `<boink:port name="boink.nav">` after the handler.
 			6 => if (a == "boink.nav") nav!(92, b)
+			# `ctx.focus!` (FM11): `#id` or `[invalid]`; the host moves the first responder after the turn.
+			9 => nav!(93, "${b}\n${a}")
 			# Modals and the other navigation sends have no macOS meaning.
 			_ => {}
 		},
@@ -240,8 +242,8 @@ ctx_for = |block| {
 	},
 }
 
-# The router's ask of a handler (`Ctx.say!` kind 6): `Host.call!` of kind 92 (a command
-# of the port `boink.nav`), answered at once; the host reads the effect
+# The router and focus asks of a handler (`Ctx.say!` kinds 6 and 9): `Host.call!` of kind 92 (a command
+# of the port `boink.nav`) or 93 (a focus selector), answered at once; the host reads the effect
 # after the turn.
 nav! : U32, Str => {}
 nav! = |kind, text| {

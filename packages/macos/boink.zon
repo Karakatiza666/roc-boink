@@ -59,12 +59,12 @@
         .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align" }, .doc = "an NSTextField label of its text" },
         .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit", "aria-label" }, .doc = "an NSButton titled by its text" },
         // `aria-label` (text, AX4) is the accessible name; it wins over the text, title or symbol.
-        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size", "aria-label" }, .doc = "an editable NSTextField" },
-        .{ .name = "text-area", .attrs = .{ "value", "design", "aria-label" }, .doc = "an NSTextView in an NSScrollView" },
-        .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled", "title-display", "size", "aria-label" }, .doc = "a checkbox NSButton" },
-        .{ .name = "slider", .attrs = .{ "min", "max", "value", "enabled", "size", "aria-label" }, .doc = "an NSSlider" },
-        .{ .name = "dropdown", .attrs = .{ "choices", "value", "enabled", "size", "aria-label" }, .doc = "an NSPopUpButton" },
-        .{ .name = "segmented", .attrs = .{ "choices", "value", "enabled", "size", "aria-label" }, .doc = "an NSSegmentedControl" },
+        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size", "aria-label", "invalid", "maxlength" }, .doc = "an editable NSTextField; sends input, and blur when it stops editing" },
+        .{ .name = "text-area", .attrs = .{ "value", "design", "aria-label", "invalid" }, .doc = "an NSTextView in an NSScrollView; sends input, and blur when it stops editing" },
+        .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled", "title-display", "size", "aria-label", "invalid" }, .doc = "a checkbox NSButton" },
+        .{ .name = "slider", .attrs = .{ "min", "max", "value", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSSlider" },
+        .{ .name = "dropdown", .attrs = .{ "choices", "values", "value", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSPopUpButton; `values` (with `bind:value`) is the list of the field's values, one for each choice" },
+        .{ .name = "segmented", .attrs = .{ "choices", "values", "value", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSSegmentedControl; `values` (with `bind:value`) is the list of the field's values, one for each choice" },
         .{ .name = "image", .attrs = .{ "symbol", "color", "text-style", "scale", "aria-label" }, .doc = "an NSImageView of an SF Symbol" },
         .{ .name = "asset-image", .attrs = .{ "asset", "aria-label", "scaling" }, .doc = "an image of the app's assets" },
         .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "size", "aria-label" }, .doc = "an NSProgressIndicator bar" },
@@ -85,7 +85,7 @@
         .{ .name = "drop-zone", .attrs = .{ "padding", "types" }, .doc = "a dashed outline around one child that takes dropped files; sends files" },
     },
     // The frame: every element (upstream `frame_attrs`).
-    .attributes = .{ "width", "height", "squeeze" },
+    .attributes = .{ "width", "height", "squeeze", "id" },
     // Hole kinds of a plain attribute with an expression: any attribute 11, a live value 12.
     // No flag: `checked` and `enabled` are the words `true` and `false` (typed below).
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },
@@ -100,7 +100,7 @@
     },
     // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
     // host"); `key` is the shortcut event of C4.
-    .events = .{ "click", "input", "change", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock" },
+    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
@@ -248,17 +248,30 @@
     .bind = .{
         .{ .name = "value", .tag = "text-field", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "text-area", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
-        .{ .name = "value", .tag = "slider", .hole = 12, .event = "input", .decode = "I64.from_str({ev}) ?? 0", .doc = "two-way: the value (I64) and an input handler" },
+        // FM11 (docs/BOINK_SCHEMA.md 28): the slider binds a number of any type (`Bind.value`
+        // keeps the old value on a text the type cannot read, so the old reset to 0 is gone); a
+        // dropdown or segmented control binds its title (`Str`), or, with `values={list}` beside
+        // `choices={list}` (two lists of one length), a value of any other type.
+        .{ .name = "value", .tag = "slider", .types = .{.number}, .hole = 12, .import = "import core.Bind", .value = "{value}.to_str()", .event = "input", .decode = "Bind.value({ev}, {value})", .doc = "two-way, typed: the value, a number of the field's type, and an input handler" },
+        .{ .name = "value", .tag = "slider", .types = .{ .str, .entry, .value, .bool, .list }, .refuse = "`bind:value` of a `{type}` field on a `<slider>`: a slider always gives a number. Declare the field a number type (`U8`, `I64`, `F64`, `Dec`, ...)." },
         .{ .name = "value", .tag = "dropdown", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
         .{ .name = "value", .tag = "segmented", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
+        .{ .name = "value", .tag = "dropdown", .types = .{ .value, .number, .bool }, .hole = 12, .attr = "values", .options_attr = "choices", .import = "import core.Bind", .value = "Bind.choice_title({options}, {attr}, {value})", .event = "change", .decode = "Bind.choice({ev}, {options}, {attr}, {value})", .doc = "two-way, typed: the title of the choice at the place of the field's value in `values`" },
+        .{ .name = "value", .tag = "segmented", .types = .{ .value, .number, .bool }, .hole = 12, .attr = "values", .options_attr = "choices", .import = "import core.Bind", .value = "Bind.choice_title({options}, {attr}, {value})", .event = "change", .decode = "Bind.choice({ev}, {options}, {attr}, {value})", .doc = "two-way, typed: the title of the choice at the place of the field's value in `values`" },
+        .{ .name = "value", .tag = "dropdown", .types = .{ .entry, .list }, .refuse = "`bind:value` of a `{type}` field on a `<dropdown>`: it picks one choice. Bind a `Str` (the title), or a field of the type of `values={...}`." },
+        .{ .name = "value", .tag = "segmented", .types = .{ .entry, .list }, .refuse = "`bind:value` of a `{type}` field on a `<segmented>`: it picks one choice. Bind a `Str` (the title), or a field of the type of `values={...}`." },
         .{ .name = "checked", .tag = "checkbox", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked (Bool) and a change handler" },
         .{ .name = "group", .refuse = "`bind:group`: the macos target has no radio inputs. For one choice of several, use `<segmented bind:value={p}>` or `<dropdown bind:value={p}>`; for each flag, `<checkbox bind:checked={p}>`." },
     },
     // FM3: the wiring of a `bind:` into `F.draft.<rest>` (F declared `Form(...)`): the key and
-    // `F.edit(key)` in the bind's act; a choice touches there. The host sends no `blur` and has
-    // no `invalid` look or focus by selector, so a text field is touched by a submit
-    // (`touch("")`) or by the app's own handler (docs/BOINK_SCHEMA.md 27).
+    // `F.edit(key)` in the bind's act; a choice touches there, a text field on `blur` (FM11:
+    // the host sends it when the field stops editing); `invalid={...}` unless given (the
+    // `AXInvalid` flag and the error ring); the focus effect of each `<form>` moves the focus to
+    // the first `[invalid]` view (docs/BOINK_SCHEMA.md 27).
     .form = .{
+        .blur = "blur",
+        .invalid = "invalid",
+        .focus = "[invalid]",
         .choice = .{
             .{ .tag = "checkbox" },
             .{ .tag = "dropdown" },
@@ -409,6 +422,10 @@
         .{ .name = "enabled", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         .{ .name = "multiple", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the open panel takes several files" },
         .{ .name = "checked", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
+        // FM11: the invalid look: `AXInvalid` and the error ring. The form wiring writes it from
+        // `F.issues(key)`; a hole of a `Bool`, so a string cannot be written.
+        .{ .name = "invalid", .value = "if ({value}) \"true\" else \"false\"", .static = false, .doc = "Bool: the field is invalid (AXInvalid, the error ring)" },
+        .{ .name = "maxlength", .value = "U32.to_str({value})", .doc = "U32: the most characters the field takes (typing past it is refused)" },
         .{ .name = "bezel", .tag = "button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },
         .{ .name = "bezel", .tag = "text-field", .value = "Mac.field_bezel_word({value})", .module = "macos.Mac", .words = .{ "square", "rounded" }, .doc = "Mac.FieldBezel: Square, Rounded" },
         .{ .name = "icon", .value = "Mac.icon_word({value})", .module = "macos.Mac", .doc = "Mac.Icon: NoIcon, Symbol(name)" },

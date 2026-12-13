@@ -9,14 +9,16 @@ import valid.Value
 
 # A sign-up form on the macOS platform (FM6): the draft binds to a `Form`, and its `check` is a
 # `valid` schema, so the rules are the web form's. boink writes the key and `edit` of each bind;
-# a checkbox, a dropdown and a segmented control are touched when they change. A text field is
-# touched by the submit (`touch("")`), which shows every issue and sends only a valid draft.
-# A 422 answer puts the server's text at its field.
+# a checkbox, a dropdown, a segmented control and a slider are touched when they change, a text
+# field when it stops editing (`blur`, FM11) or at the submit (`touch("")`), which shows every
+# issue and sends only a valid draft. An invalid field has `invalid` (the error ring and the
+# state for VoiceOver), and a failed submit moves the focus to the first one. The slider binds a
+# `U8` (`Bind.value`). A 422 answer puts the server's text at its field.
 Code : Checked.Code([Reserved])
 
-User : { name : Str, email : Str, plan : Str, agree : Bool }
+User : { name : Str, email : Str, plan : Str, seats : U8, agree : Bool }
 
-Draft := { name : Str, email : Str, plan : Str, agree : Bool }.{
+Draft := { name : Str, email : Str, plan : Str, seats : U8, agree : Bool }.{
 	check : Draft -> Checked.Report(User, [Reserved])
 	check = |d| user.report(d)
 	is_eq : _
@@ -28,6 +30,7 @@ user = Schema.object(
 		name: Text.new({}).trim().min_len(2).check(|n| n != "root", Reserved).at("name", d.name),
 		email: Text.new({}).trim().email().at("email", d.email),
 		plan: Value.new({}).at("plan", d.plan),
+		seats: Value.new({}).at("seats", d.seats),
 		agree: Value.new({}).accepted().at("agree", d.agree),
 	}.Checked,
 )
@@ -52,17 +55,18 @@ Model : { signup : Form(Draft, Code) }
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { signup: Form.new({ name: "", email: "", plan: "Free", agree: Bool.False }) }
+init! = |_args, _ctx| { signup: Form.new({ name: "", email: "", plan: "Free", seats: 1, agree: Bool.False }) }
 </script>
 
 <vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(360)}>
 	<form spacing={8} align={Fill} onsubmit={|_, ctx| ctx.at(signup).run!(|io, w| Form.submit!(w, io, spec))}>
 		<vstack spacing={4} align={Fill}>
-			<text-field bind:value={signup.draft.name} placeholder="Name" aria-label="Name" />
+			<text-field bind:value={signup.draft.name} placeholder="Name" aria-label="Name" maxlength={12} />
 			<text color={Red}>{signup.issues("name").first().map_ok(|x| en(x.code)) ?? ""}</text>
 			<text-field bind:value={signup.draft.email} placeholder="Email" aria-label="Email" />
 			<text color={Red}>{signup.issues("email").first().map_ok(|x| en(x.code)) ?? ""}</text>
 			<segmented choices={["Free", "Pro", "Team"]} bind:value={signup.draft.plan} aria-label="Plan" />
+			<slider min={1} max={10} bind:value={signup.draft.seats} aria-label="Seats" />
 			<checkbox title="I agree" bind:checked={signup.draft.agree} aria-label="Agree" />
 			<text color={Red}>{signup.issues("agree").first().map_ok(|x| en(x.code)) ?? ""}</text>
 			<button submit enabled={signup.state != Sending}>Save</button>

@@ -1,7 +1,7 @@
 // The router's host (RT6, docs/TEMPLATES_DESIGN.md 4.6) and what the app asks of the window
-// after a turn: Back and Forward (Cmd+[, Cmd+], the Go menu, a two-finger swipe), the page's
-// scroll position per history entry, the focus and the announcement after a route change, and
-// the URL a `Router.load!` opens.
+// after a turn (FM11): Back and Forward (Cmd+[, Cmd+], the Go menu, a two-finger swipe), the
+// page's scroll position per history entry, the focus and the announcement after a route
+// change, the URL a `Router.load!` opens, and focus by `#id` or `[invalid]`.
 //
 // The history itself is the engine adapter's (`engine/nav.zig`: the stack, the events on the
 // port `boink.nav`); the host drives it with `boink_engine_nav_go` and reads what the app asked
@@ -50,7 +50,8 @@ extension Host {
             let words = text.map { String(decoding: UnsafeBufferPointer(start: $0, count: len), as: UTF8.self) } ?? ""
             switch kind {
             case 1, 2, 3: routeChanged(kind: Int(kind), from: Int(from), to: Int(to))
-            default: if let url = URL(string: words) { NSWorkspace.shared.open(url) }
+            case 4: if let url = URL(string: words) { NSWorkspace.shared.open(url) }
+            default: focusBySelector(words)
             }
         }
     }
@@ -71,6 +72,29 @@ extension Host {
         NSAccessibility.post(
             element: window, notification: .announcementRequested,
             userInfo: [.announcement: window.title, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    /// `ctx.focus!(selector)`: `first` or `last`, a newline and `#id` (the `id` attribute) or
+    /// `[invalid]` (the `invalid` attribute is true). The first (or last) view in the tree's order
+    /// that matches and takes the focus becomes the first responder.
+    func focusBySelector(_ text: String) {
+        guard let nl = text.firstIndex(of: "\n") else { return }
+        let last = text[..<nl] == "last"
+        let selector = String(text[text.index(after: nl)...])
+        var found: NSView?
+        root.walk { n in
+            guard let view = n.view, found == nil || last, Host.matches(n, selector) else { return }
+            // A text area's text view is in its scroll view.
+            let target = (view as? NSScrollView)?.documentView ?? view
+            if target.acceptsFirstResponder { found = target }
+        }
+        if let found { _ = window.makeFirstResponder(found) }
+    }
+
+    static func matches(_ n: Node, _ selector: String) -> Bool {
+        if selector.hasPrefix("#") { return n.attrs["id"] == String(selector.dropFirst()) }
+        if selector == "[invalid]" { return n.attrs["invalid"] == "true" }
+        return false
     }
 }
 

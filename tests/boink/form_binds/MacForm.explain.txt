@@ -1,18 +1,32 @@
-MacForm.boink:21:22  handler  submit, no list  writes signup
-MacForm.boink:22:27  hole  bind:value  reads signup.draft.name
-MacForm.boink:22:27  handler  bind:value (input), no list  writes signup signup.draft.name
-MacForm.boink:22:27  form  signup "name": edit  writes signup
-MacForm.boink:23:43  hole  bind:checked  reads signup.draft.agree
-MacForm.boink:23:43  handler  bind:checked (change), no list  writes signup signup.draft.agree
-MacForm.boink:23:43  form  signup "agree": edit, touch  writes signup
-MacForm.boink:24:22  hole  choices  reads nothing
-MacForm.boink:24:51  hole  bind:value  reads signup.draft.plan
-MacForm.boink:24:51  handler  bind:value (change), no list  writes signup signup.draft.plan
-MacForm.boink:24:51  form  signup "plan": edit, touch  writes signup
-MacForm.boink:25:16  hole  min  reads nothing
-MacForm.boink:25:24  hole  max  reads nothing
-MacForm.boink:25:40  hole  bind:value  reads signup.draft.level
-MacForm.boink:25:40  handler  bind:value (input), no list  writes signup signup.draft.level
-MacForm.boink:25:40  form  signup "level": edit, touch  writes signup
-MacForm.boink:28:9  hole  text  reads signup.state
-MacForm.boink:28:56  hole  text  reads signup
+MacForm.boink:25:2  hole  <form> focus key  reads signup.focus
+MacForm.boink:25:2  handler  form focus (signup.focus), no list  writes nothing
+MacForm.boink:25:2  form  the focus effect of signup  reads signup
+MacForm.boink:25:22  handler  submit, no list  writes signup
+MacForm.boink:26:27  hole  bind:value  reads signup.draft.name
+MacForm.boink:26:27  hole  invalid  reads signup
+MacForm.boink:26:27  handler  bind:value (input), no list  writes signup signup.draft.name
+MacForm.boink:26:27  handler  form touch (blur), no list  writes signup
+MacForm.boink:26:27  form  signup "name": edit, touch on blur, invalid  writes signup
+MacForm.boink:26:57  hole  maxlength  reads nothing
+MacForm.boink:27:43  hole  bind:checked  reads signup.draft.agree
+MacForm.boink:27:43  hole  invalid  reads signup
+MacForm.boink:27:43  handler  bind:checked (change), no list  writes signup signup.draft.agree
+MacForm.boink:27:43  form  signup "agree": edit, touch, invalid  writes signup
+MacForm.boink:28:22  hole  choices  reads nothing
+MacForm.boink:28:72  hole  bind:value  reads signup.draft.plan
+MacForm.boink:28:72  hole  invalid  reads signup
+MacForm.boink:28:72  handler  bind:value (change), no list  writes signup signup.draft.plan
+MacForm.boink:28:72  form  signup "plan": edit, touch, invalid  writes signup
+MacForm.boink:29:23  hole  choices  reads nothing
+MacForm.boink:29:47  hole  bind:value  reads signup.draft.tier
+MacForm.boink:29:47  hole  invalid  reads signup
+MacForm.boink:29:47  handler  bind:value (change), no list  writes signup signup.draft.tier
+MacForm.boink:29:47  form  signup "tier": edit, touch, invalid  writes signup
+MacForm.boink:30:16  hole  min  reads nothing
+MacForm.boink:30:24  hole  max  reads nothing
+MacForm.boink:30:40  hole  bind:value  reads signup.draft.level
+MacForm.boink:30:40  hole  invalid  reads signup
+MacForm.boink:30:40  handler  bind:value (input), no list  writes signup signup.draft.level
+MacForm.boink:30:40  form  signup "level": edit, touch, invalid  writes signup
+MacForm.boink:33:9  hole  text  reads signup.state
+MacForm.boink:33:56  hole  text  reads signup

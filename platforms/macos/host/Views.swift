@@ -319,6 +319,8 @@ extension Host {
         case "fill", "border", "radius", "color": return true
         // A name is not drawn at all.
         case "aria-label": return true
+        // The invalid look is a border and a flag (FM11).
+        case "invalid": return true
         // A drawing surface's scene and look redraw it alone (Drawing.swift).
         case "scene", "background", "pacing", "trail", "reset", "space": return true
         default: return false
@@ -339,6 +341,12 @@ extension Host {
             setLength(view, n, .horizontal, value)
         case (let view?, "height"):
             setLength(view, n, .vertical, value)
+        // FM11: `id` names the view (the target of `ctx.focus!("#id")`, and of UI tests);
+        // `invalid` is the error state of a field after a failed check.
+        case (let view?, "id"):
+            view.setAccessibilityIdentifier(value)
+        case (let view?, "invalid"):
+            setInvalid(view, value == "true")
         case (let view?, "squeeze"):
             let natural = n.natural?.resist ?? .init(750)
             let priority: NSLayoutConstraint.Priority
@@ -459,6 +467,10 @@ extension Host {
             if field.stringValue != (value ?? "") { appkitCount("stringValue"); field.stringValue = value ?? "" }
         case (let field as NSTextField, "placeholder"):
             field.placeholderString = value
+        // FM11: the most characters the field takes. A formatter refuses the typing that would
+        // pass it (an edit that cannot fit changes nothing, as a paste past the limit).
+        case (let field as NSTextField, "maxlength"):
+            field.formatter = value.flatMap { Int($0) }.map { MaxLength($0) }
         case (let field as NSTextField, "bezel"):
             field.isBezeled = true
             switch value ?? "square" {
@@ -519,6 +531,17 @@ extension Host {
         if let button = n.view as? NSButton, ["title", "bezel", "size", "icon", "title-display"].contains(name) {
             setTitleDisplay(button, n.attrs["title-display"] ?? "visible")
         }
+    }
+
+    /// The invalid look (FM11): the error ring, and the state for VoiceOver. AppKit has no public
+    /// setter of the `AXInvalid` attribute, so the state is the control's help text.
+    func setInvalid(_ view: NSView, _ on: Bool) {
+        let target = (view as? NSScrollView)?.documentView ?? view
+        target.setAccessibilityHelp(on ? "Invalid" : nil)
+        view.wantsLayer = true
+        view.layer?.borderColor = NSColor.systemRed.cgColor
+        view.layer?.borderWidth = on ? 2 : 0
+        view.layer?.cornerRadius = on ? 4 : 0
     }
 
     /// A stack's `spacing`, `padding`, `align` and `distribution` attributes.
@@ -1111,6 +1134,12 @@ extension Host {
         dispatch("change", at: n, text: title)
     }
 
+    /// A text field stops editing (Return, Tab, a click elsewhere): its `blur` (FM11).
+    func controlTextDidEndEditing(_ note: Notification) {
+        guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
+        dispatch("blur", at: n)
+    }
+
     func controlTextDidChange(_ note: Notification) {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
         dispatch("input", at: n, text: field.stringValue)
@@ -1132,8 +1161,37 @@ extension Host {
 extension Host: NSTextViewDelegate {
     /// A text area's edit: the engine gets the whole text. The text view is
     /// left alone when the engine echoes the same text back.
+    func textDidEndEditing(_ note: Notification) {
+        guard let text = note.object as? NSTextView, let n = byView[ObjectIdentifier(text)] else { return }
+        dispatch("blur", at: n)
+    }
+
     func textDidChange(_ note: Notification) {
         guard let text = note.object as? NSTextView, let n = byView[ObjectIdentifier(text)] else { return }
         dispatch("input", at: n, text: text.string)
+    }
+}
+
+/// The limit of a text field's characters (`maxlength`, FM11): typing that would pass it is
+/// refused, so the field keeps the text it had.
+final class MaxLength: Formatter {
+    let limit: Int
+
+    init(_ limit: Int) {
+        self.limit = limit
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { fatalError("MaxLength is made in code") }
+
+    override func string(for obj: Any?) -> String? { obj as? String }
+
+    override func getObjectValue(_ obj: AutoreleasingUnsafeMutablePointer<AnyObject?>?, for string: String, errorDescription error: AutoreleasingUnsafeMutablePointer<NSString?>?) -> Bool {
+        obj?.pointee = string as NSString
+        return true
+    }
+
+    override func isPartialStringValid(_ partial: String, newEditingString: AutoreleasingUnsafeMutablePointer<NSString?>?, errorDescription error: AutoreleasingUnsafeMutablePointer<NSString?>?) -> Bool {
+        partial.count <= limit
     }
 }

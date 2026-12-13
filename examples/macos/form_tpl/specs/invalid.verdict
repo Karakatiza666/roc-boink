@@ -1,17 +1,24 @@
 test "Form: an invalid submit"
 ok 1 fill label "Name" "A"
 ok 2 expect-absent text "At least 2 characters"
-ok 3 check label "Agree"
-ok 4 expect-absent text "Required"
-ok 5 uncheck label "Agree"
-ok 6 expect-visible text "Required"
-ok 7 submit css "form"
-ok 8 expect-pending-effects 0
-ok 9 expect-visible text "At least 2 characters"
-ok 10 expect-visible text "Not an email address"
-ok 11 fill label "Name" "Ann"
-ok 12 expect-absent text "At least 2 characters"
-ok 13 fill label "Name" "root"
-ok 14 expect-visible text "That name is reserved"
-ok 15 expect-law
-passed 15 of 15
+ok 3 expect-attr label "Name" "invalid" "false"
+ok 4 focus label "Email"
+ok 5 expect-visible text "At least 2 characters"
+ok 6 expect-attr label "Name" "invalid" "true"
+ok 7 check label "Agree"
+ok 8 expect-absent text "Required"
+ok 9 uncheck label "Agree"
+ok 10 expect-visible text "Required"
+ok 11 expect-attr label "Agree" "invalid" "true"
+ok 12 submit css "form"
+ok 13 expect-pending-effects 0
+ok 14 expect-visible text "At least 2 characters"
+ok 15 expect-visible text "Not an email address"
+ok 16 expect-focused label "Name"
+ok 17 fill label "Name" "Ann"
+ok 18 expect-absent text "At least 2 characters"
+ok 19 expect-attr label "Name" "invalid" "false"
+ok 20 fill label "Name" "root"
+ok 21 expect-visible text "That name is reserved"
+ok 22 expect-law
+passed 22 of 22
