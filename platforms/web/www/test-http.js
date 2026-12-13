@@ -12,6 +12,10 @@
 //   - the stub is read when the request is made, and its answer comes `:after` ms of the test
 //     clock later (testClock.advance), at once when `:after` is 0; a canceled request (its
 //     AbortSignal) is not answered;
+//   - a stub with `:chunks` answers a transfer (`Http.open!`, stream.js reads the response body)
+//     with a body stream whose chunk N comes N × `:every` ms after the head, the end with the
+//     last chunk, as the native runner's reads (Native.roc, wait kind 206); its abort stops the
+//     chunks; a whole read of that response (kind 1: `arrayBuffer`) gets the chunks joined at once;
 //   - a `timeout` rejection is the app's own time limit (the timer runtime.js set just before
 //     the request) fired at once, so the app sees what it sees when its limit passes; an
 //     app with no limit gets a network failure; a `network` rejection is a TypeError;
@@ -39,7 +43,33 @@
     }
     return found;
   };
-  const respond = (s) => new Response([101, 204, 205, 304].includes(s.status) ? null : s.body, { status: s.status, headers: s.headers });
+  const encoder = new TextEncoder();
+  const respond = (s, signal) => {
+    const init = { status: s.status, headers: s.headers };
+    if ([101, 204, 205, 304].includes(s.status)) return new Response(null, init);
+    if (!s.chunks?.length) return new Response(s.body, init);
+    const timers = [];
+    const stop = () => timers.forEach(clearTimeout);
+    const r = new Response(
+      new ReadableStream({
+        start(c) {
+          s.chunks.forEach((x, i) =>
+            timers.push(
+              setTimeout(() => {
+                c.enqueue(encoder.encode(x));
+                if (i === s.chunks.length - 1) c.close();
+              }, (i + 1) * s.every),
+            ),
+          );
+          signal?.addEventListener('abort', () => { stop(); try { c.error(new DOMException('The operation was aborted.', 'AbortError')); } catch {} }, { once: true });
+        },
+        cancel: stop,
+      }),
+      init,
+    );
+    r.arrayBuffer = async () => (stop(), encoder.encode(s.chunks.join('')).buffer);
+    return r;
+  };
   window.fetch = (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
     const method = init.method ?? (typeof input === 'string' ? 'GET' : input.method);
@@ -64,7 +94,7 @@
         init.signal.addEventListener('abort', abort, { once: true });
       }
       const answer = () => {
-        if (hit.reject === undefined) return end(() => resolve(respond(hit)));
+        if (hit.reject === undefined) return end(() => resolve(respond(hit, init.signal)));
         if (hit.reject === 'timeout' && limit && testClock.fire(limit)) return; // its abort ends the request
         end(() => reject(new TypeError(hit.detail || 'Failed to fetch')));
       };
@@ -73,8 +103,8 @@
     });
   };
   window.testHttp = {
-    stub(label, url, status, body, headers, after) {
-      stubs.push({ label, url, status, body, headers, after });
+    stub(label, url, status, body, headers, after, chunks = [], every = 0) {
+      stubs.push({ label, url, status, body, headers, after, chunks, every });
     },
     reject(label, reject, detail) {
       stubs.push({ label, reject, detail });

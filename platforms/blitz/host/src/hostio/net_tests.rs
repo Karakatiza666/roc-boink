@@ -6,7 +6,7 @@
 //! `cargo test` has no servers). One thread (`--test-threads=1`): the tests share the
 //! IO layer's completion queue.
 
-use super::{http, status, ws};
+use super::{http, status, stream, ws};
 use crate::completion::{Completion, Queue, Waiter, Waker};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -143,6 +143,84 @@ fn net_http_directives_redirects() {
     assert!(st == 200 && body.starts_with("POST\n") && body.ends_with("\nkept"), "307: {body}");
     let (st, _, body) = x(format!("POST {base}/to?code=303&loc=/headers"), b"gone");
     assert!(st == 200 && body.starts_with("GET\n") && !body.contains("gone"), "303: {body}");
+}
+
+/// The events of a transfer up to its end or failure (at most 10 s; polled: no scheduler here).
+fn events(id: u64) -> Vec<stream::Event> {
+    let until = Instant::now() + Duration::from_secs(10);
+    let mut out = Vec::new();
+    while Instant::now() < until {
+        match stream::next(id) {
+            Ok(Some(e)) => {
+                let last = e.0 != status::OK || e.1 == stream::END;
+                out.push(e);
+                if last {
+                    return out;
+                }
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(2)),
+            Err(()) => panic!("transfer {id} is gone"),
+        }
+    }
+    panic!("transfer {id}: no end within 10 s ({} events)", out.len())
+}
+
+/// F10: the transfers of `Http.open!` (hostio::stream): a chunked response read as chunk events
+/// (the whole body, the head first, the end last); an upload's `Sent` events up to its size,
+/// all before the head; a `body_stream` sent chunked; `boink-max-bytes` counted while reading;
+/// a cancel ends the reads and the server sees the client go.
+#[test]
+fn net_http_transfers() {
+    let Some(p) = ports() else { return };
+    queue();
+    let base = format!("http://127.0.0.1:{}", p.http);
+    let body = |ev: &[stream::Event]| ev.iter().filter(|e| e.1 == stream::CHUNK).flat_map(|e| e.3.clone()).collect::<Vec<u8>>();
+    let ev = events(stream::open(&format!("GET {base}/chunked?n=300000&chunks=13"), Vec::new(), 5000).unwrap());
+    assert!(ev[0].1 == stream::HEAD && ev[0].2.starts_with(b"200\n"), "head first: {:?}", String::from_utf8_lossy(&ev[0].2));
+    assert!(String::from_utf8_lossy(&ev[0].2).contains(&format!("boink-url\t{base}/chunked")));
+    assert_eq!(ev.last().unwrap().1, stream::END, "the end last");
+    let chunks = ev.iter().filter(|e| e.1 == stream::CHUNK).count();
+    assert!(chunks >= 2, "a chunked body comes as more than one chunk ({chunks})");
+    assert!(body(&ev) == body_of(300_000), "the chunks are the body ({} bytes)", body(&ev).len());
+    // An upload: `Sent` up to the whole body, then the head, then the echo.
+    let up = body_of(300_000);
+    let ev = events(stream::open(&format!("POST {base}/echo\nContent-Type\ttext/plain"), up.clone(), 5000).unwrap());
+    let sent: Vec<String> = ev.iter().filter(|e| e.1 == stream::SENT).map(|e| String::from_utf8_lossy(&e.2).into_owned()).collect();
+    let head_at = ev.iter().position(|e| e.1 == stream::HEAD).expect("a head");
+    assert!(!sent.is_empty() && sent.last().unwrap() == "300000\t300000", "upload progress: {sent:?}");
+    assert!(ev[..head_at].iter().all(|e| e.1 == stream::SENT), "every Sent before the head");
+    assert!(body(&ev).ends_with(&up) && body(&ev).starts_with(b"POST\n\ntext/plain\n"), "the echo");
+    // A request stream: two chunks, then the end of the body.
+    let id = stream::open(&format!("POST {base}/echo\nContent-Type\ttext/plain\nboink-stream\t1"), Vec::new(), 5000).unwrap();
+    stream::write(id, Some(b"ab".to_vec())).unwrap();
+    stream::write(id, Some(b"cd".to_vec())).unwrap();
+    stream::write(id, None).unwrap();
+    let ev = events(id);
+    assert_eq!(String::from_utf8_lossy(&body(&ev)), "POST\n\ntext/plain\nabcd", "the request stream");
+    assert!(ev.iter().any(|e| e.1 == stream::SENT && e.2 == b"4\t"), "a stream's Sent has no total");
+    assert_eq!(stream::write(id, Some(b"x".to_vec())), Err("the body has ended"));
+    let plain = stream::open(&format!("GET {base}/status?code=204"), Vec::new(), 5000).unwrap();
+    assert_eq!(stream::write(plain, None), Err("not a body_stream transfer"));
+    stream::remove(plain);
+    // The body bound, counted while reading.
+    let ev = events(stream::open(&format!("GET {base}/big?n=1000\nboink-max-bytes\t999"), Vec::new(), 5000).unwrap());
+    assert_eq!((ev.last().unwrap().0, ev.last().unwrap().2.as_slice()), (status::NETWORK, b"BodyTooLarge".as_slice()));
+    // A cancel before the head: the reads give the end, the server sees the client go.
+    let a0 = aborted(&p);
+    let id = stream::open(&format!("GET {base}/slow?ms=5000"), Vec::new(), 0).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    stream::cancel(id);
+    assert_eq!(stream::next(id), Ok(Some((status::OK, stream::END, Vec::new(), Vec::new()))));
+    let until = Instant::now() + Duration::from_secs(3);
+    while aborted(&p) < a0 + 1 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(aborted(&p), a0 + 1, "the server did not see the canceled transfer go");
+    stream::remove(id);
+    assert_eq!(stream::next(id), Err(()));
+    // The timeout bounds the head only.
+    let ev = events(stream::open(&format!("GET {base}/slow?ms=3000"), Vec::new(), 300).unwrap());
+    assert_eq!(ev.last().unwrap().0, status::TIMEOUT);
 }
 
 #[test]

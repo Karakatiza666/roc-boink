@@ -102,6 +102,14 @@ class H(http.server.BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         n = int(self.headers.get("Content-Length") or 0)
         req_body = self.rfile.read(n) if n else b""
+        # A chunked request body (a request stream, `Http.body_stream`; F10).
+        if (self.headers.get("Transfer-Encoding") or "").lower() == "chunked":
+            while True:
+                size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                part = self.rfile.read(size + 2)[:size]
+                if size == 0:
+                    break
+                req_body += part
         p = u.path
         r = find_route(self.command, self.path) if routes else None
         if r is not None:

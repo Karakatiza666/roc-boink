@@ -46,7 +46,7 @@ const hostsm = @import("hosts.zig");
 pub const boink_dir = "_boink";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-const addon_names = [_][]const u8{ "router", "pointer" };
+const addon_names = [_][]const u8{ "router", "pointer", "stream" };
 
 pub const Addon = struct { name: []const u8, text: []const u8 };
 

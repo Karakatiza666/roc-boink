@@ -3,8 +3,9 @@ import Codec
 
 ## An HTTP request as a value (design f-fetch.md, revision 2). Build it with
 ## `Http.request(method, url)` and the setters, send it from a task with
-## `send!(io, expect)`. Building, expectations and errors are pure; only `send!`
-## (and later `open!`) does IO, through the host's kind 1.
+## `send!(io, expect)`, or read it incrementally with `open!`. Building,
+## expectations and errors are pure; only `send!` (the host's kind 1) and `open!`
+## with its `Transfer` (kinds 105 to 109) do IO.
 Http :: {
 	method : Http.Method,
 	url : Str,
@@ -55,6 +56,78 @@ Http :: {
 		integrity ?: Str,
 		referrer ?: Str,
 		referrer_policy ?: Str,
+	}
+
+	## How far a transfer is (`collect!`). `sent`/`send_total`: the request body
+	## (the total is `Unknown` for a `body_stream`); `received`/`receive_total`:
+	## the response body (the total from `content-length`, when the server gives it).
+	Progress : { sent : U64, send_total : Try(U64, [Unknown]), received : U64, receive_total : Try(U64, [Unknown]) }
+
+	## The status and headers of a transfer's response; `url` the final URL.
+	Head : { status : U16, url : Str, headers : List(Io.Header) }
+
+	## One event of a transfer, in order: `Sent` while the request body goes out
+	## (its `received` fields are 0), `Head` once, a `Chunk` for each piece of the
+	## response body as it arrives, then `End` (and `End` again on each later read).
+	Event : [Sent(Http.Progress), Head(Http.Head), Chunk(List(U8)), End]
+
+	## A request in flight that a task reads event by event (`open!`). It belongs
+	## to the scope that opened it, as a WebSocket does: when that scope ends, the
+	## request is aborted. One task reads it.
+	Transfer :: { op! : U32, List(U8) => Io.Answer }.{
+
+		## The next event; waits for it. A cancellation point: a canceled task
+		## gives `Canceled`, and its scope's end aborts the request.
+		next! : Http.Transfer, {} => Try(Http.Event, Http.Error)
+		next! = |t, {}| event_of((t.op!)(106, []))
+
+		## One chunk of a `body_stream` request body; waits while the host's
+		## buffer is full.
+		write! : Http.Transfer, List(U8) => Try({}, Http.Error)
+		write! = |t, chunk| done_of((t.op!)(107, chunk))
+
+		## The end of a `body_stream` request body: the server then answers.
+		end_body! : Http.Transfer, {} => Try({}, Http.Error)
+		end_body! = |t, {}| done_of((t.op!)(108, []))
+
+		## Abort the request now; later reads give `End`.
+		cancel! : Http.Transfer, {} => {}
+		cancel! = |t, {}| {
+			_ = (t.op!)(109, [])
+			{}
+		}
+
+		## Read the rest of the transfer, calling `report!` after each event that
+		## moves it (a `Sent`, a `Chunk`), then read the whole response with `want`:
+		## an upload or a download with a progress bar.
+		collect! : Http.Transfer, Http.Expect(a), (Http.Progress => {}) => Try(a, Http.Error)
+		collect! = |t, want, report!| {
+			var $p = { sent: 0, send_total: Err(Unknown), received: 0, receive_total: Err(Unknown) }
+			var $head = { status: 0, url: "", headers: [] }
+			var $body = []
+			var $more = Bool.True
+			while $more {
+				match t.next!({})? {
+					Sent(s) => {
+						$p = { ..$p, sent: s.sent, send_total: s.send_total }
+						report!($p)
+					}
+					Head(h) => {
+						$head = h
+						$p = { ..$p, receive_total: content_length(h.headers) }
+					}
+					Chunk(c) => {
+						$body = $body.concat(c)
+						$p = { ..$p, received: $p.received + c.len() }
+						report!($p)
+					}
+					End => {
+						$more = Bool.False
+					}
+				}
+			}
+			(want.read)({ status: $head.status, url: $head.url, headers: $head.headers, body: $body }).map_err(|p| HttpErr(p))
+		}
 	}
 
 	# ------------------------------------------------------------ build (pure)
@@ -161,7 +234,35 @@ Http :: {
 	file_body : Http, U32 -> Http
 	file_body = |req, file| req.directive("boink-file", file.to_str())
 
+	## A request body that the task writes while it is sent (`open!`, then
+	## `write!` and `end_body!`), with `content-type` `media_type` ("" none).
+	## Replaces a `body`. Web: Chromium (fetch's `duplex: "half"`, which needs
+	## HTTP/2); another browser answers `Network("request streams: not in this browser")`.
+	body_stream : Http, Str -> Http
+	body_stream = |req, media_type| {
+		typed = if (media_type == "") req else req.header("content-type", media_type)
+		{ ..typed.directive("boink-stream", "1"), payload: Ok([]) }
+	}
+
 	# ------------------------------------------------------------ send
+
+	## Start the request and return at once with its `Transfer`, whose events the
+	## task reads (`next!`, or `collect!` for the whole response with progress):
+	## upload and download progress, response streams (NDJSON, server-sent events),
+	## request streams (`body_stream`). The timeout runs until the response head
+	## arrives; the body then takes as long as the server sends. No retry: a
+	## stream that was read cannot be sent again (`send!` retries).
+	open! : Http, Io(s) => Try(Http.Transfer, Http.Error)
+	open! = |req, io| {
+		(n, line, bytes) = req.to_op().map_err(|e| HttpErr(Encode(e)))?
+		a = io.op!(105, n, line, bytes)
+		if a.status == 200 {
+			id = a.num
+			Ok({ op!: |kind, chunk| io.op!(kind, id, "", chunk) })
+		} else {
+			Err(failed(a))
+		}
+	}
 
 	## Send, then read the response with `expect`. Canceling the task aborts
 	## the request (and a retry wait).
@@ -331,19 +432,73 @@ response_of = |a|
 		2 => Err(Canceled)
 		4 => Ok({ status: 0, url: "", headers: [], body: [] })
 		status => {
-			var $url = ""
-			var $headers = []
-			for line in a.text.split_on("\n") {
-				match line.split_first("\t") {
-					Ok({ before, after }) => if before == "boink-url" {
-						$url = after
-					} else {
-						$headers = $headers.append({ name: before, value: after })
-					}
-					Err(_) => {}
-				}
+			h = head_of(status, a.text)
+			Ok({ status, url: h.url, headers: h.headers, body: a.body })
+		}
+	}
+
+# The headers of an answer (`name<TAB>value` lines), `boink-url` the final URL.
+head_of : U16, Str -> Http.Head
+head_of = |status, text| {
+	var $url = ""
+	var $headers = []
+	for line in text.split_on("\n") {
+		match line.split_first("\t") {
+			Ok({ before, after }) => if before == "boink-url" {
+				$url = after
+			} else {
+				$headers = $headers.append({ name: before, value: after })
 			}
-			Ok({ status, url: $url, headers: $headers, body: a.body })
+			Err(_) => {}
+		}
+	}
+	{ status, url: $url, headers: $headers }
+}
+
+content_length : List(Io.Header) -> Try(U64, [Unknown])
+content_length = |headers|
+	match headers.find_first(|h| h.name.with_ascii_lowercased() == "content-length") {
+		Ok(h) => U64.from_str(h.value).map_err(|_| Unknown)
+		Err(_) => Err(Unknown)
+	}
+
+# A failed answer of a transfer kind (105 to 108): 1 timeout, 2 canceled, any other
+# (0 network, 3 denied by `restrict` or not on this host) the network error `text`.
+failed : Io.Answer -> Http.Error
+failed = |a|
+	match a.status {
+		1 => HttpErr(Timeout)
+		2 => Canceled
+		_ => HttpErr(Network(a.text))
+	}
+
+done_of : Io.Answer -> Try({}, Http.Error)
+done_of = |a| if (a.status == 200) Ok({}) else Err(failed(a))
+
+# Kind 106: `num` 1 sent (`text` "SENT\tTOTAL", an empty total unknown), 2 the head
+# (`text` the status, then the header lines), 3 a chunk (`body`), 4 the end.
+event_of : Io.Answer -> Try(Http.Event, Http.Error)
+event_of = |a|
+	if a.status != 200 {
+		Err(failed(a))
+	} else {
+		match a.num {
+			1 => {
+				(sent, total) = match a.text.split_first("\t") {
+					Ok({ before, after }) => (U64.from_str(before) ?? 0, U64.from_str(after).map_err(|_| Unknown))
+					Err(_) => (U64.from_str(a.text) ?? 0, Err(Unknown))
+				}
+				Ok(Sent({ sent, send_total: total, received: 0, receive_total: Err(Unknown) }))
+			}
+			2 => {
+				(first, rest) = match a.text.split_first("\n") {
+					Ok({ before, after }) => (before, after)
+					Err(_) => (a.text, "")
+				}
+				Ok(Head(head_of(U16.from_str(first) ?? 0, rest)))
+			}
+			3 => Ok(Chunk(a.body))
+			_ => Ok(End)
 		}
 	}
 
@@ -473,3 +628,10 @@ expect Http.post("/u").json({ name: "Ada" }).to_op() == Http.request(Post, "/u")
 expect Http.read(Http.as_text, { status: 200, url: "", headers: [], body: "hi".to_utf8() }) == Ok("hi")
 expect Http.request(Get, "/u").path("é~").full_url() == "/u/%C3%A9~"
 expect seconds("2") == 2 and seconds("120") == 120 and seconds("Wed, 21 Oct 2015 07:28:00 GMT") == 0 and seconds("") == 0 and seconds("99999999999999999999") == 9999
+expect {
+	a = |num, text, body| { status: 200, num, text, body }
+	head = Head({ status: 206, url: "https://x/s", headers: [{ name: "Content-Length", value: "3" }] })
+	event_of(a(1, "5\t10", [])) == Ok(Sent({ sent: 5, send_total: Ok(10), received: 0, receive_total: Err(Unknown) })) and event_of(a(1, "7\t", [])) == Ok(Sent({ sent: 7, send_total: Err(Unknown), received: 0, receive_total: Err(Unknown) })) and event_of(a(2, "206\nContent-Length\t3\nboink-url\thttps://x/s", [])) == Ok(head) and event_of(a(3, "", [1, 2])) == Ok(Chunk([1, 2])) and event_of(a(4, "", [])) == Ok(End) and event_of({ status: 3, num: 0, text: "denied: 106", body: [] }) == Err(HttpErr(Network("denied: 106"))) and event_of({ status: 2, num: 0, text: "", body: [] }) == Err(Canceled) and content_length([{ name: "content-length", value: "12" }]) == Ok(12)
+}
+expect Http.post("/u").body_stream("text/plain").to_op() == Ok((30_000, "POST /u\ncontent-type\ttext/plain\nboink-stream\t1", []))
+expect Http.post("/u").json({ a: 1 }).body_stream("").to_op() == Ok((30_000, "POST /u\ncontent-type\tapplication/json\nboink-stream\t1", []))

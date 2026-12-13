@@ -542,6 +542,9 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         5 => return answer(200, @bitCast(nowMs()), ""),
         // The current URL: none on macOS.
         6 => return answer(200, 0, ""),
+        // Core `Http.open!` and its `Transfer` (F10, kinds 105 to 109): macOS has no HTTP
+        // transfers yet (0.0.5), so each answers a network error that says so (on or off a task).
+        105...109 => return answer(3, 0, "HTTP transfers (Http.open!): not on macOS yet"),
         16 => return digest(text, body),
         70 => return if (store.get(num, text)) |v| answer(200, 0, v) else answer(7, 0, ""),
         // A canceled task writes nothing (status 2), as on the web.

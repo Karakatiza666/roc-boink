@@ -104,16 +104,16 @@ impl Connector for Shared {
 static CONNECTOR: OnceLock<Shared> = OnceLock::new();
 static TLS: OnceLock<ureq::tls::TlsConfig> = OnceLock::new();
 
-fn agent(timeout_ms: u64) -> ureq::Agent {
+/// An agent whose timeout bounds the whole exchange, or (`head_only`, a transfer) the steps up to
+/// the response head: connect, send the request line and headers, receive the head.
+pub(super) fn agent(timeout_ms: u64, head_only: bool) -> ureq::Agent {
     let tls = TLS
         .get_or_init(|| ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::new_with_certs(&super::tls::ureq_roots())).build())
         .clone();
-    let cfg = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .timeout_global(if timeout_ms == 0 { None } else { Some(Duration::from_millis(timeout_ms)) })
-        .tls_config(tls)
-        .build();
+    let t = if timeout_ms == 0 { None } else { Some(Duration::from_millis(timeout_ms)) };
+    let b = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).tls_config(tls);
+    let b = if head_only { b.timeout_resolve(t).timeout_connect(t).timeout_send_request(t).timeout_recv_response(t) } else { b.timeout_global(t) };
+    let cfg = b.build();
     let conn = CONNECTOR.get_or_init(|| Shared(Arc::new(DefaultConnector::new()))).clone();
     ureq::Agent::with_parts(cfg, conn, DefaultResolver::default())
 }
@@ -148,7 +148,7 @@ fn run(q: &Queue, w: Waiter, req: Request, c: &Cancel) {
 
 /// Run one request on this thread (also the net tests' entry).
 pub fn exchange(req: &Request, c: Option<&Cancel>) -> Answer {
-    let a = agent(req.timeout_ms);
+    let a = agent(req.timeout_ms, false);
     if let Some(c) = c {
         let a2 = a.clone();
         c.on_cancel(move || a2.shutdown());
@@ -163,13 +163,30 @@ pub fn exchange(req: &Request, c: Option<&Cancel>) -> Answer {
     }
 }
 
-fn network(why: &str) -> Answer {
+pub(super) fn network(why: &str) -> Answer {
     (status::NETWORK, why.as_bytes().to_vec(), Vec::new())
 }
 
 /// The exchange, its redirects followed here (`boink-redirect`; ureq follows none).
 fn send(a: &ureq::Agent, req: &Request) -> Result<Answer, ureq::Error> {
-    let (mut method, mut url, mut body) = (req.method.clone(), req.url.clone(), req.body.clone());
+    let mut hop = |b: ureq::http::request::Builder, dropped: bool| if dropped || req.body.is_empty() { a.run(b.body(())?) } else { a.run(b.body(req.body.clone())?) };
+    let (st, text, mut resp) = match follow(req, &mut hop)? {
+        Ok(x) => x,
+        Err(answer) => return Ok(answer),
+    };
+    let body = resp.body_mut().with_config().limit(req.max_body).read_to_vec()?;
+    Ok((st, text, body))
+}
+
+/// One hop of `follow`: send the request of the builder (method, URL, headers), with the body
+/// unless a redirect dropped it (`true`).
+pub(super) type Hop<'a> = dyn FnMut(ureq::http::request::Builder, bool) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> + 'a;
+
+/// The hops of a request, its redirects followed by `boink-redirect`: the final response (its
+/// status, its header lines with `boink-url`, the response with the body not read yet), or the
+/// answer of a redirect that ends the request.
+pub(super) fn follow(req: &Request, hop: &mut Hop) -> Result<Result<(u16, Vec<u8>, ureq::http::Response<ureq::Body>), Answer>, ureq::Error> {
+    let (mut method, mut url) = (req.method.clone(), req.url.clone());
     // Fetch's rules: `authorization` stays within the origin; a body dropped takes its headers.
     let (mut auth, mut bodyless) = (true, false);
     let mut hops = 0;
@@ -181,22 +198,22 @@ fn send(a: &ureq::Agent, req: &Request) -> Result<Answer, ureq::Error> {
                 b = b.header(n.as_str(), v.as_str());
             }
         }
-        let mut resp = if body.is_empty() { a.run(b.body(())?)? } else { a.run(b.body(body.clone())?)? };
+        let resp = hop(b, bodyless)?;
         let st = resp.status().as_u16();
         let location = resp.headers().get("location").and_then(|v| v.to_str().ok());
         if let (true, Some(loc)) = (matches!(st, 301 | 302 | 303 | 307 | 308) && req.redirect != Redirect::Manual, location) {
             if req.redirect == Redirect::Error {
-                return Ok(network("redirect"));
+                return Ok(Err(network("redirect")));
             }
             if hops == MAX_REDIRECTS {
-                return Ok(network("TooManyHttpRedirects"));
+                return Ok(Err(network("TooManyHttpRedirects")));
             }
             let next = resolve(&url, loc);
             if !(next.starts_with("http://") || next.starts_with("https://")) {
-                return Ok(network("RedirectNotHttp"));
+                return Ok(Err(network("RedirectNotHttp")));
             }
             if st == 303 && method != "HEAD" || matches!(st, 301 | 302) && method == "POST" {
-                (method, body, bodyless) = ("GET".into(), Vec::new(), true);
+                (method, bodyless) = ("GET".into(), true);
             }
             auth &= origin(&next) == origin(&url);
             url = next;
@@ -211,8 +228,7 @@ fn send(a: &ureq::Agent, req: &Request) -> Result<Answer, ureq::Error> {
             text.push(b'\n');
         }
         text.extend_from_slice(format!("boink-url\t{url}\n").as_bytes());
-        let body = resp.body_mut().with_config().limit(req.max_body).read_to_vec()?;
-        return Ok((st, text, body));
+        return Ok(Ok((st, text, resp)));
     }
 }
 
@@ -241,7 +257,7 @@ fn resolve(base: &str, loc: &str) -> String {
     format!("{o}{}{loc}", path.rfind('/').map_or("/", |i| &path[..i + 1]))
 }
 
-fn error_answer(e: &ureq::Error) -> Answer {
+pub(super) fn error_answer(e: &ureq::Error) -> Answer {
     let why = match e {
         ureq::Error::Timeout(_) => return (status::TIMEOUT, Vec::new(), Vec::new()),
         ureq::Error::Io(io) => {

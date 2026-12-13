@@ -504,12 +504,12 @@ finish! = |io, result|
 		}
 	}
 
-# The kind groups of `restrict` (DESIGN.md 5.3): 1, 19 to 28 net; 10, 11, 15
-# stdio; 30 to 39 and 80 to 89 files; 70 to 79 storage; 40 to 47 desktop; 50 to
-# 59 processes; the rest (time, keys, the model, tasks) always.
+# The kind groups of `restrict` (DESIGN.md 5.3): 1, 19 to 28 and 105 to 109 (HTTP
+# transfers) net; 10, 11, 15 stdio; 30 to 39 and 80 to 89 files; 70 to 79 storage;
+# 40 to 47 desktop; 50 to 59 processes; the rest (time, keys, the model, tasks) always.
 allowed : Io.Allow, U32 -> Bool
 allowed = |allow, kind|
-	if kind == 1 or (kind >= 19 and kind <= 28) {
+	if kind == 1 or (kind >= 19 and kind <= 28) or (kind >= 105 and kind <= 109) {
 		allow.net
 	} else if kind == 10 or kind == 11 or kind == 15 {
 		allow.stdio
@@ -527,7 +527,7 @@ allowed = |allow, kind|
 
 expect {
 	none = { net: Bool.False, stdio: Bool.False, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False }
-	!allowed(none, 1) and !allowed(none, 30) and !allowed(none, 50) and !allowed(none, 70) and !allowed(none, 80) and allowed(none, 2) and allowed({ ..none, files: Bool.True }, 31) and allowed({ ..none, files: Bool.True }, 82) and !allowed({ ..none, files: Bool.True }, 71) and allowed({ ..none, storage: Bool.True }, 73)
+	!allowed(none, 1) and !allowed(none, 105) and !allowed(none, 109) and allowed({ ..none, net: Bool.True }, 106) and allowed(none, 110) and !allowed(none, 30) and !allowed(none, 50) and !allowed(none, 70) and !allowed(none, 80) and allowed(none, 2) and allowed({ ..none, files: Bool.True }, 31) and allowed({ ..none, files: Bool.True }, 82) and !allowed({ ..none, files: Bool.True }, 71) and allowed({ ..none, storage: Bool.True }, 73)
 }
 
 # The name of a digest algorithm (`SHA-256`).

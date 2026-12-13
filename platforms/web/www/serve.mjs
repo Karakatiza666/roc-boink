@@ -33,6 +33,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/runtime.js'], type: 'text/javascript' };
     case '/router.js':
       return { files: ['platforms/web/www/router.js'], type: 'text/javascript' };
+    case '/stream.js':
+      return { files: ['platforms/web/www/stream.js'], type: 'text/javascript' };
     case '/test-clock.js':
       return { files: ['platforms/web/www/test-clock.js'], type: 'text/javascript' };
     case '/test-resub.js':
@@ -123,6 +125,25 @@ function api(req, res, path) {
     const boink = Object.keys(req.headers).filter((n) => n.startsWith('boink-')).length;
     res.writeHead(200, headers('text/plain'));
     res.end(`${req.method} ${req.url} boink:${boink} x-rep:${req.headers['x-rep'] ?? ''}`);
+    return true;
+  }
+  // F10 (tests/spec/fetch_directives.roc, the transfers of stream.js): /ndjson sends four lines
+  // 40 ms apart, each in a write of its own (chunked, no content-length); POST /count answers
+  // how many body bytes came.
+  if (req.method === 'GET' && path === '/ndjson') {
+    res.writeHead(200, headers('application/x-ndjson'));
+    let k = 0;
+    const tick = () => (++k > 4 ? res.end() : (res.write(`{"n":${k}}\n`), setTimeout(tick, 40)));
+    tick();
+    return true;
+  }
+  if (req.method === 'POST' && path === '/count') {
+    let n = 0;
+    req.on('data', (c) => (n += c.length));
+    req.on('end', () => {
+      res.writeHead(200, headers('text/plain'));
+      res.end(`got ${n}`);
+    });
     return true;
   }
   // Send the body back, with the x-test request header as x-echo.

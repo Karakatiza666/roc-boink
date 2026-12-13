@@ -591,9 +591,8 @@ Step := [
 	refusal : Step, Host -> Try(Str, [Runs])
 	refusal = |step, host|
 		match (host, step) {
-			# SP5: the web runner answers a request from its stub in the page (test-http.js), whole: a stream's reads
-			# (Io kinds 29 and 30) are not in the web runtime, so a stub of chunks has nothing to answer.
-			(Web, StubHttp({ chunks, every, .. })) if !chunks.is_empty() or every > 0 => Ok("a stream (:chunks, :every) needs the stream reads (Io kinds 29 and 30), which the web runtime has not; the native runner runs it")
+			# SP5, F10: the web runner answers a request from its stub in the page (test-http.js); a stub of
+			# chunks answers a transfer's reads (Io kinds 105 to 109, stream.js) chunk by chunk.
 			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
 			(Web, ExpectTasks(_)) => Ok("the web host keeps no names of task nodes; (host expect running N) counts its running tasks")
 			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
@@ -3085,7 +3084,7 @@ expect {
 }
 expect {
 	spec = Step.parse("(test \"a\" (steps\n  (stub-http \"u\" :url \"/a\" :status 200 :chunks (\"x\"))))") ?? { name: "", setup: [], steps: [] }
-	Step.for_host(spec, Web).map_err(Scm.describe) == Err("2:3: stub-http does not run on web: a stream (:chunks, :every) needs the stream reads (Io kinds 29 and 30), which the web runtime has not; the native runner runs it; put it in (only ...) for the other hosts")
+	Step.for_host(spec, Web).is_ok()
 }
 expect {
 	spec = Step.parse("(test \"a\" (steps (only web native (expect-tasks \"p\"))))") ?? { name: "", setup: [], steps: [] }

@@ -1699,7 +1699,7 @@ await_of = |cell, st, replay|
 canceled_answer : U32 -> { status : U16, body : List(U8) }
 canceled_answer = |kind| if (kind >= 100) pack(2, 0, "", []) else { status: 0, body: [] }
 
-# A wait the run has not made before. A request (kind 1, `Io` 1 and the open of a stream, 29) is
+# A wait the run has not made before. A request (kind 1, `Io` 1 and the open of a transfer, 105) is
 # written down for `expect-request`; one whose stub has `:after` (a stream's chunk, `:every`)
 # blocks the run until that time, and its answer is the log's for the run again.
 fresh_wait! : Native.Cell(s), State(s), U32, U64, Str, Str, List(U8) => { status : U16, body : List(U8) }
@@ -1730,13 +1730,13 @@ fresh_wait! = |cell, st, kind, num, a, b, c| {
 	}
 }
 
-# The request a wait makes, if it is one: kind 1 (method, URL, body), `Io` 1 and 29 (the text is
+# The request a wait makes, if it is one: kind 1 (method, URL, body), `Io` 1 and 105 (the text is
 # `METHOD URL` and a line `name<TAB>value` for each header, the host's own `boink-` ones too).
 request_of : U32, Str, Str, List(U8) -> Try(SentReq, [None])
 request_of = |kind, a, b, c|
 	if kind == 1 {
 		Ok({ method: a, url: b, headers: [], body: Str.from_utf8(c) ?? "" })
-	} else if kind == 101 or kind == 129 {
+	} else if kind == 101 or kind == 205 {
 		lines = a.split_on("\n")
 		first = lines.first() ?? ""
 		(method, url) = match first.split_first(" ") {
@@ -1782,22 +1782,25 @@ request_delay = |stubs, kind, url|
 		0
 	}
 
-# Kinds 29 and 30 (an `Io` stream): the open gives the transfer's number (the opens before it
+# `Io` kinds 105 and 106 (an `Http.open!` transfer): the open gives the transfer's number (the opens before it
 # in this run, plus one); each read gives the next event of the stub for the URL it was opened
 # on: its head (after `:after`), its chunks (each `:every` after the one before; a stub with no
 # `:chunks` has its body for one), then the end. A rejected stub gives the failure.
 stream_wait : State(s), List(LogEntry), U32, U64, Str -> Try(({ status : U16, body : List(U8) }, U64), [NotStream])
 stream_wait = |st, log, kind, num, url|
-	if kind == 129 {
-		id = log.count_if(|e| e.kind == 129) + 1
+	if kind == 205 {
+		id = log.count_if(|e| e.kind == 205) + 1
 		match stub_for(st.stubs, url) {
 			Ok(_) => Ok((pack(200, id, "", []), 0))
 			Err(_) => Ok((pack(0, 0, "no stub for ${url}", []), 0))
 		}
-	} else if kind == 130 {
-		open_url = log.keep_if(|e| e.kind == 129).map(|e| e.url).get(num - 1) ?? ""
-		k = log.count_if(|e| e.kind == 130 and e.num == num)
+	} else if kind == 206 {
+		open_url = log.keep_if(|e| e.kind == 205).map(|e| e.url).get(num - 1) ?? ""
+		k = log.count_if(|e| e.kind == 206 and e.num == num)
+		# After `cancel!` (kind 109) a read gives the end.
+		canceled = log.any(|e| e.kind == 209 and e.num == num)
 		match (stub_for(st.stubs, open_url), stub_at(st.stubs, open_url)) {
+			_ if canceled => Ok((pack(200, 4, "", []), 0))
 			(Ok(Reject(Timeout)), _) => Ok((pack(1, 0, "", []), 0))
 			(Ok(Reject(Network)), _) => Ok((pack(0, 0, "rejected", []), 0))
 			(_, Ok(x)) => {

@@ -1713,6 +1713,8 @@ fn waitingKind(kind: u32) bool {
     };
 }
 
+const transfers_unsupported = "HTTP transfers (Http.open!): not on DVUI yet";
+
 fn callInner(kind: u32, num: u64, a: *Args) Answer {
     if (kind == 0) return answer(0, 0, "", "");
     // Embedded assets (`Desktop.add_assets!`): any mode, on or off a task (init!).
@@ -1731,6 +1733,9 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         pointerEffect(num, a.text());
         return answer(200, 0, "", "");
     }
+    // Core `Http.open!` and its `Transfer` (F10, kinds 105 to 109): DVUI has no HTTP transfers
+    // yet (0.0.5), so each answers a network error that says so (any mode, on or off a task).
+    if (kind >= 105 and kind <= 109) return answer(3, 0, transfers_unsupported, "");
     if (mode == .record) guard.fatal("Host.call! with no scheduler running (a script needs `sim`)");
     if (kind == 5) return answer(200, if (mode == .real) wallMs() else vnow / ms, "", "");
     if (kind == 16) return digest(a.text(), a.body());

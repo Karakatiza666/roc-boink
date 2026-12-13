@@ -442,6 +442,10 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   // Files picked in file inputs, by id. The bytes stay in JS.
   const files = new Map();
   let nextFile = 1;
+  // The add-on of core Http's transfers (F10, stream.js): `stream(files)` gives the handler of
+  // kinds 105 to 109, `(k, num, text, body, own)` to [status, text, body, num]; `own(f)` hands
+  // `f` to the current scope, which calls it at its end. A missing add-on is a network error.
+  const streams = (...a) => (streams.f ??= (addons?.stream?.() ?? Promise.reject(new Error('boink: the page gave no add-on "stream" (mount option addons)'))).then((m) => m.stream(files))).then((f) => f(...a), (e) => [0, e.message]);
   // Timers with a key (debounce): key -> { handle, id }.
   const keyed = new Map();
   // write: bytes Roc allocated in the handler or reply of the last update (copies show here).
@@ -1838,6 +1842,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   const BUDGET_MS = 8;
   let turnStart = -1;
 
+  // A scope: its children, what its end closes (`conns`: a function per WebSocket and
+  // transfer), its defers.
   const scope = () => ({ id: nextScope++, children: [], conns: [], defers: [] });
 
   // A task: its parent (a spawned child) or its starter (a task started by a task), its
@@ -1908,10 +1914,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       if (spawned.get(c.id) === c) spawned.delete(c.id);
       if (c.status === 3) x.drop_reply(c.id);
     }
-    for (const s of sc.conns) {
-      wsClose(s, 1000, 'scope ended');
-      sockets.delete(s.id);
-    }
+    for (const f of sc.conns) f();
     for (let k = sc.defers.length - 1; k >= 0; k--) if (guarded(() => x.finish_task(sc.defers[k]))) apply();
   }
 
@@ -1979,7 +1982,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     const live = x.task_ctl(task, 0) === 1;
     const k = kind - 100;
     const text = str(ap, al);
-    switch (k) {
+    // The transfer kinds 105 to 109 (stream.js) wait as kind 1 does.
+    switch (k > 104 ? 1 : k) {
       case 0:
         return 0;
       case 5:
@@ -2122,6 +2126,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       } else if (k > 76 && k < 82) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([(k < 80 ? store : pickedFile)(k, num, text), stop.then(() => [2])]);
       else if (k === 20) return alive(await wsConnect(t, num, text, out, stop));
       else if (k === 23 || k === 24) return alive(await wsReceive(num, k === 24 ? Number(text) : -1, out, stop));
+      else if (k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k, num, text, c, (f) => t?.scopes.at(-1)?.conns.push(f)), stop.then(() => [2])]);
       else {
         // "METHOD URL\nname\tvalue..." (repeated names kept); a `boink-` name is a directive
         // for the host, never a header (core Http, H6): `boink-max-bytes` the body limit,
@@ -2211,7 +2216,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       s.closed ??= { code: e.code, reason: e.reason, clean: e.wasClean ? 1 : 0, by: s.us ? 1 : e.code === 1006 ? 2 : 0 };
       s.wake?.();
     };
-    t?.scopes.at(-1)?.conns.push(s);
+    t?.scopes.at(-1)?.conns.push(() => (wsClose(s, 1000, 'scope ended'), sockets.delete(s.id)));
     return answer(out, 200, ws.protocol, id);
   }
 

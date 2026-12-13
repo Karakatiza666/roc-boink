@@ -10,4 +10,12 @@ ok 8 click css "#headers"
 ok 9 until 5000 expect-text css "#state" "200 [/echo-url] (GET /echo-url boink:0 x-rep:a, b)"
 ok 10 click css "#init"
 ok 11 until 5000 expect-text css "#state" "200 [/echo-url] (GET /echo-url boink:0 x-rep:)"
-passed 11 of 11
+ok 12 click css "#lines"
+ok 13 until 5000 expect-text css "#state" "200 {\"n\":1} {\"n\":2} {\"n\":3} {\"n\":4} chunks>1"
+ok 14 click css "#collect"
+ok 15 until 5000 expect-text css "#state" "{\"n\":1} {\"n\":2} {\"n\":3} {\"n\":4} (32 bytes)"
+ok 16 click css "#upload"
+ok 17 until 5000 expect-text css "#state" "got 262144, sent 262144/262144"
+ok 18 click css "#duplex"
+ok 19 until 5000 expect-text css "#state" "network error: Failed to fetch"
+passed 19 of 19

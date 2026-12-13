@@ -42,21 +42,54 @@ save! = |io| {
 	Ok({})
 }
 
-# The chunks of a stream (kinds 29 and 30), one write each: 2 is the head, 3 a chunk, 4 the end.
+# F10: the events of a transfer (`Http.open!`), one write each; a chunk "stop" cancels the
+# transfer, so the reads after it give the end.
 stream! : Io(Model) => Try({}, [Canceled])
 stream! = |io| {
-	opened = io.op!(29, 0, "GET /stream", [])
-	var $go = opened.status == 200
-	while $go {
-		r = io.op!(30, opened.num, "", [])
-		if r.status != 200 or r.num == 4 {
-			$go = Bool.False
-		} else if r.num == 3 {
-			piece = Str.from_utf8(r.body) ?? "?"
-			io.write!(|m| { ..m, chunks: m.chunks.append(piece) })
+	match Http.get("/stream").open!(io) {
+		Ok(t) => {
+			var $go = Bool.True
+			while $go {
+				match t.next!({}) {
+					Ok(Head(h)) => io.write!(|m| { ..m, log: m.log.append("head ${h.status.to_str()}") })
+					Ok(Chunk(c)) => {
+						piece = Str.from_utf8_lossy(c)
+						io.write!(|m| { ..m, chunks: m.chunks.append(piece) })
+						if piece == "stop" {
+							t.cancel!({})
+						}
+					}
+					Ok(Sent(_)) => {}
+					Ok(End) => {
+						$go = Bool.False
+					}
+					Err(Canceled) => return Err(Canceled)
+					Err(HttpErr(_)) => {
+						$go = Bool.False
+					}
+				}
+			}
 		}
+		Err(Canceled) => return Err(Canceled)
+		Err(HttpErr(_)) => {}
 	}
 	io.write!(|m| { ..m, log: m.log.append("stream end") })
+	Ok({})
+}
+
+# F10: `collect!` reads a whole transfer with its progress (the bytes received after each
+# chunk), then the text.
+collect! : Io(Model) => Try({}, [Canceled])
+collect! = |io| {
+	got = match Http.get("/feed").open!(io) {
+		Ok(t) => t.collect!(Http.as_text, |p| io.write!(|m| { ..m, log: m.log.append("got ${p.received.to_str()}") }))
+		Err(e) => Err(e)
+	}
+	match got {
+		Ok(text) => io.write!(|m| { ..m, shown: text })
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => io.write!(|m| { ..m, shown: Http.message(e) })
+	}
 	Ok({})
 }
 
@@ -87,6 +120,7 @@ view =
 			button("flaky", search!("/flaky", 1)),
 			button("save", save!),
 			button("stream", stream!),
+			button("collect", collect!),
 			el("p", [attr("id", "starts")], [text_of(|m| m.starts.to_str())]),
 			el("p", [attr("id", "shown")], [text_of(|m| m.shown)]),
 			el("p", [attr("id", "log")], [text_of(|m| Str.join_with(m.log, ","))]),

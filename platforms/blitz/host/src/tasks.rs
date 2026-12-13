@@ -282,7 +282,9 @@ struct SimSpawn {
 
 const TAG_WATCH: u64 = 1 << 62;
 const TAG_PROC: u64 = 1 << 61;
-const TAG_MASK: u64 = TAG_WATCH | TAG_PROC;
+/// An HTTP transfer (`Http.open!`, `hostio::stream`).
+const TAG_XFER: u64 = 1 << 60;
+const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_XFER;
 
 /// The counters of the run (cumulative).
 #[derive(Default, Clone, Copy)]
@@ -2105,7 +2107,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         }
         // A kind that runs in a task has no business off one; any other kind is unknown, which
         // an answer says (3), as the DVUI host does.
-        if matches!(kind, 1 | 2 | 3 | 10 | 12 | 13 | 14 | 15 | 17 | 30..=41 | 45 | 46 | 50..=56) {
+        if matches!(kind, 1 | 2 | 3 | 10 | 12 | 13 | 14 | 15 | 17 | 30..=41 | 45 | 46 | 50..=56 | 105..=109) {
             guard::fatal("Host.call!: this kind runs in a task");
         }
         note(format!("kind {kind}: unknown off a task"));
@@ -2224,6 +2226,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
             res_call(i, kind, num, a)
         }
         80..=82 => picked_call(i, kind, num, a),
+        105..=109 => xfer_call(i, kind, num, a),
         _ => {
             note(format!("t{serial} kind {kind}: unknown"));
             answer(0, 0, b"unknown host operation", b"")
@@ -2516,6 +2519,9 @@ fn release_conn(t: *mut Task, id: u64) {
         } else if id & TAG_PROC != 0 {
             note(format!("t{label} process p{} released (scope end)", id & !TAG_MASK));
             release_proc_joined(t, id & !TAG_MASK);
+        } else if id & TAG_XFER != 0 {
+            note(format!("t{label} transfer x{} released (scope end)", id & !TAG_MASK));
+            hostio::stream::remove(id & !TAG_MASK);
         } else {
             let s = ts();
             s.conns_held = s.conns_held.saturating_sub(1);
@@ -2908,6 +2914,67 @@ fn done_answer(r: Option<Completion>) -> Answer {
     match r {
         None => wait_status(false),
         Some(c) => answer(c.status, c.num, &c.text, &c.body),
+    }
+}
+
+/// Core `Http.open!` and its `Transfer` (F10, kinds 105 to 109, `hostio::stream`), on the real
+/// host only (the specs' stubs of transfers are the runner's, packages/spec/Native.roc). A
+/// transfer belongs to the innermost scope of the task that opened it (`sched::add_conn`); the
+/// scope's end aborts it (`release_conn`).
+fn xfer_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
+    let serial = inf(i).serial;
+    if mode() != Mode::Real {
+        a.release();
+        note(format!("t{serial} kind {kind}: HTTP transfers run on the real host only"));
+        return answer(0, 0, b"HTTP transfers: not in the simulation", b"");
+    }
+    let id = num & !TAG_MASK;
+    match kind {
+        105 => {
+            let text = a.text();
+            let body = a.body();
+            a.release();
+            if inf(i).canceled {
+                sched::begin_wait();
+                return wait_status(false);
+            }
+            let line = text.split('\n').next().unwrap_or("").to_string();
+            log_request(&line);
+            match hostio::stream::open(&text, body, num) {
+                Ok(n) => {
+                    sched::add_conn(TAG_XFER | n);
+                    note(format!("t{serial} transfer x{n} {line}"));
+                    answer(200, TAG_XFER | n, b"", b"")
+                }
+                Err((st, why)) => answer(st, 0, &why, b""),
+            }
+        }
+        106 => {
+            inf(i).busy_turns = 0;
+            loop {
+                match hostio::stream::next(id) {
+                    Err(()) => return answer(0, 0, b"no such transfer", b""),
+                    Ok(Some(e)) => return answer(e.0, e.1, &e.2, &e.3),
+                    Ok(None) => {}
+                }
+                if ready_wait(i, None, |w| hostio::stream::arm(id, w), |w| hostio::stream::disarm(id, w)) == Ready::Canceled {
+                    return wait_status(false);
+                }
+            }
+        }
+        107 | 108 => {
+            let body = a.body();
+            a.release();
+            match hostio::stream::write(id, if kind == 107 { Some(body) } else { None }) {
+                Ok(()) => answer(200, 0, b"", b""),
+                Err(why) => answer(0, 0, why.as_bytes(), b""),
+            }
+        }
+        _ => {
+            note(format!("t{serial} transfer x{id} canceled"));
+            hostio::stream::cancel(id);
+            answer(200, 0, b"", b"")
+        }
     }
 }
 

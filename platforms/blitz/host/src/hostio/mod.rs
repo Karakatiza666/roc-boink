@@ -5,7 +5,8 @@
 //!
 //! - `pool`: worker threads for one-shot jobs (HTTP requests, file operations, `run`,
 //!   file dialogs), started on demand and joined at the end.
-//! - `http`: kind 1 over ureq + rustls; `ws`: kinds 20 to 28 over tungstenite, one
+//! - `http`: kind 1 over ureq + rustls; `stream`: the HTTP transfers (kinds 105 to 109, one
+//!   thread each); `ws`: kinds 20 to 28 over tungstenite, one
 //!   thread per connection; `files`, `procs`, `watch`: kinds 30 to 38 and 50 to 56;
 //!   `stdio`: kinds 10 and 11 (a stdin reader thread, a stdout and stderr writer
 //!   thread); `desktop`: the clipboard (kinds 40 and 41, and Blitz's copy and paste),
@@ -40,6 +41,7 @@ pub mod procs;
 #[allow(dead_code)]
 mod procs_portable;
 pub mod stdio;
+pub mod stream;
 pub mod tls;
 pub mod watch;
 pub mod ws;
@@ -169,6 +171,7 @@ pub fn post(q: &Queue, w: Waiter, status: u16, num: u64, text: impl Into<Vec<u8>
 pub fn stop(grace: Duration) -> bool {
     let Some(mut h) = HUB.lock().unwrap_or_else(|e| e.into_inner()).take() else { return true };
     ws::stop_all();
+    stream::stop_all();
     procs::stop_all();
     watch::stop();
     let until = Instant::now() + grace;

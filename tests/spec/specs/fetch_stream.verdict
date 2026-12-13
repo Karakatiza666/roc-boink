@@ -1,17 +1,27 @@
-test "Stubs: stream chunks"
-ok 1 stub-http "feed" "/stream" 200 "onetwothree" :after 50 :every 20 :chunks 3 "one" "two" "three"
+test "Stubs: stream chunks, cancel, collect!"
+ok 1 stub-http "stream" "/stream" 200 "onetwostopnever" :after 50 :every 20 :chunks 4 "one" "two" "stop" "never"
 ok 2 click css "#stream"
 ok 3 expect-request :url "/stream" :method "GET"
 ok 4 expect-text css "#chunks" ""
 ok 5 advance 50
 ok 6 expect-text css "#chunks" ""
-ok 7 advance 20
-ok 8 expect-text css "#chunks" "one"
-ok 9 advance 20
-ok 10 expect-text css "#chunks" "one|two"
-ok 11 advance 20
-ok 12 expect-text css "#chunks" "one|two|three"
-ok 13 advance 20
-ok 14 expect-text css "#log" "stream end"
-ok 15 expect-law
-passed 15 of 15
+ok 7 expect-text css "#log" "head 200"
+ok 8 advance 20
+ok 9 expect-text css "#chunks" "one"
+ok 10 advance 20
+ok 11 expect-text css "#chunks" "one|two"
+ok 12 advance 20
+ok 13 expect-text css "#chunks" "one|two|stop"
+ok 14 expect-text css "#log" "head 200,stream end"
+ok 15 advance 20
+ok 16 expect-text css "#chunks" "one|two|stop"
+ok 17 stub-http "feed" "/feed" 200 "abcdef" :every 10 :chunks 3 "ab" "cde" "f"
+ok 18 click css "#collect"
+ok 19 advance 10
+ok 20 advance 10
+ok 21 expect-text css "#shown" ""
+ok 22 advance 10
+ok 23 expect-text css "#shown" "abcdef"
+ok 24 expect-text css "#log" "head 200,stream end,got 2,got 5,got 6"
+ok 25 expect-law
+passed 25 of 25

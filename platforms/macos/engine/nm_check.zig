@@ -25,13 +25,14 @@ const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boi
 /// (`_tlv_bootstrap`, libdyld); for the workers (M18): their threads and their stack size,
 /// lock and pool size (`pthread_*`, `sysconf`, `getenv`); for picked files (M13): reads of
 /// a picked path (`open`, `pread`, `close`) and a test run's `BOINK_SAVE_DIR` (`fopen`,
-/// `fwrite`, `fclose`).
+/// `fwrite`, `fclose`); `memset_pattern16`, which LLVM may emit for a fill of a repeated
+/// 16-byte value on Darwin (libsystem_platform, in libSystem.tbd).
 const LIBSYSTEM = [_][]const u8{
     "malloc",        "free",           "realloc", "memcpy", "memmove", "memset",    "bzero",       "__stack_chk_fail", "__stack_chk_guard",
     "mmap",          "mprotect",       "madvise", "munmap", "__error", "sigaction", "sigaltstack", "write",            "_exit",
     "clock_gettime", "_tlv_bootstrap", "pthread_create", "pthread_detach", "pthread_mutex_lock", "pthread_mutex_unlock",
     "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal", "pthread_attr_init", "pthread_attr_destroy",
-    "pthread_attr_setstacksize", "sysconf", "getenv", "open", "pread", "close", "fopen", "fwrite", "fclose",
+    "pthread_attr_setstacksize", "sysconf", "getenv", "open", "pread", "close", "fopen", "fwrite", "fclose", "memset_pattern16",
 };
 /// Defined by the library.
 const DEFINED = [_][]const u8{

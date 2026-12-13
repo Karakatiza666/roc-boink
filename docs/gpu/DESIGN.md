@@ -881,6 +881,10 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 82 | save (`Ctx.save_file!`, `save_copy!`) | `num` 0 saves `body`, a file id saves a copy of it; `text` the suggested name | 200 `text` where it went (web: always 200 and the name, a download), 7 dismissed, 4 no such file, 6 failed | yes (macOS: the save panel) |
 | 83 | release a picked file (`Ctx.release_file!`) | `num` the file id | 200; 4 no such file | no |
 | 84 | URL of a picked file (`Ctx.file_url!`) | `num` the file id | 200 `text` (web `blob:`, macOS `file://` and the path); 4 | no |
+| 105 | open an HTTP transfer (core `Http.open!`, F10; `Io.restrict` group `net`) | as kind 1: `num` the timeout ms until the response head (0 none), `text` (a line `boink-stream\t1`: `Http.body_stream`, the body comes by 107 and 108), `body` | 200, `num` the transfer id, owned by the innermost scope; 0 network error (`text`), 2 canceled, 3 denied or not on this host (DVUI and macOS: `HTTP transfers (Http.open!): not on DVUI yet`, `... not on macOS yet`) | no (returns at once) |
+| 106 | the next event of transfer `num` | `num` the id | 200 with `num` 1 sent (`text` `SENT\tTOTAL`, an empty total unknown), 2 the head (`text` the status, then `name\tvalue` lines and `boink-url`), 3 a chunk of the response body (`body`), 4 the end (again on each later read, also after 109); 0 network error (`text`, `BodyTooLarge` past `boink-max-bytes`), 1 timeout (no head in time), 2 canceled | yes |
+| 107, 108 | write a chunk of a `body_stream` body (`body`); end that body | `num` the id | 200; 0 not a `body_stream` transfer, the body ended, the request over (`text`) | 107 on web (the stream's backpressure) |
+| 109 | cancel transfer `num` (the request is aborted) | `num` the id | 200 | no |
 
 Kinds 70 to 73 and 80 to 84 (M11, M13) run on the web (runtime.js: `localStorage`, `sessionStorage`,
 the `File` objects of an input's or a drop's event) and on macOS (hostlib/store.zig:

@@ -21,8 +21,9 @@
 # Apps keep short header aliases (`pf`, `core`, `html`, `ui`): Roc aliases cannot contain `-`.
 # The runtime.js of roc-boink-web's root and roc-boink-runtime.js (the file a page hosts, for a
 # check build too) has no comments (scripts/strip-js-comments.mjs, SJ1); dev/www/ keeps
-# platforms/web/www/runtime.js as it is, for `boink dev`. The router's add-on, router.js, is
-# the same: www/router.js of the bundle and the asset roc-boink-router.js (RT4).
+# platforms/web/www/runtime.js as it is, for `boink dev`. The add-ons are the same: router.js
+# (RT4) and stream.js (F10), www/<name>.js of the bundle and the assets roc-boink-router.js and
+# roc-boink-stream.js.
 #
 # Usage: scripts/release.sh [version] [base_url] [out_dir]   (an empty argument: the default)
 #   version   MAJOR.MINOR.PATCH, default .version of build.zig.zon (scripts/zon-version.sh)
@@ -173,7 +174,8 @@ platform "$web_dir/dev" dev
 mkdir "$web_dir/www" "$web_dir/dev/www"
 strip_runtime "$web_dir/www/runtime.js"
 strip_runtime "$web_dir/www/router.js" platforms/web/www/router.js
-cp platforms/web/www/{runtime.js,router.js,dev.mjs,dev-client.js} "$web_dir/dev/www/"
+strip_runtime "$web_dir/www/stream.js" platforms/web/www/stream.js
+cp platforms/web/www/{runtime.js,router.js,stream.js,dev.mjs,dev-client.js} "$web_dir/dev/www/"
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
 stage_template web "$web_dir"
@@ -182,6 +184,7 @@ web=$(bundle roc-boink-web)
 # The runtime a page hosts, the release's: without comments, also for a check build's page.
 strip_runtime "$new/roc-boink-runtime.js"
 strip_runtime "$new/roc-boink-router.js" platforms/web/www/router.js
+strip_runtime "$new/roc-boink-stream.js" platforms/web/www/stream.js
 notices "$new"
 # A release page has no directories: licenses/joy/LICENSE is licenses-joy-LICENSE there.
 list=$(cd "$new" && find licenses -type f)
@@ -239,6 +242,7 @@ for line in open(os.path.join(new, "urls.txt")):
     add(name, file, url, kind=head, hash=file[len(name) + 1:-len(".tar.zst")])
 add("roc-boink-runtime.js", "roc-boink-runtime.js", base + "/roc-boink-runtime.js")
 add("roc-boink-router.js", "roc-boink-router.js", base + "/roc-boink-router.js")
+add("roc-boink-stream.js", "roc-boink-stream.js", base + "/roc-boink-stream.js")
 with open(os.path.join(new, "manifest.json"), "w") as f:
     json.dump({"version": version, "commit": commit, "run": run, "roc": roc, "base_url": base, "files": files}, f, indent=2)
     f.write("\n")

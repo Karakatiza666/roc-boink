@@ -1010,9 +1010,11 @@ step! = |page, st, s|
 			if (got == "ok") Ok(st) else if (got == "none") Err("the page has no boot hold (serve.mjs gives it to a page URL with hold)") else Err("no such line; the boink lines: ${got}")
 		}
 		# SP5 (BOINK_SPECS 6.22): the HTTP stubs of the page's hook (platforms/web/www/test-http.js).
-		StubHttp({ label, url, status, body, headers, after, .. }) => {
+		# A stub with `:chunks` answers a transfer's reads (F10, stream.js) with a body stream.
+		StubHttp({ label, url, status, body, headers, after, chunks, every }) => {
 			hs = Str.join_with(headers.map(|h| "[${js_str(h.name)}, ${js_str(h.value)}]"), ", ")
-			http!(page, "stub(${js_str(label)}, ${js_str(url)}, ${status.to_str()}, ${js_str(body)}, [${hs}], ${after.to_str()})").map_ok(|_| st)
+			cs = Str.join_with(chunks.map(js_str), ", ")
+			http!(page, "stub(${js_str(label)}, ${js_str(url)}, ${status.to_str()}, ${js_str(body)}, [${hs}], ${after.to_str()}, [${cs}], ${every.to_str()})").map_ok(|_| st)
 		}
 		StubHttpReject({ label, kind, detail }) => {
 			how = match kind {

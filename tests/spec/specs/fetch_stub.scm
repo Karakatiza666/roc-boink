@@ -3,7 +3,7 @@
 ; stub keeps the writes it made before the wait (made once), and the answer arrives in the
 ; order of the times, not of the requests. The web runner answers the same stubs in the page
 ; (platforms/web/www/test-http.js): a held answer comes when the test clock reaches its time. The
-; streams are native only (tests/spec/specs/fetch_stream.scm).
+; transfers (`Http.open!`, `collect!`) are in tests/spec/specs/fetch_stream.scm.
 (test "Stubs: after, request order, retry, expect-request"
   (setup
     (app "tests/spec/fetch_stub.roc")

@@ -10,6 +10,7 @@ _boink/app.HASH.wasm
 _boink/boot.js
 _boink/router.HASH.js
 _boink/runtime.HASH.js
+_boink/stream.HASH.js
 _headers
 extra.css
 favicon.ico
@@ -41,5 +42,5 @@ window.app = await mount({
   flags: '',
   check: false,
   storagePrefix: '/:',
-  addons: { router: () => import('./router.HASH.js') },
+  addons: { router: () => import('./router.HASH.js'), stream: () => import('./stream.HASH.js') },
 });

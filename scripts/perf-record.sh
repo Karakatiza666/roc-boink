@@ -18,6 +18,7 @@
 #                          runtime.js a release ships: without its comments
 #                          (scripts/strip-js-comments.mjs, SJ1)
 #   web/router.js.raw, web/router.js.br   the same of router.js, the router's add-on (RT4)
+#   web/stream.js.raw, web/stream.js.br   the same of stream.js, the add-on of HTTP transfers (F10)
 #   blitz/libhost-<profile>.a, dvui/headless/libhost.a     host bytes, recorded only
 #                          (budget "-"): only --hosts measures them (zig build dvui-release,
 #                          and scripts/package-blitz.sh sizes, which reads the last cargo
@@ -128,8 +129,8 @@ while read -r key opt src; do
 	fi
 done <<< "$APPS"
 
-# The runtime.js and router.js a release ships: without their comments (SJ1, scripts/strip-js-comments.mjs).
-for js in runtime.js router.js; do
+# The runtime.js, router.js and stream.js a release ships: without their comments (SJ1, scripts/strip-js-comments.mjs).
+for js in runtime.js router.js stream.js; do
 	rt=$WORK/$js
 	if ! node scripts/strip-js-comments.mjs "platforms/web/www/$js" "$rt"; then
 		echo "[perf] FAIL $js: the comments were not stripped" >&2
