@@ -187,6 +187,26 @@ uint32_t boink_engine_dispatch(uint32_t block, uint32_t handler, const uint8_t *
 /* Run subscription `sub` of block `block` (a SUB record). 1 or 0 as dispatch. */
 uint32_t boink_engine_fire(uint32_t block, uint32_t sub, const uint8_t *data, size_t len);
 
+/* The router's host (RT6, the port `boink.nav`; engine/nav.zig). The host keeps the history:
+ * the app's commands (`Router.push!`, `replace!`, `go!`) move it and the app is told through
+ * its `<boink:port name="boink.nav">` after the handler. boink_engine_nav_go: the host's own
+ * Back (-1) and Forward (1), or n entries; 1 when the history moved (the app gets a `pop`), 0
+ * past either end (a mutating entry). boink_engine_nav_push: a push of the host's own (a deep
+ * link while the app runs). boink_engine_nav_state: the index of the current entry and the
+ * entry count (read only: the Go menu); boink_engine_nav_url: the current entry's URL, valid
+ * until the next mutating entry. The start route is the flags' first line when it begins with
+ * "/" (`URL\nINDEX\nREST`). */
+uint32_t boink_engine_nav_go(int32_t n);
+void boink_engine_nav_push(const uint8_t *url, size_t len);
+void boink_engine_nav_state(uint32_t *at, uint32_t *count);
+const uint8_t *boink_engine_nav_url(size_t *len);
+
+/* What the app asked of the host in the turn that just ran; call until it returns 0 (read
+ * only; main thread, outside the engine). 1, 2 or 3: a navigation (push, replace, pop) from
+ * entry `from` to entry `to` (scroll positions are kept per entry); 4: open `text` with the
+ * system (a `Router.load!`, or a push to another origin). `text` is valid until the next call. */
+uint32_t boink_engine_ask(uint32_t *from, uint32_t *to, const uint8_t **text, size_t *len);
+
 /* Timer `id` (a TIMER record) is due; `now_ms`: ms since the Unix epoch. 1: its reply
  * ran; 0: canceled, already run, or its block is gone. */
 uint32_t boink_engine_timer(uint32_t id, int64_t now_ms);

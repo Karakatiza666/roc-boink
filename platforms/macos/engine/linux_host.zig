@@ -106,6 +106,10 @@ extern fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, le
 extern fn boink_engine_timer(id: u32, now_ms: i64) u32;
 extern fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) u32;
 extern fn boink_engine_left(block: u32) u32;
+extern fn boink_engine_nav_go(n: i32) u32;
+extern fn boink_engine_nav_push(url: [*]const u8, len: usize) void;
+extern fn boink_engine_nav_url(len: *usize) [*]const u8;
+extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
 extern fn boink_engine_live_blocks() u32;
 extern fn boink_engine_ops(len: *usize) [*]const ops.Op;
 extern fn boink_engine_arena(len: *usize) [*]const u8;
@@ -445,6 +449,9 @@ const Sink = struct {
     /// table model's `animatedChange` always falls through to `noteNumberOfRowsChanged`, the
     /// Swift bug of MA1 (Lists.swift `animatedChange` returning nil). fade-rows.scm must fail.
     mutant_fallback: bool = false,
+    /// `BOINK_LINUX_MUTANT=route-dropped` (scripts/spec-macos.sh): the host's own history moves
+    /// reach no engine (a route change is dropped).
+    mutant_route: bool = false,
     /// The table of each `list` (Lists.swift `ListBox`), by the list's handle, and the AppKit
     /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
     tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
@@ -471,6 +478,7 @@ const Sink = struct {
             s.mutant_fallback = std.mem.eql(u8, m, "fallback");
             s.mutant_click_first = std.mem.eql(u8, m, "click-before-action");
             s.mutant_capture = std.mem.eql(u8, m, "capture-ignored");
+            s.mutant_route = std.mem.eql(u8, m, "route-dropped");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
@@ -677,6 +685,9 @@ const Sink = struct {
                 } else if (std.mem.eql(u8, kind, "storage")) {
                     // `View.persist`: the host keeps the subscription and fires none (a change of the
                     // suite by another process is not observed yet).
+                } else if (std.mem.eql(u8, kind, "port")) {
+                    // The router's `boink.nav` (RT6): the engine adapter delivers its events
+                    // after the handler that sent the command; the host fires nothing.
                 } else if (std.mem.eql(u8, kind, "every")) {
                     const period = std.fmt.parseInt(i64, S.s2(arena, op), 10) catch 0;
                     if (period > 0) s.everies.append(gpa, .{ .block = op.b, .index = op.c, .period = period, .due = s.now + period }) catch oom();
@@ -1957,6 +1968,19 @@ fn afterTurn(s: *Sink) Bad!void {
             if (heldOf(s, @intCast(c.id))) |h| h.capture = .{ NONE, 0 };
         } else try endLock(s);
     }
+    // What the app asked of the host (`boink_engine_ask`): a history move needs nothing here (the Swift
+    // host keeps scroll positions with it), a load is left to the system, and a
+    // focus request moves the focus.
+    while (true) {
+        var from: u32 = 0;
+        var to: u32 = 0;
+        var text: [*]const u8 = "".ptr;
+        var len: usize = 0;
+        const kind = boink_engine_ask(&from, &to, &text, &len);
+        if (kind == 0) break;
+        _ = text;
+        _ = len;
+    }
 }
 
 /// The pointer moves onto `h`: the hover chain, unless the pointer is captured or locked.
@@ -2823,6 +2847,31 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         const word = chordWord(rest[1][1..], &buf) orelse return failf("\"{s}\" is not a shortcut of Mac.Key", .{rest[1][1..]});
         return hearKey(s, word);
     }
+    // The router's history (RT6, `nav.zig`): `navigate` is a push of the host's own (a deep link
+    // while the app runs), `back` and `forward` the host's Back and Forward (Cmd+[ and Cmd+], the
+    // Go menu); past either end the history stays. The app hears each on its `boink.nav` port.
+    if (eq(u8, verb, "navigate") or eq(u8, verb, "back") or eq(u8, verb, "forward")) {
+        const push = eq(u8, verb, "navigate");
+        if (rest.len != @as(usize, if (push) 1 else 0) or (push and !isQuoted(rest[0]))) return error.BadStep;
+        s.resetCounts();
+        if (s.mutant_route) return;
+        if (push) {
+            const url = rest[0][1..];
+            boink_engine_nav_push(url.ptr, url.len);
+        } else {
+            _ = boink_engine_nav_go(if (eq(u8, verb, "back")) -1 else 1);
+        }
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        return afterTurn(s);
+    }
+    if (eq(u8, verb, "expect-current-location")) {
+        if (rest.len != 1 or !isQuoted(rest[0])) return error.BadStep;
+        var n: usize = 0;
+        const got = boink_engine_nav_url(&n)[0..n];
+        if (!eq(u8, got, rest[0][1..])) return failf("the location is \"{s}\", not \"{s}\"", .{ got, rest[0][1..] });
+        return;
+    }
     const lr = try specLoc(rest);
     const l = lr.loc;
     const args = rest[lr.used..];
@@ -3019,6 +3068,7 @@ fn runSpec(text: []const u8) u8 {
     SPEC = true;
     var name: []const u8 = "";
     var flags: []const u8 = "";
+    var route: []const u8 = "";
     var list: std.ArrayList(SpecStep) = .empty;
     var lines = std.mem.splitScalar(u8, text, '\n');
     var line_no: usize = 0;
@@ -3043,6 +3093,9 @@ fn runSpec(text: []const u8) u8 {
         };
         if (setup) {
             if (std.mem.eql(u8, w[0], "args") and w.len == 2 and isQuoted(w[1])) flags = w[1][1..];
+            // RT6: the start route is the flags' first line, then the entry index (`--route=` of the
+            // Swift host does the same).
+            if (std.mem.eql(u8, w[0], "initial-location") and w.len == 2 and isQuoted(w[1])) route = w[1][1..];
             if (std.mem.eql(u8, w[0], "file") and w.len == 4) SETUP_FILES.append(gpa, .{ .name = w[1][1..], .mime = w[2][1..], .text = w[3][1..] }) catch oom();
             if ((std.mem.eql(u8, w[0], "local-storage") or std.mem.eql(u8, w[0], "session-storage")) and w.len == 3) {
                 const k, const v = .{ w[1][1..], w[2][1..] };
@@ -3058,6 +3111,7 @@ fn runSpec(text: []const u8) u8 {
         list.append(gpa, .{ .text = std.mem.trim(u8, line[0..cut], " \t"), .place = place, .w = w }) catch oom();
     }
     if (name.len == 0 or list.items.len == 0) return badLine(line_no);
+    if (route.len > 0) flags = std.fmt.allocPrint(gpa, "{s}\n0\n{s}", .{ route, flags }) catch oom();
     var s = Sink.init();
     NOW = &s.now;
     s.anim_on = true;

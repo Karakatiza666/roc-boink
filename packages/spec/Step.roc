@@ -709,6 +709,8 @@ Step := [
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
 			WorkerPool(_) | AwaitWork | ExpectWorkers(_) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
+			# The router's history (RT6): the host keeps its stack (`engine/nav.zig`).
+			Navigate(_) | Back | Forward | ExpectLocation(_) => Bool.True
 			_ => Bool.False
 		}
 

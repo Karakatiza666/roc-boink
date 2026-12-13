@@ -481,6 +481,14 @@ extension Host {
             #endif
             return
         }
+        if kind == "port" {
+            // The router's `boink.nav` (RT6): the engine adapter delivers its events after the
+            // handler that sent the command (engine/nav.zig); the host has no source to start.
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
         if kind == "storage" {
             storageSubs[Host.sourceKey(block, index)] = arg
             #if BOINK_TEST

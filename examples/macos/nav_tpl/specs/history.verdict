@@ -1,0 +1,26 @@
+test "Router: push, replace, Back and Forward"
+ok 1 expect-current-location "/start"
+ok 2 expect-visible text "/start at 0 seen 0"
+ok 3 click role button "Push"
+ok 4 expect-current-location "/a?x=1"
+ok 5 expect-visible text "/a?x=1 at 1 seen 1"
+ok 6 click role button "Replace"
+ok 7 expect-visible text "/b at 1 seen 2"
+ok 8 click role button "Back"
+ok 9 expect-current-location "/start"
+ok 10 expect-visible text "/start at 0 seen 3"
+ok 11 click role button "Back"
+ok 12 expect-visible text "/start at 0 seen 3"
+ok 13 forward
+ok 14 expect-current-location "/b"
+ok 15 expect-visible text "/b at 1 seen 4"
+ok 16 forward
+ok 17 expect-visible text "/b at 1 seen 4"
+ok 18 back
+ok 19 navigate "/deep"
+ok 20 expect-current-location "/deep"
+ok 21 expect-visible text "/deep at 1 seen 6"
+ok 22 forward
+ok 23 expect-visible text "/deep at 1 seen 6"
+ok 24 expect-law
+passed 24 of 24

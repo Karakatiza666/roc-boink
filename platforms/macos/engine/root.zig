@@ -30,6 +30,7 @@ const abi = @import("roc_platform_abi.zig");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
+const nav = @import("nav.zig");
 const Store = @import("store");
 const workers = @import("workers.zig");
 const dev = @import("dev.zig");
@@ -390,6 +391,33 @@ export fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, le
 }
 export fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
     return @intFromBool(A.fire(block, sub, bytes(data, len)));
+}
+/// The router's host (RT6, `nav.zig`): the host's own Back and Forward (`n` entries along the
+/// history; 1 when it moved, and the app gets a `pop`), a push of its own, the current entry
+/// (index, count, URL), and what the app asked of the host since the last call.
+export fn boink_engine_nav_go(n: i32) callconv(.c) u32 {
+    return @intFromBool(A.navGo(n));
+}
+export fn boink_engine_nav_push(url: ?[*]const u8, len: usize) callconv(.c) void {
+    A.navPush(bytes(url, len));
+}
+export fn boink_engine_nav_state(at: *u32, count: *u32) callconv(.c) void {
+    const s = nav.state();
+    at.* = s[0];
+    count.* = s[1];
+}
+export fn boink_engine_nav_url(len: *usize) callconv(.c) [*]const u8 {
+    const u = nav.current();
+    len.* = u.len;
+    return u.ptr;
+}
+export fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) callconv(.c) u32 {
+    const a = nav.ask();
+    from.* = a.from;
+    to.* = a.to;
+    text.* = a.text.ptr;
+    len.* = a.text.len;
+    return a.kind;
 }
 export fn boink_engine_timer(id: u32, time_ms: i64) callconv(.c) u32 {
     return @intFromBool(A.timer(id, time_ms));

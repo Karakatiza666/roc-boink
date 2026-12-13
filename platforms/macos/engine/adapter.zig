@@ -45,6 +45,7 @@
 const std = @import("std");
 const shared = @import("boink_engine");
 const ops = @import("ops.zig");
+const nav = @import("nav.zig");
 pub const compile = shared.compile;
 
 pub const NONE = compile.NONE;
@@ -227,12 +228,14 @@ pub fn Adapter(comptime R: type) type {
             pub fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
                 if (k == 0) resolve(i);
                 if (isTask(sb)) return queueStart(E.handleOf(i), k);
+                if (isNav(sb)) NAV_SUBS.append(R.gpa, .{ .bh = E.handleOf(i), .k = k }) catch A.oom();
                 _ = emit(ops.SUB, .{ E.blk(i).base + sb.ref, E.handleOf(i), k, 0 }, bstr(R.slice(sb.kind)), bstr(R.slice(sb.arg)));
             }
             pub fn unsub(i: u32, k: u32) void {
                 // A task node that goes before its start does not start. A started task
                 // is canceled by its block's free (`on_free`), which comes first.
                 if (isTask(&E.tmpl(E.blk(i).tmpl).subs[k])) return dropStart(E.handleOf(i), k);
+                if (isNav(&E.tmpl(E.blk(i).tmpl).subs[k])) dropNav(E.handleOf(i), k);
                 _ = emit(ops.UNSUB, .{ 0, E.handleOf(i), k, 0 }, .{}, .{});
             }
             pub fn move(i: u32, before: u32) void {
@@ -318,6 +321,47 @@ pub fn Adapter(comptime R: type) type {
             return std.mem.eql(u8, R.slice(sb.kind), "task");
         }
 
+        /// The port subscription of the router (RT6, `nav.zig`): `<boink:port name="boink.nav">`.
+        fn isNav(sb: *const E.Compiler.Sub) bool {
+            return std.mem.eql(u8, R.slice(sb.kind), "port") and std.mem.eql(u8, R.slice(sb.arg), "boink.nav");
+        }
+
+        /// The mounted `boink.nav` subscriptions (block handle, subscription index).
+        var NAV_SUBS: std.ArrayList(Start) = .empty;
+
+        fn dropNav(bh: u32, k: u32) void {
+            for (NAV_SUBS.items, 0..) |s, n| if (s.bh == bh and s.k == k) {
+                _ = NAV_SUBS.orderedRemove(n);
+                return;
+            };
+        }
+
+        /// The next event of the router's host goes to each `boink.nav` subscription, in mount
+        /// order, after the handler that sent the command (never inside it). With no
+        /// subscription the app has no router and the event is dropped.
+        fn deliverNav() void {
+            const ev = nav.take() orelse return;
+            defer nav.free(ev);
+            const subs = gpa.dupe(Start, NAV_SUBS.items) catch oom();
+            defer gpa.free(subs);
+            for (subs) |s| _ = runAct(s.bh, s.k, ev, true);
+        }
+
+        /// The host's own navigation (the Back and Forward keys, the swipe, the Go menu): `n`
+        /// entries along the history. True when the history moved; the app gets a `pop`.
+        pub fn navGo(n: i64) bool {
+            enter("boink_engine_nav_go");
+            defer finish();
+            return nav.go(n);
+        }
+
+        /// The host's own push (a deep link while the app runs, the spec step `navigate`).
+        pub fn navPush(url: []const u8) void {
+            enter("boink_engine_nav_push");
+            defer finish();
+            nav.hostPush(url);
+        }
+
         /// The task nodes mounted in this entry whose task has not started (block handle,
         /// subscription index), in mount order.
         const Start = struct { bh: u32, k: u32 };
@@ -378,11 +422,13 @@ pub fn Adapter(comptime R: type) type {
                 defer E.STAT_CALLS = own + TASK_CALLS;
                 var wake = f();
                 var rounds: u32 = 0;
-                while (STARTS.items.len > 0 or FAILS.items.len > 0) : (rounds += 1) {
+                while (STARTS.items.len > 0 or FAILS.items.len > 0 or nav.pending()) : (rounds += 1) {
                     if (rounds == 10_000) R.fatal("engine: task starts do not end (a task whose writes mount a new task node each time)");
-                    const before = E.STAT_CALLS;
+                    // An act (a start's or an event's) refreshes with a count of its own: the
+                    // engine resets it at each act, so each round counts from zero.
+                    E.STAT_CALLS = 0;
                     runFails();
-                    own += E.STAT_CALLS - before;
+                    own += E.STAT_CALLS;
                     wake = f();
                 }
                 switch (wake) {
@@ -404,8 +450,12 @@ pub fn Adapter(comptime R: type) type {
         /// until none is left: a start or a reply may mount more task nodes.
         fn runFails() void {
             var rounds: u32 = 0;
-            while (FAILS.items.len > 0 or STARTS.items.len > 0) : (rounds += 1) {
+            while (FAILS.items.len > 0 or STARTS.items.len > 0 or nav.pending()) : (rounds += 1) {
                 if (rounds == 10_000) R.fatal("engine: failed replies do not end (a reply that makes a failed effect each time)");
+                if (nav.pending()) {
+                    deliverNav();
+                    continue;
+                }
                 if (STARTS.items.len > 0) {
                     const s = STARTS.orderedRemove(0);
                     _ = runAct(s.bh, s.k, "", true);
@@ -433,6 +483,8 @@ pub fn Adapter(comptime R: type) type {
             // MP1: only the test variant reports it (a release library has 0 B of the hook).
             if (timed) compile.misplaced = &misplaced;
             E.DBG_EVENT = "init";
+            nav.gpa = gpa;
+            nav.reset(nav.fromFlags(flags));
             E.MODEL = R.init(flags);
             const root = E.addTemplates(R.view());
             E.EPOCH = 1;
@@ -817,6 +869,7 @@ pub fn Adapter(comptime R: type) type {
             FREE_REPLIES.deinit(gpa);
             FAILS.deinit(gpa);
             STARTS.deinit(gpa);
+            NAV_SUBS.clearRetainingCapacity();
             R.dropModel(E.MODEL);
             E.MODEL = R.no_model;
             if (E.ENV_LIST.elements_ptr != null) E.ENV_LIST.decref(R.roc_host);

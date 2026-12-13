@@ -57,6 +57,7 @@ const sched_mod = @import("sched");
 const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
+const nav = @import("nav.zig");
 const Store = @import("store");
 const store = &engine.store;
 
@@ -581,6 +582,12 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         },
         91 => {
             boink_host_pointer(2, 0);
+            return answer(200, 0, "");
+        },
+        // The router (RT6): a command of the port `boink.nav` (say kind 6, `nav.zig`); its event
+        // is delivered after the handler.
+        92 => {
+            nav.command(text);
             return answer(200, 0, "");
         },
         83 => return answer(if (store.release(num)) 200 else 4, 0, ""),

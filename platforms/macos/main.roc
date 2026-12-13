@@ -222,7 +222,11 @@ ctx_for = |block| {
 			# (`Host.call!` kinds 90 and 91, answered at once).
 			13 => pointer!(90, a)
 			14 => pointer!(91, "")
-			# Navigation, ports, modals and focus by selector have no macOS meaning yet.
+			# `ctx.port_send!`: only the router's port has a host here (RT6, `engine/nav.zig`); its
+			# command (`a` the port, `b` the text) moves the history, and the event comes back on
+			# the app's `<boink:port name="boink.nav">` after the handler.
+			6 => if (a == "boink.nav") nav!(92, b)
+			# Modals and the other navigation sends have no macOS meaning.
 			_ => {}
 		},
 	# Mode 0 now, 1 at the end of the scope, 2 a read only; the bits from 8 up name a
@@ -234,6 +238,15 @@ ctx_for = |block| {
 		}
 		(Box.unbox(Host.model!(block)), Host.env!(block))
 	},
+}
+
+# The router's ask of a handler (`Ctx.say!` kind 6): `Host.call!` of kind 92 (a command
+# of the port `boink.nav`), answered at once; the host reads the effect
+# after the turn.
+nav! : U32, Str => {}
+nav! = |kind, text| {
+	_answer = Host.call!(kind, 0, text, [])
+	{}
 }
 
 # The pointer asks of a handler (`Ctx.say!` kinds 13 and 14): `Host.call!` of kind 90 (a captured

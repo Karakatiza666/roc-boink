@@ -1,9 +1,0 @@
-<script lang="roc">
-# MC9: the macOS host runs no port, so its schema has no `<boink:port>`.
-Model : { last : Str }
-</script>
-
-<vstack>
-	<text>{last}</text>
-	<boink:port name="ping" on={|msg| last = msg} />
-</vstack>

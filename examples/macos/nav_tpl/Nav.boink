@@ -1,0 +1,38 @@
+<script lang="roc">
+import core.Ctx
+import core.Router
+
+# The router on the macOS platform (RT6): the host keeps the history (Cmd+[ and Cmd+] go back and
+# forward, the Go menu shows what is there) and tells the app on the port `boink.nav`.
+# `Router.event` reads the text and `Router.apply` moves `nav`; `seen` counts the navigations.
+Model : { nav : Router.Nav, seen : U64 }
+
+arrived : Router.Nav, Str -> Router.Nav
+arrived = |nav, e|
+	match Router.event(e) {
+		Ok(Nav(ev)) => Router.apply(nav, ev)
+		_ => nav
+	}
+</script>
+
+<script module lang="roc">
+# The first line of the flags is the route the app opens at (`--route=/path` of the host).
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| {
+	Router.start!(ctx, { base: "/", transitions: Bool.False, urls: Path })
+	{ nav: Router.start(flags.split_on("\n").first() ?? "", 0), seen: 0 }
+}
+</script>
+
+<vstack spacing={8} padding={All(16)}>
+	<boink:port name="boink.nav" on={|e| {
+		nav = arrived(nav, e)
+		seen = seen + 1
+	}} />
+	<text>{nav.url} at {nav.at.to_str()} seen {seen.to_str()}</text>
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| Router.push!(ctx, "/a?x=1")}>Push</button>
+		<button onclick={|_, ctx| Router.replace!(ctx, "/b")}>Replace</button>
+		<button onclick={|_, ctx| Router.go!(ctx, -1)}>Back</button>
+	</hstack>
+</vstack>

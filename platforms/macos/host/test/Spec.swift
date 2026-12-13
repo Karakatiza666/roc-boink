@@ -371,6 +371,28 @@ extension StepRun {
             guard let got = StepRun.engineText(name, { n, nn, len in boink_engine_test_saved(n, nn, len) }) else { throw fail("no save to \"\(name)\"") }
             if got != (try text1(rest, 1)) { throw fail("\"\(name)\" has \"\(got)\"") }
             return
+        case "navigate", "back", "forward":
+            // The router's history (RT6): the host's own push, Back and Forward (engine/nav.zig).
+            let push = verb == "navigate"
+            guard rest.count == (push ? 1 : 0), !push || StepRun.isQuoted(rest[0]) else { throw Stop.bad }
+            probe.reset()
+            if push {
+                let url = Array(try text1(rest, 0).utf8)
+                host.turn(.event) {
+                    url.withUnsafeBufferPointer { boink_engine_nav_push($0.baseAddress, $0.count) }
+                    return 1
+                }
+                host.drain()
+            } else {
+                host.navGo(verb == "back" ? -1 : 1)
+            }
+            return
+        case "expect-current-location":
+            guard rest.count == 1 else { throw Stop.bad }
+            var n = 0
+            let got = boink_engine_nav_url(&n).map { String(decoding: UnsafeBufferPointer(start: $0, count: n), as: UTF8.self) } ?? ""
+            try expectStr(got, try text1(rest, 0))
+            return
         case "expect-law":
             guard rest.isEmpty else { throw Stop.bad }
             if out.violations != 0 { throw fail("\(out.violations) convention reports") }
@@ -992,6 +1014,7 @@ extension StepRun {
         out.spec = true
         var name = ""
         var flags = ""
+        var route = ""
         var list: [(text: String, place: String, w: [String])] = []
         var lineNo = 0
         let ws = CharacterSet(charactersIn: " \t\r")
@@ -1016,6 +1039,8 @@ extension StepRun {
             }
             if StepRun.setupVerbs.contains(w[0]) {
                 if w[0] == "args", w.count == 2, StepRun.isQuoted(w[1]) { flags = StepRun.unquoted(w[1]) }
+                // RT6: the start route is the flags' first line, then the entry index (App.swift `--route=`).
+                if w[0] == "initial-location", w.count == 2, StepRun.isQuoted(w[1]) { route = StepRun.unquoted(w[1]) }
                 if w[0] == "file", w.count == 4 {
                     setupFiles.append((StepRun.unquoted(w[1]), StepRun.unquoted(w[2]), StepRun.unquoted(w[3])))
                 }
@@ -1039,6 +1064,7 @@ extension StepRun {
             fputs("bad spec near line \(lineNo)\n", __stderrp)
             return 2
         }
+        if !route.isEmpty { flags = "\(route)\n0\n" + flags }
         started = true
         // Requests wait in the engine's simulation for `run-effect`; none goes out (Http.swift).
         boink_engine_test_http_sim(1)

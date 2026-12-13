@@ -52,9 +52,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         #endif
         // The app's local store (Files.swift), then its arguments as its flags (`init!`'s
-        // first argument).
+        // first argument). `--route=/path` is the route the app opens at (RT6): the flags then
+        // are the path, the entry index 0 and the other arguments, each on a line of its own.
         loadStorage()
-        host.start(flags: CommandLine.arguments.dropFirst().joined(separator: " "), check: driven)
+        var args = Array(CommandLine.arguments.dropFirst())
+        var flags = args.joined(separator: " ")
+        if let at = args.firstIndex(where: { $0.hasPrefix("--route=/") }) {
+            let route = String(args.remove(at: at).dropFirst("--route=".count))
+            flags = "\(route)\n0\n" + args.joined(separator: " ")
+        }
+        host.start(flags: flags, check: driven)
         // A dev build (`boink dev`) takes the frame of the build before it (Dev.swift).
         if !host.devStart() { window.center() }
         window.makeKeyAndOrderFront(nil)
@@ -104,8 +111,10 @@ struct Main {
         item.submenu?.addItem(withTitle: "Quit \(ProcessInfo.processInfo.processName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(item)
         menu.addItem(editMenuItem())
-        app.mainMenu = menu
         let delegate = AppDelegate()
+        // The Go menu of the router (Router.swift): Back and Forward, enabled from the history.
+        menu.addItem(delegate.goMenuItem())
+        app.mainMenu = menu
         app.delegate = delegate
         app.run()
     }

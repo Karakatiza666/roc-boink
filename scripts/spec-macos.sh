@@ -28,6 +28,11 @@ work=$root/.tmp/spec-macos
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
 specs=(examples/macos/*/specs/*.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/match.scm tests/spec/specs/slots.scm)
+# SPEC_ONLY=REGEX: only the specs whose path matches (no mutants: they need every app built).
+if [ -n "${SPEC_ONLY:-}" ]; then
+	mapfile -t specs < <(printf '%s\n' "${specs[@]}" | grep -E "$SPEC_ONLY")
+	mutant=0
+fi
 
 "$roc" build $ROC_LOWER --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
 [ -x "$work/emit" ] || { cat "$work/emit.build" >&2; echo "spec-macos: tests/spec/emit.roc did not build" >&2; exit 1; }
@@ -164,6 +169,22 @@ if [ $mutant = 1 ]; then
 			exit 1
 		fi
 		echo "spec-macos: pointer mutant $m killed: $(grep -m1 -E '^fail ' "$work/out/pointer.$m")"
+	done
+fi
+if [ $mutant = 1 ]; then
+	# The router mutant (RT6), in the test host: `route-dropped` (the host's own Back, Forward and
+	# push reach no engine: a route change is lost) must fail history.scm.
+	for pair in route-dropped:nav_tpl:history; do
+		m=${pair%%:*} rest=${pair#*:}
+		app=examples/macos/${rest%%:*}/app.roc name=${rest#*:}
+		s=examples/macos/${rest%%:*}/specs/$name.scm
+		exe=$work/bin/$(echo "$app" | tr / _ | sed 's/\.roc$//')
+		BOINK_LINUX_MUTANT=$m run_lines "$exe" "$work/lines/$name.txt" "$work/out/$name.$m" || exit 1
+		if scripts/spec-verdict.sh macos "$s" "$work/out/$name.$m" 2>/dev/null; then
+			echo "spec-macos: the mutant $m was not killed" >&2
+			exit 1
+		fi
+		echo "spec-macos: mutant $m killed: $(grep -m1 -E '^fail ' "$work/out/$name.$m" | sed 's/ # .*//')"
 	done
 fi
 echo "spec-macos: ok"

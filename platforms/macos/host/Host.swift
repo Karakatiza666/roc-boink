@@ -285,6 +285,9 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// The local monitor of mouse, wheel, pinch and pen events, the observer of the window's resign, and
     /// what the pointer keeps between events (Pointer.swift).
     var pointerMonitor: Any?
+    /// The router (RT6, Router.swift): the swipe monitor, and the scroll positions of the entries.
+    var swipeMonitor: Any?
+    let scrolling = RouterScroll()
     var resignObserver: NSObjectProtocol?
     var pointers = PointerState()
     /// Layout constraints the host made for a view, by view and purpose.
@@ -388,6 +391,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         window.autorecalculatesKeyViewLoop = true  // key view loop (tab-mutant)
         listenForShortcuts()
         listenForPointers()
+        listenForSwipes()
         // The answers of HTTP requests enter the engine as turns of this host (Http.swift).
         http.host = self
         // The app's appearance, set by the system or forced (`NSApp.appearance`): each `media`
@@ -456,6 +460,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         keyMonitor = nil
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
         pointerMonitor = nil
+        if let swipeMonitor { NSEvent.removeMonitor(swipeMonitor) }
+        swipeMonitor = nil
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
         endLock()
@@ -505,6 +511,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         } while !queued.isEmpty && !halted
         // After the events: the pointer lock that `ctx.unlock_pointer!()` asked to end.
         if !applying && !halted { settlePointer() }
+        // And what the app asked of the window: a route change, a URL to open, a focus (Router.swift).
+        if !applying && !halted { settleAsks() }
     }
 
     /// `boink_engine_dispatch`: 1 when the handler ran, 0 when its block is gone.
@@ -544,6 +552,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         if halted { return 0 }
         // The tasks run at the end of each entry, on fibers of the main thread: a task
         // that waits suspends while this pool is open, and resumes in a later entry's.
+        scrolling.atTurnStart = page.contentView.bounds.origin
         let began = timed ? Bench.now() : 0
         let ran = autoreleasepool { call() }
         let engine = timed ? Bench.now() - began : 0
