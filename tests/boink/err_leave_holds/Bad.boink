@@ -1,0 +1,7 @@
+<script lang="roc">
+Model : { draft : Str, deep : Bool }
+</script>
+
+<form>
+	<boink:leave when={draft != ""} holds={if deep Fragment else Path} />
+</form>

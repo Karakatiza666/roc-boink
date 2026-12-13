@@ -317,6 +317,13 @@ Html :: [].{
 	title_of : View(s), s -> Str
 	title_of = |view, model| View.title_of(view, model)
 
+	## The leave guard (`View.leave`): while it is mounted and `f(model)` is true, a
+	## navigation that changes a held part of the URL (`Path`, `Query` or `Fragment`) is held
+	## in `Router.Nav`'s `held`, and a tab close or reload asks first. `<boink:leave>` of a
+	## template is this node.
+	leave : [Path, Query, Fragment], (s -> Bool) -> View(s)
+	leave = |holds, f| View.leave(holds, f)
+
 	## Keep a `Remote` loaded from `key(model)` (`View.load`): `Loading` when the
 	## key changes, then `Ready` or `Failed`; a stale load never writes.
 	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
@@ -836,6 +843,14 @@ expect Html.title_of(Html.el("p", [], []), { n: 0, on: Bool.False }) == ""
 expect TestHost.start(title_view, { n: 2, on: Bool.False }).count("title") == 1 and TestHost.start(title_view, { n: 2, on: Bool.True }).count("title") == 2
 expect Html.render(title_view, { n: 2, on: Bool.False }) == "<main><!--boink:switch--><!--/boink:switch--><!--boink:show--><!--/boink:show--><p>x</p></main>"
 expect TestHost.start(title_view, { n: 2, on: Bool.True }).lawful()
+
+# A leave guard is a subscription of kind leave whose argument is the level, mounted while its
+# condition holds; the page has no trace of it.
+leave_view : View({ draft : Str })
+leave_view = Html.el("form", [], [Html.leave(Path, |m| m.draft != ""), Html.leave(Fragment, |_| Bool.True)])
+
+expect TestHost.start(leave_view, { draft: "" }).count("leave") == 1 and TestHost.start(leave_view, { draft: "x" }).count("leave") == 2
+expect TestHost.start(leave_view, { draft: "x" }).lawful() and Html.render(leave_view, { draft: "x" }) == "<form><!--boink:show--><!--/boink:show--><!--boink:show--><!--/boink:show--></form>"
 
 # Task nodes are core task nodes: a task, a keyed task (`effect`), a load.
 expect {

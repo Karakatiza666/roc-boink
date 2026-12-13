@@ -1,7 +1,7 @@
 // router.js: the web host of the router's port `boink.nav` (RT4, rt-router.md section 8). An
 // add-on: runtime.js calls the page's importer, `await options.addons.router()`, the first
-// time the app uses the port, then `router(sendPort, root)`, which returns the handler of the
-// port's commands (each command waits for the load, so they run in order). It keeps the
+// time the app uses the port, then `router(sendPort, root, leaves)`, which returns the handler of
+// the port's commands (each command waits for the load, so they run in order). It keeps the
 // history (`pushState` with the entry index `i`), turns link clicks and Back and Forward into
 // events, restores scroll, moves focus and announces the new page.
 //
@@ -9,8 +9,15 @@
 // `push\nURL`, `replace\nURL`, `go\nN`, `load\nURL`, `proceed`, `stay`. Events, back to the
 // app: `push\nINDEX\nURL`, `replace\nINDEX\nURL`, `pop\nINDEX\nURL`; the URL is what the
 // address shows (in Hash mode: the part after `#`).
+//
+// Holding (RT11, `<boink:leave>`): `leaves` are runtime.js's counts of the mounted guards by
+// level (0 Path, 1 Query, 2 Fragment). A push, replace or pop that changes a part of the URL at or
+// above the finest level with a guard is held: the host does not perform it (a pop is undone at
+// once) and sends `held\nKIND\nINDEX\nURL`. `proceed` performs it once without the guard, with its
+// own event; `stay` drops it and sends `stay`. Under a Fragment guard, same-path fragment links are
+// taken too, so they can be held.
 let off;
-export function router(sendPort, root) {
+export function router(sendPort, root, leaves) {
   // A restart of the app calls it again: the listeners of the one before go.
   off?.abort();
   const { signal } = (off = new AbortController());
@@ -23,6 +30,13 @@ export function router(sendPort, root) {
   let started = false;
   const here = () => (hash ? location.hash.slice(1) || '/' : location.pathname + location.search + location.hash);
   const pathOf = (u) => u.replace(/[?#][^]*/, '');
+  // The coarsest part of the URL that a move from `url` to `to` changes: 0 the path, 1 the query,
+  // 2 the fragment, 3 none. It is held when a guard of that level or a finer one is mounted.
+  const part = (to) => (pathOf(to) !== pathOf(url) ? 0 : to.split('#')[0] !== url.split('#')[0] ? 1 : to !== url ? 2 : 3);
+  // `held`: the held navigation, which `proceed` runs with `free` set (past the guard once);
+  // `undo`: the traversal back of a held pop. A move that is held gives true.
+  let held, undo, free;
+  const holds = (kind, i, to, run) => !free && leaves.some((n, l) => n && l >= part(to)) && (sendPort('boink.nav', `held\n${kind}\n${i}\n${to}`), (held = run));
   let url = here();
   let at = history.state?.i ?? 0;
   history.scrollRestoration = 'manual';
@@ -115,7 +129,8 @@ export function router(sendPort, root) {
 
   const move = (kind, u) => {
     const to = resolve(u);
-    if (!to) return;
+    if (!to || holds(kind, kind === 'push' ? at + 1 : at, to, () => move(kind, u))) return;
+    free = 0;
     mark();
     const from = url;
     const state = { i: kind === 'push' ? ++at : at };
@@ -157,12 +172,21 @@ export function router(sendPort, root) {
     else if (verb === 'load') {
       const t = parse(arg);
       if (t) location.assign(t.href);
-    }
+    } else if (verb === 'proceed') {
+      free = held;
+      held = 0;
+      free?.();
+    } else if (verb === 'stay') sendPort('boink.nav', (held = 0) || 'stay');
   };
 
   // Back, Forward and `go`: the entry's index is in its state. A hash change that is not an
   // entry of ours (the address typed) comes as the same event.
   const pop = (i) => {
+    // The traversal back of a held pop: the page never left. A held pop (of an entry of ours) goes
+    // back to the page's entry at once.
+    if (undo) return void (undo = 0);
+    if (i !== undefined && i !== at && holds('pop', i, here(), () => history.go(i - at))) return void ((undo = 1), history.go(at - i));
+    free = 0;
     mark();
     const from = url;
     at = i ?? at;
@@ -174,7 +198,8 @@ export function router(sendPort, root) {
 
   // A click on `<a href>` in the app is a `push`, unless the browser should handle it: another
   // origin, `target`, `download`, `rel=external`, a modifier key or the middle button, a
-  // fragment-only link on the same path, or a click an app handler already prevented.
+  // fragment-only link on the same path (unless a Fragment guard is mounted: then it is taken, so it
+  // can be held), or a click an app handler already prevented.
   on(root, 'click', (e) => {
     if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     // The first `<a href>` on the way up to the root (the path is fixed when the click starts).
@@ -185,7 +210,7 @@ export function router(sendPort, root) {
     let to;
     if (hash && h.startsWith('#')) to = h.startsWith('#/') ? h.slice(1) : url.replace(/#[^]*/, '') + h;
     else if (hash && !(file && h.startsWith('/'))) return;
-    else if (!hash && a.hash && a.pathname === location.pathname && a.search === location.search) return;
+    else if (!hash && a.hash && a.pathname === location.pathname && a.search === location.search && !leaves[2]) return;
     else to = hash ? h : a.pathname + a.search + a.hash;
     e.preventDefault();
     move('push', to);

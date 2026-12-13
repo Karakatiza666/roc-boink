@@ -566,6 +566,26 @@ pub enum Close {
     Exit,
     /// A secondary window with no handler stays open while it is mounted.
     Stays,
+    /// RT11: the app would end (as `Exit`), and these windows have a mounted `<boink:leave>`: ask
+    /// once for each, "Discard unsaved changes?" (`ask_discard`); Discard for every one ends the
+    /// app, a Cancel keeps it running.
+    Ask(Vec<usize>),
+}
+
+/// The windows with a mounted leave guard (`<boink:leave>`, a `leave` subscription of a block
+/// shown there), the main one first.
+fn guarded() -> Vec<usize> {
+    let v = view::v();
+    let Some(b) = v.blitz.as_ref() else { return Vec::new() };
+    let ws = b.open();
+    let one = ws.len() <= 1;
+    ws.into_iter().filter(|&w| v.dom.subs.iter().any(|((blk, _), (kind, _))| kind == "leave" && (one || block_window(b, *blk) == w))).collect()
+}
+
+/// The app ends: first ask for the windows with a leave guard (RT11).
+fn exit_close() -> Close {
+    let ws = guarded();
+    if ws.is_empty() { Close::Exit } else { Close::Ask(ws) }
 }
 
 /// The window manager asks to close window `k`.
@@ -573,7 +593,7 @@ pub fn close_request(k: usize) -> Close {
     view::flush();
     let Some(all) = view::v().blitz.as_mut() else { return Close::Exit };
     let el = all.win(k).and_then(|v| v.el);
-    let Some((d, n)) = el else { return if k == 0 { Close::Exit } else { Close::Stays } };
+    let Some((d, n)) = el else { return if k == 0 { exit_close() } else { Close::Stays } };
     let handlers: Vec<Pending> = all
         .win(d)
         .and_then(|v| v.listeners.get(&n))
@@ -582,7 +602,7 @@ pub fn close_request(k: usize) -> Close {
     if !handlers.is_empty() {
         Close::Handler(handlers)
     } else if k == 0 {
-        Close::Exit
+        exit_close()
     } else {
         static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !WARNED.swap(true, Ordering::Relaxed) {
@@ -596,6 +616,48 @@ pub fn close_request(k: usize) -> Close {
 /// harness's `quit`): the main window's close, whichever window has the focus.
 pub fn quit_request() -> Close {
     close_request(0)
+}
+
+/// RT11: the question of a guarded window when the app would end. The headless harness and the
+/// spec driver never show a dialog: their answer is `harness_answer` (Cancel, unless a spec's
+/// `(host dialog discard)` said Discard). A real window asks with the platform's dialog
+/// (`rfd::MessageDialog`: the xdg portal's zenity on Linux, native elsewhere); a dialog that could
+/// not be shown lets the window close, as the user asked, with one log line.
+pub fn ask_discard(k: usize, headless: bool) -> bool {
+    if headless {
+        return harness_answer();
+    }
+    let title = win(k).map(|v| v.shell.title()).unwrap_or_default();
+    let discard = "Discard".to_string();
+    match rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Warning)
+        .set_title(&title)
+        .set_description("Discard unsaved changes?")
+        .set_buttons(rfd::MessageButtons::OkCancelCustom(discard.clone(), "Cancel".to_string()))
+        .show()
+    {
+        rfd::MessageDialogResult::Custom(c) => c == discard,
+        _ => {
+            eprintln!("[host] the window has unsaved changes (<boink:leave>), but no dialog could ask: it closes");
+            true
+        }
+    }
+}
+
+/// The harness's answer to the leave question: Cancel (the window stays), or what a spec set
+/// (`(host dialog discard)`); and the questions asked (`(host expect asked N)`).
+#[cfg(feature = "spec")]
+pub static DIALOG_DISCARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "spec")]
+pub static DIALOG_ASKED: AtomicUsize = AtomicUsize::new(0);
+
+fn harness_answer() -> bool {
+    #[cfg(feature = "spec")]
+    DIALOG_ASKED.fetch_add(1, Ordering::Relaxed);
+    #[cfg(feature = "spec")]
+    return DIALOG_DISCARD.load(Ordering::Relaxed);
+    #[cfg(not(feature = "spec"))]
+    false
 }
 
 // ------------------------------- focus and modals (`Ctx.focus!`, `show_modal!`, `close_modal!`)

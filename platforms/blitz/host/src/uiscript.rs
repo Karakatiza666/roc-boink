@@ -348,6 +348,20 @@ impl Run {
         self.out.push('\n');
     }
 
+    /// RT11: the leave question of each guarded window (`ui::Close::Ask`), with the harness's
+    /// answer (`ui::ask_discard`, headless: no dialog); a Cancel keeps the app running.
+    fn asked(&mut self, ws: &[usize], exit: &str) {
+        for &w in ws {
+            let discard = ui::ask_discard(w, true);
+            self.say(&format!("  asked: Discard unsaved changes? (window {w}): {}", if discard { "Discard" } else { "Cancel" }));
+            if !discard {
+                self.say("  the app stays (a leave guard)");
+                return;
+            }
+        }
+        self.say(&format!("  exit ({exit})"));
+    }
+
     fn fail(&mut self, msg: &str) {
         self.failures += 1;
         self.say(&format!("FAIL {msg}"));
@@ -716,6 +730,9 @@ impl Run {
             ("args", 2) => {}
             // A step of the web runner only (tests/parity, Q14): the Blitz host skips it.
             ("web:", _) => {}
+            // RT11, spec flavor only: the answer of the leave question (`ui::ask_discard`).
+            #[cfg(feature = "spec")]
+            ("dialog", 2) => ui::DIALOG_DISCARD.store(w[1] == "discard", std::sync::atomic::Ordering::Relaxed),
             ("close", 1) | ("close", 2) => {
                 let k = if w.len() == 2 {
                     match self.find_window(&w[1], t.nth) {
@@ -732,6 +749,7 @@ impl Run {
                     }
                     ui::Close::Exit => self.say("  exit (the main window closed)"),
                     ui::Close::Stays => self.say(&format!("  window {k} stays (no on_close)")),
+                    ui::Close::Ask(ws) => self.asked(&ws, "the main window closed"),
                 }
             }
             // Milestone M7: the app-level quit (Cmd+Q on macOS) closes the main window.
@@ -742,6 +760,7 @@ impl Run {
                 }
                 ui::Close::Exit => self.say("  exit (quit: the main window closed)"),
                 ui::Close::Stays => self.say("  the main window stays"),
+                ui::Close::Ask(ws) => self.asked(&ws, "quit: the main window closed"),
             },
             ("size" | "resize", 3) | ("size" | "resize", 4) => {
                 let (Ok(x), Ok(y)) = (w[1].parse::<f32>(), w[2].parse::<f32>()) else { return self.fail("usage: size W H [SCALE]") };
@@ -1272,6 +1291,14 @@ impl Run {
                 let got = ui::all().keyframes();
                 if w[1].parse::<usize>().ok() != Some(got) {
                     return Err(format!("{got} built-in spec(s) registered, expected {}", w[1]));
+                }
+            }
+            // RT11, spec flavor only: the leave questions the harness answered since the start.
+            #[cfg(feature = "spec")]
+            ("asked", 2) => {
+                let got = ui::DIALOG_ASKED.load(std::sync::atomic::Ordering::Relaxed);
+                if w[1].parse::<usize>().ok() != Some(got) {
+                    return Err(format!("{got} leave question(s) asked, expected {}", w[1]));
                 }
             }
             ("windows", 2) => {

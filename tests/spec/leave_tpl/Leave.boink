@@ -1,0 +1,56 @@
+<script lang="roc">
+import core.Ctx
+import core.Router
+import Note
+
+# The template of tests/spec/specs/leave.scm (row RT11): `<boink:leave>` of each level with the
+# programmatic `Router` (no routes/). A draft guards the path (`Path`, the default), `tabs` the
+# query (`Query`), `anchors` the fragment (`Fragment`); the component Note guards its own text. The
+# host's held navigation shows in `held`; `proceed` and `stay` answer it.
+Model : { nav : Router.Nav, draft : Str, tabs : Bool, anchors : Bool, note : Str }
+
+## What the host reports on `boink.nav`: a navigation it made, one it holds, or a dropped one.
+arrived : Router.Nav, Str -> Router.Nav
+arrived = |nav, text|
+	match Router.event(text) {
+		Ok(Nav(e)) => Router.apply(nav, e)
+		Ok(Held(e)) => { ..nav, held: Held(e) }
+		Ok(Stay) => { ..nav, held: None }
+		Err(_) => nav
+	}
+
+## The held navigation, as the page shows it.
+held_text : Router.Nav -> Str
+held_text = |nav|
+	match nav.held {
+		Held(Push(_, u)) => "push ${u}"
+		Held(Replace(_, u)) => "replace ${u}"
+		Held(Pop(_, u)) => "pop ${u}"
+		None => "none"
+	}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { nav: Router.start("/", 0), draft: "", tabs: Bool.False, anchors: Bool.False, note: "" }
+</script>
+
+<main>
+	<boink:port name="boink.nav" on={|e| nav = arrived(nav, e)} />
+	<boink:leave when={draft != ""} />
+	{#if tabs}
+		<boink:leave when={Bool.True} holds={Query} />
+	{/if}
+	<boink:leave when={anchors} holds={Fragment} />
+	<p data-testid="held">{held_text(nav)}</p>
+	<input data-testid="draft" bind:value={draft} />
+	<button data-testid="home" onclick={|_, ctx| Router.replace!(ctx, "/")}>home</button>
+	<button data-testid="about" onclick={|_, ctx| Router.push!(ctx, "/about")}>about</button>
+	<button data-testid="tab" onclick={|_, ctx| Router.push!(ctx, "${Router.path(nav.url)}?tab=2")}>tab</button>
+	<button data-testid="tabs" onclick={|_| tabs = !tabs}>tabs</button>
+	<button data-testid="anchors" onclick={|_| anchors = !anchors}>anchors</button>
+	<button data-testid="proceed" onclick={|_, ctx| Router.proceed!(ctx, nav)}>proceed</button>
+	<button data-testid="stay" onclick={|_, ctx| Router.stay!(ctx, nav)}>stay</button>
+	<Note bind:text={note} />
+	<h2 id="notes">Notes</h2>
+</main>

@@ -339,6 +339,12 @@ fn plain_link_click(d: &BaseDocument, chain: &[NodeId], p: &blitz_traits::events
     p.button == MouseEventButton::Main && p.mods.is_empty() && target_ok && e.attr(local_name!("download")).is_none() && !external
 }
 
+/// The `href` of the first `<a href>` on the way up when it is a fragment of the page (`#id`).
+fn fragment_href(d: &BaseDocument, chain: &[NodeId]) -> Option<String> {
+    let a = chain.iter().find_map(|n| d.get_node(*n).and_then(|x| x.element_data()).filter(|e| &*e.name.local == "a" && e.attr(local_name!("href")).is_some()))?;
+    a.attr(local_name!("href")).filter(|h| h.starts_with('#')).map(str::to_string)
+}
+
 /// Fire the `storage` subscriptions whose arg is `arg` (`AREA\tKEY`: a key another window or
 /// process changed; `View.persist`), in a stable order.
 pub fn fire_storage_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut Vec<Pending>, arg: &str) {
@@ -456,6 +462,14 @@ impl EventHandler for Router<'_> {
                 // The click's rules for a link inside the app (`nav::take_plain`, `links.rs`).
                 if let DomEventData::Click(p) = &event.data {
                     crate::nav::note_click(plain_link_click(d, chain, p));
+                    // RT11: under a Fragment leave guard, a plain click on a fragment link is the
+                    // router's push, which holds it; Blitz's own scroll to the fragment does not run.
+                    if !st.is_cancelled() && crate::nav::holds_fragments() && plain_link_click(d, chain, p) {
+                        if let Some(h) = fragment_href(d, chain) {
+                            st.prevent_default();
+                            crate::nav::push(&h, crate::ui::scroll_y());
+                        }
+                    }
                 }
                 // A click on a file input opens the file chooser (its default action).
                 if name == "click" && !st.is_cancelled() && is_file_input(d, target) {

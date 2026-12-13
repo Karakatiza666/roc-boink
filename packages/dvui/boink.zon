@@ -423,6 +423,12 @@
     },
     // State props (`hover:bg="@accent"`): plain attributes of the host.
     .pass_prefixes = .{ "hover", "pressed", "focused", "disabled" },
+    // RT11: core's leave guard is not on DVUI yet (0.0.5: the router's holding and the close and
+    // quit `dvui.dialog`). A template that uses it is the SUBSCRIPTION error with this reason (the
+    // included entry is dropped, schema.zig `resolve`); the host ignores an L3 `View.leave`.
+    .refused_subs = .{
+        .{ .kind = "leave", .doc = "the leave guard is not on DVUI yet (0.0.5); the web and Blitz have it." },
+    },
     // `<boink:window event="..." on={...} />`: the window events of the host. port, every
     // and task come from core.
     .subs = .{

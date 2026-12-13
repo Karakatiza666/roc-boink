@@ -268,6 +268,10 @@ pub const Sub = struct {
     /// RT10 (`<boink:title>`): the argument is the text of the element, with holes; the node
     /// has no handler and no attributes.
     text: bool = false,
+    /// RT11 (`<boink:leave>`): the leave guard, `when={bool}` and a static
+    /// `holds={Path|Query|Fragment}`; no handler. It lowers to a `Show` of a `Sub` whose
+    /// argument is the level (`0`, `1`, `2`).
+    leave: bool = false,
     /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
     /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
     value: []const u8 = "",
@@ -1138,13 +1142,20 @@ pub fn resolve(comptime s: Schema) Schema {
     };
     const dirs_final = dirs;
     r.directives = &dirs_final;
-    var subs: [r.subs.len]Sub = r.subs[0..r.subs.len].*;
-    std.mem.sort(Sub, &subs, {}, struct {
+    // An included kind that the frontend refuses (RT11: DVUI and core's `leave`) is not one
+    // of its subscriptions: `refusedSub` gives its reason.
+    var subs: [r.subs.len]Sub = undefined;
+    var n_subs: usize = 0;
+    for (r.subs) |x| if (r.refusedSub(x.word()) == null) {
+        subs[n_subs] = x;
+        n_subs += 1;
+    };
+    std.mem.sort(Sub, subs[0..n_subs], {}, struct {
         fn lt(_: void, a: Sub, b: Sub) bool {
             return a.order < b.order;
         }
     }.lt);
-    const sorted = subs;
+    const sorted = subs[0..n_subs].*;
     r.subs = &sorted;
     for (r.directives, 0..) |d, i| {
         for (r.directives[0..i]) |e| if (eql(d.prefix, e.prefix)) @compileError("boink schema `" ++ s.name ++ "`: two directives `" ++ d.prefix ++ ":`");
@@ -1478,7 +1489,9 @@ test "schema: the subscriptions, core and html, in their order" {
     };
     try std.testing.expectEqual(want.len, k);
     // core alone: no HTML kind, no HTML element.
-    try std.testing.expectEqual(@as(usize, 4), core.subs.len);
+    try std.testing.expectEqual(@as(usize, 5), core.subs.len);
+    // RT11: core's leave guard; DVUI and macOS refuse it with a reason, Blitz keeps it.
+    try std.testing.expect(core.sub("leave").?.leave and blitz.sub("leave") != null and dvui.sub("leave") == null and dvui.refusedSub("leave") != null and macos.sub("leave") == null and macos.refusedSub("leave") != null);
     try std.testing.expect(core.sub("window") == null and core.sub("effect").?.task and core.sub("task") == null and eql(core.sub("effect").?.kind, "task"));
     try std.testing.expect(!core.isVoid("br") and core.directive("style") == null);
     const every = html.sub("every").?;

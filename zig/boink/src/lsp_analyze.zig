@@ -1000,6 +1000,12 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
         if (subOf(sc, tag)) |x| {
             // `<boink:title>text</boink:title>` has no attributes (RT10).
             if (x.text) return;
+            // `<boink:leave when={...} holds={Path} />` has no handler (RT11).
+            if (x.leave) {
+                try out.append(a, .{ .label = "when", .kind = K.property, .detail = "Bool: leaving asks first while it is true" });
+                try out.append(a, .{ .label = "holds", .kind = K.property, .detail = "Path (the default), Query or Fragment: the finest part of the URL whose change counts as leaving" });
+                return;
+            }
             if (x.arg) |n| try out.append(a, .{ .label = n, .kind = K.property });
             if (x.task) try out.append(a, .{ .label = "key", .kind = K.property });
         }

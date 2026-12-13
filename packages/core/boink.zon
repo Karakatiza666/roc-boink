@@ -14,5 +14,8 @@
         // The title of the window or document: the text of the element, with holes; the last mounted
         // one shows (`View.title`).
         .{ .kind = "title", .order = 8, .text = true, .doc = "the window title: text with holes, the last mounted shows" },
+        // The leave guard (RT11): `when={bool}` and a static `holds={Path|Query|Fragment}`; no
+        // handler. While it is mounted and true, leaving asks first (`View.leave`).
+        .{ .kind = "leave", .order = 9, .leave = true, .doc = "the leave guard: when={bool}, holds={Path|Query|Fragment}; leaving asks first while it is true" },
     },
 }

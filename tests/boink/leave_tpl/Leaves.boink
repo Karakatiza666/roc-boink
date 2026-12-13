@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { draft : Str, editing : Bool, anchors : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { draft: "", editing: Bool.False, anchors: Bool.False }
+</script>
+
+<form>
+	<boink:leave when={draft != ""} />
+	{#if editing}
+		<boink:leave when={anchors} holds={Fragment} />
+		<boink:leave when={Bool.True} holds={Query} />
+	{/if}
+	<textarea bind:value={draft}></textarea>
+</form>

@@ -164,6 +164,8 @@ struct Spec {
     vnow: u64,
     /// The next virtual tick of each `every` subscription (block, index) seen.
     every_next: HashMap<(u32, u32), u64>,
+    /// RT11: the outcome of the last `close-window`: `close` (a leave guard held it) or `none`.
+    close_held: &'static str,
 }
 
 /// The kinds of an `expect-react` checkpoint in the order of its `react` lines, each with
@@ -1148,6 +1150,26 @@ impl Spec {
                 }
             }
             "reload" => self.reload()?,
+            // RT11: the window manager's close of the main window (`ui::close_request`): its
+            // `on_close` runs; else, with a leave guard mounted, the harness answers the question
+            // (Cancel, unless `(host dialog discard)`): a Cancel holds the close. The app runs on.
+            "close-window" => {
+                self.close_held = match ui::close_request(0) {
+                    ui::Close::Handler(p) => {
+                        ui::run(0, p, &mut self.r.log);
+                        self.r.settle();
+                        "none"
+                    }
+                    ui::Close::Ask(ws) if !ws.iter().all(|&w| ui::ask_discard(w, true)) => "close",
+                    _ => "none",
+                };
+            }
+            "expect-held" => {
+                let [_, want] = w.as_slice() else { return Err("usage: expect-held \"close|none\"".into()) };
+                if self.close_held != want {
+                    return Err(format!("the close is {}", quote(self.close_held)));
+                }
+            }
             // The router's port (RT5, `nav.rs`): `navigate` is a push as `Router.push!` makes it, `back` and
             // `forward` the host's history, and `expect-current-location` the entry's URL.
             "navigate" => {
@@ -1345,7 +1367,7 @@ pub fn run(path: &str, check: bool) -> i32 {
         limits: None,
     };
     // `expect-writes` before the first action: the ops of the start.
-    let mut s = Spec { r, ops0: 0, base: Counted::default(), check, said: Vec::new(), flags: flags.clone(), vnow: 0, every_next: HashMap::new() };
+    let mut s = Spec { r, ops0: 0, base: Counted::default(), check, said: Vec::new(), flags: flags.clone(), vnow: 0, every_next: HashMap::new(), close_held: "none" };
     // `expect-react`'s window starts at each action step; the counters are read only in a spec
     // with a checkpoint, so no other spec's run does more than its steps.
     let checkpoints = lines.iter().any(|l| l.t.w[0] == "expect-react");

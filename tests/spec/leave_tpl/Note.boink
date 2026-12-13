@@ -1,0 +1,10 @@
+<script lang="roc" component>
+# RT11: a component with a leave guard of its own (tests/spec/specs/leave.scm): while its text is
+# not empty, leaving asks first, in an app with no routes.
+Binds : { text : Str }
+</script>
+
+<div class="note">
+	<boink:leave when={text != ""} />
+	<textarea data-testid="note" bind:value={text}></textarea>
+</div>

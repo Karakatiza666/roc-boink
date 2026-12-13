@@ -66,6 +66,12 @@ Step := [
 	ExpectFocused(Loc),
 	ExpectLocation(Str),
 	ExpectTitle(Str),
+	## RT11: the user closes the window (a browser tab: `beforeunload`); the outcome is
+	## `expect-held`'s.
+	CloseWindow,
+	## RT11: the outcome of the last `close-window`: `close` (a leave guard held it; the
+	## dialog's answer was Cancel) or `none` (the window would close).
+	ExpectHeld(Str),
 	ExpectCount(Loc, U64),
 	StubHttp({ label : Str, url : Str, status : U64, body : Str, headers : List({ name : Str, value : Str }), after : U64, chunks : List(Str), every : U64 }),
 	StubHttpReject({ label : Str, kind : [Network, Timeout], detail : Str }),
@@ -673,6 +679,7 @@ Step := [
 			Size(_) | Scheme(_) | Motion(_) | Ime(_) | Screenshot(_) | Mark(_) | Delta(_) | Labels => Bool.True
 			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) | Dispatch(_) => Bool.True
 			Navigate(_) | Back | Forward | ExpectLocation(_) => Bool.True
+			CloseWindow | ExpectHeld(_) => Bool.True
 			Wheel(_, _, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
 			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) | ExpectEntry(_, _) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) | StorageChanged(_) => Bool.True
@@ -816,6 +823,8 @@ Step := [
 			ExpectFocused(_) => "expect-focused"
 			ExpectLocation(_) => "expect-current-location"
 			ExpectTitle(_) => "expect-document-title"
+			CloseWindow => "close-window"
+			ExpectHeld(_) => "expect-held"
 			ExpectCount(_, _) => "expect-count"
 			StubHttp(_) => "stub-http"
 			StubHttpReject(_) => "stub-http-reject"
@@ -2314,6 +2323,8 @@ Step := [
 		{ name: "expect-focused", arity: Exactly(1), parse: Step.on(|l| ExpectFocused(l)) },
 		{ name: "expect-current-location", arity: Exactly(1), parse: Step.one_text(|t| ExpectLocation(t), "the location") },
 		{ name: "expect-document-title", arity: Exactly(1), parse: Step.one_text(|t| ExpectTitle(t), "the title") },
+		{ name: "close-window", arity: Exactly(0), parse: Step.bare(CloseWindow) },
+		{ name: "expect-held", arity: Exactly(1), parse: Step.one_text(|t| ExpectHeld(t), "the outcome of the last close-window, close or none") },
 		{
 			name: "expect-count",
 			arity: Exactly(2),

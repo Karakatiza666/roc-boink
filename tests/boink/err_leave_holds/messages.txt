@@ -1,0 +1,7 @@
+── ● LEAVE HOLDS ── Bad.boink:6:34
+
+6 | 	<boink:leave when={draft != ""} holds={if deep Fragment else Path} />
+    	                                ^
+
+`holds` of `<boink:leave>` is one of the tags `{Path}`, `{Query}` or `{Fragment}`, written as it is: the finest part of the URL whose change counts as leaving. For a choice at run time, write two guards with their own `when`.
+

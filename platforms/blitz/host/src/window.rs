@@ -623,6 +623,13 @@ impl App {
                 el.exit();
             }
             ui::Close::Stays => {}
+            // RT11: the platform's dialog for each guarded window; Discard for all ends the app.
+            ui::Close::Ask(ws) => {
+                if ws.iter().all(|&w| ui::ask_discard(w, false)) {
+                    self.exit.get_or_insert(0);
+                    el.exit();
+                }
+            }
         }
     }
 

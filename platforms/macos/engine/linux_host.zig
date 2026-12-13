@@ -720,6 +720,10 @@ const Sink = struct {
                 } else if (std.mem.eql(u8, kind, "storage")) {
                     // `View.persist`: the host keeps the subscription and fires none (a change of the
                     // suite by another process is not observed yet).
+                } else if (std.mem.eql(u8, kind, "leave")) {
+                    // An L3 `View.leave` (RT11): not on macOS yet (0.0.5: windowShouldClose,
+                    // applicationShouldTerminate, isDocumentEdited, holding); the template element
+                    // is refused by the schema. The host keeps it and does nothing.
                 } else if (std.mem.eql(u8, kind, "port")) {
                     // The router's `boink.nav` (RT6): the engine adapter delivers its events
                     // after the handler that sent the command; the host fires nothing.

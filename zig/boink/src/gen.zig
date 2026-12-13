@@ -5409,6 +5409,7 @@ pub const Gen = struct {
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are {s}.", .{ tag, list });
         };
         if (sub.text) return g.lowerTitle(el, tag, sub);
+        if (sub.leave) return g.lowerLeave(el, tag);
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
         var on: ?*const parse.Attr = null;
@@ -5512,12 +5513,45 @@ pub const Gen = struct {
         return .{ .sub = .{ .kind = sub.kind, .arg = "\"\"", .on = on, .key = kh } };
     }
 
+    /// RT11, `<boink:leave when={e} holds={Path} />`: a `Show` on `when` around a subscription
+    /// of kind `leave` whose argument is the level of `holds` (`Path` 0, the default; `Query` 1;
+    /// `Fragment` 2). The host counts the mounted ones of each level; nothing fires, so the
+    /// node has no handler (the shape of `<boink:title>`'s).
+    fn lowerLeave(g: *Gen, el: *const parse.Element, tag: []const u8) E!VNode {
+        for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
+            return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} when={{...}} />`.", .{ tag, tag });
+        var when: ?parse.Expr = null;
+        var level: []const u8 = "0";
+        for (el.attrs) |*at| {
+            const name = at.name.text(g.src);
+            if (g.attrKind(at.*) == .plain and std.mem.eql(u8, name, "when")) {
+                when = switch (at.value) {
+                    .expr => |e| e,
+                    else => return g.fail(at.name.start, "SUBSCRIPTION", "`when` of `<{s}>` is a `Bool` expression: `when={{draft != \"\"}}`.", .{tag}),
+                };
+            } else if (g.attrKind(at.*) == .plain and std.mem.eql(u8, name, "holds")) {
+                const word = switch (at.value) {
+                    .expr => |e| std.mem.trim(u8, g.src[e.span.start..e.span.end], " \t\r\n"),
+                    else => "",
+                };
+                level = if (std.mem.eql(u8, word, "Path")) "0" else if (std.mem.eql(u8, word, "Query")) "1" else if (std.mem.eql(u8, word, "Fragment")) "2" else return g.fail(at.name.start, "LEAVE HOLDS", "`holds` of `<{s}>` is one of the tags `{{Path}}`, `{{Query}}` or `{{Fragment}}`, written as it is: the finest part of the URL whose change counts as leaving. For a choice at run time, write two guards with their own `when`.", .{tag});
+            } else return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` on `<{s}>`: it takes `when={{...}}` and `holds={{Path|Query|Fragment}}`.", .{ name, tag });
+        }
+        const e = when orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs `when={{...}}`: leaving asks first while it is true.", .{tag});
+        const h = try g.simpleHole(e.span.start, "<boink:leave> when", "boink_flag", e);
+        const on: HRef = .{ .event = "leave", .mode = 0, .idx = 0, .with = false, .deps = 0 };
+        const kid = try g.a.create(VNode);
+        kid.* = .{ .sub = .{ .kind = "leave", .arg = try g.print("\"{s}\"", .{level}), .on = on, .key = null } };
+        return .{ .show = .{ .hole = h, .kid = kid } };
+    }
+
     /// `Sub("port", "ping", boink_on(...))`, or the task node under its key.
     fn subText(g: *Gen, x: @FieldType(VNode, "sub")) ![]const u8 {
         if (std.mem.eql(u8, x.kind, "title")) {
             const kn = try g.keyName();
             return g.print("Switch(0, {s}, |{s}| Sub(\"title\", {s}, On(\"title\", 0, Pure(|boink_m, _, _, _| boink_m))))", .{ try g.tRef(x.key.?), kn, kn });
         }
+        if (std.mem.eql(u8, x.kind, "leave")) return g.print("Sub(\"leave\", {s}, On(\"leave\", 0, Pure(|boink_m, _, _, _| boink_m)))", .{x.arg});
         const h = try g.hrefText(x.on);
         if (x.key) |kh| {
             // `"name ${boink_key}"`: the literal of the name, then the key.

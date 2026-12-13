@@ -307,6 +307,25 @@ View(s) := [
 	title_of : View(s), s -> Str
 	title_of = |view, model| titles_at(view, model, []).last() ?? ""
 
+	## The leave guard of a view: while it is mounted and `f(model)` is true, leaving asks
+	## first. `holds` is the finest part of the URL whose change counts as leaving: `Path`
+	## (a change of the path), `Query` (of the path or the query) or `Fragment` (any change).
+	## An in-app navigation that changes a held part is held (`Router.Nav`'s `held`) until
+	## the app calls `Router.proceed!` or `Router.stay!`; a tab close or reload asks through
+	## the browser, and a desktop window close with the platform's dialog. It is
+	## `<boink:leave when={...} holds={...} />` of a template, and it writes nothing. The
+	## host counts the mounted guards of each level (a subscription of kind `leave` whose
+	## argument is the level: `0`, `1`, `2`), so no Roc runs on a navigation.
+	leave : [Path, Query, Fragment], (s -> Bool) -> View(s)
+	leave = |holds, f| {
+		level = match holds {
+			Path => "0"
+			Query => "1"
+			Fragment => "2"
+		}
+		Show(View.flag_fn(f), Sub("leave", level, On("leave", 0, Pure(|s, _, _, _| s))))
+	}
+
 	## The page a server sends (`Html.render`), with hydration markers: `render` with the
 	## nodes of each region between its markers (`region`, M9). `render` is the plain print.
 	render_page : View(s), s -> Str

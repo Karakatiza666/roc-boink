@@ -1,0 +1,25 @@
+test "leave: the Blitz close asks each guarded window; fragment links"
+ok 1 close-window
+ok 2 expect-held "none"
+ok 3 host "expect" "asked" "0"
+ok 4 fill css "#draft" "x"
+ok 5 close-window
+ok 6 expect-held "close"
+ok 7 host "expect" "asked" "1"
+ok 8 click css "#open_prefs"
+ok 9 fill css "#note" "n"
+ok 10 close-window
+ok 11 expect-held "close"
+ok 12 host "expect" "asked" "2"
+ok 13 host "dialog" "discard"
+ok 14 close-window
+ok 15 expect-held "none"
+ok 16 host "expect" "asked" "4"
+ok 17 click css "#anchors"
+ok 18 click css "#frag"
+ok 19 expect-text css "#held" "push /#end"
+ok 20 expect-current-location "/"
+ok 21 click css "#stay"
+ok 22 expect-text css "#held" "none"
+ok 23 expect-law
+passed 23 of 23

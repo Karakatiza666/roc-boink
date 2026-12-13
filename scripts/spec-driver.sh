@@ -534,6 +534,9 @@ if [ $mutant = 1 ]; then
 		# AccessKit tree with no invalid state.
 		kill_host_mutant examples/navigation/specs/navigation_blitz.scm nav-links-not-taken "a link inside the app that is no navigation" '^fail [0-9]* expect-current-location "/navigation/about"' "at the link's location" || exit 1
 		kill_host_mutant examples/navigation/specs/navigation_blitz.scm nav-go-ignored "a Back that moves nothing" '^fail [0-9]* back' "at the first Back" || exit 1
+		# RT11: leave guards that hold every part of the URL (nav.rs `holds`): a query push under a
+		# Path guard is held.
+		kill_host_mutant tests/spec/specs/leave.scm leave-levels-ignored "leave guards that hold every part of the URL" '^fail [0-9]* expect-current-location "/\?tab=2"' "at the query push" || exit 1
 		kill_host_mutant tests/blitz/forms_a11y/forms.scm focus-picks-last "a focus on the last match, not the first" '^fail [0-9]* expect-focused css "#name"' "at the first invalid field" || exit 1
 		kill_host_mutant tests/blitz/forms_a11y/forms.scm a11y-no-invalid "an AccessKit tree with no invalid state" '^fail [0-9]* host "expect" "invalid" "#name" "true"' "at the invalid flag" || exit 1
 		# DF5, OP2: a link that opens any scheme (links.rs), and a target with a leading `-`

@@ -375,6 +375,8 @@ State(s) : {
 	hover : List(U64),
 	held : List(PtrHeld),
 	started : List((U64, Str)),
+	nav_held : Str,
+	close_held : Str,
 }
 
 # Why a step stopped: it failed, or it reached a handler with a Ctx (`run!`
@@ -437,6 +439,8 @@ start = |view, model, location| {
 	hover: [],
 	held: [],
 	started: [],
+	nav_held: "",
+	close_held: "none",
 }
 
 # The setup's seeded store and its files (`local-storage`, `session-storage`, `file`).
@@ -1134,17 +1138,52 @@ title_of = |st|
 		Err(_) => ""
 	}
 
+# The levels of the mounted leave guards (`<boink:leave>`, RT11): 0 Path, 1 Query, 2 Fragment.
+leave_levels : State(s) -> List(U64)
+leave_levels = |st| Dom.of(st.host).subscriptions().keep_if(|x| x.kind == "leave").map(|x| U64.from_str(x.arg) ?? 0)
+
+# A move from the location to `to` is held: it changes the path (0), else the query (1), else the
+# fragment (2), and a guard of that level or a finer one is mounted.
+nav_holds : State(s), Str -> Bool
+nav_holds = |st, to| {
+	cut = |u, sep| u.split_on(sep).first() ?? u
+	part =
+		if cut(cut(to, "#"), "?") != cut(cut(st.location, "#"), "?") {
+			0
+		} else if cut(to, "#") != cut(st.location, "#") {
+			1
+		} else if to != st.location {
+			2
+		} else {
+			3
+		}
+	leave_levels(st).any(|l| l >= part)
+}
+
 # A command of the port `boink.nav` (`Router.push!` and the others): the stack moves as the host's
-# does, and the event the host answers with waits in `pending` (`run_tasks!` delivers it). `start`,
-# `proceed` and `stay` are only recorded (in the outbox). A `go` past either end does nothing.
+# does, and the event the host answers with waits in `pending` (`run_tasks!` delivers it). `start`
+# is only recorded (in the outbox). A `go` past either end does nothing. A move that a leave guard
+# holds (`nav_holds`) is not made: the host answers `held\nKIND\nINDEX\nURL` and keeps it;
+# `proceed` makes it once without the guard, `stay` drops it and answers `stay`.
 nav_command : State(s), Str -> State(s)
-nav_command = |st, command| {
+nav_command = |st, command|
+	match command {
+		"proceed" => if (st.nav_held == "") st else nav_move({ ..st, nav_held: "" }, st.nav_held, Bool.True)
+		"stay" => { ..st, nav_held: "", pending: st.pending.append("stay") }
+		_ => nav_move(st, command, Bool.False)
+	}
+
+nav_move : State(s), Str, Bool -> State(s)
+nav_move = |st, command, free| {
 	(verb, arg) = match command.split_first("\n") {
 		Ok(p) => (p.before, p.after)
 		Err(_) => (command, "")
 	}
 	at = nav_at(st)
+	hold = |kind, i, url| { ..st, nav_held: command, pending: st.pending.append("held\n${kind}\n${i.to_str()}\n${url}") }
 	match verb {
+		"push" if !free and nav_holds(st, arg) => hold("push", at + 1, arg)
+		"replace" if !free and nav_holds(st, arg) => hold("replace", at, arg)
 		"push" => {
 			s1 = { ..st, location: arg, back: st.back.append(st.location), forward: [] }
 			{ ..s1, pending: s1.pending.append("push\n${nav_at(s1).to_str()}\n${arg}") }
@@ -1158,6 +1197,7 @@ nav_command = |st, command| {
 				Err(_) => entries.len()
 			}
 			match entries.get(target) {
+				Ok(l) if target != at and !free and nav_holds(st, l) => hold("pop", target, l)
 				Ok(l) if target != at => { ..st, location: l, back: entries.sublist({ start: 0, len: target }), forward: entries.drop_first(target + 1).rev(), pending: st.pending.append("pop\n${target.to_str()}\n${l}") }
 				_ => st
 			}
@@ -1999,12 +2039,18 @@ step = |st, s|
 				Err(_) => Err(Fail("the element is not in a form"))
 			}
 		}
-		Navigate(location) => {
-			moved = { ..st, location, back: st.back.append(st.location), forward: [] }
-			nav_fire(moved, "push\n${nav_at(moved).to_str()}\n${location}")
-		}
+		# A move the host makes (a link, Back, Forward) that a leave guard holds is not made: the
+		# app gets `held` and the move waits for `proceed` (`nav_command`).
+		Navigate(location) =>
+			if nav_holds(st, location) {
+				nav_fire({ ..st, nav_held: "push\n${location}" }, "held\npush\n${(nav_at(st) + 1).to_str()}\n${location}")
+			} else {
+				moved = { ..st, location, back: st.back.append(st.location), forward: [] }
+				nav_fire(moved, "push\n${nav_at(moved).to_str()}\n${location}")
+			}
 		Back =>
 			match st.back.last() {
+				Ok(l) if nav_holds(st, l) => nav_fire({ ..st, nav_held: "go\n-1" }, "held\npop\n${(nav_at(st) - 1).to_str()}\n${l}")
 				Ok(l) => {
 					moved = { ..st, location: l, back: st.back.drop_last(1), forward: st.forward.append(st.location) }
 					nav_fire(moved, "pop\n${nav_at(moved).to_str()}\n${l}")
@@ -2013,12 +2059,20 @@ step = |st, s|
 			}
 		Forward =>
 			match st.forward.last() {
+				Ok(l) if nav_holds(st, l) => nav_fire({ ..st, nav_held: "go\n1" }, "held\npop\n${(nav_at(st) + 1).to_str()}\n${l}")
 				Ok(l) => {
 					moved = { ..st, location: l, back: st.back.append(st.location), forward: st.forward.drop_last(1) }
 					nav_fire(moved, "pop\n${nav_at(moved).to_str()}\n${l}")
 				}
 				Err(_) => Err(Fail("there is no page to go forward to"))
 			}
+		# The user closes the window: a mounted leave guard holds the close (the dialog's answer is
+		# Cancel), and the app runs on; else the window would close (recorded; the run goes on).
+		CloseWindow => Ok({ ..st, close_held: if (leave_levels(st).is_empty()) "none" else "close" })
+		ExpectHeld(want) => {
+			expect_true(st.close_held == want, "the close is ${Emit.quote(st.close_held)}")?
+			Ok(st)
+		}
 		# A move: the hover chain (none for a finger, or while the pointer is captured), then the
 		# `pointermove` of the pointer, at the element that captured it, else the target.
 		PointerMove(loc, o) => {

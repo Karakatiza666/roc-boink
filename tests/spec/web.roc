@@ -294,7 +294,7 @@ run! = |page, base, source, k| {
 			},
 	)
 	# `failures`, `errors`: the task failures the task checks saw (`taskFailures`, `taskErrors`).
-	var $st = { forward: 0.U64, env: Bool.False, base, url: page_url, start, store, failures: 0.U64, errors: 0.U64, saves, files }
+	var $st = { forward: 0.U64, env: Bool.False, base, url: page_url, start, store, failures: 0.U64, errors: 0.U64, saves, files, close: "none" }
 	var $lines = [head]
 	var $failed = 0.U64
 	var $n = 0.U64
@@ -716,10 +716,19 @@ step! = |page, st, s|
 		ExpectChecked(loc, want) => claim!(st, if (want) page.find(selector(loc)).is_checked() else page.find(selector(loc)).is_unchecked())
 		ExpectDisabled(loc, want) => claim!(st, if (want) page.find(selector(loc)).is_disabled() else page.find(selector(loc)).is_enabled())
 		ExpectFocused(loc) => Missing.is_focused!(page, selector(loc)).map_ok(|_| st)
+		# The location, after at most 2 s: a held Back is undone by router.js with a traversal of
+		# its own (RT11), which ends after the step that went back.
 		ExpectLocation(want) => {
-			got = page.evaluate!("location.pathname + location.search + location.hash").map_err(Str.inspect)?
+			got = page.evaluate!("(async () => { const at = () => location.pathname + location.search + location.hash; for (let k = 0; k < 40 && at() !== ${js_str(want)}; k++) await new Promise((r) => setTimeout(r, 50)); return at() })()").map_err(Str.inspect)?
 			if (got == want) Ok(st) else Err("the location is ${Emit.quote(got)}")
 		}
+		# The tab's close (RT11): a `beforeunload` the page can cancel, as the browser sends it. A
+		# mounted `<boink:leave>` cancels it (the browser would ask); the page stays either way.
+		CloseWindow => {
+			got = page.evaluate!("(() => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented ? 'close' : 'none' })()").map_err(Str.inspect)?
+			Ok({ ..st, close: got })
+		}
+		ExpectHeld(want) => if (st.close == want) Ok(st) else Err("the close is ${Emit.quote(st.close)}")
 		ExpectTitle(want) => claim!(st, page.has_title(want))
 		# Every match, as the native runner: `:nth` does not narrow a count.
 		ExpectCount(loc, want) => claim!(st, page.find_all(all_of(loc.by)).has_count(want))

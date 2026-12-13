@@ -514,6 +514,15 @@ extension Host {
             #endif
             return
         }
+        if kind == "leave" {
+            // An L3 `View.leave` (RT11): not on macOS yet (0.0.5: windowShouldClose,
+            // applicationShouldTerminate, isDocumentEdited, holding); the template element is
+            // refused by the schema. The host keeps no source for it.
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
         if kind == "storage" {
             storageSubs[Host.sourceKey(block, index)] = arg
             #if BOINK_TEST
