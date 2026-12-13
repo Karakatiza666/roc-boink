@@ -29,8 +29,6 @@ Io(s) :: {
 	start! : Str, (Io(s) => {}) => {},
 }.{
 
-	Header : { name : Str, value : Str }
-
 	## The answer of one host operation (`call!`): status, number, text, bytes.
 	## Status 2 means canceled for every kind that waits.
 	Answer : { status : U16, num : U64, text : Str, body : List(U8) }
@@ -45,6 +43,8 @@ Io(s) :: {
 		start! : Str, (Io(s) => {}) => {},
 	} -> Io(s)
 	new = |r| { call!: r.call!, write!: r.write!, model!: r.model!, start!: r.start! }
+
+	Header : { name : Str, value : Str }
 
 	## For core `Ctx`: the `Io` of a task that a platform runs as a
 	## direct-style task (`Ctx.send_task!`). `aw` carries the host operations:
