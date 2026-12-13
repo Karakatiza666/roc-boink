@@ -1,0 +1,10 @@
+<script lang="roc">
+# BIND TYPE (FM10): a field must hold every value its input can produce, and boink names the
+# fix. A text input can hold "" or text that is no number, so a number field there is refused
+# (the other pairs are in gen.zig's tests, "typed binds").
+Model : { n : U8 }
+</script>
+
+<main>
+	<input type="text" bind:value={n} />
+</main>

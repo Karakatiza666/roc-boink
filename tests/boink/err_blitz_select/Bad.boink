@@ -1,6 +1,6 @@
 <script lang="roc">
 # NV1b: Blitz draws a select as a drop-down list of one choice (the language server shows the same messages).
-Model : { pick : Str }
+Model : { pick : List(Str) }
 </script>
 
 <main>

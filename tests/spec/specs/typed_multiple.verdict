@@ -1,0 +1,17 @@
+test "FM10 select multiple"
+ok 1 expect-text css "#plansm" "[Pro]"
+ok 2 select-option css "#plans" "Team"
+ok 3 expect-text css "#plansm" "[Pro, Team]"
+ok 4 select-option css "#plans" "Free"
+ok 5 expect-text css "#plansm" "[Free, Pro, Team]"
+ok 6 select-option css "#plans" "Pro"
+ok 7 expect-text css "#plansm" "[Free, Team]"
+ok 8 click css "#all"
+ok 9 expect-text css "#plansm" "[Free, Pro, Team]"
+ok 10 select-option css "#plans" "Free"
+ok 11 expect-text css "#plansm" "[Pro, Team]"
+ok 12 select-option css "#tags" "Old"
+ok 13 select-option css "#tags" "New"
+ok 14 expect-text css "#tagsm" "new,old"
+ok 15 expect-law
+passed 15 of 15

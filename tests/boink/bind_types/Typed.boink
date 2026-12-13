@@ -1,0 +1,70 @@
+<script lang="roc">
+import core.Ctx
+import core.Bind
+
+# Typed binds (FM10, docs/BOINK_SCHEMA.md 16.10): the field's declared type picks the conversion.
+# A text and a number input on `Bind.Entry(n)`, a range on `U8` and on `F64`, a color on a
+# nominal type with `from_str`/`to_str`, a select of tag-union options (static ones and an
+# `{#each}` of records, keyed by place), a `select multiple` on `List(Plan)` and on
+# `List(Str)`, and a checkbox's and a radio's `onchange` with no bind, whose parameter is a `Bool`.
+Plan : [Free, Pro, Team(U8)]
+
+Color := { hex : Str }.{
+	from_str : Str -> Try(Color, [NotHex])
+	from_str = |s| if (s.starts_with("#") and s.count_utf8_bytes() == 7) Ok({ hex: s }) else Err(NotHex)
+
+	to_str : Color -> Str
+	to_str = |c| c.hex
+}
+
+Tier : { name : Str, plan : Plan }
+
+Model : { age : Bind.Entry(U8), qty : Bind.Entry(I64), level : U8, gain : F64, tint : Color, plan : Plan, tiers : List(Tier), plans : List(Plan), tags : List(Str), on : Bool, picked : Bool, n : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	age: Err(Empty),
+	qty: Ok(3),
+	level: 5,
+	gain: 0.5,
+	tint: { hex: "#336699" },
+	plan: Pro,
+	tiers: [{ name: "small team", plan: Team(5) }, { name: "big team", plan: Team(50) }],
+	plans: [Free],
+	tags: [],
+	on: Bool.False,
+	picked: Bool.False,
+	n: 0,
+}
+</script>
+
+<main>
+	<input id="age" type="text" inputmode="numeric" bind:value={age} />
+	<input id="qty" type="number" bind:value={qty} />
+	<input id="level" type="range" min="0" max="10" bind:value={level} />
+	<input id="gain" type="range" min="0" max="1" step="0.25" bind:value={gain} />
+	<input id="tint" type="color" bind:value={tint} />
+	<select id="plan" bind:value={plan}>
+		<option value={Free}>Free</option>
+		<optgroup label="Paid">
+			<option value={Pro}>Pro</option>
+			{#each tiers as t (t.name)}
+				<option value={t.plan}>{t.name}</option>
+			{/each}
+		</optgroup>
+	</select>
+	<select id="plans" multiple bind:value={plans}>
+		<option value={Free}>Free</option>
+		<option value={Pro}>Pro</option>
+		<option value={Team(5)}>Team</option>
+	</select>
+	<select id="tags" multiple bind:value={tags}>
+		<option value="new">New</option>
+		<option value="old">Old</option>
+	</select>
+	<input id="on" type="checkbox" onchange={|v| { on = v; n = n + 1 }} />
+	<input id="pick" type="radio" name="pick" oninput={|v| picked = v} />
+	<p>{Str.inspect(age)} {Str.inspect(qty)} {level} {gain} {tint} {Str.inspect(plan)} {Str.inspect(plans)} {Str.join_with(tags, ",")} {Str.inspect(on)} {n}</p>
+</main>

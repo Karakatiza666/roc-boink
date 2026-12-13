@@ -1,0 +1,24 @@
+; FM10 (docs/BOINK_SCHEMA.md 28): `select multiple` on `List(t)` (tests/spec/multiple_tpl), web.
+; Each option is selected when the list has its value; a change gives every chosen option in
+; option order (the runtime sends the chosen places joined by ","). On a `select multiple`
+; select-option toggles the option, as a Control-click does.
+(test "FM10 select multiple"
+  (setup
+    (app "tests/spec/multiple_tpl/app.roc")
+    (hosts web))
+  (steps
+    (expect-text (css "#plansm") "[Pro]")
+    (select-option (css "#plans") "Team")
+    (expect-text (css "#plansm") "[Pro, Team]")
+    (select-option (css "#plans") "Free")
+    (expect-text (css "#plansm") "[Free, Pro, Team]")
+    (select-option (css "#plans") "Pro")
+    (expect-text (css "#plansm") "[Free, Team]")
+    (click (css "#all"))
+    (expect-text (css "#plansm") "[Free, Pro, Team]")
+    (select-option (css "#plans") "Free")
+    (expect-text (css "#plansm") "[Pro, Team]")
+    (select-option (css "#tags") "Old")
+    (select-option (css "#tags") "New")
+    (expect-text (css "#tagsm") "new,old")
+    (expect-law)))

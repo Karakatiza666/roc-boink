@@ -319,6 +319,15 @@
     // is checked against `key_values` (`.key_value`) or `key_codes` (`.key_code`).
     // `subfields`: the fields of a record field.
     .event_values = .{
+        // FM10: a checkbox's or a radio's own `input` and `change` say whether it is checked.
+        .{
+            .events = .{ "change", "input" },
+            .tag = "input",
+            .types = .{ "checkbox", "radio" },
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "the control is checked",
+        },
         .{
             .events = .{ "keydown", "keyup" },
             .value = "Html.key_data({ev})",
@@ -565,6 +574,27 @@
         .{ .name = "group", .tag = "input", .when = .{ .attr = "type", .text = "checkbox" }, .hole = 13, .prop = "checked", .attr = "value", .value = "boink_flag({value}.contains({attr}))", .event = "change", .decode = "{value}.drop_if(|boink_x| boink_x == {attr}).concat(if {ev} == \"true\" [{attr}] else [])", .doc = "checkbox group: checked when the list has the value; a change adds or removes it" },
         .{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "radio" }, .refuse = "`bind:value` on `<input type=\"radio\">`: a radio picks one value of a group. Write `bind:group={p}` and a `value` on each radio of the group." },
         .{ .name = "checked", .tag = "input", .when = .{ .attr = "type", .text = "radio" }, .refuse = "`bind:checked` on `<input type=\"radio\">`: a radio that becomes unchecked sends no event, so the path goes stale. Write `bind:group={p}` and a `value` on each radio of the group." },
+        // FM10 (docs/BOINK_SCHEMA.md 16.10): the field's declared type picks the conversion.
+        // A field holds every value its input can produce: a text-entry input gives text that
+        // may not read as the type, so a typed field there is `Bind.Entry(t)`.
+        .{ .name = "value", .types = .{.entry}, .hole = 12, .import = "import core.Bind", .value = "Bind.entry_text({value})", .event = "input", .decode = "Bind.entry({ev})", .doc = "two-way, typed: the text of a `Bind.Entry(t)` field; text that does not read is kept as `Bad(text)`" },
+        .{ .name = "value", .types = .{.number}, .refuse = "`bind:value` of a `{type}` field on a text-entry input: the input can hold \"\" or text that is no number, and the field would keep a stale value without a word. Declare the field `Bind.Entry({type})`: \"\" is `Err(Empty)`, other text `Err(Bad(text))`, and `field ?? 0` reads the number." },
+        .{ .name = "value", .types = .{.value}, .refuse = "`bind:value` of a `{type}` field on a text-entry input: the input can hold text that is not a `{type}`. Declare the field `Bind.Entry({type})` (the type needs `from_str` and `to_str`), or bind a `Str`." },
+        .{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "number" }, .types = .{.str}, .refuse = "`bind:value` of a `Str` field on `<input type=\"number\">`: the browser gives \"\" for text that is no number, so a `Str` cannot tell empty from bad. Declare the field `Bind.Entry(n)` for a number type `n` (`Bind.Entry(U32)`, `Bind.Entry(Dec)`): bad text is `Err(Bad(_))`, an empty field `Err(Empty)`." },
+        .{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "range" }, .types = .{.number}, .hole = 12, .import = "import core.Bind", .value = "{value}.to_str()", .event = "input", .decode = "Bind.value({ev}, {value})", .doc = "two-way, typed: a range always gives a number of the field's type" },
+        .{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "range" }, .types = .{ .str, .entry, .value, .bool, .list }, .refuse = "`bind:value` of a `{type}` field on `<input type=\"range\">`: a range always gives a number. Declare the field a number type (`U8`, `I64`, `F64`, `Dec`, ...)." },
+        .{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "color" }, .types = .{.value}, .hole = 12, .import = "import core.Bind", .value = "{value}.to_str()", .event = "input", .decode = "Bind.value({ev}, {value})", .doc = "two-way, typed: a color always gives `#rrggbb`; the field's type reads it with `from_str`" },
+        .{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "date" }, .types = .{ .str, .value }, .refuse = "`bind:value` of a `{type}` field on `<input type=\"date\">`: the input gives \"\" or an ISO date. Declare the field `Bind.Entry(Date)` (valid's `Date`, or any type with ISO `from_str` and `to_str`)." },
+        .{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "time" }, .types = .{ .str, .value }, .refuse = "`bind:value` of a `{type}` field on `<input type=\"time\">`: the input gives \"\" or an ISO time. Declare the field `Bind.Entry(Time)` (valid's `Time`, or any type with ISO `from_str` and `to_str`)." },
+        .{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "datetime-local" }, .types = .{ .str, .value }, .refuse = "`bind:value` of a `{type}` field on `<input type=\"datetime-local\">`: the input gives \"\" or an ISO date and time. Declare the field `Bind.Entry(t)` for a type with ISO `from_str` and `to_str`." },
+        .{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "month" }, .types = .{ .str, .value }, .refuse = "`bind:value` of a `{type}` field on `<input type=\"month\">`: the input gives \"\" or an ISO month. Declare the field `Bind.Entry(t)` for a type with ISO `from_str` and `to_str`." },
+        .{ .name = "value", .tag = "input", .when = .{ .attr = "type", .text = "week" }, .types = .{ .str, .value }, .refuse = "`bind:value` of a `{type}` field on `<input type=\"week\">`: the input gives \"\" or an ISO week. Declare the field `Bind.Entry(t)` for a type with ISO `from_str` and `to_str`." },
+        // A select of typed options: the options' `value={...}` are Roc values; the DOM value
+        // of each is its place, so the type needs only `is_eq`. A `Str` select keeps its texts.
+        .{ .name = "value", .tag = "select", .types = .{ .value, .number, .bool }, .hole = 12, .import = "import core.Bind", .value = "Bind.option_key({options}, {value})", .event = "input", .decode = "Bind.option({ev}, {options}, {value})", .options = "option", .option_value = "Bind.option_key({options}, {option})", .doc = "two-way, typed: the option whose value equals the field's (each option's DOM value is its place)" },
+        .{ .name = "value", .tag = "select", .when = .{ .attr = "multiple" }, .types = .{.list}, .import = "import core.Bind", .event = "input", .decode = "Bind.options({ev}, {options})", .options = "option", .option_value = "Bind.option_key({options}, {option})", .option_prop = "selected", .option_flag = "boink_flag({value}.contains({option}))", .doc = "two-way, typed: every option whose value the list has; a change gives the chosen ones in option order" },
+        .{ .name = "value", .tag = "select", .types = .{.list}, .refuse = "`bind:value` of a `{type}` field on a `<select>` without `multiple`: it picks one option. Bind a field of the option type, or add `multiple`." },
+        .{ .name = "value", .tag = "select", .when = .{ .attr = "multiple" }, .types = .{ .str, .value, .number, .bool, .entry }, .refuse = "`bind:value` of a `{type}` field on `<select multiple>`: it picks any number of options. Declare the field `List(t)` of the options' type (`List(Str)` for texts)." },
     },
     // `bind:` is part of the reactivity system (a hole, a handler, reads and writes): its form
     // is built in, its names are the table above. `class:` and `style:` are `hole` entries:

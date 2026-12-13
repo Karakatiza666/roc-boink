@@ -179,7 +179,7 @@ The roc-playwright calls `Missing.roc` stands in for (none is sent upstream with
 |---|---|---|
 | `Element.evaluate!` | `Element(e), Str => Try(Str, e)` (a JavaScript function of the element) | Page JavaScript cannot use Playwright's engines (`role=`, `internal:label=`), so a step on a located element needs it: `submit`, `pointer-down`, `expect-focused`, `mark-node`, `expect-same-node`. With it, `Missing.on!` (the raw `evalOnSelectorAll`) goes |
 | `Element.focus!`, `Element.blur!` | `Element(e) => Try({}, e)` | The `focus` and `blur` steps (Playwright `locator.focus`, `locator.blur`) |
-| `Element.select_option!` | `Element(e), Str => Try({}, e)` (a value or a label) | The `select-option` step (Playwright `locator.selectOption`) |
+| `Element.select_option!` | `Element(e), Str => Try({}, e)` (a value or a label) | The `select-option` step (Playwright `locator.selectOption`); on a `select multiple` the web runner toggles the option, as a Control-click does (FM10) |
 | `Element.is_focused` | `Element(AssertError(e)) -> Claim(AssertError(e))` | The `expect-focused` step (Playwright `toBeFocused`), with the claim's wait |
 | `Element.dispatch_event!` | `Element(e), Str => Try({}, e)` (an event type) | `submit` (a submit event, not a page load) and `pointer-down` (no `pointerup`) |
 | `key_press!` with a key name | `Page(e), Str, Str => Try({}, e)` (a selector and a Playwright key text such as `"Shift+A"`) | `Key` is a closed union: a key outside it (`F13`, `+`, a non-ASCII letter) cannot be pressed, and `"A"` must be Shift and `KeyA` |

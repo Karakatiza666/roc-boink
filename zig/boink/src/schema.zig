@@ -18,8 +18,8 @@ pub const Bind = struct {
     name: []const u8,
     /// The element; empty: any element.
     tag: []const u8 = "",
-    /// A static attribute and its decoded text that the element must have (`type="radio"`);
-    /// empty: no condition.
+    /// A static attribute and its decoded text that the element must have (`type="radio"`;
+    /// no text: the attribute with any text, `multiple`); empty: no condition.
     when: Match = .{},
     /// The hole kind; a `refuse` entry has none.
     hole: u8 = 0,
@@ -37,13 +37,42 @@ pub const Bind = struct {
     /// `Sub.value`): `{ev} == "true"`, `F64.from_str({ev}) ?? 0`. Empty: the text itself.
     /// `{value}` is the path (a read of its old value), `{attr}` as in `value`.
     decode: []const u8 = "",
-    /// Not a binding: the error text for this name on this element.
+    /// Not a binding: the error text for this name on this element. With `types` it is the
+    /// error BIND TYPE, and `{type}` is the field's declared type.
     refuse: []const u8 = "",
+    /// FM10 (16.10): the kinds of field type the entry is for (the type that the script
+    /// declares for the bound path); empty: any. An entry with `types` wins over one without.
+    /// A path whose type boink cannot read takes only the entries without `types`.
+    types: []const Ty = &.{},
+    /// The import that `value` and `decode` need (`import core.Bind`).
+    import: []const u8 = "",
+    /// FM10: the child elements whose `value`s are the field's values (`option`): in
+    /// `value` and `decode`, `{options}` is the list of those values in template order (through
+    /// `optgroup`s and `{#each}` blocks), and each such element's DOM `value` is
+    /// `option_value` (`{option}`: its value), its place in the list.
+    options: []const u8 = "",
+    option_value: []const u8 = "",
+    /// A flag hole on each option (`selected`, for `select multiple`): `option_flag`, with
+    /// `{value}` the path and `{option}` the option's value. Empty: none.
+    option_prop: []const u8 = "",
+    option_flag: []const u8 = "",
     doc: []const u8 = "",
+
+    /// The kinds of the field type of a `bind:` (FM10). `entry`: `Bind.Entry(t)`, a typed
+    /// text that may not read yet; `value`: any other type (a tag union, a record, a
+    /// nominal type); `number`: `U8` to `I128`, `F32`, `F64`, `Dec`.
+    pub const Ty = enum { str, bool, number, entry, list, value };
 
     /// The attribute that the hole writes.
     pub fn propName(b: *const Bind) []const u8 {
         return if (b.prop.len > 0) b.prop else b.name;
+    }
+
+    fn takes(b: *const Bind, ty: ?Ty) bool {
+        if (b.types.len == 0) return true;
+        const t = ty orelse return false;
+        for (b.types) |x| if (x == t) return true;
+        return false;
     }
 };
 
@@ -53,10 +82,11 @@ pub const Match = struct {
     attr: []const u8 = "",
     text: []const u8 = "",
 
-    /// `statics` has this attribute with this text; true for the empty `Match`.
+    /// `statics` has this attribute with this text (any text when `text` is empty: a flag
+    /// attribute such as `multiple`); true for the empty `Match`.
     pub fn in(m: Match, statics: []const Match) bool {
         if (m.attr.len == 0) return true;
-        for (statics) |x| if (eql(x.attr, m.attr) and eql(x.text, m.text)) return true;
+        for (statics) |x| if (eql(x.attr, m.attr) and (m.text.len == 0 or eql(x.text, m.text))) return true;
         return false;
     }
 };
@@ -254,6 +284,10 @@ pub const RefusedAttr = struct { tag: []const u8, attr: []const u8, over: ?u32 =
 /// `value`. The `fields` are for the checks and the language server.
 pub const EventValue = struct {
     events: []const []const u8,
+    /// FM10: only on this element (`input`); empty: on any element.
+    tag: []const u8 = "",
+    /// FM10: only when the element's static `type` is one of these (`checkbox`, `radio`).
+    types: []const []const u8 = &.{},
     /// The Roc expression of the whole value, one `{ev}`: `Html.key_data({ev})`.
     value: []const u8,
     value_type: []const u8,
@@ -750,8 +784,27 @@ pub const Schema = struct {
     }
     /// The typed event of an element handler on `event` (KE1); null: the event text, a `Str`.
     pub fn eventValue(s: *const Schema, event: []const u8) ?*const EventValue {
-        for (s.event_values) |*v| if (has(v.events, event)) return v;
-        return null;
+        return s.eventValueOn(event, "", &.{});
+    }
+    /// The typed event of `on<event>` on `tag` with the static attributes `statics`: an entry
+    /// for the element (its `tag` and static `type`) wins over one for any element.
+    pub fn eventValueOn(s: *const Schema, event: []const u8, tag: []const u8, statics: []const Match) ?*const EventValue {
+        var any: ?*const EventValue = null;
+        for (s.event_values) |*v| if (has(v.events, event)) {
+            if (v.tag.len == 0) {
+                if (any == null) any = v;
+                continue;
+            }
+            if (!eql(v.tag, tag)) continue;
+            if (v.types.len > 0) {
+                const ty = for (statics) |m| {
+                    if (eql(m.attr, "type")) break m.text;
+                } else continue;
+                if (!has(v.types, ty)) continue;
+            }
+            return v;
+        };
+        return any;
     }
     /// `name` is a key value of `key_values`, or of the open families `F<digits>` and
     /// `Soft<digits>` (the W3C list names F1 to F12 and Soft1 to Soft4 as their first indexes).
@@ -792,12 +845,18 @@ pub const Schema = struct {
     /// element with a `when` that matches, else the one for any element. A `refuse` entry
     /// takes part.
     pub fn bindOf(s: *const Schema, tag: []const u8, name: []const u8, statics: []const Match) ?*const Bind {
+        return s.bindOfType(tag, name, statics, null);
+    }
+    /// `bindOf` for a field whose declared type is of kind `ty` (FM10; null: unknown): an
+    /// entry for the tag wins, then one for the kind, then one with a `when`.
+    pub fn bindOfType(s: *const Schema, tag: []const u8, name: []const u8, statics: []const Match, ty: ?Bind.Ty) ?*const Bind {
         var best: ?*const Bind = null;
         var rank: u8 = 0;
         for (s.bind) |*b| if (eql(b.name, name)) {
             if (b.tag.len > 0 and !eql(b.tag, tag)) continue;
             if (!b.when.in(statics)) continue;
-            const r: u8 = 1 + @as(u8, if (b.tag.len > 0) 2 else 0) + @as(u8, if (b.when.attr.len > 0) 1 else 0);
+            if (!b.takes(ty)) continue;
+            const r: u8 = 1 + @as(u8, if (b.tag.len > 0) 4 else 0) + @as(u8, if (b.types.len > 0) 2 else 0) + @as(u8, if (b.when.attr.len > 0) 1 else 0);
             if (r > rank) {
                 best = b;
                 rank = r;
@@ -904,6 +963,13 @@ pub fn splitArg(pattern: []const u8) struct { pre: []const u8, post: []const u8 
 
 fn eql(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
+}
+
+/// Two `types` lists of `bind:` entries share a kind, or both are empty (any).
+fn typesMeet(a: []const Bind.Ty, b: []const Bind.Ty) bool {
+    if (a.len == 0 or b.len == 0) return a.len == b.len;
+    for (a) |x| for (b) |y| if (x == y) return true;
+    return false;
 }
 
 fn has(list: []const []const u8, name: []const u8) bool {
@@ -1061,15 +1127,19 @@ pub fn resolve(comptime s: Schema) Schema {
     };
     for (r.bind, 0..) |b, i| {
         const on = b.tag ++ (if (b.when.attr.len > 0) " " ++ b.when.attr ++ "=\"" ++ b.when.text ++ "\"" else "");
-        for (r.bind[0..i]) |c| if (eql(b.name, c.name) and eql(b.tag, c.tag) and eql(b.when.attr, c.when.attr) and eql(b.when.text, c.when.text)) @compileError("boink schema `" ++ s.name ++ "`: two `bind:" ++ b.name ++ "` for `" ++ on ++ "`");
-        if ((b.when.attr.len == 0) != (b.when.text.len == 0)) @compileError("boink schema `" ++ s.name ++ "`: the `when` of `bind:" ++ b.name ++ "` needs both `attr` and `text`");
+        for (r.bind[0..i]) |c| if (eql(b.name, c.name) and eql(b.tag, c.tag) and eql(b.when.attr, c.when.attr) and eql(b.when.text, c.when.text) and typesMeet(b.types, c.types)) @compileError("boink schema `" ++ s.name ++ "`: two `bind:" ++ b.name ++ "` for `" ++ on ++ "` and one field type");
+        if (b.when.attr.len == 0 and b.when.text.len > 0) @compileError("boink schema `" ++ s.name ++ "`: the `when` of `bind:" ++ b.name ++ "` has `text` and needs `attr`");
         if (b.refuse.len > 0) {
             if (b.hole != 0 or b.event.len > 0 or b.decode.len > 0 or b.attr.len > 0 or b.prop.len > 0 or !eql(b.value, (Bind{ .name = "" }).value))
                 @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` for `" ++ on ++ "` refuses, so it has no `hole`, `value`, `event`, `decode`, `attr` or `prop`");
             continue;
         }
-        if (b.hole == 0 or b.event.len == 0) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` needs a `hole` and an `event`");
-        if (std.mem.count(u8, b.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of `bind:" ++ b.name ++ "` needs `{value}` one time");
+        // FM10: `select multiple` has no hole of its own: each option has its flag hole.
+        if ((b.hole == 0 and b.option_prop.len == 0) or b.event.len == 0) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` needs a `hole` and an `event`");
+        if (b.hole != 0 and std.mem.count(u8, b.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of `bind:" ++ b.name ++ "` needs `{value}` one time");
+        if (b.options.len == 0 and (std.mem.indexOf(u8, b.value, "{options}") != null or std.mem.indexOf(u8, b.decode, "{options}") != null)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` uses `{options}` and needs `options`");
+        if (b.options.len > 0 and (std.mem.indexOf(u8, b.option_value, "{option}") == null or std.mem.indexOf(u8, b.option_value, "{options}") == null)) @compileError("boink schema `" ++ s.name ++ "`: the `option_value` of `bind:" ++ b.name ++ "` needs `{option}` and `{options}`");
+        if ((b.option_prop.len == 0) != (b.option_flag.len == 0) or (b.option_prop.len > 0 and b.options.len == 0)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` has `option_prop` and `option_flag` together, with `options`");
         if (b.attr.len == 0 and (std.mem.indexOf(u8, b.value, "{attr}") != null or std.mem.indexOf(u8, b.decode, "{attr}") != null)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` uses `{attr}` and needs `attr`");
     }
     for (r.typed, 0..) |t, i| {

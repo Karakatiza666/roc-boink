@@ -1,0 +1,44 @@
+<script lang="roc">
+import core.Ctx
+import core.Bind
+
+# FM10: typed binds on the web and Blitz hosts (tests/parity/specs/typed_binds.scm). A number
+# field on `Bind.Entry(I64)`, a range on `U8`, a select of tag-union options keyed by place
+# (static ones and an `{#each}`), and a checkbox's `onchange` with no bind, a `Bool`.
+Plan : [Free, Pro, Team(U8)]
+
+Tier : { name : Str, plan : Plan }
+
+Model : { qty : Bind.Entry(I64), level : U8, plan : Plan, tiers : List(Tier), on : Bool }
+
+entry : Bind.Entry(I64) -> Str
+entry = |e|
+	match e {
+		Ok(n) => n.to_str()
+		Err(Empty) => "empty"
+		Err(Bad(_)) => "bad"
+	}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { qty: Ok(3), level: 5, plan: Pro, tiers: [{ name: "Small team", plan: Team(5) }, { name: "Big team", plan: Team(50) }], on: Bool.False }
+</script>
+
+<main>
+	<input id="qty" type="number" bind:value={qty} />
+	<p id="qtym">{entry(qty)}</p>
+	<input id="level" type="range" min="0" max="10" bind:value={level} />
+	<p id="levelm">{level}</p>
+	<select id="plan" bind:value={plan}>
+		<option value={Free}>Free</option>
+		<option value={Pro}>Pro</option>
+		{#each tiers as t (t.name)}
+			<option value={t.plan}>{t.name}</option>
+		{/each}
+	</select>
+	<p id="planm">{Str.inspect(plan)}</p>
+	<button id="rotate" onclick={|_| tiers = tiers.drop_first(1).concat(tiers.take_first(1))}>rotate</button>
+	<input id="on" type="checkbox" onchange={|v| on = v} />
+	<p id="onm">{Str.inspect(on)}</p>
+</main>

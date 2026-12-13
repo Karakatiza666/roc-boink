@@ -71,11 +71,11 @@ Missing :: [].{
 		if (got == "true") Ok({}) else Err("it does not have the focus")
 	}
 
-	## Choose the option whose value or text is `want`, then fire `input` and
-	## `change`. Stands in for `Element.select_option!` (Playwright
-	## `locator.selectOption`).
+	## Choose the option whose value or text is `want` (in a `select multiple`, toggle it, as a
+	## Control-click does), then fire `input` and `change`. Stands in for
+	## `Element.select_option!` (Playwright `locator.selectOption`).
 	select_option! = |page, selector, want| {
-		js = "(el) => { if (el.tagName !== 'SELECT') return 'select-option needs a <select>, got <' + el.tagName.toLowerCase() + '>'; const w = ${json(want)}; const n = (s) => s.replace(/\\s+/g, ' ').trim(); const o = [...el.options].find((o) => o.value === w || n(o.text) === n(w)); if (!o) return 'no option ' + JSON.stringify(w); el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return '' }"
+		js = "(el) => { if (el.tagName !== 'SELECT') return 'select-option needs a <select>, got <' + el.tagName.toLowerCase() + '>'; const w = ${json(want)}; const n = (s) => s.replace(/\\s+/g, ' ').trim(); const o = [...el.options].find((o) => o.value === w || n(o.text) === n(w)); if (!o) return 'no option ' + JSON.stringify(w); if (el.multiple) o.selected = !o.selected; else el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return '' }"
 		Missing.ok!(page, selector, js)
 	}
 

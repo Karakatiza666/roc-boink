@@ -78,7 +78,7 @@ init! = |_flags, _ctx| { hov: "", down: "", up: "", click: "", aux: "", menu: ""
 	<p id="l1">{l1}</p>
 	<!-- the same with a change handler only: the row sees its write -->
 	<div id="r2" onclick={|_| l2 = "${l2}c${flag(b)} "}>
-		<input id="c2" type="checkbox" onchange={|v| { b = v == "true"; l2 = "${l2}h " }} />
+		<input id="c2" type="checkbox" onchange={|on| { b = on; l2 = "${l2}h " }} />
 	</div>
 	<p id="l2">{l2}</p>
 	<!-- a row that the toggle removes: the list's click runs once, the row's does not -->

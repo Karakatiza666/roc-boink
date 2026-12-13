@@ -673,7 +673,7 @@ A row of the `bind` table can have a condition on the element, write another att
 
 | Field | Default | Meaning | Comptime check |
 |---|---|---|---|
-| `Bind.when` | `.{}` (no condition) | `.{ .attr = "type", .text = "radio" }`: the element must have the static attribute `attr` with the decoded text `text` | `attr` and `text` are both set or both empty |
+| `Bind.when` | `.{}` (no condition) | `.{ .attr = "type", .text = "radio" }`: the element must have the static attribute `attr` with the decoded text `text`; with no `text`, the attribute with any text (`multiple`, section 28) | `text` needs `attr` |
 | `Bind.prop` | `""` (the `name`) | the attribute that the hole writes | with a `tag` in a closed schema, `prop` (or `name`) is an attribute of the tag |
 | `Bind.attr` | `""` | the attribute of the element that `value` and `decode` read as `{attr}` | `{attr}` in `value` or `decode` needs `attr` |
 | `Bind.refuse` | `""` | not a binding: the error text (title `BIND`) for this name on this element | a refuse row has no `hole`, `value`, `event`, `decode`, `attr` or `prop` |
@@ -1538,6 +1538,7 @@ The html schema types the parameter of a key handler. In `onkeydown` and `onkeyu
 |---|---|---|
 | `events` | list of event names | the element events that the entry types (`keydown`, `keyup`) |
 | `value` | Roc expression with `{ev}` | the whole value from the event text (`Html.key_data({ev})`) |
+| `tag`, `types` | element, list of static `type` texts | only on that element with one of those types (`input` of type `checkbox`, `radio`: a `Bool`, section 28); a row for the element wins over one for any element |
 | `value_type` | Roc type | the type of the parameter (`Html.KeyEvent`): the language server shows it in hover and completion |
 | `import` | Roc import line | the import that the generated module needs when the body reads the parameter (`import html.Html`) |
 | `doc` | text | the meaning, for the language server |
@@ -1604,3 +1605,51 @@ The checks (each with an error or warning golden in `tests/boink/`):
 | DUPLICATE (warning) | An element's own handler calls `F.edit(key)`, or `F.touch(key)` where boink touches it (the blur handler, or any handler of a choice), with the element's own key |
 
 The typed ARIA states (schema field `typed`, entries with `static = false`): `aria-invalid`, `aria-busy`, `aria-disabled`, `aria-required`, `aria-expanded` and `aria-pressed` take a `Bool` in braces (`"true"` or `"false"` on the wire). Static text, even `"false"`, is the error TYPED ATTRIBUTE, which names `{Bool.False}`; a `Str` hole is a type error of `roc check` at its line.
+
+## 28. Typed binds: schema fields `types`, `import` and `options` of a bind row (FM10)
+
+One rule for every app, in forms and outside them: **a `bind:` binds the type of the field it names, and the field must hold every value its input can produce.** boink reads the field's declared type (the Model and the script's aliases, an `{#each}` item's type) and picks the row of that kind of type. A path whose type boink cannot read (no declared type, a type variable) takes the rows without `types`, which bind text as before.
+
+| Input (html) | It can produce | Field type | Hole (model to screen) | Handler (screen to model) |
+|---|---|---|---|---|
+| checkbox, `bind:checked` | on or off | `Bool` | `checked` | `{ev} == "true"` |
+| text, search, email, `textarea`, ... | any text | `Str`, or `Bind.Entry(t)` | the text; `Bind.entry_text(p)` | the text; `Bind.entry(ev)` |
+| `type="number"` | "", a number, or bad text that the browser hides | `Bind.Entry(n)`, `n` a number type | `Bind.entry_text(p)` | `Bind.entry(ev)`; the web runtime's bad-input marker gives `Err(Bad(""))` |
+| date, time, datetime-local, month, week | "" or an ISO value | `Bind.Entry(t)`, `t` with ISO `from_str` and `to_str` (valid's `Date`, `Time`) | as above | as above |
+| `type="range"` | always a number | `U8` to `I128`, `F32`, `F64`, `Dec` | `p.to_str()` | `Bind.value(ev, p)`: the old value stays on text the type does not read |
+| `type="color"` | always `#rrggbb` | `Str`, or a type with `from_str` and `to_str` | `p.to_str()` | `Bind.value(ev, p)` |
+| `select` | one of its options | the type of the options' `value={...}`: a tag union, a record, a number; `Str` for static texts | `Bind.option_key(options, p)` | `Bind.option(ev, options, p)` |
+| `select multiple` | some of its options | `List(t)` of the options' type | each option `selected={p.contains(v)}` | `Bind.options(ev, options)`: the chosen ones in option order |
+| radio group, checkbox group (`bind:group`) | one or some of the values | the values' type, `List` of it | as in 16.9 | as in 16.9 |
+
+`Bind.Entry(t) : Try(t, [Empty, Bad(Str)])` (core `Bind`): `""` is `Err(Empty)`, text that `t.from_str` reads is `Ok(v)`, and other text is `Err(Bad(text))`, so what the user typed is kept and still shown. Outside a form a read is plain Roc (`qty ?? 1`), a write `qty = Ok(5)`. A form's check turns it into the plain value (valid's `Num`: `Required` for `Empty`, `Malformed` for `Bad`).
+
+Options. A typed select's options are Roc values written in the template: `<option value={Pro}>`, `{#each tiers as t (t.name)}<option value={t.plan}>{t.name}</option>{/each}`. boink collects them in template order, through elements around them (`optgroup`) and `{#each}` blocks: `List.join([[Free, Pro], tiers.join_map(|boink_o0| [boink_o0.plan])])`. Each option's DOM value is its place in that list (`Bind.option_key(options, v)`), so the type needs only `is_eq`, not `from_str`. Static `value="free"` is the `Str` `"free"`. A `Str` select keeps its texts as DOM values (no place keys). The web runtime sends a `select multiple`'s chosen DOM values joined by `,`.
+
+The fields of a row:
+
+| Field | Default | Meaning | Comptime check |
+|---|---|---|---|
+| `Bind.types` | `.{}` (any) | the kinds of field type the row is for: `str`, `bool`, `number` (`U8` to `I128`, `F32`, `F64`, `Dec`), `entry` (`Bind.Entry(t)`, `Checked.Entry(t)`, `Try(t, [Empty, Bad(Str)])`), `list`, `value` (any other type) | two rows with the same `name`, `tag` and `when` share no kind |
+| `Bind.refuse` with `types` | | the error BIND TYPE, at the path; `{type}` is the declared type | as 16.9 |
+| `Bind.import` | `""` | the import that `value` and `decode` need (`import core.Bind`) | none |
+| `Bind.options` | `""` | the child elements whose `value`s are the field's values (`option`); `{options}` in `value` and `decode` is their list | `{options}` needs `options` |
+| `Bind.option_value` | `""` | each option's DOM `value` (`{option}`: its value) | with `options`, has `{option}` and `{options}` |
+| `Bind.option_prop`, `Bind.option_flag` | `""` | a flag hole on each option (`selected`), `{value}` the path; the row has no hole of its own (`hole` 0) | both or neither, with `options` |
+| `Bind.when` with no `text` | | the attribute with any text, a flag attribute (`multiple`) | `text` needs `attr` |
+
+The lookup (16.9) ranks a row for the tag first, then a row for the field's kind, then one with a `when`. The refused pairs (BIND TYPE names the fix in each message):
+
+| Pair | Why | The fix |
+|---|---|---|
+| a number type on a text-entry input or `textarea` | the input can hold "" or text that is no number: the model would keep a stale value | `Bind.Entry(n)` |
+| another type (`value`) on a text-entry input | the input can hold text that is not one | `Bind.Entry(t)`, or `Str` |
+| `Str` on `type="number"` | the browser turns bad text into "", which a `Str` calls empty | `Bind.Entry(n)` |
+| anything but a number type on `type="range"` | a duplicate of the typed form | a number type |
+| `Str` or a plain type on a date or time input | a duplicate of the typed form | `Bind.Entry(Date)`, `Bind.Entry(Time)` |
+| `List(t)` on a select without `multiple`; anything but a `List` on `select multiple` | it picks one; it picks any number | the option type; `List(t)` |
+| an option of a typed select without `value`, or in a block other than an element or an `{#each}` (an `{#if}`, a snippet), or in an `{#each}` with an index | its place cannot be known | `value={...}`; the options in an `{#each}` |
+
+Typed checkbox and radio events (`event_values` fields `tag` and `types`, section 25): on `<input type="checkbox">` and `<input type="radio">` the parameter of `onchange` and `oninput` is a `Bool`, whether the control is checked: `onchange={|on| todos = todos.map(|t| { ..t, done: on })}`. A row for the element (its `tag` and static `type`) wins over a row for any element. An `<input>` whose `type` is a hole keeps the event text.
+
+Goldens: `tests/boink/bind_types` (each row on html, with TestHost expects), `err_bind_types`; gen.zig's test "typed binds" has every refused pair. macOS and DVUI (FM11, FM13) keep their rows until their hosts take typed sliders and `values`.

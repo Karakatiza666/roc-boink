@@ -2379,9 +2379,11 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     // field, for a submit the value of the form's first text field, for a scroll
     // "TOP HEIGHT" of the box (px; `Html.each_window`). For a transition or animation
     // event: its property or animation name, then " ::before" or " ::after" when a
-    // pseudo-element runs it (the same data as the Blitz host).
+    // pseudo-element runs it (the same data as the Blitz host). FM10: a number field with text
+    // that is no number (the browser's `value` is "") sends U+0015, which `Bind.entry` reads as
+    // `Bad("")`; a `select multiple` sends its chosen values joined by ",".
     const anim = e?.propertyName ?? e?.animationName;
-    const data = anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type.startsWith('pointer') ? pointerData(e, t) : t && t.type === 'file' ? fileData(t) : type === 'keydown' || type === 'keyup' ? keyData(e) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t && t.value != null ? String(t.value) : '';
+    const data = anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type.startsWith('pointer') ? pointerData(e, t) : t && t.type === 'file' ? fileData(t) : type === 'keydown' || type === 'keyup' ? keyData(e) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t?.validity?.badInput ? '\x15' : t?.multiple && t.selectedOptions ? [...t.selectedOptions].map((o) => o.value) + '' : t && t.value != null ? String(t.value) : '';
     answering = own ? field : null;
     try {
       for (const [block, handler] of found) {

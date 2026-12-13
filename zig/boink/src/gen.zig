@@ -1734,6 +1734,10 @@ pub const Gen = struct {
     /// and the elements around the node being lowered: the scroll box of a windowed each.
     kids_of: ?*const parse.Element = null,
     el_stack: std.ArrayList(*const parse.Element) = .empty,
+    /// FM10: the typed select whose options are being lowered (`option_value` holes), and the
+    /// one that `lowerAttrs` of the element just found (the kids are lowered after it).
+    opt_ctx: ?OptCtx = null,
+    opt_next: ?OptCtx = null,
     /// The scroll handlers of windowed eaches, each for its scroll box (an element around
     /// the each), which `lower` appends to the box's attributes.
     pending_scroll: std.ArrayList(PendingScroll) = .empty,
@@ -2616,6 +2620,7 @@ pub const Gen = struct {
                 .{ .key = "ev", .text = bind_event },
                 .{ .key = "value", .code = g.exprCode(e) },
                 .{ .key = "attr", .code = u.attr },
+                .{ .key = "options", .code = u.opts },
             });
             const t = try g.target(g.src, e.toks, true, e.span.start);
             var rb: Buf = .{};
@@ -3128,7 +3133,17 @@ pub const Gen = struct {
 
     /// A `bind:` attribute on its element: the schema entry, and the code of the entry's
     /// `attr` (`{attr}`): a `Str` literal of its static text, or its hole (`hole`).
-    const BindUse = struct { b: *const schemam.Bind, attr: ?Code = null, hole: bool = false };
+    const BindUse = struct {
+        b: *const schemam.Bind,
+        attr: ?Code = null,
+        hole: bool = false,
+        /// FM10: the list of the option values (`{options}`) of an entry with `options`.
+        opts: ?Code = null,
+    };
+
+    /// FM10: the typed select whose options are lowered: its entry, the list of its option
+    /// values, and the bound path.
+    const OptCtx = struct { b: *const schemam.Bind, opts: Code, path: Code };
 
     /// The plain attributes of `el` with static text, decoded: what a `when` matches.
     fn statics(g: *Gen, el: *const parse.Element) ![]const schemam.Match {
@@ -3151,24 +3166,284 @@ pub const Gen = struct {
         const title = try upper(g.a, at.prefix);
         const what = try g.print("{s}:{s}", .{ at.prefix, at.arg.text(g.src) });
         const st = try g.statics(el);
-        const b = g.opts.schema.bindOf(tag, at.arg.text(g.src), st) orelse return g.noBind(at, tag, st);
-        if (b.refuse.len > 0) return g.fail(at.name.start, title, "{s}", .{b.refuse});
-        if (b.attr.len == 0) return .{ .b = b };
+        const ty = try g.bindType(at);
+        const b = g.opts.schema.bindOfType(tag, at.arg.text(g.src), st, if (ty) |t| t.kind else null) orelse return g.noBind(at, tag, st);
+        if (b.refuse.len > 0) {
+            if (b.types.len == 0) return g.fail(at.name.start, title, "{s}", .{b.refuse});
+            return g.fail(at.value.expr.span.start, "BIND TYPE", "{s}", .{try std.mem.replaceOwned(u8, g.a, b.refuse, "{type}", ty.?.text)});
+        }
+        if (b.import.len > 0) try g.addImport(b.import);
+        var u: BindUse = .{ .b = b };
+        if (b.options.len > 0) u.opts = try g.optionList(el, b);
+        if (b.attr.len == 0) return u;
         for (el.attrs) |*x| {
             if (x.form != .plain or !std.mem.eql(u8, x.name.text(g.src), b.attr)) continue;
             switch (x.value) {
-                .text => |t| return .{ .b = b, .attr = try g.literal(t) },
+                .text => |t| {
+                    u.attr = try g.literal(t);
+                    return u;
+                },
                 .expr => |e| {
                     try g.checkBoinkNames(g.src, e.toks);
                     const c = g.exprCode(e);
-                    for (try g.uses(c)) |u| try g.checkUnbound(u.name, u.start, c.buf, c.toks, false);
-                    return .{ .b = b, .attr = c, .hole = true };
+                    for (try g.uses(c)) |us| try g.checkUnbound(us.name, us.start, c.buf, c.toks, false);
+                    u.attr = c;
+                    u.hole = true;
+                    return u;
                 },
                 .mixed => return g.fail(at.name.start, title, "`{s}`: `{s}` is static text or one hole, not text with holes.", .{ what, b.attr }),
                 .none => break,
             }
         }
         return g.fail(at.name.start, title, "`{s}` needs `{s}` on this `<{s}>`: static text (`{s}=\"s\"`) or one hole (`{s}={{x}}`).", .{ what, b.attr, try g.whenText(tag, b.when), b.attr, b.attr });
+    }
+
+    /// FM10: the entry of the `bind:` attribute `at` on `el`, by its field's type.
+    fn bindEntry(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!?*const schemam.Bind {
+        const ty = try g.bindType(at);
+        return g.opts.schema.bindOfType(el.tag.text(g.src), at.arg.text(g.src), try g.statics(el), if (ty) |t| t.kind else null);
+    }
+
+    const BindTy = struct { kind: schemam.Bind.Ty, text: []const u8 };
+
+    /// FM10: the declared type of the path a `bind:` names (the script's Model and aliases,
+    /// an `{#each}` item's type), and its kind; null when boink cannot read it.
+    fn bindType(g: *Gen, at: *const parse.Attr) E!?BindTy {
+        if (at.value != .expr) return null;
+        const e = at.value.expr;
+        const p = try g.asPath(g.src, e.toks) orelse return null;
+        const pl = try g.place(p.root, p.path) orelse return null;
+        var ty: []const u8 = undefined;
+        var rest = pl.path;
+        switch (pl.root) {
+            .field => |f| ty = g.fieldType(f) orelse return null,
+            .item => |k| ty = g.eaches.items[k].item_type orelse return null,
+            .model => {
+                if (rest.len == 0) return null;
+                ty = g.fieldType(rest[0]) orelse return null;
+                rest = rest[1..];
+            },
+            else => return null,
+        }
+        for (rest) |seg| ty = try g.fieldIn(ty, seg) orelse return null;
+        const text = std.mem.trim(u8, ty, " \t\r\n");
+        return .{ .kind = g.tyKind(text) orelse return null, .text = text };
+    }
+
+    /// The type of the field `seg` of the type text `ty`: through the script's aliases, a
+    /// nominal record of the script (`Draft := { ... }.{`), and a `Form(i, c)`'s `draft` (`i`).
+    fn fieldIn(g: *Gen, ty: []const u8, seg: []const u8) !?[]const u8 {
+        var t = std.mem.trim(u8, ty, " \t\r\n");
+        var n: u8 = 0;
+        while (n < 8) : (n += 1) {
+            const al = for (g.aliases) |al| {
+                if (std.mem.eql(u8, al.name, t)) break al;
+            } else break;
+            t = std.mem.trim(u8, al.body, " \t\r\n");
+        }
+        if (std.mem.eql(u8, seg, "draft") and g.isFormType(t)) {
+            const open = std.mem.indexOfScalar(u8, t, '(').?;
+            const inner = t[open + 1 .. t.len - 1];
+            var depth: usize = 0;
+            for (inner, 0..) |c, i| switch (c) {
+                '(', '[', '{' => depth += 1,
+                ')', ']', '}' => depth -|= 1,
+                ',' => if (depth == 0) return std.mem.trim(u8, inner[0..i], " \t\r\n"),
+                else => {},
+            };
+            return null;
+        }
+        if (try g.fieldOfType(t, seg)) |f| return f;
+        const body = g.nominalRecord(t) orelse return null;
+        const fs = (try parse.recordFields(g.a, body)) orelse return null;
+        for (fs) |fl| if (std.mem.eql(u8, fl.name, seg)) return fl.ty;
+        return null;
+    }
+
+    /// The record of a nominal type of the script, `Name := { ... }` (with or without a
+    /// method block after it), or null.
+    fn nominalRecord(g: *Gen, name: []const u8) ?[]const u8 {
+        if (name.len == 0 or !std.ascii.isUpper(name[0])) return null;
+        var p: usize = 0;
+        while (std.mem.indexOfPos(u8, g.src, p, name)) |k| {
+            p = k + name.len;
+            if (k > 0 and g.src[k - 1] != '\n') continue;
+            const rest = std.mem.trimStart(u8, g.src[k + name.len ..], " ");
+            if (!std.mem.startsWith(u8, rest, ":=") and !std.mem.startsWith(u8, rest, "::")) continue;
+            const r = std.mem.trimStart(u8, rest[2..], " ");
+            if (r.len == 0 or r[0] != '{') return null;
+            var depth: usize = 0;
+            for (r, 0..) |c, i| switch (c) {
+                '{', '(', '[' => depth += 1,
+                '}', ')', ']' => {
+                    depth -= 1;
+                    if (depth == 0) return r[0 .. i + 1];
+                },
+                else => {},
+            };
+            return null;
+        }
+        return null;
+    }
+
+    /// The kind of the type text `ty` (FM10), through the script's aliases; null for a type
+    /// variable or text boink does not read.
+    fn tyKind(g: *Gen, ty: []const u8) ?schemam.Bind.Ty {
+        var t = std.mem.trim(u8, ty, " \t\r\n");
+        var n: u8 = 0;
+        while (n < 8) : (n += 1) {
+            const al = for (g.aliases) |al| {
+                if (std.mem.eql(u8, al.name, t)) break al;
+            } else break;
+            t = std.mem.trim(u8, al.body, " \t\r\n");
+        }
+        if (t.len == 0 or !(std.ascii.isUpper(t[0]) or t[0] == '[' or t[0] == '{' or t[0] == '(')) return null;
+        const open = std.mem.indexOfScalar(u8, t, '(') orelse t.len;
+        const name = t[0..open];
+        const base = if (std.mem.lastIndexOfScalar(u8, name, '.')) |d| name[d + 1 ..] else name;
+        const eq = std.mem.eql;
+        if (eq(u8, t, "Str")) return .str;
+        if (eq(u8, t, "Bool") or eq(u8, t, "Bool.Bool")) return .bool;
+        if (open == t.len and inList(&number_types, base)) return .number;
+        if (eq(u8, base, "Entry") and open < t.len) return .entry;
+        if (eq(u8, base, "List") and open < t.len) return .list;
+        if (eq(u8, base, "Try") and open < t.len) {
+            // `Try(t, [Empty, Bad(Str)])` is `Bind.Entry(t)`.
+            var tight: std.ArrayList(u8) = .empty;
+            for (t) |c| if (c != ' ' and c != '\t' and c != '\n' and c != '\r') tight.append(g.a, c) catch return .value;
+            if (std.mem.endsWith(u8, tight.items, ",[Empty,Bad(Str)])") or std.mem.endsWith(u8, tight.items, ",[Bad(Str),Empty])")) return .entry;
+        }
+        return .value;
+    }
+
+    const number_types = [_][]const u8{ "U8", "U16", "U32", "U64", "U128", "I8", "I16", "I32", "I64", "I128", "F32", "F64", "Dec" };
+
+    /// FM10: the values of the `b.options` elements of `el` in template order, as one Roc list
+    /// expression: `[a]`, `List.join([[a], xs.join_map(|boink_o0| [boink_o0.id])])`. Through
+    /// elements around them (`optgroup`) and `{#each}` blocks, whose item becomes the lambda's
+    /// parameter. An option needs a `value`; another kind of block is refused (BIND TYPE).
+    fn optionList(g: *Gen, el: *const parse.Element, b: *const schemam.Bind) E!Code {
+        var parts: std.ArrayList(OptPart) = .empty;
+        try g.optionParts(el.kids, b, &.{}, &parts);
+        return g.synthBuf(try g.listJoin(parts.items));
+    }
+
+    /// A part of an option list: one value (`item`), or a list (an `{#each}`'s).
+    const OptPart = struct { b: Buf, item: bool };
+
+    /// The list of `parts`: the values next to each other in one list literal, the lists
+    /// joined: `[a, b]`, `List.join([[a], xs.join_map(...)])`.
+    fn listJoin(g: *Gen, parts: []const OptPart) !Buf {
+        var lists: std.ArrayList(Buf) = .empty;
+        var k: usize = 0;
+        while (k < parts.len) {
+            var l: Buf = .{};
+            if (!parts[k].item) {
+                try l.buf(g.a, parts[k].b);
+                k += 1;
+            } else {
+                try l.s(g.a, "[");
+                var first = true;
+                while (k < parts.len and parts[k].item) : (k += 1) {
+                    if (!first) try l.s(g.a, ", ");
+                    first = false;
+                    try l.buf(g.a, parts[k].b);
+                }
+                try l.s(g.a, "]");
+            }
+            try lists.append(g.a, l);
+        }
+        var out: Buf = .{};
+        if (lists.items.len == 0) {
+            try out.s(g.a, "[]");
+        } else if (lists.items.len == 1) {
+            try out.buf(g.a, lists.items[0]);
+        } else {
+            try out.s(g.a, "List.join([");
+            for (lists.items, 0..) |p, i| {
+                if (i > 0) try out.s(g.a, ", ");
+                try out.buf(g.a, p);
+            }
+            try out.s(g.a, "])");
+        }
+        return out;
+    }
+
+    const OptSub = struct { name: []const u8, to: []const u8 };
+
+    fn optionParts(g: *Gen, nodes: []const parse.Node, b: *const schemam.Bind, subs: []const OptSub, parts: *std.ArrayList(OptPart)) E!void {
+        for (nodes) |*n| switch (n.*) {
+            .text => {},
+            .element => |*x| {
+                if (!std.mem.eql(u8, x.tag.text(g.src), b.options)) {
+                    try g.optionParts(x.kids, b, subs, parts);
+                    continue;
+                }
+                const v = for (x.attrs) |*a| {
+                    if (a.form == .plain and std.mem.eql(u8, a.name.text(g.src), "value")) break a;
+                } else return g.fail(x.open, "BIND TYPE", "This `<{s}>` of a typed `bind:` has no `value`: boink keys each option by its place and gives the field the option's `value={{...}}`. Write `value={{...}}`, a Roc value of the field's type.", .{b.options});
+                var p: Buf = .{};
+                switch (v.value) {
+                    .text => |t| try p.s(g.a, try g.strLit(try decode(g.a, t.text(g.src)))),
+                    .expr => |e| try g.substCopy(&p, g.exprCode(e), subs),
+                    else => return g.fail(v.name.start, "BIND TYPE", "The `value` of an `<{s}>` of a typed `bind:` is static text or one hole, not text with holes.", .{b.options}),
+                }
+                try parts.append(g.a, .{ .b = p, .item = true });
+            },
+            .each => |*x| {
+                if (x.index != null) return g.fail(x.open, "BIND TYPE", "The options of a typed `bind:` are in an `{{#each}}` with an index: an option's DOM value is its place among all the options, not the index. Remove the index.", .{});
+                var inner: std.ArrayList(OptPart) = .empty;
+                const name = try g.print("boink_o{d}", .{subs.len});
+                const more = try g.a.alloc(OptSub, subs.len + 1);
+                @memcpy(more[0..subs.len], subs);
+                more[subs.len] = .{ .name = x.item.text(g.src), .to = name };
+                try g.optionParts(x.body, b, more, &inner);
+                if (inner.items.len == 0) continue;
+                var p: Buf = .{};
+                try g.substCopy(&p, g.exprCode(x.src), subs);
+                try p.f(g.a, ".join_map(|{s}| ", .{name});
+                try p.buf(g.a, try g.listJoin(inner.items));
+                try p.s(g.a, ")");
+                try parts.append(g.a, .{ .b = p, .item = false });
+            },
+            .const_ => {},
+            .expr => |e| try g.optionBlock(e.span.start, b),
+            .if_ => |x| try g.optionBlock(x.open, b),
+            .key => |x| try g.optionBlock(x.open, b),
+            .snippet => |x| try g.optionBlock(x.open, b),
+            .render => |x| try g.optionBlock(x.open, b),
+            .await_ => |x| try g.optionBlock(x.open, b),
+            .match_ => |x| try g.optionBlock(x.open, b),
+        };
+    }
+
+    fn optionBlock(g: *Gen, pos: u32, b: *const schemam.Bind) E!void {
+        return g.fail(pos, "BIND TYPE", "The options of a typed `bind:` are `<{s}>` elements, also inside other elements and `{{#each}}` blocks: boink keys each by its place in that list. Write the options of this block with an `{{#each}}`, or bind a `Str`.", .{b.options});
+    }
+
+    /// The code `c` copied into `b`, each free name of `subs` replaced (an `{#each}` item
+    /// becomes the lambda parameter of `optionParts`). With no substitution the copy keeps
+    /// its map.
+    fn substCopy(g: *Gen, b: *Buf, c: Code, subs: []const OptSub) !void {
+        var any = false;
+        for (c.toks, 0..) |t, i| if (t.kind == .lower and (i == 0 or c.toks[i - 1].kind != .dot)) {
+            for (subs) |x| if (std.mem.eql(u8, c.buf[t.start..t.end], x.name)) {
+                any = true;
+            };
+        };
+        if (!any) return b.code(g.a, c, c.start, c.end);
+        var last: u32 = c.start;
+        for (c.toks, 0..) |t, i| {
+            if (t.kind != .lower or (i > 0 and c.toks[i - 1].kind == .dot)) continue;
+            if (i + 1 < c.toks.len and c.toks[i + 1].kind == .colon) continue;
+            const to = for (subs) |x| {
+                if (std.mem.eql(u8, c.buf[t.start..t.end], x.name)) break x.to;
+            } else continue;
+            try b.s(g.a, c.buf[last..t.start]);
+            try b.s(g.a, to);
+            last = t.end;
+        }
+        try b.s(g.a, c.buf[last..c.end]);
     }
 
     /// The static text `t` of an attribute as a Roc `Str` literal, mapped to the quoted text.
@@ -3185,7 +3460,7 @@ pub const Gen = struct {
 
     /// `tag` with the static attribute of `when`: `tag attr="text"`.
     fn whenText(g: *Gen, tag: []const u8, when: schemam.Match) ![]const u8 {
-        return if (when.attr.len == 0) tag else g.print("{s} {s}=\"{s}\"", .{ tag, when.attr, when.text });
+        return if (when.attr.len == 0) tag else if (when.text.len == 0) g.print("{s} {s}", .{ tag, when.attr }) else g.print("{s} {s}=\"{s}\"", .{ tag, when.attr, when.text });
     }
 
     /// The attribute `name` of `el` is the hole `attr` of a `bind:` entry on `el`: the entry
@@ -7654,7 +7929,8 @@ pub const Gen = struct {
         const pos = if (at_) |x| x.value.expr.span.start else syn.pos;
         // KE1: the typed event of an element handler (`onkeydown`: an `Html.KeyEvent`). EV1:
         // its second decoder when the body reads a field of `when_read` (`e.samples`).
-        var typed = if (at_ == null or sub or g.attrKind(at_.?.*) == .bind) null else g.opts.schema.eventValue(event);
+        // FM10: a checkbox's or a radio's `onchange` is a `Bool` (`eventValueOn`).
+        var typed = if (at_ == null or sub or g.attrKind(at_.?.*) == .bind) null else g.opts.schema.eventValueOn(event, el.tag.text(g.src), try g.statics(el));
         var samples = false;
         if (typed) |t| if (at_.?.param) |p| {
             const at = at_.?;
@@ -8451,10 +8727,19 @@ pub const Gen = struct {
                     const b = u.b;
                     const c = g.exprCode(e);
                     // The hole reads the path and a hole `attr`; `{attr}` is mapped (`spliceBuf`).
-                    const codes = [2]Code{ c, u.attr orelse c };
-                    const more = [1]Piece{.{ .key = "attr", .code = u.attr }};
-                    const h = try g.textHole(e.span.start, what, codes[0..if (u.hole) 2 else 1], try g.pattern(b.value, "", c, more[0..if (u.attr != null) 1 else 0]));
-                    try out.append(g.a, .{ .hole = .{ .kind = b.hole, .name = b.propName(), .idx = h } });
+                    // FM10: a typed select's hole also reads its options (`{options}`).
+                    var codes: std.ArrayList(Code) = .empty;
+                    try codes.append(g.a, c);
+                    if (u.hole) try codes.append(g.a, u.attr.?);
+                    if (u.opts) |o| try codes.append(g.a, o);
+                    var more: std.ArrayList(Piece) = .empty;
+                    if (u.attr != null) try more.append(g.a, .{ .key = "attr", .code = u.attr });
+                    if (u.opts != null) try more.append(g.a, .{ .key = "options", .code = u.opts });
+                    if (b.hole != 0) {
+                        const h = try g.textHole(e.span.start, what, codes.items, try g.pattern(b.value, "", c, more.items));
+                        try out.append(g.a, .{ .hole = .{ .kind = b.hole, .name = b.propName(), .idx = h } });
+                    }
+                    if (u.opts) |o| g.opt_next = .{ .b = b, .opts = o, .path = c };
                     const bh = try g.handler(g.mergedOn(el, b.event) orelse at, el, b.event, null, if (g.mergedOn(el, b.event) != null) at else null, .{});
                     try g.oneWriterList(out.items, bh, at.name.start);
                     try out.append(g.a, .{ .on = bh });
@@ -8488,6 +8773,11 @@ pub const Gen = struct {
                         try out.append(g.a, try g.joinHole(el, name));
                         continue;
                     }
+                    // FM10: an option of a typed select: its DOM value is its place.
+                    if (g.opt_ctx) |o| if (std.mem.eql(u8, tag, o.b.options) and std.mem.eql(u8, name, "value")) {
+                        try g.optionAttrs(o, at, &out);
+                        continue;
+                    };
                     switch (at.value) {
                         .none => try out.append(g.a, .{ .static = .{ .name = name, .lit = "\"\"" } }),
                         .text => |t| try out.append(g.a, .{ .static = .{ .name = name, .lit = try g.strLit(try decode(g.a, t.text(g.src))) } }),
@@ -8539,6 +8829,24 @@ pub const Gen = struct {
             }
         }
         return out.toOwnedSlice(g.a);
+    }
+
+    /// FM10: the `value` attribute `at` of an option of the typed select `o`: the hole of its
+    /// place (`option_value`), and with `option_prop` the flag hole of whether the bound list
+    /// has it (`selected` of `select multiple`).
+    fn optionAttrs(g: *Gen, o: OptCtx, at: *const parse.Attr, out: *std.ArrayList(AttrIR)) E!void {
+        const sc = g.opts.schema;
+        const v: Code = switch (at.value) {
+            .text => |t| try g.literal(t),
+            .expr => |e| g.exprCode(e),
+            else => return g.fail(at.name.start, "BIND TYPE", "The `value` of an `<{s}>` of a typed `bind:` is static text or one hole, not text with holes.", .{o.b.options}),
+        };
+        const pos = if (at.value == .expr) at.value.expr.span.start else at.name.start;
+        const h = try g.textHole(pos, "value", &.{ v, o.opts }, try g.spliceBuf(o.b.option_value, &.{ .{ .key = "options", .code = o.opts }, .{ .key = "option", .code = v } }));
+        try out.append(g.a, .{ .hole = .{ .kind = sc.holes.attr, .name = "value", .idx = h } });
+        if (o.b.option_prop.len == 0) return;
+        const f = try g.textHole(pos, o.b.option_prop, &.{ o.path, v }, try g.spliceBuf(o.b.option_flag, &.{ .{ .key = "value", .code = o.path }, .{ .key = "option", .code = v } }));
+        try out.append(g.a, .{ .hole = .{ .kind = if (sc.isLive(o.b.options, o.b.option_prop)) sc.holes.live else sc.holes.flag, .name = o.b.option_prop, .idx = f } });
     }
 
     /// The first handler `on<event>` of `el` (FM2): it runs in the act of a `bind:` of that event.
@@ -8705,13 +9013,19 @@ pub const Gen = struct {
                 const container = if (g.opts.schema.form) |w| w.container.len > 0 and std.mem.eql(u8, tag, w.container) else false;
                 try g.formButton(el);
                 if (container) try g.form_scopes.append(g.a, .{});
+                g.opt_next = null;
                 var attrs = try g.lowerAttrs(el);
+                // FM10: the options of a typed select get their place as their DOM value.
+                const opt_saved = g.opt_ctx;
+                if (g.opt_next) |o| g.opt_ctx = o;
+                g.opt_next = null;
                 // Raw content (`<style>`): the parser gives one text node; it goes verbatim.
                 try g.el_stack.append(g.a, el);
                 g.kids_of = el;
                 var kids = if (g.opts.schema.isRawContent(tag)) try g.rawKids(el.kids) else try g.lower(el.kids, pre or g.opts.schema.isRawText(tag));
                 g.kids_of = null;
                 _ = g.el_stack.pop();
+                g.opt_ctx = opt_saved;
                 if (container) {
                     const fs = g.form_scopes.pop().?;
                     if (fs.forms.items.len > 0) {
@@ -12608,6 +12922,91 @@ test "bind:group (16.9): the general fields `when`, `prop`, `attr`, `refuse`; `{
         }
         try std.testing.expectEqual(std.mem.indexOf(u8, s3, c.at).?, m.pos);
     }
+}
+
+test "typed binds (FM10, 16.10): the field's declared type picks the conversion; BIND TYPE names the fix" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nPlan : [Free, Pro]\n\nAge : Bind.Entry(U8)\n\nModel : { n : U8, f : F64, s : Str, e : Bind.Entry(U8), age : Age, t : Try(I64, [Empty, Bad(Str)]), plan : Plan, plans : List(Plan), on : Bool, any : _ }\n</script>\n";
+    // 1. The conversions: an entry (also through an alias and as the `Try` it stands for),
+    // a range, typed options by place, `select multiple`, a `Str` select as text, a checkbox's
+    // `onchange` as a `Bool`; a field whose type boink cannot read binds text.
+    const body = "<main><input bind:value={e} /><input type=\"number\" bind:value={age} /><textarea bind:value={t}></textarea><input type=\"range\" bind:value={f} />" ++
+        "<select bind:value={plan}><option value={Free}>F</option><option value=\"x\">X</option></select><select multiple bind:value={plans}><option value={Pro}>P</option></select>" ++
+        "<select bind:value={s}><option>a</option></select><input type=\"checkbox\" onchange={|v| on = v} /><input type=\"number\" bind:value={any} /></main>";
+    const src = try std.mem.concat(a, u8, &.{ head, body });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    for ([_][]const u8{
+        "import core.Bind",
+        "Bind.entry_text(e)",
+        "Bind.entry_text(age)",
+        "Bind.entry_text(t)",
+        "{ ..$boink_m, e: Bind.entry(boink_bound) }",
+        "{ ..$boink_m, t: Bind.entry(boink_bound) }",
+        "f.to_str()",
+        "Bind.value(boink_bound, f)",
+        "Bind.option_key([Free, \"x\"], plan)",
+        "Bind.option_key([Free, \"x\"], Free)",
+        "Bind.option(boink_bound, [Free, \"x\"], plan)",
+        "Bind.options(boink_bound, [Pro])",
+        "boink_flag(plans.contains(Pro))",
+        "Hole(13, \"selected\"",
+        "{ ..$boink_m, s: boink_bound }",
+        "v = boink_ev == \"true\"",
+        "{ ..$boink_m, any: boink_bound }",
+    }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    // 2. The refused pairs, each at the bind's path, with the fix; the options that cannot be
+    // keyed by place.
+    const bad = [_]struct { body: []const u8, title: []const u8 = "BIND TYPE", text: []const u8 }{
+        .{ .body = "<main><input bind:value={n} /></main>", .text = "`bind:value` of a `U8` field on a text-entry input: the input can hold \"\" or text that is no number" },
+        .{ .body = "<main><textarea bind:value={plan}></textarea></main>", .text = "`bind:value` of a `Plan` field on a text-entry input: the input can hold text that is not a `Plan`. Declare the field `Bind.Entry(Plan)`" },
+        .{ .body = "<main><input type=\"number\" bind:value={s} /></main>", .text = "`bind:value` of a `Str` field on `<input type=\"number\">`" },
+        .{ .body = "<main><input type=\"range\" bind:value={s} /></main>", .text = "`bind:value` of a `Str` field on `<input type=\"range\">`: a range always gives a number." },
+        .{ .body = "<main><input type=\"range\" bind:value={e} /></main>", .text = "`bind:value` of a `Bind.Entry(U8)` field on `<input type=\"range\">`" },
+        .{ .body = "<main><input type=\"date\" bind:value={s} /></main>", .text = "`bind:value` of a `Str` field on `<input type=\"date\">`: the input gives \"\" or an ISO date. Declare the field `Bind.Entry(Date)`" },
+        .{ .body = "<main><select bind:value={plans}><option value={Pro}>P</option></select></main>", .text = "`bind:value` of a `List(Plan)` field on a `<select>` without `multiple`" },
+        .{ .body = "<main><select multiple bind:value={plan}><option value={Pro}>P</option></select></main>", .text = "`bind:value` of a `Plan` field on `<select multiple>`" },
+        .{ .body = "<main><select multiple=\"multiple\" bind:value={s}><option>a</option></select></main>", .text = "`bind:value` of a `Str` field on `<select multiple>`" },
+        .{ .body = "<main><select bind:value={plan}><option>P</option></select></main>", .text = "This `<option>` of a typed `bind:` has no `value`" },
+        .{ .body = "<main><select bind:value={plan}>{#if on}<option value={Pro}>P</option>{/if}</select></main>", .text = "The options of a typed `bind:` are `<option>` elements" },
+        .{ .body = "<main><select bind:value={plan}>{#each plans as p, i (Str.inspect(p))}<option value={p}>P</option>{/each}</select></main>", .text = "The options of a typed `bind:` are in an `{#each}` with an index" },
+    };
+    for (bad) |c| {
+        const s = try std.mem.concat(a, u8, &.{ head, c.body });
+        var dd: Diag = .{ .gpa = a, .file = "M.boink", .src = s };
+        try std.testing.expectError(error.Reported, compile(a, s, .{ .file = "M.boink", .module = "M" }, &dd));
+        try std.testing.expectEqualStrings(c.title, dd.items.items[0].title);
+        if (!std.mem.startsWith(u8, dd.items.items[0].body, c.text)) {
+            std.debug.print("got: {s}\n", .{dd.items.items[0].body});
+            return error.TestUnexpectedResult;
+        }
+    }
+    // 3. Options in an `{#each}` become a `join_map` over its list, the item the lambda's
+    // parameter; nested eaches nest.
+    const s3 = try std.mem.concat(a, u8, &.{ "<script lang=\"roc\">\nPlan : [Free, Pro]\n\nGroup : { name : Str, plans : List(Plan) }\n\nModel : { plan : Plan, groups : List(Group) }\n</script>\n", "<main><select bind:value={plan}><option value={Free}>F</option>{#each groups as g (g.name)}<optgroup>{#each g.plans as p (Str.inspect(p))}<option value={p}>P</option>{/each}</optgroup>{/each}</select></main>" });
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = s3 };
+    const out3 = try compile(a, s3, .{ .file = "M.boink", .module = "M" }, &d3);
+    const list = "List.join([[Free], groups.join_map(|boink_o0| boink_o0.plans.join_map(|boink_o1| [boink_o1]))])";
+    if (std.mem.indexOf(u8, out3.roc, list) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ list, out3.roc });
+        return error.TestUnexpectedResult;
+    }
+    // 4. A form's draft (a nominal record of the script, the first argument of `Form`) binds by
+    // the type of its field, as any field.
+    const s4 = "<script lang=\"roc\">\nimport core.Form\nimport core.Bind\n\nDraft := { age : Bind.Entry(U8), name : Str }.{\n\tis_eq : _\n}\n\nModel : { f : Form(Draft, [Required]) }\n</script>\n<main><form><input bind:value={f.draft.age} /><input bind:value={f.draft.name} /></form><p>{Str.inspect(f.state)}</p></main>";
+    var d4: Diag = .{ .gpa = a, .file = "M.boink", .src = s4 };
+    const out4 = try compile(a, s4, .{ .file = "M.boink", .module = "M" }, &d4);
+    for ([_][]const u8{ "Bind.entry_text(f.draft.age)", "Bind.entry(boink_bound)" }) |n|
+        if (std.mem.indexOf(u8, out4.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out4.roc });
+            return error.TestUnexpectedResult;
+        };
 }
 
 test "handler parameter (4.5, boink 0.15.0): `|e|` binds the event data, `|_|` binds none, no implicit `event`" {

@@ -1,0 +1,7 @@
+── ● BIND TYPE ── Bad.boink:9:33
+
+9 | 	<input type="text" bind:value={n} />
+    	                               ^
+
+`bind:value` of a `U8` field on a text-entry input: the input can hold "" or text that is no number, and the field would keep a stale value without a word. Declare the field `Bind.Entry(U8)`: "" is `Err(Empty)`, other text `Err(Bad(text))`, and `field ?? 0` reads the number.
+
