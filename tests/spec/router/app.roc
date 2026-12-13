@@ -14,7 +14,9 @@ import core.Router
 # It starts under the base `/router` (the router drops the trailing slash of the page's URL),
 # sends a command in `init!` (it waits for the add-on), shows where the router says the app is,
 # and has a link, a link with a trailing slash, a button for a `javascript:` URL, a button for a
-# push and a tall page (`#deep` is near its end) for the scroll rules.
+# push, a tall page (`#deep` is near its end) for the scroll rules, a scroll box (`#box`, with the
+# marker `#mark` at its end) for the element scroll, and a button that switches to Hash URLs with
+# two links to try them (`#h1`, `#intro`).
 Model : { nav : Router.Nav }
 
 main = App.{ init!, view }
@@ -67,6 +69,26 @@ view =
 					),
 				],
 				[text("Push javascript")],
+			),
+			el(
+				"button",
+				[
+					attr("id", "hash"),
+					on_click_with(
+						|m, ctx| {
+							Router.start!(ctx, { base: "", transitions: Bool.False, urls: Hash })
+							m
+						},
+					),
+				],
+				[text("Hash URLs")],
+			),
+			el("a", [attr("id", "h1"), attr("href", "#/h1")], [text("Hash route")]),
+			el("a", [attr("id", "intro"), attr("href", "#intro")], [text("Fragment")]),
+			el(
+				"div",
+				[attr("id", "box"), attr("data-boink-scroll", "box"), attr("tabindex", "0"), attr("style", "position:absolute;top:100px;left:0;width:200px;height:100px;overflow:auto")],
+				[el("div", [attr("style", "position:relative;height:1000px")], [el("i", [attr("id", "mark"), attr("style", "position:absolute;top:900px;left:0;width:20px;height:20px")], [])])],
 			),
 			el("a", [attr("id", "deep"), attr("href", "/router/deep"), attr("style", "position:absolute;top:2800px")], [text("Deep")]),
 			on_port("boink.nav", arrived),

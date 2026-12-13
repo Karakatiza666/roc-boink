@@ -5,22 +5,38 @@ ok 3 expect-text css "#where" "/router?early=1 at 0"
 ok 4 click css "#about"
 ok 5 expect-current-location "/router/about"
 ok 6 expect-text css "#where" "/router/about at 1"
-ok 7 click css "#slash"
-ok 8 expect-current-location "/router/slash"
-ok 9 expect-text css "#where" "/router/slash at 2"
-ok 10 click css "#push-js"
-ok 11 click css "#push-x"
-ok 12 expect-text css "#where" "/router/x?n=1 at 3"
-ok 13 expect-document-title "Boink"
-ok 14 press css "#where" "End"
-ok 15 expect-scroll 0 2400
-ok 16 click css "#deep"
-ok 17 expect-text css "#where" "/router/deep at 4"
-ok 18 expect-scroll 0 0
-ok 19 back
-ok 20 expect-text css "#where" "/router/x?n=1 at 3"
-ok 21 expect-scroll 0 2400
-ok 22 back
-ok 23 expect-text css "#where" "/router/slash at 2"
-ok 24 expect-law
-passed 24 of 24
+ok 7 host "expect" "live" "Boink"
+ok 8 click css "#slash"
+ok 9 expect-current-location "/router/slash"
+ok 10 expect-text css "#where" "/router/slash at 2"
+ok 11 click css "#push-js"
+ok 12 click css "#push-x"
+ok 13 expect-text css "#where" "/router/x?n=1 at 3"
+ok 14 expect-document-title "Boink"
+ok 15 press css "#box" "End"
+ok 16 press css "#where" "End"
+ok 17 expect-scroll 0 2400
+ok 18 expect-rect css "#mark" 0 -2300 20 20
+ok 19 click css "#deep"
+ok 20 expect-text css "#where" "/router/deep at 4"
+ok 21 expect-scroll 0 0
+ok 22 press css "#box" "Home"
+ok 23 wait 400
+ok 24 expect-rect css "#mark" 0 1000 20 20
+ok 25 back
+ok 26 expect-text css "#where" "/router/x?n=1 at 3"
+ok 27 expect-scroll 0 2400
+ok 28 expect-rect css "#mark" 0 -2300 20 20
+ok 29 back
+ok 30 expect-text css "#where" "/router/slash at 2"
+ok 31 click css "#hash"
+ok 32 click css "#h1"
+ok 33 expect-text css "#where" "/h1 at 3"
+ok 34 expect-current-location "/router/slash#/h1"
+ok 35 click css "#intro"
+ok 36 expect-text css "#where" "/h1#intro at 4"
+ok 37 expect-current-location "/router/slash#/h1#intro"
+ok 38 back
+ok 39 expect-text css "#where" "/h1 at 3"
+ok 40 expect-law
+passed 40 of 40

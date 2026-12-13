@@ -1047,7 +1047,7 @@ Step := [
 			["template", _, _, _] => Bool.True
 			["static", _] | ["expect", "static", _] => Bool.True
 			["expect", "running", n] | ["expect", "restarts", n] => U64.from_str(n).is_ok()
-			["expect", "fatal", _] => Bool.True
+			["expect", "fatal", _] | ["expect", "live", _] => Bool.True
 			["expect", "jspi", w] => w == "present" or w == "absent"
 			["type", _, _] | ["clipboard", _] => Bool.True
 			["expect", "selection", _, a, z] => U64.from_str(a).is_ok() and U64.from_str(z).is_ok()

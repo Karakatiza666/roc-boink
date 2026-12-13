@@ -833,8 +833,8 @@ EOF
 	# (the `start` and `replace` of init!) is lost.
 	served_mutant 'a link click is not intercepted' tests/spec/specs/router.scm expect-text platforms/web/www/router.js $'    e.preventDefault();\n    move(\'push\', to);' '    ;'
 	served_mutant 'a popstate ignores the index of its entry' tests/spec/specs/router.scm expect-text platforms/web/www/router.js 'at = i ?? at;' 'at = at;'
-	served_mutant 'a Back restores no scroll' tests/spec/specs/router.scm expect-scroll platforms/web/www/router.js 'if (restore()) requestAnimationFrame(restore);' 'if (false) requestAnimationFrame(restore);'
-	served_mutant 'a javascript: URL is followed' tests/spec/specs/router.scm click platforms/web/www/router.js "if (t.protocol !== 'http:' && t.protocol !== 'https:') {" 'if (false) {'
+	served_mutant 'a Back restores no scroll' tests/spec/specs/router.scm expect-scroll platforms/web/www/router.js "if (kind === 'pop' && restore()) requestAnimationFrame(restore);" 'if (false) requestAnimationFrame(restore);'
+	served_mutant 'a javascript: URL is followed' tests/spec/specs/router.scm click platforms/web/www/router.js 'if (/^https?:$/.test(t.protocol) || t.protocol === location.protocol) return t;' 'return t;'
 	served_mutant 'a command before the add-on is ready is dropped' tests/spec/specs/router.scm expect-current-location platforms/web/www/runtime.js 'const nav = (v) => (nav.f ??= addons.router().then((m) => m.router(sendPort, root))).then((f) => f(v));' 'const nav = (v) => ((nav.f ??= addons.router().then((m) => ((nav.ready = 1), m.router(sendPort, root)))), nav.ready ? nav.f.then((f) => f(v)) : 0);'
 	# SP4a: the web host line `resub` (platforms/web/www/test-resub.js) that replays nothing:
 	# the scheme subscription sends no second first value, so the log lacks its last entry.

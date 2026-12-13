@@ -845,6 +845,23 @@ step! = |page, st, s|
 			}
 			$last
 		}
+		# The `aria-live` region of `router.js` (outside the app's root, so no locator reaches it):
+		# its text is set a frame after the route change, so it is waited for.
+		Host({ words: ["expect", "live", want], .. }) => {
+			var $tries = 100.U64
+			var $last = Err("no try")
+			while $tries > 0 {
+				$tries = $tries - 1
+				got = page.evaluate!("document.querySelector('[aria-live]')?.textContent ?? ''").map_err(Str.inspect)?
+				$last = if (got == want) Ok(st) else Err("the live region says ${Emit.quote(got)}")
+				match $last {
+					Ok(_) => break
+					Err(_) => {}
+				}
+				_ = Sleep.millis!(50)
+			}
+			$last
+		}
 		ExpectEntry(target, want) => {
 			text = page.find(selector(target)).text!().map_err(Str.inspect)?
 			if (text.split_on(", ").contains(want)) Ok(st) else Err("no such entry in ${Emit.quote(text)}")
