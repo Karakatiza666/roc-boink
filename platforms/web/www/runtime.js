@@ -2086,31 +2086,30 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       else if (k === 20) return alive(await wsConnect(t, num, text, out, stop));
       else if (k === 23 || k === 24) return alive(await wsReceive(num, k === 24 ? Number(text) : -1, out, stop));
       else {
-        // "METHOD URL\nname\tvalue..."; a `boink-` name is a directive for the host, not a header:
-        // `boink-max-bytes` the body limit, `boink-file` the picked file that is the body.
+        // "METHOD URL\nname\tvalue..." (repeated names kept); a `boink-` name is a directive
+        // for the host, never a header (core Http, H6): `boink-max-bytes` the body limit,
+        // `boink-file` the picked file that is the body, `boink-credentials` and
+        // `boink-redirect` fetch's options, `boink-init` (JSON) the other fetch options, spread
+        // first so they never replace these. The answer: status 4 for an opaque response
+        // (no-cors, a manual redirect), else the headers and `boink-url` the final URL.
         const [first, ...lines] = text.split('\n');
         const sp = first.indexOf(' ');
-        const headers = {};
-        let max = Infinity;
-        let file;
+        const headers = [];
+        const d = {};
         for (const line of lines) {
-          const tab = line.indexOf('\t');
-          if (tab < 0) continue;
-          const name = line.slice(0, tab);
-          if (name === 'boink-max-bytes') max = Number(line.slice(tab + 1));
-          else if (name === 'boink-file' && !(file = files.get(Number(line.slice(tab + 1))))) throw 0;
-          else if (!name.startsWith('boink-')) headers[name] = line.slice(tab + 1);
+          const [n, ...v] = line.split('\t');
+          if (n.startsWith('boink-')) d[n.slice(6)] = v.join('\t');
+          else if (v.length) headers.push([n, v.join('\t')]);
         }
-        const opts = { method: first.slice(0, sp), headers, signal: ac.signal };
-        if (file) opts.body = file;
-        else if (c.length > 0) opts.body = c;
+        const opts = { ...(d.init && JSON.parse(d.init)), method: first.slice(0, sp), headers, credentials: d.credentials, redirect: d.redirect, signal: ac.signal, body: d.file ? files.get(+d.file) : c.length ? c : null };
+        if (d.file && !opts.body) throw 0;
         let late = false;
         const timer = num > 0 ? setTimeout(() => ((late = true), ac.abort()), num) : null;
         try {
           const r = await fetch(first.slice(sp + 1), opts);
           const buf = new Uint8Array(await r.arrayBuffer());
-          if (buf.length > max) [status, rtext] = [0, 'BodyTooLarge'];
-          else [status, rtext, body] = [r.status, [...r.headers.entries()].map(([n, v]) => `${n}\t${v}`).join('\n'), buf];
+          if (buf.length > d['max-bytes']) [status, rtext] = [0, 'BodyTooLarge'];
+          else [status, rtext, body] = [r.type[0] == 'o' ? 4 : r.status, [...r.headers, ['boink-url', r.url]].map(([n, v]) => `${n}\t${v}`).join('\n'), buf];
         } catch (e) {
           [status, rtext] = [late ? 1 : 0, e && e.message ? e.message : String(e)];
         } finally {

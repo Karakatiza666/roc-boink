@@ -4,12 +4,18 @@
 //!   status   the HTTP status (a 4xx or 5xx is a response too), 0 network error (`text`
 //!            the reason: `ConnectionRefused`, `UnknownHostName`, `BodyTooLarge`, ...),
 //!            1 timeout, 2 canceled
-//!   text     the response headers as `name\tvalue\n` lines
+//!   text     the response headers as `name\tvalue\n` lines, then `boink-url\t` the final URL
 //!   body     the response body (gzip decoded)
 //!
-//! The kind-1 text is `"METHOD URL\nname\tvalue\n..."`; the pseudo header `boink-max-bytes`
-//! (`Io.Request.max_bytes`) bounds the body (default 256 MiB) and is not sent. `num` is
-//! the timeout in ms (0: none) for the whole exchange. Redirects are followed (3).
+//! The kind-1 text is `"METHOD URL\nname\tvalue\n..."`. `num` is the timeout in ms (0: none)
+//! for the whole exchange. A name that starts with `boink-` is a directive (core `Http`, rule
+//! H6), never sent: `boink-max-bytes` bounds the body (default 256 MiB); `boink-redirect`
+//! `follow` (the default: at most 20, http(s) only, as fetch: 303 and a POST's 301 or 302
+//! become a GET without a body or its `content-*` headers, `authorization` is dropped when
+//! the origin changes), `error` (a redirect is the network error `redirect`) or `manual`
+//! (the 3xx itself); `boink-file` fails (`files: not on blitz`: Blitz has no picked files);
+//! `boink-init` (the web's own fetch options) is ignored, with one line on standard error
+//! per run; any other is dropped (`boink-credentials`: no cookie jar yet, so no cookies).
 //!
 //! **Cancellation.** Each request has its own `Agent` (they share one connector, so the
 //! TLS configuration is built once), and a cancel calls `Agent::shutdown`, which shuts the
@@ -35,7 +41,22 @@ pub struct Request {
     pub body: Vec<u8>,
     pub timeout_ms: u64,
     pub max_body: u64,
+    pub redirect: Redirect,
 }
+
+/// `boink-redirect`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Redirect {
+    #[default]
+    Follow,
+    Error,
+    Manual,
+}
+
+/// Fetch's redirect limit.
+pub const MAX_REDIRECTS: usize = 20;
+
+static INIT_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Parse the kind-1 text.
 pub fn parse(text: &str, body: Vec<u8>, timeout_ms: u64) -> Result<Request, &'static str> {
@@ -47,18 +68,26 @@ pub fn parse(text: &str, body: Vec<u8>, timeout_ms: u64) -> Result<Request, &'st
     }
     let mut headers = Vec::new();
     let mut max_body = MAX_BODY;
+    let mut redirect = Redirect::Follow;
     for l in lines {
         if l.is_empty() {
             continue;
         }
         let Some((n, v)) = l.split_once('\t') else { return Err("BadHeader") };
-        if n == "boink-max-bytes" {
-            max_body = v.parse().map_err(|_| "BadHeader")?;
-            continue;
+        match n.strip_prefix("boink-") {
+            None => headers.push((n.to_string(), v.to_string())),
+            Some("max-bytes") => max_body = v.parse().map_err(|_| "BadHeader")?,
+            Some("redirect") => redirect = if v == "error" { Redirect::Error } else if v == "manual" { Redirect::Manual } else { Redirect::Follow },
+            Some("file") => return Err("files: not on blitz"),
+            Some("init") => {
+                if !INIT_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    eprintln!("[host] http: the Http.web options (boink-init) are the web's own; ignored");
+                }
+            }
+            Some(_) => {}
         }
-        headers.push((n.to_string(), v.to_string()));
     }
-    Ok(Request { method: method.to_string(), url: url.to_string(), headers, body, timeout_ms, max_body })
+    Ok(Request { method: method.to_string(), url: url.to_string(), headers, body, timeout_ms, max_body, redirect })
 }
 
 /// One connector for every request's agent (its rustls configuration is cached).
@@ -81,7 +110,7 @@ fn agent(timeout_ms: u64) -> ureq::Agent {
         .clone();
     let cfg = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .max_redirects(3)
+        .max_redirects(0)
         .timeout_global(if timeout_ms == 0 { None } else { Some(Duration::from_millis(timeout_ms)) })
         .tls_config(tls)
         .build();
@@ -134,22 +163,82 @@ pub fn exchange(req: &Request, c: Option<&Cancel>) -> Answer {
     }
 }
 
+fn network(why: &str) -> Answer {
+    (status::NETWORK, why.as_bytes().to_vec(), Vec::new())
+}
+
+/// The exchange, its redirects followed here (`boink-redirect`; ureq follows none).
 fn send(a: &ureq::Agent, req: &Request) -> Result<Answer, ureq::Error> {
-    let mut b = ureq::http::Request::builder().method(req.method.as_str()).uri(req.url.as_str());
-    for (n, v) in &req.headers {
-        b = b.header(n.as_str(), v.as_str());
+    let (mut method, mut url, mut body) = (req.method.clone(), req.url.clone(), req.body.clone());
+    // Fetch's rules: `authorization` stays within the origin; a body dropped takes its headers.
+    let (mut auth, mut bodyless) = (true, false);
+    let mut hops = 0;
+    loop {
+        let mut b = ureq::http::Request::builder().method(method.as_str()).uri(url.as_str());
+        for (n, v) in &req.headers {
+            let l = n.to_ascii_lowercase();
+            if (auth || l != "authorization") && !(bodyless && l.starts_with("content-")) {
+                b = b.header(n.as_str(), v.as_str());
+            }
+        }
+        let mut resp = if body.is_empty() { a.run(b.body(())?)? } else { a.run(b.body(body.clone())?)? };
+        let st = resp.status().as_u16();
+        let location = resp.headers().get("location").and_then(|v| v.to_str().ok());
+        if let (true, Some(loc)) = (matches!(st, 301 | 302 | 303 | 307 | 308) && req.redirect != Redirect::Manual, location) {
+            if req.redirect == Redirect::Error {
+                return Ok(network("redirect"));
+            }
+            if hops == MAX_REDIRECTS {
+                return Ok(network("TooManyHttpRedirects"));
+            }
+            let next = resolve(&url, loc);
+            if !(next.starts_with("http://") || next.starts_with("https://")) {
+                return Ok(network("RedirectNotHttp"));
+            }
+            if st == 303 && method != "HEAD" || matches!(st, 301 | 302) && method == "POST" {
+                (method, body, bodyless) = ("GET".into(), Vec::new(), true);
+            }
+            auth &= origin(&next) == origin(&url);
+            url = next;
+            hops += 1;
+            continue;
+        }
+        let mut text = Vec::new();
+        for (n, v) in resp.headers() {
+            text.extend_from_slice(n.as_str().as_bytes());
+            text.push(b'\t');
+            text.extend_from_slice(v.as_bytes());
+            text.push(b'\n');
+        }
+        text.extend_from_slice(format!("boink-url\t{url}\n").as_bytes());
+        let body = resp.body_mut().with_config().limit(req.max_body).read_to_vec()?;
+        return Ok((st, text, body));
     }
-    let mut resp = if req.body.is_empty() { a.run(b.body(())?)? } else { a.run(b.body(req.body.clone())?)? };
-    let st = resp.status().as_u16();
-    let mut text = Vec::new();
-    for (n, v) in resp.headers() {
-        text.extend_from_slice(n.as_str().as_bytes());
-        text.push(b'\t');
-        text.extend_from_slice(v.as_bytes());
-        text.push(b'\n');
+}
+
+/// The scheme and authority of an absolute URL (`http://a:1`).
+fn origin(url: &str) -> &str {
+    let start = url.find("://").map_or(0, |i| i + 3);
+    &url[..url[start..].find(['/', '?', '#']).map_or(url.len(), |i| start + i)]
+}
+
+/// A `Location` value against the URL it answered (RFC 3986 5.2, dot segments kept).
+fn resolve(base: &str, loc: &str) -> String {
+    if loc.split(['/', '?', '#']).next().is_some_and(|s| s.contains(':')) {
+        return loc.to_string();
     }
-    let body = resp.body_mut().with_config().limit(req.max_body).read_to_vec()?;
-    Ok((st, text, body))
+    if loc.starts_with("//") {
+        return format!("{}{loc}", &base[..base.find(':').map_or(0, |i| i + 1)]);
+    }
+    let o = origin(base);
+    if loc.starts_with('/') {
+        return format!("{o}{loc}");
+    }
+    let path = &base[o.len()..base.find(['?', '#']).unwrap_or(base.len())];
+    if loc.is_empty() || loc.starts_with('?') {
+        return format!("{o}{path}{loc}");
+    }
+    format!("{o}{}{loc}", path.rfind('/').map_or("/", |i| &path[..i + 1]))
 }
 
 fn error_answer(e: &ureq::Error) -> Answer {
@@ -188,5 +277,23 @@ mod tests {
         assert_eq!(parse("GET", vec![], 0), Err("BadRequestLine"));
         assert_eq!(parse("GET http://a\nnotab", vec![], 0), Err("BadHeader"));
         assert_eq!(parse("GET http://a\n", vec![], 0).unwrap().max_body, MAX_BODY);
+        // H6: every `boink-` name is the host's; none is a header.
+        let r = parse("GET http://a\nboink-redirect\tmanual\nboink-init\t{}\nboink-credentials\tinclude\nboink-x\ty\nA\tb\tc", vec![], 0).unwrap();
+        assert_eq!((r.redirect, r.headers), (Redirect::Manual, vec![("A".to_string(), "b\tc".to_string())]));
+        assert_eq!(parse("GET http://a\nboink-redirect\terror", vec![], 0).unwrap().redirect, Redirect::Error);
+        assert_eq!(parse("GET http://a\nboink-file\t3", vec![], 0), Err("files: not on blitz"));
+    }
+
+    #[test]
+    fn resolves_a_location() {
+        let b = "http://h:1/a/b?q#f";
+        assert_eq!(resolve(b, "https://x/y"), "https://x/y");
+        assert_eq!(resolve(b, "file:///etc/passwd"), "file:///etc/passwd");
+        assert_eq!(resolve(b, "//x/y"), "http://x/y");
+        assert_eq!(resolve(b, "/y?z"), "http://h:1/y?z");
+        assert_eq!(resolve(b, "c"), "http://h:1/a/c");
+        assert_eq!(resolve(b, "?r"), "http://h:1/a/b?r");
+        assert_eq!(resolve("http://h", "c"), "http://h/c");
+        assert_eq!((origin(b), origin("https://x")), ("http://h:1", "https://x"));
     }
 }

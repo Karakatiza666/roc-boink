@@ -20,11 +20,18 @@
 //   dropped before it reaches the engine. It enters through `Host.turn`, so the answer is a
 //   turn of its own: it never re-enters the engine from inside `boink_host_http_start`.
 //
-// The request, from `Io.request!`: `METHOD URL` and then one `name\tvalue` line for each
-// header, separated by `\n`; the header `boink-max-bytes` (the request's `max_bytes`) is the
-// host's own and is not sent. The answer, for `boink_engine_http_done`: status 0 a network
-// error with its message, else the HTTP status with the response headers (names lowercased
-// and sorted, as `name\tvalue\n` lines) and the body bytes.
+// The request, from core `Http`: `METHOD URL` and then one `name\tvalue` line for each
+// header, separated by `\n`. A name that starts with `boink-` is a directive (rule H6), never
+// sent: `boink-max-bytes` (the request's `max_bytes`), `boink-redirect` (`follow`: at most
+// 20, http(s) only, `authorization` dropped when the origin changes; `error`: a redirect is
+// the network error `redirect`; `manual`: the 3xx itself), `boink-file` (the engine puts the
+// picked file's path there: an upload from the file), `boink-init` (the web's own fetch
+// options: ignored, one line on standard error per run); any other is dropped
+// (`boink-credentials`: no cookie storage yet). The Blitz host follows the same
+// rules (`hostio/http.rs`). The answer, for `boink_engine_http_done`:
+// status 0 a network error with its message, else the HTTP status with the response headers
+// (names lowercased and sorted, as `name\tvalue\n` lines), then `boink-url\t` the final URL,
+// and the body bytes.
 
 import Foundation
 import BoinkEngine
@@ -49,6 +56,10 @@ struct HttpRequest {
     let headers: [(String, String)]
     let body: Data
     let maxBytes: Int
+    /// `boink-redirect`: "follow", "error" or "manual".
+    let redirect: String
+    /// `boink-file`: the picked file to upload in place of `body`.
+    let filePath: String?
 
     /// `text` is `METHOD URL` and `name\tvalue` header lines.
     init(text: String, body: Data) {
@@ -63,18 +74,26 @@ struct HttpRequest {
         }
         var headers: [(String, String)] = []
         var maxBytes = maxHttpBodyBytes
+        var redirect = "follow"
+        var filePath: String?
         for line in lines {
             guard let tab = line.firstIndex(of: "\t") else { continue }
             let name = String(line[..<tab])
             let value = String(line[line.index(after: tab)...])
-            if name == "boink-max-bytes" {
-                maxBytes = max(0, Int(value) ?? maxHttpBodyBytes)
-            } else {
-                headers.append((name, value))
+            switch name {
+            case "boink-max-bytes": maxBytes = max(0, Int(value) ?? maxHttpBodyBytes)
+            case "boink-redirect": redirect = value
+            case "boink-file": filePath = value
+            case "boink-init" where !httpInitLogged:
+                httpInitLogged = true
+                FileHandle.standardError.write(Data("[host] http: the Http.web options (boink-init) are the web's own; ignored\n".utf8))
+            default: if !name.hasPrefix("boink-") { headers.append((name, value)) }
             }
         }
         self.headers = headers
         self.maxBytes = maxBytes
+        self.redirect = redirect
+        self.filePath = filePath
         self.body = body
     }
 
@@ -87,13 +106,16 @@ struct HttpRequest {
         var q = URLRequest(url: u)
         q.httpMethod = method
         for (name, value) in headers { q.addValue(value, forHTTPHeaderField: name) }
-        if method != "GET" && method != "HEAD" && !body.isEmpty { q.httpBody = body }
+        if method != "GET" && method != "HEAD" && !body.isEmpty && filePath == nil { q.httpBody = body }
         q.cachePolicy = .reloadIgnoringLocalCacheData
         q.httpShouldHandleCookies = false
         q.timeoutInterval = httpIdleSeconds
         return q
     }
 }
+
+/// `boink-init` was logged (main thread).
+var httpInitLogged = false
 
 /// What the engine is given: `boink_engine_http_done`'s arguments.
 struct HttpAnswer {
@@ -119,13 +141,15 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
         let id: UInt32
         let flight: HttpFlight
         let maxBytes: Int
+        let redirect: String
         var body = Data()
         var redirects = 0
         var failure: String?
-        init(id: UInt32, flight: HttpFlight, maxBytes: Int) {
+        init(id: UInt32, flight: HttpFlight, maxBytes: Int, redirect: String) {
             self.id = id
             self.flight = flight
             self.maxBytes = maxBytes
+            self.redirect = redirect
         }
     }
 
@@ -171,9 +195,9 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
             return
         }
         live = true
-        let task = session.dataTask(with: q)
+        let task = request.filePath.map { session.uploadTask(with: q, fromFile: URL(fileURLWithPath: $0)) } ?? session.dataTask(with: q)
         flight.task = task
-        let transfer = Transfer(id: id, flight: flight, maxBytes: request.maxBytes)
+        let transfer = Transfer(id: id, flight: flight, maxBytes: request.maxBytes, redirect: request.redirect)
         queue.addOperation {
             self.transfers[task.taskIdentifier] = transfer
             task.resume()
@@ -243,18 +267,27 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
         transfer.body.append(data)
     }
 
-    /// Redirects are followed, as Fetch follows them, to http(s) only and at most
-    /// `maxHttpRedirects` times; anything else fails the request.
+    /// `boink-redirect`: `manual` answers the 3xx itself; `error` fails the request; `follow`
+    /// follows, as Fetch does, to http(s) only and at most `maxHttpRedirects` times, without
+    /// `authorization` once the origin changes.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         guard let transfer = transfers[task.taskIdentifier] else { completionHandler(nil); return }
+        if transfer.redirect == "manual" { completionHandler(nil); return }
         transfer.redirects += 1
         let scheme = request.url?.scheme?.lowercased()
-        if scheme != "http" && scheme != "https" {
-            transfer.failure = "redirect to a non-http(s) URL refused"
+        if transfer.redirect == "error" {
+            transfer.failure = "redirect"
+        } else if scheme != "http" && scheme != "https" {
+            transfer.failure = "RedirectNotHttp"
         } else if transfer.redirects > maxHttpRedirects {
-            transfer.failure = "more than \(maxHttpRedirects) redirects"
+            transfer.failure = "TooManyHttpRedirects"
         } else {
-            completionHandler(request)
+            var next = request
+            let from = response.url, to = request.url
+            if from?.scheme != to?.scheme || from?.host != to?.host || from?.port != to?.port {
+                next.setValue(nil, forHTTPHeaderField: "Authorization")
+            }
+            completionHandler(next)
             return
         }
         completionHandler(nil)
@@ -281,7 +314,8 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
     }
 
     /// The answer of a response: its status, the headers as `name\tvalue\n` lines (names
-    /// lowercased and sorted, as Fetch's `Headers` iterates them) and the body bytes.
+    /// lowercased and sorted, as Fetch's `Headers` iterates them), the final URL as the line
+    /// `boink-url`, and the body bytes.
     static func answer(_ response: HTTPURLResponse, _ body: Data) -> HttpAnswer {
         var headers: [(String, String)] = []
         for (key, value) in response.allHeaderFields {
@@ -290,6 +324,7 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
         headers.sort { $0.0 < $1.0 }
         var head = ""
         for (name, value) in headers { head += "\(name)\t\(value)\n" }
+        head += "boink-url\t\(response.url?.absoluteString ?? "")\n"
         return HttpAnswer(status: UInt16(clamping: response.statusCode), head: Array(head.utf8), body: body)
     }
 }

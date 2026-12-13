@@ -896,7 +896,20 @@ fn firstLine(req: []const u8) []const u8 {
     return req[0 .. std.mem.indexOfScalar(u8, req, '\n') orelse req.len];
 }
 
-fn http(i: *Info, timeout_ms: u64, req: []const u8, body: []const u8) Answer {
+fn http(i: *Info, timeout_ms: u64, req0: []const u8, body: []const u8) Answer {
+    // `boink-file\tID` (core `Http.file_body`): Swift gets the picked file's path in its place
+    // and uploads the file from disk.
+    var req = req0;
+    var with_path: []u8 = &.{};
+    defer gpa.free(with_path);
+    if (std.mem.indexOf(u8, req0, "\nboink-file\t")) |at| {
+        const v = at + "\nboink-file\t".len;
+        const end = std.mem.indexOfScalarPos(u8, req0, v, '\n') orelse req0.len;
+        const id = std.fmt.parseInt(u64, req0[v..end], 10) catch 0;
+        const f = store.find(id) orelse return answer(0, 0, "files: no such file");
+        with_path = std.mem.concat(gpa, u8, &.{ req0[0..v], f.path, req0[end..] }) catch oom();
+        req = with_path;
+    }
     const seq = sched.beginWait() orelse return answer(2, 0, "");
     http_serial += 1;
     const id = http_serial;

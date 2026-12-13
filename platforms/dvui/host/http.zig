@@ -59,7 +59,7 @@ pub const Request = struct {
 
     /// Parse the kind-1 text of `Io.call!` (DESIGN.md 5.3): `"METHOD URL\nname\tvalue\n..."`.
     /// `headers` is filled from `header_buf` (slices of `text`); too many headers is an error.
-    pub fn parse(text: []const u8, body: []const u8, timeout_ms: u64, header_buf: []Header) error{ BadRequestLine, TooManyHeaders, BadHeader }!Request {
+    pub fn parse(text: []const u8, body: []const u8, timeout_ms: u64, header_buf: []Header) error{ BadRequestLine, TooManyHeaders, BadHeader, FileBodyNotOnDvui }!Request {
         var lines = std.mem.splitScalar(u8, text, '\n');
         const first = lines.first();
         const sp = std.mem.indexOfScalar(u8, first, ' ') orelse return error.BadRequestLine;
@@ -70,6 +70,13 @@ pub const Request = struct {
             const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.BadHeader;
             if (std.mem.eql(u8, line[0..tab], "boink-max-bytes")) {
                 max_body = std.fmt.parseInt(usize, line[tab + 1 ..], 10) catch return error.BadHeader;
+                continue;
+            }
+            // Any other `boink-` name is a directive of core `Http` (rule H6), never sent. The
+            // DVUI host does not apply them yet (0.0.5): `boink-file` fails the request,
+            // `boink-redirect`, `boink-credentials` and `boink-init` are ignored.
+            if (std.mem.startsWith(u8, line[0..tab], "boink-")) {
+                if (std.mem.eql(u8, line[0..tab], "boink-file")) return error.FileBodyNotOnDvui;
                 continue;
             }
             if (n == header_buf.len) return error.TooManyHeaders;
@@ -475,6 +482,10 @@ test "parse the kind-1 request text" {
     try std.testing.expectEqualStrings("b c", r.headers[1].value);
     try std.testing.expectError(error.BadRequestLine, Request.parse("GET", "", 0, &hb));
     try std.testing.expectEqual(std.http.Method.PATCH, methodFromString("patch").?);
+    // H6: no `boink-` name is a header.
+    const d = try Request.parse("GET http://a\nboink-redirect\tmanual\nboink-init\t{}\nboink-credentials\tinclude\nA\tb", "", 0, &hb);
+    try std.testing.expectEqual(@as(usize, 1), d.headers.len);
+    try std.testing.expectError(error.FileBodyNotOnDvui, Request.parse("POST http://a\nboink-file\t3", "", 0, &hb));
 }
 
 test {

@@ -1,0 +1,13 @@
+test "http directives: redirect modes, final URL, repeated headers, no directive sent"
+ok 1 expect-text css "#state" "nothing yet"
+ok 2 click css "#follow"
+ok 3 until 5000 expect-text css "#state" "200 [/echo-url] (GET /echo-url boink:0 x-rep:)"
+ok 4 click css "#error"
+ok 5 until 5000 expect-text css "#state" "network error"
+ok 6 click css "#manual"
+ok 7 until 5000 expect-text css "#state" "0 [] ()"
+ok 8 click css "#headers"
+ok 9 until 5000 expect-text css "#state" "200 [/echo-url] (GET /echo-url boink:0 x-rep:a, b)"
+ok 10 click css "#init"
+ok 11 until 5000 expect-text css "#state" "200 [/echo-url] (GET /echo-url boink:0 x-rep:)"
+passed 11 of 11

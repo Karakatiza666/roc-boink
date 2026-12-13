@@ -68,6 +68,7 @@ fn req(method: &str, url: String, headers: &[(&str, &str)], body: &[u8], timeout
         body: body.to_vec(),
         timeout_ms,
         max_body: http::MAX_BODY,
+        redirect: http::Redirect::Follow,
     }
 }
 
@@ -109,6 +110,39 @@ fn net_http_methods_bodies_gzip_redirect() {
     small.max_body = 999;
     let (st, text, _) = http::exchange(&small, None);
     assert_eq!((st, text.as_slice()), (status::NETWORK, b"BodyTooLarge".as_slice()));
+}
+
+/// F3: the `boink-*` directives (rule H6) and the redirect modes, from the kind-1 text.
+#[test]
+fn net_http_directives_redirects() {
+    let Some(p) = ports() else { return };
+    let base = format!("http://127.0.0.1:{}", p.http);
+    let x = |text: String, body: &[u8]| {
+        let (st, text, body) = http::exchange(&http::parse(&text, body.to_vec(), 5000).unwrap(), None);
+        (st, String::from_utf8_lossy(&text).into_owned(), String::from_utf8_lossy(&body).into_owned())
+    };
+    // No directive reaches the server, known or not.
+    let (st, _, body) = x(format!("POST {base}/headers\nX-A\t1\nboink-init\t{{}}\nboink-credentials\tinclude\nboink-redirect\tfollow\nboink-max-bytes\t999\nboink-zz\t1"), b"b");
+    assert!(st == 200 && body.starts_with("POST\n") && body.contains("x-a") && !body.contains("boink"), "H6: {body}");
+    // Follow: 20 redirects, and the final URL.
+    let (st, text, body) = x(format!("GET {base}/hops?n=20"), b"");
+    assert_eq!((st, body.as_str()), (200, "hops done"), "{text}");
+    assert!(text.ends_with(&format!("boink-url\t{base}/hops?n=0\n")), "final URL: {text}");
+    let (st, text, _) = x(format!("GET {base}/hops?n=21"), b"");
+    assert_eq!((st, text.as_str()), (status::NETWORK, "TooManyHttpRedirects"), "21 redirects");
+    // Error: a redirect is a network error. Manual: the 3xx itself.
+    let (st, text, _) = x(format!("GET {base}/hops?n=1\nboink-redirect\terror"), b"");
+    assert_eq!((st, text.as_str()), (status::NETWORK, "redirect"), "redirect error");
+    let (st, text, _) = x(format!("GET {base}/hops?n=1\nboink-redirect\tmanual"), b"");
+    assert!(st == 302 && text.contains("location\thops?n=0\n") && text.ends_with(&format!("boink-url\t{base}/hops?n=1\n")), "manual: {st} {text}");
+    // http(s) only.
+    let (st, text, _) = x(format!("GET {base}/to?loc=file:///etc/hostname"), b"");
+    assert_eq!((st, text.as_str()), (status::NETWORK, "RedirectNotHttp"));
+    // 307 keeps the method and the body; 303 is a GET without one.
+    let (st, _, body) = x(format!("POST {base}/to?code=307&loc=/headers"), b"kept");
+    assert!(st == 200 && body.starts_with("POST\n") && body.ends_with("\nkept"), "307: {body}");
+    let (st, _, body) = x(format!("POST {base}/to?code=303&loc=/headers"), b"gone");
+    assert!(st == 200 && body.starts_with("GET\n") && !body.contains("gone"), "303: {body}");
 }
 
 #[test]

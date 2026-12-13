@@ -110,6 +110,19 @@ function api(req, res, path) {
     );
     return true;
   }
+  // F3 (tests/spec/fetch_directives.roc): /moved redirects to /echo-url, which gives the
+  // method, the path, how many `boink-` headers came and the x-rep header (repeats joined).
+  if (path === '/moved') {
+    res.writeHead(302, { location: '/echo-url' });
+    res.end();
+    return true;
+  }
+  if (path === '/echo-url') {
+    const boink = Object.keys(req.headers).filter((n) => n.startsWith('boink-')).length;
+    res.writeHead(200, headers('text/plain'));
+    res.end(`${req.method} ${req.url} boink:${boink} x-rep:${req.headers['x-rep'] ?? ''}`);
+    return true;
+  }
   // Send the body back, with the x-test request header as x-echo.
   if (req.method === 'POST' && path === '/echo') {
     const parts = [];
