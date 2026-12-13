@@ -293,7 +293,7 @@ row todomvc_tpl dev-server "the server runs dev/www/dev.mjs of the bundle" $ok "
 python3 -I - "$port" "$o" <<'PY' >"$o/fetch.log" 2>&1
 import sys, urllib.request
 port, out = sys.argv[1:]
-for name, url in (("index.html", "/"), ("dev.js", "/__boink/dev.js"), ("app.wasm", "/app.wasm")):
+for name, url in (("index.html", "/"), ("dev.js", "/__boink/dev.js"), ("app.wasm", "/_boink/app.wasm")):
     with urllib.request.urlopen(f"http://127.0.0.1:{port}{url}", timeout=20) as r:
         open(f"{out}/{name}", "wb").write(r.read())
 PY

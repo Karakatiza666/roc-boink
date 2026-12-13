@@ -41,7 +41,7 @@ node platforms/web/www/serve.mjs 8788 speed        # http://localhost:8788/count
 zig-out/bin/boink dev examples/todomvc_tpl/app.roc # build, serve on :8788, rebuild and reload on each save
 ```
 
-`serve.mjs` serves each example under its own prefix: `examples/<app>/www/index.html` (or `platforms/web/www/index.html`), `runtime.js` and `build/<opt>/<app>.wasm`. The default page mounts with `check: true` (the render law after each update; add `?nocheck` to the URL to turn it off). It is a development server: `cache-control: no-store`, no compression, and test routes for the examples (`/quote`, `/slow`, `/search`, `/signup`).
+`serve.mjs` serves each example under its own prefix: `examples/<app>/www/test-page.html`, else `examples/<app>/www/index.html` (or `platforms/web/www/index.html`), `runtime.js` and `build/<opt>/<app>.wasm`. The default page mounts with `check: true` (the render law after each update; add `?nocheck` to the URL to turn it off). It is a development server: `cache-control: no-store`, no compression, and test routes for the examples (`/quote`, `/slow`, `/search`, `/signup`).
 
 A template item that reads its own list (`{todos.keep_if(|t| !t.done).len()}` in `{#each todos as todo}`) runs in every item when that list's read path changes: a `done` write in a list of 100 items calls 200 holes (each item's `done` hole and its count hole), not 1. A write of another path (a title) still calls 1. To pay once, show the count outside the `{#each}` (docs/TEMPLATES_DESIGN.md 5.5, EL1).
 

@@ -319,7 +319,7 @@ pub fn build(b: *std.Build) void {
             build_app.step.dependOn(plugin_host_step);
         } else |_| {}
         // A page with the marker <!--ssr--> gets the static render of its app (hydration, docs 11.7).
-        const page = b.root.root_dir.handle.readFileAlloc(b.graph.io, b.fmt("examples/{s}/www/index.html", .{app}), b.allocator, .limited(1 << 20)) catch continue;
+        const page = b.root.root_dir.handle.readFileAlloc(b.graph.io, b.fmt("examples/{s}/www/test-page.html", .{app}), b.allocator, .limited(1 << 20)) catch b.root.root_dir.handle.readFileAlloc(b.graph.io, b.fmt("examples/{s}/www/index.html", .{app}), b.allocator, .limited(1 << 20)) catch continue;
         if (std.mem.indexOf(u8, page, "<!--ssr-->") == null) continue;
         const prerender = b.addSystemCommand(&.{ "node", "scripts/prerender.mjs", wasm_out, b.fmt("{s}/{s}.html", .{ boink_out, app }) });
         prerender.has_side_effects = true;

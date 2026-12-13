@@ -287,7 +287,7 @@ A user of a release takes two things: the URL of the platform bundle, which an a
 | `roc-boink-html-<hash>.tar.zst` | The HTML package |
 | `roc-boink-html-widgets-<hash>.tar.zst` | The components package (`packages/ui` with `ui.css`, alias `ui`) |
 | `roc-boink-valid-<hash>.tar.zst` | The validation package (`packages/valid`, alias `valid`; it depends on nothing, so a server can import it) |
-| `roc-boink-web-<hash>.tar.zst` | The web platform, one bundle for every app (hand-written or with templates) and every stage. Its root is the platform with the release host, so `roc build` makes the production build. `check/` is the platform with the check host and the render law check, and `dev/` the platform of `boink dev` with the files of its server (`www/dev.mjs`, `www/dev-client.js`, `www/runtime.js`, `www/index.html`); `boink check`, `boink build --check` and `boink dev` build on them |
+| `roc-boink-web-<hash>.tar.zst` | The web platform, one bundle for every app (hand-written or with templates) and every stage. Its root is the platform with the release host, so `roc build` makes the production build. `check/` is the platform with the check host and the render law check, and `dev/` the platform of `boink dev` with the files of its server (`www/dev.mjs`, `www/dev-client.js`, `www/runtime.js`, `www/router.js`); `boink check`, `boink build --check` and `boink dev` build on them |
 | `roc-boink-runtime.js` | The browser runtime, without its comments: the file a page hosts, for a release build and a check build alike. The same file is `www/runtime.js` of `roc-boink-web`; `dev/www/` keeps the commented source |
 | `roc-boink-router.js` | The router's add-on, without its comments (`www/router.js` of `roc-boink-web`; `dev/www/` keeps the commented source). A hand-written page that uses `core.Router` passes it to `mount` as `addons: { router: () => import('./roc-boink-router.js') }` |
 | `urls.txt` | One line per bundle: name, then URL |
@@ -380,6 +380,6 @@ Then open <http://localhost:8788/counter/> or any other example by name.
 ## Add an app
 
 1. Create `examples/<name>/app.roc` with optional modules next to it. Copy the header from `examples/counter/app.roc` (the same depth, so the same `../` paths).
-2. Optional: `examples/<name>/www/index.html` (else the dev server uses `platforms/web/www/index.html`), and a browser test `tests/e2e/<name>_test.roc` or `examples/<name>/tests/*_test.roc`.
+2. Optional: `examples/<name>/www/index.html` (a plain shell with one `id="app"` and no script: boink adds its tags; else boink writes its own), `examples/<name>/www/test-page.html` (a page with its own mount script, hydration hooks or `?n=`, for `serve.mjs`, which prefers it; `boink dev` does not use it), and a browser test `tests/e2e/<name>_test.roc` or `examples/<name>/tests/*_test.roc`.
 
 `zig build` finds new apps without a change to `build.zig`.

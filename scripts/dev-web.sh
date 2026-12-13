@@ -2,17 +2,19 @@
 # The D1 and D2 gates of `boink dev` on the web host (docs/TEMPLATES_DESIGN.md 12.1):
 # tests/e2e/dev_web.mjs edits copies of examples/todomvc (L3) and examples/todomvc_tpl (a
 # template) while `boink dev` serves them, in headless Chromium.
-# Usage: dev-web.sh <roc> <port> (uses <port> and <port>+1). Run from the repo root after
+# Usage: dev-web.sh <roc> <port> (uses <port> to <port>+2). Run from the repo root after
 # zig build host boink plugin-host (BOINK: another boink; level 2 needs platforms/web/dev.roc). The copies are .tmp/dev-web-l3/ and .tmp/dev-web-boink/:
 # two levels deep, as examples/<app>/, so the relative paths of the app headers hold. The
 # terminal of each `boink dev` is .tmp/dev-web-l3.log and .tmp/dev-web-boink.log (not in the
-# app directory, which boink dev watches).
+# app directory, which boink dev watches). A third copy, .tmp/dev-web-routed/, is the routed
+# template (templates/new/web-routes) with `Web.base("/docs")` and a www/ subdirectory:
+# tests/e2e/dev_site.mjs checks the site that boink dev serves (RT16d).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 port=$2
 cd "$root"
-scripts/free-port.sh --check "$port" 2 || exit 1
+scripts/free-port.sh --check "$port" 3 || exit 1
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 boink=${BOINK:-zig-out/bin/boink}
@@ -33,6 +35,17 @@ cp examples/todomvc_tpl/app.roc examples/todomvc_tpl/TodoMvc.boink "$tpl/"
 grep -q '<li animate:flip' "$tpl/TodoMvc.boink" || sed -i 's#<li class:completed={todo.done}#<li animate:flip class:completed={todo.done}#' "$tpl/TodoMvc.boink"
 grep -q '<li animate:flip class:completed' "$tpl/TodoMvc.boink" || { echo "no todo item for animate:flip in TodoMvc.boink" >&2; exit 1; }
 
+# The routed template as an app of this checkout, with a base path and a www/ subdirectory.
+rt=.tmp/dev-web-routed
+rm -rf "$rt/www" "$rt/routes"
+mkdir -p "$rt"
+cp -r templates/new/web-routes/. "$rt/"
+sed -i -e 's#{{roc-boink-web}}#../../platforms/web/main.roc#' -e 's#{{roc-boink-core}}#../../packages/core/main.roc#' -e 's#{{roc-boink-html}}#../../packages/html/main.roc#' "$rt/app.roc"
+mkdir -p "$rt/www/img"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n' > "$rt/www/img/logo.svg"
+printf 'body { margin: 0 }\n' > "$rt/www/style.css"
+printf 'app [build] {\n\tpf: platform "../../platforms/plugin/main.roc",\n\tplugin: "../../packages/plugin/main.roc",\n}\n\nimport plugin.Build\nimport plugin.Web\n\nbuild : Build\nbuild = Build.{ web: Web.site("dist").base("/docs") }\n' > "$rt/Build.roc"
+
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 dev() { # dir port: boink dev in the background, with a time limit; wait for its first build
@@ -49,9 +62,13 @@ dev() { # dir port: boink dev in the background, with a time limit; wait for its
 }
 dev "$l3" "$port"
 dev "$tpl" "$((port + 1))"
+dev "$rt" "$((port + 2))"
 bad=0
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   timeout "${DEV_WEB_TIMEOUT:-200}" node tests/e2e/dev_web.mjs "http://127.0.0.1:$port/" "$l3" "http://127.0.0.1:$((port + 1))/" "$tpl" || bad=1
+# The site of the routed copy: the base, the history fallback, www/ subdirectories (RT16d).
+PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  timeout 120 node tests/e2e/dev_site.mjs "http://127.0.0.1:$((port + 2))" || bad=1
 # The terminal has each failed build's report too.
 for d in "$l3" "$tpl"; do
   if grep -q 'failed in .* ms; the page keeps the last good build' "$d.log"; then

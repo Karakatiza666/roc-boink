@@ -16,9 +16,9 @@ Parts of this repository are copied or adapted from [Joy](https://github.com/nic
 | `platforms/web/www/serve.mjs` | `www/serve.mjs` (the route table, the headers, the test answers) |
 | `platforms/web/www/dev.mjs` | The shape of the server, from `www/serve.mjs` through our `serve.mjs` |
 | `platforms/web/www/index.html` | `www/index.html`: the page, the `mount` script and the style line |
-| `examples/hydrate/www/index.html` | `www/index.html`: the page, the `mount` script and the style line |
-| `examples/svg/www/index.html` | `www/index.html`: the page, the `mount` script and the style line |
-| `examples/shared/www/index.html` | `www/index.html`: the page and the `mount` script |
+| `examples/hydrate/www/test-page.html` | `www/index.html`: the page, the `mount` script and the style line |
+| `examples/svg/www/test-page.html` | `www/index.html`: the page, the `mount` script and the style line |
+| `examples/shared/www/test-page.html` | `www/index.html`: the page and the `mount` script |
 | `examples/spa/www/index.html` | `www/index.html`: the page, the `mount` script and the style line |
 | `examples/debounce/app.roc` | The example or test app of the same name |
 | `examples/debounce/specs/` | Its browser test, now specs |
@@ -39,8 +39,8 @@ Parts of this repository are copied or adapted from [Joy](https://github.com/nic
 | `examples/jsbench/app.roc` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
 | `examples/jsbench_tpl/` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
 | `tests/e2e/jsbench_test.roc` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
-| `examples/todomvc/` | `examples/todomvc/`: what the app does and its DOM, its tests (now specs) and their helpers, `www/index.html`, and `www/style.css` unchanged |
-| `examples/todomvc_tpl/` | `examples/todomvc/`: what the app does and its DOM, its tests (now specs) and their helpers, `www/index.html`, and `www/style.css` unchanged |
+| `examples/todomvc/` | `examples/todomvc/`: what the app does and its DOM, its tests (now specs) and their helpers, `www/test-page.html`, and `www/style.css` unchanged |
+| `examples/todomvc_tpl/` | `examples/todomvc/`: what the app does and its DOM, its tests (now specs) and their helpers, `www/test-page.html`, and `www/style.css` unchanged |
 | `examples/blitz/todomvc_tpl/` | `examples/todomvc/`: what the app does and its DOM, through `examples/todomvc_tpl/` |
 | `tests/e2e/Browser.roc` | `tests/e2e/` |
 | `tests/e2e/run.roc` | `tests/e2e/` |

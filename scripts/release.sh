@@ -173,7 +173,7 @@ platform "$web_dir/dev" dev
 mkdir "$web_dir/www" "$web_dir/dev/www"
 strip_runtime "$web_dir/www/runtime.js"
 strip_runtime "$web_dir/www/router.js" platforms/web/www/router.js
-cp platforms/web/www/{runtime.js,router.js,dev.mjs,dev-client.js,index.html} "$web_dir/dev/www/"
+cp platforms/web/www/{runtime.js,router.js,dev.mjs,dev-client.js} "$web_dir/dev/www/"
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
 stage_template web "$web_dir"

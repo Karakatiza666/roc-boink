@@ -2,9 +2,19 @@
 // The web dev server of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1, D1). boink starts it; do not
 // run it alone: node dev.mjs <port> <app www dir> <build dir>
 //
-// It serves one app at /: the app's www/index.html (else the platform's index.html) with
-// the dev client added (/__boink/dev.js), runtime.js of this directory, <build dir>/app.wasm
-// and the other files of the app's www/. boink writes one JSON message per line on stdin:
+// It serves one app under its base path (`Web.base` of Build.roc; `/` redirects to it) as a
+// built site is served, with unhashed names. boink writes the shell and the boot into
+// <build dir>/site/ (the text `boink build` writes, site.zig; and the file `base`), and the
+// server adds the dev client (/__boink/dev.js) to the shell. It serves
+//   <base>/_boink/boot.js        the boot of <build dir>/site/
+//   <base>/_boink/runtime.js     runtime.js of this directory (with the saved model, below)
+//   <base>/_boink/app.wasm       <build dir>/app.wasm
+//   <base>/_boink/router.js ...  the add-ons of this directory
+//   <base>/<path>                a file of the app's www/, in its subdirectories too
+//   <base>/<path>                any other path with no file extension: the shell (history
+//                                fallback: the router of the page decides, as a static host
+//                                with a fallback does)
+// boink writes one JSON message per line on stdin:
 //   {"type":"reload","build":N,"nokeep":"..."}  a good build N is in <build dir>/app.wasm;
 //                                 `nokeep`: why it has no `keep` ("" when it has one; D4d)
 //   {"type":"fail","text":"..."}  a build failed: its report (the last good build stays)
@@ -28,7 +38,9 @@ import path from 'node:path';
 const [port, www, buildDir] = [Number(process.argv[2] ?? 8788), process.argv[3], process.argv[4]];
 const here = path.dirname(fileURLToPath(import.meta.url));
 const headers = (type) => ({ 'content-type': type, 'cache-control': 'no-store' });
-const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm' };
+const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain', '.wasm': 'application/wasm' };
+const site = path.join(buildDir, 'site');
+const addons = new Set(['router', 'pointer']);
 
 const state = { build: 0, error: '', specs: null, nokeep: '' };
 const pages = new Set();
@@ -86,10 +98,21 @@ async function runtime() {
   return js.replace(startLine, keepPut + startLine);
 }
 
+// The shell of boink's site, with the dev client added.
 async function page() {
-  const html = await readFile(path.join(www, 'index.html'), 'utf8').catch(() => readFile(path.join(here, 'index.html'), 'utf8'));
+  const html = await readFile(path.join(site, 'index.html'), 'utf8');
   const tag = `<script type="module" src="/__boink/dev.js?build=${state.build}"></script>`;
   return html.includes('</body>') ? html.replace('</body>', `${tag}\n</body>`) : html + tag;
+}
+
+// The base path of the site: `/` or `/docs` (no trailing slash).
+const baseOf = () => readFile(path.join(site, 'base'), 'utf8').then((t) => t.trim() || '/', () => '/');
+
+// The file of the app's www/ for the URL path `rest` (it starts with /), or null: no segment
+// is empty, starts with a dot or leaves www/.
+function wwwFile(rest) {
+  const parts = rest.split('/').slice(1);
+  return parts.some((p) => p === '' || p.startsWith('.') || p.includes('\\')) ? null : path.join(www, ...parts);
 }
 
 http
@@ -114,19 +137,46 @@ http
       return;
     }
     try {
-      if (url === '/') {
+      let file;
+      if (url === '/__boink/dev.js') {
+        res.writeHead(200, headers('text/javascript'));
+        return res.end(await readFile(path.join(here, 'dev-client.js')));
+      }
+      const base = await baseOf();
+      // `rest`: the path under the base, starting with /.
+      let rest = null;
+      if (base === '/') rest = url;
+      else if (url === base) rest = '/';
+      else if (url.startsWith(base + '/')) rest = url.slice(base.length);
+      else if (url === '/') {
+        res.writeHead(302, { location: base + '/', 'cache-control': 'no-store' });
+        return res.end();
+      }
+      if (rest === '/' || rest === '/index.html') {
         res.writeHead(200, headers('text/html'));
         return res.end(await page());
       }
-      if (url === '/runtime.js') {
+      if (rest === '/_boink/runtime.js') {
         res.writeHead(200, headers('text/javascript'));
         return res.end(await runtime());
       }
-      let file;
-      if (url === '/__boink/dev.js') file = path.join(here, 'dev-client.js');
-      else if (url === '/router.js') file = path.join(here, 'router.js');
-      else if (url === '/app.wasm') file = path.join(buildDir, 'app.wasm');
-      else if (/^\/[A-Za-z0-9_.-]+$/.test(url) && !url.startsWith('/.')) file = path.join(www, url);
+      if (rest === '/_boink/boot.js') file = path.join(site, '_boink', 'boot.js');
+      else if (rest === '/_boink/app.wasm') file = path.join(buildDir, 'app.wasm');
+      else if (rest?.startsWith('/_boink/') && addons.has(rest.slice(8, -3)) && rest.endsWith('.js')) file = path.join(here, rest.slice(8));
+      else if (rest && !rest.startsWith('/_boink/')) {
+        file = wwwFile(rest);
+        // A file of www/; else a path with no file extension is a route of the page.
+        const body = file && (await readFile(file).catch(() => null));
+        if (body) {
+          res.writeHead(200, headers(types[path.extname(file)] ?? 'text/plain'));
+          return res.end(body);
+        }
+        file = null;
+        if (req.method === 'GET' && !path.extname(rest)) {
+          res.writeHead(200, headers('text/html'));
+          return res.end(await page());
+        }
+      }
       if (file) {
         const body = await readFile(file);
         res.writeHead(200, headers(types[path.extname(file)] ?? 'text/plain'));

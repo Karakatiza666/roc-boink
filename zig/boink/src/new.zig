@@ -248,10 +248,12 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         if (std.fs.path.dirname(path)) |parent| try cwd.createDirPath(io, parent);
         try cwd.writeFile(io, .{ .sub_path = path, .data = text });
     }
+    // The folder of the site's own files (`www/` is copied into the site as it is).
+    if (routes) try cwd.createDirPath(io, try std.fs.path.join(a, &.{ target, "www" }));
     const next = if (routes) "boink dev app.roc" else if (std.mem.eql(u8, platform, "web") or std.mem.eql(u8, platform, "blitz")) "boink dev app.roc" else "boink build app.roc";
     var msg: std.ArrayList(u8) = .empty;
     try msg.print(a, "boink new: a {s}{s} app in {s}. Next:\n  cd {s} && {s}\n", .{ if (routes) "routed " else "", platform, target, target, next });
-    if (routes) try msg.appendSlice(a, "  boink build app.roc writes the site into dist/ (RECIPES, \"Deploy a site\": the base path, the fallback, one file)\n");
+    if (routes) try msg.appendSlice(a, "  boink build app.roc writes the site into dist/ (RECIPES, \"Deploy a site\": the base path, the fallback and Web.single)\n");
     try Io.File.stdout().writeStreamingAll(io, msg.items);
     return 0;
 }

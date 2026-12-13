@@ -59,6 +59,9 @@ else
   grep -qF "cd $work/routed && boink dev app.roc" <<< "$out" || bad "routes: no next step in: $out"
   $chk compare "$root/templates/new/web-routes" "$work/routed" "$here/urls.txt" || bad "compare routes"
   [ -f "$work/routed/routes/about/Page.boink" ] && [ -f "$work/routed/routes/[...path]/Page.boink" ] && [ -f "$work/routed/.gitignore" ] && [ ! -e "$work/routed/Build.roc" ] || bad "routes: the files are not the routed template's"
+  [ -d "$work/routed/www" ] && [ -z "$(ls -A "$work/routed/www")" ] || bad "routes: no empty www/"
+  grep -qx 'dist/' "$work/routed/.gitignore" && grep -qx 'dist/' "$work/web/.gitignore" || bad "dist/ is not ignored (routed, web)"
+  grep -qF 'writes the site into dist/' <<< "$out" || bad "routes: the next step does not name the site: $out"
 fi
 msg=$(timeout 20 "$boink" new "$work/r2" --routes --platform=blitz --urls="$here/urls.txt" 2>&1) && bad "--routes with blitz was taken"
 grep -qF -- "--routes makes a web app" <<< "$msg" || bad "routes blitz: $msg"

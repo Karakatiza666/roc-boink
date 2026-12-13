@@ -38,6 +38,10 @@
 //! Level 3: `--dev-keep` stages the app with `keep` in its `App.{ ... }` literal (main.zig
 //! `keepPlan`); the build's keep state is in `.boink/<app>.keep`. The release build is the
 //! same with or without dev mode.
+//! Web: the page is the site that `boink build` writes (site.zig), with unhashed names: after
+//! each good build, and after a change of `www/`, `boink site --dev=<out>` writes the shell, the
+//! boot and the base into `<out>/site/`, which dev.mjs serves under `Web.base`. A shell that
+//! boink refuses (WEB SHELL) fails the build like a compile error.
 //! macOS (`--host=macos`, also the default for an app on `platforms/macos/`): the same files
 //! and restarts as Blitz (the engine adapter's `engine/dev.zig` reads them); the exe is
 //! `<app dir>/.boink/<app>/macos/<app>`, with no host build (the platform's `libhost.a` has
@@ -57,6 +61,7 @@ const keepm = @import("keep.zig");
 const builtin = @import("builtin");
 const runnerm = @import("runner.zig");
 const mainm = @import("main.zig");
+const sitem = @import("site.zig");
 
 const Opts = struct {
     port: []const u8 = "8788",
@@ -182,7 +187,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         }
     }
 
-    var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2 };
+    var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2, .site = host == .web and sitem.isWeb(app_src) };
     var server: std.process.Child = undefined;
     if (host == .web) {
         const script = o.server orelse try findServer(a, io, env, self, app_src) orelse {
@@ -281,7 +286,16 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             const w = stamp(io, www, &.{});
             if (!std.meta.eql(w, www_stamp)) {
                 www_stamp = w;
-                if (dev.good > 0) try dev.post(.{ .reload = .{ .build = dev.good, .nokeep = dev.nokeep() } });
+                if (dev.good > 0) {
+                    // The shell is the app's `www/index.html` (or has its stylesheets).
+                    var wa: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+                    defer wa.deinit();
+                    const why = if (dev.site) try dev.writeSite(wa.allocator(), try std.fs.path.join(wa.allocator(), &.{ dev.out, "app.wasm" })) else null;
+                    if (why) |text| {
+                        try say(io, "{s}\nboink dev: the page keeps the last good shell\n", .{text});
+                        try dev.post(.{ .fail = text });
+                    } else try dev.post(.{ .reload = .{ .build = dev.good, .nokeep = dev.nokeep() } });
+                }
             }
         }
     }
@@ -334,6 +348,8 @@ const Dev = struct {
     /// <app dir>/.boink/<app>: the generated modules of the last build.
     stage: []const u8,
     level2: bool,
+    /// Web: the app is on the web platform, so boink writes its site (`writeSite`).
+    site: bool = false,
     /// Builds started, and the number of the last good one (0: none yet).
     builds: u32 = 0,
     good: u32 = 0,
@@ -466,6 +482,11 @@ const Dev = struct {
                 try say(io, "{s} (build {d})\n", .{ text, d.builds });
                 return d.post(.{ .fail = text });
             };
+            // The shell and the boot of the page: a shell that boink refuses fails the build.
+            if (d.site) if (try d.writeSite(a, d.next)) |why| {
+                try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the page keeps the last good build\n", .{ why, d.builds, now(io) - t0 });
+                return d.post(.{ .fail = why });
+            };
             // Web: the server serves app.wasm. Desktop: `reload` renames it once the old app ended.
             if (d.host == .web) try Io.Dir.cwd().rename(d.next, Io.Dir.cwd(), try std.fs.path.join(a, &.{ d.out, "app.wasm" }), io);
             d.good = d.builds;
@@ -491,6 +512,25 @@ const Dev = struct {
         if (std.mem.indexOf(u8, report, crash_prefix)) |at| text = try d.checkReport(a, report[at..]) orelse text;
         try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the {s} keeps the last good build\n", .{ text, d.builds, ms, if (d.host == .web) "page" else "app" });
         return d.post(.{ .fail = text });
+    }
+
+    /// `boink site --dev=<out>` for the wasm `wasm`: the shell, the boot and the base of the page
+    /// (site.zig). Null when it wrote them, else its report.
+    fn writeSite(d: *Dev, a: std.mem.Allocator, wasm: []const u8) !?[]const u8 {
+        const res = std.process.run(a, d.io, .{
+            .argv = &.{
+                d.self,
+                "site",
+                try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}),
+                try std.fmt.allocPrint(a, "--dev={s}", .{d.out}),
+                try std.fmt.allocPrint(a, "--wasm={s}", .{wasm}),
+                d.app,
+            },
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
+        }) catch |e| return try std.fmt.allocPrint(a, "boink dev: cannot write the page: {s}", .{@errorName(e)});
+        if (res.term == .exited and res.term.exited == 0) return null;
+        const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
+        return if (std.mem.trim(u8, report, " \n\r\t").len > 0) report else "boink dev: the page could not be written";
     }
 
     /// `SCRIPT <next> <next>.link`, then the program in the place of the output. True when it ran.

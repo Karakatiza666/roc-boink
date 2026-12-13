@@ -69,6 +69,9 @@ pub const Input = struct {
     dynamics: []const hostsm.Pattern = &.{},
     /// `boink build --check`: the boot mounts with `check: true`.
     check: bool = false,
+    /// `boink dev`: the names under `_boink/` carry no hash (the dev server serves the files of
+    /// the platform and the build under them).
+    dev: bool = false,
 };
 
 pub const File = struct { path: []const u8, data: []const u8 };
@@ -145,10 +148,10 @@ pub fn make(a: Allocator, io: Io, in: Input) !Made {
     const prefix = try prefixOf(a, in);
 
     // The hashed files of `_boink/`.
-    const runtime_name = try hashed(a, "runtime", in.platform.runtime, "js");
-    const wasm_name = try hashed(a, "app", in.wasm, "wasm");
+    const runtime_name = if (in.dev) "runtime.js" else try hashed(a, "runtime", in.platform.runtime, "js");
+    const wasm_name = if (in.dev) "app.wasm" else try hashed(a, "app", in.wasm, "wasm");
     var addon_files: std.ArrayList(Addon) = .empty;
-    for (in.platform.addons) |ad| try addon_files.append(a, .{ .name = ad.name, .text = try hashed(a, ad.name, ad.text, "js") });
+    for (in.platform.addons) |ad| try addon_files.append(a, .{ .name = ad.name, .text = if (in.dev) try std.fmt.allocPrint(a, "{s}.js", .{ad.name}) else try hashed(a, ad.name, ad.text, "js") });
 
     // `www/`: the files copied as they are, the CSS links, the template.
     var template: ?[]const u8 = null;
@@ -572,6 +575,23 @@ test "site: an app with no routes at base / has relative URLs, index.html and 40
     const boot = fileOf(s.files, "_boink/boot.js");
     try std.testing.expect(std.mem.indexOf(u8, boot, "flags: '',") != null);
     try std.testing.expect(std.mem.indexOf(u8, boot, "storagePrefix: '/:',") != null);
+}
+
+test "site: dev (boink dev) names the files under _boink/ without a hash, under the base" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(&.{"/about"}, .{ .base = "/docs" });
+    in.dev = true;
+    in.check = true;
+    const s = try make(a, std.testing.io, in);
+    try std.testing.expectEqual(@as(u32, 0), s.errors);
+    const boot = fileOf(s.files, "_boink/boot.js");
+    try std.testing.expect(std.mem.indexOf(u8, boot, "from '/docs/_boink/runtime.js'") != null);
+    try std.testing.expect(std.mem.indexOf(u8, boot, "wasm: '/docs/_boink/app.wasm',") != null);
+    try std.testing.expect(std.mem.indexOf(u8, boot, "router: () => import('/docs/_boink/router.js')") != null);
+    try std.testing.expect(std.mem.indexOf(u8, boot, "check: true,") != null);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(s.files, "index.html"), "href=\"/docs/_boink/runtime.js\"") != null);
 }
 
 test "site: static routes get x.html and x/index.html, a base goes in every URL, the hash names follow the content" {

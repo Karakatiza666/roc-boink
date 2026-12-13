@@ -26,7 +26,7 @@ function routeFor(app, rest) {
   const ex = `examples/${app}`;
   switch (rest) {
     case '/':
-      return { files: [`${ex}/www/index.html`, 'platforms/web/www/index.html'], type: 'text/html' };
+      return { files: [`${ex}/www/test-page.html`, `${ex}/www/index.html`, 'platforms/web/www/index.html'], type: 'text/html' };
     case '/style.css':
       return { files: [`${ex}/www/style.css`], type: 'text/css' };
     case '/runtime.js':

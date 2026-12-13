@@ -60,7 +60,7 @@ const usage =
     \\        by hand, as a route file: --route=page|layout [--route-params=<type>] [--route-layouts=<name>:<Module>,...];
     \\        a template that uses one: --route-sibling=<Module>;page|layout[;<params type>[;<name>:<Module>,...]])
     \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
-    \\       boink site [--roc=<roc>] [--check] --wasm=<app.wasm> [app.roc]
+    \\       boink site [--roc=<roc>] [--check] [--dev=<dir>] --wasm=<app.wasm> [app.roc]
     \\       (the site of a wasm that was built already, as `boink build` writes it after roc: shell, boot, hashed files, www/)
     \\       boink lsp
     \\       boink plugin pin [app.roc]
@@ -954,9 +954,12 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     var app: []const u8 = "main.roc";
     var wasm: ?[]const u8 = null;
     var check = false;
+    var dev: ?[]const u8 = null;
     for (args) |x| {
         if (std.mem.startsWith(u8, x, "--wasm=")) {
             wasm = x["--wasm=".len..];
+        } else if (std.mem.startsWith(u8, x, "--dev=")) {
+            dev = x["--dev=".len..];
         } else if (std.mem.startsWith(u8, x, "--roc=")) {
             ctx.emit_roc = x["--roc=".len..];
         } else if (std.mem.eql(u8, x, "--check")) {
@@ -985,7 +988,49 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     if (!try loadWeb(ctx)) return 1;
     ctx.target = schemam.forApp(src);
     if (!try loadRoutes(ctx, app_dir)) return 1;
+    if (dev) |dir| return writeDevSite(ctx, dir, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = true });
     return writeSite(ctx, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = check }, 0);
+}
+
+/// `boink site --dev=DIR`: what `boink dev` serves of the site (RT16d): the shell, the boot
+/// and the base, in `DIR/site/`, from the same writer as `boink build` with unhashed names. The
+/// dev server serves the platform's files, the wasm and `www/` itself.
+fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
+    const wasm = Io.Dir.cwd().readFileAlloc(ctx.io, plan.wasm, ctx.a, .limited(1 << 30)) catch {
+        try ctx.err.print(ctx.a, "boink: no wasm file ({s})\n", .{plan.wasm});
+        return 1;
+    };
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, plan.app, ctx.a, .limited(64 << 20)) catch "";
+    const stage_dir = try std.fs.path.join(ctx.a, &.{ dir, "site-js" });
+    const platform = switch (try sitem.loadPlatform(ctx.a, ctx.io, ctx.env, plan.app_dir, app_src, stage_dir)) {
+        .ok => |p| p,
+        .fail => |why| {
+            try ctx.err.print(ctx.a, "boink: the site of {s}: {s}\n", .{ plan.app, why });
+            return 1;
+        },
+    };
+    const made = try sitem.make(ctx.a, ctx.io, .{
+        .app_dir = plan.app_dir,
+        .name = std.fs.path.stem(plan.app),
+        .web = ctx.web,
+        .wasm = wasm,
+        .platform = platform,
+        .statics = if (ctx.routes) |t| t.statics else null,
+        .check = plan.check,
+        .dev = true,
+    });
+    try ctx.err.appendSlice(ctx.a, made.messages);
+    if (made.errors > 0) return 1;
+    const site = try std.fs.path.join(ctx.a, &.{ dir, "site" });
+    const cwd = Io.Dir.cwd();
+    try cwd.createDirPath(ctx.io, try std.fs.path.join(ctx.a, &.{ site, sitem.boink_dir }));
+    for (made.files) |f| {
+        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js"))
+            try cwd.writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ site, f.path }), .data = f.data });
+    }
+    // The base last: the dev server reads it with the files of this build.
+    try cwd.writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ site, "base" }), .data = ctx.web.base });
+    return 0;
 }
 
 fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
