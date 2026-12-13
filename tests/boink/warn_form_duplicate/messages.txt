@@ -1,0 +1,21 @@
+── ○ DUPLICATE ── Bad.boink:15:74
+
+15 | 	<input bind:value={signup.draft.name} oninput={|_| signup = signup.edit("name")} onblur={|_| signup = signup.touch("name")} />
+     	                                                                        ^
+
+`signup.edit("name")`: boink already calls it in the act of this field's `bind:`, after its write (`boink explain` lists it). Remove it: one way.
+
+── ○ DUPLICATE ── Bad.boink:15:117
+
+15 | 	<input bind:value={signup.draft.name} oninput={|_| signup = signup.edit("name")} onblur={|_| signup = signup.touch("name")} />
+     	                                                                                                                   ^
+
+`signup.touch("name")`: boink already touches this field on `blur` (`boink explain` lists it). Remove it: one way.
+
+── ○ DUPLICATE ── Bad.boink:16:101
+
+16 | 	<input type="checkbox" bind:checked={signup.draft.agree} onchange={|_| signup = Form.touch(signup, "agree")} />
+     	                                                                                                   ^
+
+`signup.touch("agree")`: boink already touches this choice in the act of its `bind:` (`boink explain` lists it). Remove it: one way.
+

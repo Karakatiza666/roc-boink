@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Form
+
+Draft := { name : Str }.{
+	check : Draft -> Form.Report({}, [Required])
+	check = |_| { output: Ok({}), hints: [] }
+}
+
+Model : { signup : Form(Draft, [Required]), n : U64 }
+</script>
+
+<!-- FM3 (BUTTON TYPE): a `<button>` with no `type` in a form with binds submits it. -->
+<form onsubmit={|_| signup = signup.touch("")}>
+	<input bind:value={signup.draft.name} />
+	<button onclick={|_| n = n + 1}>Add a row</button>
+	<button type="submit">Save</button>
+	<p>{if (signup.state == Sending) "..." else ""}</p>
+</form>

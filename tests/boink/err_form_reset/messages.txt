@@ -1,0 +1,7 @@
+── ● RESET ── Bad.boink:15:2
+
+15 | 	<button type="reset">Clear</button>
+     	^
+
+`type="reset"` in a `<form>` with the fields of `signup`: the browser resets the fields without input events, so the model and the screen would differ. Write `type="button" onclick={|_| signup = Form.new(signup.initial)}`.
+

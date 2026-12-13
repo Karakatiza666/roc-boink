@@ -721,6 +721,18 @@ fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.
     if (scopem.isComponentTag(tag) or std.mem.startsWith(u8, tag, "boink:")) return;
     const name = plainName(sc, at, src);
     const t = sc.typedOf(tag, name) orelse return;
+    // FM3: a typed attribute with no static form (`aria-invalid` takes a `Bool`).
+    if (!t.static) switch (at.value) {
+        .expr => return,
+        .none, .text, .mixed => {
+            const text = switch (at.value) {
+                .text => |x| try decode(a, x.text(src)),
+                else => "",
+            };
+            const lit = std.mem.eql(u8, text, "true") or std.mem.eql(u8, text, "false");
+            return diag.report(at.name.start, "TYPED ATTRIBUTE", "`{s}` takes a `{s}` in braces, not text: write `{s}={{{s}}}`{s}.", .{ at.name.text(src), t.doc, at.name.text(src), if (lit) (if (std.mem.eql(u8, text, "true")) "Bool.True" else "Bool.False") else "cond", if (lit) "" else " with a `Bool` `cond`, so the value is never a string the browser reads wrong" });
+        },
+    };
     if (t.words.len == 0) return;
     var word: []const u8 = "";
     var pos: u32 = at.name.start;
@@ -1294,6 +1306,14 @@ const VNode = union(enum) {
 const reserved = [_][]const u8{"model"};
 /// The name a `bind:` handler binds its event data to (the user writes no body there).
 const bind_event = "boink_bound";
+/// The name of the `Ctx` in a body that boink makes (FM3: the focus effect of a form).
+const syn_ctx = "boink_c";
+
+/// FM3: what boink adds to a handler (`Gen.handler`): leaves that run first in the act of
+/// an attribute's handler (`pre`: a field's touch merged into its own `onblur`), or, with no
+/// attribute, the act's own body (`body`) with its place, its word for `boink explain` and
+/// whether it has the `Ctx` (`ctx`, named `syn_ctx`).
+const Syn = struct { pre: ?Body = null, body: ?Body = null, pos: u32 = 0, what: []const u8 = "", ctx: bool = false };
 /// Names that the generated code had before GN1 (the model `m`, ...; in a component `scope` and
 /// `props`): read with no binding, one of them is the error RESERVED NAME, which names the right
 /// form. Any other name read with no binding is the error NOT IN SCOPE (UB1).
@@ -1412,6 +1432,39 @@ const NamePos = struct { name: []const u8, pos: u32 };
 
 /// The scroll handler of a windowed each, for the attributes of its scroll box.
 const PendingScroll = struct { box: *const parse.Element, on: HRef };
+
+/// FM3: a `bind:` into the draft of a form, `F.draft.<rest>` with `F` declared `Form(...)`.
+const FormBind = struct {
+    /// The form as a write target here: its root name and path (`signup`, `f.form`).
+    root: []const u8,
+    path: []const []const u8,
+    /// Its text (`signup`, `f.form`): the receiver of `edit`, `touch` and `issues`.
+    text: []const u8,
+    /// The key as a Roc `Str` expression: a literal, or `Str.join_with([...], ".")` with the
+    /// key of each `{#each}` on the way (mapped to the file).
+    key: Buf,
+    /// The key with `*` for each `{#each}` key (`rows.*.label`): what FORM PATH matches.
+    pattern: []const u8,
+    /// The key's text when it has no `{#each}` key, else null.
+    lit: ?[]const u8,
+    /// A choice element (schema `form.choice`): the bind's own act touches it.
+    choice: bool,
+};
+
+/// A key segment of a form bind: a field name, or the key of an `{#each}` (its id).
+const FormSeg = union(enum) { lit: []const u8, key: u32 };
+
+/// FM3: a form container around the node being lowered: the forms whose binds are in it
+/// (each once: its text and its form bind for the effect), and its buttons with no `type`
+/// and its `type="reset"` elements (BUTTON TYPE, RESET), by position.
+const FormScope = struct {
+    forms: std.ArrayList(FormBind) = .empty,
+    untyped: std.ArrayList(u32) = .empty,
+    resets: std.ArrayList(u32) = .empty,
+};
+
+/// FM3: the key pattern of a form bind (`signup`, `rows.*.label`) and where it is.
+const FormKey = struct { form: []const u8, pattern: []const u8, pos: u32 };
 
 // ---- the arg of a static directive (docs/ANIMATION_ENGINES.md 5.1, step E5) ----
 
@@ -1690,6 +1743,12 @@ pub const Gen = struct {
     cur_part: ?u32 = null,
     /// The parts the analysis has entered, numbered as `lowerAwait` numbers them.
     an_parts: u32 = 0,
+    /// FM3: the form containers (`<form>`) around the node being lowered, innermost last.
+    form_scopes: std.ArrayList(FormScope) = .empty,
+    /// FM3: the key of every form bind, for FORM PATH and FORM STATE.
+    form_keys: std.ArrayList(FormKey) = .empty,
+    /// FM3: `boink explain` rows of the form wiring (kind `form`).
+    ex_forms: std.ArrayList(Explained) = .empty,
 
     fn fail(g: *Gen, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) E {
         return g.diag.report(pos, title, fmt, args);
@@ -2559,14 +2618,505 @@ pub const Gen = struct {
                 .{ .key = "attr", .code = u.attr },
             });
             const t = try g.target(g.src, e.toks, true, e.span.start);
-            const leaves = try g.a.alloc(Leaf, 1);
-            leaves[0] = .{ .kind = .{ .write = .{ .target = t, .rhs = rhs } }, .pos = e.span.start };
-            const runs = try g.a.alloc(BodyRun, 1);
-            runs[0] = .{ .first = 0, .len = 1, .arm = null };
-            return .{ .buf = rhs.buf, .toks = &.{}, .mapped = false, .start = e.span.start, .end = e.span.end, .leaves = leaves, .runs = runs, .uses = try g.uses(rhs) };
+            var rb: Buf = .{};
+            try rb.code(g.a, rhs, rhs.start, rhs.end);
+            // FM3: a bind into a form's draft: after the write, in the same act,
+            // `F = F.edit(key)`, and for a choice `.touch(key)` too.
+            if (g.opts.schema.form != null) if (try g.formBind(at, el)) |f| {
+                const ft: Target = .{ .root = f.root, .path = f.path, .pos = e.span.start };
+                return g.leafBody(e.span.start, e.span.end, &.{ t, ft }, &.{ rb, try g.formCall(f, if (f.choice) "edit_touch" else "edit") });
+            };
+            return g.leafBody(e.span.start, e.span.end, &.{t}, &.{rb});
         }
         const e = at.value.expr;
         return g.classify(g.src, e.toks, true, e.span.start, e.span.end);
+    }
+
+    /// A body that boink makes: one write leaf per target, its right side the Roc of `rhs`
+    /// (one buffer for all, so the uses of each are in its span).
+    fn leafBody(g: *Gen, start: u32, end: u32, targets: []const Target, rhs: []const Buf) E!Body {
+        var b: Buf = .{};
+        const spans = try g.a.alloc([2]u32, rhs.len);
+        for (rhs, 0..) |r, k| {
+            if (k > 0) try b.s(g.a, "\n");
+            spans[k][0] = @intCast(b.text.items.len);
+            try b.buf(g.a, r);
+            spans[k][1] = @intCast(b.text.items.len);
+        }
+        var all = try g.synth(b.text.items);
+        all.runs = b.runs.items;
+        const leaves = try g.a.alloc(Leaf, rhs.len);
+        for (targets, 0..) |t, k| {
+            var c = all;
+            c.start = spans[k][0];
+            c.end = spans[k][1];
+            var lo: usize = 0;
+            while (lo < all.toks.len and all.toks[lo].start < c.start) lo += 1;
+            var hi = lo;
+            while (hi < all.toks.len and all.toks[hi].end <= c.end) hi += 1;
+            c.toks = all.toks[lo..hi];
+            leaves[k] = .{ .kind = .{ .write = .{ .target = t, .rhs = c } }, .pos = start };
+        }
+        const runs = try g.a.alloc(BodyRun, 1);
+        runs[0] = .{ .first = 0, .len = @intCast(rhs.len), .arm = null };
+        return .{ .buf = all.buf, .toks = &.{}, .mapped = false, .start = start, .end = end, .leaves = leaves, .runs = runs, .uses = try g.uses(all) };
+    }
+
+    // ---- forms (FM3, docs/BOINK_SCHEMA.md 27) ----
+
+    /// `F.edit(key)`, `F.touch(key)`, `F.edit(key).touch(key)` (`edit_touch`) or
+    /// `!F.issues(key).is_empty()` (`invalid`) of the form bind `f`.
+    fn formCall(g: *Gen, f: FormBind, what: []const u8) !Buf {
+        var b: Buf = .{};
+        if (std.mem.eql(u8, what, "invalid")) try b.s(g.a, "!");
+        try b.s(g.a, f.text);
+        const one = if (std.mem.eql(u8, what, "edit_touch")) "edit" else what;
+        try b.f(g.a, ".{s}(", .{if (std.mem.eql(u8, one, "invalid")) "issues" else one});
+        try b.buf(g.a, f.key);
+        try b.s(g.a, ")");
+        if (std.mem.eql(u8, what, "edit_touch")) {
+            try b.s(g.a, ".touch(");
+            try b.buf(g.a, f.key);
+            try b.s(g.a, ")");
+        }
+        if (std.mem.eql(u8, what, "invalid")) try b.s(g.a, ".is_empty()");
+        return b;
+    }
+
+    /// The form bind of the `bind:` attribute `at` on `el`, or null: its path is not
+    /// `F.draft.<rest>` of a field declared `Form(...)` (a model field, an item's field, a
+    /// component's bindable prop, through snippet path arguments).
+    fn formBind(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!?FormBind {
+        if (g.attrKind(at.*) != .bind or at.value != .expr) return null;
+        const e = at.value.expr;
+        const p = try g.asPath(g.src, e.toks) orelse return null;
+        const pl = try g.place(p.root, p.path) orelse return null;
+        var segs: std.ArrayList(FormSeg) = .empty;
+        const form = try g.formOf(pl, &segs) orelse return null;
+        // The form and each key on the way are read here by their names.
+        const root: []const u8 = switch (form.root) {
+            .field => |f| f,
+            .item => |k| g.eaches.items[k].item_name,
+            else => return null,
+        };
+        const keyed = for (segs.items) |s| {
+            if (s == .key) break true;
+        } else false;
+        const ids: []const u32 = blk: {
+            var l: std.ArrayList(u32) = .empty;
+            if (form.root == .item) try l.append(g.a, form.root.item);
+            for (segs.items) |s| if (s == .key) try l.append(g.a, s.key);
+            break :blk l.items;
+        };
+        for (ids) |k| {
+            const name = g.eaches.items[k].item_name;
+            const r = g.resolve(name);
+            if (r == null or r.? != .item or r.?.item != k)
+                return g.fail(e.span.start, "FORM", "`{s}` binds a field of a form through the item `{s}`, which is not in scope here (a snippet sees only its arguments): boink writes the field's key from the item's key. Write the `bind:` in the `{{#each}}` itself, or pass the form's field path as the snippet's argument.", .{ e.span.text(g.src), name });
+        }
+        var text: std.ArrayList(u8) = .empty;
+        try text.appendSlice(g.a, root);
+        for (form.path) |s| try text.print(g.a, ".{s}", .{s});
+        var key: Buf = .{};
+        var pat: std.ArrayList(u8) = .empty;
+        for (segs.items, 0..) |s, k| {
+            if (k > 0) try pat.append(g.a, '.');
+            switch (s) {
+                .lit => |l| try pat.appendSlice(g.a, l),
+                .key => try pat.append(g.a, '*'),
+            }
+        }
+        if (keyed) {
+            try key.s(g.a, "Str.join_with([");
+            for (segs.items, 0..) |s, k| {
+                if (k > 0) try key.s(g.a, ", ");
+                switch (s) {
+                    .lit => |l| try key.s(g.a, try g.strLit(l)),
+                    .key => |id| try key.buf(g.a, try g.wrapped("boink_str", g.exprCode(g.eaches.items[id].node.key.?))),
+                }
+            }
+            try key.s(g.a, "], \".\")");
+        } else try key.s(g.a, try g.strLit(pat.items));
+        return .{
+            .root = root,
+            .path = form.path,
+            .text = text.items,
+            .key = key,
+            .pattern = pat.items,
+            .lit = if (keyed) null else pat.items,
+            .choice = g.opts.schema.formChoice(el.tag.text(g.src), try g.statics(el)),
+        };
+    }
+
+    /// The form a place is in (`F` of `F.draft.<rest>`, F's type `Form(...)`), with the key
+    /// segments from it to the place appended to `segs`; through the `{#each}` an item is of.
+    fn formOf(g: *Gen, pl: Place, segs: *std.ArrayList(FormSeg)) E!?Place {
+        const troot: TypeRoot = switch (pl.root) {
+            .field => |f| .{ .bind = .{ .field = f } },
+            .item => |k| .{ .bind = .{ .item = k } },
+            else => return null,
+        };
+        for (pl.path, 0..) |seg, i| {
+            if (!std.mem.eql(u8, seg, "draft")) continue;
+            const ty = try g.useType(troot, pl.path[0..i]) orelse continue;
+            if (!g.isFormType(ty)) continue;
+            for (pl.path[i + 1 ..]) |s| try segs.append(g.a, .{ .lit = s });
+            return .{ .root = pl.root, .path = pl.path[0..i] };
+        }
+        if (pl.root == .item) {
+            const k = pl.root.item;
+            const outer = try g.formOf(g.eaches.items[k].src, segs) orelse return null;
+            try segs.append(g.a, .{ .key = k });
+            for (pl.path) |s| try segs.append(g.a, .{ .lit = s });
+            return outer;
+        }
+        return null;
+    }
+
+    /// The type text `ty` is core's `Form(i, c)` (`Form(Draft, Code)`, `Form.Form(...)`),
+    /// directly or through script aliases.
+    fn isFormType(g: *Gen, ty: []const u8) bool {
+        var t = std.mem.trim(u8, ty, " \t\r\n");
+        var n: u8 = 0;
+        while (n < 8) : (n += 1) {
+            const al = for (g.aliases) |al| {
+                if (std.mem.eql(u8, al.name, t)) break al;
+            } else break;
+            t = std.mem.trim(u8, al.body, " \t\r\n");
+        }
+        const open = std.mem.indexOfScalar(u8, t, '(') orelse return false;
+        const name = t[0..open];
+        const base = if (std.mem.lastIndexOfScalar(u8, name, '.')) |d| name[d + 1 ..] else name;
+        return std.mem.eql(u8, base, "Form") and t[t.len - 1] == ')';
+    }
+
+    /// `b` as a `Code` (its runs map the pieces of the file in it).
+    fn synthBuf(g: *Gen, b: Buf) !Code {
+        var c = try g.synth(b.text.items);
+        c.runs = b.runs.items;
+        return c;
+    }
+
+    /// `el` has a plain attribute `name` (static or a hole).
+    fn hasAttr(g: *Gen, el: *const parse.Element, name: []const u8) bool {
+        for (el.attrs) |x| if (x.form == .plain and std.mem.eql(u8, x.name.text(g.src), name)) return true;
+        return false;
+    }
+
+    /// FM3: what the form bind `f` (the `bind:` attribute `at` of `el`) adds to the element,
+    /// besides the `edit` (and a choice's touch) in its act: the touch on `blur` when the
+    /// element has no handler of it (else `lowerAttrs` merges it there), `aria-invalid` and
+    /// `name` unless given. The form joins the innermost form container. A `boink explain` row.
+    fn formAttrs(g: *Gen, el: *const parse.Element, at: *const parse.Attr, f: FormBind, blur: []const u8, touch: ?Body, out: *std.ArrayList(AttrIR)) E!void {
+        const sc = g.opts.schema;
+        const w = sc.form.?;
+        const pos = at.value.expr.span.start;
+        var adds: std.ArrayList(u8) = .empty;
+        try adds.print(g.a, "{s} {s}: edit", .{ f.text, try g.strLit(f.pattern) });
+        if (f.choice) try adds.appendSlice(g.a, ", touch");
+        if (touch) |tb| {
+            if (g.mergedOn(el, blur) == null) {
+                const h = try g.handler(null, el, blur, null, null, .{ .body = tb, .pos = pos, .what = try g.print("form touch ({s})", .{blur}) });
+                try g.oneWriterList(out.items, h, pos);
+                try out.append(g.a, .{ .on = h });
+            }
+            try adds.print(g.a, ", touch on {s}", .{blur});
+        }
+        if (w.invalid.len > 0 and !g.hasAttr(el, w.invalid)) {
+            const c = try g.synthBuf(try g.formCall(f, "invalid"));
+            const value = if (sc.typedOf(el.tag.text(g.src), w.invalid)) |t| t.value else "if ({value}) \"true\" else \"false\"";
+            const h = try g.textHole(pos, w.invalid, &.{c}, try g.pattern(value, "", c, &.{}));
+            try out.append(g.a, .{ .hole = .{ .kind = sc.holes.attr, .name = w.invalid, .idx = h } });
+            try adds.print(g.a, ", {s}", .{w.invalid});
+        }
+        if (w.name.len > 0 and !g.hasAttr(el, w.name)) {
+            if (f.lit) |l| {
+                try out.append(g.a, .{ .static = .{ .name = w.name, .lit = try g.strLit(l) } });
+            } else {
+                const h = try g.textHole(pos, w.name, &.{try g.synthBuf(f.key)}, f.key);
+                try out.append(g.a, .{ .hole = .{ .kind = sc.holes.attr, .name = w.name, .idx = h } });
+            }
+            try adds.print(g.a, ", {s}", .{w.name});
+        }
+        if (g.form_scopes.items.len > 0) {
+            const fs = &g.form_scopes.items[g.form_scopes.items.len - 1];
+            for (fs.forms.items) |x| {
+                if (std.mem.eql(u8, x.text, f.text)) break;
+            } else try fs.forms.append(g.a, f);
+        }
+        try g.form_keys.append(g.a, .{ .form = f.text, .pattern = f.pattern, .pos = pos });
+        const eb = try g.leafBody(pos, pos, &.{.{ .root = f.root, .path = f.path, .pos = pos }}, &.{try g.formCall(f, "edit")});
+        try g.ex_forms.append(g.a, .{ .pos = pos, .what = adds.items, .deps = try g.writeSet(eb.leaves) });
+    }
+
+    /// FM3 (DUPLICATE, a warning): the handler `at` on the element of the form bind `f` calls
+    /// `F.edit(key)` or `F.touch(key)` with the key that boink already gives it.
+    fn formDuplicate(g: *Gen, f: FormBind, at: *const parse.Attr, blur: []const u8) E!void {
+        const key = f.lit orelse return;
+        if (at.value != .expr) return;
+        var lits: std.ArrayList(FormLit) = .empty;
+        try g.formLits(at.value.expr.toks, &lits);
+        const ev = at.arg.text(g.src);
+        for (lits.items) |l| {
+            if (!std.mem.eql(u8, l.form, f.text) or !std.mem.eql(u8, l.lit, key)) continue;
+            if (std.mem.eql(u8, l.method, "edit")) {
+                try g.diag.warn(l.pos, "DUPLICATE", "`{s}.edit(\"{s}\")`: boink already calls it in the act of this field's `bind:`, after its write (`boink explain` lists it). Remove it: one way.", .{ f.text, key });
+            } else if (std.mem.eql(u8, l.method, "touch") and (f.choice or (blur.len > 0 and std.mem.eql(u8, ev, blur)))) {
+                if (f.choice)
+                    try g.diag.warn(l.pos, "DUPLICATE", "`{s}.touch(\"{s}\")`: boink already touches this choice in the act of its `bind:` (`boink explain` lists it). Remove it: one way.", .{ f.text, key })
+                else
+                    try g.diag.warn(l.pos, "DUPLICATE", "`{s}.touch(\"{s}\")`: boink already touches this field on `{s}` (`boink explain` lists it). Remove it: one way.", .{ f.text, key, blur });
+            }
+        }
+    }
+
+    /// A literal form path in a call (FM3): `F.issues("p")`, `F.touch("p")`, `F.edit("p")`,
+    /// `Form.issues(F, "p")` (`touch`, `edit` too), and `Form.check_later!(w, io, spec, "p")`
+    /// in a `ctx.at(F)` task. `form`: the text of `F` (`signup`, `f.form`).
+    const FormLit = struct { form: []const u8, method: []const u8, lit: []const u8, pos: u32 };
+
+    /// The text of the path `toks` (`f.form`), or null when they are no path.
+    fn pathText(g: *Gen, toks: []const lex.Tok) !?[]const u8 {
+        const p = try g.asPath(g.src, toks) orelse return null;
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(g.a, p.root);
+        for (p.path) |s| try o.print(g.a, ".{s}", .{s});
+        return o.items;
+    }
+
+    /// The `FormLit`s of the template tokens `toks`.
+    fn formLits(g: *Gen, toks: []const lex.Tok, out: *std.ArrayList(FormLit)) E!void {
+        const src = g.src;
+        for (toks, 0..) |t, i| {
+            if (t.kind != .lower or i < 2 or i + 2 >= toks.len or toks[i - 1].kind != .dot or toks[i + 1].kind != .lparen) continue;
+            const m = src[t.start..t.end];
+            const close = lex.matching(toks, i + 1) orelse continue;
+            const args = toks[i + 2 .. close];
+            // The last argument, and the arguments before it.
+            var depth: usize = 0;
+            var comma: ?usize = null;
+            var commas: usize = 0;
+            for (args, 0..) |x, k| switch (x.kind) {
+                .lparen, .lbrack, .lbrace => depth += 1,
+                .rparen, .rbrack, .rbrace => depth -|= 1,
+                .comma => if (depth == 0) {
+                    comma = k;
+                    commas += 1;
+                },
+                else => {},
+            };
+            const last = args[if (comma) |c| c + 1 else 0..];
+            if (last.len != 1 or last[0].kind != .str) continue;
+            const w = src[last[0].start..last[0].end];
+            if (w.len < 2 or w[0] != '"' or w[w.len - 1] != '"' or std.mem.indexOfScalar(u8, w, '\\') != null) continue;
+            const lit = w[1 .. w.len - 1];
+            const qualified = toks[i - 2].kind == .upper and std.mem.eql(u8, src[toks[i - 2].start..toks[i - 2].end], "Form");
+            if (t.effect and std.mem.eql(u8, m, "check_later") and qualified and commas == 3) {
+                // The form of the task: the nearest `ctx.at(F)` before the call.
+                var j = i;
+                const form: ?[]const u8 = while (j > 1) {
+                    j -= 1;
+                    if (toks[j].kind == .lparen and toks[j - 1].kind == .lower and std.mem.eql(u8, src[toks[j - 1].start..toks[j - 1].end], "at") and j >= 2 and toks[j - 2].kind == .dot) {
+                        const c2 = lex.matching(toks, j) orelse break null;
+                        break try g.pathText(toks[j + 1 .. c2]);
+                    }
+                } else null;
+                if (form) |fm| try out.append(g.a, .{ .form = fm, .method = "check_later!", .lit = lit, .pos = last[0].start });
+                continue;
+            }
+            if (t.effect) continue;
+            const known = std.mem.eql(u8, m, "issues") or std.mem.eql(u8, m, "touch") or std.mem.eql(u8, m, "edit");
+            if (!known) continue;
+            if (qualified) {
+                if (commas != 1) continue;
+                const form = try g.pathText(args[0..comma.?]) orelse continue;
+                try out.append(g.a, .{ .form = form, .method = m, .lit = lit, .pos = last[0].start });
+            } else {
+                if (commas != 0) continue;
+                // The receiver: the path that ends before the dot.
+                var s = i - 1;
+                while (s >= 2 and toks[s - 1].kind == .lower and toks[s - 2].kind == .dot) s -= 2;
+                if (s >= 1 and toks[s - 1].kind == .lower) s -= 1 else continue;
+                if (s > 0 and toks[s - 1].kind == .dot) continue;
+                const form = try g.pathText(toks[s .. i - 1]) orelse continue;
+                try out.append(g.a, .{ .form = form, .method = m, .lit = lit, .pos = last[0].start });
+            }
+        }
+    }
+
+    /// The tokens of every expression of the template `nodes`, appended to `out`.
+    fn formExprs(g: *Gen, nodes: []const parse.Node, out: *std.ArrayList([]const lex.Tok)) !void {
+        for (nodes) |n| switch (n) {
+            .element => |el| {
+                for (el.attrs) |at| switch (at.value) {
+                    .expr => |e| try out.append(g.a, e.toks),
+                    .mixed => |parts| for (parts) |p| if (p == .expr) try out.append(g.a, p.expr.toks),
+                    else => {},
+                };
+                try g.formExprs(el.kids, out);
+            },
+            .text => {},
+            .expr => |e| try out.append(g.a, e.toks),
+            .if_ => |x| {
+                for (x.arms) |arm| {
+                    try out.append(g.a, arm.cond.toks);
+                    try g.formExprs(arm.body, out);
+                }
+                if (x.else_) |b| try g.formExprs(b, out);
+            },
+            .each => |x| {
+                try out.append(g.a, x.src.toks);
+                if (x.key) |k| try out.append(g.a, k.toks);
+                try g.formExprs(x.body, out);
+                if (x.else_) |b| try g.formExprs(b, out);
+            },
+            .key => |x| {
+                try out.append(g.a, x.e.toks);
+                try g.formExprs(x.body, out);
+            },
+            .const_ => |x| try out.append(g.a, x.e.toks),
+            .snippet => |x| try g.formExprs(x.body, out),
+            .render => |x| {
+                try out.append(g.a, x.e.toks);
+                if (x.fallback) |b| try g.formExprs(b, out);
+            },
+            .await_ => |x| {
+                try out.append(g.a, x.task.toks);
+                try g.formExprs(x.pending, out);
+                if (x.then_) |p| try g.formExprs(p.body, out);
+                if (x.catch_) |p| try g.formExprs(p.body, out);
+            },
+            .match_ => |x| {
+                try out.append(g.a, x.e.toks);
+                for (x.cases) |cs| {
+                    if (cs.guard) |gd| try out.append(g.a, gd.toks);
+                    try g.formExprs(cs.body, out);
+                }
+            },
+        };
+    }
+
+    /// The literal path `lit` is a key of the pattern `pat` (`*` for an each key), or a
+    /// group above one; `""` is the whole form.
+    fn formPathFits(lit: []const u8, pat: []const u8) bool {
+        if (lit.len == 0) return true;
+        var li = std.mem.splitScalar(u8, lit, '.');
+        var pi = std.mem.splitScalar(u8, pat, '.');
+        while (li.next()) |l| {
+            const p = pi.next() orelse return false;
+            if (!std.mem.eql(u8, p, "*") and !std.mem.eql(u8, p, l)) return false;
+        }
+        return true;
+    }
+
+    /// FM3's checks over the whole template: FORM PATH (an error: a literal path that no bind
+    /// of its form covers) and FORM STATE (a warning: nothing reads `F.state` of a form with binds).
+    fn formChecks(g: *Gen, nodes: []const parse.Node) E!void {
+        if (g.form_keys.items.len == 0) return;
+        var exprs: std.ArrayList([]const lex.Tok) = .empty;
+        try g.formExprs(nodes, &exprs);
+        var lits: std.ArrayList(FormLit) = .empty;
+        for (exprs.items) |t| try g.formLits(t, &lits);
+        for (lits.items) |l| {
+            var any = false;
+            var fits = false;
+            var keys: std.ArrayList([]const u8) = .empty;
+            for (g.form_keys.items) |k| if (std.mem.eql(u8, k.form, l.form)) {
+                any = true;
+                if (formPathFits(l.lit, k.pattern)) fits = true;
+                if (!inList(keys.items, k.pattern)) try keys.append(g.a, k.pattern);
+            };
+            if (!any or fits) continue;
+            const what = if (std.mem.eql(u8, l.method, "check_later!")) try g.print("Form.check_later!(..., \"{s}\")", .{l.lit}) else try g.print("{s}.{s}(\"{s}\")", .{ l.form, l.method, l.lit });
+            const hint = try didYouMean(g.a, keys.items, l.lit, "", "");
+            return g.fail(l.pos, "FORM PATH", "`{s}`: no `bind:` of the form `{s}` has the key `{s}` or a key under it, so this reaches no field (a message there never shows). Its keys are {s} (`*`: the key of an `{{#each}}` item).{s}", .{ what, l.form, l.lit, try schemam.listText(g.a, keys.items, "", ""), hint });
+        }
+        var done: std.ArrayList([]const u8) = .empty;
+        for (g.form_keys.items) |k| {
+            if (inList(done.items, k.form)) continue;
+            try done.append(g.a, k.form);
+            const reads = for (exprs.items) |t| {
+                if (try g.readsField(t, k.form, "state")) break true;
+            } else false;
+            if (!reads) try g.diag.warn(k.pos, "FORM STATE", "Nothing in the template reads `{s}.state`, so a submit that fails (`Failed(p)`, a network error or a status other than 422) shows nothing. Show it, for example `{{#match {s}.state}}{{:case Failed(p)}}<p role=\"alert\">{{Http.message(HttpErr(p))}}</p>{{:case _}}{{/match}}`.", .{ k.form, k.form });
+        }
+    }
+
+    /// The tokens `toks` read `<form>.<field>` (`signup.state`).
+    fn readsField(g: *Gen, toks: []const lex.Tok, form: []const u8, field: []const u8) !bool {
+        for (toks, 0..) |t, i| {
+            if (t.kind != .lower or i < 2 or toks[i - 1].kind != .dot or !std.mem.eql(u8, g.src[t.start..t.end], field)) continue;
+            var s = i - 1;
+            while (s >= 2 and toks[s - 1].kind == .lower and toks[s - 2].kind == .dot) s -= 2;
+            if (s >= 1 and toks[s - 1].kind == .lower) s -= 1 else continue;
+            const p = try g.pathText(toks[s .. i - 1]) orelse continue;
+            if (std.mem.endsWith(u8, p, form) and (p.len == form.len or p[p.len - form.len - 1] == '.')) return true;
+        }
+        return false;
+    }
+
+    /// FM3: a button with no `type` (BUTTON TYPE) or a `type="reset"` element (RESET) in the
+    /// innermost form container: recorded, an error when the container has form binds.
+    fn formButton(g: *Gen, el: *const parse.Element) !void {
+        const w = g.opts.schema.form orelse return;
+        if (w.button.len == 0 or g.form_scopes.items.len == 0) return;
+        const fs = &g.form_scopes.items[g.form_scopes.items.len - 1];
+        const tag = el.tag.text(g.src);
+        var ty: ?parse.Value = null;
+        for (el.attrs) |x| if (x.form == .plain and std.mem.eql(u8, x.name.text(g.src), "type")) {
+            ty = x.value;
+        };
+        const reset = if (ty) |v| v == .text and std.mem.eql(u8, v.text.text(g.src), "reset") else false;
+        if (reset and (std.mem.eql(u8, tag, w.button) or std.mem.eql(u8, tag, "input"))) try fs.resets.append(g.a, el.open);
+        if (ty == null and std.mem.eql(u8, tag, w.button)) try fs.untyped.append(g.a, el.open);
+    }
+
+    /// FM3: the end of a form container with form binds: BUTTON TYPE and RESET, then its
+    /// `novalidate` (unless given) and one focus effect per form (`boink explain` rows).
+    fn formContainer(g: *Gen, el: *const parse.Element, attrs: []const AttrIR, kids: []VNode, fs: FormScope) E!struct { attrs: []const AttrIR, kids: []VNode } {
+        const w = g.opts.schema.form.?;
+        const f0 = fs.forms.items[0];
+        if (fs.untyped.items.len > 0) return g.fail(fs.untyped.items[0], "BUTTON TYPE", "A `<{s}>` with no `type` in a `<{s}>` with the fields of `{s}`: a button with no type submits its form, so this one would submit it too (\"Add a row\" sends the form). Write `type=\"button\"` for a button with its own `onclick`, or `type=\"submit\"` for the one that submits.", .{ w.button, w.container, f0.text });
+        if (fs.resets.items.len > 0) return g.fail(fs.resets.items[0], "RESET", "`type=\"reset\"` in a `<{s}>` with the fields of `{s}`: the browser resets the fields without input events, so the model and the screen would differ. Write `type=\"button\" onclick={{|_| {s} = Form.new({s}.initial)}}`.", .{ w.container, f0.text, f0.text, f0.text });
+        var a2: std.ArrayList(AttrIR) = .empty;
+        try a2.appendSlice(g.a, attrs);
+        var k2: std.ArrayList(VNode) = .empty;
+        try k2.appendSlice(g.a, kids);
+        var adds: std.ArrayList(u8) = .empty;
+        var deps: u64 = 0;
+        if (w.novalidate.len > 0 and !g.hasAttr(el, w.novalidate)) {
+            try a2.append(g.a, .{ .static = .{ .name = w.novalidate, .lit = "\"\"" } });
+            try adds.appendSlice(g.a, w.novalidate);
+        }
+        if (w.focus.len > 0) for (fs.forms.items) |f| {
+            // The form is read by its name here: an item's form whose container is outside
+            // the item has no effect (the item's fields still focus with `ctx.focus!`).
+            const r = g.resolve(f.root) orelse continue;
+            if (r != .field and r != .item) continue;
+            try k2.append(g.a, try g.formEffect(el, f));
+            try adds.print(g.a, "{s}the focus effect of {s}", .{ if (adds.items.len > 0) ", " else "", f.text });
+            const eb = try g.leafBody(el.open, el.open, &.{.{ .root = f.root, .path = f.path, .pos = el.open }}, &.{try g.formCall(f, "edit")});
+            deps |= try g.writeSet(eb.leaves);
+        };
+        if (adds.items.len > 0) try g.ex_forms.append(g.a, .{ .pos = el.open, .what = adds.items, .deps = deps, .verb = "reads" });
+        return .{ .attrs = a2.items, .kids = k2.items };
+    }
+
+    /// FM3: the focus effect of the form `f` in its container `el`: a task node keyed on
+    /// `F.focus`, whose handler focuses the first invalid field when it changes (not at the
+    /// start, `focus` 0): `<boink:effect key={F.focus} on={|_, ctx| if (F.focus > 0) ctx.focus!(sel) else {}} />`.
+    fn formEffect(g: *Gen, el: *const parse.Element, f: FormBind) E!VNode {
+        const sc = g.opts.schema;
+        const w = sc.form.?;
+        const sub = sc.sub("effect").?;
+        const pos = el.open;
+        const text = try g.print("if ({s}.focus > 0) {s}.focus!({s}) else {{}}", .{ f.text, syn_ctx, try g.strLit(w.focus) });
+        const code = try g.synth(text);
+        const body = try g.classify(code.buf, code.toks, false, 0, code.end);
+        const h = try g.handler(null, el, sub.kind, sub.value, null, .{ .body = body, .pos = pos, .what = try g.print("form focus ({s}.focus)", .{f.text}), .ctx = true });
+        const kc = try g.synth(try g.print("{s}.focus", .{f.text}));
+        const kh = try g.textHole(pos, "<form> focus key", &.{kc}, try g.wrapped("boink_str", kc));
+        return .{ .sub = .{ .kind = sub.kind, .arg = try g.strLit(if (h.writers.len > 0) h.writers else ""), .on = h, .key = kh } };
     }
 
     fn checkHandlerValue(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!void {
@@ -3361,6 +3911,9 @@ pub const Gen = struct {
                                 if (try g.asPath(g.src, be.toks)) |pp| try g.payWrite(pp.root, be.span.start);
                                 try g.partWrite(try g.bindPlace(at), be.span.start, try g.print("`{s}`", .{at.name.text(g.src)}));
                                 try g.note(g.exprCode(be), be.span.start);
+                                // FM3: the holes of a form bind read its form (`aria-invalid`, the key).
+                                if (g.opts.schema.form != null) if (try g.formBind(at, el)) |f|
+                                    try g.note(try g.synthBuf(try g.formCall(f, "invalid")), be.span.start);
                             }
                             const before = g.scope.items.len;
                             try g.pushParam(at, "", true);
@@ -4500,7 +5053,7 @@ pub const Gen = struct {
         const kind = sub.kind;
         // The event the host gives the handler: the argument (a port name, a window event), else the kind.
         const event = if (sub.event == .arg) arg.? else kind;
-        const h = try g.handler(at, el, event, sub.value, null);
+        const h = try g.handler(at, el, event, sub.value, null, .{});
         if (sub.task) {
             if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<{s}>` starts the task: `on={{|_, ctx| ctx.at(paths).run!(|io, w| ...)}}`.", .{tag});
             // The writer tokens of its `ctx.at` tasks lead the argument (X2b): `>/hits name key`.
@@ -5496,6 +6049,8 @@ pub const Gen = struct {
         for (g.ex_leaves.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = x.kind, .what = x.what, .deps = x.deps, .len = x.len });
         for (g.ex_scopes.items) |sc| try rows.append(g.a, .{ .pos = sc.pos, .kind = "scope", .what = sc.what, .deps = sc.deps, .verb = sc.verb, .note = sc.note });
         for (g.ex_statics.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "static", .what = x.what, .deps = 0 });
+        // FM3: what boink adds to a form bind (its key, `edit`, touch, `aria-invalid`, `name`) and to its `<form>`.
+        for (g.ex_forms.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "form", .what = x.what, .deps = x.deps, .verb = if (x.verb.len > 0) x.verb else "writes" });
         for (g.fns) |*f| if (f.called) try rows.append(g.a, .{ .pos = f.pos, .kind = "function", .what = f.name, .deps = 0, .len = @intCast(f.name.len), .fun = f });
         std.mem.sort(Row, rows.items, {}, struct {
             fn lt(_: void, x: Row, y: Row) bool {
@@ -7089,14 +7644,20 @@ pub const Gen = struct {
     /// `pre`: the `bind:` of the same event on `el` (FM2, EV G2). The bind's write and the handler
     /// are one act, the write first, so the body sees the written value. The handler's
     /// analyses (write set, mode, edits, arms) see the leaves of both.
-    fn handler(g: *Gen, at: *const parse.Attr, el: *const parse.Element, event: []const u8, value: ?[]const u8, pre: ?*const parse.Attr) E!HRef {
+    ///
+    /// `syn` (FM3): leaves boink makes that run first in the act (`syn.pre`), or with no
+    /// attribute (`at` null) the act's own body (`syn.body`).
+    fn handler(g: *Gen, at_: ?*const parse.Attr, el: *const parse.Element, event: []const u8, value: ?[]const u8, pre: ?*const parse.Attr, syn: Syn) E!HRef {
         const sub = value != null;
         const before = g.scope.items.len;
+        // The act's place: the attribute's body, or what boink made (FM3).
+        const pos = if (at_) |x| x.value.expr.span.start else syn.pos;
         // KE1: the typed event of an element handler (`onkeydown`: an `Html.KeyEvent`). EV1:
         // its second decoder when the body reads a field of `when_read` (`e.samples`).
-        var typed = if (sub or g.attrKind(at.*) == .bind) null else g.opts.schema.eventValue(event);
+        var typed = if (at_ == null or sub or g.attrKind(at_.?.*) == .bind) null else g.opts.schema.eventValue(event);
         var samples = false;
-        if (typed) |t| if (at.param) |p| {
+        if (typed) |t| if (at_.?.param) |p| {
+            const at = at_.?;
             const name = p.text(g.src);
             if (!std.mem.eql(u8, name, "_")) {
                 try g.checkTyped(t, name, at.value.expr.toks);
@@ -7112,10 +7673,12 @@ pub const Gen = struct {
         g.cur_typed = typed;
         defer g.cur_typed = null;
         if (pre) |pa| try g.pushParam(pa, "", false);
-        try g.pushParam(at, value orelse if (typed) |t| t.value else "", false);
+        if (at_) |at| try g.pushParam(at, value orelse if (typed) |t| t.value else "", false);
+        // A body boink made with the `Ctx` (the focus effect of a form) names it `boink_c`.
+        if (at_ == null and syn.ctx) try g.scope.append(g.a, .{ .name = syn_ctx, .kind = .{ .ctx = if (g.opts.route != null) null else g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
-        const body = try g.handlerBody(at, el);
-        const pbody: ?Body = if (pre) |pa| try g.handlerBody(pa, el) else null;
+        const body = if (at_) |at| try g.handlerBody(at, el) else syn.body.?;
+        const pbody: ?Body = if (pre) |pa| try g.handlerBody(pa, el) else syn.pre;
         // What the analyses see: the bind's write first, then the handler's leaves and runs.
         var an = body;
         if (pbody) |pb| {
@@ -7154,7 +7717,7 @@ pub const Gen = struct {
         // An act with the `Ctx` (an edit report, an effect, a `Ctx` parameter) is in the table
         // with the `Ctx`, and reports its arms itself. Any other act is pure, so `TestHost` runs
         // it: with arms it returns its mask too, and the op's act reports it (V2, 15.1).
-        const with = edits.len > 0 or g.needsCtx(at, &body);
+        const with = edits.len > 0 or (if (at_) |at| g.needsCtx(at, &body) else body.effect or syn.ctx);
         if (edits.len > 0 or (arms != null and with)) g.uses_ctx = true;
         g.table = if (with) .acts_with else .acts;
         g.r_counter = 0;
@@ -7166,29 +7729,30 @@ pub const Gen = struct {
         const blk = if (g.act_guard) try g.guardAct(try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with), pair) else try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with);
         var mode: u8 = undefined;
         var what: []const u8 = undefined;
-        const directive = if (g.attrKind(at.*) == .bind) try g.print("{s}:{s} ({s})", .{ at.prefix, at.arg.text(g.src), event }) else event;
-        switch (modeOf(at.*, g.src)) {
+        const directive = if (at_) |at| (if (g.attrKind(at.*) == .bind) try g.print("{s}:{s} ({s})", .{ at.prefix, at.arg.text(g.src), event }) else event) else syn.what;
+        const amode: Mode = if (at_) |at| modeOf(at.*, g.src) else .none;
+        switch (amode) {
             .none => {
-                const mi = try g.inferMode(&an, at.value.expr.span.start);
+                const mi = try g.inferMode(&an, pos);
                 mode = mi.mode;
                 what = try g.print("{s}, {s}", .{ directive, mi.word });
             },
             .shape, .full => {
-                mode = switch (modeOf(at.*, g.src)) {
+                mode = switch (amode) {
                     .shape => 4,
                     // In an item, a write of its own list: the origin is the list, as without `|full` (EL1).
                     else => if (try g.writesOwnList(&an)) 1 else 0,
                 };
-                what = try g.print("{s}|{s}", .{ directive, @tagName(modeOf(at.*, g.src)) });
+                what = try g.print("{s}|{s}", .{ directive, @tagName(amode) });
             },
         }
-        const drop_self = modeOf(at.*, g.src) == .none and try g.onlyDropsSelf(&an);
+        const drop_self = amode == .none and try g.onlyDropsSelf(&an);
         if (drop_self) what = try g.print("{s}, drop self", .{what});
         // The handler modifiers (JF4); `checkMods` refused them where the target cannot honor them.
-        const prevent = hasMod(at.*, g.src, "prevent");
-        const stop = hasMod(at.*, g.src, "stop");
-        const capture = hasMod(at.*, g.src, "capture");
-        const lock = hasMod(at.*, g.src, "lock");
+        const prevent = if (at_) |at| hasMod(at.*, g.src, "prevent") else false;
+        const stop = if (at_) |at| hasMod(at.*, g.src, "stop") else false;
+        const capture = if (at_) |at| hasMod(at.*, g.src, "capture") else false;
+        const lock = if (at_) |at| hasMod(at.*, g.src, "lock") else false;
         if (prevent) what = try g.print("{s}, prevent", .{what});
         if (stop) what = try g.print("{s}, stop", .{what});
         if (capture) what = try g.print("{s}, capture", .{what});
@@ -7221,16 +7785,16 @@ pub const Gen = struct {
             try o.print(g.a, " {s}", .{ats.tokens});
             ev = o.items;
         }
-        try g.ex_handlers.append(g.a, .{ .pos = at.value.expr.span.start, .what = what, .deps = deps });
-        try g.explainLeaves(&body, at.value.expr.span.start, arms != null);
-        if (pbody) |*pb| try g.ex_handlers.append(g.a, .{ .pos = pre.?.value.expr.span.start, .what = try g.print("{s}:{s} ({s}), merged into the handler", .{ pre.?.prefix, pre.?.arg.text(g.src), event }), .deps = try g.writeSet(pb.leaves) });
+        try g.ex_handlers.append(g.a, .{ .pos = pos, .what = what, .deps = deps });
+        if (at_ != null) try g.explainLeaves(&body, pos, arms != null);
+        if (pbody) |*pb| if (pre) |pa| try g.ex_handlers.append(g.a, .{ .pos = pa.value.expr.span.start, .what = try g.print("{s}:{s} ({s}), merged into the handler", .{ pa.prefix, pa.arg.text(g.src), event }), .deps = try g.writeSet(pb.leaves) });
         if (with) {
             try g.addImport("import core.Ctx");
-            const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
+            const idx = try g.addArm(&g.acts_with, false, pos, what, blk.lines.items, blk.result);
             if (mode != 0 and g.component) g.acts_with.items[idx].modes = try g.bindModes(deps);
             return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .writers = ats.tokens, .prevent = prevent, .stop = stop, .capture = capture, .samples = samples, .lock = lock };
         }
-        const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
+        const idx = try g.addArm(&g.acts, false, pos, what, blk.lines.items, blk.result);
         if (mode != 0) g.acts.items[idx].modes = try g.bindModes(deps);
         if (arms != null) {
             g.acts.items[idx].mask = true;
@@ -7847,15 +8411,35 @@ pub const Gen = struct {
             const d = sc.directive(at.prefix).?;
             if (d.join) try joins.append(g.a, try g.holeName(d, at));
         };
+        // FM3: the element's bind into a form's draft, and its touch on blur (a field that is
+        // not a choice), merged into the element's own handler of that event.
+        var form_at: ?*const parse.Attr = null;
+        const fb: ?FormBind = blk: {
+            if (sc.form == null) break :blk null;
+            for (el.attrs) |*at| {
+                if (g.attrKind(at.*) != .bind) continue;
+                try g.checkHandlerValue(at, el);
+                if (try g.formBind(at, el)) |f| {
+                    form_at = at;
+                    break :blk f;
+                }
+            }
+            break :blk null;
+        };
+        const blur: []const u8 = if (fb) |f| (if (f.choice) "" else sc.form.?.blur) else "";
+        const touch: ?Body = if (blur.len > 0) try g.leafBody(form_at.?.value.expr.span.start, form_at.?.value.expr.span.end, &.{.{ .root = fb.?.root, .path = fb.?.path, .pos = form_at.?.value.expr.span.start }}, &.{try g.formCall(fb.?, "touch")}) else null;
         for (el.attrs) |*at| {
             const name = at.name.text(g.src);
             switch (g.attrKind(at.*)) {
                 .on => {
                     if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "HANDLER", "`on={{|e| ...}}` is the handler of a subscription (`<boink:port>`, ...): on an element, name the event (`onclick`).", .{});
                     try g.checkHandlerValue(at, el);
+                    if (fb) |f| try g.formDuplicate(f, at, blur);
                     // FM2: the handler of an event that a `bind:` of the element has is merged into it.
                     if (g.boundBy(el, at) != null) continue;
-                    const h = try g.handler(at, el, at.arg.text(g.src), null, null);
+                    // FM3: the field's touch runs first in its own `onblur`.
+                    const pre: Syn = if (touch != null and std.mem.eql(u8, at.arg.text(g.src), blur) and g.mergedOn(el, blur) == at) .{ .pre = touch } else .{};
+                    const h = try g.handler(at, el, at.arg.text(g.src), null, null, pre);
                     try g.oneWriterList(out.items, h, at.name.start);
                     try out.append(g.a, .{ .on = h });
                 },
@@ -7871,9 +8455,10 @@ pub const Gen = struct {
                     const more = [1]Piece{.{ .key = "attr", .code = u.attr }};
                     const h = try g.textHole(e.span.start, what, codes[0..if (u.hole) 2 else 1], try g.pattern(b.value, "", c, more[0..if (u.attr != null) 1 else 0]));
                     try out.append(g.a, .{ .hole = .{ .kind = b.hole, .name = b.propName(), .idx = h } });
-                    const bh = try g.handler(g.mergedOn(el, b.event) orelse at, el, b.event, null, if (g.mergedOn(el, b.event) != null) at else null);
+                    const bh = try g.handler(g.mergedOn(el, b.event) orelse at, el, b.event, null, if (g.mergedOn(el, b.event) != null) at else null, .{});
                     try g.oneWriterList(out.items, bh, at.name.start);
                     try out.append(g.a, .{ .on = bh });
+                    if (form_at == at) try g.formAttrs(el, at, fb.?, blur, touch, &out);
                 },
                 .hole => {
                     const d = sc.directive(at.prefix).?;
@@ -8116,13 +8701,25 @@ pub const Gen = struct {
                     try out.append(g.a, try g.lowerSub(el));
                     continue;
                 }
+                // FM3: a form container: its form binds, buttons and resets (`formContainer`).
+                const container = if (g.opts.schema.form) |w| w.container.len > 0 and std.mem.eql(u8, tag, w.container) else false;
+                try g.formButton(el);
+                if (container) try g.form_scopes.append(g.a, .{});
                 var attrs = try g.lowerAttrs(el);
                 // Raw content (`<style>`): the parser gives one text node; it goes verbatim.
                 try g.el_stack.append(g.a, el);
                 g.kids_of = el;
-                const kids = if (g.opts.schema.isRawContent(tag)) try g.rawKids(el.kids) else try g.lower(el.kids, pre or g.opts.schema.isRawText(tag));
+                var kids = if (g.opts.schema.isRawContent(tag)) try g.rawKids(el.kids) else try g.lower(el.kids, pre or g.opts.schema.isRawText(tag));
                 g.kids_of = null;
                 _ = g.el_stack.pop();
+                if (container) {
+                    const fs = g.form_scopes.pop().?;
+                    if (fs.forms.items.len > 0) {
+                        const r = try g.formContainer(el, attrs, kids, fs);
+                        attrs = r.attrs;
+                        kids = r.kids;
+                    }
+                }
                 // The scroll handler of a windowed each in it, when this is its scroll box.
                 if (g.pending_scroll.items.len > 0) attrs = try g.scrollAttrs(el, attrs);
                 try out.append(g.a, .{ .el = .{ .tag = tag, .attrs = attrs, .kids = kids, .pos = el.open } });
@@ -10931,6 +11528,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     g.match_counter = 0;
     const lowered = try g.lower(root_nodes, false);
     if (lowered.len != 1) return diag.report(nodeStart(root_nodes[0]), "ONE ROOT", "The markup must have one root element (version 1).", .{});
+    try g.formChecks(file.nodes);
     // A template name (item, index, constant, key, snippet parameter) that a script also defines.
     for (g.names.items) |np| for (infos.items) |inf| for (inf.names) |n| {
         if (std.mem.eql(u8, n.text(src), np.name)) return diag.report(np.pos, "NAME CLASH", "`{s}` is a name in the template and a definition in `<script>` ({f}): rename one.", .{ np.name, diag.loc(n.start) });

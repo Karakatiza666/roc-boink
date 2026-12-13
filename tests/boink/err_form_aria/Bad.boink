@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { bad : Bool }
+</script>
+
+<!-- FM3: the ARIA states that are true or false take a `Bool` in braces (the typed table). -->
+<main>
+	<input aria-invalid={bad} />
+	<input aria-invalid="false" />
+</main>

@@ -1,0 +1,101 @@
+<script lang="roc">
+import core.Ctx
+import core.Form
+
+Row : { id : Str, label : Str }
+
+Code : [Required, TooShort, Taken, Server(Str)]
+
+Out : { name : Str, email : Str }
+
+## The draft of the form checks itself (`Form.Report`): its issues by key.
+Draft := { name : Str, nick : Str, email : Str, agree : Bool, plan : Str, rows : List(Row) }.{
+	check : Draft -> Form.Report(Out, Code)
+	check = |d| {
+		name = if (d.name.is_empty()) [{ path: "name", code: Required }] else []
+		email = if (d.email.count_utf8_bytes() < 3) [{ path: "email", code: TooShort }] else []
+		agree = if (d.agree) [] else [{ path: "agree", code: Required }]
+		rows = d.rows.keep_if(|r| r.label.is_empty()).map(|r| { path: "rows.${r.id}.label", code: Required })
+		all = name.concat(email).concat(agree).concat(rows)
+		{ output: if (all.is_empty()) Ok({ name: d.name, email: d.email }) else Err(all), hints: [] }
+	}
+}
+
+spec : Form.Spec(Draft, Out, Code)
+spec = { send!: |_out, _io| Ok({}), later: [] }
+
+message : List(Form.Issue(Code)) -> Str
+message = |issues|
+	match issues.first() {
+		Ok(issue) => en(issue.code)
+		Err(_) => ""
+	}
+
+en : Code -> Str
+en = |code|
+	match code {
+		Required => "Required"
+		TooShort => "Too short"
+		Taken => "Taken"
+		Server(text) => text
+	}
+
+Model : { signup : Form(Draft, Code), next : U64, left : Str, plain : Str, notform : { draft : { x : Str } } }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	signup: Form.new({ name: "", nick: "", email: "", agree: Bool.False, plan: "free", rows: [{ id: "r1", label: "" }] }),
+	next: 2,
+	left: "",
+	plain: "",
+	notform: { draft: { x: "" } },
+}
+</script>
+
+<!-- FM3: a `bind:` into `signup.draft.<rest>` (signup is a `Form`) gets its key, `edit` after
+     the write, the touch (on blur, or in the act of a choice), `aria-invalid`, `name`; its
+     `<form>` gets `novalidate` and the focus effect. -->
+<main>
+	<form onsubmit={|_, ctx| ctx.at(signup).run!(|io, w| Form.submit!(w, io, spec))}>
+		{#snippet field(label, key, value)}
+			<label for={key}>{label}</label>
+			<!-- A snippet path argument: the key is `name`. -->
+			<input id={key} bind:value={value} aria-describedby={"${key}-msg"} />
+			<small id={"${key}-msg"} aria-live="polite">{message(signup.issues(key))}</small>
+		{/snippet}
+		{@render field("Name", "name", signup.draft.name)}
+		<!-- An async check: the bind's write, `edit`, then the task (FM2), one act. -->
+		<input id="nick" bind:value={signup.draft.nick} oninput={|_, ctx| ctx.at(signup).latest!("nick", |io, w| Form.check_later!(w, io, spec, "nick"))} />
+		<!-- Its own `onblur`: the touch runs first in it. -->
+		<input id="email" type="email" bind:value={signup.draft.email} onblur={|_| left = "email"} />
+		<small id="email-msg" aria-live="polite">{message(signup.issues("email"))}</small>
+		<!-- A choice: touched in the act of its bind. -->
+		<label><input id="agree" type="checkbox" bind:checked={signup.draft.agree} /> I agree</label>
+		<select id="plan" bind:value={signup.draft.plan}>
+			<option value="free">Free</option>
+			<option value="pro">Pro</option>
+		</select>
+		<!-- Rows: the key has the row key, `rows.<id>.label`. -->
+		{#each signup.draft.rows as r (r.id)}
+			<div><input class="row" bind:value={r.label} /><button type="button" onclick={|_| drop(r)}>Remove</button></div>
+		{/each}
+		<!-- An element with its own `name` and `aria-invalid`: boink adds neither. -->
+		<input id="own" bind:value={signup.draft.name} name="who" aria-invalid={signup.draft.name == "x"} />
+		<!-- Not a form: no wiring. -->
+		<input id="plain" bind:value={plain} />
+		<input id="notform" bind:value={notform.draft.x} />
+		<button type="button" onclick={|_| {
+			signup.draft.rows = signup.draft.rows.append({ id: "r${next.to_str()}", label: "" })
+			next = next + 1
+		}}>Add a row</button>
+		<button type="submit" disabled={signup.state == Sending}>Save</button>
+		{#match signup.state}
+			{:case Failed(_)}<p role="alert">Not saved</p>
+			{:case Sent}<p role="status">Saved</p>
+			{:case _}
+		{/match}
+	</form>
+	<p id="out">{left}|{signup.touched.len()}|{signup.focus}</p>
+</main>

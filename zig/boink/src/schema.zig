@@ -357,6 +357,9 @@ pub const Typed = struct {
     module: []const u8 = "",
     /// The allowed static values; empty: any text.
     words: []const []const u8 = &.{},
+    /// false: a static value is refused (FM3: the ARIA states that take a `Bool` in braces,
+    /// so `aria-invalid="false"` cannot be written as a string).
+    static: bool = true,
     doc: []const u8 = "",
 };
 
@@ -403,6 +406,36 @@ pub const Pin = struct { in: []const u8, out: []const u8 };
 /// attributes as markup (`style="display: contents"`), which lays out its children as if it
 /// were not there.
 pub const Group = struct { tag: []const u8 = "", attrs: []const u8 = "" };
+
+/// FM3: the wiring of a form's binds (docs/BOINK_SCHEMA.md 27): for a `bind:` into
+/// `F.draft.<rest>` of a field declared `Form(...)`, boink writes the key `<rest>` and, in the
+/// bind's own act after its write, `F = F.edit(key)`. The fields say what else the target's
+/// hosts take. No entry: no wiring (a template there calls `touch` and `edit` itself).
+pub const FormWiring = struct {
+    /// The elements whose bind is a choice (a checkbox, a radio, a select, a range): the bind's
+    /// own act also touches the field (`F = F.touch(key)`).
+    choice: []const FormElement = &.{},
+    /// The event of any other bound element (a text field) that touches it when the focus
+    /// leaves it, merged with the element's own handler of that event; "": none.
+    blur: []const u8 = "",
+    /// The attribute that says the field's issues show (`aria-invalid`, a `Bool` of the
+    /// typed table), unless the element has it; "": none.
+    invalid: []const u8 = "",
+    /// The attribute that gives the field its key as its name (autofill), unless given; "": none.
+    name: []const u8 = "",
+    /// The element that holds a form's fields (`form`): its flag `novalidate` (the schema is
+    /// the only judge; "": none), and one effect per form when `F.focus` changes: `ctx.focus!`
+    /// of `focus`, the first invalid field ("": no effect).
+    container: []const u8 = "",
+    novalidate: []const u8 = "",
+    focus: []const u8 = "",
+    /// BUTTON TYPE and RESET: the element whose default type submits its container (`button`);
+    /// "": no check.
+    button: []const u8 = "",
+};
+
+/// An element of `FormWiring.choice`: the tag, and the static `type`s it needs (empty: any).
+pub const FormElement = struct { tag: []const u8, types: []const []const u8 = &.{} };
 
 /// The windowed list of a frontend (docs/BOINK_SCHEMA.md 22). No entry: `window=` is an error.
 pub const Window = struct {
@@ -639,6 +672,19 @@ pub const Schema = struct {
     /// of the generated router template (`Routes.boink`), which holds the port, the guard
     /// effect and the root layout. The frontend's own.
     group: Group = .{},
+    /// FM3: the wiring of a form's binds; null: none. The frontend's own.
+    form: ?FormWiring = null,
+
+    /// FM3: the element `tag` with static attributes `st` is a choice of `form`: its bind touches.
+    pub fn formChoice(s: *const Schema, tag: []const u8, st: []const Match) bool {
+        const f = s.form orelse return false;
+        for (f.choice) |c| {
+            if (!eql(c.tag, tag)) continue;
+            if (c.types.len == 0) return true;
+            for (st) |m| if (eql(m.attr, "type") and has(c.types, m.text)) return true;
+        }
+        return false;
+    }
 
     /// The reason that the target refuses `<boink:<w>>`; null: it is not a refused kind.
     pub fn refusedSub(s: *const Schema, w: []const u8) ?[]const u8 {
@@ -967,6 +1013,7 @@ pub fn resolve(comptime s: Schema) Schema {
         if (f.aria != null) @compileError("boink schema `" ++ inc ++ "`: `aria` is for a frontend; an included schema cannot set it");
         if (f.content != null) @compileError("boink schema `" ++ inc ++ "`: `content` is for a frontend; an included schema cannot set it");
         if (f.group.tag.len > 0) @compileError("boink schema `" ++ inc ++ "`: `group` is for a frontend; an included schema cannot set it");
+        if (f.form != null) @compileError("boink schema `" ++ inc ++ "`: `form` is for a frontend; an included schema cannot set it");
         if (f.script_urls != .keep) @compileError("boink schema `" ++ inc ++ "`: `script_urls` is for a frontend; an included schema cannot set it");
         if (f.hole_free.len > 0) @compileError("boink schema `" ++ inc ++ "`: `hole_free` is for a frontend; an included schema cannot set it");
         if (f.window != null) @compileError("boink schema `" ++ inc ++ "`: `window` is for a frontend; an included schema cannot set it");

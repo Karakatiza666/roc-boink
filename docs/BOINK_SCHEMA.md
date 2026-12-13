@@ -1566,3 +1566,41 @@ DVUI and macOS do not set these fields: their key events do not change.
 | `group` | `{ tag, attrs }` | none | an element that holds siblings with no box of its own, with its literal attributes as markup: the root of the router template that the route scan writes (`Routes.boink`, docs/TEMPLATES_DESIGN.md 4.6), which holds the port `boink.nav`, the guard's effect and the root layout. html: `div` with `style="display: contents"`, so the app's CSS sees the root layout's element; macOS: `vstack`; DVUI: `column` |
 
 It is the frontend's own: an included schema cannot set it, and in a closed vocabulary `tag` is one of its elements (compile errors in `resolve`).
+
+## 27. Forms: schema field `form` and the typed ARIA states (FM3)
+
+A `bind:` whose path is `F.draft.<rest>`, where `F` is declared `Form(...)` (core `Form`: a model field, an item's field, a component's bindable prop; through snippet path arguments), is a form bind. boink wires it (`boink explain` lists each addition in a `form` row, and the language server's hover shows it):
+
+| Addition | Where |
+|---|---|
+| The key: `<rest>`, with each `{#each}` item on the way replaced by `<list>.<each key>` (`rows.${r.id}.label`, written `Str.join_with(["rows", boink_str(r.id), "label"], ".")`) | every target with `form` |
+| `F = F.edit(key)` in the bind's own act, after its write (FM2's one act) | every target with `form` |
+| `F = F.touch(key)`: in the bind's act for a choice (`choice`), else on `blur`, merged into the element's own handler of that event (the touch first) | `choice`, `blur` |
+| `aria-invalid={!F.issues(key).is_empty()}` (`invalid`), unless the element has it | `invalid` |
+| `name="<key>"` (a hole for a key with an each key), unless given (`name`) | `name` |
+| `novalidate` on each `<form>` (`container`) with form binds (`novalidate`), unless given | `container` |
+| One task node per form in that container, keyed on `F.focus`: when it changes (not at the start, `focus` 0), `ctx.focus!(focus)` moves the focus to the first invalid field | `focus` |
+
+| Field of `form` | Type | html | macOS |
+|---|---|---|---|
+| `choice` | `{ tag, types }` list | `select`; `input` of type `checkbox`, `radio`, `range` | `checkbox`, `dropdown`, `segmented`, `slider` |
+| `blur` | event | `blur` | none: a text field is touched by a submit (`touch("")`) or a handler of the app |
+| `invalid` | attribute | `aria-invalid` | none |
+| `name` | attribute | `name` | none |
+| `container`, `novalidate` | element, flag | `form`, `novalidate` | `form`, none |
+| `focus` | selector | `[aria-invalid="true"]` | none |
+| `button` | element | `button` (BUTTON TYPE, RESET) | none |
+
+It is the frontend's own: an included schema cannot set it. DVUI has no entry: a DVUI template calls `touch` and `edit` itself, as an L3 view does.
+
+The checks (each with an error or warning golden in `tests/boink/`):
+
+| Check | When |
+|---|---|
+| FORM PATH (error) | A literal path in `F.issues("p")`, `F.touch("p")`, `F.edit("p")`, `Form.issues(F, "p")` (and `touch`, `edit`) or `Form.check_later!(w, io, spec, "p")` in a `ctx.at(F)` task that is not a key, or a group above a key, of a form bind of `F` (`*` matches an each key; `""` is the whole form) |
+| BUTTON TYPE (error) | A `<button>` with no `type` in a `<form>` with form binds: it would submit the form |
+| RESET (error) | `type="reset"` in such a form: the browser resets the fields without input events |
+| FORM STATE (warning) | Nothing in the template reads `F.state`: a failed submit would show nothing |
+| DUPLICATE (warning) | An element's own handler calls `F.edit(key)`, or `F.touch(key)` where boink touches it (the blur handler, or any handler of a choice), with the element's own key |
+
+The typed ARIA states (schema field `typed`, entries with `static = false`): `aria-invalid`, `aria-busy`, `aria-disabled`, `aria-required`, `aria-expanded` and `aria-pressed` take a `Bool` in braces (`"true"` or `"false"` on the wire). Static text, even `"false"`, is the error TYPED ATTRIBUTE, which names `{Bool.False}`; a `Str` hole is a type error of `roc check` at its line.

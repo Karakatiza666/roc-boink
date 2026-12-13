@@ -1,0 +1,29 @@
+<script lang="roc">
+import core.Form
+
+Code : [Required, Server(Str)]
+
+## The draft of a macOS form: the same `Form` and `check` as on the web.
+Draft := { name : Str, agree : Bool, plan : Str, level : I64 }.{
+	check : Draft -> Form.Report({ name : Str }, Code)
+	check = |d| {
+		all = (if (d.name.is_empty()) [{ path: "name", code: Required }] else []).concat(if (d.agree) [] else [{ path: "agree", code: Required }])
+		{ output: if (all.is_empty()) Ok({ name: d.name }) else Err(all), hints: [] }
+	}
+}
+
+Model : { signup : Form(Draft, Code) }
+</script>
+
+<!-- FM3 on macOS: the key and `edit` in each bind's act; a choice (checkbox, dropdown,
+     segmented, slider) is touched there too. A text field is touched by the submit. -->
+<vstack>
+	<form onsubmit={|_| signup = signup.touch("")}>
+		<text-field bind:value={signup.draft.name} aria-label="Name" />
+		<checkbox title="I agree" bind:checked={signup.draft.agree} />
+		<dropdown choices={["free", "pro"]} bind:value={signup.draft.plan} aria-label="Plan" />
+		<slider min={0} max={10} bind:value={signup.draft.level} aria-label="Level" />
+		<button submit>Save</button>
+	</form>
+	<text>{if (signup.state == Sending) "Saving" else ""}{signup.issues("").len()}</text>
+</vstack>

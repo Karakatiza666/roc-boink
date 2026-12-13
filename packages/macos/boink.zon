@@ -255,6 +255,19 @@
         .{ .name = "checked", .tag = "checkbox", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked (Bool) and a change handler" },
         .{ .name = "group", .refuse = "`bind:group`: the macos target has no radio inputs. For one choice of several, use `<segmented bind:value={p}>` or `<dropdown bind:value={p}>`; for each flag, `<checkbox bind:checked={p}>`." },
     },
+    // FM3: the wiring of a `bind:` into `F.draft.<rest>` (F declared `Form(...)`): the key and
+    // `F.edit(key)` in the bind's act; a choice touches there. The host sends no `blur` and has
+    // no `invalid` look or focus by selector, so a text field is touched by a submit
+    // (`touch("")`) or by the app's own handler (docs/BOINK_SCHEMA.md 27).
+    .form = .{
+        .choice = .{
+            .{ .tag = "checkbox" },
+            .{ .tag = "dropdown" },
+            .{ .tag = "segmented" },
+            .{ .tag = "slider" },
+        },
+        .container = "form",
+    },
     // `bind:` and the animation directives. No `class:` or `style:`: the host has no class or CSS property.
     .directives = .{
         .{ .prefix = "bind", .form = .bind },

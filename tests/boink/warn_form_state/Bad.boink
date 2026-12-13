@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Form
+
+Draft := { name : Str }.{
+	check : Draft -> Form.Report({}, [Required])
+	check = |_| { output: Ok({}), hints: [] }
+}
+
+Model : { signup : Form(Draft, [Required]) }
+</script>
+
+<!-- FM3 (FORM STATE, a warning): nothing shows `signup.state`, so a failed submit is silent. -->
+<form onsubmit={|_| signup = signup.touch("")}>
+	<input bind:value={signup.draft.name} />
+	<button type="submit">Save</button>
+</form>

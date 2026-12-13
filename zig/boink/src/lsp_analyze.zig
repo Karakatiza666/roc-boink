@@ -2325,6 +2325,46 @@ test "lsp_analyze: `window=` of a windowed each (LW3): the schema's doc, the win
     try testing.expect(std.mem.indexOf(u8, dpath.contents.value, "writes `win`") == null);
 }
 
+test "lsp_analyze: a form bind (FM3): the hover lists what boink adds; FORM PATH and TYPED ATTRIBUTE as diagnostics" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\<script lang="roc">
+        \\import core.Form
+        \\
+        \\Draft := { email : Str, agree : Bool }.{
+        \\    check : Draft -> Form.Report({}, [Required])
+        \\    check = |_| { output: Ok({}), hints: [] }
+        \\}
+        \\
+        \\Model : { signup : Form(Draft, [Required]) }
+        \\</script>
+        \\
+        \\<form onsubmit={|_| signup = signup.touch("")}>
+        \\  <input bind:value={signup.draft.email} />
+        \\  <input type="checkbox" bind:checked={signup.draft.agree} />
+        \\  <p>{if (signup.state == Sending) "..." else ""}</p>
+        \\</form>
+        \\
+    ;
+    const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Signup.boink", .text = src, .position = pointAfter(src, "bind:value={signup.dr") })).?;
+    for ([_][]const u8{ "**form** `signup \"email\": edit, touch on blur, aria-invalid, name` writes `signup`", "**hole** `aria-invalid` reads `signup`", "**handler** `form touch (blur), no list` writes `signup`" }) |want|
+        if (std.mem.indexOf(u8, h.contents.value, want) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ want, h.contents.value });
+            return error.TestUnexpectedResult;
+        };
+    const hc = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Signup.boink", .text = src, .position = pointAfter(src, "bind:checked={signup.dr") })).?;
+    try testing.expect(std.mem.indexOf(u8, hc.contents.value, "**form** `signup \"agree\": edit, touch, aria-invalid, name` writes `signup`") != null);
+    // A mistyped key, and a string where a `Bool` goes: boink's errors as diagnostics.
+    const bad = try std.mem.replaceOwned(u8, a, src, "<p>{if", "<p>{signup.issues(\"emial\").len()}{if");
+    const r = try diagnose(a, "/x/Signup.boink", bad);
+    try testing.expectEqualStrings("FORM PATH", r.diagnostics[0].code);
+    const aria = try std.mem.replaceOwned(u8, a, src, "<input bind:value", "<input aria-invalid=\"false\" bind:value");
+    const r2 = try diagnose(a, "/x/Signup.boink", aria);
+    try testing.expectEqualStrings("TYPED ATTRIBUTE", r2.diagnostics[0].code);
+}
+
 test "lsp_analyze: the hover of a `{:case}` payload (JF5): its type from the union, else its pattern" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

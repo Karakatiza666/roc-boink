@@ -44,6 +44,33 @@
     // RT3: the neutral group, the root of the generated router template (`Routes.boink`): a
     // `div` with no box of its own, so the app's CSS sees the root layout's element.
     .group = .{ .tag = "div", .attrs = "style=\"display: contents\"" },
+    // FM3: the ARIA states that are true or false take a `Bool` in braces (`"true"` and
+    // `"false"` on the wire), so `aria-invalid="false"` and a `Str` hole cannot be written.
+    .typed = .{
+        .{ .name = "aria-invalid", .value = "if ({value}) \"true\" else \"false\"", .static = false, .doc = "Bool" },
+        .{ .name = "aria-busy", .value = "if ({value}) \"true\" else \"false\"", .static = false, .doc = "Bool" },
+        .{ .name = "aria-disabled", .value = "if ({value}) \"true\" else \"false\"", .static = false, .doc = "Bool" },
+        .{ .name = "aria-required", .value = "if ({value}) \"true\" else \"false\"", .static = false, .doc = "Bool" },
+        .{ .name = "aria-expanded", .value = "if ({value}) \"true\" else \"false\"", .static = false, .doc = "Bool" },
+        .{ .name = "aria-pressed", .value = "if ({value}) \"true\" else \"false\"", .static = false, .doc = "Bool" },
+    },
+    // FM3: the wiring of a `bind:` into `F.draft.<rest>` (F declared `Form(...)`): the key and
+    // `F.edit(key)` in the bind's act; a choice touches there, any other field on `blur`;
+    // `aria-invalid` and `name` unless given; `novalidate` and the focus effect on its `<form>`;
+    // BUTTON TYPE and RESET in that form (docs/BOINK_SCHEMA.md 27).
+    .form = .{
+        .choice = .{
+            .{ .tag = "select" },
+            .{ .tag = "input", .types = .{ "checkbox", "radio", "range" } },
+        },
+        .blur = "blur",
+        .invalid = "aria-invalid",
+        .name = "name",
+        .container = "form",
+        .novalidate = "novalidate",
+        .focus = "[aria-invalid=\"true\"]",
+        .button = "button",
+    },
     // MW1: the content model of the browser's HTML parser (HTML 13.2.6), for boink's warnings
     // (zig/boink/src/content.zig, docs/BOINK_SCHEMA.md 24.3). A template's nesting mounts as
     // written on the web and on Blitz; the parser of a server-rendered page changes these, so

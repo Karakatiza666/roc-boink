@@ -1,0 +1,7 @@
+── ● BUTTON TYPE ── Bad.boink:15:2
+
+15 | 	<button onclick={|_| n = n + 1}>Add a row</button>
+     	^
+
+A `<button>` with no `type` in a `<form>` with the fields of `signup`: a button with no type submits its form, so this one would submit it too ("Add a row" sends the form). Write `type="button"` for a button with its own `onclick`, or `type="submit"` for the one that submits.
+

@@ -1,0 +1,7 @@
+── ○ FORM STATE ── Bad.boink:14:21
+
+14 | 	<input bind:value={signup.draft.name} />
+     	                   ^
+
+Nothing in the template reads `signup.state`, so a submit that fails (`Failed(p)`, a network error or a status other than 422) shows nothing. Show it, for example `{#match signup.state}{:case Failed(p)}<p role="alert">{Http.message(HttpErr(p))}</p>{:case _}{/match}`.
+

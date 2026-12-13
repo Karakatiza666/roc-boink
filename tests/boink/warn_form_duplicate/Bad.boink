@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Form
+
+Draft := { name : Str, agree : Bool }.{
+	check : Draft -> Form.Report({}, [Required])
+	check = |_| { output: Ok({}), hints: [] }
+}
+
+Model : { signup : Form(Draft, [Required]), seen : Str }
+</script>
+
+<!-- FM3 (DUPLICATE, a warning): boink already adds these `edit` and `touch` calls. A touch
+     on input (not where boink touches) is no duplicate. -->
+<form onsubmit={|_| signup = signup.touch("")}>
+	<input bind:value={signup.draft.name} oninput={|_| signup = signup.edit("name")} onblur={|_| signup = signup.touch("name")} />
+	<input type="checkbox" bind:checked={signup.draft.agree} onchange={|_| signup = Form.touch(signup, "agree")} />
+	<input bind:value={seen} onfocus={|_| signup = signup.touch("name")} />
+	<p>{if (signup.state == Sending) "..." else ""}</p>
+</form>

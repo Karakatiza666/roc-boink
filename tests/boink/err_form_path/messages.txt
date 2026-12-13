@@ -1,0 +1,7 @@
+── ● FORM PATH ── Bad.boink:21:64
+
+21 | 	<p>{if (signup.state == Sending) "..." else ""}{signup.issues("emial").len()}</p>
+     	                                                              ^
+
+`signup.issues("emial")`: no `bind:` of the form `signup` has the key `emial` or a key under it, so this reaches no field (a message there never shows). Its keys are `name`, `email` and `rows.*.label` (`*`: the key of an `{#each}` item). Did you mean `email`?
+

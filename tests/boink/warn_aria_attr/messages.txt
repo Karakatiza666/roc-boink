@@ -7,7 +7,7 @@
 
 ── ○ ARIA ATTRIBUTE ── Bad.boink:7:21
 
-7 | 	<div role="button" aria-checked="true" aria-pressed="false">toggle</div>
+7 | 	<div role="button" aria-checked="true" aria-pressed={Bool.False}>toggle</div>
     	                   ^
 
 `aria-checked` on `role="button"`: the role `button` does not support it, so assistive technology ignores it. The states and properties of `button`, besides the global ones, are `aria-disabled`, `aria-expanded`, `aria-haspopup` and `aria-pressed`.

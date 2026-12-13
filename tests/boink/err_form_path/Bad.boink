@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Form
+
+Row : { id : Str, label : Str }
+
+Draft := { name : Str, email : Str, rows : List(Row) }.{
+	check : Draft -> Form.Report({}, [Required])
+	check = |_| { output: Ok({}), hints: [] }
+}
+
+Model : { signup : Form(Draft, [Required]) }
+</script>
+
+<!-- FM3 (FORM PATH): a literal path that no `bind:` of the form has never reaches a field.
+     `rows.r7.label` and `rows` match the key `rows.*.label`; `emial` matches none. -->
+<form onsubmit={|_| signup = signup.touch("")}>
+	<input bind:value={signup.draft.name} />
+	<input bind:value={signup.draft.email} />
+	{#each signup.draft.rows as r (r.id)}<input bind:value={r.label} />{/each}
+	<p>{signup.issues("rows").len()} {signup.issues("rows.r7.label").len()} {Form.issues(signup, "name").len()}</p>
+	<p>{if (signup.state == Sending) "..." else ""}{signup.issues("emial").len()}</p>
+</form>

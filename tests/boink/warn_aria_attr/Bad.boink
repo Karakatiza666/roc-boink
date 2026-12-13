@@ -4,7 +4,7 @@ Model : { label : Str, open : Bool, id : Str }
 
 <main>
 	<input aria-lable="Name" />
-	<div role="button" aria-checked="true" aria-pressed="false">toggle</div>
+	<div role="button" aria-checked="true" aria-pressed={Bool.False}>toggle</div>
 	<div role="heading" aria-level="2" aria-hidden="false" aria-grabbed="false" aria-dropeffect="none">globals and deprecated globals</div>
 	<span role="generic" aria-label="x">prohibited</span>
 	<div role="img" aria-expanded={open}>a hole value: the name still counts</div>

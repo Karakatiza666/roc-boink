@@ -1,0 +1,7 @@
+── ● TYPED ATTRIBUTE ── Bad.boink:8:9
+
+8 | 	<input aria-invalid="false" />
+    	       ^
+
+`aria-invalid` takes a `Bool` in braces, not text: write `aria-invalid={Bool.False}`.
+
