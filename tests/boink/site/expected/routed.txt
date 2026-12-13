@@ -1,0 +1,48 @@
+site: public/ (index.html, 5 static pages, 404.html)
+exit 0
+== files
+404.html
+_boink/app.HASH.wasm
+_boink/boot.js
+_boink/router.HASH.js
+_boink/runtime.HASH.js
+about.html
+about/index.html
+docs/api.html
+docs/api/index.html
+guide.html
+guide/index.html
+index.html
+login.html
+login/index.html
+posts.html
+posts/index.html
+style.css
+== index.html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'">
+<title>app</title>
+<link rel="modulepreload" href="/docs/_boink/runtime.HASH.js">
+<link rel="preload" href="/docs/_boink/app.HASH.wasm" as="fetch" crossorigin>
+<link rel="stylesheet" href="/docs/style.css">
+<script type="module" src="/docs/_boink/boot.js"></script>
+</head>
+<body><div id="app"></div></body>
+</html>
+== _boink/boot.js
+import { mount } from '/docs/_boink/runtime.HASH.js';
+const f = document.getElementById('boink-flags');
+const at = location.pathname.slice(5) || '/';
+window.app = await mount({
+  wasm: '/docs/_boink/app.HASH.wasm',
+  root: document.getElementById('app'),
+  flags: f ? JSON.parse(f.textContent) : `${at}${location.search}${location.hash}\n${history.state?.i ?? 0}`,
+  hydrate: !!f,
+  check: false,
+  storagePrefix: '/docs:',
+  addons: { router: () => import('/docs/_boink/router.HASH.js') },
+});

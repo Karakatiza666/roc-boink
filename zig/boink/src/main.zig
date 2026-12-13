@@ -41,6 +41,7 @@ const pluginm = @import("plugin.zig");
 const runnerm = @import("runner.zig");
 const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
+const sitem = @import("site.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -58,6 +59,8 @@ const usage =
     \\        by hand, as a route file: --route=page|layout [--route-params=<type>] [--route-layouts=<name>:<Module>,...];
     \\        a template that uses one: --route-sibling=<Module>;page|layout[;<params type>[;<name>:<Module>,...]])
     \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
+    \\       boink site [--roc=<roc>] [--check] --wasm=<app.wasm> [app.roc]
+    \\       (the site of a wasm that was built already, as `boink build` writes it after roc: shell, boot, hashed files, www/)
     \\       boink lsp
     \\       boink plugin pin [app.roc]
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
@@ -229,6 +232,7 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         try Io.File.stdout().writeStreamingAll(ctx.io, out.items);
         return code;
     }
+    if (std.mem.eql(u8, cmd, "site")) return siteCmd(ctx, args[2..]);
     if (std.mem.eql(u8, cmd, "lsp")) return @import("lsp.zig").main(ctx.io, ctx.env, args[2..]);
     // Platform flavors (docs/BUILD_FLAVORS.md).
     if (std.mem.eql(u8, cmd, "flavor")) return @import("flavor.zig").main(ctx.a, ctx.io, args[2..]);
@@ -848,7 +852,138 @@ fn writeKeepStatus(ctx: *Ctx, kp: *const KeepPlan) !void {
     try writeIfChanged(ctx, kp.status, text);
 }
 
+/// `boink build` of a web app with no `--output`: roc builds the wasm into the app's `.boink/`
+/// and the site is written after it (site.zig; the `web` of `Build.roc` says where). With
+/// `--output` roc's own output is the one output, as before.
 fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
+    if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
+    const plan = try sitePlan(ctx, args) orelse return rocCmdRun(ctx, sub, args);
+    const code = try rocCmdRun(ctx, sub, plan.args);
+    // roc exits 2 when it only warns; it exits 1 on an error but may leave a file.
+    if (code != 0 and code != 2) return code;
+    return try writeSite(ctx, plan, code);
+}
+
+const SitePlan = struct {
+    /// The arguments of roc's run: the user's, and the output and the options of a site.
+    args: []const [:0]const u8,
+    app: []const u8,
+    app_dir: []const u8,
+    wasm: []const u8,
+    check: bool,
+};
+
+/// The arguments of a site build, or null when the build is not one: a `--output`, `--dev-keep`
+/// or `--headless`, or an app of another platform than the web's.
+fn sitePlan(ctx: *Ctx, args: []const [:0]const u8) !?SitePlan {
+    var app: ?[]const u8 = null;
+    var check = false;
+    var has: struct { target: bool = false, stack: bool = false, opt: bool = false } = .{};
+    for (args) |x| {
+        if (std.mem.startsWith(u8, x, "--output") or std.mem.eql(u8, x, "-o") or std.mem.eql(u8, x, "--dev-keep") or std.mem.eql(u8, x, "--headless")) return null;
+        if (std.mem.eql(u8, x, "--check")) check = true;
+        if (std.mem.startsWith(u8, x, "--target=")) has.target = true;
+        if (std.mem.startsWith(u8, x, "--wasm-stack-size")) has.stack = true;
+        if (std.mem.startsWith(u8, x, "--opt")) has.opt = true;
+        if (app == null and x.len > 0 and x[0] != '-' and std.mem.endsWith(u8, x, ".roc")) app = x;
+    }
+    const app_path = app orelse "main.roc";
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app_path, ctx.a, .limited(64 << 20)) catch return null;
+    if (!sitem.isWeb(src)) return null;
+    const app_dir = std.fs.path.dirname(app_path) orelse ".";
+    const build_dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", std.fs.path.stem(app_path), "site-build" });
+    const wasm = try std.fs.path.join(ctx.a, &.{ build_dir, "app.wasm" });
+    try Io.Dir.cwd().createDirPath(ctx.io, build_dir);
+    Io.Dir.cwd().deleteFile(ctx.io, wasm) catch {};
+    var all: std.ArrayList([:0]const u8) = .empty;
+    try all.appendSlice(ctx.a, args);
+    try all.append(ctx.a, try std.fmt.allocPrintSentinel(ctx.a, "--output={s}", .{wasm}, 0));
+    // The web platform's wasm: the flags that scripts/roc-build-app.sh gives (the stack size
+    // is the host's STACK_SIZE), and the size build that a site wants.
+    if (!has.target) try all.append(ctx.a, "--target=wasm32");
+    if (!has.stack) try all.append(ctx.a, "--wasm-stack-size=1048576");
+    if (!has.opt) try all.append(ctx.a, "--opt=size");
+    return .{ .args = all.items, .app = app_path, .app_dir = app_dir, .wasm = wasm, .check = check };
+}
+
+/// The site of the wasm that roc made: files, messages, the summary line. `code`: roc's exit.
+fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
+    if (ctx.web.shape != .site) return code;
+    const wasm = Io.Dir.cwd().readFileAlloc(ctx.io, plan.wasm, ctx.a, .limited(1 << 30)) catch {
+        try ctx.err.print(ctx.a, "boink: roc made no wasm file ({s})\n", .{plan.wasm});
+        return 1;
+    };
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, plan.app, ctx.a, .limited(64 << 20)) catch "";
+    const name = std.fs.path.stem(plan.app);
+    const stage_dir = std.fs.path.dirname(plan.wasm).?;
+    const platform = switch (try sitem.loadPlatform(ctx.a, ctx.io, ctx.env, plan.app_dir, app_src, stage_dir)) {
+        .ok => |p| p,
+        .fail => |why| {
+            try ctx.err.print(ctx.a, "boink: the site of {s}: {s}\n", .{ plan.app, why });
+            return 1;
+        },
+    };
+    const statics: ?[]const []const u8 = if (ctx.routes) |t| t.statics else null;
+    const made = try sitem.make(ctx.a, ctx.io, .{
+        .app_dir = plan.app_dir,
+        .name = name,
+        .web = ctx.web,
+        .wasm = wasm,
+        .platform = platform,
+        .statics = statics,
+        .check = plan.check,
+    });
+    try ctx.err.appendSlice(ctx.a, made.messages);
+    if (made.errors > 0) return 1;
+    const out_dir = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
+    try sitem.write(ctx.a, ctx.io, out_dir, try sitem.manifestPath(ctx.a, plan.app_dir, name), made.files);
+    flushErr(ctx);
+    try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.summary(ctx.a, out_dir, made.pages));
+    return code;
+}
+
+/// `boink site --wasm=app.wasm [app.roc]`: the site of a wasm that exists, with the `web` of
+/// the app's `Build.roc` and its routes. What `boink build` does after roc, for a wasm that a
+/// pipeline built with `--output`.
+fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
+    var app: []const u8 = "main.roc";
+    var wasm: ?[]const u8 = null;
+    var check = false;
+    for (args) |x| {
+        if (std.mem.startsWith(u8, x, "--wasm=")) {
+            wasm = x["--wasm=".len..];
+        } else if (std.mem.startsWith(u8, x, "--roc=")) {
+            ctx.emit_roc = x["--roc=".len..];
+        } else if (std.mem.eql(u8, x, "--check")) {
+            check = true;
+        } else if (std.mem.endsWith(u8, x, ".roc")) {
+            app = x;
+        } else {
+            try ctx.err.appendSlice(ctx.a, usage);
+            return 2;
+        }
+    }
+    const file = wasm orelse {
+        try ctx.err.appendSlice(ctx.a, usage);
+        return 2;
+    };
+    const app_dir = std.fs.path.dirname(app) orelse ".";
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch |e| {
+        try ctx.err.print(ctx.a, "boink: cannot read {s}: {s}\n", .{ app, @errorName(e) });
+        return 1;
+    };
+    if (!sitem.isWeb(src)) {
+        try ctx.err.print(ctx.a, "boink: {s} is not an app of the web platform: a site is for the web\n", .{app});
+        return 1;
+    }
+    ctx.emit_app = app;
+    if (!try loadWeb(ctx)) return 1;
+    ctx.target = schemam.forApp(src);
+    if (!try loadRoutes(ctx, app_dir)) return 1;
+    return writeSite(ctx, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = check }, 0);
+}
+
+fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
     var pass: std.ArrayList([]const u8) = .empty;
     var app_at: ?usize = null;
@@ -2530,6 +2665,7 @@ test {
     _ = @import("dev.zig");
     _ = @import("flavor.zig");
     _ = @import("stage.zig");
+    _ = @import("site.zig");
     _ = keepm;
     _ = @import("typewalk.zig");
     _ = labelsm;

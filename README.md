@@ -79,7 +79,7 @@ boink test app.roc                                     # roc test: your expects,
 boink build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
 ```
 
-The last line is the production build of a web app; `www/index.html` loads it with the runtime ([the steps](docs/DEVELOPING.md#release-bundles-and-using-them)). Use `boink new my-app --platform blitz` for a desktop app (`--platform=web|blitz|dvui|macos`).
+The last line is the production build of a web app with a hand-written `www/index.html`, which loads it with the runtime ([the steps](docs/DEVELOPING.md#release-bundles-and-using-them)). Without `--output`, `boink build app.roc` writes a deployable site into `dist/`: the shell, the boot, the hashed runtime and wasm, and `www/` ([the site](docs/GUIDE.md#the-site-of-a-web-build)). Use `boink new my-app --platform blitz` for a desktop app (`--platform=web|blitz|dvui|macos`).
 
 ## Platforms
 
@@ -112,7 +112,7 @@ One model, one set of handlers, several targets. Each has a recipe with the comm
 | `boink new DIR [--platform=web\|blitz\|dvui\|macos] [--routes] [--urls=FILE]` | A new counter app from a template; `--routes` a routed web app |
 | `boink dev [--host=web\|blitz\|macos\|dvui] [--port=N] [--no-host-build] [build options] app.roc [-- app args]` | Build, serve or run, watch, and reload; a markup change needs no build and the model is kept. `--port` is the web server's (default 8788) |
 | `boink check [options] [app.roc]` | Type-check with the templates compiled |
-| `boink build [options] [app.roc]` | Build the app. Takes the options of `roc build`; `--check` makes the check build (render law on, for the browser tests), `--headless` builds a DVUI app on its headless platform |
+| `boink build [options] [app.roc]` | Build the app. Takes the options of `roc build`; a web app with no `--output` gets a site in `dist/` ([the site](docs/GUIDE.md#the-site-of-a-web-build)); `--check` makes the check build (render law on, for the browser tests), `--headless` builds a DVUI app on its headless platform |
 | `boink test [options] [app.roc]` | `roc test` of the app and its modules |
 | `boink run [options] [app.roc] [app args]` | Check, then `roc run` |
 | `boink emit FILE.boink` (also `--out=DIR FILE.boink...`, `--app=app.roc FILE`) | Print the generated Roc of a template, or of a file a plugin claims |

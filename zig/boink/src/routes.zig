@@ -70,6 +70,10 @@ pub const Tree = struct {
     /// `Route.roc` and `Routes.boink` (empty after an error).
     route_roc: []const u8 = "",
     routes_boink: []const u8 = "",
+    /// The URL paths of the static routes (`/about`, `/docs/api`; not `/`), sorted: the pages
+    /// a static host serves from a file of their own (RT16b). A page with a parameter has none; a path that ends in `[...rest]` has its path without the rest, and
+    /// `[[lang]]/docs` has `/docs`.
+    statics: []const []const u8 = &.{},
     messages: []const Msg = &.{},
     errors: u32 = 0,
 
@@ -740,7 +744,34 @@ pub fn scan(a: Allocator, entries: []const Entry, opts: Options) !Tree {
             .types = try a.dupe([]const u8, types.items),
         } });
     }
-    return s.done(files.items, route_roc, routes_boink);
+    var tree = s.done(files.items, route_roc, routes_boink);
+    tree.statics = try staticPaths(a, variants.items);
+    return tree;
+}
+
+/// The paths of the variants that are static segments only, or static segments and a rest
+/// at the end (the path without it), each once, `/` left out.
+fn staticPaths(a: Allocator, variants: []const Variant) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (variants) |v| {
+        var o: std.ArrayList(u8) = .empty;
+        const ok = for (v.items, 0..) |it, k| switch (it.cls) {
+            .static => try o.print(a, "/{s}", .{it.text}),
+            .rest => if (k + 1 != v.items.len) break false,
+            else => break false,
+        } else true;
+        if (!ok or o.items.len == 0) continue;
+        const dup = for (out.items) |p| {
+            if (std.mem.eql(u8, p, o.items)) break true;
+        } else false;
+        if (!dup) try out.append(a, o.items);
+    }
+    std.mem.sort([]const u8, out.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    return out.items;
 }
 
 fn variantLess(_: void, x: Variant, y: Variant) bool {
@@ -1648,6 +1679,20 @@ test "routes: the base path or `#` before every URL" {
     const hash = try testScan(a, &.{"routes/about/Page.boink"}, .{ .web = .{ .urls = .hash } });
     try std.testing.expect(std.mem.indexOf(u8, hash.route_roc, "\"#/${Str.join_with(segments, \"/\")}\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, hash.routes_boink, "urls: Hash") != null);
+}
+
+test "routes: the static paths (RT16b): static segments, an absent optional, a rest without its values, no parameter" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const t = try testScan(a, &.{
+        "routes/Page.boink",                 "routes/about/Page.boink",    "routes/(auth)/login/Page.boink", "routes/[[lang]]/docs/Page.boink",
+        "routes/posts/[...rest]/Page.boink", "routes/[id=U64]/Page.boink", "routes/users/[name]/Page.boink", "routes/[...path]/Page.boink",
+    }, .{});
+    try std.testing.expectEqual(@as(u32, 0), t.errors);
+    var want: std.ArrayList(u8) = .empty;
+    for (t.statics) |p| try want.print(a, "{s} ", .{p});
+    try std.testing.expectEqualStrings("/about /docs /login /posts ", want.items);
 }
 
 test "routes: the scan's errors and the fallback warning" {

@@ -1,0 +1,42 @@
+── ○ ROUTE FALLBACK ── routes/Page.boink:1:1
+
+1 | <p>page</p>
+    ^
+
+No page matches every URL, so a URL that no page matches is `Route.NotFound` and shows the root layout with no page in it. Add a not-found page: `routes/[...path]/Page.boink`.
+
+site: out/ (index.html, 404.html)
+exit 0
+== files
+404.html
+_boink/app.HASH.wasm
+_boink/boot.js
+_boink/router.HASH.js
+_boink/runtime.HASH.js
+index.html
+== index.html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'">
+<title>app</title>
+<link rel="modulepreload" href="/_boink/runtime.HASH.js">
+<link rel="preload" href="/_boink/app.HASH.wasm" as="fetch" crossorigin>
+<script type="module" src="/_boink/boot.js"></script>
+</head>
+<body><div id="app"></div></body>
+</html>
+== _boink/boot.js
+import { mount } from '/_boink/runtime.HASH.js';
+const f = document.getElementById('boink-flags');
+window.app = await mount({
+  wasm: '/_boink/app.HASH.wasm',
+  root: document.getElementById('app'),
+  flags: f ? JSON.parse(f.textContent) : `${location.hash.slice(1) || '/'}\n${history.state?.i ?? 0}`,
+  hydrate: !!f,
+  check: false,
+  storagePrefix: '/:',
+  addons: { router: () => import('/_boink/router.HASH.js') },
+});

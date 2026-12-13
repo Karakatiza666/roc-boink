@@ -1,0 +1,39 @@
+site: dist/ (index.html, 404.html)
+exit 0
+== files
+404.html
+_boink/app.HASH.wasm
+_boink/boot.js
+_boink/router.HASH.js
+_boink/runtime.HASH.js
+extra.css
+favicon.ico
+img/logo.svg
+index.html
+style.css
+== index.html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'">
+<title>app</title>
+<link rel="modulepreload" href="_boink/runtime.HASH.js">
+<link rel="preload" href="_boink/app.HASH.wasm" as="fetch" crossorigin>
+<link rel="stylesheet" href="extra.css">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="_boink/boot.js"></script>
+</head>
+<body><div id="app"></div></body>
+</html>
+== _boink/boot.js
+import { mount } from './runtime.HASH.js';
+window.app = await mount({
+  wasm: new URL('./app.HASH.wasm', import.meta.url).href,
+  root: document.getElementById('app'),
+  flags: '',
+  check: false,
+  storagePrefix: '/:',
+  addons: { router: () => import('./router.HASH.js') },
+});

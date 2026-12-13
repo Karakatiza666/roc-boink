@@ -1,0 +1,8 @@
+── ● WEB SHELL ── www/index.html:5:28
+
+5 |   import { mount } from "./runtime.js";
+                               ^
+
+This page loads runtime.js. boink writes the boot of a site (`_boink/boot.js`, with the runtime, the wasm and the options): remove the script.
+
+exit 1

@@ -1,0 +1,8 @@
+── ● WEB PATH ── www/_boink:1:1
+
+1 | 
+    ^
+
+`_boink/` is the directory of boink's own files in a site (the boot, the runtime, the wasm). Rename this directory.
+
+exit 1

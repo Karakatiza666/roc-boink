@@ -1,0 +1,8 @@
+── ● WEB SHELL ── www/index.html:1:1
+
+1 | <!DOCTYPE html>
+    ^
+
+This page has to have one element with `id="app"`: the app mounts there.
+
+exit 1
