@@ -5,11 +5,13 @@ app [Model, main] {
 }
 
 import core.App
-import html.Html exposing [attr, class, each, el, on_click, on_click_await, on_click_shape, on_click_with, on_file, text, text_of]
+import html.Html exposing [attr, class, each, el, on_click, on_click_await, on_click_run, on_click_shape, on_click_with, on_file, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
 import core.Attr
+import core.Io
+import core.Http
 import core.Await
 
 # Concurrent direct-style tasks and the waits of Await (docs 5.3), tested by
@@ -33,18 +35,6 @@ Model : {
 	url : Str,
 	port : Str,
 	no_port : Str,
-}
-
-# `Await` has no `Io` (an `Io` is made from a `Ctx` task by `Io.of_task`), so `Http.send!` cannot run in
-# an `Await` task; a request there is kind 1 of `wait!` (status 0: no response).
-await_send! : Await, Str, Str, List(U8) => { status : U16, body : List(U8) }
-await_send! = |aw, method, url, body| aw.op!(1, 0, method, url, body)
-
-# The body of a GET as text, or `NetworkError`.
-await_get! : Await, Str => Try(Str, [NetworkError])
-await_get! = |aw, url| {
-	r = await_send!(aw, "GET", url, [])
-	if r.status == 0 Err(NetworkError) else Ok(Str.from_utf8_lossy(r.body))
 }
 
 main = App.{ init!, view }
@@ -96,6 +86,38 @@ deep! = |aw, fr, half, wait!| {
 
 result : (U64, U64) -> Str
 result = |(good, all)| "${good.to_str()}/${all.to_str()}"
+
+# The same recursion in an `Io` task, whose wait is a request (`Http` needs an `Io`, an `Await` has none).
+deep_io! : Io(Model), Frame, U64, (Io(Model) => {}) => (U64, U64)
+deep_io! = |io, fr, half, wait!| {
+	(good, all) =
+		if fr.n == 0 {
+			wait!(io)
+			(0, 0)
+		} else {
+			deep_io!(io, { tag: fr.tag, n: fr.n - 1, sum: fr.sum + fr.n, total: fr.total }, half, wait!)
+		}
+	if fr.n == half {
+		_ = io.sleep!(30)
+	}
+	ok = fr.tag.starts_with("task") and fr.sum + fr.n * (fr.n + 1) // 2 == fr.total
+	(if ok good + 1 else good, all + 1)
+}
+
+deep_b! : Io(Model) => Try({}, [Canceled])
+deep_b! = |io| {
+	got = deep_io!(
+		io,
+		frame("task-b", 200),
+		100,
+		|c| {
+			_ = Http.get("/after/300").send!(c, Http.as_text)
+			{}
+		},
+	)
+	io.write!(|m| { ..m, b: "${result(got)} at ${m.count.to_str()}" })
+	Ok({})
+}
 
 # Recursion with no end: an allocation in each level, so the canary check runs.
 boom! : Await, Frame => U64
@@ -166,23 +188,7 @@ view =
 					},
 				),
 			),
-			button(
-				"deep-b",
-				on_click_await(
-					|aw| {
-						got = deep!(
-							aw,
-							frame("task-b", 200),
-							100,
-							|a| {
-								_ = await_get!(a, "/after/300")
-								{}
-							},
-						)
-						|m| { ..m, b: "${result(got)} at ${m.count.to_str()}" }
-					},
-				),
-			),
+			button("deep-b", on_click_run(|m| m, deep_b!)),
 			out("a", "a: ", |m| m.a),
 			out("b", "b: ", |m| m.b),
 			button(

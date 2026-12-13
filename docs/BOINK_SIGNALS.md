@@ -363,16 +363,16 @@ A subscription is a view node `Sub(kind, arg, handler)`. The handler is an `On` 
 
 ```roc
 el("button", [on_click_await(|aw| {
-	first = await_get!(aw, "/quote") ?? "none"          # waits in place
-	r = await_send!(aw, "POST", "/echo", first.to_utf8())
-	|s| { ..s, chain: Str.from_utf8_lossy(r.body) }  # the write, applied at the end
-})], [text("chain")])
+	aw.sleep!(400)                                       # waits in place
+	aw.sleep!(100)
+	|s| { ..s, nap: "woke at count ${s.count.to_str()}" }  # the write, applied at the end
+})], [text("nap")])
 ```
 
 ```
 click -> on_click_await handler (sync): ctx.spawn!(task) -> roc_task: effect TASK id
 runEffects -> runTask(id): WebAssembly.promising(run_task)(id)      TOP := stack pointer
-  run_task -> task(aw) -> await_get! -> Host.wait! -> roc_wait
+  run_task -> task(aw) -> aw.sleep! -> Host.wait! -> roc_wait
     waitBegin: copy [sp, TOP) to the heap, stack pointer := TOP
     js_wait (Suspending) ... the wasm stack of the task waits
       other events, replies, subscriptions and other tasks run on the stack below TOP
@@ -405,7 +405,7 @@ Waits. All go through the one import `js_wait(kind, num, a, b, c, out)`: one hos
 
 | `Await` method | Kind | Result | JS |
 |---|---|---|---|
-| `op!(1, 0, method, url, body)` (the apps that wait on HTTP wrap it, as `await_send!`) | 1 | status (0: no response) and body | `fetch` |
+| `op!(1, 0, method, url, body)` (HTTP of an `Await` task; apps send with `Http` in `Io` tasks) | 1 | status (0: no response) and body | `fetch` |
 | `sleep!(ms)` | 2 | none | `setTimeout` |
 | `digest!(alg, bytes)` | 3 | hash, no bytes on failure | `crypto.subtle.digest` |
 | `digest_file!(alg, file)` | 4 | hash of the picked file, no bytes on failure | `crypto.subtle.digest` of the `File` |

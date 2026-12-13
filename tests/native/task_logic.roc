@@ -1,6 +1,6 @@
 # Task logic in the test backend, with no browser (docs 5.3). A direct-style
 # task runs with `Await.scripted`, an `Await` that answers from a script, and
-# `TestHost.run_task!` applies its write. This is a program, not an `expect`:
+# `TestHost.run_task!` applies its write; an HTTP task runs on `Io.scripted`. This is a program, not an `expect`:
 # an `expect` cannot call an effectful function, and a task is one.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -14,30 +14,24 @@ import core.View
 import core.Await
 import core.Ctx
 import core.Io
+import core.Http
+import core.Codec
 import core.Lens
 import core.TestHost
 
 Model : { count : I64, chain : Str }
 
-# `Await` has no `Io` (an `Io` is made from a `Ctx` task by `Io.of_task`), so `Http.send!` cannot run in
-# an `Await` task; a request there is kind 1 of `wait!` (status 0: no response).
-await_send! : Await, Str, Str, List(U8) => { status : U16, body : List(U8) }
-await_send! = |aw, method, url, body| aw.op!(1, 0, method, url, body)
-
-# The body of a GET as text, or `NetworkError`.
-await_get! : Await, Str => Try(Str, [NetworkError])
-await_get! = |aw, url| {
-	r = await_send!(aw, "GET", url, [])
-	if r.status == 0 Err(NetworkError) else Ok(Str.from_utf8_lossy(r.body))
-}
-
-# The chain task of examples/await/app.roc: the second request sends the first body.
-chain_task! : Await => (Model -> Model)
-chain_task! = |aw| {
-	first = await_get!(aw, "/quote") ?? "none"
-	aw.sleep!(100)
-	r = await_send!(aw, "POST", "/echo", first.to_utf8())
-	|s| { ..s, chain: "${r.status.to_str()} ${Str.from_utf8_lossy(r.body)} at ${s.count.to_str()}" }
+# The chain task of examples/await/app.roc: the second request sends the first body. It runs in a
+# `Ctx` task that holds an `Io`; here `Io.scripted` answers its requests and the test applies its write.
+chain_task! : Io(Model) => Try(Str, [Canceled])
+chain_task! = |io| {
+	first = Http.get("/quote").send!(io, Http.as_text) ?? "none"
+	io.sleep!(100)?
+	match Http.post("/echo").body(Codec.text, first).send!(io, Http.response) {
+		Ok(r) => Ok("${r.status.to_str()} ${Str.from_utf8_lossy(r.body)}")
+		Err(Canceled) => Err(Canceled)
+		Err(_) => Ok("error")
+	}
 }
 
 view : View(Model)
@@ -49,14 +43,16 @@ main! = |_args| {
 		{ method: "GET", url: "/quote", status: 200, body: "q" },
 		{ method: "POST", url: "/echo", status: 201, body: "echoed" },
 	]
-	h2 = TestHost.run_task!(h, chain_task!, Await.scripted(script))
+	got2 = chain_task!(Io.scripted({ count: 7, chain: "" }, script))?
+	h2 = TestHost.write(h, |s| { ..s, chain: "${got2} at ${s.count.to_str()}" })
 	expect_eq!(h2.html(), "<p id=\"chained\">201 echoed at 7</p>", Chain)?
 	if !h2.lawful() {
 		Err(RenderLaw(h2.html()))
 	}?
-	# No entry for a request: status 0, so `await_get!` gives an error and the task goes on.
-	h3 = TestHost.run_task!(h, chain_task!, Await.scripted([]))
-	expect_eq!(h3.html(), "<p id=\"chained\">0  at 7</p>", NoScript)?
+	# No entry for a request: a network error, so the task goes on with its default.
+	got3 = chain_task!(Io.scripted({ count: 7, chain: "" }, []))?
+	h3 = TestHost.write(h, |s| { ..s, chain: "${got3} at ${s.count.to_str()}" })
+	expect_eq!(h3.html(), "<p id=\"chained\">error at 7</p>", NoScript)?
 	# The other waits, in a task of an `each` item, through the lens to that item.
 	w = TestHost.start(waits_view, { items: [{ id: "a", text: "" }, { id: "b", text: "" }] })
 	waits = [
