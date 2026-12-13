@@ -113,7 +113,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## render shows an await's pending part; a settled await's part is checked against
 	## the static render of that part (docs/BOINK_TASK_WRITES.md 4.2, Q5).
 	lawful : TestHost(s) -> Bool
-	lawful = |h| law_ok(h.live, View.without_notes(View.render_law(h.view, h.model, [])), h.model, [])
+	lawful = |h| law_ok(h.live, without_notes(View.render_law(h.view, h.model, [])), h.model, [])
 
 	## The awaits mounted now, in document order (those in settled parts too), as
 	## "key" while the task runs and "key settled" after it settled.
@@ -1577,3 +1577,11 @@ expect {
 	files = [TestHost.call_op(80, 3, "", []), TestHost.call_op(80, 3, "0\t64", []), TestHost.call_op(82, 0, "a.txt", [1]), TestHost.call_op(82, 3, "b", []), TestHost.call_op(83, 3, "", []), TestHost.call_op(84, 3, "", [])]
 	digest == Digest("SHA-256", [1, 2]) and url == CurrentUrl and get == StoredGet(Local, "laps") and set == StoredSet(Session, "tab", "x") and other == Other(99, 3, "t", []) and session == [StoredGet(Session, "k"), StoredRemove(Session, "k"), StoredKeys(Session)] and bytes == [StoredGetBytes(Local, "b"), StoredSetBytes(Session, "b", [1]), StoredClear(Session), StoredDurable, StoredLock("l"), StoredUnlock(4)] and files == [ReadFile(3), ReadRange(3, 0, 64), SaveFile("a.txt", [1]), SaveCopy(3, "b"), ReleaseFile(3), FileUrl(3)]
 }
+
+# The render law without the notes of a form (the bytes 6 to 7, which the check host takes out).
+without_notes : Str -> Str
+without_notes = |page|
+	match page.split_on("\u(6)") {
+		[] => page
+		[first, ..as rest] => rest.fold(first, |acc, part| Str.concat(acc, part.split_on("\u(7)").drop_first(1).fold("", |a, b| if (a == "") b else "${a}\u(7)${b}")))
+	}

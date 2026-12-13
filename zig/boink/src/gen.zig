@@ -1687,6 +1687,8 @@ pub const Gen = struct {
     e_counter: u32 = 0,
     used_flag: bool = false,
     used_join: bool = false,
+    /// FM14: a form's check note (`boink_orphans`) is in the view.
+    used_orphans: bool = false,
     /// `boink_static_spec`: a static directive in the op list.
     used_static: bool = false,
     /// The op specs of static directives, with their runs (`staticSpec`).
@@ -3106,6 +3108,7 @@ pub const Gen = struct {
             if (w.orphans and r == .field and !g.component) {
                 try k2.append(g.a, .{ .note = .{ .text = f.text, .root = f.root, .path = f.path } });
                 try g.addImport("import core.Form");
+                g.used_orphans = true;
             }
             const eb = try g.leafBody(el.open, el.open, &.{.{ .root = f.root, .path = f.path, .pos = el.open }}, &.{try g.formCall(f, "edit")});
             deps |= try g.writeSet(eb.leaves);
@@ -10103,10 +10106,10 @@ pub const Gen = struct {
         }
     }
 
-    /// FM14: `View.note(|boink_m, _boink_env, _boink_d| Form.orphans(boink_m.F, "F", [keys]))`:
+    /// FM14: `Sub("note", "", Hole(0, "", |boink_m, _boink_env, _boink_d| boink_orphans(boink_m.F, "F", [keys])))`:
     /// the key patterns of every bind of the form in the template (`rows.*.label`).
     fn noteView(g: *Gen, o: *Buf, text: []const u8, root: []const u8, path: []const []const u8) !void {
-        try o.f(g.a, "View.note(|boink_m, _boink_env, _boink_d| Form.orphans(boink_m.{s}", .{root});
+        try o.f(g.a, "Sub(\"note\", \"\", Hole(0, \"\", |boink_m, _boink_env, _boink_d| boink_orphans(boink_m.{s}", .{root});
         for (path) |s| try o.f(g.a, ".{s}", .{s});
         try o.f(g.a, ", {s}, [", .{try g.strLit(text)});
         var first = true;
@@ -10116,7 +10119,7 @@ pub const Gen = struct {
             first = false;
             try o.s(g.a, try g.strLit(k.pattern));
         }
-        try o.s(g.a, "]))");
+        try o.s(g.a, "])))");
     }
 
     fn emitArms(g: *Gen, o: *Out, table: []const Arm, part: ?u32) !void {
@@ -10514,7 +10517,7 @@ pub const Gen = struct {
         try o.ln(a, 0, "}");
 
         // Helpers.
-        if (g.used_str or g.used_flag or g.used_join or g.used_range or g.used_list or g.used_static) {
+        if (g.used_str or g.used_flag or g.used_join or g.used_range or g.used_list or g.used_static or g.used_orphans) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- helpers (later: core.Gen) ----");
             var first = true;
@@ -10533,6 +10536,29 @@ pub const Gen = struct {
                 if (!first) try o.ln(a, 0, "");
                 try o.ln(a, 0, "boink_join : List(Str) -> Str");
                 try o.ln(a, 0, "boink_join = |boink_parts| Str.join_with(boink_parts.keep_if(|boink_p| !boink_p.is_empty()), \" \")");
+                first = false;
+            }
+            if (g.used_orphans) {
+                if (!first) try o.ln(a, 0, "");
+                try o.ln(a, 0, "# The check note of a form (FM14, in the view only): its issues that no key of a bind leads to,");
+                try o.ln(a, 0, "# one line each. A key has `*` for the key of a row; a path above a key or under it is covered.");
+                try o.ln(a, 0, "boink_orphans : Form(i, c), Str, List(Str) -> Str where [i.check : i -> Form.Report(_o, c)]");
+                try o.ln(a, 0, "boink_orphans = |boink_f, boink_name, boink_keys| {");
+                try o.ln(a, 1, "boink_own = match boink_f.draft.check().output {");
+                try o.ln(a, 2, "Ok(_) => []");
+                try o.ln(a, 2, "Err(boink_is) => boink_is");
+                try o.ln(a, 1, "}");
+                try o.ln(a, 1, "boink_lines = boink_own.concat(boink_f.found).map(|boink_x| boink_x.path).keep_if(|boink_p| !boink_keys.any(|boink_k| boink_near(boink_p, boink_k))).map(|boink_p| \"boink: ${boink_name} has an issue at \\\"${boink_p}\\\" and no field there\")");
+                try o.ln(a, 1, "Str.join_with(boink_lines, \"\\n\")");
+                try o.ln(a, 0, "}");
+                try o.ln(a, 0, "");
+                try o.ln(a, 0, "boink_near : Str, Str -> Bool");
+                try o.ln(a, 0, "boink_near = |boink_path, boink_key| {");
+                try o.ln(a, 1, "boink_ps = boink_path.split_on(\".\")");
+                try o.ln(a, 1, "boink_ks = boink_key.split_on(\".\")");
+                try o.ln(a, 1, "boink_n = if (boink_ps.len() < boink_ks.len()) boink_ps.len() else boink_ks.len()");
+                try o.ln(a, 1, "boink_ps.take_first(boink_n).map_with_index(|boink_s, boink_i| boink_s == (boink_ks.get(boink_i) ?? \"\") or boink_ks.get(boink_i) == Ok(\"*\")).all(|boink_x| boink_x)");
+                try o.ln(a, 0, "}");
                 first = false;
             }
             if (g.used_range) {

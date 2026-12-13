@@ -132,21 +132,6 @@ View(s) := [
 	text_of : (s -> Str) -> View(s)
 	text_of = |f| TextOf(View.str_fn(f))
 
-	## A note for the check host (FM14): it prints nothing, and in the web's render law
-	## (`render_law`) its text goes between the bytes 6 and 7, where the check host reads
-	## it and takes it out of the page. A template app's `view` is the law's own (its
-	## `ops` are what mounts), so a release build, which has no law, links none of it.
-	note : Out.Text(s) -> View(s)
-	note = |t| Sub("note", "", Hole(0, "", t))
-
-	## The law render without its notes (what a check host does before it compares).
-	without_notes : Str -> Str
-	without_notes = |page|
-		match page.split_on("\u(6)") {
-			[] => page
-			[first, ..as rest] => rest.fold(first, |acc, part| Str.concat(acc, part.split_on("\u(7)").drop_first(1).fold("", |a, b| if (a == "") b else "${a}\u(7)${b}")))
-		}
-
 	## An element. The rows of a `table` go in a `tbody`, as the HTML parser
 	## puts them, so the templates, the static render and its parse agree.
 	el : Str, List(Attr(s)), List(View(s)) -> View(s)
@@ -1011,14 +996,14 @@ expect {
 		and View.render_in(view, { rows: ["x"], on: Bool.False }, [], Bool.False) == "<ul><li><i>c</i><i>c</i></li>k</ul>"
 }
 
-# FM14: a note shows only in the web's render law, between the bytes 6 and 7.
+# FM14: a note (a "note" subscription that boink writes in the view of a form) shows only in the
+# web's render law, between the bytes 6 and 7.
 expect {
-	view = View.el("p", [], [View.text("a"), View.note(View.str_fn(|n| "x${n}"))])
+	view = View.el("p", [], [View.text("a"), Sub("note", "", Hole(0, "", View.str_fn(|n| "x${n}")))])
 	View.render_law(view, "3", []) == "<p>a\u(6)x3\u(7)</p>"
 		and View.render(view, "3") == "<p>a</p>"
 		and View.render_page(view, "3") == "<p>a</p>"
 		and View.render_in(view, "3", [], Bool.True) == "<p>a</p>"
-		and View.without_notes(View.render_law(view, "3", [])) == "<p>a</p>"
 }
 
 # M9: an await's part (the pending part on a server) is a region too; the law keeps its bytes 2

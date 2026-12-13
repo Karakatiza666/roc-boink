@@ -82,6 +82,26 @@ boink_str = |boink_v| boink_v.to_str()
 boink_flag : Bool -> Str
 boink_flag = |boink_b| if (boink_b) "1" else ""
 
+# The check note of a form (FM14, in the view only): its issues that no key of a bind leads to,
+# one line each. A key has `*` for the key of a row; a path above a key or under it is covered.
+boink_orphans : Form(i, c), Str, List(Str) -> Str where [i.check : i -> Form.Report(_o, c)]
+boink_orphans = |boink_f, boink_name, boink_keys| {
+	boink_own = match boink_f.draft.check().output {
+		Ok(_) => []
+		Err(boink_is) => boink_is
+	}
+	boink_lines = boink_own.concat(boink_f.found).map(|boink_x| boink_x.path).keep_if(|boink_p| !boink_keys.any(|boink_k| boink_near(boink_p, boink_k))).map(|boink_p| "boink: ${boink_name} has an issue at \"${boink_p}\" and no field there")
+	Str.join_with(boink_lines, "\n")
+}
+
+boink_near : Str, Str -> Bool
+boink_near = |boink_path, boink_key| {
+	boink_ps = boink_path.split_on(".")
+	boink_ks = boink_key.split_on(".")
+	boink_n = if (boink_ps.len() < boink_ks.len()) boink_ps.len() else boink_ks.len()
+	boink_ps.take_first(boink_n).map_with_index(|boink_s, boink_i| boink_s == (boink_ks.get(boink_i) ?? "") or boink_ks.get(boink_i) == Ok("*")).all(|boink_x| boink_x)
+}
+
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
@@ -493,7 +513,7 @@ boink_view =
 							},
 					),
 					Switch(0, boink_t(25), |boink_key| Sub("task", " ${boink_key}", boink_on_with("task", 0, 2))),
-					View.note(|boink_m, _boink_env, _boink_d| Form.orphans(boink_m.signup, "signup", ["name", "nick", "email", "agree", "plan", "rows.*.label", "name"])),
+					Sub("note", "", Hole(0, "", |boink_m, _boink_env, _boink_d| boink_orphans(boink_m.signup, "signup", ["name", "nick", "email", "agree", "plan", "rows.*.label", "name"]))),
 				],
 			),
 			View.el("p", [Static("id", "out")], [TextOf(boink_t(26)), View.text("|"), TextOf(boink_t(27)), View.text("|"), TextOf(boink_t(25))]),

@@ -474,9 +474,10 @@ pub const FormWiring = struct {
     /// BUTTON TYPE and RESET: the element whose default type submits its container (`button`);
     /// "": no check.
     button: []const u8 = "",
-    /// FM14: the view of a form container also holds a check note (`View.note`): in the
-    /// render law of a check build, the issues of the form that none of its binds' keys lead
-    /// to (`Form.orphans`), which the check host logs once. A release build has no render law.
+    /// FM14: the view of a form container also holds a check note (a "note" subscription,
+    /// `boink_orphans`): in the render law of a web check build, the issues of the form that
+    /// none of its binds' keys lead to, which the check host logs once. Only the web has a
+    /// render law that takes it out, so Blitz has none (0 B in every release).
     orphans: bool = false,
 };
 
@@ -1031,6 +1032,11 @@ pub const blitz: Schema = blk: {
     var s = html;
     s.name = "blitz";
     s.platforms = &.{"platforms/blitz"};
+    if (s.form) |w| {
+        var nw = w;
+        nw.orphans = false;
+        s.form = nw;
+    }
     const gone = [_][]const u8{"port"};
     var kept: [html.subs.len]Sub = undefined;
     var n: usize = 0;

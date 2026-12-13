@@ -64,20 +64,6 @@ Form(i, c) := {
 		own.concat(f.found).keep_if(|x| covers(prefix, x.path) and f.touched.any(|t| covers(t, x.path)))
 	}
 
-	## The check build's orphan log (FM14): the issues of the form `name`, of its draft's `check`
-	## and of what an effect found, at a path that none of `keys` leads to (a key of a bind
-	## of the form, `*` for the key of a row; a path above a key or under it is covered).
-	## "" when each issue has its field, else one line each, joined by newlines.
-	orphans : Form(i, c), Str, List(Str) -> Str where [i.check : i -> Form.Report(_o, c)]
-	orphans = |f, name, keys| {
-		own = match f.draft.check().output {
-			Ok(_) => []
-			Err(is) => is
-		}
-		lines = own.concat(f.found).map(|x| x.path).keep_if(|p| !keys.any(|k| near(p, k))).map(|p| "boink: ${name} has an issue at \"${p}\" and no field there")
-		Str.join_with(lines, "\n")
-	}
-
 	## The hint of the field at `path` (native attributes).
 	hint : Form(i, c), Str -> Try(Form.Hint, [None]) where [i.check : i -> Form.Report(_o, c)]
 	hint = |f, path| f.draft.check().hints.find_first(|h| h.path == path).map_err(|_| None)
@@ -213,16 +199,6 @@ Form(i, c) := {
 covers : Str, Str -> Bool
 covers = |prefix, path| prefix == "" or path == prefix or path.starts_with("${prefix}.")
 
-# `path` and the key pattern `key` (`rows.*.label`) lead the same way: one is the other's
-# start, a `*` segment standing for any segment.
-near : Str, Str -> Bool
-near = |path, key| {
-	ps = path.split_on(".")
-	ks = key.split_on(".")
-	n = if (ps.len() < ks.len()) ps.len() else ks.len()
-	ps.take_first(n).map_with_index(|s, i| s == (ks.get(i) ?? "") or ks.get(i) == Ok("*")).all(|x| x)
-}
-
 ## The field errors of a 422 body: `{"errors":[{"path":"email","message":"..."}]}`, or
 ## RFC 9457 style `{"errors":[{"pointer":"#/email","detail":"..."}]}`.
 server_issues : Http.Response -> List({ path : Str, text : Str })
@@ -265,16 +241,6 @@ expect {
 	only_rows = f1.issues("").map(|x| x.path) == ["rows.k7.label"]
 	all = (Form.begin(f1) ?? f1).issues("").len() == 2
 	hidden and only_rows and all
-}
-
-expect {
-	f0 : Form(Probe, [Required, Server(Str)])
-	f0 = Form.new({ name: "", rows: [{ id: "k7", label: "" }] })
-	keys = ["name", "rows.*.label"]
-	# Every issue has a field (a row's path, matched by `*`), and a missing key is logged once per issue.
-	f0.orphans("form", keys) == ""
-		and f0.orphans("form", ["name"]) == "boink: form has an issue at \"rows.k7.label\" and no field there"
-		and f0.orphans("form", ["nam", "rows"]) == "boink: form has an issue at \"name\" and no field there"
 }
 
 expect {
