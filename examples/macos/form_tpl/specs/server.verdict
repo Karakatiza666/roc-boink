@@ -1,0 +1,25 @@
+test "Form: a 422 answer, then a saved form"
+ok 1 fill label "Name" "Ann"
+ok 2 fill label "Email" "ann@example.com"
+ok 3 select-option label "Plan" "Pro"
+ok 4 check label "Agree"
+ok 5 submit css "form"
+ok 6 expect-pending-effects 1
+ok 7 expect-visible text "Saving..."
+ok 8 expect-disabled role button "Save" true
+ok 9 stub-http "taken" "https://example.com/api/signup" 422 "{\"errors\":[{\"path\":\"email\",\"message\":\"Already registered\"}]}"
+ok 10 run-effect 1
+ok 11 expect-pending-effects 0
+ok 12 expect-visible text "Already registered"
+ok 13 expect-absent text "Saving..."
+ok 14 expect-disabled role button "Save" false
+ok 15 fill label "Email" "ann@example.org"
+ok 16 expect-absent text "Already registered"
+ok 17 submit css "form"
+ok 18 expect-pending-effects 1
+ok 19 stub-http "created" "https://example.com/api/signup" 201 ""
+ok 20 run-effect 2
+ok 21 expect-pending-effects 0
+ok 22 expect-visible text "Saved"
+ok 23 expect-law
+passed 23 of 23

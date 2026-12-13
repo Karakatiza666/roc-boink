@@ -107,6 +107,36 @@ if [ $mutant = 1 ]; then
 	echo "spec-macos: mutant (the counter without +1) killed: $(grep -m1 -E '^(fail|error) ' "$work/out/counter.mutant" | sed 's/ # .*//')"
 fi
 if [ $mutant = 1 ]; then
+	# The form mutant (FM6): a submit that sends the draft with no check (`Form.save!` in place of
+	# `Form.submit!`), so the form submits while a required field is empty, must fail invalid.scm at
+	# its `expect-pending-effects 0`.
+	s=examples/macos/form_tpl/specs/invalid.scm
+	app=examples/macos/form_tpl/app.roc
+	m=$work/mutant-form
+	mkdir -p "$m/examples/macos"
+	ln -s "$root/platforms" "$m/platforms"
+	ln -s "$root/packages" "$m/packages"
+	cp -r examples/macos/form_tpl "$m/examples/macos/form_tpl"
+	rm -rf "$m/examples/macos/form_tpl/.boink"
+	python3 -I - "$m/examples/macos/form_tpl/Signup.boink" <<-'PY' || exit 1
+		import sys
+		p = sys.argv[1]
+		s = open(p).read()
+		old = "Form.submit!(w, io, spec)"
+		new = 'Form.save!(w, io, |d, io2| Http.post("https://example.com/api/signup").json({ name: d.name, email: d.email, plan: d.plan, agree: d.agree }).send!(io2, Http.empty))'
+		assert s.count(old) == 1, "the mutant does not apply (Signup.boink changed)"
+		open(p, "w").write(s.replace(old, new))
+	PY
+	build_app "$m" "$app" "$work/bin/mutant-form" || exit 1
+	run_lines "$work/bin/mutant-form" "$work/lines/invalid.txt" "$work/out/invalid.mutant" || exit 1
+	if scripts/spec-verdict.sh macos "$s" "$work/out/invalid.mutant" 2>/dev/null; then
+		echo "spec-macos: the form mutant (a submit with no check) was not killed" >&2
+		exit 1
+	fi
+	grep -Eq '^fail [0-9]+ expect-pending-effects 0' "$work/out/invalid.mutant" || { echo "spec-macos: the form mutant failed at the wrong step" >&2; exit 1; }
+	echo "spec-macos: form mutant (a submit with a required field empty) killed: $(grep -m1 -E '^(fail|error) ' "$work/out/invalid.mutant" | sed 's/ # .*//')"
+fi
+if [ $mutant = 1 ]; then
 	# The Linux fallback mutant (MAA2): the test host whose table model's `animatedChange` always
 	# falls through to `noteNumberOfRowsChanged` (BOINK_LINUX_MUTANT=fallback, the Swift bug of MA1)
 	# must fail fade-rows.scm at its first `expect-appkit insertAnimated 1 1`: the model's branch is

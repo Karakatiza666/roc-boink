@@ -150,6 +150,8 @@ spec host_calls_tpl host_calls
 spec file_inspector_tpl inspect
 spec effects_tpl effects
 spec names_tpl names
+spec form_tpl invalid
+spec form_tpl server
 spec focus_tpl pin
 spec focus_tpl text-entry
 spec fade_rows_tpl fade-rows
