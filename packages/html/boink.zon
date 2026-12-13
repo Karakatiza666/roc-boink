@@ -71,6 +71,31 @@
         .focus = "[aria-invalid=\"true\"]",
         .button = "button",
         .orphans = true,
+        // FM9: the native attributes of a field's rules (`F.hint(key)`), each unless the element has it.
+        .constraints = .{
+            .{ .attr = "required", .flag = true, .value = "boink_flag({hint}.map_ok(|boink_h| boink_h.required) ?? Bool.False)", .on = .{
+                .{ .tag = "input", .types = .{ "", "text", "search", "url", "tel", "email", "password", "number", "date", "time", "datetime-local", "month", "week", "checkbox", "radio", "file" } },
+                .{ .tag = "select" },
+                .{ .tag = "textarea" },
+            } },
+            .{ .attr = "minlength", .value = "{hint}.map_ok(|boink_h| if (boink_h.min_len == 0) \"\" else boink_h.min_len.to_str()) ?? \"\"", .on = .{
+                .{ .tag = "input", .types = .{ "", "text", "search", "url", "tel", "email", "password" } },
+                .{ .tag = "textarea" },
+            } },
+            .{ .attr = "maxlength", .value = "{hint}.map_ok(|boink_h| if (boink_h.max_len == 0) \"\" else boink_h.max_len.to_str()) ?? \"\"", .on = .{
+                .{ .tag = "input", .types = .{ "", "text", "search", "url", "tel", "email", "password" } },
+                .{ .tag = "textarea" },
+            } },
+            .{ .attr = "min", .value = "{hint}.map_ok(|boink_h| boink_h.min) ?? \"\"", .on = .{
+                .{ .tag = "input", .types = .{ "number", "range", "date", "time", "datetime-local", "month", "week" } },
+            } },
+            .{ .attr = "max", .value = "{hint}.map_ok(|boink_h| boink_h.max) ?? \"\"", .on = .{
+                .{ .tag = "input", .types = .{ "number", "range", "date", "time", "datetime-local", "month", "week" } },
+            } },
+            .{ .attr = "step", .value = "{hint}.map_ok(|boink_h| boink_h.step) ?? \"\"", .on = .{
+                .{ .tag = "input", .types = .{ "number", "range", "date", "time", "datetime-local", "month", "week" } },
+            } },
+        },
     },
     // MW1: the content model of the browser's HTML parser (HTML 13.2.6), for boink's warnings
     // (zig/boink/src/content.zig, docs/BOINK_SCHEMA.md 24.3). A template's nesting mounts as

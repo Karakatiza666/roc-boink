@@ -1,6 +1,7 @@
 <script lang="roc">
 import core.Ctx
 import core.Form
+import core.Bind
 
 Row : { id : Str, label : Str }
 
@@ -9,15 +10,23 @@ Code : [Required, TooShort, Taken, Server(Str)]
 Out : { name : Str, email : Str }
 
 ## The draft of the form checks itself (`Form.Report`): its issues by key.
-Draft := { name : Str, nick : Str, email : Str, agree : Bool, plan : Str, rows : List(Row) }.{
+Draft := { name : Str, nick : Str, email : Str, age : Bind.Entry(U8), agree : Bool, plan : Str, rows : List(Row) }.{
 	check : Draft -> Form.Report(Out, Code)
 	check = |d| {
 		name = if (d.name.is_empty()) [{ path: "name", code: Required }] else []
 		email = if (d.email.count_utf8_bytes() < 3) [{ path: "email", code: TooShort }] else []
 		agree = if (d.agree) [] else [{ path: "agree", code: Required }]
 		rows = d.rows.keep_if(|r| r.label.is_empty()).map(|r| { path: "rows.${r.id}.label", code: Required })
+		hint = |path| { path, index: path, required: Bool.False, min_len: 0, max_len: 0, min: "", max: "", step: "" }
+		hints = [
+			{ ..hint("name"), required: Bool.True, max_len: 20 },
+			{ ..hint("email"), required: Bool.True, min_len: 3 },
+			{ ..hint("age"), min: "0", max: "120", step: "1" },
+			{ ..hint("agree"), required: Bool.True },
+			{ ..hint("plan"), required: Bool.True },
+		]
 		all = name.concat(email).concat(agree).concat(rows)
-		{ output: if (all.is_empty()) Ok({ name: d.name, email: d.email }) else Err(all), hints: [] }
+		{ output: if (all.is_empty()) Ok({ name: d.name, email: d.email }) else Err(all), hints }
 	}
 }
 
@@ -46,7 +55,7 @@ Model : { signup : Form(Draft, Code), next : U64, left : Str, plain : Str, notfo
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
-	signup: Form.new({ name: "", nick: "", email: "", agree: Bool.False, plan: "free", rows: [{ id: "r1", label: "" }] }),
+	signup: Form.new({ name: "", nick: "", email: "", age: Err(Empty), agree: Bool.False, plan: "free", rows: [{ id: "r1", label: "" }] }),
 	next: 2,
 	left: "",
 	plain: "",
@@ -81,6 +90,9 @@ init! = |_flags, _ctx| {
 		{#each signup.draft.rows as r (r.id)}
 			<div><input class="row" bind:value={r.label} /><button type="button" onclick={|_| drop(r)}>Remove</button></div>
 		{/each}
+		<!-- FM9: the field's hints become native attributes (`required`, `maxlength`, `min`, `max`, `step`), each unless the element has its own. -->
+		<input id="age" type="number" bind:value={signup.draft.age} />
+		<input id="mine" bind:value={signup.draft.name} required={Bool.False} maxlength="5" />
 		<!-- An element with its own `name` and `aria-invalid`: boink adds neither. -->
 		<input id="own" bind:value={signup.draft.name} name="who" aria-invalid={signup.draft.name == "x"} />
 		<!-- Not a form: no wiring. -->

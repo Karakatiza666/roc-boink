@@ -4,10 +4,10 @@ MacForm.boink:25:2  form  the focus effect of signup  reads signup
 MacForm.boink:25:22  handler  submit, no list  writes signup
 MacForm.boink:26:27  hole  bind:value  reads signup.draft.name
 MacForm.boink:26:27  hole  invalid  reads signup
+MacForm.boink:26:27  hole  maxlength  reads signup
 MacForm.boink:26:27  handler  bind:value (input), no list  writes signup signup.draft.name
 MacForm.boink:26:27  handler  form touch (blur), no list  writes signup
-MacForm.boink:26:27  form  signup "name": edit, touch on blur, invalid  writes signup
-MacForm.boink:26:57  hole  maxlength  reads nothing
+MacForm.boink:26:27  form  signup "name": edit, touch on blur, invalid, maxlength  writes signup
 MacForm.boink:27:43  hole  bind:checked  reads signup.draft.agree
 MacForm.boink:27:43  hole  invalid  reads signup
 MacForm.boink:27:43  handler  bind:checked (change), no list  writes signup signup.draft.agree

@@ -1,0 +1,15 @@
+test "FM9 native attributes from the hints"
+ok 1 expect-attr css "#name" "required" ""
+ok 2 expect-attr css "#name" "minlength" "2"
+ok 3 expect-attr css "#name" "maxlength" "20"
+ok 4 expect-no-attr css "#name" "min"
+ok 5 expect-no-attr css "#nick" "required"
+ok 6 expect-attr css "#nick" "maxlength" ""
+ok 7 expect-attr css "#age" "min" "0"
+ok 8 expect-attr css "#age" "max" "120"
+ok 9 expect-attr css "#age" "step" "1"
+ok 10 expect-no-attr css "#age" "required"
+ok 11 expect-no-attr css "#own" "required"
+ok 12 expect-attr css "#own" "maxlength" "5"
+ok 13 expect-law
+passed 13 of 13

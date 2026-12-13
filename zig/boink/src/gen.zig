@@ -2848,6 +2848,16 @@ pub const Gen = struct {
             }
             try adds.print(g.a, ", {s}", .{w.name});
         }
+        // FM9: the native attributes of the field's rules (`F.hint(key)`), unless given.
+        const tag = el.tag.text(g.src);
+        const st = try g.statics(el);
+        for (w.constraints) |c| {
+            if (g.hasAttr(el, c.attr) or !schemam.Schema.constraintOn(c, tag, st)) continue;
+            const hb = try g.synthBuf(try g.formCall(f, "hint"));
+            const h = try g.textHole(pos, c.attr, &.{hb}, try g.spliceBuf(c.value, &.{.{ .key = "hint", .code = hb }}));
+            try out.append(g.a, .{ .hole = .{ .kind = if (c.flag) sc.holes.flag else sc.holes.attr, .name = c.attr, .idx = h } });
+            try adds.print(g.a, ", {s}", .{c.attr});
+        }
         if (g.form_scopes.items.len > 0) {
             const fs = &g.form_scopes.items[g.form_scopes.items.len - 1];
             for (fs.forms.items) |x| {

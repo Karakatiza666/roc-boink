@@ -24,7 +24,7 @@ view = Signup.view
 
 start : Model
 start = {
-	signup: Form.new({ name: "", nick: "", email: "", agree: Bool.False, plan: "free", rows: [{ id: "r1", label: "" }, { id: "r7", label: "x" }] }),
+	signup: Form.new({ name: "", nick: "", email: "", age: Err(Empty), agree: Bool.False, plan: "free", rows: [{ id: "r1", label: "" }, { id: "r7", label: "x" }] }),
 	next: 2,
 	left: "",
 	plain: "",
@@ -69,10 +69,18 @@ expect {
 	page.contains("novalidate") and page.contains("name=\"who\"") and page.contains("name=\"email\"") and !page.contains("name=\"plain\"")
 }
 
+# FM9: the hints become native attributes unless the element has its own (`#mine` has
+# `required={Bool.False}` and `maxlength="5"`); a field with no hint has the empty value.
+expect {
+	page = TestHost.start(view, start).html()
+	n = |s| page.split_on(s).len() - 1
+	page.contains("maxlength=\"20\"") and page.contains("minlength=\"3\"") and page.contains("min=\"0\"") and page.contains("max=\"120\"") and page.contains("step=\"1\"") and n(" required") == 5 and n("maxlength=\"5\"") == 1
+}
+
 # A submit shows every issue (`touch("")`).
 expect {
 	h = TestHost.start(view, start).write(|m| { ..m, signup: m.signup.touch("") })
-	invalid(h) == 4 and h.lawful()
+	invalid(h) == 5 and h.lawful()
 }
 
 # FM14: the view's note (the web's render law only) lists an issue that no bind's key leads to,

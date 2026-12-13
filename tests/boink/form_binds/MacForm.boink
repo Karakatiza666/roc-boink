@@ -10,7 +10,7 @@ Draft := { name : Str, agree : Bool, plan : Plan, tier : Str, level : U8 }.{
 	check : Draft -> Form.Report({ name : Str }, Code)
 	check = |d| {
 		all = (if (d.name.is_empty()) [{ path: "name", code: Required }] else []).concat(if (d.agree) [] else [{ path: "agree", code: Required }])
-		{ output: if (all.is_empty()) Ok({ name: d.name }) else Err(all), hints: [] }
+		{ output: if (all.is_empty()) Ok({ name: d.name }) else Err(all), hints: [{ path: "name", index: "name", required: Bool.True, min_len: 0, max_len: 20, min: "", max: "", step: "" }] }
 	}
 }
 
@@ -23,7 +23,7 @@ Model : { signup : Form(Draft, Code) }
      binds a `Plan` through `values` (parallel to `choices`), the slider a `U8`. -->
 <vstack>
 	<form onsubmit={|_| signup = signup.touch("")}>
-		<text-field bind:value={signup.draft.name} maxlength={20} aria-label="Name" />
+		<text-field bind:value={signup.draft.name} aria-label="Name" />
 		<checkbox title="I agree" bind:checked={signup.draft.agree} />
 		<dropdown choices={["free", "pro"]} values={[Free, Pro]} bind:value={signup.draft.plan} aria-label="Plan" />
 		<segmented choices={["a", "b"]} bind:value={signup.draft.tier} aria-label="Tier" />

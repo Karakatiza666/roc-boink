@@ -1580,6 +1580,7 @@ A `bind:` whose path is `F.draft.<rest>`, where `F` is declared `Form(...)` (cor
 | `aria-invalid={!F.issues(key).is_empty()}` (`invalid`), unless the element has it | `invalid` |
 | `name="<key>"` (a hole for a key with an each key), unless given (`name`) | `name` |
 | `novalidate` on each `<form>` (`container`) with form binds (`novalidate`), unless given | `container` |
+| The native constraint attributes of the field's rules, from `F.hint(key)` (`constraints`), each only on the elements it means something on and unless the element has it: `required` (a flag) on inputs, `select`, `textarea`; `minlength`, `maxlength` (the empty text when the rule has none) on text inputs and `textarea`; `min`, `max`, `step` on number, range, date and time inputs | `constraints` |
 | One task node per form in that container, keyed on `F.focus`: when it changes (not at the start, `focus` 0), `ctx.focus!(focus)` moves the focus to the first invalid field | `focus` |
 
 | Field of `form` | Type | html | macOS |
@@ -1591,6 +1592,7 @@ A `bind:` whose path is `F.draft.<rest>`, where `F` is declared `Form(...)` (cor
 | `container`, `novalidate` | element, flag | `form`, `novalidate` | `form`, none |
 | `focus` | selector | `[aria-invalid="true"]` | none |
 | `button` | element | `button` (BUTTON TYPE, RESET) | none |
+| `constraints` | `{ attr, flag, value, on }` list (`value` is Roc over `{hint}`, the `Form.Hint` of the key; `on` is `{ tag, types }`, `""` in `types` meaning no `type`) | `required`, `minlength`, `maxlength`, `min`, `max`, `step` | none |
 
 It is the frontend's own: an included schema cannot set it. DVUI has no entry: a DVUI template calls `touch` and `edit` itself, as an L3 view does.
 

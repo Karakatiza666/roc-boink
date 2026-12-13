@@ -1,0 +1,38 @@
+<script lang="roc">
+import core.Ctx
+import core.Form
+import core.Bind
+
+# FM9: the hints of a form's rules become native attributes (tests/spec/specs/form_hints.scm,
+# web and Blitz): `required`, `minlength`, `maxlength`, and `min`, `max`, `step` on a number input.
+Draft := { name : Str, nick : Str, age : Bind.Entry(U8) }.{
+	check : Draft -> Form.Report({}, [Required])
+	check = |d| {
+		hint = |path| { path, index: path, required: Bool.False, min_len: 0, max_len: 0, min: "", max: "", step: "" }
+		hints = [
+			{ ..hint("name"), required: Bool.True, min_len: 2, max_len: 20 },
+			{ ..hint("age"), min: "0", max: "120", step: "1" },
+		]
+		issues = if (d.name.is_empty()) [{ path: "name", code: Required }] else []
+		{ output: if (issues.is_empty()) Ok({}) else Err(issues), hints }
+	}
+}
+
+Model : { signup : Form(Draft, [Required]) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { signup: Form.new({ name: "", nick: "", age: Err(Empty) }) }
+</script>
+
+<main>
+	<form>
+		<input id="name" bind:value={signup.draft.name} />
+		<!-- No hint: the empty value, which is no constraint. -->
+		<input id="nick" bind:value={signup.draft.nick} />
+		<input id="age" type="number" bind:value={signup.draft.age} />
+		<!-- Its own attributes win. -->
+		<input id="own" bind:value={signup.draft.name} required={Bool.False} maxlength="5" />
+	</form>
+</main>

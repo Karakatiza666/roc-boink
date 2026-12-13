@@ -482,9 +482,17 @@ pub const FormWiring = struct {
     /// none of its binds' keys lead to, which the check host logs once. Only the web has a
     /// render law that takes it out, so Blitz has none (0 B in every release).
     orphans: bool = false,
+    /// FM9: the native constraint attributes of a field, from its `F.hint(key)`, each only on
+    /// the elements it means something on and unless the element has it.
+    constraints: []const Constraint = &.{},
 };
 
-/// An element of `FormWiring.choice`: the tag, and the static `type`s it needs (empty: any).
+/// A native attribute of a form field (`FormWiring.constraints`): its name, whether it is a
+/// flag, the Roc of its value (`{hint}` is `F.hint(key)`) and the elements it goes on.
+pub const Constraint = struct { attr: []const u8, flag: bool = false, value: []const u8, on: []const FormElement };
+
+/// An element of `FormWiring.choice`: the tag, and the static `type`s it needs (empty: any;
+/// `""` in the list: no `type` attribute).
 pub const FormElement = struct { tag: []const u8, types: []const []const u8 = &.{} };
 
 /// The windowed list of a frontend (docs/BOINK_SCHEMA.md 22). No entry: `window=` is an error.
@@ -732,6 +740,21 @@ pub const Schema = struct {
             if (!eql(c.tag, tag)) continue;
             if (c.types.len == 0) return true;
             for (st) |m| if (eql(m.attr, "type") and has(c.types, m.text)) return true;
+        }
+        return false;
+    }
+
+    /// FM9: the constraint `c` goes on the element `tag` with static attributes `st`.
+    pub fn constraintOn(c: Constraint, tag: []const u8, st: []const Match) bool {
+        for (c.on) |e| {
+            if (!eql(e.tag, tag)) continue;
+            if (e.types.len == 0) return true;
+            var typed = false;
+            for (st) |m| if (eql(m.attr, "type")) {
+                typed = true;
+                if (has(e.types, m.text)) return true;
+            };
+            if (!typed and has(e.types, "")) return true;
         }
         return false;
     }

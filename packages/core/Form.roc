@@ -65,6 +65,7 @@ Form(i, c) := {
 	}
 
 	## The hint of the field at `path` (native attributes).
+	## It runs `check()` on each call: one check per attribute (0.0.5 follow-up: once per draft change).
 	hint : Form(i, c), Str -> Try(Form.Hint, [None]) where [i.check : i -> Form.Report(_o, c)]
 	hint = |f, path| f.draft.check().hints.find_first(|h| h.path == path).map_err(|_| None)
 

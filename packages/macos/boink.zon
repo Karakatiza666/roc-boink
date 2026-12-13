@@ -279,6 +279,12 @@
             .{ .tag = "slider" },
         },
         .container = "form",
+        // FM9: the field's `max_len` hint, as the limit of the typing (the empty text is none).
+        .constraints = .{
+            .{ .attr = "maxlength", .value = "{hint}.map_ok(|boink_h| if (boink_h.max_len == 0) \"\" else boink_h.max_len.to_str()) ?? \"\"", .on = .{
+                .{ .tag = "text-field" },
+            } },
+        },
     },
     // `bind:` and the animation directives. No `class:` or `style:`: the host has no class or CSS property.
     .directives = .{

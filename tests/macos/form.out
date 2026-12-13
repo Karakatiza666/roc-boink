@@ -1,9 +1,9 @@
 > start
-= TEMPLATE 2 PROTO 20 ATTRDEF 35 HANDLER 8 SLOT 1 CLONE 2 TEXT 4 ATTR 22 PROP 4 | views 13 calls 0 blocks 2
+= TEMPLATE 2 PROTO 20 ATTRDEF 36 HANDLER 8 SLOT 1 CLONE 2 TEXT 4 ATTR 23 PROP 4 | views 13 calls 0 blocks 2
 > type text-field "Name" "abcdefghij"
-= PROP 1 | views 0 calls 16 blocks 2
+= PROP 1 | views 0 calls 17 blocks 2
 > type text-field "Name" "klmnopq"
-= PROP 1 | views 0 calls 16 blocks 2
+= PROP 1 | views 0 calls 17 blocks 2
 > type text-field "Name" "z"
 = | views 0 calls 0 blocks 2
 > dump
@@ -13,7 +13,7 @@
       (vstack :spacing "4" :align "fill"
         (text-field :value "abcdefghijkl" :invalid "false" :placeholder "Name" :aria-label "Name" :maxlength "12")
         (text :color "red" "")
-        (text-field :value "" :invalid "false" :placeholder "Email" :aria-label "Email")
+        (text-field :value "" :invalid "false" :maxlength "" :placeholder "Email" :aria-label "Email")
         (text :color "red" "")
         (segmented :choices "Free\nPro\nTeam" :value "Free" :invalid "false" :aria-label "Plan")
         (slider :min "1" :max "10" :value "1" :invalid "false" :aria-label "Seats")
@@ -22,9 +22,9 @@
         (button :submit "" :enabled "true" "Save")
         (text "")))))
 > fill text-field "Name" "A"
-= PROP 1 | views 0 calls 16 blocks 2
+= PROP 1 | views 0 calls 17 blocks 2
 > type text-field "Email" "a"
-= TEXT 1 ATTR 1 PROP 1 | views 0 calls 32 blocks 2
+= TEXT 1 ATTR 1 PROP 1 | views 0 calls 34 blocks 2
 > dump
 (window
   (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
@@ -32,7 +32,7 @@
       (vstack :spacing "4" :align "fill"
         (text-field :value "A" :invalid "true" :placeholder "Name" :aria-label "Name" :maxlength "12")
         (text :color "red" "At least 2 characters")
-        (text-field :value "a" :invalid "false" :placeholder "Email" :aria-label "Email")
+        (text-field :value "a" :invalid "false" :maxlength "" :placeholder "Email" :aria-label "Email")
         (text :color "red" "")
         (segmented :choices "Free\nPro\nTeam" :value "Free" :invalid "false" :aria-label "Plan")
         (slider :min "1" :max "10" :value "1" :invalid "false" :aria-label "Seats")
