@@ -224,7 +224,20 @@ Emit := [].{
 			ExpectNoAttr({ target, name }) => [Emit.loc(target), q(name)]
 			ExpectChecked(l, b) | ExpectDisabled(l, b) => [Emit.loc(l), if (b) "true" else "false"]
 			ExpectCount(l, k) => [Emit.loc(l), k.to_str()]
-			StubHttp({ label, url, status, body, headers }) => [q(label), q(url), status.to_str(), q(body)].concat(headers.join_map(|h| [q(h.name), q(h.value)]))
+			StubHttp({ label, url, status, body, headers, after, chunks, every: gap }) =>
+				[q(label), q(url), status.to_str(), q(body)]
+					.concat(headers.join_map(|h| [q(h.name), q(h.value)]))
+					.concat(if (after == 0) [] else [":after", after.to_str()])
+					.concat(if (gap == 0) [] else [":every", gap.to_str()])
+					.concat(if (chunks.is_empty()) [] else [":chunks", chunks.len().to_str()].concat(chunks.map(q)))
+			ExpectRequest({ url, method, headers, body, count }) =>
+				[":url", q(url), ":method", q(method)]
+					.concat(headers.join_map(|h| [":header", q(h.name), q(h.value)]))
+					.concat(match body {
+						Any => []
+						Is(b) => [":body", q(b)]
+					})
+					.concat(if (count == 1) [] else [":count", count.to_str()])
 			StubHttpReject({ label, kind, detail }) => [q(label), if (kind == Network) "network" else "timeout", q(detail)]
 			RunEffect(k) | ExpectPendingEffects(k) | TickInterval(k) | ExpectCalls(k) | ExpectWrites(k) | ExpectBlocks(k) | ExpectSubs(k) | ExpectLeaving(k) | Advance(k) | Wait(k) => [k.to_str()]
 			EmitPort({ port, json }) => [q(port), q(json)]
@@ -481,6 +494,21 @@ expect {
 expect {
 	match Step.parse(every) {
 		Ok(spec) => Emit.read(Emit.lines(spec)).map_ok(Emit.lines) == Ok(Emit.lines(spec))
+		Err(_) => Bool.False
+	}
+}
+
+## F5: the lines of a stub with `:after`, `:chunks` and `:every`, and of `expect-request`, and the lines read back.
+expect {
+	text = "(test \"f\" (steps (stub-http \"s\" :url \"/s\" :status 200 :headers ((\"a\" \"b\")) :after 250 :chunks (\"x y\" \"z\") :every 40) (expect-request :url \"/s\" :method \"POST\" :header (\"X\" \"1\") :header (\"Y\" \"2\") :body \"{}\" :count 2) (expect-request :url \"/s\" :method \"GET\")))"
+	want =
+		\\test "f"
+		\\stub-http "s" "/s" 200 "x yz" "a" "b" :after 250 :every 40 :chunks 2 "x y" "z"
+		\\expect-request :url "/s" :method "POST" :header "X" "1" :header "Y" "2" :body "{}" :count 2
+		\\expect-request :url "/s" :method "GET"
+		\\
+	match Step.parse(text) {
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(want).map_ok(Step.shape) == Ok(Step.shape(spec))
 		Err(_) => Bool.False
 	}
 }

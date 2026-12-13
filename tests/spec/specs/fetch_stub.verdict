@@ -1,0 +1,52 @@
+test "Stubs: after, request order, retry, stream chunks, expect-request"
+ok 1 expect-text css "#starts" "0"
+ok 2 stub-http "a" "/s/a" 200 "A" :after 500
+ok 3 stub-http "b" "/s/b" 200 "B" :after 100
+ok 4 click css "#a"
+ok 5 click css "#b"
+ok 6 expect-text css "#starts" "2"
+ok 7 expect-text css "#shown" ""
+ok 8 expect-request :url "/s/a" :method "GET"
+ok 9 expect-request :url "/s/b" :method "GET"
+ok 10 advance 99
+ok 11 expect-text css "#shown" ""
+ok 12 advance 1
+ok 13 expect-text css "#shown" "B"
+ok 14 advance 399
+ok 15 expect-text css "#shown" "B"
+ok 16 advance 1
+ok 17 expect-text css "#shown" "A"
+ok 18 expect-text css "#log" "B,A"
+ok 19 expect-text css "#starts" "2"
+ok 20 expect-request :url "/s/a" :method "GET"
+ok 21 stub-http "flaky-503" "/flaky" 503 "no" :after 100
+ok 22 click css "#flaky"
+ok 23 expect-request :url "/flaky" :method "GET"
+ok 24 stub-http "flaky-ok" "/flaky" 200 "fine"
+ok 25 advance 100
+ok 26 expect-request :url "/flaky" :method "GET" :count 2
+ok 27 expect-text css "#shown" "fine"
+ok 28 expect-text css "#log" "B,A,fine"
+ok 29 stub-http "users" "/api/users" 201 ""
+ok 30 click css "#save"
+ok 31 expect-text css "#log" "B,A,fine,saved"
+ok 32 expect-request :url "/api/users" :method "POST" :header "x-trace" "t1" :body "{\"name\":\"ann\"}"
+ok 33 expect-request :url "/api/users" :method "PUT" :count 0
+ok 34 expect-request :url "/api/users" :method "POST" :header "x-trace" "t2" :count 0
+ok 35 expect-request :url "/api/users" :method "POST" :body "{}" :count 0
+ok 36 stub-http "feed" "/stream" 200 "onetwothree" :after 50 :every 20 :chunks 3 "one" "two" "three"
+ok 37 click css "#stream"
+ok 38 expect-request :url "/stream" :method "GET"
+ok 39 expect-text css "#chunks" ""
+ok 40 advance 50
+ok 41 expect-text css "#chunks" ""
+ok 42 advance 20
+ok 43 expect-text css "#chunks" "one"
+ok 44 advance 20
+ok 45 expect-text css "#chunks" "one|two"
+ok 46 advance 20
+ok 47 expect-text css "#chunks" "one|two|three"
+ok 48 advance 20
+ok 49 expect-text css "#log" "B,A,fine,saved,stream end"
+ok 50 expect-law
+passed 50 of 50

@@ -67,10 +67,11 @@ Step := [
 	ExpectLocation(Str),
 	ExpectTitle(Str),
 	ExpectCount(Loc, U64),
-	StubHttp({ label : Str, url : Str, status : U64, body : Str, headers : List({ name : Str, value : Str }) }),
+	StubHttp({ label : Str, url : Str, status : U64, body : Str, headers : List({ name : Str, value : Str }), after : U64, chunks : List(Str), every : U64 }),
 	StubHttpReject({ label : Str, kind : [Network, Timeout], detail : Str }),
 	RunEffect(U64),
 	ExpectPendingEffects(U64),
+	ExpectRequest({ url : Str, method : Str, headers : List({ name : Str, value : Str }), body : [Any, Is(Str)], count : U64 }),
 	TickInterval(U64),
 	EmitPort({ port : Str, json : Str }),
 	AnswerPort({ occurrence : U64, answer : [Reply(Str), Throw(Str), TooLarge, Timeout] }),
@@ -579,7 +580,7 @@ Step := [
 	refusal : Step, Host -> Try(Str, [Runs])
 	refusal = |step, host|
 		match (host, step) {
-			(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")
+			(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) | (Web, ExpectRequest(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")
 			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
 			(Web, ExpectTasks(_)) => Ok("the web host keeps no names of task nodes; (host expect running N) counts its running tasks")
 			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
@@ -601,6 +602,7 @@ Step := [
 			(Native, s) | (Blitz, s) | (Dvui, s) | (DvuiWalk, s) if Step.served(s) => Ok("a check of a served page (an HTTP response, hydration); the web runner reads it")
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
 			(Native, ExpectPendingEffects(_)) => Ok(no_effects)
+			(Native, ExpectRequest(_)) => Ok(no_effects)
 			(Native, Wait(_)) => Ok("the native runner has virtual time only")
 			(Native, Until(_)) => Ok("the native runner has virtual time only")
 			(Native, RunEffect(_)) => Ok(no_effects)
@@ -759,7 +761,7 @@ Step := [
 	not_yet : Step, Str -> Str
 	not_yet = |step, host|
 		match step {
-			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) | TickInterval(_) =>
+			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) | ExpectRequest(_) | TickInterval(_) =>
 				"the ${host} task layer answers requests by its routes and runs timers on its clock: (setup (seed N)), (host route ...) and advance; a request held for run-effect is not built yet"
 			_ => "the ${host} driver does not read it yet"
 		}
@@ -805,6 +807,7 @@ Step := [
 			StubHttpReject(_) => "stub-http-reject"
 			RunEffect(_) => "run-effect"
 			ExpectPendingEffects(_) => "expect-pending-effects"
+			ExpectRequest(_) => "expect-request"
 			TickInterval(_) => "tick-interval"
 			EmitPort(_) => "emit-port"
 			AnswerPort(_) => "answer-port"
@@ -1686,8 +1689,12 @@ Step := [
 		Ok((n, c1))
 	}
 
-	## `(stub-http "label" :url "..." :status N :body "..." [:headers (("k" "v") ...)])`;
-	## on a line `stub-http "label" "url" N "body" ["k" "v"]...`.
+	## `(stub-http "label" :url "..." :status N :body "..." [:headers (("k" "v") ...)]
+	## [:after MS] [:chunks ("..." ...) :every MS])`; on a line
+	## `stub-http "label" "url" N "body" ["k" "v"]... [:after MS] [:every MS] [:chunks K "..."...]`.
+	## `:after` holds the answer for MS of virtual time (the head of a stream); `:chunks` gives
+	## a stream's chunks (a request that is not a stream gets them joined, so `:body` is not
+	## given with them), each one `:every` MS after the one before.
 	stub_http : Cur -> Try((Step, Cur), Scm.Problem)
 	stub_http = |c| {
 		(label, c1) = Step.name_text(c, "the stub label")?
@@ -1695,6 +1702,12 @@ Step := [
 			Forms(xs) => {
 				whole = List([Sym(c.name, c.pos)].concat(xs), c.pos)
 				fields = Scm.keywords(whole, xs.drop_first(c1.at))?
+				known = [":url", ":status", ":body", ":headers", ":after", ":chunks", ":every"]
+				for f in fields {
+					if !known.contains(f.key) {
+						return Err(Scm.bad(whole, "stub-http takes :url, :status, :body and optionally :headers, :after, :chunks and :every, got ${f.key}"))
+					}
+				}
 				url_sx = Scm.required(whole, fields, ":url")?
 				url = Scm.string(url_sx, ":url")?
 				if url == "" {
@@ -1703,16 +1716,41 @@ Step := [
 				status_sx = Scm.required(whole, fields, ":status")?
 				status = Scm.unsigned(status_sx, ":status")?
 				Step.check_status(status, status_sx)?
-				body = Scm.string(Scm.required(whole, fields, ":body")?, ":body")?
 				headers = match fields.find_first(|f| f.key == ":headers") {
 					Ok(f) => Step.header_list(f.value)?
 					Err(_) => []
 				}
-				expected = if (fields.any(|f| f.key == ":headers")) 4 else 3
-				if fields.len() != expected {
-					return Err(Scm.bad(whole, "stub-http takes :url, :status, :body and optionally :headers"))
+				after = match fields.find_first(|f| f.key == ":after") {
+					Ok(f) => Scm.unsigned(f.value, ":after")?
+					Err(_) => 0
 				}
-				Ok((StubHttp({ label, url, status, body, headers }), { ..c1, at: xs.len() }))
+				every = match fields.find_first(|f| f.key == ":every") {
+					Ok(f) => Scm.unsigned(f.value, ":every")?
+					Err(_) => 0
+				}
+				chunked = fields.any(|g| g.key == ":chunks")
+				chunks = match fields.find_first(|f| f.key == ":chunks") {
+					Ok(f) => Step.chunk_list(f.value)?
+					Err(_) => []
+				}
+				body = match fields.find_first(|f| f.key == ":body") {
+					Ok(f) =>
+						if chunked {
+							return Err(Scm.bad(f.value, ":body and :chunks are alternatives: the chunks are the body"))
+						} else {
+							Scm.string(f.value, ":body")?
+						}
+					Err(_) =>
+						if chunked {
+							Str.join_with(chunks, "")
+						} else {
+							return Err(Scm.bad(whole, "stub-http needs :body"))
+						}
+				}
+				if every != 0 and !chunked {
+					return Err(Scm.bad(whole, ":every spaces the :chunks of a stream: give :chunks"))
+				}
+				Ok((StubHttp({ label, url, status, body, headers, after, chunks, every }), { ..c1, at: xs.len() }))
 			}
 			Toks(_) => {
 				(url, c2) = Step.name_text(c1, ":url")?
@@ -1722,15 +1760,143 @@ Step := [
 				(body, c4) = Step.text(c3, ":body")?
 				var $c = c4
 				var $headers = []
+				var $after = 0.U64
+				var $every = 0.U64
+				var $chunks = []
 				while Step.has_more($c) {
-					(k, ca) = Step.text($c, "a header name")?
-					(v, cb) = Step.text(ca, "the value of header ${k}")?
-					$headers = $headers.append({ name: k, value: v })
-					$c = cb
+					(k, ca) = Step.text($c, "a header name or an option")?
+					if k == ":after" {
+						(n, cb) = Step.uint(ca, ":after")?
+						$after = n
+						$c = cb
+					} else if k == ":every" {
+						(n, cb) = Step.uint(ca, ":every")?
+						$every = n
+						$c = cb
+					} else if k == ":chunks" {
+						(n, cb) = Step.uint(ca, "the number of chunks")?
+						var $cc = cb
+						var $got = []
+						while $got.len() < n {
+							(t, cn) = Step.text($cc, "a chunk")?
+							$got = $got.append(t)
+							$cc = cn
+						}
+						$chunks = $got
+						$c = $cc
+					} else {
+						(v, cb) = Step.text(ca, "the value of header ${k}")?
+						$headers = $headers.append({ name: k, value: v })
+						$c = cb
+					}
 				}
-				Ok((StubHttp({ label, url, status, body, headers: $headers }), $c))
+				Ok((StubHttp({ label, url, status, body, headers: $headers, after: $after, chunks: $chunks, every: $every }), $c))
 			}
 		}
+	}
+
+	## `("chunk" ...)`.
+	chunk_list : Scm.Sx -> Try(List(Str), Scm.Problem)
+	chunk_list = |sx| {
+		items = match sx {
+			List(xs, _) => xs
+			_ => return Err(Scm.bad(sx, ":chunks is a list of strings"))
+		}
+		if items.is_empty() {
+			return Err(Scm.bad(sx, ":chunks names at least one chunk"))
+		}
+		var $out = []
+		for x in items {
+			match x {
+				Str(t, _) => {
+					$out = $out.append(t)
+				}
+				_ => return Err(Scm.bad(x, "a chunk is a string"))
+			}
+		}
+		Ok($out)
+	}
+
+	## `(expect-request :url "/a" :method "POST" [:header ("name" "value")]... [:body "text"] [:count N])`;
+	## on a line `expect-request :url /a :method POST [:header name value]... [:body text] [:count N]`.
+	## The requests the app has sent (a stub answered them or holds them) that match: the URL
+	## and the method exactly, each :header (the name in any case, the value exactly), the body.
+	## Their number is N (1 left out).
+	expect_request : Cur -> Try((Step, Cur), Scm.Problem)
+	expect_request = |c| {
+		var $c = c
+		var $url = Err(Missing)
+		var $method = Err(Missing)
+		var $headers = []
+		var $body = Any
+		var $count = Err(Missing)
+		var $seen = []
+		while Step.has_more($c) {
+			(i, co) = Step.item($c, "an option")?
+			at = Step.sx_of(i)
+			opt = match i {
+				F(sx) => Scm.symbol(sx, "an option")?
+				T(t) => t.text
+			}
+			if !([":url", ":method", ":header", ":body", ":count"].contains(opt)) {
+				return Err(Scm.bad(at, "expect-request takes :url, :method, :header, :body and :count, got ${opt}"))
+			}
+			if opt != ":header" and $seen.contains(opt) {
+				return Err(Scm.bad(at, "${opt} is given twice"))
+			}
+			$seen = $seen.append(opt)
+			$c = co
+			match opt {
+				":url" => {
+					(u, cv) = Step.name_text($c, ":url")?
+					$url = Ok(u)
+					$c = cv
+				}
+				":method" => {
+					(m, cv) = Step.name_text($c, ":method")?
+					$method = Ok(m)
+					$c = cv
+				}
+				":header" =>
+					match $c.src {
+						Forms(_) => {
+							(hi, cv) = Step.item($c, ":header")?
+							match Step.sx_of(hi) {
+								List([Str(k, _), Str(v, _)], _) => {
+									$headers = $headers.append({ name: k, value: v })
+									$c = cv
+								}
+								bad => return Err(Scm.bad(bad, ":header is (\"name\" \"value\")"))
+							}
+						}
+						Toks(_) => {
+							(k, ca) = Step.text($c, "a header name")?
+							(v, cb) = Step.text(ca, "the value of header ${k}")?
+							$headers = $headers.append({ name: k, value: v })
+							$c = cb
+						}
+					}
+				":body" => {
+					(b, cv) = Step.text($c, ":body")?
+					$body = Is(b)
+					$c = cv
+				}
+				_ => {
+					(n, cv) = Step.uint($c, ":count")?
+					$count = Ok(n)
+					$c = cv
+				}
+			}
+		}
+		url = match $url {
+			Ok(u) => u
+			Err(_) => return Err({ pos: c.pos, message: "expect-request needs :url" })
+		}
+		method = match $method {
+			Ok(m) => m
+			Err(_) => return Err({ pos: c.pos, message: "expect-request needs :method" })
+		}
+		Ok((ExpectRequest({ url, method, headers: $headers, body: $body, count: $count ?? 1 }), $c))
 	}
 
 	check_status : U64, Scm.Sx -> Try({}, Scm.Problem)
@@ -2154,6 +2320,7 @@ Step := [
 			},
 		},
 		{ name: "expect-pending-effects", arity: Exactly(1), parse: Step.count(|n| ExpectPendingEffects(n), "the pending count") },
+		{ name: "expect-request", arity: Any, parse: Step.expect_request },
 		{
 			name: "tick-interval",
 			arity: Exactly(1),
@@ -2847,7 +3014,10 @@ expect {
 	source = "(test \"s\" (setup (app \"examples/counter/main.roc\") (args \"--x\") (seed 7) (initial-location \"/a\") (file \"a.txt\" \"text/plain\" \"hi\")) (steps (expect-law)))"
 	Step.parse(source).map_ok(|spec| spec.setup) == Ok([App({ path: "examples/counter/main.roc", view: Html }), Args("--x"), Seed(7), InitialLocation("/a"), File({ name: "a.txt", mime: "text/plain", text: "hi" })])
 }
-expect steps_of("(test \"s\" (steps (stub-http \"u\" :url \"/api\" :status 200 :body \"{}\" :headers ((\"a\" \"b\")))))") == [StubHttp({ label: "u", url: "/api", status: 200, body: "{}", headers: [{ name: "a", value: "b" }] })]
+expect steps_of("(test \"s\" (steps (stub-http \"u\" :url \"/api\" :status 200 :body \"{}\" :headers ((\"a\" \"b\")))))") == [StubHttp({ label: "u", url: "/api", status: 200, body: "{}", headers: [{ name: "a", value: "b" }], after: 0, chunks: [], every: 0 })]
+expect steps_of("(test \"s\" (steps (stub-http \"u\" :url \"/s\" :status 200 :after 250 :chunks (\"a\" \"b\") :every 40)))") == [StubHttp({ label: "u", url: "/s", status: 200, body: "ab", headers: [], after: 250, chunks: ["a", "b"], every: 40 })]
+expect steps_of("(test \"s\" (steps (expect-request :url \"/a\" :method \"POST\" :header (\"X\" \"1\") :header (\"Y\" \"2\") :body \"{}\" :count 2)))") == [ExpectRequest({ url: "/a", method: "POST", headers: [{ name: "X", value: "1" }, { name: "Y", value: "2" }], body: Is("{}"), count: 2 })]
+expect steps_of("(test \"s\" (steps (expect-request :url \"/a\" :method \"GET\")))") == [ExpectRequest({ url: "/a", method: "GET", headers: [], body: Any, count: 1 })]
 expect steps_of("(test \"s\" (steps (stub-http-reject \"r\" :kind timeout :detail \"\")))") == [StubHttpReject({ label: "r", kind: Timeout, detail: "" })]
 expect steps_of("(test \"s\" (steps (press \"Control+Shift+a\")))") == [Press({ target: Focused, chord: { ctrl: Bool.True, alt: Bool.False, shift: Bool.True, meta: Bool.False, primary: Bool.False, key: "a" }, code: "", composing: Bool.False, altgraph: Bool.False })]
 
@@ -3002,6 +3172,16 @@ expect {
 	[Native, Web, Macos, Blitz, Dvui, DvuiWalk].all(|h| steps.all(|s| Step.for_host(s, h).is_ok()))
 }
 expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
+expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 200 :body \"x\" :chunks (\"a\"))))") == "1:61: :body and :chunks are alternatives: the chunks are the body"
+expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 200 :body \"x\" :every 5)))") == "1:18: :every spaces the :chunks of a stream: give :chunks"
+expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 200 :chunks ())))") == "1:63: :chunks names at least one chunk"
+expect problem_of("(test \"t\" (steps (expect-request :url \"/a\")))") == "1:18: expect-request needs :method"
+expect problem_of("(test \"t\" (steps (expect-request :method \"GET\" :nope 1)))") == "1:48: expect-request takes :url, :method, :header, :body and :count, got :nope"
+expect problem_of("(test \"t\" (steps (expect-request :url \"/a\" :method \"GET\" :count 1 :count 2)))") == "1:67: :count is given twice"
+expect {
+	spec = Step.parse("(test \"a\" (steps\n  (expect-request :url \"/a\" :method \"GET\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_err(Scm.describe) == Err("2:3: expect-request does not run on web: HTTP stubs come with SP5 (roc-playwright with_routes!); put it in (only ...) for the other hosts")
+}
 expect problem_of("(test \"t\" (steps (only blitz (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
 expect problem_of("(test \"t\" (steps (until 100 (host expect running 0))))") == "1:18: until is a host step; put it in (only HOST ...)"
 

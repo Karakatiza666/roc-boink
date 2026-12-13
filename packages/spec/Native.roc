@@ -78,8 +78,12 @@ Native := [].{
 	## What the cell holds while a task runs: the host, the task's deferred
 	## writes (`Io.defer!`, applied when it ends, last first), the port calls
 	## answered so far, and the writer of each write (`access!` mode >> 8,
-	## docs/BOINK_TASK_WRITES.md; kept for a check after X2, 16.10 Q4).
-	Held(s) : { host : TestHost(s), defer : List(Out.Reply(s)), port_calls : U64, writers : List(U64) }
+	## docs/BOINK_TASK_WRITES.md; kept for a check after X2, 16.10 Q4). Also the
+	## requests the run sent, its waits so far (`log`, in order: a run that waits
+	## for a stub's `:after` is run again from its start with the log), the
+	## writes now (`wrote`) and of the runs before (`skip`) that a run again does
+	## not make twice, and the time the run waits until (`blocked`).
+	Held(s) : { host : TestHost(s), defer : List(Out.Reply(s)), port_calls : U64, writers : List(U64), sent : List(SentReq), log : List(LogEntry), wrote : U64, skip : U64, blocked : Try(U64, [Not]) }
 
 	## Parse `source` (a `.scm` spec) and run it on `view` mounted on `model`.
 	check : Str, View(s), s -> Native.Report
@@ -229,7 +233,7 @@ Native := [].{
 	with_effects : Step -> Bool
 	with_effects = |s|
 		match s {
-			RunEffect(_) | ExpectPendingEffects(_) | AnswerPort(_) | ExpectPortSent(_) => Bool.True
+			RunEffect(_) | ExpectPendingEffects(_) | ExpectRequest(_) | AnswerPort(_) | ExpectPortSent(_) => Bool.True
 			_ => Bool.False
 		}
 
@@ -349,6 +353,8 @@ State(s) : {
 	back : List(Str),
 	forward : List(Str),
 	stubs : List(Step),
+	sent : List(SentReq),
+	waiting : List({ run : Run(s), due : U64 }),
 	given : List(Given(s)),
 	used : U64,
 	requests : List(Request(s)),
@@ -384,8 +390,16 @@ Request(s) : { method : Str, url : Str, reply : (Ctx.Payload -> Out.Reply(s)), b
 # A timer (`after!`, `debounce!` with its key), due at virtual time `due`.
 Timer(s) : { key : Str, due : U64, reply : (Ctx.Payload -> Out.Reply(s)), block : TestHost.Block }
 
-# A task started by a handler or by `init!`, run after the step.
-Run(s) : { task : (Await => Out.Reply(s)), block : TestHost.Block }
+# A task started by a handler or by `init!`, run after the step. A run that waited for a
+# stub's `:after` keeps its waits so far (`log`) and the writes it made (`wrote`): it runs
+# again from its start with them (`await_of`, `access_of`) when the time comes.
+Run(s) : { task : (Await => Out.Reply(s)), block : TestHost.Block, log : List(LogEntry), wrote : U64 }
+
+# A request a task sent, as `expect-request` sees it: the `boink-` directive lines are not headers.
+SentReq : { method : Str, url : Str, headers : List({ name : Str, value : Str }), body : Str }
+
+# One wait of a task and its answer; `num` is the stream a wait reads, `url` the request's.
+LogEntry : { kind : U32, num : U64, url : Str, ans : { status : U16, body : List(U8) } }
 
 start : View(s), s, Str -> State(s)
 start = |view, model, location| {
@@ -401,6 +415,8 @@ start = |view, model, location| {
 	back: [],
 	forward: [],
 	stubs: [],
+	sent: [],
+	waiting: [],
 	given: [],
 	used: 0,
 	requests: [],
@@ -1169,7 +1185,9 @@ advance = |st, ms| {
 			},
 		)
 		timer = $st.timers.fold(stop + 1, |m, t| if (t.due < m) t.due else m)
-		next = if (timer < tick) timer else tick
+		wait = $st.waiting.fold(stop + 1, |m, w| if (w.due < m) w.due else m)
+		first = if (timer < tick) timer else tick
+		next = if (wait < first) wait else first
 		if next > stop {
 			$st = { ..$st, now: stop }
 		} else {
@@ -1184,10 +1202,18 @@ advance = |st, ms| {
 			} else {
 				at
 			}
-			$st = fire_timers(ticked)
+			$st = resume_waiting(fire_timers(ticked))
 		}
 	}
 	Ok($st)
+}
+
+# The runs that waited for a stub's `:after` and are due now start again, after the timers, in
+# the order they waited (`run_tasks!` runs them after the step).
+resume_waiting : State(s) -> State(s)
+resume_waiting = |st| {
+	due = st.waiting.keep_if(|w| w.due <= st.now)
+	{ ..st, waiting: st.waiting.keep_if(|w| w.due > st.now), runs: st.runs.concat(due.map(|w| w.run)) }
 }
 
 # The timers due now, each replied with the time, in the order they were set.
@@ -1487,7 +1513,7 @@ absorb = |st, sent|
 					(s2, payload) = call_answer(s1, kind, num, text, bytes)
 					rehost(s2, TestHost.reply(s2.host, reply(payload), block))
 				}
-				Sent(Task(task), block) => { ..s1, runs: s1.runs.append({ task, block }) }
+				Sent(Task(task), block) => { ..s1, runs: s1.runs.append({ task, block, log: [], wrote: 0 }) }
 				Said(1, key, _) => { ..s1, timers: s1.timers.keep_if(|t| t.key != key) }
 				Said(2, msg, _) => { ..s1, log: s1.log.append(msg) }
 				Said(6, port, value) => {
@@ -1512,6 +1538,18 @@ run_effect = |st, n|
 					Ok(rehost({ ..st, requests: st.requests.set(n - 1, { ..r, done: Bool.True }) ?? st.requests }, host))
 				}
 			}
+	}
+
+# Whether a request is the one `expect-request` describes: the URL and the method exactly, each
+# header (its name in any case, its value exactly) among the request's, the body when given.
+request_matches : { url : Str, method : Str, headers : List({ name : Str, value : Str }), body : [Any, Is(Str)], count : U64 }, SentReq -> Bool
+request_matches = |want, r|
+	r.url == want.url
+	and r.method == want.method
+	and want.headers.all(|h| r.headers.any(|g| g.name.with_ascii_lowercased() == h.name.with_ascii_lowercased() and g.value == h.value))
+	and match want.body {
+		Any => Bool.True
+		Is(b) => r.body == b
 	}
 
 # Run `f` (one step) until it ends: each handler with a Ctx it reaches runs once
@@ -1580,11 +1618,18 @@ run_tasks! = |cell, st| {
 			}
 			[r, .. as rest] => {
 				now = { ..$st, runs: rest }
-				(cell.hold!)({ host: now.host, defer: [], port_calls: now.port_calls, writers: [] })
-				end = (r.task)(await_of(cell, now))
+				(cell.hold!)({ host: now.host, defer: [], port_calls: now.port_calls, writers: [], sent: [], log: [], wrote: 0, skip: r.wrote, blocked: Err(Not) })
+				end = (r.task)(await_of(cell, now, r.log))
 				held = (cell.release!)({})
-				deferred = held.defer.rev().fold(held.host, |h, d| TestHost.reply(h, d, r.block))
-				$st = absorb(rehost({ ..now, port_calls: held.port_calls, writers: now.writers.concat(held.writers) }, TestHost.reply(deferred, end, r.block)), (cell.drain!)({}))
+				seen = { ..now, port_calls: held.port_calls, writers: now.writers.concat(held.writers), sent: now.sent.concat(held.sent) }
+				$st = match held.blocked {
+					# The run waits for a stub's `:after`: what it wrote before stays, the rest of it (and its end) is run again at the time.
+					Ok(due) => absorb(rehost({ ..seen, waiting: seen.waiting.append({ run: { ..r, log: held.log, wrote: held.wrote }, due }) }, held.host), (cell.drain!)({}))
+					Err(_) => {
+						deferred = held.defer.rev().fold(held.host, |h, d| TestHost.reply(h, d, r.block))
+						absorb(rehost(seen, TestHost.reply(deferred, end, r.block)), (cell.drain!)({}))
+					}
+				}
 			}
 		}
 	}
@@ -1600,14 +1645,21 @@ access_of = |cell, block|
 		held = (cell.release!)({})
 		kind = U32.bitwise_and(mode, 255)
 		writer = (mode // 256).to_u64()
-		next =
-			if kind == 0 {
-				{ ..held, host: TestHost.reply(held.host, r, block), writers: held.writers.append(writer) }
-			} else if kind == 1 {
-				{ ..held, defer: held.defer.append(r), writers: held.writers.append(writer) }
-			} else {
-				held
-			}
+		next = match held.blocked {
+			# A run that waits for a stub's time writes nothing more: it runs again from its start.
+			Ok(_) => held
+			Err(_) =>
+				if kind == 0 and held.wrote < held.skip {
+					# A write of the run before: made already.
+					{ ..held, wrote: held.wrote + 1 }
+				} else if kind == 0 {
+					{ ..held, host: TestHost.reply(held.host, r, block), writers: held.writers.append(writer), wrote: held.wrote + 1 }
+				} else if kind == 1 {
+					{ ..held, defer: held.defer.append(r), writers: held.writers.append(writer) }
+				} else {
+					held
+				}
+		}
 		(cell.hold!)(next)
 		(TestHost.model(next.host), TestHost.env_of(next.host, block) ?? [])
 	}
@@ -1618,38 +1670,188 @@ access_of = |cell, block|
 # 100 + k the `Io` kinds, packed as `Io.of_task` reads them, with
 # `Io.scripted`'s answers (0: scripted, so `pf.Task` runs children in order;
 # 13: canceled, so a `when!` that is not true at once ends the task).
-await_of : Native.Cell(s), State(s) -> Await
-await_of = |cell, st|
+await_of : Native.Cell(s), State(s), List(LogEntry) -> Await
+await_of = |cell, st, replay|
 	Await.new(
-		|kind, _, a, b, c|
-			if kind == 1 {
-				match stub_for(st.stubs, b) {
-					Ok(answer) => {
-						p = http_payload(answer, st.now)
-						{ status: p.status, body: p.body }
+		|kind, num, a, b, c| {
+			held = (cell.release!)({})
+			match held.blocked {
+				Ok(_) => {
+					(cell.hold!)(held)
+					canceled_answer(kind)
+				}
+				Err(_) =>
+					match replay.get(held.log.len()) {
+						Ok(e) => {
+							(cell.hold!)({ ..held, log: held.log.append(e) })
+							e.ans
+						}
+						Err(_) => {
+							(cell.hold!)(held)
+							fresh_wait!(cell, st, kind, num, a, b, c)
+						}
 					}
-					Err(_) => { status: 0, body: [] }
-				}
-			} else if kind == 2 {
-				{ status: 200, body: [] }
-			} else if kind == 3 or kind == 4 {
-				{ status: 200, body: digest(st.stubs, a, c) }
-			} else if kind == 5 {
-				{ status: 200, body: st.now.to_str().to_utf8() }
-			} else if kind == 6 {
-				{ status: 200, body: st.location.to_utf8() }
-			} else if kind == 7 {
-				held = (cell.release!)({})
-				k = held.port_calls + 1
-				(cell.hold!)({ ..held, port_calls: k })
-				match st.port_answers.find_last(|x| x.occurrence == k) {
-					Ok({ answer: Reply(json), occurrence: _ }) => { status: 200, body: json.to_utf8() }
-					_ => { status: 0, body: [] }
-				}
-			} else {
-				io_answer(st, kind - 100, a, c)
-			},
+			}
+		},
 	)
+
+# What a run gets after it must wait for a stub: canceled, and the run is run again.
+canceled_answer : U32 -> { status : U16, body : List(U8) }
+canceled_answer = |kind| if (kind >= 100) pack(2, 0, "", []) else { status: 0, body: [] }
+
+# A wait the run has not made before. A request (kind 1, `Io` 1 and the open of a stream, 29) is
+# written down for `expect-request`; one whose stub has `:after` (a stream's chunk, `:every`)
+# blocks the run until that time, and its answer is the log's for the run again.
+fresh_wait! : Native.Cell(s), State(s), U32, U64, Str, Str, List(U8) => { status : U16, body : List(U8) }
+fresh_wait! = |cell, st, kind, num, a, b, c| {
+	req = request_of(kind, a, b, c)
+	url = match req {
+		Ok(r) => r.url
+		Err(_) => ""
+	}
+	before = (cell.release!)({})
+	(cell.hold!)(before)
+	(ans, delay) = match stream_wait(st, before.log, kind, num, url) {
+		Ok(got) => got
+		Err(_) => (raw_wait!(cell, st, kind, a, b, c), request_delay(st.stubs, kind, url))
+	}
+	held = (cell.release!)({})
+	entry = { kind, num, url, ans }
+	sent = match req {
+		Ok(r) => held.sent.append(r)
+		Err(_) => held.sent
+	}
+	if delay > 0 {
+		(cell.hold!)({ ..held, sent, log: held.log.append(entry), blocked: Ok(st.now + delay) })
+		canceled_answer(kind)
+	} else {
+		(cell.hold!)({ ..held, sent, log: held.log.append(entry) })
+		ans
+	}
+}
+
+# The request a wait makes, if it is one: kind 1 (method, URL, body), `Io` 1 and 29 (the text is
+# `METHOD URL` and a line `name<TAB>value` for each header, the host's own `boink-` ones too).
+request_of : U32, Str, Str, List(U8) -> Try(SentReq, [None])
+request_of = |kind, a, b, c|
+	if kind == 1 {
+		Ok({ method: a, url: b, headers: [], body: Str.from_utf8(c) ?? "" })
+	} else if kind == 101 or kind == 129 {
+		lines = a.split_on("\n")
+		first = lines.first() ?? ""
+		(method, url) = match first.split_first(" ") {
+			Ok({ before, after }) => (before, after)
+			Err(_) => ("GET", first)
+		}
+		headers = lines.drop_first(1).keep_oks(
+			|l|
+				match l.split_first("\t") {
+					Ok({ before, after }) if !before.starts_with("boink-") => Ok({ name: before, value: after })
+					_ => Err(None)
+				},
+		)
+		Ok({ method, url, headers, body: Str.from_utf8(c) ?? "" })
+	} else {
+		Err(None)
+	}
+
+# The last stub for a URL (the one `stub_for` answers from).
+stub_at : List(Step), Str -> Try({ status : U64, headers : List({ name : Str, value : Str }), body : Str, after : U64, chunks : List(Str), every : U64 }, [NoStub])
+stub_at = |stubs, url| {
+	var $found = Err(NoStub)
+	for s in stubs {
+		match s {
+			StubHttp(x) if x.url == url => {
+				$found = Ok({ status: x.status, headers: x.headers, body: x.body, after: x.after, chunks: x.chunks, every: x.every })
+			}
+			_ => {}
+		}
+	}
+	$found
+}
+
+# How long a request waits (the stub's `:after`): of a request, not of a stream's reads.
+request_delay : List(Step), U32, Str -> U64
+request_delay = |stubs, kind, url|
+	if kind == 1 or kind == 101 {
+		match stub_at(stubs, url) {
+			Ok(x) => x.after
+			Err(_) => 0
+		}
+	} else {
+		0
+	}
+
+# Kinds 29 and 30 (an `Io` stream): the open gives the transfer's number (the opens before it
+# in this run, plus one); each read gives the next event of the stub for the URL it was opened
+# on: its head (after `:after`), its chunks (each `:every` after the one before; a stub with no
+# `:chunks` has its body for one), then the end. A rejected stub gives the failure.
+stream_wait : State(s), List(LogEntry), U32, U64, Str -> Try(({ status : U16, body : List(U8) }, U64), [NotStream])
+stream_wait = |st, log, kind, num, url|
+	if kind == 129 {
+		id = log.count_if(|e| e.kind == 129) + 1
+		match stub_for(st.stubs, url) {
+			Ok(_) => Ok((pack(200, id, "", []), 0))
+			Err(_) => Ok((pack(0, 0, "no stub for ${url}", []), 0))
+		}
+	} else if kind == 130 {
+		open_url = log.keep_if(|e| e.kind == 129).map(|e| e.url).get(num - 1) ?? ""
+		k = log.count_if(|e| e.kind == 130 and e.num == num)
+		match (stub_for(st.stubs, open_url), stub_at(st.stubs, open_url)) {
+			(Ok(Reject(Timeout)), _) => Ok((pack(1, 0, "", []), 0))
+			(Ok(Reject(Network)), _) => Ok((pack(0, 0, "rejected", []), 0))
+			(_, Ok(x)) => {
+				chunks = if (x.chunks.is_empty() and x.body != "") [x.body] else x.chunks
+				head = "${x.status.to_str()}\n${Str.join_with(x.headers.map(|h| "${h.name}\t${h.value}"), "\n")}"
+				if k == 0 {
+					Ok((pack(200, 2, head, []), x.after))
+				} else {
+					match chunks.get(k - 1) {
+						Ok(chunk) => Ok((pack(200, 3, "", chunk.to_utf8()), x.every))
+						Err(_) => Ok((pack(200, 4, "", []), 0))
+					}
+				}
+			}
+			_ => Ok((pack(0, 0, "no stub for ${open_url}", []), 0))
+		}
+	} else {
+		Err(NotStream)
+	}
+
+# One wait that is not a stream's: kind 1 a request by URL from the stubs, 2 sleep at once
+# (16.10 Q3), 3 and 4 digests, 5 the virtual clock, 6 the location, 7 the next `answer-port`;
+# 100 + k the `Io` kinds, packed as `Io.of_task` reads them, with `Io.scripted`'s answers (0:
+# scripted, so `pf.Task` runs children in order; 13: canceled, so a `when!` that is not true at
+# once ends the task).
+raw_wait! : Native.Cell(s), State(s), U32, Str, Str, List(U8) => { status : U16, body : List(U8) }
+raw_wait! = |cell, st, kind, a, b, c|
+	if kind == 1 {
+		match stub_for(st.stubs, b) {
+			Ok(answer) => {
+				p = http_payload(answer, st.now)
+				{ status: p.status, body: p.body }
+			}
+			Err(_) => { status: 0, body: [] }
+		}
+	} else if kind == 2 {
+		{ status: 200, body: [] }
+	} else if kind == 3 or kind == 4 {
+		{ status: 200, body: digest(st.stubs, a, c) }
+	} else if kind == 5 {
+		{ status: 200, body: st.now.to_str().to_utf8() }
+	} else if kind == 6 {
+		{ status: 200, body: st.location.to_utf8() }
+	} else if kind == 7 {
+		held = (cell.release!)({})
+		k = held.port_calls + 1
+		(cell.hold!)({ ..held, port_calls: k })
+		match st.port_answers.find_last(|x| x.occurrence == k) {
+			Ok({ answer: Reply(json), occurrence: _ }) => { status: 200, body: json.to_utf8() }
+			_ => { status: 0, body: [] }
+		}
+	} else {
+		io_answer(st, kind - 100, a, c)
+	}
 
 # An `Io` operation of a task, packed: body, text, number (8 bytes) and text length (4 bytes), little endian.
 io_answer : State(s), U32, Str, List(U8) -> { status : U16, body : List(U8) }
@@ -1974,6 +2176,12 @@ step = |st, s|
 		ExpectPendingEffects(want) => {
 			got = st.requests.count_if(|r| !r.done)
 			expect_true(got == want, "${got.to_str()} pending")?
+			Ok(st)
+		}
+		ExpectRequest(want) => {
+			got = st.sent.keep_if(|r| request_matches(want, r)).len()
+			sent = if (st.sent.is_empty()) "none" else Str.join_with(st.sent.map(|r| "${r.method} ${r.url}"), ", ")
+			expect_true(got == want.count, "${got.to_str()} of the app's requests are ${want.method} ${want.url} (${want.count.to_str()} expected; it sent ${sent})")?
 			Ok(st)
 		}
 		AnswerPort(a) => Ok({ ..st, port_answers: st.port_answers.append(a) })
