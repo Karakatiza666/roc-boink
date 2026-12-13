@@ -647,7 +647,7 @@ EOF
 		mutant 'files sets no file' tests/spec/web.roc 'Buffers(payloads)' 'Buffers([])' examples/upload/specs/upload.scm files-none
 		mutant 'drop with no files' tests/spec/Missing.roc 'for (const [n, t, x] of ${files}) dt.items.add(new File([x], n, { type: t }));' '' examples/upload/specs/upload.scm drop-none
 		mutant 'expect-saved reads no bytes' tests/spec/Missing.roc 'new Uint8Array(await hit[1].arrayBuffer())' 'new Uint8Array(0)' examples/upload/specs/upload.scm saved-unread
-		mutant 'pointer-up sends nothing' tests/spec/web.roc 'PointerUp(loc) => Missing.pointer_up!(page, selector(loc)).map_ok(|_| st)' 'PointerUp(_) => Ok(st)' tests/spec/specs/steps.scm pointer-up-none
+		mutant 'pointer-up sends nothing' tests/spec/web.roc 'PointerUp(loc, _) => Missing.pointer_up!(page, selector(loc)).map_ok(|_| st)' 'PointerUp(_, _) => Ok(st)' tests/spec/specs/steps.scm pointer-up-none
 		mutant 'drag does not move' tests/spec/Missing.roc 'mouse_move_with_steps!(page, x2, y2, 4)' 'mouse_move_with_steps!(page, x1, y1, 4)' examples/widgets/specs/widgets.scm drag-still
 		# RT1b (BOINK_SPECS 17): every delta count of a window one more (`React.window`), and the
 		# window that starts at every step, checks included (the check between "+" and its
