@@ -199,22 +199,23 @@ boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 		4 => {
 			var $boink_m = boink_m
 			boink_bound = boink_ev
-			$boink_m = boink_over_fillings($boink_m, |fillings| fillings.drop_if(|boink_x| boink_x == "rice").concat(if boink_bound == "true" ["rice"] else []))
+			$boink_m = boink_over_fillings($boink_m, |fillings| fillings.drop_if(|boink_x| ["rice", "beans & more"].contains(boink_x)).concat(["rice", "beans & more"].keep_if(|boink_x| (boink_x == "rice" and boink_bound == "true") or (boink_x != "rice" and fillings.contains(boink_x)))))
 			$boink_m
 		}
 		# Group.boink:35:73 bind:group (change), no list
 		5 => {
 			var $boink_m = boink_m
 			boink_bound = boink_ev
-			$boink_m = boink_over_fillings($boink_m, |fillings| fillings.drop_if(|boink_x| boink_x == "beans & more").concat(if boink_bound == "true" ["beans & more"] else []))
+			$boink_m = boink_over_fillings($boink_m, |fillings| fillings.drop_if(|boink_x| ["rice", "beans & more"].contains(boink_x)).concat(["rice", "beans & more"].keep_if(|boink_x| (boink_x == "beans & more" and boink_bound == "true") or (boink_x != "beans & more" and fillings.contains(boink_x)))))
 			$boink_m
 		}
 		# Group.boink:39:56 bind:group (change), item
 		6 => {
 			var $boink_m = boink_m
 			boink_bound = boink_ev
-			boink_r1 = boink_item_0($boink_m, boink_env, boink_d)
-			$boink_m = boink_over_picked($boink_m, |picked| picked.drop_if(|boink_x| boink_x == boink_r1.id).concat(if boink_bound == "true" [boink_r1.id] else []))
+			boink_r1 = $boink_m.toppings
+			boink_r2 = boink_item_0($boink_m, boink_env, boink_d)
+			$boink_m = boink_over_picked($boink_m, |picked| picked.drop_if(|boink_x| boink_r1.join_map(|boink_o0| [boink_o0.id]).contains(boink_x)).concat(boink_r1.join_map(|boink_o0| [boink_o0.id]).keep_if(|boink_x| (boink_x == boink_r2.id and boink_bound == "true") or (boink_x != boink_r2.id and picked.contains(boink_x)))))
 			$boink_m
 		}
 		# Group.boink:45:47 bind:group (change), item
@@ -233,7 +234,7 @@ boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 		9 => {
 			var $boink_m = boink_m
 			boink_bound = boink_ev
-			$boink_m = boink_over_1($boink_m, boink_env, boink_d, |o| { ..o, extras: o.extras.drop_if(|boink_x| boink_x == "salt").concat(if boink_bound == "true" ["salt"] else []) })
+			$boink_m = boink_over_1($boink_m, boink_env, boink_d, |o| { ..o, extras: o.extras.drop_if(|boink_x| ["salt"].contains(boink_x)).concat(["salt"].keep_if(|boink_x| (boink_x == "salt" and boink_bound == "true") or (boink_x != "salt" and o.extras.contains(boink_x)))) })
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Group.boink"

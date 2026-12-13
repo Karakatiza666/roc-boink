@@ -37,7 +37,7 @@
     (expect-text (css "#fillings") "beans")
     (expect-checked (css "#rice") false)
     (click (css "#rice"))
-    (expect-text (css "#fillings") "beans,rice")
+    (expect-text (css "#fillings") "rice,beans")
     (expect-law)
     (click (css "#cheese-only"))
     (expect-checked (css "#cheese") true)
@@ -49,10 +49,10 @@
     (click (css "#cup-large"))
     (expect-text (css "#cup-model") "large")
     (expect-checked (css "#cup-small") false)
-    ; A List of numbers, in the order the boxes were checked.
+    ; A List of numbers, in the document order of the boxes.
     (click (css "#day-3"))
     (click (css "#day-1"))
-    (expect-text (css "#days") "3,1")
+    (expect-text (css "#days") "1,3")
     (click (css "#day-3"))
     (expect-text (css "#days") "1")
     (expect-law)

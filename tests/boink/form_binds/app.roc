@@ -74,3 +74,11 @@ expect {
 	h = TestHost.start(view, start).write(|m| { ..m, signup: m.signup.touch("") })
 	invalid(h) == 4 and h.lawful()
 }
+
+# FM14: the view's note (the web's render law only) lists an issue that no bind's key leads to,
+# and none for an issue at a field (a row's path matches `rows.*.label`).
+expect {
+	clean = View.render_law(view, start, [])
+	found = View.render_law(view, { ..start, signup: { ..start.signup, found: [{ path: "emial", code: Taken }] } }, [])
+	clean.contains("\u(6)\u(7)") and found.contains("\u(6)boink: signup has an issue at \"emial\" and no field there\u(7)")
+}

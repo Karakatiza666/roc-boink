@@ -493,6 +493,7 @@ boink_view =
 							},
 					),
 					Switch(0, boink_t(25), |boink_key| Sub("task", " ${boink_key}", boink_on_with("task", 0, 2))),
+					View.note(|boink_m, _boink_env, _boink_d| Form.orphans(boink_m.signup, "signup", ["name", "nick", "email", "agree", "plan", "rows.*.label", "name"])),
 				],
 			),
 			View.el("p", [Static("id", "out")], [TextOf(boink_t(26)), View.text("|"), TextOf(boink_t(27)), View.text("|"), TextOf(boink_t(25))]),

@@ -70,4 +70,36 @@ Note: You cannot change the type of a record field with the record update
 syntax. You can do that by create a new record, copying over the unchanged
 fields, then transforming title to be the new type.
 
-── 5 errors and 0 warnings ───────────────────────────────────────────── app.roc
+── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:18:54
+
+<li><input type="checkbox" value="rice" bind:group={picked} /></li>
+                                                    ^
+
+boink wrote the code below for this `bind:group (change), no list` (.boink/app/Jobs.roc:102:78):
+
+This string literal is being used where a non-string type is needed.
+
+$boink_m = boink_over_picked($boink_m, |picked| picked.drop_if(|boink_x| ["rice"].contains(boink_x)).concat(["rice"].keep_if(|boink_x| (boink_x == "rice" and boink_bound == "true") or (boink_x != "rice" and picked.contains(boink_x)))))
+                                                                          ^^^^^^
+
+The type was determined to be:
+
+    U64
+
+── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:18:54
+
+<li><input type="checkbox" value="rice" bind:group={picked} /></li>
+                                                    ^
+
+boink wrote the code below for this `bind:group (change), no list` (.boink/app/Jobs.roc:102:113):
+
+This string literal is being used where a non-string type is needed.
+
+$boink_m = boink_over_picked($boink_m, |picked| picked.drop_if(|boink_x| ["rice"].contains(boink_x)).concat(["rice"].keep_if(|boink_x| (boink_x == "rice" and boink_bound == "true") or (boink_x != "rice" and picked.contains(boink_x)))))
+                                                                                                             ^^^^^^
+
+The type was determined to be:
+
+    U64
+
+── 7 errors and 0 warnings ───────────────────────────────────────────── app.roc

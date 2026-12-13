@@ -52,6 +52,10 @@ pub const Bind = struct {
     /// `option_value` (`{option}`: its value), its place in the list.
     options: []const u8 = "",
     option_value: []const u8 = "",
+    /// FM14: `{options}` is the list of the `attr` values of the elements of the template that
+    /// have this same bind (`bind:group` of the same path on `<input type="checkbox">`), in
+    /// document order (through `{#each}` blocks and `{#if}` blocks): the group's options.
+    peers: bool = false,
     /// A flag hole on each option (`selected`, for `select multiple`): `option_flag`, with
     /// `{value}` the path and `{option}` the option's value. Empty: none.
     option_prop: []const u8 = "",
@@ -470,6 +474,10 @@ pub const FormWiring = struct {
     /// BUTTON TYPE and RESET: the element whose default type submits its container (`button`);
     /// "": no check.
     button: []const u8 = "",
+    /// FM14: the view of a form container also holds a check note (`View.note`): in the
+    /// render law of a check build, the issues of the form that none of its binds' keys lead
+    /// to (`Form.orphans`), which the check host logs once. A release build has no render law.
+    orphans: bool = false,
 };
 
 /// An element of `FormWiring.choice`: the tag, and the static `type`s it needs (empty: any).
@@ -1141,7 +1149,7 @@ pub fn resolve(comptime s: Schema) Schema {
         // FM10: `select multiple` has no hole of its own: each option has its flag hole.
         if ((b.hole == 0 and b.option_prop.len == 0) or b.event.len == 0) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` needs a `hole` and an `event`");
         if (b.hole != 0 and std.mem.count(u8, b.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of `bind:" ++ b.name ++ "` needs `{value}` one time");
-        if (b.options.len == 0 and b.options_attr.len == 0 and (std.mem.indexOf(u8, b.value, "{options}") != null or std.mem.indexOf(u8, b.decode, "{options}") != null)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` uses `{options}` and needs `options`");
+        if (b.options.len == 0 and b.options_attr.len == 0 and !b.peers and (std.mem.indexOf(u8, b.value, "{options}") != null or std.mem.indexOf(u8, b.decode, "{options}") != null)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` uses `{options}` and needs `options`");
         if (b.options.len > 0 and (std.mem.indexOf(u8, b.option_value, "{option}") == null or std.mem.indexOf(u8, b.option_value, "{options}") == null)) @compileError("boink schema `" ++ s.name ++ "`: the `option_value` of `bind:" ++ b.name ++ "` needs `{option}` and `{options}`");
         if ((b.option_prop.len == 0) != (b.option_flag.len == 0) or (b.option_prop.len > 0 and b.options.len == 0)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` has `option_prop` and `option_flag` together, with `options`");
         if (b.attr.len == 0 and (std.mem.indexOf(u8, b.value, "{attr}") != null or std.mem.indexOf(u8, b.decode, "{attr}") != null)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` uses `{attr}` and needs `attr`");
@@ -1420,7 +1428,7 @@ test "schema: html includes core; the lookups" {
     try std.testing.expectEqualStrings("boink_flag({value} == {attr})", r.value);
     const k = s.bindOf("input", "group", &box).?;
     try std.testing.expectEqualStrings("boink_flag({value}.contains({attr}))", k.value);
-    try std.testing.expectEqualStrings("{value}.drop_if(|boink_x| boink_x == {attr}).concat(if {ev} == \"true\" [{attr}] else [])", k.decode);
+    try std.testing.expect(k.peers and std.mem.indexOf(u8, k.decode, "{options}.keep_if(|boink_x| (boink_x == {attr} and {ev} == \"true\") or (boink_x != {attr} and {value}.contains(boink_x)))") != null);
     // On a radio, `bind:value` and `bind:checked` are refuse rows; on a checkbox, the rows for
     // any element.
     try std.testing.expect(s.bindOf("input", "value", &radio).?.refuse.len > 0 and s.bindOf("input", "checked", &radio).?.refuse.len > 0);

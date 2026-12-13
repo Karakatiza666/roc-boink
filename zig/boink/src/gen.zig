@@ -1298,6 +1298,9 @@ const VNode = union(enum) {
     sub: struct { kind: []const u8, arg: []const u8, on: HRef, key: ?u32 },
     /// An `{#await}` (AW3): its id in `Gen.awaits`, the pending part (op 17's child).
     await_: struct { id: u32, pending: *VNode },
+    /// FM14: the check note of a form (`View.note(...)`), in the view only: no op, no hole.
+    /// `root`, `path`: the form as a model field (`boink_m.root.path`), `text` its name.
+    note: struct { text: []const u8, root: []const u8, path: []const []const u8 },
 };
 
 /// The name the template binds itself (4.4): the model. The other names of the generated
@@ -3100,6 +3103,10 @@ pub const Gen = struct {
             if (r != .field and r != .item) continue;
             try k2.append(g.a, try g.formEffect(el, f));
             try adds.print(g.a, "{s}the focus effect of {s}", .{ if (adds.items.len > 0) ", " else "", f.text });
+            if (w.orphans and r == .field and !g.component) {
+                try k2.append(g.a, .{ .note = .{ .text = f.text, .root = f.root, .path = f.path } });
+                try g.addImport("import core.Form");
+            }
             const eb = try g.leafBody(el.open, el.open, &.{.{ .root = f.root, .path = f.path, .pos = el.open }}, &.{try g.formCall(f, "edit")});
             deps |= try g.writeSet(eb.leaves);
         };
@@ -3191,6 +3198,7 @@ pub const Gen = struct {
             }
             if (u.opts == null) return g.fail(at.name.start, "BIND TYPE", "`{s}` of a typed field needs `{s}={{...}}` on this `<{s}>`: the list of titles, with a `values={{...}}` list of the field's values of the same length.", .{ what, b.options_attr, tag });
         }
+        if (b.peers) u.opts = try g.peerList(at, el);
         if (b.attr.len == 0) return u;
         for (el.attrs) |*x| {
             if (x.form != .plain or !std.mem.eql(u8, x.name.text(g.src), b.attr)) continue;
@@ -3430,6 +3438,100 @@ pub const Gen = struct {
             .render => |x| try g.optionBlock(x.open, b),
             .await_ => |x| try g.optionBlock(x.open, b),
             .match_ => |x| try g.optionBlock(x.open, b),
+        };
+    }
+
+    /// FM14: the `value`s of the peers of the `bind:` `at` on `el` (the elements with the same
+    /// bind of the same path and `type`) in document order, as one Roc list expression (see
+    /// `optionList`): a checkbox group's options. The scope is the template, or the body of
+    /// the `{#each}` whose item the path starts with (each item has its own group). A checkbox
+    /// that the walk does not reach (in a `{#match}` or a snippet) is added at the end.
+    fn peerList(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!Code {
+        const path = std.mem.trim(u8, g.src[at.value.expr.span.start..at.value.expr.span.end], " \t\r\n");
+        var n: usize = 0;
+        while (n < path.len and (std.ascii.isAlphanumeric(path[n]) or path[n] == '_')) n += 1;
+        var scope: []const parse.Node = g.tree;
+        var k = g.each_stack.items.len;
+        while (k > 0) {
+            k -= 1;
+            const ea = g.eaches.items[g.each_stack.items[k]];
+            if (std.mem.eql(u8, ea.item_name, path[0..n])) {
+                scope = ea.node.body;
+                break;
+            }
+        }
+        var parts: std.ArrayList(OptPart) = .empty;
+        var found = false;
+        try g.peerParts(scope, at, el, path, &.{}, &parts, &found);
+        if (!found) try parts.append(g.a, .{ .b = try g.peerValue(el, &.{}), .item = true });
+        return g.synthBuf(try g.listJoin(parts.items));
+    }
+
+    /// The `value` of the peer `x`, its each items replaced by `subs`.
+    fn peerValue(g: *Gen, x: *const parse.Element, subs: []const OptSub) E!Buf {
+        var p: Buf = .{};
+        for (x.attrs) |*a| if (a.form == .plain and std.mem.eql(u8, a.name.text(g.src), "value")) switch (a.value) {
+            .text => |t| try p.s(g.a, try g.strLit(try decode(g.a, t.text(g.src)))),
+            .expr => |e| try g.substCopy(&p, g.exprCode(e), subs),
+            else => {},
+        };
+        return p;
+    }
+
+    fn isPeer(g: *Gen, x: *const parse.Element, at: *const parse.Attr, path: []const u8, ty: []const u8) bool {
+        if (!std.mem.eql(u8, x.tag.text(g.src), "input")) return false;
+        var bound = false;
+        var has_value = false;
+        var same_type = false;
+        for (x.attrs) |*a| {
+            if (a.form == .plain) {
+                const name = a.name.text(g.src);
+                if (std.mem.eql(u8, name, "value") and a.value != .none and a.value != .mixed) has_value = true;
+                if (std.mem.eql(u8, name, "type") and a.value == .text) same_type = std.mem.eql(u8, a.value.text.text(g.src), ty);
+            } else if (g.attrKind(a.*) == .bind and std.mem.eql(u8, a.prefix, at.prefix) and std.mem.eql(u8, a.arg.text(g.src), at.arg.text(g.src)) and a.value == .expr) {
+                bound = std.mem.eql(u8, std.mem.trim(u8, g.src[a.value.expr.span.start..a.value.expr.span.end], " \t\r\n"), path);
+            }
+        }
+        return bound and has_value and same_type;
+    }
+
+    fn peerParts(g: *Gen, nodes: []const parse.Node, at: *const parse.Attr, own: *const parse.Element, path: []const u8, subs: []const OptSub, parts: *std.ArrayList(OptPart), found: *bool) E!void {
+        const ty = for (own.attrs) |*a| {
+            if (a.form == .plain and a.value == .text and std.mem.eql(u8, a.name.text(g.src), "type")) break a.value.text.text(g.src);
+        } else "";
+        for (nodes) |*n| switch (n.*) {
+            .element => |*x| {
+                if (g.isPeer(x, at, path, ty)) {
+                    if (x.open == own.open) found.* = true;
+                    try parts.append(g.a, .{ .b = try g.peerValue(x, subs), .item = true });
+                } else try g.peerParts(x.kids, at, own, path, subs, parts, found);
+            },
+            .each => |*x| {
+                var inner: std.ArrayList(OptPart) = .empty;
+                const name = try g.print("boink_o{d}", .{subs.len});
+                const iname = try g.print("boink_i{d}", .{subs.len});
+                const more = try g.a.alloc(OptSub, subs.len + 1 + @as(usize, @intFromBool(x.index != null)));
+                @memcpy(more[0..subs.len], subs);
+                more[subs.len] = .{ .name = x.item.text(g.src), .to = name };
+                if (x.index) |ix| more[subs.len + 1] = .{ .name = ix.text(g.src), .to = iname };
+                try g.peerParts(x.body, at, own, path, more, &inner, found);
+                if (inner.items.len == 0) continue;
+                var p: Buf = .{};
+                if (x.index != null) try p.s(g.a, "List.join(");
+                try g.substCopy(&p, g.exprCode(x.src), subs);
+                if (x.index != null) {
+                    try p.f(g.a, ".map_with_index(|{s}, {s}| ", .{ name, iname });
+                } else try p.f(g.a, ".join_map(|{s}| ", .{name});
+                try p.buf(g.a, try g.listJoin(inner.items));
+                try p.s(g.a, if (x.index != null) "))" else ")");
+                try parts.append(g.a, .{ .b = p, .item = false });
+            },
+            .if_ => |*x| {
+                for (x.arms) |*arm| try g.peerParts(arm.body, at, own, path, subs, parts, found);
+                if (x.else_) |e| try g.peerParts(e, at, own, path, subs, parts, found);
+            },
+            .key => |*x| try g.peerParts(x.body, at, own, path, subs, parts, found),
+            else => {},
         };
     }
 
@@ -8583,7 +8685,7 @@ pub const Gen = struct {
             // A nested use in a component has `labels all`: no scope, its holes read the
             // outer use's scope (`readsUse`).
             .comp => |c| if (g.component) null else try g.placeLit(c.labels),
-            .slot => null,
+            .slot, .note => null,
             // An await (in a part tree, AW5; in the view lowering, AW6.1a): its key's read
             // set, so only a write of a field the key reads calls the key hole. A key that
             // reads nothing (the short form, a constant `key=`) is in `/@part`, a path no
@@ -8648,6 +8750,7 @@ pub const Gen = struct {
             .sub => |x| x.on.deps != 0,
             // A slot holds the content of the use, which reads the use's scope (JF7).
             .comp, .raw, .slot => true,
+            .note => false,
         };
     }
 
@@ -8749,10 +8852,12 @@ pub const Gen = struct {
                     var codes: std.ArrayList(Code) = .empty;
                     try codes.append(g.a, c);
                     if (u.hole) try codes.append(g.a, u.attr.?);
-                    if (u.opts) |o| try codes.append(g.a, o);
+                    // FM14: a group's `{options}` is the handler's only.
+                    const hole_opts = if (std.mem.indexOf(u8, b.value, "{options}") != null) u.opts else null;
+                    if (hole_opts) |o| try codes.append(g.a, o);
                     var more: std.ArrayList(Piece) = .empty;
                     if (u.attr != null) try more.append(g.a, .{ .key = "attr", .code = u.attr });
-                    if (u.opts != null) try more.append(g.a, .{ .key = "options", .code = u.opts });
+                    if (hole_opts != null) try more.append(g.a, .{ .key = "options", .code = hole_opts });
                     if (b.hole != 0) {
                         const h = try g.textHole(e.span.start, what, codes.items, try g.pattern(b.value, "", c, more.items));
                         try out.append(g.a, .{ .hole = .{ .kind = b.hole, .name = b.propName(), .idx = h } });
@@ -9679,7 +9784,7 @@ pub const Gen = struct {
                 try g.indentedN(o, kb, 1);
                 try o.f(g.a, "\t{s},\n)", .{try g.awaitStart(x.id)});
             },
-            .text, .text_of, .raw, .comp, .sub, .slot => unreachable,
+            .text, .text_of, .raw, .comp, .sub, .slot, .note => unreachable,
         }
     }
 
@@ -9991,10 +10096,27 @@ pub const Gen = struct {
             .comp => |c| if (c.give) |gv| try g.compView(o, c, gv) else try o.buf(g.a, c.view),
             .slot => |sl| try g.slotView(o, sl),
             .sub => |x| try o.s(g.a, try g.subText(x)),
+            .note => |nt| try g.noteView(o, nt.text, nt.root, nt.path),
             // Not flat (`isFlat`): `emitTree` gives them to `emitBare`, which writes the
             // `Switch` and the `Await` (AW6.1a: in the view lowering too, in its key scope).
             .switch_, .await_ => unreachable,
         }
+    }
+
+    /// FM14: `View.note(|boink_m, _boink_env, _boink_d| Form.orphans(boink_m.F, "F", [keys]))`:
+    /// the key patterns of every bind of the form in the template (`rows.*.label`).
+    fn noteView(g: *Gen, o: *Buf, text: []const u8, root: []const u8, path: []const []const u8) !void {
+        try o.f(g.a, "View.note(|boink_m, _boink_env, _boink_d| Form.orphans(boink_m.{s}", .{root});
+        for (path) |s| try o.f(g.a, ".{s}", .{s});
+        try o.f(g.a, ", {s}, [", .{try g.strLit(text)});
+        var first = true;
+        for (g.form_keys.items) |k| {
+            if (!std.mem.eql(u8, k.form, text)) continue;
+            if (!first) try o.s(g.a, ", ");
+            first = false;
+            try o.s(g.a, try g.strLit(k.pattern));
+        }
+        try o.s(g.a, "]))");
     }
 
     fn emitArms(g: *Gen, o: *Out, table: []const Arm, part: ?u32) !void {
@@ -10877,11 +10999,20 @@ pub const Gen = struct {
     /// The children of `el` as the schema's builder makes them: with a `rows` rule (HTML's
     /// `View.el`), the runs of rows of a `table` go in a `tbody`.
     fn builtKids(g: *Gen, el: anytype) ![]VNode {
-        const rows = g.opts.schema.builder.rows orelse return el.kids;
-        if (!std.mem.eql(u8, el.tag, rows.parent)) return el.kids;
+        // FM14: a note is in the view only: the op list has no node for it.
+        const kids = blk: {
+            var any = false;
+            for (el.kids) |k| any = any or k == .note;
+            if (!any) break :blk el.kids;
+            var keep: std.ArrayList(VNode) = .empty;
+            for (el.kids) |k| if (k != .note) try keep.append(g.a, k);
+            break :blk keep.items;
+        };
+        const rows = g.opts.schema.builder.rows orelse return kids;
+        if (!std.mem.eql(u8, el.tag, rows.parent)) return kids;
         var out: std.ArrayList(VNode) = .empty;
         var run: std.ArrayList(VNode) = .empty;
-        for (el.kids) |k| {
+        for (kids) |k| {
             if (isRowNode(k, rows.row) or (run.items.len > 0 and isBlankNode(k))) {
                 try run.append(g.a, k);
             } else {
@@ -11036,6 +11167,8 @@ pub const Gen = struct {
                 try out.append(g.a, try g.spec(17, 0, e, try g.holeSets(kh), kh, x.id));
                 try g.specOf(out, x.pending.*);
             },
+            // FM14: a note is in the view only.
+            .note => {},
             .raw => |b| {
                 g.op_cx = true;
                 try g.raw_ops.append(g.a, b.buf.text.items);
@@ -11674,11 +11807,11 @@ fn hasSlotKid(kids: []const VNode) bool {
 
 fn isFlat(n: VNode) bool {
     return switch (n) {
-        .text, .text_of, .raw, .comp, .sub, .slot => true,
+        .text, .text_of, .raw, .comp, .sub, .slot, .note => true,
         .el => |el| blk: {
             var non_text: usize = 0;
             for (el.kids) |kid| {
-                if (kid != .text and kid != .text_of) non_text += 1;
+                if (kid != .text and kid != .text_of and kid != .note) non_text += 1;
                 if (!isFlat(kid)) break :blk false;
             }
             break :blk non_text <= 1;
@@ -12867,11 +13000,13 @@ test "bind:group (16.9): the general fields `when`, `prop`, `attr`, `refuse`; `{
         "{ ..$boink_m, size: \"s\" }",
         "{ ..$boink_m, size: \"a&b\" }",
         "{ ..$boink_m, shape: Size.M }",
-        "fillings.drop_if(|boink_x| boink_x == \"rice\").concat(if boink_bound == \"true\" [\"rice\"] else [])",
-        // 2. `value={t.id}`: the item, read by env, in the handler of a root field.
-        "picked.drop_if(|boink_x| boink_x == boink_r1.id).concat(if boink_bound == \"true\" [boink_r1.id] else [])",
-        // 3. An item field: the write inside `boink_over_N`.
-        "|o| { ..o, extras: o.extras.drop_if(|boink_x| boink_x == \"salt\").concat(if boink_bound == \"true\" [\"salt\"] else []) })",
+        // FM14: the list is in the document order of the group's checkboxes (`peers`).
+        "fillings.drop_if(|boink_x| [\"rice\"].contains(boink_x)).concat([\"rice\"].keep_if(|boink_x| (boink_x == \"rice\" and boink_bound == \"true\") or (boink_x != \"rice\" and fillings.contains(boink_x))))",
+        // 2. `value={t.id}`: the item, read by env, in the handler of a root field; the
+        // options are the ids of the items of the `{#each}`.
+        "|picked| picked.drop_if(|boink_x| boink_r1.join_map(|boink_o0| [boink_o0.id]).contains(boink_x)).concat(boink_r1.join_map(|boink_o0| [boink_o0.id]).keep_if(|boink_x| (boink_x == boink_r2.id and boink_bound == \"true\") or (boink_x != boink_r2.id and picked.contains(boink_x)))))",
+        // 3. An item field: the write inside `boink_over_N`, its group the item's own.
+        "|o| { ..o, extras: o.extras.drop_if(|boink_x| [\"salt\"].contains(boink_x)).concat([\"salt\"].keep_if(|boink_x| (boink_x == \"salt\" and boink_bound == \"true\") or (boink_x != \"salt\" and o.extras.contains(boink_x)))) })",
         "|o| { ..o, size: \"\" })",
     }) |n|
         if (std.mem.indexOf(u8, out.roc, n) == null) {

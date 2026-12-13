@@ -21,4 +21,16 @@
     (select-option (css "#tags") "Old")
     (select-option (css "#tags") "New")
     (expect-text (css "#tagsm") "new,old")
+    ; FM14: a checkbox group is in document order, also over an {#each}'s items (ids 3, 1, 2).
+    (click (css "#sc"))
+    (click (css "#sa"))
+    (expect-text (css "#sizesm") "a,c")
+    (click (css "#sb"))
+    (expect-text (css "#sizesm") "a,b,c")
+    (click (css "#t2"))
+    (click (css "#t3"))
+    (click (css "#t1"))
+    (expect-text (css "#pickedm") "[3, 1, 2]")
+    ; FM14: the form's note (an issue at "emial", which no field has) is in the law page between
+    ; the bytes 6 and 7 and the check host takes it out: the law holds.
     (expect-law)))

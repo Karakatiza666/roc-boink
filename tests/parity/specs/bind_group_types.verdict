@@ -22,7 +22,7 @@ ok 20 click css "#rice"
 ok 21 expect-text css "#fillings" "beans"
 ok 22 expect-checked css "#rice" false
 ok 23 click css "#rice"
-ok 24 expect-text css "#fillings" "beans,rice"
+ok 24 expect-text css "#fillings" "rice,beans"
 ok 25 expect-law
 ok 26 click css "#cheese-only"
 ok 27 expect-checked css "#cheese" true
@@ -35,7 +35,7 @@ ok 33 expect-text css "#cup-model" "large"
 ok 34 expect-checked css "#cup-small" false
 ok 35 click css "#day-3"
 ok 36 click css "#day-1"
-ok 37 expect-text css "#days" "3,1"
+ok 37 expect-text css "#days" "1,3"
 ok 38 click css "#day-3"
 ok 39 expect-text css "#days" "1"
 ok 40 expect-law

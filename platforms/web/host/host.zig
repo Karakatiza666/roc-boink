@@ -1143,7 +1143,41 @@ var LAW_PAGE: std.ArrayList(u8) = .empty;
 fn lawPage(static: []const u8) []const u8 {
     LAW_PAGE.clearRetainingCapacity();
     E.lawPage(static, &LAW_PAGE);
+    takeNotes(&LAW_PAGE);
     return LAW_PAGE.items;
+}
+
+/// The lines that a note of the view logged (FM14), each once: a form's orphan issues.
+var NOTES_SEEN: std.ArrayList([]u8) = .empty;
+
+/// The notes of the view (`View.note`, between the bytes 6 and 7 of the law render) go out of
+/// `page`, and each of their lines not logged before is a console line. Check host only.
+fn takeNotes(page: *std.ArrayList(u8)) void {
+    const b = page.items;
+    var w: usize = 0;
+    var i: usize = 0;
+    while (i < b.len) {
+        if (b[i] != 6) {
+            b[w] = b[i];
+            w += 1;
+            i += 1;
+            continue;
+        }
+        const e = std.mem.indexOfScalarPos(u8, b, i + 1, 7) orelse b.len;
+        var lines = std.mem.splitScalar(u8, b[i + 1 .. e], '\n');
+        while (lines.next()) |l| logNote(l);
+        i = @min(e + 1, b.len);
+    }
+    page.shrinkRetainingCapacity(w);
+}
+
+fn logNote(line: []const u8) void {
+    if (line.len == 0) return;
+    for (NOTES_SEEN.items) |x| if (std.mem.eql(u8, x, line)) return;
+    if (NOTES_SEEN.items.len >= 64) return;
+    const own = gpa.dupe(u8, line) catch trap();
+    NOTES_SEEN.append(gpa, own) catch trap();
+    lib.roc.logPushCopy(@intFromPtr(own.ptr), own.len, lib.roc.LOG_LEVEL_LOG);
 }
 
 /// The static render of the model (`Html.render`), as [len, bytes]. For the render law check.
@@ -1188,7 +1222,7 @@ fn keepSave() callconv(.c) usize {
     mem.incref(E.MODEL);
     const r = abi.roc_keep_save(@ptrFromInt(E.MODEL));
     const s = if (r.tag == .Ok) r.payload_ok() else r.payload_err();
-    const out = keepOut(&KEEP_SAVED, @intFromEnum(r.tag), slice(&s));
+    const out = keepOut(&KEEP_SAVED, @backingInt(r.tag), slice(&s));
     abi.roc_drop_str(s);
     return out;
 }

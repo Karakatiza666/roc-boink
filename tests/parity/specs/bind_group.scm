@@ -29,9 +29,10 @@
     (expect-law)
     (expect-checked (css "#extra-ice") true)
     (expect-checked (css "#extra-salt") false)
+    ; FM14: the list is in document order (salt, ice), not in the order of the checks.
     (click (css "#extra-salt"))
     (expect-checked (css "#extra-salt") true)
-    (expect-text (css "#extras-model") "ice,salt")
+    (expect-text (css "#extras-model") "salt,ice")
     (click (css "#extra-ice"))
     (expect-checked (css "#extra-ice") false)
     (expect-text (css "#extras-model") "salt")

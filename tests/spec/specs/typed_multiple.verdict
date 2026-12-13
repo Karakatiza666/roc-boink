@@ -13,5 +13,14 @@ ok 11 expect-text css "#plansm" "[Pro, Team]"
 ok 12 select-option css "#tags" "Old"
 ok 13 select-option css "#tags" "New"
 ok 14 expect-text css "#tagsm" "new,old"
-ok 15 expect-law
-passed 15 of 15
+ok 15 click css "#sc"
+ok 16 click css "#sa"
+ok 17 expect-text css "#sizesm" "a,c"
+ok 18 click css "#sb"
+ok 19 expect-text css "#sizesm" "a,b,c"
+ok 20 click css "#t2"
+ok 21 click css "#t3"
+ok 22 click css "#t1"
+ok 23 expect-text css "#pickedm" "[3, 1, 2]"
+ok 24 expect-law
+passed 24 of 24

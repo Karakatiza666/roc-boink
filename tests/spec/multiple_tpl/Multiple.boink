@@ -1,16 +1,27 @@
 <script lang="roc">
 import core.Ctx
+import core.Form
 
 # FM10: `select multiple` on `List(t)` (tests/spec/specs/typed_multiple.scm, web; Blitz draws a
 # select as a drop-down list of one choice). Tag-union options keyed by place, and static texts.
 Plan : [Free, Pro, Team]
 
-Model : { plans : List(Plan), tags : List(Str) }
+# FM14: a checkbox group is in document order whatever the order of the checks; a form's check
+# gives an issue at "emial", a key no field has, which the check build logs once.
+Draft := { name : Str }.{
+	check : Draft -> Form.Report({}, [Required])
+	check = |d| {
+		issues = if (d.name.is_empty()) [{ path: "name", code: Required }, { path: "emial", code: Required }] else []
+		{ output: if (issues.is_empty()) Ok({}) else Err(issues), hints: [] }
+	}
+}
+
+Model : { plans : List(Plan), tags : List(Str), sizes : List(Str), picked : List(U64), things : List({ id : U64 }), form : Form(Draft, [Required]) }
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { plans: [Pro], tags: [] }
+init! = |_flags, _ctx| { plans: [Pro], tags: [], sizes: [], picked: [], things: [{ id: 3 }, { id: 1 }, { id: 2 }], form: Form.new({ name: "" }) }
 </script>
 
 <main>
@@ -26,4 +37,15 @@ init! = |_flags, _ctx| { plans: [Pro], tags: [] }
 		<option value="old">Old</option>
 	</select>
 	<p id="tagsm">{Str.join_with(tags, ",")}</p>
+	<input id="sa" type="checkbox" value="a" bind:group={sizes} />
+	<input id="sb" type="checkbox" value="b" bind:group={sizes} />
+	<input id="sc" type="checkbox" value="c" bind:group={sizes} />
+	<p id="sizesm">{Str.join_with(sizes, ",")}</p>
+	{#each things as t (t.id)}
+		<input id={"t${t.id.to_str()}"} type="checkbox" value={t.id} bind:group={picked} />
+	{/each}
+	<p id="pickedm">{Str.inspect(picked)}</p>
+	<form>
+		<input id="fname" bind:value={form.draft.name} />
+	</form>
 </main>

@@ -113,7 +113,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## render shows an await's pending part; a settled await's part is checked against
 	## the static render of that part (docs/BOINK_TASK_WRITES.md 4.2, Q5).
 	lawful : TestHost(s) -> Bool
-	lawful = |h| law_ok(h.live, View.render_law(h.view, h.model, []), h.model, [])
+	lawful = |h| law_ok(h.live, View.without_notes(View.render_law(h.view, h.model, [])), h.model, [])
 
 	## The awaits mounted now, in document order (those in settled parts too), as
 	## "key" while the task runs and "key settled" after it settled.

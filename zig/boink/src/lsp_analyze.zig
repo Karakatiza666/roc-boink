@@ -281,7 +281,8 @@ const Context = union(enum) {
     block_word: struct { sigil: u8, start: u32 },
     /// In an expression: `start` is its first byte (after `{`); `word` the
     /// attribute name or the block word; `tag` the element of an attribute.
-    expr: struct { start: u32, owner: Owner, word: []const u8, tag: []const u8 = "" },
+    /// `ty`: the static `type` of the element (`checkbox`), which picks a typed event of it.
+    expr: struct { start: u32, owner: Owner, word: []const u8, tag: []const u8 = "", ty: []const u8 = "" },
 };
 
 const Scan = union(enum) { inside: Context, end: usize };
@@ -327,6 +328,33 @@ fn contextAt(sc: *const schemam.Schema, src: []const u8, off: usize) Context {
     return .none;
 }
 
+/// The static `type="..."` of the start tag whose attributes begin at `from` (its tag name
+/// ends there): what a typed event of an element with a `type` is picked by (FM10).
+fn staticType(src: []const u8, from: usize) []const u8 {
+    var i = from;
+    while (i < src.len) {
+        while (i < src.len and std.ascii.isWhitespace(src[i])) i += 1;
+        if (i >= src.len or src[i] == '>' or src[i] == '<' or std.mem.startsWith(u8, src[i..], "/>")) return "";
+        const as = i;
+        while (i < src.len and !std.ascii.isWhitespace(src[i]) and src[i] != '=' and src[i] != '>' and src[i] != '<' and !std.mem.startsWith(u8, src[i..], "/>")) i += 1;
+        const name = src[as..i];
+        if (i >= src.len or src[i] != '=') continue;
+        i += 1;
+        if (i >= src.len) return "";
+        const c = src[i];
+        if (c == '{') {
+            i = (balanced(src, i + 1, '}') orelse return "") + 1;
+        } else if (c == '"' or c == '\'') {
+            const e = std.mem.indexOfScalarPos(u8, src, i + 1, c) orelse return "";
+            if (std.mem.eql(u8, name, "type") and std.mem.indexOfScalar(u8, src[i + 1 .. e], '{') == null) return src[i + 1 .. e];
+            i = e + 1;
+        } else {
+            while (i < src.len and !std.ascii.isWhitespace(src[i]) and src[i] != '>') i += 1;
+        }
+    }
+    return "";
+}
+
 fn scanTag(sc: *const schemam.Schema, src: []const u8, open: usize, off: usize) Scan {
     const closing = src[open + 1] == '/';
     const ns = open + 1 + @intFromBool(closing);
@@ -362,14 +390,14 @@ fn scanTag(sc: *const schemam.Schema, src: []const u8, open: usize, off: usize) 
         const c = src[i];
         if (c == '{') {
             const close = balanced(src, i + 1, '}');
-            if (close == null or off <= close.?) return .{ .inside = .{ .expr = .{ .start = @intCast(i + 1), .owner = .attr, .word = name, .tag = tag } } };
+            if (close == null or off <= close.?) return .{ .inside = .{ .expr = .{ .start = @intCast(i + 1), .owner = .attr, .word = name, .tag = tag, .ty = staticType(src, q) } } };
             i = close.? + 1;
         } else if (c == '"' or c == '\'') {
             i += 1;
             while (i < src.len and src[i] != c) {
                 if (src[i] == '{') {
                     const close = balanced(src, i + 1, '}');
-                    if (close == null or off <= close.?) return .{ .inside = .{ .expr = .{ .start = @intCast(i + 1), .owner = .attr, .word = name, .tag = tag } } };
+                    if (close == null or off <= close.?) return .{ .inside = .{ .expr = .{ .start = @intCast(i + 1), .owner = .attr, .word = name, .tag = tag, .ty = staticType(src, q) } } };
                     i = close.? + 1;
                 } else i += 1;
             }
@@ -874,7 +902,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
                 try out.append(a, .{ .label = w[0], .kind = K.keyword, .detail = w[1] }),
             else => {},
         },
-        .expr => |x| try exprItems(&an, &out, x.start, off, x.owner, x.word, x.tag),
+        .expr => |x| try exprItems(&an, &out, x.start, off, x.owner, x.word, x.tag, x.ty),
     }
     return out.items;
 }
@@ -905,26 +933,27 @@ const ctx_detail = "the handler's Ctx (effects, tasks, replies); in an {#each} i
 /// The type and meaning of a handler's parameter on `tag`: a subscription's own (schema
 /// `value_type` and `doc`, A9: `F64` in `<boink:frame>`), a typed event's (`.event_values`,
 /// KE1: `Html.KeyEvent` of `onkeydown`), else the event data text.
-fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8, attr: []const u8) ![]const u8 {
+fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8, ty: []const u8, attr: []const u8) ![]const u8 {
     if (subOf(sc, tag)) |x| if (x.value.len > 0) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
-    if (typedEvent(sc, tag, attr)) |t| return std.fmt.allocPrint(a, "{s}, {s}", .{ t.value_type, t.doc });
+    if (typedEvent(sc, tag, ty, attr)) |t| return std.fmt.allocPrint(a, "{s}, {s}", .{ t.value_type, t.doc });
     return "Str, the event data";
 }
 
 /// The type of a handler's parameter on `tag`: a subscription's, a typed event's, else `Str`.
-fn eventType(sc: *const schemam.Schema, tag: []const u8, attr: []const u8) []const u8 {
+fn eventType(sc: *const schemam.Schema, tag: []const u8, ty: []const u8, attr: []const u8) []const u8 {
     if (subOf(sc, tag)) |x| return x.value_type;
-    if (typedEvent(sc, tag, attr)) |t| return t.value_type;
+    if (typedEvent(sc, tag, ty, attr)) |t| return t.value_type;
     return "Str";
 }
 
 /// The typed event (KE1) of the handler attribute `attr` (`onkeydown`, `onkeydown|shape`)
 /// on an element (not a `<boink:*>` subscription).
-fn typedEvent(sc: *const schemam.Schema, tag: []const u8, attr: []const u8) ?*const schemam.EventValue {
+fn typedEvent(sc: *const schemam.Schema, tag: []const u8, ty: []const u8, attr: []const u8) ?*const schemam.EventValue {
     if (std.mem.startsWith(u8, tag, "boink:") or !std.mem.startsWith(u8, attr, "on")) return null;
     const name = attr[2..];
     const end = std.mem.indexOfScalar(u8, name, '|') orelse name.len;
-    return sc.eventValue(name[0..end]);
+    // FM10: a checkbox's `onchange` is a `Bool`: the entry for the element's `type`.
+    return sc.eventValueOn(name[0..end], tag, &.{.{ .attr = "type", .text = ty }});
 }
 
 /// The fields after `param.` or `param.mods.` of a typed event: name, type, doc.
@@ -1069,7 +1098,7 @@ fn itemRootAt(a: Allocator, req: Request, off: u32) bool {
     return best.root;
 }
 
-fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, owner: Owner, word: []const u8, tag: []const u8) !void {
+fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, owner: Owner, word: []const u8, tag: []const u8, ty: []const u8) !void {
     const a = an.a;
     const src = an.req.text;
     const before = pathBefore(a, src, start, off);
@@ -1078,7 +1107,7 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
     if (before.path.len > 0) {
         if (before.path[0].len == 0) return; // after a call: Roc's business
         // KE1: `e.` and `e.mods.` of a typed event, from the schema.
-        if (owner == .attr) if (typedEvent(an.req.schema, tag, word)) |te| if (paramAt(src, start, off)) |p| if (std.mem.eql(u8, p, before.path[0])) {
+        if (owner == .attr) if (typedEvent(an.req.schema, tag, ty, word)) |te| if (paramAt(src, start, off)) |p| if (std.mem.eql(u8, p, before.path[0])) {
             const fs = typedFields(a, te, before.path[1..]) orelse return;
             for (fs) |f| try out.append(a, .{ .label = f.name, .kind = K.field, .detail = try std.fmt.allocPrint(a, "{s}, {s}", .{ f.ty, f.doc }) });
             return;
@@ -1109,7 +1138,7 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
     const handler = owner == .attr and std.mem.startsWith(u8, word, "on");
     if (handler) {
         if (paramAt(src, start, off)) |p| if (!(try seen.getOrPut(a, p)).found_existing)
-            try out.append(a, .{ .label = p, .kind = K.variable, .detail = try eventDetail(a, an.req.schema, tag, word) });
+            try out.append(a, .{ .label = p, .kind = K.variable, .detail = try eventDetail(a, an.req.schema, tag, ty, word) });
         if (ctxParamAt(src, start, off)) |c| if (!(try seen.getOrPut(a, c)).found_existing)
             try out.append(a, .{ .label = c, .kind = K.variable, .detail = try std.fmt.allocPrint(a, "Ctx({s}), {s}", .{ self.model, ctx_detail }) });
         if (scope.at.in_select) try out.append(a, .{ .label = "select", .kind = K.keyword, .detail = "select this item" });
@@ -1434,8 +1463,8 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     // A handler's parameter (`|t|`): the event text, or a subscription's type from the schema (A9).
     const param = if (ctx == .expr and ctx.expr.owner == .attr and std.mem.startsWith(u8, ctx.expr.word, "on")) paramAt(src, ctx.expr.start, we) else null;
     if (param != null and std.mem.eql(u8, word, param.?) and pathBefore(a, src, ctx.expr.start, ws).path.len == 0) {
-        const ty = eventType(req.schema, ctx.expr.tag, ctx.expr.word);
-        try md.print(a, "```roc\n{s} : {s}\n```\n{s}\n", .{ word, ty, try eventDetail(a, req.schema, ctx.expr.tag, ctx.expr.word) });
+        const ty = eventType(req.schema, ctx.expr.tag, ctx.expr.ty, ctx.expr.word);
+        try md.print(a, "```roc\n{s} : {s}\n```\n{s}\n", .{ word, ty, try eventDetail(a, req.schema, ctx.expr.tag, ctx.expr.ty, ctx.expr.word) });
         range = rangeOf(src, ws, we);
     }
     // The handler's `Ctx` parameter (`|e, ctx|`, 4.5.1).
@@ -1444,7 +1473,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
         range = rangeOf(src, ws, we);
     };
     // KE1: `e.key`, `e.mods.primary` of a typed event: the field's type and doc.
-    if (md.items.len == 0 and param != null and ctx == .expr) if (typedEvent(req.schema, ctx.expr.tag, ctx.expr.word)) |te| {
+    if (md.items.len == 0 and param != null and ctx == .expr) if (typedEvent(req.schema, ctx.expr.tag, ctx.expr.ty, ctx.expr.word)) |te| {
         const before = pathBefore(a, src, ctx.expr.start, ws);
         if (before.path.len > 0 and std.mem.eql(u8, before.path[0], param.?)) if (typedFields(a, te, before.path[1..])) |fs| for (fs) |f| if (std.mem.eql(u8, f.name, word)) {
             const shown = try std.mem.join(a, ".", try std.mem.concat(a, []const u8, &.{ before.path, &.{word} }));
@@ -1949,6 +1978,15 @@ test "lsp_analyze: a key handler's parameter is an Html.KeyEvent (KE1); its fiel
     const names = try complete(a, testing.io, .{ .op = "complete", .path = "/x/K.boink", .text = src, .position = pointAfter(src, "if e.key == \"s\" and ") });
     for (names) |it| if (std.mem.eql(u8, it.label, "e")) try testing.expect(std.mem.startsWith(u8, it.detail, "Html.KeyEvent, the key event"));
     try testing.expect(hasLabel(names, "e"));
+    // FM10: a checkbox's `onchange` is a `Bool`, wherever `type` stands among the attributes;
+    // a text input's stays the event text.
+    const cb = "<script lang=\"roc\">\nModel : { on : Bool, s : Str }\n</script>\n<input onchange={|c| on = c} type=\"checkbox\" /><input type=\"text\" onchange={|t| s = t} />";
+    const hc = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/C.boink", .text = cb, .position = pointAfter(cb, "| on = c") })).?;
+    try testing.expect(std.mem.indexOf(u8, hc.contents.value, "c : Bool") != null and std.mem.indexOf(u8, hc.contents.value, "the control is checked") != null);
+    const ht = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/C.boink", .text = cb, .position = pointAfter(cb, "| s = t") })).?;
+    try testing.expect(std.mem.indexOf(u8, ht.contents.value, "t : Str") != null);
+    const cbn = try complete(a, testing.io, .{ .op = "complete", .path = "/x/C.boink", .text = cb, .position = pointAfter(cb, "on = ") });
+    for (cbn) |it| if (std.mem.eql(u8, it.label, "c")) try testing.expect(std.mem.startsWith(u8, it.detail, "Bool, "));
 }
 
 test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)" {

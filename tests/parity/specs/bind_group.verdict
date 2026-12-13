@@ -21,7 +21,7 @@ ok 19 expect-checked css "#extra-ice" true
 ok 20 expect-checked css "#extra-salt" false
 ok 21 click css "#extra-salt"
 ok 22 expect-checked css "#extra-salt" true
-ok 23 expect-text css "#extras-model" "ice,salt"
+ok 23 expect-text css "#extras-model" "salt,ice"
 ok 24 click css "#extra-ice"
 ok 25 expect-checked css "#extra-ice" false
 ok 26 expect-text css "#extras-model" "salt"
