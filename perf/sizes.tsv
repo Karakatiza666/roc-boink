@@ -2,9 +2,9 @@
 # columns: key, bytes, budget ("-": recorded, not gated)
 # note: web/size settles.wasm (not a row here): its release wasm is +9 B over master since FL1 F4, accepted by the user 2026-12-10. The cause is the presence of the `Ok(ops)` arm of `match main.?ops` in view_for_host (codegen order in one function, same callees); the arm never runs for a plain app.
 # note: web/size/stress.wasm (examples/stress/app.roc) measures 167759 B after F1: its fx button starts a request with Http.get(..).task(..), +6.3 KB the Io task machinery of ctx.run!, +8.7 KB the Http builder, send and response reading; the retry loop is linked only by an app that calls `.retry`. Its budget was raised by the user (2026-12-12) from 153241 B to the measurement and about 1 KB.
-# commit: 5a257f3c dirty
-# date: 2026-12-13T00:41:38Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 4.63 6.37 6.56
+# commit: 920fa1e3 dirty
+# date: 2026-12-13T06:27:31Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 7.06 6.15 6.25
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
@@ -18,12 +18,12 @@ web/size/shared.wasm	108105	110038
 web/size/outer_tpl.wasm	78635	80071
 web/size/widgets.wasm	311515	332372
 web/size/jsbench_tpl.wasm	92414	93581
-web/size/todomvc_tpl.wasm	106043	111220
+web/size/todomvc_tpl.wasm	105841	111220
 web/speed/jsbench_tpl.wasm	115207	115891
 web/size/parts_tpl.wasm	106934	-
 web/size/slots_nested_tpl.wasm	107393	-
-web/runtime.js.raw	76381	77926
-web/runtime.js.br	19593	19816
+web/runtime.js.raw	76499	77926
+web/runtime.js.br	19641	19816
 web/router.js.raw	6660	6784
 web/router.js.br	2156	2240
 dvui/headless/libhost.a	3645828	-

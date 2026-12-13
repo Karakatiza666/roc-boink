@@ -8,6 +8,7 @@
 ## | select, option values | the options' type | `option_key` | `option` |
 ## | `select multiple` | `List(t)` | each option's `selected` | `options` |
 Bind :: [].{
+
 	## What a text-entry input holds when the field wants a typed value: `""` is `Empty`,
 	## a text `t` reads is `Ok`, and any other text is kept as `Bad(text)`, so the field keeps
 	## showing what was typed. A number input with bad text gives `Bad("")`: the browser
