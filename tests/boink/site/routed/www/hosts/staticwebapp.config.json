@@ -1,0 +1,5 @@
+{
+  "globalHeaders": { "x-frame-options": "DENY" },
+  "routes": [{ "route": "/docs/admin/*", "allowedRoles": ["admin"] }],
+  "responseOverrides": { "401": { "redirect": "/docs/login" } }
+}

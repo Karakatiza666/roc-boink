@@ -42,6 +42,7 @@ const runnerm = @import("runner.zig");
 const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const sitem = @import("site.zig");
+const hostsm = @import("hosts.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -924,6 +925,7 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         },
     };
     const statics: ?[]const []const u8 = if (ctx.routes) |t| t.statics else null;
+    const dynamics: []const hostsm.Pattern = if (ctx.routes) |t| t.dynamics else &.{};
     const made = try sitem.make(ctx.a, ctx.io, .{
         .app_dir = plan.app_dir,
         .name = name,
@@ -931,6 +933,7 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         .wasm = wasm,
         .platform = platform,
         .statics = statics,
+        .dynamics = dynamics,
         .check = plan.check,
     });
     try ctx.err.appendSlice(ctx.a, made.messages);
@@ -938,7 +941,9 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     const out_dir = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
     try sitem.write(ctx.a, ctx.io, out_dir, try sitem.manifestPath(ctx.a, plan.app_dir, name), made.files);
     flushErr(ctx);
-    try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.summary(ctx.a, out_dir, made.pages));
+    const hosts_dir = try sitem.hostsPath(ctx.a, plan.app_dir, name);
+    try sitem.writeHosts(ctx.a, ctx.io, hosts_dir, made.hosts);
+    try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.summary(ctx.a, out_dir, hosts_dir, made));
     return code;
 }
 
@@ -2666,6 +2671,7 @@ test {
     _ = @import("flavor.zig");
     _ = @import("stage.zig");
     _ = @import("site.zig");
+    _ = @import("hosts.zig");
     _ = keepm;
     _ = @import("typewalk.zig");
     _ = labelsm;

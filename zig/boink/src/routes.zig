@@ -24,6 +24,7 @@ const diagm = @import("diag.zig");
 const lex = @import("lex.zig");
 const schemam = @import("schema.zig");
 const pluginm = @import("plugin.zig");
+const hostsm = @import("hosts.zig");
 
 /// The directory of the tree, next to `app.roc`.
 pub const dir_name = "routes";
@@ -74,6 +75,10 @@ pub const Tree = struct {
     /// a static host serves from a file of their own (RT16b). A page with a parameter has none; a path that ends in `[...rest]` has its path without the rest, and
     /// `[[lang]]/docs` has `/docs`.
     statics: []const []const u8 = &.{},
+    /// The patterns of the URLs a host answers with the shell (RT16g): the variants with a
+    /// parameter or a rest, in the order of priority. The root `[...path]` has none (it is the
+    /// not-found page).
+    dynamics: []const hostsm.Pattern = &.{},
     messages: []const Msg = &.{},
     errors: u32 = 0,
 
@@ -746,6 +751,7 @@ pub fn scan(a: Allocator, entries: []const Entry, opts: Options) !Tree {
     }
     var tree = s.done(files.items, route_roc, routes_boink);
     tree.statics = try staticPaths(a, variants.items);
+    tree.dynamics = try dynamicPatterns(a, &s, pages.items, variants.items);
     return tree;
 }
 
@@ -771,6 +777,32 @@ fn staticPaths(a: Allocator, variants: []const Variant) ![]const []const u8 {
             return std.mem.lessThan(u8, x, y);
         }
     }.lt);
+    return out.items;
+}
+
+/// The routes with a parameter or a rest, for the host configs: one pattern per variant that
+/// is not static, with the page's route as the user wrote it (`posts/[...rest]`). A rest at
+/// the start of the path (the not-found page) has none.
+fn dynamicPatterns(a: Allocator, s: *const Scan, pages: []const PageX, variants: []const Variant) ![]const hostsm.Pattern {
+    var out: std.ArrayList(hostsm.Pattern) = .empty;
+    for (variants) |v| {
+        var segs: std.ArrayList(hostsm.Seg) = .empty;
+        var dynamic = false;
+        for (v.items) |it| switch (it.cls) {
+            .static => try segs.append(a, .{ .kind = .static, .text = it.text }),
+            .str, .typed => {
+                dynamic = true;
+                try segs.append(a, .{ .kind = .param, .text = pages[v.page].params[it.param].name });
+            },
+            .rest => {
+                dynamic = true;
+                try segs.append(a, .{ .kind = .rest, .text = pages[v.page].params[it.param].name });
+            },
+        };
+        if (!dynamic or (segs.items.len == 1 and segs.items[0].kind == .rest)) continue;
+        const pat = try patternText(a, s.nodes.items[s.files.items[pages[v.page].file].node].segs);
+        try out.append(a, .{ .segs = segs.items, .label = if (pat.len > 0) pat[1..] else pat });
+    }
     return out.items;
 }
 

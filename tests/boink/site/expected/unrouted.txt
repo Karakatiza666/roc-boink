@@ -1,15 +1,21 @@
 site: dist/ (index.html, 404.html)
+hosts: dist/_headers, dist/staticwebapp.config.json, dist/.htaccess, dist/.nojekyll
+merge: .boink/app/hosts/{vercel.json,firebase.json,nginx.conf,Caddyfile} (see RECIPES "Deploy a site")
 exit 0
 == files
+.htaccess
+.nojekyll
 404.html
 _boink/app.HASH.wasm
 _boink/boot.js
 _boink/router.HASH.js
 _boink/runtime.HASH.js
+_headers
 extra.css
 favicon.ico
 img/logo.svg
 index.html
+staticwebapp.config.json
 style.css
 == index.html
 <!DOCTYPE html>

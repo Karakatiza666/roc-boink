@@ -1,0 +1,8 @@
+── ● WEB HOSTS ── www/hosts/staticwebapp.config.json:1:1
+
+1 | 
+    ^
+
+this file is not valid JSON: boink merges its routes into it.
+
+exit 1

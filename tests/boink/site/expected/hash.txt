@@ -6,14 +6,20 @@
 No page matches every URL, so a URL that no page matches is `Route.NotFound` and shows the root layout with no page in it. Add a not-found page: `routes/[...path]/Page.boink`.
 
 site: out/ (index.html, 404.html)
+hosts: out/_headers, out/staticwebapp.config.json, out/.htaccess, out/.nojekyll
+merge: .boink/app/hosts/{vercel.json,firebase.json,nginx.conf,Caddyfile} (see RECIPES "Deploy a site")
 exit 0
 == files
+.htaccess
+.nojekyll
 404.html
 _boink/app.HASH.wasm
 _boink/boot.js
 _boink/router.HASH.js
 _boink/runtime.HASH.js
+_headers
 index.html
+staticwebapp.config.json
 == index.html
 <!DOCTYPE html>
 <html lang="en">
@@ -40,3 +46,122 @@ window.app = await mount({
   storagePrefix: '/:',
   addons: { router: () => import('/_boink/router.HASH.js') },
 });
+== _redirects
+(none)
+== _headers
+# boink: the hashed files of _boink/ never change; the boot and the shells are revalidated.
+/_boink/runtime.HASH.js
+  Cache-Control: public, max-age=31536000, immutable
+/_boink/app.HASH.wasm
+  Cache-Control: public, max-age=31536000, immutable
+/_boink/router.HASH.js
+  Cache-Control: public, max-age=31536000, immutable
+/_boink/boot.js
+  Cache-Control: no-cache
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/404.html
+  Cache-Control: no-cache
+/about
+  Cache-Control: no-cache
+/about/
+  Cache-Control: no-cache
+== staticwebapp.config.json
+{
+  "routes": [
+    { "route": "/_boink/boot.js", "headers": { "cache-control": "no-cache" } },
+    { "route": "/_boink/*", "headers": { "cache-control": "public, max-age=31536000, immutable" } }
+  ],
+  "responseOverrides": {
+    "404": { "rewrite": "/404.html", "statusCode": 404 }
+  }
+}
+== .htaccess
+# boink: Apache. The 404 page, the routes with a parameter (the shell, 200) and caching.
+ErrorDocument 404 /404.html
+<IfModule mod_negotiation.c>
+Options -MultiViews
+</IfModule>
+<IfModule mod_rewrite.c>
+RewriteEngine On
+# /about is about.html
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME}.html -f
+RewriteRule ^(.+[^/])$ $1.html [L]
+</IfModule>
+<IfModule mod_headers.c>
+<FilesMatch "\.html$">
+Header set Cache-Control "no-cache"
+</FilesMatch>
+<If "%{REQUEST_URI} =~ m#^/_boink/#">
+Header set Cache-Control "public, max-age=31536000, immutable"
+</If>
+<If "%{REQUEST_URI} == '/_boink/boot.js'">
+Header set Cache-Control "no-cache"
+</If>
+</IfModule>
+== .nojekyll
+== .boink/app/hosts/vercel.json
+{
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "rewrites": [],
+  "headers": [
+    { "source": "/_boink/runtime.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/_boink/app.HASH.wasm", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/_boink/router.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/_boink/boot.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/index.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/404.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/about", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
+  ]
+}
+== .boink/app/hosts/firebase.json
+{
+  "hosting": {
+    "public": "out",
+    "cleanUrls": true,
+    "trailingSlash": false,
+    "rewrites": [],
+    "headers": [
+      { "source": "/_boink/runtime.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+      { "source": "/_boink/app.HASH.wasm", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+      { "source": "/_boink/router.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+      { "source": "/_boink/boot.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/index.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/404.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/about", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
+    ]
+  }
+}
+== .boink/app/hosts/nginx.conf
+# boink: nginx. Put these locations in the `server { }` block that serves the site; `root` is the site directory itself.
+# A file is served as it is; a route with a parameter gets the shell (200); the rest is 404.html (404).
+location / {
+    try_files $uri $uri.html $uri/ =404;
+}
+location ^~ /_boink/ {
+    add_header Cache-Control "public, max-age=31536000, immutable";
+}
+location = /_boink/boot.js {
+    add_header Cache-Control "no-cache";
+}
+error_page 404 /404.html;
+== .boink/app/hosts/Caddyfile
+# boink: Caddy. Put these lines in the site block, after `root *` (the site directory itself).
+# A file is served as it is; a route with a parameter gets the shell (200); the rest is 404.html (404).
+try_files {path} {path}.html {path}/index.html
+header /_boink/* Cache-Control "public, max-age=31536000, immutable"
+header /_boink/boot.js Cache-Control "no-cache"
+handle_errors {
+    @missing expression {err.status_code} == 404
+    handle @missing {
+        rewrite * /404.html
+        file_server
+    }
+}
+file_server

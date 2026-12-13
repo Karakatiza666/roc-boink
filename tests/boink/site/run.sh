@@ -14,7 +14,14 @@
 #   template   the app's own www/index.html: boink's tags before </head>, its lang and title kept
 #   hash       urls(Hash): the boot reads the route from the fragment
 #   err_*      WEB SHELL (a script of its own, no id="app"), WEB PATH (www/_boink), WEB CLASH
-#              (www/about.html, www/404.html)
+#              (www/about.html, www/404.html, www/_redirects, www/.htaccess), WEB HOSTS (a
+#              file of www/hosts/ that is no host config, a staticwebapp.config.json that is no JSON)
+#
+# RT16g, the host configs: the golden of routed and hash has every file of the site that a host
+# reads (`_redirects`, `_headers`, `staticwebapp.config.json`, `.htaccess`, `.nojekyll`) and every
+# file of .boink/app/hosts/ (`vercel.json`, `firebase.json`, `nginx.conf`, `Caddyfile`), with the
+# app's own rules of routed/www/hosts/ merged first; a hash site has no rewrite rules. The JSON
+# files are parsed, every Apache rewrite has its file-exists guard.
 # Checks on every site: each shell has the same bytes; each hashed name is the first 8 hex digits
 # of the SHA-256 of the file and is named in the boot; the manifest lists the files; a second
 # build with another wasm removes the old hashed wasm and the boot names the new one; a file of the
@@ -43,6 +50,15 @@ dump() { # dump CASE OUT: the golden text
       (cd "$out" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)
       echo "== index.html"; cat "$out/index.html"
       echo "== _boink/boot.js"; cat "$out/_boink/boot.js"
+      case $c in routed|hash)
+        local f
+        for f in _redirects _headers staticwebapp.config.json .htaccess .nojekyll; do
+          echo "== $f"; if [ -f "$out/$f" ]; then cat "$out/$f"; else echo "(none)"; fi
+        done
+        for f in vercel.json firebase.json nginx.conf Caddyfile; do
+          echo "== .boink/app/hosts/$f"; cat "$work/$c/.boink/app/hosts/$f"
+        done ;;
+      esac
     fi
   } | sed 's|\.[0-9a-f]\{8\}\.|.HASH.|g'
 }
@@ -84,8 +100,37 @@ for c in unrouted routed template hash; do
   compare "$c" "$out"
 done
 
-# The summary line, the hosts' view of the shells of the routed case.
-grep -q '^site: public/ (index.html, 5 static pages, 404.html)$' "$work/routed.log" || bad "routed: the summary line"
+# The summary lines, the hosts' view of the shells of the routed case.
+grep -q '^site: public/ (index.html, 5 static pages, 404.html; 200 rewrites for posts/\[\.\.\.rest\], users/\[id=U64\], \[\[lang\]\]/guide)$' "$work/routed.log" || bad "routed: the summary line"
+grep -q '^hosts: public/_redirects, public/_headers, public/staticwebapp.config.json, public/.htaccess, public/.nojekyll$' "$work/routed.log" || bad "routed: the hosts line"
+grep -q '^merge: .boink/app/hosts/{vercel.json,firebase.json,nginx.conf,Caddyfile} (see RECIPES "Deploy a site")$' "$work/routed.log" || bad "routed: the merge line"
+grep -q '^note: Azure cannot rewrite \[\[lang\]\]/guide' "$work/routed.log" || bad "routed: the Azure note"
+grep -q '^note: base /docs: move _redirects and _headers to the published root$' "$work/routed.log" || bad "routed: the base note"
+grep -q '^hosts: dist/_headers, dist/staticwebapp.config.json, dist/.htaccess, dist/.nojekyll$' "$work/unrouted.log" || bad "unrouted: no rules, no _redirects"
+[ ! -e "$work/unrouted/dist/_redirects" ] || bad "unrouted: a _redirects with no rule"
+grep -q '^hosts: out/_headers, out/staticwebapp.config.json, out/.htaccess, out/.nojekyll$' "$work/hash.log" || bad "hash: rules for a hash site"
+# The JSON files parse, and the app's rules of www/hosts/ come first.
+for f in "$work/routed/public/staticwebapp.config.json" "$work/hash/out/staticwebapp.config.json" "$work/unrouted/dist/staticwebapp.config.json" \
+  "$work"/routed/.boink/app/hosts/*.json "$work"/hash/.boink/app/hosts/*.json "$work"/unrouted/.boink/app/hosts/*.json; do
+  python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" 2> /dev/null || bad "not JSON: $f"
+done
+head -1 "$work/routed/public/_redirects" | grep -q '^/old-docs/\*  /docs/guide  301$' || bad "routed: the app's _redirects is not first"
+head -1 "$work/routed/public/.htaccess" | grep -q "^# the app's own$" || bad "routed: the app's .htaccess is not first"
+python3 -I -c '
+import json,sys
+r=json.load(open(sys.argv[1]))
+assert r["routes"][0]["route"]=="/docs/admin/*", r["routes"][0]
+assert "globalHeaders" in r and "401" in r["responseOverrides"] and "404" in r["responseOverrides"]
+' "$work/routed/public/staticwebapp.config.json" || bad "routed: the app's staticwebapp.config.json is not merged first"
+# Every rewrite of the Apache file has its own file-exists guard; no rewrite in a hash site.
+rules=$(grep -c '^RewriteRule ^[^(]' "$work/routed/public/.htaccess")
+guards=$(grep -B2 '^RewriteRule ^[^(]' "$work/routed/public/.htaccess" | grep -c '^RewriteCond %{REQUEST_FILENAME} !-f$')
+[ "$rules" = 3 ] && [ "$guards" = 3 ] || bad "routed: .htaccess has $rules rewrites and $guards guards"
+[ "$(grep -c "^RewriteRule" "$work/hash/out/.htaccess")" = 1 ] || bad "hash: a rewrite rule of a route in .htaccess (only the .html lookup)"
+# The caching: the hashed names are immutable, the boot and the shells are not.
+grep -A1 '^/docs/_boink/app\.[0-9a-f]\{8\}\.wasm$' "$work/routed/public/_headers" | grep -q 'immutable' || bad "routed: _headers: the wasm is not immutable"
+grep -A1 '^/docs/index.html$' "$work/routed/public/_headers" | grep -q 'no-cache' || bad "routed: _headers: the shell is not revalidated"
+grep -A1 '^/docs/_boink/boot.js$' "$work/routed/public/_headers" | grep -q 'no-cache' || bad "routed: _headers: boot.js is not revalidated"
 for p in about docs/api login guide posts; do
   [ -f "$work/routed/public/$p.html" ] && [ -f "$work/routed/public/$p/index.html" ] || bad "routed: no $p.html and $p/index.html"
 done
@@ -116,7 +161,7 @@ for c in unrouted routed; do
 done
 
 # The messages.
-for c in err_shell_mount err_shell_noapp err_path err_clash err_clash_404; do
+for c in err_shell_mount err_shell_noapp err_path err_clash err_clash_404 err_clash_hosts err_hosts_json; do
   cp -r "$here/$c" "$work/$c"
   site "$c" one.wasm
   grep -q '^exit 1$' "$work/$c.log" || bad "$c: boink site did not fail"

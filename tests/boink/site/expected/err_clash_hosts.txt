@@ -1,0 +1,22 @@
+── ● WEB CLASH ── www/.htaccess:1:1
+
+1 | 
+    ^
+
+boink writes `.htaccess` in the site (the rules of the routes, the 404 page and caching), so a file of `www/` cannot have its name: one of the two rule sets would silently win. Put the app's own rules in `www/hosts/.htaccess`: boink writes them before its own.
+
+── ● WEB CLASH ── www/_redirects:1:1
+
+1 | 
+    ^
+
+boink writes `_redirects` in the site (the rules of the routes, the 404 page and caching), so a file of `www/` cannot have its name: one of the two rule sets would silently win. Put the app's own rules in `www/hosts/_redirects`: boink writes them before its own.
+
+── ● WEB HOSTS ── www/hosts/notes.txt:1:1
+
+1 | 
+    ^
+
+boink reads `_redirects`, `_headers`, `.htaccess` and `staticwebapp.config.json` here: the app's own rules for the host config of that name, which boink writes before its own. Move or remove this file.
+
+exit 1

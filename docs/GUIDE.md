@@ -351,6 +351,32 @@ An output path outside the app directory, the app directory itself, or inside `.
 
 The shells carry `<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; ...">` (not when your `www/index.html` has its own), and preload the runtime and the wasm. An app with no `routes/` at base `/` has relative URLs (`_boink/boot.js`), so the site works under any path; a routed app, or a base, has absolute URLs with the base, because one shell answers `/docs/posts/7` and `/docs/about`. The storage prefix is `<base>:`, the same for every build. The paths of the last build are in `.boink/<app>/site-manifest`: the next build removes exactly those, and no file of yours in the directory. `boink site --wasm=app.wasm app.roc` writes the site of a wasm that was built already (`boink build --output=x.wasm` writes the wasm only, as before).
 
+#### Host configs
+
+A static host answers a URL by a file. The static routes have their files; a URL of a route with a parameter (`/posts/7`, `/fr/guide`) has none, so boink also writes what each host needs to answer it with the shell and status 200, and leaves every other URL on `404.html` with status 404 (the router shows the not-found page). A route like `posts/[...rest]` rewrites `/posts/*`; the root `[...path]` has no rule, so unknown URLs stay 404. With `.urls(Hash)` there is no rewrite rule: one `index.html` answers every route.
+
+Read from the deployed directory, so written into the site:
+
+| File | Host | What it has |
+|---|---|---|
+| `_redirects` | Netlify, Cloudflare Pages, GitLab Pages | one `200` rewrite to the base per route with a parameter (`/docs/posts/:id  /docs/  200`); only where no file matches. Not written when there is no rule and the app has none |
+| `_headers` | Netlify, Cloudflare Pages | the hashed files of `_boink/` immutable (`max-age=31536000`), `boot.js` and the shells `no-cache` |
+| `staticwebapp.config.json` | Azure Static Web Apps | `routes` (`boot.js`, `_boink/*`, a rewrite to `index.html` for the static words before the first parameter and `/*`), `404` override. Azure wildcards come last, so `[[lang]]/guide` has no rule there: the summary names it and its URLs get 404 |
+| `.htaccess` | Apache with `AllowOverride` | `ErrorDocument 404`, `/about` as `about.html`, one rewrite per route with a parameter (each with `RewriteCond ... !-f` and `!-d`: a file is never shadowed), caching |
+| `.nojekyll` | GitHub Pages | keeps `_boink/` (Jekyll drops `_` directories). GitHub Pages has no rewrites: a URL with a parameter gets `404.html` (status 404), and the app still renders the page |
+
+Read from the project, so written to `.boink/<app>/hosts/` for you to merge (boink writes nothing next to your sources): `vercel.json` (`rewrites`, `headers`, `cleanUrls`), `firebase.json` (`hosting` with `rewrites` by `regex`; `public` is the site directory), `nginx.conf` (`location` blocks for the `server`) and `Caddyfile` (a matcher, `rewrite`, `handle_errors`). Each says where its lines go. The build summary names every file:
+
+```
+site: dist/ (index.html, 6 static pages, 404.html; 200 rewrites for posts/[...rest], users/[id=U64])
+hosts: dist/_redirects, dist/_headers, dist/staticwebapp.config.json, dist/.htaccess, dist/.nojekyll
+merge: .boink/app/hosts/{vercel.json,firebase.json,nginx.conf,Caddyfile} (see RECIPES "Deploy a site")
+```
+
+With a base other than `/`, every pattern carries it and the summary adds `note: base /docs: move _redirects and _headers to the published root` (Netlify, Cloudflare and Vercel publish a directory at the domain root). The type of a parameter is not checked by a host: `/posts/abc` gets 200 and the router's not-found page.
+
+A file of `www/` with the name of a host config (`www/_redirects`, `www/.htaccess`, ...) is WEB CLASH: one of the two rule sets would silently win. Put your own rules in `www/hosts/<name>` (`_redirects`, `_headers`, `.htaccess` or `staticwebapp.config.json`): boink writes them before its own rules (the JSON is merged, your `routes` first, your `responseOverrides` winning). Any other file in `www/hosts/`, or a JSON that does not parse, is WEB HOSTS.
+
 ### The markdown plugin
 
 The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file of an app a template. Add it to `Build.roc`:

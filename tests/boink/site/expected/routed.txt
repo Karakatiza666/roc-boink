@@ -1,11 +1,19 @@
-site: public/ (index.html, 5 static pages, 404.html)
+site: public/ (index.html, 5 static pages, 404.html; 200 rewrites for posts/[...rest], users/[id=U64], [[lang]]/guide)
+hosts: public/_redirects, public/_headers, public/staticwebapp.config.json, public/.htaccess, public/.nojekyll
+merge: .boink/app/hosts/{vercel.json,firebase.json,nginx.conf,Caddyfile} (see RECIPES "Deploy a site")
+note: Azure cannot rewrite [[lang]]/guide (a parameter before a static segment, or no static segment before it): 404 there
+note: base /docs: move _redirects and _headers to the published root
 exit 0
 == files
+.htaccess
+.nojekyll
 404.html
 _boink/app.HASH.wasm
 _boink/boot.js
 _boink/router.HASH.js
 _boink/runtime.HASH.js
+_headers
+_redirects
 about.html
 about/index.html
 docs/api.html
@@ -17,6 +25,7 @@ login.html
 login/index.html
 posts.html
 posts/index.html
+staticwebapp.config.json
 style.css
 == index.html
 <!DOCTYPE html>
@@ -46,3 +55,221 @@ window.app = await mount({
   storagePrefix: '/docs:',
   addons: { router: () => import('/docs/_boink/router.HASH.js') },
 });
+== _redirects
+/old-docs/*  /docs/guide  301
+# boink: the routes with a parameter answer with the shell (200); the router shows the page.
+# An unknown URL has no rule: it gets 404.html with status 404.
+/docs/posts/*  /docs/  200
+/docs/users/:id  /docs/  200
+/docs/users/:id/  /docs/  200
+/docs/:lang/guide  /docs/  200
+/docs/:lang/guide/  /docs/  200
+== _headers
+/docs/style.css
+  Cache-Control: public, max-age=3600
+# boink: the hashed files of _boink/ never change; the boot and the shells are revalidated.
+/docs/_boink/runtime.HASH.js
+  Cache-Control: public, max-age=31536000, immutable
+/docs/_boink/app.HASH.wasm
+  Cache-Control: public, max-age=31536000, immutable
+/docs/_boink/router.HASH.js
+  Cache-Control: public, max-age=31536000, immutable
+/docs/_boink/boot.js
+  Cache-Control: no-cache
+/docs/
+  Cache-Control: no-cache
+/docs/index.html
+  Cache-Control: no-cache
+/docs/404.html
+  Cache-Control: no-cache
+/docs/about
+  Cache-Control: no-cache
+/docs/about/
+  Cache-Control: no-cache
+/docs/docs/api
+  Cache-Control: no-cache
+/docs/docs/api/
+  Cache-Control: no-cache
+/docs/guide
+  Cache-Control: no-cache
+/docs/guide/
+  Cache-Control: no-cache
+/docs/login
+  Cache-Control: no-cache
+/docs/login/
+  Cache-Control: no-cache
+/docs/posts
+  Cache-Control: no-cache
+/docs/posts/
+  Cache-Control: no-cache
+== staticwebapp.config.json
+{
+  "globalHeaders": {
+    "x-frame-options": "DENY"
+  },
+  "routes": [
+    {
+      "route": "/docs/admin/*",
+      "allowedRoles": [
+        "admin"
+      ]
+    },
+    {
+      "route": "/docs/_boink/boot.js",
+      "headers": {
+        "cache-control": "no-cache"
+      }
+    },
+    {
+      "route": "/docs/_boink/*",
+      "headers": {
+        "cache-control": "public, max-age=31536000, immutable"
+      }
+    },
+    {
+      "route": "/docs/posts/*",
+      "rewrite": "/docs/index.html"
+    },
+    {
+      "route": "/docs/users/*",
+      "rewrite": "/docs/index.html"
+    }
+  ],
+  "responseOverrides": {
+    "401": {
+      "redirect": "/docs/login"
+    },
+    "404": {
+      "rewrite": "/docs/404.html",
+      "statusCode": 404
+    }
+  }
+}
+== .htaccess
+# the app's own
+AddType application/wasm .wasm
+# boink: Apache. The 404 page, the routes with a parameter (the shell, 200) and caching.
+ErrorDocument 404 /docs/404.html
+<IfModule mod_negotiation.c>
+Options -MultiViews
+</IfModule>
+<IfModule mod_rewrite.c>
+RewriteEngine On
+# /about is about.html
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME}.html -f
+RewriteRule ^(.+[^/])$ $1.html [L]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^posts/.+$ index.html [L]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^users/[^/]+/?$ index.html [L]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^[^/]+/guide/?$ index.html [L]
+</IfModule>
+<IfModule mod_headers.c>
+<FilesMatch "\.html$">
+Header set Cache-Control "no-cache"
+</FilesMatch>
+<If "%{REQUEST_URI} =~ m#^/docs/_boink/#">
+Header set Cache-Control "public, max-age=31536000, immutable"
+</If>
+<If "%{REQUEST_URI} == '/docs/_boink/boot.js'">
+Header set Cache-Control "no-cache"
+</If>
+</IfModule>
+== .nojekyll
+== .boink/app/hosts/vercel.json
+{
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "rewrites": [
+    { "source": "/docs/posts/:rest+", "destination": "/docs/" },
+    { "source": "/docs/users/:id", "destination": "/docs/" },
+    { "source": "/docs/:lang/guide", "destination": "/docs/" }
+  ],
+  "headers": [
+    { "source": "/docs/_boink/runtime.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/docs/_boink/app.HASH.wasm", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/docs/_boink/router.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/docs/_boink/boot.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/docs", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/docs/index.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/docs/404.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/docs/about", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/docs/docs/api", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/docs/guide", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/docs/login", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/docs/posts", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
+  ]
+}
+== .boink/app/hosts/firebase.json
+{
+  "hosting": {
+    "public": "public",
+    "cleanUrls": true,
+    "trailingSlash": false,
+    "rewrites": [
+      { "regex": "^/docs/posts/.+$", "destination": "/docs/index.html" },
+      { "regex": "^/docs/users/[^/]+/?$", "destination": "/docs/index.html" },
+      { "regex": "^/docs/[^/]+/guide/?$", "destination": "/docs/index.html" }
+    ],
+    "headers": [
+      { "source": "/docs/_boink/runtime.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+      { "source": "/docs/_boink/app.HASH.wasm", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+      { "source": "/docs/_boink/router.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+      { "source": "/docs/_boink/boot.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/docs", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/docs/index.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/docs/404.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/docs/about", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/docs/docs/api", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/docs/guide", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/docs/login", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+      { "source": "/docs/posts", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
+    ]
+  }
+}
+== .boink/app/hosts/nginx.conf
+# boink: nginx. Put these locations in the `server { }` block that serves the site; `root` is the directory that holds the site as /docs/.
+# A file is served as it is; a route with a parameter gets the shell (200); the rest is 404.html (404).
+location /docs/ {
+    try_files $uri $uri.html $uri/ =404;
+}
+location ~ ^/docs/posts/.+$ {
+    try_files $uri $uri.html /docs/index.html;
+}
+location ~ ^/docs/users/[^/]+/?$ {
+    try_files $uri $uri.html /docs/index.html;
+}
+location ~ ^/docs/[^/]+/guide/?$ {
+    try_files $uri $uri.html /docs/index.html;
+}
+location ^~ /docs/_boink/ {
+    add_header Cache-Control "public, max-age=31536000, immutable";
+}
+location = /docs/_boink/boot.js {
+    add_header Cache-Control "no-cache";
+}
+error_page 404 /docs/404.html;
+== .boink/app/hosts/Caddyfile
+# boink: Caddy. Put these lines in the site block, after `root *` (the directory that holds the site as /docs/).
+# A file is served as it is; a route with a parameter gets the shell (200); the rest is 404.html (404).
+@boink_dynamic {
+    path_regexp ^/docs(?:/posts/.+|/users/[^/]+/?|/[^/]+/guide/?)$
+    not file
+}
+rewrite @boink_dynamic /docs/index.html
+try_files {path} {path}.html {path}/index.html
+header /docs/_boink/* Cache-Control "public, max-age=31536000, immutable"
+header /docs/_boink/boot.js Cache-Control "no-cache"
+handle_errors {
+    @missing expression {err.status_code} == 404
+    handle @missing {
+        rewrite * /docs/404.html
+        file_server
+    }
+}
+file_server

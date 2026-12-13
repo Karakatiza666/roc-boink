@@ -22,7 +22,13 @@
 //! |------------|---------------------------------------------------------------------------------------|
 //! | WEB SHELL  | the app's `www/index.html` loads runtime.js or calls `mount`, has no `</head>`, or has not one `id="app"` |
 //! | WEB PATH   | `www/_boink/` (boink's directory)                                                      |
-//! | WEB CLASH  | a `www/` file at the path of a shell, `404.html` or a hashed file                      |
+//! | WEB CLASH  | a `www/` file at the path of a shell, `404.html`, a hashed file or a host config       |
+//! | WEB HOSTS  | a `www/hosts/` file that is not a host config boink reads, or a JSON that is not one   |
+//!
+//! The host configs (RT16g, hosts.zig) are written too: `_redirects`, `_headers`,
+//! `staticwebapp.config.json`, `.htaccess` and `.nojekyll` in the site, and `vercel.json`,
+//! `firebase.json`, `nginx.conf` and `Caddyfile` in `.boink/<app>/hosts/`. The app's own rules
+//! are `www/hosts/<file>`.
 //!
 //! The paths of the last build are in `.boink/<app>/site-manifest`, so the next build removes
 //! exactly those and no file of the user's.
@@ -34,6 +40,7 @@ const diagm = @import("diag.zig");
 const pluginm = @import("plugin.zig");
 const stagem = @import("stage.zig");
 const flavor = @import("flavor.zig");
+const hostsm = @import("hosts.zig");
 
 /// The directory of boink's files in a site.
 pub const boink_dir = "_boink";
@@ -58,6 +65,8 @@ pub const Input = struct {
     platform: Platform,
     /// The URL paths of the static routes; null: the app has no `routes/`.
     statics: ?[]const []const u8 = null,
+    /// The patterns of the routes with a parameter (RT16g): the host configs rewrite them to the shell.
+    dynamics: []const hostsm.Pattern = &.{},
     /// `boink build --check`: the boot mounts with `check: true`.
     check: bool = false,
 };
@@ -71,6 +80,12 @@ pub const Made = struct {
     errors: u32 = 0,
     /// The static pages written, `/` not among them.
     pages: usize = 0,
+    /// The host configs of `.boink/<app>/hosts/` (paths from that directory), the routes that
+    /// the site rewrites, what a host cannot express, and the names of the site's host configs.
+    hosts: []const File = &.{},
+    rewrites: []const []const u8 = &.{},
+    notes: []const []const u8 = &.{},
+    host_files: []const []const u8 = &.{},
 };
 
 const Maker = struct {
@@ -81,6 +96,15 @@ const Maker = struct {
     names: std.StringHashMapUnmanaged(void) = .empty,
     out: std.ArrayList(u8) = .empty,
     errors: u32 = 0,
+    /// The app's own rules, `www/hosts/`.
+    app_hosts: hostsm.AppRules = .{},
+
+    fn fail(m: *Maker, file: []const u8, title: []const u8, comptime fmt: []const u8, args: anytype) !void {
+        var d: diagm.Diag = .{ .gpa = m.a, .file = file, .src = "" };
+        if (d.report(0, title, fmt, args) == error.OutOfMemory) return error.OutOfMemory;
+        try m.out.appendSlice(m.a, d.out.items);
+        m.errors += 1;
+    }
 
     fn put(m: *Maker, path: []const u8, data: []const u8, from: []const u8) !void {
         if (m.names.contains(path)) {
@@ -174,6 +198,22 @@ pub fn make(a: Allocator, io: Io, in: Input) !Made {
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, runtime_name }), in.platform.runtime, "");
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, wasm_name }), in.wasm, "");
     for (in.platform.addons, addon_files.items) |ad, name| try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, name.text }), ad.text, "");
+    var hosts_made: hostsm.Out = .{};
+    {
+        var hashed_files: std.ArrayList([]const u8) = .empty;
+        for (m.files.items) |f| if (std.mem.startsWith(u8, f.path, boink_dir ++ "/") and !std.mem.eql(u8, f.path, boink_dir ++ "/boot.js")) try hashed_files.append(a, f.path);
+        hosts_made = try hostsm.make(a, .{
+            .base = in.web.base,
+            .hash = in.web.urls == .hash,
+            .site_path = in.web.path,
+            .statics = in.statics orelse &.{},
+            .patterns = in.dynamics,
+            .hashed = hashed_files.items,
+            .app = m.app_hosts,
+        });
+        if (hosts_made.azure_error) |why| try m.fail(try std.fs.path.join(a, &.{ www_dir, "hosts", "staticwebapp.config.json" }), "WEB HOSTS", "{s}: boink merges its routes into it.", .{why});
+        for (hosts_made.site) |f| try m.put(f.path, f.data, "");
+    }
     for (www.items) |f| try m.put(f.path, f.data, try std.fs.path.join(a, &.{ www_dir, f.path }));
     if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors };
     std.mem.sort(File, m.files.items, {}, struct {
@@ -181,7 +221,24 @@ pub fn make(a: Allocator, io: Io, in: Input) !Made {
             return std.mem.lessThan(u8, x.path, y.path);
         }
     }.lt);
-    return .{ .files = m.files.items, .messages = m.out.items, .pages = pages };
+    var host_files: std.ArrayList([]const u8) = .empty;
+    for (hosts_made.site) |f| try host_files.append(a, f.path);
+    const project = try a.alloc(File, hosts_made.project.len);
+    for (hosts_made.project, project) |h, *f| f.* = .{ .path = h.path, .data = h.data };
+    return .{
+        .files = m.files.items,
+        .messages = m.out.items,
+        .pages = pages,
+        .hosts = project,
+        .rewrites = hosts_made.rewrites,
+        .notes = hosts_made.notes,
+        .host_files = host_files.items,
+    };
+}
+
+fn isHostName(name: []const u8) bool {
+    for (hostsm.site_names) |n| if (std.mem.eql(u8, n, name)) return true;
+    return false;
 }
 
 /// The files of `www/` (`rel` from it), but `index.html` (the template) and dot files.
@@ -194,7 +251,10 @@ fn walkWww(m: *Maker, www_dir: []const u8, rel: []const u8, template: *?[]const 
     var names: std.ArrayList(Ent) = .empty;
     var it = d.iterate();
     while (try it.next(m.io)) |e| {
-        if (e.name.len == 0 or e.name[0] == '.') continue;
+        // A dot file is not copied; `.htaccess` is looked at (it is a host config), and so is
+        // every file of `www/hosts/`.
+        if (e.name.len == 0) continue;
+        if (e.name[0] == '.' and !(std.mem.eql(u8, rel, "hosts") or (rel.len == 0 and std.mem.eql(u8, e.name, ".htaccess")))) continue;
         try names.append(a, .{ .name = try a.dupe(u8, e.name), .kind = e.kind });
     }
     std.mem.sort(Ent, names.items, {}, struct {
@@ -213,10 +273,30 @@ fn walkWww(m: *Maker, www_dir: []const u8, rel: []const u8, template: *?[]const 
                     m.errors += 1;
                     continue;
                 }
+                if (std.mem.eql(u8, rel, "hosts")) {
+                    try m.fail(try std.fs.path.join(a, &.{ www_dir, sub }), "WEB HOSTS", "`www/hosts/` holds the app's own rules for a host config that boink writes (`_redirects`, `_headers`, `.htaccess`, `staticwebapp.config.json`), no directory.", .{});
+                    continue;
+                }
                 try walkWww(m, www_dir, sub, template, out);
             },
             .file, .sym_link => {
                 const data = d.readFileAlloc(m.io, e.name, a, .limited(1 << 30)) catch continue;
+                if (std.mem.eql(u8, rel, "hosts")) {
+                    if (std.mem.eql(u8, e.name, "_redirects")) {
+                        m.app_hosts.redirects = data;
+                    } else if (std.mem.eql(u8, e.name, "_headers")) {
+                        m.app_hosts.headers = data;
+                    } else if (std.mem.eql(u8, e.name, ".htaccess")) {
+                        m.app_hosts.htaccess = data;
+                    } else if (std.mem.eql(u8, e.name, "staticwebapp.config.json")) {
+                        m.app_hosts.azure = data;
+                    } else try m.fail(try std.fs.path.join(a, &.{ www_dir, sub }), "WEB HOSTS", "boink reads `_redirects`, `_headers`, `.htaccess` and `staticwebapp.config.json` here: the app's own rules for the host config of that name, which boink writes before its own. Move or remove this file.", .{});
+                    continue;
+                }
+                if (rel.len == 0 and isHostName(e.name)) {
+                    try m.fail(try std.fs.path.join(a, &.{ www_dir, sub }), "WEB CLASH", "boink writes `{s}` in the site (the rules of the routes, the 404 page and caching), so a file of `www/` cannot have its name: one of the two rule sets would silently win. Put the app's own rules in `www/hosts/{s}`: boink writes them before its own.", .{ e.name, e.name });
+                    continue;
+                }
                 if (rel.len == 0 and std.mem.eql(u8, e.name, "index.html")) {
                     template.* = data;
                 } else try out.append(a, .{ .path = sub, .data = data });
@@ -366,11 +446,40 @@ pub fn write(a: Allocator, io: Io, out_dir: []const u8, manifest: []const u8, fi
     try cwd.writeFile(io, .{ .sub_path = manifest, .data = list.items });
 }
 
-/// The build summary: `site: dist/ (index.html, 3 static pages, 404.html)`.
-pub fn summary(a: Allocator, out_dir: []const u8, pages: usize) ![]const u8 {
+/// The build summary: `site: dist/ (index.html, 3 static pages, 404.html; 200 rewrites for
+/// posts/[id=U64])`, the host configs written, the files to merge and what a host cannot do.
+pub fn summary(a: Allocator, out_dir: []const u8, hosts_dir: []const u8, made: Made) ![]const u8 {
     const dir = if (std.mem.startsWith(u8, out_dir, "./")) out_dir[2..] else out_dir;
-    if (pages == 0) return try std.fmt.allocPrint(a, "site: {s}/ (index.html, 404.html)\n", .{dir});
-    return try std.fmt.allocPrint(a, "site: {s}/ (index.html, {d} static page{s}, 404.html)\n", .{ dir, pages, if (pages == 1) "" else "s" });
+    var o: std.ArrayList(u8) = .empty;
+    try o.print(a, "site: {s}/ (index.html, ", .{dir});
+    if (made.pages > 0) try o.print(a, "{d} static page{s}, ", .{ made.pages, if (made.pages == 1) "" else "s" });
+    try o.appendSlice(a, "404.html");
+    if (made.rewrites.len > 0) {
+        try o.appendSlice(a, "; 200 rewrites for ");
+        for (made.rewrites, 0..) |r, k| try o.print(a, "{s}{s}", .{ if (k == 0) "" else ", ", r });
+    }
+    try o.appendSlice(a, ")\n");
+    try o.appendSlice(a, "hosts: ");
+    for (made.host_files, 0..) |f, k| try o.print(a, "{s}{s}/{s}", .{ if (k == 0) "" else ", ", dir, f });
+    try o.appendSlice(a, "\nmerge: ");
+    const hd = if (std.mem.startsWith(u8, hosts_dir, "./")) hosts_dir[2..] else hosts_dir;
+    try o.print(a, "{s}/{{", .{hd});
+    for (made.hosts, 0..) |f, k| try o.print(a, "{s}{s}", .{ if (k == 0) "" else ",", f.path });
+    try o.appendSlice(a, "} (see RECIPES \"Deploy a site\")\n");
+    for (made.notes) |n| try o.print(a, "note: {s}\n", .{n});
+    return o.items;
+}
+
+/// The host configs that the user merges: `.boink/<app>/hosts/`, written again by each build.
+pub fn writeHosts(a: Allocator, io: Io, dir: []const u8, files: []const File) !void {
+    const cwd = Io.Dir.cwd();
+    try cwd.createDirPath(io, dir);
+    for (files) |f| try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ dir, f.path }), .data = f.data });
+}
+
+/// `.boink/<app>/hosts`.
+pub fn hostsPath(a: Allocator, app_dir: []const u8, name: []const u8) ![]const u8 {
+    return std.fs.path.join(a, &.{ app_dir, ".boink", name, "hosts" });
 }
 
 // ---- the platform's files ----
@@ -455,7 +564,7 @@ test "site: an app with no routes at base / has relative URLs, index.html and 40
     const s = try make(a, std.testing.io, testIn(null, .{}));
     try std.testing.expectEqual(@as(u32, 0), s.errors);
     try std.testing.expectEqual(@as(usize, 0), s.pages);
-    try std.testing.expect(std.mem.startsWith(u8, try listOf(a, s.files), "404.html\n_boink/app."));
+    try std.testing.expect(std.mem.startsWith(u8, try listOf(a, s.files), ".htaccess\n.nojekyll\n404.html\n_boink/app."));
     const index = fileOf(s.files, "index.html");
     try std.testing.expect(std.mem.indexOf(u8, index, "<link rel=\"modulepreload\" href=\"_boink/runtime.") != null);
     try std.testing.expect(std.mem.indexOf(u8, index, "<script type=\"module\" src=\"_boink/boot.js\"></script>") != null);

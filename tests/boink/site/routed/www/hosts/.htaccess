@@ -1,0 +1,2 @@
+# the app's own
+AddType application/wasm .wasm
