@@ -1514,6 +1514,12 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
         ports.get(arg).set(id, go);
         return () => ports.get(arg).delete(id);
       }
+      // Another tab changed the key (`View.persist`, arg `AREA\tKEY`): an empty event.
+      case 'storage': {
+        const f = (e) => e.storageArea === [localStorage, sessionStorage][arg[0]] && (!e.key || e.key === storagePrefix + arg.slice(2)) && go('');
+        addEventListener('storage', f);
+        return () => removeEventListener('storage', f);
+      }
       // A task node (`View.task`): its handler starts the task after this update. The
       // host cancels the task when the node's block goes, so there is nothing to stop.
       case 'task':
@@ -1625,23 +1631,31 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     if (guarded(() => x.reply_call(id, status, num >>> 0, Math.floor(num / 4294967296), ...writeStr(text), ...writeBytes(body)))) apply();
   }
 
-  // Storage (70 get, 71 set, 72 remove, 73 keys; `num` 1 the session area; keys under the
-  // mount option `storagePrefix`). An answer [status, text, body, num].
+  // Storage (70 get, 71 set, 72 remove, 73 keys, 74 get and 75 set bytes (base64 text), 76 clear
+  // the app's keys, 77 ask for durable storage (a promise); `num` 1 the session area; keys under
+  // the mount option `storagePrefix`). An answer [status, text, body, num]: 7 missing, 8 over
+  // the quota.
   function store(k, num, text, data) {
     const s = num ? sessionStorage : localStorage;
     const key = storagePrefix + text;
     try {
-      if (k === 70) return s.getItem(key) == null ? [7] : [200, s.getItem(key)];
-      if (k === 71) s.setItem(key, decoder.decode(data));
-      else if (k === 72) s.removeItem(key);
+      if (k === 77) return navigator.storage.persist().then((g) => [200, '', , +g], (err) => [6, String(err)]);
+      if (k === 70 || k === 74) {
+        const v = s[key];
+        return v == null ? [7] : k < 71 ? [200, v] : [200, '', Uint8Array.from(atob(v), (c) => c.charCodeAt(0))];
+      }
+      if (k === 71) s[key] = decoder.decode(data);
+      else if (k === 75) s[key] = btoa(Array.from(data, (c) => String.fromCharCode(c)).join(''));
+      else if (k === 72) delete s[key];
       else {
-        const keys = Object.keys(s).filter((n) => n.startsWith(storagePrefix)).map((n) => n.slice(storagePrefix.length));
-        return [200, '', encoder.encode(keys.sort().join('\n'))];
+        const keys = Object.keys(s).filter((n) => n.startsWith(storagePrefix));
+        if (k === 76) keys.forEach((n) => delete s[n]);
+        else return [200, '', encoder.encode(keys.map((n) => n.slice(storagePrefix.length)).sort().join('\n'))];
       }
       return [200];
     } catch (err) {
       console.error(`boink: storage: ${err}`);
-      return [6, String(err)];
+      return [err.name === 'QuotaExceededError' ? 8 : 6, err.name === 'InvalidCharacterError' ? 'not base64' : String(err)];
     }
   }
 
@@ -1675,14 +1689,13 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   }
 
   // A `Ctx.Effect` `Call` (kinds in docs/gpu/DESIGN.md 5.3): 6 the URL, 16 a digest, 70 to
-  // 73 storage, 80 to 84 picked files.
+  // 77 storage, 80 to 84 picked files.
   function call(e) {
     const k = e.kind;
     const done = ([s, t, b, n]) => replyCall(e.id, s, t, b, n);
     if (k === 6) done([200, currentUrl()]);
     else if (k === 16) crypto.subtle.digest(e.text, e.data).then((h) => done([200, '', new Uint8Array(h)]), () => done([6]));
-    else if (k >= 70 && k <= 73) done(store(k, e.num, e.text, e.data));
-    else if (k >= 80 && k <= 84) Promise.resolve(pickedFile(k, e.num, e.text, e.data)).then(done);
+    else if ((k >= 70 && k <= 77) || (k >= 80 && k <= 84)) Promise.resolve((k < 80 ? store : pickedFile)(k, e.num, e.text, e.data)).then(done);
     else done([3, `not on the web: kind ${k}`]);
   }
 
@@ -2012,11 +2025,14 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       case 71:
       case 72:
       case 73:
+      case 74:
+      case 75:
+      case 76:
       case 82:
       case 83:
       case 84: {
         // A canceled task writes and saves nothing (status 2).
-        if (!live && (k === 71 || k === 72 || k === 82)) return 2;
+        if (!live && [71, 72, 75, 76, 82].includes(k)) return 2;
         const [s, t, b, n] = (k < 80 ? store : pickedFile)(k, num, text, u8().slice(cp, cp + cl));
         return answer(out, s, t, n, b);
       }
@@ -2031,6 +2047,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       case 60:
       case 61:
       case 63:
+      case 77:
       case 80:
       case 81: {
         const t = ioTasks.get(task);
@@ -2102,7 +2119,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
           while (at >= 0 && t.scopes.length > at) await closeScope(t.scopes.pop());
         }
         canceled = false;
-      } else if (k === 80 || k === 81) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([pickedFile(k, num, text), stop.then(() => [2])]);
+      } else if (k > 76 && k < 82) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([(k < 80 ? store : pickedFile)(k, num, text), stop.then(() => [2])]);
       else if (k === 20) return alive(await wsConnect(t, num, text, out, stop));
       else if (k === 23 || k === 24) return alive(await wsReceive(num, k === 24 ? Number(text) : -1, out, stop));
       else {

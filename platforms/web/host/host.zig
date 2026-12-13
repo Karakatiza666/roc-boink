@@ -857,10 +857,10 @@ extern "env" fn js_io(kind: u32, num: f64, ap: usize, al: usize, cp: usize, cl: 
 /// take a key 17, monotonic 18, network probe 19, WebSocket send 21, 22, close 25,
 /// buffered amount 28, scope open 62. `NO_WAIT_HI` bit k: `Io` kind 64 + k (wait kind
 /// 164 + k): cancel a child 64 (`Fut.cancel!`) and the root owner 65 (`Ctx.root`), both
-/// done here (JS answers 3), storage 70 to 73, save 82, release 83, file URL 84 (one u128
+/// done here (JS answers 3), storage 70 to 76 (77 waits), save 82, release 83, file URL 84 (one u128
 /// mask made examples/shared 575 B bigger).
 const NO_WAIT: u64 = 1 << 0 | 1 << 5 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 14 | 1 << 15 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 21 | 1 << 22 | 1 << 25 | 1 << 28 | 1 << 62;
-const NO_WAIT_HI: u32 = 3 | 0xf << 6 | 7 << 18;
+const NO_WAIT_HI: u32 = 3 | 0x7f << 6 | 7 << 18;
 
 fn noWait(kind: u32) bool {
     const k = kind -% 100;

@@ -660,12 +660,17 @@ step! = |page, st, s|
 		# store and a `storage` event of that area follows (the page's own writes fire none).
 		StorageChanged({ key, value }) => {
 			full = "${prefix_js(js_str(st.url))} + ${js_str(key)}"
-			(set, new_value) =
+			set =
 				match value {
-					Ok(v) => ("localStorage.setItem(${full}, ${js_str(v)})", js_str(v))
-					Err(Removed) => ("localStorage.removeItem(${full})", "null")
+					Ok(v) => "localStorage.setItem(${full}, ${js_str(v)})"
+					Err(Removed) => "localStorage.removeItem(${full})"
 				}
-			page.evaluate!("(() => { ${set}; window.dispatchEvent(new StorageEvent('storage', { key: ${full}, newValue: ${new_value}, storageArea: localStorage })) })()").map_err(Str.inspect)?
+			new_value =
+				match value {
+					Ok(v) => js_str(v)
+					Err(Removed) => "null"
+				}
+			_ = page.evaluate!("(() => { ${set}; window.dispatchEvent(new StorageEvent('storage', { key: ${full}, newValue: ${new_value}, storageArea: localStorage })); return 'ok' })()").map_err(Str.inspect)?
 			Ok(st)
 		}
 		ExpectNoStorage(key) =>

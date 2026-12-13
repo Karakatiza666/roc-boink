@@ -1,0 +1,6 @@
+test "Stored bytes: durable storage and an unknown kind on the native hosts"
+ok 1 click role button "Durable"
+ok 2 expect-text css "#durable" "durable"
+ok 3 host "expect" "call" "99" "3"
+ok 4 expect-law
+passed 4 of 4

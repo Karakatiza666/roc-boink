@@ -5,12 +5,13 @@
 ; `n`), stores after a change (not after a change of another field), takes another window's
 ; change (`storage-changed KEY VALUE`; `storage-changed KEY` is a removal: the model keeps its
 ; value and `note` says `removed`), stores again after the removal, and reads again after a
-; `reload`. A value that is not base64 reads as `failed`, bytes that do not decode as `invalid`.
+; `reload`. A value that is not base64 reads as `failed`, bytes that do not decode as `invalid`. A key of another name changes nothing: after it the
+; `n` event is the sync point, and the note (a reread of `bad` would say `invalid`) is still `failed`.
 (test "View.persist: read at mount, store after a change, other windows' changes"
   (setup
     (app "tests/spec/persist.roc")
     (app "tests/dvui/apps/spec_persist.roc" dvui)
-    (hosts native blitz dvui)
+    (hosts native web blitz dvui)
     (seed 1)
     (local-storage "theme" "dark")
     (local-storage "bad" "wQ=="))
@@ -49,4 +50,8 @@
     (storage-changed "n" "!!!")
     (expect-text (css "#note") "note: failed")
     (expect-text (css "#n") "n: 7")
+    (storage-changed "other" "x")
+    (storage-changed "n" "CA==")
+    (expect-text (css "#n") "n: 8")
+    (expect-text (css "#note") "note: failed")
     (expect-law)))

@@ -33,5 +33,9 @@ ok 31 expect-text css "#note" "note: invalid"
 ok 32 storage-changed "n" "!!!"
 ok 33 expect-text css "#note" "note: failed"
 ok 34 expect-text css "#n" "n: 7"
-ok 35 expect-law
-passed 35 of 35
+ok 35 storage-changed "other" "x"
+ok 36 storage-changed "n" "CA=="
+ok 37 expect-text css "#n" "n: 8"
+ok 38 expect-text css "#note" "note: failed"
+ok 39 expect-law
+passed 39 of 39
