@@ -9,7 +9,7 @@
 // line's hook, test-resub.js (6.7). With `template`, the hook of the web host line `template`,
 // test-template.js (TR1). With `ports`, the port hooks, test-ports.js (6.15). With
 // `hold`, the boot hold, test-hold.js (6.18). With `nojspi`, a browser without JSPI,
-// test-nojspi.js (RD1a). Every page gets check-repairs.js, the check
+// test-nojspi.js (RD1a). With `http`, the HTTP stubs of the spec runner, test-http.js (6.22). Every page gets check-repairs.js, the check
 // flavor's lines of hydration's repairs (JF3 M7). With
 // `quiet` (scripts/safari-spec.py: Safari's WebDriver has no init script), the count of what
 // can still reply to the app, tests/spec/quiet.js, as the page's very first script, before the
@@ -37,6 +37,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/test-clock.js'], type: 'text/javascript' };
     case '/test-resub.js':
       return { files: ['platforms/web/www/test-resub.js'], type: 'text/javascript' };
+    case '/test-http.js':
+      return { files: ['platforms/web/www/test-http.js'], type: 'text/javascript' };
     case '/test-ports.js':
       return { files: ['platforms/web/www/test-ports.js'], type: 'text/javascript' };
     case '/check-repairs.js':
@@ -294,6 +296,10 @@ http
         // The port hooks (`emit-port`, `answer-port`, `expect-port-sent`), before runtime.js mounts.
         if (route.type === 'text/html' && url.searchParams.has('ports')) {
           body = body.toString().replace('<script', '<script src="test-ports.js"></script>\n  <script');
+        }
+        // The HTTP stubs (`stub-http`, `expect-request`, ...; test-http.js reads the test clock when a request is made).
+        if (route.type === 'text/html' && url.searchParams.has('http')) {
+          body = body.toString().replace('<script', '<script src="test-http.js"></script>\n  <script');
         }
         // The lines of hydration's repairs of a check page (M7, check-repairs.js), in every page:
         // runtime.js calls the hook only with `check: true`.

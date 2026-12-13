@@ -237,7 +237,9 @@ run! = |page, base, source, k| {
 							},
 						)
 					) "&template" else ""
-					hooks = "${resub}${template}${ports}"
+					# The HTTP stubs need their hook in the page (platforms/web/www/test-http.js).
+					http = if (placed.any(|p| Step.stubbed(p.step))) "&http" else ""
+					hooks = "${resub}${template}${ports}${http}"
 					("${base}/${name}/?manual-time${bare}${hooks}", Ok(location ?? "/"))
 				}
 				Err(why) => return error({ line: 1, column: 1 }, why)
@@ -1002,9 +1004,46 @@ step! = |page, st, s|
 			got = page.evaluate!("window.testHold ? (testHold.lines.includes(${js_str(text)}) ? 'ok' : JSON.stringify(testHold.lines.filter((l) => l.startsWith('boink: ')))) : 'none'").map_err(Str.inspect)?
 			if (got == "ok") Ok(st) else if (got == "none") Err("the page has no boot hold (serve.mjs gives it to a page URL with hold)") else Err("no such line; the boink lines: ${got}")
 		}
+		# SP5 (BOINK_SPECS 6.22): the HTTP stubs of the page's hook (platforms/web/www/test-http.js).
+		StubHttp({ label, url, status, body, headers, after, .. }) => {
+			hs = Str.join_with(headers.map(|h| "[${js_str(h.name)}, ${js_str(h.value)}]"), ", ")
+			http!(page, "stub(${js_str(label)}, ${js_str(url)}, ${status.to_str()}, ${js_str(body)}, [${hs}], ${after.to_str()})").map_ok(|_| st)
+		}
+		StubHttpReject({ label, kind, detail }) => {
+			how = match kind {
+				Network => "network"
+				Timeout => "timeout"
+			}
+			http!(page, "reject(${js_str(label)}, '${how}', ${js_str(detail)})").map_ok(|_| st)
+		}
+		RunEffect(n) => {
+			quiet!(page)?
+			http!(page, "run(${n.to_str()})").map_ok(|_| st)
+		}
+		ExpectPendingEffects(want) => {
+			quiet!(page)?
+			got = http!(page, "pending()")?
+			if (got == want.to_str()) Ok(st) else Err("${got} pending")
+		}
+		ExpectRequest({ url, method, headers, body, count }) => {
+			quiet!(page)?
+			hs = Str.join_with(headers.map(|h| "[${js_str(h.name)}, ${js_str(h.value)}]"), ", ")
+			text = match body {
+				Any => "null"
+				Is(b) => js_str(b)
+			}
+			http!(page, "expect(${js_str(url)}, ${js_str(method)}, [${hs}], ${text}, ${count.to_str()})").map_ok(|_| st)
+		}
 		Ime(what) => ime!(st, what)
 		_ => Err("${Step.name(s)} does not run on web")
 	}
+
+## Call the HTTP stubs' hook (platforms/web/www/test-http.js): `testHttp.CALL`. Its answer is
+## '' (the step holds) or why it fails; `pending()` answers its count.
+http! = |page, call| {
+	got = page.evaluate!("window.testHttp ? String(testHttp.${call} ?? '') : 'the page has no HTTP stubs (serve.mjs gives them to a page URL with http)'").map_err(Str.inspect)?
+	if (call == "pending()" or got.is_empty()) Ok(got) else Err(got)
+}
 
 ## The port hooks take `app.onPortCall` (test-ports.js `install`): 'ok', or why a hook
 ## found nothing to hook (no port map, no fire export, no port-call map), which fails the

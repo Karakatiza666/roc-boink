@@ -1,2 +1,0 @@
-test "Fetch: stubbed requests answered at once"
-error 8:5: stub-http does not run on web: HTTP stubs come with SP5 (roc-playwright with_routes!); put it in (only ...) for the other hosts

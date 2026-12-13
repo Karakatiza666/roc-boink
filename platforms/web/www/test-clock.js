@@ -58,11 +58,14 @@
   const realClear = window.clearTimeout.bind(window);
   const timeouts = new Map(); // id -> [due, callback], in the order they were set
   let nextTimeout = 1e9; // apart from the real ids
+  let fresh = 0; // the timeout set in the turn that is running (`justSet`)
   window.setTimeout = (f, ms, ...args) => {
     const d = Number(ms) || 0;
     if (d <= 0 || typeof f !== 'function') return realTimeout(f, ms, ...args);
     const id = nextTimeout++;
     timeouts.set(id, [now + d, () => f(...args)]);
+    fresh = id;
+    Promise.resolve().then(() => fresh === id && (fresh = 0));
     return id;
   };
   window.clearTimeout = (id) => (timeouts.has(id) ? timeouts.delete(id) : realClear(id));
@@ -135,6 +138,16 @@
 
   window.testClock = {
     advance,
+    // The id of the timeout set in the turn that is running (0: none), and a timeout's callback
+    // run now with the time unchanged: the HTTP stubs' view of a request's time limit (test-http.js).
+    justSet: () => fresh,
+    fire(id) {
+      const t = timeouts.get(id);
+      if (!t) return false;
+      timeouts.delete(id);
+      fire(t[1]);
+      return true;
+    },
     realTimeout,
     tick(ms) {
       const ts = [...timers.values()].filter(([p]) => p === ms);

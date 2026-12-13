@@ -531,6 +531,9 @@ Step := [
 			if (p.only.is_empty() or p.only.contains(Web)) and Step.clocked(p.step) {
 				return Err({ pos: p.pos, message: "${Step.name(p.step)} does not run on web: it needs the test clock, which a served page (page ...) has not (serve.mjs gives it only to its /NAME/ pages)" })
 			}
+			if (p.only.is_empty() or p.only.contains(Web)) and Step.stubbed(p.step) {
+				return Err({ pos: p.pos, message: "${Step.name(p.step)} does not run on web: it needs the HTTP stubs, which a served page (page ...) has not (serve.mjs gives them only to its /NAME/ pages)" })
+			}
 		}
 		Ok({})
 	}
@@ -564,6 +567,14 @@ Step := [
 			_ => Bool.False
 		}
 
+	## The steps of the web runner's HTTP stubs (platforms/web/www/test-http.js).
+	stubbed : Step -> Bool
+	stubbed = |step|
+		match step {
+			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) | ExpectRequest(_) => Bool.True
+			_ => Bool.False
+		}
+
 	## The steps the web runner runs on its test clock (`testClock`): virtual
 	## time, intervals and the frame and animation counts.
 	clocked : Step -> Bool
@@ -580,7 +591,9 @@ Step := [
 	refusal : Step, Host -> Try(Str, [Runs])
 	refusal = |step, host|
 		match (host, step) {
-			(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) | (Web, ExpectRequest(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")
+			# SP5: the web runner answers a request from its stub in the page (test-http.js), whole: a stream's reads
+			# (Io kinds 29 and 30) are not in the web runtime, so a stub of chunks has nothing to answer.
+			(Web, StubHttp({ chunks, every, .. })) if !chunks.is_empty() or every > 0 => Ok("a stream (:chunks, :every) needs the stream reads (Io kinds 29 and 30), which the web runtime has not; the native runner runs it")
 			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
 			(Web, ExpectTasks(_)) => Ok("the web host keeps no names of task nodes; (host expect running N) counts its running tasks")
 			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
@@ -3067,8 +3080,12 @@ expect problem_of("(test \"t\" (steps (only dvui-walk (host hover \"#a\"))))") =
 
 ## The web runner's refusals: a core step, and a step of its own `only` block.
 expect {
-	spec = Step.parse("(test \"a\" (steps\n  (stub-http \"u\" :url \"/a\" :status 200 :body \"\")))") ?? { name: "", setup: [], steps: [] }
-	Step.for_host(spec, Web).map_err(Scm.describe) == Err("2:3: stub-http does not run on web: HTTP stubs come with SP5 (roc-playwright with_routes!); put it in (only ...) for the other hosts")
+	spec = Step.parse("(test \"a\" (steps\n  (stub-http \"u\" :url \"/a\" :status 200 :after 5 :body \"\")\n  (run-effect 1)\n  (expect-pending-effects 0)))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).is_ok()
+}
+expect {
+	spec = Step.parse("(test \"a\" (steps\n  (stub-http \"u\" :url \"/a\" :status 200 :chunks (\"x\"))))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_err(Scm.describe) == Err("2:3: stub-http does not run on web: a stream (:chunks, :every) needs the stream reads (Io kinds 29 and 30), which the web runtime has not; the native runner runs it; put it in (only ...) for the other hosts")
 }
 expect {
 	spec = Step.parse("(test \"a\" (steps (only web native (expect-tasks \"p\"))))") ?? { name: "", setup: [], steps: [] }
@@ -3182,7 +3199,7 @@ expect problem_of("(test \"t\" (steps (expect-request :method \"GET\" :nope 1)))
 expect problem_of("(test \"t\" (steps (expect-request :url \"/a\" :method \"GET\" :count 1 :count 2)))") == "1:67: :count is given twice"
 expect {
 	spec = Step.parse("(test \"a\" (steps\n  (expect-request :url \"/a\" :method \"GET\")))") ?? { name: "", setup: [], steps: [] }
-	Step.for_host(spec, Web).map_err(Scm.describe) == Err("2:3: expect-request does not run on web: HTTP stubs come with SP5 (roc-playwright with_routes!); put it in (only ...) for the other hosts")
+	Step.for_host(spec, Web).is_ok()
 }
 expect problem_of("(test \"t\" (steps (only blitz (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
 expect problem_of("(test \"t\" (steps (until 100 (host expect running 0))))") == "1:18: until is a host step; put it in (only HOST ...)"

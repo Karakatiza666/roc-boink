@@ -1,0 +1,17 @@
+test "Stubs: stream chunks"
+ok 1 stub-http "feed" "/stream" 200 "onetwothree" :after 50 :every 20 :chunks 3 "one" "two" "three"
+ok 2 click css "#stream"
+ok 3 expect-request :url "/stream" :method "GET"
+ok 4 expect-text css "#chunks" ""
+ok 5 advance 50
+ok 6 expect-text css "#chunks" ""
+ok 7 advance 20
+ok 8 expect-text css "#chunks" "one"
+ok 9 advance 20
+ok 10 expect-text css "#chunks" "one|two"
+ok 11 advance 20
+ok 12 expect-text css "#chunks" "one|two|three"
+ok 13 advance 20
+ok 14 expect-text css "#log" "stream end"
+ok 15 expect-law
+passed 15 of 15

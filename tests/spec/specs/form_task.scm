@@ -2,12 +2,12 @@
 ; responses. An invalid submit touches every field, bumps `focus` and sends nothing; a 422 maps
 ; its paths (a row's index pointer to the row's key) into the form; editing a field drops what
 ; the server said about it; an async check that finds a problem refuses the submit before any
-; send; a save sends the draft with no check; a request that fails gives the `failed` state. Native
-; only: the web runner has no HTTP stubs.
+; send; a save sends the draft with no check; a request that fails gives the `failed` state. The web
+; runner answers the stubs in the page (platforms/web/www/test-http.js).
 (test "Form tasks: submit, 422 mapping, async check, save"
   (setup
     (app "tests/spec/form_task.roc")
-    (hosts native))
+    (hosts web native))
   (steps
     (expect-text (css "#state") "editing")
     (expect-text (css "#issues") "")

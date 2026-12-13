@@ -1,11 +1,13 @@
 ; F5: a stub answers `:after` virtual time, a stream's chunks come `:every` so often, and
 ; `expect-request` counts what the app sent (tests/spec/fetch_stub.roc). A task that waits for a
 ; stub keeps the writes it made before the wait (made once), and the answer arrives in the
-; order of the times, not of the requests. Native only: the web runner has no HTTP stubs.
-(test "Stubs: after, request order, retry, stream chunks, expect-request"
+; order of the times, not of the requests. The web runner answers the same stubs in the page
+; (platforms/web/www/test-http.js): a held answer comes when the test clock reaches its time. The
+; streams are native only (tests/spec/specs/fetch_stream.scm).
+(test "Stubs: after, request order, retry, expect-request"
   (setup
     (app "tests/spec/fetch_stub.roc")
-    (hosts native))
+    (hosts web native))
   (steps
     (expect-text (css "#starts") "0")
     ; Two searches: the first is slower, so the second answers first and the first answers last.
@@ -35,6 +37,8 @@
     (expect-request :url "/flaky" :method "GET" :count 1)
     (stub-http "flaky-ok" :url "/flaky" :status 200 :body "fine")
     (advance 100)
+    ; The retry waits 300 ms before its second request.
+    (advance 300)
     (expect-request :url "/flaky" :method "GET" :count 2)
     (expect-text (css "#shown") "fine")
     (expect-text (css "#log") "B,A,fine")
@@ -46,19 +50,4 @@
     (expect-request :url "/api/users" :method "PUT" :count 0)
     (expect-request :url "/api/users" :method "POST" :header ("x-trace" "t2") :count 0)
     (expect-request :url "/api/users" :method "POST" :body "{}" :count 0)
-    ; A stream: the head after 50 ms, then a chunk every 20 ms.
-    (stub-http "feed" :url "/stream" :status 200 :after 50 :chunks ("one" "two" "three") :every 20)
-    (click (css "#stream"))
-    (expect-request :url "/stream" :method "GET")
-    (expect-text (css "#chunks") "")
-    (advance 50)
-    (expect-text (css "#chunks") "")
-    (advance 20)
-    (expect-text (css "#chunks") "one")
-    (advance 20)
-    (expect-text (css "#chunks") "one|two")
-    (advance 20)
-    (expect-text (css "#chunks") "one|two|three")
-    (advance 20)
-    (expect-text (css "#log") "B,A,fine,saved,stream end")
     (expect-law)))
