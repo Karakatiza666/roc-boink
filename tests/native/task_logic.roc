@@ -19,20 +19,24 @@ import core.TestHost
 
 Model : { count : I64, chain : Str }
 
-# The experimental `Await` has no HTTP call of its own: kind 1 of `wait!` is a request (status 0: no
-# response). The body as text, or `NetworkError`.
-fetch! : Await, Str => Try(Str, [NetworkError])
-fetch! = |aw, url| {
-	r = aw.op!(1, 0, "GET", url, [])
+# `Await` has no `Io` (an `Io` is made from a `Ctx` task by `Io.of_task`), so `Http.send!` cannot run in
+# an `Await` task; a request there is kind 1 of `wait!` (status 0: no response).
+await_send! : Await, Str, Str, List(U8) => { status : U16, body : List(U8) }
+await_send! = |aw, method, url, body| aw.op!(1, 0, method, url, body)
+
+# The body of a GET as text, or `NetworkError`.
+await_get! : Await, Str => Try(Str, [NetworkError])
+await_get! = |aw, url| {
+	r = await_send!(aw, "GET", url, [])
 	if r.status == 0 Err(NetworkError) else Ok(Str.from_utf8_lossy(r.body))
 }
 
 # The chain task of examples/await/app.roc: the second request sends the first body.
 chain_task! : Await => (Model -> Model)
 chain_task! = |aw| {
-	first = fetch!(aw, "/quote") ?? "none"
+	first = await_get!(aw, "/quote") ?? "none"
 	aw.sleep!(100)
-	r = aw.op!(1, 0, "POST", "/echo", first.to_utf8())
+	r = await_send!(aw, "POST", "/echo", first.to_utf8())
 	|s| { ..s, chain: "${r.status.to_str()} ${Str.from_utf8_lossy(r.body)} at ${s.count.to_str()}" }
 }
 
@@ -50,7 +54,7 @@ main! = |_args| {
 	if !h2.lawful() {
 		Err(RenderLaw(h2.html()))
 	}?
-	# No entry for a request: status 0, so `fetch!` gives an error and the task goes on.
+	# No entry for a request: status 0, so `await_get!` gives an error and the task goes on.
 	h3 = TestHost.run_task!(h, chain_task!, Await.scripted([]))
 	expect_eq!(h3.html(), "<p id=\"chained\">0  at 7</p>", NoScript)?
 	# The other waits, in a task of an `each` item, through the lens to that item.

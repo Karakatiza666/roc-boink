@@ -13,17 +13,21 @@ import core.Await
 
 # Experimental direct-style tasks (docs 11.8), tested by
 # examples/await/specs/await.scm. A task waits in place for a response
-# (`fetch!(aw, url)`) and gives the write at the end. It does not hold the
+# (`await_get!(aw, url)`) and gives the write at the end. It does not hold the
 # model, so other events run while it waits.
 Item : { id : Str, text : Str }
 
 Model : { count : I64, status : Str, quote : Str, chain : Str, nap : Str, items : List(Item) }
 
-# The experimental `Await` has no HTTP call of its own: kind 1 of `wait!` is a request (status 0: no
-# response). The body as text, or `NetworkError`.
-fetch! : Await, Str => Try(Str, [NetworkError])
-fetch! = |aw, url| {
-	r = aw.op!(1, 0, "GET", url, [])
+# `Await` has no `Io` (an `Io` is made from a `Ctx` task by `Io.of_task`), so `Http.send!` cannot run in
+# an `Await` task; a request there is kind 1 of `wait!` (status 0: no response).
+await_send! : Await, Str, Str, List(U8) => { status : U16, body : List(U8) }
+await_send! = |aw, method, url, body| aw.op!(1, 0, method, url, body)
+
+# The body of a GET as text, or `NetworkError`.
+await_get! : Await, Str => Try(Str, [NetworkError])
+await_get! = |aw, url| {
+	r = await_send!(aw, "GET", url, [])
 	if r.status == 0 Err(NetworkError) else Ok(Str.from_utf8_lossy(r.body))
 }
 
@@ -49,7 +53,7 @@ item_view =
 					class("load"),
 					on_click_await(
 						|aw| {
-							body = fetch!(aw, "/slow") ?? "error"
+							body = await_get!(aw, "/slow") ?? "error"
 							|i| { ..i, text: "${i.id}: ${body}" }
 						},
 					),
@@ -75,7 +79,7 @@ view =
 						|m, ctx| {
 							ctx.spawn!(
 								|aw| {
-									body = fetch!(aw, "/slow") ?? "error"
+									body = await_get!(aw, "/slow") ?? "error"
 									|s| { ..s, status: "done", quote: body }
 								},
 							)
@@ -92,8 +96,8 @@ view =
 					attr("id", "chain"),
 					on_click_await(
 						|aw| {
-							first = fetch!(aw, "/quote") ?? "none"
-							r = aw.op!(1, 0, "POST", "/echo", first.to_utf8())
+							first = await_get!(aw, "/quote") ?? "none"
+							r = await_send!(aw, "POST", "/echo", first.to_utf8())
 							|s| { ..s, chain: "${r.status.to_str()} ${Str.from_utf8_lossy(r.body)}" }
 						},
 					),

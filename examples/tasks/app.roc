@@ -35,11 +35,15 @@ Model : {
 	no_port : Str,
 }
 
-# The experimental `Await` has no HTTP call of its own: kind 1 of `wait!` is a request (status 0: no
-# response). The body as text, or `NetworkError`.
-fetch! : Await, Str => Try(Str, [NetworkError])
-fetch! = |aw, url| {
-	r = aw.op!(1, 0, "GET", url, [])
+# `Await` has no `Io` (an `Io` is made from a `Ctx` task by `Io.of_task`), so `Http.send!` cannot run in
+# an `Await` task; a request there is kind 1 of `wait!` (status 0: no response).
+await_send! : Await, Str, Str, List(U8) => { status : U16, body : List(U8) }
+await_send! = |aw, method, url, body| aw.op!(1, 0, method, url, body)
+
+# The body of a GET as text, or `NetworkError`.
+await_get! : Await, Str => Try(Str, [NetworkError])
+await_get! = |aw, url| {
+	r = await_send!(aw, "GET", url, [])
 	if r.status == 0 Err(NetworkError) else Ok(Str.from_utf8_lossy(r.body))
 }
 
@@ -171,7 +175,7 @@ view =
 							frame("task-b", 200),
 							100,
 							|a| {
-								_ = fetch!(a, "/after/300")
+								_ = await_get!(a, "/after/300")
 								{}
 							},
 						)
