@@ -3,5 +3,5 @@
 6 | 	<boink:leave when={draft != ""} />
     	^
 
-`<boink:leave>`: the leave guard is not on DVUI yet (0.0.5); the web and Blitz have it. The subscriptions are `<boink:port>`, `<boink:every>`, `<boink:window>`, `<boink:effect>` and `<boink:title>`.
+`<boink:leave>`: the leave guard is not on DVUI yet (0.0.5); the web and Blitz have it. The subscriptions are `<boink:port>`, `<boink:every>`, `<boink:window>`, `<boink:effect>`, `<boink:title>` and `<boink:persist>`.
 
