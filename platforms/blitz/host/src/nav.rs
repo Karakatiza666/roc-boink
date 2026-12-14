@@ -364,8 +364,8 @@ mod tests {
 
     // RT11 (one test with the stack's: the state is the process's): the guards hold by level.
     fn a_leave_guard_holds_by_level() {
+        // No `boink.nav` subscription: `active()` stays false for the links tests that run alongside.
         init("--route=/a?x=1#f");
-        sub_changed("port", "boink.nav", true);
         sub_changed("leave", "0", true);
         command("push\n/a?x=2", 0.0);
         command("push\n/a?x=1#g", 0.0);
