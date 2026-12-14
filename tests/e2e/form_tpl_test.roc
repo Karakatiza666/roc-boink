@@ -45,7 +45,8 @@ main! = |_args| {
 
 	# An invalid submit shows every issue, sends nothing and focuses the first invalid field.
 	page.find("#save").click!()?
-	expect_eq!(page, "${text_of("email-msg")} + '|' + ${text_of("counts")} + '|' + document.activeElement.id + '|' + ${stats("GET")}.posts", "Not an email address|submits 1 focus 1|name|0", Invalid)?
+	# The focus comes from the focus effect after the render: wait for it (at most 2 s).
+	wait_eq!(page, "${text_of("email-msg")} + '|' + ${text_of("counts")} + '|' + document.activeElement.id + '|' + ${stats("GET")}.posts", "Not an email address|submits 1 focus 1|name|0", Invalid, 20)?
 	law!(page, LawInvalid)?
 
 	# Fast typing: "an", then "ann" before the debounce ends. One request, for "ann"; it is taken.
