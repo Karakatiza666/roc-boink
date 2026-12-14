@@ -1415,11 +1415,11 @@ The dvui entry is read since step LW5 (mode `host`). gen reads `mode`, `parents`
 
 | Layer | prevent | stop | Writer |
 |---|---|---|---|
-| `On(Str, U8, h)` mode | bit 32 | bit 64 | gen.zig `hrefEvent` |
+| `On(Str, U16, h)` mode | bit 32 | bit 64 | gen.zig `hrefEvent` |
 | Op `n` of codes 20 to 27 | bit 4 | bit 8 | gen.zig `handlerSpec`; `Template.lower_attr` (mode / 8) |
 | Component | the `modes` of the binds a handler writes mask the write modes only: a handler with a modifier gets `U8.bitwise_or(U8.bitwise_and(MODE, boink_props.x.modes), FLAGS)` in place of `boink_on(...)` | same | gen.zig `hrefEvent` |
 
-A handler with no modifier gives the same Roc as before. Bit 128 of the mode (`n` 16) stays free.
+A handler with no modifier gives the same Roc as before. The pointer modifiers of 23.6 use the next bits.
 
 ### 23.2 Schema fields
 
@@ -1428,13 +1428,15 @@ A handler with no modifier gives the same Roc as before. Bit 128 of the mode (`n
 | `handler_mods` | list of words | empty | the handler modifiers that the target's hosts honor (`prevent`, `stop`) |
 | `handler_mods_doc` | list of `{ name, doc }` | empty | the reason in the MODIFIER message when the target refuses that modifier (no period). A modifier with no entry gets "its host has no prevent or stop" |
 
-Both are the frontend's own: an included schema cannot set them (a compile error in `resolve`, as `window`, 22.1).
+| `handler_mods_on` | list of `{ name, on, doc }` | empty | the events a modifier is allowed on, for a modifier that is not for every handler (`capture` and `lock`: `pointerdown` only; macOS `prevent`: `wheel` and `contextmenu` only). On another event the modifier is the error MODIFIER, and `doc` (when given) is its reason |
+
+All three are the frontend's own: an included schema cannot set them (a compile error in `resolve`, as `window`, 22.1).
 
 | Target | `handler_mods` | `handler_mods_doc` |
 |---|---|---|
-| html, blitz | `prevent`, `stop` (23.5) | none |
-| dvui | empty, for good | `prevent`: its host sends an event to one handler and has no default action to prevent; `stop`: its host sends an event to one handler only |
-| macos | `stop` (JF4m, user decision 2026-12-04): its host sends an event to the nearest node with a handler only (Host.swift `dispatch`), so the event already stops there. The engine reads the flag (`n` 8) into `Handler.stop`, and the macOS adapter does not send it; no host code changes | `prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Refused for good |
+| html, blitz | `prevent`, `stop`, `capture`, `lock` (23.5, 23.6) | none |
+| dvui | `capture`, `lock` (EV5: the pointer modifiers only) | `prevent`: its host sends an event to one handler and has no default action to prevent; `stop`: its host sends an event to one handler only |
+| macos | `stop` (JF4m, user decision 2026-12-04), `prevent` on `wheel` and `contextmenu` only (the host's event monitor takes the event), `capture`, `lock`: its host sends an event to the nearest node with a handler only (Host.swift `dispatch`), so the event already stops there. The engine reads the flag (`n` 8) into `Handler.stop`, and the macOS adapter does not send it; no host code changes | `prevent`: its controls do their action before the event gets to the handler, so there is no default action to prevent. Refused for good |
 
 ### 23.3 MODIFIER messages
 
@@ -1465,12 +1467,29 @@ All are `MODIFIER` (gen.zig `checkMod`). The word checks come before the subscri
 
 ### 23.5 The engine and the hosts (html)
 
-The engine (hostlib/engine/compile.zig) gives `Handler` two booleans, `prevent` and `stop`: an act of the event has `n` bit 4 (`PREVENT_N`) or 8 (`STOP_N`); they are ORed over the acts of one event, as one element's handlers of one event are one handler. The wire is the handler word of the ON op (`Handler.wire`): the handler index in bits 0 to 29, `|prevent` in bit 30 (`WIRE_PREVENT`), `|stop` in bit 31 (`WIRE_STOP`); no new op. Only the web host (platforms/web/host/host.zig) and the Blitz engine adapter (platforms/blitz/engine/engine.zig) send them; the DVUI and macOS adapters send the index alone. The ops lists in platforms/web/host/ops.zig, platforms/blitz/engine/ops.zig and runtime.js say so.
+The engine (hostlib/engine/compile.zig) gives `Handler` two booleans, `prevent` and `stop`: an act of the event has `n` bit 4 (`PREVENT_N`) or 8 (`STOP_N`); they are ORed over the acts of one event, as one element's handlers of one event are one handler. The wire is the handler word of the ON op (`Handler.wire`): the handler index in bits 0 to 26 (`WIRE_INDEX`), `|lock` in bit 27, a samples reader in bit 28, `|capture` in bit 29, `|prevent` in bit 30 (`WIRE_PREVENT`), `|stop` in bit 31 (`WIRE_STOP`); no new op (the mask of the index is `0x07ffffff`). Only the web host (platforms/web/host/host.zig) and the Blitz engine adapter (platforms/blitz/engine/engine.zig) send them (bits 27 to 29 only with `Options.pointer`); the DVUI and macOS adapters send the index alone and read the pointer bits from the mode of the handler record (23.6). The ops lists in platforms/web/host/ops.zig, platforms/blitz/engine/ops.zig and runtime.js say so.
 
 | Host | `\|prevent` | `\|stop` | Mutant (killed by `mods_plain.scm`) |
 |---|---|---|---|
 | web (`runtime.js` `handle`) | the flags of the handlers on the path are ORed; then `preventDefault` before the handlers run | no handler above the element of a `\|stop` handler runs (the runtime's delegated walk up the path is the bubbling; it goes on only to find a leaving block; the root listener does not call `stopPropagation`, so subscriptions still get the event) | `spec-web.sh` served mutants: the `preventDefault` call removed (at `expect-text`, the checkbox's `change`), the stop test removed (at `expect-text`, the handler around) |
 | Blitz (`router.rs` `Router::record`) | `EventState::prevent_default`, while the driver runs: Blitz runs a click's toggle, link and submit after the handlers, when not canceled | the chain ends after that listener's node (also `ui::element_event` and `opdom` `handlers_for`) | `spec-driver.sh` host mutants `modifier-prevent-dropped`, `modifier-stop-dropped` |
+
+### 23.6 The pointer modifiers (EV1, EV2, EV3)
+
+`|capture` and `|lock` are on `onpointerdown` only (`handler_mods_on`). A handler that reads `e.samples` or `e.predicted` (`Html.on_pointer_samples`, `on_pointer_down({ samples: Bool.True, ... }, k)`) is a samples reader: it gets the moves of a frame, other handlers get one move.
+
+| Layer | `\|capture` | samples reader | `\|lock` |
+|---|---|---|---|
+| `On(Str, U16, h)` mode | bit 128 | bit 256 | bit 512 |
+| Op `n` of codes 20 to 27 (`CAPTURE_N`, `SAMPLES_N`, `LOCK_N`) | bit 16 | bit 32 | bit 64 |
+| Wire: handler word of the ON op (`WIRE_CAPTURE`, `WIRE_SAMPLES`, `WIRE_LOCK`) | bit 29 | bit 28 | bit 27 |
+
+| Part | What |
+|---|---|
+| The port | The wire of the events and of the commands `ctx.release_pointer!` (call kind 13) and `ctx.unlock_pointer!()` (kind 14) goes through the port `boink.pointer`. On the web, `runtime.js` loads the add-on `pointer.js` at the first handler that needs it (`withPointer`); the platform's `main.roc` sends kinds 13 and 14 to `Host.port!("boink.pointer", ...)` |
+| The root | `|capture` sets the style `touch-action: none` (the attribute `data-boink-pointer`) unless the page's CSS sets `touch-action` |
+| macOS | The `HANDLER` record's mode carries the bits (`|prevent` 32, `|stop` 64, `|capture` 128, samples 256, `|lock` 512), read by `Pointer.swift` |
+| DVUI | The walk reads the mode bits of its handler record |
 
 ## 24. Markup checks of the html schema
 
@@ -1586,13 +1605,21 @@ A `bind:` whose path is `F.draft.<rest>`, where `F` is declared `Form(...)` (cor
 | Field of `form` | Type | html | macOS |
 |---|---|---|---|
 | `choice` | `{ tag, types }` list | `select`; `input` of type `checkbox`, `radio`, `range` | `checkbox`, `dropdown`, `segmented`, `slider` |
-| `blur` | event | `blur` | none: a text field is touched by a submit (`touch("")`) or a handler of the app |
-| `invalid` | attribute | `aria-invalid` | none |
+| `blur` | event | `blur` | `blur`: the host sends it when a text field stops editing |
+| `invalid` | attribute | `aria-invalid` | `invalid` (the `AXInvalid` flag and the error ring) |
 | `name` | attribute | `name` | none |
 | `container`, `novalidate` | element, flag | `form`, `novalidate` | `form`, none |
-| `focus` | selector | `[aria-invalid="true"]` | none |
+| `focus` | selector | `[aria-invalid="true"]` | `[invalid]` |
 | `button` | element | `button` (BUTTON TYPE, RESET) | none |
-| `constraints` | `{ attr, flag, value, on }` list (`value` is Roc over `{hint}`, the `Form.Hint` of the key; `on` is `{ tag, types }`, `""` in `types` meaning no `type`) | `required`, `minlength`, `maxlength`, `min`, `max`, `step` | none |
+| `constraints` | `{ attr, flag, value, on }` list (`value` is Roc over `{hint}`, the `Form.Hint` of the key; `on` is `{ tag, types }`, `""` in `types` meaning no `type`) | `required`, `minlength`, `maxlength`, `min`, `max`, `step` | `maxlength` on `text-field` |
+
+A rule with no bound gives an attribute with the empty text (`maxlength=""` has no effect in a browser), so the markup has the same attributes whatever the rules say. Which constraints a host honors:
+
+| Host | Honors |
+|---|---|
+| Web | all of them (the browser's constraint validation; the form is `novalidate`, so only the attributes and the pseudo-classes work, never a bubble) |
+| Blitz | `required` on text fields, `textarea`, checkbox and radio. The others are in the markup and not checked |
+| macOS | `maxlength` of a `text-field`, as the limit of the typing |
 
 It is the frontend's own: an included schema cannot set it. DVUI has no entry: a DVUI template calls `touch` and `edit` itself, as an L3 view does.
 
@@ -1655,3 +1682,21 @@ The lookup (16.9) ranks a row for the tag first, then a row for the field's kind
 Typed checkbox and radio events (`event_values` fields `tag` and `types`, section 25): on `<input type="checkbox">` and `<input type="radio">` the parameter of `onchange` and `oninput` is a `Bool`, whether the control is checked: `onchange={|on| todos = todos.map(|t| { ..t, done: on })}`. A row for the element (its `tag` and static `type`) wins over a row for any element. An `<input>` whose `type` is a hole keeps the event text.
 
 Goldens: `tests/boink/bind_types` (each row on html, with TestHost expects), `err_bind_types`; gen.zig's test "typed binds" has every refused pair. macOS and DVUI (FM11, FM13) keep their rows until their hosts take typed sliders and `values`.
+
+## 29. Title and leave: schema fields `text` and `leave` of a sub (RT10, RT11)
+
+Two entries of the core schema (`packages/core/boink.zon`, `subs`) are elements that show nothing and write nothing:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `text` | bool | `<boink:title>`: the argument is the text of the element, with holes. It has no handler and no attributes. The last one mounted in document order shows (`View.title`) |
+| `leave` | bool | `<boink:leave when={Bool} holds={Path \| Query \| Fragment} />`: it lowers to a `Show` of a `Sub` whose argument is the level (`0`, `1`, `2`); no handler |
+
+`when` is a `Bool` expression, and `holds` is one of the three tags, written as it is (static). The errors:
+
+| Error | When |
+|---|---|
+| LEAVE HOLDS | `holds` is not `Path`, `Query` or `Fragment` written as it is (a hole, a string, another word) |
+| SUBSCRIPTION | `when` is missing or is not an expression; another attribute on `<boink:leave>`; the kind on a target that refuses it (macOS and DVUI: the message gives the `doc` of the refusing entry as the reason) |
+
+A frontend refuses an included kind with an entry of its own in `subs` that has only a `kind` and a `doc` (macOS and DVUI do so for `leave`). The host counts the mounted guards of each level, so no Roc runs on a navigation ([docs/GUIDE.md](GUIDE.md) "Routing"). The web host is `router.js` with `runtime.js`; Blitz has its own count and the close dialog.
