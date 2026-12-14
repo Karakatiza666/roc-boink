@@ -3143,14 +3143,14 @@ expect {
 		and Step.parse("(test \"s\" (steps (storage-changed \"a\" \"b\" \"c\")))").is_err()
 }
 
-## SP5f: `pointer-up` is a core step (native and web; the Blitz and DVUI drivers refuse it);
+## SP5f: `pointer-up` is a core step (native, web and Blitz since EV3);
 ## `drag` is a host step of the Blitz and web runners.
 expect {
 	up = Step.parse("(test \"p\" (steps (pointer-up (css \"#a\"))))") ?? { name: "", setup: [], steps: [] }
 	drag = Step.parse("(test \"d\" (steps (only blitz web (drag (css \"#a\") 0.5 0.5 0.1 0.5))))") ?? { name: "", setup: [], steps: [] }
 	Step.for_host(up, Web).is_ok()
 		and Step.for_host(up, Native).is_ok()
-		and Step.for_host(up, Blitz).map_err(Scm.describe) == Err("1:18: pointer-up does not run on blitz: the Blitz driver does not read it yet; put it in (only ...) for the other hosts")
+		and Step.for_host(up, Blitz).is_ok()
 		and Step.for_host(drag, Web).map_ok(|ps| ps.len()) == Ok(1)
 		and Step.for_host(drag, Blitz).map_ok(|ps| ps.len()) == Ok(1)
 }
