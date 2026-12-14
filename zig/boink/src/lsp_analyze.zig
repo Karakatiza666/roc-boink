@@ -2395,13 +2395,13 @@ test "lsp_analyze: a form bind (FM3): the hover lists what boink adds; FORM PATH
         \\
     ;
     const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Signup.boink", .text = src, .position = pointAfter(src, "bind:value={signup.dr") })).?;
-    for ([_][]const u8{ "**form** `signup \"email\": edit, touch on blur, aria-invalid, name` writes `signup`", "**hole** `aria-invalid` reads `signup`", "**handler** `form touch (blur), no list` writes `signup`" }) |want|
+    for ([_][]const u8{ "**form** `signup \"email\": edit, touch on blur, aria-invalid, name, required, minlength, maxlength` writes `signup`", "**hole** `aria-invalid` reads `signup`", "**handler** `form touch (blur), no list` writes `signup`" }) |want|
         if (std.mem.indexOf(u8, h.contents.value, want) == null) {
             std.debug.print("missing {s} in:\n{s}\n", .{ want, h.contents.value });
             return error.TestUnexpectedResult;
         };
     const hc = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Signup.boink", .text = src, .position = pointAfter(src, "bind:checked={signup.dr") })).?;
-    try testing.expect(std.mem.indexOf(u8, hc.contents.value, "**form** `signup \"agree\": edit, touch, aria-invalid, name` writes `signup`") != null);
+    try testing.expect(std.mem.indexOf(u8, hc.contents.value, "**form** `signup \"agree\": edit, touch, aria-invalid, name, required` writes `signup`") != null);
     // A mistyped key, and a string where a `Bool` goes: boink's errors as diagnostics.
     const bad = try std.mem.replaceOwned(u8, a, src, "<p>{if", "<p>{signup.issues(\"emial\").len()}{if");
     const r = try diagnose(a, "/x/Signup.boink", bad);
