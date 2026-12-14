@@ -1,8 +1,8 @@
 ; The form of examples/form_tpl (FM4) on the Blitz host, whose task layer answers a request by its
 ; `route` (METHOD, URL, status, body; the first route that matches answers, so the one POST
 ; route here is the 422 and the 201 is form.scm's). Same session as form.scm: a field shows its
-; issue once it is visited; an invalid submit bumps `focus` (the Blitz host does not move the focus
-; to an attribute selector yet, FM5, so there is no `expect-focused` here); the async name
+; issue once it is visited; an invalid submit bumps `focus` and moves the focus to the first invalid
+; field (the form's focus effect, which the host applies after the task, MR3); the async name
 ; check runs after the debounce (`advance 300`); a 422 puts the server's text at the email and a
 ; row's index pointer at the row with that key; editing a field drops what the server said about
 ; it; a save sends the draft with no check.
@@ -27,6 +27,7 @@
     (expect-text (css "#email-msg") "Not an email address")
     (expect-text (css "#agree-msg") "Required")
     (expect-text (css "#counts") "submits 1 focus 1")
+    (expect-focused (css "#name"))
     (fill (css "#name") "ann")
     (advance 300)
     (expect-text (css "#name-msg") "That name is taken")
