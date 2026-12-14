@@ -691,7 +691,7 @@ EOF
 	# spec's app on it), must fail SPEC first at a CHECK step, or with CHECK `error:TEXT` with an
 	# `error` line that has TEXT (a spec the runner refuses before its steps).
 	served_mutant() {
-		local what=$1 spec=$2 check=$3 file=$4 old=$5 new=$6 name m port2 srv srv_port rc own="" own_name=""
+		local what=$1 spec=$2 check=$3 file=$4 old=$5 new=$6 name m port2 srv srv_port rc own="" own_name="" from="" gen_app
 		[ $prep != collect ] || { need_app "$spec"; return; }
 		pick || return 0
 		name=$(basename "$spec" .scm)
@@ -715,12 +715,32 @@ EOF
 				mkdir "$m/src/platforms"
 				cp -r packages "$m/src/packages"
 				cp -r platforms/web "$m/src/platforms/web"
+				# The plugin platform, for an app with a Build.roc (a routed app's base, RT7): a copy too,
+				# as its runner imports the app's Build.roc, which must be under its tree.
+				cp -r platforms/plugin "$m/src/platforms/plugin"
 				case $file in hostlib/*) cp -r hostlib "$m/src/hostlib" ;; *) ln -s "$root/hostlib" "$m/src/hostlib" ;; esac
 				mkdir -p "$m/src/$(dirname "$(app_of "$spec")")"
 				cp "$(app_of "$spec")" "$m/src/$(app_of "$spec")"
-				# A template app (.boink files beside it): the files of its directory, as links.
-				for f in "$(dirname "$(app_of "$spec")")"/*; do [ -e "$m/src/$f" ] || ln -s "$root/$f" "$m/src/$f"; done
+				# A template app (.boink files beside it): the files of its directory, as links; a Build.roc
+				# as a copy (its plugin runner imports it from under the copy's tree, RT7).
+				for f in "$(dirname "$(app_of "$spec")")"/*; do [ -e "$m/src/$f" ] || case $f in */Build.roc) cp "$f" "$m/src/$f" ;; *) ln -s "$root/$f" "$m/src/$f" ;; esac; done
 				dst=$m/src/$file
+				;;
+			examples/*/.boink/*/*)
+				# A module boink generates for a routed app (RT7: its Route.roc or Routes.roc): the app
+				# staged by boink in the copy (its build writes .boink/APP/ there), the module mutated in
+				# the stage, and the stage built by roc alone below (it has no routes/ of its own).
+				gen_app=${file%%/.boink/*}
+				mkdir -p "$m/src/$gen_app"
+				cp "$gen_app/app.roc" "$m/src/$gen_app/app.roc"
+				for f in "$gen_app"/*; do [ -e "$m/src/$f" ] || case $f in */Build.roc) cp "$f" "$m/src/$f" ;; *) ln -s "$root/$f" "$m/src/$f" ;; esac; done
+				scripts/roc-build-app.sh "$roc" "$opt" "$m/src/$gen_app/app.roc" "$m/stage.wasm" >"$work/out/served-$name.stage" 2>&1 ||
+					{ cat "$work/out/served-$name.stage" >&2; echo "spec-web: the app of the mutant ($what) was not staged" >&2; exit 1; }
+				# The stage's .boink texts (Routes.boink) go: roc builds the Roc that boink made of them.
+				rm -f "$m/src/${file%/*}"/*.boink
+				dst=$m/src/$file
+				mv "$dst" "$dst.staged"
+				from=$dst.staged
 				;;
 			*)
 				mkdir -p "$m/src/$(dirname "$file")"
@@ -733,7 +753,7 @@ EOF
 		# The spec's own app where another of its name is on the site (need_app).
 		[ -z "$own" ] || ln -sfn "$own" "$m/build/$opt/$own_name.wasm"
 		rm -f "$dst"
-		python3 -I - "$file" "$dst" "$old" "$new" <<-'PY' || exit 1
+		python3 -I - "${from:-$file}" "$dst" "$old" "$new" <<-'PY' || exit 1
 			import sys
 			src, dst, old, new = sys.argv[1:]
 			s = open(src).read()
@@ -758,6 +778,10 @@ EOF
 				packages/*)
 					file=$(app_of "$spec")
 					src=$m/src/$file
+					;;
+				examples/*/.boink/*/*)
+					src=$m/src/${file%/*}/app.roc
+					file=$(app_of "$spec")
 					;;
 			esac
 			app=$(basename "${file%/app.roc}" .roc)
@@ -1194,6 +1218,20 @@ EOF
 	served_mutant 'Form.sent ignores a 422' $fm expect-text packages/core/Form.roc 'Err(HttpErr(Status(res))) if res.status == 422 and' 'Err(HttpErr(Status(res))) if res.status == 4220 and'
 	served_mutant 'Form.edit keeps what the server said' $fm expect-text packages/core/Form.roc '{ ..f, found: f.found.drop_if(|x| covers(path, x.path)), since }' '{ ..f, since }'
 	served_mutant 'Form.sent ignores since' $fm expect-text packages/core/Form.roc 'fresh = keyed.drop_if(|x| f.since.any(|p| covers(p, x.path)))' 'fresh = keyed'
+	# RT7, examples/routes_tpl/specs/routes.scm (rt-router.md 12): router.js that takes no link
+	# click (the browser loads the page: the root layout's counter starts again) and that does not
+	# undo a held Back (the location moves); core Router whose `apply` keeps the index on a pop (the
+	# entry the layout shows); the modules boink generates for the app, mutated in its stage: an
+	# `href` that does not encode a segment (`x?y` becomes a query), and the guard's effect keyed on
+	# nothing, so it runs at the mount only (a guarded page that the app comes to later stays at its
+	# URL). (A typed segment tried before a static one is roc's redundant-pattern warning, which fails
+	# the build: no spec needed.)
+	rs=examples/routes_tpl/specs/routes.scm rg=examples/routes_tpl/.boink/app
+	served_mutant 'router.js takes no link click of the routed app' $rs expect-text platforms/web/www/router.js $'    e.preventDefault();\n    move(\'push\', to);' '    ;'
+	served_mutant 'router.js does not undo a held Back' $rs expect-current-location platforms/web/www/router.js 'return void ((undo = 1), history.go(at - i));' 'return;'
+	served_mutant 'Router.apply keeps the index on a pop' $rs expect-text packages/core/Router.roc '{ url: seen, at: i, entries: put(nav.entries, i, seen), held: None }' '{ url: seen, at: nav.at, entries: put(nav.entries, i, seen), held: None }'
+	served_mutant 'Route.href does not encode a segment' $rs expect-current-location $rg/Route.roc 'Path(q) => at(q.path.map(Router.encode_segment))' 'Path(q) => at(q.path)'
+	served_mutant 'the guard effect is keyed on nothing' $rs expect-current-location $rg/Routes.roc '		Redirect(r) => Route.href(r)' '		Redirect(_) => ""'
 fi
 
 # --build: the apps of the list (the specs' apps, then those of the mutants' specs), the hydrate

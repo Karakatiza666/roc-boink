@@ -61,55 +61,58 @@ ok 59 navigate "/routes_tpl/posts/x/y"
 ok 60 expect-text css "#posts-rest" "No post at x/y"
 ok 61 expect-law
 ok 62 click css "#to-nope"
-ok 63 expect-current-location "/routes_tpl/nope/x%20y"
-ok 64 expect-text css "#not-found" "Nothing at /nope/x y"
+ok 63 expect-current-location "/routes_tpl/nope/x%3Fy"
+ok 64 expect-text css "#not-found" "Nothing at /nope/x?y"
 ok 65 expect-document-title "Not found"
 ok 66 click css "#to-fr-docs"
 ok 67 expect-text css "#docs-lang" "Docs in fr"
 ok 68 click css "#to-docs"
 ok 69 expect-current-location "/routes_tpl/docs"
 ok 70 expect-text css "#docs-lang" "Docs in en"
-ok 71 back
-ok 72 expect-current-location "/routes_tpl/fr/docs"
-ok 73 expect-text css "#docs-lang" "Docs in fr"
-ok 74 forward
-ok 75 expect-text css "#docs-lang" "Docs in en"
-ok 76 expect-law
-ok 77 click css "#to-new"
-ok 78 expect-current-location "/routes_tpl/login"
-ok 79 expect-absent css "#new-post"
-ok 80 wait 300
-ok 81 expect-visible css "#login-page"
-ok 82 expect-document-title "Log in"
-ok 83 expect-law
-ok 84 click css "#login"
-ok 85 expect-text css "#tries" "1"
-ok 86 expect-text css "#user" "ann"
-ok 87 click css "#to-new"
-ok 88 expect-current-location "/routes_tpl/posts/new"
-ok 89 expect-document-title "New post"
-ok 90 fill css "#new-title" "Hello"
-ok 91 click css "#to-home"
-ok 92 expect-text css "#held" "push /routes_tpl"
-ok 93 expect-current-location "/routes_tpl/posts/new"
-ok 94 click css "#stay"
-ok 95 expect-text css "#held" "none"
-ok 96 back
-ok 97 expect-text css "#held" "pop /routes_tpl/login"
-ok 98 expect-current-location "/routes_tpl/posts/new"
-ok 99 click css "#stay"
-ok 100 expect-text css "#held" "none"
-ok 101 expect-value css "#new-title" "Hello"
-ok 102 expect-law
-ok 103 click css "#save"
-ok 104 wait 300
-ok 105 expect-text css "#new-state" "saved"
-ok 106 click css "#to-about"
-ok 107 expect-current-location "/routes_tpl/about"
-ok 108 click css "#to-new"
-ok 109 expect-visible css "#new-post"
-ok 110 click css "#logout"
-ok 111 expect-current-location "/routes_tpl/login"
-ok 112 expect-absent css "#new-post"
-ok 113 expect-law
-passed 113 of 113
+ok 71 expect-text css "#entry" "14"
+ok 72 back
+ok 73 expect-current-location "/routes_tpl/fr/docs"
+ok 74 expect-text css "#docs-lang" "Docs in fr"
+ok 75 expect-text css "#entry" "13"
+ok 76 forward
+ok 77 expect-text css "#docs-lang" "Docs in en"
+ok 78 expect-text css "#entry" "14"
+ok 79 expect-law
+ok 80 click css "#to-new"
+ok 81 expect-current-location "/routes_tpl/login"
+ok 82 expect-absent css "#new-post"
+ok 83 wait 300
+ok 84 expect-visible css "#login-page"
+ok 85 expect-document-title "Log in"
+ok 86 expect-law
+ok 87 click css "#login"
+ok 88 expect-text css "#tries" "1"
+ok 89 expect-text css "#user" "ann"
+ok 90 click css "#to-new"
+ok 91 expect-current-location "/routes_tpl/posts/new"
+ok 92 expect-document-title "New post"
+ok 93 fill css "#new-title" "Hello"
+ok 94 click css "#to-home"
+ok 95 expect-text css "#held" "push /routes_tpl"
+ok 96 expect-current-location "/routes_tpl/posts/new"
+ok 97 click css "#stay"
+ok 98 expect-text css "#held" "none"
+ok 99 back
+ok 100 expect-text css "#held" "pop /routes_tpl/login"
+ok 101 expect-current-location "/routes_tpl/posts/new"
+ok 102 click css "#stay"
+ok 103 expect-text css "#held" "none"
+ok 104 expect-value css "#new-title" "Hello"
+ok 105 expect-law
+ok 106 click css "#save"
+ok 107 wait 300
+ok 108 expect-text css "#new-state" "saved"
+ok 109 click css "#to-about"
+ok 110 expect-current-location "/routes_tpl/about"
+ok 111 click css "#to-new"
+ok 112 expect-visible css "#new-post"
+ok 113 click css "#logout"
+ok 114 expect-current-location "/routes_tpl/login"
+ok 115 expect-absent css "#new-post"
+ok 116 expect-law
+passed 116 of 116

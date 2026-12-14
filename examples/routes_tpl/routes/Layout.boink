@@ -32,7 +32,7 @@ init = |rest| { user: rest, count: 0 }
 		<a id="to-docs" href={Route.href(LangDocs({ lang: Err(Missing) }))}>Docs</a>
 		<a id="to-fr-docs" href={Route.href(LangDocs({ lang: Ok("fr") }))}>Docs in French</a>
 		<a id="to-login" href={Route.href(Login)}>Log in</a>
-		<a id="to-nope" href={Route.href(Path({ path: ["nope", "x y"] }))}>Nowhere</a>
+		<a id="to-nope" href={Route.href(Path({ path: ["nope", "x?y"] }))}>Nowhere</a>
 		<a id="to-example" href="https://example.com/">Another site</a>
 		<a id="to-tab" href={Route.href(About)} target="_blank">About in a new tab</a>
 		<a id="to-full" href={Route.href(About)} rel="external">About, loaded</a>
@@ -40,6 +40,7 @@ init = |rest| { user: rest, count: 0 }
 		<button id="inc" onclick={|_| count = count + 1}>{count}</button>
 		<button id="logout" onclick={|_| user = ""}>Log out</button>
 		<span id="user">{user}</span>
+		<span id="entry">{nav.at.to_str()}</span>
 	</nav>
 	<p id="held">{held_text(nav)}</p>
 	<button id="proceed" onclick={|_, ctx| Router.proceed!(ctx, nav)}>Discard</button>
