@@ -723,6 +723,120 @@ ENTRYPOINT ["/server"]
 
 (`GREETS_DB` is the example's own SQLite file for its `/api/greet` count; an app without it needs no volume.)
 
+## Deploy a site
+
+`boink build app.roc` writes the site ([Release build](#release-build-any-static-host)). Upload the directory to a static host. A static host answers a URL with a file, so a routed app needs one more thing: an answer for the URLs that have no file. This recipe has the steps for each host.
+
+### The three answers
+
+| URL | Answer | Status |
+|---|---|---|
+| A static route of `routes/` (`/about`) | its shell file (`about.html` and `about/index.html`) | 200 |
+| A route with a parameter (`/posts/7`, `/fr/docs`, `/docs/guide/x`) | the shell, by the host's rewrite (a file that boink writes, or a snippet that you merge) | 200 |
+| Any other URL | `404.html` (the same shell). The router shows the not-found page | 404 |
+
+The router decides in the browser. A host cannot run the type of a parameter, so `/posts/abc` for `posts/[id=U64]` gets 200 and the router's not-found page. A server that runs the router gives the exact status ([recipe 3](#statuses)). A root catch-all page `[...path]` has no rule on purpose: it is the not-found page, so unknown URLs stay 404.
+
+### Steps
+
+1. `boink build app.roc`. The summary names the files that matter:
+
+```
+site: dist/ (index.html, 6 static pages, 404.html; 200 rewrites for posts/[id=U64], [[lang]]/docs, posts/[...rest])
+hosts: dist/_redirects, dist/_headers, dist/staticwebapp.config.json, dist/.htaccess, dist/.nojekyll
+merge: .boink/app/hosts/{vercel.json,firebase.json,nginx.conf,Caddyfile} (see RECIPES "Deploy a site")
+note: Azure cannot rewrite [[lang]]/docs (a parameter before a static segment, or no static segment before it): 404 there
+```
+
+2. Find your host in the tables. A host that reads files from the deployed directory needs nothing more: the file is in `dist/`.
+3. A host that reads its config from the project (Vercel, Firebase, nginx, Caddy): open the file in `.boink/<app>/hosts/` (boink writes the files again at each build and writes nothing next to your sources), and merge its lines into your own config. Each file says at its top where its lines go.
+4. Deploy `dist/`. Check the three answers: a static route, a URL with a parameter, and `/nope` (404).
+
+### Hosts that read the deployed directory
+
+| Host | File in `dist/` | Route with a parameter | Unknown URL | Notes |
+|---|---|---|---|---|
+| Netlify | `_redirects`, `_headers` | 200 | `404.html`, 404 | A rule applies only when no file matches, so a static shell and `_boink/` are never rewritten |
+| Cloudflare Pages | `_redirects`, `_headers` | 200 | `404.html`, 404 | A top-level `404.html` turns off Cloudflare's automatic SPA mode, which would answer every unknown URL with 200. With `404.html` and the rules, valid URLs are 200 and unknown ones 404 |
+| GitLab Pages | `_redirects` | 200 | `404.html`, 404 | 200 rewrites with placeholders and splats |
+| Azure Static Web Apps | `staticwebapp.config.json` | 200 | `404.html`, 404 | A wildcard is only at the end of a route, so `[id]` becomes `prefix/*` (deeper URLs also get 200) and a pattern with a parameter before a static segment (`[[lang]]/docs`) has no rule: those URLs get 404 with the right page. The summary names such routes |
+| Apache (`AllowOverride`) | `.htaccess` | 200 | `404.html`, 404 | Inert where `AllowOverride None` |
+| GitHub Pages | `.nojekyll` | `404.html`, **404** | `404.html`, 404 | No rewrites exist. The app shows the right page, but the status is 404, so a crawler may skip these pages: use [recipe 3](#3-ssr-with-hydration) for pages that must be indexed. `.nojekyll` keeps `_boink/` (Jekyll drops directories that start with `_`) |
+
+### Hosts that read their config from the project
+
+| Host | File in `.boink/<app>/hosts/` | Where the lines go | Route with a parameter | Unknown URL |
+|---|---|---|---|---|
+| Vercel | `vercel.json` | your `vercel.json`: `rewrites`, `headers`, `cleanUrls`, `trailingSlash` | 200 | `404.html`, 404 |
+| Firebase Hosting | `firebase.json` | your `hosting` block: `rewrites` by `regex`, `headers`; `public` is the site directory | 200 | `404.html`, 404 |
+| nginx | `nginx.conf` | the `server { }` block that serves the site: `location` blocks and `error_page 404 /404.html` | 200 | `404.html`, 404 |
+| Caddy | `Caddyfile` | your site block, after `root *`: a matcher, `rewrite`, `try_files`, `handle_errors` | 200 | `404.html`, 404 |
+
+### Hosts with no file mechanism
+
+| Host | Route with a parameter | Unknown URL | What to do |
+|---|---|---|---|
+| S3 website, Google Cloud Storage website | `404.html`, 404 | `404.html`, 404 | Set the error document to `404.html` once (below) |
+| Surge | `404.html`, 404 | `404.html`, 404 | Surge's only rewrite is a catch-all `200.html`, which would make unknown URLs 200 too, so boink writes none |
+| A file server with nothing else | no | no | Build with `Web.site("dist").urls(Hash)`: the URLs are `#/posts/3`, one `index.html` answers every route, and no rule is needed |
+
+```sh
+aws s3 website s3://BUCKET/ --index-document index.html --error-document 404.html
+gcloud storage buckets update gs://BUCKET --web-main-page-suffix=index.html --web-not-found-page=404.html
+```
+
+An object store does not read `_headers`: give the files their cache header when you upload them (the hashed files last, so `boot.js` and the shells keep `no-cache`):
+
+```sh
+aws s3 sync dist s3://BUCKET --cache-control no-cache
+aws s3 sync dist/_boink s3://BUCKET/_boink --exclude boot.js --cache-control "public, max-age=31536000, immutable"
+```
+
+CloudFront in front of the bucket can turn every 404 into `index.html` with status 200 (a custom error response). Then a URL with a parameter is 200, and so is every unknown URL: the page is right, but nothing is a 404 any more. That is your choice; boink never makes unknown URLs 200 on a host.
+
+### Base, trailing slash, your own rules
+
+| Topic | Rule |
+|---|---|
+| Base | With `.base("/docs")` every pattern and every target has the base, and the files stay at the root of `dist/`, which you deploy at `/docs/`. Netlify, Cloudflare Pages and Vercel publish a directory at the domain root: publish a parent directory that holds `dist/` as `docs/`, and move `_redirects` and `_headers` to the published root (the summary says so: `note: base /docs: move _redirects and _headers to the published root`) |
+| Trailing slash | The router never writes one and replaces `/posts/7/` with `/posts/7`. Each rule also matches one trailing `/`. boink writes both `about.html` and `about/index.html`, so a clean-URL host and a plain file server both find a shell |
+| Hash URLs | `.urls(Hash)` writes no rewrite rule. `404.html`, `_headers` and `.nojekyll` are still written |
+| Your own rules | A file `www/_redirects` (also `_headers`, `.htaccess`, `staticwebapp.config.json`) is WEB CLASH, because one of the two rule sets would win silently. Put your rules in `www/hosts/<name>`: boink writes them before its own (the JSON is merged, your `routes` first). A root catch-all that is content (a CMS) is one such line: `/docs/*  /docs/  200` in `www/hosts/_redirects`. Any other file in `www/hosts/`, or a JSON that does not parse, is WEB HOSTS |
+| `file://` | A site does not run from a file: the browser blocks module scripts and `fetch` of `file:` URLs. Use [one HTML file](#one-html-file) |
+
+## One HTML file
+
+`Web.single` gives an app as one `.html` file: an attachment, a download, an offline demo, a file that a CMS accepts. The file holds the wasm, the runtime, the add-ons, the CSS and the boot.
+
+```roc
+# Build.roc, beside app.roc
+build : Build
+build = Build.{ web: Web.single("app.html") }
+```
+
+`boink build app.roc` writes `app.html` and one line: `single: app.html (N bytes: the wasm, the runtime, the add-ons and the CSS in one file)`.
+
+| Part | What boink does |
+|---|---|
+| The wasm | Base64 text in `<script type="application/octet-stream" id="boink-wasm">`: the browser never runs a script of another type, and the CSP does not apply to it. The boot decodes it and gives the bytes to `mount` |
+| The module | One `<script type="module">`: the text of `runtime.js` without its `export` keywords, each add-on (`router`, `pointer`, `stream`) as a function that runs when the runtime asks for it, and the boot. A file of the platform with an `import` or an `export` of another shape is WEB SINGLE |
+| The CSP | `<meta http-equiv="Content-Security-Policy">` with `script-src 'sha256-<hash of the module>' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'`. A meta policy works on a `file:` page. No `unsafe-inline`, no `blob:` |
+| The CSS | The top-level `www/*.css` in one `<style>`, in name order. A `url(img/x.png)` in the CSS, and an `href` or `src` in a tag of your `www/index.html` that names a file of `www/` (`<link rel="icon" href="favicon.ico">`), become `data:` URLs |
+| `www/` files | Other files are not in the file. boink lists them in the warning WEB SINGLE ASSETS: reference them by a full URL, or use `Web.site` |
+| The shell | Your `www/index.html` as for a site (an `id="app"` element, no script of your own), else boink's own |
+| Storage | `storagePrefix` is `<file name without .html>:`. Chromium gives every `file:` page one storage origin, so two single files with the same name share keys: name them apart |
+| Size | Base64 adds 31 to 40 percent after Brotli or gzip, and 4 to 16 ms to decode. That is why `Web.site` stays the default for anything served over HTTP |
+
+### Path or Hash
+
+| | `Web.single("app.html")` (Path) | `Web.single("app.html").urls(Hash)` |
+|---|---|---|
+| Served over HTTP behind a history fallback (a server that answers every path with the file, or a Roc server that embeds it with `import "app.html" as page : Str`) | URLs are `/posts/3`, as in a site | URLs are `#/posts/3` |
+| Opened from disk (`file://`) | The route is kept after `#` (`app.html#/posts/3`): links, `Router.push!`, Back, Forward, reload and bookmarks work. A link opened in a new tab goes to `file:///posts/3`, which is not the app. The router writes one `console.info` that says so | The same, and no message |
+| Best for | A file served by a server that you control | A file that people open from disk |
+
+An `<a href="#intro">` of your own (an anchor in a markdown page) is a push of the current path plus `#intro` under Hash URLs: it never replaces the route. A single file talks to absolute `https://` APIs with CORS only: a relative request has no origin under `file:`.
+
 ## Plugins
 
 A plugin turns a file of another format into a template, or makes a module that has no file. This recipe writes a Roc plugin, then an Exe plugin, and adds them to an app. Rules: [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.9a. `Build.roc` and each plugin package can name the plugin platform and the `BoinkPlugin` package by their release URLs (`roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt`) in place of the paths below.
