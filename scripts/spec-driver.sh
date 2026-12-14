@@ -540,7 +540,7 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/blitz/forms_a11y/forms.scm focus-picks-last "a focus on the last match, not the first" '^fail [0-9]* expect-focused css "#name"' "at the first invalid field" || exit 1
 		# MR3: the focus a task asked for (the focus effect of a form) waits for the next event.
 		kill_host_mutant tests/blitz/forms_effect/focus.scm task-focus-waits "a focus a task asked for waits for the next event" '^fail [0-9]* expect-focused css "#name"' "at the first invalid field" || exit 1
-		kill_host_mutant tests/blitz/forms_a11y/forms.scm a11y-no-invalid"an AccessKit tree with no invalid state" '^fail [0-9]* host "expect" "invalid" "#name" "true"' "at the invalid flag" || exit 1
+		kill_host_mutant tests/blitz/forms_a11y/forms.scm a11y-no-invalid "an AccessKit tree with no invalid state" '^fail [0-9]* host "expect" "invalid" "#name" "true"' "at the invalid flag" || exit 1
 		# DF5, OP2: a link that opens any scheme (links.rs), and a target with a leading `-`
 		# that reaches the opener (hostio/desktop.rs). The spec host records the opener's
 		# arguments and starts nothing.
