@@ -11,8 +11,14 @@
 #                                                           against the stubs TBD_DIR/*.tbd; fails,
 #                                                           printing the symbols, when one is
 #                                                           exported by no stub
-#        scripts/macos-overlay-check.sh --self-test         the rule on the fixtures of
-#                                                           tests/macos/overlay-check/
+#        scripts/macos-overlay-check.sh --self-test         the rule and the source lint on the
+#                                                           fixtures of tests/macos/overlay-check/
+#        scripts/macos-overlay-check.sh --source [DIR]      on Linux, where swiftc is not: the
+#                                                           usual cause in the Swift files of DIR
+#                                                           (platforms/macos/host): a geometry
+#                                                           type (CGFloat, NSPoint, NSRect, ...)
+#                                                           as the element, key or value of an
+#                                                           Array, Dictionary or Set
 #
 # Stubs: TAPI text, v4 YAML (`--- !tapi-tbd` documents: `install-name`, `exports` and `reexports`
 # with `symbols`, `weak-symbols`, `thread-local-symbols`, `objc-classes`, and
@@ -120,9 +126,51 @@ print("macos-overlay-check: ok (%d undefined Swift symbols, each exported by a s
 PY
 }
 
+# source FILE...: the source lint (python3 -I); exit 1 when a geometry type is the element, key or
+# value of a collection. A heuristic: it does not see a CGFloat boxed into `Any` or a generic call.
+source_lint() {
+	python3 -I - "$@" << 'PY'
+import re, sys
+
+GEO = r"(?:CGFloat|CGPoint|CGRect|CGSize|CGVector|CGAffineTransform|NSPoint|NSRect|NSSize|NSEdgeInsets)"
+RULES = [
+    re.compile(r"\[\s*" + GEO + r"\s*[\]:]"),                      # [NSRect], [CGFloat: x]
+    re.compile(r"\[[^\[\]\n]*:\s*" + GEO + r"\s*\]"),               # [Int: NSPoint]
+    re.compile(r"\[\s*\([^()\n]*\b" + GEO + r"\b[^()\n]*\)\s*[\]:]"),  # [(x: CGFloat, y: CGFloat)]
+    re.compile(r"\b(?:Array|ContiguousArray|Set|Dictionary)\s*<[^<>\n]*\b" + GEO + r"\b"),
+]
+bad = []
+for path in sys.argv[1:]:
+    for n, line in enumerate(open(path), 1):
+        code = line.split("//", 1)[0]
+        if any(r.search(code) for r in RULES):
+            bad.append("%s:%d: %s" % (path, n, line.strip()))
+if bad:
+    print("macos-overlay-check: FAIL: %d line(s) keep a geometry type in a collection, which needs the CGFloat metadata no stub exports (convert it to Double at once; docs/BOINK_MACOS_HANDOVER.md 1.6):" % len(bad))
+    for b in bad:
+        print("  " + b)
+    sys.exit(1)
+print("macos-overlay-check: source ok (%d Swift files, no geometry type in a collection)" % len(sys.argv[1:]))
+PY
+}
+
 case "${1:-}" in
+--source)
+	dir=${2:-$ROOT/platforms/macos/host}
+	mapfile -t files < <(find "$dir" -name '*.swift' | sort)
+	[ ${#files[@]} -gt 0 ] || { echo "macos-overlay-check: no .swift in $dir" >&2; exit 2; }
+	source_lint "${files[@]}"
+	;;
 --self-test)
 	fx=$ROOT/tests/macos/overlay-check
+	if ! source_lint "$fx/ok.swift" > /dev/null; then
+		echo "macos-overlay-check: self-test FAIL: ok.swift (Doubles, a CGFloat outside a collection) failed the source lint"
+		exit 1
+	fi
+	if source_lint "$fx/cgfloat.swift" | grep -c '^  ' | grep -qx 5; then :; else
+		echo "macos-overlay-check: self-test FAIL: the source lint did not flag each of the 5 lines of cgfloat.swift"
+		exit 1
+	fi
 	if ! check "$fx/ok.undefined" "$fx/defined" "$fx"/*.tbd; then
 		echo "macos-overlay-check: self-test FAIL: symbols the fixtures export (directly, through a re-export, v5 JSON) failed"
 		exit 1
@@ -131,7 +179,7 @@ case "${1:-}" in
 		echo "macos-overlay-check: self-test FAIL: _\$s12CoreGraphics7CGFloatVMn, which no fixture exports, passed"
 		exit 1
 	fi
-	echo "macos-overlay-check: self-test ok (exported symbols pass, the CGFloat metadata fails)"
+	echo "macos-overlay-check: self-test ok (exported symbols pass, the CGFloat metadata fails; the source lint flags each geometry type in a collection)"
 	;;
 "" | -h | --help)
 	sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'

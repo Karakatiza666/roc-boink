@@ -67,6 +67,8 @@
 #                      and scripts/macos-summary.py --self-test: the verdicts of the run's summary table
 #                      on crafted jobs (a selected job that was skipped, a capacity cancel, a null conclusion
 #                      are failures; an unselected skipped job is not), and the summary job's needs
+#                      and scripts/macos-overlay-check.sh --self-test and --source: no geometry type
+#                      (CGFloat, NSPoint, NSRect, ...) in a Swift collection of the host (handover 1.6)
 #   macos-engine       zig build macos-engine-test (the macOS engine adapter, TEMPLATE_TARGETS T13:
 #                      the T4 replay on the adapter, C2, C5, timers; the aarch64-macos
 #                      libboink_engine.a and its undefined symbols)
@@ -847,7 +849,7 @@ capped boink-lsp-1 "${Z[@]}" boink-lsp-test-1
 capped boink-lsp-2 "${Z[@]}" boink-lsp-test-2
 capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
 capped macos-upstream scripts/macos-upstream-check.sh
-capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test'
+capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test && scripts/macos-overlay-check.sh --self-test && scripts/macos-overlay-check.sh --source'
 capped macos-engine "${Z[@]}" macos-engine-test
 capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test" "python3 -I scripts/macos-swift-names.py --self-test" "python3 -I scripts/macos-swift-names.py"
 capped macos-linux-spec "${Z[@]}" macos-linux-spec
