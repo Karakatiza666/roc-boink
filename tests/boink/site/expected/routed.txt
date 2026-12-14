@@ -10,6 +10,7 @@ exit 0
 404.html
 _boink/app.HASH.wasm
 _boink/boot.js
+_boink/pointer.HASH.js
 _boink/router.HASH.js
 _boink/runtime.HASH.js
 _boink/stream.HASH.js
@@ -54,7 +55,7 @@ window.app = await mount({
   hydrate: !!f,
   check: false,
   storagePrefix: '/docs:',
-  addons: { router: () => import('/docs/_boink/router.HASH.js'), stream: () => import('/docs/_boink/stream.HASH.js') },
+  addons: { router: () => import('/docs/_boink/router.HASH.js'), pointer: () => import('/docs/_boink/pointer.HASH.js'), stream: () => import('/docs/_boink/stream.HASH.js') },
 });
 == _redirects
 /old-docs/*  /docs/guide  301
@@ -74,6 +75,8 @@ window.app = await mount({
 /docs/_boink/app.HASH.wasm
   Cache-Control: public, max-age=31536000, immutable
 /docs/_boink/router.HASH.js
+  Cache-Control: public, max-age=31536000, immutable
+/docs/_boink/pointer.HASH.js
   Cache-Control: public, max-age=31536000, immutable
 /docs/_boink/stream.HASH.js
   Cache-Control: public, max-age=31536000, immutable
@@ -197,6 +200,7 @@ Header set Cache-Control "no-cache"
     { "source": "/docs/_boink/runtime.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
     { "source": "/docs/_boink/app.HASH.wasm", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
     { "source": "/docs/_boink/router.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/docs/_boink/pointer.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
     { "source": "/docs/_boink/stream.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
     { "source": "/docs/_boink/boot.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
     { "source": "/docs", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
@@ -224,6 +228,7 @@ Header set Cache-Control "no-cache"
       { "source": "/docs/_boink/runtime.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
       { "source": "/docs/_boink/app.HASH.wasm", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
       { "source": "/docs/_boink/router.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+      { "source": "/docs/_boink/pointer.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
       { "source": "/docs/_boink/stream.HASH.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
       { "source": "/docs/_boink/boot.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
       { "source": "/docs", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },

@@ -12,7 +12,7 @@
 #   site     the listing of dist/: index.html, 404.html, the host files and _boink/ with the boot
 #            (boot.js) and the release's files under hashed names, which are the first 8 hex of
 #            the SHA-256 of the release assets (roc-boink-runtime.js, roc-boink-router.js,
-#            roc-boink-stream.js) and of the release wasm of the same app; no file of the site
+#            roc-boink-pointer.js, roc-boink-stream.js) and of the release wasm of the same app; no file of the site
 #            is boink's own bookkeeping (the manifest is in .boink/)
 #   release  the production wasm, against the build of the same app on the platform's path in
 #            this tree (scripts/roc-build-app.sh `release`): the same size, the same sections
@@ -234,6 +234,7 @@ for src in tests/release/apps/spa examples/todomvc_tpl; do
   want=$(printf '%s\n' index.html 404.html .nojekyll _boink/boot.js \
     "_boink/runtime.$(h8 "$dist/roc-boink-runtime.js").js" \
     "_boink/router.$(h8 "$dist/roc-boink-router.js").js" \
+    "_boink/pointer.$(h8 "$dist/roc-boink-pointer.js").js" \
     "_boink/stream.$(h8 "$dist/roc-boink-stream.js").js" \
     "_boink/app.$(h8 "$o/url-release.wasm").wasm" | LC_ALL=C sort)
   have=$(cd "$site" 2>/dev/null && find . -type f -printf '%P\n' | LC_ALL=C sort)

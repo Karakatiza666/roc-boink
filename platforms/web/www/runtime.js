@@ -6,7 +6,8 @@
 //   TEMPLATE(1) id html_ptr html_len n_refs (path_len path...)*
 //   CLONE(2) tmpl base before | TEXT(3) h value | ATTR(4) h name value
 //   PROP(5) h name value | BOOL(6) h name flag | ON(7) h event block handler
-//   (handler: the index, then bit 30 `|prevent` and bit 31 `|stop`, JF4)
+//   (handler: the index, then bit 27 `|lock`, 28 a samples reader, 29 `|capture`, 30
+//   `|prevent` and 31 `|stop`; JF4, EV2)
 //   MOVE(8) first last before | REMOVE(9) first last
 //   SUB(10) block index kind arg | UNSUB(11) block index
 //   INTRO(12) first last | LEAVE(13) block first last | REVIVE(14) first last | FLIP(15) anchor
@@ -174,8 +175,9 @@ const MARKED = { 0: 'each', 1: 'show', 2: 'switch', 4: 'each', 5: 'each', 17: 'a
 // The properties that `prop_of` and `bool_of` write: the state of a control, which its attribute
 // does not show once it changed. Every other name is an attribute only (no `innerHTML`).
 const PROPS = new Set(['value', 'checked', 'selected', 'selectedIndex', 'indeterminate', 'muted', 'scrollTop', 'scrollLeft']);
-// The phase attributes of an animation, which the render law ignores.
-const PHASE = new Set(['data-closed', 'data-enter', 'data-leave', 'data-transition']);
+// The attributes the runtime writes, which the render law ignores: the phases of an animation, and
+// the pointer add-on's mark (`|capture`, `oncontextmenu|prevent`; EV2).
+const PHASE = new Set(['data-closed', 'data-enter', 'data-leave', 'data-transition', 'data-boink-pointer']);
 
 // What the runtime keeps on a node is behind symbols, and it reads and writes a node that can be a
 // form by the functions of the prototypes: a form field with the name of a property (`parentNode`,
@@ -435,9 +437,10 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   });
   // Add-ons (RT4, EV2): the first use of a port that has one (a subscription, a command) loads it
   // with the page's importer, `await addons[name]()`, and calls `name(sendPort, root)`, which gives
-  // the port's handler. Each command goes through the load, so they run in order. A
+  // the port's handler (`addon(name)`, the import). Each command goes through the load, so they run in order. A
   // `<boink:leave>` (RT11) loads the router add-on too: its guards are counted there.
-  const nav = (v) => (nav.f ??= (addons?.router?.() ?? Promise.reject(new Error('boink: the page gave no add-on "router" (mount option addons)'))).then((m) => m.router(sendPort, root))).then((f) => f(v));
+  const addon = (name) => addons?.[name]?.() ?? Promise.reject(new Error(`boink: the page gave no add-on "${name}" (mount option addons)`));
+  const nav = (v) => (nav.f ??= addon('router').then((m) => m.router(sendPort, root))).then((f) => f(v));
   outPorts.set('boink.nav', nav);
   for (const [name, f] of life.ports) outPorts.set(name, f);
   // Files picked in file inputs, by id. The bytes stay in JS.
@@ -446,7 +449,13 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   // The add-on of core Http's transfers (F10, stream.js): `stream(files)` gives the handler of
   // kinds 105 to 109, `(k, num, text, body, own)` to [status, text, body, num]; `own(f)` hands
   // `f` to the current scope, which calls it at its end. A missing add-on is a network error.
-  const streams = (...a) => (streams.f ??= (addons?.stream?.() ?? Promise.reject(new Error('boink: the page gave no add-on "stream" (mount option addons)'))).then((m) => m.stream(files))).then((f) => f(...a), (e) => [0, e.message]);
+  const streams = (...a) => (streams.f ??= addon('stream').then((m) => m.stream(files))).then((f) => f(...a), (e) => [0, e.message]);
+  // The pointer add-on (EV2, pointer.js): capture, lock, long press, the moves of a finger, the
+  // samples of a move, and the effects `release_pointer!` and `unlock_pointer!` (port
+  // `boink.pointer`). `withPointer(f)` loads it and calls `f(hooks)`; `hooks` once it is there.
+  let hooks;
+  const withPointer = (f) => (withPointer.p ??= addon('pointer').then((m) => (hooks = m.pointer({ root, signal: owned.signal, scan, handle, c, rectOf })), (e) => console.error(e.message))).then((h) => h && f(h));
+  outPorts.set('boink.pointer', (v) => withPointer((p) => p.say(v)));
   // Timers with a key (debounce): key -> { handle, id }.
   const keyed = new Map();
   // write: bytes Roc allocated in the handler or reply of the last update (copies show here).
@@ -948,11 +957,15 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
           const n = nodes[w[i++]];
           let ev;
           [ev, i] = sref(w, i);
-          // [block, handler index, flags]: flags 1 `|prevent`, 2 `|stop` (bits 30 and 31).
+          // [block, handler index, flags]: flags (bits 27 to 31) 1 `|lock`, 2 a samples reader, 4
+          // `|capture`, 8 `|prevent`, 16 `|stop`. A pointer event, a menu or a pointer flag loads
+          // the pointer add-on, which marks the node.
           const block = w[i++];
           const h = w[i++];
-          (n[HANDLERS] ??= {})[ev] = [block, h & 0x3fffffff, h >>> 30];
-          listen(ev);
+          const f = h >>> 27;
+          (n[HANDLERS] ??= {})[ev] = [block, h & 0x7ffffff, f];
+          listen(ev, f);
+          if (f & 7 || ev.startsWith('pointer') || ev === 'contextmenu') withPointer((p) => p.mark(n, ev, f));
           break;
         }
         case MOVE: {
@@ -2373,8 +2386,13 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     if (e.type === 'input' && (e.isComposing || composing.has(t) || (committed.has(t) && e.inputType === 'insertCompositionText'))) return;
     // KE1: a key of a composition reaches no key handler.
     if ((e.type === 'keydown' || e.type === 'keyup') && composingKey(e)) return;
+    // EV2: `hover` is `pointerenter` (true) and `pointerleave` (false) of the mouse and a pen.
+    const hover = e.type === 'pointerenter' || e.type === 'pointerleave';
+    if (hover && e.pointerType === 'touch') return;
     const path = e.composedPath();
-    handle(e, e.type, t, path.slice(path.indexOf(t)), e.bubbles);
+    handle(e, hover ? 'hover' : e.type, t, path.slice(path.indexOf(t)), e.bubbles);
+    // G4 (R-a): a held click runs after the change of its field.
+    if (e.type === 'change' && heldClick?.t === t) runHeld();
   }
 
   // An event the runtime delivers itself (the `input` of a composition's commit, or of the
@@ -2386,8 +2404,57 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     handle(null, type, t, path, true);
   }
 
-  function handle(e, type, t, path, bubbles) {
+  // The handlers of `type` on `path` (the target first), nearest first: [block, handler, flags,
+  // node] each, and in `.flags` their flags ORed (JF4). After a `|stop` handler none is found;
+  // null when a leaving block is on the path (a leaving block is inert: its events reach no
+  // handler).
+  function scan(path, type, bubbles) {
+    const found = [];
+    let flags = 0;
+    for (const n of path) {
+      if (n[LEAVING]) return null;
+      const h = flags & 16 ? null : n[HANDLERS]?.[type];
+      if (h) {
+        found.push([...h, n]);
+        flags |= h[2];
+      }
+      // An event that does not bubble (blur, focus, hover) is only for its target.
+      if (n === root || !bubbles) break;
+    }
+    found.flags = flags;
+    return found;
+  }
+
+  // G4 (EV2, ev-events.md 5): every handler of one action sees the committed value. The click
+  // that toggles a checkbox or radio button, with an `input` or `change` handler (or a bind) on
+  // its path, is held: its data and its handlers are taken at the click, and they run after the
+  // field's `change` (R-a, `onEvent`), at the start of the next event (R-d, `handle`), or in a
+  // task (R-e: no change came, as for a click that code of the page prevented). A handler whose
+  // element the change removed or made leave does not run: the host runs no handler of a block
+  // that is gone or leaving (`dispatch` gives 0).
+  let heldClick = null;
+  const nextTask = new MessageChannel();
+  nextTask.port1.onmessage = () => runHeld();
+  function runHeld() {
+    const h = heldClick;
+    heldClick = null;
+    if (!h) return;
+    answering = h.field;
+    try {
+      for (const [block, handler, , , data] of h.found) {
+        const t0 = performance.now();
+        if (guarded(() => x.dispatch(block, handler, ...writeStr(data)))) apply(t0);
+      }
+    } finally {
+      answering = null;
+    }
+    if (h.field) showModel(h.field);
+  }
+
+  function handle(e, type, t, path, bubbles, given) {
     if (painting) return;
+    // R-d: a held click runs first, but for its own field's `input` and `change` (R-a).
+    if (heldClick && !(heldClick.t === t && (type === 'input' || type === 'change'))) runHeld();
     if (type === 'input') canceled.delete(t);
     // The field the event edits: its target, or for a click in the first summary of a details,
     // the details (it toggles `open`).
@@ -2397,26 +2464,16 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       const d = s && parentOf(s);
       if (d && kindOf(d) === 1 && nameOf(d) === 'details' && [...childrenOf(d)].find((c) => kindOf(c) === 1 && nameOf(c) === 'summary') === s) field = d;
     }
-    const found = [];
+    const found = scan(path, type, bubbles);
+    if (!found?.length) return;
+    const flags = found.flags;
     // Rule B: whether a handler of the field itself runs (a handler around it never answers).
-    let own = false;
-    // The modifiers of the handlers found (JF4): 1 `|prevent`, 2 `|stop`.
-    let flags = 0;
-    for (const n of path) {
-      // A leaving block is inert: its events reach no handler.
-      if (n[LEAVING]) return;
-      // After a `|stop` handler none runs; the walk goes on for a leaving block above it.
-      const h = flags & 2 ? null : n[HANDLERS]?.[type];
-      if (h) {
-        found.push(h);
-        flags |= h[2];
-        if (n === field) own = true;
-      }
-      // An event that does not bubble (blur, focus, mouseenter) is only for its target.
-      if (n === root || !bubbles) break;
-    }
-    if (found.length === 0) return;
-    if (flags & 1) e?.preventDefault();
+    const own = found.some((h) => h[3] === field);
+    // G6: one action, one click. The click of a label with a field reaches no handler: the
+    // browser's click of the field follows (G4), unless a `|prevent` handler cancels it.
+    const label = type === 'click' && !(flags & 8) && kindOf(t) === 1 && closestOf(t, 'a[href],button,input,select,textarea,label');
+    if (label && nameOf(label) === 'label' && label.control && !label.control.disabled) return;
+    if (flags & 8) e?.preventDefault();
     // A form with a submit handler does not load a page.
     if (type === 'submit') e.preventDefault();
     // B1: the details' own click handler answers its toggle, so the browser's toggle (after
@@ -2429,13 +2486,24 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     // pseudo-element runs it (the same data as the Blitz host). FM10: a number field with text
     // that is no number (the browser's `value` is "") sends U+0015, which `Bind.entry` reads as
     // `Bad("")`; a `select multiple` sends its chosen values joined by ",".
+    // A pointer event, a click or a menu (EV2): `pointerData` for the element of each handler.
+    // `hover`: "true" or "false"; a wheel: `wheelData`; `given`: the data of pointer.js.
     const anim = e?.propertyName ?? e?.animationName;
-    const data = anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type.startsWith('pointer') ? pointerData(e, t) : t && t.type === 'file' ? fileData(t) : type === 'keydown' || type === 'keyup' ? keyData(e) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t?.validity?.badInput ? '\x15' : t?.multiple && t.selectedOptions ? [...t.selectedOptions].map((o) => o.value) + '' : t && t.value != null ? String(t.value) : '';
+    const ptr = /^(pointer|click|auxclick|contextmenu)/.test(type) && given == null;
+    const data = given ?? (anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type === 'hover' ? String(e.type === 'pointerenter') : type === 'wheel' ? wheelData(e, t) : ptr ? '' : t && t.type === 'file' ? fileData(t) : type === 'keydown' || type === 'keyup' ? keyData(e) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t?.validity?.badInput ? '\x15' : t?.multiple && t.selectedOptions ? [...t.selectedOptions].map((o) => o.value) + '' : t && t.value != null ? String(t.value) : '');
+    for (const h of found) h.push(ptr ? pointerData(e, t, h[3], h[2], type) : data);
+    // G4: hold the click of a toggle (not a prevented one, R-b; not one of a bound radio button
+    // that was selected already, R-c) while an `input` or `change` handler is on its path.
+    if (type === 'click' && !(flags & 8) && /^(checkbox|radio)$/.test(t.type) && nameOf(t) === 'input' && !(t.type === 'radio' && t[MODEL]?.checked) && path.some((n) => n[HANDLERS]?.input || n[HANDLERS]?.change)) {
+      heldClick = { t, found, field: own ? field : null };
+      nextTask.port2.postMessage(0);
+      return;
+    }
     answering = own ? field : null;
     try {
-      for (const [block, handler] of found) {
+      for (const [block, handler, , , d] of found) {
         const t0 = performance.now();
-        if (guarded(() => x.dispatch(block, handler, ...writeStr(data)))) apply(t0);
+        if (guarded(() => x.dispatch(block, handler, ...writeStr(d)))) apply(t0);
       }
     } finally {
       answering = null;
@@ -2560,12 +2628,39 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     if (v !== undefined && isIn(f) && f.value !== v) f.value = v;
   }
 
-  // A pointer event: "CX CY OX OY W H", the client point, the point in the target's
-  // border box and its size (px, rounded; `packages/ui` sliders and pickers).
-  function pointerData(e, t) {
-    const r = t instanceof Element ? rectOf(t) : { left: 0, top: 0, width: 0, height: 0 };
-    const R = Math.round;
-    return `${R(e.clientX)} ${R(e.clientY)} ${R(e.clientX - r.left)} ${R(e.clientY - r.top)} ${R(r.width)} ${R(r.height)}`;
+  // EV2, the wire of `Input.pointer` and `Input.wheel` (ev-events.md 7): whole numbers, points,
+  // sizes and movement in hundredths of a CSS px (`c`). The modifiers with the Apple rule of KE1.
+  const c = (v) => Math.round((v || 0) * 100);
+  const mods = (e) => (apple ? e.metaKey : e.ctrlKey) | (e.shiftKey << 1) | (e.altKey << 2) | ((apple ? e.ctrlKey : e.metaKey) << 3);
+  const boxOf = (el) => (el instanceof Element ? rectOf(el) : { left: 0, top: 0, width: 0, height: 0 });
+
+  // A pointer event: `X Y LX LY LW LH MX MY B BS F K ID CL T P TP TX TY TW CW CH`, `local` in the
+  // box of `n`, the element whose handler runs; the button + 1 (0 none), the held buttons' W3C
+  // bits, the modifiers + 16 primary, the kind (0 mouse, 1 pen, 2 touch, 3 a key), the pointer
+  // id, the click count, the time in µs, the pressures in thousandths, the tilt and twist in
+  // hundredths of a degree, the contact. A click or menu of a key (no pointer type, `detail`
+  // 0; a menu not of the secondary button) is at the centre of the target, count 1. A samples
+  // reader (flag 2) gets the samples of pointer.js after it.
+  function pointerData(e, t, n, flags, type) {
+    const key = !e.pointerType && (type === 'contextmenu' ? e.button !== 2 : e.detail === 0);
+    const k = key && boxOf(t);
+    const x = key ? k.left + k.width / 2 : e.clientX;
+    const y = key ? k.top + k.height / 2 : e.clientY;
+    const r = boxOf(n);
+    const w = [x, y, x - r.left, y - r.top, r.width, r.height, e.movementX, e.movementY].map(c);
+    w.push((e.button ?? -1) + 1, e.buttons | 0, mods(e) | (e.isPrimary << 4), key ? 3 : { pen: 1, touch: 2 }[e.pointerType] | 0, Math.max(0, e.pointerId ?? 1), /click/.test(type) ? (key ? 1 : e.detail) : 0, Math.round(e.timeStamp * 1000));
+    w.push(...[e.pressure, e.tangentialPressure].map((p) => Math.round((p || 0) * 1000)), ...[e.tiltX, e.tiltY, e.twist, e.width ?? 1, e.height ?? 1].map(c));
+    return w.join(' ') + (flags & 2 && hooks ? hooks.samples(e, n) : '');
+  }
+
+  // A wheel turn: `X Y DX DY DZ Z F`, a line the target's line height, a page the height of its
+  // scroll box; Z 1 with Control (a trackpad's pinch comes as Control and the wheel).
+  function wheelData(e, t) {
+    const s = getComputedStyle(t);
+    let b = t;
+    if (e.deltaMode === 2) while (b && b.scrollHeight <= b.clientHeight) b = parentOf(b);
+    const k = e.deltaMode === 1 ? parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.2 : e.deltaMode === 2 ? (b ?? document.scrollingElement).clientHeight : 1;
+    return [e.clientX, e.clientY, e.deltaX * k, e.deltaY * k, e.deltaZ * k].map(c).join(' ') + ` ${+e.ctrlKey} ${mods(e)}`;
   }
 
   // The scroll offset and the client height of a scroll box (the document's for the page).
@@ -2591,10 +2686,15 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     return `${id}\t${f.size}\t${f.type}\t${f.name}`;
   }
 
-  function listen(type) {
-    if (listening.has(type)) return;
-    listening.add(type);
-    listenOn(root, type, onEvent, { capture: true, signal: owned.signal });
+  // One listener for each type on the root. `hover` listens to `pointerenter` and `pointerleave`.
+  // A wheel listener is passive until a wheel handler has `|prevent` (EV2: it does not hold the
+  // page's scroll).
+  function listen(type, flags) {
+    const hard = type === 'wheel' && flags & 8;
+    const key = hard ? '!' : type;
+    if (listening.has(key)) return;
+    listening.add(key);
+    for (const t of type === 'hover' ? ['pointerenter', 'pointerleave'] : [type]) listenOn(root, t, hard ? onEvent : type === 'wheel' ? (e) => listening.has('!') || onEvent(e) : onEvent, { capture: true, passive: type === 'wheel' && !hard, signal: owned.signal });
   }
 
   // ---- render law check ----
@@ -2724,6 +2824,9 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   guarded(() => x.start(fp, fl));
   if (!life.dead) apply(t0);
   if (held && !life.dead) deliverHeld();
+  // The pointer add-on that the first update asked for is there before the mount ends: a
+  // press right after it is captured (EV2).
+  await withPointer.p;
   return {
     exports: x,
     law,

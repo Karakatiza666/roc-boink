@@ -93,8 +93,6 @@
 .ui-color-swatch { width: 28px; height: 28px; border-radius: var(--ui-radius); border: 1px solid var(--ui-border); }
 .ui-color-hex { width: 90px; height: 24px; box-sizing: border-box; font-size: var(--ui-font-size); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); padding: 0 4px; }
 
-.ui-drag-layer { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30; }
-
 .ui-tree { margin: 0; padding: 4px 0; list-style: none; font-size: var(--ui-font-size); color: var(--ui-fg); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-bg); }
 .ui-treeitem { display: flex; align-items: center; gap: 4px; height: 24px; padding-right: 8px; white-space: nowrap; }
 .ui-treeitem.ui-selected { background: var(--ui-selected); }

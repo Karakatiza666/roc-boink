@@ -92,20 +92,21 @@
     (expect-text (css "#status") "fruit apple; volume 40; color #3366cc; file ; renamed bob")
     (expect-focused (css "#open-dialog"))
     (advance 150)
-    ; Slider: a press at 75% (a drag that does not move), keys, a drag to 10%: its drag layer
-    ; goes at the release.
+    ; Slider: a press at 75% (a drag that does not move), keys, a drag to 10%. The press takes
+    ; the pointer (`|capture`): a drag past the slider's end clamps, and its release outside the
+    ; slider ends the drag, so a later move over the slider changes nothing.
     (only web (drag (css "#volume") 0.75 0.5 0.75 0.5))
     (expect-attr (css "#volume") "aria-valuenow" "75")
     (press "ArrowLeft")
     (expect-text (css "#volume-out") "70")
     (only web (drag (css "#volume") 0.5 0.5 0.1 0.5))
     (expect-text (css "#volume-out") "10")
-    (expect-count (css ".ui-drag-layer") 0)
-    ; A press with no release keeps the drag layer until the pointer goes up on it.
+    (only web (drag (css "#volume") 0.5 0.5 1.5 3.0))
+    (expect-text (css "#volume-out") "100")
+    (pointer-move (css "#volume"))
+    (expect-text (css "#volume-out") "100")
     (pointer-down (css "#volume"))
-    (expect-count (css ".ui-drag-layer") 1)
-    (pointer-up (css ".ui-drag-layer"))
-    (expect-count (css ".ui-drag-layer") 0)
+    (pointer-up (css "#volume"))
     (expect-text (css "#volume-out") "50")
     ; Colour picker: a drag past the area's top right corner (clamped), the hex field.
     (only web (drag (css "#color-area") 0.5 0.5 1.2 -0.2))

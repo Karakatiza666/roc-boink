@@ -26,7 +26,7 @@
     ; The arrows: the next radio button is focused and checked.
     (press "ArrowDown")
     (expect-focused (css "#r2"))
-    (expect-text (css "#log") "r2.click r2.input(true) r2.change(true)")
+    (expect-text (css "#log") "r2.input(true) r2.change(true) r2.click")
     (expect-checked (css "#r2") true)
     (expect-checked (css "#r1") false)
     ; Past the last one to the first, and back.
@@ -77,7 +77,7 @@
     (expect-focused (css "#k1"))
     (press "ArrowDown")
     (expect-focused (css "#k3"))
-    (expect-text (css "#log") "s2.click s2.input(true) s2.change(true) k3.click k3.input(true) k3.change(true)")
+    (expect-text (css "#log") "s2.input(true) s2.change(true) s2.click k3.input(true) k3.change(true) k3.click")
     (press "ArrowUp")
     (expect-focused (css "#k1"))
     (press "Tab")

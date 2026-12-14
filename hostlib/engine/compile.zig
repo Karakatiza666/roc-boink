@@ -165,10 +165,16 @@ pub const STOP_N: u32 = 8;
 pub const CAPTURE_N: u32 = 16;
 pub const SAMPLES_N: u32 = 32;
 pub const LOCK_N: u32 = 64;
-/// The wire of the modifiers: the top two bits of the handler word of a host's ON op
-/// (`Handler.wire`). No engine has 2^30 handlers in a template, so the index keeps its bits.
+/// The wire of the modifiers: the top bits of the handler word of a host's ON op
+/// (`Handler.wire`): 31 `|stop`, 30 `|prevent`, and for a host with `Options.pointer` (the web,
+/// Blitz; EV2, EV3) 29 `|capture`, 28 a samples reader, 27 `|lock`. No engine has 2^27 handlers
+/// in a template, so the index keeps its bits (`WIRE_INDEX`).
 pub const WIRE_PREVENT: u32 = 1 << 30;
 pub const WIRE_STOP: u32 = 1 << 31;
+pub const WIRE_CAPTURE: u32 = 1 << 29;
+pub const WIRE_SAMPLES: u32 = 1 << 28;
+pub const WIRE_LOCK: u32 = 1 << 27;
+pub const WIRE_INDEX: u32 = WIRE_LOCK - 1;
 
 pub const NONE: u32 = 0xFFFF_FFFF;
 
@@ -506,7 +512,7 @@ pub const Options = struct {
     /// false (the web, whose apps carry no such op): the call is not compiled in, 0 B.
     misplaced: bool = false,
     /// The host reads the `|capture`, samples and `|lock` flags of a pointer handler (EV1:
-    /// `Handler.capture`, `samples`, `lock`; macOS). false (the web): not compiled in, 0 B.
+    /// `Handler.capture`, `samples`, `lock`; the web, Blitz, macOS, DVUI). false: not compiled in, 0 B.
     pointer: bool = false,
 };
 
@@ -598,10 +604,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 return m;
             }
 
-            /// The handler word of the ON op: index `k`, `WIRE_PREVENT` and `WIRE_STOP`.
+            /// The handler word of the ON op: index `k`, `WIRE_PREVENT` and `WIRE_STOP`, and with
+            /// `Options.pointer` `WIRE_CAPTURE`, `WIRE_SAMPLES` and `WIRE_LOCK`.
             pub fn wire(h: *const @This(), k: u32) u32 {
-                std.debug.assert(k < WIRE_PREVENT);
-                return k | (if (h.prevent) WIRE_PREVENT else 0) | (if (h.stop) WIRE_STOP else 0);
+                std.debug.assert(k <= WIRE_INDEX);
+                var w = k | (if (h.prevent) WIRE_PREVENT else 0) | (if (h.stop) WIRE_STOP else 0);
+                if (opts.pointer) w |= (if (h.capture) WIRE_CAPTURE else 0) | (if (h.samples) WIRE_SAMPLES else 0) | (if (h.lock) WIRE_LOCK else 0);
+                return w;
             }
         };
         /// A dynamic child at an anchor (a comment, or an anchor node). `child` is the template index

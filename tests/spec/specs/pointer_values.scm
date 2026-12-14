@@ -1,5 +1,4 @@
-; Rows EV4 and EV8, docs/BOINK_SPECS.md 3.1 "Pointer steps": tests/spec/pointer_tpl (the header of
-; pointer.scm says what EV2 and EV3 turn on). The DVUI walk runs rows 1 and 2 (G4 on DVUI: the
+; Rows EV2 to EV4 and EV8, docs/BOINK_SPECS.md 3.1 "Pointer steps": tests/spec/pointer_tpl. The DVUI walk runs rows 1 and 2 (G4 on DVUI: the
 ; checkbox's change comes before the click of the row around it in the frame's records); its host
 ; sends an event to one handler and has no `|prevent`, no radio input and no label around a
 ; checkbox, so rows 3 to 7 are the other runners'.
@@ -11,7 +10,7 @@
   (setup
     (app "tests/spec/pointer_tpl/app.roc")
     (app "tests/spec/pointer_tpl/dvui.roc" dvui)
-    (hosts native dvui-walk))
+    (hosts native web blitz dvui-walk))
   (steps
     (click (css "#c1"))
     (expect-text (css "#l1") "hT cT")

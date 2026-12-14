@@ -154,8 +154,9 @@ test('runtime.js has the export shape of Web.single: only `export async function
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'runtime.js'), 'utf8')), ['mount']);
 });
 
-test('the add-ons (router.js, stream.js) have the add-on shape of Web.single: no import, declared exports', () => {
+test('the add-ons (router.js, pointer.js, stream.js) have the add-on shape of Web.single: no import, declared exports', () => {
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'router.js'), 'utf8')), ['leave', 'router']);
+  assert.deepEqual(exportsOf(readFileSync(path.join(www, 'pointer.js'), 'utf8')), ['pointer']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'stream.js'), 'utf8')), ['stream']);
   // Any other add-on of the platform is checked too: a new file must have the shape.
   for (const f of readdirSync(www).filter((f) => /^(router|pointer|stream)\.js$/.test(f))) assert.ok(exportsOf(readFileSync(path.join(www, f), 'utf8')).length > 0, f);

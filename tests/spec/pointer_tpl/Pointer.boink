@@ -4,10 +4,11 @@ import html.Html
 
 # The template of tests/spec/specs/pointer.scm (row EV4): the typed pointer events, hover, the
 # wheel, capture, and the order of a toggle's `input`, `change` and `click` handlers (G2 to G7).
-# Each handler writes what it saw into a text, so a step can check it.
+# Each handler writes what it saw into a text, so a step can check it. The elements after
+# `#l7` are those of the web's own spec, pointer_web.scm (EV2).
 Row : { id : U64, done : Bool }
 
-Model : { hov : Str, down : Str, up : Str, click : Str, aux : Str, menu : Str, seq : Str, kb : Str, lp : Str, taps : I64, wheel : Str, drag : Str, moves : I64, away : I64, ta : I64, tb : I64, a : Bool, b : Bool, p : Bool, q : Bool, size : Str, rows : List(Row), l1 : Str, l2 : Str, l3 : Str, l4 : Str, l5 : Str, l7 : Str }
+Model : { hov : Str, down : Str, up : Str, click : Str, aux : Str, menu : Str, seq : Str, kb : Str, lp : Str, taps : I64, wheel : Str, drag : Str, moves : I64, away : I64, ta : I64, tb : I64, a : Bool, b : Bool, p : Bool, q : Bool, size : Str, rows : List(Row), l1 : Str, l2 : Str, l3 : Str, l4 : Str, l5 : Str, l7 : Str, at : Str, kc : Str, wl : Str, sc : Str, sc2 : Str, ink : Str, l8 : Str, a6 : Bool, b6 : Bool, l6 : Str, locks : Str, rel : Str, c9 : Bool, l9 : Str }
 
 sign : Bool -> Str
 sign = |on| if on "+" else "-"
@@ -20,17 +21,21 @@ about = |e| "${Str.inspect(e.button)} ${Str.inspect(e.kind)}${mods_text(e.mods)}
 
 flag : Bool -> Str
 flag = |on| if on "T" else "F"
+
+# A point or a size in whole CSS px.
+px : F64 -> Str
+px = |v| (v.round_to_i64_try() ?? 0).to_str()
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { hov: "", down: "", up: "", click: "", aux: "", menu: "", seq: "", kb: "", lp: "", taps: 0, wheel: "", drag: "", moves: 0, away: 0, ta: 0, tb: 0, a: Bool.False, b: Bool.False, p: Bool.False, q: Bool.False, size: "s", rows: [{ id: 1, done: Bool.False }, { id: 2, done: Bool.False }], l1: "", l2: "", l3: "", l4: "", l5: "", l7: "" }
+init! = |_flags, _ctx| { hov: "", down: "", up: "", click: "", aux: "", menu: "", seq: "", kb: "", lp: "", taps: 0, wheel: "", drag: "", moves: 0, away: 0, ta: 0, tb: 0, a: Bool.False, b: Bool.False, p: Bool.False, q: Bool.False, size: "s", rows: [{ id: 1, done: Bool.False }, { id: 2, done: Bool.False }], l1: "", l2: "", l3: "", l4: "", l5: "", l7: "", at: "", kc: "", wl: "", sc: "", sc2: "", ink: "", l8: "", a6: Bool.False, b6: Bool.False, l6: "", locks: "", rel: "", c9: Bool.False, l9: "" }
 </script>
 
 <main>
 	<!-- hover: the chain of the pointer; it does not bubble, and a finger has none -->
 	<div id="outer" onhover={|on| hov = "${hov}O${sign(on)} "}>
-		<div id="mid" onhover={|on| hov = "${hov}M${sign(on)} "}>
+		<div id="mid" style="width: 60px" onhover={|on| hov = "${hov}M${sign(on)} "}>
 			<button id="inner" onhover={|on| hov = "${hov}I${sign(on)} "} onclick={|e| click = about(e)}>go</button>
 		</div>
 	</div>
@@ -67,8 +72,8 @@ init! = |_flags, _ctx| { hov: "", down: "", up: "", click: "", aux: "", menu: ""
 	<p id="dragout">{drag} {moves} {away}</p>
 
 	<!-- no capture: a finger's moves reach the next element -->
-	<div id="ta" onpointermove={|_| ta = ta + 1}>ta</div>
-	<div id="tb" onpointermove={|_| tb = tb + 1}>tb</div>
+	<div id="ta" style="touch-action: none" onpointermove={|_| ta = ta + 1}>ta</div>
+	<div id="tb" style="touch-action: none" onpointermove={|_| tb = tb + 1}>tb</div>
 	<p id="touch">{ta} {tb}</p>
 
 	<!-- G4: the row's click runs after the checkbox's change, and sees its value -->
@@ -102,6 +107,42 @@ init! = |_flags, _ctx| { hov: "", down: "", up: "", click: "", aux: "", menu: ""
 	</div>
 	<p id="l5">{l5}</p>
 	<!-- G6: a click on a label is one click, as its field's -->
-	<div id="r7" onclick={|_| l7 = "${l7}c "}><label><input id="c7" type="checkbox" bind:checked={q} /> label</label></div>
+	<div id="r7" onclick={|_| l7 = "${l7}c "}><label><input id="c7" type="checkbox" bind:checked={q} /> the label of this checkbox</label></div>
 	<p id="l7">{l7}</p>
+
+	<!-- pointer_web.scm: `local` is in the box of the handler's element, not the target's -->
+	<div id="lpar" style="width: 200px; height: 40px; padding-left: 50px" onpointerdown={|e| at = "${px(e.local.x)} ${px(e.local.width)}"}><div id="lkid" style="width: 20px; height: 20px">k</div></div>
+	<p id="at">{at}</p>
+	<!-- a click of a key is at the centre of the element -->
+	<button id="kc" style="width: 80px; height: 30px" onclick={|e| kc = "${px(e.local.x)} ${Str.inspect(e.kind)}"}>kc</button>
+	<p id="kcout">{kc}</p>
+	<!-- a wheel turn of lines in px: the line height -->
+	<div id="wl" style="line-height: 20px" onwheel|prevent={|w| wl = px(w.dy)}>wl</div>
+	<p id="wlout">{wl}</p>
+	<!-- a prevented wheel does not scroll its box; another one does -->
+	<div id="sb" style="height: 40px; overflow: auto" onscroll={|_| sc = "moved"}><div id="wp" style="height: 200px" onwheel|prevent={|_| {}}>wp</div></div>
+	<div id="sb2" style="height: 40px; overflow: auto" onscroll={|_| sc2 = "moved"}><div style="height: 200px">sb2</div></div>
+	<p id="scout">{sc}/{sc2}</p>
+	<!-- the samples of a move -->
+	<div id="ink" style="width: 200px; height: 40px" onpointermove={|e| ink = e.samples.len().to_str()}>ink</div>
+	<p id="inkout">{ink}</p>
+	<!-- G3: a toggle's input before its change -->
+	<input id="c8" type="checkbox" oninput={|_| l8 = "${l8}i "} onchange={|_| l8 = "${l8}h "} />
+	<p id="l8">{l8}</p>
+	<!-- G4 (R-d): a click that waits runs before the next action's handlers -->
+	<div onclick={|_| l6 = "${l6}c "}><input id="c6a" type="checkbox" bind:checked={a6} /></div>
+	<div onclick={|_| l6 = "${l6}d "}><input id="c6b" type="checkbox" bind:checked={b6} onchange={|_| l6 = "${l6}h "} /></div>
+	<p id="l6">{l6}</p>
+	<!-- G4: a row that the toggle makes leave (its outro plays) gets no click; the list does -->
+	<ul onclick={|_| l9 = "${l9}u "}>
+		{#if !c9}
+			<li out:fade onclick={|_| l9 = "${l9}l "}><input id="c9" type="checkbox" bind:checked={c9} onchange={|_| l9 = "${l9}h "} /></li>
+		{/if}
+	</ul>
+	<p id="l9">{l9}</p>
+	<!-- |lock and onlock; the release of a pointer -->
+	<div id="lk" onpointerdown|lock={|_| {}} onpointerup={|_, ctx| ctx.unlock_pointer!()} onlock={|on| locks = "${locks}${flag(on)}"}>lk</div>
+	<p id="locks">{locks}</p>
+	<div id="rel" onpointerdown|capture={|e, ctx| ctx.release_pointer!(e.id)} onpointercancel={|_| rel = "cancel"} onpointerup={|_| rel = "up"}>rel</div>
+	<p id="relout">{rel}</p>
 </main>

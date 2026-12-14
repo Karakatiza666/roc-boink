@@ -84,13 +84,24 @@ Missing :: [].{
 	## `locator.dispatchEvent`).
 	submit! = |page, selector| Missing.ok!(page, selector, "(el) => { const f = el.closest('form'); if (!f) return 'the element is not in a form'; f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); return '' }")
 
-	## A `pointerdown` at the middle of the element, without the rest of a
-	## click. Stands in for `Element.dispatch_event!` (Playwright
-	## `locator.dispatchEvent`).
-	pointer_down! = |page, selector| Missing.ok!(page, selector, "(el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); return '' }")
-
-	## A `pointerup` at the middle of the element, as `pointer_down!`.
-	pointer_up! = |page, selector| Missing.ok!(page, selector, "(el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); return '' }")
+	## A pointer step with options, a `context-click`, a `long-press` or a `pointer-cancel` with
+	## no capture (EV2, docs/BOINK_SPECS.md 3.1): synthetic `PointerEvent`s and `WheelEvent`s at
+	## the middle of the element (`on_el!` runs a script on it), as the native runner sends them:
+	## a press, a context menu of the secondary button, a release, then the `click` (`:clicks`)
+	## or the `auxclick` of another button; a finger enters and leaves the elements around it
+	## (no hover: the runtime drops them). The pointer id is `:id`, else 1 for the mouse, 2 for a
+	## pen, 3 for a finger; the pressure `:pressure`, else 0.5 while a button is down and 0
+	## after. `Primary` is Command on an Apple platform, else Control. A long press is `hold`,
+	## the runner's wait, then `lift`, which clicks when the wait was under 500 ms. `opts` is a
+	## JavaScript object (`act`, `button`, `mods`, `kind`, `pressure`, `clicks`, `id`, `zoom`,
+	## `ms`, `dy`).
+	## Stands in for Playwright's `locator.dispatchEvent`, which roc-playwright 0.15.1 has not,
+	## and for the touch screen and pen a browser context of the runner has not.
+	pointer! = |on_el!, opts| {
+		script = "(el) => { const o = ${opts}; el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = el.getBoundingClientRect(); const B = { auto: 0, primary: 0, middle: 1, secondary: 2, back: 3, forward: 4 }[o.button]; const bit = [1, 4, 2, 8, 16][B]; const apple = /^(Mac|iPhone|iPad|iPod)/i.test(navigator.platform); const m = (n) => o.mods.includes(n); const at = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: o.id || { mouse: 1, pen: 2, touch: 3 }[o.kind], pointerType: o.kind, isPrimary: true, width: 1, height: 1, ctrlKey: m('Control') || (m('Primary') && !apple), metaKey: m('Meta') || (m('Primary') && apple), shiftKey: m('Shift'), altKey: m('Alt') }; const fire = (t, f, n = el) => n.dispatchEvent(new (t === 'wheel' ? WheelEvent : PointerEvent)(t, { ...at, ...f })); const chain = []; for (let n = el; n; n = n.parentElement) chain.unshift(n); const hover = (t) => o.kind === 'touch' && (t === 'pointerenter' ? chain : [...chain].reverse()).forEach((n) => fire(t, { bubbles: false, button: -1 }, n)); const down = () => fire('pointerdown', { button: B, buttons: bit, pressure: o.pressure ?? 0.5 }); const up = () => fire('pointerup', { button: B, buttons: 0, pressure: o.pressure ?? 0 }); if (o.act === 'down') down(); else if (o.act === 'up') up(); else if (o.act === 'move') fire('pointermove', { button: -1, buttons: 0, pressure: o.pressure ?? 0 }); else if (o.act === 'cancel') fire('pointercancel', { button: -1, buttons: 0, pressure: 0 }); else if (o.act === 'wheel') fire('wheel', { deltaY: o.dy, ctrlKey: at.ctrlKey || o.zoom }); else if (o.act === 'hold') { hover('pointerenter'); down() } else if (o.act === 'lift') { up(); if (o.ms < 500) fire('click', { detail: 1, button: 0, pressure: 0 }); hover('pointerleave') } else { hover('pointerenter'); down(); if (B === 2) fire('contextmenu', { button: 2, buttons: 2, pressure: 0 }); up(); fire(B === 0 ? 'click' : 'auxclick', { detail: o.clicks || 1, button: B, pressure: 0 }); hover('pointerleave') } return '' }"
+		why = on_el!(script)?
+		if (why.is_empty()) Ok({}) else Err(why)
+	}
 
 	## A key press with the options of row KE0 (`:code`, `:composing`, `:altgraph`): a
 	## synthetic `keydown`, then a `keyup`, with the key text exactly as written (no Shift

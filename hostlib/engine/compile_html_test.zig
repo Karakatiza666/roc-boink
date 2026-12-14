@@ -1123,6 +1123,11 @@ test "a pointer handler keeps |capture, a samples reader and |lock of its ops (n
     try tt.expectEqual(@as(u32, 256 + 64), t.handlers[1].modeWord() & ~@as(u32, 7));
     try tt.expectEqual(@as(u32, 512), t.handlers[2].modeWord() & ~@as(u32, 7));
     try tt.expectEqual(@as(u32, 0), t.handlers[3].modeWord() & ~@as(u32, 7));
+    // The ON op's handler word of the web and Blitz (EV2, EV3): bits 29, 28, 27 beside 30 and 31.
+    try tt.expectEqual(@as(u32, 0x6000_0005), t.handlers[0].wire(5));
+    try tt.expectEqual(@as(u32, 0x9000_0006), t.handlers[1].wire(6));
+    try tt.expectEqual(@as(u32, 0x0800_0007), t.handlers[2].wire(7));
+    try tt.expectEqual(@as(u32, 8), t.handlers[3].wire(8));
 }
 
 test "an each_with under a pair scope watches the shared side; in its items `@local` writes the left side and `@shared` the right; without a pair `@shared` is the field `shared` and the each watches all (W4, W6)" {

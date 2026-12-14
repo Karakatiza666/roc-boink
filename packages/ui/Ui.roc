@@ -341,12 +341,11 @@ Ui :: [].{
 
 	# ---------------------------------------------------------------- slider
 
-	## The state of a `slider`: its value, and a drag in progress (the track's left
-	## edge and width in client px, from the pointerdown).
-	Slider : { value : I64, drag : Bool, x0 : I64, w : I64 }
+	## The state of a `slider`: its value, and whether a drag is in progress.
+	Slider : { value : I64, drag : Bool }
 
 	slider_state : I64 -> Ui.Slider
-	slider_state = |value| { value, drag: Bool.False, x0: 0, w: 1 }
+	slider_state = |value| { value, drag: Bool.False }
 
 	## The range of a `slider`.
 	SliderRange : { min : I64, max : I64, step : I64 }
@@ -354,13 +353,12 @@ Ui :: [].{
 	## A slider (`<input type=range>` is neither painted nor interactive in Blitz):
 	## a focusable `role=slider` with `aria-valuenow`. Left/Down and Right/Up move by
 	## a step, PageDown/PageUp by ten, Home and End to the ends; a pointer down on
-	## the track sets the value and a drag follows the pointer. The fill and the
-	## thumb are drawn by CSS from `--ui-p` (no child elements, so the pointer's
-	## place is on the slider itself).
+	## the track sets the value and takes the pointer (`|capture`), so the drag
+	## follows it wherever it goes. The fill and the thumb are drawn by CSS from
+	## `--ui-p` (no child elements, so the pointer's place is on the slider itself).
 	slider : Str, Str, Lens(s, Ui.Slider), Ui.SliderRange -> View(s)
 	slider = |id, label, lens, r| {
-		st = |m| lens.read(m)
-		at = |x, w| range_at(r, x, w)
+		at = |e| range_at(r, whole(e.local.x), whole(e.local.width))
 		el(
 			"div",
 			[],
@@ -375,29 +373,11 @@ Ui :: [].{
 						attr("aria-label", label),
 						attr("aria-valuemin", r.min.to_str()),
 						attr("aria-valuemax", r.max.to_str()),
-						Html.attr_of("aria-valuenow", |m| st(m).value.to_str()),
-						Html.style_of("--ui-p", |m| "${percent(st(m).value - r.min, r.max - r.min)}%"),
-						Html.on(
-							"pointerdown",
-							|ev, m| {
-								p = pointer(ev)
-								lens.modify(m, |s| { ..s, value: at(p.ox, p.w), drag: Bool.True, x0: p.cx - p.ox, w: p.w })
-							},
-						),
+						Html.attr_of("aria-valuenow", |m| lens.read(m).value.to_str()),
+						Html.style_of("--ui-p", |m| "${percent(lens.read(m).value - r.min, r.max - r.min)}%"),
 						Html.on_key(|e, m| lens.modify(m, |s| { ..s, value: range_key(r, e.key, s.value) })),
-					],
+					].concat(drag_on(lens, |e, s| { ..s, value: at(e), drag: Bool.True }, |e, s| if s.drag { ..s, value: at(e) } else s, |s| { ..s, drag: Bool.False })),
 					[],
-				),
-				Html.show(
-					|m| st(m).drag,
-					drag_layer(
-						"ew-resize",
-						|ev, m| {
-							p = pointer(ev)
-							lens.modify(m, |s| { ..s, value: at(p.cx - s.x0, s.w) })
-						},
-						|m| lens.modify(m, |s| { ..s, drag: Bool.False }),
-					),
 				),
 			],
 		)
@@ -406,9 +386,9 @@ Ui :: [].{
 	# ---------------------------------------------------------------- colour picker
 
 	## The state of a `color_picker`: hue (0 to 359), saturation and value (0 to
-	## 100), the text of its hex field, and a drag (1 the area, 2 the hue bar) with
-	## the dragged box's client rect.
-	Color : { h : I64, s : I64, v : I64, text : Str, drag : U8, x0 : I64, y0 : I64, w : I64, ht : I64 }
+	## 100), the text of its hex field, and whether a drag (of the area or the hue
+	## bar, whichever took the pointer) is in progress.
+	Color : { h : I64, s : I64, v : I64, text : Str, drag : Bool }
 
 	## A colour from "#rrggbb" (black when it does not parse).
 	color_state : Str -> Ui.Color
@@ -417,7 +397,7 @@ Ui :: [].{
 			Ok(rgb) => rgb_hsv(rgb)
 			Err(_) => (0, 0, 0)
 		}
-		with_text({ h, s, v, text: "", drag: 0, x0: 0, y0: 0, w: 1, ht: 1 })
+		with_text({ h, s, v, text: "", drag: Bool.False })
 	}
 
 	## The colour as "#rrggbb".
@@ -427,13 +407,15 @@ Ui :: [].{
 	## A colour picker: a saturation and brightness area over the hue, a hue bar,
 	## a swatch and a hex field. The area and the hue bar are `role=slider`s:
 	## arrows move by 1 (the area: Left/Right saturation, Up/Down brightness),
-	## PageUp/PageDown by 10; a pointer down sets the colour and a drag follows. The
+	## PageUp/PageDown by 10; a pointer down sets the colour and takes the pointer
+	## (`|capture`), so a drag follows it. The
 	## hex field takes "#rrggbb" as it is typed.
 	color_picker : Str, Lens(s, Ui.Color) -> View(s)
 	color_picker = |id, lens| {
 		st = |m| lens.read(m)
-		set_sv = |c, x, y| with_text({ ..c, s: frac(x, c.w, 100), v: 100 - frac(y, c.ht, 100) })
-		set_h = |c, x| with_text({ ..c, h: frac(x, c.w, 359) })
+		set_sv = |c, e| with_text({ ..c, s: frac(whole(e.local.x), whole(e.local.width), 100), v: 100 - frac(whole(e.local.y), whole(e.local.height), 100) })
+		set_h = |c, e| with_text({ ..c, h: frac(whole(e.local.x), whole(e.local.width), 359) })
+		stop = |c| { ..c, drag: Bool.False }
 		el(
 			"div",
 			[attr("id", id), class("ui-color")],
@@ -450,15 +432,8 @@ Ui :: [].{
 						Html.style_of("background-color", |m| "hsl(${st(m).h.to_str()}, 100%, 50%)"),
 						Html.style_of("--ui-x", |m| "${st(m).s.to_str()}%"),
 						Html.style_of("--ui-y", |m| "${(100 - st(m).v).to_str()}%"),
-						Html.on(
-							"pointerdown",
-							|ev, m| {
-								p = pointer(ev)
-								lens.modify(m, |c| set_sv({ ..c, drag: 1, x0: p.cx - p.ox, y0: p.cy - p.oy, w: p.w, ht: p.h }, p.ox, p.oy))
-							},
-						),
 						Html.on_key(|e, m| lens.modify(m, |c| area_key(c, e.key))),
-					],
+					].concat(drag_on(lens, |e, c| set_sv({ ..c, drag: Bool.True }, e), |e, c| if c.drag set_sv(c, e) else c, stop)),
 					[],
 				),
 				el(
@@ -473,15 +448,8 @@ Ui :: [].{
 						attr("aria-valuemax", "359"),
 						Html.attr_of("aria-valuenow", |m| st(m).h.to_str()),
 						Html.style_of("--ui-p", |m| "${percent(st(m).h, 359)}%"),
-						Html.on(
-							"pointerdown",
-							|ev, m| {
-								p = pointer(ev)
-								lens.modify(m, |c| set_h({ ..c, drag: 2, x0: p.cx - p.ox, y0: p.cy - p.oy, w: p.w, ht: p.h }, p.ox))
-							},
-						),
 						Html.on_key(|e, m| lens.modify(m, |c| with_text({ ..c, h: clamp(step_key(e.key, c.h, 1, 10, 0, 359), 0, 359) }))),
-					],
+					].concat(drag_on(lens, |e, c| set_h({ ..c, drag: Bool.True }, e), |e, c| if c.drag set_h(c, e) else c, stop)),
 					[],
 				),
 				el(
@@ -515,17 +483,6 @@ Ui :: [].{
 							[],
 						),
 					],
-				),
-				Html.show(
-					|m| st(m).drag != 0,
-					drag_layer(
-						"crosshair",
-						|ev, m| {
-							p = pointer(ev)
-							lens.modify(m, |c| if (c.drag == 1) set_sv(c, p.cx - c.x0, p.cy - c.y0) else set_h(c, p.cx - c.x0))
-						},
-						|m| lens.modify(m, |c| { ..c, drag: 0 }),
-					),
 				),
 			],
 		)
@@ -583,19 +540,19 @@ Ui :: [].{
 
 	## The state of a `table`: the sorted column (1 + its index; 0 for none) and
 	## direction, the column widths the user set, a column resize in progress (1 +
-	## the column; the pointer's x and the width at its start), and the window of
-	## the body's rows (culled: `Html.each_window`).
-	Table : { sort : U64, desc : Bool, widths : List(U64), drag : U64, x0 : I64, w0 : U64, win : Html.ListWindow }
+	## the column; the pointer's x in CSS px and the width at its start), and the
+	## window of the body's rows (culled: `Html.each_window`).
+	Table : { sort : U64, desc : Bool, widths : List(U64), drag : U64, x0 : F64, w0 : U64, win : Html.ListWindow }
 
 	## A table state for rows of `row` px in a body `height` px high.
 	table_state : U64, U64 -> Ui.Table
-	table_state = |row, height| { sort: 0, desc: Bool.False, widths: [], drag: 0, x0: 0, w0: 0, win: Html.list_window(row, height) }
+	table_state = |row, height| { sort: 0, desc: Bool.False, widths: [], drag: 0, x0: 0.0, w0: 0, win: Html.list_window(row, height) }
 
 	## A data table (`role=table` of `role=row`s and `role=cell`s on a CSS grid):
 	## sortable headers (a header's button sorts the rows behind `rows` by its
 	## column, again for descending; `aria-sort`), resizable columns (drag the
-	## `role=separator` handle at a header's right edge, or focus it and press Left
-	## and Right), and a scrolling body that mounts only the rows it shows. Sorting
+	## `role=separator` handle at a header's right edge, which takes the pointer, or
+	## focus it and press Left and Right), and a scrolling body that mounts only the rows it shows. Sorting
 	## writes the list in its new order.
 	##
 	## `labels` is the caller's path of `lens` (the table state), e.g. `"table"`: the
@@ -663,13 +620,16 @@ Ui :: [].{
 							attr("aria-label", "Resize ${c.title}"),
 							attr("aria-valuemin", "40"),
 							Html.attr_of("aria-valuenow", |m| width(m, i).to_str()),
-							Html.on(
-								"pointerdown",
-								|ev, m| {
-									p = pointer(ev)
-									lens.modify(m, |t| { ..t, drag: i + 1, x0: p.cx, w0: width(m, i) })
+							Html.on_pointer_down({ capture: Bool.True, lock: Bool.False, samples: Bool.False }, |e, m| lens.modify(m, |t| { ..t, drag: i + 1, x0: e.x, w0: width(m, i) })),
+							Html.on_pointer(
+								Move,
+								|e, m| {
+									t = st(m)
+									if (t.drag != i + 1) m else set_width(m, i, (t.w0.to_i64_wrap() + whole(e.x - t.x0)).to_u64_try() ?? 40)
 								},
 							),
+							Html.on_pointer(Up, |_, m| lens.modify(m, |t| { ..t, drag: 0 })),
+							Html.on_pointer(Cancel, |_, m| lens.modify(m, |t| { ..t, drag: 0 })),
 							Html.on_key(
 								|e, m|
 									match e.key {
@@ -701,19 +661,6 @@ Ui :: [].{
 			[
 				el("div", [class("ui-tr ui-thead"), attr("role", "row")], cols.map_with_index(|c, i| header(c, i))),
 				el("div", [attr("id", "${id}-body"), class("ui-table-body"), Html.on_window_scroll(win).writes(labels)], Html.window_rows(rows, key, win, "div", row_view)),
-				Html.show(
-					|m| st(m).drag != 0,
-					drag_layer(
-						"col-resize",
-						|ev, m| {
-							t = st(m)
-							p = pointer(ev)
-							w = t.w0.to_i64_wrap() + p.cx - t.x0
-							set_width(m, t.drag - 1, if (w < 40) 40.U64 else w.to_u64_wrap())
-						},
-						|m| lens.modify(m, |t| { ..t, drag: 0 }),
-					),
-				),
 			],
 		)
 	}
@@ -753,21 +700,19 @@ toast_view = |id|
 		],
 	)
 
-# A full-window layer during a drag: it gets the pointer's moves and its release, wherever
-# the pointer is (no pointer capture on the Blitz host).
-drag_layer : Str, (Str, s -> s), (s -> s) -> View(s)
-drag_layer = |cursor, move, up|
-	el("div", [class("ui-drag-layer"), attr("style", "cursor: ${cursor}"), Html.on("pointermove", move), Html.on("pointerup", |_, m| up(m))], [])
+# The handlers of a drag on one element: a press takes the pointer (`|capture`), so its moves
+# and its release or cancel come to the element wherever the pointer goes (EV2, EV3).
+drag_on : Lens(s, a), (Html.PointerEvent, a -> a), (Html.PointerEvent, a -> a), (a -> a) -> List(Attr(s))
+drag_on = |lens, down, move, end| [
+	Html.on_pointer_down({ capture: Bool.True, lock: Bool.False, samples: Bool.False }, |e, m| lens.modify(m, |a| down(e, a))),
+	Html.on_pointer(Move, |e, m| lens.modify(m, |a| move(e, a))),
+	Html.on_pointer(Up, |_, m| lens.modify(m, end)),
+	Html.on_pointer(Cancel, |_, m| lens.modify(m, end)),
+]
 
-# Pointer event data: "CX CY OX OY W H" (client point, point in the target's box, its size).
-Pointer : { cx : I64, cy : I64, ox : I64, oy : I64, w : I64, h : I64 }
-
-pointer : Str -> Pointer
-pointer = |ev| {
-	n = ev.split_on(" ").map(|t| I64.from_str(t) ?? 0)
-	at = |i| n.get(i) ?? 0
-	{ cx: at(0), cy: at(1), ox: at(2), oy: at(3), w: at(4), h: at(5) }
-}
+# A point or a size of a pointer event in whole CSS px.
+whole : F64 -> I64
+whole = |v| v.round_to_i64_try() ?? 0
 
 clamp : I64, I64, I64 -> I64
 clamp = |x, lo, hi| if x < lo lo else if x > hi hi else x

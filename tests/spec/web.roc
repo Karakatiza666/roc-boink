@@ -294,7 +294,7 @@ run! = |page, base, source, k| {
 			},
 	)
 	# `failures`, `errors`: the task failures the task checks saw (`taskFailures`, `taskErrors`).
-	var $st = { forward: 0.U64, env: Bool.False, base, url: page_url, start, store, failures: 0.U64, errors: 0.U64, saves, files, close: "none" }
+	var $st = { forward: 0.U64, env: Bool.False, base, url: page_url, start, store, failures: 0.U64, errors: 0.U64, saves, files, close: "none", pressed: Bool.False }
 	var $lines = [head]
 	var $failed = 0.U64
 	var $n = 0.U64
@@ -471,7 +471,9 @@ open! = |page, url, location| {
 	mounted!(page, location)
 }
 
-## Wait for the mount (`open!`); a page whose boot the hold keeps (test-hold.js, `testHold.held`)
+## Wait for the mount (`open!`), which may wait for an add-on after the load (EV2: the pointer
+## add-on of the first update; an `import()` is not one of the quiet hook's pending counts, so
+## the page is given 500 ms with nothing pending); a page whose boot the hold keeps (test-hold.js, `testHold.held`)
 ## waits for the load only, until `release-boot` (BOINK_SPECS 6.18). A page whose `mount` ended in
 ## `onFatal` (`testFatals`; RD1a: an app with tasks without JSPI) is opened too.
 mounted! = |page, location| {
@@ -480,7 +482,7 @@ mounted! = |page, location| {
 		Err(Keep) => ""
 	}
 	limit = mount_ms.to_str()
-	js = "(async () => { const q = window.testQuiet; if (!q) return 'the page has no quiet hook (tests/spec/quiet.js)'; const t0 = performance.now(); for (;;) { const loaded = document.readyState === 'complete'; if (loaded && (window.app?.stats || window.testHold?.held || window.testFatals?.length)) break; const left = Object.entries(q.pending()).filter(([, v]) => v > 0).map(([k, v]) => k + ' ' + v); if (!loaded) left.unshift('the document ' + document.readyState); if (left.length === 0) return 'the app did not mount: the page loaded, and nothing is pending'; if (performance.now() - t0 >= ${limit}) return 'the app did not mount in ' + (${limit} / 1000) + ' s; pending: ' + left.join(', '); await q.pause(10) } ${replace}return '' })()"
+	js = "(async () => { const q = window.testQuiet; if (!q) return 'the page has no quiet hook (tests/spec/quiet.js)'; const t0 = performance.now(); let idle = t0; for (;;) { const loaded = document.readyState === 'complete'; if (loaded && (window.app?.stats || window.testHold?.held || window.testFatals?.length)) break; const left = Object.entries(q.pending()).filter(([, v]) => v > 0).map(([k, v]) => k + ' ' + v); if (!loaded) left.unshift('the document ' + document.readyState); if (left.length > 0) idle = performance.now(); else if (performance.now() - idle >= 500) return 'the app did not mount: the page loaded, and nothing is pending'; if (performance.now() - t0 >= ${limit}) return 'the app did not mount in ' + (${limit} / 1000) + ' s; pending: ' + left.join(', '); await q.pause(10) } ${replace}return '' })()"
 	why = page.evaluate!(js).map_err(Str.inspect)?
 	if (why.is_empty()) Ok({}) else Err(why)
 }
@@ -574,6 +576,11 @@ js_str = |s| {
 ## `back` and `forward` stay on the app's page, as on the native runner.
 step! = |page, st, s|
 	match s {
+		# EV2: a pointer step with options, `context-click`, `long-press` and a `pointer-cancel` of
+		# no capture are synthetic events (`Missing.pointer!`: a browser chooses no pointer id, and
+		# the runner's context has no finger or pen); plain presses, moves and releases are the
+		# real mouse (`mouse!`), a plain click and wheel Playwright's.
+		Click(loc, o) if o != Step.ptr0 => Missing.pointer!(|js| on_loc!(page, loc, js), ptr_js("click", o, 0, 0)).map_ok(|_| st)
 		Click(loc, _) => page.find(selector(loc)).click!().map_err(Str.inspect).map_ok(|_| st)
 		DblClick(loc) => Missing.dblclick!(page, selector(loc)).map_ok(|_| st)
 		Fill(loc, text) => page.find(selector(loc)).fill!(text).map_err(Str.inspect).map_ok(|_| st)
@@ -628,9 +635,31 @@ step! = |page, st, s|
 				page.go_forward!().map_err(Str.inspect)?
 				Ok({ ..st, forward: st.forward - 1 })
 			}
-		# The pointer options and these steps are refused for the web runner by `Step.refusal` (EV2 reads them).
-		PointerCancel(_, _) | ContextClick(_, _) | LongPress(_, _) => Err("the web runner sends no pointer data beyond a plain click yet")
-		PointerMove(loc, _) => page.find(selector(loc)).hover!().map_err(Str.inspect).map_ok(|_| st)
+		PointerMove(loc, o) if o != Step.ptr0 => Missing.pointer!(|js| on_loc!(page, loc, js), ptr_js("move", o, 0, 0)).map_ok(|_| st)
+		PointerMove(loc, _) => mouse!(page, st, loc, "mouseMoved")
+		ContextClick(loc, o) => Missing.pointer!(|js| on_loc!(page, loc, js), ptr_js("menu", { ..o, button: Secondary }, 0, 0)).map_ok(|_| st)
+		# A finger held `ms` on the element, then lifted (a tap under 500 ms clicks): the test clock
+		# moves `ms`, as the native runner's virtual clock; a page with no clock waits `ms` of real
+		# time, and 100 ms more for a long press (its timer may run late).
+		LongPress(loc, ms) => {
+			o = { ..Step.ptr0, kind: Touch }
+			Missing.pointer!(|js| on_loc!(page, loc, js), ptr_js("hold", o, ms, 0))?
+			_ = page.evaluate!("window.testClock ? (testClock.advance(${ms.to_str()}), '') : new Promise((done) => setTimeout(() => done(''), ${(if (ms >= 500) ms + 100 else ms).to_str()}))").map_err(Str.inspect)?
+			Missing.pointer!(|js| on_loc!(page, loc, js), ptr_js("lift", o, ms, 0)).map_ok(|_| st)
+		}
+		# A cancel of the pointer, as the browser's loss of its capture: the element that took
+		# the pointer releases it, and the release of the real mouse that holds it lets the
+		# browser tell the loss (`lostpointercapture`; G7, pointer.js gives the element its
+		# `pointercancel`). With no capture, a synthetic `pointercancel` at the element.
+		PointerCancel(loc, o) => {
+			id = if (o.id != 0) o.id else if (o.kind == Pen) 2 else if (o.kind == Touch) 3 else 1
+			lost = page.evaluate!("(() => { const n = [...document.querySelectorAll('*')].find((n) => n.hasPointerCapture(${id.to_str()})); if (!n) return 'none'; n.releasePointerCapture(${id.to_str()}); return 'released' })()").map_err(Str.inspect)?
+			if lost == "released" and st.pressed {
+				mouse!(page, st, loc, "mouseReleased")
+			} else {
+				Missing.pointer!(|js| on_loc!(page, loc, js), ptr_js("cancel", o, 0, 0)).map_ok(|_| st)
+			}
+		}
 		# A fresh start with the same store: the page's URL loaded again, the mount awaited,
 		# then the location the page had. The init script does not seed again; the test
 		# clock starts again at 0, and so does the runner's history.
@@ -678,8 +707,10 @@ step! = |page, st, s|
 				Ok(got) => Err("${Emit.quote(key)} is ${Emit.quote(got)}")
 				Err(Missing) => Ok(st)
 			}
-		PointerDown(loc, _) => Missing.pointer_down!(page, selector(loc)).map_ok(|_| st)
-		PointerUp(loc, _) => Missing.pointer_up!(page, selector(loc)).map_ok(|_| st)
+		PointerDown(loc, o) if o != Step.ptr0 => Missing.pointer!(|js| on_loc!(page, loc, js), ptr_js("down", o, 0, 0)).map_ok(|_| st)
+		PointerDown(loc, _) => mouse!(page, st, loc, "mousePressed")
+		PointerUp(loc, o) if o != Step.ptr0 => Missing.pointer!(|js| on_loc!(page, loc, js), ptr_js("up", o, 0, 0)).map_ok(|_| st)
+		PointerUp(loc, _) => mouse!(page, st, loc, "mouseReleased")
 		# Picked files and saves (docs/BOINK_SPECS.md 6.17): the setup's files by name, set on a
 		# file input as a user's pick (Playwright `setInputFiles`: `input` and `change`), or
 		# dropped on the element (`Missing.drop!`); the app's saves through the saves hook.
@@ -909,6 +940,7 @@ step! = |page, st, s|
 			v = if (m == Reduce) "reduce" else "no-preference"
 			Missing.media!(page, "reducedMotion", v, "(prefers-reduced-motion: ${v})").map_ok(|_| { ..st, env: Bool.True })
 		}
+		Wheel(loc, dy, o) if o != Step.ptr0 => Missing.pointer!(|js| on_loc!(page, loc, js), ptr_js("wheel", o, 0, dy)).map_ok(|_| st)
 		Wheel(loc, dy, _) => Missing.wheel!(page, |script| on_loc!(page, loc, script), dy).map_ok(|_| st)
 		# The served-page checks (docs/BOINK_SPECS.md 6.6): a GET of the URL each, outside
 		# the browser, so the response is the server's own (no cache, no redirect followed).
@@ -997,6 +1029,27 @@ step! = |page, st, s|
 			}
 			Playwright.key_type!(page, selector(loc), text).map_err(Str.inspect).map_ok(|_| st)
 		}
+		# EV2, the web lines of tests/spec/specs/pointer_web.scm. `touch-drag`: a real finger
+		# (`Input.dispatchTouchEvent`) from the middle of one element to the middle of another;
+		# `click-now`: `el.click()` of each element of a `|`-separated list in one task (a `!`
+		# first: code of the page prevents its click), then the text of an element at once, in
+		# the same task; `wheel-lines`: a synthetic wheel turn of N lines (`deltaMode` 1).
+		Host({ words: ["touch-drag", from, to], .. }) => {
+			mid = "(el) => { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = el.getBoundingClientRect(); return '{\"x\":' + (r.left + r.width / 2) + ',\"y\":' + (r.top + r.height / 2) + '}' }"
+			a = on_loc!(page, { by: Css(from), nth: Unique }, mid)?
+			b = on_loc!(page, { by: Css(to), nth: Unique }, mid)?
+			touch = |kind, pts| "[\"Input.dispatchTouchEvent\",{\"type\":\"${kind}\",\"touchPoints\":[${pts}]}]"
+			cdp!(st, ["input", "[${touch("touchStart", a)},${touch("touchMove", b)},${touch("touchEnd", "")}]"]).map_ok(|_| st)
+		}
+		Host({ words: ["click-now", list, css, want], .. }) => {
+			clicks = Str.join_with(list.split_on("|").map(|q| if (q.starts_with("!")) "{ const el = find(${js_str(q.drop_prefix("!"))}); el.addEventListener('click', (e) => e.preventDefault(), { once: true }); el.click() }" else "find(${js_str(q)}).click();"), " ")
+			got = page.evaluate!("(() => { const find = (q) => { const el = document.querySelector('#app').querySelector(q); if (!el) throw new Error('no element matches ' + q); return el }; try { ${clicks} return find(${js_str(css)}).textContent } catch (e) { return 'E' + e.message } })()").map_err(Str.inspect)?
+			if (got == want) Ok(st) else Err("the text at once is ${Emit.quote(got)}")
+		}
+		Host({ words: ["wheel-lines", css, n], nth }) => {
+			why = on_loc!(page, { by: Css(css), nth }, "(el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, deltaY: ${n}, deltaMode: 1 })); return '' }")?
+			if (why.is_empty()) Ok(st) else Err(why)
+		}
 		Host({ words: ["clipboard", text], .. }) => {
 			got = page.evaluate!("navigator.clipboard ? navigator.clipboard.writeText(${js_str(text)}).then(() => 'ok', (e) => String(e)) : 'the page has no clipboard (not a secure context)'").map_err(Str.inspect)?
 			if (got == "ok") Ok(st) else Err("clipboard: ${got}")
@@ -1076,9 +1129,56 @@ install_ports! = |page, none| {
 	if (got == "ok") Ok({}) else Err(got)
 }
 
+## The options of a pointer step as the JavaScript object of `Missing.pointer!` (EV2).
+ptr_js : Str, Step.Ptr, U64, I64 -> Str
+ptr_js = |act, o, ms, dy| {
+	button = match o.button {
+		Auto => "auto"
+		Primary => "primary"
+		Middle => "middle"
+		Secondary => "secondary"
+		Back => "back"
+		Forward => "forward"
+	}
+	kind = match o.kind {
+		Mouse => "mouse"
+		Pen => "pen"
+		Touch => "touch"
+	}
+	pressure = match o.pressure {
+		Set(p) => p.to_str()
+		Auto => "null"
+	}
+	"{ act: ${js_str(act)}, button: ${js_str(button)}, mods: [${Str.join_with(o.mods.map(js_str), ", ")}], kind: ${js_str(kind)}, pressure: ${pressure}, clicks: ${o.clicks.to_str()}, id: ${o.id.to_str()}, zoom: ${bool_js(o.zoom)}, ms: ${ms.to_str()}, dy: ${dy.to_str()} }"
+}
+
+## The real mouse with no move before it (EV2): a press, a move or a release of the left button
+## at the middle of the element, through Chromium's DevTools protocol (`Input.dispatchMouseEvent`,
+## tests/spec/cdp.mjs `input`). The page gets trusted events, so a `|capture` takes the pointer,
+## and a press moves nothing first (Playwright's mouse moves to the element, and its moves carry
+## no button that a press of this protocol holds). `st.pressed`: the button is down.
+mouse! = |page, st, loc, kind| {
+	at = on_loc!(page, loc, "(el) => { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = el.getBoundingClientRect(); return '\"x\":' + (r.left + r.width / 2) + ',\"y\":' + (r.top + r.height / 2) }")?
+	pressed = kind == "mousePressed" or (kind == "mouseMoved" and st.pressed)
+	button = if (kind == "mouseMoved" and !st.pressed) "none" else "left"
+	cdp!(st, ["input", "[[\"Input.dispatchMouseEvent\",{\"type\":\"${kind}\",${at},\"button\":\"${button}\",\"buttons\":${if (pressed) "1" else "0"},\"clickCount\":${if (kind == "mouseMoved") "0" else "1"}}]]"])?
+	Ok({ ..st, pressed })
+}
+
+## Run tests/spec/cdp.mjs with `args` on the page of the run, through Chromium's DevTools
+## protocol on the port SPEC_CDP_PORT (the runner starts Chromium with it).
+cdp! = |st, args| {
+	port = Env.var_str!("SPEC_CDP_PORT").map_err(|_| "this step needs Chromium's DevTools port in SPEC_CDP_PORT (scripts/spec-web.sh sets it)")?
+	all = ["tests/spec/cdp.mjs", port, st.base].concat(args).map(OsStr.from_str)
+	match Cmd.new(OsStr.from_str("node")).args(all).timeout(Duration.millis(10000)).capture!() {
+		Ok(_) => Ok({})
+		Err(BadExitStatus(out)) => Err(Str.from_utf8_lossy(out.stdout_bytes).trim())
+		Err(e) => Err(Str.inspect(e))
+	}
+}
+
 ## The `ime` step (JF1): a composition in the focused field through Chromium's DevTools
-## protocol, which tests/spec/cdp.mjs speaks on the port SPEC_CDP_PORT (the runner starts
-## Chromium with it). A browser has no input method to switch on or off: `enable` and
+## protocol (`cdp!`). A browser has no input method to switch on or off: `enable` and
 ## `disable` do nothing.
 ime! = |st, what| {
 	args = match what {
@@ -1091,13 +1191,7 @@ ime! = |st, what| {
 	if args.is_empty() {
 		return Ok(st)
 	}
-	port = Env.var_str!("SPEC_CDP_PORT").map_err(|_| "ime needs Chromium's DevTools port in SPEC_CDP_PORT (scripts/spec-web.sh sets it)")?
-	all = ["tests/spec/cdp.mjs", port, st.base].concat(args).map(OsStr.from_str)
-	match Cmd.new(OsStr.from_str("node")).args(all).timeout(Duration.millis(10000)).capture!() {
-		Ok(_) => Ok(st)
-		Err(BadExitStatus(out)) => Err("ime: ${Str.from_utf8_lossy(out.stdout_bytes).trim()}")
-		Err(e) => Err("ime: ${Str.inspect(e)}")
-	}
+	cdp!(st, args).map_err(|e| "ime: ${e}").map_ok(|_| st)
 }
 
 ## A task check: the task failures since the last one are none (`Err(NoText)`) or exactly

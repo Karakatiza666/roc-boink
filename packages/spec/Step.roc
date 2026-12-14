@@ -609,14 +609,12 @@ Step := [
 			(Web, Host({ words, .. })) if Step.web_host(words) => Err(Runs)
 			(Web, Until({ check: Host({ words, .. }), .. })) if Step.web_host(words) => Err(Runs)
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
-			# Row EV4: the pointer options and the new pointer steps are the native runner's
-			# until the web (EV2) and Blitz (EV3) hosts send the pointer data. The macOS runner (EV7)
-			# runs them all but a finger: a Mac has no touch screen. The DVUI walk reads them since
-			# EV8 (`dvui_walk_runs`); the DVUI engine driver has no pointer.
+			# The pointer options and steps (EV4): the native, web (EV2), Blitz (EV3) and DVUI walk
+			# (EV8) runners read them all. The macOS runner (EV7) runs them all but a finger: a Mac
+			# has no touch screen. The DVUI engine driver has no pointer.
 			(Macos, LongPress(_, _)) => Ok("a Mac has no touch screen: the macOS runner has no finger to hold; the native runner runs it")
 			(Macos, s) if Step.touch_option(s) => Ok("a Mac has no touch screen: the macOS runner sends a mouse and a pen (:kind mouse|pen); the native runner runs :kind touch")
-			(Web, ContextClick(_, _)) | (Web, LongPress(_, _)) | (Web, PointerCancel(_, _)) => Ok("the web runner sends no pointer data beyond a plain click yet; the native runner runs it")
-			(h, s) if h != Native and h != Macos and h != DvuiWalk and Step.pointer_options(s) => Ok("the ${Step.host_name(h)} runner sends no pointer options (:button, :mods, :kind, :pressure, :clicks, :id, :zoom) yet; the native runner runs them")
+			(Dvui, s) if Step.pointer_options(s) => Ok("the DVUI engine driver sends no pointer options (:button, :mods, :kind, :pressure, :clicks, :id, :zoom); the DVUI walk runs them")
 			(Native, s) | (Blitz, s) | (Dvui, s) | (DvuiWalk, s) if Step.served(s) => Ok("a check of a served page (an HTTP response, hydration); the web runner reads it")
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
 			(Native, ExpectPendingEffects(_)) => Ok(no_effects)
@@ -673,6 +671,8 @@ Step := [
 	blitz_runs = |step|
 		match step {
 			Click(_, _) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Press(_) | Focus(_) | Blur(_) | PointerMove(_, _) => Bool.True
+			# EV3: the pointer steps and their options.
+			PointerDown(_, _) | PointerUp(_, _) | PointerCancel(_, _) | ContextClick(_, _) | LongPress(_, _) => Bool.True
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Wait(_) => Bool.True
@@ -1080,6 +1080,9 @@ Step := [
 			# The boot hold of a served page (BOINK_SPECS 6.18, JF3).
 			["release-boot"] | ["page-script", _] | ["expect-log", _] => Bool.True
 			["expect-repairs", n] => U64.from_str(n).is_ok()
+			# EV2: a real finger, clicks in one task with the text at once, a wheel of lines.
+			["touch-drag", _, _] | ["click-now", _, _, _] => Bool.True
+			["wheel-lines", _, n] => I64.from_str(n).is_ok()
 			_ => Bool.False
 		}
 
@@ -3453,26 +3456,30 @@ expect {
 		and Step.for_host(steps, Macos).is_ok()
 		and Step.for_host(touch, Macos).map_err(Scm.describe) == Err("1:18: pointer-move does not run on macos: a Mac has no touch screen: the macOS runner sends a mouse and a pen (:kind mouse|pen); the native runner runs :kind touch; put it in (only ...) for the other hosts")
 		and Step.for_host(spec("(long-press (css \"#a\"))"), Macos).is_err()
-		and Step.for_host(pen, Web).is_err()
+		and Step.for_host(pen, Web).is_ok()
 }
 
-## Only the native and macOS runners and the DVUI walk (EV8) read pointer options; only the native
-## runner and the DVUI walk the steps of a finger.
+## Every runner but the DVUI engine driver reads pointer options (EV2, EV3, EV7, EV8); every
+## runner but the macOS one and the DVUI engine driver the steps of a finger.
 expect {
 	spec = |body| Step.parse("(test \"p\" (steps ${body}))") ?? { name: "", setup: [], steps: [] }
 	plain = spec("(click (css \"#a\"))")
 	opted = spec("(click (css \"#a\") :kind touch)")
 	long = spec("(long-press (css \"#a\"))")
+	more = spec("(context-click (css \"#a\")) (pointer-cancel (css \"#a\")) (pointer-down (css \"#a\") :button middle) (pointer-up (css \"#a\"))")
 	Step.for_host(plain, Web).is_ok()
 		and Step.for_host(plain, Blitz).is_ok()
 		and Step.for_host(opted, Native).is_ok()
-		and Step.for_host(opted, Web).map_err(Scm.describe) == Err("1:18: click does not run on web: the web runner sends no pointer options (:button, :mods, :kind, :pressure, :clicks, :id, :zoom) yet; the native runner runs them; put it in (only ...) for the other hosts")
-		and Step.for_host(opted, Blitz).is_err()
+		and Step.for_host(opted, Web).is_ok()
+		and Step.for_host(opted, Blitz).is_ok()
+		and Step.for_host(more, Web).is_ok()
+		and Step.for_host(more, Blitz).is_ok()
 		and Step.for_host(opted, Macos).is_err()
 		and Step.for_host(spec("(click (css \"#a\") :kind pen)"), Macos).is_ok()
 		and Step.for_host(long, Native).is_ok()
-		and Step.for_host(long, Web).is_err()
-		and Step.for_host(long, Blitz).is_err()
+		and Step.for_host(long, Web).is_ok()
+		and Step.for_host(long, Blitz).is_ok()
+		and Step.for_host(opted, Dvui).map_err(Scm.describe) == Err("1:18: click does not run on dvui: the DVUI engine driver sends no pointer options (:button, :mods, :kind, :pressure, :clicks, :id, :zoom); the DVUI walk runs them; put it in (only ...) for the other hosts")
 		and Step.for_host(opted, DvuiWalk).is_ok()
 		and Step.for_host(long, DvuiWalk).is_ok()
 		and Step.for_host(opted, Dvui).is_err()

@@ -1,7 +1,5 @@
-; Typed pointer events (rows EV4 and EV8, docs/BOINK_SPECS.md 3.1 "Pointer steps"): tests/spec/pointer_tpl
-; (Pointer.boink, and dvui.roc with the same ids for the DVUI walk). The web (EV2) and Blitz (EV3)
-; runners refuse a pointer option, `context-click`, `long-press` and `pointer-cancel` until their
-; hosts send the pointer data; when they land they add their runner to the hosts below. The macOS
+; Typed pointer events (rows EV2 to EV4 and EV8, docs/BOINK_SPECS.md 3.1 "Pointer steps"):
+; tests/spec/pointer_tpl (Pointer.boink, and dvui.roc with the same ids for the DVUI walk). The macOS
 ; runner has its own spec, as a Mac has no finger (examples/macos/pointer_tpl/specs/pointer.scm).
 ; The native runner has no layout: its points and `local` are nominal (a box of 100 x 100 at the
 ; origin per element), so these steps check what needs no layout: the order of the events, the
@@ -14,7 +12,7 @@
   (setup
     (app "tests/spec/pointer_tpl/app.roc")
     (app "tests/spec/pointer_tpl/dvui.roc" dvui)
-    (hosts native dvui-walk))
+    (hosts native web blitz dvui-walk))
   (steps
     ; hover: the chain enters outermost first and leaves innermost first, each element once
     (pointer-move (css "#inner"))

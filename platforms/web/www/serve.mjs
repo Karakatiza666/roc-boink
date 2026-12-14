@@ -35,6 +35,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/router.js'], type: 'text/javascript' };
     case '/stream.js':
       return { files: ['platforms/web/www/stream.js'], type: 'text/javascript' };
+    case '/pointer.js':
+      return { files: ['platforms/web/www/pointer.js'], type: 'text/javascript' };
     case '/test-clock.js':
       return { files: ['platforms/web/www/test-clock.js'], type: 'text/javascript' };
     case '/test-resub.js':

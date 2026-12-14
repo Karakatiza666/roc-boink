@@ -112,6 +112,9 @@ ctx_for = |block| {
 				_ = Host.wait!(if (kind == 11) 165 else 112, 0, a, "", [])
 				{}
 			}
+			# `Ctx.release_pointer!` (13, `a` the pointer id) and `unlock_pointer!` (14, `a` ""):
+			# a port of the host itself (EV2, EV3).
+			13 | 14 => Host.port!("boink.pointer", a)
 			# `Ctx.focus!`: a port of runtime.js itself, `b` "first" or "last".
 			_ => Host.port!("boink.focus", "${b} ${a}")
 		},

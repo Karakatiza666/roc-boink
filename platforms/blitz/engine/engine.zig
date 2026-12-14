@@ -172,6 +172,8 @@ const Native = struct {
 
     /// The web's output: the DOM a template makes is the browser's (2.4).
     pub const output = compile.Output.html;
+    /// The ON op's handler word carries `|capture`, samples and `|lock` (EV3, `Handler.wire`).
+    pub const pointer_flags = true;
     /// The gates (`Lift.each_eq`, `focus_eq`, `memo`; the `each_with` fingerprint went in C2): off by
     /// default since C3 (`BOINK_ENGINE_GATES=1` in `host/build.rs` builds with them; without
     /// them a gate op compiles as its child, docs/gpu/blitz-design.md 12, "Q11").

@@ -19,6 +19,8 @@ d2FzbSBieXRlcyBvbmU=
 == addons
   router: lazy(() => {
     return { leave, router };
+  pointer: lazy(() => {
+    return { pointer };
   stream: lazy(() => {
     return { stream };
 == boot
