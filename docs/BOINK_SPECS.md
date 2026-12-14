@@ -1086,3 +1086,26 @@ Limits of these specs:
 
 - The commit dedupe for Firefox (an `input` with the committed text after `compositionend`, with `isComposing` false) has no spec and no killing mutant: the tools have no Firefox.
 - The later-task rule of I5 (a cleared preedit counts as a cancel only when no commit comes before the next task) has no killing mutant: through the DevTools protocol, Chromium delivers a cleared preedit and a commit sent in one burst as one composition, so a cancel decided at once gives the same lines. How an input method on Linux (IBus, Fcitx) delivers them is not tested.
+
+### 6.23 Built (RT11, RT7, FM4): the leave steps, the shell of the routed example, and served mutants of generated and core files
+
+A spec tests `<boink:leave>` ([docs/GUIDE.md](GUIDE.md) "Routing") with two steps and one Blitz host line.
+
+| Step | Meaning |
+|---|---|
+| `close-window` | The user closes the window. The web runner sends a cancelable `beforeunload` event (a mounted guard cancels it, as the browser would ask); Blitz and the native runner ask when a guard is mounted. The outcome is read by `expect-held` |
+| `expect-held "close"` / `"none"` | `close`: a leave guard with `when` true held the close, and the answer of the dialog was Cancel. `none`: the window would close |
+| `(host dialog discard)` | Blitz only: the answer of the next close dialog is Discard (the default of the harness is Cancel). With no spec line the harness never shows a dialog |
+
+`tests/spec/specs/leave.scm` (with `tests/spec/leave_tpl`) runs on the native runner, the web and Blitz: a guard holds a navigation by its `holds` level (`Path`, `Query`, `Fragment`), `Router.proceed!` and `Router.stay!` answer it, a query-only move passes a `Path` guard, and a mounted guard in a component counts. `tests/blitz/leave/leave.scm` has the Blitz window: the close of the main window asks once for each window with a guard, Cancel keeps the app, Discard for every window ends it, and a click on a fragment link under a `Fragment` guard is held. macOS and DVUI have no leave guard (a template that uses one is a compile error), so a spec with these steps does not run there.
+
+`initial-location` runs on the web, native and Blitz runners (the Blitz host takes the location as `--route=URL`) and is refused on DVUI, which has no location. On Blitz, `expect-focused` works after a focus that a task asked for (the focus effect of a form, `ctx.focus!` in a task): the host applies it after the task ran.
+
+Served mutants. `served_mutant NAME SPEC CHECK FILE OLD NEW` in `scripts/spec-web.sh` builds a copy of the tree with one line of `FILE` changed and expects the spec to fail at a `CHECK` step. Besides the runtime files and the spec's app, `FILE` can now be:
+
+| FILE | How it is mutated | Example |
+|---|---|---|
+| A file of `packages/core` | The app is built with the changed package | `Form.begin` lets a second submit through: `expect-request` fails (`examples/form_tpl/specs/form.scm`, six mutants) |
+| `platforms/web/www/router.js` | The page is served with the changed add-on | The router takes no link click: the root layout's counter starts again at `expect-text` (`examples/routes_tpl/specs/routes.scm`) |
+| A module that boink generates (`examples/<app>/.boink/<app>/Route.roc`, `Routes.roc`) | boink stages the app in the copy, the module is changed in the stage, and roc builds the stage alone (it has no `routes/`) | `Route.href` does not encode a segment: `expect-current-location` fails |
+| A file of a Roc plugin app (`Build.roc`) | The file is copied into the tree of the copy, with the plugin platform | A routed app's base path |
