@@ -738,7 +738,7 @@ A value has no version byte: a version is a new key name or an `or_older` chain.
 
 ## Forms
 
-A form is a `Form` in the model, a schema that checks its draft, and inputs that bind to the draft. The schema is the `valid` package (plain Roc, no dependency, so a Roc server can import it too). Example: `examples/form_tpl`, with specs for the web and Blitz.
+A form is a `Form` in the model (the [GUIDE](GUIDE.md#forms) has the full API), a schema that checks its draft, and inputs that bind to the draft. The schema is the `valid` package (plain Roc, no dependency, so a Roc server can import it too). Example: `examples/form_tpl`, with specs for the web and Blitz.
 
 ```roc
 Draft := { name : Str, address : Address, agree : Bool, rows : List(Row) }.{
@@ -844,7 +844,7 @@ In a hand-written view or a DVUI template there is no generator: call `Form.touc
 
 ## Pointer input
 
-The pointer events are `pointerdown`, `pointerup`, `pointermove`, `pointercancel`, `click`, `auxclick`, `contextmenu`, `wheel`, `hover` and `lock`. A handler that reads `e` gets an `Input.PointerEvent` (`e.x`, `e.y`, `e.local`, `e.button`, `e.buttons`, `e.mods`, `e.kind`, `e.id`, `e.clicks`, `e.pressure`, `e.movement`, `e.samples`, ...) with sub-pixel `F64` points in CSS px. `e.kind` is `Mouse`, `Pen`, `Touch` or `Keyboard` (a click from Enter or Space is at the centre of the element). Web and Blitz run all of them; the pointer set is on macOS and DVUI too. The add-on `pointer.js` loads on the web when an app has a `pointerdown`, `pointerup`, `pointermove`, `pointercancel` or `contextmenu` handler or a modifier ([recipe 1](#release-build-any-static-host)).
+The pointer events (the [GUIDE](GUIDE.md#events) has the guarantees) are `pointerdown`, `pointerup`, `pointermove`, `pointercancel`, `click`, `auxclick`, `contextmenu`, `wheel`, `hover` and `lock`. A handler that reads `e` gets an `Input.PointerEvent` (`e.x`, `e.y`, `e.local`, `e.button`, `e.buttons`, `e.mods`, `e.kind`, `e.id`, `e.clicks`, `e.pressure`, `e.movement`, `e.samples`, ...) with sub-pixel `F64` points in CSS px. `e.kind` is `Mouse`, `Pen`, `Touch` or `Keyboard` (a click from Enter or Space is at the centre of the element). Web and Blitz run all of them; the pointer set is on macOS and DVUI too. The add-on `pointer.js` loads on the web when an app has a `pointerdown`, `pointerup`, `pointermove`, `pointercancel` or `contextmenu` handler or a modifier ([recipe 1](#release-build-any-static-host)).
 
 | Job | Write |
 |---|---|
@@ -890,7 +890,7 @@ ENTRYPOINT ["/server"]
 
 ## HTTP on each platform
 
-`Http` (core) is a request as a value. A task sends it: `Http.get(url).send!(io, Http.as_json({}))`, or `req.task(want, reply)` from a handler. `examples/api` is a small client that uses all of it: a list, a create with a JSON body and the field errors of a 422, a search as you type under `latest!`, `first!` against a double click, a Cancel button, a retry, a streamed response, an upload with progress and a cookie login. The dev server (`platforms/web/www/serve.mjs`) answers its routes (`/api/users`, `/flaky`, `/ndjson`, `/upload`, `/login`, `/me`, `/after/<ms>`):
+`Http` (core, [GUIDE](GUIDE.md#http)) is a request as a value. A task sends it: `Http.get(url).send!(io, Http.as_json({}))`, or `req.task(want, reply)` from a handler. `examples/api` is a small client that uses all of it: a list, a create with a JSON body and the field errors of a 422, a search as you type under `latest!`, `first!` against a double click, a Cancel button, a retry, a streamed response, an upload with progress and a cookie login. The dev server (`platforms/web/www/serve.mjs`) answers its routes (`/api/users`, `/flaky`, `/ndjson`, `/upload`, `/login`, `/me`, `/after/<ms>`):
 
 ```sh
 tools/zig/zig build host boink web-apps
