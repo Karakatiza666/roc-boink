@@ -4,7 +4,7 @@ ok 2 expect-body-lacks "/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwind
 ok 3 expect-body-has "/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwindow.pwned%3D1%3E" "<script type=\"application/json\" id=\"boink-flags\">\"/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwindow.pwned%3D1%3E\\n0\\nRendered"
 ok 4 expect-body-has "/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwindow.pwned%3D1%3E" "\\u003c/script>\\u003c!--\"</script>"
 ok 5 expect-body-lacks "/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwindow.pwned%3D1%3E" "</script><!--"
-ok 6 expect-body-has "/items/2" "</head><body><script type=\"application/json\" id=\"boink-flags\">"
+ok 6 expect-body-has "/items/2" "<body><script type=\"application/json\" id=\"boink-flags\">"
 ok 7 expect-adopted
 ok 8 expect-text css "#hello" "Hello, \"'&<img src=x onerror=window.pwned=1>!"
 ok 9 expect-attr css "#hello" "title" "\"'&<img src=x onerror=window.pwned=1>"

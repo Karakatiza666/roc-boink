@@ -4,7 +4,12 @@
 # app) on a free port, and its specs (examples/NAME/specs/*.scm, `(setup (page ...) (hosts
 # web))`) run on the web spec runner (tests/spec/web.roc) with `--base` that server's URL;
 # each spec's verdict lines must equal its golden (scripts/spec-verdict.sh). The server is
-# stopped after each flavor, and on any exit (trap; SIGTERM, then SIGKILL after 5 s).
+# stopped after each flavor, and on any exit (trap; SIGTERM, then SIGKILL after 5 s). Each
+# example is a site that `boink build` wrote (RT16: dist/, copied to build/NAME/FLAVOR/dist/ by
+# its script): the files of `_boink/` have hashed names, so a spec cannot name them, and
+# `site_checks` below does: each is served with its MIME type, the hashed ones with the
+# year-long public cache header (max-age=31536000; basic-webserver has no `immutable` token) and `boot.js` (the one stable name) without it, the page names the
+# same hashes, and the wasm is the flavor's (release: no `debug_on`; check: has it).
 #
 # Usage: scripts/e2e-deploy.sh [--roc PATH] [--no-check] [--check-version] [FLAVOR...]
 #   --roc PATH    the roc compiler (default tools/roc/roc; ROC also sets it)
@@ -88,6 +93,34 @@ trap 'exit 130' INT TERM
 
 # The lines of one spec in the runner's output: from its `test` line to its last line.
 part() { awk -v h="$1" '$0 == h { on = 1 } on { print } on && /^(passed |failed at step |error )/ { exit }' "$2"; }
+# site_checks NAME FLAVOR BASE: the checks of the files of `_boink/` of build/NAME/FLAVOR/dist
+# served at BASE (see the header). Prints a line for each failure; returns 1 when there is one.
+site_checks() {
+	local name=$1 flavor=$2 base=$3 dist=$root/build/$1/$2/dist bad=0 f n kind want head cc page
+	page=$(curl -sf "$base/") || { echo "e2e-deploy: $name $flavor: no page at $base/" >&2; return 1; }
+	for kind in runtime:js:text/javascript app:wasm:application/wasm; do
+		IFS=: read -r n ext want <<<"$kind"
+		f=$(cd "$dist/_boink" && ls "$n".*."$ext" 2>/dev/null | head -1)
+		[ -n "$f" ] || { echo "e2e-deploy: $name $flavor: dist/_boink has no $n.HASH.$ext" >&2; bad=1; continue; }
+		head=$(curl -sf -D - -o "$work/$name-$flavor.$n" "$base/_boink/$f") || { echo "e2e-deploy: $name $flavor: GET /_boink/$f failed" >&2; bad=1; continue; }
+		printf '%s\n' "$head" | grep -qi "^content-type: $want" || { echo "e2e-deploy: $name $flavor: /_boink/$f is not $want: $(printf '%s\n' "$head" | grep -i '^content-type')" >&2; bad=1; }
+		cc=$(printf '%s\n' "$head" | grep -i '^cache-control:')
+		printf '%s\n' "$cc" | grep -q 'max-age=31536000' || { echo "e2e-deploy: $name $flavor: /_boink/$f is not cached for a year (public, max-age=31536000: the host's policy for names that carry their hash): ${cc:-no cache-control}" >&2; bad=1; }
+		printf '%s\n' "$page" | grep -qF "/_boink/$f" || { echo "e2e-deploy: $name $flavor: the page does not name /_boink/$f" >&2; bad=1; }
+	done
+	head=$(curl -sf -D - -o /dev/null "$base/_boink/boot.js") || { echo "e2e-deploy: $name $flavor: GET /_boink/boot.js failed" >&2; return 1; }
+	cc=$(printf '%s\n' "$head" | grep -i '^cache-control:')
+	if printf '%s\n' "$cc" | grep -qiE 'immutable|max-age=[1-9]'; then echo "e2e-deploy: $name $flavor: /_boink/boot.js must be revalidated, not cached: $cc" >&2; bad=1; fi
+	# The wasm is the flavor's: both hosts export `dispatch`, only the check host `debug_on`.
+	grep -q dispatch "$work/$name-$flavor.app" || { echo "e2e-deploy: $name $flavor: the served wasm exports no dispatch" >&2; bad=1; }
+	if [ "$flavor" = check ]; then
+		grep -q debug_on "$work/$name-$flavor.app" || { echo "e2e-deploy: $name $flavor: the check wasm exports no debug_on" >&2; bad=1; }
+	else
+		! grep -q debug_on "$work/$name-$flavor.app" || { echo "e2e-deploy: $name $flavor: the release wasm exports debug_on" >&2; bad=1; }
+	fi
+	[ $bad = 0 ] && echo "e2e-deploy: $name $flavor: the files of _boink/ ok (hashed: a year; boot.js: revalidated)"
+	return $bad
+}
 # The `test` line of a spec: `test "NAME"` from its `(test "NAME"` (a name with no escapes).
 head_of() { grep -m1 -o '(test "[^"]*"' "$1" | sed 's/^(//'; }
 
@@ -134,6 +167,7 @@ for line in "${examples[@]}"; do
 			sleep 0.1
 		done
 		[ $up = 1 ] || { cat "$out.server.log" >&2; echo "e2e-deploy: the $name server ($flavor) did not answer $base$ready" >&2; exit 1; }
+		site_checks "$name" "$flavor" "$base" || { stop_server; bad=1; continue; }
 		# The base URL only through --base (the environment's points nowhere).
 		JOY_E2E_URL=http://127.0.0.1:9 timeout 300 "$work/web.bin" --base "$base" "${specs[@]}" >"$out" 2>"$out.err"
 		rc=$?

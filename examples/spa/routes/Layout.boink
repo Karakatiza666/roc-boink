@@ -1,0 +1,22 @@
+<script lang="roc">
+# The root layout of the served SPA example: the path the browser opened, and a counter. Every
+# path has this one layout; the pages below it show one line.
+Model : { count : I64 }
+
+## The path of the URL the page was opened at.
+path_of : Router.Nav -> Str
+path_of = |nav| Router.path(nav.url)
+</script>
+
+<script module lang="roc">
+## The layout's state, from the flags after the URL and the history index (none here).
+init : Str -> Model
+init = |_rest| { count: 0 }
+</script>
+
+<main id="spa">
+	<p id="path">{path_of(nav)}</p>
+	<button id="inc" onclick={|_| count = count + 1}>+</button>
+	<span id="count">{count}</span>
+	{@render children()}
+</main>

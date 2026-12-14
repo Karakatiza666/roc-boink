@@ -1,5 +1,5 @@
 test "ssr check: the server's nodes are kept, and the render law"
-ok 1 expect-body-has "/static/boot.js" "window.serverNodes"
+ok 1 expect-body-has "/_boink/check-hook.js" "window.serverNodes"
 ok 2 expect-hydrated
 ok 3 click css "#inc"
 ok 4 expect-text css "#count" "1"

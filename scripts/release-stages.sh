@@ -7,7 +7,13 @@
 #            check/main.roc of roc's package cache (zig/boink/src/stage.zig)
 #   dev      `boink build --dev-keep --opt=dev`, the build of `boink dev`: dev/ for a template
 #            app, check/ for another
+#   site     `boink build` with no --output (RT16): the site, dist/, of the release build
 # What must hold (each a FAIL row otherwise):
+#   site     the listing of dist/: index.html, 404.html, the host files and _boink/ with the boot
+#            (boot.js) and the release's files under hashed names, which are the first 8 hex of
+#            the SHA-256 of the release assets (roc-boink-runtime.js, roc-boink-router.js,
+#            roc-boink-stream.js) and of the release wasm of the same app; no file of the site
+#            is boink's own bookkeeping (the manifest is in .boink/)
 #   release  the production wasm, against the build of the same app on the platform's path in
 #            this tree (scripts/roc-build-app.sh `release`): the same size, the same sections
 #            (ids and sizes), and byte-equal data, import, export, memory, global and custom
@@ -219,6 +225,25 @@ for src in tests/release/apps/spa examples/todomvc_tpl; do
   scripts/roc-build-app.sh "$roc" size "$p/app.roc" "$o/path-release.wasm" release >"$o/path-release.log" 2>&1
   same_shape "$app" "$o/url-release.wasm" "$o/path-release.wasm" "$o/url-release.log" "$o/path-release.log"
   equal "$app" release "the URL build is byte for byte the path build" "$o/url-release.wasm" "$o/path-release.wasm" 0
+
+  # site: `boink build` with no --output writes dist/ (RT16): the bundle's runtime and add-ons
+  # under hashed names, and the wasm of the release build above.
+  user "$r" boink build --opt=size "${wasm[@]}" app.roc >"$o/site.log" 2>&1
+  site=$r/dist
+  h8() { sha256sum <"$1" | cut -c1-8; }
+  want=$(printf '%s\n' index.html 404.html .nojekyll _boink/boot.js \
+    "_boink/runtime.$(h8 "$dist/roc-boink-runtime.js").js" \
+    "_boink/router.$(h8 "$dist/roc-boink-router.js").js" \
+    "_boink/stream.$(h8 "$dist/roc-boink-stream.js").js" \
+    "_boink/app.$(h8 "$o/url-release.wasm").wasm" | LC_ALL=C sort)
+  have=$(cd "$site" 2>/dev/null && find . -type f -printf '%P\n' | LC_ALL=C sort)
+  # Every wanted file is there; the only others are the host files of the site (RT16g).
+  missing=$(comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$have") | tr '\n' ' ')
+  extra=$(comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$have") | grep -vxE '_redirects|_headers|staticwebapp.config.json|.htaccess' | tr '\n' ' ')
+  ok=0
+  [ -z "$missing" ] && [ -z "$extra" ] && [ -f "$r/.boink/app/site-manifest" ] && ok=1
+  echo "site listing of $app: missing: ${missing:-none}; unexpected: ${extra:-none}" >&2
+  row "$app" site "dist/ lists the boot and the release's runtime, add-ons and wasm by hash (missing: ${missing:-none}; unexpected: ${extra:-none})" $ok "$(sha "$site/index.html")" - - "$o/site.log"
 
   # check: boink builds on check/ of the bundle.
   user "$u" boink build --check --opt=size "${wasm[@]}" --output="$o/url-check.wasm" app.roc >"$o/url-check.log" 2>&1

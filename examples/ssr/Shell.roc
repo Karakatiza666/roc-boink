@@ -2,6 +2,7 @@
 ## script tags. Request data reaches the page only through `Html.render` (it escapes
 ## text and attribute values) and through the flags element, which `script_json` makes safe.
 Shell :: [].{
+
 	## The cap on the encoded flags, in bytes. The request head is capped at 32 KiB by the
 	## host, so only data the server adds can pass it: that is a server error (500).
 	limit : U64
@@ -11,7 +12,7 @@ Shell :: [].{
 	check_size : Str -> Try(Str, [FlagsTooBig(U64)])
 	check_size = |s| {
 		n = s.count_utf8_bytes()
-		if n > limit Err(FlagsTooBig(n)) else Ok(s)
+		if (n > limit) Err(FlagsTooBig(n)) else Ok(s)
 	}
 
 	## A JSON string literal that is safe in a `<script>` element: every `<` becomes the
@@ -25,23 +26,40 @@ Shell :: [].{
 	escape_text : Str -> Str
 	escape_text = |s| s.replace_each("&", "&amp;").replace_each("<", "&lt;").replace_each(">", "&gt;")
 
-	## The page: `title` is `Html.title_of` of the model (the shell's `<title>`); `body` is `Html.render` of the model of `flags`: the page a server sends, with
-	## hydration markers (`View.render` is the plain print), the comment pair of each list,
-	## `show`, `switch` and `await` (`<!--boink:each-->` ... `<!--/boink:each-->`), which hydration
-	## reads (docs/RECIPES.md recipe 3, "Hydration"). `#app` holds the render and nothing else (no
-	## whitespace): an extra node is a repair of hydration. The flags element
-	## is before it, so no element of the view with the same id takes its place. No inline
-	## script: boot.js (one per build flavor) reads the flags element and mounts with
-	## `hydrate: true`, so the page runs under the strict `csp` below.
-	page : Str, Str, Str -> Str
-	page = |body, title, flags|
-		\\<!DOCTYPE html>
-		\\<html lang="en"><head><meta charset="utf-8"><title>${escape_text(title)}</title>
-		\\<link rel="modulepreload" href="/static/runtime.js">
-		\\<script type="module" src="/static/boot.js"></script>
-		\\</head><body><script type="application/json" id="boink-flags">${script_json(flags)}</script>
-		\\<div id="app">${body}</div>
-		\\</body></html>
+	## The element that the server fills: the page's `#app`, empty, in `dist/index.html`.
+	slot : Str
+	slot = "<div id=\"app\"></div>"
+
+	## Whether `shell` has the `<title>` and the `slot` that `page` fills.
+	fits : Str -> Bool
+	fits = |shell| shell.contains("<title>") and shell.contains("</title>") and shell.contains(slot)
+
+	## `shell` with the text of its first `<title>` element replaced by `title` (escaped).
+	with_title : Str, Str -> Str
+	with_title = |shell, title|
+		match shell.split_first("<title>") {
+			Ok({ before, after }) =>
+				match after.split_first("</title>") {
+					Ok({ after: rest, .. }) => "${before}<title>${escape_text(title)}</title>${rest}"
+					Err(_) => shell
+				}
+			Err(_) => shell
+		}
+
+	## The page: `shell` is `dist/index.html` of `boink build` (read once at start: the head with
+	## the CSP meta, the preloads and the boot script, and an empty `#app`), `title` is
+	## `Html.title_of` of the model (the shell's `<title>`), `body` is `Html.render` of the model
+	## of `flags`: the page a server sends, with hydration markers (`View.render` is the plain
+	## print), the comment pair of each list, `show`, `switch` and `await`
+	## (`<!--boink:each-->` ... `<!--/boink:each-->`), which hydration reads (docs/RECIPES.md
+	## recipe 3, "Hydration"). `#app` holds the render and nothing else (no whitespace): an extra
+	## node is a repair of hydration. The flags element is before it, so no element of the view
+	## with the same id takes its place. No inline script: the boot of the shell (`_boink/boot.js`)
+	## reads the flags element and mounts with `hydrate: true`, so the page runs under the strict
+	## `csp` below. The server never knows the hashed names of `_boink/`: they are in the shell.
+	page : Str, Str, Str, Str -> Str
+	page = |shell, body, title, flags|
+		with_title(shell, title).replace_first(slot, "<script type=\"application/json\" id=\"boink-flags\">${script_json(flags)}</script>\n<div id=\"app\">${body}</div>")
 
 	## The Content-Security-Policy of every page: scripts from this origin only, and
 	## `wasm-unsafe-eval` for `WebAssembly.compile` of app.wasm.
@@ -56,22 +74,32 @@ expect !Shell.script_json(attack).contains("<")
 expect Shell.script_json("a<b") == "\"a\\u003cb\""
 expect Shell.script_json("") == "\"\""
 expect Encoding.Json.parse(Shell.script_json(attack)) == Ok(attack)
+shell : Str
+shell = "<!DOCTYPE html>\n<html lang=\"en\"><head><title>app</title>\n<script type=\"module\" src=\"/_boink/boot.js\"></script>\n</head><body><div id=\"app\"></div></body></html>\n"
+
+page_of : Str, Str, Str -> Str
+page_of = |body, title, flags| Shell.page(shell, body, title, flags)
+
 expect {
-	html = Shell.page("<p>x</p>", "t", attack)
+	html = page_of("<p>x</p>", "t", attack)
 	flags_element = html.split_first("id=\"boink-flags\">").map_ok(|p| p.after) ?? ""
 	inner = flags_element.split_first("</script>").map_ok(|p| p.before) ?? flags_element
 	!inner.contains("<") and Encoding.Json.parse(inner) == Ok(attack)
 }
-expect Shell.page("<p>x</p>", "t", "").contains("<div id=\"app\"><p>x</p></div>")
+expect page_of("<p>x</p>", "t", "").contains("<div id=\"app\"><p>x</p></div>")
+# The shell's head stays: its boot script is the one script of the page.
+expect page_of("<p>x</p>", "t", "").contains("<script type=\"module\" src=\"/_boink/boot.js\"></script>")
+expect Shell.fits(shell) and !Shell.fits("<html></html>") and !Shell.fits(shell.replace_first("<title>", ""))
 # The flags element is the first with its id, also when the view has one.
 expect {
-	(Shell.page("<p id=\"boink-flags\">x</p>", "t", "f").split_first("id=\"boink-flags\"").map_ok(|p| p.before) ?? "").ends_with("<script type=\"application/json\" ")
+	(page_of("<p id=\"boink-flags\">x</p>", "t", "f").split_first("id=\"boink-flags\"").map_ok(|p| p.before) ?? "").ends_with("<script type=\"application/json\" ")
 }
-expect !Shell.page("<p>x</p>", "t", "").contains("<script>")
-expect !Shell.page("<p>x</p>", "t", "").contains("<script type=\"module\">")
-# The title is escaped.
+expect !page_of("<p>x</p>", "t", "").contains("<script>")
+expect !page_of("<p>x</p>", "t", "").contains("<script type=\"module\">")
+# The title is escaped, and it is the shell's only title.
 expect Shell.escape_text("a&b<c>\"") == "a&amp;b&lt;c&gt;\""
-expect Shell.page("<p>x</p>", "a</title><b>", "").contains("<title>a&lt;/title&gt;&lt;b&gt;</title>")
+expect page_of("<p>x</p>", "a</title><b>", "").contains("<title>a&lt;/title&gt;&lt;b&gt;</title>")
+expect !page_of("<p>x</p>", "T", "").contains("<title>app</title>")
 expect Shell.check_size("x".repeat(64 * 1024)) == Ok("x".repeat(64 * 1024))
 expect Shell.check_size("x".repeat(64 * 1024 + 1)) == Err(FlagsTooBig(64 * 1024 + 1))
 expect Shell.csp.contains("script-src 'self' 'wasm-unsafe-eval'") and !Shell.csp.contains("unsafe-inline")

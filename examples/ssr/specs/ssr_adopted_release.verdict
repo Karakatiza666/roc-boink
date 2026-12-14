@@ -1,8 +1,9 @@
 test "ssr release: adopted with no test hook"
-ok 1 expect-body-lacks "/static/boot.js" "serverNodes"
-ok 2 expect-body-lacks "/static/boot.js" "check: true"
-ok 3 expect-adopted
-ok 4 click css "#inc"
-ok 5 expect-text css "#count" "1"
-ok 6 expect-count css "#items li" 3
-passed 6 of 6
+ok 1 expect-body-lacks "/_boink/boot.js" "serverNodes"
+ok 2 expect-body-lacks "/_boink/boot.js" "check: true"
+ok 3 expect-body-lacks "/" "check-hook"
+ok 4 expect-adopted
+ok 5 click css "#inc"
+ok 6 expect-text css "#count" "1"
+ok 7 expect-count css "#items li" 3
+passed 7 of 7

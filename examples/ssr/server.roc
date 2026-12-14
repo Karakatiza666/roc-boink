@@ -1,8 +1,8 @@
 app [Context, program] {
-	pf: platform "https://github.com/roc-lang/basic-webserver/releases/download/0.22.0/BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q.tar.zst",
-	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
+	pf: platform "https://github.com/roc-lang/basic-webserver/releases/download/0.22.0/BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q.tar.zst",
 }
 
 import pf.Env
@@ -23,15 +23,17 @@ import Shell
 # 308 for a trailing slash, 200 otherwise), the flags string (the URL, the history index and a
 # note), the model of that exact string through `Routes.start` (as the browser builds it), a
 # guard's redirect (302 to `Route.href` of the verdict), Html.render, and the page (Shell) with
-# the title of `Html.title_of`. `/static/*` (runtime.js, router.js, boot.js, app.wasm of one
-# build flavor) is served by the host from BOINK_WWW. HOST (default 127.0.0.1; 0.0.0.0 in a
-# container) and PORT (default 8080).
+# the title of `Html.title_of`. BOINK_WWW (default dist) is the directory `boink build` wrote
+# (RT16): the page is dist/index.html, read once at start (Shell.page splices the render and
+# the flags element into it), and the host serves its `_boink/` at /_boink/*: the hashed files
+# (runtime, wasm, add-ons) as immutable (a year), the stable `_boink/boot.js` with revalidation.
+# HOST (default 127.0.0.1; 0.0.0.0 in a container) and PORT (default 8080).
 # Build and run: scripts/ssr.sh build check|release, scripts/ssr.sh serve <flavor> <port>.
 # `/api/greet?name=N` is the API of the page's `{#await}` (DP5): it counts the greetings of
 # each name in a SQLite table, and a test reads the count to see that the browser started
 # the task once. The table is new at each start, in the file GREETS_DB (default
 # `$TMPDIR/boink-ssr-greets-PORT.db`; SQLite's `:memory:` cannot take a journal mode).
-Context : { greets : Sqlite.Db }
+Context : { greets : Sqlite.Db, shell : Str }
 
 program = { init!, respond!, shutdown! }
 
@@ -47,12 +49,29 @@ init! = || {
 				return Err(Exit(2))
 			}
 		}
-	www = Server.file_root({ id: "www", path: Path.utf8(Env.var_str!("BOINK_WWW") ?? "www") })
+	dir = Env.var_str!("BOINK_WWW") ?? "dist"
+	shell =
+		match Path.read_utf8!(Path.utf8("${dir}/index.html")) {
+			Ok(text) if Shell.fits(text) => text
+			_ => {
+				Stderr.line!("${dir}/index.html (BOINK_WWW) is not a page that boink build wrote: it needs a <title> and an empty <div id=\"app\"></div>") ?? {}
+				return Err(Exit(2))
+			}
+		}
+	boink = Server.file_root({ id: "boink", path: Path.utf8("${dir}/_boink") })
+	boot =
+		match boot_files.map_try(|name| Server.relative_file(name).map_ok(|relative| Server.static_file_with_cache({ at: "/_boink/${name}", files: boink, relative, cache: Server.revalidate }))) {
+			Ok(routes) => routes
+			Err(_) => {
+				Stderr.line!("a boot file name is not a relative file") ?? {}
+				return Err(Exit(2))
+			}
+		}
 	config =
 		Server.default_config
 			.with_listen({ host, port })
-			.with_file_roots([www])
-			.with_native_routes({ files: [Server.static_mount({ at: "/static", files: www })], liveness: [], readiness: [] })
+			.with_file_roots([boink])
+			.with_native_routes({ files: boot.append(Server.static_mount_with_cache({ at: "/_boink", files: boink, cache: Server.public_for(immutable_seconds) })), liveness: [], readiness: [] })
 	greets =
 		match open_greets!(Env.var_str!("GREETS_DB") ?? "${Env.var_str!("TMPDIR") ?? "."}/boink-ssr-greets-${port_text}.db") {
 			Ok(db) => db
@@ -61,8 +80,18 @@ init! = || {
 				return Err(Exit(1))
 			}
 		}
-	Ok({ config, context: { greets } })
+	Ok({ config, context: { greets, shell } })
 }
+
+## The files of `_boink/` that keep their name from build to build, so they are revalidated
+## rather than cached for a year: the boot, which names the hashed files.
+boot_files : List(Str)
+boot_files = ["boot.js"]
+
+## The seconds that the hashed files of `_boink/` may be reused: a year (their names change
+## with their content).
+immutable_seconds : U32
+immutable_seconds = 31536000
 
 ## The greet table in the database file `file`, empty.
 open_greets! : Str => Try(Sqlite.Db, Sqlite.QueryError)
@@ -118,16 +147,16 @@ Reply : [Page(U16, Str), Moved(U16, Str)]
 ## The path without its trailing slashes (`/` stays).
 trim_slashes : Str -> Str
 trim_slashes = |path|
-	if path.count_utf8_bytes() > 1 and path.ends_with("/") trim_slashes(path.drop_suffix("/")) else path
+	if (path.count_utf8_bytes() > 1 and path.ends_with("/")) trim_slashes(path.drop_suffix("/")) else path
 
 ## The answer to a request, from its raw path and query: a 308 for a trailing slash, a 302
 ## to `Route.href` of a guard's verdict, else the page of `Routes.start` with its status.
-reply_for : Str, Str -> Try(Reply, [FlagsTooBig(U64)])
-reply_for = |raw_path, raw_query| {
-	url = if raw_query == "" raw_path else "${raw_path}?${raw_query}"
+reply_for : Str, Str, Str -> Try(Reply, [FlagsTooBig(U64)])
+reply_for = |shell, raw_path, raw_query| {
+	url = if (raw_query == "") raw_path else "${raw_path}?${raw_query}"
 	trimmed = trim_slashes(raw_path)
 	if trimmed != raw_path {
-		return Ok(Moved(308, if raw_query == "" trimmed else "${trimmed}?${raw_query}"))
+		return Ok(Moved(308, if (raw_query == "") trimmed else "${trimmed}?${raw_query}"))
 	}
 	flags = Shell.check_size("${url}\n0\n${motd}")?
 	model = Routes.start(flags)
@@ -139,7 +168,7 @@ reply_for = |raw_path, raw_query| {
 					Path(_) => 404
 					_ => 200
 				}
-			Ok(Page(status, Shell.page(Html.render(Routes.view, model), Html.title_of(Routes.view, model), flags)))
+			Ok(Page(status, Shell.page(shell, Html.render(Routes.view, model), Html.title_of(Routes.view, model), flags)))
 		}
 	}
 }
@@ -155,7 +184,7 @@ respond! = |request, context| {
 	match request.method() {
 		GET if path == "/api/greet" => Ok(Server.respond(greet!(context.greets, query)?))
 		GET | HEAD =>
-			match reply_for(path, query) {
+			match reply_for(context.shell, path, query) {
 				Ok(Page(status, page)) =>
 					Ok(
 						Server.respond(
@@ -186,9 +215,16 @@ status_of = |r|
 		Err(_) => 0
 	}
 
+## The shell of the tests: the shape of the dist/index.html that `boink build` writes.
+test_shell : Str
+test_shell = "<!DOCTYPE html>\n<html lang=\"en\"><head><title>app</title>\n<script type=\"module\" src=\"/_boink/boot.js\"></script>\n</head><body><div id=\"app\"></div></body></html>\n"
+
+reply_of : Str, Str -> Try(Reply, [FlagsTooBig(U64)])
+reply_of = |path, query| reply_for(test_shell, path, query)
+
 page_of : Str, Str -> Str
 page_of = |path, query|
-	match reply_for(path, query) {
+	match reply_of(path, query) {
 		Ok(Page(_, page)) => page
 		_ => ""
 	}
@@ -203,14 +239,14 @@ expect {
 	!page.contains("</script><!--") and page.contains("\\u003c/script>\\u003c!--")
 }
 # The status and the redirects of a request, in one place.
-expect status_of(reply_for("/", "")) == 200
-expect status_of(reply_for("/items/3", "name=Ada")) == 200
-expect status_of(reply_for("/nope", "")) == 404
-expect status_of(reply_for("/items/x", "")) == 404
-expect reply_for("/items/3/", "name=Ada") == Ok(Moved(308, "/items/3?name=Ada"))
-expect reply_for("/items/3//", "") == Ok(Moved(308, "/items/3"))
-expect reply_for("/account", "") == Ok(Moved(302, "/login"))
-expect status_of(reply_for("/login", "")) == 200
+expect status_of(reply_of("/", "")) == 200
+expect status_of(reply_of("/items/3", "name=Ada")) == 200
+expect status_of(reply_of("/nope", "")) == 404
+expect status_of(reply_of("/items/x", "")) == 404
+expect reply_of("/items/3/", "name=Ada") == Ok(Moved(308, "/items/3?name=Ada"))
+expect reply_of("/items/3//", "") == Ok(Moved(308, "/items/3"))
+expect reply_of("/account", "") == Ok(Moved(302, "/login"))
+expect status_of(reply_of("/login", "")) == 200
 # The shell's title is the page's (`Html.title_of`), escaped.
 expect page_of("/items/3", "").contains("<title>Items 3</title>")
 expect page_of("/nope", "").contains("<title>Not found</title>")

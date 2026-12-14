@@ -127,8 +127,8 @@
 #                      spec-web-build run first, and it fails at once when one is missing or
 #                      stale, SPW2; no Playwright: skip)
 #   e2e-deploy         zig build e2e-deploy     (scripts/e2e-deploy.sh: scripts/ssr.sh and spa.sh check,
-#                      then examples/ssr and examples/spa built and served per flavor by their
-#                      basic-webserver servers and
+#                      then examples/ssr and examples/spa built (`boink build` sites in dist/) and served per flavor by their
+#                      basic-webserver servers (the page from dist/index.html, `_boink/` immutable) and
 #                      its specs on the web runner; a skip when .roc-version is not
 #                      the nightly of the basic-webserver release (exit 77, a skip: ci.sh checks it
 #                      first with --check-version, and RELEASE_GATE=1 fails it); no Playwright: skip)
