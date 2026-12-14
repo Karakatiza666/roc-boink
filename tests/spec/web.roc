@@ -717,10 +717,17 @@ step! = |page, st, s|
 		ExpectDisabled(loc, want) => claim!(st, if (want) page.find(selector(loc)).is_disabled() else page.find(selector(loc)).is_enabled())
 		ExpectFocused(loc) => Missing.is_focused!(page, selector(loc)).map_ok(|_| st)
 		# The location, after at most 2 s: a held Back is undone by router.js with a traversal of
-		# its own (RT11), which ends after the step that went back.
+		# its own (RT11), which ends after the step that went back. One read a try, 50 ms apart
+		# (a promise in the page would not survive a page that navigates away meanwhile).
 		ExpectLocation(want) => {
-			got = page.evaluate!("(async () => { const at = () => location.pathname + location.search + location.hash; for (let k = 0; k < 40 && at() !== ${js_str(want)}; k++) await new Promise((r) => setTimeout(r, 50)); return at() })()").map_err(Str.inspect)?
-			if (got == want) Ok(st) else Err("the location is ${Emit.quote(got)}")
+			var $got = page.evaluate!("location.pathname + location.search + location.hash").map_err(Str.inspect)?
+			var $left = 40.U64
+			while $left > 0 and $got != want {
+				$left = $left - 1
+				_ = Sleep.millis!(50)
+				$got = page.evaluate!("location.pathname + location.search + location.hash").map_err(Str.inspect)?
+			}
+			if ($got == want) Ok(st) else Err("the location is ${Emit.quote($got)}")
 		}
 		# The tab's close (RT11): a `beforeunload` the page can cancel, as the browser sends it. A
 		# mounted `<boink:leave>` cancels it (the browser would ask); the page stays either way.
