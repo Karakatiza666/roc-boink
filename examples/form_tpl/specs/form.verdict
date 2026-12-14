@@ -1,0 +1,64 @@
+test "Form: invalid submit, async check, 201, 422 with a row pointer, save draft"
+ok 1 expect-text css "#state" "editing"
+ok 2 expect-text css "#name-msg" ""
+ok 3 fill css "#name" "a"
+ok 4 expect-text css "#name-msg" ""
+ok 5 blur css "#name"
+ok 6 expect-text css "#name-msg" "At least 2 characters"
+ok 7 advance 300
+ok 8 expect-request :url "/api/names/a" :method "GET" :count 0
+ok 9 click css "#save"
+ok 10 expect-text css "#email-msg" "Not an email address"
+ok 11 expect-text css "#agree-msg" "Required"
+ok 12 expect-text css "#counts" "submits 1 focus 1"
+ok 13 expect-focused css "#name"
+ok 14 expect-request :url "/api/signup" :method "POST" :count 0
+ok 15 stub-http "ann" "/api/names/ann" 200 "ann"
+ok 16 fill css "#name" "ann"
+ok 17 expect-request :url "/api/names/ann" :method "GET" :count 0
+ok 18 advance 300
+ok 19 expect-request :url "/api/names/ann" :method "GET"
+ok 20 expect-text css "#name-msg" "That name is taken"
+ok 21 stub-http "dora" "/api/names/dora" 404 ""
+ok 22 fill css "#name" "dora"
+ok 23 advance 300
+ok 24 expect-text css "#name-msg" ""
+ok 25 fill css "#email" "dora@example.com"
+ok 26 check css "#agree"
+ok 27 stub-http "created" "/api/signup" 201 "{}" :after 100
+ok 28 click css "#save"
+ok 29 click css "#save"
+ok 30 expect-text css "#state" "sending"
+ok 31 expect-request :url "/api/signup" :method "POST" :header "content-type" "application/json"
+ok 32 advance 100
+ok 33 expect-text css "#outcome" "Saved"
+ok 34 expect-text css "#state" "sent"
+ok 35 expect-text css "#clean" "clean"
+ok 36 expect-request :url "/api/signup" :method "POST"
+ok 37 stub-http "slow refusal" "/api/signup" 422 "{\"errors\":[{\"path\":\"email\",\"message\":\"already registered\"}]}" :after 100
+ok 38 fill css "#email" "dora@example.org"
+ok 39 click css "#save"
+ok 40 expect-text css "#state" "sending"
+ok 41 fill css "#email" "dora@example.net"
+ok 42 advance 100
+ok 43 expect-text css "#state" "editing"
+ok 44 expect-text css "#email-msg" ""
+ok 45 click css "#add"
+ok 46 fill css "#row-r1" "bad"
+ok 47 stub-http "refused" "/api/signup" 422 "{\"errors\":[{\"path\":\"email\",\"message\":\"already registered\"},{\"pointer\":\"#/rows/0/label\",\"detail\":\"not allowed\"}]}"
+ok 48 click css "#save"
+ok 49 expect-request :url "/api/signup" :method "POST" :count 3
+ok 50 expect-text css "#email-msg" "already registered"
+ok 51 expect-text css "#row-r1-msg" "not allowed"
+ok 52 expect-text css "#state" "editing"
+ok 53 expect-focused css "#email"
+ok 54 fill css "#email" "dora@example.org"
+ok 55 expect-text css "#email-msg" ""
+ok 56 expect-text css "#row-r1-msg" "not allowed"
+ok 57 stub-http "drafts" "/api/drafts" 200 "saved"
+ok 58 click css "#draft"
+ok 59 expect-request :url "/api/drafts" :method "PUT"
+ok 60 expect-text css "#state" "sent"
+ok 61 expect-text css "#row-r1-msg" ""
+ok 62 expect-law
+passed 62 of 62

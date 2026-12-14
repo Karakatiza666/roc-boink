@@ -70,6 +70,8 @@ const users = [
   { id: 3, name: 'cy', email: 'cy@example.com' },
 ];
 const flaked = new Set();
+// FM4 (examples/form_tpl): the hits of /api/names/<name>, the signup POSTs, the dropped requests.
+let formStats = { names: {}, posts: 0, aborts: [] };
 
 // Routes for the effect examples (examples/fetch/app.roc, examples/upload/app.roc and examples/api/app.roc).
 // Absolute paths, so they are not app prefixes.
@@ -179,6 +181,77 @@ function api(req, res, path) {
     const who = /(?:^|;\s*)session=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
     res.writeHead(who ? 200 : 401, headers('text/plain'));
     res.end(who ?? 'no session');
+    return true;
+  }
+  // FM4 (examples/form_tpl, tests/e2e/form_tpl_test.roc).
+  // GET /api/names/<name>: 200 for a taken name (ann, bob), 404 for a free one, after 50 ms, or
+  // after 1500 ms for a name that starts with "slow". Each request counts a hit for its name; one
+  // the client dropped before the answer (an `AbortController` abort) is logged in `aborts`.
+  const name = /^\/api\/names\/([^/]+)$/.exec(path)?.[1];
+  if (req.method === 'GET' && name !== undefined) {
+    const n = decodeURIComponent(name);
+    formStats.names[n] = (formStats.names[n] ?? 0) + 1;
+    const timer = setTimeout(() => {
+      res.writeHead(['ann', 'bob'].includes(n) ? 200 : 404, headers('text/plain'));
+      res.end(n);
+    }, n.startsWith('slow') ? 1500 : 50);
+    res.on('close', () => {
+      if (!res.writableFinished) formStats.aborts.push(`GET /api/names/${n}`);
+      clearTimeout(timer);
+    });
+    return true;
+  }
+  // POST /api/signup (JSON name, email, agree, rows): 422 for an email that contains "taken"
+  // (`{"errors":[{"path":"email","message":"already registered"}]}`) and for a row labeled "bad"
+  // (RFC 9457 style `{"pointer":"#/rows/<index>/label","detail":"not allowed"}`); after 1500 ms a
+  // 422 for an email that starts with "slow422" and a 201 for one that starts with "late"; any
+  // other body is a 201 at once. Counts every POST and logs one that the client dropped.
+  if (req.method === 'POST' && path === '/api/signup') {
+    const parts = [];
+    req.on('data', (c) => parts.push(c));
+    req.on('end', () => {
+      formStats.posts += 1;
+      let body = {};
+      try {
+        body = JSON.parse(Buffer.concat(parts).toString());
+      } catch {}
+      const email = String(body.email ?? '');
+      const errors = [];
+      if (email.includes('taken') || email.startsWith('slow422')) errors.push({ path: 'email', message: 'already registered' });
+      (body.rows ?? []).forEach((l, i) => {
+        if (l === 'bad') errors.push({ pointer: `#/rows/${i}/label`, detail: 'not allowed' });
+      });
+      const timer = setTimeout(
+        () => {
+          if (errors.length) {
+            res.writeHead(422, headers('application/json'));
+            return res.end(JSON.stringify({ errors }));
+          }
+          res.writeHead(201, headers('application/json'));
+          res.end(JSON.stringify({ ok: true }));
+        },
+        email.startsWith('slow422') || email.startsWith('late') ? 1500 : 0,
+      );
+      res.on('close', () => {
+        if (!res.writableFinished) formStats.aborts.push('POST /api/signup');
+        clearTimeout(timer);
+      });
+    });
+    return true;
+  }
+  // PUT /api/drafts: 200. GET /api/form-stats: the counters as JSON. DELETE /api/form-stats: reset.
+  if (req.method === 'PUT' && path === '/api/drafts') {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, headers('text/plain'));
+      res.end('saved');
+    });
+    return true;
+  }
+  if (path === '/api/form-stats') {
+    if (req.method === 'DELETE') formStats = { names: {}, posts: 0, aborts: [] };
+    res.writeHead(200, headers('application/json'));
+    res.end(JSON.stringify(formStats));
     return true;
   }
   // F3 (tests/spec/fetch_directives.roc): /moved redirects to /echo-url, which gives the
