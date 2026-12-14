@@ -1256,6 +1256,7 @@ app [Model, main] {
 
 import core.App
 import core.Io
+import core.Http
 import core.Ctx
 import core.Lens
 import core.Remote
