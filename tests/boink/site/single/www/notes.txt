@@ -1,0 +1,1 @@
+notes that the app reads at run time

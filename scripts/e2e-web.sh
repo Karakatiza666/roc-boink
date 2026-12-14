@@ -69,4 +69,9 @@ ours || { echo "port $port is held by another process, not this dev server" >&2;
 curl -sf -o /dev/null "$JOY_E2E_URL/counter/" || { echo "dev server never answered on $JOY_E2E_URL" >&2; exit 1; }
 
 cd "$root"
+# The one-file site of Web.single (RT16c): the routed template as a Path file and a Hash file,
+# over HTTP and from file:// (scripts/single-web.sh). With part 1, or with no part.
+if [ -z "$part" ] || [ "$part" = 1 ]; then
+  scripts/single-web.sh "$roc"
+fi
 "$roc" tests/e2e/run.roc

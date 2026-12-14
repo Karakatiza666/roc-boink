@@ -126,3 +126,45 @@ for (const [what, old, neu] of mutants) {
     assert.ok(failed.length > 0, `the mutant (${what}) passes every case`);
   });
 }
+
+// Web.single (RT16c, zig/boink/src/site.zig `makeSingle`) turns runtime.js and each add-on of
+// platforms/web/www into code of one inline module: the `export` keywords go and an add-on
+// becomes a function that returns what it exported. That works for a file of this shape only,
+// and boink answers any other with WEB SINGLE, so a release file of another shape fails here
+// first: no `import` (a name token `import`, which also covers `import(` and `import.meta`),
+// each `export` at the start of a line and `export [async] function|const|let|class NAME`, and no
+// script tag in the text.
+const exportsOf = (src) => {
+  const text = strip(src);
+  const toks = tokenize(text).filter((t) => t.type !== 'comment');
+  assert.equal(toks.filter((t) => t.type === 'name' && t.value === 'import').length, 0, 'an import');
+  const found = [];
+  toks.forEach((t, k) => {
+    if (t.type !== 'name' || t.value !== 'export') return;
+    assert.ok(t.start === 0 || text[t.start - 1] === '\n', `an export not at the start of a line (offset ${t.start})`);
+    const at = toks[k + 1].value === 'async' ? k + 2 : k + 1;
+    assert.ok(['function', 'const', 'let', 'class'].includes(toks[at].value), `export ${toks[at].value}: not a declaration`);
+    found.push(toks[at + 1].value);
+  });
+  assert.ok(!/<\/?script/i.test(text), 'a script tag in the text of an inline module');
+  return found;
+};
+
+test('runtime.js has the export shape of Web.single: only `export async function mount`', () => {
+  assert.deepEqual(exportsOf(readFileSync(path.join(www, 'runtime.js'), 'utf8')), ['mount']);
+});
+
+test('the add-ons (router.js, stream.js) have the add-on shape of Web.single: no import, declared exports', () => {
+  assert.deepEqual(exportsOf(readFileSync(path.join(www, 'router.js'), 'utf8')), ['leave', 'router']);
+  assert.deepEqual(exportsOf(readFileSync(path.join(www, 'stream.js'), 'utf8')), ['stream']);
+  // Any other add-on of the platform is checked too: a new file must have the shape.
+  for (const f of readdirSync(www).filter((f) => /^(router|pointer|stream)\.js$/.test(f))) assert.ok(exportsOf(readFileSync(path.join(www, f), 'utf8')).length > 0, f);
+});
+
+test('the shape check refuses another shape', () => {
+  assert.throws(() => exportsOf('import x from "./x.js";\nexport function f() {}\n'), /an import/);
+  assert.throws(() => exportsOf('const a = 1;\nexport { a };\n'), /not a declaration/);
+  assert.throws(() => exportsOf('export default function f() {}\n'), /not a declaration/);
+  assert.throws(() => exportsOf('const a = 1; export const b = 2;\n'), /start of a line/);
+  assert.throws(() => exportsOf('export function f() { return "</script>"; }\n'), /script tag/);
+});

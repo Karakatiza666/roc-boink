@@ -101,6 +101,8 @@ const Maker = struct {
     errors: u32 = 0,
     /// The app's own rules, `www/hosts/`.
     app_hosts: hostsm.AppRules = .{},
+    /// A `Web.single` file: no host configs, so `www/hosts/` and the names of host configs are files like any.
+    single: bool = false,
 
     fn fail(m: *Maker, file: []const u8, title: []const u8, comptime fmt: []const u8, args: anytype) !void {
         var d: diagm.Diag = .{ .gpa = m.a, .file = file, .src = "" };
@@ -257,7 +259,7 @@ fn walkWww(m: *Maker, www_dir: []const u8, rel: []const u8, template: *?[]const 
         // A dot file is not copied; `.htaccess` is looked at (it is a host config), and so is
         // every file of `www/hosts/`.
         if (e.name.len == 0) continue;
-        if (e.name[0] == '.' and !(std.mem.eql(u8, rel, "hosts") or (rel.len == 0 and std.mem.eql(u8, e.name, ".htaccess")))) continue;
+        if (e.name[0] == '.' and !(!m.single and (std.mem.eql(u8, rel, "hosts") or (rel.len == 0 and std.mem.eql(u8, e.name, ".htaccess"))))) continue;
         try names.append(a, .{ .name = try a.dupe(u8, e.name), .kind = e.kind });
     }
     std.mem.sort(Ent, names.items, {}, struct {
@@ -276,7 +278,7 @@ fn walkWww(m: *Maker, www_dir: []const u8, rel: []const u8, template: *?[]const 
                     m.errors += 1;
                     continue;
                 }
-                if (std.mem.eql(u8, rel, "hosts")) {
+                if (!m.single and std.mem.eql(u8, rel, "hosts")) {
                     try m.fail(try std.fs.path.join(a, &.{ www_dir, sub }), "WEB HOSTS", "`www/hosts/` holds the app's own rules for a host config that boink writes (`_redirects`, `_headers`, `.htaccess`, `staticwebapp.config.json`), no directory.", .{});
                     continue;
                 }
@@ -284,7 +286,7 @@ fn walkWww(m: *Maker, www_dir: []const u8, rel: []const u8, template: *?[]const 
             },
             .file, .sym_link => {
                 const data = d.readFileAlloc(m.io, e.name, a, .limited(1 << 30)) catch continue;
-                if (std.mem.eql(u8, rel, "hosts")) {
+                if (!m.single and std.mem.eql(u8, rel, "hosts")) {
                     if (std.mem.eql(u8, e.name, "_redirects")) {
                         m.app_hosts.redirects = data;
                     } else if (std.mem.eql(u8, e.name, "_headers")) {
@@ -296,7 +298,7 @@ fn walkWww(m: *Maker, www_dir: []const u8, rel: []const u8, template: *?[]const 
                     } else try m.fail(try std.fs.path.join(a, &.{ www_dir, sub }), "WEB HOSTS", "boink reads `_redirects`, `_headers`, `.htaccess` and `staticwebapp.config.json` here: the app's own rules for the host config of that name, which boink writes before its own. Move or remove this file.", .{});
                     continue;
                 }
-                if (rel.len == 0 and isHostName(e.name)) {
+                if (!m.single and rel.len == 0 and isHostName(e.name)) {
                     try m.fail(try std.fs.path.join(a, &.{ www_dir, sub }), "WEB CLASH", "boink writes `{s}` in the site (the rules of the routes, the 404 page and caching), so a file of `www/` cannot have its name: one of the two rule sets would silently win. Put the app's own rules in `www/hosts/{s}`: boink writes them before its own.", .{ e.name, e.name });
                     continue;
                 }
@@ -343,6 +345,13 @@ fn hasCsp(t: []const u8) bool {
 /// The app's `www/index.html` with boink's tags before `</head>`; null after a WEB SHELL
 /// message.
 fn spliceTemplate(m: *Maker, shown: []const u8, t: []const u8, tags: Tags) !?[]const u8 {
+    if (!try checkTemplate(m, shown, t)) return null;
+    const close = ifind(t, "</head>", 0).?;
+    return try std.mem.concat(m.a, u8, &.{ t[0..close], tags.csp, tags.links, tags.script, t[close..] });
+}
+
+/// Whether the template may be a shell: false after a WEB SHELL message.
+fn checkTemplate(m: *Maker, shown: []const u8, t: []const u8) !bool {
     const a = m.a;
     var d: diagm.Diag = .{ .gpa = a, .file = shown, .src = t };
     const why: ?struct { at: usize, text: []const u8 } = blk: {
@@ -360,10 +369,9 @@ fn spliceTemplate(m: *Maker, shown: []const u8, t: []const u8, tags: Tags) !?[]c
         if (d.report(w.at, "WEB SHELL", "{s}", .{w.text}) == error.OutOfMemory) return error.OutOfMemory;
         try m.out.appendSlice(a, d.out.items);
         m.errors += 1;
-        return null;
+        return false;
     }
-    const close = ifind(t, "</head>", 0).?;
-    return try std.mem.concat(a, u8, &.{ t[0..close], tags.csp, tags.links, tags.script, t[close..] });
+    return true;
 }
 
 /// Whether `p` is in a `<script ...>` tag's attributes (the page loads runtime.js).
@@ -406,6 +414,303 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     }
     try o.appendSlice(a, "});\n");
     return o.items;
+}
+
+// ---- Web.single: one HTML file (RT16c) ----
+
+/// A module of the platform for the inline script: its text with the `export` keywords of
+/// its top-level declarations removed, and what it exported.
+const Stripped = struct { text: []const u8, names: []const []const u8 };
+
+/// `text` is a module of the shape the platform's `www/` files have: no `import`, and each export
+/// a declaration at the start of a line (`export async function mount`, `export const leave`).
+/// Null after a WEB SINGLE message.
+fn stripExports(m: *Maker, file: []const u8, text: []const u8) !?Stripped {
+    const a = m.a;
+    var o: std.ArrayList(u8) = .empty;
+    var names: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var first = true;
+    while (lines.next()) |line| {
+        if (!first) try o.append(a, '\n');
+        first = false;
+        if (std.mem.startsWith(u8, line, "import ")) {
+            try m.fail(file, "WEB SINGLE", "`{s}` has an `import`: a file of the platform is one module with no import, so it can be a function of the one file.", .{file});
+            return null;
+        }
+        if (!std.mem.startsWith(u8, line, "export ")) {
+            try o.appendSlice(a, line);
+            continue;
+        }
+        var rest = line["export ".len..];
+        const rest0 = rest;
+        if (std.mem.startsWith(u8, rest, "async ")) rest = rest["async ".len..];
+        var ok = false;
+        for ([_][]const u8{ "function", "const", "let", "class" }) |kw| {
+            if (std.mem.startsWith(u8, rest, kw) and rest.len > kw.len and (rest[kw.len] == ' ' or rest[kw.len] == '*')) {
+                rest = std.mem.trimStart(u8, rest[kw.len..], " *");
+                ok = true;
+                break;
+            }
+        }
+        var end: usize = 0;
+        while (end < rest.len and (std.ascii.isAlphanumeric(rest[end]) or rest[end] == '_' or rest[end] == '$')) end += 1;
+        if (!ok or end == 0) {
+            try m.fail(file, "WEB SINGLE", "`{s}` has an `export` that is not `export function NAME`, `export async function NAME` or `export const NAME`: boink makes the module a function of the one file.", .{file});
+            return null;
+        }
+        try names.append(a, rest[0..end]);
+        try o.appendSlice(a, rest0);
+    }
+    return .{ .text = o.items, .names = names.items };
+}
+
+/// `text` with each `needle` written `with`.
+fn replaceAll(a: Allocator, text: []const u8, needle: []const u8, with: []const u8) ![]const u8 {
+    if (std.mem.indexOf(u8, text, needle) == null) return text;
+    var o: std.ArrayList(u8) = .empty;
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, text, at, needle)) |p| {
+        try o.appendSlice(a, text[at..p]);
+        try o.appendSlice(a, with);
+        at = p + needle.len;
+    }
+    try o.appendSlice(a, text[at..]);
+    return o.items;
+}
+
+fn mimeOf(path: []const u8) []const u8 {
+    const table = [_][2][]const u8{
+        .{ ".svg", "image/svg+xml" },     .{ ".png", "image/png" },   .{ ".jpg", "image/jpeg" },  .{ ".jpeg", "image/jpeg" },
+        .{ ".gif", "image/gif" },         .{ ".webp", "image/webp" }, .{ ".avif", "image/avif" }, .{ ".ico", "image/x-icon" },
+        .{ ".woff2", "font/woff2" },      .{ ".woff", "font/woff" },  .{ ".ttf", "font/ttf" },    .{ ".otf", "font/otf" },
+        .{ ".json", "application/json" }, .{ ".txt", "text/plain" },  .{ ".mp3", "audio/mpeg" },  .{ ".ogg", "audio/ogg" },
+        .{ ".wav", "audio/wav" },         .{ ".mp4", "video/mp4" },   .{ ".webm", "video/webm" },
+    };
+    for (table) |e| if (std.ascii.endsWithIgnoreCase(path, e[0])) return e[1];
+    return "application/octet-stream";
+}
+
+/// `data:` URL of a file of `www/`.
+fn dataUrl(a: Allocator, f: File) ![]const u8 {
+    const enc = std.base64.standard.Encoder;
+    const buf = try a.alloc(u8, enc.calcSize(f.data.len));
+    return try std.fmt.allocPrint(a, "data:{s};base64,{s}", .{ mimeOf(f.path), enc.encode(buf, f.data) });
+}
+
+/// The index of the `www/` file a reference names (a relative path, `./` and `?query` or
+/// `#fragment` dropped), or null: an absolute path, a URL and a missing file name none.
+fn wwwIndex(files: []const File, ref: []const u8) ?usize {
+    var r = ref;
+    while (std.mem.startsWith(u8, r, "./")) r = r[2..];
+    if (std.mem.indexOfAny(u8, r, "?#")) |q| r = r[0..q];
+    if (r.len == 0 or r[0] == '/') return null;
+    for (files, 0..) |f, k| if (std.mem.eql(u8, f.path, r)) return k;
+    return null;
+}
+
+/// A stylesheet with each `url(x)` that names a file of `www/` written as a `data:` URL.
+fn inlineCss(a: Allocator, css: []const u8, files: []const File, used: []bool) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, css, at, "url(")) |p| {
+        const close = std.mem.indexOfScalarPos(u8, css, p, ')') orelse break;
+        const arg = std.mem.trim(u8, css[p + 4 .. close], " \t\r\n\"'");
+        try o.appendSlice(a, css[at..p]);
+        if (wwwIndex(files, arg)) |k| {
+            used[k] = true;
+            try o.print(a, "url(\"{s}\")", .{try dataUrl(a, files[k])});
+        } else try o.appendSlice(a, css[p .. close + 1]);
+        at = close + 1;
+    }
+    try o.appendSlice(a, css[at..]);
+    return o.items;
+}
+
+/// The attribute values `href="x"` and `src="x"` of a tag, with the ones that name a file of
+/// `www/` written as `data:` URLs.
+fn inlineAttrs(a: Allocator, tag: []const u8, files: []const File, used: []bool) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    var at: usize = 0;
+    var i: usize = 0;
+    while (i < tag.len) : (i += 1) {
+        if (i == 0 or !std.ascii.isWhitespace(tag[i - 1])) continue;
+        const name: []const u8 = if (std.ascii.startsWithIgnoreCase(tag[i..], "href=")) "href=" else if (std.ascii.startsWithIgnoreCase(tag[i..], "src=")) "src=" else continue;
+        const q = i + name.len;
+        if (q >= tag.len or (tag[q] != '"' and tag[q] != '\'')) continue;
+        const end = std.mem.indexOfScalarPos(u8, tag, q + 1, tag[q]) orelse break;
+        if (wwwIndex(files, tag[q + 1 .. end])) |k| {
+            used[k] = true;
+            try o.appendSlice(a, tag[at .. q + 1]);
+            try o.appendSlice(a, try dataUrl(a, files[k]));
+            at = end;
+        }
+        i = end;
+    }
+    try o.appendSlice(a, tag[at..]);
+    return o.items;
+}
+
+/// The template with its tags that name a file of `www/` inlined: a stylesheet link of a top-level
+/// `.css` goes (its text is in the `<style>`), `href` and `src` become `data:` URLs.
+fn inlineTemplate(a: Allocator, t: []const u8, files: []const File, used: []bool) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    var at: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, t, at, '<')) |p| {
+        const close = std.mem.indexOfScalarPos(u8, t, p, '>') orelse break;
+        const tag = t[p .. close + 1];
+        try o.appendSlice(a, t[at..p]);
+        at = close + 1;
+        if (std.ascii.startsWithIgnoreCase(tag, "<link") and ifind(tag, "stylesheet", 0) != null) {
+            if (ifind(tag, "href=", 0)) |h| {
+                const q = h + 5;
+                if (q < tag.len and (tag[q] == '"' or tag[q] == '\'')) if (std.mem.indexOfScalarPos(u8, tag, q + 1, tag[q])) |e| {
+                    if (wwwIndex(files, tag[q + 1 .. e])) |k| if (std.mem.indexOfScalar(u8, files[k].path, '/') == null and std.mem.endsWith(u8, files[k].path, ".css")) {
+                        // The line break after it goes too.
+                        if (at < t.len and t[at] == '\n') at += 1;
+                        continue;
+                    };
+                };
+            }
+        }
+        try o.appendSlice(a, try inlineAttrs(a, tag, files, used));
+    }
+    try o.appendSlice(a, t[at..]);
+    return o.items;
+}
+
+/// The one file of `Web.single` (RT16c): `Made.files` has it, at `web.path`.
+///
+///     <!DOCTYPE html>
+///     <html lang="en"><head> ... the CSP meta (the SHA-256 of the module), <style> ... </style></head>
+///     <body><div id="app"></div>
+///     <script type="application/octet-stream" id="boink-wasm">BASE64</script>
+///     <script type="module">runtime.js without `export`; the add-ons as functions; the boot</script>
+///
+/// A script of another `type` is never run and the CSP does not apply to it: the wasm is its
+/// text. The module decodes it and gives the bytes to `mount`. The add-ons are inlined as
+/// functions that run when runtime.js asks for them (the first time an op needs one).
+pub fn makeSingle(a: Allocator, io: Io, in: Input) !Made {
+    var m: Maker = .{ .a = a, .io = io, .in = in, .single = true };
+    var template: ?[]const u8 = null;
+    var www: std.ArrayList(File) = .empty;
+    const www_dir = if (std.mem.eql(u8, in.app_dir, ".")) "www" else try std.fs.path.join(a, &.{ in.app_dir, "www" });
+    try walkWww(&m, www_dir, "", &template, &www);
+    if (template) |t| _ = try checkTemplate(&m, try std.fs.path.join(a, &.{ www_dir, "index.html" }), t);
+    const runtime = try stripExports(&m, "runtime.js", in.platform.runtime);
+    if (runtime != null and std.mem.indexOf(u8, runtime.?.text, "async function mount(") == null)
+        try m.fail("runtime.js", "WEB SINGLE", "runtime.js has no `export async function mount`.", .{});
+    var adds: std.ArrayList(Stripped) = .empty;
+    for (in.platform.addons) |ad| {
+        const file = try std.fmt.allocPrint(a, "{s}.js", .{ad.name});
+        if (try stripExports(&m, file, ad.text)) |s| try adds.append(a, s);
+    }
+    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors };
+
+    // The CSS of `www/`, in name order, and the files that it and the template name.
+    const used = try a.alloc(bool, www.items.len);
+    @memset(used, false);
+    var css: std.ArrayList(u8) = .empty;
+    for (www.items, 0..) |f, k| if (std.mem.indexOfScalar(u8, f.path, '/') == null and std.mem.endsWith(u8, f.path, ".css")) {
+        used[k] = true;
+        try css.appendSlice(a, try inlineCss(a, f.data, www.items, used));
+        if (!std.mem.endsWith(u8, css.items, "\n")) try css.append(a, '\n');
+    };
+    const style = if (css.items.len == 0) "" else try std.fmt.allocPrint(a, "<style>\n{s}</style>\n", .{try replaceAll(a, css.items, "</style", "<\\/style")});
+    const page: ?[]const u8 = if (template) |t| try inlineTemplate(a, t, www.items, used) else null;
+
+    // The module.
+    var js: std.ArrayList(u8) = .empty;
+    try js.appendSlice(a, runtime.?.text);
+    if (!std.mem.endsWith(u8, js.items, "\n")) try js.append(a, '\n');
+    try js.appendSlice(a, "{\n");
+    try js.appendSlice(a, "const lazy = (f) => {\n  let v;\n  return async () => (v ??= f());\n};\n");
+    try js.appendSlice(a, "const addons = {\n");
+    for (in.platform.addons, adds.items) |ad, s| {
+        try js.print(a, "  {s}: lazy(() => {{\n", .{ad.name});
+        try js.appendSlice(a, s.text);
+        if (!std.mem.endsWith(u8, s.text, "\n")) try js.append(a, '\n');
+        try js.appendSlice(a, "    return { ");
+        for (s.names, 0..) |n, k| try js.print(a, "{s}{s}", .{ if (k == 0) "" else ", ", n });
+        try js.appendSlice(a, " };\n  }),\n");
+    }
+    try js.appendSlice(a, "};\n");
+    try js.appendSlice(a, try bootSingle(a, in));
+    try js.appendSlice(a, "}\n");
+    const module = try replaceAll(a, js.items, "</script", "<\\/script");
+
+    // The CSP: the SHA-256 of the module's exact text.
+    var sum: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(module, &sum, .{});
+    const enc = std.base64.standard.Encoder;
+    var hb: [enc.calcSize(32)]u8 = undefined;
+    const own_csp = if (template) |t| hasCsp(t) else false;
+    const csp: []const u8 = if (own_csp) "" else try std.fmt.allocPrint(a, "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'sha256-{s}' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'\">\n", .{enc.encode(&hb, &sum)});
+    const wb = try a.alloc(u8, enc.calcSize(in.wasm.len));
+    const scripts = try std.fmt.allocPrint(a, "<script type=\"application/octet-stream\" id=\"boink-wasm\">{s}</script>\n<script type=\"module\">{s}</script>\n", .{ enc.encode(wb, in.wasm), module });
+
+    const html: []const u8 = if (page) |t| blk: {
+        const head = ifind(t, "</head>", 0).?;
+        const body = std.mem.lastIndexOf(u8, t, "</body>") orelse (std.mem.lastIndexOf(u8, t, "</html>") orelse t.len);
+        break :blk try std.mem.concat(a, u8, &.{ t[0..head], csp, style, t[head..body], scripts, t[body..] });
+    } else try std.fmt.allocPrint(a,
+        \\<!DOCTYPE html>
+        \\<html lang="en"><head><meta charset="utf-8">
+        \\<meta name="viewport" content="width=device-width, initial-scale=1">
+        \\{s}<title>{s}</title>
+        \\{s}</head><body><div id="app"></div>
+        \\{s}</body></html>
+        \\
+    , .{ csp, in.name, style, scripts });
+
+    // What the file does not hold: `www/` files that no CSS or template names.
+    var rest: std.ArrayList(u8) = .empty;
+    var n_rest: usize = 0;
+    for (www.items, used) |f, u| if (!u) {
+        try rest.print(a, "{s}`{s}`", .{ if (n_rest == 0) "" else ", ", f.path });
+        n_rest += 1;
+    };
+    if (n_rest > 0) {
+        var d: diagm.Diag = .{ .gpa = a, .file = www_dir, .src = "" };
+        try d.warn(0, "WEB SINGLE ASSETS", "These files of `www/` are not in the file: {s}. A page of one file reads a file only where the CSS or the page names it (`url(img/x.png)`, `<link rel=\"icon\" href=\"favicon.ico\">`). Reference them by a full URL, or use Web.site.", .{rest.items});
+        try m.out.appendSlice(a, d.out.items);
+    }
+    const files = try a.alloc(File, 1);
+    files[0] = .{ .path = in.web.path, .data = html };
+    return .{ .files = files, .messages = m.out.items };
+}
+
+/// The boot of the module: the wasm from the data block, the flags, the options and the add-ons.
+fn bootSingle(a: Allocator, in: Input) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    const routed = in.statics != null;
+    const urls_hash = in.web.urls == .hash;
+    try o.appendSlice(a, "const b64 = document.getElementById('boink-wasm').textContent;\n");
+    if (routed and !urls_hash) {
+        const cut = if (std.mem.eql(u8, in.web.base, "/")) 0 else in.web.base.len;
+        // A page opened from disk keeps its route in the fragment (router.js says so once).
+        try o.print(a, "const at = location.protocol === 'file:' ? location.hash.slice(1) || '/' : (location.pathname.slice({d}) || '/') + location.search + location.hash;\n", .{cut});
+    }
+    try o.appendSlice(a, "window.app = await mount({\n");
+    try o.appendSlice(a, "  wasm: Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),\n");
+    try o.appendSlice(a, "  root: document.getElementById('app'),\n");
+    if (!routed) {
+        try o.appendSlice(a, "  flags: '',\n");
+    } else if (urls_hash) {
+        try o.appendSlice(a, "  flags: `${location.hash.slice(1) || '/'}\\n${history.state?.i ?? 0}`,\n");
+    } else try o.appendSlice(a, "  flags: `${at}\\n${history.state?.i ?? 0}`,\n");
+    try o.print(a, "  check: {s},\n", .{if (in.check) "true" else "false"});
+    // The file's name: Chromium gives every `file:` page one storage, so two files need two prefixes.
+    try o.print(a, "  storagePrefix: '{s}:',\n", .{std.fs.path.stem(in.web.path)});
+    if (in.platform.addons.len > 0) try o.appendSlice(a, "  addons,\n");
+    try o.appendSlice(a, "});\n");
+    return o.items;
+}
+
+/// The build summary of a single file.
+pub fn singleSummary(a: Allocator, path: []const u8, bytes: usize) ![]const u8 {
+    const p = if (std.mem.startsWith(u8, path, "./")) path[2..] else path;
+    return try std.fmt.allocPrint(a, "single: {s} ({d} bytes: the wasm, the runtime, the add-ons and the CSS in one file)\n", .{ p, bytes });
 }
 
 // ---- the files on disk ----
@@ -654,4 +959,66 @@ test "site: the template gets boink's tags before </head>, its own CSP is kept, 
     }
     try std.testing.expectEqual(@as(u32, 4), m.errors);
     try std.testing.expect(std.mem.indexOf(u8, m.out.items, "── ● WEB SHELL ── www/index.html") != null);
+}
+
+test "single: the wasm is a data block, the module has no export, the CSP is the SHA-256 of the module" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(&.{"/about"}, .{ .shape = .single, .path = "out/app.html", .base = "/docs" });
+    in.platform = .{
+        .runtime = "export async function mount(o) {\n  return o;\n}\n",
+        .addons = &.{.{ .name = "router", .text = "export const leave = 1;\nexport function router() {}\n" }},
+    };
+    const s = try makeSingle(a, std.testing.io, in);
+    try std.testing.expectEqual(@as(u32, 0), s.errors);
+    try std.testing.expectEqualStrings("out/app.html", s.files[0].path);
+    const html = s.files[0].data;
+    try std.testing.expect(std.mem.indexOf(u8, html, "<script type=\"application/octet-stream\" id=\"boink-wasm\">d2FzbS1ieXRlcw==</script>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, html, "export") == null);
+    try std.testing.expect(std.mem.indexOf(u8, html, "async function mount(o) {") != null);
+    try std.testing.expect(std.mem.indexOf(u8, html, "return { leave, router };") != null);
+    try std.testing.expect(std.mem.indexOf(u8, html, "location.pathname.slice(5) || '/'") != null);
+    try std.testing.expect(std.mem.indexOf(u8, html, "storagePrefix: 'app:',") != null);
+    const open = "<script type=\"module\">";
+    const from = std.mem.indexOf(u8, html, open).? + open.len;
+    const module = html[from..std.mem.indexOfPos(u8, html, from, "</script>").?];
+    var sum: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(module, &sum, .{});
+    var b: [44]u8 = undefined;
+    const want = try std.fmt.allocPrint(a, "script-src 'sha256-{s}' 'wasm-unsafe-eval'", .{std.base64.standard.Encoder.encode(&b, &sum)});
+    try std.testing.expect(std.mem.indexOf(u8, html, want) != null);
+}
+
+test "single: an import or an export of another shape is WEB SINGLE; a </script in the text is escaped" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(null, .{ .shape = .single, .path = "app.html" });
+    in.platform = .{ .runtime = "import x from './x.js';\nexport async function mount() {}\n" };
+    const bad = try makeSingle(a, std.testing.io, in);
+    try std.testing.expectEqual(@as(u32, 1), bad.errors);
+    in.platform = .{ .runtime = "export async function mount() {}\n", .addons = &.{.{ .name = "router", .text = "const a = 1;\nexport { a };\n" }} };
+    try std.testing.expectEqual(@as(u32, 1), (try makeSingle(a, std.testing.io, in)).errors);
+    in.platform = .{ .runtime = "export async function mount() { return '</script>'; }\n" };
+    const ok = try makeSingle(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, ok.files[0].data, "'<\\/script>'") != null);
+    try std.testing.expect(std.mem.indexOf(u8, ok.files[0].data, "flags: '',") != null);
+}
+
+test "single: url() and href name files of www/, which become data URLs" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = [_]File{ .{ .path = "img/a.svg", .data = "<svg/>" }, .{ .path = "favicon.ico", .data = "ico" }, .{ .path = "style.css", .data = "" } };
+    var used = [_]bool{ false, false, false };
+    const css = try inlineCss(a, "a{background:url('img/a.svg') no-repeat}b{background:url(https://x/y.png)}", &files, &used);
+    try std.testing.expect(std.mem.indexOf(u8, css, "url(\"data:image/svg+xml;base64,PHN2Zy8+\")") != null);
+    try std.testing.expect(std.mem.indexOf(u8, css, "url(https://x/y.png)") != null);
+    try std.testing.expect(used[0] and !used[1]);
+    const t = try inlineTemplate(a, "<head><link rel=\"icon\" href=\"favicon.ico\">\n<link rel=\"stylesheet\" href=\"style.css\">\n<a href=\"/abs\"></a></head>", &files, &used);
+    try std.testing.expect(std.mem.indexOf(u8, t, "<link rel=\"icon\" href=\"data:image/x-icon;base64,aWNv\">") != null);
+    try std.testing.expect(std.mem.indexOf(u8, t, "stylesheet") == null);
+    try std.testing.expect(std.mem.indexOf(u8, t, "href=\"/abs\"") != null);
+    try std.testing.expect(used[1]);
 }

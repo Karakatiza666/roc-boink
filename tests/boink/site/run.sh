@@ -100,6 +100,27 @@ for c in unrouted routed template hash; do
   compare "$c" "$out"
 done
 
+# Web.single (RT16c): one file at the path of `Web.single`, nothing else written. single.py checks
+# each file (the data block is the wasm, the CSP names the SHA-256 of the module, no export or
+# import in it, no file loaded) and gives its golden text: the head, the wasm block, the add-on
+# wrappers and the boot. `single` is routed at base /docs with the app's own template (an icon and a
+# stylesheet that are inlined, and `www/notes.txt`, which is told as WEB SINGLE ASSETS);
+# `single_hash` is a Hash file with boink's shell.
+for c in single single_hash; do
+  cp -r "$here/$c" "$work/$c"
+  site "$c" one.wasm
+  case $c in single) out=$work/$c/out/app.html ;; *) out=$work/$c/app.html ;; esac
+  if ! grep -q '^exit 0$' "$work/$c.log" || [ ! -f "$out" ]; then bad "$c: boink site failed"; cat "$work/$c.log"; continue; fi
+  python3 -I "$here/single.py" check "$out" "$work/one.wasm" || bad "$c: the file"
+  { sed -e "s|$work|WORK|g" -e 's/^\(single: .*\) ([0-9]* bytes:/\1 (N bytes:/' "$work/$c.log"; python3 -I "$here/single.py" dump "$out"; } > "$work/$c.actual"
+  if [ "${UPDATE:-}" = 1 ]; then cp "$work/$c.actual" "$here/expected/$c.txt"; continue; fi
+  if ! diff -u "$here/expected/$c.txt" "$work/$c.actual" > "$work/$c.diff"; then bad "$c: not the golden expected/$c.txt"; head -30 "$work/$c.diff"; fi
+done
+grep -q '^single: out/app.html (' "$work/single.log" || bad "single: the summary line"
+grep -q 'WEB SINGLE ASSETS' "$work/single.log" && grep -q '`notes.txt`' "$work/single.log" || bad "single: WEB SINGLE ASSETS for notes.txt"
+if grep -q 'favicon.ico`\|logo.svg`' "$work/single.log"; then bad "single: a file that is inlined is told as missing"; fi
+[ ! -e "$work/single/out/index.html" ] && [ ! -d "$work/single/.boink/app/hosts" ] || bad "single: a site next to the file"
+
 # The summary lines, the hosts' view of the shells of the routed case.
 grep -q '^site: public/ (index.html, 5 static pages, 404.html; 200 rewrites for posts/\[\.\.\.rest\], users/\[id=U64\], \[\[lang\]\]/guide)$' "$work/routed.log" || bad "routed: the summary line"
 grep -q '^hosts: public/_redirects, public/_headers, public/staticwebapp.config.json, public/.htaccess, public/.nojekyll$' "$work/routed.log" || bad "routed: the hosts line"

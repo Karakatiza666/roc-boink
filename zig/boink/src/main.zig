@@ -909,7 +909,6 @@ fn sitePlan(ctx: *Ctx, args: []const [:0]const u8) !?SitePlan {
 
 /// The site of the wasm that roc made: files, messages, the summary line. `code`: roc's exit.
 fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
-    if (ctx.web.shape != .site) return code;
     const wasm = Io.Dir.cwd().readFileAlloc(ctx.io, plan.wasm, ctx.a, .limited(1 << 30)) catch {
         try ctx.err.print(ctx.a, "boink: roc made no wasm file ({s})\n", .{plan.wasm});
         return 1;
@@ -926,7 +925,7 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     };
     const statics: ?[]const []const u8 = if (ctx.routes) |t| t.statics else null;
     const dynamics: []const hostsm.Pattern = if (ctx.routes) |t| t.dynamics else &.{};
-    const made = try sitem.make(ctx.a, ctx.io, .{
+    const input: sitem.Input = .{
         .app_dir = plan.app_dir,
         .name = name,
         .web = ctx.web,
@@ -935,7 +934,20 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         .statics = statics,
         .dynamics = dynamics,
         .check = plan.check,
-    });
+    };
+    if (ctx.web.shape == .single) {
+        // `Web.single` (RT16c): one HTML file at the output path.
+        const one = try sitem.makeSingle(ctx.a, ctx.io, input);
+        try ctx.err.appendSlice(ctx.a, one.messages);
+        if (one.errors > 0) return 1;
+        const file = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
+        if (std.fs.path.dirname(file)) |dir| try Io.Dir.cwd().createDirPath(ctx.io, dir);
+        try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = file, .data = one.files[0].data });
+        flushErr(ctx);
+        try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.singleSummary(ctx.a, file, one.files[0].data.len));
+        return code;
+    }
+    const made = try sitem.make(ctx.a, ctx.io, input);
     try ctx.err.appendSlice(ctx.a, made.messages);
     if (made.errors > 0) return 1;
     const out_dir = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });

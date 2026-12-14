@@ -1,0 +1,53 @@
+── ○ ROUTE FALLBACK ── routes/Page.boink:1:1
+
+1 | <p>page</p>
+    ^
+
+No page matches every URL, so a URL that no page matches is `Route.NotFound` and shows the root layout with no page in it. Add a not-found page: `routes/[...path]/Page.boink`.
+
+── ○ WEB SINGLE ASSETS ── www:1:1
+
+1 | 
+    ^
+
+These files of `www/` are not in the file: `notes.txt`. A page of one file reads a file only where the CSS or the page names it (`url(img/x.png)`, `<link rel="icon" href="favicon.ico">`). Reference them by a full URL, or use Web.site.
+
+single: out/app.html (N bytes: the wasm, the runtime, the add-ons and the CSS in one file)
+exit 0
+== head
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>One file</title>
+<link rel="icon" href="data:image/x-icon;base64,aWNvbg==">
+<meta http-equiv="Content-Security-Policy" content="script-src 'sha256-HASH' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'">
+<style>
+body { margin: 0; background: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4K") no-repeat }
+.far { background: url(https://example.com/a.png) }
+</style>
+</head>
+<body><div id="app">loading</div>
+== wasm
+d2FzbSBieXRlcyBvbmU=
+== addons
+  router: lazy(() => {
+    return { leave, router };
+  stream: lazy(() => {
+    return { stream };
+== boot
+const b64 = document.getElementById('boink-wasm').textContent;
+const at = location.protocol === 'file:' ? location.hash.slice(1) || '/' : (location.pathname.slice(5) || '/') + location.search + location.hash;
+window.app = await mount({
+  wasm: Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),
+  root: document.getElementById('app'),
+  flags: `${at}\n${history.state?.i ?? 0}`,
+  check: false,
+  storagePrefix: 'app:',
+  addons,
+});
+}
+== tail
+</script>
+</body>
+</html>
