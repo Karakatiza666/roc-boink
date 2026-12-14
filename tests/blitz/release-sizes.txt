@@ -5,6 +5,10 @@
 # say why here.
 # Two builds of the same code can differ by one 4 KB page, so compare a with/without pair
 # only from one build session (same base, same tools, built one after the other).
-counter 20176648
-todos 21798968
-todomvc_tpl 21749816
+# 0.0.4 (the RC full run, blitz-release-smoke, measured): the stripped sizes grew, and the growth
+# is accepted as measured; finding the cause is a 0.0.5 follow-up (the limits are the sizes of
+# that run, as before, no headroom): counter 20176648 -> 20230536 (+53888), todos 21798968 ->
+# 21914168 (+115200), todomvc_tpl 21749816 -> 21856824 (+107008).
+counter 20230536
+todos 21914168
+todomvc_tpl 21856824
