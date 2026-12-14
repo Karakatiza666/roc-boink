@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.0.4 (Unreleased)
+## 0.0.4 (2026-12-15)
 
 - `<boink:persist stored={...} bind:value={...} onproblem={...} />`: the template element of `View.persist` (see ST8). The `bind:` path gives the lens, `onproblem` is a handler of the `Stored.Problem`. Tutorial lesson 2 and the recipe "Stored settings" use it.
 
