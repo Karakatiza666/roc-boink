@@ -50,6 +50,10 @@ init! = |flags, _ctx| {
 motto_text : Str
 motto_text = "a constant string, not on the heap"
 
+# The tail of the `stale` button's strings: long, so their blocks are of a size nothing else takes.
+stale_text : Str
+stale_text = " a string for the stale button, long enough that its block is of a size class of its own, well past the other strings of this app and the closures of its replies"
+
 no_row : {} -> Row
 no_row = |{}| { name: "", tags: [] }
 
@@ -118,6 +122,25 @@ view =
 				[text_of(|m| "capture ${m.log.len().to_str()}")],
 			),
 			el("button", [attr("id", "log"), on_click(|m| { ..m, log: m.log.append("x") })], [text("log")]),
+			# Right: a dropped last item leaves its old string pointer in the list's spare capacity.
+			# The new string takes the freed block, and two replies hold it. Not a part of the model.
+			el(
+				"button",
+				[
+					attr("id", "stale"),
+					on_click_with(
+						|m, ctx| {
+							grown = m.log.append(Str.concat(m.log.first() ?? "", stale_text))
+							log = grown.drop_at(grown.len() - 1)
+							fresh = Str.concat(m.log.first() ?? "", stale_text)
+							ctx.after!(600_000, |s| { ..s, held: fresh })
+							ctx.after!(600_000, |s| { ..s, held: fresh })
+							{ ..m, log }
+						},
+					),
+				],
+				[text("stale")],
+			),
 			# Right: two parts of the model share a string. That is not a capture.
 			el("button", [attr("id", "share"), on_click(|m| { ..m, first: m.log.get(1) ?? "" })], [text_of(|m| "share ${m.first}")]),
 			# Right: the reply holds a new string built from an item, not the item.

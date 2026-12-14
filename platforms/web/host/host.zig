@@ -1370,6 +1370,9 @@ var REPORT_BUF: usize = 0;
 //     count the references inside the model to each span. A span that a reply
 //     reaches and that has more references than the model gives it is held
 //     by the reply. The first in walk order (nearest to the box) is told.
+//     The walk reads a list only up to its length (`liveEnd`): a pointer left
+//     in its spare capacity can name a block that is free or another value's
+//     now, which would make a false line.
 //   top: the spans the model box points to. It also finds a holder that is
 //     not a reply.
 // Constant data (refcount 0, not in a span) is not checked: the first write
@@ -1592,8 +1595,26 @@ fn dbgCapture() void {
 
 /// A span of the model graph: its data start (the lowest pointer to it), the
 /// part that points to it first and the byte offset of that pointer, its
-/// depth (1: the model box points to it), and the references from the model.
-const Part = struct { span: usize, data: usize, parent: u32, off: u32, depth: u32, refs: u32 };
+/// depth (1: the model box points to it), the references from the model, and
+/// the end of its live data (0: the whole span; `liveEnd`).
+const Part = struct { span: usize, data: usize, parent: u32, off: u32, depth: u32, refs: u32, end: usize };
+
+/// The end of the items of a list (or the bytes of a string) when `ws[k]`, a pointer to
+/// the data start `p` of span `s`, begins a list struct (pointer, length, capacity << 1);
+/// else 0. The capacity fills the span's requested size, so the item size follows. Past
+/// the length, the spare capacity can keep the pointer of a dropped item: its block may be
+/// free or another value's now, so it is no part of the model.
+fn liveEnd(ws: []align(1) const usize, k: usize, p: usize, s: usize) usize {
+    if (k + 2 >= ws.len or ws[k] != p) return 0;
+    const len = ws[k + 1];
+    const cw = ws[k + 2];
+    // An odd capacity word is a seamless slice (`alloc | 1`): its own length, no item size here.
+    if (cw & 1 != 0) return 0;
+    const cap = cw >> 1;
+    const end = s + mem.rdUsize(s + 12);
+    if (cap == 0 or len > cap or end <= p or (end - p) % cap != 0) return 0;
+    return p + len * ((end - p) / cap);
+}
 
 /// Words the deep check reads at most. More: no check (an incomplete count could make a false line).
 const DEEP_BUDGET: u32 = 1 << 23;
@@ -1628,24 +1649,32 @@ fn dbgDeep() bool {
     defer parts.deinit(gpa);
     var index = PtrMap{};
     defer index.deinit();
-    parts.append(gpa, .{ .span = root, .data = E.MODEL, .parent = 0, .off = 0, .depth = 0, .refs = 0 }) catch trap();
+    parts.append(gpa, .{ .span = root, .data = E.MODEL, .parent = 0, .off = 0, .depth = 0, .refs = 0, .end = 0 }) catch trap();
     var q: usize = 0;
     while (q < parts.items.len) : (q += 1) {
         const at = parts.items[q];
-        for (wordsFrom(at.span, at.data), 0..) |w, k| {
+        const all = wordsFrom(at.span, at.data);
+        const ws = if (at.end != 0) all[0..@min(all.len, (at.end - at.data) / 4)] else all;
+        for (ws, 0..) |w, k| {
             if (budget == 0) return false;
             budget -= 1;
             const p = pointerOf(w);
             const s = heapSpan(p);
             if (s == 0 or s == root) continue;
+            const end = liveEnd(ws, k, p, s);
             if (index.get(s)) |n| {
                 const part = &parts.items[n];
                 part.refs += 1;
+                // Not walked yet: the longest live end of its references (0, the whole span, the longest).
+                if (n > q and part.end != 0 and (end == 0 or end > part.end)) part.end = end;
                 // A seamless slice points into the data; the allocation pointer of the slice is the data start.
-                if (n > q and p < part.data) part.data = p;
+                if (n > q and p < part.data) {
+                    part.data = p;
+                    part.end = 0;
+                }
             } else {
                 _ = index.put(s, @intCast(parts.items.len));
-                parts.append(gpa, .{ .span = s, .data = p, .parent = @intCast(q), .off = @intCast(k * 4), .depth = at.depth + 1, .refs = 1 }) catch trap();
+                parts.append(gpa, .{ .span = s, .data = p, .parent = @intCast(q), .off = @intCast(k * 4), .depth = at.depth + 1, .refs = 1, .end = end }) catch trap();
             }
         }
     }

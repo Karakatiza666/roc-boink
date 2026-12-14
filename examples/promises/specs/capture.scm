@@ -1,7 +1,7 @@
 ; examples/promises/app.roc (keys.scm says more): replies and a task that hold a part of the model.
 ; First what tells nothing: a write to the model with no reply that holds it, two parts of the
 ; model that share a string, a reply that holds a new string built from an item, a reply that
-; holds constant data (no refcount, docs 8), an update while those replies wait. Then the deep
+; holds constant data (no refcount, docs 8), a freed item's pointer left past a list's length, an update while those replies wait. Then the deep
 ; captures, one line each; the path gives the byte offsets of the pointers from the model box
 ; (Model fields in Roc layout order; a Row is 24 bytes). The replies and the task wait 600 s
 ; and never run here. One line for each reply, also when it waits during more updates.
@@ -17,6 +17,10 @@
     (click (css "#copy"))
     (expect-law)
     (click (css "#constant"))
+    (expect-law)
+    ; A dropped last item of `log` leaves its pointer in the spare capacity of the list, and
+    ; two replies hold the new string in its freed block: past the list's length, so not a part.
+    (click (css "#stale"))
     (expect-law)
     (click (css "#log"))
     (expect-law)
