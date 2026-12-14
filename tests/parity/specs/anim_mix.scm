@@ -48,7 +48,10 @@
     (expect-css (css "#m2") transform "none")
     (expect-text (css "#log") "a1 start, a1 end")
     (expect-animating false)
-    ; The event data of an animation, and of a pseudo-element's animation (Q8g).
+    ; The event data of an animation, and of a pseudo-element's animation (Q8g): every event,
+    ; each element's in its order. `#by-element`, not `#all`: Chromium sends the events of one
+    ; frame in the order of its elements' heap addresses (Blink's kPointerOrder), so the order
+    ; across elements in `#all` changed with the specs that ran before on the page.
     (expect-entry (css "#all") "m3 animationstart fadein ::before")
-    (expect-text (css "#all") "a1 animationstart fadein, m1 animationstart fadein, m2 animationstart bounce, m3 animationstart fadein ::before, a1 animationend fadein, m1 animationend fadein, m2 animationiteration bounce, m3 animationend fadein ::before, m2 animationcancel bounce")
+    (expect-text (css "#by-element") "a1 animationstart fadein, a1 animationend fadein, m1 animationstart fadein, m1 animationend fadein, m2 animationstart bounce, m2 animationiteration bounce, m2 animationcancel bounce, m3 animationstart fadein ::before, m3 animationend fadein ::before")
     (expect-law)))

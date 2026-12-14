@@ -65,7 +65,7 @@ css =
 	\\#m1.run { animation: fadein 1000ms linear; }
 	\\#m3::before { content: ""; display: block; height: 0; opacity: 1; transition: opacity 300ms linear; }
 	\\#m3.run::before { animation: fadein 1000ms linear; }
-	\\#all { position: fixed; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; }
+	\\#all, #by-element { position: fixed; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; }
 	\\#rm { color: rgb(0, 0, 0); }
 	\\@media (prefers-reduced-motion: reduce) { #rm { color: rgb(255, 0, 0); } }
 	\\@media (prefers-reduced-motion: no-preference) { #rm { color: rgb(0, 128, 0); } }
@@ -74,6 +74,13 @@ css =
 # with its event data: the property or animation name, then " ::before" for a pseudo-element.
 kinds : List(Str)
 kinds = ["transitionrun", "transitionstart", "transitionend", "transitioncancel", "animationstart", "animationend", "animationiteration", "animationcancel"]
+
+# The same log, each element's own events in the order they came, the elements in tree order.
+# Chromium sends the events of one frame in the order of its elements' heap addresses, not in
+# tree order (Blink's AnimationTimeline::ServiceAnimations sorts by kPointerOrder), so `#all`'s
+# order across elements in one frame changes with the page's history. `#by-element` does not.
+by_element : List(Str) -> Str
+by_element = |all| Str.join_with(["t1", "a1", "m1", "m2", "m3", "s1", "s2", "s3"].join_map(|n| all.keep_if(|e| e.starts_with("${n} "))), ", ")
 
 wrap : Str, View(Model) -> View(Model)
 wrap = |name, child| el("div", kinds.map(|k| Html.on(k, |ev, m| { ..m, all: m.all.append("${name} ${k} ${ev}") })), [child])
@@ -125,6 +132,7 @@ view =
 			el("p", [attr("id", "tw-motion"), attr("class", "motion-safe:text-green-700 motion-reduce:text-red-700")], [text("tw")]),
 			el("p", [attr("id", "log")], [text_of(|m| Str.join_with(m.log, ", "))]),
 			el("p", [attr("id", "all")], [text_of(|m| Str.join_with(m.all, ", "))]),
+			el("p", [attr("id", "by-element")], [text_of(|m| by_element(m.all))]),
 			el("a", [attr("id", "jump"), attr("href", "#end")], [text("jump")]),
 			el("div", [attr("id", "spacer")], []),
 			el("p", [attr("id", "end")], [text("end")]),
