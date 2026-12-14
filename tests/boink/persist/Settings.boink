@@ -1,0 +1,17 @@
+<script lang="roc">
+import core.Ctx
+import core.Stored
+import Prefs
+
+Model : { prefs : { theme : Str, laps : U64 }, banner : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { prefs: { theme: "light", laps: 0 }, banner: "" }
+</script>
+
+<main>
+	<boink:persist stored={Prefs.theme} bind:value={prefs.theme} onproblem={|p| banner = Stored.describe(p)} />
+	<p>{prefs.theme} {banner}</p>
+</main>

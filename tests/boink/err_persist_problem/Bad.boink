@@ -1,0 +1,10 @@
+<script lang="roc">
+import core.Stored
+import Prefs
+
+Model : { theme : Str, banner : Str }
+</script>
+
+<main>
+	<boink:persist stored={Prefs.theme} bind:value={theme} />
+</main>

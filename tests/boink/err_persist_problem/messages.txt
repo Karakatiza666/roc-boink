@@ -1,0 +1,7 @@
+── ● PERSIST ── Bad.boink:9:2
+
+9 | 	<boink:persist stored={Prefs.theme} bind:value={theme} />
+    	^
+
+`<boink:persist>` needs `onproblem={|p| ...}`: a read or write that fails (a full storage, a value that does not decode) goes there; `Stored.describe(p)` words it.
+
