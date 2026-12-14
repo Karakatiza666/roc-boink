@@ -206,15 +206,17 @@ function api(req, res, path) {
     return true;
   }
   // FM4 (examples/form_tpl, tests/e2e/form_tpl_test.roc).
-  // GET /api/names/<name>: 200 for a taken name (ann, bob), 404 for a free one, after 50 ms, or
+  // GET /api/names/<name>: 200 for the taken name ann, 404 for any other (free) name, after 50 ms, or
   // after 1500 ms for a name that starts with "slow". Each request counts a hit for its name; one
   // the client dropped before the answer (an `AbortController` abort) is logged in `aborts`.
+  // Only ann is taken: tests/spec/specs/form_task.scm leaves the check of its free name bob unstubbed,
+  // so that request reaches this server and must get a 404.
   const name = /^\/api\/names\/([^/]+)$/.exec(path)?.[1];
   if (req.method === 'GET' && name !== undefined) {
     const n = decodeURIComponent(name);
     formStats.names[n] = (formStats.names[n] ?? 0) + 1;
     const timer = setTimeout(() => {
-      res.writeHead(['ann', 'bob'].includes(n) ? 200 : 404, headers('text/plain'));
+      res.writeHead(n === 'ann' ? 200 : 404, headers('text/plain'));
       res.end(n);
     }, n.startsWith('slow') ? 1500 : 50);
     res.on('close', () => {
