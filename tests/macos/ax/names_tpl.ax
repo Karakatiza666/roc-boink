@@ -1,5 +1,5 @@
 # ax names_tpl light 360x449
-window.standardwindow "names_tpl" disabled
+window.standardwindow "Names: Apple" disabled
   scrollarea disabled
     textfield "Name" value=""
     scrollarea disabled
@@ -29,5 +29,5 @@ window.standardwindow "names_tpl" disabled
   button.fullscreenbutton
     group disabled
   button.minimizebutton
-  statictext "names_tpl"
+  statictext "Names: Apple"
 # unnamed: 0
