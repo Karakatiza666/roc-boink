@@ -11,7 +11,7 @@ A small client of a JSON API. It shows what `Http` does in an app that talks to 
 | Flaky | A GET that fails twice is retried; a POST with no key is not |
 | Stream | A streamed response (`Http.open!`, `Transfer.next!`): the lines of NDJSON show as they arrive; Stop ends it |
 | Upload | An upload with progress (`open!` and `Transfer.collect!`) |
-| Login | A cookie login. The browser keeps the cookie (`.credentials(Include)`). A host that keeps no cookie (Blitz in this release) shows a note and turns the part off |
+| Login | A cookie login. The browser keeps the cookie (`.credentials(Include)`). A host that keeps no cookie (Blitz) shows a note and turns the part off |
 
 ## Run
 

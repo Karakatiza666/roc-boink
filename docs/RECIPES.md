@@ -836,7 +836,7 @@ For each bind boink writes the attributes of the field's rules, from the hints o
 | Web | all of them |
 | Blitz | `required` only |
 | macOS | `maxlength` on `text-field` (typing past it is refused) |
-| DVUI | none yet |
+| DVUI | none |
 
 On Blitz a date input has no editor: bind a `type="text"` input to a `Bind.Entry(Date)`, and the schema's `Num` rules (`min`, `max`) check it. The same form logic runs on the desktop hosts (`invalid`, `blur` and the focus by `#id` and `[invalid]` on macOS; `aria-invalid` in the accessibility tree and the focus effect on Blitz).
 
@@ -902,15 +902,15 @@ A request that has options that only one host knows still runs on the others: th
 | Request option | Web | Blitz | macOS | DVUI |
 |---|---|---|---|---|
 | A request, a response by `want`, `timeout_ms`, `max_bytes`, `retry`, a cancel (`ctx.cancel!`, `latest!`) | yes (`fetch`) | yes | yes | yes |
-| `.redirect(Follow \| Error \| Manual)` | `fetch`'s own `redirect`; `Manual` is an opaque response (`Response.status` 0, answer status 4) | follows at most 20 redirects, http(s) only, with fetch's rules (303 and a POST's 301 or 302 become a GET, `authorization` is dropped when the origin changes); `Error` is `Network("redirect")`; `Manual` gives the 3xx with its `location` | the same as Blitz | none yet: redirects as before |
-| `Response.url` (the final URL, after the redirects) | yes | yes | yes | none yet |
-| `.credentials(Include)` | `fetch`'s `credentials: "include"` (needs CORS): the browser keeps and sends the cookies | no cookie jar in 0.0.4 (cookie jars come in 0.0.5): `Include` keeps and sends no cookie | the same | the same |
+| `.redirect(Follow \| Error \| Manual)` | `fetch`'s own `redirect`; `Manual` is an opaque response (`Response.status` 0, answer status 4) | follows at most 20 redirects, http(s) only, with fetch's rules (303 and a POST's 301 or 302 become a GET, `authorization` is dropped when the origin changes); `Error` is `Network("redirect")`; `Manual` gives the 3xx with its `location` | the same as Blitz | none: redirects as before |
+| `Response.url` (the final URL, after the redirects) | yes | yes | yes | none |
+| `.credentials(Include)` | `fetch`'s `credentials: "include"` (needs CORS): the browser keeps and sends the cookies | no cookie jar: `Include` keeps and sends no cookie | the same | the same |
 | `.web({...})` (fetch's own options: `cache`, `mode`, `referrer`, `keepalive`, ...) | spread into fetch's options before the request's own, so they never replace the method, the headers or the abort signal | ignored, with one line on standard error per run | the same | the same |
 | `.file_body(id)` (a picked file as the body, read from disk by the host) | yes | `Network("files: not on blitz")` (Blitz has no picked files) | yes (an upload from the file) | a hard error: the request fails with `FileBodyNotOnDvui` |
 | Relative URL (`/api/users`) | resolved against the page | a full URL is needed: an app has no page | the same | the same |
 | `Http.open!`, `Transfer.next!`, `collect!` (progress), `body_stream` | yes, with the add-on `stream.js` | yes | `Network("HTTP transfers (Http.open!): not on macOS yet")` | `Network("HTTP transfers (Http.open!): not on DVUI yet")` |
 
-Cookies: a host never gives the app a cookie to read or write (a session cookie is `HttpOnly`, so a script cannot read it on the web either). The server sets and clears them: a logout is a `Set-Cookie` that ends the cookie. Only the web host keeps cookies in this release. An app that needs a login on the desktop sends a token in a header (`.header("authorization", ...)`), or checks `Remote` state for `401` and shows a note, as `examples/api` does (its cookie section turns itself off when a login gives no cookie back).
+Cookies: a host never gives the app a cookie to read or write (a session cookie is `HttpOnly`, so a script cannot read it on the web either). The server sets and clears them: a logout is a `Set-Cookie` that ends the cookie. Only the web host keeps cookies. An app that needs a login on the desktop sends a token in a header (`.header("authorization", ...)`), or checks `Remote` state for `401` and shows a note, as `examples/api` does (its cookie section turns itself off when a login gives no cookie back).
 
 ### Streams and uploads on the web: `stream.js`
 
