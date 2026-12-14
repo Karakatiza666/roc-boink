@@ -325,7 +325,7 @@ runtime.js runEffects: setTimeout(...)                         platforms/web/www
 | `show_modal!`, `close_modal!` | none | same names | 13, 14 |
 | `spawn!(task!)` (experimental, 5.3) | the task's write | `task!` (the waits: `wait!`) | 15 |
 
-A method with a reply calls `send!` with an `Effect` tag (`Http`, `HttpFile`, `Timer`, or `Call(kind, num, text, bytes)`, one host operation of the `Io.call!` table, docs/gpu/DESIGN.md 5.3: `digest!` kind 16, `digest_file!` 81, `current_url!` 6; step C0 of M11, 2026-11-28). A method without a reply calls `say!` with a kind: 1 `cancel!`, 2 `log!`, 3 `navigate!`, 4 `push_url!`, 5 `replace_url!`, 6 `port_send!`, 7 `show_modal!`, 8 `close_modal!` (`ctx_for`, `main.roc:87`). The app API is the same as before.
+A method with a reply calls `send!` with an `Effect` tag (`Timer`, or `Call(kind, num, text, bytes)`, one host operation of the `Io.call!` table, docs/gpu/DESIGN.md 5.3: `digest!` kind 16, `digest_file!` 81, `current_url!` 6; step C0 of M11, 2026-11-28). HTTP is not a `Ctx` effect: apps send it with `Http` in `Io` tasks, kind 1. A method without a reply calls `say!` with a kind: 1 `cancel!`, 2 `log!`, 3 `navigate!`, 4 `push_url!`, 5 `replace_url!`, 6 `port_send!`, 7 `show_modal!`, 8 `close_modal!` (`ctx_for`, `main.roc:87`). The app API is the same as before.
 
 | Choice | Reason |
 |---|---|
@@ -466,7 +466,7 @@ platform ""
 | `roc_view` | `{} -> Template(Model)`. The lowered view (6.2) | `:108` |
 | `roc_render` | `Box(Model) -> Str`. `Html.render` for the render law, through the `law` package. "" in a release build | `:112` |
 | `roc_drop_str`, `roc_drop_keys`, `roc_drop_model`, `roc_drop_hole` | Droppers. `roc_drop_hole` only makes glue emit `Template.Call` | `:129` (`drop_hole_for_host`) |
-| 14 hosted functions (5.1) and 2 experimental ones (5.3) | One for each JS feature; one `wait!` for all waits of a task | `platforms/web/Host.roc` (`http!` `:14`, `task!` `:51`, `wait!` `:55`) |
+| 14 hosted functions (5.1) and 2 experimental ones (5.3) | One for each JS feature; one `wait!` for all waits of a task | `platforms/web/Host.roc` (`call!`, `task!`, `wait!`) |
 
 Boxed functions in the ops take one record and consume it: `Template.Call(s) : { model : Box(s), env : List(U64), ev : Str, block : U32 }` (`packages/core/Template.roc:17`).
 
