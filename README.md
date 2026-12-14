@@ -50,7 +50,7 @@ Always write `/boink` after the repository name. The bare repository name instal
 
 You also need a [Roc nightly](https://github.com/roc-lang/roc/releases) (the pinned one is in [`.roc-version`](.roc-version)) on your `PATH`, or pass `--roc=<path>` to boink.
 
-**Browsers.** An app that sends HTTP, stores data with a task, or runs any task needs JSPI (JavaScript Promise Integration) in the browser. JSPI is on by default in Chrome and Edge 137, Firefox 153 and Safari 27 (macOS and iOS). In an older browser such an app does not start (`mount` rejects), and a server-rendered page stays readable. An app with no tasks needs no JSPI. Blitz, DVUI and macOS have no browser, so the floor does not apply to them.
+Browsers: An app that sends HTTP, stores data with a task, or runs any task needs JSPI (JavaScript Promise Integration) in the browser. JSPI is on by default in Chrome and Edge 137, Firefox 153 and Safari 27 (macOS and iOS). In an older browser such an app does not start (`mount` rejects), and a server-rendered page stays readable. An app with no tasks needs no JSPI. Blitz, DVUI and macOS have no browser, so the floor does not apply to them.
 
 The tutorial and the examples follow the current main branch, so a released boink older than the next release may not accept every form; to build the latest boink from source, see [docs/DEVELOPING.md](docs/DEVELOPING.md#setup) (`scripts/fetch-tools.sh && tools/zig/zig build boink`, then `zig-out/bin/boink`).
 
