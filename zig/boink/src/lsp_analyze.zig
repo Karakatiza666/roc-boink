@@ -934,7 +934,7 @@ const ctx_detail = "the handler's Ctx (effects, tasks, replies); in an {#each} i
 /// `value_type` and `doc`, A9: `F64` in `<boink:frame>`), a typed event's (`.event_values`,
 /// KE1: `Html.KeyEvent` of `onkeydown`), else the event data text.
 fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8, ty: []const u8, attr: []const u8) ![]const u8 {
-    if (subOf(sc, tag)) |x| if (x.value.len > 0) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
+    if (subOf(sc, tag)) |x| if (x.value.len > 0 or x.persist) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
     if (typedEvent(sc, tag, ty, attr)) |t| return std.fmt.allocPrint(a, "{s}, {s}", .{ t.value_type, t.doc });
     return "Str, the event data";
 }
@@ -1004,6 +1004,13 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
             if (x.leave) {
                 try out.append(a, .{ .label = "when", .kind = K.property, .detail = "Bool: leaving asks first while it is true" });
                 try out.append(a, .{ .label = "holds", .kind = K.property, .detail = "Path (the default), Query or Fragment: the finest part of the URL whose change counts as leaving" });
+                return;
+            }
+            // `<boink:persist stored={...} bind:value={...} onproblem={|p| ...} />` (ST8).
+            if (x.persist) {
+                try out.append(a, .{ .label = "stored", .kind = K.property, .detail = "Stored(a): the key that keeps the value (`Stored.local(name, codec)`)" });
+                try out.append(a, .{ .label = "bind:value", .kind = K.keyword, .detail = "a model path of type a: read at mount, stored after each change" });
+                try out.append(a, .{ .label = "onproblem", .kind = K.event, .detail = "handler: `|p|` (a `Stored.Problem`), then statements; `Stored.describe(p)` words it" });
                 return;
             }
             if (x.arg) |n| try out.append(a, .{ .label = n, .kind = K.property });

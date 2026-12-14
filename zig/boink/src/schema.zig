@@ -272,6 +272,10 @@ pub const Sub = struct {
     /// `holds={Path|Query|Fragment}`; no handler. It lowers to a `Show` of a `Sub` whose
     /// argument is the level (`0`, `1`, `2`).
     leave: bool = false,
+    /// ST8 (`<boink:persist>`): keeps a model path in a stored key, `stored={key}`,
+    /// `bind:value={path}` and `onproblem={|p| ...}` (`value_type`: `Stored.Problem`). It lowers to a plain
+    /// view, `View.persist(key, <lens of the path>, <the handler>)`, not to a `Sub`.
+    persist: bool = false,
     /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
     /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
     value: []const u8 = "",
@@ -1489,7 +1493,7 @@ test "schema: the subscriptions, core and html, in their order" {
     };
     try std.testing.expectEqual(want.len, k);
     // core alone: no HTML kind, no HTML element.
-    try std.testing.expectEqual(@as(usize, 5), core.subs.len);
+    try std.testing.expectEqual(@as(usize, 6), core.subs.len);
     // RT11: core's leave guard; DVUI and macOS refuse it with a reason, Blitz keeps it.
     try std.testing.expect(core.sub("leave").?.leave and blitz.sub("leave") != null and dvui.sub("leave") == null and dvui.refusedSub("leave") != null and macos.sub("leave") == null and macos.refusedSub("leave") != null);
     try std.testing.expect(core.sub("window") == null and core.sub("effect").?.task and core.sub("task") == null and eql(core.sub("effect").?.kind, "task"));

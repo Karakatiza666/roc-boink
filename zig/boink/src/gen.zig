@@ -1645,6 +1645,8 @@ pub const Gen = struct {
     keys: std.ArrayList(Arm) = .empty,
     acts: std.ArrayList(Arm) = .empty,
     acts_with: std.ArrayList(Arm) = .empty,
+    /// ST8: the `onproblem` handlers of `<boink:persist>`, the table `boink_problems`.
+    problems: std.ArrayList(Arm) = .empty,
     helpers: std.ArrayList(Helper) = .empty,
     imports: std.ArrayList([]const u8) = .empty,
     names: std.ArrayList(NamePos) = .empty, // template names, checked against script names
@@ -5410,6 +5412,7 @@ pub const Gen = struct {
         };
         if (sub.text) return g.lowerTitle(el, tag, sub);
         if (sub.leave) return g.lowerLeave(el, tag);
+        if (sub.persist) return g.lowerPersist(el, tag);
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
         var on: ?*const parse.Attr = null;
@@ -5543,6 +5546,73 @@ pub const Gen = struct {
         const kid = try g.a.create(VNode);
         kid.* = .{ .sub = .{ .kind = "leave", .arg = try g.print("\"{s}\"", .{level}), .on = on, .key = null } };
         return .{ .show = .{ .hole = h, .kid = kid } };
+    }
+
+    /// ST8, `<boink:persist stored={key} bind:value={path} onproblem={|p| ...} />`: the plain view
+    /// `View.persist(key, Lens.new(<read of path>, <write of path>), |boink_p, boink_m|
+    /// boink_problems(k, boink_m, boink_p))`. The handler is an arm of `boink_problems`, whose
+    /// event is a `Stored.Problem` (not the text of `boink_acts`). As a plain view, it goes
+    /// where `{@render View at path}` goes: not in an `{#each}`, a component or an await part.
+    fn lowerPersist(g: *Gen, el: *const parse.Element, tag: []const u8) E!VNode {
+        for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
+            return g.fail(el.open, "PERSIST", "`<{s}>` has no children: write `<{s} stored={{...}} bind:value={{...}} onproblem={{|p| ...}} />`.", .{ tag, tag });
+        if (g.component or g.each_stack.items.len > 0 or g.content_depth > 0 or g.cur_part != null)
+            return g.fail(el.open, "PERSIST", "`<{s}>` goes in the template of an app, outside an `{{#each}}`, the content of a component use and the parts of an `{{#await}}`: it keeps one model path for as long as it is mounted.", .{tag});
+        var stored: ?parse.Expr = null;
+        var bind: ?*const parse.Attr = null;
+        var on: ?*const parse.Attr = null;
+        for (el.attrs) |*at| {
+            const name = at.name.text(g.src);
+            const kind = g.attrKind(at.*);
+            if (kind == .plain and std.mem.eql(u8, name, "stored")) {
+                stored = switch (at.value) {
+                    .expr => |e| e,
+                    else => return g.fail(at.name.start, "PERSIST", "`stored` of `<{s}>` is a `Stored` key: `stored={{Prefs.theme}}`.", .{tag}),
+                };
+            } else if (kind == .bind and std.mem.eql(u8, at.arg.text(g.src), "value") and at.value == .expr) {
+                bind = at;
+            } else if (kind == .on and std.mem.eql(u8, at.arg.text(g.src), "problem")) {
+                on = at;
+            } else return g.fail(at.name.start, "PERSIST", "`{s}` on `<{s}>`: it takes `stored={{key}}`, `bind:value={{path}}` and `onproblem={{|p| ...}}`.", .{ name, tag });
+        }
+        const se = stored orelse return g.fail(el.open, "PERSIST", "`<{s}>` needs `stored={{key}}`: the `Stored` key that keeps the value.", .{tag});
+        const ba = bind orelse return g.fail(el.open, "PERSIST", "`<{s}>` needs `bind:value={{path}}`: the model path that it keeps stored.", .{tag});
+        const ha = on orelse return g.fail(el.open, "PERSIST", "`<{s}>` needs `onproblem={{|p| ...}}`: a read or write that fails (a full storage, a value that does not decode) goes there; `Stored.describe(p)` words it.", .{tag});
+        // The key is built one time, as a plain view: it cannot read the model.
+        const sc = g.exprCode(se);
+        for (try g.uses(sc)) |u| if (g.resolve(u.name) != null)
+            return g.fail(u.start, "PERSIST", "`stored` of `<{s}>` is a key built one time: it cannot read `{s}`.", .{ tag, u.name });
+        // The path: a model field path.
+        const be = ba.value.expr;
+        const pp = try g.asPath(g.src, be.toks) orelse
+            return g.fail(be.span.start, "PERSIST", "`bind:value` of `<{s}>` is a model path: `bind:value={{prefs.theme}}`.", .{tag});
+        const p = try g.place(pp.root, pp.path) orelse
+            return g.fail(be.span.start, "PERSIST", "`{s}` is not a model field.", .{pp.root});
+        if (p.root != .field) return g.fail(be.span.start, "PERSIST", "`bind:value` of `<{s}>` is a path of the model, not of `{s}`.", .{ tag, pp.root });
+        // The handler: an act rendered with the acts' rules, then moved to `boink_problems`.
+        try g.checkHandlerValue(ha, el);
+        const saved_ev = g.uses_ev;
+        const h = try g.handler(ha, el, "problem", "", null, .{});
+        g.uses_ev = saved_ev;
+        if (h.with) return g.fail(ha.value.expr.span.start, "PERSIST", "`onproblem` of `<{s}>` changes the model only: it has no `Ctx`.", .{tag});
+        const arm = g.acts.pop().?;
+        try g.problems.append(g.a, arm);
+        try g.addImport("import core.Lens");
+        try g.addImport("import core.Stored");
+        var full: std.ArrayList([]const u8) = .empty;
+        try full.append(g.a, p.root.field);
+        try full.appendSlice(g.a, p.path);
+        const read = try g.joinPath("boink_m", full.items);
+        var b: Buf = .{};
+        try b.s(g.a, "View.persist(");
+        try b.buf(g.a, try g.codeBuf(sc));
+        try b.f(g.a, ", Lens.new(|boink_m| {s}, |boink_m, boink_g| ", .{read});
+        try b.buf(g.a, try g.pathUpdate("boink_m", full.items, try Buf.of(g.a, try g.print("boink_g({s})", .{read}))));
+        try b.f(g.a, "), |boink_p, boink_m| boink_problems({d}, boink_m, boink_p))", .{g.problems.items.len - 1});
+        // It reads and writes the path, and the handler writes its own set.
+        const deps = (try g.placeBits(p)) | h.deps;
+        try g.ex_scopes.append(g.a, .{ .pos = se.span.start, .what = "<boink:persist>", .deps = deps });
+        return .{ .raw = .{ .buf = b, .labels = try g.labelsOf(deps) } };
     }
 
     /// `Sub("port", "ping", boink_on(...))`, or the task node under its key.
@@ -10849,6 +10919,16 @@ pub const Gen = struct {
             const sig: ?[]const u8 = if (g.component) null else try g.print("U64, {s}{s}, List(U64), U64, Str, Ctx({s}) => {s}", .{ cs, g.model, g.model, g.model });
             const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@backingInt(Table.acts_with)]) "boink_ev" else "_boink_ev", if (g.uses_ctx) "boink_ctx" else "_boink_ctx" });
             try g.table_(&o, "boink_acts_with!", sig, ps, g.acts_with.items, "handler");
+        }
+        if (g.problems.items.len > 0) {
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, "# ---- the onproblem handlers of <boink:persist> ----");
+            var reads = false;
+            for (g.problems.items) |arm| {
+                for (arm.lines) |l| reads = reads or usesWord(l.text.items, "boink_ev");
+            }
+            const sig = try g.print("U64, {s}, Stored.Problem -> {s}", .{ g.model, g.model });
+            try g.table_(&o, "boink_problems", sig, if (reads) "boink_i, boink_m, boink_ev" else "boink_i, boink_m, _boink_ev", g.problems.items, "onproblem handler");
         }
 
         if (g.awaits.items.len > 0) try g.emitAwaits(&o);

@@ -17,5 +17,9 @@
         // The leave guard (RT11): `when={bool}` and a static `holds={Path|Query|Fragment}`; no
         // handler. While it is mounted and true, leaving asks first (`View.leave`).
         .{ .kind = "leave", .order = 9, .leave = true, .doc = "the leave guard: when={bool}, holds={Path|Query|Fragment}; leaving asks first while it is true" },
+        // ST8: keep a model path in a stored key (`View.persist`): `stored={key}`,
+        // `bind:value={path}` and `onproblem={|p| ...}`, whose `p` is a `Stored.Problem`. It reads
+        // at mount and stores each change after.
+        .{ .kind = "persist", .order = 10, .persist = true, .value_type = "Stored.Problem", .doc = "keep a model value stored: stored={Stored key}, bind:value={path}, onproblem={|p| ...}; reads at mount, stores each change" },
     },
 }
