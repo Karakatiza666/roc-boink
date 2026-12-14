@@ -695,6 +695,171 @@ A function is called in the hole: `{left(model)}`. `{left}` alone is the error F
 
 `{@const}` is not for a value of the whole template. It names a value inside a block (`{#if}`, `{#each}`, `{#await}` part, `{#key}`, `{#snippet}`, `{:case}` body, the content of a component use), for the rest of that block. At the root, or in an element outside a block, `{@const}` is the error CONST PLACE, which points to a script function.
 
+## Stored settings
+
+A value that must survive a restart is a `Stored(a)`: a name, an area and a codec. Make the key once, with the codec for the whole app, and name only the key at each call.
+
+```roc
+Settings : { theme : [Light, Dark], size : U8 }
+
+codec : Codec(Settings)
+codec = Codec.msgpack({})
+
+settings : Stored(Settings)
+settings = Stored.local("prefs.settings", codec)
+```
+
+| Need | Write |
+|---|---|
+| Keep a model field in step with the store | `<boink:persist stored={settings} bind:value={prefs} onproblem={\|p\| banner = Stored.describe(p)} />` in a template; `View.persist(settings, lens, on_problem)` in a hand-written view |
+| Read once, in a handler | `ctx.load!(settings, \|r\| \|m\| { ..m, prefs: r ?? m.prefs })` |
+| Write once | `ctx.store!(settings, value, \|_\| \|m\| m)` (the reply says whether it was kept: `Err(Quota)` when the storage is full) |
+| Remove one key, list the keys, clear the app's keys, ask for durable storage | `forget!`, `stored_keys!`, `clear_stored!`, `durable_storage!` |
+| Until the tab closes | `Stored.session(name, codec)` |
+
+What `persist` does: at mount it reads the key. A stored value replaces the model's, and a missing key keeps the model's value and writes nothing (the model's initial value is the one default). After each change of the value it stores the new value. When another tab or process changes the key, it puts that value in the model. A read or write error goes to `onproblem` as a `Stored.Problem` (`Removed`, `Missing`, `Invalid`, `Quota`, `Unencodable`, `Failed`); `Stored.describe` writes it as a sentence. It runs with replies only, so it needs no JSPI on the web.
+
+| Codec | Stored as | Use it for |
+|---|---|---|
+| `Codec.text` | the text itself (the same bytes as a plain `localStorage` string) | a string value |
+| `Codec.json({})` | JSON text | a value that another tool must read; a number above 2^53 may lose digits in another reader |
+| `Codec.msgpack({})` | MessagePack bytes (base64 text in `localStorage`) | the default for a record: exact for every number, smaller than JSON |
+| `Codec.bytes(media_type)` | the bytes | a blob |
+
+A change of the stored type:
+
+| Change | What to do |
+|---|---|
+| A field added, removed, or an unknown field present | Nothing, when the added field is optional (`?:`) or a `Try(_, [Missing])` |
+| A rename, a new tag payload, a new meaning | `Codec.msgpack({}).or_older(old_codec, upgrade)`: when the new codec cannot read the bytes, the older one does and `upgrade` maps its value. The next store writes the new form |
+| Bytes that decode as nothing | `load!` gives `Err(Invalid(reason))`; `persist` reports `Invalid` and keeps the model's value. The bytes stay until the next store |
+
+A value has no version byte: a version is a new key name or an `or_older` chain. The prefix of the keys is per app (the mount option `storagePrefix`; `boink build` fixes it to `<base>:`), and one store per app on a desktop host, so two apps on one origin do not meet. Blitz and DVUI keep the values in one file; macOS keeps them in the app's defaults. A `Stored` with `Codec.msgpack` works on every host.
+
+## Forms
+
+A form is a `Form` in the model, a schema that checks its draft, and inputs that bind to the draft. The schema is the `valid` package (plain Roc, no dependency, so a Roc server can import it too). Example: `examples/form_tpl`, with specs for the web and Blitz.
+
+```roc
+Draft := { name : Str, address : Address, agree : Bool, rows : List(Row) }.{
+	check : Draft -> Checked.Report(User, [Taken])
+	check = |d| user.report(d)
+	is_eq : _
+}
+
+user : Schema(Draft, User, [Taken])
+user = Schema.object(
+	|d| {
+		name: Text.new({}).trim().min_len(2).at("name", d.name),
+		address: address.at("address", d.address),
+		agree: Value.new({}).accepted().at("agree", d.agree),
+		rows: row.list(|r, _| r.id).at("rows", d.rows),
+	}.Checked,
+)
+```
+
+`Draft.check` gives the output a submit sends (`User`) or an issue with a path for each field. An issue shows when its field is touched (blur, a choice's change, or a submit). boink wires each `bind:` into `F.draft.<rest>`: the key, `edit`, `touch`, `aria-invalid`, `name`, `novalidate` on the form, and a focus effect that moves the focus to the first invalid field after a failed submit.
+
+| Job | Write |
+|---|---|
+| A field and its message | `<input id="email" bind:value={signup.draft.email} />` and `{signup.issues("email").first().map_ok(\|x\| en(x.code)) ?? ""}` |
+| Submit | `<form onsubmit={\|_, ctx\| ctx.at(signup).run!(\|io, w\| Form.submit!(w, io, spec))}>`; `spec` has `send!` and the async checks `later` |
+| Rows | `{#each signup.draft.rows as r (r.id)}` with `bind:value={r.label}`. The key is `rows.<id>.label`, the same path that `row.list(\|r, _\| r.id)` gives, so a row's message stays on its row when another row goes. An "Add a row" button needs `type="button"`: BUTTON TYPE is an error for a button with no `type` in a form |
+| A nested group | A nested record in the draft and a schema for it: `address.at("address", d.address)`. The inputs bind `signup.draft.address.city`; the key and the issue path are `address.city` |
+| An async check | `oninput={\|_, ctx\| ctx.at(signup).latest!("name", \|io, w\| Form.check_later!(w, io, spec, "name"))}`. `wait` in the `later` entry is the debounce; a newer input cancels the older request; `signup.checking.contains("name")` shows a spinner |
+| A double click | `Form.begin` ends a second submit while one is sending, so one request goes out |
+| Leave with unsaved changes | `<boink:leave when={signup.draft != signup.initial} />` |
+| Reset | `onclick={\|_\| signup = Form.new(signup.initial)}`. `type="reset"` is the error RESET: the browser resets the DOM with no input event, and the model and the screen would differ |
+
+### Wizard steps
+
+A touched path is a prefix, so `touch("address")` shows the issues of one group. Move on when the step has none:
+
+```
+<button type="button" onclick={|_| signup = Form.touch(signup, "address")}>Check</button>
+<button type="button" disabled={!signup.issues("address").is_empty()} onclick={|_| step = step + 1}>Next</button>
+```
+
+### Autosave and "save draft"
+
+`Form.save!` sends the draft with no check, keeps `touched` as it was, and makes the draft the form's `initial` when the server accepts it. A button calls it; an autosave runs it after a pause under `latest!`, so each keystroke restarts the wait:
+
+```roc
+autosave! : Io({}), Writer(Form(Draft, Code)) => Try({}, [Canceled])
+autosave! = |io, w| {
+	io.sleep!(2000)?
+	Form.save!(w, io, put_draft!)
+}
+```
+
+```
+<input bind:value={signup.draft.name} oninput={|_, ctx| ctx.at(signup).latest!("autosave", autosave!)} />
+```
+
+### A Roc server with the same schema
+
+The module that holds `Draft`, `user` and `en` is plain Roc, so a basic-webserver app imports it and checks again with the same rules. `Schema.parse_with!` runs a check that needs the server (a database lookup) after the schema passes, and `Checked.problem` writes the 422 body that `Form` reads:
+
+```roc
+check! : Draft => Try(User, Str)
+check! = |d|
+	match user.parse_with!(d, |out| if taken!(out.name) [{ path: "name", code: Custom(Taken) }] else []) {
+		Ok(out) => Ok(out)
+		Err(issues) => Err(Checked.problem(issues, en))
+	}
+```
+
+On `Err(body)` the server answers 422 with that body as JSON. The client then shows each message at its field. An issue at a path that the user edited while the request was in flight is dropped (`since`).
+
+### Other 422 shapes
+
+`Form` reads `{"errors":[{"path":"email","message":"..."}]}` and the RFC 9457 style `{"errors":[{"pointer":"#/email","detail":"..."}]}`. For another shape (here `{"errors":{"email":["is taken"]}}`), give `send!` an expectation that rewrites the body of a 422 to the first shape. There is no second API:
+
+```roc
+rails_422 : Http.Expect({})
+rails_422 = {
+	accept: "",
+	read: |r| Http.read(Http.empty, if r.status == 422 { ..r, body: reshape(r.body) } else r),
+}
+
+spec = { send!: |u, io| Http.post("/api/signup").json(u).send!(io, rails_422), later: [] }
+```
+
+`reshape` turns the other shape into `{"errors":[{"path":...,"message":...}]}`.
+
+### Native constraint attributes
+
+For each bind boink writes the attributes of the field's rules, from the hints of the same `check` that gives the issues, so the attributes cannot disagree with the schema: `required`, `minlength`, `maxlength`, and `min`, `max`, `step` on number, range, date and time inputs. A rule with no bound gives the empty text, which a browser reads as no constraint. `novalidate` stays on the form, so the attributes never block a submit and show no browser bubble: they give `:required` styling, assistive technology's "required", typing limits and pickers with the right bounds.
+
+| Platform | Attributes from the hints |
+|---|---|
+| Web | all of them |
+| Blitz | `required` only |
+| macOS | `maxlength` on `text-field` (typing past it is refused) |
+| DVUI | none yet |
+
+On Blitz a date input has no editor: bind a `type="text"` input to a `Bind.Entry(Date)`, and the schema's `Num` rules (`min`, `max`) check it. The same form logic runs on the desktop hosts (`invalid`, `blur` and the focus by `#id` and `[invalid]` on macOS; `aria-invalid` in the accessibility tree and the focus effect on Blitz).
+
+In a hand-written view or a DVUI template there is no generator: call `Form.touch` and `Form.edit` yourself, and write `aria-invalid` and the focus. It is the same API.
+
+## Pointer input
+
+The pointer events are `pointerdown`, `pointerup`, `pointermove`, `pointercancel`, `click`, `auxclick`, `contextmenu`, `wheel`, `hover` and `lock`. A handler that reads `e` gets an `Input.PointerEvent` (`e.x`, `e.y`, `e.local`, `e.button`, `e.buttons`, `e.mods`, `e.kind`, `e.id`, `e.clicks`, `e.pressure`, `e.movement`, `e.samples`, ...) with sub-pixel `F64` points in CSS px. `e.kind` is `Mouse`, `Pen`, `Touch` or `Keyboard` (a click from Enter or Space is at the centre of the element). Web and Blitz run all of them; the pointer set is on macOS and DVUI too. The add-on `pointer.js` loads on the web when an app has a `pointerdown`, `pointerup`, `pointermove`, `pointercancel` or `contextmenu` handler or a modifier ([recipe 1](#release-build-any-static-host)).
+
+| Job | Write |
+|---|---|
+| Hover | `<div onhover={\|on\| hot = on}>`: `true` on enter, `false` on leave. It does not bubble, and a finger has none |
+| Context menu and long press | `<div oncontextmenu\|prevent={\|e\| menu = { x: e.x, y: e.y }}>`. The right button, Control-click on a Mac, the menu key, and a finger held 500 ms within 10 px (`e.kind == Touch`) all give it. `\|prevent` hides the browser's menu and the iOS callout |
+| Drag | `<div onpointerdown\|capture={\|_\| drag = Bool.True} onpointermove={\|e\| if drag { x = x + e.movement.x }} onpointerup={\|_\| drag = Bool.False} onpointercancel={\|_\| drag = Bool.False}>`. `\|capture` gives the element every later move, up and cancel wherever the pointer goes, and ends the drag with exactly one `pointerup` or `pointercancel`. A captured drag never pans the page on touch (`touch-action: none`, unless your CSS sets one) |
+| Ink | `onpointermove={\|e\| stroke = stroke.concat(e.samples)}` with `e.buttons.primary`. `e.samples` are the moves since the last call, oldest first, each with `x`, `y`, `local_x`, `local_y`, `pressure` and `time`; `e.pressure`, `e.tilt` and `e.twist` are the pen's. `e.predicted` has the browser's guess of the next samples (empty off the web). Reading `samples` or `predicted` is what asks the host for them: an app that does not read them pays nothing |
+| Pinch zoom and pan | Keep an `Input.Pointers` in the model: `onpointerdown\|capture={\|e\| ptrs = ptrs.down(e)}`, `onpointermove={\|e\| ptrs = ptrs.moved(e)}`, `onpointerup` and `onpointercancel` with `ptrs.up(e)`. `ptrs.pinch()` gives `Ok({ scale, rotation, x, y })` for two fingers (`Err(NotTwo)` else) and `ptrs.pan()` the move of the centre. For a trackpad, `onwheel\|prevent={\|w\| if w.zoom ...}`: `w.zoom` is a pinch, or Control with the wheel |
+| Shift-click range select | The handler goes on the row around the checkbox, not on the checkbox: `<li onclick={\|e\| if e.mods.shift ...}><input type="checkbox" bind:checked={item.on} /></li>`. A toggle's `change` runs before the `click` of the elements around it, so the row sees the committed value. `onclick` on a checkbox, radio, range, select, option or label is the compile error VALUE EVENT: use `onchange` or `bind:` |
+| Double and triple click | `onclick={\|e\| if e.clicks == 2 ...}` |
+| Other buttons | `onauxclick` (`e.button` is `Middle`, `Back`, `Forward` or `Secondary`); `onauxclick\|prevent` stops the browser's own Back and Forward on the mouse buttons |
+| Pointer lock | `<canvas onpointerdown\|lock={\|_\| {}} onpointermove={\|e\| yaw = yaw + e.movement.x} onlock={\|on\| locked = on}>`. The cursor hides and `e.movement` goes on past the screen edge. Escape ends the lock; so does `ctx.unlock_pointer!()`. `onlock` reports both edges. `ctx.release_pointer!(e.id)` lets a captured pointer go before its `pointerup` |
+
+The order is the same on every host. In one action (a click, a key, a choice) the `input` handlers of an element run before its `change` handlers, then the `click` handlers on its path. A `\|prevent` on a click handler cancels the toggle. A click that the browser forwards from a `label` to its control reaches the handlers once. A handler whose element an earlier handler of the same action removed does not run.
+
 ## Hosting
 
 For the servers of recipes 2 and 3.
@@ -739,9 +904,9 @@ A request that has options that only one host knows still runs on the others: th
 | A request, a response by `want`, `timeout_ms`, `max_bytes`, `retry`, a cancel (`ctx.cancel!`, `latest!`) | yes (`fetch`) | yes | yes | yes |
 | `.redirect(Follow \| Error \| Manual)` | `fetch`'s own `redirect`; `Manual` is an opaque response (`Response.status` 0, answer status 4) | follows at most 20 redirects, http(s) only, with fetch's rules (303 and a POST's 301 or 302 become a GET, `authorization` is dropped when the origin changes); `Error` is `Network("redirect")`; `Manual` gives the 3xx with its `location` | the same as Blitz | none yet: redirects as before |
 | `Response.url` (the final URL, after the redirects) | yes | yes | yes | none yet |
-| `.credentials(Include)` | `fetch`'s `credentials: "include"` (needs CORS): the browser keeps and sends the cookies | no cookie jar in 0.0.4: no cookie is kept or sent | the same | the same |
+| `.credentials(Include)` | `fetch`'s `credentials: "include"` (needs CORS): the browser keeps and sends the cookies | no cookie jar in 0.0.4 (cookie jars come in 0.0.5): `Include` keeps and sends no cookie | the same | the same |
 | `.web({...})` (fetch's own options: `cache`, `mode`, `referrer`, `keepalive`, ...) | spread into fetch's options before the request's own, so they never replace the method, the headers or the abort signal | ignored, with one line on standard error per run | the same | the same |
-| `.file_body(id)` (a picked file as the body, read from disk by the host) | yes | `Network("files: not on blitz")` (Blitz has no picked files) | yes (an upload from the file) | `Network("FileBodyNotOnDvui")` |
+| `.file_body(id)` (a picked file as the body, read from disk by the host) | yes | `Network("files: not on blitz")` (Blitz has no picked files) | yes (an upload from the file) | a hard error: the request fails with `FileBodyNotOnDvui` |
 | Relative URL (`/api/users`) | resolved against the page | a full URL is needed: an app has no page | the same | the same |
 | `Http.open!`, `Transfer.next!`, `collect!` (progress), `body_stream` | yes, with the add-on `stream.js` | yes | `Network("HTTP transfers (Http.open!): not on macOS yet")` | `Network("HTTP transfers (Http.open!): not on DVUI yet")` |
 
