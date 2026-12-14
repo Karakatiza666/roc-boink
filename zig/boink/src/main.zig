@@ -874,10 +874,34 @@ const SitePlan = struct {
     check: bool,
 };
 
+/// The app file among roc's arguments: the first `.roc` word that is neither an option nor
+/// the value of one (MR2: `--replace-dep OLD NEW` takes two, often `.roc` files, as
+/// `rocCmdRun` reads them). Null: none, roc's `main.roc`.
+fn appArg(args: []const [:0]const u8) ?[]const u8 {
+    var k: usize = 0;
+    while (k < args.len) : (k += 1) {
+        const x: []const u8 = args[k];
+        if (std.mem.eql(u8, x, "--replace-dep")) {
+            k += 2;
+            continue;
+        }
+        if (x.len > 0 and x[0] != '-' and std.mem.endsWith(u8, x, ".roc")) return x;
+    }
+    return null;
+}
+
+test "appArg: the app after --replace-dep's two .roc values, not one of them (MR2)" {
+    const t = std.testing;
+    try t.expectEqualStrings("app.roc", appArg(&.{ "--replace-dep", "a.roc", "b.roc", "app.roc" }).?);
+    try t.expectEqualStrings("app.roc", appArg(&.{ "--opt=size", "--replace-dep", "pf/main.roc", "../x/main.roc", "--replace-dep", "c.roc", "d.roc", "app.roc", "--no-cache" }).?);
+    try t.expectEqualStrings("site/app.roc", appArg(&.{ "site/app.roc", "--replace-dep", "a.roc", "b.roc" }).?);
+    try t.expect(appArg(&.{ "--replace-dep", "a.roc", "b.roc" }) == null);
+    try t.expect(appArg(&.{"--check"}) == null);
+}
+
 /// The arguments of a site build, or null when the build is not one: a `--output`, `--dev-keep`
 /// or `--headless`, or an app of another platform than the web's.
 fn sitePlan(ctx: *Ctx, args: []const [:0]const u8) !?SitePlan {
-    var app: ?[]const u8 = null;
     var check = false;
     var has: struct { target: bool = false, stack: bool = false, opt: bool = false } = .{};
     for (args) |x| {
@@ -886,9 +910,8 @@ fn sitePlan(ctx: *Ctx, args: []const [:0]const u8) !?SitePlan {
         if (std.mem.startsWith(u8, x, "--target=")) has.target = true;
         if (std.mem.startsWith(u8, x, "--wasm-stack-size")) has.stack = true;
         if (std.mem.startsWith(u8, x, "--opt")) has.opt = true;
-        if (app == null and x.len > 0 and x[0] != '-' and std.mem.endsWith(u8, x, ".roc")) app = x;
     }
-    const app_path = app orelse "main.roc";
+    const app_path = appArg(args) orelse "main.roc";
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, app_path, ctx.a, .limited(64 << 20)) catch return null;
     if (!sitem.isWeb(src)) return null;
     const app_dir = std.fs.path.dirname(app_path) orelse ".";
