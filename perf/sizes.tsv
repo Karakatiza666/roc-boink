@@ -25,8 +25,8 @@ web/size/parts_tpl.wasm	106934	-
 web/size/slots_nested_tpl.wasm	107393	-
 web/runtime.js.raw	78056	79258
 web/runtime.js.br	20098	20132
-web/router.js.raw	6660	6784
-web/router.js.br	2156	2240
+web/router.js.raw	7672	7796
+web/router.js.br	2466	2550
 web/stream.js.raw	4700	4800
 web/stream.js.br	1645	1664
 dvui/headless/libhost.a	3645828	-
