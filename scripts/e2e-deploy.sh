@@ -43,13 +43,13 @@ case $roc in /*) ;; *) roc=$root/$roc ;; esac
 export ROC=$roc TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 
-# The deploy examples, one per line: NAME|SCRIPT|FLAVORS|READY. SCRIPT takes `check`,
+# The deploy examples, one per line: NAME|SCRIPT|FLAVORS|READY|SERVER (the server's file, in the example). SCRIPT takes `check`,
 # `build FLAVOR` and `serve FLAVOR PORT` (serve runs the server in the foreground, on
 # 127.0.0.1); READY is a path the server answers 200 once it listens. examples/ssr renders
 # on the server (DP2); examples/spa serves a release SPA with no server render (DP3).
 examples=(
-	"ssr|scripts/ssr.sh|check release|/"
-	"spa|scripts/spa.sh|release|/"
+	"ssr|scripts/ssr.sh|check release|/|server.roc"
+	"spa|scripts/spa.sh|release|/|server/main.roc"
 )
 
 # The basic-webserver release the servers use, and the nightlies it runs on.
@@ -104,9 +104,9 @@ tools/zig/zig build host boink >"$work/zig.build" 2>&1 ||
 
 bad=0
 for line in "${examples[@]}"; do
-	IFS='|' read -r name script all ready <<<"$line"
-	grep -q "$webserver" "examples/$name/server/main.roc" 2>/dev/null ||
-		{ echo "e2e-deploy: examples/$name/server/main.roc does not use $webserver (update the pin lines above)" >&2; exit 1; }
+	IFS="|" read -r name script all ready server_file <<<"$line"
+	grep -q "$webserver" "examples/$name/$server_file" 2>/dev/null ||
+		{ echo "e2e-deploy: examples/$name/$server_file does not use $webserver (update the pin lines above)" >&2; exit 1; }
 	if [ $check = 1 ]; then
 		"$script" check || { echo "e2e-deploy: $script check failed" >&2; bad=1; }
 	fi

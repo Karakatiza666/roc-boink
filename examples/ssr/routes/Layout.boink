@@ -1,0 +1,61 @@
+<script lang="roc">
+# The root layout of the SSR example (docs/BOINK_CONSOLIDATE.md DP1): the header every page
+# has, its greeting task and its counter. The server renders it with Html.render and the
+# browser hydrates the same nodes, so both build the model with `init` below, from the flags
+# only: line 1 the URL, line 2 the history index, then the note the server adds.
+import core.Io
+import core.Http
+import Percent
+
+Model : { motd : Str, count : I64, user : Str }
+
+## The greet task (docs/BOINK_TASK_WRITES.md 4.1): a GET of the server's `/api/greet`,
+## which counts the greetings of each name. The server renders the `{#await}` below (on
+## every page) as its pending part; the browser adopts that part and starts this task once,
+## after hydration. The task binds `name` at its start (D3): a name from the query is a
+## refcounted string that the waiting task holds by design (BOINK_CONSOLIDATE TC2).
+greet! : Str, Io({}) => Try(Str, Http.Error)
+greet! = |name, io| Http.get("/api/greet?name=${Percent.encode(name)}").send!(io, Http.as_text)
+
+## The name of the request: `name` of the query, `world` with none.
+name_of : Router.Nav -> Str
+name_of = |nav| {
+	name = Percent.param(Router.query(nav.url), "name")
+	if name == "" "world" else name
+}
+
+## The path of the request, decoded.
+path_of : Router.Nav -> Str
+path_of = |nav| Percent.decode(Router.path(nav.url))
+</script>
+
+<script module lang="roc">
+## The root layout's state: `motd` is the note the server adds to the request (the flags
+## after the URL and the history index).
+init : Str -> Model
+init = |motd| { motd, count: 0, user: "" }
+</script>
+
+<main id="page">
+	<boink:title>Boink SSR</boink:title>
+	<nav id="nav">
+		<a id="to-home" href={Route.href(Index)}>Home</a>
+		<a id="to-items" href={Route.href(ItemsN({ n: 3 }))}>Items</a>
+		<a id="to-account" href={Route.href(Account)}>Account</a>
+	</nav>
+	<h1 id="hello" title="{name_of(nav)}">Hello, {name_of(nav)}!</h1>
+	<p id="path">{path_of(nav)}</p>
+	<p id="motd">{motd}</p>
+	<button id="inc" onclick={|_| count = count + 1}>+</button>
+	<span id="count">{count}</span>
+	<p id="greet">
+		{#await |io| greet!(name_of(nav), io)}
+			<span id="greet-wait">Greeting {name_of(nav)}</span>
+		{:then text}
+			<span id="greet-ok">{text}</span>
+		{:catch err}
+			<span id="greet-err">{Http.message(err)}</span>
+		{/await}
+	</p>
+	{@render children()}
+</main>

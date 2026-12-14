@@ -44,8 +44,8 @@ pw=$root/tools/playwright/node_modules/.bin
 node=$(command -v node) || die "no node"
 webserver=$(sed -n 's/^webserver=//p' scripts/e2e-deploy.sh)
 webserver_nightlies=$(sed -n 's/^webserver_nightlies="\(.*\)"$/\1/p' scripts/e2e-deploy.sh)
-http=$(grep -o 'https://github.com/roc-lang/http/[^"]*' examples/ssr/server/main.roc)
-[ -n "$webserver" ] && [ -n "$webserver_nightlies" ] && [ -n "$http" ] || die "no basic-webserver pin in scripts/e2e-deploy.sh or http URL in examples/ssr/server/main.roc"
+http=$(grep -o 'https://github.com/roc-lang/http/[^"]*' examples/ssr/server.roc)
+[ -n "$webserver" ] && [ -n "$webserver_nightlies" ] && [ -n "$http" ] || die "no basic-webserver pin in scripts/e2e-deploy.sh or http URL in examples/ssr/server.roc"
 ours=${RELEASE_APPS_ROC_VERSION:-$(tr -d ' \n' <.roc-version)}
 ssr=1
 if [[ " $webserver_nightlies " != *" $ours "* ]]; then

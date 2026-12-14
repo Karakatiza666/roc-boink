@@ -1,0 +1,30 @@
+<script lang="roc">
+Item : { id : U64, label : Str }
+
+Model : { items : List(Item) }
+
+## `/items/N` shows N items, at most 20.
+items_of : U64 -> List(Item)
+items_of = |n| {
+	last = if n > 20 20 else n
+	var $out = []
+	var $i = 1
+	while $i <= last {
+		$out = $out.append({ id: $i, label: "item ${$i.to_str()}" })
+		$i = $i + 1
+	}
+	$out
+}
+</script>
+
+<script module lang="roc">
+init : { n : U64 } -> Model
+init = |params| { items: items_of(params.n) }
+</script>
+
+<ul id="items">
+	<boink:title>Items {params.n}</boink:title>
+	{#each items as item (item.id)}
+		<li id="item-{item.id}">{item.label}</li>
+	{/each}
+</ul>

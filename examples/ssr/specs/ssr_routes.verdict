@@ -1,0 +1,39 @@
+test "ssr routes: statuses, redirects, titles, and the router after hydration"
+ok 1 expect-status "/" 200
+ok 2 expect-status "/items/3?name=Ada" 200
+ok 3 expect-status "/greet?name=Bo" 200
+ok 4 expect-status "/nope" 404
+ok 5 expect-status "/items/x" 404
+ok 6 expect-status "/a/b/c" 404
+ok 7 expect-status "/items/3/" 308
+ok 8 expect-header "/items/3/?name=Ada" "location" "/items/3?name=Ada"
+ok 9 expect-header "/items/3//" "location" "/items/3"
+ok 10 expect-status "/account" 302
+ok 11 expect-header "/account" "location" "/login"
+ok 12 expect-body-lacks "/account" "id=\"account\""
+ok 13 expect-status "/login" 200
+ok 14 expect-body-has "/" "<title>Boink SSR</title>"
+ok 15 expect-body-has "/items/3" "<title>Items 3</title>"
+ok 16 expect-body-has "/nope" "<title>Not found</title>"
+ok 17 expect-body-has "/login" "<title>Log in</title>"
+ok 18 expect-adopted
+ok 19 expect-document-title "Items 3"
+ok 20 expect-current-location "/items/3?name=Ada"
+ok 21 expect-count css "#items li" 3
+ok 22 click css "#inc"
+ok 23 expect-text css "#count" "1"
+ok 24 click css "#to-home"
+ok 25 expect-current-location "/"
+ok 26 expect-document-title "Boink SSR"
+ok 27 expect-count css "#items li" 0
+ok 28 expect-text css "#count" "1"
+ok 29 click css "#to-account"
+ok 30 expect-current-location "/login"
+ok 31 expect-document-title "Log in"
+ok 32 expect-count css "#account" 0
+ok 33 click css "#login"
+ok 34 click css "#to-account"
+ok 35 expect-current-location "/account"
+ok 36 expect-document-title "Account of ann"
+ok 37 expect-text css "#account" "Signed in as ann"
+passed 37 of 37

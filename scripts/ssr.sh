@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# The SSR example (examples/ssr, docs/BOINK_CONSOLIDATE.md DP1): a library with the page
-# (lib/, a package with Page.boink), a web client (client/app.roc) and a basic-webserver server (server/).
+# The SSR example (examples/ssr, docs/BOINK_CONSOLIDATE.md DP1): a routed app (routes/, the pages
+# and the layout), a web client (app.roc) and a basic-webserver server (server.roc) that render the
+# same Routes, with the status, the redirect and the title of the request.
 #
 # Usage, from anywhere (paths are from the repo root):
-#   scripts/ssr.sh check                    boink check and boink test of lib, client and
-#                                           server (no wasm, no server build)
+#   scripts/ssr.sh check                    boink check and boink test of the client and
+#                                           the server (no wasm, no server build)
 #   scripts/ssr.sh build [check|release]    the client wasm of the flavor, runtime.js and the
 #                                           flavor's boot.js into build/ssr/<flavor>/www/, and the
 #                                           server into build/ssr/server (one binary for both
@@ -48,7 +49,7 @@ need_boink() {
 check() {
   need_boink
   local f o fail=0
-  for f in "$ex/lib/main.roc" "$ex/client/app.roc" "$ex/server/main.roc"; do
+  for f in "$ex/app.roc" "$ex/server.roc"; do
     o=$("$boink" check --roc="$roc" $ROC_LOWER "$f" 2>&1)
     if printf '%s\n' "$o" | grep -q '^No errors found' || { printf '%s\n' "$o" | grep -qE '^── 0 errors? and' && ours_clean "$o"; }; then
       echo "ok   boink check $f"
@@ -76,12 +77,14 @@ build() {
   local www=$out/$flavor/www
   rm -rf "$www"
   mkdir -p "$www"
-  scripts/roc-build-app.sh "$roc" size "$ex/client/app.roc" "$www/app.wasm" $word || die "client build ($flavor) failed"
+  scripts/roc-build-app.sh "$roc" size "$ex/app.roc" "$www/app.wasm" $word || die "client build ($flavor) failed"
   # The release runtime.js has no comments (SJ1, scripts/strip-js-comments.mjs); check keeps them.
+  # router.js is the router's add-on (RT4), which boot.js loads: the routed page links and Back.
   if [ "$flavor" = release ]; then
     node scripts/strip-js-comments.mjs platforms/web/www/runtime.js "$www/runtime.js" || die "the comments of runtime.js were not stripped"
+    node scripts/strip-js-comments.mjs platforms/web/www/router.js "$www/router.js" || die "the comments of router.js were not stripped"
   else
-    cp platforms/web/www/runtime.js "$www/runtime.js"
+    cp platforms/web/www/runtime.js platforms/web/www/router.js "$www/"
   fi
   cp "$ex/client/$boot" "$www/boot.js"
   # The check flavor's lines of hydration's repairs, which boot-check.js imports (JF3 M7).
@@ -89,7 +92,7 @@ build() {
   # One server binary for both flavors: it serves whichever www/ BOINK_WWW names.
   local o
   rm -f "$out/server"
-  o=$("$boink" build --roc="$roc" $ROC_LOWER --opt=speed --output="$out/server" "$ex/server/main.roc" 2>&1)
+  o=$("$boink" build --roc="$roc" $ROC_LOWER --opt=speed --output="$out/server" "$ex/server.roc" 2>&1)
   if [ ! -x "$out/server" ] || ! ours_clean "$o"; then
     printf '%s\n' "$o" >&2; die "server build failed"
   fi

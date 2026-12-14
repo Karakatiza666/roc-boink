@@ -27,10 +27,10 @@ set -u
 roc=$1 opt=$2 src=$3 out=$4 flavor=${5:-}
 extra=()
 app_dir=$(dirname "$src")
-# A template app (an app directory with .boink files, or with a Build.roc whose plugins
+# A template app (an app directory with .boink files or a routes/ tree (RT3), or with a Build.roc whose plugins
 # make them, PL1, or a local package with .boink files in its header) is built by boink.
 template=0
-if [ "$app_dir" != examples ] && { compgen -G "$app_dir/*.boink" >/dev/null || [ -f "$app_dir/Build.roc" ]; }; then
+if [ "$app_dir" != examples ] && { compgen -G "$app_dir/*.boink" >/dev/null || [ -f "$app_dir/Build.roc" ] || [ -d "$app_dir/routes" ]; }; then
   template=1
 fi
 for pkg in $(sed -n '1,/^}/p' "$src" | grep -v 'platform' | grep -oE '"[^":]+\.roc"' | tr -d '"'); do

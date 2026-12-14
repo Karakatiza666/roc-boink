@@ -4,13 +4,13 @@ So far the browser has made the whole page after it loaded the program. With **s
 
 The page is the same Boink code in both places. It is a pure function of the model, so the server can run it too, and a server request gives the model: from the path, the query, or a database.
 
-This lesson is a tour of a bigger example, `examples/ssr`, because it needs three programs: the page, a browser client and a server.
+This lesson is a tour of a bigger example, `examples/ssr`, because it needs three parts: the routes, a browser client and a server.
 
 ```
 examples/ssr/
-  lib/Page.boink     the model, the view, the handlers (shared)
-  client/app.roc     the browser app, which hydrates
-  server/main.roc    answers each request with the rendered page
+  routes/            the pages and the layout: the model, the view, the handlers (shared)
+  app.roc            the browser app, which hydrates
+  server.roc         answers each request with the rendered page, its status and its title
 ```
 
 Build it and run it:
@@ -26,16 +26,16 @@ The `curl` shows the server's HTML, with "Hello, Ada!" already in it. Open the s
 The server builds the model from the request, `s`, like this:
 
 ```roc
-model = Page.init(Flags.decode(s))
-Html.render(Page.view, model)
+model = Routes.start(s)
+Html.render(Routes.view, model)
 ```
 
-`init` is a plain function here, with no context, so it runs on the server. The browser gets the same flags and ends with the same model.
+`Routes.start` is a plain function, with no context, so it runs on the server. The browser gets the same flags and ends with the same model. The server also picks the status from the route (404 for the not-found page, 308 for a trailing slash), answers a guarded page of a logged-out request with a 302, and puts the page's `<boink:title>` into the shell's `<title>`.
 
 ## Try it
 
 - Open `/items/5?name=Grace` and view the page source.
-- Read `examples/ssr/lib/Page.boink`. It looks like any lesson in this tutorial.
+- Read `examples/ssr/routes/Layout.boink`. It looks like any lesson in this tutorial.
 
 The full recipe, with the rules for hydration and the security headers, is [recipe 3 in docs/RECIPES.md](../../../docs/RECIPES.md#3-ssr-with-hydration).
 

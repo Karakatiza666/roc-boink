@@ -1,0 +1,11 @@
+<script module lang="roc">
+## A logged-out request never sees this page: the server answers it with a 302 to the
+## login page (the verdict of `Routes.start`), and the browser replaces the URL.
+guard : {}, { root : RoutesLayout.Model } -> [Show, Redirect(Route)]
+guard = |_params, layouts| if (layouts.root.user == "") Redirect(Login) else Show
+</script>
+
+<p id="account">
+	<boink:title>Account of {root.user}</boink:title>
+	Signed in as {root.user}
+</p>

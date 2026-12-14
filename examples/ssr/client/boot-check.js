@@ -11,4 +11,4 @@ const root = document.getElementById('app');
 window.serverNodes = [...root.querySelectorAll('*')];
 window.serverText = root.querySelector('#hello')?.firstChild ?? null;
 const flags = JSON.parse(document.getElementById('boink-flags').textContent);
-window.app = await mount({ wasm: '/static/app.wasm', root, flags, check: true, hydrate: true });
+window.app = await mount({ wasm: '/static/app.wasm', root, flags, check: true, hydrate: true, addons: { router: () => import('/static/router.js') } });

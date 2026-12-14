@@ -1,0 +1,5 @@
+<p id="login-page">
+	<boink:title>Log in</boink:title>
+	<button id="login" onclick={|_| root.user = "ann"}>Log in</button>
+	<span id="user">{root.user}</span>
+</p>

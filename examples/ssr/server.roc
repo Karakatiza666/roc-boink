@@ -1,9 +1,8 @@
 app [Context, program] {
 	pf: platform "https://github.com/roc-lang/basic-webserver/releases/download/0.22.0/BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q.tar.zst",
 	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
-	core: "../../../packages/core/main.roc",
-	html: "../../../packages/html/main.roc",
-	site: "../lib/main.roc",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
 }
 
 import pf.Env
@@ -14,17 +13,19 @@ import pf.Sqlite
 import pf.Stderr
 import http.Response
 import html.Html
-import site.Flags
-import site.Page
-import site.Percent
+import Percent
 import Route
+import Routes
 import Shell
 
-# The server half of the SSR example (docs/BOINK_CONSOLIDATE.md DP1). Per request:
-# the flags of the request (Route), their string, the model of that exact string
-# through the library's decode (as the browser builds it), Html.render, the page (Shell).
-# `/static/*` (runtime.js, boot.js, app.wasm of one build flavor) is served by the host
-# from BOINK_WWW. HOST (default 127.0.0.1; 0.0.0.0 in a container) and PORT (default 8080).
+# The server half of the SSR example (docs/BOINK_CONSOLIDATE.md DP1, rt-router.md 9). Per
+# request: `Route.parse` of the URL gives the status (one `match`: 404 for the catch-all page,
+# 308 for a trailing slash, 200 otherwise), the flags string (the URL, the history index and a
+# note), the model of that exact string through `Routes.start` (as the browser builds it), a
+# guard's redirect (302 to `Route.href` of the verdict), Html.render, and the page (Shell) with
+# the title of `Html.title_of`. `/static/*` (runtime.js, router.js, boot.js, app.wasm of one
+# build flavor) is served by the host from BOINK_WWW. HOST (default 127.0.0.1; 0.0.0.0 in a
+# container) and PORT (default 8080).
 # Build and run: scripts/ssr.sh build check|release, scripts/ssr.sh serve <flavor> <port>.
 # `/api/greet?name=N` is the API of the page's `{#await}` (DP5): it counts the greetings of
 # each name in a SQLite table, and a test reads the count to see that the browser started
@@ -104,12 +105,43 @@ greet! = |db, query| {
 text : U16, Str -> Response.Response
 text = |status, body| Response.from_status(status).add_header("Content-Type", "text/plain; charset=utf-8").with_body(Str.to_utf8(body))
 
-## The page of a request, from its raw path and query.
-page_for : Str, Str -> Try(Str, [FlagsTooBig(U64)])
-page_for = |raw_path, raw_query| {
-	s = Shell.check_size(Flags.encode(Route.flags(raw_path, raw_query)))?
-	model = Page.init(Flags.decode(s))
-	Ok(Shell.page(Html.render(Page.view, model), s))
+## The note the server adds to every request (the flags after the URL and the history
+## index, which the root layout's `init` takes). It always holds `</script><!--`, so the
+## page's flags element always carries a `<` and the escape of Shell.script_json is always
+## needed.
+motd : Str
+motd = "Rendered on the server. A note in the flags must not end their element: </script><!--"
+
+## What the server answers a page request: a page with its status, or a redirect.
+Reply : [Page(U16, Str), Moved(U16, Str)]
+
+## The path without its trailing slashes (`/` stays).
+trim_slashes : Str -> Str
+trim_slashes = |path|
+	if path.count_utf8_bytes() > 1 and path.ends_with("/") trim_slashes(path.drop_suffix("/")) else path
+
+## The answer to a request, from its raw path and query: a 308 for a trailing slash, a 302
+## to `Route.href` of a guard's verdict, else the page of `Routes.start` with its status.
+reply_for : Str, Str -> Try(Reply, [FlagsTooBig(U64)])
+reply_for = |raw_path, raw_query| {
+	url = if raw_query == "" raw_path else "${raw_path}?${raw_query}"
+	trimmed = trim_slashes(raw_path)
+	if trimmed != raw_path {
+		return Ok(Moved(308, if raw_query == "" trimmed else "${trimmed}?${raw_query}"))
+	}
+	flags = Shell.check_size("${url}\n0\n${motd}")?
+	model = Routes.start(flags)
+	match Routes.verdict(model) {
+		Redirect(r) => Ok(Moved(302, Route.href(r)))
+		Show => {
+			status =
+				match Route.parse(url) {
+					Path(_) => 404
+					_ => 200
+				}
+			Ok(Page(status, Shell.page(Html.render(Routes.view, model), Html.title_of(Routes.view, model), flags)))
+		}
+	}
 }
 
 respond! : Server.Request, Context => Try(Server.Outcome, [ServerErr(Str)])
@@ -123,16 +155,17 @@ respond! = |request, context| {
 	match request.method() {
 		GET if path == "/api/greet" => Ok(Server.respond(greet!(context.greets, query)?))
 		GET | HEAD =>
-			match page_for(path, query) {
-				Ok(page) =>
+			match reply_for(path, query) {
+				Ok(Page(status, page)) =>
 					Ok(
 						Server.respond(
-							Response.from_status(200)
+							Response.from_status(status)
 								.add_header("Content-Type", "text/html; charset=utf-8")
 								.add_header("Content-Security-Policy", Shell.csp)
 								.with_body(Str.to_utf8(page)),
 						),
 					)
+				Ok(Moved(status, to)) => Ok(Server.respond(Response.from_status(status).add_header("Location", to)))
 				Err(FlagsTooBig(n)) => {
 					Stderr.line!("${path}: the flags are ${n.to_str()} bytes, over the cap of ${Shell.limit.to_str()}") ?? {}
 					Ok(Server.respond(Response.from_status(500).add_header("Content-Type", "text/plain; charset=utf-8").with_body(Str.to_utf8("flags too big\n"))))
@@ -145,12 +178,39 @@ respond! = |request, context| {
 shutdown! : Server.ShutdownReason, Context => Try({}, [Exit(I64)])
 shutdown! = |_reason, _context| Ok({})
 
+status_of : Try(Reply, [FlagsTooBig(U64)]) -> U16
+status_of = |r|
+	match r {
+		Ok(Page(s, _)) => s
+		Ok(Moved(s, _)) => s
+		Err(_) => 0
+	}
+
+page_of : Str, Str -> Str
+page_of = |path, query|
+	match reply_for(path, query) {
+		Ok(Page(_, page)) => page
+		_ => ""
+	}
+
 expect {
-	page = page_for("/items/3", "name=%3C/script%3E%22") ?? ""
+	page = page_of("/items/3", "name=%3C/script%3E%22")
 	page.contains("<li id=\"item-3\">item 3</li>") and !page.contains("item-4") and page.contains("Hello, &lt;/script&gt;\"!") and page.contains("title=\"&lt;/script&gt;&quot;\"")
 }
 # The flags element always carries the server's `</script><!--`, escaped.
 expect {
-	page = page_for("/", "") ?? ""
+	page = page_of("/", "")
 	!page.contains("</script><!--") and page.contains("\\u003c/script>\\u003c!--")
 }
+# The status and the redirects of a request, in one place.
+expect status_of(reply_for("/", "")) == 200
+expect status_of(reply_for("/items/3", "name=Ada")) == 200
+expect status_of(reply_for("/nope", "")) == 404
+expect status_of(reply_for("/items/x", "")) == 404
+expect reply_for("/items/3/", "name=Ada") == Ok(Moved(308, "/items/3?name=Ada"))
+expect reply_for("/items/3//", "") == Ok(Moved(308, "/items/3"))
+expect reply_for("/account", "") == Ok(Moved(302, "/login"))
+expect status_of(reply_for("/login", "")) == 200
+# The shell's title is the page's (`Html.title_of`), escaped.
+expect page_of("/items/3", "").contains("<title>Items 3</title>")
+expect page_of("/nope", "").contains("<title>Not found</title>")
