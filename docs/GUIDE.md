@@ -215,6 +215,8 @@ In a `.boink` template the same node is an element. The `bind:` path gives the l
 <boink:persist stored={Prefs.theme} bind:value={prefs.theme} onproblem={|p| banner = Stored.describe(p)} />
 ```
 
+The element has no children and takes `stored` (a `Stored` key built once, reading no model or local name), `bind:value` (a path of the model) and `onproblem` (changes the model only, no `Ctx`). Each is required. It goes in the template of an app, not in an `{#each}`, the content of a component use or a part of an `{#await}`: it keeps one model path while it is mounted. Any other use is the error PERSIST.
+
 `persist` runs replies only, so it works where tasks do not (a browser without JSPI). Example: `examples/storage/app.roc`.
 
 | Case | What to do |

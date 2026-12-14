@@ -1683,20 +1683,22 @@ Typed checkbox and radio events (`event_values` fields `tag` and `types`, sectio
 
 Goldens: `tests/boink/bind_types` (each row on html, with TestHost expects), `err_bind_types`; gen.zig's test "typed binds" has every refused pair. macOS and DVUI (FM11, FM13) keep their rows until their hosts take typed sliders and `values`.
 
-## 29. Title and leave: schema fields `text` and `leave` of a sub (RT10, RT11)
+## 29. Title, leave and persist: schema fields `text`, `leave` and `persist` of a sub (RT10, RT11, ST8)
 
-Two entries of the core schema (`packages/core/boink.zon`, `subs`) are elements that show nothing and write nothing:
+Three entries of the core schema (`packages/core/boink.zon`, `subs`) are elements that show nothing:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `text` | bool | `<boink:title>`: the argument is the text of the element, with holes. It has no handler and no attributes. The last one mounted in document order shows (`View.title`) |
 | `leave` | bool | `<boink:leave when={Bool} holds={Path \| Query \| Fragment} />`: it lowers to a `Show` of a `Sub` whose argument is the level (`0`, `1`, `2`); no handler |
+| `persist` | bool | `<boink:persist stored={key} bind:value={path} onproblem={\|p\| ...} />`: it lowers to `View.persist(key, <lens of the path>, <onproblem as a function of the problem and the model>)`. `value_type` is `Stored.Problem`, the type of `p`. No children |
 
 `when` is a `Bool` expression, and `holds` is one of the three tags, written as it is (static). The errors:
 
 | Error | When |
 |---|---|
 | LEAVE HOLDS | `holds` is not `Path`, `Query` or `Fragment` written as it is (a hole, a string, another word) |
+| PERSIST | `<boink:persist>` has children, lacks `stored`, `bind:value` or `onproblem`, has another attribute, is in an `{#each}`, the content of a component use or a part of an `{#await}`; `stored` reads the model or a local name; `bind:value` is not a model path; `onproblem` takes a `Ctx` |
 | SUBSCRIPTION | `when` is missing or is not an expression; another attribute on `<boink:leave>`; the kind on a target that refuses it (macOS and DVUI: the message gives the `doc` of the refusing entry as the reason) |
 
 A frontend refuses an included kind with an entry of its own in `subs` that has only a `kind` and a `doc` (macOS and DVUI do so for `leave`). The host counts the mounted guards of each level, so no Roc runs on a navigation ([docs/GUIDE.md](GUIDE.md) "Routing"). The web host is `router.js` with `runtime.js`; Blitz has its own count and the close dialog.
