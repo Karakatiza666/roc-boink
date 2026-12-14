@@ -11,9 +11,11 @@ import AppKit
 import BoinkEngine
 
 /// The page's scroll position at the start of the turn, and the positions kept per history entry.
+/// Doubles, not an NSPoint: an NSPoint in a Dictionary needs the CGFloat metadata of the
+/// CoreGraphics overlay, which no link input exports (docs/BOINK_MACOS_HANDOVER.md 1.6).
 final class RouterScroll {
-    var atTurnStart = NSPoint.zero
-    var saved: [Int: NSPoint] = [:]
+    var atTurnStart = (x: 0.0, y: 0.0)
+    var saved: [Int: (x: Double, y: Double)] = [:]
 }
 
 extension Host {
@@ -34,8 +36,9 @@ extension Host {
     /// A two-finger swipe goes Back or Forward, as in Safari: `deltaX` is positive for Back.
     func listenForSwipes() {
         swipeMonitor = NSEvent.addLocalMonitorForEvents(matching: .swipe) { [weak self] event in
-            guard let self, event.window === self.window, event.deltaX != 0 else { return event }
-            self.navGo(event.deltaX > 0 ? -1 : 1)
+            let dx = Double(event.deltaX)
+            guard let self, event.window === self.window, dx != 0 else { return event }
+            self.navGo(dx > 0 ? -1 : 1)
             return nil
         }
     }
@@ -64,8 +67,8 @@ extension Host {
         let clip = page.contentView
         if kind != 2 { scrolling.saved[from] = scrolling.atTurnStart }
         if kind != 2 {
-            let at = kind == 3 ? (scrolling.saved[to] ?? .zero) : .zero
-            clip.scroll(to: at)
+            let at = kind == 3 ? (scrolling.saved[to] ?? (x: 0, y: 0)) : (x: 0, y: 0)
+            clip.scroll(to: NSPoint(x: at.x, y: at.y))
             page.reflectScrolledClipView(clip)
         }
         focusFirstKeyView()

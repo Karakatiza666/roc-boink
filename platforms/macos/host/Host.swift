@@ -559,7 +559,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         if halted { return 0 }
         // The tasks run at the end of each entry, on fibers of the main thread: a task
         // that waits suspends while this pool is open, and resumes in a later entry's.
-        scrolling.atTurnStart = page.contentView.bounds.origin
+        let origin = page.contentView.bounds.origin
+        scrolling.atTurnStart = (x: Double(origin.x), y: Double(origin.y))
         let began = timed ? Bench.now() : 0
         let ran = autoreleasepool { call() }
         let engine = timed ? Bench.now() - began : 0
