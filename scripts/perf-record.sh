@@ -7,7 +7,7 @@
 # each against perf/sizes.tsv (lines `<key>\t<bytes>\t<budget>`, after a `# key: value`
 # header of the conditions: commit, date, machine, flavor, tools).
 #   web/size/<app>.wasm    release flavor (a template app runs its `ops`), --opt=size:
-#                          counter, jsbench, todomvc, stress, shared, outer_tpl, widgets
+#                          counter, jsbench, todomvc, stress, api, shared, outer_tpl, widgets
 #                          (the CONSOLIDATE gate word "sizes"), jsbench_tpl, todomvc_tpl
 #   web/speed/jsbench_tpl.wasm   the same at --opt=speed (the jfb entry)
 #   web/size/parts_tpl.wasm   release, --opt=size, recorded only (budget "-", in NOBUDGET):
@@ -88,6 +88,7 @@ APPS="web/size/counter.wasm size examples/counter/app.roc
 web/size/jsbench.wasm size examples/jsbench/app.roc
 web/size/todomvc.wasm size examples/todomvc/app.roc
 web/size/stress.wasm size examples/stress/app.roc
+web/size/api.wasm size examples/api/app.roc
 web/size/storage.wasm size examples/storage/app.roc
 web/size/shared.wasm size examples/shared/app.roc
 web/size/outer_tpl.wasm size examples/outer_tpl/app.roc

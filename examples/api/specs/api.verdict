@@ -1,0 +1,89 @@
+test "API: list, 422, first!, retry, latest!, cancel, stream"
+ok 1 expect-text css "#list" "not loaded"
+ok 2 stub-http "users" "/api/users" 200 "[{\"id\":1,\"name\":\"ann\",\"email\":\"ann@example.com\"},{\"id\":2,\"name\":\"bob\",\"email\":\"bob@example.com\"}]"
+ok 3 click css "#refresh"
+ok 4 expect-text css "#list" "2 users"
+ok 5 expect-text css "#users" "ann <ann@example.com>bob <bob@example.com>"
+ok 6 stub-http "refused" "/api/users" 422 "{\"errors\":[{\"field\":\"email\",\"message\":\"must be an address\"}]}"
+ok 7 fill css "#name" "dora"
+ok 8 fill css "#email" "nope"
+ok 9 click css "#create"
+ok 10 expect-text css "#created" "not created"
+ok 11 expect-text css "#email-error" "must be an address"
+ok 12 expect-text css "#name-error" ""
+ok 13 expect-request :url "/api/users" :method "POST" :header "idempotency-key" "create-0"
+ok 14 stub-http "unavailable" "/api/users" 503 "no" :after 100
+ok 15 fill css "#email" "dora@example.com"
+ok 16 click css "#create"
+ok 17 click css "#create"
+ok 18 expect-text css "#created" "saving..."
+ok 19 expect-request :url "/api/users" :method "POST" :header "idempotency-key" "create-1"
+ok 20 expect-request :url "/api/users" :method "POST" :header "idempotency-key" "create-2" :count 0
+ok 21 stub-http "created" "/api/users" 201 "{\"id\":3,\"name\":\"dora\",\"email\":\"dora@example.com\"}"
+ok 22 advance 100
+ok 23 expect-text css "#created" "saving..."
+ok 24 advance 300
+ok 25 expect-request :url "/api/users" :method "POST" :header "idempotency-key" "create-1" :count 2
+ok 26 expect-text css "#created" "created dora"
+ok 27 expect-text css "#email-error" ""
+ok 28 expect-text css "#users" "ann <ann@example.com>bob <bob@example.com>dora <dora@example.com>"
+ok 29 stub-http "a" "/api/users?q=a" 200 "[{\"id\":1,\"name\":\"ann\",\"email\":\"\"},{\"id\":2,\"name\":\"bob\",\"email\":\"\"}]" :after 500
+ok 30 stub-http "a n" "/api/users?q=a%20n" 200 "[{\"id\":1,\"name\":\"ann\",\"email\":\"\"}]" :after 100
+ok 31 fill css "#query" "a"
+ok 32 expect-text css "#hits" "searching..."
+ok 33 fill css "#query" "a n"
+ok 34 expect-request :url "/api/users?q=a%20n" :method "GET"
+ok 35 advance 100
+ok 36 expect-text css "#hits" "ann"
+ok 37 advance 400
+ok 38 expect-text css "#hits" "ann"
+ok 39 expect-text css "#searches" "1"
+ok 40 stub-http "report" "/after/1500" 200 "\"ready\"" :after 1500
+ok 41 click css "#report"
+ok 42 click css "#report"
+ok 43 expect-request :url "/after/1500" :method "GET"
+ok 44 expect-text css "#report-out" "building..."
+ok 45 click css "#cancel"
+ok 46 expect-text css "#report-out" "canceled"
+ok 47 advance 1500
+ok 48 expect-text css "#report-out" "canceled"
+ok 49 stub-http "report" "/after/1500" 200 "\"ready\"" :after 200
+ok 50 click css "#report"
+ok 51 advance 200
+ok 52 expect-text css "#report-out" "report: ready"
+ok 53 stub-http "flaky get" "/flaky?id=0" 503 "try again"
+ok 54 click css "#flaky-get"
+ok 55 expect-request :url "/flaky?id=0" :method "GET"
+ok 56 stub-http "flaky get" "/flaky?id=0" 200 "ok 0"
+ok 57 advance 300
+ok 58 expect-request :url "/flaky?id=0" :method "GET" :count 2
+ok 59 expect-text css "#flaky-out" "ok 0"
+ok 60 stub-http "flaky post" "/flaky?id=1" 503 "try again"
+ok 61 click css "#flaky-post"
+ok 62 advance 1000
+ok 63 expect-request :url "/flaky?id=1" :method "POST"
+ok 64 expect-text css "#flaky-out" "error: The server answered 503"
+ok 65 stub-http "stream" "/ndjson" 200 "{\"n\":1}\n{\"n\":2}\n{\"n\":3}" :after 10 :every 20 :chunks 3 "{\"n\":1}\n" "{\"n\":2}\n" "{\"n\":3}"
+ok 66 click css "#stream"
+ok 67 expect-text css "#stream-out" "streaming..."
+ok 68 advance 10
+ok 69 expect-text css "#lines" ""
+ok 70 advance 20
+ok 71 expect-text css "#lines" "{\"n\":1}"
+ok 72 advance 20
+ok 73 expect-text css "#lines" "{\"n\":1}|{\"n\":2}"
+ok 74 click css "#stop"
+ok 75 expect-text css "#stream-out" "stopped"
+ok 76 advance 40
+ok 77 expect-text css "#lines" "{\"n\":1}|{\"n\":2}"
+ok 78 expect-text css "#stream-out" "stopped"
+ok 79 click css "#stream"
+ok 80 advance 10
+ok 81 advance 20
+ok 82 advance 20
+ok 83 expect-text css "#lines" "{\"n\":1}|{\"n\":2}"
+ok 84 advance 20
+ok 85 expect-text css "#lines" "{\"n\":1}|{\"n\":2}|{\"n\":3}"
+ok 86 expect-text css "#stream-out" "stream done"
+ok 87 expect-law
+passed 87 of 87

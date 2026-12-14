@@ -2,6 +2,7 @@
 # columns: key, bytes, budget ("-": recorded, not gated)
 # note: web/size settles.wasm (not a row here): its release wasm is +9 B over master since FL1 F4, accepted by the user 2026-12-10. The cause is the presence of the `Ok(ops)` arm of `match main.?ops` in view_for_host (codegen order in one function, same callees); the arm never runs for a plain app.
 # note: web/size/stress.wasm (examples/stress/app.roc) measures 167759 B after F1: its fx button starts a request with Http.get(..).task(..), +6.3 KB the Io task machinery of ctx.run!, +8.7 KB the Http builder, send and response reading; the retry loop is linked only by an app that calls `.retry`. Its budget was raised by the user (2026-12-12) from 153241 B to the measurement and about 1 KB.
+# note: web/size/api.wasm (examples/api/app.roc) measures 495322 B: a JSON codec for each of its three record types (User, FieldError, Rejected), and the request, task, transfer and retry code of every feature of Http; a new row, budget measured + 1 %.
 # commit: 6b438844 dirty
 # date: 2026-12-14T00:12:11Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 3.94 6.06 5.90
@@ -14,6 +15,7 @@ web/size/counter.wasm	82293	83787
 web/size/jsbench.wasm	104278	104974
 web/size/todomvc.wasm	129381	130333
 web/size/stress.wasm	167759	168800
+web/size/api.wasm	495322	500288
 web/size/storage.wasm	149412	150912
 web/size/shared.wasm	108105	110038
 web/size/outer_tpl.wasm	78635	80071

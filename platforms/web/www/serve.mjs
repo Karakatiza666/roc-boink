@@ -61,7 +61,15 @@ function routeFor(app, rest) {
   }
 }
 
-// Routes for the effect examples (examples/fetch/app.roc and examples/upload/app.roc).
+// F6 (examples/api/app.roc): the users, the ids that /flaky has failed once, and the cookie login.
+const users = [
+  { id: 1, name: 'ann', email: 'ann@example.com' },
+  { id: 2, name: 'bob', email: 'bob@example.com' },
+  { id: 3, name: 'cy', email: 'cy@example.com' },
+];
+const flaked = new Set();
+
+// Routes for the effect examples (examples/fetch/app.roc, examples/upload/app.roc and examples/api/app.roc).
 // Absolute paths, so they are not app prefixes.
 function api(req, res, path) {
   if (req.method === 'GET' && path === '/quote') {
@@ -112,6 +120,63 @@ function api(req, res, path) {
         res.end(name === 'taken' ? 'taken' : `welcome ${name}`);
       }, 400),
     );
+    return true;
+  }
+  // GET /api/users[?q=<text>]: the users whose name contains the text. POST /api/users (JSON
+  // name and email): 201 with the new user, or 422 with `{"errors":[{"field","message"}]}`.
+  if (path === '/api/users' && req.method === 'GET') {
+    const q = (new URL(req.url, 'http://localhost').searchParams.get('q') ?? '').toLowerCase();
+    res.writeHead(200, headers('application/json'));
+    res.end(JSON.stringify(users.filter((u) => u.name.includes(q))));
+    return true;
+  }
+  if (path === '/api/users' && req.method === 'POST') {
+    const parts = [];
+    req.on('data', (c) => parts.push(c));
+    req.on('end', () => {
+      let body = {};
+      try {
+        body = JSON.parse(Buffer.concat(parts).toString());
+      } catch {}
+      const errors = [];
+      if (!String(body.name ?? '').trim()) errors.push({ field: 'name', message: 'is required' });
+      if (!/^[^@\s]+@[^@\s]+$/.test(String(body.email ?? ''))) errors.push({ field: 'email', message: 'must be an address' });
+      if (errors.length) {
+        res.writeHead(422, headers('application/json'));
+        return res.end(JSON.stringify({ errors }));
+      }
+      const user = { id: users.length + 1, name: body.name.trim(), email: body.email };
+      users.push(user);
+      res.writeHead(201, headers('application/json'));
+      res.end(JSON.stringify(user));
+    });
+    return true;
+  }
+  // /flaky?id=<id>, any method: 503 the first time for an id, then 200 "ok <id>".
+  if (path === '/flaky') {
+    req.resume();
+    req.on('end', () => {
+      const id = new URL(req.url, 'http://localhost').searchParams.get('id') ?? '';
+      const first = !flaked.has(id);
+      flaked.add(id);
+      res.writeHead(first ? 503 : 200, headers('text/plain'));
+      res.end(first ? 'try again' : `ok ${id}`);
+    });
+    return true;
+  }
+  // POST /login sets the session cookie; GET /me says who it names (401 without it).
+  if (req.method === 'POST' && path === '/login') {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(204, { 'set-cookie': 'session=ann; Path=/; HttpOnly; SameSite=Lax', 'cache-control': 'no-store' });
+      res.end();
+    });
+    return true;
+  }
+  if (req.method === 'GET' && path === '/me') {
+    const who = /(?:^|;\s*)session=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
+    res.writeHead(who ? 200 : 401, headers('text/plain'));
+    res.end(who ?? 'no session');
     return true;
   }
   // F3 (tests/spec/fetch_directives.roc): /moved redirects to /echo-url, which gives the

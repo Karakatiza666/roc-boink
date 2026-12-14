@@ -1,0 +1,42 @@
+test "API on Blitz: routes, 422, latest!, cancel, retry, no cookie jar"
+ok 1 host "route" "GET" "/api/users" "200" "[{\"id\":1,\"name\":\"ann\",\"email\":\"ann@example.com\"},{\"id\":2,\"name\":\"bob\",\"email\":\"bob@example.com\"}]"
+ok 2 host "route" "POST" "/api/users" "422" "{\"errors\":[{\"field\":\"name\",\"message\":\"is required\"}]}"
+ok 3 host "route" "GET" "/api/users?q=a" "200" "[{\"id\":1,\"name\":\"ann\",\"email\":\"\"},{\"id\":2,\"name\":\"bob\",\"email\":\"\"}]" "500"
+ok 4 host "route" "GET" "/api/users?q=a%20n" "200" "[{\"id\":1,\"name\":\"ann\",\"email\":\"\"}]" "100"
+ok 5 host "route" "GET" "/after/1500" "200" "\"ready\"" "1500"
+ok 6 host "route" "GET" "/flaky?id=0" "503" "try again"
+ok 7 host "route" "POST" "/login" "204" ""
+ok 8 host "route" "GET" "/me" "401" "no session"
+ok 9 expect-text css "#list" "not loaded"
+ok 10 click css "#refresh"
+ok 11 expect-text css "#list" "2 users"
+ok 12 expect-text css "#users" "ann <ann@example.com>bob <bob@example.com>"
+ok 13 fill css "#email" "dora@example.com"
+ok 14 click css "#create"
+ok 15 expect-text css "#created" "not created"
+ok 16 expect-text css "#name-error" "is required"
+ok 17 expect-text css "#email-error" ""
+ok 18 fill css "#query" "a"
+ok 19 expect-text css "#hits" "searching..."
+ok 20 fill css "#query" "a n"
+ok 21 advance 100
+ok 22 expect-text css "#hits" "ann"
+ok 23 advance 400
+ok 24 expect-text css "#hits" "ann"
+ok 25 expect-text css "#searches" "1"
+ok 26 click css "#report"
+ok 27 expect-text css "#report-out" "building..."
+ok 28 click css "#cancel"
+ok 29 advance 1500
+ok 30 expect-text css "#report-out" "canceled"
+ok 31 click css "#flaky-get"
+ok 32 expect-text css "#flaky-out" "trying..."
+ok 33 advance 300
+ok 34 expect-text css "#flaky-out" "trying..."
+ok 35 advance 600
+ok 36 expect-text css "#flaky-out" "error: The server answered 503"
+ok 37 click css "#login"
+ok 38 expect-text css "#me" "not signed in"
+ok 39 expect-text css "#jar-note" "This host keeps no cookies; native cookie jars come in 0.0.5."
+ok 40 expect-law
+passed 40 of 40
