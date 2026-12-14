@@ -1,12 +1,17 @@
 # The Boink guide
 
-The features of Boink beyond the first app, one section each: shared state, tasks, windowed lists, `{#await}`, `{#match}`, components and slots, and plugins. The basics (the model, handlers, the `.boink` template) are in the [tutorial](../tutorial/README.md); the deployment recipes are in [RECIPES.md](RECIPES.md); the design of each feature is in [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md).
+The features of Boink beyond the first app, one section each: shared state, tasks, HTTP, storage, forms, routing, events, windowed lists, `{#await}`, `{#match}`, components and slots, and plugins. The basics (the model, handlers, the `.boink` template) are in the [tutorial](../tutorial/README.md); the deployment recipes are in [RECIPES.md](RECIPES.md); the design of each feature is in [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md).
 
 ## Contents
 
 - [Editors](#editors)
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
+- [HTTP](#http)
+- [Storage](#storage)
+- [Forms](#forms)
+- [Routing](#routing)
+- [Events](#events)
 - [Windowed lists](#windowed-lists)
 - [Promises: `{#await}`](#promises-await)
 - [Variants: `{#match}`](#variants-match)
@@ -28,7 +33,7 @@ State that many components use lives in the `shared` field of the model. A compo
 
 ## Tasks
 
-A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. In a browser without JSPI, an app with tasks does not start (`mount` rejects); an app without tasks needs no JSPI. `Html` has the same task handlers as `Dvui`, the DVUI platform's vocabulary, with the same types, so the code ports unchanged ([docs/dvui/CONCEPTS.md](dvui/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](gpu/DESIGN.md) 5.1 and 5.2 give the rules):
+A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. In a browser without JSPI, an app with tasks does not start (`mount` rejects) and a server-rendered page stays readable; an app without tasks needs no JSPI. JSPI is on by default in Chrome and Edge 137, Firefox 153 and Safari 27. An app that sends HTTP has tasks, so it has this floor. `Html` has the same task handlers as `Dvui`, the DVUI platform's vocabulary, with the same types, so the code ports unchanged ([docs/dvui/CONCEPTS.md](dvui/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](gpu/DESIGN.md) 5.1 and 5.2 give the rules):
 
 | Handler | Meaning |
 |---|---|
@@ -87,6 +92,431 @@ Task.scope!(io, |s| {
 `spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. `fut.cancel!()` cancels one child (and the tasks it started) and leaves its siblings running; its `await!` then gives `Err(Canceled)`, and nothing happens to a child that ended. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured/app.roc`, `examples/sockets/app.roc`, `examples/chat/app.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
+
+## HTTP
+
+`Http` (`import core.Http`) builds a request as a value and sends it from a task. There is one HTTP API for every platform: web (`fetch`), Blitz, DVUI and macOS. A request is plain data until `send!` runs it, so a test runs it with `Io.scripted` or with a spec stub. Tasks need JSPI in a browser (see Tasks above and the README, "Install").
+
+```roc
+import core.Http
+
+load! : Io(Model) => Try({}, [Canceled])
+load! = Http.get("/api/users").task(
+	Http.as_json({}),
+	|r|
+		|m|
+			match r {
+				Ok(users) => { ..m, users }
+				Err(p) => { ..m, note: Http.message(HttpErr(p)) }
+			},
+)
+
+create! : Str, Io(Model) => Try(User, Http.Error)
+create! = |name, io|
+	Http.post("/api/users").header("idempotency-key", "k1").retry(2).json({ name }).send!(io, Http.as_json({}))
+```
+
+| Part | Names | Rule |
+|---|---|---|
+| Start | `Http.get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `Http.request(method, url)` | `Method` is a tag union, so a typo is a type error |
+| Build | `header`, `query`, `path`, `timeout_ms`, `max_bytes`, `retry` | `query` and `path` percent-encode. `path` adds one segment after a `/`: use it, not string interpolation, for an id |
+| Body | `body(codec, value)`, `json(value)`, `file_body(id)`, `body_stream(media_type)` | The codec sets `content-type`. A value that the codec cannot write (a `NaN` in JSON) is `Encode(why)`, and nothing is sent |
+| Send | `send!(io, expect)` in a task, `req.task(expect, reply)` for a handler | `send!` gives `Try(a, Http.Error)` |
+| Expect | `Http.as_json({})`, `Http.as_text`, `Http.decoded(codec)`, `Http.empty`, `Http.response` | `as_json`, `as_text` and `decoded` check the status and decode in one step. `empty` ignores the body. `response` gives any status |
+| Errors | `Canceled`, `HttpErr(problem)` | A `Problem` is `Timeout`, `Network(why)`, `Status(response)`, `Decode(why)` or `Encode(why)`. `Http.message(error)` gives a line for the user |
+| Read | `Http.header_of(res, name)`, `Http.error_body(problem, codec)` | `header_of` ignores case and joins repeated headers. `error_body` decodes the body of a `Status` problem (the field errors of a 422) |
+
+A response outside 2xx is `Status(response)` with the response kept, never a success. The default timeout is 30 s (`timeout_ms(0)`: none). `retry(n)` tries again after a timeout, a network error, or a 408, 429, 500, 502, 503 or 504, with a backoff and the server's `Retry-After`. It applies to GET, HEAD, PUT, DELETE and OPTIONS, and to a request with an `idempotency-key` header, so a plain POST is never sent twice. A retry wait is a cancellation point.
+
+### From a handler
+
+A handler starts HTTP with `req.task(expect, reply)`. It gives a task, so it goes to every start of the Tasks section. `reply` takes the `Try(a, Http.Problem)` and gives the model change. It runs once, and a canceled task applies nothing.
+
+| Need | Code |
+|---|---|
+| Load on a click | `on_click_run(\|m\| { ..m, note: "loading" }, Http.get(url).task(Http.as_text, \|r\| \|m\| { ..m, note: r ?? "error" }))` |
+| One submit at a time | `ctx.first!("save", Http.put("/doc").json(doc).task(Http.empty, saved))`: a second click while the request is out does nothing |
+| Search as you type | `on_input_latest("q", pending, search_task)`: a newer input cancels the request of the older one |
+| A cancel button | `ctx.cancel!("save")` |
+| Work that outlives its page | `ctx.root().run!(Http.post("/log").json(event).task(Http.empty, \|_\| \|m\| m))` |
+| Into a `Remote` field | `Http.get(url).task(Http.as_json({}), \|r\| \|m\| { ..m, user: Remote.of(r) })` |
+
+### Cancel, ownership and stale replies
+
+A request belongs to the task that sends it, and the task belongs to a block, a key or a scope. When the block goes (an `{#if}` hides it, an item is removed, a route changes), the request is aborted and its writes are dropped. There is no controller to pass or to forget. A timeout is `Timeout`, a separate error from `Canceled`. `ctx.latest!` and `{#await}` cancel the older request, so a late reply never overwrites a newer one.
+
+### Cookies, redirects and platform options
+
+| Option | Web | Blitz, macOS, DVUI |
+|---|---|---|
+| `credentials(Omit \| SameOrigin \| Include)` | fetch's `credentials` (default `SameOrigin`) | No cookie jar: a native app neither keeps nor sends cookies, whatever the setting |
+| `redirect(Follow \| Error \| Manual)` | fetch's `redirect`; `Manual` gives an opaque response (status 0) | Blitz and macOS: `Follow` (at most 20, http(s) only), `Error` (a redirect is `Network("redirect")`), `Manual` (the 3xx response with its `location`). DVUI follows redirects for a request with no body and has no modes |
+| `web({ mode, cache, keepalive, priority, integrity, referrer, referrer_policy })` | passed to `fetch` | Ignored. A native host prints one line to stderr per run when an app sets it |
+| `file_body(id)` (a picked file) | yes | macOS: yes. DVUI: refused. Blitz: `Network("files: not on blitz")` |
+| `res.url` | the final URL after redirects | the same (macOS and Blitz) |
+
+Every host follows only http and https redirects. Blitz and macOS drop the `authorization` header when a redirect changes the origin. The `boink-*` directives that `credentials`, `redirect`, `web`, `file_body` and `max_bytes` write are never sent to the server. A response with status 0 is an opaque no-cors response: only `Http.empty` and `Http.response` accept it, and it has no body or headers to read. Status text is not kept (HTTP/2 and 3 have none).
+
+### Streams and progress
+
+`req.open!(io)` starts the request and gives a `Transfer` at once. `t.next!({})` gives the events in order: `Sent(progress)` while the request body goes out, `Head(head)` once, a `Chunk(bytes)` for each piece of the response, then `End`. `t.collect!(expect, report!)` reads the rest and calls `report!` with the `Progress` (`sent`, `send_total`, `received`, `receive_total`) after each event that moves it: an upload or a download with a progress bar. `body_stream(media_type)`, then `t.write!(chunk)` and `t.end_body!({})`, send a request body that the task writes while it goes out. `t.cancel!({})` aborts. A `Transfer` belongs to the scope that opened it, as a WebSocket does, and one task reads it. `open!` never retries.
+
+On the web, streams use the add-on `stream.js` (release asset `roc-boink-stream.js`). A hand-written page passes it as the mount option `addons: { stream: () => import('./stream.js') }`. A request body stream needs Chromium (`duplex: "half"`, HTTP/2); another browser answers `Network("request streams: not in this browser")`.
+
+### Tests
+
+`Io.scripted` answers the requests of a task in a unit test. In a spec, `(stub-http ...)` with the options `:after <ms>` and `:chunks (...) :every <ms>` stages answers, and `(expect-request :url ... :method ... :count n)` checks what was sent ([docs/BOINK_SPECS.md](BOINK_SPECS.md) 6.22). Example: `examples/api` (list, create with a 422, search with `latest!`, save with `first!`, a cancel button, retry, a streamed response, an upload with progress; `platforms/web/www/serve.mjs` answers its routes).
+
+## Storage
+
+`Stored(a)` (`import core.Stored`) is a typed value in the app's storage: its name, its area and its codec. The codec is chosen once where the key is made, so a call site names the key and nothing else. There is no string key API.
+
+```roc
+theme : Stored([Light, Dark])
+theme = Stored.local("prefs.theme", Codec.json({}))
+
+laps : Stored(List(I64))
+laps = Stored.local("prefs.laps", Codec.msgpack({}))
+```
+
+| Part | Names | Rule |
+|---|---|---|
+| Key | `Stored.local(name, codec)`, `Stored.session(name, codec)` | `local` is kept across starts (web `localStorage`, the app's storage file, UserDefaults). `session` is kept until the app quits (web `sessionStorage`: one per tab, copied into a tab opened from it; process memory on native) |
+| Codec | `Codec.json({})`, `Codec.msgpack({})`, `Codec.text`, `Codec.or_older(new, older, upgrade)` | `json` and `text` keep readable text. `msgpack` keeps bytes (base64 text in `localStorage`). A type with no codec is a compile error |
+| Read | `ctx.load!(stored, reply)`, `io.load!(stored)` | `Err(Missing)`, `Err(Invalid(why))` or `Err(Failed(why))` |
+| Write | `ctx.store!(stored, value, reply)`, `io.store!(stored, value)` | `Err(Quota)` when the store is full, `Err(Unencodable(why))`, `Err(Failed(why))`. Every write has a reply, so a lost write is a choice in the code (`\|_\| \|m\| m`) |
+| Others | `ctx.forget!`, `ctx.stored_keys!(area, reply)`, `ctx.clear_stored!(area, reply)`, `ctx.durable_storage!(reply)` | The `io` twins return the `Try` |
+| Words | `Stored.describe(problem)` | An English line for a banner or a log |
+
+### Keep a model value: `View.persist`
+
+`View.persist(stored, lens, on_problem)` is a view node that keeps the model value at `lens` in `stored` while the node is mounted:
+
+- At mount it reads the key. A stored value replaces the model's value. A missing key keeps the model's value, so the initial model value is the only default. Nothing is written at mount.
+- After each change of the value it stores the new value.
+- When another tab changes the key (the web `storage` event), the value goes into the model. When another tab removes the key, `on_problem` gets `Removed`, and the model keeps its value.
+- A read or write error goes to `on_problem(problem, model)`.
+
+```roc
+view =
+	el("main", [], [
+		View.persist(Prefs.theme, theme_lens, note_problem),
+		View.persist(Prefs.laps, laps_lens, note_problem),
+		Stopwatch.view({}),
+	])
+
+note_problem : Stored.Problem, Model -> Model
+note_problem = |p, m| { ..m, banner: Stored.describe(p) }
+```
+
+`persist` runs replies only, so it works where tasks do not (a browser without JSPI). Example: `examples/storage/app.roc`.
+
+| Case | What to do |
+|---|---|
+| A field is added | Nothing, when the field is optional (`?:`) or `Try(_, [Missing])`. Old values still read |
+| A field is removed | Nothing. Both formats skip fields the type does not have |
+| A rename, a new tag payload, a new meaning | `Codec.or_older(new, older, upgrade)`: when the new codec does not read the bytes, the older one does and `upgrade` maps the value. The next store writes the new form |
+| Bytes that decode with nothing | `Invalid(why)` in a read. `persist` reports `Invalid` and keeps the model's value. The bytes stay until the next store replaces them |
+| A new version of the key | A new key name. A value has no version byte |
+
+### Platforms
+
+| Platform | `local` | `session` | Another tab or process |
+|---|---|---|---|
+| Web | `localStorage` under the prefix `storagePrefix` (the mount option; a site from `boink build` sets `<base>:`), so two apps on one origin do not meet | `sessionStorage` | The `storage` event reaches `persist` |
+| Blitz, DVUI | One file, `boink-storage.json`, in the data directory (`$XDG_DATA_HOME/<app name>`). A store replies when the atomic write is done. The two hosts of one app read the same file | Memory until the app quits | Not seen in this release |
+| macOS | UserDefaults | Memory until the app quits | Not seen in this release |
+
+## Forms
+
+A form is a `Form(Draft, Code)` field of the model. The draft is a record that the inputs bind to. Its `check` method says what is valid, and the form derives the issues from it on every read. In a `.boink` template, `bind:` on a path under `F.draft` is all the wiring a field needs. Example: `examples/form_tpl` (a sign-up form with an async name check, a submit that maps a 422 onto its fields, rows with keys and a draft save).
+
+```roc
+Draft := { name : Str, email : Str, agree : Bool, rows : List(Row) }.{
+	check : Draft -> Checked.Report(User, [Taken])
+	check = |d| user.report(d)
+	is_eq : _
+}
+
+user : Schema(Draft, User, [Taken])
+user = Schema.object(
+	|d| {
+		name: Text.new({}).trim().min_len(2).at("name", d.name),
+		email: Text.new({}).trim().email().at("email", d.email),
+		agree: Value.new({}).accepted().at("agree", d.agree),
+		rows: row.list(|r, _| r.id).at("rows", d.rows),
+	}.Checked,
+)
+```
+
+```
+<form onsubmit={|_, ctx| ctx.at(signup).run!(|io, w| Form.submit!(w, io, spec))}>
+	<input bind:value={signup.draft.name} />
+	<small>{message(signup, "name")}</small>
+	<input type="email" bind:value={signup.draft.email} />
+	<label><input type="checkbox" bind:checked={signup.draft.agree} /> I agree</label>
+	<button type="submit">Save</button>
+</form>
+```
+
+### Rules: `valid`
+
+The `valid` package (`import valid.Text`, `Num`, `Value`, `Date`, `Time`, `Schema`, `Checked`) builds `check`. A rule list for one field gives its issues and its hint (the native attributes). A record of fields combines with the record builder (`{ ... }.Checked`).
+
+| Module | For | Rules |
+|---|---|---|
+| `Text` | `Str` | `trim`, `lower`, `required`, `min_len`, `max_len`, `email`, `url`, `one_of`, `check(f, code)`, `rule` |
+| `Num` | a number type, as `Bind.Entry(n)` | `min`, `max`, `step`, `check`, `rule`, `optional` |
+| `Value` | any type | `accepted` (a checkbox), `one_of`, `check`, `rule` |
+| `Date`, `Time` | ISO date and time values | `Date.from_str`, `Time.from_str`, order with `is_lt` |
+| `Schema` | a record or a list | `object`, `list(key)`, `min_items`, `max_items`, `map`, `try_map`, `refine`, `parse_with!` |
+
+A field is wrapped with `.at("path", value)`. A row of a list is keyed by its own key (`rows.r2.label`), so an issue stays on its row when rows move. `Checked.en(code, custom)` gives English words for a code; your own reasons go in `Custom(e)`.
+
+### What boink wires
+
+A `bind:` whose path is `F.draft.<rest>` is a form bind. boink adds (the full list: [docs/BOINK_SCHEMA.md](BOINK_SCHEMA.md) 27):
+
+| Addition | Effect |
+|---|---|
+| `F.edit(key)` after the write | An effect's finding at that field is gone; a 422 that answers an older send does not come back to it |
+| `F.touch(key)` on blur (on the change of a choice) | The field's issues show only after the field was visited or the form was submitted |
+| `aria-invalid`, `name`, `novalidate` | Set on each field and `<form>`, unless you give them |
+| `required`, `minlength`, `maxlength`, `min`, `max`, `step` | The native attributes from the rules, from `F.hint(key)`, on the inputs they mean something on |
+| A focus effect | After a refused submit the focus moves to the first invalid field (`[aria-invalid="true"]`) |
+
+Wiring that you write is yours: a handler of the same event as a bind runs with it as one act, the bind's write first.
+
+| Check | When |
+|---|---|
+| FORM PATH | A literal path in `F.issues("p")`, `touch`, `edit` that is not a field of a form bind of `F` |
+| BUTTON TYPE | A `<button>` with no `type` in a form with form binds (it would submit the form) |
+| RESET | `type="reset"` in such a form |
+| FORM STATE (warning) | Nothing reads `F.state`: a failed submit would show nothing |
+
+### Submit, async checks, server errors
+
+| Need | Code |
+|---|---|
+| Submit | `Form.submit!(w, io, spec)` in `ctx.at(form).run!(...)`. It checks, runs the async checks, sends, and keeps the outcome in the form. A second submit while one is out does nothing |
+| What a submit sends | `Form.Spec`: `send!` takes the checked output and gives `Try({}, Http.Error)`; `later` lists async checks |
+| Async check | `later: [{ path: "name", wait: 300, run!: name_free! }]` and `oninput={\|_, ctx\| ctx.at(f).latest!("name", \|io, w\| Form.check_later!(w, io, spec, "name"))}`. `wait` is a debounce in ms. `f.checking.contains("name")` is true while it runs |
+| A 422 | A body `{ errors: [{ path, message }] }` becomes `Server(message)` issues at the paths. `pointer` (a JSON pointer such as `#/rows/1/label`) stands for `path`, and `detail` for `message`. A path may use row indexes (`rows.1.label`): the form maps it to the row key |
+| Save without a check | `Form.save!(w, io, put_draft!)` (a draft) |
+| State | `f.state` is `Editing`, `Sending`, `Sent` or `Failed(problem)`; `f.draft == f.initial` says whether it is clean; `f.submits` and `f.focus` count |
+| Show an issue | `f.issues("email")`: the issues under a path, only of visited fields |
+
+### Typed binds
+
+A `bind:` binds the type of the field it names, and the field must hold every value its input can produce. boink reads the field's declared type and picks the conversion, in forms and outside them.
+
+| Input | Field type | Note |
+|---|---|---|
+| text, `email`, `textarea`, ... | `Str`, or `Bind.Entry(t)` | `Entry(t)` is `Try(t, [Empty, Bad(Str)])`: what the user typed is kept when it is not a value yet |
+| `type="number"` | `Bind.Entry(n)`, `n` a number type | A `Str` is the error BIND TYPE: the browser turns bad text into "" |
+| date, time, `datetime-local`, `month`, `week` | `Bind.Entry(Date)`, `Bind.Entry(Time)` | |
+| `type="range"` | a number type | |
+| checkbox | `Bool` | `onchange` gets a `Bool` too |
+| `select` | the type of its options' `value={...}` (a tag union, a record, a number) | `select multiple`: `List(t)` |
+| radio group, checkbox group (`bind:group`) | the values' type, or `List` of it | |
+
+```
+<select bind:value={plan}>
+	<option value={Free}>Free</option>
+	<option value={Pro}>Pro</option>
+</select>
+<input type="number" bind:value={qty} />   <!-- qty : Bind.Entry(U8); read it with `qty ?? 1` -->
+```
+
+A refused pair is a compile error that names the fix ([docs/BOINK_SCHEMA.md](BOINK_SCHEMA.md) 28 lists them all).
+
+### Platforms and cost
+
+| Platform | Forms |
+|---|---|
+| Web, Blitz | Everything above. On Blitz the focus effect works, and so does `ctx.focus!` from a task or an effect (it is applied after the task ran). Blitz checks only `required` of the native constraints (on text fields, `textarea`, checkbox and radio) and shows no browser message |
+| macOS | Binds with touch on blur, edit, the invalid state of a field, focus on the first invalid field, typed binds, and `maxlength` of a text field from the rules |
+| DVUI | A template calls `F.touch` and `F.edit` itself, as an L3 view does |
+
+`Form.issues` and `Form.hint` run the draft's `check()` on each call. A form with many fields or rows therefore runs `check()` many times per keystroke: about 0.2 ms for 4 fields, 0.6 ms for 10 rows and 5 ms for 50 rows in a release build (a check build is about 4 times slower). Keep very long forms in pages or sections, or call `check` once in your own hole and read the result.
+
+## Routing
+
+A `routes/` directory next to `app.roc` is the route tree. boink reads it and writes the typed `Route` module and the router template `Routes` into `.boink/<app>/`. `boink new my-app --routes` starts a routed web app. Example: `examples/routes_tpl` (pages, layouts, a typed parameter, an optional segment, rest segments, a group, a guarded page, data with `{#await}`, typed search, titles). Routed apps run on web, Blitz and macOS; DVUI has no router in this release.
+
+```
+app.roc
+routes/
+  Layout.boink                  the root layout; its state is the name `root`
+  Page.boink                    /                 -> Index
+  about/Page.boink              /about            -> About
+  posts/Layout.boink            its state is the name `posts` below it
+  posts/Page.boink              /posts            -> Posts
+  posts/new/Page.boink          /posts/new        -> PostsNew
+  posts/[id=U64]/Page.boink     /posts/42         -> PostsId({ id : U64 })
+  posts/[...rest]/Page.boink    /posts/x/y        -> PostsRest({ rest : List(Str) })
+  [[lang]]/docs/Page.boink      /docs, /fr/docs   -> LangDocs({ lang : Try(Str, [Missing]) })
+  (auth)/Layout.boink           a layout level with no URL segment
+  (auth)/login/Page.boink       /login            -> Login
+  [...path]/Page.boink          anything else     -> Path({ path : List(Str) })
+```
+
+| Rule | Detail |
+|---|---|
+| Role files | `Page.boink` is a URL. `Layout.boink` wraps what is below it and shows its pages with `{@render children()}`. Any other file in `routes/` is the error ROUTE FILE |
+| Segments | `about/` static. `[slug]/` a `Str`. `[id=U64]/` a typed parameter: any integer type, or a type with `from_str` and `to_str`. A segment that `from_str` refuses does not match, and the next pattern is tried. `[[lang]]/` optional, `Try(T, [Missing])`. `[...rest]/` the rest of the path, `List(Str)`, the last directory of its branch. `(group)/` a layout level with no segment |
+| Priority | Static, then typed, then `Str`, then optional, then rest. Two pages with one pattern: ROUTE CLASH |
+| Names | The tag of a page is its static segments and parameter names in UpperCamel (`posts/[id=U64]` is `PostsId`, `/` is `Index`). A bad or repeated name is ROUTE NAME. A layout's state name is its directory in snake case (`posts`, `auth` for `(auth)`, `root` for the root) |
+| Not found | A root `[...path]` page is the app's not-found page. Without one, `Route` has `NotFound(Str)` and boink warns ROUTE FALLBACK |
+| `Route` | `Route.parse(url)` and `Route.href(route)`. A link to a missing page, or with a parameter of the wrong type, is a type error. A trailing `/` is ignored by `parse` and never written by `href`. Segments are percent-decoded and encoded |
+| One root | A part of an `{#await}` or `{#match}`, in a page as anywhere, is one element or block: two top-level nodes are the error ONE ROOT. Wrap them in an element (a page that wants a title and a body puts both in one `<article>`) |
+
+### A page and a layout
+
+A page is a template. Its names:
+
+| Name | Type | Writable | What |
+|---|---|---|---|
+| The fields of `Model` | the page's own | yes | Page state. `init : Params -> Model` runs when the route becomes this page or its parameters change. A change of the query or fragment keeps the state |
+| `params` | the page's parameter record | no | From the route |
+| `route` | `Route` | no | The current route (`class:active={route == About}`) |
+| `nav` | `Router.Nav` | no | `nav.url`, `nav.at`, `nav.held`, `Router.can_back(nav)`, `Router.search(nav, codec)` |
+| One name per ancestor layout (`root`, `posts`, `auth`) | that layout's `Model` | yes | State of the subtree, for as long as the layout is mounted |
+
+Data has no router loader. A page loads with `{#await}` and `Http`, and the await restarts when `params` change and aborts when the page goes:
+
+```
+{#await |io| post!(params.id, io)}
+	<boink:title>Loading post {params.id}</boink:title>
+	<p>Loading</p>
+{:then p}
+	<boink:title>{p.title}</boink:title>
+	<article><h1>{p.title}</h1><p>{p.body}</p></article>
+{:catch err}
+	<p>{Http.message(err)}</p>
+{/await}
+<a href={Route.href(PostsId({ id: params.id + 1 }))}>Next post</a>
+<button onclick={|_, ctx| Router.push!(ctx, Route.href(Index))}>Home</button>
+```
+
+Work that must outlive the page (save on leave) starts on `ctx.root()` (see Tasks). A layout's await keeps running while a child page changes.
+
+### Guards
+
+A page can export `guard : Params, Layouts -> [Show, Redirect(Route)]` in its `<script module>`. `Layouts` is the record of the ancestor layout states. The router checks it again after every write it reads: when a log-out makes the verdict `Redirect(Login)`, the URL is replaced with the login, and a guarded page is never shown to a signed-out user.
+
+```roc
+guard : {}, { root : RoutesLayout.Model, posts : RoutesPostsLayout.Model } -> [Show, Redirect(Route)]
+guard = |_params, layouts| if (layouts.root.user == "") Redirect(Login) else Show
+```
+
+### Holding a leave: `<boink:leave>`
+
+`<boink:leave when={draft != ""} holds={Path} />` is in any template, routed or not. (L3: `View.leave(level, |m| bool)`.) While one is mounted with `when` true, the app is guarded:
+
+| Leaving by | What happens |
+|---|---|
+| An in-app navigation (a link, `Router.push!`, Back) that changes a held part | The host does not do it. `nav.held` is `Held(event)`, and the app shows its own question. `Router.proceed!(ctx, nav)` does the held navigation once. `Router.stay!(ctx, nav)` drops it |
+| Closing the tab, a reload, another origin, `Router.load!` (web) | The browser's own `beforeunload` question (its text cannot be changed) |
+| Closing the window, quitting (Blitz) | A "Discard unsaved changes?" dialog with Discard and Cancel, once for each guarded window. A window with an `on_close` handler runs the handler instead: the app decides there |
+
+`holds` is the finest part of the URL whose change counts: `Path` (the default: only the path, so search as you type and query tabs are never held), `Query` (path or query) or `Fragment` (any change). Use `Query` only when a query change discards work. `<boink:leave>` is not on macOS or DVUI in this release: a template that uses it is the error SUBSCRIPTION with that reason, and an L3 `View.leave` does nothing there.
+
+### Search, title, deep links
+
+`Router.search(nav, Codec.form({}))` reads the query as a typed record when it is needed, so it is never stale. A repeated key is a `List`, a missing key is `Try(_, [Missing])`, and a value that does not decode is `Err(Invalid(why))`. `Router.with_search(href, codec, record)` writes it back. A navigation that changes only the query keeps the page state and the scroll, and an `{#await}` that reads the search restarts on it.
+
+```roc
+Search : { q : Try(Str, [Missing]), page : Try(U64, [Missing]) }
+search_href : Search -> Str
+search_href = |s| Router.with_search(Route.href(Posts), Codec.form({}), s) ?? Route.href(Posts)
+```
+
+`<boink:title>text with {holes}</boink:title>` is in any template and any block. The last one mounted in document order shows; when it unmounts the one before shows again; with none, the host keeps its own title. Web: `document.title` (and an `aria-live` announcement). Blitz and macOS: the window title. A server render writes it into the shell's `<title>`.
+
+A deep link is the URL at the start. Web: the page URL, with the base removed. Blitz: `--route=URL` in the arguments. The Back and Forward keys (Alt+Left, Alt+Right) work on Blitz. On Blitz, a spec's staged answers come with the first step, so a page that loads data at mount shows it after that step.
+
+### A router without files
+
+An app can write `Route` (`parse`, `href`) itself and keep `nav : Router.Nav` in the model. It applies `Router.event` on the port `boink.nav`, starts the host with `Router.start!`, and matches on its route. The generated `Routes` text is the reference. L3 apps use `Html.on_port_with("boink.nav", ...)`. `examples/navigation` is this form.
+
+### Deploying routes
+
+`Web.site(dir).base("/app")` in `Build.roc` sets the base path that `Route.href` adds and `parse` strips. `boink build` writes a site: `index.html`, `404.html`, and `x.html` and `x/index.html` for each static route (none for a route with a parameter: the host's fallback answers those). `404.html` is the same shell: a static host that answers an unknown path with it starts the router, which shows the matching page or the not-found page (the host's status is 404). `Web.site(dir).urls(Hash)` puts the route after `#`, so a host needs no fallback at all. A routed page needs absolute `_boink/` URLs, so a site with routes is not the relative-URL site of an app with none. [docs/RECIPES.md](RECIPES.md) has the deploy recipes.
+
+## Events
+
+A handler is `on<event>={...}` in a template, or `Html.on_pointer(kind, k)` and its siblings in L3. The pointer events have typed parameters, so there is no event text to parse. The same events work on web, Blitz, macOS and DVUI (the table below says where a field has no source).
+
+| Event | Parameter | Bubbles | L3 |
+|---|---|---|---|
+| `hover` | `Bool` (true on enter) | no | `Html.on_hover`, `Dvui.on_hover`, `Mac.hover` |
+| `pointerdown`, `pointerup`, `pointermove`, `pointercancel` | `Input.PointerEvent` | yes | `Html.on_pointer(Down \| Up \| Move \| Cancel, k)` |
+| `click` | `Input.PointerEvent` (`e.clicks` 1, 2, 3; `e.kind` is `Keyboard` for Enter or Space) | yes | `Html.on_click`, `Html.on_pointer(Click, k)` |
+| `auxclick` | `Input.PointerEvent` (`e.button` Middle, Back, Forward or Secondary) | yes | `Html.on_pointer(AuxClick, k)` |
+| `contextmenu` | `Input.PointerEvent` (the right button, a long press of a finger, the menu key) | yes | `Html.on_pointer(ContextMenu, k)` |
+| `wheel` | `Input.WheelEvent` (`dx`, `dy`, `dz` in CSS px, `zoom` for a pinch or Control) | yes | `Html.on_wheel(k)` |
+| `lock` | `Bool` (the pointer lock of `\|lock` began or ended) | no | `Html.on_lock` |
+
+`Input.PointerEvent` has `x`, `y`, `local` (the point and the box of the element whose handler runs), `movement`, `button`, `buttons`, `mods`, `kind` (`Mouse`, `Pen`, `Touch`, `Keyboard`), `id`, `is_primary`, `clicks`, `time`, `pressure`, `tangential_pressure`, `tilt`, `twist`, `contact`, `samples` and `predicted`. `dblclick` is `click` with `e.clicks == 2`. `mouse*` and `touch*` names are errors with the pointer event as the fix: on a touch screen a handler of both would run twice. `Input.Pointers` keeps the fingers that are down and gives pinch, rotation and pan in plain Roc.
+
+| Modifier | On | Meaning |
+|---|---|---|
+| `\|prevent`, `\|stop` | any handler | Prevent the default action; stop the event from reaching handlers above. `onwheel\|prevent` stops the scroll, and `oncontextmenu\|prevent` hides the menu |
+| `\|capture` | `onpointerdown` | The element takes the pointer: its moves, up and cancel come to it wherever the pointer goes. The element gets `touch-action: none` unless your CSS sets one. `ctx.release_pointer!(e.id)` ends it early |
+| `\|lock` | `onpointerdown` | Pointer lock (3D orbit, games): the cursor hides and `e.movement` keeps coming past the screen edge. Escape or `ctx.unlock_pointer!()` ends it, and `onlock` reports both edges |
+
+A handler that reads `e.samples` or `e.predicted` gets the moves of a frame (ink); other handlers get one move for each frame. L3: `Html.on_pointer_down({ capture, lock, samples }, k)` and `Html.on_pointer_samples(k)` set these options.
+
+```
+<div class="pad" onpointerdown|capture={|e| drag = Dragging(e.local.x)} onpointermove={|e| drag = move_to(drag, e.x)} onpointerup={|_| drag = Idle}>
+	{drag_text(drag)}
+</div>
+```
+
+On the web, `|capture`, `|lock`, the samples, the long press of a finger and `ctx.release_pointer!` come from the add-on `pointer.js` (release asset `roc-boink-pointer.js`), which loads at the first pointer handler that needs it. A site from `boink build` has it. A hand-written page passes the mount option `addons: { pointer: () => import('./pointer.js') }`; `Web.single` inlines it.
+
+### Guarantees
+
+An action is one user gesture: a click, a key press, a choice. These hold on every platform.
+
+| # | Guarantee |
+|---|---|
+| G1 | On a value element, the event that *is* the value change has no handler: compile error naming `onchange`/`bind:` |
+| G2 | A `bind:` and a handler of the same event on one element run as one act, the bind's write first |
+| G3 | In one action an element's `input` handlers run before its `change` handlers, each seeing the writes before it |
+| G4 | Every handler of one action sees the committed value. When a click toggles a checkbox or radio (from the pointer, Space, assistive technology, its label or `el.click()`), the handlers run in this order on every host: the element's `input` handlers, its `change` handlers (each with its binds first), then the `click` handlers on its path. A `range` already behaves this way in browsers. `\|prevent` and `\|stop` act at the real click: a prevented click toggles nothing, fires no `input` or `change`, and its click handlers run at once. A handler whose element an earlier handler of the same action removed does not run. Pass information from the click to the value change the other way around: do the work in the row's `onclick`, which sees both `e.mods` and the new value |
+| G5 | A `\|prevent` click handler on the path cancels the toggle or choice: no `input`, no `change`, no bind write; the control shows the model's value |
+| G6 | One action, one click: the click the browser forwards from a `label` to its control reaches the handlers once (as the control's click, G4 order), not once per element |
+| G7 | A pointer captured with `\|capture` ends in exactly one `pointerup` or `pointercancel` on the capturing element |
+| G8 | G1 to G7 hold on web, Blitz, macOS, DVUI and the native runner (DVUI orders a frame's records so that a value widget's `change` comes before the click of a clickable container around it) |
+
+Differences from the raw DOM: a checkbox's handlers run `input`, `change`, then `click` (the DOM order is `click`, `input`, `change`). Nothing is lost: a handler that wants the value from before the toggle reads it from the model, which has not changed yet when the handler of a bind runs, and `onchange` gets the new value.
+
+On a value element, the compile error VALUE EVENT names the handler to use in place of `onclick` or `onchange`: `onclick` on a checkbox, a radio button, a `range`, a `select` and its options, and on a `label` (put the handler on the control). DVUI and macOS refuse `onclick` on their own value widgets (`checkbox`, `slider`, `select`, `text-field` and so on) for the same reason.
+
+### What each platform does
+
+| Capability | API | Web | Blitz | macOS | DVUI |
+|---|---|---|---|---|---|
+| Position, element-local point, sub-pixel | `e.x`, `e.y`, `e.local` | yes | yes | yes | yes |
+| Buttons changed and held, modifiers (with the Apple rule) | `e.button`, `e.buttons`, `e.mods` | yes | yes | yes | yes |
+| Device kind, pointer id, primary | `e.kind`, `e.id`, `e.is_primary` | yes | yes | mouse and pen | yes |
+| Pressure, tilt, twist | `e.pressure`, `e.tilt`, `e.twist` | yes | touch force; pen from the tablet data | pen; Force Touch as pressure | pen (SDL3) and touch |
+| Contact size | `e.contact` | yes | touch, when the OS gives it | 1 x 1 | touch |
+| Time of the event, movement since the last | `e.time`, `e.movement` | yes | yes | yes | yes |
+| Samples of a move, predicted samples | `e.samples`, `e.predicted` | yes | samples; predicted is empty | samples; predicted is empty | samples; predicted is empty |
+| Pointer capture | `\|capture`, `ctx.release_pointer!` | yes | yes | yes | yes |
+| Pointer lock | `\|lock`, `onlock`, `ctx.unlock_pointer!()` | yes | yes (a confined cursor where the OS has no lock) | yes | yes (SDL relative mouse mode) |
+| Hover | `onhover` | mouse and pen | mouse and pen, not a finger | yes | yes |
+| Click, double, triple, key activation | `onclick`, `e.clicks`, `e.kind` | yes | yes | any element | yes |
+| Other buttons | `onauxclick` | yes | yes | yes | yes |
+| Context menu, long press | `oncontextmenu` | yes (and the iOS long press) | yes (a finger held 500 ms) | right button and Control-click (no touch screen) | right button; a finger held 500 ms |
+| Wheel in px, three axes | `e.dx`, `e.dy`, `e.dz` | yes (passive until an `onwheel\|prevent`) | yes, summed for each pass | yes | yes |
+| Trackpad pinch | `e.zoom` on `wheel` | Control and wheel | winit pinch | `magnify` | Control or a pinch |
+| Multi-touch gestures | `Input.Pointers` | yes | yes | yes | yes |
+
+Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input.Pointers` for rotation), phases of a wheel gesture (momentum has no web API), `pointerType` strings other than mouse, pen and touch, and drag and drop. A list of recipes: [docs/RECIPES.md](RECIPES.md).
 
 ## Windowed lists
 
