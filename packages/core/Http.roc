@@ -37,8 +37,8 @@ Http :: {
 	Expect(a) : { accept : Str, read : Http.Response -> Try(a, Http.Problem) }
 
 	## Cookies and HTTP authentication. Web: fetch's `credentials` (default
-	## `SameOrigin`). Native: `Include` uses the app's cookie jar, the others none
-	## (default `SameOrigin`, which on native sends none: an app has no origin).
+	## `SameOrigin`). Native: the hosts keep no cookies, so `Include` sends and keeps
+	## none, as the others (default `SameOrigin`: an app has no origin).
 	Credentials : [Omit, SameOrigin, Include]
 
 	## Web: fetch's `redirect`. Native: `Follow` (at most 20, http(s) only),
