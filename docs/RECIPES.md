@@ -723,6 +723,52 @@ ENTRYPOINT ["/server"]
 
 (`GREETS_DB` is the example's own SQLite file for its `/api/greet` count; an app without it needs no volume.)
 
+## HTTP on each platform
+
+`Http` (core) is a request as a value. A task sends it: `Http.get(url).send!(io, Http.as_json({}))`, or `req.task(want, reply)` from a handler. `examples/api` is a small client that uses all of it: a list, a create with a JSON body and the field errors of a 422, a search as you type under `latest!`, `first!` against a double click, a Cancel button, a retry, a streamed response, an upload with progress and a cookie login. The dev server (`platforms/web/www/serve.mjs`) answers its routes (`/api/users`, `/flaky`, `/ndjson`, `/upload`, `/login`, `/me`, `/after/<ms>`):
+
+```sh
+tools/zig/zig build host boink web-apps
+node platforms/web/www/serve.mjs 8788 speed       # http://localhost:8788/api/
+```
+
+A request that has options that only one host knows still runs on the others: the directives (`boink-*` header lines) are never sent to a server, and a host that has no use for one drops it.
+
+| Request option | Web | Blitz | macOS | DVUI |
+|---|---|---|---|---|
+| A request, a response by `want`, `timeout_ms`, `max_bytes`, `retry`, a cancel (`ctx.cancel!`, `latest!`) | yes (`fetch`) | yes | yes | yes |
+| `.redirect(Follow \| Error \| Manual)` | `fetch`'s own `redirect`; `Manual` is an opaque response (`Response.status` 0, answer status 4) | follows at most 20 redirects, http(s) only, with fetch's rules (303 and a POST's 301 or 302 become a GET, `authorization` is dropped when the origin changes); `Error` is `Network("redirect")`; `Manual` gives the 3xx with its `location` | the same as Blitz | none yet: redirects as before |
+| `Response.url` (the final URL, after the redirects) | yes | yes | yes | none yet |
+| `.credentials(Include)` | `fetch`'s `credentials: "include"` (needs CORS): the browser keeps and sends the cookies | no cookie jar in 0.0.4: no cookie is kept or sent | the same | the same |
+| `.web({...})` (fetch's own options: `cache`, `mode`, `referrer`, `keepalive`, ...) | spread into fetch's options before the request's own, so they never replace the method, the headers or the abort signal | ignored, with one line on standard error per run | the same | the same |
+| `.file_body(id)` (a picked file as the body, read from disk by the host) | yes | `Network("files: not on blitz")` (Blitz has no picked files) | yes (an upload from the file) | `Network("FileBodyNotOnDvui")` |
+| Relative URL (`/api/users`) | resolved against the page | a full URL is needed: an app has no page | the same | the same |
+| `Http.open!`, `Transfer.next!`, `collect!` (progress), `body_stream` | yes, with the add-on `stream.js` | yes | `Network("HTTP transfers (Http.open!): not on macOS yet")` | `Network("HTTP transfers (Http.open!): not on DVUI yet")` |
+
+Cookies: a host never gives the app a cookie to read or write (a session cookie is `HttpOnly`, so a script cannot read it on the web either). The server sets and clears them: a logout is a `Set-Cookie` that ends the cookie. Only the web host keeps cookies in this release. An app that needs a login on the desktop sends a token in a header (`.header("authorization", ...)`), or checks `Remote` state for `401` and shows a note, as `examples/api` does (its cookie section turns itself off when a login gives no cookie back).
+
+### Streams and uploads on the web: `stream.js`
+
+The transfer kinds are an add-on, so an app that never opens a transfer loads nothing for them (0 B). `runtime.js` loads it at the first `open!`. A site made by `boink build` has it (`_boink/stream.<hash>.js`) and the boot names it. A hand-written page gives it to `mount`:
+
+```js
+await mount({ wasm: '/app.wasm', root, addons: { stream: () => import('/stream.js') } })
+```
+
+| Transfer | How the web host does it |
+|---|---|
+| A request with no body | `fetch`; the response body is read as a stream, chunk by chunk |
+| A request with a body or a picked file | `XMLHttpRequest`, because `fetch` gives no upload progress (`Sent` events from `upload.onprogress`). The response is one chunk at the end, and `boink-redirect` and `boink-init` do not apply to it |
+| `body_stream` (a body that the task writes with `write!` and `end_body!`) | `fetch` with a `ReadableStream` body and `duplex: "half"`. Chromium over HTTP/2 only. Another browser answers `Network("request streams: not in this browser")` |
+| The timeout | Runs until the response head arrives; the body then takes as long as the server sends |
+| Cancel | `t.cancel!({})`, `ctx.cancel!`, `latest!` and the end of the scope that opened the transfer abort the request |
+
+The `Http` tasks need JSPI on the web (Chrome and Edge 137, Firefox 153, Safari 27).
+
+### Tests
+
+A spec stubs a request on every runner (web, native, Blitz, DVUI): `stub-http URL STATUS BODY` with `:after MS` (the answer comes after MS of the test clock) and `:chunks ("a" "b") :every MS` (a stream), `stub-http-reject`, `expect-request` (URL, method, headers, body, `:count`), `run-effect`, `expect-pending-effects` ([BOINK_SPECS.md](BOINK_SPECS.md)). `examples/api/specs` has the specs of the example.
+
 ## Deploy a site
 
 `boink build app.roc` writes the site ([Release build](#release-build-any-static-host)). Upload the directory to a static host. A static host answers a URL with a file, so a routed app needs one more thing: an answer for the URLs that have no file. This recipe has the steps for each host.
