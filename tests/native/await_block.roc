@@ -249,7 +249,7 @@ main! = |_args| {
 						0,
 						script,
 						|h8| {
-							step!(h8, "8 404: the catch part", "<p class=\"error\">Status(404)</p>")
+							step!(h8, "8 404: the catch part", "<p class=\"error\">HttpErr(Status({ body: [], headers: [], status: 404, url: \"\" }))</p>")
 							h9 = TestHost.write(h8, |m| { ..m, id: "3", prefs: { lang: "fr" } })
 							step!(h9, "9 id 2 -> 3, lang en -> fr", "<i>...</i>")
 							# A task that ends `Canceled` settles nothing: `next!` is not called.

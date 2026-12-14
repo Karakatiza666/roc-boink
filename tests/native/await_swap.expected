@@ -13,7 +13,7 @@ SSR (static render, pending parts): <div><input value="1"><p>Loading... (1)</p><
   block 0: a task of generation 0 ended after its block went: canceled, nothing settles
 8 the old task (gen 0) ends: <div><input value="2"><p>Loading... (2)</p><b>hello [en]</b><p>count 2, picked 1</p></div>
   block 0: settled, 4 ops (op 0 the render closure); the pending part is dropped
-9 the new task ends: 404, the catch part: <div><input value="2"><p class="error">Status(404)</p><b>hello [en]</b><p>count 2, picked 1</p></div>
+9 the new task ends: 404, the catch part: <div><input value="2"><p class="error">HttpErr(Status({ body: [], headers: [], status: 404, url: "" }))</p><b>hello [en]</b><p>count 2, picked 1</p></div>
   block 0: key 2 -> 3: cancel the task of generation 1, pending again
   block 1: key en -> fr: cancel the task of generation 0, pending again
 10 id 2 -> 3, lang en -> fr: <div><input value="3"><p>Loading... (3)</p><i>...</i><p>count 2, picked 1</p></div>
@@ -45,7 +45,7 @@ correct host: law failures 0, broken promises 0
     render <b>hello [en]</b>
   LAW FAIL settled block at 9 the new task ends: 404, the catch part:
     live   <div><input value="2"><p>Loading... (2)</p><i>...</i><p>count 2, picked 1</p></div>
-    render <p class="error">Status(404)</p>
+    render <p class="error">HttpErr(Status({ body: [], headers: [], status: 404, url: "" }))</p>
   LAW FAIL settled block at 9 the new task ends: 404, the catch part:
     live   <div><input value="2"><p>Loading... (2)</p><i>...</i><p>count 2, picked 1</p></div>
     render <b>hello [en]</b>
