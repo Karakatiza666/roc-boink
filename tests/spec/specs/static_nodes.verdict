@@ -1,0 +1,8 @@
+test "static nodes: a static title and a constant leave guard keep the law"
+ok 1 expect-text test-id "text" "static"
+ok 2 expect-document-title "Greet"
+ok 3 expect-law
+ok 4 close-window
+ok 5 expect-held "close"
+ok 6 expect-law
+passed 6 of 6

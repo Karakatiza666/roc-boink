@@ -1,0 +1,9 @@
+<script lang="roc" component>
+# MR2: a page whose only node is a leave guard with a constant `when`
+# (tests/spec/specs/static_nodes.scm).
+Binds : {}
+</script>
+
+<div>
+	<boink:leave when={Bool.True} />
+</div>

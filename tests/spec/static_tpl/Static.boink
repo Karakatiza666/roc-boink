@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+import StaticTitle
+import StaticLeave
+
+# The template of tests/spec/specs/static_nodes.scm (row MR2): an app and two components that
+# read and write no state, as a route tree of static pages is. The components' only nodes are a
+# static `<boink:title>` and a `<boink:leave>` with a constant `when`. No template names a path,
+# so none has a label table, and their ops carry no mask: a mask with no table around it is a
+# broken promise of the debug check.
+Model : {}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {}
+</script>
+
+<main>
+	<StaticTitle />
+	<StaticLeave />
+	<p data-testid="text">static</p>
+</main>

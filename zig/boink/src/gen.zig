@@ -11073,7 +11073,12 @@ pub const Gen = struct {
 
     /// The `b` of a hole or handler op: its read or write sets as decimal numbers split
     /// by a space (5.11). "" when one of them is unknown: the host takes all fields.
+    /// "" too when the op lists have no label table (`hasTable`: a module that names no
+    /// path, a component whose holes read only all or nothing): a mask there would have
+    /// no table around it, which the engine reads as all and reports in DEBUG (EM1), and
+    /// "" says the same set (the scope) in the form the engine promises to take (MR2).
     fn setsLit(g: *Gen, sets: []const u64) ![]const u8 {
+        if (!g.hasTable()) return "\"\"";
         for (sets) |x| if (x == ALL_FIELDS) return "\"\"";
         var b: std.ArrayList(u8) = .empty;
         try b.append(g.a, '"');

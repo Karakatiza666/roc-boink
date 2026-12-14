@@ -1,0 +1,8 @@
+<script lang="roc" component>
+# MR2: a page whose only node is a static title (tests/spec/specs/static_nodes.scm).
+Binds : {}
+</script>
+
+<span>
+	<boink:title>Greet</boink:title>
+</span>

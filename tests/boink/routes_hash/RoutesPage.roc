@@ -42,7 +42,7 @@ boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
 	{ c: 1, n: 1, a: "a", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "about", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "href", b: "0", i: 0, j: 0 },
+	{ c: 11, n: 0, a: "href", b: "", i: 0, j: 0 },
 	{ c: 2, n: 0, a: "About", b: "", i: 0, j: 0 },
 ]
 

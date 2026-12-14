@@ -57,7 +57,7 @@ boink_view =
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
 	{ c: 1, n: 1, a: "main", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "0", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "", i: 0, j: 0 },
 ]
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
