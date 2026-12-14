@@ -209,6 +209,12 @@ note_problem : Stored.Problem, Model -> Model
 note_problem = |p, m| { ..m, banner: Stored.describe(p) }
 ```
 
+In a `.boink` template the same node is an element. The `bind:` path gives the lens, as for any bind:
+
+```
+<boink:persist stored={Prefs.theme} bind:value={prefs.theme} onproblem={|p| banner = Stored.describe(p)} />
+```
+
 `persist` runs replies only, so it works where tasks do not (a browser without JSPI). Example: `examples/storage/app.roc`.
 
 | Case | What to do |
