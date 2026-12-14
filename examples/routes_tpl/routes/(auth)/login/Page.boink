@@ -1,0 +1,7 @@
+<p id="login-page">
+	<boink:title>Log in</boink:title>
+	<button id="login" onclick={|_| {
+		root.user = "ann"
+		auth.tries = auth.tries + 1
+	}}>Log in</button>
+</p>

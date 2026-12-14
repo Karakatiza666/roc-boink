@@ -1,0 +1,40 @@
+<script lang="roc">
+import core.Io
+import core.Http
+
+# A post: `/posts/N` (`params.id` is a `U64`; a segment that is not one goes to the posts'
+# catch-all). The post comes from the dev server's `/api/posts/N` in an `{#await}`: a new id
+# restarts it (the old request is aborted), and leaving the page aborts it. Each part of the await
+# names the page (`<boink:title>`). The page's state (likes, a draft) is new for each id. While the
+# draft has text, `<boink:leave>` holds a navigation away (the root layout shows it).
+Model : { likes : I64, draft : Str }
+
+Post : { title : Str, body : Str }
+
+post! : U64, Io({}) => Try(Post, Http.Error)
+post! = |id, io| Http.get("/api/posts").path(id.to_str()).send!(io, Http.as_json({}))
+</script>
+
+<script module lang="roc">
+init : { id : U64 } -> Model
+init = |_params| { likes: 0, draft: "" }
+</script>
+
+<article id="post">
+	<boink:leave when={draft != ""} />
+	{#await |io| post!(params.id, io)}
+		<p id="post-wait"><boink:title>Loading post {params.id}</boink:title>Loading post {params.id}</p>
+	{:then p}
+		<div id="post-text">
+			<boink:title>{p.title}</boink:title>
+			<h1 id="post-title">{p.title}</h1>
+			<p id="post-body">{p.body}</p>
+		</div>
+	{:catch err}
+		<p id="post-error"><boink:title>Post not loaded</boink:title>{Http.message(err)}</p>
+	{/await}
+	<button id="like" onclick={|_| likes = likes + 1}>Like ({likes})</button>
+	<textarea id="draft" aria-label="Draft" bind:value={draft}></textarea>
+	<a id="next-post" href={Route.href(PostsId({ id: params.id + 1 }))}>Next post</a>
+	<button id="home" onclick={|_, ctx| Router.push!(ctx, Route.href(Index))}>Home</button>
+</article>

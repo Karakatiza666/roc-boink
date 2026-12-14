@@ -1472,6 +1472,15 @@ var TOP_PTR: [MAX_TOP]usize = undefined;
 var TOP_COUNT: [MAX_TOP]u32 = undefined;
 var TOP_N: usize = 0;
 
+/// A top pointer into the data of an allocation whose data start is a top pointer too: the element
+/// pointer of a seamless slice (`.. as rest` in a list pattern), whose capacity word is that start
+/// (`alloc | 1`). The word before it is an element, not a refcount, so it is not checked itself.
+fn sliceTop(p: usize) bool {
+    const s = heapSpan(p);
+    for (TOP_PTR[0..TOP_N]) |q| if (q < p and heapSpan(q) == s) return true;
+    return false;
+}
+
 fn topIndex(p: usize) ?usize {
     for (TOP_PTR[0..TOP_N], 0..) |q, k| if (q == p) return k;
     return null;
@@ -1563,7 +1572,7 @@ fn dbgCapture() void {
     // Most models have no shared block: then there is no need for the deep count.
     const suspect = for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N]) |p, n| {
         const rc = refcount(p);
-        if (rc > n and rc < 1 << 16) break true;
+        if (rc > n and rc < 1 << 16 and !sliceTop(p)) break true;
     } else false;
     if (!suspect) return;
     var seen = PtrMap{};
@@ -1574,7 +1583,7 @@ fn dbgCapture() void {
     }
     for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N]) |p, n| {
         const rc = refcount(p);
-        if (rc > n and rc < 1 << 16) {
+        if (rc > n and rc < 1 << 16 and !sliceTop(p)) {
             tellCapture(p, @intCast(rc), n);
             return;
         }

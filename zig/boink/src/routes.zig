@@ -1451,12 +1451,19 @@ const Gen = struct {
                 "\t\t}\n" ++
                 "\tr = Route.parse(url)\n");
         } else {
+            // A web app on the Blitz host (`--replace-dep` of the web platform, as the Blitz spec
+            // driver runs one) gets the app's arguments as its flags: `--route=URL` is its URL.
             try o.appendSlice(a, "# The first model from the flags: line 1 the URL, line 2 the history index, the rest\n" ++
-                "# for the root layout's `init`.\n" ++
+                "# for the root layout's `init`. On the Blitz host the flags are the app's arguments, and\n" ++
+                "# `--route=URL` among them gives the URL.\n" ++
                 "start : Str -> Model\n" ++
                 "start = |flags| {\n" ++
                 "\tlines = flags.split_on(\"\\n\")\n" ++
-                "\turl = lines.get(0) ?? \"/\"\n" ++
+                "\turl =\n" ++
+                "\t\tmatch lines.find_first(|l| l.starts_with(\"--route=\")) {\n" ++
+                "\t\t\tOk(l) => l.drop_prefix(\"--route=\")\n" ++
+                "\t\t\tErr(NotFound) => lines.get(0) ?? \"/\"\n" ++
+                "\t\t}\n" ++
                 "\tr = Route.parse(url)\n");
         }
         try o.appendSlice(a, if (blitz) "\t{ nav: Router.start(url, 0), route: r, page: page_of(r), layouts: " else "\t{ nav: Router.start(url, U64.from_str(lines.get(1) ?? \"0\") ?? 0), route: r, page: page_of(r), layouts: ");

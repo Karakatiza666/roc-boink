@@ -1,0 +1,50 @@
+<script lang="roc">
+import core.Ctx
+import core.Form
+import core.Http
+
+# A new post: a guarded page (a signed-out user is sent to the login, and the page never shows,
+# even for an update) with a `Form`. While the draft differs from what was last saved,
+# `<boink:leave>` holds a navigation away; a save (a POST to the dev server's `/api/posts`) makes
+# the saved draft the form's `initial`, so the guard lets go.
+Code : [Required, Server(Str)]
+
+Draft := { title : Str }.{
+	check : Draft -> Form.Report({ title : Str }, Code)
+	check = |d| {
+		issues = if (d.title.is_empty()) [{ path: "title", code: Required }] else []
+		{ output: if (issues.is_empty()) Ok({ title: d.title }) else Err(issues), hints: [] }
+	}
+	is_eq : _
+}
+
+spec : Form.Spec(Draft, { title : Str }, Code)
+spec = { send!: |out, io| Http.post("/api/posts").json(out).send!(io, Http.empty), later: [] }
+
+Model : { form : Form(Draft, Code) }
+
+state_text : [Editing, Sending, Sent, Failed(Http.Problem)] -> Str
+state_text = |s|
+	match s {
+		Editing => "editing"
+		Sending => "saving"
+		Sent => "saved"
+		Failed(_) => "not saved"
+	}
+</script>
+
+<script module lang="roc">
+init : {} -> Model
+init = |_| { form: Form.new({ title: "" }) }
+
+guard : {}, { root : RoutesLayout.Model, posts : RoutesPostsLayout.Model } -> [Show, Redirect(Route)]
+guard = |_params, layouts| if (layouts.root.user == "") Redirect(Login) else Show
+</script>
+
+<form id="new-post" onsubmit={|_, ctx| ctx.at(form).run!(|io, w| Form.submit!(w, io, spec))}>
+	<boink:title>New post</boink:title>
+	<boink:leave when={form.draft != form.initial} />
+	<input id="new-title" aria-label="Title" bind:value={form.draft.title} />
+	<button id="save" type="submit">Save</button>
+	<span id="new-state">{state_text(form.state)}</span>
+</form>

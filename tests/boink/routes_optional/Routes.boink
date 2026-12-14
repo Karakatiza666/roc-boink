@@ -88,11 +88,16 @@ next = |m, e|
 
 <script module lang="roc">
 # The first model from the flags: line 1 the URL, line 2 the history index, the rest
-# for the root layout's `init`.
+# for the root layout's `init`. On the Blitz host the flags are the app's arguments, and
+# `--route=URL` among them gives the URL.
 start : Str -> Model
 start = |flags| {
 	lines = flags.split_on("\n")
-	url = lines.get(0) ?? "/"
+	url =
+		match lines.find_first(|l| l.starts_with("--route=")) {
+			Ok(l) => l.drop_prefix("--route=")
+			Err(NotFound) => lines.get(0) ?? "/"
+		}
 	r = Route.parse(url)
 	{ nav: Router.start(url, U64.from_str(lines.get(1) ?? "0") ?? 0), route: r, page: page_of(r), layouts: { root: RoutesLayout.init(Str.join_with(lines.drop_first(2), "\n")), lang: RoutesLangLayout.init({}) } }
 }

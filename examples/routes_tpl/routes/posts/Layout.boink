@@ -1,0 +1,15 @@
+<script lang="roc">
+# The posts layout: its state is `posts` in the pages below it, and stays while the app moves
+# among them (the filter is kept from the list to a post and back).
+Model : { filter : Str }
+</script>
+
+<script module lang="roc">
+init : {} -> Model
+init = |_| { filter: "" }
+</script>
+
+<section id="posts-layout">
+	<input id="filter" aria-label="Filter" bind:value={filter} />
+	{@render children()}
+</section>

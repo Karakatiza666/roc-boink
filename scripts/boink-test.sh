@@ -179,6 +179,17 @@ for case in tests/boink/*/; do
 done
 # The .boink examples compile: boink check stages each app and runs roc check on it.
 for dir in examples/*/ examples/macos/*/; do
+  # A routed example (a routes/ tree, RT3): `boink test` runs its app's expects and the
+  # round trips boink writes into its Route.roc.
+  if [ -d "${dir}routes" ]; then
+    out=$(timeout 300 "$boink" test --roc="$roc" "${dir}app.roc" 2>&1)
+    if [ $? -eq 0 ]; then
+      echo "PASS boink test ${dir}app.roc"
+    else
+      echo "FAIL boink test ${dir}app.roc"; printf '%s\n' "$out" | tail -40; fail=1
+    fi
+    continue
+  fi
   if ! compgen -G "$dir*.boink" >/dev/null; then
     case $dir in examples/macos/*/) roc_check "${dir}app.roc"; roc_test "${dir}app.roc" ;; esac
     continue

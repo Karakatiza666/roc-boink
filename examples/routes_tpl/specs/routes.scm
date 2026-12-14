@@ -1,0 +1,148 @@
+; The routed example (examples/routes_tpl, rt-router.md 12) on the web runner and the Blitz host.
+; Links are pushes; the root layout's state (the counter) lives through every move, a page's own
+; state is made new when the app comes to it and kept while only the query changes. The posts
+; list reads its search params as a typed record, a bad value says so. The posts layout's filter is
+; kept from the list into a post. A post comes from `/api/posts/N` in an `{#await}` (staged: the
+; web runner's stubs, the Blitz host's routes) and names the page from each part; a new id makes
+; the page's state new. A post id that is not a number goes to the posts' catch-all, an unknown
+; path to the app's. The optional language segment; Back and Forward. The guard: signed out, the
+; new post is replaced by the login and never shows; signed in it shows, and a logout while on it
+; sends the app to the login again. `<boink:leave>`: the form's draft holds a link and a Back, a
+; save lets go. The web runner opens the app under its prefix (`initial-location`), the Blitz host
+; starts there (`--route=`).
+(test "routes: links, layouts, page state, search, data, guards, leave"
+  (setup
+    (app "examples/routes_tpl/app.roc")
+    (initial-location "/routes_tpl")
+    (hosts web blitz))
+  (steps
+    (only blitz
+      (host route GET "/api/posts/1" 200 "{\"title\":\"Post 1\",\"body\":\"The text of post 1.\"}")
+      (host route GET "/api/posts/2" 200 "{\"title\":\"Post 2\",\"body\":\"The text of post 2.\"}" 500)
+      (host route GET "/api/posts/12" 404 "{}")
+      (host route POST "/api/posts" 201 ""))
+    (click (css "#to-home"))
+    (expect-current-location "/routes_tpl")
+    (expect-text (css "#hello") "Signed out")
+    (expect-document-title "Routes")
+    (click (css "#inc"))
+    (expect-text (css "#inc") "1")
+    ; A page's state, and the layout's kept around it.
+    (click (css "#to-about"))
+    (expect-current-location "/routes_tpl/about")
+    (expect-document-title "About")
+    (click (css "#about-inc"))
+    (expect-text (css "#about-inc") "1")
+    (click (css "#to-home"))
+    (click (css "#to-about"))
+    (expect-text (css "#about-inc") "0")
+    (expect-text (css "#inc") "1")
+    ; Typed search params: a query-only move keeps the page's state.
+    (click (css "#to-posts"))
+    (expect-text (css "#search") "q= page=1")
+    (click (css "#seen"))
+    (click (css "#next-page"))
+    (expect-current-location "/routes_tpl/posts?page=2")
+    (expect-text (css "#search") "q= page=2")
+    (expect-text (css "#seen") "1")
+    (click (css "#q-two"))
+    (expect-current-location "/routes_tpl/posts?q=two+words")
+    (expect-text (css "#search") "q=two words page=1")
+    (click (css "#bad-page"))
+    (expect-current-location "/routes_tpl/posts?page=x")
+    (expect-text (css "#seen") "1")
+    (expect-law)
+    ; The posts layout's filter, kept into a post; the post's data and title.
+    (fill (css "#filter") "1")
+    (expect-count (css "#list li") 4)
+    (only web (stub-http "post 1" :url "/api/posts/1" :status 200 :body "{\"title\":\"Post 1\",\"body\":\"The text of post 1.\"}"))
+    (click (css "#post-1"))
+    (advance 100)
+    (only blitz (wait 300))
+    (expect-current-location "/routes_tpl/posts/1")
+    (expect-text (css "#post-title") "Post 1")
+    (expect-document-title "Post 1")
+    (expect-value (css "#filter") "1")
+    (click (css "#like"))
+    (expect-text (css "#like") "Like (1)")
+    ; A new id: new page state, the await restarts and shows its pending part first.
+    (only web (stub-http "post 2" :url "/api/posts/2" :status 200 :body "{\"title\":\"Post 2\",\"body\":\"The text of post 2.\"}" :after 500))
+    (click (css "#next-post"))
+    (expect-text (css "#post-wait") "Loading post 2")
+    (expect-document-title "Loading post 2")
+    (expect-text (css "#like") "Like (0)")
+    (only blitz (wait 300))
+    (advance 500)
+    (only blitz (wait 300))
+    (expect-text (css "#post-title") "Post 2")
+    (expect-document-title "Post 2")
+    (only web (stub-http "post 12" :url "/api/posts/12" :status 404 :body "{}"))
+    (navigate "/routes_tpl/posts/12")
+    (advance 100)
+    (only blitz (wait 300))
+    (expect-document-title "Post not loaded")
+    (expect-law)
+    ; Catch-alls: a post id that is not a number, a path no page has. The posts' rest is a slice
+    ; of the URL's segments (`["posts", .. as rest]`): the debug check of the law reads the
+    ; refcount of its allocation, not the word before its first element.
+    (navigate "/routes_tpl/posts/x/y")
+    (expect-text (css "#posts-rest") "No post at x/y")
+    (expect-law)
+    (click (css "#to-nope"))
+    (expect-current-location "/routes_tpl/nope/x%20y")
+    (expect-text (css "#not-found") "Nothing at /nope/x y")
+    (expect-document-title "Not found")
+    ; The optional segment, then Back and Forward.
+    (click (css "#to-fr-docs"))
+    (expect-text (css "#docs-lang") "Docs in fr")
+    (click (css "#to-docs"))
+    (expect-current-location "/routes_tpl/docs")
+    (expect-text (css "#docs-lang") "Docs in en")
+    (back)
+    (expect-current-location "/routes_tpl/fr/docs")
+    (expect-text (css "#docs-lang") "Docs in fr")
+    (forward)
+    (expect-text (css "#docs-lang") "Docs in en")
+    (expect-law)
+    ; The guard: signed out, the new post goes to the login and never shows.
+    (click (css "#to-new"))
+    (expect-current-location "/routes_tpl/login")
+    (expect-absent (css "#new-post"))
+    (only blitz (wait 300))
+    (expect-visible (css "#login-page"))
+    (expect-document-title "Log in")
+    (expect-law)
+    (click (css "#login"))
+    (expect-text (css "#tries") "1")
+    (expect-text (css "#user") "ann")
+    (click (css "#to-new"))
+    (expect-current-location "/routes_tpl/posts/new")
+    (expect-document-title "New post")
+    ; The draft holds a link and a Back; Stay drops each.
+    (fill (css "#new-title") "Hello")
+    (click (css "#to-home"))
+    (expect-text (css "#held") "push /routes_tpl")
+    (expect-current-location "/routes_tpl/posts/new")
+    (click (css "#stay"))
+    (expect-text (css "#held") "none")
+    (back)
+    (expect-text (css "#held") "pop /routes_tpl/login")
+    (expect-current-location "/routes_tpl/posts/new")
+    (click (css "#stay"))
+    (expect-text (css "#held") "none")
+    (expect-value (css "#new-title") "Hello")
+    (expect-law)
+    ; A save makes the draft the form's initial: the guard lets go.
+    (only web (stub-http "save" :url "/api/posts" :status 201 :body ""))
+    (click (css "#save"))
+    (only blitz (wait 300))
+    (expect-text (css "#new-state") "saved")
+    (click (css "#to-about"))
+    (expect-current-location "/routes_tpl/about")
+    ; A logout while on the guarded page: the login, at once.
+    (click (css "#to-new"))
+    (expect-visible (css "#new-post"))
+    (click (css "#logout"))
+    (expect-current-location "/routes_tpl/login")
+    (expect-absent (css "#new-post"))
+    (expect-law)))

@@ -159,12 +159,12 @@ build_app() {
 		# header names. Both take `main : App(Model)` (FL1), which says whether the app has
 		# `ops`, so a web app links spec.roc in place of the web platform. An app in a
 		# directory of .boink templates is built by boink (as scripts/blitz.sh build does with
-		# the plain host).
+		# the plain host), and so is a routed app (a routes/ tree, RT3).
 		local dep=./platforms/web/main.roc with=$pf cmd=("$roc" build $ROC_LOWER --opt="$opt")
 		if grep -q 'platform "[./]*platforms/blitz/main\.roc"' "$dir/$src"; then
 			dep=./platforms/blitz/main.roc
 		fi
-		if compgen -G "$dir/$(dirname "$src")/*.boink" >/dev/null; then
+		if compgen -G "$dir/$(dirname "$src")/*.boink" >/dev/null || [ -d "$dir/$(dirname "$src")/routes" ]; then
 			[ -n "$boink" ] || boink=$(scripts/blitz.sh boink-bin) || { echo "spec-blitz: no boink" >&2; return 1; }
 			cmd=("$boink" build --roc="$roc" --opt="$opt")
 		fi

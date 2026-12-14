@@ -97,6 +97,7 @@ web/size/outer_tpl.wasm size examples/outer_tpl/app.roc
 web/size/widgets.wasm size examples/widgets/app.roc
 web/size/jsbench_tpl.wasm size examples/jsbench_tpl/app.roc
 web/size/todomvc_tpl.wasm size examples/todomvc_tpl/app.roc
+web/size/routes_tpl.wasm size examples/routes_tpl/app.roc
 web/speed/jsbench_tpl.wasm speed examples/jsbench_tpl/app.roc
 web/size/parts_tpl.wasm size examples/parts_tpl/app.roc
 web/size/slots_nested_tpl.wasm size examples/slots_nested_tpl/app.roc"

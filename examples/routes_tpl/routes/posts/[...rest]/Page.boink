@@ -1,0 +1,4 @@
+<p id="posts-rest">
+	<boink:title>No such post</boink:title>
+	No post at {Str.join_with(params.rest, "/")}
+</p>

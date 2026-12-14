@@ -1,0 +1,10 @@
+<script lang="roc">
+## Who the root layout says is signed in.
+hello : Str -> Str
+hello = |user| if (user == "") "Signed out" else "Signed in as ${user}"
+</script>
+
+<section id="home">
+	<h1>Home</h1>
+	<p id="hello">{hello(root.user)}</p>
+</section>

@@ -4,6 +4,7 @@
 # note: web/size/stress.wasm (examples/stress/app.roc) measures 167759 B after F1: its fx button starts a request with Http.get(..).task(..), +6.3 KB the Io task machinery of ctx.run!, +8.7 KB the Http builder, send and response reading; the retry loop is linked only by an app that calls `.retry`. Its budget was raised by the user (2026-12-12) from 153241 B to the measurement and about 1 KB.
 # note: web/size/api.wasm (examples/api/app.roc) measures 495322 B: a JSON codec for each of its three record types (User, FieldError, Rejected), and the request, task, transfer and retry code of every feature of Http; a new row, budget measured + 1 %.
 # note: web/size/form.wasm (examples/form_tpl) measures 447782 B: a Form with a valid schema of four fields and a list of rows, an async name check, a submit and a draft save, the JSON encoder of its output and its request (Http.post and put, get with a path), and the form wiring of its binds; a new row, budget measured + 1 %.
+# note: web/size/routes_tpl.wasm (examples/routes_tpl, RT7) measures 280135 B: core Router, the generated Route and Routes, nine pages and three layouts, Http with a JSON codec for the post, Codec.form for the typed search and a Form; a new row, budget measured + 1 %.
 # commit: 36f79738
 # date: 2026-12-14T15:18:34Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 3.14 3.73 4.58
@@ -24,6 +25,7 @@ web/size/outer_tpl.wasm	78782	80071
 web/size/widgets.wasm	298156	332372
 web/size/jsbench_tpl.wasm	92561	93581
 web/size/todomvc_tpl.wasm	105988	111220
+web/size/routes_tpl.wasm	280282	282937
 web/speed/jsbench_tpl.wasm	115367	115891
 web/size/parts_tpl.wasm	107081	-
 web/size/slots_nested_tpl.wasm	107540	-

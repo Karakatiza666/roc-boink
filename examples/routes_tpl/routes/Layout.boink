@@ -1,0 +1,48 @@
+<script lang="roc">
+# The root layout: its state is `root` in every page, for the app's lifetime (the user and a
+# counter). The navigation is links (`Route.href`, so a typo or a parameter of the wrong type is
+# a type error); a guarded page's held navigation shows here, with its two answers.
+Model : { user : Str, count : I64 }
+
+## The navigation that a mounted `<boink:leave>` holds, as the page shows it.
+held_text : Router.Nav -> Str
+held_text = |nav|
+	match nav.held {
+		Held(Push(_, u)) => "push ${u}"
+		Held(Replace(_, u)) => "replace ${u}"
+		Held(Pop(_, u)) => "pop ${u}"
+		None => "none"
+	}
+</script>
+
+<script module lang="roc">
+## The flags after the URL and the history index: the user signed in at the start.
+init : Str -> Model
+init = |rest| { user: rest, count: 0 }
+</script>
+
+<div id="shell">
+	<boink:title>Routes</boink:title>
+	<nav id="nav">
+		<a id="to-home" href={Route.href(Index)} class:active={route == Index}>Home</a>
+		<a id="to-about" href={Route.href(About)} class:active={route == About}>About</a>
+		<a id="to-posts" href={Route.href(Posts)}>Posts</a>
+		<a id="to-post" href={Route.href(PostsId({ id: 3 }))}>Post 3</a>
+		<a id="to-new" href={Route.href(PostsNew)}>New post</a>
+		<a id="to-docs" href={Route.href(LangDocs({ lang: Err(Missing) }))}>Docs</a>
+		<a id="to-fr-docs" href={Route.href(LangDocs({ lang: Ok("fr") }))}>Docs in French</a>
+		<a id="to-login" href={Route.href(Login)}>Log in</a>
+		<a id="to-nope" href={Route.href(Path({ path: ["nope", "x y"] }))}>Nowhere</a>
+		<a id="to-example" href="https://example.com/">Another site</a>
+		<a id="to-tab" href={Route.href(About)} target="_blank">About in a new tab</a>
+		<a id="to-full" href={Route.href(About)} rel="external">About, loaded</a>
+		{#if Router.can_back(nav)}<button id="back" onclick={|_, ctx| Router.go!(ctx, -1)}>Back</button>{/if}
+		<button id="inc" onclick={|_| count = count + 1}>{count}</button>
+		<button id="logout" onclick={|_| user = ""}>Log out</button>
+		<span id="user">{user}</span>
+	</nav>
+	<p id="held">{held_text(nav)}</p>
+	<button id="proceed" onclick={|_, ctx| Router.proceed!(ctx, nav)}>Discard</button>
+	<button id="stay" onclick={|_, ctx| Router.stay!(ctx, nav)}>Stay</button>
+	<main id="page">{@render children()}</main>
+</div>

@@ -1,0 +1,63 @@
+<script lang="roc">
+import core.Codec
+
+# The list of posts. Its search params are a typed record (`Router.search` with ST's form codec,
+# read when it is needed, so it is never stale): a missing key is `Err(Missing)`, a value that
+# does not decode is `Err(Invalid(..))`, which the page shows. A move that changes only the query
+# keeps the page's state (`seen`) and the scroll. The list is filtered by the posts layout's
+# `filter`. The box keeps its own scroll for each history entry (`data-boink-scroll`).
+Model : { seen : I64, ids : List(U64) }
+
+Search : { q : Try(Str, [Missing]), page : Try(U64, [Missing]) }
+
+search_of : Router.Nav -> Try(Search, [Invalid(Str)])
+search_of = |nav| Router.search(nav, Codec.form({}))
+
+search_text : Router.Nav -> Str
+search_text = |nav|
+	match search_of(nav) {
+		Ok(s) => "q=${s.q ?? ""} page=${(s.page ?? 1).to_str()}"
+		Err(Invalid(why)) => "invalid: ${why}"
+	}
+
+## The list's URL with the search `s`.
+search_href : Search -> Str
+search_href = |s| Router.with_search(Route.href(Posts), Codec.form({}), s) ?? Route.href(Posts)
+
+## The next page, with the same query.
+next_page : Router.Nav -> Str
+next_page = |nav|
+	match search_of(nav) {
+		Ok(s) => search_href({ ..s, page: Ok((s.page ?? 1) + 1) })
+		Err(_) => search_href({ q: Err(Missing), page: Ok(2) })
+	}
+
+## A post whose number has the filter's text.
+shown : U64, Str -> Bool
+shown = |id, filter| id.to_str().contains(filter)
+</script>
+
+<script module lang="roc">
+init : {} -> Model
+init = |_| { seen: 0, ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }
+</script>
+
+<section id="posts">
+	<boink:title>Posts</boink:title>
+	<p id="search">{search_text(nav)}</p>
+	<button id="seen" onclick={|_| seen = seen + 1}>{seen}</button>
+	<button id="next-page" onclick={|_, ctx| Router.push!(ctx, next_page(nav))}>Next page</button>
+	<button id="q-two" onclick={|_, ctx| Router.replace!(ctx, search_href({ q: Ok("two words"), page: Err(Missing) }))}>Search</button>
+	<a id="bad-page" href={"${Route.href(Posts)}?page=x"}>A bad page</a>
+	<ul id="list">
+		{#each ids.keep_if(|id| shown(id, posts.filter)) as id (id)}
+			<li><a id="post-{id}" href={Route.href(PostsId({ id: id }))}>Post {id}</a></li>
+		{/each}
+	</ul>
+	<div id="box" data-boink-scroll="box" style="height: 100px; overflow: auto">
+		<div style="height: 1000px"></div>
+		<p id="box-end">The end of the box</p>
+	</div>
+	<div style="height: 1600px"></div>
+	<p id="posts-end">The end of the list</p>
+</section>

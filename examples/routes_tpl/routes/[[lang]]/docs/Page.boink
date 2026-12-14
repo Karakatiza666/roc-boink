@@ -1,0 +1,20 @@
+<script lang="roc">
+# The docs, at `/docs` or with a language first (`/fr/docs`): `params.lang` is a
+# `Try(Str, [Missing])`. Pinned, the page holds every change of the URL, its fragment too
+# (`holds={Fragment}`): a link to a section of this page is held as well.
+Model : { pinned : Bool }
+</script>
+
+<script module lang="roc">
+init : { lang : Try(Str, [Missing]) } -> Model
+init = |_params| { pinned: Bool.False }
+</script>
+
+<section id="docs">
+	<boink:title>Docs</boink:title>
+	<boink:leave when={pinned} holds={Fragment} />
+	<p id="docs-lang">Docs in {params.lang ?? "en"}</p>
+	<input id="pin" type="checkbox" aria-label="Pin" bind:checked={pinned} />
+	<a id="to-intro" href="#intro">Intro</a>
+	<h2 id="intro">Intro</h2>
+</section>

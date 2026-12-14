@@ -156,6 +156,28 @@ function api(req, res, path) {
     });
     return true;
   }
+  // RT7 (examples/routes_tpl): GET /api/posts/<n> is post n (1 to 99, else 404) as JSON title and
+  // body; POST /api/posts (JSON title) is 201, or 422 with no title.
+  const post = /^\/api\/posts\/(\d+)$/.exec(path);
+  if (post && req.method === 'GET') {
+    const n = Number(post[1]);
+    res.writeHead(n >= 1 && n <= 99 ? 200 : 404, headers('application/json'));
+    res.end(n >= 1 && n <= 99 ? JSON.stringify({ title: `Post ${n}`, body: `The text of post ${n}.` }) : '{}');
+    return true;
+  }
+  if (path === '/api/posts' && req.method === 'POST') {
+    const parts = [];
+    req.on('data', (c) => parts.push(c));
+    req.on('end', () => {
+      let title = '';
+      try {
+        title = String(JSON.parse(Buffer.concat(parts).toString()).title ?? '');
+      } catch {}
+      res.writeHead(title ? 201 : 422, headers('application/json'));
+      res.end(title ? '' : JSON.stringify({ errors: [{ field: 'title', message: 'is required' }] }));
+    });
+    return true;
+  }
   // /flaky?id=<id>, any method: 503 the first time for an id, then 200 "ok <id>".
   if (path === '/flaky') {
     req.resume();
