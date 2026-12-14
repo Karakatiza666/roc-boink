@@ -418,6 +418,12 @@ impl Run {
     fn settle(&mut self) {
         tasks::after_event();
         view::flush();
+        // The focus a task asked for (the focus effect of a form, MR3), and the tasks its
+        // focus events start.
+        if ui::run_after(&mut self.log) {
+            tasks::after_event();
+            view::flush();
+        }
         // A file input whose file chooser ended (`BOINK_CHOOSER` headless) gets its `change`,
         // and the tasks its handlers started run.
         if ui::run_picks(&mut self.log) {
@@ -709,6 +715,7 @@ impl Run {
         let due = ui::due_timers(now);
         ui::run(0, due, &mut self.log);
         tasks::real_turn(0);
+        ui::run_after(&mut self.log);
         let _ = ui::run_picks(&mut self.log);
         view::flush();
         if now >= until {
@@ -720,6 +727,7 @@ impl Run {
             ns = ns.min(bound);
         }
         tasks::real_turn(ns.min(50_000_000));
+        ui::run_after(&mut self.log);
         true
     }
 

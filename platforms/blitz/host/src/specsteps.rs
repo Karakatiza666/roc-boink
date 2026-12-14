@@ -931,6 +931,9 @@ impl Spec {
                 if tasks::mode() == tasks::Mode::Sim {
                     tasks::command(&["advance".to_string(), ms.clone()]);
                     tasks::after_event();
+                    if ui::run_after(&mut self.r.log) {
+                        tasks::after_event();
+                    }
                 }
                 self.verb(vec!["advance".into(), ms.clone()], t);
             }

@@ -1,0 +1,13 @@
+test "Form focus effect: an invalid submit focuses the first invalid field"
+ok 1 expect-text css "#counts" "focus 0"
+ok 2 click css "#save"
+ok 3 expect-text css "#counts" "focus 1"
+ok 4 expect-attr css "#name" "aria-invalid" "true"
+ok 5 host "expect" "invalid" "#name" "true"
+ok 6 expect-focused css "#name"
+ok 7 fill css "#name" "Ada"
+ok 8 click css "#save"
+ok 9 expect-text css "#counts" "focus 2"
+ok 10 expect-focused css "#email"
+ok 11 expect-law
+passed 11 of 11

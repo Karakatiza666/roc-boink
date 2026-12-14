@@ -727,6 +727,7 @@ impl App {
         self.a11y_events();
         tasks::after_dispatch();
         tasks::real_turn(0);
+        ui::run_after(&mut self.log);
         // The file inputs whose file chooser ended in this turn get their `change`.
         let _ = ui::run_picks(&mut self.log);
         view::flush();

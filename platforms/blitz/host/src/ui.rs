@@ -680,6 +680,18 @@ pub fn request_focus(sel: String, last: bool) {
     AFTER.lock().unwrap().push(After::Focus(sel, last));
 }
 
+/// MR3: the focus moves and modals a task asked for (a `Ctx.focus!` in a task body: the
+/// focus effect boink writes for a form, a `<boink:effect>`) are applied as a handler's are.
+/// The task layer runs a task after the event that started it, so no `run` is left to
+/// apply them: run the pending requests now. True when there were some.
+pub fn run_after(log: &mut Vec<String>) -> bool {
+    if AFTER.lock().unwrap().is_empty() || crate::store::mutant("task-focus-waits") {
+        return false;
+    }
+    run(ACTING.load(Ordering::Relaxed), vec![Pending::Nav], log);
+    true
+}
+
 /// `Ctx.show_modal!` / `close_modal!` (`Host.call!` kind 59, DF6): show the first `dialog`
 /// matching `sel` as a modal, or close it, once the update that asked is applied (`run`).
 pub fn request_modal(sel: String, show: bool) {

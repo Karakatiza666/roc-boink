@@ -1,0 +1,58 @@
+<script lang="roc">
+import core.Ctx
+import core.Form
+import core.Http
+import valid.Checked
+import valid.Schema
+import valid.Text
+
+# The generated focus effect of a form (MR3): an invalid submit bumps `focus`, and the
+# `<boink:effect>` boink writes moves the focus to the first invalid field.
+User : { name : Str, email : Str }
+
+Code : Checked.Code([])
+
+Draft := { name : Str, email : Str }.{
+	check : Draft -> Checked.Report(User, [])
+	check = |d| user.report(d)
+	is_eq : _
+}
+
+user : Schema(Draft, User, [])
+user = Schema.object(
+	|d| {
+		name: Text.new({}).trim().min_len(2).at("name", d.name),
+		email: Text.new({}).trim().email().at("email", d.email),
+	}.Checked,
+)
+
+en : Code -> Str
+en = |c| Checked.en(c, |_| "")
+
+spec : Form.Spec(Draft, User, Code)
+spec = {
+	send!: |u, io| Http.post("/api/signup").json(u).send!(io, Http.empty),
+	later: [],
+}
+
+message : Form(Draft, Code), Str -> Str
+message = |f, path| f.issues(path).first().map_ok(|x| en(x.code)) ?? ""
+
+Model : { signup : Form(Draft, Code) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { signup: Form.new({ name: "", email: "" }) }
+</script>
+
+<main>
+	<form id="form" onsubmit={|_, ctx| ctx.at(signup).run!(|io, w| Form.submit!(w, io, spec))}>
+		<input id="name" aria-label="Name" bind:value={signup.draft.name} />
+		<small id="name-msg" aria-live="polite">{message(signup, "name")}</small>
+		<input id="email" type="email" aria-label="Email" bind:value={signup.draft.email} />
+		<small id="email-msg" aria-live="polite">{message(signup, "email")}</small>
+		<button id="save" type="submit">Save</button>
+	</form>
+	<p id="counts">focus {signup.focus}</p>
+</main>
