@@ -5,7 +5,9 @@
 //! the driver has returned (`ui::run`), with no Blitz borrow, on the main stack.
 //!
 //! Data, as `runtime.js` `onEvent` builds it: the key name for key events, `"true"` /
-//! `"false"` for a checkbox or radio, the field value for fields, else `""`.
+//! `"false"` for a checkbox or radio, the field value for fields, the wire of `Input.pointer`
+//! and `Input.wheel` for the pointer events, `click`, `auxclick`, `contextmenu` and `wheel`
+//! (EV3, `pointer.rs`), else `""`.
 //!
 //! `submit` and `change` come from Blitz with our patches (platforms/blitz/patches/blitz,
 //! 0001 and 0002; the focus moves on pointerdown with 0003, so a field's `change` and
@@ -92,12 +94,42 @@ pub struct Router<'a> {
     /// Live subscriptions: (block, index) -> (kind, arg).
     pub subs: &'a HashMap<(u32, u32), (String, String)>,
     pub out: &'a mut Vec<Pending>,
+    /// G4: the click handlers of a toggle's click, held until its `change` (`held_for`, the
+    /// checkbox or radio button), else until the end of the UI event (`Drop`).
+    held: Vec<Pending>,
+    held_for: Option<NodeId>,
+    /// The spec gate's host mutant `change-before-input`: a toggle's `input` handlers held.
+    late_input: Vec<Pending>,
 }
 
-/// The flags of a listener (`Listener`): its handler's modifiers (JF4), bits 30 and 31 of the
-/// ON op's handler word (compile.zig `Handler.wire`).
+impl<'a> Router<'a> {
+    pub fn new(win: usize, listeners: &'a HashMap<NodeId, Vec<Listener>>, subs: &'a HashMap<(u32, u32), (String, String)>, out: &'a mut Vec<Pending>) -> Self {
+        Router { win, listeners, subs, out, held: Vec::new(), held_for: None, late_input: Vec::new() }
+    }
+}
+
+/// A click held for a `change` that did not come (a prevent that is not the app's) runs at the
+/// end of its UI event.
+impl Drop for Router<'_> {
+    fn drop(&mut self) {
+        self.out.append(&mut self.late_input);
+        self.out.append(&mut self.held);
+    }
+}
+
+/// The flags of a listener (`Listener`): its handler's modifiers, from the top bits of the ON
+/// op's handler word (compile.zig `Handler.wire`): `|prevent` and `|stop` (JF4, bits 30 and 31),
+/// `|lock`, a samples reader and `|capture` (EV3, bits 27 to 29).
 pub const PREVENT: u8 = 1;
 pub const STOP: u8 = 2;
+pub const LOCK: u8 = 4;
+pub const SAMPLES: u8 = 8;
+pub const CAPTURE: u8 = 16;
+
+/// The listener flags of an ON op's handler word.
+pub fn listener_flags(word: u32) -> u8 {
+    (word >> 30) as u8 | (((word >> 27) & 7) as u8) << 2
+}
 
 const TEXT_TYPES: [&str; 7] = ["text", "search", "email", "url", "tel", "password", "number"];
 
@@ -155,14 +187,23 @@ fn target_data(d: &BaseDocument, target: NodeId) -> String {
     String::new()
 }
 
-/// The nearest `form` at or above `n`.
-/// The data of a pointer event at (`x`, `y`) client px: "CX CY OX OY W H" (`runtime.js`).
-fn pointer_data(d: &BaseDocument, target: NodeId, x: f32, y: f32) -> String {
-    let r = d.get_client_bounding_rect(target);
-    let (rx, ry, w, h) = r.map(|r| (r.x, r.y, r.width, r.height)).unwrap_or((0.0, 0.0, 0.0, 0.0));
-    format!("{} {} {} {} {} {}", x.round() as i64, y.round() as i64, (x as f64 - rx).round() as i64, (y as f64 - ry).round() as i64, w.round() as i64, h.round() as i64)
+/// The checkbox or radio button whose value a click on `chain` (nearest first) changes: the
+/// target itself, or the control of a `label` on the way up (G4, G6); none for a radio
+/// button already selected (its click changes nothing).
+fn toggle_of(d: &BaseDocument, chain: &[NodeId]) -> Option<NodeId> {
+    let first = *chain.first()?;
+    let t = if is_check(d, first) {
+        first
+    } else {
+        let label = chain.iter().copied().find(|&n| d.get_node(n).and_then(|x| x.element_data()).is_some_and(|e| &*e.name.local == "label"))?;
+        d.label_bound_input_element(label).map(|x| x.id).filter(|&c| is_check(d, c))?
+    };
+    let e = d.get_node(t)?.element_data()?;
+    let radio = e.attr(local_name!("type")) == Some("radio");
+    (!(radio && e.checkbox_input_checked() == Some(true))).then_some(t)
 }
 
+/// The nearest `form` at or above `n`.
 fn form_of(d: &BaseDocument, n: NodeId) -> Option<NodeId> {
     let mut at = Some(n);
     while let Some(id) = at {
@@ -259,16 +300,171 @@ impl Router<'_> {
     /// action (`st.prevent_default()`: Blitz runs a click's toggle, link and submit after the
     /// handlers, when not canceled), and a `|stop` handler is the last on the chain.
     fn record(&mut self, chain: &[NodeId], event: &str, data: &str, answers: Option<(usize, NodeId)>, st: &mut EventState) {
+        self.record_by(chain, event, &|_, _| data.to_string(), answers, st);
+    }
+
+    /// `record` with the data of each listener: `data(node, flags)` (a pointer event's `local`
+    /// is in its own element's box, its samples only for a handler that reads them).
+    fn record_by(&mut self, chain: &[NodeId], event: &str, data: &dyn Fn(NodeId, u8) -> String, answers: Option<(usize, NodeId)>, st: &mut EventState) {
         for n in chain {
             let Some(ls) = self.listeners.get(n) else { continue };
             let Some(&(_, b, h, flags)) = ls.iter().find(|(e, ..)| e == event) else { continue };
-            self.out.push(Pending::Dispatch { event: event.to_string(), block: b, handler: h, data: data.to_string(), answers, at: Some(*n) });
-            if flags & PREVENT != 0 && !crate::store::mutant("modifier-prevent-dropped") {
+            self.out.push(Pending::Dispatch { event: event.to_string(), block: b, handler: h, data: data(*n, flags), answers, at: Some(*n) });
+            // The spec gate's host mutant `click-prevent-ignored`: a `|prevent` click handler that
+            // lets the toggle happen all the same.
+            if flags & PREVENT != 0 && !crate::store::mutant("modifier-prevent-dropped") && !(event == "click" && crate::store::mutant("click-prevent-ignored")) {
                 st.prevent_default();
             }
             if flags & STOP != 0 && !crate::store::mutant("modifier-stop-dropped") {
                 break;
             }
+        }
+    }
+
+    /// The nearest node on `chain` whose `event` handler has `flag` (`|capture`, `|lock`).
+    fn flagged(&self, chain: &[NodeId], event: &str, flag: u8) -> Option<NodeId> {
+        chain.iter().copied().find(|n| self.listeners.get(n).is_some_and(|ls| ls.iter().any(|(e, _, _, f)| e == event && f & flag != 0)))
+    }
+
+    /// Record a pointer event's handlers on `chain` with the wire of `ev`.
+    fn record_pointer(&mut self, d: &BaseDocument, chain: &[NodeId], event: &str, ev: &crate::pointer::Ev, st: &mut EventState) {
+        self.record_by(chain, event, &|n, f| ev.data(d, n, f & SAMPLES != 0), None, st);
+    }
+
+    /// The hover chain of the mouse or a pen moves to `chain` (EV3, `onhover`): `hover` false to
+    /// each element it left, innermost first, then true to each it entered, outermost first;
+    /// it does not bubble.
+    pub fn hover(&mut self, d: &BaseDocument, chain: &[NodeId], st: &mut EventState) {
+        let (left, entered) = crate::pointer::hover_to(d, self.win, chain);
+        for n in left {
+            self.record(&[n], "hover", "false", None, st);
+        }
+        for n in entered {
+            self.record(&[n], "hover", "true", None, st);
+        }
+    }
+
+    /// `pointerdown`, `pointermove`, `pointerup`, `pointercancel` (EV3, ev-events 6.3): the wire
+    /// of `Input.pointer`; the hover chain; capture and lock send the moves, the up and the
+    /// cancel to their node; a press of the secondary button gives `contextmenu` (as Chromium
+    /// on Linux and the native runner: down, menu, up, auxclick), the up of a button other than
+    /// the main one on the node it went down on `auxclick`; the up of a long press is no tap.
+    fn pointer(&mut self, d: &BaseDocument, chain: &[NodeId], target: NodeId, name: &str, p: &blitz_traits::events::BlitzPointerEvent, st: &mut EventState) {
+        use crate::pointer as ptr;
+        use blitz_traits::events::MouseEventButton;
+        let id = ptr::pointer_id(p);
+        let finger = p.is_finger();
+        // A finger has no hover (the spec gate's host mutant `hover-finger-kept` gives it one).
+        if !finger || crate::store::mutant("hover-finger-kept") {
+            self.hover(d, chain, st);
+        }
+        let locked = ptr::locked().filter(|(w, _)| *w == self.win && !finger).map(|(_, n)| n);
+        // The spec gate's host mutant `capture-not-retargeted`: the moves go where the pointer is.
+        let routed = if name == "pointerdown" || crate::store::mutant("capture-not-retargeted") { None } else { ptr::captured(d, self.win, id) };
+        let routed = routed.or(locked.filter(|_| name != "pointerdown"));
+        let own: Vec<NodeId>;
+        let chain: &[NodeId] = match routed {
+            Some(n) => {
+                own = d.node_chain(n);
+                &own
+            }
+            None => chain,
+        };
+        match name {
+            "pointerdown" => {
+                ptr::note_down(self.win, target, p);
+                let ev = ptr::event(p, ptr::button_b(p.button), 0, false, false);
+                self.record_pointer(d, chain, name, &ev, st);
+                if let Some(n) = self.flagged(chain, name, CAPTURE) {
+                    ptr::set_capture(id, self.win, n);
+                }
+                if let Some(n) = self.flagged(chain, name, LOCK).filter(|_| ptr::locked().is_none()) {
+                    ptr::lock(self.win, n);
+                    self.record(&[n], "lock", "true", None, st);
+                }
+                if p.button == MouseEventButton::Secondary {
+                    let menu = ptr::Ev { b: 3, bs: 0, p: 0.0, ..ev };
+                    self.record_pointer(d, chain, "contextmenu", &menu, st);
+                }
+            }
+            "pointermove" => {
+                if finger {
+                    ptr::moved(id, p.coords.client_x, p.coords.client_y);
+                }
+                let ev = ptr::event(p, 0, 0, false, true);
+                self.record_pointer(d, chain, name, &ev, st);
+            }
+            "pointerup" => {
+                let ev = ptr::event(p, ptr::button_b(p.button), 0, false, false);
+                self.record_pointer(d, chain, name, &ev, st);
+                let down = ptr::down_node(id);
+                if ptr::end_down(id) {
+                    // A long press gave the menu: its up is no tap (Blitz clicks for a finger
+                    // only when the up is not canceled).
+                    st.prevent_default();
+                }
+                ptr::end_capture(id);
+                if p.button != MouseEventButton::Main && (routed.is_some() || down == Some(target)) {
+                    let aux = ptr::Ev { bs: 0, p: 0.0, cl: 1, ..ev };
+                    self.record_pointer(d, chain, "auxclick", &aux, st);
+                }
+            }
+            _ => {
+                let ev = ptr::event(p, 0, 0, false, false);
+                self.record_pointer(d, chain, name, &ev, st);
+                ptr::end_down(id);
+                ptr::end_capture(id);
+                ptr::take_released();
+            }
+        }
+    }
+
+    /// A `click` (EV3): the wire of `Input.pointer` (`e.clicks`; a click of the keyboard is kind
+    /// Keyboard at the centre of its element), at the node that captured the pointer when its
+    /// up released it. G4: the click handlers of a toggle (a checkbox, a radio button, or one
+    /// through its label) run after its `input` and `change` handlers when one listens on its
+    /// way up and no `|prevent` handler canceled it; G6: a click on a label is one click (Blitz
+    /// toggles the label's control with no click of its own).
+    fn click(&mut self, d: &BaseDocument, chain: &[NodeId], target: NodeId, p: &blitz_traits::events::BlitzPointerEvent, st: &mut EventState) {
+        use crate::pointer as ptr;
+        let keyboard = ptr::key_input();
+        let released = if keyboard { None } else { ptr::take_released().filter(|&n| n != target && d.get_node(n).is_some_and(|x| x.flags.is_in_document())) };
+        let own: Vec<NodeId>;
+        let chain: &[NodeId] = match released {
+            Some(n) => {
+                own = d.node_chain(n);
+                &own
+            }
+            None => chain,
+        };
+        let mut ev = ptr::event(p, 1, if keyboard { 1 } else { ptr::clicks() }, keyboard, false);
+        ev.bs = 0;
+        ev.p = 0.0;
+        if keyboard {
+            if let Some(r) = d.get_client_bounding_rect(target) {
+                ev.x = r.x + r.width / 2.0;
+                ev.y = r.y + r.height / 2.0;
+            }
+        }
+        let n0 = self.out.len();
+        self.record_pointer(d, chain, "click", &ev, st);
+        let toggle = toggle_of(d, chain);
+        // The spec gate's host mutant `label-click-twice`: the label's click reaches the handlers
+        // again as its control's.
+        if let Some(t) = toggle.filter(|&t| t != target && crate::store::mutant("label-click-twice")) {
+            let up = d.node_chain(t);
+            self.record_pointer(d, &up, "click", &ev, st);
+        }
+        // The spec gate's host mutant `click-before-change`: no click held.
+        if st.is_cancelled() || crate::store::mutant("click-before-change") {
+            return;
+        }
+        let Some(t) = toggle else { return };
+        let listens = d.node_chain(t).iter().any(|n| self.listeners.get(n).is_some_and(|ls| ls.iter().any(|(e, ..)| e == "input" || e == "change")));
+        if listens {
+            let mut held = self.out.split_off(n0);
+            self.held.append(&mut held);
+            self.held_for = Some(t);
         }
     }
 
@@ -374,6 +570,13 @@ impl EventHandler for Router<'_> {
         match &event.data {
             DomEventData::KeyDown(k) | DomEventData::KeyUp(k) | DomEventData::KeyPress(k) => {
                 let key = key_name(k);
+                // EV3: Escape ends the pointer lock (as browsers), `lock` false to its node.
+                if matches!(event.data, DomEventData::KeyDown(_)) && k.key == Key::Named(NamedKey::Escape) && !crate::store::mutant("lock-escape-kept") {
+                    if let Some((_, n)) = crate::pointer::locked().filter(|(w, _)| *w == self.win) {
+                        crate::pointer::unlock();
+                        self.record(&[n], "lock", "false", None, st);
+                    }
+                }
                 // The spec gate's mutant: a keydown handler's writes answer the field too.
                 let answers = crate::store::mutant("undo-keydown-answers").then_some((self.win, target));
                 // KE1: a key of an IME composition reaches no key handler, no key subscription and
@@ -401,13 +604,25 @@ impl EventHandler for Router<'_> {
             DomEventData::Input(i) => {
                 let data = if is_check(d, target) { target_data(d, target) } else { i.value.clone() };
                 self.out.push(Pending::Edited(edit(d, target, &data)));
+                let n0 = self.out.len();
                 self.answer(chain, "input", &data, target, st);
+                // The spec gate's host mutant: a toggle's `change` handlers before its `input` ones (G3).
+                if is_check(d, target) && crate::store::mutant("change-before-input") {
+                    let mut late = self.out.split_off(n0);
+                    self.late_input.append(&mut late);
+                }
                 self.fire_window(name, "");
             }
             DomEventData::Change(c) => {
                 let data = if is_check(d, target) { target_data(d, target) } else { c.value.clone() };
                 self.out.push(Pending::Edited(edit(d, target, &data)));
                 self.answer(chain, "change", &data, target, st);
+                self.out.append(&mut self.late_input);
+                // G4: the clicks held for this toggle run now, after its `change` (R-a).
+                if self.held_for == Some(target) {
+                    self.held_for = None;
+                    self.out.append(&mut self.held);
+                }
                 self.fire_window(name, "");
             }
             DomEventData::Submit(s) => {
@@ -426,14 +641,26 @@ impl EventHandler for Router<'_> {
                 let data = format!("{} {}", e.scroll_top.max(0.0).round() as i64, e.client_height.max(0));
                 self.dispatch(&[target], "scroll", &data, st);
             }
-            // Pointer events (M5, `packages/ui`): "CX CY OX OY W H", the client point, the
-            // point in the target's border box and that box's size (px, rounded), as `runtime.js`.
-            DomEventData::PointerDown(p) | DomEventData::PointerMove(p) | DomEventData::PointerUp(p) => {
-                let data = pointer_data(d, target, p.coords.client_x, p.coords.client_y);
-                self.dispatch(chain, name, &data, st);
+            // Pointer events (EV3): the wire of `Input.pointer` (`Router::pointer`).
+            DomEventData::PointerDown(p) | DomEventData::PointerMove(p) | DomEventData::PointerUp(p) | DomEventData::PointerCancel(p) => {
+                self.pointer(d, chain, target, name, p, st);
                 if event.bubbles {
                     self.fire_window(name, "");
                 }
+            }
+            // The context menu of a press of the secondary button goes at the press
+            // (`Router::pointer`); Blitz's own, at the up, is not the app's.
+            DomEventData::ContextMenu(_) => {}
+            // The pointer left the window (no node under it any more): the hover chain empties.
+            DomEventData::PointerOut(p) if !p.is_finger() && d.get_hover_node_id().is_none() => {
+                self.hover(d, &[], st);
+                self.dispatch(chain, name, "", st);
+            }
+            // The wheel (EV3): the wire of `Input.wheel`; `|prevent` stops the scroll.
+            DomEventData::Wheel(w) => {
+                let data = crate::pointer::wheel_data(w);
+                self.dispatch(chain, "wheel", &data, st);
+                self.fire_window(name, "");
             }
             // Transition and animation events (Q8g): the property or animation name, then
             // " ::before" or " ::after" when a pseudo-element runs it, as `runtime.js`.
@@ -454,8 +681,12 @@ impl EventHandler for Router<'_> {
                 self.dispatch(&[target], "focus", "false", st);
             }
             _ => {
-                let data = target_data(d, target);
-                self.dispatch(chain, name, &data, st);
+                if let DomEventData::Click(p) = &event.data {
+                    self.click(d, chain, target, p, st);
+                } else {
+                    let data = target_data(d, target);
+                    self.dispatch(chain, name, &data, st);
+                }
                 if event.bubbles {
                     self.fire_window(name, "");
                 }

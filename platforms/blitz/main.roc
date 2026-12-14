@@ -261,6 +261,12 @@ ctx_for = |block| {
 				_ = Host.call!(59, if (kind == 7) 0 else 1, a, [])
 				{}
 			}
+			# `Ctx.release_pointer!` (13, `a` the pointer id) and `unlock_pointer!` (14, `a` ""):
+			# the host's own port `boink.pointer` (EV3, `pointer.rs`).
+			13 | 14 => {
+				_ = Host.call!(58, 6, "boink.pointer", a.to_utf8())
+				{}
+			}
 			_ => {}
 		},
 	# Mode 0 now, 1 at the end of the scope, 2 a read only; the bits from 8 up

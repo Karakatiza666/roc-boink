@@ -143,6 +143,15 @@ impl fmt::Display for Op {
                 if flags & crate::router::STOP != 0 {
                     write!(f, " stop")?;
                 }
+                if flags & crate::router::CAPTURE != 0 {
+                    write!(f, " capture")?;
+                }
+                if flags & crate::router::SAMPLES != 0 {
+                    write!(f, " samples")?;
+                }
+                if flags & crate::router::LOCK != 0 {
+                    write!(f, " lock")?;
+                }
                 Ok(())
             }
             Op::Move { first, last, before } => write!(f, "MOVE #{first}..#{last} before={}", before_text(*before)),
@@ -182,7 +191,7 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
         ATTR => Op::Attr { h: o.a, name: s1(), value: s2() },
         PROP => Op::Prop { h: o.a, name: s1(), value: s2() },
         BOOL => Op::Bool { h: o.a, name: s1(), on: o.b != 0 },
-        ON => Op::On { h: o.a, event: s1(), block: o.b, handler: o.c & 0x3fff_ffff, flags: (o.c >> 30) as u8 },
+        ON => Op::On { h: o.a, event: s1(), block: o.b, handler: o.c & 0x07ff_ffff, flags: crate::router::listener_flags(o.c) },
         MOVE => Op::Move { first: o.a, last: o.b, before: o.c },
         REMOVE => Op::Remove { first: o.a, last: o.b },
         SUB => Op::Sub { block: o.a, index: o.b, kind: s1(), arg: s2() },

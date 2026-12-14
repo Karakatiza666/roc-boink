@@ -18,9 +18,9 @@
 > key Enter
   submit "eggs" (12 ops)
 > click #theme
-  click "" (2 ops)
+  click "36570 3300 9830 1700 19659 3400 0 0 1 0 16 0 1 1 0 0 0 0 0 0 100 100" (2 ops)
 > click #theme
-  click "" (2 ops)
+  click "40195 3300 6205 1700 12409 3400 0 0 1 0 16 0 1 1 0 0 0 0 0 0 100 100" (2 ops)
 > type #new "bread"
   input "b" (1 ops)
   input "br" (1 ops)
@@ -41,13 +41,13 @@
 > hover "#list > div:nth-child(1)"
 > screenshot .tmp/screens/blitz-m2/todos.png
 > click #theme
-  click "" (2 ops)
+  click "36570 3300 9830 1700 19659 3400 0 0 1 0 16 0 1 1 0 0 0 0 0 0 100 100" (2 ops)
 > expect attr "boink-window > div" class "dark flex flex-col h-screen p-4 gap-2 bg-surface text-text"
 > screenshot .tmp/screens/blitz-m2/todos-dark.png
 > click #theme
-  click "" (2 ops)
+  click "40195 3300 6205 1700 12409 3400 0 0 1 0 16 0 1 1 0 0 0 0 0 0 100 100" (2 ops)
 > click "#list > div:nth-child(3) .remove"
-  click "" (4 ops)
+  click "44377 14600 1223 1200 2447 2400 0 0 1 0 16 0 1 1 0 0 0 0 0 0 100 100" (4 ops)
 > expect count "#list > div" 2
 > expect text #left "1 left"
 > expect law

@@ -6,5 +6,22 @@ ok 4 wheel css "#list" 40
 ok 5 expect-text css "#scrolled" "scroll 40 60"
 ok 6 bench wheel css "#list" 10 3
 ok 7 expect-document-title "Pointer"
-ok 8 expect-law
-passed 8 of 8
+ok 8 size 480 1000 1
+ok 9 host "moves" "#ink" "0.1" "0.5" "0.5" "0.5" "0.9" "0.5"
+ok 10 expect-text css "#inkout" "3"
+ok 11 host "wheels" "#zoom" "30" "12"
+ok 12 expect-text css "#zoomout" "42"
+ok 13 host "pinch" "#zoom" "0.25"
+ok 14 expect-text css "#zoomout" "42 -25z"
+ok 15 pointer-down css "#lock"
+ok 16 expect-text css "#lockout" "down L+"
+ok 17 host "raw-motion" "7" "-3"
+ok 18 expect-text css "#lockout" "down L+ mv 7 -3"
+ok 19 press focused "Escape"
+ok 20 expect-text css "#lockout" "down L+ mv 7 -3 L-"
+ok 21 host "pen" "#pen" "0.7" "30" "-15" "90"
+ok 22 expect-text css "#penout" "Pen pr0.7 tilt 30 -15 tw 90"
+ok 23 check css "#order"
+ok 24 expect-text css "#orderout" "i c"
+ok 25 expect-law
+passed 25 of 25

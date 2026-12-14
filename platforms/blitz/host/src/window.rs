@@ -63,11 +63,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, Size};
-use winit::event::{ButtonSource, ElementState, Ime, MouseButton, WindowEvent};
+use winit::event::{ButtonSource, DeviceEvent, DeviceId, ElementState, Ime, MouseButton, PointerSource, TabletToolData, WindowEvent};
 use winit::data_transfer::{DataTransferId, TypeHint};
 use winit::event_loop::{ActiveEventLoop, AsyncRequestSerial, ControlFlow, DndAction, EventLoop};
 use winit::keyboard::{Key as WinitKey, ModifiersState, PhysicalKey};
-use winit::window::{Theme, Window, WindowAttributes, WindowId};
+use winit::window::{CursorGrabMode, Theme, Window, WindowAttributes, WindowId};
 
 /// The longest the window loop waits for the portal's colour scheme before it opens the
 /// windows, from the start of `run` (the portal answers in 5-10 ms, 110-130 ms to a
@@ -302,6 +302,59 @@ impl App {
             details: PointerDetails::default(),
             element: Default::default(),
             active_pointers: Default::default(),
+        }
+    }
+
+    /// EV3: the event of a finger (its force as the pressure) or a pen (winit's tablet tool
+    /// data: force, tangential force, tilt, twist), else the mouse's.
+    fn source_event(&self, k: usize, p: PhysicalPosition<f64>, button: MouseEventButton, primary: bool, finger: Option<(u64, Option<f64>)>, pen: Option<&TabletToolData>, down: bool) -> BlitzPointerEvent {
+        let mut e = self.pointer_event(k, p, button);
+        e.is_primary = primary;
+        if let Some((id, force)) = finger {
+            e.id = BlitzPointerId::Finger(id);
+            e.buttons = if down { MouseEventButtons::Primary } else { MouseEventButtons::empty() };
+            e.details.pressure = force.unwrap_or(if down { 0.5 } else { 0.0 });
+        } else if let Some(d) = pen {
+            e.id = BlitzPointerId::Pen;
+            let angle = d.clone().angle();
+            e.details.pressure = d.force.map_or(if down { 0.5 } else { 0.0 }, |f| f.normalized(angle));
+            e.details.tangential_pressure = d.tangential_force.unwrap_or(0.0);
+            if let Some(t) = d.clone().tilt() {
+                e.details.tilt_x = t.x;
+                e.details.tilt_y = t.y;
+            }
+            e.details.twist = d.twist.unwrap_or(0);
+        }
+        e
+    }
+
+    /// The moves and wheel turns held since the last event (EV3, `pointer::hold_move`): one
+    /// `pointermove` per pointer with its moves as samples, one summed wheel.
+    fn flush_held(&mut self) {
+        if crate::pointer::holding() {
+            for (k, p) in ui::deliver_held() {
+                self.push(k, p);
+            }
+        }
+    }
+
+    /// The pointer lock's grabs (EV3, `|lock`): the cursor locked (confined where the OS has no
+    /// lock) and hidden, or released and shown; a lock no grab can give ends at once.
+    fn apply_grabs(&mut self) {
+        for (k, on) in crate::pointer::take_grabs() {
+            let Some(w) = self.wins.get(&k) else { continue };
+            if on {
+                let ok = w.window.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| w.window.set_cursor_grab(CursorGrabMode::Confined)).is_ok();
+                w.window.set_cursor_visible(!ok);
+                if !ok {
+                    eprintln!("[host] pointer lock: the window system gives no cursor grab");
+                    let p = ui::pointer_blur_lock(k);
+                    self.push(k, p);
+                }
+            } else {
+                let _ = w.window.set_cursor_grab(CursorGrabMode::None);
+                w.window.set_cursor_visible(true);
+            }
         }
     }
 
@@ -705,9 +758,15 @@ impl App {
         if crate::quit::take() {
             self.close_requested(el, 0);
         }
+        // EV3: the held moves and wheel turns of this pass, the long presses that are due.
+        self.flush_held();
+        for (k, p) in ui::long_presses(Instant::now()) {
+            self.push(k, p);
+        }
         for (k, p) in std::mem::take(&mut self.pending) {
             ui::run(k, p, &mut self.log);
         }
+        self.apply_grabs();
         // The compositions that ended in this pass (a cleared preedit and a commit, I5).
         ui::end_pass();
         // Transition and animation events the last frames' resolves queued (Q8).
@@ -840,6 +899,9 @@ impl App {
         // Wait for what comes next: a timer, or the guard of a leave whose outro does not end
         // (a paused animation draws no frames).
         let mut deadline = ui::next_timer();
+        if let Some(g) = crate::pointer::next_long() {
+            deadline = Some(deadline.map_or(g, |d| d.min(g)));
+        }
         if let Some(g) = ui::next_leave_guard() {
             deadline = Some(deadline.map_or(g, |d| d.min(g)));
         }
@@ -914,6 +976,10 @@ impl ApplicationHandler for App {
                 a.window_event(w.window.as_ref(), &event);
             }
         }
+        // EV3: the moves and wheel turns held so far go before any other event.
+        if !matches!(event, WindowEvent::PointerMoved { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::RedrawRequested) {
+            self.flush_held();
+        }
         match event {
             WindowEvent::CloseRequested => self.close_requested(el, k),
             WindowEvent::RedrawRequested => self.redraw(k),
@@ -936,6 +1002,10 @@ impl ApplicationHandler for App {
                 if !on {
                     let p = crate::select::dismiss(k);
                     self.push(k, p);
+                    // EV3: a lost capture ends with `pointercancel` (G7); the lock ends.
+                    let p = ui::pointer_blur(k);
+                    self.push(k, p);
+                    self.apply_grabs();
                 }
                 let p = ui::window_event(k, if on { "focus" } else { "blur" }, "");
                 self.push(k, p);
@@ -968,17 +1038,44 @@ impl ApplicationHandler for App {
                 };
                 self.ui(k, if event.state.is_pressed() { UiEvent::KeyDown(ke) } else { UiEvent::KeyUp(ke) });
             }
-            WindowEvent::PointerMoved { position, .. } => {
-                if let Some(w) = self.wins.get_mut(&k) {
-                    w.pointer = position;
+            WindowEvent::PointerMoved { position, primary, source, .. } => {
+                // Under the pointer lock the mouse's moves are the raw motion (`device_event`).
+                if matches!(source, PointerSource::Mouse) && crate::pointer::locked().is_some_and(|(w, _)| w == k) {
+                    return;
                 }
-                let e = self.pointer_event(k, position, MouseEventButton::Main);
-                self.ui(k, UiEvent::PointerMove(e));
+                if matches!(source, PointerSource::Mouse) {
+                    if let Some(w) = self.wins.get_mut(&k) {
+                        w.pointer = position;
+                    }
+                }
+                let e = match &source {
+                    PointerSource::Touch { finger_id, force } => self.source_event(k, position, MouseEventButton::Main, primary, Some((finger_id.into_raw() as u64, force.map(|f| f.normalized(None)))), None, true),
+                    PointerSource::TabletTool { data, .. } => self.source_event(k, position, MouseEventButton::Main, primary, None, Some(data), false),
+                    _ => self.pointer_event(k, position, MouseEventButton::Main),
+                };
+                // EV3: held until the end of the pass (`flush_held`): one move with its samples.
+                if a11y::event_may_change_tree(&UiEvent::PointerMove(e.clone())) {
+                    if let Some(w) = self.wins.get_mut(&k) {
+                        w.a11y_stale = true;
+                    }
+                }
+                crate::pointer::hold_move(k, e);
             }
             WindowEvent::PointerLeft { position, .. } => {
                 let p = position.unwrap_or_else(|| self.wins.get(&k).map_or(PhysicalPosition::new(0.0, 0.0), |w| w.pointer));
                 let e = self.pointer_event(k, p, MouseEventButton::Main);
                 self.ui(k, UiEvent::PointerLeave(e));
+            }
+            WindowEvent::PointerButton { button: ButtonSource::Touch { finger_id, force }, state, position, primary, .. } => {
+                let down = state == ElementState::Pressed;
+                let e = self.source_event(k, position, MouseEventButton::Main, primary, Some((finger_id.into_raw() as u64, force.map(|f| f.normalized(None)))), None, down);
+                self.ui(k, if down { UiEvent::PointerDown(e) } else { UiEvent::PointerUp(e) });
+            }
+            WindowEvent::PointerButton { button: ButtonSource::TabletTool { data, .. }, state, position, primary, .. } => {
+                let down = state == ElementState::Pressed;
+                let mut e = self.source_event(k, position, MouseEventButton::Main, primary, None, Some(&data), down);
+                e.buttons = if down { MouseEventButtons::Primary } else { MouseEventButtons::empty() };
+                self.ui(k, if down { UiEvent::PointerDown(e) } else { UiEvent::PointerUp(e) });
             }
             WindowEvent::PointerButton { button, state, position, .. } => {
                 let b = match &button {
@@ -1033,6 +1130,21 @@ impl ApplicationHandler for App {
                     }
                 }
             }
+            // EV3: a trackpad pinch is a wheel with `zoom` (`e.zoom`), its magnification as px.
+            WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
+                let pointer = self.wins.get(&k).map_or(PhysicalPosition::new(0.0, 0.0), |w| w.pointer);
+                let e = BlitzWheelEvent {
+                    delta: BlitzWheelDelta::Pixels(0.0, delta * 100.0),
+                    phase: BlitzWheelPhase::Moved,
+                    source: BlitzWheelSource::Unknown,
+                    coords: self.coords(k, pointer),
+                    buttons: self.wins.get(&k).map_or(MouseEventButtons::empty(), |w| w.buttons),
+                    mods: kbt_mods(self.mods),
+                    element: Default::default(),
+                };
+                crate::pointer::set_zoom();
+                self.ui(k, UiEvent::Wheel(e));
+            }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let delta = match delta {
                     winit::event::MouseScrollDelta::LineDelta(x, y) => BlitzWheelDelta::Lines(x as f64, y as f64),
@@ -1054,10 +1166,23 @@ impl ApplicationHandler for App {
                     mods: kbt_mods(self.mods),
                     element: Default::default(),
                 };
-                self.ui(k, UiEvent::Wheel(e));
+                // EV3: summed with the other turns of the pass (`flush_held`).
+                crate::pointer::hold_wheel(k, e);
             }
             _ => {}
         }
+    }
+
+    /// EV3: under the pointer lock the mouse's raw motion is `e.movement` of a `pointermove`
+    /// at the node that has the lock.
+    fn device_event(&mut self, _el: &dyn ActiveEventLoop, _id: Option<DeviceId>, event: DeviceEvent) {
+        let DeviceEvent::PointerMotion { delta } = event else { return };
+        let Some((k, _)) = crate::pointer::locked() else { return };
+        let pointer = self.wins.get(&k).map_or(PhysicalPosition::new(0.0, 0.0), |w| w.pointer);
+        let e = self.pointer_event(k, pointer, MouseEventButton::Main);
+        let s = self.wins.get(&k).map_or(1.0, |w| w.window.scale_factor());
+        crate::pointer::set_movement(delta.0 / s, delta.1 / s);
+        self.ui(k, UiEvent::PointerMove(e));
     }
 }
 
@@ -1232,6 +1357,13 @@ impl ApplicationHandler for ExitHolder {
         if let Some((id, event)) = self.gate.event((id, event)) {
             self.app.window_event(el, id, event);
             self.drain(el);
+        }
+    }
+    // The raw motion under the pointer lock (EV3); outside a lock it is dropped at once. A
+    // re-entrant one is dropped: the next motion carries on.
+    fn device_event(&mut self, el: &dyn ActiveEventLoop, id: Option<DeviceId>, event: DeviceEvent) {
+        if !self.gate.busy() && crate::pointer::locked().is_some() {
+            self.app.device_event(el, id, event);
         }
     }
 }

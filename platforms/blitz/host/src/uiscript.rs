@@ -39,6 +39,12 @@
 //! ime clear-commit "text"    a cleared preedit and the commit of "text" in one pass of the
 //!                            loop, as Linux input methods send them (behavior I5)
 //! wheel SEL DY | scroll SEL DY   a wheel event over the element (px; DY > 0 scrolls down)
+//! moves SEL FX FY [FX FY]...  mouse moves held in one pass of the loop: one `pointermove`
+//!                            with all of them as its samples (EV3)
+//! wheels SEL DY [DY]...      wheel turns in one pass: one `wheel` with their sum (EV3)
+//! pinch SEL DELTA            a trackpad pinch: a `wheel` with `zoom` (EV3)
+//! raw-motion DX DY           the mouse's raw motion under the pointer lock (EV3)
+//! pen SEL P TX TY TW         a pen pressed and lifted with that pressure, tilt, twist (EV3)
 //! wait MS                    run the real loop for MS of wall time (timers, `every`, tasks),
 //!                            then move the animation clock by MS as `advance` does
 //! advance MS                 move the virtual animation clock by MS (it starts at 0 and
@@ -415,6 +421,16 @@ impl Run {
         self.settle();
     }
 
+    /// The events held in this pass (EV3, `ui::deliver_held`), run as the window's turn runs them.
+    fn run_held(&mut self) {
+        b().resolve();
+        for (k, pending) in ui::deliver_held() {
+            ui::run(k, pending, &mut self.log);
+        }
+        ui::end_pass();
+        self.settle();
+    }
+
     fn settle(&mut self) {
         tasks::after_event();
         view::flush();
@@ -469,6 +485,7 @@ impl Run {
     /// that changed a class) happens at the time of those steps, as a window's next frame
     /// does, so a transition it starts starts then.
     fn advance(&mut self, ms: f64) {
+        crate::pointer::advance_clock(ms);
         self.resolve_all();
         crate::anim::advance(ms);
         self.frame();
@@ -883,6 +900,76 @@ impl Run {
                     element: Default::default(),
                 };
                 self.send(vec![UiEvent::PointerMove(pointer(bv, x, y, MouseEventButtons::empty())), UiEvent::Wheel(ev)]);
+            }
+            // EV3: one pass of the window loop with held events (`pointer::hold_move`,
+            // `hold_wheel`): mouse moves to points of SEL's box (fractions), one `pointermove`
+            // with all of them as samples; wheel turns over SEL, one summed `wheel`.
+            ("moves", n) if n >= 4 && n % 2 == 0 => {
+                let Some(el) = self.pick(&w[1], t) else { return };
+                let f: Vec<f32> = w[2..].iter().filter_map(|v| v.parse::<f32>().ok()).collect();
+                if f.len() != n - 2 {
+                    return self.fail("usage: moves SEL FX FY [FX FY]... (fractions of the box)");
+                }
+                let bv = b();
+                bv.resolve();
+                let Some(r) = bv.doc.get_client_bounding_rect(el) else { return self.fail(&format!("{} has no box", w[1])) };
+                for xy in f.chunks(2) {
+                    crate::pointer::hold_move(cur(), pointer(bv, r.x as f32 + xy[0] * r.width as f32, r.y as f32 + xy[1] * r.height as f32, MouseEventButtons::empty()));
+                }
+                self.run_held();
+            }
+            ("wheels", n) if n >= 3 => {
+                let Some(el) = self.pick(&w[1], t) else { return };
+                let Some((x, y)) = self.centre(&w[1], el) else { return };
+                let bv = b();
+                self.send(vec![UiEvent::PointerMove(pointer(bv, x, y, MouseEventButtons::empty()))]);
+                for dy in &w[2..] {
+                    let Ok(dy) = dy.parse::<f64>() else { return self.fail("usage: wheels SEL DY [DY]...") };
+                    let ev = BlitzWheelEvent { delta: BlitzWheelDelta::Pixels(0.0, -dy), phase: Default::default(), source: Default::default(), coords: coords(bv, x, y), buttons: MouseEventButtons::empty(), mods: Modifiers::default(), element: Default::default() };
+                    crate::pointer::hold_wheel(cur(), ev);
+                }
+                self.run_held();
+            }
+            // A trackpad pinch over SEL (winit's `PinchGesture`, magnification DELTA): a wheel
+            // with `zoom`, DELTA x 100 px (as the window).
+            ("pinch", 3) => {
+                let Some(el) = self.pick(&w[1], t) else { return };
+                let Ok(delta) = w[2].parse::<f64>() else { return self.fail("usage: pinch SEL DELTA") };
+                let Some((x, y)) = self.centre(&w[1], el) else { return };
+                let bv = b();
+                let ev = BlitzWheelEvent { delta: BlitzWheelDelta::Pixels(0.0, delta * 100.0), phase: Default::default(), source: Default::default(), coords: coords(bv, x, y), buttons: MouseEventButtons::empty(), mods: Modifiers::default(), element: Default::default() };
+                self.send(vec![UiEvent::PointerMove(pointer(bv, x, y, MouseEventButtons::empty()))]);
+                crate::pointer::set_zoom();
+                self.send(vec![UiEvent::Wheel(ev)]);
+            }
+            // The raw motion of the mouse under the pointer lock (winit's `DeviceEvent::
+            // PointerMotion`; the spec host grabs no cursor): a move with DX DY as `movement`.
+            ("raw-motion", 3) => {
+                let (Ok(dx), Ok(dy)) = (w[1].parse::<f64>(), w[2].parse::<f64>()) else { return self.fail("usage: raw-motion DX DY") };
+                if crate::pointer::locked().is_none() {
+                    return self.fail("raw-motion: no pointer lock");
+                }
+                crate::pointer::set_movement(dx, dy);
+                self.send(vec![UiEvent::PointerMove(pointer(b(), 1.0, 1.0, MouseEventButtons::empty()))]);
+            }
+            // A pen (winit's tablet tool) pressed and lifted at the centre of SEL with its
+            // pressure, tilt (degrees) and twist (degrees).
+            ("pen", 6) => {
+                let Some(el) = self.pick(&w[1], t) else { return };
+                let (Ok(p), Ok(tx), Ok(ty), Ok(tw)) = (w[2].parse::<f64>(), w[3].parse::<i8>(), w[4].parse::<i8>(), w[5].parse::<u16>()) else { return self.fail("usage: pen SEL PRESSURE TILTX TILTY TWIST") };
+                let Some((x, y)) = self.centre(&w[1], el) else { return };
+                let bv = b();
+                crate::pointer::set_pen_id(0);
+                let pen = |down: bool| {
+                    let mut e = pointer(bv, x, y, if down { MouseEventButtons::Primary } else { MouseEventButtons::empty() });
+                    e.id = BlitzPointerId::Pen;
+                    e.details.pressure = if down { p } else { 0.0 };
+                    e.details.tilt_x = tx;
+                    e.details.tilt_y = ty;
+                    e.details.twist = tw;
+                    e
+                };
+                self.send(vec![UiEvent::PointerDown(pen(true)), UiEvent::PointerUp(pen(false))]);
             }
             ("pointer", 4) | ("drag", 6) => {
                 let Some(n) = self.pick(&w[1], t) else { return };
@@ -1553,6 +1640,7 @@ fn describe(bv: &BlitzView, n: NodeId) -> String {
 
 /// Run `path` on the linked app with a Blitz document and no window.
 pub fn run(path: &str, check: bool) -> i32 {
+    crate::pointer::use_virtual_clock();
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {

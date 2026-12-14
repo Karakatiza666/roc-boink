@@ -2064,6 +2064,13 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
     if kind == 58 {
         if num == 6 && a.text() == "boink.nav" {
             crate::nav::command(&String::from_utf8_lossy(&a.body()), crate::ui::scroll_y());
+        } else if num == 6 && a.text() == "boink.pointer" {
+            // `Ctx.release_pointer!(id)` (say kind 13: the pointer id) and `unlock_pointer!()`
+            // (14: "") (EV3): the capture goes with no event; the lock ends after the update.
+            match String::from_utf8_lossy(&a.body()).trim().parse::<u64>() {
+                Ok(id) => crate::pointer::release(id),
+                Err(_) => crate::pointer::request_unlock(),
+            }
         } else {
             crate::ignored::call(num);
         }

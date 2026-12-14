@@ -8,7 +8,7 @@
     (size 640 720)
     ; Milestone M5, packages/ui: `Ui.slider` (Blitz paints no <input type=range>), a
     ; `role=slider` of 0 to 100 by 5, and the colour picker's two sliders and hex field
-    ; (examples/widgets). Pointer down, drag (a window-wide layer follows the pointer), keys.
+    ; (examples/widgets). Pointer down, drag (the slider captures the pointer: `onpointerdown|capture`, EV3), keys.
     (expect-attr (css "#volume") "role" "slider")
     (expect-attr (css "#volume") "aria-valuenow" "40")
     (only blitz (host pointer "#volume" "0.75" "0.5"))
@@ -26,7 +26,6 @@
     (expect-text (css "#volume-out") "100")
     (only blitz (drag (css "#volume") 0.5 0.5 0.1 0.5))
     (expect-text (css "#volume-out") "10")
-    (expect-count (css ".ui-drag-layer") 0)
     (only blitz (drag (css "#volume") 0.2 0.5 2.0 0.5))
     (expect-text (css "#volume-out") "100")
     ; The colour picker: the area's top right is full saturation and brightness of the hue.

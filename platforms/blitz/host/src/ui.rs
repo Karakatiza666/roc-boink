@@ -215,14 +215,16 @@ fn deliver_one(k: usize, ev: UiEvent) -> Vec<Pending> {
         _ => None,
     };
     let mut out = before;
+    // A click Blitz makes during a key event is the keyboard's (EV3, `Router::click`).
+    crate::pointer::set_key_input(matches!(ev, UiEvent::KeyDown(_) | UiEvent::KeyUp(_)));
     {
-        let r = Router { win: k, listeners, subs, out: &mut out };
+        let r = Router::new(k, listeners, subs, &mut out);
         let mut driver = EventDriver::new(doc, r);
         driver.handle_ui_event(ev);
     }
     // A paste the event asked for (Ctrl+V): the clipboard's text, at once.
     for text in shell.take_pastes() {
-        let r = Router { win: k, listeners, subs, out: &mut out };
+        let r = Router::new(k, listeners, subs, &mut out);
         EventDriver::new(doc, r).handle_ui_event(UiEvent::Paste(text));
     }
     // Where a composition ends (I5): a cleared preedit is a cancel only when no commit comes
@@ -295,7 +297,7 @@ pub fn deliver_dom(k: usize, ev: blitz_traits::events::DomEvent) -> Vec<Pending>
     let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return Vec::new() };
     let BlitzView { doc, listeners, .. } = b;
     let mut out = Vec::new();
-    let r = Router { win: k, listeners, subs, out: &mut out };
+    let r = Router::new(k, listeners, subs, &mut out);
     EventDriver::new(doc, r).handle_dom_event(ev);
     open_choosers(k);
     crate::select::open_requested(k, None);
@@ -470,6 +472,13 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
                     answer(*w, *n, true);
                 }
                 open.push((*w, *n));
+            }
+        }
+        // G4: a held click whose element a handler of the change removed does not run.
+        if let Pending::Dispatch { event, at: Some(at), data, .. } = &p {
+            if event == "click" && win(k).is_some_and(|v| v.doc.get_node(*at).is_none_or(|x| !x.flags.is_in_document())) {
+                log.push(format!("  click {data:?} (the element is gone)"));
+                continue;
             }
         }
         let ops0 = view::v().applied;
@@ -756,7 +765,7 @@ pub fn focus_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
     let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return out };
     b.focus(n);
     let BlitzView { doc, listeners, .. } = b;
-    let r = Router { win: k, listeners, subs, out: &mut out };
+    let r = Router::new(k, listeners, subs, &mut out);
     EventDriver::new(doc, r).flush_pending_events();
     out
 }
@@ -775,7 +784,7 @@ pub fn blur_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
     let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return out };
     b.doc.clear_focus();
     let BlitzView { doc, listeners, .. } = b;
-    let r = Router { win: k, listeners, subs, out: &mut out };
+    let r = Router::new(k, listeners, subs, &mut out);
     EventDriver::new(doc, r).flush_pending_events();
     out
 }
@@ -790,6 +799,7 @@ fn apply_after(log: &mut Vec<String>) -> Vec<Pending> {
     for text in nav::take_events() {
         router::fire_nav_subs(&view::v().dom.subs, &mut out, &text);
     }
+    out.extend(unlock_requested());
     let acting = ACTING.load(Ordering::Relaxed);
     for req in reqs {
         let (sel, last, modal) = match req {
@@ -821,7 +831,7 @@ fn apply_after(log: &mut Vec<String>) -> Vec<Pending> {
         if let Some(show) = modal {
             modal_step(&mut b.doc, n, show);
             let BlitzView { doc, listeners, .. } = b;
-            let r = Router { win: k, listeners, subs, out: &mut out };
+            let r = Router::new(k, listeners, subs, &mut out);
             EventDriver::new(doc, r).flush_pending_events();
             continue;
         }
@@ -837,7 +847,7 @@ fn apply_after(log: &mut Vec<String>) -> Vec<Pending> {
         // reply, as `focus()` returns nothing on the web.
         b.focus(n);
         let BlitzView { doc, listeners, .. } = b;
-        let r = Router { win: k, listeners, subs, out: &mut out };
+        let r = Router::new(k, listeners, subs, &mut out);
         EventDriver::new(doc, r).flush_pending_events();
     }
     out
@@ -858,7 +868,7 @@ fn flush_queued_events(out: &mut Vec<Pending>) {
             continue;
         }
         let BlitzView { doc, listeners, .. } = b;
-        let r = Router { win: k, listeners, subs, out: &mut *out };
+        let r = Router::new(k, listeners, subs, &mut *out);
         EventDriver::new(doc, r).flush_pending_events();
     }
 }
@@ -883,7 +893,7 @@ pub fn run_queued_events(log: &mut Vec<String>) {
             }
             let mut out = Vec::new();
             let BlitzView { doc, listeners, .. } = b;
-            let r = Router { win: k, listeners, subs, out: &mut out };
+            let r = Router::new(k, listeners, subs, &mut out);
             EventDriver::new(doc, r).flush_pending_events();
             if !out.is_empty() {
                 any = true;
@@ -1091,4 +1101,99 @@ pub fn write_png(path: &str, buf: &[u8], w: u32, h: u32) -> Result<(), String> {
     let mut wr = enc.write_header().map_err(|e| e.to_string())?;
     wr.write_image_data(buf).map_err(|e| e.to_string())?;
     wr.finish().map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------- pointer events (EV3)
+
+/// A pointer event the host makes itself at element `n` of window `k` (a long press's
+/// `contextmenu`, the `pointercancel` of a lost capture, the edges of `lock`): the handlers of
+/// `event` from `n` up (only `n`'s when it does not bubble), each with the wire of `ev` in its
+/// own box (`pointer::Ev::data`) or `data`, none under a leaving block.
+pub fn pointer_at(k: usize, n: blitz_dom::NodeId, event: &str, ev: Option<&crate::pointer::Ev>, data: &str, bubbles: bool) -> Vec<Pending> {
+    view::flush();
+    let v = view::v();
+    let mut out = Vec::new();
+    let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return out };
+    if b.doc.get_node(n).is_none_or(|x| !x.flags.is_in_document()) {
+        return out;
+    }
+    let up = b.doc.node_chain(n);
+    if up.iter().any(|x| b.listeners.get(x).is_some_and(|l| l.iter().any(|(e, ..)| e == crate::blitzview::LEAVING))) {
+        return out;
+    }
+    let chain = if bubbles { up } else { vec![n] };
+    'chain: for x in &chain {
+        for (e, block, handler, flags) in b.listeners.get(x).map(|l| l.as_slice()).unwrap_or(&[]) {
+            if e == event {
+                let d = match ev {
+                    Some(ev) => ev.data(&b.doc, *x, flags & router::SAMPLES != 0),
+                    None => data.to_string(),
+                };
+                out.push(Pending::Dispatch { event: event.to_string(), block: *block, handler: *handler, data: d, answers: None, at: Some(*x) });
+                if flags & router::STOP != 0 {
+                    break 'chain;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The moves and wheel turns held in this pass of the loop (`pointer::hold_move`,
+/// `hold_wheel`): one `pointermove` per pointer with all its moves as samples, one summed
+/// wheel; what each recorded, by window.
+pub fn deliver_held() -> Vec<(usize, Vec<Pending>)> {
+    let mut out = Vec::new();
+    for (k, ev, samples) in crate::pointer::take_held() {
+        crate::pointer::set_samples(samples);
+        out.push((k, deliver(k, ev)));
+    }
+    out
+}
+
+/// The long presses due at `now` (a finger held 500 ms within 10 px): the `contextmenu` at the
+/// element it went down on, kind Touch, no button (its up then clicks nothing).
+pub fn long_presses(now: Instant) -> Vec<(usize, Vec<Pending>)> {
+    let mut out = Vec::new();
+    for (k, n, p) in crate::pointer::long_due(now) {
+        let mut ev = crate::pointer::event(&p, 0, 0, false, false);
+        ev.p = 0.0;
+        out.push((k, pointer_at(k, n, "contextmenu", Some(&ev), "", true)));
+    }
+    out
+}
+
+/// Window `k` lost the OS focus: each pointer it captured gets `pointercancel` at the
+/// capturing element (G7), and its pointer lock ends (`lock` false).
+pub fn pointer_blur(k: usize) -> Vec<Pending> {
+    let mut out = Vec::new();
+    for (id, n) in crate::pointer::take_captures(k) {
+        let ev = crate::pointer::cancel_event(id);
+        crate::pointer::end_down(id);
+        out.extend(pointer_at(k, n, "pointercancel", Some(&ev), "", true));
+    }
+    if let Some((w, n)) = crate::pointer::locked().filter(|(w, _)| *w == k) {
+        crate::pointer::unlock();
+        out.extend(pointer_at(w, n, "lock", None, "false", false));
+    }
+    out
+}
+
+/// The pointer lock of window `k` ends (the window system gave no grab): `lock` false.
+pub fn pointer_blur_lock(k: usize) -> Vec<Pending> {
+    match crate::pointer::locked().filter(|(w, _)| *w == k) {
+        Some((w, n)) => {
+            crate::pointer::unlock();
+            pointer_at(w, n, "lock", None, "false", false)
+        }
+        None => Vec::new(),
+    }
+}
+
+/// `ctx.unlock_pointer!()` after the update that asked (`lock` false to the node that had it).
+fn unlock_requested() -> Vec<Pending> {
+    match crate::pointer::take_unlock() {
+        Some((k, n)) => pointer_at(k, n, "lock", None, "false", false),
+        None => Vec::new(),
+    }
 }

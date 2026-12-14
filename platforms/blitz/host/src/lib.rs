@@ -86,6 +86,8 @@ pub mod portal;
 /// The resolve benchmark and its regression tests (performance pass D1, D2).
 #[cfg(test)]
 pub mod perf;
+/// The pointer state: capture, clicks, hover, long press, coalescing, lock (EV3).
+pub mod pointer;
 pub mod quit;
 pub mod reentry;
 pub mod roc;

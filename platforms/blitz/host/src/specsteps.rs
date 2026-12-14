@@ -272,6 +272,72 @@ impl Opts {
     }
 }
 
+/// The pointer options of a step (`Step.Ptr`, row EV4; `Emit.ptr` writes only those that are
+/// not the default): the button, the modifiers, the kind (a finger is `Finger(id)`, by default
+/// 3; a pen's id is `pointer::set_pen_id`), the pressure, the click count, the id, the zoom.
+struct Ptr {
+    button: MouseEventButton,
+    mods: Modifiers,
+    kind: u8,
+    pressure: Option<f64>,
+    clicks: u64,
+    id: u64,
+    zoom: bool,
+}
+
+impl Ptr {
+    fn parse(words: &[String]) -> Result<Ptr, String> {
+        let o = Opts::parse(words, &[":button", ":mods", ":kind", ":pressure", ":clicks", ":id"], &[":zoom"])?;
+        let button = match o.value(":button").unwrap_or("primary") {
+            "primary" => MouseEventButton::Main,
+            "middle" => MouseEventButton::Auxiliary,
+            "secondary" => MouseEventButton::Secondary,
+            "back" => MouseEventButton::Fourth,
+            "forward" => MouseEventButton::Fifth,
+            b => return Err(format!("not a button: {b}")),
+        };
+        let mut mods = Modifiers::empty();
+        for m in o.value(":mods").unwrap_or("").split('+').filter(|m| !m.is_empty()) {
+            mods |= match m {
+                "Primary" => primary(),
+                "Control" => Modifiers::CONTROL,
+                "Shift" => Modifiers::SHIFT,
+                "Alt" => Modifiers::ALT,
+                "Meta" => Modifiers::META,
+                _ => return Err(format!("not a modifier: {m}")),
+            };
+        }
+        let kind = match o.value(":kind").unwrap_or("mouse") {
+            "mouse" => 0,
+            "pen" => 1,
+            "touch" => 2,
+            k => return Err(format!("not a pointer kind: {k}")),
+        };
+        let num = |n: &str| o.value(n).map(|v| v.parse::<u64>().map_err(|_| format!("{n}: not a number: {v}"))).transpose();
+        let pressure = o.value(":pressure").map(|v| v.parse::<f64>().map_err(|_| format!(":pressure: not a number: {v}"))).transpose()?;
+        Ok(Ptr { button, mods, kind, pressure, clicks: num(":clicks")?.unwrap_or(0), id: num(":id")?.unwrap_or(0), zoom: o.flag(":zoom") })
+    }
+
+    /// The event at the client point (`x`, `y`); `down`: the button is held.
+    fn event(&self, x: f32, y: f32, down: bool) -> BlitzPointerEvent {
+        let bv = b();
+        let held = if down { MouseEventButtons::from(self.button) } else { MouseEventButtons::empty() };
+        let mut e = pointer(bv, x, y, held);
+        e.button = self.button;
+        e.mods = self.mods;
+        crate::pointer::set_pen_id(if self.kind == 1 { self.id } else { 0 });
+        e.id = match self.kind {
+            1 => BlitzPointerId::Pen,
+            2 => BlitzPointerId::Finger(if self.id == 0 { 3 } else { self.id }),
+            _ => BlitzPointerId::Mouse,
+        };
+        if self.kind != 0 {
+            e.details.pressure = self.pressure.unwrap_or(if down { 0.5 } else { 0.0 });
+        }
+        e
+    }
+}
+
 /// A quoted string token (`Emit.quote`).
 fn quote(s: &str) -> String {
     let e = s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t").replace('\r', "\\r");
@@ -576,7 +642,7 @@ impl Spec {
     }
 
     /// A wheel event over the point (x, y), as the harness's `wheel` (DY > 0 scrolls down).
-    fn wheel_at(&mut self, x: f32, y: f32, dy: f64) {
+    fn wheel_at(&mut self, x: f32, y: f32, dy: f64, mods: Modifiers) {
         let bv = b();
         let ev = BlitzWheelEvent {
             // winit's sign: a positive delta moves the content down (scrolls up).
@@ -585,7 +651,7 @@ impl Spec {
             source: Default::default(),
             coords: coords(bv, x, y),
             buttons: MouseEventButtons::empty(),
-            mods: Modifiers::default(),
+            mods,
             element: Default::default(),
         };
         self.r.send(vec![UiEvent::PointerMove(pointer(bv, x, y, MouseEventButtons::empty())), UiEvent::Wheel(ev)]);
@@ -667,11 +733,56 @@ impl Spec {
         };
         let f0 = self.r.failures;
         match cmd {
-            "click" => {
-                let (l, _) = loc(1)?;
+            // The pointer steps (EV3) with their options (`Ptr`): a click is a move onto the element
+            // (no hover for a finger), a press and its up, `:clicks N` times (Blitz counts them, as
+            // a browser); `context-click` is a click of the secondary button.
+            "click" | "context-click" => {
+                let (l, rest) = loc(1)?;
+                let mut o = Ptr::parse(rest)?;
+                if cmd == "context-click" {
+                    o.button = MouseEventButton::Secondary;
+                }
                 let n = self.actionable(&l)?;
                 let (x, y) = self.centre(n)?;
-                self.r.click_at(x, y);
+                crate::pointer::reset_clicks();
+                let mut evs = Vec::new();
+                if o.kind != 2 {
+                    evs.push(UiEvent::PointerMove(o.event(x, y, false)));
+                }
+                for _ in 0..o.clicks.max(1) {
+                    evs.push(UiEvent::PointerDown(o.event(x, y, true)));
+                    evs.push(UiEvent::PointerUp(o.event(x, y, false)));
+                }
+                self.r.send(evs);
+            }
+            "pointer-down" | "pointer-up" | "pointer-cancel" => {
+                let (l, rest) = loc(1)?;
+                let o = Ptr::parse(rest)?;
+                let n = self.resolve(&l)?;
+                let (x, y) = self.centre(n)?;
+                let ev = match cmd {
+                    "pointer-down" => UiEvent::PointerDown(o.event(x, y, true)),
+                    "pointer-up" => UiEvent::PointerUp(o.event(x, y, false)),
+                    _ => UiEvent::PointerCancel(o.event(x, y, false)),
+                };
+                self.r.send(vec![ev]);
+            }
+            // A finger held MS ms (default 500) at the element: the long press is checked at that
+            // time (`ui::long_presses`), then the finger goes up (a shorter hold is a tap).
+            "long-press" => {
+                let (l, rest) = loc(1)?;
+                let o = Opts::parse(rest, &[":ms"], &[])?;
+                let ms = num(o.value(":ms").unwrap_or("500"))?;
+                let n = self.actionable(&l)?;
+                let (x, y) = self.centre(n)?;
+                let finger = Ptr { button: MouseEventButton::Main, mods: Modifiers::empty(), kind: 2, pressure: None, clicks: 0, id: 0, zoom: false };
+                crate::pointer::reset_clicks();
+                self.r.send(vec![UiEvent::PointerDown(finger.event(x, y, true))]);
+                for (k, p) in ui::long_presses(Instant::now() + Duration::from_millis(ms)) {
+                    ui::run(k, p, &mut self.r.log);
+                }
+                self.r.settle();
+                self.r.send(vec![UiEvent::PointerUp(finger.event(x, y, false))]);
             }
             "fill" => {
                 let (l, rest) = loc(1)?;
@@ -775,11 +886,16 @@ impl Spec {
                 self.r.settle();
             }
             "pointer-move" => {
-                let (l, _) = loc(1)?;
+                let (l, rest) = loc(1)?;
+                let o = Ptr::parse(rest)?;
                 let n = self.actionable(&l)?;
                 let (x, y) = self.centre(n)?;
-                let ev = UiEvent::PointerMove(pointer(b(), x, y, MouseEventButtons::empty()));
-                self.r.send(vec![ev]);
+                let mut e = o.event(x, y, false);
+                // A pointer that is down moves with its button held.
+                if crate::pointer::down_node(crate::pointer::pointer_id(&e)).is_some() {
+                    e.buttons = MouseEventButtons::from(o.button);
+                }
+                self.r.send(vec![UiEvent::PointerMove(e)]);
             }
             "expect-text" | "expect-value" => {
                 let (l, rest) = loc(1)?;
@@ -967,11 +1083,15 @@ impl Spec {
             }
             "wheel" => {
                 let (l, rest) = loc(1)?;
-                let [dy] = rest else { return Err("usage: wheel LOC DY".into()) };
+                let Some((dy, more)) = rest.split_first() else { return Err("usage: wheel LOC DY [:mods M] [:zoom]".into()) };
                 let dy: f64 = dy.parse().map_err(|_| format!("not a number: {dy}"))?;
+                let o = Ptr::parse(more)?;
                 let n = self.resolve(&l)?;
                 let (x, y) = self.centre(n)?;
-                self.wheel_at(x, y, dy);
+                if o.zoom {
+                    crate::pointer::set_zoom();
+                }
+                self.wheel_at(x, y, dy, o.mods);
             }
             "drag" => {
                 let (l, rest) = loc(1)?;
@@ -1249,6 +1369,7 @@ fn trace_out() {
 
 /// Run the step lines of `path` on the linked app and print the verdict lines.
 pub fn run(path: &str, check: bool) -> i32 {
+    crate::pointer::use_virtual_clock();
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {

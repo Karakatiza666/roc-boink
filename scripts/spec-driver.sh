@@ -540,7 +540,7 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/blitz/forms_a11y/forms.scm focus-picks-last "a focus on the last match, not the first" '^fail [0-9]* expect-focused css "#name"' "at the first invalid field" || exit 1
 		# MR3: the focus a task asked for (the focus effect of a form) waits for the next event.
 		kill_host_mutant tests/blitz/forms_effect/focus.scm task-focus-waits "a focus a task asked for waits for the next event" '^fail [0-9]* expect-focused css "#name"' "at the first invalid field" || exit 1
-		kill_host_mutant tests/blitz/forms_a11y/forms.scm a11y-no-invalid"an AccessKit tree with no invalid state" '^fail [0-9]* host "expect" "invalid" "#name" "true"' "at the invalid flag" || exit 1
+		kill_host_mutant tests/blitz/forms_a11y/forms.scm a11y-no-invalid "an AccessKit tree with no invalid state" '^fail [0-9]* host "expect" "invalid" "#name" "true"' "at the invalid flag" || exit 1
 		# DF5, OP2: a link that opens any scheme (links.rs), and a target with a leading `-`
 		# that reaches the opener (hostio/desktop.rs). The spec host records the opener's
 		# arguments and starts nothing.
@@ -648,6 +648,22 @@ if [ $mutant = 1 ]; then
 		kill_mutant tests/parity/specs/radio_keys.scm $'radio("u1", []),\n\t\t\tradio("u2", []),' $'radio("u1", [attr("name", "u")]),\n\t\t\tradio("u2", [attr("name", "u")]),' "the unnamed radio buttons in one group" '^fail 43 expect-focused css "#u2"' "at the second unnamed radio button" || exit 1
 		kill_mutant tests/parity/specs/radio_keys.scm 'radio("solo", [attr("name", "solo")])' 'radio("solo", [attr("name", "k")])' "a radio button alone in its group put in another" '^fail 67 expect-focused css "#solo"' "at the arrow on the radio button alone in its group" || exit 1
 		kill_mutant tests/parity/specs/autofocus.scm 'attr("id", "t1"), attr("autofocus", "")' 'attr("id", "t1")' "a first field without autofocus" '^fail 1 expect-focused css "#t1"' "at the first focus" || exit 1
+		# EV3: the pointer events of the Blitz host (host/src/pointer.rs, router.rs; ev-events.md
+		# 6.3, 9): the moves of a pass delivered one by one, the last wheel turn of a pass and not
+		# the sum, a finger that moves the hover chain, a checkbox's change before its input (G3),
+		# a toggle's click before its change (G4), a |prevent click that toggles (G5), a label's
+		# click twice (G6), the moves of a captured pointer not sent to the capturing element (G7),
+		# Escape that does not end the pointer lock, a pen's events as a mouse's.
+		kill_host_mutant tests/blitz/specs/pointer.scm move-not-coalesced "the moves of a pass one by one" '^fail 10 expect-text css "#inkout" ' "at the samples of the held moves" || exit 1
+		kill_host_mutant tests/blitz/specs/pointer.scm wheel-last-not-summed "the last wheel turn of a pass, not the sum" '^fail 12 expect-text css "#zoomout" ' "at the summed wheel" || exit 1
+		kill_host_mutant tests/spec/specs/pointer.scm hover-finger-kept "a finger that moves the hover chain" '^fail 9 expect-text css "#hov" ' "at the hover chain after the touch click" || exit 1
+		kill_host_mutant tests/blitz/specs/pointer.scm change-before-input "a checkbox's change before its input" '^fail 24 expect-text css "#orderout" ' "at the order of the checkbox's handlers" || exit 1
+		kill_host_mutant tests/spec/specs/pointer_values.scm click-before-change "a row's click before its checkbox's change" '^fail 2 expect-text css "#l1" ' "at the first row's log" || exit 1
+		kill_host_mutant tests/spec/specs/pointer_values.scm click-prevent-ignored "a |prevent click that toggles" '^fail 11 expect-text css "#l4" ' "at the prevented row's log" || exit 1
+		kill_host_mutant tests/spec/specs/pointer_values.scm label-click-twice "a label's click that reaches the handlers twice" '^fail 18 expect-text css "#l7" ' "at the label row's log" || exit 1
+		kill_host_mutant tests/spec/specs/pointer.scm capture-not-retargeted "the moves of a captured pointer where the pointer is" '^fail 39 expect-text css "#dragout" ' "at the move of the captured drag" || exit 1
+		kill_host_mutant tests/blitz/specs/pointer.scm lock-escape-kept "Escape that does not end the pointer lock" '^fail 20 expect-text css "#lockout" ' "at the lock's end" || exit 1
+		kill_host_mutant tests/blitz/specs/pointer.scm pen-as-mouse "a pen's events with kind Mouse" '^fail 22 expect-text css "#penout" ' "at the pen's kind" || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`
