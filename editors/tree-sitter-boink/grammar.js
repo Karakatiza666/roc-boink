@@ -94,8 +94,8 @@ module.exports = grammar({
     end_tag: $ => seq('</', $._tag_name, '>'),
 
     _tag_name: $ => choice($.tag_name, $.component_name),
-    // `li`, `svg`, `boink:port`
-    tag_name: $ => token.immediate(/[a-z][a-zA-Z0-9-]*(:[a-z][a-zA-Z0-9-]*)?/),
+    // `li`, `svg`, `radio_group`, `boink:port`
+    tag_name: $ => token.immediate(/[a-z][a-zA-Z0-9_-]*(:[a-z][a-zA-Z0-9_-]*)?/),
     // `Counter`: a component, the `.boink` (or `.roc`) module of that name
     component_name: $ => token.immediate(/[A-Z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*/),
 
@@ -188,10 +188,13 @@ module.exports = grammar({
     const_tag: $ => seq('{@', token.immediate('const'), field('name', $._binder), '=', field('value', $.expression), '}'),
     render_tag: $ => seq(
       '{@', token.immediate('render'),
-      field('target', $.expression),
+      field('target', alias($._render_target, $.expression)),
       optional(seq('at', field('path', $.expression))),
       '}',
     ),
+    // The target has its own item list: `at` ends it only here, so a handler that binds
+    // a name `at` (`{|e| at = e.x}`) is not cut at the keyword in any other hole.
+    _render_target: $ => repeat1($._roc_item),
     html_tag: $ => seq('{@', token.immediate('html'), field('value', $.expression), '}'),
 
     // ---- Roc expressions ----

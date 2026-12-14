@@ -261,3 +261,21 @@ a method whose name is a template keyword stays in the expression (ctx.at)
     (tag_name))
   (hole
     expression: (expression)))
+
+================================================================================
+A handler that binds a name that is a template keyword, and an underscore tag
+================================================================================
+
+<radio_group onpointerup={|e| at = e.x}></radio_group>
+
+--------------------------------------------------------------------------------
+
+(document
+  (start_tag
+    (tag_name)
+    (attribute
+      name: (attribute_name)
+      value: (hole
+        expression: (expression))))
+  (end_tag
+    (tag_name)))

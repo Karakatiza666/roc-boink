@@ -266,7 +266,7 @@
       "type": "IMMEDIATE_TOKEN",
       "content": {
         "type": "PATTERN",
-        "value": "[a-z][a-zA-Z0-9-]*(:[a-z][a-zA-Z0-9-]*)?"
+        "value": "[a-z][a-zA-Z0-9_-]*(:[a-z][a-zA-Z0-9_-]*)?"
       }
     },
     "component_name": {
@@ -1292,8 +1292,13 @@
           "type": "FIELD",
           "name": "target",
           "content": {
-            "type": "SYMBOL",
-            "name": "expression"
+            "type": "ALIAS",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_render_target"
+            },
+            "named": true,
+            "value": "expression"
           }
         },
         {
@@ -1326,6 +1331,13 @@
           "value": "}"
         }
       ]
+    },
+    "_render_target": {
+      "type": "REPEAT1",
+      "content": {
+        "type": "SYMBOL",
+        "name": "_roc_item"
+      }
     },
     "html_tag": {
       "type": "SEQ",
