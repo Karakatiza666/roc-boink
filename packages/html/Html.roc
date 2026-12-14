@@ -317,10 +317,7 @@ Html :: [].{
 	title_of : View(s), s -> Str
 	title_of = |view, model| View.title_of(view, model)
 
-	## The leave guard (`View.leave`): while it is mounted and `f(model)` is true, a
-	## navigation that changes a held part of the URL (`Path`, `Query` or `Fragment`) is held
-	## in `Router.Nav`'s `held`, and a tab close or reload asks first. `<boink:leave>` of a
-	## template is this node.
+	## The leave guard (`View.leave`, `<boink:leave>`).
 	leave : [Path, Query, Fragment], (s -> Bool) -> View(s)
 	leave = |holds, f| View.leave(holds, f)
 

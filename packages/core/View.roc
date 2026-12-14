@@ -294,19 +294,6 @@ View(s) := [
 	render : View(s), s -> Str
 	render = |view, model| render_at(view, model, [], plain_mode, Html, NoPick)
 
-	## The title node of a view: the title of the window, or of the document in a browser.
-	## The last one mounted shows; when it goes, the one before it shows again. With none
-	## mounted the host keeps its own title. A change of `f(model)` replaces the title.
-	## It is `<boink:title>` of a template, and it writes nothing.
-	title : (s -> Str) -> View(s)
-	title = |f| Switch(0, View.str_fn(f), |txt| Sub("title", txt, On("title", 0, Pure(|s, _, _, _| s))))
-
-	## The title that a page shows (`View.title`), as a server's shell puts it in `<title>`:
-	## the text of the last title node in document order, `""` with none. The text is plain:
-	## escape it in HTML. An `{#await}` shows its pending part, as the page a server sends.
-	title_of : View(s), s -> Str
-	title_of = |view, model| titles_at(view, model, []).last() ?? ""
-
 	## The leave guard of a view: while it is mounted and `f(model)` is true, leaving asks
 	## first. `holds` is the finest part of the URL whose change counts as leaving: `Path`
 	## (a change of the path), `Query` (of the path or the query) or `Fragment` (any change).
@@ -325,6 +312,19 @@ View(s) := [
 		}
 		Show(View.flag_fn(f), Sub("leave", level, On("leave", 0, Pure(|s, _, _, _| s))))
 	}
+
+	## The title node of a view: the title of the window, or of the document in a browser.
+	## The last one mounted shows; when it goes, the one before it shows again. With none
+	## mounted the host keeps its own title. A change of `f(model)` replaces the title.
+	## It is `<boink:title>` of a template, and it writes nothing.
+	title : (s -> Str) -> View(s)
+	title = |f| Switch(0, View.str_fn(f), |txt| Sub("title", txt, On("title", 0, Pure(|s, _, _, _| s))))
+
+	## The title that a page shows (`View.title`), as a server's shell puts it in `<title>`:
+	## the text of the last title node in document order, `""` with none. The text is plain:
+	## escape it in HTML. An `{#await}` shows its pending part, as the page a server sends.
+	title_of : View(s), s -> Str
+	title_of = |view, model| titles_at(view, model, []).last() ?? ""
 
 	## The page a server sends (`Html.render`), with hydration markers: `render` with the
 	## nodes of each region between its markers (`region`, M9). `render` is the plain print.
