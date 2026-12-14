@@ -417,11 +417,6 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     document.title = (titles = titles.filter((t) => t.length)).at(-1)[0];
     gone = 0;
   };
-  // `<boink:leave>` (RT11): the mounted guards whose `when` is true, counted by level (0 Path,
-  // 1 Query, 2 Fragment). router.js holds a navigation by them; while any is mounted, the browser
-  // asks before the page unloads (a tab close, a reload, another origin, `Router.load!`).
-  const leaves = [0, 0, 0];
-  const unload = (e) => e.preventDefault();
   // Port listeners: name -> Set of "block:index". JS handlers of outgoing ports: name -> function.
   const ports = new Map();
   const outPorts = new Map();
@@ -439,9 +434,10 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     if (el) setTimeout(focusOn, 0, el);
   });
   // Add-ons (RT4, EV2): the first use of a port that has one (a subscription, a command) loads it
-  // with the page's importer, `await addons[name]()`, and calls `name(sendPort, root, leaves)`, which gives
-  // the port's handler. Each command goes through the load, so they run in order.
-  const nav = (v) => (nav.f ??= (addons?.router?.() ?? Promise.reject(new Error('boink: the page gave no add-on "router" (mount option addons)'))).then((m) => m.router(sendPort, root, leaves))).then((f) => f(v));
+  // with the page's importer, `await addons[name]()`, and calls `name(sendPort, root)`, which gives
+  // the port's handler. Each command goes through the load, so they run in order. A
+  // `<boink:leave>` (RT11) loads the router add-on too: its guards are counted there.
+  const nav = (v) => (nav.f ??= (addons?.router?.() ?? Promise.reject(new Error('boink: the page gave no add-on "router" (mount option addons)'))).then((m) => m.router(sendPort, root))).then((f) => f(v));
   outPorts.set('boink.nav', nav);
   for (const [name, f] of life.ports) outPorts.set(name, f);
   // Files picked in file inputs, by id. The bytes stay in JS.
@@ -1576,10 +1572,11 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
           gone = t;
         };
       }
-      case 'leave':
-        leaves[arg]++;
-        addEventListener('beforeunload', unload);
-        return () => --leaves[arg] || leaves.some(Number) || removeEventListener('beforeunload', unload);
+      // `<boink:leave>` (RT11): router.js counts the guard by its level (the arg) while it is mounted.
+      case 'leave': {
+        const o = addons.router().then((m) => m.leave(arg));
+        return () => o.then((f) => f());
+      }
       default:
         console.error(`boink: unknown subscription ${kind}`);
         return () => {};

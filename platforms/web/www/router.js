@@ -1,6 +1,6 @@
 // router.js: the web host of the router's port `boink.nav` (RT4, rt-router.md section 8). An
 // add-on: runtime.js calls the page's importer, `await options.addons.router()`, the first
-// time the app uses the port, then `router(sendPort, root, leaves)`, which returns the handler of
+// time the app uses the port, then `router(sendPort, root)`, which returns the handler of
 // the port's commands (each command waits for the load, so they run in order). It keeps the
 // history (`pushState` with the entry index `i`), turns link clicks and Back and Forward into
 // events, restores scroll, moves focus and announces the new page.
@@ -10,14 +10,23 @@
 // app: `push\nINDEX\nURL`, `replace\nINDEX\nURL`, `pop\nINDEX\nURL`; the URL is what the
 // address shows (in Hash mode: the part after `#`).
 //
-// Holding (RT11, `<boink:leave>`): `leaves` are runtime.js's counts of the mounted guards by
-// level (0 Path, 1 Query, 2 Fragment). A push, replace or pop that changes a part of the URL at or
+// Holding (RT11, `<boink:leave>`): `leaves` count the mounted guards by level (0 Path, 1 Query,
+// 2 Fragment; runtime.js calls `leave(level)` at a mount, and its result at the unmount). A push, replace or pop that changes a part of the URL at or
 // above the finest level with a guard is held: the host does not perform it (a pop is undone at
 // once) and sends `held\nKIND\nINDEX\nURL`. `proceed` performs it once without the guard, with its
 // own event; `stay` drops it and sends `stay`. Under a Fragment guard, same-path fragment links are
 // taken too, so they can be held.
+// While any guard is mounted, the browser asks before the page unloads (a tab close, a reload,
+// another origin, `Router.load!`).
+const leaves = [0, 0, 0];
+const unload = (e) => e.preventDefault();
+export const leave = (l) => {
+  leaves[l]++;
+  addEventListener('beforeunload', unload);
+  return () => --leaves[l] || leaves.some(Number) || removeEventListener('beforeunload', unload);
+};
 let off;
-export function router(sendPort, root, leaves) {
+export function router(sendPort, root) {
   // A restart of the app calls it again: the listeners of the one before go.
   off?.abort();
   const { signal } = (off = new AbortController());
