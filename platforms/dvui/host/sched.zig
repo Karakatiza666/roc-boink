@@ -66,6 +66,7 @@ pub const guard = @import("guard.zig");
 
 test {
     _ = fiber;
+    _ = guard;
 }
 
 pub const TaskId = u64;

@@ -6,8 +6,12 @@
 //!   in the running fiber's guard and that no host code is running on the fiber; then
 //!   it rewrites the saved context so that `sigreturn` lands in `abandonTrampoline`
 //!   on a static abandon stack, which calls the abandon hook (the scheduler's). The
-//!   dead stack is never resumed. Any other fault restores `SIG_DFL` and returns, so
-//!   the fault repeats and the process dies with a core.
+//!   dead stack is never resumed. Any other fault goes to the handler that was there
+//!   before (A6: ART's sigchain, debuggerd); with none, it restores `SIG_DFL` and
+//!   returns, so the fault repeats and the process dies with a core.
+//! - Android (A6). The handler chains as above and keeps the thread's alternate stack
+//!   (bionic sets one); the pure-loop stop (SIGALRM) is off. The ART checks need an app
+//!   (A7, A9): a Java null check after the start still throws, a guard hit still abandons.
 //! - **`in_host`.** Host code that runs on a fiber (the allocator, hosted functions)
 //!   is bracketed by `enterHost`/`leaveHost`. A guard hit while it is set is fatal:
 //!   malloc or the host's tables may be half-updated.
@@ -154,38 +158,90 @@ fn writeErr(s: []const u8) void {
 
 // ---------------------------------------------------------------- SIGSEGV
 
-/// x86_64 Linux `ucontext_t`: uc_flags, uc_link, uc_stack (24 bytes), then
-/// mcontext's gregs[23] (REG_RSP 15, REG_RIP 16). Only the prefix is declared.
-const UContext = extern struct {
+/// Linux `ucontext_t` (x86_64, and aarch64 for Android): uc_flags, uc_link, uc_stack (24 bytes),
+/// then the machine context. Only the prefix is declared. x86_64: gregs[23] (REG_RSP 15, REG_RIP 16).
+const UContext = if (builtin.cpu.arch == .aarch64) extern struct {
+    // aarch64: uc_sigmask is 128 bytes and mcontext is 16-aligned (offset 176): fault_address, regs[31], sp, pc.
+    flags: u64,
+    link: ?*anyopaque,
+    stack: linux.stack_t,
+    sigmask: [128]u8,
+    mc_pad: [8]u8,
+    fault_address: u64,
+    regs: [31]u64,
+    sp: u64,
+    pc: u64,
+} else extern struct {
     flags: u64,
     link: ?*anyopaque,
     stack: linux.stack_t,
     gregs: [23]u64,
 };
+comptime {
+    if (builtin.cpu.arch == .aarch64 and builtin.os.tag == .linux and @offsetOf(UContext, "pc") != 440) @compileError("aarch64 ucontext layout");
+}
 const REG_RSP = 15;
 const REG_RIP = 16;
+
+/// Make `sigreturn` land in `pc` on the stack whose top is `top` (16-aligned).
+fn redirect(uc: *UContext, top: usize, pc: usize) void {
+    if (builtin.cpu.arch == .aarch64) {
+        uc.sp = top;
+        uc.pc = pc;
+        uc.regs[29] = 0;
+    } else {
+        uc.gregs[REG_RSP] = top - 8; // as right after a call
+        uc.gregs[REG_RIP] = pc;
+    }
+}
+fn ucPc(uc: *UContext) u64 {
+    return if (builtin.cpu.arch == .aarch64) uc.pc else uc.gregs[REG_RIP];
+}
 
 var altstack: [64 * 1024]u8 align(16) = undefined;
 var abandon_stack: [64 * 1024]u8 align(16) = undefined;
 var installed = false;
 
-/// Install the handler and the alternate stack on the calling (UI) thread.
+/// The SIGSEGV action before `install` (A6, ART coexistence): a fault that is not a guard hit
+/// goes to it. In an Android app that is ART's sigchain handler (implicit null checks, stack
+/// overflow of Java code), else the crash reporter (debuggerd), else `SIG_DFL`.
+var prev_segv: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.DFL }, .mask = linux.sigemptyset(), .flags = 0 };
+
+/// An alternate stack smaller than this is replaced (bionic gives each thread about 16 KiB).
+const min_altstack: usize = 8 * 1024;
+
+/// Install the handler on the calling (UI) thread, and an alternate stack when the thread has
+/// none (bionic and ART already set one for each thread: it is kept).
 pub fn install() void {
     if (installed) return;
     if (is_darwin) return darwin.install();
-    const ss: linux.stack_t = .{ .sp = &altstack, .flags = 0, .size = altstack.len };
-    if (linux.errno(linux.sigaltstack(&ss, null)) != .SUCCESS) fatal("sigaltstack failed");
+    var cur: linux.stack_t = undefined;
+    if (linux.errno(linux.sigaltstack(null, &cur)) != .SUCCESS) fatal("sigaltstack failed");
+    if (cur.flags & linux.SS.DISABLE != 0 or cur.size < min_altstack) {
+        const ss: linux.stack_t = .{ .sp = &altstack, .flags = 0, .size = altstack.len };
+        if (linux.errno(linux.sigaltstack(&ss, null)) != .SUCCESS) fatal("sigaltstack failed");
+    }
     const act: linux.Sigaction = .{
         .handler = .{ .sigaction = &onSegv },
         .mask = linux.sigemptyset(),
         .flags = linux.SA.SIGINFO | linux.SA.ONSTACK,
     };
-    if (linux.errno(linux.sigaction(.SEGV, &act, null)) != .SUCCESS) fatal("sigaction failed");
+    var old: linux.Sigaction = undefined;
+    if (linux.errno(linux.sigaction(.SEGV, &act, &old)) != .SUCCESS) fatal("sigaction failed");
+    if (old.handler.sigaction != &onSegv) prev_segv = old;
     installed = true;
 }
 
+/// Give a fault that is not a guard hit to the previous action. True when it took it.
+fn chainSegv(sig: linux.SIG, info: *const linux.siginfo_t, uctx_raw: ?*anyopaque) bool {
+    const p = prev_segv;
+    const raw = @intFromPtr(p.handler.handler);
+    if (raw == @intFromPtr(linux.SIG.DFL) or raw == @intFromPtr(linux.SIG.IGN)) return false;
+    if (p.flags & linux.SA.SIGINFO != 0) p.handler.sigaction.?(sig, info, uctx_raw) else p.handler.handler.?(sig);
+    return true;
+}
+
 fn onSegv(sig: linux.SIG, info: *const linux.siginfo_t, uctx_raw: ?*anyopaque) callconv(.c) void {
-    _ = sig;
     const addr = @intFromPtr(info.fields.sigfault.addr);
     const uc: *UContext = @ptrCast(@alignCast(uctx_raw.?));
     if (running) |s| {
@@ -193,13 +249,14 @@ fn onSegv(sig: linux.SIG, info: *const linux.siginfo_t, uctx_raw: ?*anyopaque) c
             if (in_host != 0) fatal("stack overflow inside host code on a task (the canary should have caught it)");
             guard_hits += 1;
             const t = (@intFromPtr(&abandon_stack) + abandon_stack.len) & ~@as(usize, 15);
-            uc.gregs[REG_RSP] = t - 8; // as right after a call
-            uc.gregs[REG_RIP] = @intFromPtr(&abandonTrampoline);
+            redirect(uc, t, @intFromPtr(&abandonTrampoline));
             return;
         }
     }
+    // Not ours: the previous handler decides (ART resolves its own faults and returns).
+    if (chainSegv(sig, info, uctx_raw)) return;
     var buf: [160]u8 = undefined;
-    writeErr(std.fmt.bufPrint(&buf, "[host] SIGSEGV at 0x{x} (rip 0x{x}), not in a task's stack guard\n", .{ addr, uc.gregs[REG_RIP] }) catch "[host] SIGSEGV\n");
+    writeErr(std.fmt.bufPrint(&buf, "[host] SIGSEGV at 0x{x} (rip 0x{x}), not in a task's stack guard\n", .{ addr, ucPc(uc) }) catch "[host] SIGSEGV\n");
     const dfl: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.DFL }, .mask = linux.sigemptyset(), .flags = 0 };
     _ = linux.sigaction(.SEGV, &dfl, null);
 }
@@ -233,7 +290,8 @@ pub var pure_loop_stops: usize = 0;
 /// Arm the pure-loop stop on the calling (UI) thread: a task that runs `limit_s`
 /// seconds without a host call is abandoned.
 pub fn startPureLoopStop(limit_s: u32) void {
-    if (is_darwin) return;
+    // Android: no SIGALRM on the UI thread of an ART app (its Looper and binder calls).
+    if (is_darwin or builtin.abi.isAndroid()) return;
     if (alarm_on) return;
     install();
     alarm_tid = linux.gettid();
@@ -302,8 +360,7 @@ fn onAlarm(sig: linux.SIG, info: *const linux.siginfo_t, uctx_raw: ?*anyopaque) 
     pure_loop_stops += 1;
     const uc: *UContext = @ptrCast(@alignCast(uctx_raw.?));
     const t = (@intFromPtr(&abandon_stack) + abandon_stack.len) & ~@as(usize, 15);
-    uc.gregs[REG_RSP] = t - 8;
-    uc.gregs[REG_RIP] = @intFromPtr(&pureLoopTrampoline);
+    redirect(uc, t, @intFromPtr(&pureLoopTrampoline));
 }
 
 fn pureLoopTrampoline() callconv(.c) noreturn {
@@ -373,3 +430,145 @@ const darwin = struct {
         _ = std.c.sigaction(sig, &dfl, null);
     }
 };
+
+// ---------------------------------------------------------------- tests (A5)
+
+const testing = std.testing;
+
+test "ucontext offsets of sp and pc (Linux)" {
+    if (is_darwin) return error.SkipZigTest;
+    if (builtin.cpu.arch == .aarch64) {
+        try testing.expectEqual(@as(usize, 432), @offsetOf(UContext, "sp"));
+        try testing.expectEqual(@as(usize, 440), @offsetOf(UContext, "pc"));
+        try testing.expectEqual(@as(usize, 29 * 8 + 184), @offsetOf(UContext, "regs") + 29 * 8);
+    } else {
+        try testing.expectEqual(@as(usize, 160), @offsetOf(UContext, "gregs") + REG_RSP * 8);
+        try testing.expectEqual(@as(usize, 168), @offsetOf(UContext, "gregs") + REG_RIP * 8);
+    }
+}
+
+test "redirect writes sp and pc where sigreturn reads them" {
+    if (is_darwin) return error.SkipZigTest;
+    var raw: [1024]u8 align(16) = @splat(0xAA);
+    const uc: *UContext = @ptrCast(&raw);
+    redirect(uc, 0x7000, 0x1234);
+    const sp_off: usize = if (builtin.cpu.arch == .aarch64) 432 else 160;
+    const pc_off: usize = sp_off + 8;
+    // x86_64 pushes a return slot, aarch64 does not.
+    const want_sp: u64 = if (builtin.cpu.arch == .aarch64) 0x7000 else 0x7000 - 8;
+    try testing.expectEqual(want_sp, std.mem.readInt(u64, raw[sp_off..][0..8], .little));
+    try testing.expectEqual(@as(u64, 0x1234), std.mem.readInt(u64, raw[pc_off..][0..8], .little));
+    try testing.expectEqual(@as(u64, 0x1234), ucPc(uc));
+    // The signal mask (aarch64 bug of A0) stays untouched.
+    if (builtin.cpu.arch == .aarch64) for (raw[40..168]) |byte| try testing.expectEqual(@as(u8, 0xAA), byte);
+}
+
+var seen_sp: u64 = 0;
+var seen_pc: u64 = 0;
+
+fn probeHandler(sig: linux.SIG, info: *const linux.siginfo_t, uctx_raw: ?*anyopaque) callconv(.c) void {
+    _ = sig;
+    _ = info;
+    const uc: *UContext = @ptrCast(@alignCast(uctx_raw.?));
+    seen_pc = ucPc(uc);
+    seen_sp = if (builtin.cpu.arch == .aarch64) uc.sp else uc.gregs[REG_RSP];
+}
+
+noinline fn raiseProbe() void {
+    _ = linux.tgkill(linux.getpid(), linux.gettid(), .USR1);
+}
+
+test "the kernel's ucontext has sp and pc at the declared places" {
+    if (is_darwin) return error.SkipZigTest;
+    const act: linux.Sigaction = .{ .handler = .{ .sigaction = &probeHandler }, .mask = linux.sigemptyset(), .flags = linux.SA.SIGINFO };
+    var old: linux.Sigaction = undefined;
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.sigaction(.USR1, &act, &old)));
+    defer _ = linux.sigaction(.USR1, &old, null);
+    var local: u64 = 0;
+    std.mem.doNotOptimizeAway(&local);
+    raiseProbe();
+    // The interrupted sp is near this frame, the pc is in this binary's code (the syscall stub, near `raiseProbe`).
+    const here = @intFromPtr(&local);
+    try testing.expect(seen_sp > here - 16 * 1024 and seen_sp < here + 16 * 1024);
+    const fpc = @intFromPtr(&raiseProbe);
+    try testing.expect(seen_pc > fpc -| 16 * 1024 * 1024 and seen_pc < fpc +| 16 * 1024 * 1024);
+}
+
+// ---------------------------------------------------------------- tests (A6: ART coexistence)
+
+var foreign_hits: usize = 0;
+var foreign_page: []align(std.heap.page_size_min) u8 = &.{};
+
+/// A handler that was there before `install` (as ART's sigchain): it resolves the fault and returns.
+fn foreignHandler(sig: linux.SIG, info: *const linux.siginfo_t, uctx_raw: ?*anyopaque) callconv(.c) void {
+    _ = sig;
+    _ = info;
+    _ = uctx_raw;
+    foreign_hits += 1;
+    _ = linux.mprotect(foreign_page.ptr, foreign_page.len, .{ .READ = true, .WRITE = true });
+}
+
+/// Run `body` with `install` done again over `act`; the SIGSEGV action, the alternate stack
+/// and the guard's state are restored after.
+fn withInstall(act: ?*const linux.Sigaction, ss: ?*const linux.stack_t, body: *const fn () anyerror!void) !void {
+    var saved: linux.Sigaction = undefined;
+    _ = linux.sigaction(.SEGV, null, &saved);
+    var saved_ss: linux.stack_t = undefined;
+    _ = linux.sigaltstack(null, &saved_ss);
+    const was_installed = installed;
+    const was_prev = prev_segv;
+    defer {
+        _ = linux.sigaction(.SEGV, &saved, null);
+        _ = linux.sigaltstack(&saved_ss, null);
+        installed = was_installed;
+        prev_segv = was_prev;
+    }
+    if (act) |a| _ = linux.sigaction(.SEGV, a, null);
+    if (ss) |x| _ = linux.sigaltstack(x, null);
+    installed = false;
+    install();
+    try body();
+}
+
+fn faultTwice() anyerror!void {
+    var now: linux.Sigaction = undefined;
+    _ = linux.sigaction(.SEGV, null, &now);
+    try testing.expect(now.handler.sigaction == &onSegv);
+    const page = std.heap.pageSize();
+    const m = linux.mmap(null, page, .{}, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(m));
+    foreign_page = @as([*]align(std.heap.page_size_min) u8, @ptrFromInt(m))[0..page];
+    defer _ = linux.munmap(foreign_page.ptr, page);
+    foreign_hits = 0;
+    const p: *volatile u8 = @ptrCast(foreign_page.ptr);
+    p.* = 7;
+    try testing.expectEqual(@as(usize, 1), foreign_hits);
+    try testing.expectEqual(@as(u8, 7), p.*);
+    // The guard's handler stays in front, and the next fault chains again.
+    _ = linux.sigaction(.SEGV, null, &now);
+    try testing.expect(now.handler.sigaction == &onSegv);
+    _ = linux.mprotect(foreign_page.ptr, page, .{});
+    p.* = 8;
+    try testing.expectEqual(@as(usize, 2), foreign_hits);
+}
+
+test "a fault outside a task's guard goes to the handler that was there before (ART's sigchain, debuggerd)" {
+    if (is_darwin) return error.SkipZigTest;
+    const act: linux.Sigaction = .{ .handler = .{ .sigaction = &foreignHandler }, .mask = linux.sigemptyset(), .flags = linux.SA.SIGINFO | linux.SA.ONSTACK };
+    try withInstall(&act, null, &faultTwice);
+}
+
+var thread_altstack: [32 * 1024]u8 align(16) = undefined;
+
+fn altstackKept() anyerror!void {
+    var cur: linux.stack_t = undefined;
+    _ = linux.sigaltstack(null, &cur);
+    try testing.expectEqual(@intFromPtr(&thread_altstack), @intFromPtr(cur.sp));
+    try testing.expectEqual(thread_altstack.len, cur.size);
+}
+
+test "install keeps the thread's alternate stack (bionic sets one for each thread; ART's handlers run on it)" {
+    if (is_darwin) return error.SkipZigTest;
+    const ss: linux.stack_t = .{ .sp = &thread_altstack, .flags = 0, .size = thread_altstack.len };
+    try withInstall(null, &ss, &altstackKept);
+}

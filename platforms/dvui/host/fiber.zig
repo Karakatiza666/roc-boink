@@ -1,4 +1,4 @@
-//! Stackful fibers for Roc tasks (docs/gpu/DESIGN.md 6.4), x86_64 Linux and aarch64 macOS.
+//! Stackful fibers for Roc tasks (docs/gpu/DESIGN.md 6.4), x86_64 Linux, aarch64 Linux (Android, A5) and aarch64 macOS.
 //!
 //! A fiber is a saved CPU context (`rsp`, `rbp`, `rip`; on aarch64 `sp`, `fp`, `pc`) plus
 //! a stack. Only those three registers are saved by the switch: the asm of
@@ -24,8 +24,8 @@ const is_linux = builtin.os.tag == .linux;
 
 comptime {
     const ok = (builtin.cpu.arch == .x86_64 and builtin.os.tag == .linux) or
-        (builtin.cpu.arch == .aarch64 and builtin.os.tag.isDarwin());
-    if (!ok) @compileError("fiber.zig: x86_64 Linux and aarch64 macOS only (Windows later: CreateFiber/SwitchToFiber)");
+        (builtin.cpu.arch == .aarch64 and (builtin.os.tag.isDarwin() or builtin.os.tag == .linux));
+    if (!ok) @compileError("fiber.zig: x86_64 Linux, aarch64 Linux (Android) and aarch64 macOS only (Windows later: CreateFiber/SwitchToFiber)");
 }
 
 pub const Context = std.Io.fiber.Context;
@@ -185,7 +185,41 @@ pub const Fiber = struct {
 /// switches back into `from`.
 pub noinline fn switchTo(from: *Context, to: *Context) void {
     const s: std.Io.fiber.Switch = .{ .old = from, .new = to };
-    _ = std.Io.fiber.contextSwitch(&s);
+    _ = switch (builtin.cpu.arch) {
+        .aarch64 => contextSwitchBti(&s),
+        else => std.Io.fiber.contextSwitch(&s),
+    };
+}
+
+// As `std.Io.fiber.contextSwitch` on aarch64, but `br x16` (the compiler's `bti c` at `entry` accepts only x16/x17) and a `bti j` (hint #36) at the return label.
+inline fn contextSwitchBti(s: *const std.Io.fiber.Switch) *const std.Io.fiber.Switch {
+    return asm volatile (
+        \\ ldp x0, x2, [x1]
+        \\ ldr x16, [x2, #16]
+        \\ mov x4, sp
+        \\ stp x4, fp, [x0]
+        \\ adr x5, 0f
+        \\ ldp x4, fp, [x2]
+        \\ str x5, [x0, #16]
+        \\ mov sp, x4
+        \\ br x16
+        \\0:
+        \\ hint #36
+        : [received_message] "={x1}" (-> *const std.Io.fiber.Switch),
+        : [message_to_send] "{x1}" (s),
+        : .{
+          .x0 = true, .x1 = true, .x2 = true, .x3 = true, .x4 = true, .x5 = true, .x6 = true, .x7 = true,
+          .x8 = true, .x9 = true, .x10 = true, .x11 = true, .x12 = true, .x13 = true, .x14 = true, .x15 = true,
+          .x16 = true, .x17 = true, .x19 = true, .x20 = true, .x21 = true, .x22 = true, .x23 = true, .x24 = true,
+          .x25 = true, .x26 = true, .x27 = true, .x28 = true, .x30 = true,
+          .z0 = true, .z1 = true, .z2 = true, .z3 = true, .z4 = true, .z5 = true, .z6 = true, .z7 = true,
+          .z8 = true, .z9 = true, .z10 = true, .z11 = true, .z12 = true, .z13 = true, .z14 = true, .z15 = true,
+          .z16 = true, .z17 = true, .z18 = true, .z19 = true, .z20 = true, .z21 = true, .z22 = true, .z23 = true,
+          .z24 = true, .z25 = true, .z26 = true, .z27 = true, .z28 = true, .z29 = true, .z30 = true, .z31 = true,
+          .p0 = true, .p1 = true, .p2 = true, .p3 = true, .p4 = true, .p5 = true, .p6 = true, .p7 = true,
+          .p8 = true, .p9 = true, .p10 = true, .p11 = true, .p12 = true, .p13 = true, .p14 = true, .p15 = true,
+          .fpcr = true, .fpsr = true, .ffr = true, .memory = true,
+        });
 }
 
 /// The first instruction of every fiber: pass the address of the fiber slot to `begin`.
