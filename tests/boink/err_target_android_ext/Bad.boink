@@ -1,0 +1,8 @@
+<script lang="roc">
+# A2: `ios-symbol` is a SwiftUI extension; the android target refuses a literal value.
+Model : { n : I64 }
+</script>
+
+<column>
+	<image asset="heart" ios-symbol="heart.fill" />
+</column>

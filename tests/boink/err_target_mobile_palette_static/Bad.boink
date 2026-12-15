@@ -1,0 +1,8 @@
+<script lang="roc">
+# A2: `palette` takes a `Mobile.Palette` from a hole; a literal value is refused.
+Model : { n : I64 }
+</script>
+
+<column>
+	<row palette="primary=#6750a4"></row>
+</column>

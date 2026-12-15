@@ -1,0 +1,12 @@
+<script lang="roc">
+# A2, decision D4: the `palette` attribute of the four containers. Its encoder comes in slice S7.
+Model : { dark : Bool }
+</script>
+
+<column palette={{ primary: Set(LightDark({ light: 0x6750a4, dark: 0xd0bcff })) }}>
+	<row palette={if dark { secondary: Set(Same(0x006a6a)) } else {}}>
+		<text color={Primary}>Brand</text>
+	</row>
+	<list palette={{}}></list>
+	<form palette={{}}></form>
+</column>

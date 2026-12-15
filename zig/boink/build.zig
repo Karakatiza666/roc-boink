@@ -52,6 +52,7 @@ pub fn addModules(b: *std.Build, m: *std.Build.Module, root: []const u8, version
         .{ "html_boink", "packages/html/boink.zon" },
         .{ "dvui_boink", "packages/dvui/boink.zon" },
         .{ "macos_boink", "packages/macos/boink.zon" },
+        .{ "mobile_boink", "packages/mobile/boink.zon" },
         .{ "urls", "hostlib/urls.zig" },
     };
     for (modules) |e| m.addAnonymousImport(e[0], .{ .root_source_file = b.path(b.fmt("{s}{s}", .{ root, e[1] })) });

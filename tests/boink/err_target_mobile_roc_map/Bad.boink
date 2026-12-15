@@ -1,0 +1,11 @@
+<script lang="roc">
+# A2 line maps: a typed attribute of the wrong type is roc's error at the `.boink` place.
+Model : { n : I64, label : Str }
+</script>
+
+<column spacing={12}>
+	<text text-style={DisplayLarge}>{n}</text>
+	<row spacing={label}>
+		<button variant={Filled} onclick={|_| n = n + 1}>+</button>
+	</row>
+</column>

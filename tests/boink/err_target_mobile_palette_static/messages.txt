@@ -1,0 +1,7 @@
+── ● TYPED ATTRIBUTE ── Bad.boink:7:7
+
+7 | 	<row palette="primary=#6750a4"></row>
+    	     ^
+
+`<row palette>` takes a `Mobile.Palette` from a hole: write `palette={value}`, a literal is not allowed.
+

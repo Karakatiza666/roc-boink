@@ -1,0 +1,41 @@
+<script lang="roc">
+import mobile.Mobile
+
+# A2 (experiments/skip-cross-compile PLAN.md): one portable template for the android and ios
+# targets. It uses every V1 element and typed attribute (A1-SPEC.md 2.2, 2.3) and no host
+# extension, so both targets give the same Shared.roc.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { count : I64, draft : Str, filter : Str, level : U8, todos : List(Todo), open : Bool, heard : Str }
+</script>
+
+<column spacing={12} padding={All(20)} align={Center} width={Fill} height="fill" id="root" aria-label="Counter">
+	<text text-style={DisplayLarge} color={Hex(0x6750a4)}>{count}</text>
+	<row spacing={8} align="center">
+		<button onclick={|_| count = count - 1}>-</button>
+		<button variant="tonal" enabled="true" onclick={|_| count = 0}>Reset</button>
+		<button variant={Filled} enabled={count < 10} onclick={|_| count = count + 1}>+</button>
+	</row>
+	<form spacing={8} padding={Axes({ horizontal: 12, vertical: 4 })} align="start" onsubmit={|_| todos = todos.append({ id: todos.len() + 1, title: draft, done: Bool.False })}>
+		<text-field bind:value={draft} placeholder="What needs to be done?" width={AtLeast(200)} enabled={open} />
+		<button submit variant={Filled}>Add</button>
+	</form>
+	<picker choices={["All", "Active", "Done"]} bind:value={filter} />
+	<picker choices={["Low", "High"]} values={[1, 2]} bind:value={level} enabled="false" />
+	<picker choices={["A", "B"]} value={heard} onchange={|p| heard = p} />
+	<list spacing={4} padding={Zero} width={Fill} height={Fixed(400)}>
+		{#each todos as todo (todo.id)}
+			<row spacing={8} align={Center}>
+				<checkbox title={todo.title} bind:checked={todo.done} width={Fill} />
+				<button variant={Text} onclick={|_| todos = todos.drop_if(|t| t.id == todo.id)}>Delete</button>
+			</row>
+		{/each}
+	</list>
+	<checkbox title="Open" checked="false" onchange={|v| open = v == "true"} />
+	<text color="secondary" text-style="label-small">{todos.len()} left</text>
+	<image asset="logo" width={Fixed(48)} />
+	{#if open}<text in:fade={{ duration: 200 }} out:fade|global={{ duration: 200 }}>hello</text>{/if}
+	{#each todos as t (t.id)}<text animate:flip={{ duration: 200, easing: Linear }}>{t.title}</text>{/each}
+	<boink:title>{count} items</boink:title>
+	<boink:port name="boink.nav" on={|m| heard = m} />
+</column>

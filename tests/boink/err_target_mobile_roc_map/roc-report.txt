@@ -1,0 +1,16 @@
+── ✗ type mismatch ────────────────────────────────────────────── Bad.boink:8:16
+
+The first argument being passed to this function has the wrong type.
+
+<row spacing={label}>
+              ^^^^^
+
+This argument has the type:
+
+    Str
+
+But the function needs the first argument to be:
+
+    U32
+
+── 1 error and 0 warnings ────────────────────────────────────────────── app.roc

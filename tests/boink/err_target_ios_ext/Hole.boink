@@ -1,0 +1,8 @@
+<script lang="roc">
+# A2: a hole value of the Compose extension is not an attribute of the ios target.
+Model : { n : I64, hot : Bool }
+</script>
+
+<column>
+	<button compose-ripple-color={if hot Error else Primary} onclick={|_| n = n + 1}>Add</button>
+</column>

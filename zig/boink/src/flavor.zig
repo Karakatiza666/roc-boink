@@ -100,7 +100,7 @@ pub fn appPlatform(src: []const u8) ?Row {
         .web => .{ .platform = .web, .axes = .{}, .file = "main.roc" },
         .blitz => .{ .platform = .blitz, .axes = .{}, .file = "main.roc" },
         .macos => .{ .platform = .macos, .axes = .{}, .file = "main.roc" },
-        .dvui => null,
+        .dvui, .android => null,
     };
     const file = std.fs.path.basenamePosix(path);
     const dir = std.fs.path.dirnamePosix(path) orelse return null;

@@ -1,0 +1,7 @@
+── ● REFUSED ATTRIBUTE ── Hole.boink:7:10
+
+7 | 	<button compose-ripple-color={if hot Error else Primary} onclick={|_| n = n + 1}>Add</button>
+    	        ^
+
+`<button compose-ripple-color>`: Material ripple color requires Compose. Use the native button feedback.
+

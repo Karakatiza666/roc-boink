@@ -1,0 +1,7 @@
+── ● TYPED ATTRIBUTE ── Static.boink:6:9
+
+6 | <column palette="primary=#6750a4"></column>
+            ^
+
+`<column palette>` takes a `Mobile.Palette` from a hole: write `palette={value}`, a literal is not allowed.
+

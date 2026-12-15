@@ -1,0 +1,6 @@
+<script lang="roc">
+# A2: `palette` is a record: a string is refused.
+Model : { dark : Bool }
+</script>
+
+<column palette="primary=#6750a4"></column>

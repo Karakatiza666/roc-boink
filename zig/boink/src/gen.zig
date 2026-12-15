@@ -614,6 +614,9 @@ fn checkVocab(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse
             .directive => if (sc.isPass(at.prefix)) at.arg.text(src) else continue,
         };
         if (sc.isAttr(tag, name)) continue;
+        // A2: an attribute that the target took out (the other mobile host's extension) gives its reason, literal or hole.
+        for (sc.refused_attrs) |r| if (r.over == null and std.mem.eql(u8, r.tag, tag) and std.mem.eql(u8, r.attr, name))
+            return diag.report(at.name.start, "REFUSED ATTRIBUTE", "`<{s} {s}>`: {s}", .{ tag, r.attr, r.doc });
         var names: std.ArrayList([]const u8) = .empty;
         try names.appendSlice(a, sc.attributes);
         try names.appendSlice(a, e.attrs);
@@ -729,6 +732,8 @@ fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.
                 .text => |x| try decode(a, x.text(src)),
                 else => "",
             };
+            // A2: a non-Bool typed attribute (`palette` of a mobile target) gets its own text.
+            if (!std.mem.startsWith(u8, t.doc, "Bool")) return diag.report(at.name.start, "TYPED ATTRIBUTE", "`<{s} {s}>` takes a `{s}` from a hole: write `{s}={{value}}`, a literal is not allowed.", .{ tag, at.name.text(src), t.doc, at.name.text(src) });
             const lit = std.mem.eql(u8, text, "true") or std.mem.eql(u8, text, "false");
             return diag.report(at.name.start, "TYPED ATTRIBUTE", "`{s}` takes a `{s}` in braces, not text: write `{s}={{{s}}}`{s}.", .{ at.name.text(src), t.doc, at.name.text(src), if (lit) (if (std.mem.eql(u8, text, "true")) "Bool.True" else "Bool.False") else "cond", if (lit) "" else " with a `Bool` `cond`, so the value is never a string the browser reads wrong" });
         },
@@ -4458,7 +4463,7 @@ pub const Gen = struct {
     /// `{#await}` (AW3): the task and the key read names here; each part's value is a
     /// template name in its body.
     fn analyseAwait(g: *Gen, aw: *const parse.Await) E!void {
-        if (!g.opts.schema.awaits) return g.fail(aw.open, "AWAIT TARGET", "`{{#await}}` on the {s} schema: not yet; the html, dvui and macos targets have it (docs/BOINK_TASK_WRITES.md 4.1).", .{g.opts.schema.name});
+        if (!g.opts.schema.awaits) return g.fail(aw.open, "AWAIT TARGET", "`{{#await}}` on the {s} schema: not yet; the html, dvui, macos, android and ios targets have it (docs/BOINK_TASK_WRITES.md 4.1).", .{g.opts.schema.name});
         g.fn_whole = true;
         try g.note(g.exprCode(aw.task), aw.task.span.start);
         g.fn_whole = false;
@@ -14752,7 +14757,7 @@ test "await on dvui (AW6.1a, AW9.3): `Await` in the view in its key scope, part 
     };
 }
 
-test "await target (AW6.5a, macOS M10): `{#await}` on a schema with no `awaits` is AWAIT TARGET; macos and html compile it" {
+test "await target (AW6.5a, macOS M10, A6): `{#await}` on a schema with no `awaits` is AWAIT TARGET; macos, html, android and ios compile it" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -14771,6 +14776,12 @@ test "await target (AW6.5a, macOS M10): `{#await}` on a schema with no `awaits` 
     const web = head ++ "<div>{#await |io| load!(q, io)}<p>...</p>{:then s}<p>{s}</p>{/await}</div>";
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = web };
     _ = try compile(a, web, .{ .file = "M.boink", .module = "M", .schema = &schemam.html }, &d3);
+    // A6: the android and ios schemas compile the await.
+    const mob = head ++ "<column>{#await |io| load!(q, io)}<text>...</text>{:then s}<text>{s}</text>{/await}</column>";
+    for ([_]*const schemam.Schema{ &schemam.android, &schemam.ios }) |sc| {
+        var d4: Diag = .{ .gpa = a, .file = "M.boink", .src = mob };
+        _ = try compile(a, mob, .{ .file = "M.boink", .module = "M", .schema = sc }, &d4);
+    }
 }
 
 test "await (AW5): labels in a part view: the `/@part` root, absolute scopes, a scope per text hole, handler labels" {

@@ -1,0 +1,7 @@
+── ● REFUSED ATTRIBUTE ── Bad.boink:7:23
+
+7 | 	<image asset="heart" ios-symbol="heart.fill" />
+    	                     ^
+
+`<image ios-symbol>`: SF Symbols require SwiftUI. Use `asset` on a shared image.
+

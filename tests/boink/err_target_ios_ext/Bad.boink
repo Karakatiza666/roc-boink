@@ -1,0 +1,8 @@
+<script lang="roc">
+# A2: `compose-ripple-color` is a Compose extension; the ios target refuses a literal value.
+Model : { n : I64 }
+</script>
+
+<column>
+	<button compose-ripple-color="primary" onclick={|_| n = n + 1}>Add</button>
+</column>

@@ -1030,6 +1030,7 @@ const core_file: Schema = @import("core_boink");
 const html_file: Schema = @import("html_boink");
 const dvui_file: Schema = @import("dvui_boink");
 const macos_file: Schema = @import("macos_boink");
+const mobile_file: Schema = @import("mobile_boink");
 
 /// The schemas that an `include` can name.
 const files = [_]struct { name: []const u8, s: Schema }{
@@ -1037,6 +1038,7 @@ const files = [_]struct { name: []const u8, s: Schema }{
     .{ .name = "html", .s = html_file },
     .{ .name = "dvui", .s = dvui_file },
     .{ .name = "macos", .s = macos_file },
+    .{ .name = "mobile", .s = mobile_file },
 };
 
 /// The core schema, alone (every frontend includes it).
@@ -1090,6 +1092,62 @@ pub const blitz: Schema = blk: {
     };
     break :blk s;
 };
+
+/// The mobile schema (`packages/mobile/boink.zon`): the union of the Android and iOS hosts.
+/// Not a target: `android` and `ios` are copies of it, as `blitz` is of `html`.
+pub const mobile: Schema = resolve(mobile_file);
+
+/// A copy of `mobile` for the host of `platforms/<name>`. The port is the router's `boink.nav`
+/// only. `refuse` is the attribute of the other host: a literal value is REFUSED ATTRIBUTE,
+/// and it is not in the element or `typed`, so a hole value is UNKNOWN ATTRIBUTE.
+fn mobileHost(comptime name: []const u8, comptime refuse: RefusedAttr) Schema {
+    @setEvalBranchQuota(100_000);
+    var s = mobile;
+    s.name = name;
+    s.platforms = &.{"platforms/" ++ name};
+    var kept: [mobile.subs.len]Sub = undefined;
+    for (mobile.subs, 0..) |x, i| {
+        kept[i] = x;
+        if (eql(x.word(), "port")) {
+            kept[i].check = .words;
+            kept[i].words = &.{.{ .name = "boink.nav", .values = &.{} }};
+            kept[i].doc = "the router's port `boink.nav` (the " ++ name ++ " host runs no other port)";
+        }
+    }
+    const subs = kept;
+    s.subs = &subs;
+    var els: [mobile.elements.len]Element = undefined;
+    for (mobile.elements, 0..) |e, i| {
+        els[i] = e;
+        if (!eql(e.name, refuse.tag)) continue;
+        var attrs: [e.attrs.len][]const u8 = undefined;
+        var n: usize = 0;
+        for (e.attrs) |x| if (!eql(x, refuse.attr)) {
+            attrs[n] = x;
+            n += 1;
+        };
+        if (n == e.attrs.len) @compileError("boink schema `" ++ name ++ "`: `<" ++ refuse.tag ++ ">` has no `" ++ refuse.attr ++ "` to refuse");
+        const frozen = attrs[0..n].*;
+        els[i].attrs = &frozen;
+    }
+    const elements = els;
+    s.elements = &elements;
+    var typed: [mobile.typed.len]Typed = undefined;
+    var nt: usize = 0;
+    for (mobile.typed) |t| if (!(eql(t.name, refuse.attr) and (t.tag.len == 0 or eql(t.tag, refuse.tag)))) {
+        typed[nt] = t;
+        nt += 1;
+    };
+    const typed_final = typed[0..nt].*;
+    s.typed = &typed_final;
+    s.refused_attrs = &.{refuse};
+    return s;
+}
+
+/// The Android target (Compose): `mobile` less the SwiftUI extension `image.ios-symbol`.
+pub const android: Schema = mobileHost("android", .{ .tag = "image", .attr = "ios-symbol", .doc = "SF Symbols require SwiftUI. Use `asset` on a shared image." });
+/// The iOS target (SwiftUI): `mobile` less the Compose extension `button.compose-ripple-color`.
+pub const ios: Schema = mobileHost("ios", .{ .tag = "button", .attr = "compose-ripple-color", .doc = "Material ripple color requires Compose. Use the native button feedback." });
 
 /// `s` with its includes: the lists of the included schemas first, then its own; the
 /// subscriptions sorted by `order`. Duplicate names are a compile error.
@@ -1314,7 +1372,8 @@ pub fn isTagChar(c: u8) bool {
 // ---- target selection (decision D6 of docs/TEMPLATE_TARGETS.md; docs/BOINK_SCHEMA.md 17.1) ----
 
 /// The targets. An app whose platform no target claims gets the first, HTML.
-pub const targets = [_]*const Schema{ &html, &dvui, &macos, &blitz };
+/// `mobile` is not one: it would shadow `android` and `ios` (the first match wins).
+pub const targets = [_]*const Schema{ &html, &dvui, &macos, &blitz, &android, &ios };
 
 /// The target named `name` (`--target=dvui`).
 pub fn named(name: []const u8) ?*const Schema {
@@ -1323,7 +1382,7 @@ pub fn named(name: []const u8) ?*const Schema {
     return null;
 }
 
-/// The names of the targets, for a message: `` `html`, `dvui`, `macos` and `blitz` ``.
+/// The names of the targets, for a message: `` `html`, `dvui`, `macos`, `blitz`, `android` and `ios` ``.
 pub fn targetNames(a: std.mem.Allocator) ![]const u8 {
     var names: [targets.len][]const u8 = undefined;
     for (targets, &names) |t, *n| n.* = t.name;
@@ -1349,6 +1408,7 @@ pub fn forPlatform(platform: []const u8) *const Schema {
         .blitz => &blitz,
         .macos => &macos,
         .dvui => &dvui,
+        .android => &android,
     };
     const dir = std.fs.path.dirnamePosix(platform) orelse return targets[0];
     for (targets) |t| {
@@ -1644,6 +1704,7 @@ test "schema: target selection from the platform line (D6)" {
     try std.testing.expectEqualStrings("blitz", forPlatform("https://h/r/download/0.0.2/roc-boink-blitz-H.tar.zst").name);
     try std.testing.expectEqualStrings("macos", forPlatform("https://h/r/download/0.0.2/roc-boink-macos-H.tar.zst").name);
     try std.testing.expectEqualStrings("dvui", forPlatform("https://h/r/download/0.0.2/roc-boink-dvui-platform-H.tar.zst").name);
+    try std.testing.expectEqualStrings("android", forPlatform("https://h/r/download/0.0.2/roc-boink-android-H.tar.zst").name);
     try std.testing.expectEqualStrings("html", forPlatform("https://h/r/download/0.0.2/roc-boink-web-H.tar.zst").name);
     try std.testing.expectEqualStrings("html", forPlatform("https://h/r/download/0.0.2/roc-boink-dvui-H.tar.zst").name);
     try std.testing.expectEqualStrings("html", forPlatform("https://h/r/download/0.1/EBNZjRm.tar.zst").name);
@@ -1712,8 +1773,8 @@ test "schema: the lowering (DL): dvui lowers its view, html and core their ops" 
     try std.testing.expect(u.lowering == .ops);
 }
 
-test "schema: awaits (AW6.5a, AW6.1a, macOS M10): html, dvui and macos settle await parts" {
-    try std.testing.expect(html.awaits and core.awaits and macos.awaits and dvui.awaits);
+test "schema: awaits (AW6.5a, AW6.1a, macOS M10, A6): html, dvui, macos, android and ios settle await parts" {
+    try std.testing.expect(html.awaits and core.awaits and macos.awaits and dvui.awaits and android.awaits and ios.awaits);
     const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .awaits = false });
     try std.testing.expect(!t.awaits);
 }
@@ -1750,6 +1811,35 @@ test "schema: macos (T11) is closed and lowers its ops; typed entries by tag; li
     try std.testing.expect(s.typedOf("text", "vertical") == null);
     try std.testing.expect(s.isAttr("surface", "shader-warp") and !s.isAttr("overlay", "scene"));
     try std.testing.expect(s.isEvent("shader"));
+}
+
+test "schema: android and ios (A2) are mobile less the other host's extension" {
+    // Selection: the platform directory and `--target`; the base is no target.
+    try std.testing.expect(forPlatform("../../../platforms/android/main.roc") == &android);
+    try std.testing.expect(forPlatform("../../../platforms/ios/main.roc") == &ios);
+    try std.testing.expect(named("android") == &android and named("ios") == &ios and named("mobile") == null);
+    for (targets) |t| try std.testing.expect(t != &mobile);
+    // The base has both extensions; each target refuses the other host's, also as a hole.
+    try std.testing.expect(mobile.isAttr("image", "ios-symbol") and mobile.isAttr("button", "compose-ripple-color") and mobile.refused_attrs.len == 0);
+    try std.testing.expect(!android.isAttr("image", "ios-symbol") and android.isAttr("button", "compose-ripple-color") and android.isAttr("image", "asset"));
+    try std.testing.expect(!ios.isAttr("button", "compose-ripple-color") and ios.isAttr("image", "ios-symbol") and ios.isAttr("button", "variant"));
+    try std.testing.expectEqualStrings("ios-symbol", android.refused_attrs[0].attr);
+    try std.testing.expectEqualStrings("compose-ripple-color", ios.refused_attrs[0].attr);
+    for (ios.typed) |t| try std.testing.expect(!eql(t.name, "compose-ripple-color"));
+    try std.testing.expectEqual(mobile.typed.len, android.typed.len);
+    try std.testing.expectEqual(mobile.typed.len - 1, ios.typed.len);
+    // The shared parts are equal: the same elements, events, binds and engine.
+    try std.testing.expectEqual(mobile.elements.len, android.elements.len);
+    try std.testing.expectEqual(mobile.elements.len, ios.elements.len);
+    // A6: the final schema settles await parts and has the task node.
+    try std.testing.expect(mobile.closed and mobile.awaits and android.awaits and ios.awaits and android.lowering == .ops);
+    try std.testing.expect(android.isLive("picker", "value") and ios.isLive("text-field", "value") and !android.isVoid("checkbox"));
+    // The port is the router's only, as on Blitz; the base keeps any name.
+    for ([_]*const Schema{ &android, &ios }) |t| {
+        try std.testing.expect(t.sub("port").?.check == .words and eql(t.sub("port").?.words[0].name, "boink.nav"));
+        try std.testing.expect(t.sub("effect") != null and t.sub("effect").?.task and t.refusedSub("leave") != null);
+    }
+    try std.testing.expect(mobile.sub("port").?.check == .any);
 }
 
 test "schema: typed entries by tag win over the entry with no tag" {

@@ -1,0 +1,8 @@
+<script lang="roc">
+# A2: a hole value of the SwiftUI extension is not an attribute of the android target.
+Model : { n : I64, name : Str }
+</script>
+
+<column>
+	<image asset="heart" ios-symbol={name} />
+</column>
