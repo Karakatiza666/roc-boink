@@ -1,0 +1,243 @@
+/*
+ * boink_mobile.h: the mobile wire, version 1 (experiments/skip-cross-compile PLAN.md P1;
+ * DESIGN-mobile-vocabulary.md 3). The Android host (C and JNI, Kotlin constants made from
+ * this file) and the iOS host (Swift, through a Clang module) include it beside
+ * boink_engine.h. It declares no engine entry and no new op. boink_engine.h stays the
+ * contract of the record bytes and of the turn; this file is the contract of the words in
+ * the records.
+ *
+ * Frozen: tests/mobile/wire.lock has the SHA-256 of this file, of the declarations of
+ * boink_engine.h and of tests/mobile/wire-v1.json. After a change of one of them, refresh
+ * the lock in place (`python3 -I tests/mobile/parity.py freeze --update`) and the corpus
+ * (`zig build mobile-parity -Dmobile-parity-update`); the version number stays.
+ * The version is in the corpus header and in the build manifest, never in an op.
+ *
+ * Constants: BOINK_MOBILE_<GROUP>_<NAME> is one word of a group. The test
+ * tests/mobile/header_test.zig reads this file with translate-c and compares each group
+ * with the same group of tests/mobile/wire-v1.json.
+ */
+#ifndef BOINK_MOBILE_H
+#define BOINK_MOBILE_H
+
+#include "boink_engine.h"
+
+#define BOINK_MOBILE_WIRE_VERSION 1u
+
+/* --- Records --------------------------------------------------------------- */
+
+/*
+ * A record is nine uint32_t in native byte order (little-endian on both Android ABIs and on
+ * iOS): code, a, b, c, d, s1_off, s1_len, s2_off, s2_len. Handle 0 is the root; BOINK_NONE
+ * is no handle. A string is a UTF-8 byte range of the arena, not NUL-terminated, and the
+ * empty string is offset 0, length 0. Unused fields are 0.
+ */
+#define BOINK_MOBILE_RECORD_SIZE 36u
+#define BOINK_MOBILE_RECORD_ALIGN 4u
+
+/* --- Conformance corpus (tests/mobile/parity/<case>/) ------------------------ */
+
+/*
+ * turns.bin: the batches of one step list, as the Linux recording sink read them before
+ * each clear (zig build mobile-parity). All numbers are little-endian uint32_t.
+ *
+ *   "BMOB"  wire version  turn count
+ *   then for each turn (an empty batch is a turn too):
+ *     record count N  arena length L  N * 36 record bytes  L arena bytes
+ *
+ * intents.txt: one line per event, in order. The first word is the number of turns before
+ * the event: the batch of an entry is the turn with that index.
+ *
+ *   T step "LINE"                  a line of the step list (tests/android/<case>.steps)
+ *   T start "FLAGS"                boink_engine_start
+ *   T dispatch BLOCK INDEX "DATA" -> R   boink_engine_dispatch; R 0 is a stale drop
+ *   T fire BLOCK INDEX "DATA" -> R       boink_engine_fire
+ *   T timer ID NOW_MS -> R              boink_engine_timer
+ *   T left BLOCK -> R                   boink_engine_left
+ *   T reply ID STATUS "BODY"            boink_engine_http_done
+ *
+ * A quoted value is bytes: \" and \\ are the quote and the backslash, \xNN is byte NN, and
+ * each other byte is a byte of 0x20 to 0x7e.
+ *
+ * state.jsonl: one JSON object per turn, the mirror after the turn: "turn", "tree" (each
+ * node as [handle, block, kind, tag or text, {attribute: value or true}, children]),
+ * "listeners" ([block, index, event, handle] of each mounted HANDLER), "subs", "timers",
+ * "leaving". An applier replays turns.bin, makes the same state after each turn, and makes
+ * the same dispatch for each step (DESIGN-android-host.md 4).
+ */
+#define BOINK_MOBILE_CORPUS_MAGIC "BMOB"
+
+/* --- Tags (A1-SPEC.md 2.2) ------------------------------------------------- */
+
+/*
+ * Tag          local attributes (and id, width, height, aria-label)     events
+ * column       spacing padding align(horizontal) palette                -
+ * row          spacing padding align(vertical) palette                  -
+ * list         spacing padding palette                                  -
+ * form         spacing padding align(horizontal) palette                submit
+ * text         text-style color                                         -
+ * button       variant enabled submit [compose-ripple-color: Android]   click
+ * text-field   value(PROP) placeholder enabled                          input
+ * checkbox     title checked enabled                                    change
+ * picker       choices value(PROP) enabled                              change
+ * image        asset [ios-symbol: iOS]                                  -
+ * A text field caret or selection offset is counted in UTF-8 bytes; each host converts at its edge.
+ * Each element also takes data-boink-t, -in, -out and -animate (the MacAnim spec text).
+ */
+#define BOINK_MOBILE_TAG_COLUMN "column"
+#define BOINK_MOBILE_TAG_ROW "row"
+#define BOINK_MOBILE_TAG_LIST "list"
+#define BOINK_MOBILE_TAG_FORM "form"
+#define BOINK_MOBILE_TAG_TEXT "text"
+#define BOINK_MOBILE_TAG_BUTTON "button"
+#define BOINK_MOBILE_TAG_TEXT_FIELD "text-field"
+#define BOINK_MOBILE_TAG_CHECKBOX "checkbox"
+#define BOINK_MOBILE_TAG_PICKER "picker"
+#define BOINK_MOBILE_TAG_IMAGE "image"
+
+#define BOINK_MOBILE_ATTR_ID "id"
+#define BOINK_MOBILE_ATTR_WIDTH "width"
+#define BOINK_MOBILE_ATTR_HEIGHT "height"
+#define BOINK_MOBILE_ATTR_ARIA_LABEL "aria-label"
+#define BOINK_MOBILE_ATTR_SPACING "spacing"
+#define BOINK_MOBILE_ATTR_PADDING "padding"
+#define BOINK_MOBILE_ATTR_ALIGN "align"
+#define BOINK_MOBILE_ATTR_PALETTE "palette"
+#define BOINK_MOBILE_ATTR_TEXT_STYLE "text-style"
+#define BOINK_MOBILE_ATTR_COLOR "color"
+#define BOINK_MOBILE_ATTR_VARIANT "variant"
+#define BOINK_MOBILE_ATTR_ENABLED "enabled"
+#define BOINK_MOBILE_ATTR_SUBMIT "submit"
+#define BOINK_MOBILE_ATTR_COMPOSE_RIPPLE_COLOR "compose-ripple-color"
+#define BOINK_MOBILE_ATTR_VALUE "value"
+#define BOINK_MOBILE_ATTR_PLACEHOLDER "placeholder"
+#define BOINK_MOBILE_ATTR_TITLE "title"
+#define BOINK_MOBILE_ATTR_CHECKED "checked"
+#define BOINK_MOBILE_ATTR_CHOICES "choices"
+#define BOINK_MOBILE_ATTR_ASSET "asset"
+#define BOINK_MOBILE_ATTR_IOS_SYMBOL "ios-symbol"
+
+/*
+ * Events and their payload bytes: click and submit send no bytes; input sends the full
+ * text; change sends "true" or "false" (checkbox) or the selected title (picker).
+ */
+#define BOINK_MOBILE_EVENT_CLICK "click"
+#define BOINK_MOBILE_EVENT_INPUT "input"
+#define BOINK_MOBILE_EVENT_CHANGE "change"
+#define BOINK_MOBILE_EVENT_SUBMIT "submit"
+
+/* --- Words (DESIGN-mobile-vocabulary.md 3, wire rules) ------------------------ */
+
+/*
+ * Syntax: case-sensitive ASCII words. A number is base-10 digits with no sign, no
+ * separator and no leading zero (0 is "0"), at most 4294967295. Absent is the default;
+ * empty is not absent (submit=""). The same decoder reads a static ATTRDEF value and an
+ * ATTR or PROP value.
+ *
+ * width, height: wrap | fill | fixed:N | min:N | max:N (logical units: 1 dp, 1 pt).
+ * Default wrap.
+ */
+#define BOINK_MOBILE_LENGTH_WRAP "wrap"
+#define BOINK_MOBILE_LENGTH_FILL "fill"
+#define BOINK_MOBILE_LENGTH_FIXED "fixed:"
+#define BOINK_MOBILE_LENGTH_MIN "min:"
+#define BOINK_MOBILE_LENGTH_MAX "max:"
+
+/* spacing: N. padding: "START TOP END BOTTOM", four N with one space. Default 0. */
+
+/* align of column and form (cross axis). Default start. */
+#define BOINK_MOBILE_HALIGN_START "start"
+#define BOINK_MOBILE_HALIGN_CENTER "center"
+#define BOINK_MOBILE_HALIGN_END "end"
+
+/* align of row (cross axis). Default top. */
+#define BOINK_MOBILE_VALIGN_TOP "top"
+#define BOINK_MOBILE_VALIGN_CENTER "center"
+#define BOINK_MOBILE_VALIGN_BOTTOM "bottom"
+
+/*
+ * color, compose-ripple-color: a token, or "#rrggbb" (six lowercase hex digits, the same
+ * in light and dark mode). The host resolves a token at render time through the active
+ * palette. transparent is always fully clear and is not in a palette. A malformed color
+ * is a debug report and on-surface in release.
+ */
+#define BOINK_MOBILE_COLOR_PRIMARY "primary"
+#define BOINK_MOBILE_COLOR_ON_PRIMARY "on-primary"
+#define BOINK_MOBILE_COLOR_SURFACE "surface"
+#define BOINK_MOBILE_COLOR_ON_SURFACE "on-surface"
+#define BOINK_MOBILE_COLOR_SECONDARY "secondary"
+#define BOINK_MOBILE_COLOR_ERROR "error"
+#define BOINK_MOBILE_COLOR_OUTLINE "outline"
+#define BOINK_MOBILE_COLOR_TRANSPARENT "transparent"
+
+/*
+ * palette: "TOKEN=VALUE" entries joined by ";", in the order primary, on-primary, surface,
+ * on-surface, secondary, error, outline, each token at most once. VALUE is "#rrggbb" (the
+ * same in both modes) or "#rrggbb/#rrggbb" (light, then dark). "" is no override. The
+ * nearest ancestor palette wins for each token, then the host default below.
+ *
+ * Default palette (decision D4, frozen by P1): the Material 3 baseline scheme, the same
+ * values as the defaults of Compose material3 lightColorScheme() and darkColorScheme().
+ * A host shell can replace it at build time (dynamic color, a brand theme), but it must
+ * give all seven tokens in both modes.
+ *
+ * token        light     dark      Material 3 tone
+ * primary      #6750a4   #d0bcff   primary 40 / 80
+ * on-primary   #ffffff   #381e72   primary 100 / 20
+ * surface      #fef7ff   #141218   neutral 98 / 6
+ * on-surface   #1d1b20   #e6e0e9   neutral 10 / 90
+ * secondary    #625b71   #ccc2dc   secondary 40 / 80
+ * error        #b3261e   #f2b8b5   error 40 / 80
+ * outline      #79747e   #938f99   neutral variant 50 / 60
+ */
+#define BOINK_MOBILE_PALETTE_PRIMARY_LIGHT 0x6750a4u
+#define BOINK_MOBILE_PALETTE_PRIMARY_DARK 0xd0bcffu
+#define BOINK_MOBILE_PALETTE_ON_PRIMARY_LIGHT 0xffffffu
+#define BOINK_MOBILE_PALETTE_ON_PRIMARY_DARK 0x381e72u
+#define BOINK_MOBILE_PALETTE_SURFACE_LIGHT 0xfef7ffu
+#define BOINK_MOBILE_PALETTE_SURFACE_DARK 0x141218u
+#define BOINK_MOBILE_PALETTE_ON_SURFACE_LIGHT 0x1d1b20u
+#define BOINK_MOBILE_PALETTE_ON_SURFACE_DARK 0xe6e0e9u
+#define BOINK_MOBILE_PALETTE_SECONDARY_LIGHT 0x625b71u
+#define BOINK_MOBILE_PALETTE_SECONDARY_DARK 0xccc2dcu
+#define BOINK_MOBILE_PALETTE_ERROR_LIGHT 0xb3261eu
+#define BOINK_MOBILE_PALETTE_ERROR_DARK 0xf2b8b5u
+#define BOINK_MOBILE_PALETTE_OUTLINE_LIGHT 0x79747eu
+#define BOINK_MOBILE_PALETTE_OUTLINE_DARK 0x938f99u
+
+/*
+ * text-style: Material displayLarge, headlineMedium, titleLarge, bodyLarge, bodyMedium,
+ * labelLarge, labelSmall; SwiftUI largeTitle, title, title2, body, callout, headline,
+ * caption. Default body-large. One scalable unit is 1 sp or 1 Dynamic Type point.
+ */
+#define BOINK_MOBILE_STYLE_DISPLAY_LARGE "display-large"
+#define BOINK_MOBILE_STYLE_HEADLINE_MEDIUM "headline-medium"
+#define BOINK_MOBILE_STYLE_TITLE_LARGE "title-large"
+#define BOINK_MOBILE_STYLE_BODY_LARGE "body-large"
+#define BOINK_MOBILE_STYLE_BODY_MEDIUM "body-medium"
+#define BOINK_MOBILE_STYLE_LABEL_LARGE "label-large"
+#define BOINK_MOBILE_STYLE_LABEL_SMALL "label-small"
+
+/* variant of button. Default filled (DESIGN-mobile-vocabulary.md 1: filled controls). */
+#define BOINK_MOBILE_VARIANT_FILLED "filled"
+#define BOINK_MOBILE_VARIANT_TONAL "tonal"
+#define BOINK_MOBILE_VARIANT_OUTLINED "outlined"
+#define BOINK_MOBILE_VARIANT_TEXT "text"
+#define BOINK_MOBILE_VARIANT_ELEVATED "elevated"
+
+/* enabled (default true), checked (default false): ATTR strings, not BOOL presence. */
+#define BOINK_MOBILE_BOOL_TRUE "true"
+#define BOINK_MOBILE_BOOL_FALSE "false"
+
+/*
+ * choices: the titles joined by "\n" ("" is no choice); a title has no CR or LF. The
+ * picker's value and its change payload are a title, not an index. submit: presence (the
+ * static value ""). title, placeholder, value, id, aria-label, asset: any UTF-8 text.
+ */
+#define BOINK_MOBILE_SEP_CHOICES "\n"
+#define BOINK_MOBILE_SEP_PALETTE ";"
+
+/* Motion: MobileAnim defaults (A1-SPEC.md 1.4); dx and dy in logical units. */
+#define BOINK_MOBILE_ANIM_DURATION_MS 400u
+#define BOINK_MOBILE_ANIM_DELAY_MS 0u
+
+#endif /* BOINK_MOBILE_H */
