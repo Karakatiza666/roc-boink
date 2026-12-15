@@ -1,0 +1,11 @@
+# The stripped libboink_app.so per ABI and the debug APK (bytes) that zig build android-apk may not
+# exceed (PLAN.md A8, risk 7). counter_tpl, Roc nightly-2026-11-30-67e986d, Zig 0.17.0, NDK 27.2.12479018,
+# measured 2026-12-15 (A8); the limits are those sizes, no headroom. A change that grows one must say why here.
+# The debug APK is mostly the Compose dex (no R8 in a debug build); the release APK has R8 shrinking and no Probe
+# (release-apk: debug-signed for the checks; dex 1872480 B of 18.4 MB in the debug APK, resources.arsc 89688 B of 468372 B).
+# A9: apk +32 B (Probe.kt, the safe drawing insets of Views.kt, adjustResize).
+# Notices: assets/licenses/ (bionic BSD-2-Clause, Apache-2.0) added: apk +5658 B, release-apk +5170 B.
+so-arm64-v8a 975800
+so-x86_64 1106608
+apk 28731820
+release-apk 4154405

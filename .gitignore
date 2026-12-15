@@ -34,3 +34,6 @@ __pycache__/
 tests/plugin/markdown/commonmark.txt
 # boink dev and boink build: the per-app working directory (zig/boink/src/dev.zig)
 .boink/
+
+.devcontainer
+opencode.json

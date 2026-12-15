@@ -1,0 +1,133 @@
+// Hand-made batches and a scripted engine for the lifecycle, arena and disposal tests.
+package dev.boink.host
+
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** Records and arena of one batch, written as boink_engine.h lays them out. */
+class Ops {
+    private val recs = ByteArrayOutputStream()
+    private val arena = ByteArrayOutputStream()
+
+    private fun s(v: String): Pair<Int, Int> {
+        if (v.isEmpty()) return 0 to 0
+        val b = v.toByteArray()
+        val off = arena.size()
+        arena.write(b)
+        return off to b.size
+    }
+
+    fun rec(code: Int, a: Int = 0, b: Int = 0, c: Int = 0, d: Int = 0, s1: String = "", s2: String = ""): Ops {
+        val (o1, l1) = s(s1)
+        val (o2, l2) = s(s2)
+        val bb = ByteBuffer.allocate(Wire.RECORD_SIZE).order(ByteOrder.LITTLE_ENDIAN)
+        for (x in intArrayOf(code, a, b, c, d, o1, l1, o2, l2)) bb.putInt(x)
+        recs.write(bb.array())
+        return this
+    }
+
+    fun template(id: Int, protos: Int, handlers: Int = 0, slots: Int = 0) = rec(Wire.TEMPLATE, id, protos, handlers, slots)
+    fun proto(kind: Int, parent: Int, defs: Int = 0, name: String = "") = rec(Wire.PROTO, kind, parent, defs, s1 = name)
+    fun attrdef(code: Int, index: Int, name: String, value: String = "") = rec(Wire.ATTRDEF, code, index, s1 = name, s2 = value)
+    fun handler(proto: Int, index: Int, event: String) = rec(Wire.HANDLER, proto, index, 0, s1 = event)
+    fun slot(anchor: Int, kind: Int, child: Int, list: Int) = rec(Wire.SLOT, anchor, kind, child, list)
+    fun clone(tmpl: Int, base: Int, before: Int, block: Int) = rec(Wire.CLONE, tmpl, base, before, block)
+    fun text(node: Int, v: String) = rec(Wire.TEXT, node, s2 = v)
+    fun prop(node: Int, index: Int, name: String, v: String) = rec(Wire.PROP, node, index, s1 = name, s2 = v)
+    fun move(first: Int, last: Int, before: Int) = rec(Wire.MOVE, first, last, before)
+    fun remove(first: Int, last: Int) = rec(Wire.REMOVE, first, last)
+    fun leave(block: Int, first: Int, last: Int, base: Int) = rec(Wire.LEAVE, block, first, last, base)
+    fun revive(first: Int, last: Int, block: Int, base: Int) = rec(Wire.REVIVE, first, last, block, base)
+    fun timer(id: Int, ms: Long) = rec(Wire.TIMER, id, ms.toInt(), (ms ushr 32).toInt())
+
+    fun records(): ByteArray = recs.toByteArray()
+    fun arena(): ByteArray = arena.toByteArray()
+}
+
+/**
+ * The fixture app: a column with a button ("click" handler 0) whose text is a hole, a text field
+ * (value hole, "input" handler 1), and a list anchor for row blocks (template 2: row > text with
+ * data-boink-out, "click" handler 0 on the row). Root block 0 at base 1.
+ */
+object Fixture {
+    const val BUTTON = 2
+    const val LABEL = 3
+    const val FIELD = 4
+    const val LIST = 5
+    const val ANCHOR = 6
+
+    fun mount(): Ops = Ops()
+        .template(1, 6, 2, 1)
+        .proto(Wire.ELEMENT, Wire.NONE, name = "column")
+        .proto(Wire.ELEMENT, 0, name = "button")
+        .proto(Wire.HOLE_TEXT, 1)
+        .proto(Wire.ELEMENT, 0, 1, "text-field").attrdef(Wire.HOLE_PROP, 0, "value")
+        .proto(Wire.ELEMENT, 0, name = "list")
+        .proto(Wire.ANCHOR, 4)
+        .handler(1, 0, "click")
+        .handler(3, 1, "input")
+        .slot(5, 0, 2, 1)
+        .template(2, 2, 1)
+        .proto(Wire.ELEMENT, Wire.NONE, name = "row")
+        .proto(Wire.ELEMENT, 0, 1, "text").attrdef(Wire.STATIC, 0, "data-boink-out", "fade duration=200 delay=0")
+        .handler(0, 0, "click")
+        .clone(1, 1, Wire.NONE, 0)
+        .text(LABEL, "0")
+
+    /** Row block [block] at [base], before the list anchor (or before node [before]). */
+    fun row(ops: Ops, base: Int, block: Int, before: Int = ANCHOR): Ops = ops.clone(2, base, before, block)
+}
+
+/** Each entry takes the next scripted batch; it checks that it is never entered twice at once. */
+class ScriptEngine : Engine {
+    val batches = ArrayDeque<Ops>()
+    val calls = ArrayList<String>()
+    var result = 1
+    var inside = false
+    var reentered = 0
+    var deinits = 0
+    var onEntry: (String) -> Unit = {}
+    private var rec = ByteArray(0)
+    private var arena = ByteArray(0)
+
+    private fun entry(what: String): Int {
+        if (inside) reentered += 1
+        inside = true
+        try {
+            calls.add(what)
+            onEntry(what)
+            val b = batches.removeFirstOrNull() ?: Ops()
+            rec = b.records()
+            arena = b.arena()
+            return result
+        } finally {
+            inside = false
+        }
+    }
+
+    override fun start(flags: ByteArray, options: Int) { entry("start") }
+    override fun dispatch(block: Int, handler: Int, data: ByteArray) = entry("dispatch $block $handler ${data.decodeToString()}")
+    override fun fire(block: Int, sub: Int, data: ByteArray) = entry("fire $block $sub")
+    override fun timer(id: Int, now: Long) = entry("timer $id $now")
+    override fun left(block: Int) = entry("left $block")
+    override fun ops() = rec
+    override fun arena() = arena
+
+    // The native buffers are reused: clear() overwrites what ops() and arena() gave.
+    override fun clear() {
+        rec.fill(0x55)
+        arena.fill(0x55)
+    }
+
+    override fun deinit() { deinits += 1 }
+}
+
+/** A started host on a ScriptEngine with the Fixture mounted. */
+fun fixtureHost(clock: () -> Long = { 1000L }): Pair<Host, ScriptEngine> {
+    val e = ScriptEngine()
+    e.batches.add(Fixture.mount())
+    val h = Host(e, clock)
+    h.start()
+    return h to e
+}

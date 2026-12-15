@@ -1,0 +1,28 @@
+# examples/android/search_tpl on the Android recording sink (experiments/skip-cross-compile
+# PLAN.md A6): the steps of tests/macos/search.steps, on the same adapter and scheduler. The
+# transcript must equal the macOS twin's under the rules of search.parity (parity.py).
+start
+dump
+advance 100
+dump
+advance 200
+dump
+click button "inc"
+fill text-field "slow"
+advance 1000
+fill text-field "b"
+advance 300
+dump
+advance 1000
+fill text-field "fail"
+advance 300
+dump
+click button "Retry"
+advance 300
+dump
+click button "later"
+advance 50
+fill text-field "b"
+advance 300
+dump
+render

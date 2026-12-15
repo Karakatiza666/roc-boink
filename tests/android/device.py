@@ -1,0 +1,699 @@
+#!/usr/bin/env python3
+"""The A9 checklist on one device (experiments/skip-cross-compile PLAN.md A9).
+
+  device.py MODE SERIAL APK_DIR [ITEM...]
+
+MODE: emulator (x86_64) or phone (arm64-v8a). APK_DIR holds counter.apk, rows.apk, fade.apk,
+tasks.apk and crash.apk (scripts/android-device.sh). ITEM: one of ITEMS (default: all).
+Each check prints PASS or FAIL; the exit code is 1 when one failed. The app is uninstalled at
+the end, the rotation settings are restored, and /data/local/tmp/boink-ui.xml is deleted.
+
+Input goes through `adb shell input` (taps, key events, text), node bounds come from
+`uiautomator dump`, the mirror state from the app's probe (Probe.kt: `am start --es boink.probe`,
+then `run-as` reads files/probe.json). Where a state is compared, it is the P1 corpus
+(tests/mobile/parity/<case>/state.jsonl) of the Linux recording sink.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+ADB = os.environ.get("ADB", "/opt/android-sdk/platform-tools/adb")
+PKG = "dev.boink.host"
+ACT = PKG + "/.MainActivity"
+UI = "/data/local/tmp/boink-ui.xml"
+GBOARD = "com.google.android.inputmethod.latin"
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ABI = {"emulator": "x86_64", "phone": "arm64-v8a"}
+# item: the APK it runs on, in run order.
+ITEMS = [
+    ("load", "counter"), ("abi", "counter"), ("counter", "counter"), ("rotation", "counter"),
+    ("back", "counter"), ("teardown", "counter"),
+    ("ime", "rows"), ("focus-scroll", "rows"), ("rotation-field", "rows"), ("gboard", "rows"),
+    ("anims", "fade"),
+    ("tasks", "tasks"), ("art-signals", "tasks"),
+    ("fatal", "crash"),
+]
+# An item that goes on from the state another item left: that one runs first.
+NEEDS = {"focus-scroll": "ime", "art-signals": "tasks"}
+
+
+class Fail(Exception):
+    pass
+
+
+def corpus(case):
+    with open(os.path.join(ROOT, "tests/mobile/parity", case, "state.jsonl")) as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def strip(state, *keys):
+    return {k: v for k, v in state.items() if k not in keys}
+
+
+def texts(tree):
+    """The text of each text node of a state tree, in order."""
+    out = []
+    _, _, kind, name, _, kids = tree
+    if kind in (1, 2):
+        out.append(name)
+    for k in kids:
+        out += texts(k)
+    return out
+
+
+def attrs(tree, tag):
+    """The attributes of each element `tag` of a state tree, in order."""
+    out = []
+    _, _, kind, name, a, kids = tree
+    if kind == 0 and name == tag:
+        out.append(a)
+    for k in kids:
+        out += attrs(k, tag)
+    return out
+
+
+class Device:
+    def __init__(self, serial):
+        self.serial = serial
+        self.seq = 0
+
+    def adb(self, *args, check=True, timeout=120):
+        r = subprocess.run([ADB, "-s", self.serial, *args], capture_output=True, text=True, timeout=timeout)
+        if check and r.returncode != 0:
+            raise Fail(f"adb {' '.join(args)}: exit {r.returncode}: {r.stderr.strip() or r.stdout.strip()}")
+        return r.stdout
+
+    def sh(self, cmd, check=True, timeout=60):
+        return self.adb("shell", cmd, check=check, timeout=timeout)
+
+    def pid(self):
+        return self.sh(f"pidof {PKG}", check=False).strip()
+
+    def launch(self, cold=False, flags=""):
+        out = self.sh(f"am start -W {'-S ' if cold else ''}{flags} -n {ACT}")
+        if "Status: ok" not in out:
+            raise Fail(f"am start: {out.strip()}")
+        time.sleep(0.5)
+
+    def probe(self, what="state"):
+        self.seq += 1
+        self.sh(f"am start -n {ACT} --es boink.probe {what} --ei boink.seq {self.seq}")
+        end = time.time() + 15
+        while time.time() < end:
+            out = self.sh(f"run-as {PKG} cat files/probe.json", check=False)
+            try:
+                m = json.loads(out)
+            except ValueError:
+                m = {}
+            if m.get("seq") == self.seq:
+                if "state" in m:
+                    m["state"] = json.loads(m["state"])
+                return m
+            time.sleep(0.2)
+        raise Fail(f"probe {what}: no answer (pid {self.pid() or 'none'})")
+
+    def state(self):
+        return self.probe()["state"]
+
+    def wait_state(self, want, drop=(), timeout=8):
+        """Probe until the state (without the keys `drop`) is `want`."""
+        end = time.time() + timeout
+        while True:
+            got = strip(self.state(), *drop)
+            if got == want:
+                return got
+            if time.time() > end:
+                raise Fail("state differs from the corpus:\n  want " + json.dumps(want)[:600] + "\n  got  " + json.dumps(got)[:600])
+            time.sleep(0.3)
+
+    def wait_texts(self, pred, what, timeout=8):
+        end = time.time() + timeout
+        while True:
+            s = self.state()
+            t = texts(s["tree"])
+            if pred(t):
+                return s
+            if time.time() > end:
+                raise Fail(f"{what}: texts are {t}")
+            time.sleep(0.3)
+
+    def ui(self):
+        for _ in range(5):
+            out = self.sh(f"uiautomator dump {UI}", check=False)
+            if "dumped" in out:
+                xml = self.sh(f"cat {UI}")
+                return ET.fromstring(xml[xml.index("<"):])
+            time.sleep(0.5)
+        raise Fail("uiautomator dump failed: " + out.strip())
+
+    def nodes(self, text=None, cls=None, root=None):
+        root = root if root is not None else self.ui()
+        return [n for n in root.iter("node") if (text is None or n.get("text") == text) and (cls is None or n.get("class") == cls)]
+
+    @staticmethod
+    def center(n):
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+        return (x1 + x2) // 2, (y1 + y2) // 2
+
+    def tap(self, text=None, cls=None, index=0, root=None, settle=0.4):
+        ns = self.nodes(text, cls, root)
+        if len(ns) <= index:
+            raise Fail(f"no node text={text!r} class={cls} on screen")
+        x, y = self.center(ns[index])
+        self.sh(f"input tap {x} {y}")
+        time.sleep(settle)
+
+    def key(self, *codes):
+        self.sh("input keyevent " + " ".join(codes))
+        time.sleep(0.3)
+
+    def text(self, s):
+        self.sh(f"input text {s}")
+        time.sleep(0.4)
+
+    def ime_shown(self):
+        return "mInputShown=true" in self.sh("dumpsys input_method")
+
+    def ui_windows(self):
+        """The UI tree of every window, the soft keyboard too (a plain dump has the app window only)."""
+        for _ in range(5):
+            out = self.sh(f"uiautomator dump --windows {UI}", check=False)
+            if "dumped" in out:
+                xml = self.sh(f"cat {UI}")
+                return ET.fromstring(xml[xml.index("<"):])
+            time.sleep(0.5)
+        raise Fail("uiautomator dump --windows failed: " + out.strip())
+
+    def logcat(self, *args):
+        return self.adb("logcat", "-d", *args, timeout=60)
+
+    def no_crash(self, since_pid):
+        """No Java exception or native crash of the app in the log since the last clear."""
+        crash = self.logcat("-b", "crash")
+        main = self.logcat("-s", "AndroidRuntime:E", "ActivityManager:E")
+        bad = [l for l in (crash + main).splitlines() if PKG in l or f"pid: {since_pid}" in l or "FATAL EXCEPTION" in l]
+        if bad:
+            raise Fail("a crash in the log: " + " | ".join(bad[:4]))
+
+
+class Run:
+    def __init__(self, mode, serial, apks, items):
+        self.mode, self.abi = mode, ABI[mode]
+        self.d = Device(serial)
+        self.apks = apks
+        self.items = items
+        self.results = []
+        self.rotation = None
+
+    # ------------------------------------------------------------ helpers
+
+    def install(self, app):
+        path = os.path.join(self.apks, app + ".apk")
+        self.d.adb("install", "-r", "-t", path, timeout=300)
+        self.d.adb("logcat", "-b", "all", "-c")
+
+    def rotate(self, to):
+        if self.rotation is None:
+            self.rotation = (self.d.sh("settings get system accelerometer_rotation").strip(), self.d.sh("settings get system user_rotation").strip())
+        # Lock first, then turn: a lock while the screen turns writes the current rotation back.
+        if self.d.sh("settings get system accelerometer_rotation").strip() != "0":
+            self.d.sh("settings put system accelerometer_rotation 0")
+        self.d.sh(f"settings put system user_rotation {to}")
+        return self.wait_rotation(to)
+
+    def wait_rotation(self, to):
+        end = time.time() + 10
+        while time.time() < end:
+            time.sleep(0.7)
+            r = self.d.ui()
+            if r.get("rotation") == str(to):
+                return r
+        raise Fail(f"the screen did not turn to rotation {to}")
+
+    def restore_rotation(self):
+        """The rotation settings as they were, after the screen is back at the saved rotation."""
+        if self.rotation is None:
+            return
+        acc, user = self.rotation
+        self.rotation = None
+        if user != "null":
+            self.d.sh(f"settings put system user_rotation {user}", check=False)
+            if self.d.sh("settings get system accelerometer_rotation").strip() == "0":
+                self.wait_rotation(int(user))
+        if acc == "null":
+            self.d.sh("settings delete system accelerometer_rotation", check=False)
+        elif self.d.sh("settings get system accelerometer_rotation").strip() != acc:
+            self.d.sh(f"settings put system accelerometer_rotation {acc}", check=False)
+        got = (self.d.sh("settings get system accelerometer_rotation").strip(), self.d.sh("settings get system user_rotation").strip())
+        if got != (acc, user):
+            raise Fail(f"rotation settings are {got}, not the saved {(acc, user)}")
+
+    # ------------------------------------------------------------ counter.apk
+
+    def t_load(self):
+        """Cold start: the library loads, the engine starts, the first batch is the Linux sink's turn 0."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        if not pid:
+            raise Fail("no process after am start")
+        self.d.wait_state(corpus("counter")[0])
+        log = self.d.logcat("-s", "AndroidRuntime", "linker", "Boink")
+        if "UnsatisfiedLinkError" in log or "dlopen failed" in log:
+            raise Fail("the library did not load: " + log[-400:])
+        self.d.no_crash(pid)
+        return f"pid {pid}, state = counter turn 0"
+
+    def t_abi(self):
+        """The device ABI's library runs (primaryCpuAbi: not the translated ABI), mapped in place from the APK."""
+        dev = self.d.sh("getprop ro.product.cpu.abi").strip()
+        page = self.d.sh("getconf PAGE_SIZE").strip()
+        if dev != self.abi:
+            raise Fail(f"device ABI {dev}, mode {self.mode} needs {self.abi}")
+        pkg = self.d.sh(f"dumpsys package {PKG}")
+        m = re.search(r"primaryCpuAbi=(\S+)", pkg)
+        if not m or m.group(1) != self.abi:
+            raise Fail(f"the app runs as {m.group(1) if m else '?'}, not {self.abi}")
+        pid = self.d.pid()
+        maps = self.d.sh(f"run-as {PKG} cat /proc/{pid}/maps")
+        if any(l.endswith("libboink_app.so") for l in maps.splitlines()):
+            raise Fail("libboink_app.so is an extracted file, not mapped from the APK")
+        if not any("r-xp" in l and l.endswith("base.apk") for l in maps.splitlines()):
+            raise Fail("no executable mapping of base.apk (the library in place)")
+        return f"{dev}, page {page} B, libboink_app.so mapped from base.apk"
+
+    def t_counter(self):
+        """+ + + - then Reset: each state is the Linux sink's state after the same intents."""
+        c = corpus("counter")
+        self.d.launch(cold=True)
+        self.d.wait_state(c[0])
+        root = self.d.ui()
+        for label, turn in (("+", 1), ("+", 2), ("+", 3), ("-", 4)):
+            self.d.tap(label, root=root)
+            self.d.wait_state(c[turn])
+        self.d.tap("Reset", root=root)
+        self.d.wait_state(c[5])
+        return "turns 1..5 = corpus"
+
+    def t_rotation(self):
+        """Turn the screen: the Activity is new, the session is the same (no new start, no remount)."""
+        self.d.launch(cold=True)
+        root = self.d.ui()
+        self.d.tap("+", root=root)
+        self.d.tap("+", root=root)
+        before = self.d.wait_texts(lambda t: t[0] == "2", "count 2")
+        pid = self.d.pid()
+        try:
+            self.rotate(1)
+            after = self.d.state()
+            if after != before or self.d.pid() != pid:
+                raise Fail(f"the state changed on rotation: turn {before['turn']} -> {after['turn']}, texts {texts(after['tree'])}")
+            self.d.tap("+")
+            self.d.wait_texts(lambda t: t[0] == "3", "+ after rotation")
+            self.rotate(0)
+            self.d.wait_texts(lambda t: t[0] == "3", "count after rotating back")
+        finally:
+            self.restore_rotation()
+        self.d.no_crash(pid)
+        return "count 2 kept, + works in landscape, turns unchanged"
+
+    def t_back(self):
+        """Back leaves the screen; the session lives; a relaunch shows the same tree and takes input."""
+        self.d.launch(cold=True)
+        self.d.tap("+")
+        before = self.d.wait_texts(lambda t: t[0] == "1", "count 1")
+        pid = self.d.pid()
+        self.d.key("KEYCODE_BACK")
+        time.sleep(1)
+        top = self.d.sh("dumpsys activity activities | grep -E 'topResumedActivity|ResumedActivity:'", check=False)
+        if PKG in top:
+            raise Fail("the app is still resumed after Back: " + top.strip())
+        if self.d.pid() != pid:
+            raise Fail("Back ended the process")
+        self.d.launch()
+        if self.d.state() != before:
+            raise Fail("the tree changed after Back and relaunch")
+        self.d.tap("+")
+        self.d.wait_texts(lambda t: t[0] == "2", "+ after relaunch")
+        self.d.no_crash(pid)
+        return "background, same pid, same state, + works"
+
+    def t_teardown(self):
+        """A new Activity in a live process keeps the session; a killed process mounts fresh."""
+        c0 = corpus("counter")[0]
+        self.d.launch(cold=True)
+        self.d.tap("+")
+        kept = self.d.wait_texts(lambda t: t[0] == "1", "count 1")
+        pid = self.d.pid()
+        # FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK: the old Activity goes, a new one comes.
+        self.d.launch(flags="-f 0x10008000")
+        if self.d.pid() != pid or self.d.state() != kept:
+            raise Fail("a new Activity lost the session")
+        # Background kill, then cold start: a fresh mount, never restored handles.
+        self.d.key("KEYCODE_HOME")
+        # am kill takes only a cached process: try until the system made it one.
+        for _ in range(20):
+            self.d.sh(f"am kill {PKG}")
+            time.sleep(0.5)
+            if not self.d.pid():
+                break
+        else:
+            raise Fail("am kill left the process (not cached after 10 s)")
+        self.d.launch()
+        self.d.wait_state(c0)
+        self.d.sh(f"am force-stop {PKG}")
+        time.sleep(0.5)
+        if self.d.pid():
+            raise Fail("force-stop left the process")
+        self.d.launch()
+        self.d.wait_state(c0)
+        self.d.no_crash(pid)
+        return "new Activity keeps state; kill and force-stop mount turn 0 fresh"
+
+    # ------------------------------------------------------------ rows.apk
+
+    def field(self, root=None):
+        ns = self.d.nodes(cls="android.widget.EditText", root=root)
+        if not ns:
+            raise Fail("no text field on screen")
+        return ns[0]
+
+    def t_ime(self):
+        """The soft keyboard comes up; typed text and a mid-string insert reach the engine, caret in place."""
+        c = corpus("rows")
+        self.d.launch(cold=True)
+        self.d.wait_state(c[0])
+        self.d.tap(cls="android.widget.EditText", settle=1.0)
+        if not self.d.ime_shown():
+            raise Fail("no soft keyboard after a tap on the field")
+        self.d.text("mlk")
+        self.d.wait_state(strip(c[1], "turn"), drop=("turn",))
+        self.d.key("KEYCODE_MOVE_HOME")
+        self.d.key("KEYCODE_DPAD_RIGHT")
+        self.d.text("i")
+        self.d.wait_state(strip(c[2], "turn"), drop=("turn",))
+        shown = self.field().get("text")
+        if shown != "milk":
+            raise Fail(f"the field shows {shown!r}, not 'milk'")
+        # A burst: several key events in one `input` call reach the field inside one frame.
+        burst = "abcdefgh"
+        self.d.text(burst)
+        want = "mi" + burst + "lk"
+        end = time.time() + 5
+        while self.field().get("text") != want and time.time() < end:
+            time.sleep(0.3)
+        shown = self.field().get("text")
+        if shown != want:
+            raise Fail(f"a burst of {len(burst)} keys left {shown!r}, not {want!r}")
+        # Caret moves in one call: Home, then two Right keys, so the caret is at 2; 'X' goes there.
+        self.d.key("KEYCODE_MOVE_HOME", "KEYCODE_DPAD_RIGHT", "KEYCODE_DPAD_RIGHT")
+        self.d.text("X")
+        want = "mi" + "X" + burst + "lk"
+        end = time.time() + 5
+        while self.field().get("text") != want and time.time() < end:
+            time.sleep(0.3)
+        shown = self.field().get("text")
+        if shown != want:
+            raise Fail(f"Home, Right, Right, 'X' left {shown!r}, not {want!r}")
+        # Remove the burst and the X (one call), so the later items start from 'milk'.
+        self.d.key(*["KEYCODE_FORWARD_DEL"] * len(burst), "KEYCODE_DEL")
+        self.d.wait_state(strip(c[2], "turn"), drop=("turn",))
+        return "keyboard up; 'mlk', then 'i' at 1 = corpus turns 1, 2; a key burst and a caret burst kept"
+
+    def t_gboard(self):
+        """Gboard taps: composing text, a suggestion, Delete and a mid-string insert reach the engine."""
+        ime = self.d.sh("settings get secure default_input_method").strip()
+        if not ime.startswith(GBOARD):
+            return f"SKIP: the IME is {ime}, not Gboard"
+        self.d.launch(cold=True)
+        self.d.wait_state(corpus("rows")[0])
+        self.d.tap(cls="android.widget.EditText", settle=1.5)
+        if not self.d.ime_shown():
+            raise Fail("no soft keyboard after a tap on the field")
+
+        def gkey(desc):
+            for n in self.d.ui_windows().iter("node"):
+                if n.get("package") == GBOARD and n.get("clickable") == "true" and n.get("content-desc") == desc:
+                    x, y = self.d.center(n)
+                    self.d.sh(f"input tap {x} {y}")
+                    time.sleep(0.3)
+                    return
+            raise Fail(f"no Gboard key or suggestion {desc!r} (is the keyboard on its letter layer?)")
+
+        def engine_value():
+            def find(t):
+                if isinstance(t, list):
+                    if len(t) > 4 and t[3] == "text-field":
+                        return t[4].get("value")
+                    for c in t:
+                        r = find(c)
+                        if r is not None:
+                            return r
+            return find(self.d.state()["tree"])
+
+        def expect(want, what):
+            end = time.time() + 6
+            while True:
+                shown, held = self.field().get("text"), engine_value()
+                if shown == want and held == want:
+                    return
+                if time.time() > end:
+                    raise Fail(f"{what}: the field shows {shown!r}, the engine holds {held!r}, want {want!r}")
+                time.sleep(0.3)
+
+        for c in "mil":
+            gkey(c)
+        expect("mil", "composing 'mil'")
+        gkey("milk")
+        expect("milk ", "the suggestion 'milk' (Gboard adds a space)")
+        gkey("Delete")
+        expect("milk", "Delete after the suggestion")
+        gkey("y")
+        expect("milky", "a letter after the Delete (the caret is at the end)")
+        self.d.key("KEYCODE_MOVE_HOME")
+        gkey("a")
+        gkey("b")
+        expect("abmilky", "composing 'ab' at the start")
+        gkey("Delete")
+        expect("amilky", "Delete inside the composing word")
+        gkey("Space")
+        expect("a milky", "a space after the composing word")
+        return "Gboard: composing, suggestion, Delete, Home + composing, Space; field and engine agree at each step"
+
+    def t_focus_scroll(self):
+        """Focus stays in the field across submits; a long list scrolls and keeps row identity."""
+        c = corpus("rows")
+        root = self.d.ui()
+        self.d.tap("Add", root=root)
+        self.d.wait_state(strip(c[3], "turn"), drop=("turn",))
+        if self.field().get("focused") != "true":
+            raise Fail("the field lost the focus after Add")
+        # No tap on the field: the keys go to the focused field.
+        for word, turn in (("eggs", 5), ("bread", 7)):
+            self.d.text(word)
+            self.d.tap("Add", root=root)
+            self.d.wait_state(strip(c[turn], "turn"), drop=("turn",))
+        n = 3
+        for i in range(1, 21):
+            self.d.text(f"r{i:02d}")
+            self.d.tap("Add", root=root, settle=0.2)
+            n += 1
+        self.d.wait_texts(lambda t: f"{n} left" in "".join(t), f"{n} rows")
+        self.d.key("KEYCODE_BACK")
+        for _ in range(10):
+            if not self.d.ime_shown():
+                break
+            time.sleep(0.3)
+        else:
+            raise Fail("Back did not hide the keyboard")
+        root = self.d.ui()
+        if self.d.nodes("r20", root=root):
+            raise Fail("the list is not longer than the screen")
+        lists = [x for x in root.iter("node") if x.get("scrollable") == "true"]
+        if not lists:
+            raise Fail("no scrollable list")
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", lists[0].get("bounds")))
+        x = (x1 + x2) // 2
+        for _ in range(6):
+            self.d.sh(f"input swipe {x} {y2 - 40} {x} {y1 + 40} 300")
+            time.sleep(0.5)
+            if self.d.nodes("r20"):
+                break
+        else:
+            raise Fail("r20 never came on screen")
+        self.d.tap("r20")
+        s = self.d.wait_texts(lambda t: f"{n - 1} left" in "".join(t), "toggle of r20")
+        done = [a["title"] for a in attrs(s["tree"], "checkbox") if a.get("checked") == "true"]
+        if done != ["r20"]:
+            raise Fail(f"checked rows are {done}, not r20")
+        return f"focus kept over 23 submits; {n} rows, scrolled, r20 toggled"
+
+    def t_rotation_field(self):
+        """Rotation keeps a field's text being typed, and the caret at its end."""
+        self.d.launch(cold=True)
+        self.d.tap(cls="android.widget.EditText", settle=1.0)
+        self.d.text("par")
+        try:
+            self.rotate(1)
+            if self.field().get("text") != "par":
+                raise Fail(f"the field shows {self.field().get('text')!r} after rotation")
+            self.d.tap(cls="android.widget.EditText", settle=1.0)
+            self.d.key("KEYCODE_MOVE_END")
+            self.d.text("t")
+            s = self.d.state()
+            v = attrs(s["tree"], "text-field")[0].get("value")
+            if v != "part":
+                raise Fail(f"the value is {v!r} after rotation, not 'part'")
+        finally:
+            self.restore_rotation()
+        return "'par' kept, 'part' after typing in landscape"
+
+    # ------------------------------------------------------------ fade.apk
+
+    def turn_times(self):
+        out = {}
+        for line in self.d.logcat("-v", "epoch", "-s", "BoinkProbe").splitlines():
+            m = re.match(r"\s*(\d+\.\d+).*BoinkProbe: turn (\d+) (-?\d+) leaving=(\d+)", line)
+            if m:
+                out[int(m.group(2))] = (float(m.group(1)), int(m.group(4)))
+        return out
+
+    def t_anims(self):
+        """An outro plays for its time (200 ms), then its left removes the node: Linux turn 3."""
+        c = corpus("fade")
+        self.d.launch(cold=True)
+        self.d.wait_state(c[0])
+        root = self.d.ui()
+        self.d.tap("toggle", root=root)
+        self.d.wait_state(c[1])
+        time.sleep(0.5)
+        self.d.tap("toggle", root=root)
+        self.d.wait_state(c[3], timeout=5)
+        t = self.turn_times()
+        if 2 not in t or 3 not in t:
+            raise Fail(f"turn log {t}")
+        if t[2][1] == 0:
+            raise Fail("turn 2 left nothing leaving")
+        ms = (t[3][0] - t[2][0]) * 1000
+        if not 150 <= ms <= 2000:
+            raise Fail(f"the outro took {ms:.0f} ms, not about 200")
+        return f"outro {ms:.0f} ms, then left: state = fade turn 3"
+
+    # ------------------------------------------------------------ tasks.apk
+
+    def t_tasks(self):
+        """Fibers on this ABI: a sleeping task resumes and writes; a stack overflow abandons only its task."""
+        self.d.launch(cold=True)
+        root = self.d.ui()
+        pid = self.d.pid()
+        self.d.tap("Load", root=root)
+        self.d.wait_texts(lambda t: t[0].startswith("loaded at ") and t[1] == "1", "Load")
+        self.d.tap("Deep", root=root, settle=1.5)
+        log = self.d.logcat("-s", "Boink")
+        if "stack overflow (the stack guard)" not in log:
+            raise Fail("no guard log line after Deep: " + log[-300:])
+        if self.d.pid() != pid:
+            raise Fail("the process ended after Deep")
+        self.d.tap("Load", root=root)
+        self.d.wait_texts(lambda t: t[0].startswith("loaded at ") and t[1] == "2", "Load after Deep")
+        self.d.tap("Keep", root=root, settle=0.1)
+        self.d.tap("Hide", root=root)
+        self.d.wait_texts(lambda t: t[0] == "kept" and "Slow" not in t, "Keep, then Hide")
+        self.d.no_crash(pid)
+        return "sleep/resume, guard hit abandoned the task, root task outlived its branch"
+
+    def t_art_signals(self):
+        """With the guard's SIGSEGV handler in front, ART's implicit null checks still throw."""
+        pid = self.d.pid()
+        log = self.d.logcat("-s", "Boink")
+        if "stack overflow (the stack guard)" not in log:
+            raise Fail("the guard was not hit before (run tasks first)")
+        m = self.d.probe("npe")
+        if m.get("npe") != "caught 100000 of 100000":
+            raise Fail(f"npe probe: {m}")
+        if self.d.pid() != pid:
+            raise Fail("the process ended in the npe probe")
+        self.d.tap("Load")
+        self.d.wait_texts(lambda t: t[0].startswith("loaded at ") and t[1] == "3", "Load after the npe probe")
+        self.d.no_crash(pid)
+        return "100000 NPEs caught after a guard hit; the app goes on"
+
+    # ------------------------------------------------------------ crash.apk
+
+    def t_fatal(self):
+        """A Roc crash on the main stack: one fatal log line, SIGABRT, a tombstone, no hang."""
+        self.d.launch(cold=True)
+        self.d.tap("+")
+        self.d.wait_texts(lambda t: t[0] == "1", "+")
+        pid = self.d.pid()
+        self.d.adb("logcat", "-b", "all", "-c")
+        self.d.tap("crash", settle=0)
+        end = time.time() + 10
+        while self.d.pid() == pid and time.time() < end:
+            time.sleep(0.3)
+        if self.d.pid() == pid:
+            raise Fail("the process still runs 10 s after the crash (a hang)")
+        time.sleep(2)
+        main = self.d.logcat("-s", "Boink:F")
+        if "roc crashed: boink probe: a crash on purpose" not in main:
+            raise Fail("no fatal Boink line: " + main[-300:])
+        crash = self.d.logcat("-b", "crash")
+        if "SIGABRT" not in crash or PKG not in crash:
+            raise Fail("no SIGABRT crash dump of the app: " + crash[-300:])
+        if "Abort message: 'roc crashed: boink probe" not in crash:
+            raise Fail("the crash dump has no abort message")
+        tomb = self.d.logcat("-s", "tombstoned")
+        if f"received crash request for pid {pid}" not in tomb or "Tombstone written to" not in tomb:
+            raise Fail("no tombstone of the app: " + tomb[-300:])
+        self.d.launch()
+        self.d.wait_texts(lambda t: t[0] == "0", "relaunch after the crash")
+        return "F Boink line, SIGABRT dump with abort message, tombstone, relaunch at 0"
+
+    # ------------------------------------------------------------ run
+
+    def run(self):
+        installed = None
+        want = set(self.items) | {NEEDS[i] for i in self.items if i in NEEDS}
+        try:
+            for item, app in ITEMS:
+                if want and item not in want:
+                    continue
+                try:
+                    if installed != app:
+                        self.install(app)
+                        installed = app
+                    note = getattr(self, "t_" + item.replace("-", "_"))()
+                    self.results.append((item, "PASS", note))
+                except (Fail, subprocess.TimeoutExpired) as e:
+                    self.results.append((item, "FAIL", str(e)))
+                print(f"[android-device] {self.mode} {item}: {self.results[-1][1]} ({self.results[-1][2]})", flush=True)
+        finally:
+            try:
+                self.restore_rotation()
+            except Fail as e:
+                self.results.append(("restore", "FAIL", str(e)))
+            self.d.adb("uninstall", PKG, check=False)
+            self.d.sh(f"rm -f {UI}", check=False)
+        fails = [r for r in self.results if r[1] == "FAIL"]
+        print(f"[android-device] {self.mode} {self.d.serial}: {len(self.results) - len(fails)} PASS, {len(fails)} FAIL")
+        return 1 if fails else 0
+
+
+def main():
+    if len(sys.argv) < 4 or sys.argv[1] not in ABI:
+        print(__doc__, file=sys.stderr)
+        return 2
+    items = sys.argv[4:]
+    names = [i for i, _ in ITEMS]
+    for i in items:
+        if i not in names:
+            print(f"device.py: no item {i} (items: {' '.join(names)})", file=sys.stderr)
+            return 2
+    return Run(sys.argv[1], sys.argv[2], sys.argv[3], items).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

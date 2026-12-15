@@ -1,0 +1,68 @@
+#!/bin/sh
+# The device run of the Android host (experiments/skip-cross-compile PLAN.md A9), for zig build android-device.
+#   scripts/android-device.sh test MODE SERIAL ENGINE_A JNI_A NAME=APP_A...
+#       MODE emulator (x86_64) or phone (arm64-v8a). For each app: the link of platforms/android/apk.sh
+#       and one debug APK (OUT/<name>.apk); then tests/android/device.py runs the checklist on SERIAL.
+#   scripts/android-device.sh run MODE SERIAL [ITEM...]
+#       only the checklist, on the APKs of the last test run.
+# ANDROID_DEVICE_RELEASE=1: the APKs are release builds (R8, no Probe, debug key) and the run is the smoke
+# check tests/android/release_smoke.py (install, start, no JNI or class error in logcat) instead of device.py.
+# ANDROID_DEVICE_ONLY (a space list of items) limits the checklist. Not in CI: it needs a device.
+# Files: .tmp/android-device/<mode>.
+set -eu
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+export ANDROID_HOME=${ANDROID_HOME:-/opt/android-sdk}
+ADB=${ADB:-$ANDROID_HOME/platform-tools/adb}
+export ADB
+
+abi() { case $1 in emulator) echo x86_64 ;; phone) echo arm64-v8a ;; *) echo "android-device: MODE is emulator or phone, not $1" >&2; exit 2 ;; esac; }
+
+check() { # MODE SERIAL ITEM...
+	mode=$1 serial=$2
+	shift 2
+	[ "$("$ADB" -s "$serial" get-state 2>/dev/null)" = device ] || { echo "android-device: no device $serial (adb devices)" >&2; exit 1; }
+	# shellcheck disable=SC2086
+	python3 -I tests/android/device.py "$mode" "$serial" "$ROOT/.tmp/android-device/$mode" "$@" ${ANDROID_DEVICE_ONLY:-}
+}
+
+case ${1:-} in
+test)
+	[ $# -ge 6 ] || { echo "usage: $0 test MODE SERIAL ENGINE_A JNI_A NAME=APP_A..." >&2; exit 2; }
+	mode=$2 serial=$3 engine=$4 jni=$5
+	a=$(abi "$mode")
+	out=$ROOT/.tmp/android-device/$mode
+	shift 5
+	mkdir -p "$out"
+	for x in "$@"; do
+		name=${x%%=*}
+		echo "[android-device] $name: link $a, assemble"
+		rm -rf "$out/$name"
+		platforms/android/apk.sh link "$a" "$engine" "$jni" "${x#*=}" "$out/$name"
+		mkdir -p "$out/$name/jni/$a"
+		cp "$out/$name/stripped/libboink_app.so" "$out/$name/jni/$a/"
+		if [ "${ANDROID_DEVICE_RELEASE:-0}" = 1 ]; then
+			BOINK_RELEASE_DEBUG_SIGN=1 platforms/android/apk.sh assemble "$out/$name/jni" "$a" "$out/build" release
+			cp "$out/build/outputs/apk/release/app-release.apk" "$out/$name.apk"
+		else
+			platforms/android/apk.sh assemble "$out/$name/jni" "$a" "$out/build"
+			cp "$out/build/outputs/apk/debug/app-debug.apk" "$out/$name.apk"
+		fi
+	done
+	if [ "${ANDROID_DEVICE_RELEASE:-0}" = 1 ]; then
+		python3 -I tests/android/release_smoke.py "$serial" "$out"
+		exit
+	fi
+	check "$mode" "$serial"
+	;;
+run)
+	[ $# -ge 3 ] || { echo "usage: $0 run MODE SERIAL [ITEM...]" >&2; exit 2; }
+	abi "$2" > /dev/null
+	shift
+	check "$@"
+	;;
+*)
+	echo "usage: $0 test MODE SERIAL ENGINE_A JNI_A NAME=APP_A... | run MODE SERIAL [ITEM...]" >&2
+	exit 2
+	;;
+esac

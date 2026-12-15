@@ -34,6 +34,13 @@
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
 //!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; the macOS template apps on it (tests/macos/)
 //!   zig build macos-linux-spec  the specs of examples/macos/*/specs on it (scripts/spec-macos.sh)
+//!   zig build android-archive  examples/android/counter_tpl as the x64glibc and arm64glibc app archives, checked (A3)
+//!   zig build android-engine, android-engine-test  the Android engine adapter (staged macOS adapter, A4) and its tests
+//!   zig build android-linux-test  the Android template apps on the recording sink (tests/android/), parity with tests/macos/
+//!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
+//!   zig build android-batch-replay  the Kotlin host (platforms/android/host): P1 corpus replay, lifecycle, arena, disposal, JNI bridge (A7)
+//!   zig build android-apk  counter_tpl linked by NDK clang for both ABIs, ELF checks, Gradle APK, offline APK checks (A8)
+//!   zig build android-device -Dandroid-serial=S  the A9 checklist on a device or emulator (scripts/android-device.sh; not in CI)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dprebuilt-apps (the e2e-web-N parts and spec-web-apps skip the apps build: ci.sh's step apps ran),
 //! -Dprebuilt-spec-web (spec-web and the spec-web-mutants parts skip spec-web-build: ci.sh's step ran),
@@ -614,6 +621,10 @@ pub fn build(b: *std.Build) void {
     }
 
     addDvui(b, roc);
+    addMobile(b, roc);
+    addAndroidArchive(b, roc);
+    addAndroidRuntime(b);
+    addAndroidEngine(b, roc);
     addTailwind(b);
     addMacosEngine(b);
     addMacosLinux(b, roc);
@@ -779,6 +790,535 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     b.step("macos-linux-spec", "Run the specs of examples/macos/*/specs on the macOS platform's Linux test host (spec mode) and compare their verdict lines with the .verdict goldens").dependOn(&spec.step);
 }
 
+// The Android platform's app archives (experiments/skip-cross-compile PLAN.md A3): Roc has no
+// Android target, so an app is an archive of a glibc target that NDK clang links (A0, A8).
+//   zig build android-archive  examples/android/counter_tpl with `boink build --target=T` for
+//                              x64glibc and arm64glibc; tests/mobile/archive.py checks each
+//                              (machine, PIC, the provides, only hosted and runtime names open)
+fn addAndroidArchive(b: *std.Build, roc: []const u8) void {
+    const step = b.step("android-archive", "Build examples/android/counter_tpl as x64glibc and arm64glibc app archives and check their machine, provides and open names (tests/mobile/archive.py)");
+    const targets = [_]struct { roc: []const u8, machine: []const u8 }{
+        .{ .roc = "x64glibc", .machine = "X86-64" },
+        .{ .roc = "arm64glibc", .machine = "AArch64" },
+    };
+    const dir = "examples/android/counter_tpl";
+    var last: ?*std.Build.Step = null;
+    for (targets) |t| {
+        const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{t.roc}), "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("android-counter-{s}.a", .{t.roc}));
+        build_app.addFileArg(b.path(dir ++ "/app.roc"));
+        build_app.addFileInput(b.path(dir ++ "/Counter.boink"));
+        for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
+        build_app.has_side_effects = true;
+        if (boink_step) |s| build_app.step.dependOn(s);
+        // One Roc build at a time (memory).
+        if (last) |l| build_app.step.dependOn(l);
+        const check = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/archive.py" });
+        check.addFileArg(app_a);
+        check.addArg(t.machine);
+        check.addFileArg(b.path("platforms/android/main.roc"));
+        check.has_side_effects = true;
+        step.dependOn(&check.step);
+        last = &check.step;
+    }
+}
+
+// ==================================================================== Android engine adapter (A4)
+// experiments/skip-cross-compile PLAN.md A4: the macOS engine adapter and its C header, staged
+// with the Android root (platforms/android/engine/root.zig) and the Android glue.
+//   zig build android-engine       zig-out/android/<abi>/lib/libboink_engine.a (arm64-v8a, x86_64)
+//                                  and zig-out/android/include/boink_engine.h
+//   zig build android-engine-test  the Fake replay of the staged adapter (adapter_test.zig), the
+//                                  header layout (header_test.zig), the ELF symbol check of both
+//                                  archives (elf_check.zig)
+//   zig build android-linux-test   examples/android/{counter,controls,rows,fade,tasks,search,fetch}_tpl on the
+//                                  recording sink against tests/android/<app>.out
+//                                  (-Dandroid-update writes them, -Dandroid-only=NAME), then
+//                                  tests/android/parity.py against the macOS twin's transcript
+fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
+    const stage = androidStage(b);
+    const dir = stage.getDirectory();
+    const header = dir.path(b, "boink_engine.h");
+    const step = b.step("android-engine", "Build the Android engine adapter into zig-out/android/<abi>/lib/libboink_engine.a (arm64-v8a, x86_64), and boink_engine.h and boink_mobile.h into zig-out/android/include/");
+    step.dependOn(&b.addInstallFileWithDir(header, .{ .custom = "android/include" }, "boink_engine.h").step);
+    step.dependOn(&b.addInstallFileWithDir(b.path("packages/mobile/boink_mobile.h"), .{ .custom = "android/include" }, "boink_mobile.h").step);
+    const test_step = b.step("android-engine-test", "The Android engine adapter: the Fake replay of the staged adapter, the header layout, the ELF symbol check of both archives");
+
+    const fake = b.createModule(.{
+        .root_source_file = dir.path(b, "adapter_test.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+        .imports = &.{.{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }},
+    });
+    fake.addAnonymousImport("target_macos_window", .{ .root_source_file = b.path("tests/boink/target_macos_window/Rows.roc") });
+    fake.addAnonymousImport("target_macos_window_keep", .{ .root_source_file = b.path("tests/boink/target_macos_window/Keep.roc") });
+    const fake_run = b.addRunArtifact(b.addTest(.{ .name = "android-engine-fake", .root_module = fake }));
+    fake_run.has_side_effects = true;
+    test_step.dependOn(&fake_run.step);
+
+    const tc = b.addTranslateC(.{ .root_source_file = header, .target = b.graph.host, .optimize = .debug });
+    const head = b.createModule(.{ .root_source_file = b.path("platforms/android/engine/header_test.zig"), .target = b.graph.host, .optimize = .debug });
+    head.addImport("c", tc.createModule());
+    head.addImport("ops", b.createModule(.{ .root_source_file = dir.path(b, "ops.zig") }));
+    const head_run = b.addRunArtifact(b.addTest(.{ .name = "android-engine-header", .root_module = head }));
+    head_run.has_side_effects = true;
+    test_step.dependOn(&head_run.step);
+
+    // e_machine: EM_AARCH64 183, EM_X86_64 62.
+    const abis = [_]struct { abi: []const u8, arch: std.Target.Cpu.Arch, machine: u16 }{
+        .{ .abi = "arm64-v8a", .arch = .aarch64, .machine = 183 },
+        .{ .abi = "x86_64", .arch = .x86_64, .machine = 62 },
+    };
+    for (abis) |x| {
+        const target = b.resolveTargetQuery(.{ .cpu_arch = x.arch, .os_tag = .linux, .abi = .android, .android_api_level = 28 });
+        const lib = androidEngineLib(b, dir, target);
+        step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), .{ .custom = b.fmt("android/{s}/lib", .{x.abi}) }, "libboink_engine.a").step);
+        const opts = b.addOptions();
+        opts.addOption(u16, "machine", x.machine);
+        const nm = b.createModule(.{ .root_source_file = b.path("platforms/android/engine/elf_check.zig"), .target = b.graph.host });
+        nm.addAnonymousImport("lib", .{ .root_source_file = lib.getEmittedBin() });
+        nm.addAnonymousImport("header", .{ .root_source_file = header });
+        nm.addOptions("opts", opts);
+        const nm_run = b.addRunArtifact(b.addTest(.{ .name = b.fmt("android-engine-elf-{s}", .{x.abi}), .root_module = nm }));
+        nm_run.has_side_effects = true;
+        test_step.dependOn(&nm_run.step);
+    }
+    addAndroidLinux(b, roc, dir);
+    addAndroidBatchReplay(b, dir);
+    addAndroidApk(b, roc, dir);
+    addAndroidDevice(b, roc, dir);
+}
+
+// The A9 checklist on a device (experiments/skip-cross-compile PLAN.md A9). Not in the default
+// build or CI: it needs a device.
+//   zig build android-device -Dandroid-serial=S [-Dandroid-device-mode=emulator|phone]
+//       scripts/android-device.sh test: counter, rows, fade, tasks (examples/android) and crash
+//       (tests/android/crash_tpl) linked for the mode's ABI, one debug APK each, then
+//       tests/android/device.py: PASS or FAIL per item
+fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
+    const step = b.step("android-device", "Run the A9 checklist (load, ABI, tasks, counter, IME, focus/scroll, anims, rotation, back, teardown, ART signals, fatal) on a device: -Dandroid-serial=S, -Dandroid-device-mode=emulator|phone");
+    const serial = b.option([]const u8, "android-serial", "zig build android-device: the adb serial of the device");
+    const Mode = enum { emulator, phone };
+    const mode = b.option(Mode, "android-device-mode", "zig build android-device: emulator (x86_64) or phone (arm64-v8a, the default)") orelse .phone;
+    const env = &b.graph.environ_map;
+    const ndk = env.get("ANDROID_NDK_HOME") orelse "/opt/android-sdk/ndk/27.2.12479018";
+    const sysroot = b.fmt("{s}/toolchains/llvm/prebuilt/linux-x86_64/sysroot", .{ndk});
+    const s = serial orelse {
+        step.dependOn(&b.addFail("android-device: give the device: -Dandroid-serial=S (adb devices)").step);
+        return;
+    };
+    std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}) catch {
+        step.dependOn(&b.addFail(b.fmt("android-device: no NDK sysroot at {s} (set ANDROID_NDK_HOME)", .{sysroot})).step);
+        return;
+    };
+    const arch: std.Target.Cpu.Arch, const roc_target: []const u8 = switch (mode) {
+        .emulator => .{ .x86_64, "x64glibc" },
+        .phone => .{ .aarch64, "arm64glibc" },
+    };
+    const target = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .linux, .abi = .android, .android_api_level = 28 });
+    const run = b.addSystemCommand(&.{ "scripts/android-device.sh", "test", @tagName(mode), s });
+    run.addFileArg(androidEngineLib(b, dir, target).getEmittedBin());
+    run.addFileArg(androidJniLib(b, dir, target, sysroot).getEmittedBin());
+    const apps = [_]struct { name: []const u8, dir: []const u8, module: []const u8 }{
+        .{ .name = "counter", .dir = "examples/android/counter_tpl", .module = "Counter" },
+        .{ .name = "rows", .dir = "examples/android/rows_tpl", .module = "Rows" },
+        .{ .name = "fade", .dir = "examples/android/fade_tpl", .module = "Fade" },
+        .{ .name = "tasks", .dir = "examples/android/tasks_tpl", .module = "Tasks" },
+        .{ .name = "crash", .dir = "tests/android/crash_tpl", .module = "Crash" },
+    };
+    var last: ?*std.Build.Step = null;
+    for (apps) |app| {
+        const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{roc_target}), "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("device-{s}.a", .{app.name}));
+        build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app.dir})));
+        build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app.dir, app.module })));
+        for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
+        build_app.has_side_effects = true;
+        if (boink_step) |bs| build_app.step.dependOn(bs);
+        // One Roc build at a time (memory).
+        if (last) |l| build_app.step.dependOn(l);
+        last = &build_app.step;
+        run.addPrefixedFileArg(b.fmt("{s}=", .{app.name}), app_a);
+    }
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    for ([_][]const u8{ "platforms/android/apk.sh", "tests/android/device.py" }) |f| run.addFileInput(b.path(f));
+    step.dependOn(&run.step);
+}
+
+// The APK of the Android host (experiments/skip-cross-compile PLAN.md A8).
+//   zig build android-apk  scripts/android-apk.sh test: examples/android/counter_tpl for each ABI
+//                          (arm64glibc, x64glibc app archives), NDK clang links it with the engine
+//                          and jni.zig into libboink_app.so (tests/android/elf_gate.py), Gradle
+//                          assembleDebug, the APK checks (tests/android/apk_check.py), the sizes
+//                          (tests/android/apk-sizes.txt), and jni.zig on the real engine and app in
+//                          a JVM (RealEngineTest). No NDK or SDK: skipped (ANDROID_APK_REQUIRED=1 fails)
+fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
+    const step = b.step("android-apk", "Link examples/android/counter_tpl into libboink_app.so for arm64-v8a and x86_64 with NDK clang, check the ELF files, assemble the debug APK with Gradle and check it offline; the real engine through JNI in a JVM");
+    const env = &b.graph.environ_map;
+    const ndk = env.get("ANDROID_NDK_HOME") orelse "/opt/android-sdk/ndk/27.2.12479018";
+    const sysroot = b.fmt("{s}/toolchains/llvm/prebuilt/linux-x86_64/sysroot", .{ndk});
+    const run = b.addSystemCommand(&.{ "scripts/android-apk.sh", "test" });
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    step.dependOn(&run.step);
+    // The link kit of the roc-boink-android bundle (scripts/release-android.sh): both archives per ABI.
+    const release = b.step("android-release", "Install the release archives of the roc-boink-android bundle: zig-out/android/<abi>/lib/libboink_engine.a and libboink_jni.a (arm64-v8a, x86_64; needs the NDK)");
+    std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}) catch {
+        run.addArg("none");
+        release.dependOn(&b.addFail(b.fmt("android-release: no NDK sysroot at {s} (set ANDROID_NDK_HOME)", .{sysroot})).step);
+        return;
+    };
+    const abis = [_]struct { abi: []const u8, arch: std.Target.Cpu.Arch, roc: []const u8 }{
+        .{ .abi = "arm64-v8a", .arch = .aarch64, .roc = "arm64glibc" },
+        .{ .abi = "x86_64", .arch = .x86_64, .roc = "x64glibc" },
+    };
+    const app_dir = "examples/android/counter_tpl";
+    var last: ?*std.Build.Step = null;
+    var x64_app: ?std.Build.LazyPath = null;
+    for (abis) |x| {
+        const target = b.resolveTargetQuery(.{ .cpu_arch = x.arch, .os_tag = .linux, .abi = .android, .android_api_level = 28 });
+        // A production build (`boink build`): the app never names `roc_dev`, so no dev mode (A6).
+        const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{x.roc}), "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("apk-counter-{s}.a", .{x.roc}));
+        build_app.addFileArg(b.path(app_dir ++ "/app.roc"));
+        build_app.addFileInput(b.path(app_dir ++ "/Counter.boink"));
+        for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
+        build_app.has_side_effects = true;
+        if (boink_step) |s| build_app.step.dependOn(s);
+        // One Roc build at a time (memory).
+        if (last) |l| build_app.step.dependOn(l);
+        last = &build_app.step;
+        if (x.arch == .x86_64) x64_app = app_a;
+        const engine_a = androidEngineLib(b, dir, target).getEmittedBin();
+        const jni_a = androidJniLib(b, dir, target, sysroot).getEmittedBin();
+        run.addArg(x.abi);
+        run.addFileArg(engine_a);
+        run.addFileArg(jni_a);
+        run.addFileArg(app_a);
+        const lib_dir: std.Build.InstallDir = .{ .custom = b.fmt("android/{s}/lib", .{x.abi}) };
+        release.dependOn(&b.addInstallFileWithDir(engine_a, lib_dir, "libboink_engine.a").step);
+        release.dependOn(&b.addInstallFileWithDir(jni_a, lib_dir, "libboink_jni.a").step);
+    }
+    // The real engine and the counter app (x64glibc) behind jni.zig, for the JVM (RealEngineTest).
+    const linux = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
+    const jdk = env.get("JAVA_HOME") orelse "/usr/lib/jvm/default-java";
+    const real = b.addLibrary(.{ .linkage = .dynamic, .name = "boink_jni_real", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/android/engine/jni.zig"),
+        .target = linux,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .imports = &.{.{ .name = "jni_c", .module = jniC(b, dir, linux, &.{ b.fmt("{s}/include", .{jdk}), b.fmt("{s}/include/linux", .{jdk}) }) }},
+    }) });
+    const engine = b.addLibrary(.{ .linkage = .static, .name = "boink_engine_linux", .root_module = b.createModule(.{
+        .root_source_file = dir.path(b, "android_root.zig"),
+        .target = linux,
+        .optimize = .ReleaseSafe,
+        .pic = true,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = linux, .optimize = .ReleaseSafe }) },
+            .{ .name = "sched", .module = macosSched(b, linux, .ReleaseSafe) },
+            .{ .name = "store", .module = hostStore(b, linux, .ReleaseSafe) },
+        },
+    }) });
+    real.root_module.linkLibrary(engine);
+    real.root_module.addObjectFile(x64_app.?);
+    real.setVersionScript(b.path("platforms/android/engine/libboink_app.map"));
+    run.addFileArg(real.getEmittedBin());
+    for ([_][]const u8{ "platforms/android/apk.sh", "platforms/android/LICENSE-APACHE", "licenses/android-ndk/bionic-crt-BSD-2-Clause.txt", "platforms/android/engine/libboink_app.map", "tests/android/elf_gate.py", "tests/android/apk_check.py", "tests/android/apk-sizes.txt" }) |f| run.addFileInput(b.path(f));
+}
+
+// The Kotlin host of Android and its JNI bridge (experiments/skip-cross-compile PLAN.md A7).
+//   zig build android-batch-replay  scripts/android-host.sh test: the JVM tests of
+//                                   platforms/android/host/core (each P1 corpus through the Kotlin
+//                                   applier, lifecycle, arena, disposal, wire; jni.zig with a fake
+//                                   engine in a real JVM), then the Compose module compiled (no
+//                                   Android SDK: skipped); jni.zig built for both ABIs (no NDK: skipped)
+fn addAndroidBatchReplay(b: *std.Build, dir: std.Build.LazyPath) void {
+    const step = b.step("android-batch-replay", "The Kotlin applier replays each tests/mobile/parity corpus (trees, dispatch IDs, lifecycle, arena ownership); JNI bridge tests in a JVM; Compose module compile; jni.zig for both ABIs");
+    const env = &b.graph.environ_map;
+    const jdk = env.get("JAVA_HOME") orelse "/usr/lib/jvm/default-java";
+    const host_c = jniC(b, dir, b.graph.host, &.{ b.fmt("{s}/include", .{jdk}), b.fmt("{s}/include/linux", .{jdk}) });
+    const lib = b.addLibrary(.{ .linkage = .dynamic, .name = "boink_jni_test", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/android/engine/jni_test.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "jni_c", .module = host_c }},
+    }) });
+    const run = b.addSystemCommand(&.{ "scripts/android-host.sh", "test" });
+    run.addFileArg(lib.getEmittedBin());
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    step.dependOn(&run.step);
+    // jni.zig against the NDK's jni.h, for the final link of A8.
+    const ndk = env.get("ANDROID_NDK_HOME") orelse "/opt/android-sdk/ndk/27.2.12479018";
+    const sysroot = b.fmt("{s}/toolchains/llvm/prebuilt/linux-x86_64/sysroot", .{ndk});
+    std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}) catch return;
+    for ([_]std.Target.Cpu.Arch{ .aarch64, .x86_64 }) |arch| {
+        const target = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .linux, .abi = .android, .android_api_level = 28 });
+        step.dependOn(&androidJniLib(b, dir, target, sysroot).step);
+    }
+}
+
+/// `libboink_jni.a` of one Android ABI: jni.zig against the NDK's jni.h (`sysroot`).
+fn androidJniLib(b: *std.Build, dir: std.Build.LazyPath, target: std.Build.ResolvedTarget, sysroot: []const u8) *std.Build.Step.Compile {
+    const triple = b.fmt("{s}-linux-android", .{@tagName(target.result.cpu.arch)});
+    const jni = b.addLibrary(.{ .linkage = .static, .name = "boink_jni", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/android/engine/jni.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .pic = true,
+        .stack_check = false,
+        .imports = &.{.{ .name = "jni_c", .module = jniC(b, dir, target, &.{ b.fmt("{s}/usr/include", .{sysroot}), b.fmt("{s}/usr/include/{s}", .{ sysroot, triple }) }) }},
+    }) });
+    // A8: one section a function, so the final link (--gc-sections) drops what JNI_OnLoad does not reach.
+    jni.link_function_sections = true;
+    jni.link_data_sections = true;
+    return jni;
+}
+
+/// jni.h (of the JDK or the NDK) and boink_engine.h, translated for `target`.
+fn jniC(b: *std.Build, dir: std.Build.LazyPath, target: std.Build.ResolvedTarget, includes: []const []const u8) *std.Build.Module {
+    const tc = b.addTranslateC(.{ .root_source_file = b.path("platforms/android/engine/jni_c.h"), .target = target, .optimize = .Debug });
+    for (includes) |i| tc.addSystemIncludePath(.{ .cwd_relative = i });
+    tc.addIncludePath(dir);
+    return tc.createModule();
+}
+
+/// One directory with the macOS adapter files, the Android glue, the Android root
+/// (`android_root.zig`) and the Android sink root (`android_linux_host.zig`).
+fn androidStage(b: *std.Build) *std.Build.Step.WriteFile {
+    const wf = b.addWriteFiles();
+    for ([_][]const u8{ "root.zig", "adapter.zig", "ops.zig", "nav.zig", "tasks.zig", "workers.zig", "dev.zig", "anim_eval.zig", "scene_eval.zig", "linux_host.zig", "adapter_test.zig", "boink_engine.h" }) |f|
+        _ = wf.addCopyFile(b.path(b.fmt("platforms/macos/engine/{s}", .{f})), f);
+    _ = wf.addCopyFile(b.path("platforms/android/engine/roc_platform_abi.zig"), "roc_platform_abi.zig");
+    _ = wf.addCopyFile(b.path("platforms/android/engine/root.zig"), "android_root.zig");
+    _ = wf.addCopyFile(b.path("platforms/android/engine/linux_host.zig"), "android_linux_host.zig");
+    return wf;
+}
+
+/// The Android `libboink_engine.a` of one ABI: PIC, no libc headers (bionic links at the NDK link, A8).
+fn androidEngineLib(b: *std.Build, dir: std.Build.LazyPath, target: std.Build.ResolvedTarget) *std.Build.Step.Compile {
+    const lib = b.addLibrary(.{
+        .linkage = .static,
+        .name = "boink_engine",
+        .root_module = b.createModule(.{
+            .root_source_file = dir.path(b, "android_root.zig"),
+            .target = target,
+            .optimize = .ReleaseSafe,
+            .pic = true,
+            // x86_64: no `__zig_probe_stack` (the NDK link has no Zig compiler runtime; A0).
+            .stack_check = false,
+            .imports = &.{
+                .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = target, .optimize = .ReleaseSafe }) },
+                .{ .name = "sched", .module = macosSched(b, target, .ReleaseSafe) },
+                .{ .name = "store", .module = hostStore(b, target, .ReleaseSafe) },
+            },
+        }),
+    });
+    // A8: --gc-sections drops the code that the app does not reach (dev mode without `roc_dev`).
+    lib.link_function_sections = true;
+    lib.link_data_sections = true;
+    return lib;
+}
+
+/// The recording sink of the Android platform and its template apps (tests/android/).
+fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
+    const linux = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
+    const update = b.option(bool, "android-update", "zig build android-linux-test: write the transcripts to tests/android/<app>.out") orelse false;
+    const only = b.option([]const u8, "android-only", "zig build android-linux-test: run only this app of tests/android") orelse "";
+    const host = b.addLibrary(.{ .linkage = .static, .name = "android-host", .root_module = b.createModule(.{
+        .root_source_file = dir.path(b, "android_linux_host.zig"),
+        .target = linux,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = linux, .optimize = .ReleaseSafe }) },
+            .{ .name = "sched", .module = macosSched(b, linux, .ReleaseSafe) },
+            .{ .name = "store", .module = hostStore(b, linux, .ReleaseSafe) },
+        },
+    }) });
+    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,tasks,search,fetch}_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
+    // `twin`: the transcript of tests/macos that the op stream must match (rules: <app>.parity).
+    const apps = [_]struct { name: []const u8, module: []const u8, twin: []const u8 = "" }{
+        .{ .name = "counter", .module = "Counter", .twin = "counter" },
+        .{ .name = "controls", .module = "Controls" },
+        .{ .name = "rows", .module = "Rows", .twin = "todos" },
+        .{ .name = "fade", .module = "Fade", .twin = "fade" },
+        // A6: tasks (cancel, owner, abandon) and await (pending, settle, superseded) on the real scheduler.
+        .{ .name = "tasks", .module = "Tasks", .twin = "tasks" },
+        .{ .name = "search", .module = "Search", .twin = "search" },
+        // A6: await over HTTP; the host's late answers (`reply`) are dropped.
+        .{ .name = "fetch", .module = "Fetch" },
+    };
+    var last: *std.Build.Step = &host.step;
+    for (apps) |app| {
+        if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
+        const app_dir = b.fmt("examples/android/{s}_tpl", .{app.name});
+        const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("android-{s}.a", .{app.name}));
+        build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app_dir})));
+        build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app_dir, app.module })));
+        for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
+        build_app.has_side_effects = true;
+        if (boink_step) |s| build_app.step.dependOn(s);
+        // One Roc build at a time (memory).
+        build_app.step.dependOn(last);
+        const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-target", "x86_64-linux-gnu", "-o" });
+        const exe = link.addOutputFileArg(b.fmt("android-{s}", .{app.name}));
+        link.addFileArg(host.getEmittedBin());
+        link.addFileArg(app_a);
+        const run = b.addSystemCommand(&.{
+            "sh", "-c",
+            \\echo "[android-linux] $5"
+            \\timeout 60 "$1" "$2" > "$4"; c=$?
+            \\if [ "$6" = 1 ]; then cp "$4" "$3"; else diff -u "$3" "$4" || exit 1; fi
+            \\[ "$c" = 0 ] || { echo "[android-linux] $5: exit $c"; exit 1; }
+            \\[ -z "$7" ] || python3 -I tests/android/parity.py "$4" "$7" "$8"
+            ,
+            "sh",
+        });
+        run.addFileArg(exe);
+        run.addFileArg(b.path(b.fmt("tests/android/{s}.steps", .{app.name})));
+        run.addFileArg(b.path(b.fmt("tests/android/{s}.out", .{app.name})));
+        _ = run.addOutputFileArg(b.fmt("{s}.out", .{app.name}));
+        run.addArg(app.name);
+        run.addArg(if (update) "1" else "0");
+        if (app.twin.len > 0) {
+            run.addFileArg(b.path(b.fmt("tests/macos/{s}.out", .{app.twin})));
+            run.addFileArg(b.path(b.fmt("tests/android/{s}.parity", .{app.name})));
+        } else {
+            run.addArg("");
+            run.addArg("");
+        }
+        run.addFileInput(b.path("tests/android/parity.py"));
+        run.has_side_effects = true;
+        run.stdio = .inherit;
+        last = &run.step;
+    }
+    step.dependOn(last);
+    addMobileParity(b, roc, dir, host);
+}
+
+// The parity spine of the mobile hosts (experiments/skip-cross-compile PLAN.md P1).
+//   zig build mobile-parity  packages/mobile/boink_mobile.h against tests/mobile/wire-v1.json
+//                            (translate-c) and tests/mobile/wire.lock; the vectors; then each
+//                            corpus app built with `--target=android` and with `--target=ios`,
+//                            run on the Android recording sink: its op stream must be the bytes of
+//                            tests/mobile/parity/<app>/ and must replay (tests/mobile/parity.py);
+//                            then the negative mutants of each corpus. -Dmobile-parity-update
+//                            writes the corpus from the android build.
+fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host: *std.Build.Step.Compile) void {
+    const update = b.option(bool, "mobile-parity-update", "zig build mobile-parity: write tests/mobile/parity/<app>/ from the android build") orelse false;
+    const step = b.step("mobile-parity", "Check boink_mobile.h, the wire v1 vectors and the lock; record each corpus app (android and ios selection) on the Linux sink and compare its op bytes with tests/mobile/parity; replay them; check the negative mutants");
+    const header = b.path("packages/mobile/boink_mobile.h");
+    const wire = b.path("tests/mobile/wire-v1.json");
+
+    const tc = b.addTranslateC(.{ .root_source_file = header, .target = b.graph.host, .optimize = .debug });
+    tc.addIncludePath(dir);
+    const head = b.createModule(.{ .root_source_file = b.path("tests/mobile/header_test.zig"), .target = b.graph.host, .optimize = .debug });
+    head.addImport("c", tc.createModule());
+    head.addAnonymousImport("wire", .{ .root_source_file = wire });
+    const head_run = b.addRunArtifact(b.addTest(.{ .name = "mobile-header", .root_module = head }));
+    head_run.has_side_effects = true;
+    step.dependOn(&head_run.step);
+
+    const freeze = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/parity.py", "freeze" });
+    freeze.addFileArg(header);
+    freeze.addFileArg(b.path("platforms/macos/engine/boink_engine.h"));
+    freeze.addFileArg(wire);
+    freeze.addFileArg(b.path("tests/mobile/wire.lock"));
+    freeze.addFileArg(b.path("packages/mobile/boink.zon"));
+    freeze.addFileInput(b.path("tests/mobile/parity.py"));
+    freeze.has_side_effects = true;
+    step.dependOn(&freeze.step);
+
+    // The fixed app set: tap and text, the V1 controls, keyed rows and forms, motion, tasks and timers.
+    const apps = [_]struct { name: []const u8, module: []const u8 }{
+        .{ .name = "counter", .module = "Counter" },
+        .{ .name = "controls", .module = "Controls" },
+        .{ .name = "rows", .module = "Rows" },
+        .{ .name = "fade", .module = "Fade" },
+        .{ .name = "tasks", .module = "Tasks" },
+    };
+    const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/parity.py", "mutants" });
+    mutants.addFileArg(wire);
+    mutants.addFileInput(b.path("tests/mobile/parity.py"));
+    mutants.has_side_effects = true;
+    var last: ?*std.Build.Step = null;
+    for (apps) |app| {
+        const app_dir = b.fmt("examples/android/{s}_tpl", .{app.name});
+        // android first: with -Dmobile-parity-update it writes the corpus that ios must equal.
+        for ([_][]const u8{ "android", "ios" }) |target| {
+            const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{target}), "--target=x64glibc", "--opt=speed" });
+            const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("parity-{s}-{s}.a", .{ app.name, target }));
+            build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app_dir})));
+            build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app_dir, app.module })));
+            for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
+            build_app.has_side_effects = true;
+            if (boink_step) |s| build_app.step.dependOn(s);
+            // One Roc build at a time (memory); the app's .boink/ directory is shared.
+            if (last) |l| build_app.step.dependOn(l);
+            const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-target", "x86_64-linux-gnu", "-o" });
+            const exe = link.addOutputFileArg(b.fmt("parity-{s}-{s}", .{ app.name, target }));
+            link.addFileArg(host.getEmittedBin());
+            link.addFileArg(app_a);
+            const run = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/parity.py", "run", b.fmt("tests/mobile/parity/{s}", .{app.name}) });
+            run.addFileArg(exe);
+            run.addArg(b.fmt("tests/android/{s}.steps", .{app.name}));
+            run.addArg(b.fmt("tests/android/{s}.out", .{app.name}));
+            run.addFileArg(header);
+            run.addFileArg(wire);
+            run.addArg(target);
+            run.addArg(if (update and std.mem.eql(u8, target, "android")) "1" else "0");
+            run.addFileInput(b.path(b.fmt("tests/android/{s}.steps", .{app.name})));
+            run.addFileInput(b.path(b.fmt("tests/android/{s}.out", .{app.name})));
+            run.addFileInput(b.path("tests/mobile/parity.py"));
+            run.has_side_effects = true;
+            run.stdio = .inherit;
+            last = &run.step;
+        }
+        mutants.addArg(b.fmt("tests/mobile/parity/{s}=tests/android/{s}.out", .{ app.name, app.name }));
+    }
+    mutants.step.dependOn(last.?);
+    step.dependOn(&mutants.step);
+}
+
+// The Android task runtime (A5): the shared scheduler (platforms/dvui/host/sched.zig, fiber.zig,
+// guard.zig) for bionic.
+//   zig build android-runtime       both ABIs cross-built (host library, harnesses), ELF checked
+//                                   (scripts/android-runtime.sh build; skips without an NDK)
+//   zig build android-runtime-test  the guard, fiber and scheduler tests and the ABI harness natively,
+//                                   then android-runtime. Device runs: scripts/android-runtime.sh run|tasks
+fn addAndroidRuntime(b: *std.Build) void {
+    const native = b.resolveTargetQuery(.{});
+    const cross = b.addSystemCommand(&.{ "scripts/android-runtime.sh", "build" });
+    cross.has_side_effects = true;
+    cross.addFileInput(b.path("platforms/dvui/host/guard.zig"));
+    cross.addFileInput(b.path("platforms/dvui/host/fiber.zig"));
+    b.step("android-runtime", "Cross-build the task scheduler, host library and harnesses for aarch64 and x86_64 Android (needs the NDK)").dependOn(&cross.step);
+    const step = b.step("android-runtime-test", "Run the guard, fiber, scheduler and ABI tests natively, then cross-build them for Android");
+    const sched = b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = native, .optimize = .Debug, .link_libc = true });
+    const tests = [_]*std.Build.Step.Compile{
+        b.addTest(.{ .name = "android-sched", .root_module = sched }),
+        b.addTest(.{ .name = "android-abi", .root_module = b.createModule(.{
+            .root_source_file = b.path("platforms/android/runtime/abi_test.zig"),
+            .target = native,
+            .optimize = .Debug,
+            .link_libc = true,
+            .imports = &.{.{ .name = "sched", .module = sched }},
+        }) }),
+    };
+    for (tests) |t| {
+        const run = b.addRunArtifact(t);
+        run.has_side_effects = true;
+        step.dependOn(&run.step);
+    }
+    step.dependOn(&cross.step);
+}
+
 /// `test_entries`: the test variant (root `test_root.zig`, which declares `boink_test_entries`).
 fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, test_entries: bool) *std.Build.Step.Compile {
     const lib = b.addLibrary(.{
@@ -856,6 +1396,7 @@ fn addTailwind(b: *std.Build) void {
 //   zig build dvui-test-fiber         fibers, guard, canary, generic spawn ABI (phase 6):
 //                                     Zig unit tests (debug, safe), then the fiber
 //                                     test platform's modes at --opt speed and dev
+//   zig build mobile-check            roc check, roc test and roc fmt --check of packages/mobile
 //   zig build dvui-check              the Roc side (phase 4): `roc check` of every
 //                                     examples/dvui/*.roc (no warnings), `roc test` of
 //                                     packages/dvui, tests/unit/dvui, the platform, examples
@@ -890,6 +1431,16 @@ fn addTailwind(b: *std.Build) void {
 // integration").
 /// The DVUI platform's Roc files: every app build lists them as inputs.
 const dvui_platform_files = [_][]const u8{ "main.roc", "Host.roc", "Args.roc", "Task.roc", "WebSocket.roc", "File.roc", "Process.roc", "Timer.roc", "Clipboard.roc", "Desktop.roc" };
+
+fn addMobile(b: *std.Build, roc: []const u8) void {
+    const check_run = b.addSystemCommand(&.{ "tests/mobile/check.sh", roc });
+    check_run.has_side_effects = true;
+    b.step("mobile-check", "roc check, roc test and roc fmt --check of packages/mobile").dependOn(&check_run.step);
+    // Slower than mobile-check (about 20 s), so its own step.
+    const mutants_run = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/mutants.py", "--roc", roc });
+    mutants_run.has_side_effects = true;
+    b.step("mobile-mutants", "every mutant of packages/mobile must make a test or a typing case fail").dependOn(&mutants_run.step);
+}
 
 fn addDvui(b: *std.Build, roc: []const u8) void {
     const with_dvui = b.option(bool, "dvui", "Fetch and build DVUI for the dvui-* steps") orelse false;

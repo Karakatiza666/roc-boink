@@ -1,0 +1,29 @@
+# examples/android/fade_tpl on the Android recording sink (zig build android-linux-test): the
+# steps of tests/macos/fade.steps. INTRO when the part mounts, LEAVE when it goes (its nodes
+# stay until `left`), REVIVE when it comes back before `left`, FLIP for a keyed move.
+start
+dump
+# Show: the part is mounted by a refresh, so its intro plays (the first mount plays none).
+click button "toggle"
+dump
+# Hide: the text leaves. LEAVE, no REMOVE; it stays in the dump, one block waits for `left`.
+click button "toggle"
+dump
+# The outro ended: REMOVE, the block is freed.
+left
+dump
+# Show and hide again, then show before the outro ended: REVIVE (no CLONE, no INTRO, no REMOVE).
+click button "toggle"
+click button "toggle"
+click button "toggle"
+dump
+# The late end of the outro of the revived block is a no-op.
+left late
+# Hide and let the outro end once more.
+click button "toggle"
+left
+dump
+# Rotate: the keyed each moves its last item first. FLIP (the places before the MOVE), no
+# other animation record; the items play their moves (specs/fade.scm checks the values).
+click button "rotate"
+dump

@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""The offline checks of the debug APK (experiments/skip-cross-compile PLAN.md A8).
+
+  apk_check.py APK JNI_DIR BUILD_TOOLS ABIS [release]
+
+JNI_DIR/<abi>/libboink_app.so are the stripped files that tests/android/elf_gate.py passed.
+ABIS is the comma list given to Gradle. What a package installer checks, without a device:
+  1. zipalign -c -P 16: every stored .so starts on a 16 KiB page, the rest on 4 bytes;
+  2. apksigner verify: the signature (APK Signature Scheme v2) is good;
+  3. aapt2 badging: package dev.boink.host, minSdk 29, targetSdk 36, launchable
+     dev.boink.host.MainActivity, native-code exactly ABIS; the manifest has
+     extractNativeLibs=false (the .so is loaded from the APK in place);
+  4. lib/: per ABI libboink_app.so, stored, its bytes equal to JNI_DIR's; another .so only from
+     OTHER (AndroidX), stored, 16 KiB PT_LOAD alignment, NEEDED only bionic; no other ABI;
+  5. a dex file has dev.boink.host.BoinkEngine (JNI_OnLoad finds it by name) and MainActivity;
+  5b. release only: no Probe class and no probe string in the dex files, not debuggable, and (R8)
+     the JNI names of jni.zig kept: the class BoinkEngine, its natives, log, effect and workWake;
+  5c. assets/licenses/bionic-crt-BSD-2-Clause.txt (the BSD-2-Clause duty of the bionic crt objects in
+     libboink_app.so) and assets/licenses/apache-2.0-androidx.txt are in the APK (debug and release);
+  6. the device profiles of A9 can install it: the Pixel 8 Pro (SDK 36, arm64-v8a) and the
+     emulator skip-api36 (SDK 36, x86_64), each for an ABI of ABIS.
+Exit 1 with a message for each problem."""
+import hashlib, os, re, struct, subprocess, sys, zipfile
+
+PACKAGE = "dev.boink.host"
+OTHER = {"libandroidx.graphics.path.so"}
+BIONIC = {"libc.so", "libm.so", "libdl.so", "liblog.so"}
+PROFILES = [("Pixel 8 Pro", 36, "arm64-v8a"), ("emulator skip-api36", 36, "x86_64")]
+
+
+def run(*argv):
+    p = subprocess.run(argv, capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr
+
+
+def elf_facts(data):
+    """(min PT_LOAD p_align, NEEDED names) of a little-endian ELF64 file."""
+    if data[:4] != b"\x7fELF" or data[4] != 2:
+        return None, None
+    phoff, = struct.unpack_from("<Q", data, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    aligns, dyn = [], None
+    for i in range(phnum):
+        p_type, _, p_offset, _, _, p_filesz, _, p_align = struct.unpack_from("<IIQQQQQQ", data, phoff + i * phentsize)
+        if p_type == 1:
+            aligns.append(p_align)
+        elif p_type == 2:
+            dyn = (p_offset, p_filesz)
+    entries, strtab = [], None
+    if dyn:
+        for o in range(dyn[0], dyn[0] + dyn[1], 16):
+            tag, val = struct.unpack_from("<qQ", data, o)
+            if tag == 0:
+                break
+            entries.append((tag, val))
+            if tag == 5:
+                strtab = val
+    # DT_STRTAB is an address: map it through the PT_LOADs to a file offset.
+    needed = []
+    if strtab is not None:
+        for i in range(phnum):
+            p_type, _, p_offset, p_vaddr, _, p_filesz, _, _ = struct.unpack_from("<IIQQQQQQ", data, phoff + i * phentsize)
+            if p_type == 1 and p_vaddr <= strtab < p_vaddr + p_filesz:
+                base = strtab - p_vaddr + p_offset
+                for tag, val in entries:
+                    if tag == 1:
+                        needed.append(data[base + val:data.index(b"\0", base + val)].decode())
+    return (min(aligns) if aligns else 0), needed
+
+
+def raw_entry(z, name):
+    try:
+        return z.read(name)
+    except zipfile.BadZipFile:
+        return b""
+
+
+# What jni.zig finds by name (JNI_OnLoad): the natives (RegisterNatives) and the static callbacks.
+JNI_NATIVES = ["start", "dispatch", "fire", "timer", "left", "httpDone", "saveDone", "workDone", "ops", "arena", "clear",
+               "render", "checkReport", "deinit", "clock"]
+JNI_CALLBACKS = ["log", "effect", "workWake"]
+
+
+def release_checks(bad, apk, tools, dex, badging):
+    """The checks of a release APK: no probe code, the JNI names kept by R8."""
+    # A probe class or a probe string in a dex file: the release build must not hold them.
+    for needle in (b"/Probe;", b"BoinkProbe", b"boink.probe", b"boink.seq"):
+        if needle in dex:
+            bad.append(f"release: the dex files hold {needle.decode()} (Probe.kt is a debug source)")
+    if "application-debuggable" in badging:
+        bad.append("release: the APK is debuggable")
+    sdk = os.path.dirname(os.path.dirname(os.path.normpath(tools)))
+    code, out = run(os.path.join(sdk, "cmdline-tools", "latest", "bin", "apkanalyzer"), "dex", "packages", "--defined-only", apk)
+    if code != 0:
+        bad.append("release: apkanalyzer dex packages: " + out[:300])
+        return
+    methods = {}
+    cls = None
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) >= 5 and f[0] == "C":
+            cls = f[-1]
+            methods[cls] = set()
+        elif len(f) >= 5 and f[0] == "M" and cls:
+            # "M d 1 1 6 void log(int,byte[])": the name is the word before "(".
+            methods[cls].add(" ".join(f[4:]).split("(")[0].split()[-1])
+    key = f"{PACKAGE}.BoinkEngine"
+    if key not in methods:
+        bad.append(f"release: R8 renamed or removed {key} (jni.zig FindClass)")
+        return
+    for m in JNI_NATIVES + JNI_CALLBACKS:
+        if m not in methods[key]:
+            bad.append(f"release: R8 renamed or removed {key}.{m} (jni.zig)")
+    for c in methods:
+        if c.endswith(".Probe"):
+            bad.append(f"release: class {c} is in the dex files")
+
+
+def main():
+    if len(sys.argv) not in (5, 6) or (len(sys.argv) == 6 and sys.argv[5] != "release"):
+        sys.exit(__doc__)
+    apk, jni, tools, abis = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].split(",")
+    release = len(sys.argv) == 6
+    bad = []
+    code, out = run(os.path.join(tools, "zipalign"), "-c", "-P", "16", "-v", "4", apk)
+    if code != 0:
+        bad.append("zipalign -c -P 16 -v 4: " + "; ".join(l for l in out.splitlines() if "BAD" in l or "fail" in l.lower())[:300])
+    code, out = run(os.path.join(tools, "apksigner"), "verify", "--verbose", apk)
+    if code != 0 or "Verified using v2 scheme (APK Signature Scheme v2): true" not in out:
+        bad.append("apksigner verify: " + out.strip()[:300])
+    code, badging = run(os.path.join(tools, "aapt2"), "dump", "badging", apk)
+    if code != 0:
+        bad.append("aapt2 dump badging: " + badging[:300])
+    want = {
+        "package": f"package: name='{PACKAGE}'",
+        "minSdk": "minSdkVersion:'29'",
+        "targetSdk": "targetSdkVersion:'36'",
+        "launchable": f"launchable-activity: name='{PACKAGE}.MainActivity'",
+    }
+    for k, v in want.items():
+        if v not in badging:
+            bad.append(f"badging: no {k} ({v})")
+    m = re.search(r"^native-code: (.*)$", badging, re.M)
+    native = re.findall(r"'([^']+)'", m.group(1)) if m else []
+    if sorted(native) != sorted(abis):
+        bad.append(f"native-code {native}, not {abis}")
+    code, tree = run(os.path.join(tools, "aapt2"), "dump", "xmltree", "--file", "AndroidManifest.xml", apk)
+    if not re.search(r"extractNativeLibs\(0x010104ea\)=false", tree):
+        bad.append("the manifest has no extractNativeLibs=false (the libraries would be extracted, not mapped from the APK)")
+    z = zipfile.ZipFile(apk)
+    raw = open(apk, "rb").read()
+    libs = {i.filename: i for i in z.infolist() if i.filename.startswith("lib/")}
+    for abi in abis:
+        name = f"lib/{abi}/libboink_app.so"
+        if name not in libs:
+            bad.append(f"no {name}")
+            continue
+        want_bytes = open(os.path.join(jni, abi, "libboink_app.so"), "rb").read()
+        if hashlib.sha256(raw_entry(z, name)).digest() != hashlib.sha256(want_bytes).digest():
+            bad.append(f"{name} is not the checked file {jni}/{abi}/libboink_app.so")
+    for name, info in sorted(libs.items()):
+        parts = name.split("/")
+        if len(parts) != 3 or parts[1] not in abis:
+            bad.append(f"{name}: not a library of the ABIs {abis}")
+            continue
+        if parts[2] != "libboink_app.so" and parts[2] not in OTHER:
+            bad.append(f"{name}: a native library that is not ours or allowed ({sorted(OTHER)})")
+        if info.compress_type != zipfile.ZIP_STORED:
+            bad.append(f"{name}: compressed (it must be stored to load in place)")
+        # The data offset: after the local header, its name and its extra field.
+        n, e = struct.unpack_from("<HH", raw, info.header_offset + 26)
+        if (info.header_offset + 30 + n + e) % 16384:
+            bad.append(f"{name}: data not on a 16 KiB boundary in the APK")
+        align, needed = elf_facts(raw_entry(z, name))
+        if align is None or align < 16384:
+            bad.append(f"{name}: PT_LOAD alignment {align}, under 16 KiB")
+        if needed is not None and not set(needed) <= BIONIC:
+            bad.append(f"{name}: NEEDED {needed} outside bionic")
+    try:
+        dex = b"".join(z.read(n) for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n))
+    except zipfile.BadZipFile as e:
+        bad.append(f"a broken entry: {e}")
+        dex = b""
+    for cls in ("BoinkEngine", "MainActivity"):
+        if f"L{PACKAGE.replace('.', '/')}/{cls};".encode() not in dex:
+            bad.append(f"no class {PACKAGE}.{cls} in the dex files")
+    names = set(z.namelist())
+    for n in ("assets/licenses/bionic-crt-BSD-2-Clause.txt", "assets/licenses/apache-2.0-androidx.txt"):
+        if n not in names:
+            bad.append(f"no {n} (the BSD-2-Clause notice of the bionic objects in libboink_app.so must be in the APK)")
+    if "assets/licenses/bionic-crt-BSD-2-Clause.txt" in names and b"Redistribution and use" not in z.read("assets/licenses/bionic-crt-BSD-2-Clause.txt"):
+        bad.append("assets/licenses/bionic-crt-BSD-2-Clause.txt has no licence text")
+    if release:
+        release_checks(bad, apk, tools, dex, badging)
+    for dev, sdk, abi in PROFILES:
+        if abi in abis and (sdk < 29 or abi not in native):
+            bad.append(f"{dev} (SDK {sdk}, {abi}) cannot install it")
+    for b in bad:
+        print(f"apk_check.py: {apk}: {b}", file=sys.stderr)
+    if bad:
+        sys.exit(1)
+    so = ", ".join(f"{abi} {libs[f'lib/{abi}/libboink_app.so'].file_size} B" for abi in abis)
+    print(f"[android-apk] apk: {os.path.getsize(apk)} B, signed (v2), zipalign -P 16 ok, native-code {' '.join(native)}, libboink_app.so stored ({so}), extractNativeLibs=false, installable on {', '.join(d for d, _, a in PROFILES if a in abis)}")
+
+
+main()

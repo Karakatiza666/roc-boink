@@ -1,0 +1,60 @@
+// The JNI object: platforms/android/engine/jni.zig registers these natives (RegisterNatives, no Java_ exports).
+package dev.boink.host
+
+/** What native code tells Kotlin; the bridge calls it only after an engine entry returned, on the JNI thread. */
+interface NativeCallbacks {
+    fun log(level: Int, bytes: ByteArray)
+    fun effect(kind: Int, id: Long, a: ByteArray, b: ByteArray)
+    fun workWake()
+}
+
+object BoinkEngine {
+    // Effect kinds of the native queue (jni.zig): the boink_host_* calls of the engine.
+    const val EFFECT_HTTP_START = 1
+    const val EFFECT_HTTP_CANCEL = 2
+    const val EFFECT_STORAGE_WRITE = 3
+    const val EFFECT_STORAGE_REMOVE = 4
+    const val EFFECT_SAVE = 5
+    const val EFFECT_POINTER = 6
+
+    @Volatile
+    var callbacks: NativeCallbacks? = null
+
+    /** Loads the app library by name (APK) or by path (JVM tests); JNI_OnLoad registers the natives. */
+    fun load(nameOrPath: String) {
+        check(java.nio.ByteOrder.nativeOrder() == java.nio.ByteOrder.LITTLE_ENDIAN) { "boink: a little-endian ABI only" }
+        if ('/' in nameOrPath) System.load(nameOrPath) else System.loadLibrary(nameOrPath)
+    }
+
+    @JvmStatic external fun start(flags: ByteArray, options: Int)
+    @JvmStatic external fun dispatch(block: Int, handler: Int, data: ByteArray): Int
+    @JvmStatic external fun fire(block: Int, sub: Int, data: ByteArray): Int
+    @JvmStatic external fun timer(id: Int, now: Long): Int
+    @JvmStatic external fun left(block: Int): Int
+    @JvmStatic external fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray)
+    @JvmStatic external fun saveDone(id: Int, status: Int, where: ByteArray)
+    @JvmStatic external fun workDone()
+    @JvmStatic external fun ops(): ByteArray
+    @JvmStatic external fun arena(): ByteArray
+    @JvmStatic external fun clear()
+    @JvmStatic external fun render(): ByteArray
+    @JvmStatic external fun checkReport(): ByteArray
+    @JvmStatic external fun deinit()
+
+    /** The clock of boink_host_now: a fixed epoch ms (tests), or a negative value for CLOCK_REALTIME. */
+    @JvmStatic external fun clock(ms: Long)
+
+    // Called by jni.zig after the entry, never from inside the engine (no Java on a fiber stack).
+    @JvmStatic fun log(level: Int, bytes: ByteArray) {
+        callbacks?.log(level, bytes)
+    }
+
+    @JvmStatic fun effect(kind: Int, id: Long, a: ByteArray, b: ByteArray) {
+        callbacks?.effect(kind, id, a, b)
+    }
+
+    // Called on a native worker thread (attached by jni.zig): the host posts workDone to the main thread.
+    @JvmStatic fun workWake() {
+        callbacks?.workWake()
+    }
+}

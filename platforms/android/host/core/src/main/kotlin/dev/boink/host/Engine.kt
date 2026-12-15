@@ -1,0 +1,37 @@
+// The engine entries a host calls (boink_engine.h): JniEngine on a device, a replay or a fake in tests.
+package dev.boink.host
+
+interface Engine {
+    fun start(flags: ByteArray, options: Int)
+    fun dispatch(block: Int, handler: Int, data: ByteArray): Int
+    fun fire(block: Int, sub: Int, data: ByteArray): Int
+    fun timer(id: Int, now: Long): Int
+    fun left(block: Int): Int
+    fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray) {}
+    fun saveDone(id: Int, status: Int, where: ByteArray) {}
+    fun workDone() {}
+
+    /** The records of the last entry, copied (count x 36 bytes, native order). */
+    fun ops(): ByteArray
+
+    /** The arena of the last entry, copied. */
+    fun arena(): ByteArray
+    fun clear()
+    fun deinit()
+}
+
+/** The engine through JNI (BoinkEngine): every array is a fresh copy that the bridge made. */
+class JniEngine : Engine {
+    override fun start(flags: ByteArray, options: Int) = BoinkEngine.start(flags, options)
+    override fun dispatch(block: Int, handler: Int, data: ByteArray) = BoinkEngine.dispatch(block, handler, data)
+    override fun fire(block: Int, sub: Int, data: ByteArray) = BoinkEngine.fire(block, sub, data)
+    override fun timer(id: Int, now: Long) = BoinkEngine.timer(id, now)
+    override fun left(block: Int) = BoinkEngine.left(block)
+    override fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray) = BoinkEngine.httpDone(id, status, head, body)
+    override fun saveDone(id: Int, status: Int, where: ByteArray) = BoinkEngine.saveDone(id, status, where)
+    override fun workDone() = BoinkEngine.workDone()
+    override fun ops() = BoinkEngine.ops()
+    override fun arena() = BoinkEngine.arena()
+    override fun clear() = BoinkEngine.clear()
+    override fun deinit() = BoinkEngine.deinit()
+}

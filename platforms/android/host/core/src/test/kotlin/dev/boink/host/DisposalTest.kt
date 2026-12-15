@@ -1,0 +1,157 @@
+// Compose disposal (PLAN.md risk 5): generation keys, list identity, hoisted edit state, outro completion on a fake clock.
+package dev.boink.host
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DisposalTest {
+    private var made = 0
+    private val seen = HashMap<NodeKey, Int>()
+    private val disposed = ArrayList<NodeKey>()
+
+    // A node's view: a remembered object (transient UI state) and a disposal record.
+    @Composable
+    private fun View(n: Node) {
+        val mine = remember { ++made }
+        seen[n.key] = mine
+        DisposableEffect(Unit) { onDispose { disposed.add(n.key) } }
+        ForEachChild(n) { View(it) }
+    }
+
+    private fun click(h: Host) = h.event(h.mirror.node(Fixture.BUTTON)!!, "click", ByteArray(0))
+
+    @Test fun aRecycledHandleGetsFreshRememberedState() {
+        val (h, e) = fixtureHost()
+        e.batches.add(Fixture.row(Ops(), 100, 7))
+        click(h)
+        Headless().use { ui ->
+            ui.compose { View(h.mirror.root) }
+            val old = h.mirror.node(100)!!.key
+            val oldState = seen.getValue(old)
+            // One batch removes row block 7 and mounts block 8 on the same handles.
+            e.batches.add(Fixture.row(Ops().remove(100, 100), 100, 8))
+            click(h)
+            ui.settle()
+            val now = h.mirror.node(100)!!.key
+            assertNotEquals(old, now)
+            assertNotEquals(oldState, seen.getValue(now))
+            assertTrue(old in disposed)
+        }
+    }
+
+    @Test fun movedRowsKeepTheirState() {
+        val (h, e) = fixtureHost()
+        e.batches.add(Fixture.row(Fixture.row(Fixture.row(Ops(), 100, 7), 110, 8), 120, 9))
+        click(h)
+        Headless().use { ui ->
+            ui.compose { View(h.mirror.root) }
+            val before = listOf(100, 110, 120).associateWith { seen.getValue(h.mirror.node(it)!!.key) }
+            // The last row goes first (a keyed each reorder).
+            e.batches.add(Ops().move(120, 120, 100))
+            click(h)
+            ui.settle()
+            assertEquals(listOf(120, 100, 110), h.mirror.node(Fixture.LIST)!!.kids.map { it.id }.filter { it >= 100 })
+            for (id in listOf(100, 110, 120)) assertEquals("row $id", before[id], seen.getValue(h.mirror.node(id)!!.key))
+            assertTrue(disposed.isEmpty())
+        }
+    }
+
+    @Test fun editStateOutlivesItsComposable() {
+        val (h, e) = fixtureHost()
+        val field = h.mirror.node(Fixture.FIELD)!!
+        var shown by mutableStateOf(true)
+        Headless().use { ui ->
+            var edit: Edit? = null
+            ui.compose { if (shown) edit = rememberEdit(h, field) }
+            // The user types; the engine echoes the same value; the caret stays inside the text.
+            e.batches.add(Ops().prop(Fixture.FIELD, 0, "value", "milk"))
+            h.userEdit(field, "milk", 2, 2)
+            assertEquals(2, edit!!.selStart)
+            // Lazy eviction: the composable goes and comes back.
+            shown = false
+            ui.settle()
+            shown = true
+            ui.settle()
+            assertEquals("milk", edit!!.text)
+            assertEquals(2, edit!!.selStart)
+            // A distinct value from the engine replaces the text and clamps the selection.
+            e.batches.add(Ops().prop(Fixture.FIELD, 0, "value", "m"))
+            click(h)
+            assertEquals("m", edit!!.text)
+            assertEquals(1, edit!!.selStart)
+        }
+    }
+
+    @Test fun anOutroEndsInOneLeftAfterItsTime() {
+        val (h, e) = fixtureHost()
+        e.batches.add(Fixture.row(Ops(), 100, 7))
+        click(h)
+        h.frame(1000)
+        e.batches.add(Ops().leave(7, 100, 100, 100))
+        click(h)
+        assertTrue(h.mirror.node(100)!!.leaving)
+        assertEquals(false, h.event(h.mirror.node(100)!!, "click", ByteArray(0)))
+        h.frame(1199)
+        assertTrue(e.calls.none { it.startsWith("left") })
+        e.batches.add(Ops().remove(100, 100))
+        h.frame(1200)
+        h.frame(1300)
+        assertEquals(listOf("left 7"), e.calls.filter { it.startsWith("left") })
+        assertEquals(null, h.mirror.node(100))
+    }
+
+    @Test fun aReviveBeforeTheEndTakesTheLeftBack() {
+        val (h, e) = fixtureHost()
+        e.batches.add(Fixture.row(Ops(), 100, 7))
+        click(h)
+        h.frame(1000)
+        e.batches.add(Ops().leave(7, 100, 100, 100))
+        click(h)
+        h.frame(1100)
+        e.batches.add(Ops().revive(100, 100, 7, 100))
+        click(h)
+        assertEquals(false, h.mirror.node(100)!!.leaving)
+        h.frame(5000)
+        assertTrue(e.calls.none { it.startsWith("left") })
+    }
+
+    @Test fun aReviveBeforeAQueuedLeftDropsIt() {
+        val (h, e) = fixtureHost()
+        e.batches.add(Fixture.row(Ops(), 100, 7))
+        click(h)
+        h.reducedMotion = true
+        // Turn A leaves (reduced motion: its left is queued); a callback queued turn B before it, and B revives.
+        var once = true
+        e.onEntry = { if (once && it.startsWith("dispatch 0 0 a")) { once = false; h.event(h.mirror.node(Fixture.BUTTON)!!, "click", "b".toByteArray()) } }
+        e.batches.add(Ops().leave(7, 100, 100, 100))
+        e.batches.add(Ops().revive(100, 100, 7, 100))
+        h.event(h.mirror.node(Fixture.BUTTON)!!, "click", "a".toByteArray())
+        assertTrue(e.calls.none { it.startsWith("left") })
+    }
+
+    @Test fun outrosEndWithoutFramesWhenStoppedOrDetached() {
+        val (h, e) = fixtureHost()
+        e.batches.add(Fixture.row(Fixture.row(Ops(), 100, 7), 110, 8))
+        click(h)
+        e.batches.add(Ops().leave(7, 100, 100, 100))
+        click(h)
+        // onStop: nobody sees the outro; it ends now, with no frame.
+        h.stop()
+        assertEquals(listOf("left 7"), e.calls.filter { it.startsWith("left") })
+        h.resume()
+        // A leaving row whose nodes a REMOVE of the engine takes still releases its block once.
+        e.batches.add(Ops().leave(8, 110, 110, 110))
+        click(h)
+        e.batches.add(Ops().remove(110, 110))
+        click(h)
+        assertEquals(listOf("left 7", "left 8"), e.calls.filter { it.startsWith("left") })
+    }
+}

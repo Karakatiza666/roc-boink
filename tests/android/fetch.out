@@ -1,0 +1,56 @@
+> start
+= TEMPLATE 2 PROTO 6 ATTRDEF 4 HANDLER 1 SLOT 1 CLONE 2 TEXT 1 ATTR 2 PROP 1 TIMER 1 | views 3 calls 5 blocks 2 tasks 1
+  @0 t1 start
+  @0 t1 http 1 GET http://pages.test/a
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text-field :value "a" :placeholder "Page")
+    (text "Loading " "a")))
+> fill text-field "b"
+= CLONE 1 TEXT 1 PROP 1 REMOVE 1 | views 1 calls 3 blocks 2 tasks 1
+  @0 t1 cancel (block gone)
+  @0 t2 start
+  @0 t1 http 1 canceled
+  @0 t1 write dropped (canceled)
+  @0 t1 end (canceled)
+  @0 t2 http 2 GET http://pages.test/b
+> reply 1 200 "stale a"
+= | views 0 calls 0 blocks 2 tasks 1
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text-field :value "b" :placeholder "Page")
+    (text "Loading " "b")))
+> reply 2 200 "page b"
+= TEMPLATE 1 PROTO 3 CLONE 1 TEXT 1 REMOVE 1 TIMER_CANCEL 1 | views 1 calls 1 blocks 2
+  @0 t2 http 2 answered 200
+  @0 t2 cancel (block gone)
+  @0 t2 settle (calls 1)
+  @0 t2 write dropped (canceled)
+  @0 t2 end (canceled)
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text-field :value "b" :placeholder "Page")
+    (text "Got " "page b")))
+> reply 2 200 "again"
+= | views 0 calls 0 blocks 2
+> fill text-field "c"
+= CLONE 1 TEXT 1 PROP 1 REMOVE 1 TIMER 1 | views 1 calls 3 blocks 2 tasks 1
+  @0 t3 start
+  @0 t3 http 3 GET http://pages.test/c
+> reply 3 404 "missing"
+= TEMPLATE 1 PROTO 2 CLONE 1 TEXT 1 REMOVE 1 TIMER_CANCEL 1 | views 1 calls 1 blocks 2
+  @0 t3 http 3 answered 404
+  @0 t3 cancel (block gone)
+  @0 t3 settle (calls 1)
+  @0 t3 write dropped (canceled)
+  @0 t3 end (canceled)
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text-field :value "c" :placeholder "Page")
+    (text "HttpErr(Status({ body: [109, 105, 115, 115, 105, 110, 103], headers: [], status: 404, url: \"\" }))")))
+> render
+<column spacing="8" padding="16 16 16 16"><text-field value="c" placeholder="Page"></text-field><text>HttpErr(Status({ body: [109, 105, 115, 115, 105, 110, 103], headers: [], status: 404, url: "" }))</text></column>

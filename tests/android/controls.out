@@ -1,0 +1,71 @@
+> start
+= TEMPLATE 1 PROTO 18 ATTRDEF 22 HANDLER 6 CLONE 1 TEXT 4 ATTR 17 PROP 3 | views 10 calls 24 blocks 1
+> dump
+(window
+  (column :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
+    (text :text-style "title-large" :color "#6750a4" "0")
+    (row :spacing "8" :align "center"
+      (button :variant "outlined" :enabled "false" "-")
+      (button :variant "filled" :enabled "true" "+"))
+    (checkbox :title "Open" :checked "false")
+    (text-field :value "" :placeholder "Name" :enabled "false")
+    (picker :choices "Low\nHigh" :value "Low")
+    (picker :choices "S\nM\nL" :value "S")
+    (text :color "secondary" "" " " "1" " " "S")))
+> click button "+"
+= TEXT 1 ATTR 1 | views 0 calls 3 blocks 1
+> click button "+"
+= TEXT 1 ATTR 1 | views 0 calls 3 blocks 1
+> dump
+(window
+  (column :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
+    (text :text-style "title-large" :color "#6750a4" "2")
+    (row :spacing "8" :align "center"
+      (button :variant "outlined" :enabled "true" "-")
+      (button :variant "filled" :enabled "false" "+"))
+    (checkbox :title "Open" :checked "false")
+    (text-field :value "" :placeholder "Name" :enabled "false")
+    (picker :choices "Low\nHigh" :value "Low")
+    (picker :choices "S\nM\nL" :value "S")
+    (text :color "secondary" "" " " "1" " " "S")))
+> toggle checkbox "Open"
+= ATTR 2 | views 0 calls 2 blocks 1
+> fill text-field "Ada"
+= TEXT 1 PROP 1 | views 0 calls 2 blocks 1
+> choose picker@0 "High"
+= TEXT 1 PROP 1 | views 0 calls 2 blocks 1
+> choose picker@1 "L"
+= TEXT 1 PROP 1 | views 0 calls 2 blocks 1
+> dump
+(window
+  (column :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
+    (text :text-style "title-large" :color "#6750a4" "2")
+    (row :spacing "8" :align "center"
+      (button :variant "outlined" :enabled "true" "-")
+      (button :variant "filled" :enabled "false" "+"))
+    (checkbox :title "Open" :checked "true")
+    (text-field :value "Ada" :placeholder "Name" :enabled "true")
+    (picker :choices "Low\nHigh" :value "High")
+    (picker :choices "S\nM\nL" :value "L")
+    (text :color "secondary" "Ada" " " "2" " " "L")))
+> toggle checkbox "Open"
+= ATTR 2 | views 0 calls 2 blocks 1
+> click button "-"
+= TEXT 1 ATTR 1 | views 0 calls 3 blocks 1
+> dump
+(window
+  (column :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
+    (text :text-style "title-large" :color "#6750a4" "1")
+    (row :spacing "8" :align "center"
+      (button :variant "outlined" :enabled "true" "-")
+      (button :variant "filled" :enabled "true" "+"))
+    (checkbox :title "Open" :checked "false")
+    (text-field :value "Ada" :placeholder "Name" :enabled "false")
+    (picker :choices "Low\nHigh" :value "High")
+    (picker :choices "S\nM\nL" :value "L")
+    (text :color "secondary" "Ada" " " "2" " " "L")))
+> render
+<column spacing="12" padding="20 20 20 20" align="center" palette="primary=#006a6a"><text text-style="title-large" color="#6750a4">1</text><row spacing="8" align="center"><button variant="outlined" enabled="true">-</button><button variant="filled" enabled="true">+</button></row><checkbox title="Open" checked="false"></checkbox><text-field value="Ada" placeholder="Name" enabled="false"></text-field><picker choices="Low
+High" value="High"></picker><picker choices="S
+M
+L" value="L"></picker><text color="secondary">Ada 2 L</text></column>

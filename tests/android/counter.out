@@ -1,0 +1,38 @@
+> start
+= TEMPLATE 1 PROTO 10 ATTRDEF 6 HANDLER 3 CLONE 1 TEXT 1 ATTR 6 | views 6 calls 7 blocks 1
+> dump
+(window
+  (column :spacing "12" :padding "20 20 20 20" :align "center"
+    (text :text-style "display-large" "0")
+    (row :spacing "8"
+      (button "-")
+      (button "Reset")
+      (button :variant "filled" "+"))))
+> click button "+"
+= TEXT 1 | views 0 calls 1 blocks 1
+> click button "+"
+= TEXT 1 | views 0 calls 1 blocks 1
+> click button "+"
+= TEXT 1 | views 0 calls 1 blocks 1
+> click button "-"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (column :spacing "12" :padding "20 20 20 20" :align "center"
+    (text :text-style "display-large" "2")
+    (row :spacing "8"
+      (button "-")
+      (button "Reset")
+      (button :variant "filled" "+"))))
+> click button "Reset"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (column :spacing "12" :padding "20 20 20 20" :align "center"
+    (text :text-style "display-large" "0")
+    (row :spacing "8"
+      (button "-")
+      (button "Reset")
+      (button :variant "filled" "+"))))
+> render
+<column spacing="12" padding="20 20 20 20" align="center"><text text-style="display-large">0</text><row spacing="8"><button>-</button><button>Reset</button><button variant="filled">+</button></row></column>

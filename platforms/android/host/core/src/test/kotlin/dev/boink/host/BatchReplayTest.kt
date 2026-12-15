@@ -1,0 +1,18 @@
+// android-batch-replay: each P1 corpus through the production Host gives the trees, dispatches and calls of the Linux sink.
+package dev.boink.host
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class BatchReplayTest {
+    private fun replay(name: String) {
+        val r = corpusReplay(name)
+        assertEquals("$name: state lines", r.case.states.size, r.got.size)
+    }
+
+    @Test fun counter() = replay("counter")
+    @Test fun controls() = replay("controls")
+    @Test fun rows() = replay("rows")
+    @Test fun fade() = replay("fade")
+    @Test fun tasks() = replay("tasks")
+}

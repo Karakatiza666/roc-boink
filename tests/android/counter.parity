@@ -1,0 +1,10 @@
+# tests/android/counter.parity: examples/android/counter_tpl against examples/macos/counter_tpl
+# (tests/android/parity.py). The op stream is the same but for the `design` attribute.
+tag vstack column  # X1 (A1-SPEC.md 1.7): the mobile stacks are column and row
+tag hstack row  # X1: the same
+attr text-style "large-title" text-style "display-large"  # the Material type scale has no large-title; the twin uses DisplayLarge
+attr role "default" variant "filled"  # X6: no window default button on mobile; the twin uses variant Filled
+drop design  # the macOS text has design={MonospacedDigits}; mobile V1 has no `design` attribute
+count 1 ATTRDEF 7 6  # the expression attribute `design`: one ATTRDEF less
+count 1 ATTR 7 6  # and its first value: one ATTR less
+count 1 calls 8 7  # and its hole: one hole call less at the mount

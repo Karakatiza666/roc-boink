@@ -1,0 +1,30 @@
+# examples/android/tasks_tpl on the Android recording sink (experiments/skip-cross-compile
+# PLAN.md A6): the steps of tests/macos/tasks.steps, on the same adapter and scheduler. The
+# transcript must equal the macOS twin's under the rules of tasks.parity (parity.py).
+start
+dump
+click button "Load"
+advance 50
+click button "Load"
+advance 50
+advance 50
+dump
+click button "Slow"
+click button "Keep"
+click button "Hide"
+advance 300
+dump
+click button "Deep"
+click button "Load"
+advance 100
+dump
+click button "First"
+advance 50
+click button "First"
+advance 50
+advance 100
+click button "Row keep"
+click button "Drop"
+advance 300
+dump
+render

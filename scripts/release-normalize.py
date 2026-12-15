@@ -30,6 +30,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
 def llvm_bin():
+    # RELEASE_LLVM_BIN: another LLVM with the same tools (the NDK's, scripts/release-android.sh).
+    if os.environ.get("RELEASE_LLVM_BIN"):
+        return os.environ["RELEASE_LLVM_BIN"]
     sysroot = subprocess.run(["rustc", "--print", "sysroot"], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
     base = os.path.join(sysroot, "lib", "rustlib")
     for d in sorted(os.listdir(base)):

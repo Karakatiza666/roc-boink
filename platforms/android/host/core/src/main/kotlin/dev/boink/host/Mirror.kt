@@ -1,0 +1,371 @@
+// The applier: records into the logical mirror (DESIGN-android-host.md 1, "Batch and record()").
+package dev.boink.host
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshots.SnapshotStateList
+
+/** A node's identity: a recycled handle gets a new generation, so old keys never match it. */
+data class NodeKey(val id: Int, val generation: Long)
+
+class AttrDef(val code: Int, val name: String, val value: String)
+class Proto(val kind: Int, val parent: Int, val name: String, val arg: String, val defs: List<AttrDef>)
+class HandlerDef(val proto: Int, val index: Int, val mode: Int, val event: String)
+class Template(val id: Int, val protos: List<Proto>, val handlers: List<HandlerDef>)
+
+class Node internal constructor(
+    val id: Int,
+    val generation: Long,
+    val block: Int,
+    val tmpl: Int,
+    val base: Int,
+    val kind: Int,
+    name: String,
+    val defs: List<AttrDef>,
+) {
+    val key = NodeKey(id, generation)
+    var parent: Node? = null
+        internal set
+    val kids: SnapshotStateList<Node> = mutableStateListOf()
+
+    /** The tag of an element, the text of a text node, the kind of a subscription. */
+    var name: String by mutableStateOf(name)
+        internal set
+
+    /** One value per definition: null is absent, "" is present and empty (BOOL presence). */
+    internal val values: SnapshotStateList<String?> = mutableStateListOf<String?>().also { l -> defs.forEach { l.add(if (it.code == Wire.STATIC) it.value else null) } }
+
+    /** A leaving block's node: it stays on screen for its outro and takes no input. */
+    var leaving: Boolean by mutableStateOf(false)
+        internal set
+
+    val tag: String get() = if (kind == Wire.ELEMENT) name else ""
+
+    /** The value of attribute [attr] (the last set definition of that name), or null. */
+    fun attr(attr: String): String? {
+        var out: String? = null
+        for (i in defs.indices) if (defs[i].name == attr && values[i] != null) out = values[i]
+        return out
+    }
+
+    /** The decoded value of [attr] (Props), or null when absent. */
+    fun prop(attr: String): Any? = attr(attr)?.let { Props.decode(tag, attr, it) }
+}
+
+/** What a batch asks of the host after it is published (DESIGN-android-host.md: staged effects). */
+class Applied {
+    val timers = ArrayList<Pair<Int, Long>>() // id, delay ms; a negative delay cancels
+    val intros = ArrayList<List<Node>>()
+    val leaves = ArrayList<Pair<Int, List<Node>>>() // block, its top-level nodes
+    val revives = ArrayList<Int>()
+    val flips = ArrayList<Int>()
+    val props = ArrayList<Pair<Node, String>>() // a live value (PROP) the engine wrote
+    val removed = ArrayList<NodeKey>()
+}
+
+class Mirror {
+    private val tmpls = HashMap<Int, Template>()
+    private val nodes = HashMap<Int, Node>()
+    private var generations = 0L
+    val root = Node(0, 0, Wire.NONE, Wire.NONE, 0, Wire.ELEMENT, "window", emptyList())
+
+    // Engine-side tables, kept in record order (the subjects of state.jsonl).
+    val subs = LinkedHashMap<Pair<Int, Int>, Pair<String, String>>()
+    val timers = LinkedHashMap<Int, Long>()
+    val leaving = ArrayList<Int>()
+
+    init {
+        nodes[0] = root
+    }
+
+    fun node(h: Int): Node? = nodes[h]
+    fun template(id: Int): Template? = tmpls[id]
+
+    /** The node of [key] when it is still mounted with that generation. */
+    fun live(key: NodeKey): Node? = nodes[key.id]?.takeIf { it.generation == key.generation }
+
+    private fun node(h: Int, where: String): Node = nodes[h] ?: throw WireError("$where: no node ${u(h)}")
+
+    /**
+     * Applies every record of [batch] in one mutable snapshot: observers see the old tree or the
+     * whole new one. A WireError leaves the published tree as it was (the host halts).
+     */
+    fun apply(batch: Batch, turn: Int): Applied {
+        val out = Applied()
+        val snap = Snapshot.takeMutableSnapshot()
+        try {
+            snap.enter { records(batch, turn, out) }
+            snap.apply().check()
+        } catch (e: WireError) {
+            throw e
+        } catch (e: RuntimeException) {
+            throw WireError("turn $turn: malformed batch ($e)")
+        } finally {
+            snap.dispose()
+        }
+        return out
+    }
+
+    private fun records(batch: Batch, t: Int, out: Applied) {
+        var k = 0
+        val n = batch.count
+        while (k < n) {
+            val where = "turn $t record $k"
+            val code = batch.word(k, 0)
+            val a = batch.word(k, 1)
+            val b = batch.word(k, 2)
+            val c = batch.word(k, 3)
+            val d = batch.word(k, 4)
+            val s1 = batch.str(k, 5)
+            val s2 = batch.str(k, 7)
+            k += 1
+            when (code) {
+                Wire.TEMPLATE -> {
+                    val protos = ArrayList<Proto>()
+                    for (p in 0 until b) {
+                        need(k < n && batch.word(k, 0) == Wire.PROTO) { "$where: TEMPLATE ${u(a)}: PROTO $p expected" }
+                        val kind = batch.word(k, 1)
+                        val parent = batch.word(k, 2)
+                        val ndefs = batch.word(k, 3)
+                        need(kind in Wire.ELEMENT..Wire.SUB_NODE) { "$where: proto kind $kind" }
+                        need(parent == Wire.NONE || (parent in 0 until p)) { "$where: proto $p parent ${u(parent)}" }
+                        val name = batch.str(k, 5)
+                        val arg = batch.str(k, 7)
+                        if (kind == Wire.ELEMENT) need(name in Wire.TAG) { "$where: tag \"$name\" is not a mobile tag" }
+                        k += 1
+                        val defs = ArrayList<AttrDef>()
+                        for (i in 0 until ndefs) {
+                            need(k < n && batch.word(k, 0) == Wire.ATTRDEF && batch.word(k, 2) == i) { "$where: ATTRDEF $i of proto $p expected" }
+                            val ac = batch.word(k, 1)
+                            need(ac in Wire.STATIC until Wire.HOLE_STYLE) { "$where: ATTRDEF code $ac" }
+                            val an = batch.str(k, 5)
+                            val av = batch.str(k, 7)
+                            if (ac == Wire.STATIC) valid(name, an, av, where)
+                            defs.add(AttrDef(ac, an, av))
+                            k += 1
+                        }
+                        protos.add(Proto(kind, parent, name, arg, defs))
+                    }
+                    val handlers = ArrayList<HandlerDef>()
+                    for (i in 0 until c) {
+                        need(k < n && batch.word(k, 0) == Wire.HANDLER) { "$where: HANDLER $i expected" }
+                        val p = batch.word(k, 1)
+                        need(p in protos.indices && protos[p].kind == Wire.ELEMENT) { "$where: HANDLER on proto ${u(p)}, not an element" }
+                        val ev = batch.str(k, 5)
+                        need(ev in Wire.EVENT) { "$where: HANDLER event \"$ev\" is not a mobile event" }
+                        handlers.add(HandlerDef(p, batch.word(k, 2), batch.word(k, 3), ev))
+                        k += 1
+                    }
+                    for (i in 0 until d) {
+                        need(k < n && batch.word(k, 0) == Wire.SLOT) { "$where: SLOT $i expected" }
+                        val p = batch.word(k, 1)
+                        need(p in protos.indices && protos[p].kind == Wire.ANCHOR) { "$where: SLOT on proto ${u(p)}, not an anchor" }
+                        need(batch.word(k, 2) in Wire.SLOT_KINDS) { "$where: SLOT kind ${batch.word(k, 2)}" }
+                        k += 1
+                    }
+                    need(a !in tmpls) { "$where: TEMPLATE ${u(a)} twice" }
+                    tmpls[a] = Template(a, protos, handlers)
+                }
+                Wire.CLONE -> {
+                    val tm = tmpls[a] ?: throw WireError("$where: CLONE of template ${u(a)} before its TEMPLATE")
+                    need(d != Wire.NONE) { "$where: CLONE with no block" }
+                    for ((p, pr) in tm.protos.withIndex()) {
+                        val h = b + p
+                        need(h != Wire.NONE && h !in nodes) { "$where: node ${u(h)} is in use" }
+                        generations += 1
+                        val node = Node(h, generations, d, a, b, pr.kind, pr.name, pr.defs)
+                        nodes[h] = node
+                        if (pr.parent == Wire.NONE) insert(node, c, where) else nodes.getValue(b + pr.parent).also { node.parent = it; it.kids.add(node) }
+                    }
+                }
+                Wire.TEXT -> {
+                    val node = node(a, where)
+                    need(node.kind == Wire.TEXT_NODE || node.kind == Wire.HOLE_TEXT) { "$where: TEXT on node ${u(a)}, not a text node" }
+                    if (node.name != s2) node.name = s2
+                }
+                Wire.ATTR, Wire.PROP, Wire.BOOL -> {
+                    val node = node(a, where)
+                    need(b in node.defs.indices && node.defs[b].name == s1) { "$where: node ${u(a)} has no attribute $b \"$s1\"" }
+                    val v = if (code == Wire.BOOL) {
+                        need(c == 0 || c == 1) { "$where: BOOL $c" }
+                        if (c == 1) "" else null
+                    } else {
+                        valid(node.tag, s1, s2, where)
+                        s2
+                    }
+                    if (node.values[b] != v) node.values[b] = v
+                    if (code == Wire.PROP) out.props.add(node to s1)
+                }
+                Wire.STYLE -> throw WireError("$where: STYLE, and the V1 schema has no style groups")
+                Wire.SUB -> {
+                    node(a, where)
+                    subs.remove(b to c)
+                    subs[b to c] = s1 to s2
+                }
+                Wire.UNSUB -> subs.remove(b to c)
+                Wire.MOVE, Wire.REMOVE -> {
+                    val p = node(a, where).parent ?: throw WireError("$where: node ${u(a)} has no parent")
+                    val i = p.kids.indexOfFirst { it.id == a }
+                    val j = p.kids.indexOfFirst { it.id == b }
+                    need(i >= 0 && j >= i) { "$where: ${u(a)}..${u(b)} is not a sibling range" }
+                    val range = p.kids.subList(i, j + 1).toList()
+                    p.kids.removeRange(i, j + 1)
+                    for (h in range) if (code == Wire.MOVE) insert(h, c, where) else drop(h, out)
+                }
+                Wire.INTRO -> {
+                    val first = node(a, where)
+                    out.intros.add(siblings(first, node(b, where)))
+                }
+                Wire.FLIP -> {
+                    node(a, where)
+                    out.flips.add(a)
+                }
+                Wire.LEAVE -> {
+                    val first = node(b, where)
+                    val range = siblings(first, node(c, where))
+                    range.forEach { it.leaving = true }
+                    leaving.add(a)
+                    out.leaves.add(a to range)
+                }
+                Wire.REVIVE -> {
+                    need(c in leaving) { "$where: REVIVE of block ${u(c)}, which is not leaving" }
+                    leaving.remove(c)
+                    siblings(node(a, where), node(b, where)).forEach { it.leaving = false }
+                    out.revives.add(c)
+                }
+                Wire.TIMER -> {
+                    val ms = (b.toLong() and 0xffffffffL) or ((c.toLong() and 0xffffffffL) shl 32)
+                    timers.remove(a)
+                    timers[a] = ms
+                    out.timers.add(a to ms)
+                }
+                Wire.TIMER_CANCEL -> {
+                    timers.remove(a)
+                    out.timers.add(a to -1L)
+                }
+                else -> throw WireError("$where: record code $code" + if (code in Wire.PROTO..Wire.SLOT) " outside a TEMPLATE" else " is not a record")
+            }
+        }
+    }
+
+    private fun valid(tag: String, attr: String, value: String, where: String) {
+        try {
+            Props.decode(tag, attr, value)
+        } catch (e: WireError) {
+            throw WireError("$where: <$tag $attr=\"$value\">: ${e.message}")
+        }
+    }
+
+    /** The siblings from [first] to [last], in order (a range of one parent). */
+    private fun siblings(first: Node, last: Node): List<Node> {
+        val kids = first.parent?.kids ?: return listOf(first)
+        val i = kids.indexOf(first)
+        val j = kids.indexOf(last)
+        return if (i >= 0 && j >= i) kids.subList(i, j + 1).toList() else listOf(first)
+    }
+
+    private fun insert(h: Node, before: Int, where: String) {
+        val p: Node
+        val at: Int
+        if (before == Wire.NONE) {
+            p = root
+            at = root.kids.size
+        } else {
+            p = node(before, where).parent ?: throw WireError("$where: node ${u(before)} has no parent")
+            at = p.kids.indexOfFirst { it.id == before }
+        }
+        h.parent = p
+        p.kids.add(at, h)
+    }
+
+    private fun drop(h: Node, out: Applied) {
+        for (k in h.kids) drop(k, out)
+        nodes.remove(h.id)
+        h.parent = null
+        out.removed.add(h.key)
+    }
+
+    // ---------------------------------------------------------------- routing (C5)
+
+    /** The handler of [event] on [node] itself: (block, index), or null. */
+    fun handler(node: Node, event: String): Pair<Int, Int>? {
+        val t = tmpls[node.tmpl] ?: return null
+        val proto = node.id - node.base
+        return t.handlers.firstOrNull { it.proto == proto && it.event == event }?.let { node.block to it.index }
+    }
+
+    /** Every mounted HANDLER: [block, index, event, handle], sorted as state.jsonl has them. */
+    fun listeners(): List<List<Any>> {
+        val out = ArrayList<List<Any>>()
+        for ((h, n) in nodes) {
+            val t = tmpls[n.tmpl] ?: continue
+            for (x in t.handlers) if (n.base + x.proto == h) out.add(listOf(u(n.block), u(x.index), x.event, u(h)))
+        }
+        return out.sortedWith(Json.order)
+    }
+
+    // ---------------------------------------------------------------- dumps
+
+    /** The state.jsonl line of turn [t] (tests/mobile/parity.py `Mirror.state`). */
+    fun state(t: Int): String {
+        val m = LinkedHashMap<String, Any>()
+        m["leaving"] = leaving.map(::u)
+        m["listeners"] = listeners()
+        m["subs"] = subs.map { (k, v) -> listOf(u(k.first), u(k.second), v.first, v.second) }.sortedWith(Json.order)
+        m["timers"] = timers.map { (id, ms) -> listOf(u(id), ms.toULong()) }.sortedWith(Json.order)
+        m["tree"] = tree(root)
+        m["turn"] = t.toLong()
+        return Json.write(m)
+    }
+
+    private fun tree(n: Node): List<Any> {
+        val attrs = sortedMapOf<String, Any>(Json.keys)
+        for ((i, d) in n.defs.withIndex()) n.values[i]?.let { attrs[d.name] = if (d.code == Wire.HOLE_BOOL) true else it }
+        return listOf(u(n.id), u(n.block), n.kind.toLong(), n.name, attrs, n.kids.map(::tree))
+    }
+
+    /** The tree as the recording sink's `dump` step prints it. */
+    fun dump(n: Node = root, depth: Int = 0): String {
+        if (n.kind != Wire.ELEMENT) return quote(n.name)
+        val out = StringBuilder("(").append(n.name)
+        for ((i, d) in n.defs.withIndex()) {
+            val v = n.values[i] ?: continue
+            out.append(" :").append(d.name)
+            if (d.code != Wire.HOLE_BOOL) out.append(' ').append(quote(v))
+        }
+        val inline = n.kids.all { it.kind != Wire.ELEMENT }
+        for (k in n.kids) {
+            if (k.kind == Wire.ELEMENT || k.kind == Wire.TEXT_NODE || k.kind == Wire.HOLE_TEXT) {
+                out.append(if (inline) " " else "\n" + "  ".repeat(depth + 1))
+                out.append(dump(k, depth + 1))
+            }
+        }
+        return out.append(')').toString()
+    }
+
+    companion object {
+        /** A u32 field as its unsigned value. */
+        fun u(x: Int): Long = x.toLong() and 0xffffffffL
+
+        fun quote(s: String): String {
+            val out = java.io.ByteArrayOutputStream()
+            out.write('"'.code)
+            for (c in s.toByteArray(Charsets.UTF_8)) {
+                val b = c.toInt() and 0xff
+                when {
+                    b == 34 -> out.write("\\\"".toByteArray())
+                    b == 92 -> out.write("\\\\".toByteArray())
+                    b == 10 -> out.write("\\n".toByteArray())
+                    b == 9 -> out.write("\\t".toByteArray())
+                    b < 0x20 -> out.write("\\x%02x".format(b).toByteArray())
+                    else -> out.write(b)
+                }
+            }
+            out.write('"'.code)
+            return out.toString(Charsets.UTF_8)
+        }
+    }
+}

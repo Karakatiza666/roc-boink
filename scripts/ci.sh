@@ -26,8 +26,8 @@
 #                      tutorial/basics and tutorial/web (the wasm files go to .tmp/tutorial/)
 #   tutorial-desktop   scripts/tutorial-check.sh desktop: the same for tutorial/desktop (Blitz)
 #   glue               scripts/glue.sh --check: every platform's committed glue (Blitz Zig and
-#                      Rust, macOS, web, DVUI, plugin) equals the output of platforms/blitz/glue/ on
-#                      its main.roc
+#                      Rust, macOS, web, DVUI, plugin, Android) equals the output of platforms/blitz/glue/ on
+#                      its main.roc, and the Android glue is the macOS glue
 #   plugin-e2e         zig build plugin-e2e (PL1): examples/plugin_tpl through boink build with
 #                      its Roc plugin, and the plugin errors in copies of it (tests/plugin/run.sh)
 #   apps-1             zig build web-apps-1 to -3: every app to wasm, in three parts (CI6: all
@@ -199,6 +199,15 @@
 #                      the first run), then the harness's own checks in the headless shell:
 #                      isKeyed, and its smoke run of the CPU and size benchmarks; no headless
 #                      shell: skip
+#   mobile-check       zig build mobile-check  (roc check/test/fmt of packages/mobile)
+#   mobile-mutants     zig build mobile-mutants  (each mutant of packages/mobile must make a test or typing case fail)
+#   android-archive    zig build android-archive  (the Android counter as x64glibc and arm64glibc app archives, checked)
+#   android-engine-test zig build android-engine-test  (the Android engine adapter: Fake replay, header layout, ELF symbols)
+#   android-linux-test zig build android-linux-test  (the Android example apps on the x64glibc recording sink, compared with tests/android and the macOS twin)
+#   android-runtime-test zig build android-runtime-test  (guard, fiber and scheduler tests natively, then cross-built; no NDK: the cross-build is skipped, ANDROID_RUNTIME_REQUIRED=1 fails it)
+#   mobile-parity      zig build mobile-parity  (boink_mobile.h, wire v1 vectors and lock; the op corpus of tests/mobile/parity from android and ios selection, byte for byte; replay; negative mutants)
+#   android-batch-replay zig build android-batch-replay  (the Kotlin host: each tests/mobile/parity corpus through the applier, lifecycle, arena, disposal, JNI bridge in a JVM; Compose compile, no SDK: skipped; jni.zig for both ABIs, no NDK: skipped)
+#   android-apk        zig build android-apk  (counter_tpl linked by NDK clang for arm64-v8a and x86_64, the ELF gate, Gradle assembleDebug, the offline APK checks, the sizes of tests/android/apk-sizes.txt, the real engine through JNI in a JVM; no NDK or SDK: skipped, ANDROID_APK_REQUIRED=1 fails it)
 #   dvui-check         zig build dvui-check  (roc check/test/build of the DVUI Roc side)
 #   dvui-smoke         zig build dvui-smoke
 #   dvui-test-fiber    zig build dvui-test-fiber
@@ -402,7 +411,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build tutorial tutorial-desktop glue plugin-e2e apps-1 apps-2 apps-3 test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build tutorial tutorial-desktop glue plugin-e2e apps-1 apps-2 apps-3 test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check mobile-mutants android-archive android-engine-test android-linux-test android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -775,13 +784,13 @@ if [ $prefetch_plain -eq 1 ] && [ -z "${CI_NO_PREFETCH:-}" ]; then
 	fi
 fi
 
-# ---------------------------------------------------------------- fmt (zig/boink, build.zig and packages/macos gated, the rest advisory)
-FMT_GATED=packages/macos
+# ---------------------------------------------------------------- fmt (zig/boink, build.zig, packages/macos and packages/mobile gated, the rest advisory)
+FMT_GATED=(packages/macos packages/mobile)
 if wanted fmt; then
 	t0=$(now)
 	scope 300 "$ZIG" fmt --check zig/boink build.zig > "$OUT/fmt-zig.log" 2>&1
 	zig_gated=$?
-	scope 300 "$ROC" fmt --check "$FMT_GATED" > "$OUT/fmt-gated.log" 2>&1
+	scope 300 "$ROC" fmt --check "${FMT_GATED[@]}" > "$OUT/fmt-gated.log" 2>&1
 	gated=$?
 	mapfile -t fmt_files < <(roc_files packages platforms examples plugins)
 	scope 300 "$ROC" fmt --check "${fmt_files[@]}" > "$OUT/fmt.log" 2>&1
@@ -789,11 +798,11 @@ if wanted fmt; then
 	if [ $zig_gated -ne 0 ]; then
 		record fmt fail $(($(now) - t0)) "zig/boink or build.zig is not formatted: $(grep -o '[^ ]*\.zig' "$OUT/fmt-zig.log" | tr '\n' ' ')(zig fmt FILE); log .tmp/ci/fmt-zig.log"
 	elif [ $gated -ne 0 ]; then
-		record fmt fail $(($(now) - t0)) "$FMT_GATED is not formatted: $(grep -o '[^ ]*\.roc' "$OUT/fmt-gated.log" | tr '\n' ' ')(roc fmt FILE); log .tmp/ci/fmt-gated.log"
+		record fmt fail $(($(now) - t0)) "${FMT_GATED[*]} is not formatted: $(grep -o '[^ ]*\.roc' "$OUT/fmt-gated.log" | tr '\n' ' ')(roc fmt FILE); log .tmp/ci/fmt-gated.log"
 	elif [ $code -eq 0 ]; then
 		record fmt pass $(($(now) - t0)) ""
 	else
-		record fmt warn $(($(now) - t0)) "$FMT_GATED formatted; $(grep -c '^    .*\.roc$' "$OUT/fmt.log") file(s) elsewhere not formatted (advisory); log .tmp/ci/fmt.log"
+		record fmt warn $(($(now) - t0)) "${FMT_GATED[*]} formatted; $(grep -c '^    .*\.roc$' "$OUT/fmt.log") file(s) elsewhere not formatted (advisory); log .tmp/ci/fmt.log"
 	fi
 fi
 
@@ -1062,6 +1071,15 @@ if wanted jfb; then
 		finish jfb $code
 	fi
 fi
+capped mobile-check "${Z[@]}" mobile-check
+capped mobile-mutants "${Z[@]}" mobile-mutants
+capped android-archive "${Z[@]}" android-archive
+capped android-engine-test "${Z[@]}" android-engine-test
+capped android-linux-test "${Z[@]}" android-linux-test
+capped android-runtime-test "${Z[@]}" android-runtime-test
+capped mobile-parity "${Z[@]}" mobile-parity
+capped android-batch-replay "${Z[@]}" android-batch-replay
+capped android-apk "${Z[@]}" android-apk
 capped dvui-check "${Z[@]}" dvui-check
 capped dvui-smoke "${Z[@]}" dvui-smoke
 capped dvui-test-fiber "${Z[@]}" dvui-test-fiber

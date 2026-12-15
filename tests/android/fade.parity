@@ -1,0 +1,3 @@
+# tests/android/fade.parity: examples/android/fade_tpl against examples/macos/fade_tpl
+# (tests/android/parity.py). The animation records and the specs on the wire are the same.
+tag vstack column  # X1 (A1-SPEC.md 1.7): the mobile vertical stack is column

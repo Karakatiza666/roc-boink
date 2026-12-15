@@ -18,7 +18,9 @@
 # (scripts/release-vscode.sh: boink-vscode-VERSION.vsix, kind "editor", not in urls.txt), and
 # boink as a Talon tool (scripts/release-boink-tool.sh: the platform roc-boink-tool with a host
 # for each of its five targets, kind "platform", and the app bundle boink-HASH.tar.zst, kind
-# "app", not in urls.txt, that `tln tool install Karakatiza666/roc-boink/boink@VERSION` builds).
+# "app", not in urls.txt, that `tln tool install Karakatiza666/roc-boink/boink@VERSION` builds), and
+# the Android platform with its package (scripts/release-android.sh: roc-boink-android, the
+# platform with the APK kit in android/, and roc-boink-mobile; header-android.roc).
 #
 #   scripts/release-platforms.sh steps [PLATFORM...]
 #       the builds of the platforms' hosts, one command a line, in order (PLATFORM: blitz,
@@ -116,11 +118,13 @@ case $roc in /*) ;; *) roc=$ROOT/$roc ;; esac
 . scripts/release-vscode.sh
 # shellcheck source=scripts/release-boink-tool.sh
 . scripts/release-boink-tool.sh
+# shellcheck source=scripts/release-android.sh
+. scripts/release-android.sh
 WORK=$ROOT/.tmp/release-platforms
 PLATFORMS="blitz"
 # The parts with build steps but no platform function set: the plugin host, boink and the
 # DVUI hosts (dvui_steps, release-dvui.sh).
-EXTRAS="plugin tools dvui vscode boink-tool"
+EXTRAS="plugin tools dvui vscode boink-tool android"
 plugin_steps() { echo "tools/zig/zig build plugin-host"; }
 tools_steps() { local t; for t in $TOOLS_TARGETS; do echo "scripts/release-tools.sh build-one $t"; done; }
 
@@ -440,8 +444,10 @@ release() { # VERSION [RELEASE_DIR]
 	release_boink_tool "$version" "$base" > /dev/null
 	# The DVUI platform (both hosts) and its package (release-dvui.sh).
 	release_dvui "$version" "$rel"
+	# The Android platform and its package (release-android.sh, PLAN.md A8).
+	release_android "$version" "$rel"
 	sums "$rel"
-	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api roc-boink-dvui-platform roc-boink-dvui roc-boink-tool in manifest.json, urls.txt and SHA256SUMS; the boink archives and the boink app bundle in manifest.json and SHA256SUMS" >&2
+	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api roc-boink-dvui-platform roc-boink-dvui roc-boink-tool roc-boink-android roc-boink-mobile in manifest.json, urls.txt and SHA256SUMS; the boink archives and the boink app bundle in manifest.json and SHA256SUMS" >&2
 }
 TAB=$'\t'
 one_core_header() { # HEADER CORE_URL
@@ -550,7 +556,7 @@ all_steps() {
 # release directory has it; else the macos template is not resolved here), and the templates
 # keep the template rules (boink-new-check.py rules: the keys against this release's assets).
 new_check() {
-	local rel=$1 version=$2 w=$3 api port boink p rc=0 url h tdir log
+	local rel=$1 version=$2 w=$3 api port boink p rc=0 url h tdir log known=0
 	local -a lists=("$rel/urls.txt")
 	rm -rf "$w"
 	mkdir -p "$w/x" "$w/serve" "$w/rocbin" "$w/tpl"
@@ -559,6 +565,12 @@ new_check() {
 	ln -s "$roc" "$w/rocbin/roc"
 	cp -r templates/new/. "$w/tpl/"
 	if [ -f "$rel/manifest-macos.json" ]; then lists+=("$rel/manifest-macos.json"); else rm -r "$w/tpl/macos"; fi
+	# A8 (experiments/skip-cross-compile PLAN.md): with no android bundle in urls.txt, android is a known failure (counted, not blocking).
+	if ! grep -q '^roc-boink-android ' "$rel/urls.txt"; then
+		rm -r "$w/tpl/android"
+		echo "KNOWN FAIL android: no roc-boink-android bundle in urls.txt (PLAN.md A8)"
+		known=1
+	fi
 	python3 -I scripts/boink-new-check.py resolve "$w/tpl" "${lists[@]}" || return 1
 	python3 -I scripts/boink-new-check.py rules "$w/tpl" "${lists[@]}" || return 1
 	serve_dir "$rel" "$w/serve" || return 1
@@ -573,7 +585,7 @@ new_check() {
 	timeout 20 bash -c 'until [ -f "$1" ]; do sleep 0.1; done' _ "$w/port" || { kill "$api"; echo "new_check: the fake API did not start" >&2; return 1; }
 	port=$(cat "$w/port")
 	local -a renv=(env -i PATH="$w/rocbin:/usr/bin:/bin" HOME="$w/home" XDG_CACHE_HOME="$w/home/.cache" TMPDIR="$TMPDIR")
-	for p in web blitz dvui; do
+	for p in web blitz dvui $([ $known = 0 ] && echo android); do
 		case $p in dvui) url=$(url_of roc-boink-dvui-platform "$rel") ;; *) url=$(url_of "roc-boink-$p" "$rel") ;; esac
 		h=${url##*/}
 		h=${h##*-}
@@ -593,6 +605,7 @@ new_check() {
 	done
 	kill "$api" 2> /dev/null || true
 	wait "$api" 2> /dev/null || true
+	echo "[release-platforms] new: summary: known failures: $known (grep KNOWN FAIL), real failures: $rc"
 	return $rc
 }
 

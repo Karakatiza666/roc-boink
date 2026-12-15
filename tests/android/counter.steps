@@ -1,0 +1,13 @@
+# examples/android/counter_tpl on the Android recording sink (zig build android-linux-test; the
+# step verbs: platforms/macos/engine/linux_host.zig). The steps of tests/macos/counter.steps:
+# three up and one down leave 2, Reset gives 0. One hole call and one TEXT record per click.
+start
+dump
+click button "+"
+click button "+"
+click button "+"
+click button "-"
+dump
+click button "Reset"
+dump
+render
