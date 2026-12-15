@@ -1,0 +1,38 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# A6 (experiments/skip-cross-compile PLAN.md): the final mobile schema. An `{#await}` with its
+# three parts and a task node (`<boink:effect>`) compile for the android and ios targets, and
+# both targets give the same Loads.roc.
+Model : { query : Str, ticks : U64 }
+
+Fail : [Canceled, NotFound(Str)]
+
+find! : Str, Io({}) => Try(Str, Fail)
+find! = |q, io| {
+	io.sleep!(300)?
+	if q == "none" Err(NotFound(q)) else Ok("${q}: found")
+}
+
+tick! : Io({}), Writer(U64) => Try({}, [Canceled])
+tick! = |io, w| {
+	io.sleep!(1000)?
+	w.write!(|n| n + 1)
+	Ok({})
+}
+</script>
+
+<column spacing={8}>
+	<text-field bind:value={query} placeholder="Search" />
+	{#await |io| find!(query, io)}
+		<text>Searching {query}</text>
+	{:then hits}
+		<text>{hits}</text>
+	{:catch err}
+		<text>{Str.inspect(err)}</text>
+	{/await}
+	<text>{ticks}</text>
+	<boink:effect key={query} on={|_, ctx| ctx.at(ticks).run!(tick!)} />
+</column>

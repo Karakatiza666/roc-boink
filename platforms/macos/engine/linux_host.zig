@@ -37,6 +37,8 @@
 //!     select LOC N               the field gets the focus (as `type`), then the caret goes to N
 //!     caret LOC                  prints `caret focused N` (the caret) or `caret not focused`
 //!     advance MS                 the fake clock moves MS; due timers fire in time order
+//!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
+//!                                an answer of a request not waited for any more is dropped
 //!     left                       the outro of every leaving block ended (LEAVE order):
 //!                                `boink_engine_left` for each, which must remove its nodes
 //!     left late                  the same for the blocks that revived since: each call must
@@ -71,6 +73,9 @@
 //! an optional `@N`; the steps are listed at `specStep`. The fake clock fires TIMER records
 //! and `every` subscriptions (SUB records) on `advance`, in time order.
 //!
+//! Corpus (P1, `zig build mobile-parity`): `BOINK_CORPUS=DIR` with `BOINK_CORPUS_VERSION=N`
+//! writes the raw batches and the entry calls of a step list to DIR (`Corpus`).
+//!
 //! Limits: at most 1,000 steps, 10,000 timer fires per `advance`. Exit status: 0 when every
 //! step ran, 1 when a step failed (a locator, a dropped event), 2 on a bad step list, 3 on
 //! a fatal engine error.
@@ -101,11 +106,43 @@ const MAX_FIRES = 10_000;
 // The C ABI (boink_engine.h)
 // ---------------------------------------------------------------------------
 
-extern fn boink_engine_start(flags: ?[*]const u8, len: usize, start_flags: u32) void;
-extern fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) u32;
-extern fn boink_engine_timer(id: u32, now_ms: i64) u32;
-extern fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) u32;
-extern fn boink_engine_left(block: u32) u32;
+// The entries that start a turn. With `BOINK_CORPUS` each call is an intent line (Corpus).
+const entry = struct {
+    extern fn boink_engine_start(flags: ?[*]const u8, len: usize, start_flags: u32) void;
+    extern fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) u32;
+    extern fn boink_engine_timer(id: u32, now_ms: i64) u32;
+    extern fn boink_engine_http_done(id: u32, status: u16, head: ?[*]const u8, head_len: usize, body: ?[*]const u8, body_len: usize) void;
+    extern fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) u32;
+    extern fn boink_engine_left(block: u32) u32;
+};
+fn boink_engine_start(flags: ?[*]const u8, len: usize, start_flags: u32) void {
+    Corpus.intent("start", .{}, if (flags) |f| f[0..len] else "", null);
+    entry.boink_engine_start(flags, len, start_flags);
+}
+fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) u32 {
+    const r = entry.boink_engine_dispatch(block, handler, data, len);
+    Corpus.intent("dispatch", .{ block, handler }, if (data) |d| d[0..len] else "", r);
+    return r;
+}
+fn boink_engine_timer(id: u32, now_ms: i64) u32 {
+    const r = entry.boink_engine_timer(id, now_ms);
+    Corpus.intent("timer", .{ id, now_ms }, null, r);
+    return r;
+}
+fn boink_engine_http_done(id: u32, status: u16, head: ?[*]const u8, head_len: usize, body: ?[*]const u8, body_len: usize) void {
+    entry.boink_engine_http_done(id, status, head, head_len, body, body_len);
+    Corpus.intent("reply", .{ id, status }, if (body) |d| d[0..body_len] else "", null);
+}
+fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) u32 {
+    const r = entry.boink_engine_fire(block, sub, data, len);
+    Corpus.intent("fire", .{ block, sub }, if (data) |d| d[0..len] else "", r);
+    return r;
+}
+fn boink_engine_left(block: u32) u32 {
+    const r = entry.boink_engine_left(block);
+    Corpus.intent("left", .{block}, null, r);
+    return r;
+}
 extern fn boink_engine_nav_go(n: i32) u32;
 extern fn boink_engine_nav_push(url: [*]const u8, len: usize) void;
 extern fn boink_engine_nav_url(len: *usize) [*]const u8;
@@ -196,6 +233,69 @@ fn flushOut() void {
     }
     OUT.clearRetainingCapacity();
 }
+
+/// The op corpus of a step list (experiments/skip-cross-compile PLAN.md P1; the format is in
+/// packages/mobile/boink_mobile.h). `BOINK_CORPUS=DIR` writes DIR/turns.bin (each batch that
+/// `sync` reads, before the clear) and DIR/intents.txt (the steps and the turn entries, each
+/// line after the number of turns before it); `BOINK_CORPUS_VERSION` is the wire version.
+const Corpus = struct {
+    var on = false;
+    var turns: u32 = 0;
+    var bin: std.ArrayList(u8) = .empty;
+    var txt: std.ArrayList(u8) = .empty;
+
+    fn u32le(v: u32) void {
+        var b: [4]u8 = undefined;
+        std.mem.writeInt(u32, &b, v, .little);
+        bin.appendSlice(gpa, &b) catch oom();
+    }
+
+    fn turn(o: []const ops.Op, arena: []const u8) void {
+        if (!on) return;
+        u32le(@intCast(o.len));
+        u32le(@intCast(arena.len));
+        for (o) |op| inline for (@typeInfo(ops.Op).@"struct".field_names) |f| u32le(@field(op, f));
+        bin.appendSlice(gpa, arena) catch oom();
+        turns += 1;
+    }
+
+    /// `TURN WHAT ARGS ["BYTES"] [-> RESULT]`; BYTES escape `"`, `\` and each byte outside 0x20..0x7e as `\xNN`.
+    fn intent(what: []const u8, args: anytype, bytes: ?[]const u8, result: ?u32) void {
+        if (!on) return;
+        txt.print(gpa, "{d} {s}", .{ turns, what }) catch oom();
+        inline for (args) |x| txt.print(gpa, " {d}", .{x}) catch oom();
+        if (bytes) |b| {
+            txt.appendSlice(gpa, " \"") catch oom();
+            for (b) |c| switch (c) {
+                '"', '\\' => txt.print(gpa, "\\{c}", .{c}) catch oom(),
+                0x20...0x21, 0x23...0x5b, 0x5d...0x7e => txt.append(gpa, c) catch oom(),
+                else => txt.print(gpa, "\\x{x:0>2}", .{c}) catch oom(),
+            };
+            txt.append(gpa, '"') catch oom();
+        }
+        if (result) |r| txt.print(gpa, " -> {d}", .{r}) catch oom();
+        txt.append(gpa, '\n') catch oom();
+    }
+
+    fn step(line: []const u8) void {
+        intent("step", .{}, line, null);
+    }
+
+    fn write(dir: []const u8, version: u32) bool {
+        var head: [12]u8 = "BMOB".* ++ @as([8]u8, undefined);
+        std.mem.writeInt(u32, head[4..8], version, .little);
+        std.mem.writeInt(u32, head[8..12], turns, .little);
+        return save(dir, "turns.bin", &.{ &head, bin.items }) and save(dir, "intents.txt", &.{txt.items});
+    }
+
+    fn save(dir: []const u8, name: []const u8, parts: []const []const u8) bool {
+        const path = std.fmt.allocPrintSentinel(gpa, "{s}/{s}", .{ dir, name }, 0) catch oom();
+        const f = std.c.fopen(path, "wb") orelse return false;
+        var ok = true;
+        for (parts) |p| ok = ok and std.c.fwrite(p.ptr, 1, p.len, f) == p.len;
+        return std.c.fclose(f) == 0 and ok;
+    }
+};
 
 /// A quoted string: `"`, `\` and control characters escaped.
 fn quoted(s: []const u8) void {
@@ -573,6 +673,7 @@ const Sink = struct {
         var an: usize = 0;
         const o = boink_engine_ops(&n)[0..n];
         const arena = boink_engine_arena(&an)[0..an];
+        Corpus.turn(o, arena);
         var k: usize = 0;
         while (k < o.len) k = s.apply(arena, o, k);
         s.endTitles();
@@ -834,11 +935,11 @@ const Sink = struct {
     /// The `=` line of a step.
     fn summary(s: *Sink) void {
         const names = [_]struct { u32, []const u8 }{
-            .{ ops.TEMPLATE, "TEMPLATE" },   .{ ops.PROTO, "PROTO" },   .{ ops.ATTRDEF, "ATTRDEF" }, .{ ops.HANDLER, "HANDLER" },
-            .{ ops.SLOT, "SLOT" },           .{ ops.CLONE, "CLONE" },   .{ ops.TEXT, "TEXT" },       .{ ops.ATTR, "ATTR" },
-            .{ ops.PROP, "PROP" },           .{ ops.BOOL, "BOOL" },     .{ ops.STYLE, "STYLE" },     .{ ops.SUB, "SUB" },
-            .{ ops.UNSUB, "UNSUB" },         .{ ops.MOVE, "MOVE" },     .{ ops.REMOVE, "REMOVE" },   .{ ops.INTRO, "INTRO" },
-            .{ ops.LEAVE, "LEAVE" },         .{ ops.REVIVE, "REVIVE" }, .{ ops.FLIP, "FLIP" },       .{ TIMER, "TIMER" },
+            .{ ops.TEMPLATE, "TEMPLATE" },     .{ ops.PROTO, "PROTO" },   .{ ops.ATTRDEF, "ATTRDEF" }, .{ ops.HANDLER, "HANDLER" },
+            .{ ops.SLOT, "SLOT" },             .{ ops.CLONE, "CLONE" },   .{ ops.TEXT, "TEXT" },       .{ ops.ATTR, "ATTR" },
+            .{ ops.PROP, "PROP" },             .{ ops.BOOL, "BOOL" },     .{ ops.STYLE, "STYLE" },     .{ ops.SUB, "SUB" },
+            .{ ops.UNSUB, "UNSUB" },           .{ ops.MOVE, "MOVE" },     .{ ops.REMOVE, "REMOVE" },   .{ ops.INTRO, "INTRO" },
+            .{ ops.LEAVE, "LEAVE" },           .{ ops.REVIVE, "REVIVE" }, .{ ops.FLIP, "FLIP" },       .{ TIMER, "TIMER" },
             .{ TIMER_CANCEL, "TIMER_CANCEL" },
         };
         put("=");
@@ -953,10 +1054,10 @@ const Sink = struct {
         const own = n.base == base;
         switch (op) {
             .intro => if (s.specFor(h, .in)) |sp| if (t.realized and (own or sp.global)) if (s.rowEffectOf(sp, true)) |e| {
-                t.fade_in.append(gpa, .{ h, n.gen, @intFromEnum(e) }) catch oom();
-                s.ak[@intFromEnum(AK.fadeInMarked)] += 1;
+                t.fade_in.append(gpa, .{ h, n.gen, @backingInt(e) }) catch oom();
+                s.ak[@backingInt(AK.fadeInMarked)] += 1;
             },
-            .leave => if (s.specFor(h, .out)) |sp| if (own or sp.global) if (s.rowEffectOf(sp, false)) |e| t.fading.append(gpa, .{ h, n.gen, @intFromEnum(e) }) catch oom(),
+            .leave => if (s.specFor(h, .out)) |sp| if (own or sp.global) if (s.rowEffectOf(sp, false)) |e| t.fading.append(gpa, .{ h, n.gen, @backingInt(e) }) catch oom(),
             .revive => {},
         }
     }
@@ -975,9 +1076,9 @@ const Sink = struct {
 
     /// Count an animated insert or removal with effect `e` (Lists.swift `insertAnimation`).
     fn tickEffect(s: *Sink, insert: bool, e: anim.RowEffect) void {
-        const first: usize = if (insert) @intFromEnum(AK.insertFade) else @intFromEnum(AK.removeFade);
-        s.ak[first + @intFromEnum(e)] += 1;
-        s.ak[@intFromEnum(if (insert) AK.insertAnimated else AK.removeAnimated)] += 1;
+        const first: usize = if (insert) @backingInt(AK.insertFade) else @backingInt(AK.removeFade);
+        s.ak[first + @backingInt(e)] += 1;
+        s.ak[@backingInt(if (insert) AK.insertAnimated else AK.removeAnimated)] += 1;
     }
 
     /// The table rows before each of the siblings `first ..= last` of `list` (a `list-gap` is its
@@ -1021,7 +1122,7 @@ const Sink = struct {
         t.dirty = true;
         var fade: ?anim.RowEffect = null;
         for (t.fading.items, 0..) |f, i| if (f[0] == h and s.nodes.items[h] != null and s.nodes.items[h].?.gen == f[1]) {
-            fade = @enumFromInt(f[2]);
+            fade = @fromBackingInt(@intCast(f[2]));
             _ = t.fading.orderedRemove(i);
             break;
         };
@@ -1067,8 +1168,8 @@ const Sink = struct {
             const sp = s.specOf(n.name, "data-boink-t", v) orelse continue;
             const sw = sp.swap orelse continue;
             const kind: anim.SwapKind = if (s.reduced and !sp.always) .fade else sw.kind;
-            s.ak[@intFromEnum(AK.transitionFade) + @intFromEnum(kind)] += 1;
-            if (SWAP_LAYER_FLIPPED) s.ak[@intFromEnum(AK.swapLayerFlipped)] += 1;
+            s.ak[@backingInt(AK.transitionFade) + @backingInt(kind)] += 1;
+            if (SWAP_LAYER_FLIPPED) s.ak[@backingInt(AK.swapLayerFlipped)] += 1;
             if (kind != .fade) {
                 // Anim.swift `SwapEdge.subtype`: in a y-up layer top and bottom swap.
                 const edge: anim.Edge = if (SWAP_LAYER_FLIPPED) sw.edge else switch (sw.edge) {
@@ -1076,14 +1177,14 @@ const Sink = struct {
                     .bottom => .top,
                     else => sw.edge,
                 };
-                s.ak[@intFromEnum(AK.transitionFromLeft) + @intFromEnum(edge)] += 1;
+                s.ak[@backingInt(AK.transitionFromLeft) + @backingInt(edge)] += 1;
             }
         }
         s.swaps.clearRetainingCapacity();
     }
 
     fn tick(s: *Sink, comptime k: AK) void {
-        s.ak[@intFromEnum(k)] += 1;
+        s.ak[@backingInt(k)] += 1;
     }
 
     /// The batch's end for each list it changed (`ListBox.finish`): the queued row updates, or a
@@ -1111,7 +1212,7 @@ const Sink = struct {
                 0 => {
                     s.tick(.insertRows);
                     for (t.fade_in.items, 0..) |f, i| if (f[0] == c.h) {
-                        s.tickEffect(true, @enumFromInt(f[2]));
+                        s.tickEffect(true, @fromBackingInt(@intCast(f[2])));
                         _ = t.fade_in.orderedRemove(i);
                         break;
                     };
@@ -1155,7 +1256,7 @@ const Sink = struct {
         for (s.node(l).kids.items) |k| {
             const c = s.node(k);
             for (t.fade_in.items) |f| if (f[0] == k and f[1] == c.gen) {
-                if (marks == 0) in_effect = @enumFromInt(f[2]);
+                if (marks == 0) in_effect = @fromBackingInt(@intCast(f[2]));
                 marks += 1;
             };
         }
@@ -1736,11 +1837,11 @@ fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
         } else break;
     }
     const names = [_][2][]const u8{
-        .{ "Enter", "return" },       .{ "Escape", "escape" },   .{ " ", "space" },          .{ "Tab", "tab" },
-        .{ "Backspace", "delete" },   .{ "Delete", "forward-delete" }, .{ "Home", "home" },  .{ "End", "end" },
-        .{ "PageUp", "page-up" },     .{ "PageDown", "page-down" },    .{ "ArrowUp", "up" }, .{ "ArrowDown", "down" },
-        .{ "ArrowLeft", "left" },     .{ "ArrowRight", "right" },      .{ "-", "minus" },    .{ "=", "equal" },
-        .{ ",", "comma" },            .{ ".", "period" },        .{ "/", "slash" },
+        .{ "Enter", "return" },     .{ "Escape", "escape" },         .{ " ", "space" },    .{ "Tab", "tab" },
+        .{ "Backspace", "delete" }, .{ "Delete", "forward-delete" }, .{ "Home", "home" },  .{ "End", "end" },
+        .{ "PageUp", "page-up" },   .{ "PageDown", "page-down" },    .{ "ArrowUp", "up" }, .{ "ArrowDown", "down" },
+        .{ "ArrowLeft", "left" },   .{ "ArrowRight", "right" },      .{ "-", "minus" },    .{ "=", "equal" },
+        .{ ",", "comma" },          .{ ".", "period" },              .{ "/", "slash" },
     };
     var key: []const u8 = "";
     for (names) |p| if (eq(u8, rest, p[0])) {
@@ -2030,7 +2131,7 @@ fn afterTurn(s: *Sink) Bad!void {
 fn focusTarget(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
     const eq = std.mem.eql;
-    if (!(eq(u8, n.name, "text-field") or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "slider"))) return false;
+    if (!(eq(u8, n.name, "text-field") or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider"))) return false;
     return !eq(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
 }
 
@@ -2112,7 +2213,7 @@ fn ptrDown(s: *Sink, h: u32, o: Ptr) Bad!u32 {
 }
 
 fn isControl(name: []const u8) bool {
-    for ([_][]const u8{ "button", "checkbox", "slider", "dropdown", "segmented", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
+    for ([_][]const u8{ "button", "checkbox", "slider", "dropdown", "segmented", "picker", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
     return false;
 }
 
@@ -2469,6 +2570,16 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
     } else if (eq(u8, verb, "left")) {
         if (w.len > 2 or (w.len == 2 and !eq(u8, w[1], "late"))) return error.BadStep;
         try left(s, w.len == 2);
+    } else if (eq(u8, verb, "reply")) {
+        // `reply ID STATUS "BODY"`: the host's answer of HTTP request ID (`boink_engine_http_done`,
+        // the entry of a real host), also for a request no longer waited for (it is dropped).
+        if (w.len != 4 or !isQuoted(w[3])) return error.BadStep;
+        const id = std.fmt.parseInt(u32, w[1], 10) catch return error.BadStep;
+        const status = std.fmt.parseInt(u16, w[2], 10) catch return error.BadStep;
+        const body = w[3][1..];
+        boink_engine_http_done(id, status, null, 0, body.ptr, body.len);
+        s.calls += boink_engine_test_calls();
+        s.sync();
     } else if (eq(u8, verb, "send")) {
         if (w.len < 3 or isQuoted(w[1])) return error.BadStep;
         if (w.len < 4 or !isQuoted(w[w.len - 1])) return error.BadStep;
@@ -2678,7 +2789,7 @@ fn expectAnim(v: [anim.N]f64, want: []const u8) Bad!void {
         if (isLayerGeometry(w[0..eqi])) return failf("{s} is the layer's geometry on screen, which only the Mac runner has", .{w[0..eqi]});
         const p = anim.propOf(w[0..eqi]) orelse return error.BadStep;
         const x = std.fmt.parseFloat(f64, w[eqi + 1 ..]) catch return error.BadStep;
-        const have = v[@intFromEnum(p)];
+        const have = v[@backingInt(p)];
         if (@round(have * 100) != @round(x * 100)) ok = false;
         var buf: [32]u8 = undefined;
         if (got.items.len > 0) got.append(gpa, ' ') catch oom();
@@ -2889,7 +3000,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         const counter = rest[0];
         const appkit_only = [_][]const u8{ "makeView", "constraints", "stringValue", "swapViewFlipped" };
         for (appkit_only) |name| if (eq(u8, counter, name)) return;
-        const got: u64 = if (std.meta.stringToEnum(AK, counter)) |k| s.ak[@intFromEnum(k)] else if (eq(u8, counter, "ops")) writes(s) else if (eq(u8, counter, "handler")) s.counts[ops.HANDLER] else return error.BadStep;
+        const got: u64 = if (std.meta.stringToEnum(AK, counter)) |k| s.ak[@backingInt(k)] else if (eq(u8, counter, "ops")) writes(s) else if (eq(u8, counter, "handler")) s.counts[ops.HANDLER] else return error.BadStep;
         errPrint("boink-macos: appkit {s} {d}\n", .{ counter, got });
         if (got < lo or got > hi) return failf("{s}: got {d}", .{ counter, got });
         return;
@@ -3288,6 +3399,7 @@ fn run(path: [*:0]const u8) u8 {
             return 2;
         }
         print("> {s}\n", .{line});
+        Corpus.step(line);
         s.resetCounts();
         const w = words(line) catch {
             print("bad step at line {d}\n", .{line_no});
@@ -3319,7 +3431,17 @@ pub export fn main(argc: c_int, argv: [*]const [*:0]const u8) c_int {
     boink_engine_test_files_sim(1);
     TIME = std.c.getenv("BOINK_TIME") != null;
     NOCHECK = std.c.getenv("BOINK_NOCHECK") != null;
+    const corpus = std.c.getenv("BOINK_CORPUS");
+    Corpus.on = corpus != null;
     const code = run(argv[1]);
+    if (corpus) |dir| {
+        const v = std.fmt.parseInt(u32, std.mem.span(std.c.getenv("BOINK_CORPUS_VERSION") orelse "0"), 10) catch 0;
+        if (v == 0 or !Corpus.write(std.mem.span(dir), v)) {
+            put("cannot write the corpus (BOINK_CORPUS, BOINK_CORPUS_VERSION)\n");
+            flushOut();
+            return 2;
+        }
+    }
     flushOut();
     return code;
 }

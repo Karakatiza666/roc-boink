@@ -9,6 +9,8 @@
 #    body, a roc: entry, an https:// URL, a key that is no row, each fails.
 # 2. (--routes: the web-routes template, subdirectories, not a --platform value, web only.) For each platform: `boink new --urls` writes the template with only its placeholders
 #    replaced (compare, byte for byte); mutant: an output with one more byte fails.
+# 2b. (A3) The android app of `boink new`, with a list of local paths into this checkout, passes
+#    `boink check` (roc check on platforms/android); mutant: a type error in its Counter.boink fails.
 # 3. The messages: a dir that is not empty (names the dir), a dev build without --urls (a
 #    versioned boink: no server on the base, and no curl on PATH), a row
 #    missing from the list (names the bundle and the list, writes nothing), an unknown platform
@@ -23,8 +25,8 @@ rm -rf "$work"; mkdir -p "$work"
 fail=0
 bad() { echo "FAIL new_cmd: $*"; fail=1; }
 templates=$(ls "$root/templates/new" | LC_ALL=C sort | paste -sd'|')
-[ "$templates" = "blitz|dvui|macos|web|web-routes" ] || bad "templates/new has $templates"
-platforms="blitz|dvui|macos|web"
+[ "$templates" = "android|blitz|dvui|macos|web|web-routes" ] || bad "templates/new has $templates"
+platforms="android|blitz|dvui|macos|web"
 $chk resolve "$root/templates/new" "$here/urls.txt" "$here/manifest-macos.json" || bad "resolve"
 cp -r "$root/templates/new" "$work/tpl-mut"
 sed -i 's/{{roc-boink-core}}/{{roc-boink-nope}}/' "$work/tpl-mut/web/app.roc"
@@ -32,7 +34,7 @@ if $chk resolve "$work/tpl-mut" "$here/urls.txt" "$here/manifest-macos.json" 2> 
 grep -q 'roc-boink-nope' "$work/mut1.log" || bad "mutant: no message names roc-boink-nope"
 lists="$here/urls.txt $here/manifest-macos.json"
 $chk rules "$root/templates/new" $lists || bad "rules"
-for p in web web-routes blitz dvui macos; do
+for p in web web-routes blitz dvui macos android; do
   cp "$root/templates/new/$p/app.roc" "$work/parse-$p.roc"
   "$2" fmt "$work/parse-$p.roc" > "$work/parse-$p.log" 2>&1 || bad "$p/app.roc does not parse: $(cat "$work/parse-$p.log")"
 done
@@ -46,7 +48,7 @@ mutant body web/app.roc '$a # {{roc-boink-core}}' "rule 1:"
 mutant roc web/app.roc '2i \\troc: "{{roc-boink-core}}",' "rule 2:"
 mutant url dvui/app.roc 's#{{roc-boink-core}}#https://example.invalid/0.0.0/roc-boink-core-c1.tar.zst#' "rule 5:"
 mutant key macos/app.roc 's/{{roc-boink-appkit}}/{{roc-boink-nope}}/' "rule 3:"
-for p in web blitz dvui macos; do
+for p in web blitz dvui macos android; do
   u=$here/urls.txt; [ $p = macos ] && u=$here/manifest-macos.json
   if ! out=$(timeout 20 "$boink" new "$work/$p" --platform=$p --urls="$u" 2>&1); then bad "boink new --platform=$p: $out"; continue; fi
   grep -qF "cd $work/$p && boink" <<< "$out" || bad "$p: no next step in: $out"
@@ -70,6 +72,18 @@ msg=$(timeout 20 "$boink" new "$work/r3" --platform=web-routes --urls="$here/url
 grep -qF "the platforms are $platforms" <<< "$msg" || bad "web-routes as a platform: $msg"
 cp -r "$work/web" "$work/web-mut"; printf ' ' >> "$work/web-mut/app.roc"
 if $chk compare "$root/templates/new/web" "$work/web-mut" "$here/urls.txt" 2> /dev/null; then bad "mutant: a changed output passed compare"; fi
+# The android template is an app of this checkout's Android platform (A3).
+loc=$work/android-local
+abs() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
+aboink=$(abs "$boink") aroc=$(abs "$2")
+rel=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$loc")
+printf 'roc-boink-android %s\nroc-boink-core %s\nroc-boink-mobile %s\n' "$rel/platforms/android/main.roc" "$rel/packages/core/main.roc" "$rel/packages/mobile/main.roc" > "$work/local.txt"
+if ! out=$(timeout 20 "$boink" new "$loc" --platform=android --urls="$work/local.txt" 2>&1); then bad "boink new --platform=android (local): $out"
+else
+  out=$(cd "$loc" && timeout 300 "$aboink" check --roc="$aroc" app.roc 2>&1) || bad "boink check of the android app: $out"
+  sed -i 's/variant={Filled}/variant={Filld}/' "$loc/Counter.boink"
+  (cd "$loc" && timeout 300 "$aboink" check --roc="$aroc" app.roc > /dev/null 2>&1) && bad "mutant: a type error in the android Counter.boink passed boink check"
+fi
 # The messages.
 msg=$(timeout 20 "$boink" new "$work/web" --urls="$here/urls.txt" 2>&1) && bad "a non-empty dir was taken"
 grep -qF "$work/web is not empty" <<< "$msg" || bad "non-empty: $msg"

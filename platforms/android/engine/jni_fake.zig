@@ -1,0 +1,125 @@
+//! A fake engine for the JVM test of jni.zig (zig build android-batch-replay): the boink_engine_*
+//! entries the bridge calls. `start` gets a P1 turns.bin as its flags; each mutating entry serves
+//! the next turn in one reused buffer, and calls the host callbacks while it runs (log, now, an
+//! HTTP start), as a task on a fiber would. `ops_clear` overwrites the buffers. The check report
+//! says whether the engine is running, so a Kotlin callback can see when it was called.
+const std = @import("std");
+const c = @import("jni_c");
+
+var corpus: []u8 = &.{};
+var at: usize = 12;
+var turns_left: u32 = 0;
+var rec: [16384]u8 align(4) = undefined;
+var arena: [16384]u8 = undefined;
+var n_rec: usize = 0;
+var n_arena: usize = 0;
+var inside = false;
+var calls: u32 = 0;
+
+extern fn malloc(n: usize) ?[*]u8;
+extern fn free(p: ?*anyopaque) void;
+
+fn u32At(i: usize) u32 {
+    return std.mem.readInt(u32, corpus[i..][0..4], .little);
+}
+
+/// One entry: the callbacks a task makes, then the next turn of the corpus.
+fn entry(what: []const u8) u32 {
+    inside = true;
+    defer inside = false;
+    calls += 1;
+    var buf: [256]u8 = undefined;
+    const line = std.fmt.bufPrint(&buf, "{s} now={d}", .{ what, c.boink_host_now() }) catch unreachable;
+    c.boink_host_log(0, line.ptr, line.len);
+    const req = "GET https://example.invalid/";
+    c.boink_host_http_start(calls, req.ptr, req.len, "body".ptr, 4);
+    if (turns_left == 0) return 0;
+    turns_left -= 1;
+    const count = u32At(at);
+    const alen = u32At(at + 4);
+    at += 8;
+    n_rec = count * 36;
+    @memcpy(rec[0..n_rec], corpus[at .. at + n_rec]);
+    at += n_rec;
+    n_arena = alen;
+    @memcpy(arena[0..n_arena], corpus[at .. at + n_arena]);
+    at += n_arena;
+    return 1;
+}
+
+export fn boink_engine_start(flags: [*c]const u8, len: usize, _: u32) void {
+    const m = malloc(len) orelse unreachable;
+    @memcpy(m[0..len], flags[0..len]);
+    corpus = m[0..len];
+    turns_left = u32At(8);
+    _ = entry("start");
+}
+
+export fn boink_engine_dispatch(block: u32, handler: u32, data: [*c]const u8, len: usize) u32 {
+    var buf: [256]u8 = undefined;
+    return entry(std.fmt.bufPrint(&buf, "dispatch {d} {d} {s}", .{ block, handler, data[0..len] }) catch unreachable);
+}
+
+export fn boink_engine_fire(block: u32, sub: u32, _: [*c]const u8, _: usize) u32 {
+    var buf: [64]u8 = undefined;
+    return entry(std.fmt.bufPrint(&buf, "fire {d} {d}", .{ block, sub }) catch unreachable);
+}
+
+export fn boink_engine_timer(id: u32, now: i64) u32 {
+    var buf: [64]u8 = undefined;
+    return entry(std.fmt.bufPrint(&buf, "timer {d} {d}", .{ id, now }) catch unreachable);
+}
+
+export fn boink_engine_left(block: u32) u32 {
+    var buf: [64]u8 = undefined;
+    return entry(std.fmt.bufPrint(&buf, "left {d}", .{block}) catch unreachable);
+}
+
+export fn boink_engine_http_done(id: u32, status: u16, _: [*c]const u8, _: usize, _: [*c]const u8, _: usize) void {
+    var buf: [64]u8 = undefined;
+    _ = entry(std.fmt.bufPrint(&buf, "http-done {d} {d}", .{ id, status }) catch unreachable);
+}
+
+export fn boink_engine_save_done(id: u32, status: u16, _: [*c]const u8, _: usize) void {
+    var buf: [64]u8 = undefined;
+    _ = entry(std.fmt.bufPrint(&buf, "save-done {d} {d}", .{ id, status }) catch unreachable);
+}
+
+export fn boink_engine_work_done() void {
+    _ = entry("work-done");
+}
+
+export fn boink_engine_ops(len: [*c]usize) [*c]const c.boink_op {
+    len.* = n_rec / 36;
+    return @ptrCast(@alignCast(&rec));
+}
+
+export fn boink_engine_arena(len: [*c]usize) [*c]const u8 {
+    len.* = n_arena;
+    return &arena;
+}
+
+// The engine reuses its buffers: whatever still points at them sees garbage.
+export fn boink_engine_ops_clear() void {
+    @memset(rec[0..n_rec], 0xee);
+    @memset(arena[0..n_arena], 0xee);
+    n_rec = 0;
+    n_arena = 0;
+}
+
+export fn boink_engine_render(len: [*c]usize) [*c]const u8 {
+    const s = "render";
+    len.* = s.len;
+    return s;
+}
+
+export fn boink_engine_check_report(len: [*c]usize) [*c]const u8 {
+    const s: []const u8 = if (inside) "inside=1" else "inside=0";
+    len.* = s.len;
+    return s.ptr;
+}
+
+export fn boink_engine_deinit() void {
+    if (corpus.len > 0) free(corpus.ptr);
+    corpus = &.{};
+}

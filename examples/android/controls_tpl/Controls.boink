@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+
+# The V1 controls on the Android platform (A1-SPEC.md 2.2), with no macOS twin: `enabled` as a
+# hole, a checkbox with a `checked` hole and its own handler, a typed `bind:value` of
+# a picker (`values`), a picker with `value` and a handler, a text field that is off until
+# the checkbox is on, a hex color and a palette.
+Model : { count : I64, name : Str, level : U8, size : Str, open : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0, name: "", level: 1, size: "S", open: Bool.False }
+</script>
+
+<column spacing={12} padding={All(20)} align={Center} palette={{ primary: Set(Same(0x006a6a)) }}>
+	<text text-style={TitleLarge} color={Hex(0x6750a4)}>{count}</text>
+	<row spacing={8} align={Center}>
+		<button variant={Outlined} enabled={count > 0} onclick={|_| count = count - 1}>-</button>
+		<button variant={Filled} enabled={count < 2} onclick={|_| count = count + 1}>+</button>
+	</row>
+	<checkbox title="Open" checked={open} onchange={|v| open = v == "true"} />
+	<text-field bind:value={name} placeholder="Name" enabled={open} />
+	<picker choices={["Low", "High"]} values={[1, 2]} bind:value={level} />
+	<picker choices={["S", "M", "L"]} value={size} onchange={|p| size = p} />
+	<text color={Secondary}>{name} {level.to_str()} {size}</text>
+</column>

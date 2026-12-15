@@ -1,0 +1,18 @@
+//! The Linux recording sink of the Android platform (experiments/skip-cross-compile PLAN.md A4).
+//!
+//! build.zig stages this file as `android_linux_host.zig` beside the Android root
+//! (`android_root.zig`) and the macOS recording sink (`linux_host.zig`), and builds it as the
+//! root of the test host. An Android app (`examples/android/*_tpl`, `--target=x64glibc`) runs on
+//! the same adapter, scheduler and step verbs as `zig build macos-linux-test`.
+const sink = @import("linux_host.zig");
+const android = @import("android_root.zig");
+
+/// The shared root exports the test entries.
+pub const boink_test_entries = true;
+/// Zig panics go to `boink_host_fatal`, as in the library.
+pub const panic = android.panic;
+
+comptime {
+    _ = sink;
+    _ = android;
+}

@@ -1,0 +1,31 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+
+# `{#await}` over HTTP on the Android platform (experiments/skip-cross-compile PLAN.md A6). The
+# await's key is `page`: a new page mounts the pending part again, and the pending part that
+# goes cancels its task and its request. The host answers a request through
+# `boink_engine_http_done`; an answer of a request that is not waited for (canceled, or
+# answered before) is dropped (tests/android/fetch.steps).
+Model : { page : Str }
+
+load! : Str, Io({}) => Try(Str, Http.Error)
+load! = |p, io| Http.get("http://pages.test/${p}").send!(io, Http.as_text)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { page: "a" }
+</script>
+
+<column spacing={8} padding={All(16)}>
+	<text-field bind:value={page} placeholder="Page" />
+	{#await |io| load!(page, io)}
+		<text>Loading {page}</text>
+	{:then body}
+		<text>Got {body}</text>
+	{:catch err}
+		<text>{Str.inspect(err)}</text>
+	{/await}
+</column>

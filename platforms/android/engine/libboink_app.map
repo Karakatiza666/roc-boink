@@ -1,0 +1,5 @@
+/* The exports of libboink_app.so (PLAN.md A8, risk 7): JNI_OnLoad only; it registers the natives. */
+{
+	global: JNI_OnLoad;
+	local: *;
+};

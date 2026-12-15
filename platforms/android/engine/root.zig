@@ -1,0 +1,24 @@
+//! `libboink_engine.a` of the Android platform (experiments/skip-cross-compile PLAN.md A4).
+//!
+//! build.zig (`androidStage`) stages this file as `android_root.zig` in one directory with the
+//! macOS engine adapter (platforms/macos/engine: `root.zig`, `adapter.zig`, `ops.zig`,
+//! `nav.zig`, `tasks.zig`, `workers.zig`, `dev.zig`, `boink_engine.h`) and the Android glue
+//! (`roc_platform_abi.zig`, the same bytes as the macOS glue: `scripts/glue.sh --check
+//! android`). So the C ABI `boink_engine_*` and the 36-byte op are the macOS ones.
+//!
+//! This root adds no entry. It selects the shared root and checks the target: arm64-v8a or
+//! x86_64 (bionic), or x86_64 glibc for the recording sink (`linux_host.zig` here). The task
+//! backend is the real scheduler (fiber, guard: A5).
+const builtin = @import("builtin");
+const shared = @import("root.zig");
+
+comptime {
+    // The glue layouts are for 64-bit little-endian targets on a Linux kernel.
+    if (@sizeOf(usize) != 8 or builtin.cpu.arch.endian() != .little) @compileError("android engine: 64-bit little-endian targets only");
+    if (builtin.os.tag != .linux) @compileError("android engine: Linux kernels only (bionic, or glibc for the recording sink)");
+    if (builtin.cpu.arch != .aarch64 and builtin.cpu.arch != .x86_64) @compileError("android engine: arm64-v8a or x86_64 only");
+    _ = shared;
+}
+
+/// Zig panics go to `boink_host_fatal`, as in the macOS library.
+pub const panic = shared.panic;

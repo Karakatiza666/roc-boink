@@ -1,0 +1,376 @@
+//! The JNI bridge of the Android host (experiments/skip-cross-compile PLAN.md A7, DESIGN-android-host.md 2).
+//!
+//! `JNI_OnLoad` registers the natives of `dev.boink.host.BoinkEngine` (RegisterNatives, no
+//! `Java_` exports) and defines the `boink_host_*` callbacks of boink_engine.h.
+//!
+//! Rules (PLAN.md risk 4):
+//! - Input arrays are copied into native scratch before the engine runs and freed after it.
+//! - `ops`, `arena`, `render`, `checkReport` return new Java arrays: no native memory outlives the call.
+//! - No callback calls Java: logs and effects go to a native queue, and the entry flushes it
+//!   after the engine returned, on the JNI thread's own stack. So a task's fiber never reaches
+//!   JNI, and `now` reads a native clock. Only `boink_host_work_wake` (a worker thread with a
+//!   normal stack) attaches and calls Java.
+const std = @import("std");
+const builtin = @import("builtin");
+const c = @import("jni_c");
+
+const android = builtin.abi.isAndroid();
+
+extern fn malloc(n: usize) ?[*]u8;
+extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
+extern fn free(p: ?*anyopaque) void;
+extern fn abort() noreturn;
+extern fn write(fd: c_int, p: [*]const u8, n: usize) isize;
+extern fn clock_gettime(clk: c_int, ts: *Timespec) c_int;
+extern fn __android_log_write(prio: c_int, tag: [*:0]const u8, text: [*:0]const u8) c_int;
+
+const Timespec = extern struct { sec: i64, nsec: i64 };
+const CLOCK_REALTIME = 0;
+
+// The callbacks' prototypes are the header's.
+comptime {
+    for (.{ "boink_host_log", "boink_host_now", "boink_host_fatal", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer" }) |n| {
+        if (@TypeOf(@field(c, n)) != @TypeOf(@field(@This(), n))) @compileError(n ++ ": not the prototype of boink_engine.h");
+    }
+    if (@sizeOf(c.boink_op) != 36 or @alignOf(c.boink_op) != 4) @compileError("op ABI");
+}
+
+// ---------------------------------------------------------------- state (main thread)
+
+var vm: [*c]c.JavaVM = null;
+var cls: c.jclass = null;
+var m_log: c.jmethodID = null;
+var m_effect: c.jmethodID = null;
+var m_wake: c.jmethodID = null;
+/// The depth of engine entries on this thread: callbacks inside queue, the outermost flushes.
+var depth: u32 = 0;
+/// boink_host_now: a fixed time (tests), or the wall clock when negative.
+var fixed_now: i64 = -1;
+
+/// One queued call to Kotlin: kind 0 is a log line (`id` the level), else an effect kind of BoinkEngine.kt.
+const Item = struct { kind: i32, id: u64, a: []u8, b: []u8 };
+var items: [*]Item = undefined;
+var n_items: usize = 0;
+var cap_items: usize = 0;
+
+/// Effect kinds (BoinkEngine.EFFECT_*).
+const HTTP_START = 1;
+const HTTP_CANCEL = 2;
+const STORAGE_WRITE = 3;
+const STORAGE_REMOVE = 4;
+const SAVE = 5;
+const POINTER = 6;
+
+fn dup(p: ?[*]const u8, n: usize) []u8 {
+    if (n == 0) return &.{};
+    const m = malloc(n) orelse oom();
+    @memcpy(m[0..n], p.?[0..n]);
+    return m[0..n];
+}
+
+fn release(s: []u8) void {
+    if (s.len > 0) free(s.ptr);
+}
+
+fn push(kind: i32, id: u64, a: []u8, b: []u8) void {
+    if (n_items == cap_items) {
+        const cap = if (cap_items == 0) 16 else cap_items * 2;
+        const p = realloc(if (cap_items == 0) null else @ptrCast(items), cap * @sizeOf(Item)) orelse oom();
+        items = @ptrCast(@alignCast(p));
+        cap_items = cap;
+    }
+    items[n_items] = .{ .kind = kind, .id = id, .a = a, .b = b };
+    n_items += 1;
+}
+
+fn oom() noreturn {
+    const msg = "boink: no memory in the JNI bridge";
+    boink_host_fatal(msg.ptr, msg.len);
+}
+
+// ---------------------------------------------------------------- callbacks of the engine
+
+pub export fn boink_host_log(level: u32, msg: [*c]const u8, len: usize) void {
+    push(0, level, dup(msg, len), &.{});
+}
+
+pub export fn boink_host_now() i64 {
+    if (fixed_now >= 0) return fixed_now;
+    var ts: Timespec = undefined;
+    _ = clock_gettime(CLOCK_REALTIME, &ts);
+    return ts.sec * 1000 + @divTrunc(ts.nsec, 1_000_000);
+}
+
+pub export fn boink_host_fatal(msg: [*c]const u8, len: usize) noreturn {
+    // Native only: Java may not be reachable (a fiber, a pending exception, no memory).
+    var buf: [1024:0]u8 = undefined;
+    const n = @min(len, buf.len);
+    if (n > 0) @memcpy(buf[0..n], msg[0..n]);
+    buf[n] = 0;
+    if (android) {
+        _ = __android_log_write(7, "Boink", &buf);
+    } else {
+        _ = write(2, &buf, n);
+        _ = write(2, "\n", 1);
+    }
+    abort();
+}
+
+pub export fn boink_host_http_start(id: u32, req: [*c]const u8, req_len: usize, body: [*c]const u8, body_len: usize) void {
+    push(HTTP_START, id, dup(req, req_len), dup(body, body_len));
+}
+
+pub export fn boink_host_http_cancel(id: u32) void {
+    push(HTTP_CANCEL, id, &.{}, &.{});
+}
+
+pub export fn boink_host_storage_write(key: [*c]const u8, key_len: usize, value: [*c]const u8, value_len: usize, present: u32) void {
+    push(if (present != 0) STORAGE_WRITE else STORAGE_REMOVE, 0, dup(key, key_len), dup(value, value_len));
+}
+
+pub export fn boink_host_save(id: u32, name: [*c]const u8, name_len: usize, body: [*c]const u8, body_len: usize, path: [*c]const u8, path_len: usize) void {
+    push(SAVE, id, dup(name, name_len), if (path_len > 0) dup(path, path_len) else dup(body, body_len));
+}
+
+pub export fn boink_host_pointer(what: u32, id: u64) void {
+    push(POINTER, (@as(u64, what) << 56) | (id & 0x00ff_ffff_ffff_ffff), &.{}, &.{});
+}
+
+/// A worker thread (a normal stack): attach if needed, ask Kotlin to post workDone, detach again.
+pub export fn boink_host_work_wake() void {
+    const v = vm orelse return;
+    var env: [*c]c.JNIEnv = null;
+    var attached = false;
+    if (v.*.*.GetEnv.?(v, @ptrCast(&env), c.JNI_VERSION_1_6) == c.JNI_EDETACHED) {
+        if (v.*.*.AttachCurrentThread.?(v, @ptrCast(&env), null) != c.JNI_OK) return;
+        attached = true;
+    }
+    env.*.*.CallStaticVoidMethodA.?(env, cls, m_wake, null);
+    if (env.*.*.ExceptionCheck.?(env) != 0) env.*.*.ExceptionClear.?(env);
+    if (attached) _ = v.*.*.DetachCurrentThread.?(v);
+}
+
+// ---------------------------------------------------------------- entries
+
+fn enter() void {
+    depth += 1;
+}
+
+/// After the engine returned: the outermost entry calls Kotlin for each queued item, in order.
+fn leave(env: [*c]c.JNIEnv) void {
+    depth -= 1;
+    if (depth != 0) return;
+    // Take the queue: a Kotlin callback may run another entry, which has its own queue.
+    const list = items;
+    const n = n_items;
+    const cap = cap_items;
+    n_items = 0;
+    cap_items = 0;
+    var failed = false;
+    for (list[0..n]) |it| {
+        if (!failed) {
+            const a = bytesOut(env, it.a);
+            const b = bytesOut(env, it.b);
+            if (env.*.*.ExceptionCheck.?(env) != 0) {
+                failed = true;
+            } else if (it.kind == 0) {
+                var args = [_]c.jvalue{ .{ .i = @intCast(it.id) }, .{ .l = a } };
+                env.*.*.CallStaticVoidMethodA.?(env, cls, m_log, &args);
+            } else {
+                var args = [_]c.jvalue{ .{ .i = it.kind }, .{ .j = @bitCast(it.id) }, .{ .l = a }, .{ .l = b } };
+                env.*.*.CallStaticVoidMethodA.?(env, cls, m_effect, &args);
+            }
+            if (a != null) env.*.*.DeleteLocalRef.?(env, a);
+            if (b != null) env.*.*.DeleteLocalRef.?(env, b);
+            // A Kotlin exception stays pending and ends the flush: the native method returns into it.
+            if (env.*.*.ExceptionCheck.?(env) != 0) failed = true;
+        }
+        release(it.a);
+        release(it.b);
+    }
+    if (cap > 0) {
+        if (cap_items == 0) {
+            items = list;
+            cap_items = cap;
+        } else free(@ptrCast(list));
+    }
+}
+
+/// An owned copy of a Java array (freed by the caller after the engine call).
+fn bytesIn(env: [*c]c.JNIEnv, arr: c.jbyteArray) []u8 {
+    if (arr == null) return &.{};
+    const n: usize = @intCast(env.*.*.GetArrayLength.?(env, arr));
+    if (n == 0) return &.{};
+    const m = malloc(n) orelse oom();
+    env.*.*.GetByteArrayRegion.?(env, arr, 0, @intCast(n), @ptrCast(m));
+    return m[0..n];
+}
+
+fn tooBig(env: [*c]c.JNIEnv) c.jbyteArray {
+    _ = env.*.*.ThrowNew.?(env, env.*.*.FindClass.?(env, "java/lang/OutOfMemoryError"), "boink: an engine buffer over 2 GiB");
+    return null;
+}
+
+/// A new Java array with a copy of `s`; null with a pending exception when it cannot be made.
+fn bytesOut(env: [*c]c.JNIEnv, s: []const u8) c.jbyteArray {
+    if (s.len > std.math.maxInt(c.jsize)) return tooBig(env);
+    const arr = env.*.*.NewByteArray.?(env, @intCast(s.len));
+    if (arr == null) return null;
+    if (s.len > 0) env.*.*.SetByteArrayRegion.?(env, arr, 0, @intCast(s.len), @ptrCast(s.ptr));
+    return arr;
+}
+
+fn jStart(env: [*c]c.JNIEnv, _: c.jclass, flags: c.jbyteArray, options: c.jint) callconv(.c) void {
+    const f = bytesIn(env, flags);
+    defer release(f);
+    enter();
+    c.boink_engine_start(f.ptr, f.len, @bitCast(options));
+    leave(env);
+}
+
+fn jDispatch(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint, handler: c.jint, data: c.jbyteArray) callconv(.c) c.jint {
+    const d = bytesIn(env, data);
+    defer release(d);
+    enter();
+    const r = c.boink_engine_dispatch(@bitCast(block), @bitCast(handler), d.ptr, d.len);
+    leave(env);
+    return @bitCast(r);
+}
+
+fn jFire(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint, sub: c.jint, data: c.jbyteArray) callconv(.c) c.jint {
+    const d = bytesIn(env, data);
+    defer release(d);
+    enter();
+    const r = c.boink_engine_fire(@bitCast(block), @bitCast(sub), d.ptr, d.len);
+    leave(env);
+    return @bitCast(r);
+}
+
+fn jTimer(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, now: c.jlong) callconv(.c) c.jint {
+    enter();
+    const r = c.boink_engine_timer(@bitCast(id), now);
+    leave(env);
+    return @bitCast(r);
+}
+
+fn jLeft(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint) callconv(.c) c.jint {
+    enter();
+    const r = c.boink_engine_left(@bitCast(block));
+    leave(env);
+    return @bitCast(r);
+}
+
+fn jHttpDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, head: c.jbyteArray, body: c.jbyteArray) callconv(.c) void {
+    if (status < 0 or status > 0xffff) {
+        _ = env.*.*.ThrowNew.?(env, env.*.*.FindClass.?(env, "java/lang/IllegalArgumentException"), "boink: an HTTP status is 0 to 65535");
+        return;
+    }
+    const h = bytesIn(env, head);
+    defer release(h);
+    const b = bytesIn(env, body);
+    defer release(b);
+    enter();
+    c.boink_engine_http_done(@bitCast(id), @intCast(status), h.ptr, h.len, b.ptr, b.len);
+    leave(env);
+}
+
+fn jSaveDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, where: c.jbyteArray) callconv(.c) void {
+    if (status < 0 or status > 0xffff) {
+        _ = env.*.*.ThrowNew.?(env, env.*.*.FindClass.?(env, "java/lang/IllegalArgumentException"), "boink: a save status is 0 to 65535");
+        return;
+    }
+    const w = bytesIn(env, where);
+    defer release(w);
+    enter();
+    c.boink_engine_save_done(@bitCast(id), @intCast(status), w.ptr, w.len);
+    leave(env);
+}
+
+fn jWorkDone(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) void {
+    enter();
+    c.boink_engine_work_done();
+    leave(env);
+}
+
+fn jOps(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
+    var n: usize = 0;
+    const p = c.boink_engine_ops(&n);
+    // Check before the multiplication: count x 36 must fit a Java array.
+    if (n > @as(usize, std.math.maxInt(c.jsize)) / 36) return tooBig(env);
+    if (n == 0) return bytesOut(env, &.{});
+    return bytesOut(env, @as([*]const u8, @ptrCast(p))[0 .. n * 36]);
+}
+
+fn jArena(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
+    var n: usize = 0;
+    const p = c.boink_engine_arena(&n);
+    return bytesOut(env, if (n == 0) &.{} else p[0..n]);
+}
+
+fn jClear(_: [*c]c.JNIEnv, _: c.jclass) callconv(.c) void {
+    c.boink_engine_ops_clear();
+}
+
+fn jRender(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
+    var n: usize = 0;
+    enter();
+    const p = c.boink_engine_render(&n);
+    const out = bytesOut(env, if (n == 0) &.{} else p[0..n]);
+    leave(env);
+    return out;
+}
+
+fn jCheckReport(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
+    var n: usize = 0;
+    const p = c.boink_engine_check_report(&n);
+    return bytesOut(env, if (n == 0) &.{} else p[0..n]);
+}
+
+fn jDeinit(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) void {
+    enter();
+    c.boink_engine_deinit();
+    leave(env);
+}
+
+fn jClock(_: [*c]c.JNIEnv, _: c.jclass, ms: c.jlong) callconv(.c) void {
+    fixed_now = ms;
+}
+
+fn native(comptime name: [:0]const u8, comptime sig: [:0]const u8, f: anytype) c.JNINativeMethod {
+    return .{ .name = @constCast(name.ptr), .signature = @constCast(sig.ptr), .fnPtr = @ptrCast(@constCast(f)) };
+}
+
+const methods = [_]c.JNINativeMethod{
+    native("start", "([BI)V", &jStart),
+    native("dispatch", "(II[B)I", &jDispatch),
+    native("fire", "(II[B)I", &jFire),
+    native("timer", "(IJ)I", &jTimer),
+    native("left", "(I)I", &jLeft),
+    native("httpDone", "(II[B[B)V", &jHttpDone),
+    native("saveDone", "(II[B)V", &jSaveDone),
+    native("workDone", "()V", &jWorkDone),
+    native("ops", "()[B", &jOps),
+    native("arena", "()[B", &jArena),
+    native("clear", "()V", &jClear),
+    native("render", "()[B", &jRender),
+    native("checkReport", "()[B", &jCheckReport),
+    native("deinit", "()V", &jDeinit),
+    native("clock", "(J)V", &jClock),
+};
+
+pub export fn JNI_OnLoad(jvm: [*c]c.JavaVM, _: ?*anyopaque) c.jint {
+    var env: [*c]c.JNIEnv = null;
+    if (jvm.*.*.GetEnv.?(jvm, @ptrCast(&env), c.JNI_VERSION_1_6) != c.JNI_OK) return c.JNI_ERR;
+    const local = env.*.*.FindClass.?(env, "dev/boink/host/BoinkEngine");
+    if (local == null) return c.JNI_ERR;
+    cls = env.*.*.NewGlobalRef.?(env, local);
+    env.*.*.DeleteLocalRef.?(env, local);
+    if (cls == null) return c.JNI_ERR;
+    m_log = env.*.*.GetStaticMethodID.?(env, cls, "log", "(I[B)V");
+    m_effect = env.*.*.GetStaticMethodID.?(env, cls, "effect", "(IJ[B[B)V");
+    m_wake = env.*.*.GetStaticMethodID.?(env, cls, "workWake", "()V");
+    if (m_log == null or m_effect == null or m_wake == null) return c.JNI_ERR;
+    if (env.*.*.RegisterNatives.?(env, cls, &methods, methods.len) != 0) return c.JNI_ERR;
+    vm = jvm;
+    return c.JNI_VERSION_1_6;
+}
