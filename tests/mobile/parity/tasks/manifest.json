@@ -1,0 +1,17 @@
+{
+  "case": "tasks",
+  "steps": "tests/android/tasks.steps",
+  "steps_sha256": "f98a24b0f75b32cbbaff64460395af316b45422f931c4357536c53bacb30b63d",
+  "transcript": "tests/android/tasks.out",
+  "wire_version": 1,
+  "turns": 17,
+  "turns_sha256": "04c18643a60e1b316ffb014ded29ca2119184328413d5b554c43bceedcfde946",
+  "intents_sha256": "d6ef8e33c02c08663cf711ab8978269287f2152adb56e1983bddca04b96cbd69",
+  "state_sha256": "34d398ce5b01b2dc31883c80be826a82cf9385ec6eca718450d1c5483a18e6ff",
+  "clock_start_ms": 1700000000000,
+  "appearance": "light",
+  "targets": [
+    "android",
+    "ios"
+  ]
+}

@@ -1,0 +1,23 @@
+0 step "start"
+0 start ""
+1 step "dump"
+1 step "click button \"+\""
+1 dispatch 0 1 "" -> 1
+2 step "click button \"+\""
+2 dispatch 0 1 "" -> 1
+3 step "dump"
+3 step "toggle checkbox \"Open\""
+3 dispatch 0 2 "true" -> 1
+4 step "fill text-field \"Ada\""
+4 dispatch 0 3 "Ada" -> 1
+5 step "choose picker@0 \"High\""
+5 dispatch 0 4 "High" -> 1
+6 step "choose picker@1 \"L\""
+6 dispatch 0 5 "L" -> 1
+7 step "dump"
+7 step "toggle checkbox \"Open\""
+7 dispatch 0 2 "false" -> 1
+8 step "click button \"-\""
+8 dispatch 0 0 "" -> 1
+9 step "dump"
+9 step "render"

@@ -1,0 +1,16 @@
+0 step "start"
+0 start ""
+1 step "dump"
+1 step "click button \"+\""
+1 dispatch 0 2 "" -> 1
+2 step "click button \"+\""
+2 dispatch 0 2 "" -> 1
+3 step "click button \"+\""
+3 dispatch 0 2 "" -> 1
+4 step "click button \"-\""
+4 dispatch 0 0 "" -> 1
+5 step "dump"
+5 step "click button \"Reset\""
+5 dispatch 0 1 "" -> 1
+6 step "dump"
+6 step "render"

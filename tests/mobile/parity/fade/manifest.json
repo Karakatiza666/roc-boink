@@ -1,0 +1,17 @@
+{
+  "case": "fade",
+  "steps": "tests/android/fade.steps",
+  "steps_sha256": "df344c6956054ac2b7c94c52682072ad3325b5fdd1fae26fc33cbf3574088c41",
+  "transcript": "tests/android/fade.out",
+  "wire_version": 1,
+  "turns": 11,
+  "turns_sha256": "d13499a337219ca50b83c2e7e143c1dea1c535d52c9db6d865b8f0320332186e",
+  "intents_sha256": "82fa3f4772f506c4c18c8ce80f4dd5a27dfb2c8a1ce67dd80593096238a9d825",
+  "state_sha256": "d404ece8b3f24cb844daeaa291f1261d0af0916e1da78b2f1ae89cbe61bd963c",
+  "clock_start_ms": 1700000000000,
+  "appearance": "light",
+  "targets": [
+    "android",
+    "ios"
+  ]
+}
