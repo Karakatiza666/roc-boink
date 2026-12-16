@@ -47,6 +47,7 @@ struct Target<'a> {
 }
 
 impl<'a> Target<'a> {
+    #[inline(never)]
     fn parse(url: &'a str) -> Option<Target<'a>> {
         let (scheme, rest) = url.split_once("://")?;
         let https = scheme.eq_ignore_ascii_case("https");
@@ -96,6 +97,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 
 /// An `Expires` date (`Sun, 06 Nov 1994 08:49:37 GMT`, and the `06-Nov-94` and asctime forms,
 /// RFC 6265 5.1.1 without its error cases) as Unix seconds.
+#[inline(never)]
 fn parse_date(s: &str) -> Option<i64> {
     let (mut time, mut day, mut month, mut year) = (None, None, None, None);
     for tok in s.split(|c: char| !(c.is_ascii_alphanumeric() || c == ':')).filter(|t| !t.is_empty()) {
@@ -131,6 +133,7 @@ impl Jar {
 
     /// Keep the cookie of one `Set-Cookie` value, received for `url` at Unix time `now` (or
     /// refuse it, or delete the cookie it expires).
+    #[inline(never)]
     pub fn set(&mut self, url: &str, set_cookie: &str, now: i64) {
         let Some(t) = Target::parse(url) else { return };
         let mut parts = set_cookie.split(';');
@@ -191,6 +194,7 @@ impl Jar {
     }
 
     /// The `Cookie` header value for a request to `url` at `now`, if any cookie applies.
+    #[inline(never)]
     pub fn header(&mut self, url: &str, now: i64) -> Option<String> {
         let t = Target::parse(url)?;
         self.cookies.retain(|c| c.expires.is_none_or(|e| e > now));
@@ -199,12 +203,27 @@ impl Jar {
             .iter()
             .filter(|c| (if c.host_only { t.host == c.domain } else { domain_matches(&t.host, &c.domain) }) && path_matches(t.path, &c.path) && (t.https || !c.secure))
             .collect();
-        // Longest path first; the sort is stable, so equal paths stay oldest first.
-        hits.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
         if hits.is_empty() {
             return None;
         }
-        Some(hits.iter().map(|c| format!("{}={}", c.name, c.value)).collect::<Vec<_>>().join("; "))
+        // Longest path first, oldest first among equals (a stable insertion sort: few cookies).
+        for k in 1..hits.len() {
+            let mut m = k;
+            while m > 0 && hits[m - 1].path.len() < hits[m].path.len() {
+                hits.swap(m - 1, m);
+                m -= 1;
+            }
+        }
+        let mut out = String::new();
+        for (n, c) in hits.iter().enumerate() {
+            if n != 0 {
+                out.push_str("; ");
+            }
+            out.push_str(&c.name);
+            out.push('=');
+            out.push_str(&c.value);
+        }
+        Some(out)
     }
 }
 
@@ -222,11 +241,13 @@ pub fn reset() {
 }
 
 /// The `Cookie` header value of the run's jar for `url`.
+#[inline(never)]
 pub fn header_for(url: &str) -> Option<String> {
     JAR.lock().unwrap_or_else(|e| e.into_inner()).header(url, now())
 }
 
 /// Keep the `Set-Cookie` values of a response to `url` in the run's jar.
+#[inline(never)]
 pub fn store<'a>(url: &str, set_cookies: impl Iterator<Item = &'a str>) {
     let mut j = JAR.lock().unwrap_or_else(|e| e.into_inner());
     let now = now();
