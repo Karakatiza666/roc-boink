@@ -38,7 +38,7 @@ main! = |_args| {
 	# At the mount: 4 starts; rows 1 and 3 settle and start their nested tasks, which settle.
 	Browser.wait_eq!(page, "${text_of("got2-1")} + '|' + ${text_of("got2-3")}", "a/2: \"after 300\"|c/2: \"after 300\"", Mount, 40)?
 	expect_eq!(page, "${text_of("got-1")} + '|' + ${text_of("got-3")}", "a: \"after 300\"|c: \"after 300\"", MountOuter)?
-	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${text_of("wait-2")} + '|' + ${text_of("wait-4")}", "6|4|2|wait slow|wait slow", MountCounts)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${text_of("wait-2")} + '|' + ${text_of("wait-4")}", "6|4|2|wait 2|wait 4", MountCounts)?
 	law!(page, LawMount)?
 
 	# Drop row 2 while its task runs: the task is canceled.
@@ -50,7 +50,7 @@ main! = |_args| {
 
 	# Row 4 settles: its part starts the nested task, bound to row 4 ("slow/2", 2 s).
 	Browser.wait_eq!(page, text_of("got-4"), "slow: \"after 2000\"", Settled4, 40)?
-	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${text_of("wait2-4")}", "7|5|1|wait slow/2", NestedStart)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${text_of("wait2-4")}", "7|5|1|wait 4/2", NestedStart)?
 	law!(page, LawNested)?
 
 	# Drop row 4 while its nested task runs: the nested task is canceled.
@@ -89,12 +89,38 @@ main! = |_args| {
 
 	# A field the tasks read, in row 3 only: row 3 starts again, row 1 keeps its parts.
 	page.find("#edit-3").click!()?
-	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("wait-3")} + '|' + ${text_of("got-1")} + '|' + ${text_of("got2-1")} + '|' + app.tasks()", "8|wait cx|a: \"after 300\"|a/2: \"after 300\"|1", Edit)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("wait-3")} + '|' + ${text_of("got-1")} + '|' + ${text_of("got2-1")} + '|' + app.tasks()", "8|wait 3|a: \"after 300\"|a/2: \"after 300\"|1", Edit)?
 	law!(page, LawEdit)?
 	# Then its new part starts the nested task, bound to the new `q`.
 	Browser.wait_eq!(page, text_of("got2-3"), "cx/2: \"after 300\"", Resettled, 40)?
 	expect_eq!(page, "${text_of("got-3")} + '|' + ${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${rows}", "cx: \"after 300\"|9|7|0|row-3,row-1", EditCounts)?
 	law!(page, LawResettled)?
+
+	# PF4: reporting maps and a filter (docs/TEMPLATES_DESIGN.md 4.5). Rows 3 and 1 (n 0 and 1).
+	# E2: `rows = rows.map(|r| { ..r, n: r.n + 1 })` changes `n` in every row. The report is
+	# `patch` with the mask of `n`: only the `bump` holes of the two rows run (2 calls, no keys
+	# call), and no await starts again (the awaits read `q`).
+	page.find("#mapn").click!()?
+	expect_eq!(page, "${text_of("bump-1")} + '|' + ${text_of("bump-3")} + '|' + ${awaits("0")}", "bump 2|bump 1|9", MapN)?
+	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "2|0", MapNCalls)?
+	law!(page, LawMapN)?
+	# E3: `q` is in the compare (the await keys read it): every row's await starts again, the
+	# rows show their waits and then the new results. 2 starts, no keys call.
+	page.find("#mapq").click!()?
+	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("wait-1")} + '|' + ${text_of("wait-3")} + '|' + app.stats.keys", "11|wait 1|wait 3|0", MapQ)?
+	law!(page, LawMapQ)?
+	Browser.wait_eq!(page, "${text_of("got2-1")} + '|' + ${text_of("got2-3")}", "ax/2: \"after 300\"|cxx/2: \"after 300\"", MapQSettled, 40)?
+	# E5: `rows.keep_if(|r| r.n < 2)` removes row 1 (n 2) and keeps row 3 (n 1): the kept row keeps
+	# its node (a marker survives) and its parts, and no keys call runs.
+	_ = Browser.eval!(page, "window.row3 = document.getElementById('row-3')")?
+	page.find("#keepn").click!()?
+	expect_eq!(page, "${rows} + '|' + (document.getElementById('row-3') === window.row3) + '|' + app.stats.keys + '|' + app.tasks()", "row-3|true|0|0", Keep)?
+	law!(page, LawKeep)?
+	# E4: a change of the key field (`id`): the keys call runs (a full refresh of the list) and
+	# the page follows the new keys.
+	page.find("#mapid").click!()?
+	expect_eq!(page, "${rows} + '|' + app.stats.keys", "row-13|1", MapId)?
+	law!(page, LawMapId)?
 
 	# Bind at start (Q2): the click shows the probe await, whose start binds `tag` (""), and in
 	# the same handler starts a task that writes `tag` before the await's task takes its first

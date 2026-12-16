@@ -42,6 +42,13 @@ init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0, t: 0 }, { id: 2, q: "slow
 <main>
 	<button id="other" onclick={|_| other = other + 1}>other {other}</button>
 	<button id="swap" onclick={|_| rows = rows.swap(0, 1)}>swap</button>
+	<!-- PF4: reporting maps and a filter (docs/TEMPLATES_DESIGN.md 4.5). The engine refreshes the
+	     holes that read a changed field of the changed rows. The await keys are the only nodes that read `q`
+	     (the pending parts show the id), so the compare holds `q` for them alone. -->
+	<button id="mapn" onclick={|_| rows = rows.map(|r| { ..r, n: r.n + 1 })}>map n</button>
+	<button id="mapq" onclick={|_| rows = rows.map(|r| { ..r, q: "${r.q}x" })}>map q</button>
+	<button id="mapid" onclick={|_| rows = rows.map(|r| { ..r, id: r.id + 10 })}>map id</button>
+	<button id="keepn" onclick={|_| rows = rows.keep_if(|r| r.n < 2)}>keep n</button>
 	<button id="late" onclick={|_, ctx| {
 		probe = Bool.True
 		ctx.at(tag).run!(late!)
@@ -64,7 +71,7 @@ init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0, t: 0 }, { id: 2, q: "slow
 				<!-- AW12: `t` is read only in the `{:then}` part. -->
 				<button id="tick-{row.id}" onclick={|_| row.t = row.t + 1}>tick</button>
 				{#await |io| look!(row.q, io)}
-					<i id="wait-{row.id}">wait {row.q}</i>
+					<i id="wait-{row.id}">wait {row.id}</i>
 				{:then got}
 					<span>
 						<b id="got-{row.id}">{got}</b>
@@ -73,7 +80,7 @@ init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0, t: 0 }, { id: 2, q: "slow
 						<em id="t-{row.id}">{row.t}</em>
 						<!-- AW9.2: an item task in a part: it binds the row at its start. -->
 						{#await |io| look!("${row.q}/2", io)}
-							<i id="wait2-{row.id}">wait {row.q}/2</i>
+							<i id="wait2-{row.id}">wait {row.id}/2</i>
 						{:then got2}
 							<s id="got2-{row.id}">{got2}</s>
 						{/await}
