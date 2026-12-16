@@ -105,3 +105,5 @@ Every script and `boink` command passes `--specialize=yes` (`scripts/roc-env.sh`
 | a. Source workaround in `packages/core/View.roc` that avoids the pattern, no API change | small, after the bisect | low | test-roc, e2e-web (storage), sizes |
 | b. Compiler patch or a newer nightly with the Boxy fix | unknown | high, the compiler is pinned in `.roc-version` | all steps |
 | c. Document that every roc command needs `--specialize=yes` (README already says so for check, test and size builds) | one line | low, users can still hit it | docs only |
+
+Fixed by the pin move to nightly-2026-12-16-0107675: plain `roc check`, `roc test` and `roc run` of an app that uses `View.persist` no longer crash.

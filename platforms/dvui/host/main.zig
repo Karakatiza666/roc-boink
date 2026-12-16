@@ -303,7 +303,7 @@ fn runHeadless(args: []const []const u8) u8 {
 /// The platform's version and the Roc nightly it is built and tested with (the pin
 /// check of scripts/ci.sh keeps ROC_NIGHTLY equal to .roc-version).
 pub const VERSION = "0.0.1";
-pub const ROC_NIGHTLY = "nightly-2026-11-30-67e986d";
+pub const ROC_NIGHTLY = "nightly-2026-12-16-0107675";
 
 const help =
     \\usage: <app> [--boink-FLAG ...] [-- app arguments]

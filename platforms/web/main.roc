@@ -16,7 +16,7 @@ platform ""
 		# and the rest). Apps that name `Ws.*` types add the same URL.
 		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",
 		# The Roc nightly that this release is built and tested with.
-		roc: "nightly-2026-11-30-67e986d",
+		roc: "nightly-2026-12-16-0107675",
 	}
 	provides {
 		"roc_drop_hole": drop_hole_for_host,

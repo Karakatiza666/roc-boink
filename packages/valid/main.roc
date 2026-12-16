@@ -7,5 +7,5 @@
 ## nothing, not even on core, so a Roc server shares a schema with the client. Release name
 ## `roc-boink-valid`; apps import it as `valid`.
 package [Checked, Date, Num, Schema, Text, Time, Value] {
-	roc: "nightly-2026-11-30-67e986d",
+	roc: "nightly-2026-12-16-0107675",
 }

@@ -4,7 +4,7 @@ platform ""
 	}
 	exposes []
 	packages {
-		roc: "nightly-2026-11-30-67e986d",
+		roc: "nightly-2026-12-16-0107675",
 	}
 	provides {
 		"roc_boink_tool_main": main_for_host!,

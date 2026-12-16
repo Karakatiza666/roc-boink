@@ -54,7 +54,7 @@ The test build has the step mode (`BOINK_STEPS=FILE`), the spec mode, and counte
 The macOS platform is one Roc bundle, `roc-boink-macos`, named by its release URL as the other platforms are. It holds the prebuilt `libhost.a` (the release build) and the `.tbd` link stubs of the libraries the host calls. You need:
 
 - an Apple silicon Mac with macOS 15 or later to run an app;
-- `roc` `nightly-2026-11-30-67e986d` on PATH.
+- `roc` `nightly-2026-12-16-0107675` on PATH.
 
 Linking needs no Xcode and no Command Line Tools. The stubs in the bundle are generated from the names `libhost.a` references, and roc links with its own `ld64.lld` and its own `libSystem.tbd`, so it reads no SDK. The stub probe linked and ran `counter_tpl` and `swap_tpl` that way under `env -i DEVELOPER_DIR=/nonexistent`, with no `SDKROOT` and `PATH=/usr/bin:/bin`, and every spec passed. The release check builds `counter_tpl` and `todos_tpl` from the bundle URLs in the same environment.
 

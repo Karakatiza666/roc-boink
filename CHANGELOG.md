@@ -6,6 +6,8 @@
 
 - LC1: an edit report (`update`, `append`, `remove`, `insert`, `swap`, `move`) re-indexes the items of the `each` only from the lowest place it changed, and a drop self finds its item by its index. An `update` or `append` on a list of 1,000,000 rows no longer reads every item (1.7 ms and 1.5 ms before; about 0.003 ms after).
 
+- Roc pin: nightly-2026-12-16-0107675 (was nightly-2026-11-30-67e986d). Plain `roc check`, `roc test` and `roc run` (without `--specialize=yes`) of an app that uses `View.persist` no longer crash in `boxy_lowering` (docs/repro/view-persist-no-specialize.md).
+
 ## 0.0.4 (2026-12-15)
 
 - `<boink:persist stored={...} bind:value={...} onproblem={...} />`: the template element of `View.persist` (see ST8). The `bind:` path gives the lens, `onproblem` is a handler of the `Stored.Problem`. Tutorial lesson 2 and the recipe "Stored settings" use it.

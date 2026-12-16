@@ -21,7 +21,7 @@ platform ""
 		# `packages/mobile` and the platform see one nominal `View`, `Ctx` and `Template`.
 		core: "../../packages/core/main.roc",
 		# The Roc nightly that this platform is built and tested with.
-		roc: "nightly-2026-11-30-67e986d",
+		roc: "nightly-2026-12-16-0107675",
 	}
 	provides {
 		"roc_drop_diff": drop_diff_for_host,
