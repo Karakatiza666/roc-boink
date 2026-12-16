@@ -1,34 +1,35 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
+# note: Roc nightly-2026-12-16-0107675 (2026-12-16 record): the budgets of stress, storage, api and routes_tpl are the measurement + 1 %, rounded up to 64 B, raised by the user (the builtin Json tail drivers, roc-lang/roc#13958; the out-of-line list_reverse, roc 173e27dd5d; the unique-list builtins, 91872a2c5e; detail in the 0.0.5 sizes study). counter, jsbench, todomvc, form, shared, widgets and todomvc_tpl shrink.
 # note: web/size settles.wasm (not a row here): its release wasm is +9 B over master since FL1 F4, accepted by the user 2026-12-10. The cause is the presence of the `Ok(ops)` arm of `match main.?ops` in view_for_host (codegen order in one function, same callees); the arm never runs for a plain app.
 # note: web/size/stress.wasm (examples/stress/app.roc) measures 167759 B after F1: its fx button starts a request with Http.get(..).task(..), +6.3 KB the Io task machinery of ctx.run!, +8.7 KB the Http builder, send and response reading; the retry loop is linked only by an app that calls `.retry`. Its budget was raised by the user (2026-12-12) from 153241 B to the measurement and about 1 KB.
 # note: web/size/api.wasm (examples/api/app.roc) measures 495322 B: a JSON codec for each of its three record types (User, FieldError, Rejected), and the request, task, transfer and retry code of every feature of Http; a new row, budget measured + 1 %.
 # note: web/size/form.wasm (examples/form_tpl) measures 447929 B: a Form with a valid schema of four fields and a list of rows, an async name check, a submit and a draft save, the JSON encoder of its output and its request (Http.post and put, get with a path), and the form wiring of its binds; a new row, budget measured + 1 %.
 # note: web/size/routes_tpl.wasm (examples/routes_tpl, RT7) measures 280463 B: core Router, the generated Route and Routes, nine pages and three layouts, Http with a JSON codec for the post, Codec.form for the typed search and a Form; a new row, budget measured + 1 %.
-# commit: 36f79738
-# date: 2026-12-14T15:18:34Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 3.14 3.73 4.58
+# commit: 429a4e07
+# date: 2026-12-16T09:10:00Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 3.37 3.49 3.42
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
-# tools: roc nightly-2026-11-30-67e986d, zig 0.17.0, node v26.7.0, boink 0.0.3
+# tools: roc nightly-2026-12-16-0107675, zig 0.17.0, node v26.7.0, boink 0.0.4
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter.wasm	82440	83787
-web/size/jsbench.wasm	104425	104974
-web/size/todomvc.wasm	129528	130333
-web/size/stress.wasm	167906	168800
-web/size/api.wasm	495469	500288
-web/size/form.wasm	447929	452288
-web/size/storage.wasm	149200	150912
-web/size/shared.wasm	108252	110038
-web/size/outer_tpl.wasm	78782	80071
-web/size/widgets.wasm	298156	332372
-web/size/jsbench_tpl.wasm	92561	93581
-web/size/todomvc_tpl.wasm	105988	111220
-web/size/routes_tpl.wasm	280463	283119
-web/speed/jsbench_tpl.wasm	115367	115891
-web/size/parts_tpl.wasm	107081	-
-web/size/slots_nested_tpl.wasm	107540	-
+web/size/counter.wasm	79462	83787
+web/size/jsbench.wasm	103747	104974
+web/size/todomvc.wasm	123438	130333
+web/size/stress.wasm	168518	170240
+web/size/api.wasm	505872	510976
+web/size/form.wasm	254201	452288
+web/size/storage.wasm	152561	154112
+web/size/shared.wasm	103907	110038
+web/size/outer_tpl.wasm	78550	80071
+web/size/widgets.wasm	256901	332372
+web/size/jsbench_tpl.wasm	92917	93581
+web/size/todomvc_tpl.wasm	102607	111220
+web/size/routes_tpl.wasm	301350	304384
+web/speed/jsbench_tpl.wasm	114310	115891
+web/size/parts_tpl.wasm	107744	-
+web/size/slots_nested_tpl.wasm	108466	-
 web/runtime.js.raw	82024	83226
 web/runtime.js.br	21199	21233
 web/router.js.raw	7672	7796
