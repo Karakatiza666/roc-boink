@@ -42,6 +42,8 @@
 #                      own; after a failed build spec-web-apps fails without a run (SPW2); only
 #                      --skip apps (or of one of its parts) leaves the build to each part
 #   test-roc           zig build test-roc, test-native, test-node: three parts of zig build; test-roc also runs tests/unit/valid_mutants.py (the mutants of packages/valid, 8 s)
+#   test-roc-host      zig build test-roc-host: roc test of tests/unit/TestHostTests.roc alone, in a
+#                      heavy slot of its own (with the rest of tests/unit it went past 16G cold, WN1)
 #   test-native        test (CI4: all of it went past the 600 s cap under load): roc expects;
 #   test-node          spec-native, scripted, the Zig unit tests, the allocator driver; keep-test (a
 #                      node harness) and strip-js-test (the release runtime.js's comment stripper;
@@ -415,7 +417,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build tutorial tutorial-desktop glue plugin-e2e apps-1 apps-2 apps-3 test-roc test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check mobile-mutants android-archive android-engine-test android-linux-test android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build tutorial tutorial-desktop glue plugin-e2e apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check mobile-mutants android-archive android-engine-test android-linux-test android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -546,7 +548,7 @@ capped() {
 # boink-tool-host job, 5006 MiB with a cold host (CAP1, 2026-12-10; 4721 MiB in RC33); macos-linux-spec: zig build
 # macos-linux-spec with boink and the Linux test host cold, about 5 GiB, TI1). With JOB_TIER=medium they take a
 # heavy slot; every other step keeps the tier of the run.
-HEAVY_STEPS=" blitz-host tutorial tutorial-desktop test-roc dvui-test-engine release-boink-tool macos-linux-spec "
+HEAVY_STEPS=" blitz-host tutorial tutorial-desktop test-roc test-roc-host dvui-test-engine release-boink-tool macos-linux-spec "
 
 # run_capped NAME CMD...: capped, also when NAME is not wanted (a step that a wanted step needs).
 # A step of HEAVY_STEPS runs in a heavy slot (16G) when the run has a JOB_TIER (the assignments
@@ -855,6 +857,7 @@ for s in ${APPS_STEPS//,/ }; do
 done
 [ $APPS_ALL -eq 1 ] && [ -z "$APPS_FAILED" ] && APPS_BUILT=(-Dprebuilt-apps)
 capped test-roc "${Z[@]}" test-roc
+capped test-roc-host "${Z[@]}" test-roc-host
 capped test-native "${Z[@]}" test-native
 capped test-node "${Z[@]}" test-node
 capped e2e-native "${Z[@]}" e2e-native

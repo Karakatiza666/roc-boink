@@ -8,7 +8,7 @@
 //!   zig build release-apps   bundle a release into .tmp/release-apps/dist, then build and run apps
 //!                       that use only its bundles (scripts/release-apps.sh)
 //!   zig build test      roc expects, Zig unit tests, the allocator driver, keep-test, the TestHost programs
-//!   zig build test-roc, test-native, test-node, e2e-native  its four parts, one CI step each
+//!   zig build test-roc, test-roc-host, test-native, test-node, e2e-native  its five parts, one CI step each
 //!   zig build e2e-web   the browser suite (Playwright, headless Chromium)
 //!   zig build e2e-web-1 .. e2e-web-7  its seven parts (tests/e2e/parts.txt), one CI step each
 //!   zig build bench     js-framework-benchmark operations on the block host (not part of e2e-web)
@@ -341,9 +341,16 @@ pub fn build(b: *std.Build) void {
     // driver); keep-test (a node harness); e2e-native
     // (the TestHost programs of tests/native, below).
     const test_roc = b.step("test-roc", "Part of test: the roc expects (roc test of the platforms, packages and spec pages)");
+    // TestHostTests on its own (WN1): TestHost compiles again for each model type of its tests
+    // under --specialize=yes, so in one run with the rest of tests/unit it went past the 16G
+    // cap of a heavy job when cold. A step of its own, in a slot of its own.
+    const test_roc_host = b.step("test-roc-host", "Part of test: roc test of tests/unit/TestHostTests.roc (TestHost's expects)");
+    const roc_test_host = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/unit/TestHostTests.roc" });
+    roc_test_host.has_side_effects = true;
+    test_roc_host.dependOn(&roc_test_host.step);
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
     const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep; strip-js-test, the comment stripper of the release runtime.js");
-    for ([_]*std.Build.Step{ test_roc, test_native, test_node }) |s| test_step.dependOn(s);
+    for ([_]*std.Build.Step{ test_roc, test_roc_host, test_native, test_node }) |s| test_step.dependOn(s);
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
     const roc_test_layers = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/unit/main.roc" });
