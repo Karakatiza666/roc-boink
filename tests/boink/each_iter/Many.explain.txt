@@ -1,0 +1,28 @@
+Many.boink:12:1  function  by_age  m reads users
+Many.boink:29:3  hole  {#each} outer fields: picked  reads picked
+Many.boink:29:3  hole  {#each} {:else}  reads users
+Many.boink:29:3  keys  {#each users as (id, u), i (id)}  reads users (iterated: the items are read-only; its items read its index, all: the index mark refreshes them when the items shift)
+Many.boink:30:19  hole  class:odd  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Many.boink:30:44  handler  click, item  writes picked
+Many.boink:30:58  hole  text  reads users
+Many.boink:30:68  hole  text  reads users
+Many.boink:35:5  keys  {#each tags as t (t)}  reads tags (iterated: the items are read-only)
+Many.boink:35:33  hole  text  reads tags
+Many.boink:36:5  keys  {#each 0..<stars as s (s)}  reads stars (iterated: the items are read-only)
+Many.boink:36:35  hole  text  reads stars
+Many.boink:37:6  keys  {#each by_age(model) as (id, u) (id)}  reads users (iterated: the items are read-only)
+Many.boink:37:47  hole  text  reads users
+Many.boink:38:6  keys  {#each rows as { id, label, note: _ }, i (id)}  reads rows (its items read its index, rows#: the index mark refreshes them when the items shift)
+Many.boink:38:57  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Many.boink:38:62  hole  text  reads rows.label
+Many.boink:38:89  handler  click, list  writes rows
+Many.boink:39:6  keys  {#each rows.keep_if(|r| r.id > 0).iter() as r, i (r.id)}  reads rows (iterated: the items are read-only; its items read its index, all: the index mark refreshes them when the items shift)
+Many.boink:39:67  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Many.boink:39:72  hole  text  reads rows
+Many.boink:40:7  keys  {#each groups as (g, names) (g)}  reads groups (iterated: the items are read-only)
+Many.boink:40:43  keys  {#each names as n (n)}  reads groups (iterated: the items are read-only)
+Many.boink:40:70  hole  text  reads groups
+Many.boink:40:73  hole  text  reads groups
+Many.boink:41:5  keys  {#each users as (id, u) (id)}  reads users (iterated: the items are read-only)
+Many.boink:41:34  keys  {#each 0..<u.age as k (k)}  reads users (iterated: the items are read-only)
+Many.boink:41:61  hole  text  reads users

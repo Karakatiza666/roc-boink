@@ -1,0 +1,7 @@
+── ● EACH PATTERN ── Nested.boink:6:22
+
+6 | 	{#each items as (s, A) (s)}
+    	                    ^
+
+`A` in the pattern of `{#each}`: an each binds every item, so its pattern is a name, a tuple `(id, u)` or a record `{ id, name }`, nested, and cannot fail to match. Use a name and a `match` in the body, or filter the source: `{#each xs.keep_if(f).iter() as (a, b) (a)}`.
+

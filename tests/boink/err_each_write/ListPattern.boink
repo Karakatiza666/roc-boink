@@ -1,0 +1,11 @@
+<script lang="roc">
+Row : { id : U64, label : Str }
+
+Model : { rows : List(Row) }
+</script>
+
+<main>
+	{#each rows as { id, label } (id)}
+		<input bind:value={label} />
+	{/each}
+</main>

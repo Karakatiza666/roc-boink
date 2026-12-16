@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { items : List((Str, Str)) }
+</script>
+
+<main>
+	{#each items as (s, s) (s)}
+		<p>{s}</p>
+	{/each}
+</main>

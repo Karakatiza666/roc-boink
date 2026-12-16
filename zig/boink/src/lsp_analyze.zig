@@ -719,7 +719,7 @@ const Scope = struct {
             .item => if (s.typeAt(k)) |t| t.text else "item",
             .index => "U64, the index",
             .selected => "Bool: this item's key is the selected one",
-            .constant, .key, .param, .value, .payload => b.detail,
+            .constant, .key, .param, .value, .payload, .pattern => b.detail,
         };
     }
 
@@ -1516,6 +1516,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
                     if (b.kind == .constant or b.kind == .key) try md.print(a, "```roc\n{s} = {s}\n```\n", .{ word, b.detail });
                     if (b.kind == .selected) try md.print(a, "```roc\n{s} : Bool\n```\nthis item's key is the selected one\n", .{word});
                     if (b.kind == .value) try md.print(a, "`{s}`: {s}, constant in its part\n", .{ word, b.detail });
+                    if (b.kind == .pattern) try md.print(a, "`{s}`: {s}\n", .{ word, b.detail });
                     if (b.kind == .payload) try md.appendSlice(a, try payloadHover(a, &scope, word, b));
                     if (b.kind == .param) try md.appendSlice(a, try paramHover(a, io, &an, req, word, b));
                 } else if (try slotHover(a, &an, tree, x, word, src[we..])) |h| {
@@ -2244,6 +2245,37 @@ test "lsp_analyze: `selected` in the body of an {#each ... select=}, from scope.
     try testing.expectEqual(@as(u32, 7), def[0].range.start.line); // the `select=` of the each
     const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Sel.boink", .text = src, .position = pointAfter(src, "{selec") })).?;
     try testing.expect(std.mem.indexOf(u8, h.contents.value, "selected : Bool") != null);
+}
+
+test "lsp_analyze: the names of a tuple pattern of an {#each} (IT1) are in scope in its key and body, and not outside" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\<script lang="roc">
+        \\User : { name : Str }
+        \\
+        \\Model : { users : Dict(U64, User), picked : U64 }
+        \\</script>
+        \\
+        \\<ul>
+        \\  {#each users as (id, u), i (id)}
+        \\    <li onclick={|_| picked = id}>{u.name}{i}</li>
+        \\  {/each}
+        \\  <p>{picked}</p>
+        \\</ul>
+        \\
+    ;
+    const in_body = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Pat.boink", .text = src, .position = pointAfter(src, "{u.name}{") });
+    try testing.expect(hasLabel(in_body, "id") and hasLabel(in_body, "u") and hasLabel(in_body, "i"));
+    const in_key = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Pat.boink", .text = src, .position = pointAfter(src, "i (") });
+    try testing.expect(hasLabel(in_key, "id") and hasLabel(in_key, "u"));
+    const outside = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Pat.boink", .text = src, .position = pointAfter(src, "<p>{") });
+    try testing.expect(!hasLabel(outside, "id") and !hasLabel(outside, "u"));
+    const def = try define(a, testing.io, .{ .op = "define", .path = "/x/Pat.boink", .text = src, .position = pointAfter(src, "{u") });
+    try testing.expectEqual(@as(u32, 7), def[0].range.start.line); // the pattern of the each
+    const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Pat.boink", .text = src, .position = pointAfter(src, "{u") })).?;
+    try testing.expect(std.mem.indexOf(u8, h.contents.value, "(id, u)") != null);
 }
 
 test "lsp_analyze: a use of a component checked against its Props and Binds, from its open buffer" {

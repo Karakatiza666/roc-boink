@@ -1,0 +1,11 @@
+<script lang="roc">
+User : { name : Str }
+
+Model : { users : Dict(U64, User), picked : U64 }
+</script>
+
+<main>
+	{#each users as (id, u) (id) select={picked}}
+		<p>{u.name}</p>
+	{/each}
+</main>

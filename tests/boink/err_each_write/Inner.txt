@@ -1,0 +1,7 @@
+── ● EACH WRITE ── Inner.boink:10:25
+
+10 | 			<button onclick={|_| r.label = "x"}>x</button>
+     			                     ^
+
+This handler writes `r`, an item of `{#each rows}`: its items are read-only, because only the items of a List field are places. Write the container: `groups = groups.insert(key, value)` or `groups = groups.remove(key)`.
+

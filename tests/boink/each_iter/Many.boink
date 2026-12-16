@@ -1,0 +1,42 @@
+<script lang="roc">
+# IT1 (docs/TEMPLATES_DESIGN.md 5.12a): `{#each}` over any value with `iter`, and tuple and
+# record patterns. A List field with a plain item name keeps writable items; every other each
+# is read-only: its list is made from its source, and the index `i` is the `with_index` index.
+User : { name : Str, age : U64 }
+
+Row : { id : U64, label : Str, note : Str }
+
+Model : { users : Dict(U64, User), tags : Set(Str), rows : List(Row), groups : Dict(U64, List(Str)), stars : U64, picked : U64 }
+
+by_age : Model -> List((U64, User))
+by_age = |m| List.from_iter(m.users.iter())
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	users: Dict.empty().insert(1, { name: "ann", age: 31 }).insert(2, { name: "bo", age: 25 }),
+	tags: Set.empty().insert("a").insert("b"),
+	rows: [{ id: 1, label: "x", note: "n" }, { id: 2, label: "y", note: "m" }],
+	groups: Dict.empty().insert(1, ["p", "q"]),
+	stars: 3,
+	picked: 0,
+}
+</script>
+
+<main>
+	<ul>
+		{#each users as (id, u), i (id)}
+			<li class:odd={i % 2 == 1} onclick={|_| picked = id}>{u.name} ({u.age})</li>
+		{:else}
+			<li>No users</li>
+		{/each}
+	</ul>
+	<p>{#each tags as t (t)}<span>{t}</span>{/each}</p>
+	<p>{#each 0..<stars as s (s)}<i>{s}</i>{/each}</p>
+	<ol>{#each by_age(model) as (id, u) (id)}<b>{u.name}</b>{/each}</ol>
+	<ul>{#each rows as { id, label, note: _ }, i (id)}<li>{i}: {label}<button onclick={|_| rows = rows.map(|r| r)}>m</button></li>{/each}</ul>
+	<ol>{#each rows.keep_if(|r| r.id > 0).iter() as r, i (r.id)}<li>{i}. {r.label}</li>{/each}</ol>
+	<div>{#each groups as (g, names) (g)}<ul>{#each names as n (n)}<li>{g}{n}</li>{/each}</ul>{/each}</div>
+	<p>{#each users as (id, u) (id)}{#each 0..<u.age as k (k)}{k}{/each}{/each}</p>
+</main>

@@ -488,6 +488,16 @@
           ]
         },
         {
+          "name": "meta.each-pattern.boink",
+          "begin": "\\G\\s*(?=[({])",
+          "end": "(?<=[)}])",
+          "patterns": [
+            {
+              "include": "#each-pattern-group"
+            }
+          ]
+        },
+        {
           "name": "meta.each-key.boink",
           "begin": "\\(",
           "end": "\\)",
@@ -507,6 +517,31 @@
               "include": "source.roc.boink#expression"
             }
           ]
+        },
+        {
+          "include": "#binder"
+        },
+        {
+          "include": "#comma"
+        }
+      ]
+    },
+    "each-pattern-group": {
+      "begin": "[({]",
+      "end": "[)}]",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.parens.begin.boink"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.parens.end.boink"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#each-pattern-group"
         },
         {
           "include": "#binder"

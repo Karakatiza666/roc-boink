@@ -3,4 +3,5 @@
 6 | 	{#each xs.keep_if(|x| on or x != "") as x, i (x)}
     	                                           ^
 
-An index with `keep_if`: the item's env holds its index in the source list, not its place among the kept items. Drop the index, or use a field of the item.
+An index with `keep_if`: the item's env holds its index in the source list, not its place among the kept items. Drop the index, or number the kept items by iterating them: `{#each xs.keep_if(|x| on or x != "").iter() as x, i (x)}` (read-only).
+

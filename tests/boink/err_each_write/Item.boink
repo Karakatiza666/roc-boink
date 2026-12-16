@@ -1,0 +1,11 @@
+<script lang="roc">
+User : { name : Str, age : U64 }
+
+Model : { users : Dict(U64, User) }
+</script>
+
+<main>
+	{#each users as (id, u) (id)}
+		<button onclick={|_| u.age = 3}>x</button>
+	{/each}
+</main>

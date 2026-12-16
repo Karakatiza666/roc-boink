@@ -1,0 +1,13 @@
+<script lang="roc">
+Row : { id : U64, label : Str }
+
+Model : { groups : Dict(U64, List(Row)) }
+</script>
+
+<main>
+	{#each groups as (g, rows) (g)}
+		{#each rows as r (r.id)}
+			<button onclick={|_| r.label = "x"}>x</button>
+		{/each}
+	{/each}
+</main>

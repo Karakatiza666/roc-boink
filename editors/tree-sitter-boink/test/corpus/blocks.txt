@@ -76,6 +76,34 @@ each with an index, a key, select and else
     (block_name)))
 
 ============================================================
+each with a tuple or record pattern and an index
+============================================================
+
+{#each users as (id, u), i (id)}{u.name}{/each}
+{#each rows as { id, label: l, .. } (id)}{l}{/each}
+
+---
+
+(document
+  (each_start
+    (expression)
+    (each_pattern)
+    (identifier)
+    (expression))
+  (hole
+    (expression))
+  (block_end
+    (block_name))
+  (each_start
+    (expression)
+    (each_pattern)
+    (expression))
+  (hole
+    (expression))
+  (block_end
+    (block_name)))
+
+============================================================
 each with window and select in either order
 ============================================================
 

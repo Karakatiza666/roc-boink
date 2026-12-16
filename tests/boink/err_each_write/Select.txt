@@ -1,0 +1,7 @@
+── ● EACH WRITE ── Select.boink:8:39
+
+8 | 	{#each users as (id, u) (id) select={picked}}
+    	                                     ^
+
+`select=` on `{#each users}`, a value with `iter` that is not a List field: its items are read-only, and the selection helpers write through the item. Keep the selected key in a field and test it: `onclick={|_| picked = id}` and `class:selected={picked == id}`.
+

@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { tags : Set(Str) }
+</script>
+
+<main>
+	{#each tags as t (t)}
+		<button onclick={|_| drop(t)}>x</button>
+	{/each}
+</main>

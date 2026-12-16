@@ -278,6 +278,11 @@
     }
   },
   {
+    "type": "each_pattern",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "each_start",
     "named": true,
     "fields": {
@@ -295,6 +300,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "each_pattern",
+            "named": true
+          },
           {
             "type": "identifier",
             "named": true

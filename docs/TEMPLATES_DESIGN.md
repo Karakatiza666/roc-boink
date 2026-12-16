@@ -158,6 +158,7 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `onclick\|shape`, `\|full` | the mode as stated (a promise; the check host checks it). `\|quiet` is an error since boink 0.14.0 ("QUIET IS GONE"; a warning in 0.13.0) | 1 |
 | `onclick\|prevent`, `onclick\|stop` (JF4) | mode bit 32 (prevent default) and 64 (stop propagation) of the `On`, op `n` bits 4 and 8; with one mode word in any order (`onclick\|shape\|prevent\|stop`). A target whose schema `handler_mods` does not list the modifier refuses it with MODIFIER (docs/BOINK_SCHEMA.md 23) | 1 |
 | `{#if c}...{:else if c2}...{:else}...{/if}` | one branch: `Show`; more: `Switch` on "0", "1", ... with one key hole | 1 |
+| `{#each src as (a, b), i (key)}`, `{#each src as { f, g: h, .. } (key)}` | tuple and record patterns, and a `src` that is any value with `iter` (5.12a): the same ops, read-only items, `i` the `with_index` index | 2 (done) |
 | `{#each p as x (key)}` | `Each(keys, item)`, or `EachBy(1, keys, "", item)` when items use outer fields or watch a place outside their item (EL1, 5.5; the watched hole is `""` since boink 0.14.1, C2). The key is required in version 1 | 1 |
 | `{#each p as x, i (key)}` | `i` is `env.get(d + depth) ?? 0`. The key must not read `i` (`(i)`, `(i.to_str())`, `(x.n + i)`): boink error `EACH KEY` at the use, which names the fix, a key by a field of the item (`(x.id)`). Why: a key by index follows the place, not the item, so it gives the identity of an each with no key, and the keys hole maps the items only (`.map(\|x\| key)`), so `i` is not bound there (until this rule, roc's `boxy_lowering` crashed on it with no message) | 2 (done) |
 | `{#each p as x (key) select={f}}` | `EachBy(0, keys, f, item)` (L3 `each_sel`): in the item, `selected` is `key == f`, and the statement `select` writes `f = key` with mode 3. Items may read only the item, its index and `selected`: a select refreshes only the old and the new selected item. An item that reads an outer field, or reads or writes a place outside its item (EL1, 5.5), is the error SELECT | 2 (done) |
@@ -261,7 +262,7 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 | A `<script module>` item read by its bare name (`{cup_name(cup)}`, `{total}`) | boink reads it as `T.cup_name` (DS4): in a hole, an attribute, a key, an `{#each}` source, a `{@const}`, a prop value or an `{#await}` task, a line `cup_name = T.cup_name` comes before the code, which stays verbatim; in a handler body, `T.cup_name` is in place of the name (a punned `{ n: 1, total }` becomes `{ n: 1, total: T.total }`). A `<script>` name of the same spelling is the one read |
 | A Roc binder (a lambda parameter, a pattern, a local) with the name of a `<script module>` item that the same code also uses (`{left(model) + xs.map(\|left\| left).len()}`) | boink error `NAME CLASH` at the binder: the line `left = T.left` and the binder would be two definitions of one name, which Roc reports as a warning (`duplicate definition`), and app builds fail on warnings. Rename the binder, or write `T.left`. A binder alone, with no free use of the name, is permitted |
 | Names starting with `boink_` | reserved for generated code: a field, a `<script>` name, a template name, a snippet parameter, or a name in a hole or handler that starts with it is boink error `NAME CLASH` |
-| An `{#each}` source that is not a path (`todos.sort_with(...)`) | boink error. A path with `.keep_if(f)` is a derived index list (5.12). A call of a script function (`{#each shown(model) as t}`, `{#each T.shown(model) as t}`) gets the hint to filter the list: `{#each todos.keep_if(\|t\| visible(model, t)) as t (t.id)}` keeps the items writable |
+| An `{#each}` source that is not a path (`todos.sort_with(...)`, a call of a script function, a range) | iterated (5.12a): `List.from_iter((SRC).iter())`, read-only. A List path with `.keep_if(f)` is a derived index list (5.12), and keeps its items writable |
 | `{left}` or `title={left}`, where `left` is a function of `<script>`, and `{T.left}` or a bare `{left}` for one of `<script module>` | boink error `FUNCTION HOLE`: "`left` is a function of the script: call it, `{left(model)}`." A component prop (`<C f={left} />`) and a handler value stay legal |
 
 ### 4.5 Handler statements
@@ -883,7 +884,7 @@ Checks: `scripts/boink-e2e.sh <roc> <opt> <port>` runs the browser tests on the 
 | Storage | the host: each item block keeps its source index (`hostlib/engine` `splitKey`), and the item's env entry is that index, not its place in the list. The item accessors are the ones of a plain each (`todos.get(env[d])`), O(1). `View.render` (`View.item_at`) and TestHost read the keys the same way, so the render law and the expects agree |
 | Reads | the keys hole reads the source and the fields `f` reads (also its read set, 5.11); those fields are key fields, so a write to them (the filter) is a full write that calls the keys, not a quiet one |
 | `{:else}` | shown when `f` keeps no item |
-| Not allowed | an index (`as x, i`): it would be the source index |
+| Not allowed | an index (`as x, i`): it would be the source index. The error says how to number the kept items: iterate them (5.12a) |
 
 Why the host: the alternative, the derived list in a field of the model, needs the field in the user's `Model` type and `init!`, and a recompute after each write boink does not see (replies, task writes). Recomputing the list in each item accessor is O(n) for each item. In the host, the list is computed once for each refresh that may change it (the keys call), and the indexes live where the host keeps the items anyway.
 
@@ -892,6 +893,21 @@ A scalar derived value is a function of the `<script>` that the holes call: `lef
 Costs: the indexed keys in the engine, 336 bytes in every web host (L3 jsbench release 80,367 -> 80,703). TodoMVC with `keep_if`: release 123,026 (121,263 with the `{#if}` template and the same host), release-ops 109,841. The fold with indexed keys costs more code than a flag hole and an `EachBy` watched hole. Hole calls over the 12 steps of `scripts/boink-ops-diff.sh`: 229 -> 200 (release), 172 -> 149 (release-ops); an add calls 15 holes (17 before).
 
 E4 (docs/BOINK_SIGNALS.md 8.1) stays: a toggle of one todo still runs the filter over the list (the keys call), O(n) predicate calls; the item blocks, their holes and the DOM are only touched for the changed item.
+
+### 5.12a An `{#each}` over any value with `iter`, and patterns (IT1)
+
+`{#each SRC as PAT[, i] (KEY)[ select={f}][ window={f}]}` means `for (i, PAT) in SRC.iter().with_index()`. `i : U64` always; boink gives it no other meaning.
+
+| Part | Rule |
+|---|---|
+| `PAT` | A name, a tuple `(id, u)` or a record `{ name, age: years, .. }`, nested. A record pattern follows Roc: it names every field or ends in `..`. A tag, a list, a literal, an alternative or `as` can fail to match: `EACH PATTERN` |
+| Source classes | A List model path (a field or an item field; also the value of an `{#await}` part and a slot argument) is a list each: today's lowering, `xs.get(env[d])`, O(1). Any other expression is iterated: a path whose declared type is not a `List` (`Dict`, `Set`), a range, an `Iter` chain, a call of a script function, `u.tags` where `u` is bound by a pattern |
+| Iterated lowering | The items are made from the source: `List.from_iter((SRC).iter())`. The keys hole maps it (`.map(\|PAT\| KEY)`), and the item accessor takes the item at the env index, `List.from_iter((SRC).iter()).get(env[d])`, after the lines that bind the names SRC reads. The read set of the keys and of every item hole is the read set of SRC (and of the script functions it calls, 5.5): any write that reaches SRC calls them all. An item read costs O(n), so an iterated each is for lists of up to a few hundred items; DVUI reads the same way |
+| Names of a pattern | Each is a read-only constant `boink_ei<K>.1.0`, a path from the hidden item `boink_ei<K>`: the same code in every hole, so a hole that reads `u.name` reads the item whole (the stored mark and the reports of PF3 keep working over a pattern; the compare of a map is by the whole item) |
+| Writes | Only the items of a List path with a plain item name are places. In any other each, `u.age = 3`, `bind:`, `drop(u)`, `select=` and an item of an inner list of such an item are the error `EACH WRITE`, with the fix (write the container: `users = users.insert(id, ...)`); `window=` is `WINDOW`. A handler may still write model fields, and a `Ctx` handler has the root's `Ctx` (its writes are root writes) |
+| Index | `i` is the position in the shown sequence. With `keep_if` (the source index in the env, 5.12) it is the error `EACH`, whose hint is the way to number the kept items: iterate them, `{#each todos.keep_if(f).iter() as t, i (t.id)}` (read-only). A pattern with `keep_if` is `EACH PATTERN` for the same reason |
+| Order | `Dict` and `Set` iterate in insertion order until a `remove`, which may reorder them; rows are keyed, so they move. Sort in a function of the script for a fixed order. An infinite iterator never ends: take its first `n` |
+| PF | Reports (`patch`, `keep`, `remove`, 4.5) apply to the stored eaches: a List field, also with a pattern. An iterated each reconciles by its keys |
 
 ### 5.13 A windowed list: `{#each xs as x (x.id) window={win}}` (LW3 to LW7)
 

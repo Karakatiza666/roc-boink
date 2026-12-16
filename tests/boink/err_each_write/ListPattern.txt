@@ -1,0 +1,7 @@
+── ● EACH WRITE ── ListPattern.boink:9:22
+
+9 | 		<input bind:value={label} />
+    		                   ^
+
+A write to `label`, bound by the pattern of `{#each rows}`: the items of an each with a pattern are read-only, and only the items of a List field with a plain item name are places. Name the item to write its fields: `{#each rows as item (id)}`.
+

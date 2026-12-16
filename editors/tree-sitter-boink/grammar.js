@@ -10,6 +10,7 @@
  *   {todo.title}                            a hole: a Roc expression
  *   {#if c} {:else if c2} {:else} {/if}
  *   {#each todos as todo, i (todo.id) select={sel}} {:else} {/each}
+ *   {#each users as (id, u), i (id)} (a tuple or record pattern after `as`)
  *   {#each rows as row (row.id) window={win}} (options in any order; that each is there
  *                                              at most once is boink's check, EACH)
  *   {#key e as k} {/key}   {#snippet name(a, b)} {/snippet}
@@ -138,13 +139,19 @@ module.exports = grammar({
       '{#', token.immediate('each'),
       field('source', $.expression),
       'as',
-      field('item', $._binder),
+      field('item', choice($._binder, $.each_pattern)),
       optional(seq(',', field('index', $._binder))),
       optional(seq('(', field('key', $.expression), ')')),
       // The options after the key, in any order. A second `select=` or `window=` is
       // boink's error (EACH), not a syntax error, so it parses here.
       repeat(choice($._each_select, $._each_window)),
       '}',
+    ),
+    // IT1: a tuple or record pattern after `as` (`(id, u)`, `{ name, age }`), a Roc token
+    // stream in brackets like an expression; boink checks that it cannot fail to match.
+    each_pattern: $ => choice(
+      seq('(', repeat($._roc_item), ')'),
+      seq('{', repeat($._roc_item), '}'),
     ),
     _each_select: $ => seq('select', '=', '{', field('select', $.expression), '}'),
     _each_window: $ => seq('window', '=', '{', field('window', $.expression), '}'),

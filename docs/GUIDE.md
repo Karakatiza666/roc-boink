@@ -14,6 +14,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Events](#events)
 - [Windowed lists](#windowed-lists)
 - [Promises: `{#await}`](#promises-await)
+- [Lists of any value: `{#each}` over `iter`](#lists-of-any-value-each-over-iter)
 - [Variants: `{#match}`](#variants-match)
 - [Components: bindable props](#components-bindable-props)
 - [Component children: slots](#component-children-slots)
@@ -603,6 +604,35 @@ An await block shows a pending part while a task runs, then the part for its res
 | A task that reads an `{#each}` item works in the op list (AW6.2), in an `{:then}` or `{:catch}` part (AW9.2, `examples/rows_tpl`) and on DVUI (AW9.3); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md)) | AW6 |
 
 The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`). Examples: `examples/search_tpl` (template), `examples/settles/app.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](BOINK_CONSOLIDATE.md) AW5, AW6.
+
+## Lists of any value: `{#each}` over `iter`
+
+`{#each SRC as PAT, i (key)}` shows `SRC.iter().with_index()`: `SRC` is any value with `iter` (a `List`, `Dict`, `Set`, a range, an `Iter` chain, the call of a function of the `<script>`), `PAT` is a name, a tuple or a record pattern, and `i : U64` is the position in the shown sequence:
+
+```
+{#each users as (id, u), i (id)}
+	<li class:odd={i % 2 == 1} onclick={|_| picked = id}>{u.name} ({u.age})</li>
+{:else}
+	<li>No users</li>
+{/each}
+{#each tags as t (t)}<span>{t}</span>{/each}
+{#each 0..<stars as s (s)}<i>*</i>{/each}
+{#each by_age(model) as (id, u) (id)}<p>{u.name}</p>{/each}
+{#each rows as { id, label, .. }, i (id)}<p>{i}: {label}</p>{/each}
+{#each todos.keep_if(|t| !t.done).iter() as t, i (t.id)}<p>{i}. {t.title}</p>{/each}
+```
+
+| Part | Rule |
+|---|---|
+| A List field | `{#each rows as row (row.id)}` over a List field (or an item's List field), with a plain name, keeps its writable items: `row.done = ...`, `bind:`, `drop(row)`, `select=`, `window=`. With a pattern its items are read-only; the stored list still reports its edits |
+| Any other source | Read-only. The each makes its list from the source each time it reads an item, so a write that reaches the source refreshes every item, and an item read costs O(n): use it for lists of up to a few hundred items (DVUI too) |
+| Patterns | A name, a tuple `(id, u)` or a record `{ name, age: years, .. }`, nested, as in a Roc `let`; a record pattern names every field or ends in `..`. A pattern that can fail (a tag, a list, a literal, `\|`, `as`) is the error `EACH PATTERN`: bind a name and `match` in the body, or filter the source |
+| The key | Reads the names of the pattern and the template's names, not `i` (`EACH KEY`) |
+| Writes | A write to an item of a read-only each (`u.age = 3`, `bind:`, `drop`) or to a name of a pattern is the error `EACH WRITE`; it says how to write the container (`users = users.insert(id, ...)`). `select=` is `EACH WRITE` too: keep the selected key in a field (`picked = id`, `class:selected={picked == id}`); `window=` is `WINDOW`. A handler in the item may write other model fields, and its `Ctx` is the root's |
+| `keep_if` | `{#each todos.keep_if(f) as t (t.id)}` keeps writable items and takes no index (its env holds the source index); to number the kept items, iterate them: `{#each todos.keep_if(f).iter() as t, i (t.id)}` |
+| Order | A `Dict` or `Set` iterates in insertion order until a `remove`, which may reorder it; the rows are keyed and move. For a fixed order, sort in a function of the script (`by_age`). An infinite iterator never ends: take its first `n` (`take_first`) |
+
+Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.12a.
 
 ## Variants: `{#match}`
 

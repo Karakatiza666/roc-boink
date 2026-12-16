@@ -35,7 +35,7 @@ const schemam = @import("schema.zig");
 const lex = @import("lex.zig");
 const Allocator = std.mem.Allocator;
 
-pub const Kind = enum { item, index, selected, constant, key, param, value, payload };
+pub const Kind = enum { item, index, selected, constant, key, param, value, payload, pattern };
 
 pub const Binding = struct {
     name: []const u8,
@@ -228,7 +228,12 @@ const Walk = struct {
     }
 
     fn pushItem(w: *Walk, x: *const parse.Each) !void {
-        try w.push(.{ .name = x.item.text(w.src), .kind = .item, .at = x.item.start, .each = x });
+        if (x.pat) |pe| {
+            // IT1: the names of a tuple or record pattern, read-only (they have no item type of
+            // their own in the language server: the pattern is their detail).
+            for (try lex.patternBinders(w.a, w.src, pe.toks)) |u|
+                try w.push(.{ .name = u.name, .kind = .pattern, .at = u.start, .detail = try std.fmt.allocPrint(w.a, "bound by the pattern `{s}` of an {{#each}}: read-only", .{pe.span.text(w.src)}), .each = x });
+        } else try w.push(.{ .name = x.item.text(w.src), .kind = .item, .at = x.item.start, .each = x });
         if (x.index) |ix| try w.push(.{ .name = ix.text(w.src), .kind = .index, .at = ix.start, .each = x });
     }
 };

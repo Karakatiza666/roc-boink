@@ -1,0 +1,7 @@
+── ● EACH WRITE ── Bind.boink:7:22
+
+7 | 		<input bind:value={t} />
+    		                   ^
+
+`bind:value` writes `t`, an item of `{#each tags}`: its items are read-only, because only the items of a List field are places. Write the container: `tags = tags.insert(item)` or `tags = tags.remove(item)`.
+

@@ -1040,7 +1040,8 @@ const BindKind = union(enum) {
     /// `each_from`: the eaches entered after this index read its fields
     /// (null: none, for `{#key as}`, whose block remounts when `e` changes).
     /// `pay`: a payload name of a `{#match}` case (JF5, `Gen.pays`), whose code is its accessor call.
-    const_: struct { code: Code, scope_len: usize, each_from: ?usize, pay: ?u32 = null },
+    /// `pat`: a name of the pattern of an `{#each}` (IT1), whose id it is: read-only.
+    const_: struct { code: Code, scope_len: usize, each_from: ?usize, pay: ?u32 = null, pat: ?u32 = null },
     /// A snippet argument that is a path: reads and writes go to the path.
     alias: struct { root: []const u8, path: []const []const u8, scope_len: usize },
     /// The value of an `{#await}` part (`{:then v}`, `{:catch e}`, AW3): part id. Constant in
@@ -1090,7 +1091,9 @@ const CaseRef = struct { match: u32, case: u32, scope_len: usize };
 const Place = struct {
     /// `payload`: a writable payload name of a `{#match}` case (JF5, `Gen.pays`).
     /// `arg`: a slot argument in the content of a use (C4, `Gen.args`).
-    root: union(enum) { field: []const u8, item: u32, model, part: u32, payload: u32, arg: u32 },
+    /// `iter`: the list that the `{#each}` with this id makes from its source (IT1: a value with
+    /// `iter` that is not a List path), read-only.
+    root: union(enum) { field: []const u8, item: u32, model, part: u32, payload: u32, arg: u32, iter: u32 },
     path: []const []const u8,
 
     fn eql(x: Place, y: Place) bool {
@@ -1101,6 +1104,7 @@ const Place = struct {
             .part => |k| y.root == .part and y.root.part == k,
             .payload => |k| y.root == .payload and y.root.payload == k,
             .arg => |k| y.root == .arg and y.root.arg == k,
+            .iter => |k| y.root == .iter and y.root.iter == k,
         };
         if (!same_root or x.path.len != y.path.len) return false;
         for (x.path, y.path) |p, q| if (!std.mem.eql(u8, p, q)) return false;
@@ -1108,12 +1112,23 @@ const Place = struct {
     }
 };
 
+/// A name that the pattern of an `{#each}` binds (IT1): where it is, and its access path from the item.
+/// `lam`: the pattern of the name alone when a tuple is on its way ("": read the path).
+const PatName = struct { name: []const u8, start: u32, path: []const u8, lam: []const u8 = "" };
+
 const EachInfo = struct {
     node: *const parse.Each,
     depth: u32,
+    /// The item name; for a pattern each (IT1) the hidden name `boink_ei<id>` of the whole item.
     item_name: []const u8,
     index_name: ?[]const u8 = null,
     src: Place,
+    /// IT1: the source of an iterated each (a value with `iter` that is not a List path), the
+    /// bindings of its reads (`iter_b`), and the pattern after `as` with the names it binds.
+    iter: ?Code = null,
+    iter_b: []const Gen.Bound = &.{},
+    pat: ?parse.Expr = null,
+    pat_names: []const PatName = &.{},
     /// In content for a dynamic slot (C4): the each depth at the content's top. Its env
     /// entry is at `boink_cn.k` plus its depth below that top.
     cn_top: ?u32 = null,
@@ -1608,6 +1623,9 @@ pub const Gen = struct {
     component: bool = false,
     scope: std.ArrayList(Binding) = .empty,
     each_stack: std.ArrayList(u32) = .empty,
+    /// IT1: the names of the pattern of an each whose keys hole binds its names (`addBound`
+    /// leaves them out: they are parameters of the keys lambda).
+    pat_skip: []const PatName = &.{},
     eaches: std.ArrayList(EachInfo) = .empty,
     each_counter: u32 = 0,
     /// `{#match}` blocks in the order of the walk (JF5), and the payload names of their cases.
@@ -2147,7 +2165,7 @@ pub const Gen = struct {
             .field => |f| f,
             .item => |id| g.eaches.items[id].item_name,
             .payload => |k| g.pays.items[k].name,
-            .model, .part, .arg => unreachable,
+            .model, .part, .arg, .iter => unreachable,
         });
         for (p.path) |seg| try o.print(g.a, ".{s}", .{seg});
         return o.items;
@@ -2171,7 +2189,29 @@ pub const Gen = struct {
             .part => |k| k,
             .item => |k| g.eachPart(k),
             .payload => |k| g.placePart(g.pays.items[k].place.?),
-            .field, .model, .arg => null,
+            .field, .model, .arg, .iter => null,
+        };
+    }
+
+    /// IT1: the each whose iterated list place `p` is, or is an item of (through the lists of
+    /// its items); null: a place of the model, a part value or a slot argument.
+    fn placeIter(g: *const Gen, p: Place) ?u32 {
+        return switch (p.root) {
+            .iter => |k| k,
+            .item => |k| g.placeIter(g.eaches.items[k].src),
+            .payload => |k| g.placeIter(g.pays.items[k].place.?),
+            else => null,
+        };
+    }
+
+    /// IT1: the items of each `id` are read-only places: it iterates its source, binds a
+    /// pattern, or is an inner list in the item of such an each.
+    fn eachReadOnly(g: *const Gen, id: u32) bool {
+        const info = g.eaches.items[id];
+        if (info.iter != null or info.pat != null) return true;
+        return switch (info.src.root) {
+            .item => |j| g.eachReadOnly(j),
+            else => false,
         };
     }
 
@@ -2186,9 +2226,46 @@ pub const Gen = struct {
         const pl = p orelse return;
         // A slot argument is read-only (C4, JD1 5.2), and so are the items of a list in it.
         if (g.placeArg(pl)) return g.fail(pos, "SLOT", "{s} writes a slot argument or a part of one: slot arguments are read-only. Write a field of this template's model, or let the component write its own state.", .{what});
+        if (pl.root == .item and g.eachReadOnly(pl.root.item)) return g.eachWrite(pl.root.item, pos, what, g.eaches.items[pl.root.item].item_name);
         if (g.placePart(pl) == null or pl.root != .item) return;
         const name = g.eaches.items[pl.root.item].item_name;
         return g.fail(pos, "AWAIT EACH", "{s} writes `{s}`, an item of an `{{#each}}` over the value of an `{{#await}}` part: the value is constant in its part (a new value mounts the part again), so its items are read-only. Write a model field (`picked = {s}.id`), or keep the list in the model.", .{ what, name, name });
+    }
+
+    /// IT1: `what` (null: the use of a name) at `pos` writes `name`, an item of the read-only each
+    /// `id` or a name of its pattern. Only the items of a List field with a plain item name are
+    /// places; the message says how to write the container.
+    fn eachWrite(g: *Gen, id: u32, pos: u32, what: ?[]const u8, name: []const u8) E {
+        // The read-only each that the name is in: an inner list of an item reads the outer one.
+        var top = id;
+        while (g.eaches.items[top].src.root == .item and g.eaches.items[top].iter == null and g.eaches.items[top].pat == null) top = g.eaches.items[top].src.root.item;
+        const t = g.eaches.items[top];
+        const tsrc = t.node.src.span.text(g.src);
+        const shown = if (std.mem.startsWith(u8, name, "boink_ei")) t.node.item.text(g.src) else name;
+        const lead = if (what) |w| try g.print("{s} writes `{s}`, an item of", .{ w, shown }) else try g.print("A write to `{s}`, bound by the pattern of", .{shown});
+        if (t.iter == null) return g.fail(pos, "EACH WRITE", "{s} `{{#each {s}}}`: the items of an each with a pattern are read-only, and only the items of a List field with a plain item name are places. Name the item to write its fields: `{{#each {s} as item ({s})}}`.", .{ lead, tsrc, tsrc, g.eachKeyHint(t.node) });
+        return g.fail(pos, "EACH WRITE", "{s} `{{#each {s}}}`: its items are read-only, because only the items of a List field are places. {s}", .{ lead, tsrc, try g.iterFix(t) });
+    }
+
+    /// How to write the container of an iterated each (`eachWrite`).
+    fn iterFix(g: *Gen, t: EachInfo) ![]const u8 {
+        const sp = (try g.asPath(g.src, t.node.src.toks)) orelse return "Write the model field that the source reads.";
+        // A name of the pattern of an iterated each: its container is written there.
+        if (g.resolve(sp.root)) |b| if (b == .const_) if (b.const_.pat) |eid| return g.iterFix(g.eaches.items[eid]);
+        const pl = (try g.place(sp.root, sp.path)) orelse return "Write the model field that the source reads.";
+        if (pl.root != .field) return "Write the model field that the source reads.";
+        const text = t.node.src.span.text(g.src);
+        var ty: ?[]const u8 = g.fieldType(pl.root.field);
+        for (pl.path) |seg| ty = if (ty) |x| try g.fieldOfType(x, seg) else null;
+        if (ty) |x0| {
+            var x = x0;
+            for (g.aliases) |al| if (std.mem.eql(u8, al.name, x)) {
+                x = al.body;
+            };
+            if (std.mem.startsWith(u8, x, "Dict(")) return g.print("Write the container: `{s} = {s}.insert(key, value)` or `{s} = {s}.remove(key)`.", .{ text, text, text, text });
+            if (std.mem.startsWith(u8, x, "Set(")) return g.print("Write the container: `{s} = {s}.insert(item)` or `{s} = {s}.remove(item)`.", .{ text, text, text, text });
+        }
+        return g.print("Write the field that holds the source, `{s}`.", .{text});
     }
 
     /// The slot argument that place `p` is, or is an item of a list in (C4); null: none.
@@ -2266,6 +2343,8 @@ pub const Gen = struct {
                 try o.print(g.a, "boink_pay_{d}_{d}_{s}({d}, {s})", .{ pi.match, pi.case, pi.name, pi.case, try g.readPlace(pi.place.?, mv) });
             },
             .arg => |k| try o.appendSlice(g.a, try g.argRead(k, mv)),
+            // The list of an iterated each is made by its own accessors (`iterList`).
+            .iter => unreachable,
         }
         for (p.path) |seg| try o.print(g.a, ".{s}", .{seg});
         return o.items;
@@ -3733,7 +3812,12 @@ pub const Gen = struct {
         const cname = c.text(g.src);
         if (std.mem.eql(u8, cname, "_")) return;
         // RT2: in a page or layout the `Ctx` is the root's, in an item too (no zoom).
-        const each = if (g.opts.route != null) null else g.innermostEach();
+        var each = if (g.opts.route != null) null else g.innermostEach();
+        // IT1: an item that is not a place has no zoom: its `Ctx` is the root's, its writes are
+        // root writes.
+        if (each) |id| if (g.eachReadOnly(id) and g.eachPart(id) == null and !g.eachPay(id)) {
+            each = null;
+        };
         if (check) {
             if (std.mem.eql(u8, cname, name)) return g.fail(c.start, "NAME CLASH", "`{s}` is both parameters of this handler: rename one.", .{name});
             try g.paramName(cname, c.start);
@@ -3928,6 +4012,8 @@ pub const Gen = struct {
             return;
         };
         if (g.placePart(pl) != null) return;
+        // IT1: an iterated list and its items are read through the reads of their source.
+        if (g.placeIter(pl) != null) return;
         for (g.each_stack.items) |id| if (!g.throughItem(pl, id)) try g.addWatch(id, pl, pos);
     }
 
@@ -4091,25 +4177,39 @@ pub const Gen = struct {
         try g.names.append(g.a, .{ .name = name, .pos = pos });
     }
 
-    const each_call_hint = "To show a part of a list and keep its items writable, filter the list: `{{#each todos.keep_if(|t| visible(model, t)) as t (t.id)}}`.";
+    /// The key of an `{#each}` as text, for the fixes in the messages of a read-only each.
+    fn eachKeyHint(g: *const Gen, ea: *const parse.Each) []const u8 {
+        return ea.key.?.span.text(g.src);
+    }
 
-    /// `toks` is one call of a function of the script, `shown(model)` or `T.shown(model)` (DS3).
-    fn isFnCall(g: *Gen, toks: []const lex.Tok) bool {
-        var k: usize = 0;
-        var module = false;
-        if (toks.len > 3 and toks[0].kind == .upper and toks[1].kind == .dot) {
-            if (!std.mem.eql(u8, g.src[toks[0].start..toks[0].end], g.arg_names.module[0 .. g.arg_names.module.len - 1])) return false;
-            k = 2;
-            module = true;
-        }
-        if (k + 2 >= toks.len or toks[k].kind != .lower or toks[k + 1].kind != .lparen or lex.matching(toks, k + 1) != toks.len - 1) return false;
-        const name = g.src[toks[k].start..toks[k].end];
-        if (!module) if (g.resolve(name)) |b| {
-            if (b != .module_item) return false;
-            module = true;
+    /// IT1: the List path that an `{#each}` source `toks` is: a path of the model or of an
+    /// item, the value of an `{#await}` part or a slot argument, that is not of a known type
+    /// other than `List(...)`. null: the each iterates the value (`iter`), read-only.
+    fn listSource(g: *Gen, toks: []const lex.Tok) !?struct { place: Place, root: []const u8 } {
+        const sp = try g.asPath(g.src, toks) orelse return null;
+        // A part value (AW6.4): a read-only list, constant in its part.
+        const part_src: ?Place = if (g.resolve(sp.root)) |b| switch (b) {
+            .part => |k| Place{ .root = .{ .part = k }, .path = sp.path },
+            // A slot argument (C4): a read-only list.
+            .arg => |k| Place{ .root = .{ .arg = k }, .path = sp.path },
+            else => null,
+        } else null;
+        const pl = part_src orelse try g.place(sp.root, sp.path) orelse return null;
+        if (pl.root == .model) return null;
+        var ty: ?[]const u8 = switch (pl.root) {
+            .field => |fname| g.fieldType(fname),
+            .item => |j| g.eaches.items[j].item_type,
+            else => null,
         };
-        for (g.fns) |*f| if (f.lambda and f.module == module and std.mem.eql(u8, f.name, name)) return true;
-        return false;
+        for (pl.path) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
+        if (ty) |t0| {
+            var t = t0;
+            for (g.aliases) |al| if (std.mem.eql(u8, al.name, t)) {
+                t = al.body;
+            };
+            if (!std.mem.startsWith(u8, t, "List(")) return null;
+        }
+        return .{ .place = pl, .root = sp.root };
     }
 
     fn pushEach(g: *Gen, ea: *const parse.Each) E!u32 {
@@ -4133,35 +4233,54 @@ pub const Gen = struct {
                 }
             }
         }
-        const sp = try g.asPath(g.src, src_toks) orelse {
-            if (g.isFnCall(src_toks)) return g.fail(ea.src.span.start, "EACH SOURCE", bad ++ " " ++ each_call_hint, .{ea.src.span.text(g.src)});
+        // IT1: a List path is a list each (its items are places); any other value with `iter`
+        // is iterated: `List.from_iter((SRC).iter())`, read-only.
+        var iter_code: ?Code = null;
+        var src: Place = undefined;
+        var sp_root: []const u8 = "";
+        if (try g.listSource(src_toks)) |lp| {
+            src = lp.place;
+            sp_root = lp.root;
+        } else if (keep != null) {
             return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
-        };
-        // A part value (AW6.4): a read-only list, constant in its part.
-        const part_src: ?Place = if (g.resolve(sp.root)) |b| switch (b) {
-            .part => |k| Place{ .root = .{ .part = k }, .path = sp.path },
-            // A slot argument (C4): a read-only list.
-            .arg => |k| Place{ .root = .{ .arg = k }, .path = sp.path },
-            else => null,
-        } else null;
-        const src = part_src orelse try g.place(sp.root, sp.path) orelse return g.fail(ea.src.span.start, "EACH SOURCE", "`{s}` is not a model field or an item.", .{sp.root});
-        if (src.root == .model) return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
-        if (g.placePart(src) != null) {
-            if (ea.select) |se| return g.fail(se.span.start, "AWAIT EACH", "`select=` on an `{{#each}}` over `{s}`, the value of an `{{#await}}` part: the list is constant in its part, so its items are read-only, and the selection helpers write through the item. Keep the selected key in a model field (`picked = {s}.id` in a handler of the item).", .{ sp.root, ea.item.text(g.src) });
-            if (ea.window) |we| return g.fail(we.span.start, "AWAIT EACH", "`window=` on an `{{#each}}` over `{s}`, the value of an `{{#await}}` part: a windowed list is a root field of the model.", .{sp.root});
+        } else {
+            iter_code = g.exprCode(ea.src);
+            src = .{ .root = .{ .iter = id }, .path = &.{} };
         }
-        if (g.placeArg(src)) {
-            if (ea.select) |se| return g.fail(se.span.start, "SLOT", "`select=` on an `{{#each}}` over `{s}`, a slot argument: slot arguments are read-only, and the selection helpers write through the item. Keep the selected key in a model field (`picked = {s}.id` in a handler of the item).", .{ sp.root, ea.item.text(g.src) });
-            if (ea.window) |we| return g.fail(we.span.start, "SLOT", "`window=` on an `{{#each}}` over `{s}`, a slot argument: a windowed list is a root field of the model.", .{sp.root});
+        const is_iter = iter_code != null;
+        if (!is_iter and g.placePart(src) != null) {
+            if (ea.select) |se| return g.fail(se.span.start, "AWAIT EACH", "`select=` on an `{{#each}}` over `{s}`, the value of an `{{#await}}` part: the list is constant in its part, so its items are read-only, and the selection helpers write through the item. Keep the selected key in a model field (`picked = {s}.id` in a handler of the item).", .{ sp_root, ea.item.text(g.src) });
+            if (ea.window) |we| return g.fail(we.span.start, "AWAIT EACH", "`window=` on an `{{#each}}` over `{s}`, the value of an `{{#await}}` part: a windowed list is a root field of the model.", .{sp_root});
         }
-        const item_name = ea.item.text(g.src);
-        try g.templateName(item_name, ea.item.start, "item");
-        var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .src = src, .keep = keep };
+        if (!is_iter and g.placeArg(src)) {
+            if (ea.select) |se| return g.fail(se.span.start, "SLOT", "`select=` on an `{{#each}}` over `{s}`, a slot argument: slot arguments are read-only, and the selection helpers write through the item. Keep the selected key in a model field (`picked = {s}.id` in a handler of the item).", .{ sp_root, ea.item.text(g.src) });
+            if (ea.window) |we| return g.fail(we.span.start, "SLOT", "`window=` on an `{{#each}}` over `{s}`, a slot argument: a windowed list is a root field of the model.", .{sp_root});
+        }
+        // IT1: only a List path with a plain item name has writable items.
+        if (is_iter or ea.pat != null) {
+            const why = if (is_iter) "a value with `iter` that is not a List field" else "a pattern";
+            if (ea.select) |se| return g.fail(se.span.start, "EACH WRITE", "`select=` on `{{#each {s}}}`, {s}: its items are read-only, and the selection helpers write through the item. Keep the selected key in a field and test it: `onclick={{|_| picked = {s}}}` and `class:selected={{picked == {s}}}`.", .{ ea.src.span.text(g.src), why, g.eachKeyHint(ea), g.eachKeyHint(ea) });
+            if (ea.window) |we| return g.fail(we.span.start, "WINDOW", "`window=` on `{{#each {s}}}`, {s}: a windowed each is over a root List field of the model, with a plain item name.", .{ ea.src.span.text(g.src), why });
+            if (keep != null) return g.fail(ea.pat.?.span.start, "EACH PATTERN", "A pattern with `keep_if`: the kept items are places that a write reaches by their index in the source list, and a pattern makes the items read-only. Iterate the kept list: `{{#each {s}.iter() as {s} ({s})}}`.", .{ ea.src.span.text(g.src), ea.item.text(g.src), g.eachKeyHint(ea) });
+        }
+        const pat_names: []const PatName = if (ea.pat) |pe| try g.patBinders(pe.toks) else &.{};
+        const item_name = if (ea.pat != null) try g.print("boink_ei{d}", .{id}) else ea.item.text(g.src);
+        if (ea.pat != null) {
+            for (pat_names, 0..) |b, k| {
+                for (pat_names[0..k]) |c| if (std.mem.eql(u8, c.name, b.name)) return g.fail(b.start, "EACH PATTERN", "`{s}` is bound twice in the pattern.", .{b.name});
+                try g.templateName(b.name, b.start, "item");
+            }
+        } else try g.templateName(item_name, ea.item.start, "item");
+        var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .src = src, .keep = keep, .iter = iter_code, .pat = ea.pat, .pat_names = pat_names };
+        if (iter_code) |ic| {
+            // The names the source reads, bound where the each is (outside its item).
+            info.iter_b = try g.bindings(&.{ic}, null);
+        }
         if (g.cn_stack.items.len > 0) info.cn_top = g.cn_stack.items[g.cn_stack.items.len - 1].top;
         {
             // The item fields the key reads: `t.f` for each use of the item `t`; `t` alone is whole.
             const kt = ea.key.?.toks;
-            for (kt, 0..) |t, k| {
+            if (ea.pat != null) info.key_whole = true else for (kt, 0..) |t, k| {
                 if (!isWord(g.src, t, item_name) or (k > 0 and kt[k - 1].kind == .dot)) continue;
                 if (k + 2 < kt.len and kt[k + 1].kind == .dot and kt[k + 2].kind == .lower) {
                     try info.key_item.append(g.a, g.src[kt[k + 2].start..kt[k + 2].end]);
@@ -4169,7 +4288,7 @@ pub const Gen = struct {
             }
         }
         if (ea.index) |ix| {
-            if (keep != null) return g.fail(ix.start, "EACH", "An index with `keep_if`: the item's env holds its index in the source list, not its place among the kept items. Drop the index, or use a field of the item.", .{});
+            if (keep != null) return g.fail(ix.start, "EACH", "An index with `keep_if`: the item's env holds its index in the source list, not its place among the kept items. Drop the index, or number the kept items by iterating them: `{{#each {s}.keep_if({s}).iter() as {s}, {s} ({s})}}` (read-only).", .{ g.src[src_toks[0].start..src_toks[src_toks.len - 1].end], keep.?.text(), ea.item.text(g.src), ix.text(g.src), g.eachKeyHint(ea) });
             try g.templateName(ix.text(g.src), ix.start, "index");
             info.index_name = ix.text(g.src);
             // The keys hole maps the items only (`.map(|x| key)`): the index is not bound
@@ -4196,7 +4315,7 @@ pub const Gen = struct {
         var ty: ?[]const u8 = switch (src.root) {
             .field => |fname| g.fieldType(fname),
             .item => |j| g.eaches.items[j].item_type,
-            .model, .part, .payload, .arg => null,
+            .model, .part, .payload, .arg, .iter => null,
         };
         for (src.path) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
         info.list_type = ty;
@@ -4233,7 +4352,82 @@ pub const Gen = struct {
         if (info.index_name) |ix| try g.scope.append(g.a, .{ .name = ix, .kind = .{ .index = id } });
         if (info.sel != null) try g.scope.append(g.a, .{ .name = "selected", .kind = .{ .selected = id } });
         try g.each_stack.append(g.a, id);
+        try g.pushPattern(id);
         return before;
+    }
+
+    /// IT1: the names of the pattern of each `id`, each a read-only constant whose code reads
+    /// its part of the hidden item name: `(id, u)` gives `id = boink_ei3.0`, `u = boink_ei3.1`.
+    fn pushPattern(g: *Gen, id: u32) !void {
+        const info = g.eaches.items[id];
+        const pe = info.pat orelse return;
+        const scope_len = g.scope.items.len;
+        _ = pe;
+        for (info.pat_names) |b| {
+            const code = try g.synth(if (b.lam.len > 0) try g.print("(|{s}| boink_ep)({s})", .{ b.lam, info.item_name }) else try g.print("{s}{s}", .{ info.item_name, b.path }));
+            try g.scope.append(g.a, .{ .name = b.name, .kind = .{ .const_ = .{ .code = code, .scope_len = scope_len, .each_from = g.each_stack.items.len, .pat = id } } });
+        }
+    }
+
+    /// The names that the pattern `toks` of an `{#each}` binds, each with its access path from
+    /// the item (`.name` for `{ name }` and `{ id: name }`) and, when a tuple is on the way, the
+    /// pattern of that name alone (`(_, boink_ep)`): Roc cannot read `.1` of a tuple whose type
+    /// is not known, and a pattern says it.
+    fn patBinders(g: *Gen, toks: []const lex.Tok) ![]PatName {
+        var out: std.ArrayList(PatName) = .empty;
+        try g.patWalk(toks, "", "\x00", false, &out);
+        return out.items;
+    }
+
+    /// `wrap` is the pattern around the part `toks`, with `\x00` where it goes.
+    fn patWalk(g: *Gen, toks: []const lex.Tok, prefix: []const u8, wrap: []const u8, tuple: bool, out: *std.ArrayList(PatName)) !void {
+        if (toks.len == 0) return;
+        switch (toks[0].kind) {
+            .lower => {
+                const name = g.src[toks[0].start..toks[0].end];
+                if (lex.isKeyword(name) or name[0] == '_') return;
+                const lam = try std.mem.replaceOwned(u8, g.a, wrap, "\x00", "boink_ep");
+                try out.append(g.a, .{ .name = name, .start = toks[0].start, .path = prefix, .lam = if (tuple) lam else "" });
+            },
+            .lparen, .lbrace => {
+                const close = lex.matching(toks, 0) orelse return;
+                const inner = toks[1..close];
+                const record = toks[0].kind == .lbrace;
+                // The parts of the pattern, split at the commas of its level.
+                var parts: std.ArrayList([]const lex.Tok) = .empty;
+                var k: usize = 0;
+                while (k < inner.len) {
+                    const end = lex.findTop(inner, k, .comma) orelse inner.len;
+                    if (end > k) try parts.append(g.a, inner[k..end]);
+                    k = end + 1;
+                }
+                // `(x)` is `x` in parentheses, not a tuple.
+                if (!record and parts.items.len == 1) return g.patWalk(parts.items[0], prefix, wrap, tuple, out);
+                for (parts.items, 0..) |part, idx| {
+                    if (record) {
+                        if (part[0].kind == .dotdot) continue;
+                        const field = g.src[part[0].start..part[0].end];
+                        const sub = try g.print("{{ {s}: \x00, .. }}", .{field});
+                        const w = try std.mem.replaceOwned(u8, g.a, wrap, "\x00", sub);
+                        const fp = try g.print("{s}.{s}", .{ prefix, field });
+                        if (part.len > 2 and part[1].kind == .colon) {
+                            try g.patWalk(part[2..], fp, w, tuple, out);
+                        } else if (part.len == 1) try g.patWalk(part, fp, w, tuple, out);
+                    } else {
+                        var sub: std.ArrayList(u8) = .empty;
+                        try sub.append(g.a, '(');
+                        for (0..parts.items.len) |j| {
+                            if (j > 0) try sub.appendSlice(g.a, ", ");
+                            try sub.appendSlice(g.a, if (j == idx) "\x00" else "_");
+                        }
+                        try sub.append(g.a, ')');
+                        const w = try std.mem.replaceOwned(u8, g.a, wrap, "\x00", sub.items);
+                        try g.patWalk(part, try g.print("{s}.{d}", .{ prefix, idx }), w, true, out);
+                    }
+                }
+            },
+            else => {},
+        }
     }
 
     fn popItemScope(g: *Gen, before: usize) void {
@@ -4433,8 +4627,9 @@ pub const Gen = struct {
                 if (g.eaches.items[id].win) |wp| {
                     if (!inList(g.key_fields.items, wp.root.field)) try g.key_fields.append(g.a, wp.root.field);
                 }
-                // EL1: an each in an item reads its list there.
-                try g.watchRead(g.eaches.items[id].src, ea.src.span.start);
+                // EL1: an each in an item reads its list there. An iterated source (IT1) is code:
+                // its reads are noted where the each is.
+                if (g.eaches.items[id].iter) |ic| try g.note(ic, ea.src.span.start) else try g.watchRead(g.eaches.items[id].src, ea.src.span.start);
                 const before = try g.pushItemScope(id);
                 {
                     // `model` in a key is not followed: MODEL IN AN ITEM.
@@ -4744,6 +4939,7 @@ pub const Gen = struct {
     fn payWrite(g: *Gen, name: []const u8, pos: u32) E!void {
         const b = g.resolve(name) orelse return;
         if (b != .const_) return;
+        if (b.const_.pat) |eid| return g.eachWrite(eid, pos, null, name);
         const p = b.const_.pay orelse return;
         const pi = g.pays.items[p];
         if (pi.writable) return;
@@ -5139,7 +5335,7 @@ pub const Gen = struct {
             .field => |f| f,
             .item => |k| g.rootField(g.eaches.items[k].src),
             .payload => |k| if (g.pays.items[k].place) |pl| g.rootField(pl) else null,
-            .model, .part, .arg => null,
+            .model, .part, .arg, .iter => null,
         };
     }
 
@@ -5190,7 +5386,7 @@ pub const Gen = struct {
                     modes = 5;
                 },
                 .model, .payload => modes = 5,
-                .item, .part, .arg => modes = 1,
+                .item, .part, .arg, .iter => modes = 1,
             }
             var t: Buf = .{};
             g.table = .helper;
@@ -5790,6 +5986,9 @@ pub const Gen = struct {
         try g.moduleShadow(c, us, scope_len);
         for (us) |u| {
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
+            if (for (g.pat_skip) |pn| {
+                if (std.mem.eql(u8, pn.name, u.name)) break true;
+            } else false) continue;
             const b = g.resolveIn(u.name, scope_len) orelse continue;
             const own = b == .const_ and g.foreign(b.const_, at);
             if (b == .const_ and !own and !g.payPlaced(b.const_)) try g.addBound(out, codes, b.const_.code, b.const_.scope_len, at, exclude);
@@ -6603,7 +6802,8 @@ pub const Gen = struct {
             const b = g.scope.items[k];
             switch (b.kind) {
                 .barrier => break,
-                .item, .index, .selected, .const_, .alias, .part, .arg => if (!inList(mine.items, b.name)) try mine.append(g.a, b.name),
+                // The hidden item of an each with a pattern (IT1) is no name of the template.
+                .item, .index, .selected, .const_, .alias, .part, .arg => if (!inList(mine.items, b.name) and !std.mem.startsWith(u8, b.name, "boink_ei")) try mine.append(g.a, b.name),
                 else => {},
             }
         }
@@ -6789,7 +6989,7 @@ pub const Gen = struct {
             .item => |k| if (try g.placePath(g.eaches.items[k].src)) |list| try g.joinPath(list, p.path) else null,
             // The label of a payload: the path of the match value, the tag, the argument.
             .payload => |k| if (try g.placePath(g.pays.items[k].place.?)) |base| try g.joinPath(try g.joinPath(base, g.pays.items[k].tags), p.path) else null,
-            .model, .part, .arg => null,
+            .model, .part, .arg, .iter => null,
         };
     }
 
@@ -7115,6 +7315,8 @@ pub const Gen = struct {
     fn placeBits(g: *Gen, p: Place) E!u64 {
         // A part value is constant in its part (AW6.4): no write changes it.
         if (g.placePart(p) != null) return 0;
+        // IT1: an iterated list and its items change with what its source reads.
+        if (g.placeIter(p)) |k| return try g.boundBits(g.eaches.items[k].iter_b);
         if (g.argOf(p)) |k| return try g.argBits(k);
         if (p.root == .item) try g.itemRead(p);
         return if (try g.placePath(p)) |path| g.pathBit(path) else ALL_FIELDS;
@@ -7174,6 +7376,8 @@ pub const Gen = struct {
     fn indexBits(g: *Gen, id: u32) E!u64 {
         const src = g.eaches.items[id].src;
         if (g.placePart(src) != null) return 0;
+        // IT1: the positions of an iterated list shift with any change of its source.
+        if (g.placeIter(src) != null) return ALL_FIELDS;
         if (g.argOf(src)) |k| {
             if (try g.argBits(k) == 0) return 0;
             // From the root in a component too: a relative label joins to the write base,
@@ -7333,7 +7537,7 @@ pub const Gen = struct {
             .field => |f| try g.joinPath(f, info.src.path),
             .item => |k2| (try g.itemPathOf(k2, info.src.path)) orelse return null,
             .payload => (try g.placePath(info.src)) orelse return null,
-            .model, .part, .arg => return null,
+            .model, .part, .arg, .iter => return null,
         };
         return try g.joinPath(try g.print("{s}[]", .{base}), tail);
     }
@@ -7476,7 +7680,7 @@ pub const Gen = struct {
             // `model = ...` is refused in a component (`noteBody`).
             .model => return rhs,
             // A part value is read-only: the analysis reports a write to it (AW6.4, `partWrite`).
-            .part, .arg => unreachable,
+            .part, .arg, .iter => unreachable,
             // Through the updater, at the place of the match value; a stale case writes nothing.
             .payload => |k| {
                 const pi = &g.pays.items[k];
@@ -7525,7 +7729,7 @@ pub const Gen = struct {
                 return g.print("boink_over_{d}({s}{s}, boink_env, boink_d, boink_f)", .{ id, try g.eachSa(id), mv });
             },
             .model => return g.print("boink_f({s})", .{mv}),
-            .part, .arg => unreachable,
+            .part, .arg, .iter => unreachable,
             .payload => {},
         }
         return (try g.writePlace(mv, p, try Buf.of(g.a, try g.print("boink_f({s})", .{try g.oldOf(p)})), true)).text.items;
@@ -7714,7 +7918,7 @@ pub const Gen = struct {
                 // A closure (`boink_over_*`, a component's scope) is given the right side.
                 const closure = g.component or switch (p.root) {
                     .field => p.path.len > 0 or rhs_uses,
-                    .item, .part, .payload, .arg => true,
+                    .item, .part, .payload, .arg, .iter => true,
                     .model => false,
                 };
                 const rhs = try g.subst(w.rhs, luses, exclude, closure, &h);
@@ -8367,7 +8571,7 @@ pub const Gen = struct {
                 break :blk try g.concatPath(head, pl.path);
             },
             .model => &.{},
-            .item, .part, .arg => pl.path,
+            .item, .part, .arg, .iter => pl.path,
             .payload => return g.fail(pos, "PLACE", "`{s}` is a payload name of a `{{#match}}` case: `ctx.at` names paths of the model. Name the path of the match value.", .{try g.shortText(text)}),
         };
         // RT2: the `Ctx` of a page or layout is the root's, also in an item: `ctx.at` names
@@ -9943,14 +10147,26 @@ pub const Gen = struct {
         }
         // Keys hole.
         g.table = .keys;
-        const list = try g.listExpr(id, "boink_m");
+        const list = if (info.iter != null) "" else try g.listExpr(id, "boink_m");
         const kc = g.exprCode(ea.key.?);
         try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
-        const kb = if (info.keep) |pc| try g.bindings(&.{ kc, pc }, info.item_name) else try g.bindings(&.{kc}, info.item_name);
+        // The names of a pattern are the parameters of the keys lambda, not names to bind.
+        g.pat_skip = info.pat_names;
+        const kb = if (info.keep) |pc| try g.bindings(&.{ kc, pc }, info.item_name) else if (info.iter) |ic| try g.bindings(&.{ kc, ic }, info.item_name) else try g.bindings(&.{kc}, info.item_name);
+        g.pat_skip = &.{};
         g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
         var klines = try g.prelude(kb, "boink_m");
         var kr: Buf = .{};
-        if (info.keep) |pc| {
+        if (info.iter) |ic| {
+            // IT1: the keys of the items that the source makes, in the order of `iter`.
+            try kr.s(g.a, "List.from_iter((");
+            try kr.code(g.a, ic, ic.start, ic.end);
+            try kr.s(g.a, ").iter()).map(|");
+            try g.keyParam(&kr, info.*, kc);
+            try kr.s(g.a, "| ");
+            try kr.buf(g.a, try g.wrapped("boink_str", kc));
+            try kr.s(g.a, ")");
+        } else if (info.keep) |pc| {
             // Indexed keys "\u(01)<index> <key>" of the kept items: the host puts the source index in the env (5.12).
             klines = try g.withKeep(klines, pc);
             try kr.f(g.a, "{s}.fold_with_index([], |boink_acc, {s}, boink_at| if (boink_keep({s})) boink_acc.append(Str.concat(\"\\u(01)${{boink_at.to_str()}} \", ", .{ list, info.item_name, info.item_name });
@@ -9967,7 +10183,9 @@ pub const Gen = struct {
                 g.markScope();
                 break :blk try g.print("boink_d + boink_step + {d}", .{info.depth});
             } else if (info.depth == 0) "boink_d" else try g.print("boink_d + {d}", .{info.depth});
-            try kr.f(g.a, "boink_range({s}, boink_env, {s}).map(|{s}| ", .{ list, at, info.item_name });
+            try kr.f(g.a, "boink_range({s}, boink_env, {s}).map(|", .{ list, at });
+            try g.keyParam(&kr, info.*, kc);
+            try kr.s(g.a, "| ");
             try kr.buf(g.a, try g.wrapped("boink_str", kc));
             try kr.s(g.a, ")");
         }
@@ -9992,13 +10210,46 @@ pub const Gen = struct {
         try g.lowerElse(out, ea, id, pre);
     }
 
+    /// IT1: `List.from_iter((SRC).iter())` of iterated each `id` and `tail`, with the names that
+    /// the source reads bound before it, as an expression of `boink_m`.
+    fn iterExpr(g: *Gen, id: u32, tail: []const u8) !Buf {
+        const info = g.eaches.items[id];
+        const ic = info.iter.?;
+        var blk: Block = .{};
+        try blk.lines.appendSlice(g.a, try g.prelude(info.iter_b, "boink_m"));
+        try blk.result.s(g.a, "List.from_iter((");
+        try blk.result.code(g.a, ic, ic.start, ic.end);
+        try blk.result.f(g.a, ").iter()){s}", .{tail});
+        return g.asExpr(blk);
+    }
+
+    /// The items among the bindings `bs` have their accessors read (IT1).
+    fn markBoundItems(g: *Gen, bs: []const Bound) void {
+        for (bs) |b| {
+            if (b.own) |own| g.markBoundItems(own);
+            if (b.kind == .item) g.eaches.items[b.kind.item].used_item = true;
+        }
+    }
+
+    /// The parameter of the keys lambda: the item name, or the pattern of the each (IT1), with
+    /// each name the key does not read turned into `_`.
+    fn keyParam(g: *Gen, b: *Buf, info: EachInfo, kc: Code) !void {
+        const pe = info.pat orelse return b.s(g.a, info.item_name);
+        try g.patternWith(b, pe, try g.uses(kc));
+    }
+
     /// `boink explain` (IX1): the keys row of an each whose items read its index says so.
+    /// IT1: that of an iterated each says it is read-only.
     fn indexNote(g: *Gen, keys: u32, id: u32) E!void {
-        if (!g.eaches.items[id].ix_self or g.opts.explain == .none) return;
+        if (g.opts.explain == .none) return;
+        if (g.eaches.items[id].iter != null) g.keys.items[keys].note = "iterated: the items are read-only";
+        if (!g.eaches.items[id].ix_self) return;
         const bits = try g.indexBits(id);
         if (bits == 0) return;
         const l = try g.labelsOf(bits);
-        g.keys.items[keys].note = try g.print("its items read its index, {s}: the index mark refreshes them when the items shift", .{if (l.len > 0) l else "all"});
+        const ix = try g.print("its items read its index, {s}: the index mark refreshes them when the items shift", .{if (l.len > 0) l else "all"});
+        const old = g.keys.items[keys].note;
+        g.keys.items[keys].note = if (old.len > 0) try g.print("{s}; {s}", .{ old, ix }) else ix;
     }
 
     /// The `{:else}` of an each: a `Show` of each of its nodes, on "no item".
@@ -10016,6 +10267,12 @@ pub const Gen = struct {
                 edeps |= try g.boundBits(pb);
                 elines = try g.withKeep(try g.prelude(pb, "boink_m"), pc);
                 try r.f(g.a, "boink_flag(!({s}.any(boink_keep)))", .{try g.listExpr(id, "boink_m")});
+            } else if (info.iter) |ic| {
+                // IT1: no item that the source makes.
+                elines = try g.prelude(info.iter_b, "boink_m");
+                try r.s(g.a, "boink_flag(List.from_iter((");
+                try r.code(g.a, ic, ic.start, ic.end);
+                try r.s(g.a, ").iter()).is_empty())");
             } else {
                 // A part value's type is known only where the part is used: `List.is_empty` (AW6.4).
                 if (g.eachPart(id) != null) try r.f(g.a, "boink_flag(List.is_empty({s}))", .{try g.listExpr(id, "boink_m")}) else try r.f(g.a, "boink_flag({s}.is_empty())", .{try g.listExpr(id, "boink_m")});
@@ -11220,6 +11477,8 @@ pub const Gen = struct {
             if (info.used_select) if (info.sel) |sel| if (sel.root == .item) {
                 g.eaches.items[sel.root.item].used_over = true;
             };
+            // IT1: the accessor of an iterated each reads the items its source names.
+            if (info.iter != null and info.used_item) g.markBoundItems(info.iter_b);
         }
         for (g.eaches.items, 0..) |info, id| {
             if (!(info.used_item or info.used_over or info.used_drop)) continue;
@@ -11234,7 +11493,19 @@ pub const Gen = struct {
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("# ---- {s}, {s}, depth {d} ----", .{ try g.tagText(info.node), loc, info.depth }));
             var sep = false;
-            if (info.used_item) if (g.eachPart(@intCast(id))) |p| {
+            if (info.used_item) if (info.iter != null) {
+                // IT1: the list is made from the source each time: the names it reads, then
+                // `List.from_iter((SRC).iter()).get(index)`.
+                const tail = try g.print(".get({s}) ?? {s}", .{ idx, crash_ });
+                const body = try g.iterExpr(@intCast(id), tail);
+                // The model's type is known; the item's is the source's, which Roc finds.
+                if (!g.component and !ecn) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> _", .{ id, g.model }));
+                var hb: Buf = .{};
+                try hb.f(g.a, "boink_item_{d} = |{s}boink_m, boink_env, boink_d| ", .{ id, try g.accHead(body.text.items, ecn) });
+                try hb.buf(g.a, body);
+                try o.lines(a, 0, hb);
+                sep = true;
+            } else if (g.eachPart(@intCast(id))) |p| {
                 // An each over a part value (AW6.4): the item is read from the value by its env index.
                 // `List.get`, not the method: the value's type is known only where the part is used.
                 const body = try g.print("List.get({s}, {s}) ?? {s}", .{ try g.listExpr(@intCast(id), "boink_m"), idx, crash_ });
@@ -12379,8 +12650,9 @@ pub const Gen = struct {
             },
             // An each over a payload list (JF5): through the updater.
             .payload => return (try g.writePlace("boink_m", info.src, try Buf.of(g.a, try g.print("{s}{s}", .{ try g.oldOf(info.src), op })), true)).text.items,
-            // An each over a part value has no write (AW6.4): the analysis reports it.
-            .model, .part, .arg => unreachable,
+            // An each over a part value has no write (AW6.4), nor one over an iterated value
+            // (IT1): the analysis reports it.
+            .model, .part, .arg, .iter => unreachable,
         }
     }
 };
@@ -14373,6 +14645,91 @@ test "targets (T11): macos; an item of an each in a list is one element; typed e
     var dw: Diag = .{ .gpa = a, .file = "M.boink", .src = word };
     try std.testing.expectError(error.Reported, compile(a, word, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &dw));
     try std.testing.expectEqualStrings("UNKNOWN VALUE", dw.items.items[0].title);
+}
+
+test "IT1: an each over a Dict, a Set, a range or a call makes its list from the source; a List field keeps its accessor; a pattern binds its names" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { users : Dict(U64, { name : Str }), tags : Set(Str), xs : List(Str), rs : List({ id : U64, t : Str }), n : U64, picked : U64 }\n</script>\n";
+    const src = head ++ "<ul>{#each users as (id, u), i (id)}<li onclick={|_| picked = id}>{u.name}{i}</li>{:else}<p>none</p>{/each}" ++
+        "{#each tags as t (t)}<b>{t}</b>{/each}{#each 0..<n as k (k)}<i>{k}</i>{/each}{#each xs as x (x)}<p>{x}</p>{/each}" ++
+        "{#each rs as { id, t }, j (id)}<s>{t}{j}</s>{/each}</ul>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    for ([_][]const u8{
+        // The accessor and the keys of the Dict each: the names the source reads, then the list.
+        "boink_item_0 : Model, List(U64), U64 -> _\nboink_item_0 = |boink_m, boink_env, boink_d| {\n\tusers = boink_m.users\n\tList.from_iter((users).iter()).get(boink_env.get(boink_d) ?? 0) ?? crash",
+        "List.from_iter((users).iter()).map(|(id, _)| boink_str(id))",
+        "List.from_iter((tags).iter()).map(|t| boink_str(t))",
+        "List.from_iter((0..<n).iter()).map(|k| boink_str(k))",
+        // `{:else}` tests the made list.
+        "boink_flag(List.from_iter((users).iter()).is_empty())",
+        // A name of a tuple pattern is read through a pattern of its own: Roc cannot read `.1` of a tuple it does not know.
+        "u = (|(_, boink_ep)| boink_ep)(boink_ei0)",
+        "(|(boink_ep, _)| boink_ep)(boink_ei0)",
+        // A List field keeps the stored accessor, with a pattern too (a record field is read by name).
+        "boink_xs.get(",
+        "boink_item_4 : Model, List(U64), U64 -> { id : U64, t : Str }",
+        "t = boink_ei4.t",
+        "boink_range(boink_m.rs, boink_env, boink_d).map(|{ id, t: _ }| boink_str(id))",
+    }) |n| {
+        const want = if (std.mem.eql(u8, n, "boink_xs.get(")) "boink_m.xs.get(boink_env.get(boink_d) ?? 0)" else n;
+        if (std.mem.indexOf(u8, out.roc, want) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ want, out.roc });
+            return error.TestUnexpectedResult;
+        }
+    }
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "List.from_iter((xs)") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_over_") == null);
+}
+
+test "IT1: the items of an each that is not a List field with a plain name are read-only, with the fix; a pattern that can fail is an error" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { users : Dict(U64, { name : Str }), tags : Set(Str), crowd : Set({ name : Str }), rs : List({ id : U64, t : Str }), p : U64 }\n</script>\n";
+    const cases = [_]struct { body: []const u8, title: []const u8, text: []const u8 }{
+        .{ .body = "{#each users as (id, u) (id)}<b onclick={|_| u.name = \"x\"}>b</b>{/each}", .title = "EACH WRITE", .text = "A write to `u`, bound by the pattern of `{#each users}`" },
+        .{ .body = "{#each users as e (e.0)}<b onclick={|_| drop(e)}>b</b>{/each}", .title = "EACH WRITE", .text = "Write the container: `users = users.insert(key, value)` or `users = users.remove(key)`." },
+        .{ .body = "{#each crowd as e (e.name)}<b onclick={|_| e.name = \"x\"}>b</b>{/each}", .title = "EACH WRITE", .text = "This handler writes `e`, an item of `{#each crowd}`" },
+        .{ .body = "{#each tags as t (t)}<input bind:value={t} />{/each}", .title = "EACH WRITE", .text = "`bind:value` writes `t`, an item of `{#each tags}`" },
+        .{ .body = "{#each tags as t (t)}<b onclick={|_| drop(t)}>b</b>{/each}", .title = "EACH WRITE", .text = "Write the container: `tags = tags.insert(item)` or `tags = tags.remove(item)`." },
+        .{ .body = "{#each tags as t (t) select={p}}<b>{t}</b>{/each}", .title = "EACH WRITE", .text = "Keep the selected key in a field and test it: `onclick={|_| picked = t}` and `class:selected={picked == t}`." },
+        .{ .body = "{#each rs as { id, t } (id)}<input bind:value={t} />{/each}", .title = "EACH WRITE", .text = "Name the item to write its fields: `{#each rs as item (id)}`." },
+        .{ .body = "{#each tags as t (t) window={p}}<b>{t}</b>{/each}", .title = "WINDOW", .text = "a windowed each is over a root List field of the model, with a plain item name" },
+        .{ .body = "{#each rs as Ok(x) (x)}<b>{x}</b>{/each}", .title = "EACH PATTERN", .text = "`Ok` in the pattern of `{#each}`" },
+        .{ .body = "{#each rs as (a, [b, ..]) (a)}<b>{a}</b>{/each}", .title = "EACH PATTERN", .text = "`[` in the pattern of `{#each}`" },
+        .{ .body = "{#each rs as (a, a) (a)}<b>{a}</b>{/each}", .title = "EACH PATTERN", .text = "`a` is bound twice in the pattern." },
+        .{ .body = "{#each rs.keep_if(|r| r.id > 0) as { id, t } (id)}<b>{t}</b>{/each}", .title = "EACH PATTERN", .text = "A pattern with `keep_if`" },
+        .{ .body = "{#each rs.keep_if(|r| r.id > 0) as r, i (r.id)}<b>{i}</b>{/each}", .title = "EACH", .text = "number the kept items by iterating them: `{#each rs.keep_if(|r| r.id > 0).iter() as r, i (r.id)}` (read-only)." },
+    };
+    var bad = false;
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, "<ul>", c.body, "</ul>" });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        if (compile(a, src, .{ .file = "M.boink", .module = "M" }, &d)) |_| {
+            std.debug.print("compiled: {s}\n", .{c.body});
+            bad = true;
+            continue;
+        } else |_| {}
+        const m = d.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or std.mem.indexOf(u8, m.body, c.text) == null) {
+            std.debug.print("{s}\nwant: {s}: {s}\ngot: {s}: {s}\n", .{ c.body, c.title, c.text, m.title, m.body });
+            bad = true;
+        }
+    }
+    if (bad) return error.TestUnexpectedResult;
+    // A List field with a plain name keeps its writable items, and a read-only each may write a model field and use `Ctx`.
+    const ok = head ++ "<ul>{#each rs as r (r.id)}<b onclick={|_| r.t = \"x\"}>{r.t}</b>{/each}{#each users as (id, u) (id)}<b onclick={|_| p = id}>{u.name}</b>{/each}</ul>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
+    _ = try compile(a, ok, .{ .file = "M.boink", .module = "M" }, &d);
+    // A `Ctx` handler in such an item has the root's `Ctx`: no zoom of the item, which is no place.
+    const with_ctx = head ++ "<ul>{#each users as (id, u) (id)}<b onclick={|_, ctx| p = id}>{u.name}</b>{/each}</ul>";
+    var dc: Diag = .{ .gpa = a, .file = "M.boink", .src = with_ctx };
+    const out = try compile(a, with_ctx, .{ .file = "M.boink", .module = "M" }, &dc);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_zoom_") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Ctx.zoom") == null);
 }
 
 test "each key (4.4): a key that reads the index is an error at the use; a field named like the index is not" {

@@ -1,0 +1,7 @@
+── ● EACH PATTERN ── Twice.boink:6:22
+
+6 | 	{#each items as (s, s) (s)}
+    	                    ^
+
+`s` is bound twice in the pattern.
+

@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { tags : Set(Str) }
+</script>
+
+<main>
+	{#each tags as t (t)}
+		<input bind:value={t} />
+	{/each}
+</main>

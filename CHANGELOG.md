@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- IT1: `{#each SRC as PAT[, i] (key)}` shows `SRC.iter().with_index()`: `SRC` is any value with `iter` (`Dict`, `Set`, a range, an `Iter` chain, a call of a `<script>` function), `PAT` a name, a tuple `(id, u)` or a record `{ name, .. }` pattern, `i : U64` the position. Only the items of a List field with a plain name are writable; every other each is read-only (`EACH WRITE`, `EACH PATTERN`, each with the fix). An iterated each makes its list from the source for every item read (O(n); fine to a few hundred items, on DVUI too). Apps that do not use these forms pay 0 B. GUIDE "Lists of any value".
+
 - BL0: core exports `Template.Block`, the handle of a block (still `U32`). The `ops` signature that boink emits, `Template.Call.block` and the block arguments of each platform's hosted functions say `Block` in place of `U32`; the `ops` signature that boink emits names it `Template.Block`. No behaviour change.
 - SO: a stack overflow in a web task gives one task error, `RuntimeError: unreachable`, whichever ends first: the canary trap or the engine's own stack (`RangeError: Maximum call stack size exceeded`). A recursion whose frames live in wasm locals (roc 0107675) used almost no shadow stack, so the engine ended first and the canary never ran. Other RangeErrors stay as they are.
 

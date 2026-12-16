@@ -44,7 +44,10 @@ pub const Arm = struct { cond: Expr, body: []Node };
 pub const If = struct { arms: []Arm, else_: ?[]Node, open: u32 };
 pub const Each = struct {
     src: Expr,
+    /// The item name, or the span of the whole pattern (`(id, u)`, `{ name }`) when `pat` is set.
     item: Span,
+    /// IT1: a tuple or record pattern after `as`; null: a plain name.
+    pat: ?Expr = null,
     index: ?Span,
     key: ?Expr,
     body: []Node,
@@ -499,6 +502,20 @@ pub const Parser = struct {
         try ps.expectClose(name);
     }
 
+    /// IT1: the pattern after `as` binds every item, so it holds names, `_`, tuples and
+    /// records, nested (`(id, u)`, `{ name, age: years, .. }`). A tag, a list, a literal, an
+    /// alternative or `as` can fail to match: `EACH PATTERN`.
+    fn checkEachPattern(ps: *Parser, toks: []const lex.Tok) error{ Reported, OutOfMemory }!void {
+        for (toks) |t| {
+            const refutable = switch (t.kind) {
+                .lower => std.mem.eql(u8, ps.src[t.start..t.end], "as"),
+                .comma, .colon, .lparen, .rparen, .lbrace, .rbrace, .dotdot => false,
+                else => true,
+            };
+            if (refutable) return ps.fail(t.start, "EACH PATTERN", "`{s}` in the pattern of `{{#each}}`: an each binds every item, so its pattern is a name, a tuple `(id, u)` or a record `{{ id, name }}`, nested, and cannot fail to match. Use a name and a `match` in the body, or filter the source: `{{#each xs.keep_if(f).iter() as (a, b) (a)}}`.", .{ps.src[t.start..t.end]});
+        }
+    }
+
     fn block(ps: *Parser) error{ Reported, OutOfMemory }!Node {
         const open = ps.p;
         const w = ps.word();
@@ -544,9 +561,22 @@ pub const Parser = struct {
             const src_toks = whole.toks[0..ai];
             const src_e: Expr = .{ .span = trimSpan(ps.src, whole.span.start, whole.toks[ai].start), .toks = src_toks };
             var k = ai + 1;
-            if (k >= whole.toks.len or whole.toks[k].kind != .lower) return ps.fail(whole.toks[ai].start, "EACH", "Expected the item name after `as`.", .{});
-            const item: Span = .{ .start = whole.toks[k].start, .end = whole.toks[k].end };
-            k += 1;
+            var item: Span = undefined;
+            var pat: ?Expr = null;
+            if (k < whole.toks.len and (whole.toks[k].kind == .lparen or whole.toks[k].kind == .lbrace)) {
+                // IT1: a tuple or record pattern. The key's parentheses come after it.
+                const close = lex.matching(whole.toks, k) orelse return ps.fail(whole.toks[k].start, "EACH", "Unclosed pattern.", .{});
+                const ptoks = whole.toks[k .. close + 1];
+                try ps.checkEachPattern(ptoks);
+                item = .{ .start = whole.toks[k].start, .end = whole.toks[close].end };
+                pat = .{ .span = item, .toks = ptoks };
+                k = close + 1;
+            } else {
+                if (k < whole.toks.len) try ps.checkEachPattern(whole.toks[k .. k + 1]);
+                if (k >= whole.toks.len or whole.toks[k].kind != .lower) return ps.fail(whole.toks[ai].start, "EACH", "Expected the item name or a pattern after `as`.", .{});
+                item = .{ .start = whole.toks[k].start, .end = whole.toks[k].end };
+                k += 1;
+            }
             var index: ?Span = null;
             if (k < whole.toks.len and whole.toks[k].kind == .comma) {
                 if (k + 1 >= whole.toks.len or whole.toks[k + 1].kind != .lower) return ps.fail(whole.toks[k].start, "EACH", "Expected the index name after `,`.", .{});
@@ -587,7 +617,7 @@ pub const Parser = struct {
                 else_ = try ps.nodesUntil(.block);
             }
             try ps.closeBlock("each", open);
-            return .{ .each = .{ .src = src_e, .item = item, .index = index, .key = key, .body = body, .else_ = else_, .open = @intCast(open), .tag_end = tag_end + 1, .select = select, .window = window } };
+            return .{ .each = .{ .src = src_e, .item = item, .pat = pat, .index = index, .key = key, .body = body, .else_ = else_, .open = @intCast(open), .tag_end = tag_end + 1, .select = select, .window = window } };
         } else if (std.mem.eql(u8, w, "key")) {
             var e = try ps.hole(ps.p);
             // `{#key e as k}`: `k` is the value of `e`, constant in the block.

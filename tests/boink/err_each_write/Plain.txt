@@ -1,0 +1,7 @@
+── ● EACH WRITE ── Plain.boink:9:24
+
+9 | 		<button onclick={|_| u.age = 3}>x</button>
+    		                     ^
+
+This handler writes `u`, an item of `{#each crowd}`: its items are read-only, because only the items of a List field are places. Write the container: `crowd = crowd.insert(item)` or `crowd = crowd.remove(item)`.
+

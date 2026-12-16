@@ -1,0 +1,7 @@
+── ● EACH PATTERN ── KeepIf.boink:6:35
+
+6 | 	{#each items.keep_if(|p| p.1) as (s, _) (s)}
+    	                                 ^
+
+A pattern with `keep_if`: the kept items are places that a write reaches by their index in the source list, and a pattern makes the items read-only. Iterate the kept list: `{#each items.keep_if(|p| p.1).iter() as (s, _) (s)}`.
+

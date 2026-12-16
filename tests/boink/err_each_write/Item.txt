@@ -1,0 +1,7 @@
+── ● EACH WRITE ── Item.boink:9:24
+
+9 | 		<button onclick={|_| u.age = 3}>x</button>
+    		                     ^
+
+A write to `u`, bound by the pattern of `{#each users}`: its items are read-only, because only the items of a List field are places. Write the container: `users = users.insert(key, value)` or `users = users.remove(key)`.
+

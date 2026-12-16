@@ -1,0 +1,7 @@
+── ● EACH WRITE ── Drop.boink:7:29
+
+7 | 		<button onclick={|_| drop(t)}>x</button>
+    		                          ^
+
+`drop` writes `t`, an item of `{#each tags}`: its items are read-only, because only the items of a List field are places. Write the container: `tags = tags.insert(item)` or `tags = tags.remove(item)`.
+
