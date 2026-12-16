@@ -1,0 +1,40 @@
+test "View.query: dedupe, root load, max age, invalidate, recheck, failure"
+ok 1 stub-http "ann" "/u/1" 200 "ann" :after 100
+ok 2 click css "#other"
+ok 3 click css "#home"
+ok 4 expect-text css "#state" "loading"
+ok 5 expect-request :url "/u/1" :method "GET"
+ok 6 click css "#other"
+ok 7 advance 100
+ok 8 expect-text css "#state" "ann"
+ok 9 expect-text css "#loading" "idle"
+ok 10 click css "#home"
+ok 11 expect-text css "#state" "ann"
+ok 12 expect-request :url "/u/1" :method "GET"
+ok 13 stub-http "ann2" "/u/1" 200 "ann 2" :after 100
+ok 14 click css "#invalidate"
+ok 15 expect-text css "#loading" "loading"
+ok 16 expect-text css "#state" "ann"
+ok 17 expect-request :url "/u/1" :method "GET" :count 2
+ok 18 advance 100
+ok 19 expect-text css "#state" "ann 2"
+ok 20 stub-http "ann3" "/u/1" 200 "ann 3" :after 100
+ok 21 click css "#invalidate"
+ok 22 click css "#other"
+ok 23 click css "#home"
+ok 24 advance 100
+ok 25 expect-text css "#state" "ann 3"
+ok 26 expect-request :url "/u/1" :method "GET" :count 3
+ok 27 stub-http "gone" "/u/2" 500 "no"
+ok 28 click css "#next"
+ok 29 expect-text css "#state" "failed"
+ok 30 advance 1000
+ok 31 expect-text css "#state" "failed"
+ok 32 expect-request :url "/u/2" :method "GET"
+ok 33 stub-http "back" "/u/2" 200 "bob"
+ok 34 advance 60000
+ok 35 click css "#recheck"
+ok 36 expect-text css "#state" "bob"
+ok 37 expect-request :url "/u/2" :method "GET" :count 2
+ok 38 expect-law
+passed 38 of 38
