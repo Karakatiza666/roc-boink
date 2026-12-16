@@ -102,8 +102,7 @@ pub fn Engine(comptime H: type) type {
         const SLOT_AWAIT = compile.AWAIT;
         const SLOT_LAZY = compile.SLOT_LAZY;
         /// The lazy slot (WN, `View.EachBy` kind 3): a host with the hook `lazy` (the LAZY record) has
-        /// it; any other host compiles op LAZY as a plain each (every row) and carries none of
-        /// its code.
+        /// it; any other host does not know op LAZY and carries none of its code.
         const LAZY = @hasDecl(H, "lazy");
 
         /// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11); a host without `sets` has none.
@@ -2074,10 +2073,10 @@ pub fn Engine(comptime H: type) type {
             // Then the updated items refresh, and the kept items as after a select write.
             // A lazy each: the reports mark the rows they update (`lazyEdits`); a report that
             // inserts, removes or moves reconciles the range, and then only the marked rows refresh.
-            var lazy_only = false;
+            var lazy_moved = false;
             const edited = apply and WRITE != .select and if (lazy) e: {
                 const r = lazyEdits(i, si, sl, outer_edits);
-                lazy_only = r == 2;
+                lazy_moved = r == 2;
                 break :e r == 1;
             } else applyEdits(i, si, sl, outer_edits);
             // A new item mounted with the new model; `refreshBlock` skips it (its epoch).
@@ -2089,6 +2088,7 @@ pub fn Engine(comptime H: type) type {
             }
             // The keys read no written field: the list is the same, as after a select write.
             // Also when an item label keeps the list (`rows[].n`, W6: `keysDeps`).
+            const lazy_only = lazy and lazy_moved;
             const same_list = !moved_range and !lazy_only and (edited or dropped or (SETS and sl.keys_deps & keysDeps(sl) == 0));
             if (DEBUG and same_list) DBG_SKIP = true;
             if (!moved_range and (WRITE == .select or same_list)) {

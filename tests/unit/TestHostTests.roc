@@ -392,10 +392,12 @@ expect {
 
 # ---- lazy eaches (WN1): TestHost has no layout, so a lazy each mounts places [0, initial) ----
 
-LazyModel : { rows : List(U64), other : U64, shown : Lazy.Shown, fires : U64 }
+# One model for all the lazy tests: each model type specializes all of TestHost again
+# (`roc test --specialize=yes`), so the tests share one.
+LazyModel : { rows : List(U64), other : U64, shown : Lazy.Shown, fires : U64, gs : List(Group), sel : U64 }
 
 lazy_model : U64 -> LazyModel
-lazy_model = |n| { rows: (0.U64..<n).iter().collect(), other: 0, shown: { start: 0, end: 0, len: 0, pinned: Err(None) }, fires: 0 }
+lazy_model = |n| { rows: (0.U64..<n).iter().collect(), other: 0, shown: { start: 0, end: 0, len: 0, pinned: Err(None) }, fires: 0, gs: [], sel: 0 }
 
 lazy_rows : Lens(LazyModel, List(U64))
 lazy_rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
@@ -520,7 +522,7 @@ Group : { id : Str, rows : List(U64) }
 group_rows : Lens(Group, List(U64))
 group_rows = Lens.new(|g| g.rows, |g, f| { ..g, rows: f(g.rows) })
 
-groups_lens : Lens({ gs : List(Group) }, List(Group))
+groups_lens : Lens(LazyModel, List(Group))
 groups_lens = Lens.new(|m| m.gs, |m, f| { ..m, gs: f(m.gs) })
 
 group_view : View(Group)
@@ -529,34 +531,32 @@ group_view = Html.el("section", [Html.attr_of("id", |g| g.id)], [Lift.each_lazy(
 # A lazy each in the item of another each: one range for each item that is mounted.
 expect {
 	view = Html.el("div", [], [Lift.each(groups_lens, |g| g.id, group_view)])
-	m = { gs: [{ id: "a", rows: [1, 2, 3, 4] }, { id: "b", rows: [5, 6, 7, 8, 9] }] }
+	m = { ..lazy_model(0), gs: [{ id: "a", rows: [1, 2, 3, 4] }, { id: "b", rows: [5, 6, 7, 8, 9] }] }
 	h = TestHost.start(view, m).scroll("section#b", 2, 3)
 	TestHost.ranges(h) == [{ start: 0, end: 2, pin: 0 }, { start: 2, end: 5, pin: 0 }]
 		and h.html() == "<div><section id=\"a\"><p>1</p><p>2</p></section><section id=\"b\"><p>7</p><p>8</p><p>9</p></section></div>"
 		and h.lawful()
 }
 
-SelModel : { rows : List(Str), sel : Str }
-
-sel_mark : SelModel, List(U64), U64 -> Str
+sel_mark : LazyModel, List(U64), U64 -> Str
 sel_mark = |m, env, _| {
-	x = m.rows.get(env.last() ?? 0) ?? ""
-	if (x == m.sel) "*${x}" else x
+	x = m.rows.get(env.last() ?? 0) ?? 0
+	if (x == m.sel) "*${x.to_str()}" else x.to_str()
 }
 
-sel_view : View(SelModel)
+sel_view : View(LazyModel)
 sel_view = {
-	pick = On("click", 3, Pure(|m, _, _, _| { ..m, sel: "b" }))
+	pick = On("click", 3, Pure(|m, _, _, _| { ..m, sel: 1 }))
 	row = Html.el("p", [], [TextOf(sel_mark)])
-	each = EachBy(3, |m, env, d| Lift.lazy_keys(m.rows, env, d, |x| x), |m, env, d| "${Lift.lazy_header(m.rows, env, d, |x| x)} ${m.sel}", El(Lazy.options(Lazy.{ initial: 3 }, 2), [], [row]))
+	each = EachBy(3, |m, env, d| Lift.lazy_keys(m.rows, env, d, |x| x.to_str()), |m, env, d| "${Lift.lazy_header(m.rows, env, d, |x| x.to_str())} ${m.sel.to_str()}", El(Lazy.options(Lazy.{ initial: 3 }, 2), [], [row]))
 	Html.el("div", [], [Html.el("button", [pick], []), each])
 }
 
 # A selection (flag 2): the header gives the selected key after the pin key; a select write
 # refreshes the old and the new selected row only (the selection hole and two row holes).
 expect {
-	h = TestHost.start(sel_view, { rows: ["a", "b", "c", "d"], sel: "a" }).fire_on("button", 0, "click", "")
-	h.html() == "<div><button></button><p>a</p><p>*b</p><p>c</p></div>" and h.evals() == 3 and h.lawful()
+	h = TestHost.start(sel_view, lazy_model(4)).fire_on("button", 0, "click", "")
+	h.html() == "<div><button></button><p>0</p><p>*1</p><p>2</p></div>" and h.evals() == 3 and h.lawful()
 }
 
 # The render law of a host with lazy eaches: the rows are cut by place to its ranges.

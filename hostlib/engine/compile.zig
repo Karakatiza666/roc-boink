@@ -87,8 +87,8 @@ pub const AWAIT: u8 = 17;
 /// one child op, the carrier of its part: an EL that is no element, `a` its options
 /// ("<initial> <overscan> <stripe> <flags>"), `n` 2 when a SUB of kind "range" (its range
 /// handler, a subscription of the template the lazy each is in) comes before its item, else
-/// 1. A node (an anchor and a slot of kind SLOT_LAZY on a host with `Options.lazy`; on any
-/// other host a plain each, whose keys hole gives every row, as it gets no range).
+/// 1. A node: an anchor and a slot of kind SLOT_LAZY, on a host with `Options.lazy` only
+/// (any other host carries none of its code, 0 B; boink gives it no lazy each).
 pub const LAZY: u8 = 18;
 /// An item action outside its list (`remove_if`, `on_list`, `on_select` outside an
 /// `each`/`each_sel`, from `Template.lower_checked`): `a` the event, `b` the function. It does nothing; the
@@ -524,7 +524,7 @@ pub const Options = struct {
     /// The host reads the `|capture`, samples and `|lock` flags of a pointer handler (EV1:
     /// `Handler.capture`, `samples`, `lock`; the web, Blitz, macOS, DVUI). false: not compiled in, 0 B.
     pointer: bool = false,
-    /// The host has the lazy slot (WN): op LAZY is a SLOT_LAZY. false: a SLOT_EACH (every row).
+    /// The host has the lazy slot (WN): op LAZY is a SLOT_LAZY. false: it does not know op LAZY (0 B).
     lazy: bool = false,
 };
 
@@ -1606,8 +1606,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     while (p.* < c.ops.len and isAttr(c.ops[p.*].code)) p.* += 1;
                     for (0..o.n) |_| c.skip(p);
                 },
-                EACH, EACH_SEL, SHOW, KEYED, AWAIT, LAZY => c.skip(p),
-                else => {},
+                EACH, EACH_SEL, SHOW, KEYED, AWAIT => c.skip(p),
+                // Only a host with the lazy slot knows op LAZY (0 B for the others).
+                else => if (opts.lazy and o.code == LAZY) c.skip(p),
             }
         }
 
@@ -1847,7 +1848,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     const labelled = use_sets and ((i == c.pair_at and pair[1].len > 0) or tokenOf(c.str(i, "b"), 1).len > 0);
                     if (use_sets and i != c.pair_at and o.code != SWITCH and o.code != SHOW and o.code != DERIVE and o.code != AWAIT) c.pair = .{ "", "" };
                     // Read before the items: the stored mark of an inner each sets it again.
-                    const stored = (o.code == EACH or o.code == EACH_SEL or o.code == LAZY) and c.stored_at == i;
+                    const stored = (o.code == EACH or o.code == EACH_SEL or (opts.lazy and o.code == LAZY)) and c.stored_at == i;
                     const fields = if (stored) c.stored_fields else no_ctx;
                     // The index mark before it, read before the items too: an inner each has its own.
                     const ix = c.takeIndex();
@@ -1856,7 +1857,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     // A lazy each's carrier: its options, then its range handler (`n` 2), a
                     // subscription of this template, then its item.
                     var key = &o.a;
-                    if (o.code == LAZY) {
+                    if (opts.lazy and o.code == LAZY) {
                         if (p.* >= c.ops.len or c.ops[p.*].code != EL or c.ops[p.*].n == 0 or c.ops[p.*].n > 2) return error.OutOfMemory;
                         key = &c.ops[p.*].a;
                         p.* += 1;
@@ -1869,7 +1870,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (use_sets) c.pair = pair;
                     // The sets: an each has its keys first, then its watched hole; a show or switch its hole.
                     const ob = c.str(i, "b");
-                    const is_each = o.code == EACH or o.code == EACH_SEL or o.code == LAZY;
+                    const is_each = o.code == EACH or o.code == EACH_SEL or (opts.lazy and o.code == LAZY);
                     const deps0 = if (is_each) c.sideSets(ob, 1, i, true) else c.sets(ob, 0, true);
                     // An `each_with` that is not labelled watches all: its items read a shared
                     // part the sets do not name (under a plain label scope its scope missed a
@@ -2162,10 +2163,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             if (opts.debug) if (refused) |f| f(what, name, "");
         }
 
-        /// An attribute op (10 to 15, 20 and up): it follows its element. Ops DERIVE (16),
-        /// AWAIT (17) and LAZY (18) are nodes.
+        /// An attribute op (10 to 15, 20 and up): it follows its element. Ops DERIVE (16) and
+        /// AWAIT (17) are nodes, and LAZY (18) on a host with the lazy slot.
         fn isAttr(code: u8) bool {
-            return code >= STATIC and (code < DERIVE or code > LAZY);
+            return code >= STATIC and code != DERIVE and code != AWAIT and (!opts.lazy or code != LAZY);
         }
 
         /// Only `on_select` (mode 3, up and quiet: the select mode) keeps the quiet bit:

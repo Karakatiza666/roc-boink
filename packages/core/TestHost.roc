@@ -229,11 +229,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## Apply a write to the whole model and refresh from the root, as the host
 	## applies the write of a task (or a reply) of the root block.
 	write : TestHost(s), (s -> s) -> TestHost(s)
-	write = |h, f| {
-		next = f(h.model)
-		(live, stats) = refresh(h.live, next, [], [], [], Full, { old: h.model, on: Bool.True }, next_stats(h.stats))
-		fire_ranges({ view: h.view, model: next, live, stats })
-	}
+	write = |h, f| fire_ranges(write_full(h, f(h.model), next_stats(h.stats)))
 
 	## The rows in view of the first lazy each at or in the first element that matches
 	## `selector` (`Lazy.Shown`): on this host, which has no layout, the places it mounts.
@@ -1175,7 +1171,7 @@ law_ok : Live(s), Str, s, List(U64) -> Bool
 law_ok = |live, stat, model, env| {
 	outer = awaits_of(live, env).keep_if(|a| a.outer)
 	# The rows of the lazy eaches first: an await in a row that is not mounted is not in `outer`.
-	page = printed(live, Bool.True) == mask(View.ranged(stat, lazy_walk(live, env, [], [], Bool.False).map(|z| lazy_clamped(z.lz))), outer.map(|a| a.settled))
+	page = printed(live, Bool.True) == mask(View.ranged(stat, lazy_ranges(live)), outer.map(|a| a.settled))
 	page and settled_parts(live, env).all(|(part, lc, e)| law_ok(lc, View.render_law(part, model, e), model, e))
 }
 
@@ -1812,34 +1808,113 @@ set_rows = |h, n, rows| {
 	{ view: h.view, model, live, stats: acc.st }
 }
 
+# A write of the whole model, refreshed from the root (`write`, and each round of range
+# events) with the counters `stats`.
+write_full : TestHost(s), s, Stats -> TestHost(s)
+write_full = |h, next, stats| {
+	(live, st) = refresh(h.live, next, [], [], [], Full, { old: h.model, on: Bool.True }, stats)
+	{ view: h.view, model: next, live, stats: st }
+}
+
 # The range events that are due (a lazy each with a pure range handler whose rows in view
-# changed since the last one it got), one update for each round; at most 8 rounds (a handler
-# that changes the length makes the next one due).
+# changed since the last one it got), after a mount, a write or a range move: their update,
+# then a full refresh (`write_full`); at most 8 rounds (a handler that changes the length
+# makes the next one due). No refresh call of its own: each one costs `roc test
+# --specialize=yes` gigabytes for TestHostTests (it is specialized for each model type).
 fire_ranges : TestHost(s) -> TestHost(s)
 fire_ranges = |h| {
 	var $h = h
 	var $round = 0
 	while $round < 8 {
-		due = lazy_walk($h.live, [], [], [], Bool.True).keep_if(|z| z.lz.on_range.is_ok() and z.lz.sent != Ok(lazy_shown(z.lz)))
-		if due.is_empty() {
+		(live, fired) = lazy_fire($h.live, { model: $h.model, es: [] }, [], [])
+		if fired.es.is_empty() {
 			break
 		}
-		sent = |_, lz, lc, _, _, st| ({ ..lz, sent: Ok(lazy_shown(lz)) }, lc, st)
-		(live, _) = lazy_step($h.live, sent, [], [], { n: 0, st: $h.stats })
-		m = due.fold(
-			$h.model,
-			|acc, z|
-				match z.lz.on_range {
-					Ok(f) => Out.new(f, acc, z.env, Lazy.data(lazy_shown(z.lz)))
-					Err(_) => acc
-				},
-		)
-		es = due.map(|z| { elem: 0, chain: [], event: "range", env: z.env, path: z.path, write: Full, flags: 0, act: Noop })
-		$h = refresh_plain({ ..$h, live }, m, es)
+		$h = write_full({ ..$h, live }, fired.model, $h.stats)
 		$round = $round + 1
 	}
 	$h
 }
+
+# The due lazy eaches of `live` (`fire_ranges`): each is marked sent, its handler applied
+# to the model, its event listed. A walk of its own, with no function argument and no list
+# of lazy eaches: TestHost specializes for each model type of a test (`--specialize=yes`),
+# and what `start` and `write` reach must stay small.
+lazy_fire : Live(s), { model : s, es : List(Entry(s)) }, List(U64), List(Step) -> (Live(s), { model : s, es : List(Entry(s)) })
+lazy_fire = |live, acc, env, path|
+	match live {
+		LText(_) | LHole(_, _) | LSub(_, _, _, _) => (live, acc)
+		LEl(id, tag, las, lcs) => {
+			(lcs2, acc1) = lazy_fires(lcs, acc, env, path)
+			(LEl(id, tag, las, lcs2), acc1)
+		}
+		LEach(keys, ei, items, sel) => {
+			(items2, acc1, _) = items.fold(
+				([], acc, 0),
+				|(out, a, i), (k, li)| {
+					(li2, a2) = lazy_fire(li, a, env.append(View.item_at(k, i)), path.append(Item(ei.id, k)))
+					(out.append((k, li2)), a2, i + 1)
+				},
+			)
+			(LEach(keys, ei, items2, sel), acc1)
+		}
+		LShow(fl, tmpl, cur) => {
+			(cur2, acc1) = lazy_fires(cur, acc, env, path)
+			(LShow(fl, tmpl, cur2), acc1)
+		}
+		LSwitch(k, br, cache, key, lc) => {
+			(lc2, acc1) = lazy_fire(lc, acc, env, path)
+			(LSwitch(k, br, cache, key, lc2), acc1)
+		}
+		LGate(d, lc) => {
+			(lc2, acc1) = lazy_fire(lc, acc, env, path)
+			(LGate(d, lc2), acc1)
+		}
+		LDerive(nx, lc) => {
+			(lc2, acc1) = lazy_fire(lc, acc, env, path)
+			(LDerive(nx, lc2), acc1)
+		}
+		LAwait(k, p, t, key, part, lc) => {
+			(lc2, acc1) = lazy_fire(lc, acc, env, path)
+			(LAwait(k, p, t, key, part, lc2), acc1)
+		}
+		LLazy(lz, lc) => {
+			shown = lazy_shown(lz)
+			(lz2, acc1) =
+				match lz.on_range {
+					Ok(f) if lz.sent != Ok(shown) => {
+						e = { elem: 0, chain: [], event: "range", env, path, write: Full, flags: 0, act: Noop }
+						({ ..lz, sent: Ok(shown) }, { model: Out.new(f, acc.model, env, Lazy.data(shown)), es: acc.es.append(e) })
+					}
+					_ => (lz, acc)
+				}
+			(lc2, acc2) = lazy_fire(lc, acc1, env, path)
+			(LLazy(lz2, lc2), acc2)
+		}
+	}
+
+lazy_fires : List(Live(s)), { model : s, es : List(Entry(s)) }, List(U64), List(Step) -> (List(Live(s)), { model : s, es : List(Entry(s)) })
+lazy_fires = |lives, acc, env, path|
+	lives.fold(
+		([], acc),
+		|(out, a), c| {
+			(c2, a2) = lazy_fire(c, a, env, path)
+			(out.append(c2), a2)
+		},
+	)
+
+# The places each lazy each of `live` mounts, in `lazy_walk` order (the render law). Plain
+# data, for the same reason as `lazy_fire`.
+lazy_ranges : Live(s) -> List(View.Rows)
+lazy_ranges = |live|
+	match live {
+		LText(_) | LHole(_, _) | LSub(_, _, _, _) => []
+		LEl(_, _, _, lcs) | LShow(_, _, lcs) => lcs.join_map(lazy_ranges)
+		LEach(_, _, items, _) => items.join_map(|(_, li)| lazy_ranges(li))
+		LAwait(_, _, _, _, Ok(_), _) => []
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => lazy_ranges(lc)
+		LLazy(lz, lc) => [lazy_clamped(lz)].concat(lazy_ranges(lc))
+	}
 
 # `f` for each lazy each of `live` in `lazy_walk` order (number, state, rows, env, path).
 lazy_step : Live(s), (U64, LazyLive(s), Live(s), List(U64), List(Step), Stats -> (LazyLive(s), Live(s), Stats)), List(U64), List(Step), { n : U64, st : Stats } -> (Live(s), { n : U64, st : Stats })
