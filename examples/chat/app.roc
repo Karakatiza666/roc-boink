@@ -106,7 +106,7 @@ chat_socket! = |io|
 	keep_open!(
 		io,
 		"/ws/chat",
-		|m, link| { ..m, chat: link },
+		|m, conn| { ..m, chat: conn },
 		|c, conn| pump!(c, conn, |i, text| i.write!(|m| { ..m, messages: m.messages.append(text.replace_each("\t", ": ")) })),
 	)
 
@@ -117,7 +117,7 @@ presence_socket! = |io|
 	keep_open!(
 		io,
 		"/ws/presence",
-		|m, link| { ..m, presence: link, typing: [] },
+		|m, conn| { ..m, presence: conn, typing: [] },
 		|c, conn|
 			Task.scope!(
 				c,

@@ -31,7 +31,7 @@ rows =
 		|line|
 			match line.split_on(" ") {
 				["refuse" as want, name] | ["keep" as want, name] => Ok({ want, name, url: "" })
-				["refuse" as want, name, url] | ["keep" as want, name, url] => Ok({ want, name, url: decoded(url) })
+				["refuse" as want, name, raw] | ["keep" as want, name, raw] => Ok({ want, name, url: decoded(raw) })
 				_ => Err(NoRow)
 			},
 	)

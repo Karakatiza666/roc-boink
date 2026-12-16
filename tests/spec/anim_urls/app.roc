@@ -31,8 +31,8 @@ rows =
 	table.split_on("\n").keep_oks(
 		|line|
 			match line.split_on(" ") {
-				["refuse-in", tag, name, url] => Ok({ want: "refuse", tag, name, url: decoded(url) })
-				["keep-in", tag, name, url] => Ok({ want: "keep", tag, name, url: decoded(url) })
+				["refuse-in", tag, name, raw] => Ok({ want: "refuse", tag, name, url: decoded(raw) })
+				["keep-in", tag, name, raw] => Ok({ want: "keep", tag, name, url: decoded(raw) })
 				_ => Err(NoRow)
 			},
 	)

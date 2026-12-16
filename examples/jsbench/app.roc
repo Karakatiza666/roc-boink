@@ -54,7 +54,7 @@ append = |_, model| {
 update_10th : Str, Model -> Html.Edit(Model, Row)
 update_10th = |_, model| {
 	ix = (0..<((model.rows.len() + 9) // 10)).iter().fold([], |acc, i| acc.append(i * 10))
-	Update(model, ix, |row| { ..row, label: "${row.label} !!!" })
+	Update(model, ix, |r| { ..r, label: "${r.label} !!!" })
 }
 
 swap : Str, Model -> Html.Edit(Model, Row)
