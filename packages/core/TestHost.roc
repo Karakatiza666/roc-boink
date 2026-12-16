@@ -51,11 +51,11 @@ LAttr(s) := [
 
 # The selection of an `each_sel`: selected key hole and its last value. Declared before `Live` (10).
 # `AllItems`: an `each_with`, whose items all refresh at each refresh (no read sets here).
-LSel(s) := [NoSel, HasSel(Out.Text(s), Str), AllItems]
+LSel(s) := [NoSel, HasSel(Out.Text(s), Str, Bool), AllItems]
 
 # The item template of a mounted `each`, with the identity of the `each` (a step names it).
 # `ix`: the each has an index mark (IX1), so a kept item whose index changed refreshes.
-EachItem(s) : { id : U64, view : View(s), ix : Bool }
+EachItem(s) : { id : U64, view : View(s), ix : Bool, range : List(U64) }
 
 # A lazy each (WN): its options, its holes, its range handler (a pure one; `Err` for none or
 # one with a Ctx), the places it mounts as asked (`rows`, clamped to `len` when used), the
@@ -229,7 +229,11 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## Apply a write to the whole model and refresh from the root, as the host
 	## applies the write of a task (or a reply) of the root block.
 	write : TestHost(s), (s -> s) -> TestHost(s)
-	write = |h, f| fire_ranges(write_full(h, f(h.model), next_stats(h.stats)))
+	write = |h, f| {
+		next = f(h.model)
+		(live, stats) = refresh(h.live, next, [], [], [], Full, { old: h.model, on: Bool.True }, next_stats(h.stats))
+		fire_ranges({ view: h.view, model: next, live, stats })
+	}
 
 	## The rows in view of the first lazy each at or in the first element that matches
 	## `selector` (`Lazy.Shown`): on this host, which has no layout, the places it mounts.
@@ -710,10 +714,10 @@ mount = |node, model, env, path, st|
 mount_marked : View(s), Bool, s, List(U64), List(Step), Stats -> (Live(s), Stats)
 mount_marked = |view, ix, model, env, path, st|
 	match view {
-		Each(keys, item) => mount_each(keys, item, ix, NoSel, model, env, path, st)
-		EachBy(1, keys, _, item) => mount_each(keys, item, ix, AllItems, model, env, path, st)
+		Each(keys, item) => mount_each(keys, item, ix, [], NoSel, model, env, path, st)
+		EachBy(1, keys, _, item) => mount_each(keys, item, ix, [], AllItems, model, env, path, st)
 		# Kind 2 (the rows of a windowed each): a plain each; the edges hole only drives animation.
-		EachBy(2, keys, _, item) => mount_each(keys, item, ix, NoSel, model, env, path, st)
+		EachBy(2, keys, _, item) => mount_each(keys, item, ix, [], NoSel, model, env, path, st)
 		# Kind 3: a lazy each; its part is the carrier of its options, range handler and item.
 		EachBy(3, keys, head, El(o, _, parts)) => {
 			n = Lazy.numbers(o)
@@ -729,17 +733,16 @@ mount_marked = |view, ix, model, env, path, st|
 				if n.flags.bitwise_and(1) != 0 {
 					AllItems
 				} else if n.flags.bitwise_and(2) != 0 {
-					f = lazy_sel(head)
-					HasSel(f, Out.str(f, model, env))
+					HasSel(head, lazy_sel(Out.str(head, model, env.concat([0, 0, 0]))), Bool.True)
 				} else {
 					NoSel
 				}
-			(inner, st1) = mount_each(lazy_bound(keys, lz.rows), item, ix, lsel, model, env, path, { ..st, evals: st.evals + 1 })
+			(inner, st1) = mount_each(keys, item, ix, lazy_range(lz.rows), lsel, model, env, path, { ..st, evals: st.evals + 1 })
 			(LLazy(lz, inner), st1)
 		}
 		EachBy(_, keys, f, item) => {
 			v = Out.str(f, model, env)
-			mount_each(keys, item, ix, HasSel(f, v), model, env, path, { ..st, evals: st.evals + 1 })
+			mount_each(keys, item, ix, [], HasSel(f, v, Bool.False), model, env, path, { ..st, evals: st.evals + 1 })
 		}
 		Keyed(_, c) => mount_marked(c, ix, model, env, path, st)
 		Gate(d, c) => {
@@ -749,9 +752,12 @@ mount_marked = |view, ix, model, env, path, st|
 		_ => mount(view, model, env, path, st)
 	}
 
-mount_each : Out.Keys(s), View(s), Bool, LSel(s), s, List(U64), List(Step), Stats -> (Live(s), Stats)
-mount_each = |keys, item, ix, lsel, model, env, path, st| {
-	ks = Out.keys(keys, model, env)
+# `range`: the env entries of a lazy each's range, after those of the each, for its keys hole
+# only (data, not a new keys closure: each closure type compiles `mount_each` and all it calls
+# again under `--specialize=yes`; it took a spec app 40 s to build in place of 3 s).
+mount_each : Out.Keys(s), View(s), Bool, List(U64), LSel(s), s, List(U64), List(Step), Stats -> (Live(s), Stats)
+mount_each = |keys, item, ix, range, lsel, model, env, path, st| {
+	ks = Out.keys(keys, model, env.concat(range))
 	id = st.each
 	(items, st1) = ks.fold(
 		([], { ..st, evals: st.evals + 1, each: id + 1 }),
@@ -760,7 +766,7 @@ mount_each = |keys, item, ix, lsel, model, env, path, st| {
 			(acc.append((k, li)), s2)
 		},
 	)
-	(LEach(keys, { id, view: item, ix }, items, lsel), st1)
+	(LEach(keys, { id, view: item, ix, range }, items, lsel), st1)
 }
 
 # ---- refresh (update rule, 6.6) ----
@@ -845,9 +851,9 @@ refresh = |live, model, env, path, origin, w, g, st|
 			# items of an `each_with`. These items refresh fully. An item is matched by the key part of
 			# its key (`key_part`: a lazy each gives indexed keys).
 			(lsel2, fan, st0) = match lsel {
-				HasSel(f, old) => {
-					v = Out.str(f, model, env)
-					(HasSel(f, v), if (v == old) [] else [old, v], { ..st, evals: st.evals + 1 })
+				HasSel(f, old, head) => {
+					v = if (head) lazy_sel(Out.str(f, model, env.concat([0, 0, 0]))) else Out.str(f, model, env)
+					(HasSel(f, v, head), if (v == old) [] else [old, v], { ..st, evals: st.evals + 1 })
 				}
 				AllItems => (AllItems, olds.map(|(k, _)| key_part(k)), st)
 				NoSel => (NoSel, [], st)
@@ -987,7 +993,7 @@ EachRefresh(s) : { keys : Out.Keys(s), item : EachItem(s), lsel : LSel(s), fan :
 # Keyed reconcile of an `each`, then refresh of the items the rule selects.
 refresh_each : EachRefresh(s), List((Str, Live(s))), s, List(U64), List(Step), List(Step), Gating(s), Stats -> (Live(s), Stats)
 refresh_each = |e, olds, model, env, path, origin, g, st| {
-	ks = Out.keys(e.keys, model, env)
+	ks = Out.keys(e.keys, model, env.concat(e.item.range))
 	old_at = olds.fold({ d: Dict.empty(), i: 0 }, |acc, (k, _)| { d: acc.d.insert(k, acc.i), i: acc.i + 1 }).d
 	# A gated list after a write from outside its items: which kept items
 	# changed. After an item write the other items cannot have changed (4.6).
@@ -1512,7 +1518,12 @@ pick = |h, selector, nth, event| {
 # a Ctx cannot run in a pure step: it stops the test, so that its write is not lost
 # without a word. The list modes (`Noop`) do not run.
 apply : TestHost(s), List(Entry(s)), Str -> TestHost(s)
-apply = |h, es, ev| {
+apply = |h, es, ev| fire_ranges(apply_plain(h, es, ev))
+
+# The update of `apply` without the range events: the handlers, then the refresh. A range
+# event goes through it too (`fire_ranges`), as an entry of its range handler.
+apply_plain : TestHost(s), List(Entry(s)), Str -> TestHost(s)
+apply_plain = |h, es, ev| {
 	next = es.fold(
 		h.model,
 		|m, e|
@@ -1522,7 +1533,7 @@ apply = |h, es, ev| {
 				Noop => m
 			},
 	)
-	refresh_all(h, next, es)
+	refresh_plain(h, next, es)
 }
 
 # The counters of a new update: this one's go to `done`.
@@ -1689,23 +1700,21 @@ lazy_len : Out.Text(s), View.Rows, s, List(U64) -> U64
 lazy_len = |head, rows, model, env| U64.from_str(head(model, env.concat([rows.start, rows.end, rows.pin]), 0).split_on(" ").first() ?? "") ?? 0
 
 # The keys hole of a lazy each at `rows`: the env entries of the range after those of the each.
-lazy_bound : Out.Keys(s), View.Rows -> Out.Keys(s)
-lazy_bound = |keys, rows| |m, e, d| keys(m, e.concat([rows.start, rows.end, rows.pin]), d)
+lazy_range : View.Rows -> List(U64)
+lazy_range = |rows| [rows.start, rows.end, rows.pin]
 
 # The selected key of a lazy each with a selection: the header after its edge and pin keys.
-lazy_sel : Out.Text(s) -> Out.Text(s)
-lazy_sel = |head|
-	|m, e, d| {
-		h = head(m, e.concat([0, 0, 0]), d)
-		ws = h.split_on(" ")
-		n = |i|
-			match ws.get(i) {
-				Ok(w) => U64.from_str(w) ?? 0
-				Err(_) => 0
-			}
-		skip = ws.take_first(4).fold(0, |acc, w| acc + w.count_utf8_bytes() + 1) + n(1) + n(2) + n(3) + 3
-		Str.from_utf8_lossy(h.to_utf8().drop_first(skip))
-	}
+lazy_sel : Str -> Str
+lazy_sel = |h| {
+	ws = h.split_on(" ")
+	n = |i|
+		match ws.get(i) {
+			Ok(w) => U64.from_str(w) ?? 0
+			Err(_) => 0
+		}
+	skip = ws.take_first(4).fold(0, |acc, w| acc + w.count_utf8_bytes() + 1) + n(1) + n(2) + n(3) + 3
+	Str.from_utf8_lossy(h.to_utf8().drop_first(skip))
+}
 
 # The places a lazy each mounts: its rows clamped to its length.
 lazy_clamped : LazyLive(s) -> View.Rows
@@ -1797,7 +1806,7 @@ set_rows = |h, n, rows| {
 			(lz, lc, st)
 		} else {
 			lc2 = match lc {
-				LEach(_, item, olds, lsel) => LEach(lazy_bound(lz.keys, rows), item, olds, lsel)
+				LEach(keys, item, olds, lsel) => LEach(keys, { ..item, range: lazy_range(rows) }, olds, lsel)
 				_ => lc
 			}
 			len = lazy_len(lz.head, rows, model, env)
@@ -1808,98 +1817,97 @@ set_rows = |h, n, rows| {
 	{ view: h.view, model, live, stats: acc.st }
 }
 
-# A write of the whole model, refreshed from the root (`write`, and each round of range
-# events) with the counters `stats`.
-write_full : TestHost(s), s, Stats -> TestHost(s)
-write_full = |h, next, stats| {
-	(live, st) = refresh(h.live, next, [], [], [], Full, { old: h.model, on: Bool.True }, stats)
-	{ view: h.view, model: next, live, stats: st }
-}
-
 # The range events that are due (a lazy each with a pure range handler whose rows in view
-# changed since the last one it got), after a mount, a write or a range move: their update,
-# then a full refresh (`write_full`); at most 8 rounds (a handler that changes the length
-# makes the next one due). No refresh call of its own: each one costs `roc test
-# --specialize=yes` gigabytes for TestHostTests (it is specialized for each model type).
+# changed since the last one it got), after a mount, a write or a range move: one at a time,
+# each as an update of its handler (`apply_plain`); at most 8 (a handler that changes the
+# length makes the next one due).
 fire_ranges : TestHost(s) -> TestHost(s)
 fire_ranges = |h| {
 	var $h = h
 	var $round = 0
 	while $round < 8 {
-		(live, fired) = lazy_fire($h.live, { model: $h.model, es: [] }, [], [])
-		if fired.es.is_empty() {
-			break
+		(live, due) = lazy_fire($h.live, Err(None), [], [])
+		match due {
+			Ok((e, data)) => {
+				$h = apply_plain({ ..$h, live }, [e], data)
+				$round = $round + 1
+			}
+			Err(_) => {
+				$round = 8
+			}
 		}
-		$h = write_full({ ..$h, live }, fired.model, $h.stats)
-		$round = $round + 1
 	}
 	$h
 }
 
-# The due lazy eaches of `live` (`fire_ranges`): each is marked sent, its handler applied
-# to the model, its event listed. A walk of its own, with no function argument and no list
-# of lazy eaches: TestHost specializes for each model type of a test (`--specialize=yes`),
-# and what `start` and `write` reach must stay small.
-lazy_fire : Live(s), { model : s, es : List(Entry(s)) }, List(U64), List(Step) -> (Live(s), { model : s, es : List(Entry(s)) })
-lazy_fire = |live, acc, env, path|
-	match live {
-		LText(_) | LHole(_, _) | LSub(_, _, _, _) => (live, acc)
-		LEl(id, tag, las, lcs) => {
-			(lcs2, acc1) = lazy_fires(lcs, acc, env, path)
-			(LEl(id, tag, las, lcs2), acc1)
-		}
-		LEach(keys, ei, items, sel) => {
-			(items2, acc1, _) = items.fold(
-				([], acc, 0),
-				|(out, a, i), (k, li)| {
-					(li2, a2) = lazy_fire(li, a, env.append(View.item_at(k, i)), path.append(Item(ei.id, k)))
-					(out.append((k, li2)), a2, i + 1)
-				},
-			)
-			(LEach(keys, ei, items2, sel), acc1)
-		}
-		LShow(fl, tmpl, cur) => {
-			(cur2, acc1) = lazy_fires(cur, acc, env, path)
-			(LShow(fl, tmpl, cur2), acc1)
-		}
-		LSwitch(k, br, cache, key, lc) => {
-			(lc2, acc1) = lazy_fire(lc, acc, env, path)
-			(LSwitch(k, br, cache, key, lc2), acc1)
-		}
-		LGate(d, lc) => {
-			(lc2, acc1) = lazy_fire(lc, acc, env, path)
-			(LGate(d, lc2), acc1)
-		}
-		LDerive(nx, lc) => {
-			(lc2, acc1) = lazy_fire(lc, acc, env, path)
-			(LDerive(nx, lc2), acc1)
-		}
-		LAwait(k, p, t, key, part, lc) => {
-			(lc2, acc1) = lazy_fire(lc, acc, env, path)
-			(LAwait(k, p, t, key, part, lc2), acc1)
-		}
-		LLazy(lz, lc) => {
-			shown = lazy_shown(lz)
-			(lz2, acc1) =
+# The first due lazy each of `live` (`fire_ranges`), marked sent: the entry of its range
+# handler and its event data.
+Due(s) : Try((Entry(s), Str), [None])
+
+lazy_fire : Live(s), Due(s), List(U64), List(Step) -> (Live(s), Due(s))
+lazy_fire = |live, due, env, path|
+	if due.is_ok() {
+		(live, due)
+	} else {
+		match live {
+			LText(_) | LHole(_, _) | LSub(_, _, _, _) => (live, due)
+			LEl(id, tag, las, lcs) => {
+				(lcs2, d1) = lazy_fires(lcs, due, env, path)
+				(LEl(id, tag, las, lcs2), d1)
+			}
+			LEach(keys, ei, items, sel) => {
+				(items2, d1, _) = items.fold(
+					([], due, 0),
+					|(out, d, i), (k, li)| {
+						(li2, d2) = lazy_fire(li, d, env.append(View.item_at(k, i)), path.append(Item(ei.id, k)))
+						(out.append((k, li2)), d2, i + 1)
+					},
+				)
+				(LEach(keys, ei, items2, sel), d1)
+			}
+			LShow(fl, tmpl, cur) => {
+				(cur2, d1) = lazy_fires(cur, due, env, path)
+				(LShow(fl, tmpl, cur2), d1)
+			}
+			LSwitch(k, br, cache, key, lc) => {
+				(lc2, d1) = lazy_fire(lc, due, env, path)
+				(LSwitch(k, br, cache, key, lc2), d1)
+			}
+			LGate(d, lc) => {
+				(lc2, d1) = lazy_fire(lc, due, env, path)
+				(LGate(d, lc2), d1)
+			}
+			LDerive(nx, lc) => {
+				(lc2, d1) = lazy_fire(lc, due, env, path)
+				(LDerive(nx, lc2), d1)
+			}
+			LAwait(k, p, t, key, part, lc) => {
+				(lc2, d1) = lazy_fire(lc, due, env, path)
+				(LAwait(k, p, t, key, part, lc2), d1)
+			}
+			LLazy(lz, lc) => {
+				shown = lazy_shown(lz)
 				match lz.on_range {
 					Ok(f) if lz.sent != Ok(shown) => {
-						e = { elem: 0, chain: [], event: "range", env, path, write: Full, flags: 0, act: Noop }
-						({ ..lz, sent: Ok(shown) }, { model: Out.new(f, acc.model, env, Lazy.data(shown)), es: acc.es.append(e) })
+						e = { elem: 0, chain: [], event: "range", env, path, write: Full, flags: 0, act: Pure(f) }
+						(LLazy({ ..lz, sent: Ok(shown) }, lc), Ok((e, Lazy.data(shown))))
 					}
-					_ => (lz, acc)
+					_ => {
+						(lc2, d1) = lazy_fire(lc, due, env, path)
+						(LLazy(lz, lc2), d1)
+					}
 				}
-			(lc2, acc2) = lazy_fire(lc, acc1, env, path)
-			(LLazy(lz2, lc2), acc2)
+			}
 		}
 	}
 
-lazy_fires : List(Live(s)), { model : s, es : List(Entry(s)) }, List(U64), List(Step) -> (List(Live(s)), { model : s, es : List(Entry(s)) })
-lazy_fires = |lives, acc, env, path|
+lazy_fires : List(Live(s)), Due(s), List(U64), List(Step) -> (List(Live(s)), Due(s))
+lazy_fires = |lives, due, env, path|
 	lives.fold(
-		([], acc),
-		|(out, a), c| {
-			(c2, a2) = lazy_fire(c, a, env, path)
-			(out.append(c2), a2)
+		([], due),
+		|(out, d), c| {
+			(c2, d2) = lazy_fire(c, d, env, path)
+			(out.append(c2), d2)
 		},
 	)
 
