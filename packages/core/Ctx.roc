@@ -256,6 +256,119 @@ Ctx(s) := {
 	edit! : Ctx(s), Str, Str => {}
 	edit! = |ctx, op, nums| say!(ctx, 10, op, nums)
 
+	## A reporting map (E3; generated code calls it for `xs = xs.map(f)` and
+	## `xs.map_with_index(f)`): `f` gives the new item of each item and its index, `diff` the
+	## mask of the compared fields that differ between the old and the new item (0: equal).
+	## Every item is written, so a change of a field that no hole reads stays in the model.
+	## The report: `patch <mask> <indexes>`, or `patch <mask>` (every item) when more than
+	## half of the items changed. No report when no compared field changed.
+	edit_map! : Ctx(s), List(a), (a, U64 -> a), (a, a -> U64) => List(a)
+	edit_map! = |ctx, xs, f, diff| {
+		r = map_walk(xs, f, diff)
+		if r.mask != 0 {
+			if r.hit.len() * 2 > xs.len() {
+				edit!(ctx, "patch", r.mask.to_str())
+			} else {
+				edit!(ctx, "patch", nums_of(r.mask, r.hit))
+			}
+		}
+		r.list
+	}
+
+	## A reporting filter (E5.1; for `xs = xs.keep_if(p)` and `xs.drop_if(p)`): keeps the
+	## items that satisfy `keep`, in their order. The report: `remove <indexes>`, or `keep
+	## <indexes>` when fewer items stay than go (the indexes are ascending). No report when
+	## every item stays.
+	edit_keep_if! : Ctx(s), List(a), (a -> Bool) => List(a)
+	edit_keep_if! = |ctx, xs, keep| {
+		r = keep_walk(xs, keep)
+		gone = r.gone.len()
+		if gone > 0 {
+			if r.list.len() < gone {
+				edit!(ctx, "keep", Str.join_with(kept_indexes(xs.len(), r.gone).map(|i| i.to_str()), " "))
+			} else {
+				edit!(ctx, "remove", Str.join_with(r.gone.map(|i| i.to_str()), " "))
+			}
+		}
+		r.list
+	}
+
+	## The walk of a reporting map: every item is written; the indexes of the changed ones
+	## and the union of their masks are what it reports.
+	map_walk : List(a), (a, U64 -> a), (a, a -> U64) -> { list : List(a), mask : U64, hit : List(U64) }
+	map_walk = |xs, f, diff| {
+		var $xs = xs
+		var $mask = 0
+		var $hit = []
+		var $i = 0
+		n = $xs.len()
+		while $i < n {
+			match $xs.get($i) {
+				Ok(old) => {
+					new = f(old, $i)
+					d = diff(old, new)
+					if d != 0 {
+						$mask = $mask.bitwise_or(d)
+						$hit = $hit.append($i)
+					}
+					$xs = $xs.set($i, new) ?? []
+				}
+				Err(_) => {}
+			}
+			$i = $i + 1
+		}
+		{ list: $xs, mask: $mask, hit: $hit }
+	}
+
+	## The walk of a reporting filter: compacts in one pass, and gives the removed indexes
+	## in ascending order.
+	keep_walk : List(a), (a -> Bool) -> { list : List(a), gone : List(U64) }
+	keep_walk = |xs, keep| {
+		var $xs = xs
+		var $gone = []
+		var $w = 0
+		var $i = 0
+		n = $xs.len()
+		while $i < n {
+			match $xs.get($i) {
+				Ok(x) =>
+					if keep(x) {
+						$xs = $xs.set($w, x) ?? []
+						$w = $w + 1
+					} else {
+						$gone = $gone.append($i)
+					}
+				Err(_) => {}
+			}
+			$i = $i + 1
+		}
+		{ list: $xs.take_first($w), gone: $gone }
+	}
+
+	## The report numbers of a patch: the mask, then the indexes.
+	nums_of : U64, List(U64) -> Str
+	nums_of = |mask, hit| Str.join_with([mask.to_str()].concat(hit.map(|i| i.to_str())), " ")
+
+	## The indexes of `0..<n` that are not in the ascending list `gone`.
+	kept_indexes : U64, List(U64) -> List(U64)
+	kept_indexes = |n, gone| {
+		var $out = []
+		var $g = 0
+		var $i = 0
+		while $i < n {
+			match gone.get($g) {
+				Ok(j) if j == $i => {
+					$g = $g + 1
+				}
+				_ => {
+					$out = $out.append($i)
+				}
+			}
+			$i = $i + 1
+		}
+		$out
+	}
+
 	## Send `value` to the JS handler of port `name` (`app.onPort`). A U+FEFF at the start of
 	## `value` reaches the handler; `JSON.parse` refuses such a text.
 	port_send! : Ctx(s), Str, Str => {}
@@ -471,3 +584,65 @@ algorithm_name = |alg|
 	}
 
 expect Ctx.to_hex([0x00, 0x0F, 0xDE, 0xAD]) == "000fdead"
+
+same_rows : { n : U64, label : Str, score : F64 }, { n : U64, label : Str, score : F64 } -> U64
+same_rows = |o, n| {
+	a = if (o.n == n.n) 0.U64 else 1
+	b = if (o.label == n.label) 0 else 2
+	c = if (o.score.to_bits() == n.score.to_bits()) 0 else 4
+	a.bitwise_or(b).bitwise_or(c)
+}
+
+rows3 = [{ n: 1, label: "a", score: 0.0 }, { n: 2, label: "b", score: 0.0 }, { n: 3, label: "c", score: 0.0 }]
+
+# U1: no change, no mask, no index
+expect {
+	r = Ctx.map_walk(rows3, |x, _| x, same_rows)
+	r.mask == 0 and r.hit == [] and r.list == rows3
+}
+
+# U2: one item, one compared field
+expect {
+	r = Ctx.map_walk(rows3, |x, i| if i == 1 { ..x, label: "b!" } else x, same_rows)
+	r.mask == 2 and r.hit == [1] and Ctx.nums_of(r.mask, r.hit) == "2 1"
+}
+
+# U3: a field outside the compare changes: the write lands, no mask
+expect {
+	r = Ctx.map_walk(rows3, |x, i| if i == 0 { ..x, n: 9 } else x, |o, n| if (o.label == n.label) 0 else 2)
+	r.mask == 0 and r.hit == [] and r.list.map(|x| x.n) == [9, 2, 3]
+}
+
+# U4: two items, two fields: the mask is the union
+expect {
+	r = Ctx.map_walk(rows3, |x, i| if i == 0 { ..x, n: 7 } else if i == 2 { ..x, label: "z" } else x, same_rows)
+	r.mask == 3 and r.hit == [0, 2]
+}
+
+# U5: more than half changed (the every-item form is the wrapper's rule on these counts)
+expect {
+	r = Ctx.map_walk(rows3, |x, i| if i == 0 x else { ..x, label: "q" }, same_rows)
+	r.hit.len() * 2 > rows3.len() and r.mask == 2
+}
+
+# U6: keep_walk: order kept, ascending removed indexes; nothing removed; most removed
+expect {
+	k = Ctx.keep_walk([1, 2, 3, 4, 5], |x| x % 2 == 1)
+	k.list == [1, 3, 5] and k.gone == [1, 3]
+}
+
+expect {
+	k = Ctx.keep_walk([1, 2, 3], |_| Bool.True)
+	k.list == [1, 2, 3] and k.gone == []
+}
+
+expect {
+	k = Ctx.keep_walk([1, 2, 3, 4, 5], |x| x == 4)
+	k.list == [4] and k.gone == [0, 1, 2, 4] and Ctx.kept_indexes(5, k.gone) == [3]
+}
+
+# U7: 0.0 to -0.0 differs by bits
+expect {
+	r = Ctx.map_walk(rows3, |x, i| if i == 1 { ..x, score: -0.0 } else x, same_rows)
+	r.mask == 4 and r.hit == [1]
+}
