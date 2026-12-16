@@ -6,9 +6,9 @@
 # note: web/size/api.wasm (examples/api/app.roc) measures 495322 B: a JSON codec for each of its three record types (User, FieldError, Rejected), and the request, task, transfer and retry code of every feature of Http; a new row, budget measured + 1 %.
 # note: web/size/form.wasm (examples/form_tpl) measures 447929 B: a Form with a valid schema of four fields and a list of rows, an async name check, a submit and a draft save, the JSON encoder of its output and its request (Http.post and put, get with a path), and the form wiring of its binds; a new row, budget measured + 1 %.
 # note: web/size/routes_tpl.wasm (examples/routes_tpl, RT7) measures 280463 B: core Router, the generated Route and Routes, nine pages and three layouts, Http with a JSON codec for the post, Codec.form for the typed search and a Form; a new row, budget measured + 1 %.
-# commit: 0a4ffe9b
-# date: 2026-12-16T19:48:29Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 9.70 9.56 7.20
+# commit: bb094fd0
+# date: 2026-12-16T21:38:17Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 8.53 8.21 9.61
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
@@ -24,10 +24,10 @@ web/size/storage.wasm	153173	154304
 web/size/shared.wasm	104518	110038
 web/size/outer_tpl.wasm	79153	80071
 web/size/widgets.wasm	257522	332372
-web/size/jsbench_tpl.wasm	93521	97536
+web/size/jsbench_tpl.wasm	96442	97408
 web/size/todomvc_tpl.wasm	103224	111220
 web/size/routes_tpl.wasm	301962	304640
-web/speed/jsbench_tpl.wasm	114940	115891
+web/speed/jsbench_tpl.wasm	113029	115891
 web/size/parts_tpl.wasm	108349	-
 web/size/slots_nested_tpl.wasm	109069	-
 web/runtime.js.raw	82094	83226
