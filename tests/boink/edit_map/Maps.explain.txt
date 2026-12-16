@@ -33,10 +33,11 @@ Maps.boink:63:37  hole  text  reads rows.tags.name
 Maps.boink:65:5  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
 Maps.boink:65:13  hole  {#await} key (the model names and item paths the task reads)  reads rows.q
 Maps.boink:65:44  hole  text  reads nothing
-Maps.boink:67:26  handler  click, list  writes rows
-Maps.boink:73:3  keys  {#each items as it (it.id)}  reads items
-Maps.boink:73:35  hole  text  reads items
-Maps.boink:75:5  keys  {#each cols as c (c.id)}  reads cols
-Maps.boink:75:33  hole  text  reads cols.id cols.n
-Maps.boink:76:5  keys  {#each ops as o (o.id)}  reads ops
-Maps.boink:76:32  hole  text  reads ops.id
+Maps.boink:67:26  handler  click, item, drop self  writes rows
+Maps.boink:69:26  handler  click, list  writes rows
+Maps.boink:75:3  keys  {#each items as it (it.id)}  reads items
+Maps.boink:75:35  hole  text  reads items
+Maps.boink:77:5  keys  {#each cols as c (c.id)}  reads cols
+Maps.boink:77:33  hole  text  reads cols.id cols.n
+Maps.boink:78:5  keys  {#each ops as o (o.id)}  reads ops
+Maps.boink:78:32  hole  text  reads ops.id

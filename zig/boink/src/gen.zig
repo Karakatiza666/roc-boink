@@ -1737,6 +1737,9 @@ pub const Gen = struct {
     /// PF3: the item paths that the nodes in the items of a stored each read (`placeBits`),
     /// by list, in order of first read: the compare and the field table of a reporting map.
     item_reads: std.ArrayList(ItemRead) = .empty,
+    /// PF4: set while the write set of a handler is computed (`writeBits`): a write of an item place
+    /// (`drop(row)` writes the whole item) is no read of the item by a node, so it joins no `item_reads`.
+    in_write_bits: bool = false,
     /// PF3: the lists that a root handler maps with a report (`boink_same_<list>`).
     map_fields: std.ArrayList([]const u8) = .empty,
     /// PF3, `boink explain`: the `map`, `map_with_index`, `keep_if` and `drop_if` statements.
@@ -7328,6 +7331,7 @@ pub const Gen = struct {
     /// node in the items comes through here (holes, attributes, keys of inner eaches, await
     /// keys, component props), so the compare of a reporting map and the read sets agree.
     fn itemRead(g: *Gen, p: Place) E!void {
+        if (g.in_write_bits) return;
         var path = p.path;
         var k = p.root.item;
         while (true) {
@@ -7345,6 +7349,14 @@ pub const Gen = struct {
                 else => return,
             }
         }
+    }
+
+    /// The bits of a place that a handler writes: `placeBits` that adds no item read (`itemRead`).
+    fn writeBits(g: *Gen, p: Place) E!u64 {
+        const saved = g.in_write_bits;
+        g.in_write_bits = true;
+        defer g.in_write_bits = saved;
+        return g.placeBits(p);
     }
 
     /// The lists around the current node: an item reads with the env, which changes only when they do.
@@ -7479,10 +7491,10 @@ pub const Gen = struct {
         try g.written(leaves, &w);
         if (w.all) return if (g.component) g.bindBits() else ALL_FIELDS;
         var m: u64 = 0;
-        for (w.places.items) |p| m |= if (try g.itemLabel(p)) |l| try g.pathBit(l) else try g.placeBits(p);
+        for (w.places.items) |p| m |= if (try g.itemLabel(p)) |l| try g.pathBit(l) else try g.writeBits(p);
         if (w.select) {
             const id = g.each_stack.items[g.each_stack.items.len - 1];
-            m |= try g.placeBits(g.eaches.items[id].sel.?);
+            m |= try g.writeBits(g.eaches.items[id].sel.?);
         }
         return m;
     }
@@ -8452,7 +8464,7 @@ pub const Gen = struct {
             const helper = try g.atHelper(ws, base, pos, what);
             for (ws) |w| {
                 var m: u64 = 0;
-                for (w.places) |p| m |= if (try g.itemLabel(p)) |l| try g.pathBit(l) else try g.placeBits(p);
+                for (w.places) |p| m |= if (try g.itemLabel(p)) |l| try g.pathBit(l) else try g.writeBits(p);
                 if (tokens.items.len > 0) try tokens.append(g.a, ' ');
                 try tokens.append(g.a, '>');
                 const ls = try g.labelsOf(m);

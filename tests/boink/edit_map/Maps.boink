@@ -63,6 +63,8 @@ init! = |_flags, _ctx| { rows: [], ops: [], items: [], cols: [], picked: 0, tota
 				{#each r.tags as t (t.name)}<b>{t.name}</b>{/each}
 				<!-- An await in the item: its key reads `r.q`, which the compare must hold. -->
 				{#await |io| look!(r.q, io) then v}<i>{v}</i>{/await}
+				<!-- PF4: `drop(r)` writes the whole item (a drop self): that is no read of the item by a node, so the compare has no whole-item entry. -->
+				<button onclick={|_| drop(r)}>drop</button>
 				<!-- G8: a map in an item handler: the item write, a plain write. -->
 				<button onclick={|_| rows = rows.map(|x| { ..x, done: Bool.False })}>all</button>
 			</li>
