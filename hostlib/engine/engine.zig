@@ -100,6 +100,11 @@ pub fn Engine(comptime H: type) type {
         const SLOT_EACH_DEPS = compile.SLOT_EACH_DEPS;
         const SLOT_GATE = compile.SLOT_GATE;
         const SLOT_AWAIT = compile.AWAIT;
+        const SLOT_LAZY = compile.SLOT_LAZY;
+        /// The lazy slot (WN, `View.EachBy` kind 3): a host with the hook `lazy` (the LAZY record) has
+        /// it; any other host compiles op LAZY as a plain each (every row) and carries none of
+        /// its code.
+        const LAZY = @hasDecl(H, "lazy");
 
         /// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11); a host without `sets` has none.
         const SETS = @hasDecl(H, "sets") and H.sets;
@@ -112,7 +117,7 @@ pub fn Engine(comptime H: type) type {
         const REVIVE = ANIM and @hasDecl(H, "revive");
         /// FLIP (docs/ANIMATION_DESIGN.md 4.5): a host with the hook `flip`.
         const FLIP = @hasDecl(H, "flip");
-        pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS, .debug = DEBUG, .misplaced = @hasDecl(H, "misplaced_report"), .pointer = @hasDecl(H, "pointer_flags") });
+        pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS, .debug = DEBUG, .misplaced = @hasDecl(H, "misplaced_report"), .pointer = @hasDecl(H, "pointer_flags"), .lazy = LAZY });
         pub const Tmpl = Compiler.Template;
         pub const Hole = Compiler.Hole;
         pub const Slot = Compiler.Slot;
@@ -497,6 +502,9 @@ pub fn Engine(comptime H: type) type {
             /// Leaving blocks of the slot (4.2): removed from `kids`, their nodes still in
             /// place (in no order).
             gone: Gone = if (ANIM) .empty else {},
+            /// A lazy slot's state (WN); its `key` is the selected key (flag 2). A host without
+            /// the lazy slot has no field.
+            lazy: if (LAZY) ?*LazyState else void = if (LAZY) null else {},
         };
 
         pub const Block = struct {
@@ -605,6 +613,7 @@ pub fn Engine(comptime H: type) type {
                 for (s.kids.items) |k| freeBlock(k);
                 s.kids.deinit(gpa);
                 s.key.deinit(gpa);
+                if (LAZY) if (s.lazy) |lz| lz.free();
                 // Empty: `removeBlock` removed and freed the leaving blocks first.
                 if (ANIM) s.gone.deinit(gpa);
             }
@@ -854,19 +863,23 @@ pub fn Engine(comptime H: type) type {
 
         /// The rows of windowed each `sl` can play an intro or an outro: the edges matter.
         fn rowsAnimate(sl: *const Slot) bool {
-            return ANIM and sl.window and (tmpl(sl.child).anim & (ANIM_IN | ANIM_OUT) != 0 or GLOBAL_ANIM & (compile.ANIM_GLOBAL_IN | compile.ANIM_GLOBAL_OUT) != 0);
+            return ANIM and (sl.window or (LAZY and sl.kind == SLOT_LAZY)) and (tmpl(sl.child).anim & (ANIM_IN | ANIM_OUT) != 0 or GLOBAL_ANIM & (compile.ANIM_GLOBAL_IN | compile.ANIM_GLOBAL_OUT) != 0);
         }
 
         /// Call the edges hole of windowed each `sl` in slot `si` of block `i` and keep the
         /// edges; gives the old ones' crossers against them (none after a window move).
         noinline fn crossers(i: u32, si: u32, sl: *const Slot, old: []const u32, plan: keyed.Plan, ks: []const RocStr, new_keys: []const []const u8) Cross {
-            const s = callText(sl.text, site(.keys, sl.keys_deps));
-            defer H.dropStr(s);
+            // A lazy each: the edges its header gave (`lazyHead`), kept in its state.
+            const lazy = LAZY and sl.kind == SLOT_LAZY;
+            const s: RocStr = if (lazy) undefined else callText(sl.text, site(.keys, sl.keys_deps));
+            defer if (!lazy) H.dropStr(s);
+            const e = if (lazy) LAZY_EDGES.items else slice(&s);
             const st = &blk(i).slots[si];
+            const kept = if (lazy) &st.lazy.?.edges else &st.key;
             var c: Cross = .{};
             if (!WINDOW_MOVE) {
-                const o = Edges.parse(st.key.items);
-                const n = Edges.parse(slice(&s));
+                const o = Edges.parse(kept.items);
+                const n = Edges.parse(e);
                 for (old, 0..) |id, j| if (!plan.used[j]) {
                     const k = blk(id).key.items;
                     if (Edges.is(n.z, k)) c.bot_old = blk(id).index;
@@ -879,13 +892,14 @@ pub fn Engine(comptime H: type) type {
                     if (Edges.is(o.z, new_keys[k])) c.bot_new = at;
                 };
             }
-            keepEdges(st, slice(&s));
+            keepEdges(kept, e);
             return c;
         }
 
-        fn keepEdges(st: *SlotState, e: []const u8) void {
-            st.key.clearRetainingCapacity();
-            st.key.appendSlice(gpa, e) catch H.oom();
+        fn keepEdges(st: anytype, e: []const u8) void {
+            const k: *std.ArrayList(u8) = if (@TypeOf(st) == *SlotState) &st.key else st;
+            k.clearRetainingCapacity();
+            k.appendSlice(gpa, e) catch H.oom();
         }
 
         /// The plan inserts, removes or moves an item.
@@ -1369,7 +1383,9 @@ pub fn Engine(comptime H: type) type {
                         H.dropStr(e);
                     }
                     _ = watchChanged(i, si, sl);
+                    if (BIG) bigEach(i, si);
                 },
+                SLOT_LAZY => if (LAZY) lazyMount(i, si, sl),
                 SLOT_SHOW => {
                     if (callFlag(holeFn(i, sl.text, sl.key), site(.show, sl.deps))) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor));
                 },
@@ -1877,6 +1893,7 @@ pub fn Engine(comptime H: type) type {
             }
             switch (sl.kind) {
                 SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => reconcile(i, si, sl, on),
+                SLOT_LAZY => if (LAZY) reconcile(i, si, sl, on),
                 SLOT_SHOW => {
                     const kids = blk(i).slots[si].kids.items;
                     const v = callFlag(holeFn(i, sl.text, sl.key), site(.show, sl.deps));
@@ -2000,6 +2017,7 @@ pub fn Engine(comptime H: type) type {
         /// True when the watch of an each changed. An each with a selection: call its
         /// selected key hole and keep the new value; SEL_OLD has the old value.
         fn watchChanged(i: u32, si: u32, sl: *const Slot) bool {
+            if (LAZY and sl.kind == SLOT_LAZY) return lazyWatch(i, si, sl);
             if (sl.kind != SLOT_EACH_SEL and sl.kind != SLOT_EACH_DEPS) return false;
             if (SETS and sl.deps & DEPS == 0) return false;
             // An `each_with`: the write reaches the shared state its items read (all when
@@ -2035,9 +2053,15 @@ pub fn Engine(comptime H: type) type {
             const outer_edits = EDITS;
             if (nestsEdits(sl)) EDITS = 0;
             defer EDITS = outer_edits;
+            // A lazy each (WN): its header first (the length, the edges, the key at the pinned
+            // place and the selection), when the write can reach it or the range moved.
+            const lazy = LAZY and sl.kind == SLOT_LAZY;
+            const moved_range = lazy and RANGE_MOVE;
+            if (lazy) LAZY_HEADED = moved_range or !SETS or sl.deps & DEPS != 0 or sl.keys_deps & keysDeps(sl) != 0;
+            if (lazy and LAZY_HEADED) lazyHead(i, si, sl);
             const changed = watchChanged(i, si, sl);
-            const all = changed and sl.kind == SLOT_EACH_DEPS;
-            const fan = changed and sl.kind == SLOT_EACH_SEL;
+            const all = changed and (sl.kind == SLOT_EACH_DEPS or (lazy and blk(i).slots[si].lazy.?.flags & 1 != 0));
+            const fan = changed and (sl.kind == SLOT_EACH_SEL or (lazy and blk(i).slots[si].lazy.?.flags & 1 == 0));
             // A nested `each_sel` sets SEL_OLD again, so keep the old key of this one.
             const sel_old: []u8 = if (fan) gpa.dupe(u8, SEL_OLD.items) catch H.oom() else &.{};
             defer if (fan) gpa.free(sel_old);
@@ -2048,7 +2072,14 @@ pub fn Engine(comptime H: type) type {
             const dropped = DROP_BLK == i and DROP_SLOT == si;
             // A handler that changes this list only by edit reports (W5): apply them, no keys call.
             // Then the updated items refresh, and the kept items as after a select write.
-            const edited = apply and WRITE != .select and applyEdits(i, si, sl, outer_edits);
+            // A lazy each: the reports mark the rows they update (`lazyEdits`); a report that
+            // inserts, removes or moves reconciles the range, and then only the marked rows refresh.
+            var lazy_only = false;
+            const edited = apply and WRITE != .select and if (lazy) e: {
+                const r = lazyEdits(i, si, sl, outer_edits);
+                lazy_only = r == 2;
+                break :e r == 1;
+            } else applyEdits(i, si, sl, outer_edits);
             // A new item mounted with the new model; `refreshBlock` skips it (its epoch).
             if (edited) {
                 const deps = DEPS;
@@ -2058,9 +2089,9 @@ pub fn Engine(comptime H: type) type {
             }
             // The keys read no written field: the list is the same, as after a select write.
             // Also when an item label keeps the list (`rows[].n`, W6: `keysDeps`).
-            const same_list = edited or dropped or (SETS and sl.keys_deps & keysDeps(sl) == 0);
+            const same_list = !moved_range and !lazy_only and (edited or dropped or (SETS and sl.keys_deps & keysDeps(sl) == 0));
             if (DEBUG and same_list) DBG_SKIP = true;
-            if (WRITE == .select or same_list) {
+            if (!moved_range and (WRITE == .select or same_list)) {
                 // W6: an item write from outside the items (a root handler writes `rows[].n`):
                 // the list is the same, but any item may have changed. Each item skips its
                 // holes by their read sets.
@@ -2096,7 +2127,7 @@ pub fn Engine(comptime H: type) type {
                 }
                 break :w first.len() >= 2;
             } else false;
-            const keys = callKeys(sl.keys, site(.keys, sl.keys_deps));
+            const keys = if (lazy) lazyKeys(blk(i).slots[si].lazy.?, sl, site(.keys, sl.keys_deps)) else callKeys(sl.keys, site(.keys, sl.keys_deps));
             defer H.dropKeys(keys);
             const ks = keys.items();
             if (DEBUG) dbgKeys(ks);
@@ -2158,8 +2189,10 @@ pub fn Engine(comptime H: type) type {
             }
             const st = &blk(i).slots[si];
             st.kids.appendSlice(gpa, kids) catch H.oom();
+            if (lazy) lazyDone(i, si, sl, lazy_only, hot, on);
+            if (BIG and !lazy) bigEach(i, si);
             for (kids, 0..) |id, n| {
-                if (plan.m4n[n] == keyed.NO_MATCH) continue;
+                if (plan.m4n[n] == keyed.NO_MATCH or lazy_only) continue;
                 if (all or inFan(fan, sel_old, i, si, new_keys[n])) {
                     refreshBlock(id, null);
                 } else if (hot) |h| {
@@ -2890,7 +2923,7 @@ pub fn Engine(comptime H: type) type {
         fn verifySlot(i: u32, si: usize, sl: *const Slot, on: ?u32, why: Why) void {
             const st = &blk(i).slots[si];
             switch (sl.kind) {
-                SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => {
+                SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS, SLOT_LAZY => {
                     // A select refresh did not call the keys and skipped the items off the origin path.
                     const dropped = DROP_BLK == i and DROP_SLOT == si;
                     const edited = editsApply(sl);
@@ -2901,7 +2934,7 @@ pub fn Engine(comptime H: type) type {
                     const kept = SETS and WPATHS != 0 and sl.keys_deps & DEPS != 0 and sl.keys_deps & keysDeps(sl) == 0;
                     const qwhy: Why = if (edited and why == .none) .edit else if (dropped and why == .none) .drop else if (WRITE == .select and why == .none) .select else why;
                     const keys_why: Why = if (kept and !edited and !dropped and (why == .none or why == .deps)) .items else qwhy;
-                    const keys = callKeys(sl.keys, NO_SITE);
+                    const keys = if (LAZY and sl.kind == SLOT_LAZY) lazyKeys(st.lazy.?, sl, NO_SITE) else callKeys(sl.keys, NO_SITE);
                     defer H.dropKeys(keys);
                     const ks = keys.items();
                     var same = ks.len == st.kids.items.len;
@@ -2970,6 +3003,435 @@ pub fn Engine(comptime H: type) type {
         }
 
         // -------------------------------------------------------------------
+        // Lazy eaches (WN, `View.EachBy` kind 3; .tmp/design/v005/wn.md 3.2). A lazy slot mounts the
+        // rows at places `[start, end)` of its list, plus the pinned row. The host owns the
+        // window: it moves the places (`lazyRange`, a window move: no intro, outro or FLIP),
+        // pins the row that holds the focus (`lazyPin`) and finds the place of a key
+        // (`lazyFind`, for `scroll_to!`). After each refresh of the slot it gets one LAZY
+        // record (`H.lazy`), from which it sizes its spacers. The holes of the slot read three
+        // env entries after the slot's own: `start`, `end` and `pin` (the pinned place + 1, or
+        // 0). The header hole gives the length, the edge keys (MC4b) and the key at the pinned
+        // place (`Lift.lazy_header`), then the selected key with flag 2. Only a host with the
+        // hook `lazy` has this code (`LAZY`).
+        // -------------------------------------------------------------------
+
+        /// The state of a lazy slot instance. `start` and `end`: the places the host asked
+        /// for, not clamped (a list that grows again shows them); `at` and `to`: the clamped
+        /// places of the last keys call. `pin`: the pinned place (NONE: none) and its key; the
+        /// row stays mounted out of the places while the key at its place is the same.
+        /// `anchor`: the place of the first row in view (NONE: none) and its key; a list
+        /// write that moves that row reports the move in `shift` (scroll anchoring).
+        /// `edges`: the edge keys of the last refresh (MC4b, `Edges`). The options: `initial`,
+        /// `overscan`, `stripe` and `flags` (1: the items read outer fields; 2: a selection).
+        pub const LazyState = struct {
+            start: u32 = 0,
+            end: u32 = 0,
+            at: u32 = 0,
+            to: u32 = 0,
+            len: u32 = 0,
+            pin: u32 = NONE,
+            pin_key: std.ArrayList(u8) = .empty,
+            anchor: u32 = NONE,
+            anchor_key: std.ArrayList(u8) = .empty,
+            shift: i32 = 0,
+            initial: u32 = 50,
+            overscan: u32 = 4,
+            stripe: u32 = 2,
+            flags: u32 = 0,
+            edges: std.ArrayList(u8) = .empty,
+
+            fn free(lz: *LazyState) void {
+                lz.pin_key.deinit(gpa);
+                lz.anchor_key.deinit(gpa);
+                lz.edges.deinit(gpa);
+                gpa.destroy(lz);
+            }
+        };
+
+        /// The LAZY record, after each refresh of a lazy slot (its mount, a list write, a range
+        /// move, a pin). `block` (a handle) and `slot` name it for `lazyRange`, `lazyPin` and
+        /// `lazyFind`; `anchor` is its anchor node. `start` and `end`: its places, clamped to
+        /// `len`; `pin`: the pinned place (NONE: none). `shift`: how many places the first row
+        /// in view moved in this write; the host moves the range by it, as a window move, so that
+        /// the row keeps its place on the screen. `range`: the subscription of its range handler
+        /// (NONE: none), which the host fires with `Lazy.data`. Then its options.
+        pub const LazyOp = struct { block: u32, slot: u32, anchor: u32, len: u32, start: u32, end: u32, pin: u32, shift: i32, range: u32, initial: u32, overscan: u32, stripe: u32 };
+
+        /// A range move is being refreshed (`lazyRange`, `lazyPin`): the header and the keys of
+        /// the slot are called, though the model did not change.
+        var RANGE_MOVE: bool = false;
+        /// The header of the refresh at hand was called (`lazyHead`): its edges as `Edges` reads
+        /// them, and its selected key. Read before the rows of the slot refresh.
+        var LAZY_HEADED: bool = false;
+        pub var LAZY_EDGES: std.ArrayList(u8) = .empty;
+        pub var LAZY_SEL: std.ArrayList(u8) = .empty;
+
+        /// A header: "<len> <la> <lz> <lp> A Z P", then " S" with a selection.
+        const Head = struct {
+            len: u32 = 0,
+            a: ?[]const u8 = null,
+            z: ?[]const u8 = null,
+            p: ?[]const u8 = null,
+            sel: []const u8 = "",
+
+            fn parse(s: []const u8) Head {
+                var at: usize = 0;
+                const n = Edges.len(s, &at) orelse 0;
+                const len: u32 = @intCast(@min(n, NONE - 1));
+                const ls = [3]?usize{ Edges.len(s, &at), Edges.len(s, &at), Edges.len(s, &at) };
+                var ks: [3]?[]const u8 = .{ null, null, null };
+                for (ls, &ks) |l, *k| {
+                    const m = l orelse 0;
+                    if (at + m > s.len) return .{ .len = len };
+                    if (l != null) k.* = s[at .. at + m];
+                    at += m + 1;
+                }
+                return .{ .len = len, .a = ks[0], .z = ks[1], .p = ks[2], .sel = if (at <= s.len) s[at..] else "" };
+            }
+        };
+
+        /// Push (`push`) or pop the range of `lz` on the env: the entries its holes read.
+        fn lazyEnv(lz: *const LazyState, push: bool) void {
+            if (push) {
+                for ([3]u64{ lz.start, lz.end, if (lz.pin == NONE) 0 else @as(u64, lz.pin) + 1 }) |v| ENV.append(gpa, v) catch H.oom();
+            } else ENV.shrinkRetainingCapacity(ENV.items.len - 3);
+            ENV_OK = false;
+        }
+
+        /// Call the header of lazy slot `sl` (slot `si` of block `i`): its length, its edges
+        /// (`LAZY_EDGES`) and its selected key (`LAZY_SEL`). The pinned row is unpinned when
+        /// the key at its place is not its key (it moved, or the list is shorter).
+        noinline fn lazyHead(i: u32, si: u32, sl: *const Slot) void {
+            const lz = blk(i).slots[si].lazy.?;
+            lazyEnv(lz, true);
+            const s = callText(sl.text, site(.keys, sl.deps));
+            lazyEnv(lz, false);
+            defer H.dropStr(s);
+            const h = Head.parse(slice(&s));
+            LAZY_HEADED = true;
+            lz.len = h.len;
+            if (lz.pin != NONE and !Edges.is(h.p, lz.pin_key.items)) {
+                lz.pin = NONE;
+                lz.pin_key.clearRetainingCapacity();
+            }
+            LAZY_EDGES.clearRetainingCapacity();
+            var buf: [20]u8 = undefined;
+            for ([2]?[]const u8{ h.a, h.z }) |k| {
+                LAZY_EDGES.appendSlice(gpa, if (k) |x| numText(&buf, x.len) else "-") catch H.oom();
+                LAZY_EDGES.append(gpa, ' ') catch H.oom();
+            }
+            LAZY_EDGES.appendSlice(gpa, h.a orelse "") catch H.oom();
+            LAZY_EDGES.append(gpa, ' ') catch H.oom();
+            LAZY_EDGES.appendSlice(gpa, h.z orelse "") catch H.oom();
+            LAZY_SEL.clearRetainingCapacity();
+            LAZY_SEL.appendSlice(gpa, h.sel) catch H.oom();
+        }
+
+        /// The keys of lazy slot `sl` with state `lz`: its places clamped to its length (kept in
+        /// `at` and `to`), then the pinned place. The caller drops them.
+        fn lazyKeys(lz: *LazyState, sl: *const Slot, at: Site) KeyList {
+            lz.to = @min(lz.end, lz.len);
+            lz.at = @min(lz.start, lz.to);
+            lazyEnv(lz, true);
+            defer lazyEnv(lz, false);
+            return callKeys(sl.keys, at);
+        }
+
+        /// The watch of a lazy slot (`watchChanged`): flag 1, every row refreshes after a write
+        /// that reaches it; flag 2, the selected key changed (its old one in SEL_OLD). Not on
+        /// a range move.
+        fn lazyWatch(i: u32, si: u32, sl: *const Slot) bool {
+            const st = &blk(i).slots[si];
+            const lz = st.lazy.?;
+            if (RANGE_MOVE or (SETS and sl.deps & DEPS == 0)) return false;
+            if (lz.flags & 1 != 0) return true;
+            if (lz.flags & 2 == 0 or !LAZY_HEADED or std.mem.eql(u8, st.key.items, LAZY_SEL.items)) return false;
+            SEL_OLD.clearRetainingCapacity();
+            SEL_OLD.appendSlice(gpa, st.key.items) catch H.oom();
+            st.key.clearRetainingCapacity();
+            st.key.appendSlice(gpa, LAZY_SEL.items) catch H.oom();
+            return true;
+        }
+
+        /// Mount lazy slot `si` of block `i`: places `[0, initial)` (a dev swap keeps the
+        /// places of the view before it, `keepRanges`), its header, then its rows.
+        noinline fn lazyMount(i: u32, si: u32, sl: *const Slot) void {
+            const lz = gpa.create(LazyState) catch H.oom();
+            lz.* = .{};
+            // The options: "<initial> <overscan> <stripe> <flags>".
+            const o = slice(sl.key);
+            var at: usize = 0;
+            for ([_]*u32{ &lz.initial, &lz.overscan, &lz.stripe, &lz.flags }) |f| {
+                if (at < o.len) f.* = @intCast(@min(Edges.len(o, &at) orelse 0, NONE - 1));
+            }
+            lz.end = lz.initial;
+            if (DEV and DEV_RANGE_AT < DEV_RANGES.items.len) {
+                lz.start, lz.end = DEV_RANGES.items[DEV_RANGE_AT];
+                DEV_RANGE_AT += 1;
+            }
+            blk(i).slots[si].lazy = lz;
+            lazyHead(i, si, sl);
+            // The selection and the edges before the rows: a lazy slot in a row calls its own header.
+            if (lz.flags & 2 != 0) keepEdges(&blk(i).slots[si].key, LAZY_SEL.items);
+            keepEdges(&lz.edges, LAZY_EDGES.items);
+            const keys = lazyKeys(lz, sl, site(.keys, sl.keys_deps));
+            defer H.dropKeys(keys);
+            if (DEBUG) dbgKeys(keys.items());
+            for (keys.items(), 0..) |*k, n| {
+                var idx: u32 = @intCast(n);
+                const key = splitKey(slice(k), &idx);
+                appendKid(i, si, mountBlock(sl.child, i, .item, key, idx, anchorOf(i, sl)));
+            }
+            lazyRecord(i, si, sl);
+        }
+
+        /// The row of lazy slot `si` of block `i` at place `p` (in its places, not the pinned
+        /// row), or null. The kids are in place order: the pinned row first when it is above the places.
+        fn lazyKidAt(i: u32, si: u32, p: u32) ?u32 {
+            const lz = blk(i).slots[si].lazy.?;
+            const kids = blk(i).slots[si].kids.items;
+            if (p < lz.at or p >= lz.to) return null;
+            const k = p - lz.at + @intFromBool(lz.pin != NONE and lz.pin < lz.at);
+            return if (k < kids.len) kids[k] else null;
+        }
+
+        /// The place of the row with key `key` in the places of lazy slot `si` of block `i`, or null.
+        fn lazyPlaceOf(i: u32, si: u32, key: []const u8) ?u32 {
+            const lz = blk(i).slots[si].lazy.?;
+            var p = lz.at;
+            while (p < lz.to) : (p += 1) {
+                const id = lazyKidAt(i, si, p) orelse return null;
+                if (std.mem.eql(u8, blk(id).key.items, key)) return p;
+            }
+            return null;
+        }
+
+        /// After the keys of lazy slot `si` of block `i` reconciled: the anchor shift (the first
+        /// row in view moved by a list write), the rows that edit reports marked (`only`: then the
+        /// kept rows refresh only when marked or hot), and the LAZY record.
+        noinline fn lazyDone(i: u32, si: u32, sl: *const Slot, only: bool, hot: ?[]const u8, on: ?u32) void {
+            const lz = blk(i).slots[si].lazy.?;
+            lz.shift = 0;
+            if (lz.anchor != NONE and !RANGE_MOVE) {
+                if (lazyPlaceOf(i, si, lz.anchor_key.items)) |p| {
+                    lz.shift = @as(i32, @intCast(p)) - @as(i32, @intCast(lz.anchor));
+                    lz.anchor = p;
+                }
+            }
+            if (only) {
+                const deps = DEPS;
+                DEPS = EDIT_DEPS;
+                for (EDIT_UPDATED.items) |id| if (blk(id).live and blk(id).parent == i) refreshBlock(id, null);
+                DEPS = deps;
+                if (hot) |h| for (blk(i).slots[si].kids.items) |id| {
+                    if (std.mem.eql(u8, blk(id).key.items, h)) refreshBlock(id, on.? + 1);
+                };
+            }
+            lazyRecord(i, si, sl);
+        }
+
+        fn lazyRecord(i: u32, si: u32, sl: *const Slot) void {
+            const lz = blk(i).slots[si].lazy.?;
+            H.lazy(&.{ .block = handleOf(i), .slot = si, .anchor = anchorOf(i, sl), .len = lz.len, .start = lz.at, .end = lz.to, .pin = lz.pin, .shift = lz.shift, .range = rangeSub(blk(i).tmpl, sl), .initial = lz.initial, .overscan = lz.overscan, .stripe = lz.stripe });
+        }
+
+        /// The subscription of the range handler of lazy slot `sl` in template `ti`: the SUB op
+        /// right after its carrier (whose `a` is `sl.key`), or NONE.
+        fn rangeSub(ti: u32, sl: *const Slot) u32 {
+            const at = @intFromPtr(@as(*const H.Op, @alignCast(@fieldParentPtr("a", sl.key)))) + @sizeOf(H.Op);
+            for (tmpl(ti).subs, 0..) |*sb, k| {
+                if (@intFromPtr(@as(*const H.Op, @alignCast(@fieldParentPtr("a", sb.kind)))) == at) return @intCast(k);
+            }
+            return NONE;
+        }
+
+        /// The edit reports of the running handler on lazy slot `si` of block `i`, a stored list
+        /// (a row's index is its place). They mark the rows they update (`EDIT_UPDATED`, with
+        /// `EDIT_DEPS`); a row at a place outside the slot's places is not called. 1: updates
+        /// only (the rows stay); 2: a report inserts, removes or moves (the places reconcile,
+        /// then only the marked and the hot rows refresh); 0: a report it cannot read (a full
+        /// reconcile).
+        noinline fn lazyEdits(i: u32, si: u32, sl: *const Slot, edits: u64) u8 {
+            EDIT_UPDATED.clearRetainingCapacity();
+            const kids = blk(i).slots[si].kids.items;
+            const at = gpa.alloc(u64, kids.len) catch H.oom();
+            defer gpa.free(at);
+            const gone = std.math.maxInt(u64);
+            for (kids, at) |id, *x| x.* = blk(id).index;
+            var moves = false;
+            var patched: u64 = 0;
+            var p: usize = 0;
+            while (p < EDIT_NUMS.items.len) {
+                const head = EDIT_NUMS.items[p];
+                const nums = EDIT_NUMS.items[p + 1 ..][0..@intCast(head >> 4)];
+                p += 1 + nums.len;
+                const op: EditOp = @fromBackingInt(@intCast(@as(u4, @truncate(head))));
+                if ((op == .swap or op == .move or op == .insert) and nums.len != 2) return 0;
+                if (op == .prepend and nums.len != 1) return 0;
+                if (op == .update or op == .patch) {
+                    const patch = op == .patch;
+                    if (patch) {
+                        if (!SETS) return 0;
+                        if (nums.len == 0) return 0;
+                        const wake = Compiler.fieldsWake(gpa, sl.fields, nums[0]);
+                        if (wake & sl.keys_deps != 0) return 0;
+                        patched |= wake;
+                    } else patched |= edits;
+                    const ix = nums[@intFromBool(patch)..];
+                    for (kids, at) |id, x| {
+                        if (x != gone and ((patch and ix.len == 0) or std.mem.indexOfScalar(u64, ix, x) != null)) EDIT_UPDATED.append(gpa, id) catch H.oom();
+                    }
+                    continue;
+                }
+                moves = true;
+                for (at) |*x| {
+                    if (x.* == gone) continue;
+                    const v = x.*;
+                    x.* = switch (op) {
+                        .append => v,
+                        .prepend => v + nums[0],
+                        .insert => if (v >= nums[0]) v + nums[1] else v,
+                        .remove => if (std.mem.indexOfScalar(u64, nums, v) != null) gone else v - distinctBelow(nums, v),
+                        .keep => if (std.mem.indexOfScalar(u64, nums, v) != null) distinctBelow(nums, v) else gone,
+                        .swap => if (v == nums[0]) nums[1] else if (v == nums[1]) nums[0] else v,
+                        .move => if (v == nums[0]) nums[1] else if (nums[0] < nums[1] and v > nums[0] and v <= nums[1]) v - 1 else if (nums[1] < nums[0] and v >= nums[1] and v < nums[0]) v + 1 else v,
+                        else => gone,
+                    };
+                }
+            }
+            EDIT_DEPS = if (patched != 0 and DEPS != compile.ALL) (DEPS & ~edits) | patched else DEPS;
+            return if (moves) 2 else 1;
+        }
+
+        /// How many distinct numbers of `nums` are below `v` (a repeated index is one).
+        fn distinctBelow(nums: []const u64, v: u64) u64 {
+            var n: u64 = 0;
+            for (nums, 0..) |x, k| {
+                if (x < v and std.mem.indexOfScalar(u64, nums[0..k], x) == null) n += 1;
+            }
+            return n;
+        }
+
+        /// The block of lazy slot `si` of live block handle `bh`, or null.
+        fn lazySlot(bh: u32, si: u32) ?u32 {
+            const i = liveBlock(bh) orelse return null;
+            if (si >= blk(i).slots.len or tmpl(blk(i).tmpl).slots[si].kind != SLOT_LAZY) return null;
+            return i;
+        }
+
+        /// Refresh lazy slot `si` of block `i` only, as a window move: the rows it mounts or
+        /// unmounts play no intro, outro or FLIP, and the rows that stay are not refreshed.
+        noinline fn rangeMove(i: u32, si: u32) void {
+            setEnv(i);
+            EPOCH += 1;
+            STAT_CALLS = 0;
+            if (DEBUG) STAT_KEYS = 0;
+            if (DEBUG) DBG_SKIP = false;
+            WRITE = .shape;
+            WINDOW_MOVE = true;
+            RANGE_MOVE = true;
+            refreshSlot(i, si, null);
+            WRITE = .full;
+            WINDOW_MOVE = false;
+            RANGE_MOVE = false;
+            H.refreshed();
+            if (DEBUG and CHECK and DBG_SKIP) verify();
+            H.checked();
+        }
+
+        /// The host's range (a scroll, a resize, its first measure, `scroll_to!`): lazy slot `si`
+        /// of block handle `bh` mounts places `[start, end)` (clamped to its length), as a window
+        /// move; `view` is the place of the first row in view, its anchor. It calls no Roc update
+        /// and writes no model.
+        pub fn lazyRange(bh: u32, si: u32, start: u32, end: u32, view: u32) void {
+            if (!LAZY) @compileError("lazyRange: a host without `lazy`");
+            const i = lazySlot(bh, si) orelse return;
+            const lz = blk(i).slots[si].lazy.?;
+            lz.start = start;
+            lz.end = @max(start, end);
+            rangeMove(i, si);
+            lz.anchor = NONE;
+            lz.anchor_key.clearRetainingCapacity();
+            if (lazyKidAt(i, si, view)) |id| {
+                lz.anchor = view;
+                lz.anchor_key.appendSlice(gpa, blk(id).key.items) catch H.oom();
+            }
+        }
+
+        /// The row that holds the focus in lazy slot `si` of block handle `bh`: the block handle
+        /// of the row or of a block in it (NONE: no row holds it). The pinned row stays mounted
+        /// out of the places while the key at its place is its key. A pin out of the places
+        /// that goes unmounts its row (a window move); else only the LAZY record.
+        pub fn lazyPin(bh: u32, si: u32, row: u32) void {
+            if (!LAZY) @compileError("lazyPin: a host without `lazy`");
+            const i = lazySlot(bh, si) orelse return;
+            const lz = blk(i).slots[si].lazy.?;
+            const sl = &tmpl(blk(i).tmpl).slots[si];
+            const was_out = lz.pin != NONE and (lz.pin < lz.at or lz.pin >= lz.to);
+            var place: u32 = NONE;
+            if (row != NONE) {
+                var r = liveBlock(row) orelse return;
+                while (blk(r).parent != i) r = if (blk(r).parent == NONE) return else blk(r).parent;
+                const key = blk(r).key.items;
+                place = lazyPlaceOf(i, si, key) orelse return;
+                if (place == lz.pin) return;
+                lz.pin_key.clearRetainingCapacity();
+                lz.pin_key.appendSlice(gpa, key) catch H.oom();
+            } else if (lz.pin == NONE) return;
+            lz.pin = place;
+            if (place == NONE) lz.pin_key.clearRetainingCapacity();
+            if (was_out) rangeMove(i, si) else lazyRecord(i, si, sl);
+        }
+
+        /// The place of the row with key `key` in the list that lazy slot `si` of block handle
+        /// `bh` shows, or null (`scroll_to!` with `Key`): one keys call over every place, O(n).
+        pub fn lazyFind(bh: u32, si: u32, key: []const u8) ?u32 {
+            if (!LAZY) @compileError("lazyFind: a host without `lazy`");
+            const i = lazySlot(bh, si) orelse return null;
+            const sl = &tmpl(blk(i).tmpl).slots[si];
+            setEnv(i);
+            for ([3]u64{ 0, NONE, 0 }) |v| ENV.append(gpa, v) catch H.oom();
+            ENV_OK = false;
+            const keys = callKeys(sl.keys, site(.keys, sl.keys_deps));
+            defer H.dropKeys(keys);
+            ENV.shrinkRetainingCapacity(ENV.items.len - 3);
+            ENV_OK = false;
+            for (keys.items(), 0..) |*k, n| {
+                var idx: u32 = 0;
+                if (std.mem.eql(u8, splitKey(slice(k), &idx), key)) return @intCast(n);
+            }
+            return null;
+        }
+
+        /// Level 2 dev swap: the places of each lazy slot under block `i` (document order),
+        /// which the new mount takes in the same order (`lazyMount`).
+        var DEV_RANGES: std.ArrayList([2]u32) = .empty;
+        var DEV_RANGE_AT: usize = 0;
+
+        fn keepRanges(i: u32) void {
+            for (blk(i).slots) |*st| {
+                if (st.lazy) |lz| DEV_RANGES.append(gpa, .{ lz.start, lz.end }) catch H.oom();
+                for (st.kids.items) |k| keepRanges(k);
+            }
+        }
+
+        /// The dev warning (WN): a host built with `dev` and the hook `bigEach(i, si, n)` hears,
+        /// once for each `{#each}` of a template in the session, of an each that is not lazy
+        /// with BIG_ROWS rows or more mounted. A release host has none of it.
+        const BIG = DEV and @hasDecl(H, "bigEach");
+        pub const BIG_ROWS = 1000;
+        pub var BIG_SEEN: std.ArrayList(u64) = .empty;
+
+        noinline fn bigEach(i: u32, si: u32) void {
+            const n = blk(i).slots[si].kids.items.len;
+            if (n < BIG_ROWS) return;
+            const id = @as(u64, blk(i).tmpl) << 32 | si;
+            if (std.mem.indexOfScalar(u64, BIG_SEEN.items, id) != null) return;
+            BIG_SEEN.append(gpa, id) catch H.oom();
+            H.bigEach(i, si, @intCast(n));
+        }
+
+        // -------------------------------------------------------------------
         // Dev mode, level 2 (docs/TEMPLATES_DESIGN.md 12.1): new specs of the root op list,
         // with no build. Only a host with `H.dev` has this code; a release host has none.
         // -------------------------------------------------------------------
@@ -3035,8 +3497,8 @@ pub fn Engine(comptime H: type) type {
         fn devFind(base: []const DevSpec, comptime f: enum { text, keys, act, branch, derive, await_ }, num: u64, j: u64) ?usize {
             for (base, 0..) |o, k| {
                 const hit = switch (f) {
-                    .text => (isTextCode(o.c) and o.i == num) or (o.c == OP_EACH_SEL and o.j == num) or (o.c == compile.AWAIT and o.i == num),
-                    .keys => (o.c == OP_EACH or o.c == OP_EACH_SEL) and o.i == num,
+                    .text => (isTextCode(o.c) and o.i == num) or ((o.c == OP_EACH_SEL or o.c == compile.LAZY) and o.j == num) or (o.c == compile.AWAIT and o.i == num),
+                    .keys => (o.c == OP_EACH or o.c == OP_EACH_SEL or o.c == compile.LAZY) and o.i == num,
                     .act => isActCode(o.c) and o.i == num and o.j == j,
                     .branch => o.c == OP_SWITCH and o.j == num,
                     .derive => o.c == compile.DERIVE and o.i == num,
@@ -3077,8 +3539,9 @@ pub fn Engine(comptime H: type) type {
                 // The fields an op of this code does not use keep the first op's functions.
                 o.* = first[0];
                 if (isTextCode(x.c)) o.text = first[devFind(base, .text, x.i, 0) orelse return devUndo(out)].text;
-                if (x.c == OP_EACH or x.c == OP_EACH_SEL) o.keys = first[devFind(base, .keys, x.i, 0) orelse return devUndo(out)].keys;
-                if (x.c == OP_EACH_SEL) o.text = first[devFind(base, .text, x.j, 0) orelse return devUndo(out)].text;
+                // A lazy each (WN): `i` its keys, `j` its header, as an each with a selection.
+                if (x.c == OP_EACH or x.c == OP_EACH_SEL or x.c == compile.LAZY) o.keys = first[devFind(base, .keys, x.i, 0) orelse return devUndo(out)].keys;
+                if (x.c == OP_EACH_SEL or x.c == compile.LAZY) o.text = first[devFind(base, .text, x.j, 0) orelse return devUndo(out)].text;
                 if (isActCode(x.c)) o.act = first[devFind(base, .act, x.i, x.j) orelse return devUndo(out)].act;
                 if (x.c == OP_SWITCH) o.branch = first[devFind(base, .branch, x.j, 0) orelse return devUndo(out)].branch;
                 if (x.c == compile.DERIVE) o.branch = first[devFind(base, .derive, x.i, 0) orelse return devUndo(out)].branch;
@@ -3099,6 +3562,9 @@ pub fn Engine(comptime H: type) type {
             // block whose generation wraps is not used again (`freeBlock`): the root's index is,
             // after 4096 swaps (dev mode only: a handle of its first generation is that old).
             const wraps = BLOCKS.items.len > 0 and blk(0).gen == NONE >> GEN_SHIFT;
+            // The lazy eaches keep their places over the swap (WN, level 2): the new mount takes
+            // them in the same order (`lazyMount`).
+            if (LAZY) if (rootBlock()) |r| keepRanges(r);
             // The old view goes: its blocks (with their nodes and subscriptions), the switch
             // branches with their Roc op lists, and the templates.
             for (BLOCKS.items, 0..) |b, k| if (b.live and b.kind == .root and b.parent == NONE) removeBlock(@intCast(k));
@@ -3117,6 +3583,10 @@ pub fn Engine(comptime H: type) type {
             const root = compileOps(out, &.{});
             EPOCH += 1;
             if (mountBlock(root, NONE, .root, "", 0, NONE) != 0) H.fail("engine: the root of a dev swap is not block 0");
+            if (LAZY) {
+                DEV_RANGES.clearRetainingCapacity();
+                DEV_RANGE_AT = 0;
+            }
             return true;
         }
 
@@ -3136,6 +3606,15 @@ pub fn Engine(comptime H: type) type {
             DEV_OPS = &.{};
             if (DEV_VIEW) |v| H.dropLowered(v);
             DEV_VIEW = null;
+            // The buffers of the lazy slot and of the dev warning (WN).
+            if (LAZY) inline for (.{ &DEV_RANGES, &LAZY_EDGES, &LAZY_SEL }) |l| {
+                l.deinit(gpa);
+                l.* = .empty;
+            };
+            if (BIG) {
+                BIG_SEEN.deinit(gpa);
+                BIG_SEEN = .empty;
+            }
         }
 
         fn devUndo(out: []H.Op) bool {
@@ -3213,6 +3692,7 @@ test {
     _ = @import("engine_arms_test.zig");
     _ = @import("engine_await_test.zig");
     _ = @import("engine_window_test.zig");
+    _ = @import("engine_lazy_test.zig");
     _ = @import("engine_index_test.zig");
     _ = @import("engine_origin_test.zig");
     _ = @import("engine_context_test.zig");

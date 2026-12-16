@@ -4,6 +4,7 @@ import Attr
 import Css
 import Ctx
 import Io
+import Lazy
 import Lens
 import Remote
 import Stored
@@ -32,6 +33,19 @@ View(s) := [
 	## for both: each variant costs code in each lift (docs 7.2). Kind 2 (the rows
 	## of `Lift.each_window`): a plain each; under a window mark the host calls the
 	## hole for the edge keys (`Lift.window_edges`), else never.
+	## Kind 3 (`Lift.each_lazy`, WN): a lazy each. The host owns the window and mounts only
+	## the rows at places `[start, end)` of the list it shows, plus the row that holds the
+	## focus. The watched hole is its header: the length, the edge keys and the key at the
+	## pinned place (`Lift.lazy_header`). Its part is a carrier, not an element:
+	## `El(options, [], parts)`, the options the static text "<initial> <overscan> <stripe>
+	## <flags>" (`Lazy.options`), the parts the handler of the rows in view when it has one
+	## (`Sub("range", "", On(...))`, its event `Lazy.data`), then the item. Both holes read
+	## three env entries after those of the each: `start`, `end` and `pin` (the pinned place
+	## + 1, or 0); without them the keys give every place. The keys hole gives the indexed
+	## keys (`item_at`) of the places `[start, end)` and of the pinned place, in place order.
+	## Its static meaning is places `[0, initial)`; in law mode every place, marked for
+	## `render_ranged`. A kind, not a variant of its own: each variant costs code in each
+	## lift and match over a view, in every app (docs 7.2).
 	EachBy(U8, Out.Keys(s), Out.Text(s), View(s)),
 
 	## Flag hole ("" is false) and the part to show when it is true.
@@ -123,6 +137,52 @@ View(s) := [
 	## host and `TestHost` have it. The native hosts load no page, so they keep them.
 	render_law : View(s), s, List(U64) -> Str
 	render_law = |view, model, env| render_at(view, model, env, law_mode, Html, NoPick)
+
+	## `render_law` over the hosts' ranges: the rows of each lazy each are those at places
+	## `[start, end)` of its list and at the pinned place (`pin` - 1; 0: none), one range for
+	## each lazy each of the page in document order (a lazy each in a row that is not mounted
+	## has none). The law of a host with lazy eaches (TestHost, a check host).
+	render_ranged : View(s), s, List(U64), List(View.Rows) -> Str
+	render_ranged = |view, model, env, ranges| View.ranged(render_law(view, model, env), ranges)
+
+	## The places of a lazy each that a host mounts: `[start, end)`, and the pinned place
+	## `pin` - 1 (0: none).
+	Rows : { start : U64, end : U64, pin : U64 }
+
+	## A page in law mode (`render_law`, `render_in`) with the rows of its lazy eaches cut to
+	## `ranges` (`render_ranged`). The marks go.
+	ranged : Str, List(View.Rows) -> Str
+	ranged = |page, ranges| {
+		var $out = []
+		var $k = 0
+		# For each open lazy each: its range ("dropped" when it is in a row that is cut),
+		# the places seen, whether the row at hand is kept.
+		var $open = []
+		for b in page.to_utf8() {
+			if b == 0x16 {
+				none = { start: 0, end: 0, pin: 0 }
+				if $open.all(|f| f.keep) {
+					$open = $open.append({ r: ranges.get($k) ?? none, at: 0, keep: Bool.False })
+					$k = $k + 1
+				} else {
+					$open = $open.append({ r: none, at: 0, keep: Bool.False })
+				}
+			} else if b == 0x17 {
+				match $open.last() {
+					Ok(f) => {
+						keep = (f.at >= f.r.start and f.at < f.r.end) or f.at + 1 == f.r.pin
+						$open = $open.drop_last(1).append({ r: f.r, at: f.at + 1, keep })
+					}
+					Err(_) => {}
+				}
+			} else if b == 0x18 {
+				$open = $open.drop_last(1)
+			} else if $open.all(|f| f.keep) {
+				$out = $out.append(b)
+			}
+		}
+		Str.from_utf8_lossy($out)
+	}
 
 	## Static text.
 	text : Str -> View(s)
@@ -805,6 +865,14 @@ render_at = |node, model, env, mode, ns, pick| {
 			rattrs = if (tag == "option") View.option_attrs(field.attrs, pick, |_| plain_text(cs, model, env)) else field.attrs
 			"${View.open_tag(tag, if (mode.urls) without_refused(View.tag_of(tag), rattrs) else rattrs)}${inner}${View.close_in(own, tag)}"
 		}
+		# A lazy each. Law mode: every place, the lazy each between the bytes 0x16 and 0x18 and
+		# each row after a byte 0x17 (`View.ranged` keeps the rows of the host's ranges). Else
+		# places `[0, initial)`.
+		EachBy(3, keys, _, El(o, _, parts)) => {
+			item = parts.last() ?? Text("")
+			rows = |e| keys(model, e, 0).fold_with_index("", |out, k, i| Str.concat(if (mode.law) Str.concat(out, "\u(17)") else out, render_at(item, model, env.append(View.item_at(k, i)), mode, ns, pick)))
+			if (mode.law) "\u(16)${rows(env)}\u(18)" else View.region("each", rows(env.concat([0, Lazy.numbers(o).initial, 0])), mode.marks)
+		}
 		Each(keys, item) | EachBy(_, keys, _, item) =>
 		# The accumulator is a plain string, so each concat appends in place.
 			View.region("each", keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)), mode, ns, pick))), mode.marks)
@@ -836,6 +904,7 @@ titles_at = |node, model, env| {
 	text = holes_of(node).map(|h| h(model, env, 0)).first() ?? ""
 	match node {
 		El(_, _, cs) => cs.join_map(|c| titles_at(c, model, env))
+		EachBy(3, keys, _, El(o, _, parts)) => keys(model, env.concat([0, Lazy.numbers(o).initial, 0]), 0).fold_with_index([], |out, k, i| out.concat(titles_at(parts.last() ?? Text(""), model, env.append(View.item_at(k, i)))))
 		Each(keys, item) | EachBy(_, keys, _, item) => keys(model, env, 0).fold_with_index([], |out, k, i| out.concat(titles_at(item, model, env.append(View.item_at(k, i)))))
 		Show(_, c) => if (text != "") titles_at(c, model, env) else []
 		Switch(_, _, branch) => titles_at(branch(text), model, env)

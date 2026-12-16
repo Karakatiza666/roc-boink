@@ -2,6 +2,7 @@ import Out
 import Attr
 import Ctx
 import View
+import Lazy
 import Lens
 import Await
 
@@ -56,6 +57,11 @@ LSel(s) := [NoSel, HasSel(Out.Text(s), Str), AllItems]
 # `ix`: the each has an index mark (IX1), so a kept item whose index changed refreshes.
 EachItem(s) : { id : U64, view : View(s), ix : Bool }
 
+# A lazy each (WN): its options, its holes, its range handler (a pure one; `Err` for none or
+# one with a Ctx), the places it mounts as asked (`rows`, clamped to `len` when used), the
+# length the header gave, and the rows in view last sent to the range handler.
+LazyLive(s) : { initial : U64, keys : Out.Keys(s), head : Out.Text(s), on_range : Try(Out.Fn(s), [None]), rows : View.Rows, len : U64, sent : Try(Lazy.Shown, [None]) }
+
 # What the host keeps for each mounted node.
 Live(s) := [
 	LText(Str),
@@ -75,6 +81,9 @@ Live(s) := [
 
 	## A gate and its live child (a list, or the part of a `focus_eq`).
 	LGate(Out.Diff(s), Live(s)),
+
+	## A lazy each and its rows: an `LEach` whose keys read the range of the lazy each.
+	LLazy(LazyLive(s), Live(s)),
 	LSub(U64, Str, Str, Attr(s)),
 
 	## A derive: the next derive (it holds the value) and the live child of the value.
@@ -99,7 +108,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	start : View(s), s -> TestHost(s)
 	start = |view, m| {
 		(live, stats) = mount(view, m, [], [], { evals: 0, writes: 0, next: 0, each: 0, done: { evals: 0, writes: 0 } })
-		{ view, model: m, live, stats }
+		fire_ranges({ view, model: m, live, stats })
 	}
 
 	model : TestHost(s) -> s
@@ -114,6 +123,11 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## the static render of that part (docs/BOINK_TASK_WRITES.md 4.2, Q5).
 	lawful : TestHost(s) -> Bool
 	lawful = |h| law_ok(h.live, without_notes(View.render_law(h.view, h.model, [])), h.model, [])
+
+	## The places each lazy each mounts, in document order (those in settled await parts not
+	## included): the ranges of the render law (`View.render_ranged`).
+	ranges : TestHost(s) -> List(View.Rows)
+	ranges = |h| lazy_walk(h.live, [], [], [], Bool.False).map(|z| lazy_clamped(z.lz))
 
 	## The awaits mounted now, in document order (those in settled parts too), as
 	## "key" while the task runs and "key settled" after it settled.
@@ -139,7 +153,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 					task_ctx(h.model, a.env, aw),
 					|part| {
 						(live, stats, _) = settle_in(h.live, n, part, h.model, [], [], next_stats(h.stats), 0)
-						next!({ view: h.view, model: h.model, live, stats })
+						next!(fire_ranges({ view: h.view, model: h.model, live, stats }))
 					},
 				)
 			Err(_) => crash "no await with this number"
@@ -218,8 +232,54 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	write = |h, f| {
 		next = f(h.model)
 		(live, stats) = refresh(h.live, next, [], [], [], Full, { old: h.model, on: Bool.True }, next_stats(h.stats))
-		{ view: h.view, model: next, live, stats }
+		fire_ranges({ view: h.view, model: next, live, stats })
 	}
+
+	## The rows in view of the first lazy each at or in the first element that matches
+	## `selector` (`Lazy.Shown`): on this host, which has no layout, the places it mounts.
+	range : TestHost(s), Str -> Try(Lazy.Shown, [NoLazy])
+	range = |h, selector| lazy_in(h, selector).map_ok(|(_, z)| lazy_shown(z.lz))
+
+	## A spec's `scroll` step on a host with no layout: the first lazy each at or in the first
+	## element that matches `selector` mounts places `[first, first + count)`, as a window move
+	## (the rows that stay are not refreshed). Then its range event, if it has a handler.
+	scroll : TestHost(s), Str, U64, U64 -> TestHost(s)
+	scroll = |h, selector, first, rows_n|
+		match lazy_in(h, selector) {
+			Ok((n, z)) => fire_ranges(set_rows(h, n, { start: first, end: first + rows_n, pin: z.lz.rows.pin }))
+			Err(_) => h
+		}
+
+	## The effect of `ctx.scroll_to!` (`Ctx.say!` kind 3: `a` the selector, `b` the target) on a
+	## host with no layout. The place: `Index(i)` clamped to the length, `Key(k)` the place of
+	## the row with that key (none: nothing). `start` then puts it first in a slice of `initial`
+	## rows, `center` in the middle, `end` last; `nearest` moves the slice only when the place
+	## is out of it, as little as it can.
+	scroll_to : TestHost(s), Str, Str -> TestHost(s)
+	scroll_to = |h, selector, target|
+		match lazy_in(h, selector) {
+			Ok((n, z)) =>
+				match lazy_target(z, h.model, target) {
+					Ok((i, align)) => {
+						r = z.lz.rows
+						size = z.lz.initial
+						at = |from| { start: from, end: from + size, pin: r.pin }
+						rows =
+							if align == "center" {
+								at(i.minus_saturated(size // 2))
+							} else if align == "end" or (align == "nearest" and i >= r.end) {
+								at((i + 1).minus_saturated(size))
+							} else if align == "nearest" and i >= r.start {
+								r
+							} else {
+								at(i)
+							}
+						if (rows == r) h else fire_ranges(set_rows(h, n, rows))
+					}
+					Err(_) => h
+				}
+			Err(_) => h
+		}
 
 	## Run a direct-style task of the root block (docs 5.3) with `aw`, for
 	## example `Await.scripted`, then apply its write. `roc test` cannot run it:
@@ -457,7 +517,7 @@ block_env = |live, want, path, env|
 			LText(_) | LHole(_, _) | LSub(_, _, _, _) => Err(Gone)
 			LEl(_, _, _, lcs) => first_env(lcs, want, path, env)
 			LShow(_, _, cur) => first_env(cur, want, path, env)
-			LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => block_env(lc, want, path, env)
+			LSwitch(_, _, _, _, lc) | LGate(_, lc) | LLazy(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => block_env(lc, want, path, env)
 			LEach(_, ei, items, _) =>
 				match want.get(path.len()) {
 					Ok(Item(e, key)) if e == ei.id => {
@@ -538,7 +598,7 @@ dom_of = |live, ns|
 		}
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(dom_of(li, ns)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(dom_of(c, ns)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => dom_of(lc, ns)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LLazy(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => dom_of(lc, ns)
 		LSub(node, kind, arg, _) => [Sub({ node, kind, arg })]
 	}
 
@@ -658,6 +718,29 @@ mount_marked = |view, ix, model, env, path, st|
 		EachBy(1, keys, _, item) => mount_each(keys, item, ix, AllItems, model, env, path, st)
 		# Kind 2 (the rows of a windowed each): a plain each; the edges hole only drives animation.
 		EachBy(2, keys, _, item) => mount_each(keys, item, ix, NoSel, model, env, path, st)
+		# Kind 3: a lazy each; its part is the carrier of its options, range handler and item.
+		EachBy(3, keys, head, El(o, _, parts)) => {
+			n = Lazy.numbers(o)
+			item = parts.last() ?? Text("")
+			on_range =
+				match parts {
+					[Sub(_, _, On(_, _, Pure(k))), ..] => Ok(k)
+					_ => Err(None)
+				}
+			lz = { initial: n.initial, keys, head, on_range, rows: { start: 0, end: n.initial, pin: 0 }, len: lazy_len(head, { start: 0, end: n.initial, pin: 0 }, model, env), sent: Err(None) }
+			# Flag 1: the items read outer fields (every item refreshes); flag 2: a selection, after the header.
+			lsel =
+				if n.flags.bitwise_and(1) != 0 {
+					AllItems
+				} else if n.flags.bitwise_and(2) != 0 {
+					f = lazy_sel(head)
+					HasSel(f, Out.str(f, model, env))
+				} else {
+					NoSel
+				}
+			(inner, st1) = mount_each(lazy_bound(keys, lz.rows), item, ix, lsel, model, env, path, { ..st, evals: st.evals + 1 })
+			(LLazy(lz, inner), st1)
+		}
 		EachBy(_, keys, f, item) => {
 			v = Out.str(f, model, env)
 			mount_each(keys, item, ix, HasSel(f, v), model, env, path, { ..st, evals: st.evals + 1 })
@@ -763,13 +846,14 @@ refresh = |live, model, env, path, origin, w, g, st|
 				_ => Bool.False
 			}
 			# The old and the new selected key, when the selection changed, or all
-			# items of an `each_with`. These items refresh fully.
+			# items of an `each_with`. These items refresh fully. An item is matched by the key part of
+			# its key (`key_part`: a lazy each gives indexed keys).
 			(lsel2, fan, st0) = match lsel {
 				HasSel(f, old) => {
 					v = Out.str(f, model, env)
 					(HasSel(f, v), if (v == old) [] else [old, v], { ..st, evals: st.evals + 1 })
 				}
-				AllItems => (AllItems, olds.map(|(k, _)| k), st)
+				AllItems => (AllItems, olds.map(|(k, _)| key_part(k)), st)
 				NoSel => (NoSel, [], st)
 			}
 			if w == Select {
@@ -779,7 +863,7 @@ refresh = |live, model, env, path, origin, w, g, st|
 					|(acc, s1), (k, li)| {
 						ienv = env.append(View.item_at(k, acc.len()))
 						ipath = path.append(Item(item.id, k))
-						if fan.contains(k) or sibling {
+						if fan.contains(key_part(k)) or sibling {
 							(li2, s2) = refresh(li, model, ienv, ipath, [], w, g, s1)
 							(acc.append((k, li2)), s2)
 						} else if hot == Ok(k) {
@@ -858,6 +942,13 @@ refresh = |live, model, env, path, origin, w, g, st|
 				(LAwait(k, p, t, key, Err(Pending), lc2), st2)
 			}
 		}
+		# The header gives the length (no call after a select write, which changed no list), then
+		# the rows refresh as an `each` over the range.
+		LLazy(lz, lc) => {
+			(len, st1) = if (w == Select) (lz.len, st) else (lazy_len(lz.head, lz.rows, model, env), { ..st, evals: st.evals + 1 })
+			(lc2, st2) = refresh(lc, model, env, path, origin, w, g, st1)
+			(LLazy({ ..lz, len }, lc2), st2)
+		}
 		LGate(d, lc) =>
 			if !g.on {
 				(lc2, st1) = refresh(lc, model, env, path, origin, w, g, st)
@@ -933,7 +1024,7 @@ refresh_each = |e, olds, model, env, path, origin, g, st| {
 					# refreshes as after a full write.
 					moved = e.item.ix and View.item_at(k, oi) != View.item_at(k, acc.len())
 					iw = if (moved) Full else e.w
-					if e.fan.contains(k) {
+					if e.fan.contains(key_part(k)) {
 						(li2, s2) = refresh(li, model, ienv, ipath, [], iw, ig, s1)
 						(acc.append((k, li2)), ks1.append(oi), s2)
 					} else if e.hot == Ok(k) or ((e.hot == Err(All) or e.wide) and e.w != Shape and changed(acc.len())) {
@@ -1042,7 +1133,7 @@ printed_in = |live, law, ns, chosen|
 		}
 		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, printed_in(li, law, ns, chosen)))
 		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, printed_in(c, law, ns, chosen)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => printed_in(lc, law, ns, chosen)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LLazy(_, lc) | LDerive(_, lc) => printed_in(lc, law, ns, chosen)
 		LAwait(_, _, _, _, part, lc) =>
 			if !law {
 				printed_in(lc, law, ns, chosen)
@@ -1083,7 +1174,8 @@ plain_text = |lcs|
 law_ok : Live(s), Str, s, List(U64) -> Bool
 law_ok = |live, stat, model, env| {
 	outer = awaits_of(live, env).keep_if(|a| a.outer)
-	page = printed(live, Bool.True) == mask(stat, outer.map(|a| a.settled))
+	# The rows of the lazy eaches first: an await in a row that is not mounted is not in `outer`.
+	page = printed(live, Bool.True) == mask(View.ranged(stat, lazy_walk(live, env, [], [], Bool.False).map(|z| lazy_clamped(z.lz))), outer.map(|a| a.settled))
 	page and settled_parts(live, env).all(|(part, lc, e)| law_ok(lc, View.render_law(part, model, e), model, e))
 }
 
@@ -1130,7 +1222,7 @@ awaits_of = |live, env|
 		LEl(_, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(awaits_of(c, env)))
 		LEach(_, _, items, _) => items.fold_with_index([], |acc, (k, li), i| acc.concat(awaits_of(li, env.append(View.item_at(k, i)))))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(awaits_of(c, env)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => awaits_of(lc, env)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LLazy(_, lc) | LDerive(_, lc) => awaits_of(lc, env)
 		LAwait(_, _, t, key, part, lc) => {
 			settled = part.is_ok()
 			inner = awaits_of(lc, env).map(|a| if (settled) { ..a, outer: Bool.False } else a)
@@ -1146,7 +1238,7 @@ settled_parts = |live, env|
 		LEl(_, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(settled_parts(c, env)))
 		LEach(_, _, items, _) => items.fold_with_index([], |acc, (k, li), i| acc.concat(settled_parts(li, env.append(View.item_at(k, i)))))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(settled_parts(c, env)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => settled_parts(lc, env)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LLazy(_, lc) | LDerive(_, lc) => settled_parts(lc, env)
 		LAwait(_, _, _, _, part, lc) =>
 			match part {
 				Ok(p) => [(p, lc, env)]
@@ -1188,6 +1280,10 @@ settle_in = |live, n, part, model, env, path, st, i|
 			LGate(d, lc) => {
 				(lc2, st1, i1) = settle_in(lc, n, part, model, env, path, st, i)
 				(LGate(d, lc2), st1, i1)
+			}
+			LLazy(lz, lc) => {
+				(lc2, st1, i1) = settle_in(lc, n, part, model, env, path, st, i)
+				(LLazy(lz, lc2), st1, i1)
 			}
 			LDerive(nx, lc) => {
 				(lc2, st1, i1) = settle_in(lc, n, part, model, env, path, st, i)
@@ -1240,7 +1336,7 @@ task_subs_of = |live, env|
 		LEl(_, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_subs_of(c, env)))
 		LEach(_, _, items, _) => items.fold_with_index([], |acc, (k, li), i| acc.concat(task_subs_of(li, env.append(View.item_at(k, i)))))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(task_subs_of(c, env)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => task_subs_of(lc, env)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LLazy(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => task_subs_of(lc, env)
 	}
 
 task_list : Live(s) -> List(Str)
@@ -1254,7 +1350,7 @@ task_list = |live|
 		LEl(_, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_list(c)))
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(task_list(li)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(task_list(c)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => task_list(lc)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LLazy(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => task_list(lc)
 	}
 
 # ---- handlers and selectors ----
@@ -1316,7 +1412,7 @@ walk = |live, env, path, chain, acc|
 		LEach(_, ei, items, _) =>
 			items.fold({ w: acc, i: 0 }, |st, (k, li)| { w: walk(li, env.append(View.item_at(k, st.i)), path.append(Item(ei.id, k)), chain, st.w), i: st.i + 1 }).w
 		LShow(_, _, cur) => cur.fold(acc, |a2, c| walk(c, env, path, chain, a2))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => walk(lc, env, path, chain, acc)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LLazy(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => walk(lc, env, path, chain, acc)
 		LSub(node, kind, arg, a) => {
 			event = if (kind == "window") arg else kind
 			me = chain.append({ node, tag: kind, id: "", classes: [] })
@@ -1340,7 +1436,7 @@ elems = |live, chain|
 		}
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(elems(li, chain)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(elems(c, chain)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => elems(lc, chain)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LLazy(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => elems(lc, chain)
 		LSub(node, kind, _, _) => [chain.append({ node, tag: kind, id: "", classes: [] })]
 	}
 
@@ -1437,8 +1533,12 @@ apply = |h, es, ev| {
 next_stats : Stats -> Stats
 next_stats = |st| { evals: 0, writes: 0, next: st.next, each: st.each, done: { evals: st.done.evals + st.evals, writes: st.done.writes + st.writes } }
 
+# A step's refresh, then the range events it made due (`fire_ranges`).
 refresh_all : TestHost(s), s, List(Entry(s)) -> TestHost(s)
-refresh_all = |h, model, es| {
+refresh_all = |h, model, es| fire_ranges(refresh_plain(h, model, es))
+
+refresh_plain : TestHost(s), s, List(Entry(s)) -> TestHost(s)
+refresh_plain = |h, model, es| {
 	# The shortest path: an `on_list` handler writes the scope of its list.
 	origin = match es.first() {
 		Ok(e) => es.fold(e.path, |p, e2| if (e2.path.len() < p.len()) e2.path else p)
@@ -1583,5 +1683,216 @@ without_notes : Str -> Str
 without_notes = |page|
 	match page.split_on("\u(6)") {
 		[] => page
-		[first, ..as rest] => rest.fold(first, |acc, part| Str.concat(acc, part.split_on("\u(7)").drop_first(1).fold("", |a, b| if (a == "") b else "${a}\u(7)${b}")))
+		[first, .. as rest] => rest.fold(first, |acc, part| Str.concat(acc, part.split_on("\u(7)").drop_first(1).fold("", |a, b| if (a == "") b else "${a}\u(7)${b}")))
 	}
+
+# ---- lazy eaches (WN) ----
+
+# The length the header hole of a lazy each gives at `rows`.
+lazy_len : Out.Text(s), View.Rows, s, List(U64) -> U64
+lazy_len = |head, rows, model, env| U64.from_str(head(model, env.concat([rows.start, rows.end, rows.pin]), 0).split_on(" ").first() ?? "") ?? 0
+
+# The keys hole of a lazy each at `rows`: the env entries of the range after those of the each.
+lazy_bound : Out.Keys(s), View.Rows -> Out.Keys(s)
+lazy_bound = |keys, rows| |m, e, d| keys(m, e.concat([rows.start, rows.end, rows.pin]), d)
+
+# The selected key of a lazy each with a selection: the header after its edge and pin keys.
+lazy_sel : Out.Text(s) -> Out.Text(s)
+lazy_sel = |head|
+	|m, e, d| {
+		h = head(m, e.concat([0, 0, 0]), d)
+		ws = h.split_on(" ")
+		n = |i|
+			match ws.get(i) {
+				Ok(w) => U64.from_str(w) ?? 0
+				Err(_) => 0
+			}
+		skip = ws.take_first(4).fold(0, |acc, w| acc + w.count_utf8_bytes() + 1) + n(1) + n(2) + n(3) + 3
+		Str.from_utf8_lossy(h.to_utf8().drop_first(skip))
+	}
+
+# The places a lazy each mounts: its rows clamped to its length.
+lazy_clamped : LazyLive(s) -> View.Rows
+lazy_clamped = |lz| {
+	end = U64.min(lz.rows.end, lz.len)
+	{ start: U64.min(lz.rows.start, end), end, pin: if (lz.rows.pin > 0 and lz.rows.pin <= lz.len) lz.rows.pin else 0 }
+}
+
+lazy_shown : LazyLive(s) -> Lazy.Shown
+lazy_shown = |lz| {
+	r = lazy_clamped(lz)
+	{ start: r.start, end: r.end, len: lz.len, pinned: if (r.pin > 0) Ok(r.pin - 1) else Err(None) }
+}
+
+# A mounted lazy each: its state, env, scope path and the elements around it.
+LazyAt(s) : { lz : LazyLive(s), env : List(U64), path : List(Step), nodes : List(U64) }
+
+# The lazy eaches of `live` in document order (a lazy each before those in its rows). `all`:
+# also those in settled await parts.
+lazy_walk : Live(s), List(U64), List(Step), List(U64), Bool -> List(LazyAt(s))
+lazy_walk = |live, env, path, nodes, all|
+	match live {
+		LText(_) | LHole(_, _) | LSub(_, _, _, _) => []
+		LEl(node, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(lazy_walk(c, env, path, nodes.append(node), all)))
+		LEach(_, ei, items, _) => items.fold_with_index([], |acc, (k, li), i| acc.concat(lazy_walk(li, env.append(View.item_at(k, i)), path.append(Item(ei.id, k)), nodes, all)))
+		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(lazy_walk(c, env, path, nodes, all)))
+		LAwait(_, _, _, _, Ok(_), _) if !all => []
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => lazy_walk(lc, env, path, nodes, all)
+		LLazy(lz, lc) => [{ lz, env, path, nodes }].concat(lazy_walk(lc, env, path, nodes, all))
+	}
+
+# The number (`lazy_walk` order) and the state of the first lazy each at or in the first
+# element that matches `selector`.
+lazy_in : TestHost(s), Str -> Try((U64, LazyAt(s)), [NoLazy])
+lazy_in = |h, selector| {
+	sel = parse_selector(selector)
+	node = match elems(h.live, []).find_first(|c| matches(sel, c)) {
+		Ok(c) => node_of(c)
+		Err(_) => return Err(NoLazy)
+	}
+	all = lazy_walk(h.live, [], [], [], Bool.True)
+	match all.find_first_index(|z| z.nodes.contains(node)) {
+		Ok(n) => all.get(n).map_ok(|z| (n, z)).map_err(|_| NoLazy)
+		Err(_) => Err(NoLazy)
+	}
+}
+
+# The place and the alignment of a `scroll_to!` target ("i <index> <align>" or
+# "k <key> <align>"): `Err` when the key is not shown or the list is empty.
+lazy_target : LazyAt(s), s, Str -> Try((U64, Str), [NoPlace])
+lazy_target = |z, model, target| {
+	ws = target.split_on(" ")
+	align = ws.last() ?? ""
+	what = Str.join_with(ws.drop_first(1).drop_last(1), " ")
+	if z.lz.len == 0 {
+		return Err(NoPlace)
+	}
+	match ws.first() {
+		Ok("i") => Ok((U64.min(U64.from_str(what) ?? 0, z.lz.len - 1), align))
+		Ok("k") =>
+		# Every place: the keys hole with no range.
+			match (z.lz.keys)(model, z.env, 0).find_first_index(|k| key_part(k) == what) {
+				Ok(i) => Ok((i, align))
+				Err(_) => Err(NoPlace)
+			}
+		_ => Err(NoPlace)
+	}
+}
+
+# The key of an indexed key (`View.item_at`): after the index.
+key_part : Str -> Str
+key_part = |k|
+	if k.starts_with("\u(1)") {
+		match k.split_first(" ") {
+			Ok({ after, .. }) => after
+			Err(_) => k
+		}
+	} else {
+		k
+	}
+
+# Lazy each number `n` mounts `rows`, as a window move: the header, then the keys; the rows
+# that stay are not refreshed (a shape write), the new ones mount.
+set_rows : TestHost(s), U64, View.Rows -> TestHost(s)
+set_rows = |h, n, rows| {
+	model = h.model
+	move = |k, lz, lc, env, path, st|
+		if k != n {
+			(lz, lc, st)
+		} else {
+			lc2 = match lc {
+				LEach(_, item, olds, lsel) => LEach(lazy_bound(lz.keys, rows), item, olds, lsel)
+				_ => lc
+			}
+			len = lazy_len(lz.head, rows, model, env)
+			(lc3, st1) = refresh(lc2, model, env, path, [], Shape, { old: model, on: Bool.False }, { ..st, evals: st.evals + 1 })
+			({ ..lz, rows, len }, lc3, st1)
+		}
+	(live, acc) = lazy_step(h.live, move, [], [], { n: 0, st: next_stats(h.stats) })
+	{ view: h.view, model, live, stats: acc.st }
+}
+
+# The range events that are due (a lazy each with a pure range handler whose rows in view
+# changed since the last one it got), one update for each round; at most 8 rounds (a handler
+# that changes the length makes the next one due).
+fire_ranges : TestHost(s) -> TestHost(s)
+fire_ranges = |h| {
+	var $h = h
+	var $round = 0
+	while $round < 8 {
+		due = lazy_walk($h.live, [], [], [], Bool.True).keep_if(|z| z.lz.on_range.is_ok() and z.lz.sent != Ok(lazy_shown(z.lz)))
+		if due.is_empty() {
+			break
+		}
+		sent = |_, lz, lc, _, _, st| ({ ..lz, sent: Ok(lazy_shown(lz)) }, lc, st)
+		(live, _) = lazy_step($h.live, sent, [], [], { n: 0, st: $h.stats })
+		m = due.fold(
+			$h.model,
+			|acc, z|
+				match z.lz.on_range {
+					Ok(f) => Out.new(f, acc, z.env, Lazy.data(lazy_shown(z.lz)))
+					Err(_) => acc
+				},
+		)
+		es = due.map(|z| { elem: 0, chain: [], event: "range", env: z.env, path: z.path, write: Full, flags: 0, act: Noop })
+		$h = refresh_plain({ ..$h, live }, m, es)
+		$round = $round + 1
+	}
+	$h
+}
+
+# `f` for each lazy each of `live` in `lazy_walk` order (number, state, rows, env, path).
+lazy_step : Live(s), (U64, LazyLive(s), Live(s), List(U64), List(Step), Stats -> (LazyLive(s), Live(s), Stats)), List(U64), List(Step), { n : U64, st : Stats } -> (Live(s), { n : U64, st : Stats })
+lazy_step = |live, f, env, path, acc|
+	match live {
+		LText(_) | LHole(_, _) | LSub(_, _, _, _) => (live, acc)
+		LEl(id, tag, las, lcs) => {
+			(lcs2, acc1) = lazy_steps(lcs, f, env, path, acc)
+			(LEl(id, tag, las, lcs2), acc1)
+		}
+		LEach(keys, ei, items, sel) => {
+			(items2, acc1, _) = items.fold(
+				([], acc, 0),
+				|(out, a, i), (k, li)| {
+					(li2, a2) = lazy_step(li, f, env.append(View.item_at(k, i)), path.append(Item(ei.id, k)), a)
+					(out.append((k, li2)), a2, i + 1)
+				},
+			)
+			(LEach(keys, ei, items2, sel), acc1)
+		}
+		LShow(fl, tmpl, cur) => {
+			(cur2, acc1) = lazy_steps(cur, f, env, path, acc)
+			(LShow(fl, tmpl, cur2), acc1)
+		}
+		LSwitch(k, br, cache, key, lc) => {
+			(lc2, acc1) = lazy_step(lc, f, env, path, acc)
+			(LSwitch(k, br, cache, key, lc2), acc1)
+		}
+		LGate(d, lc) => {
+			(lc2, acc1) = lazy_step(lc, f, env, path, acc)
+			(LGate(d, lc2), acc1)
+		}
+		LDerive(nx, lc) => {
+			(lc2, acc1) = lazy_step(lc, f, env, path, acc)
+			(LDerive(nx, lc2), acc1)
+		}
+		LAwait(k, p, t, key, part, lc) => {
+			(lc2, acc1) = lazy_step(lc, f, env, path, acc)
+			(LAwait(k, p, t, key, part, lc2), acc1)
+		}
+		LLazy(lz, lc) => {
+			(lz2, lc2, st1) = f(acc.n, lz, lc, env, path, acc.st)
+			(lc3, acc1) = lazy_step(lc2, f, env, path, { n: acc.n + 1, st: st1 })
+			(LLazy(lz2, lc3), acc1)
+		}
+	}
+
+lazy_steps : List(Live(s)), (U64, LazyLive(s), Live(s), List(U64), List(Step), Stats -> (LazyLive(s), Live(s), Stats)), List(U64), List(Step), { n : U64, st : Stats } -> (List(Live(s)), { n : U64, st : Stats })
+lazy_steps = |lives, f, env, path, acc|
+	lives.fold(
+		([], acc),
+		|(out, a), c| {
+			(c2, a2) = lazy_step(c, f, env, path, a)
+			(out.append(c2), a2)
+		},
+	)

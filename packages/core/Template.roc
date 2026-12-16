@@ -3,6 +3,7 @@ import Lift
 import Out
 import Ctx
 import Attr
+import Lazy
 import Lens
 
 ## Template lowering (docs/BOINK_SIGNALS.md, 8.2). It walks a
@@ -55,7 +56,12 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## handler does, and the box gives the model back unchanged), and the pending part is its one child. The task's end
 	## hands the host the table of the settled part (`lower_await`): op 0 its render
 	## closure, which the host never mounts, then the part.
-	## Ops 16 and 17 are not attributes, though their codes are above 10.
+	## 18 a lazy each (WN, `View.EachBy` kind 3): `keys` its keys hole, `text` its header
+	## hole; its child is the carrier of its part, an element op (1) that is no element: `a`
+	## the options, `n` 2 when its range handler, a subscription (8) of kind "range" of the
+	## template the lazy each is in (whose event data is `Lazy.data`), comes before the item,
+	## else 1.
+	## Ops 16 to 18 are not attributes, though their codes are above 10.
 	## Mode bits can be combined (`Attr.keeps_items`, drop self 8), so handler
 	## codes are 20 to 27. Each, each with a watched hole, a gate, show and scope
 	## have one child node after them. Codes 10 and up are attributes. Fields an
@@ -178,10 +184,20 @@ lower_node = |roots, pf, st, la| {
 			TextOf(f) => op_with(3, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch })
 			El(tag, _, cs) => op(st, 1, cs.len().to_u32_wrap(), tag, "")
 			Each(keys, _) => op_with(4, "", "", { text: st.text, keys: keys_box(keys), act: st.act, branch: st.branch })
-			# Kind 2: a plain each whose watched hole the engine calls only under a window mark
-			# (`Lift.window_edges`, MC4b): op 4 with that hole as its text (op 9 `n` 2 and up are gates).
-			EachBy(2, keys, edges, _) => op_with(4, "", "", { text: text_box(edges), keys: keys_box(keys), act: st.act, branch: st.branch })
-			EachBy(kind, keys, watch, _) => { code: 9, n: kind.to_u32(), a: "", b: "", text: text_box(watch), keys: keys_box(keys), act: st.act, branch: st.branch }
+			# Kinds 0 and 1: op 9 with `n` the kind. Kind 2: a plain each whose watched hole the
+			# engine calls only under a window mark (`Lift.window_edges`, MC4b): op 4 with that hole
+			# as its text (op 9 `n` 2 and up are gates). Kind 3: a lazy each (op 18), its part after
+			# it. One branch for all kinds: a branch costs code in every app (docs 7.2).
+			EachBy(kind, keys, watch, _) => {
+				code: if (kind == 2) 4 else if (kind == 3) 18 else 9,
+				n: if (kind < 2) kind.to_u32() else 0,
+				a: "",
+				b: "",
+				text: text_box(watch),
+				keys: keys_box(keys),
+				act: st.act,
+				branch: st.branch,
+			}
 			Show(f, _) => op_with(5, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch })
 			# `n` 1 (`View.remount`): the branch does not read the key; the host compiles it one time.
 			Switch(n, k, br) => { code: 6, n: n.to_u32(), a: "", b: "", text: text_box(k), keys: st.keys, act: st.act, branch: branch_box(br, pf, la) }
@@ -497,7 +513,7 @@ test_derive = |old|
 	Derive(
 		|m, _, _| {
 			v = m.count_utf8_bytes()
-			if old == Ok(v) Err(Same) else Ok((View.text(v.to_str()), test_derive(Ok(v))))
+			if (old == Ok(v)) Err(Same) else Ok((View.text(v.to_str()), test_derive(Ok(v))))
 		},
 	)
 
@@ -512,9 +528,21 @@ expect {
 		[_, d] => {
 			t1 = table(d, "ab")
 			nexts = t1.take_first(1)
-			same = match nexts { [nx] => table(nx, "cd").len() == 0 and table(nx, "abc").len() == 2, _ => Bool.False }
+			same = match nexts {
+				[nx] => table(nx, "cd").len() == 0 and table(nx, "abc").len() == 2
+				_ => Bool.False
+			}
 			d.code == 16 and d.n == 0 and t1.map(|x| (x.code, x.a)) == [(16, ""), (2, "2")] and same
 		}
 		_ => Bool.False
 	}
+}
+
+# A lazy each is op 18, then the carrier of its part (op 1, `a` its options, `n` 2 with a range
+# handler: a subscription of kind "range", then the item). The stored mark of `each_lazy` comes first.
+expect {
+	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+	view : View({ rows : List(Str), n : U64 })
+	view = View.el("p", [], [Lift.each_lazy(rows, |r| r, Lazy.{ initial: 7, on_range: |_, m| { ..m, n: 1 } }, View.text_of(|r| r)), Lift.each_lazy(rows, |r| r, Lazy.{}, View.text("x"))])
+	codes(view) == [(1, 2, "p", ""), (7, 0, "\u(1)=", ""), (18, 0, "", ""), (1, 2, "7 4 2 0", ""), (8, 0, "range", ""), (3, 0, "", ""), (7, 0, "\u(1)=", ""), (18, 0, "", ""), (1, 1, "50 4 2 0", ""), (2, 0, "x", "")]
 }

@@ -1,4 +1,6 @@
+import core.Attr
 import core.Codec
+import core.Lazy
 import core.Lens
 import core.Lift
 import core.Stored
@@ -40,7 +42,7 @@ expect {
 # on_list: an item handler writes the list. All items refresh, so the old selection clears.
 expect {
 	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
-	row = Html.el("p", [Html.class_of(|r| if r.sel "danger" else ""), Html.on_click_list(|i, xs| xs.map_with_index(|r, j| { ..r, sel: j == i }))], [Html.text_of(|r| r.id)])
+	row = Html.el("p", [Html.class_of(|r| if (r.sel) "danger" else ""), Html.on_click_list(|i, xs| xs.map_with_index(|r, j| { ..r, sel: j == i }))], [Html.text_of(|r| r.id)])
 	view = Html.el("div", [], [Html.each(rows, |r| r.id, row)])
 	model = { rows: ["a", "b", "c"].map(|id| { id, sel: Bool.False }) }
 	h = TestHost.start(view, model).fire_on("p", 1, "click", "")
@@ -53,7 +55,7 @@ expect {
 	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 	sel = Lens.new(|m| m.sel, |m, f| { ..m, sel: f(m.sel) })
 	row : View(Html.Sel(Str))
-	row = Html.el("p", [Html.class_of(|r| if r.selected() "on" else ""), Html.on_click_select({})], [Html.text_of(|r| r.item())])
+	row = Html.el("p", [Html.class_of(|r| if (r.selected()) "on" else ""), Html.on_click_select({})], [Html.text_of(|r| r.item())])
 	view = Html.el("div", [], [Html.text_of(|m| m.sel), Html.each_sel(rows, |r| r, sel, row)])
 	h = TestHost.start(view, { rows: ["a", "b", "c", "d"], sel: "" }).fire_on("p", 1, "click", "")
 	h2 = h.fire_on("p", 2, "click", "")
@@ -68,7 +70,7 @@ expect {
 	row : View(Html.Sel(Str))
 	row = Html.el(
 		"p",
-		[Html.class_of(|r| if r.selected() "on" else ""), Html.on_click_select({}), Html.on_dblclick(|r| r.map(|x| Str.concat(x, "!"))), Html.on_click_remove({})],
+		[Html.class_of(|r| if (r.selected()) "on" else ""), Html.on_click_select({}), Html.on_dblclick(|r| r.map(|x| Str.concat(x, "!"))), Html.on_click_remove({})],
 		[Html.focus(Html.Sel.lens({}), Html.text_of(|x| x))],
 	)
 	view = Html.el("div", [Html.on_key(|e, m| { ..m, sel: e.key })], [Html.each_sel(rows, |r| r, sel, row)])
@@ -81,7 +83,7 @@ expect {
 # Subscriptions fire as elements "every" and "window". Fire by position also works.
 expect {
 	view : View(I64)
-	view = Html.el("div", [Html.on_click(|n| n * 2)], [Html.text_of(|n| n.to_str()), Html.every(1000, |_, n| n + 1), Html.on_window("keydown", |k, n| if k == "Escape" 0 else n)])
+	view = Html.el("div", [Html.on_click(|n| n * 2)], [Html.text_of(|n| n.to_str()), Html.every(1000, |_, n| n + 1), Html.on_window("keydown", |k, n| if (k == "Escape") 0 else n)])
 	h = TestHost.start(view, 5).fire_on("every", 0, "every", "").fire_on("every", 0, "every", "")
 	h2 = h.fire(0, "")
 	h3 = h2.fire_on("window", 0, "keydown", "Escape")
@@ -136,7 +138,7 @@ expect {
 	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 	sel = Lens.new(|m| m.sel, |m, f| { ..m, sel: f(m.sel) })
 	row : View(Html.Sel(Str))
-	row = Html.el("p", [Html.class_of(|r| if r.selected() "on" else "")], [Html.text_of(|r| r.item())])
+	row = Html.el("p", [Html.class_of(|r| if (r.selected()) "on" else "")], [Html.text_of(|r| r.item())])
 	view = Html.el("div", [Html.on_click_shape(|m| { rows: m.rows.append("e"), sel: "a" })], [Html.each_sel(rows, |r| r, sel, row)])
 	h = TestHost.start(view, { rows: ["a", "b", "c"], sel: "" }).fire_on("div", 0, "click", "")
 	# Keys, selected key, 2 holes of "a", 2 holes of the new item.
@@ -170,8 +172,8 @@ expect {
 # A gated each after a root write that changes one item: the keys hole and that item only.
 expect {
 	xs = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
-	item = Html.el("p", [Html.class_of(|x| if x.done "done" else "")], [Html.text_of(|x| x.id)])
-	view = Html.el("div", [Html.on_click(|m| { xs: m.xs.map(|x| if x.id == "b" { ..x, done: !x.done } else x) })], [Lift.each_eq(xs, |x| x.id, item)])
+	item = Html.el("p", [Html.class_of(|x| if (x.done) "done" else "")], [Html.text_of(|x| x.id)])
+	view = Html.el("div", [Html.on_click(|m| { xs: m.xs.map(|x| if (x.id == "b") { ..x, done: !x.done } else x) })], [Lift.each_eq(xs, |x| x.id, item)])
 	h = TestHost.start(view, { xs: ["a", "b", "c"].map(|id| { id, done: Bool.False }) }).fire_on("div", 0, "click", "")
 	h.evals() == 3 and h.writes() == 1 and h.lawful()
 }
@@ -216,7 +218,7 @@ expect {
 	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 	cells = Lens.new(|r| r.cells, |r, f| { ..r, cells: f(r.cells) })
 	row = Html.el("tr", [], [Lift.each_eq(cells, |c| c, Html.el("td", [], [Html.text_of(|c| c)]))])
-	flip = |m| { rows: m.rows.rev().map(|r| if r.id == "r1" { ..r, cells: r.cells.append("z") } else r) }
+	flip = |m| { rows: m.rows.rev().map(|r| if (r.id == "r1") { ..r, cells: r.cells.append("z") } else r) }
 	view = Html.el("table", [Html.on_click(flip)], [Lift.each_eq(rows, |r| r.id, row)])
 	model = { rows: [{ id: "r0", cells: ["a"] }, { id: "r1", cells: ["b"] }, { id: "r2", cells: ["c"] }] }
 	h = TestHost.start(view, model).fire_on("table", 0, "click", "")
@@ -243,7 +245,7 @@ expect {
 # focus_policy: the parent vetoes a change above 3 by resetting the draft to the accepted value.
 expect {
 	card_lens = Lens.new(|m| m.card, |m, f| { ..m, card: f(m.card) })
-	review = |m| if m.card <= 3 { ..m, ok: m.card } else { ..m, card: m.ok }
+	review = |m| if (m.card <= 3) { ..m, ok: m.card } else { ..m, card: m.ok }
 	part : View(I64)
 	part = Html.el("b", [Html.on_click(|n| n + 2)], [Html.text_of(|n| n.to_str())])
 	view = Html.el("div", [], [Html.focus_policy(card_lens, review, part), Html.text_of(|m| "ok ${m.ok.to_str()}")])
@@ -257,10 +259,10 @@ expect {
 expect {
 	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 	best = |k, m| {
-		top = m.rows.fold(0, |acc, r| if r.n > acc r.n else acc)
+		top = m.rows.fold(0, |acc, r| if (r.n > acc) r.n else acc)
 		{ ..m, rows: m.rows.map(|r| { ..r, best: r.n == top and top > 0 }), log: m.log.append(k) }
 	}
-	row = Html.el("p", [Html.class_of(|r| if r.best "best" else ""), Html.on_click(|r| { ..r, n: r.n + 1 }), Html.remove_if("dblclick", |_, _| Bool.True)], [Html.text_of(|r| r.id)])
+	row = Html.el("p", [Html.class_of(|r| if (r.best) "best" else ""), Html.on_click(|r| { ..r, n: r.n + 1 }), Html.remove_if("dblclick", |_, _| Bool.True)], [Html.text_of(|r| r.id)])
 	view = Html.el("div", [], [Lift.each_policy(rows, |r| r.id, best, row)])
 	m0 = { rows: ["a", "b", "c"].map(|id| { id, n: 0, best: Bool.False }), log: [] }
 	h1 = TestHost.start(view, m0).fire_on("p", 0, "click", "")
@@ -274,7 +276,7 @@ expect {
 expect {
 	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 	only = |k, m| { ..m, rows: m.rows.map(|r| { ..r, on: r.id == k }) }
-	row = Html.el("p", [Html.class_of(|r| if r.on "on" else "")], [Html.text_of(|r| r.id), Html.on_port("tick", |_, r| r)])
+	row = Html.el("p", [Html.class_of(|r| if (r.on) "on" else "")], [Html.text_of(|r| r.id), Html.on_port("tick", |_, r| r)])
 	view = Html.el("div", [], [Lift.each_policy(rows, |r| r.id, only, row)])
 	m0 = { rows: [{ id: "a", on: Bool.True }, { id: "b", on: Bool.False }] }
 	h = TestHost.start(view, m0).fire_on("port", 1, "port", "")
@@ -306,11 +308,27 @@ expect {
 	Page : [Home, Count(I64), About]
 	page_lens : Lens({ page : Page }, Page)
 	page_lens = Lens.new(|m| m.page, |m, f| { ..m, page: f(m.page) })
-	count = page_lens.compose(Lens.case(|p| match p { Count(n) => Is(n), other => Isnt(other) }, |n| Count(n)))
-	kind = |p| match p { Home => HomeId Count(_) => CountId About => AboutId }
+	count = page_lens.compose(
+		Lens.case(
+			|p| match p {
+				Count(n) => Is(n)
+				other => Isnt(other)
+			},
+			|n| Count(n),
+		),
+	)
+	kind = |p| match p {
+		Home => HomeId
+		Count(_) => CountId
+		About => AboutId
+	}
 	counter : View(I64)
 	counter = Html.el("b", [Html.on_click(|n| n + 1)], [Html.text_of(|n| n.to_str())])
-	page_view = |id| match id { HomeId => Html.text("home") CountId => Html.focus_try(count, counter) AboutId => Html.text("about") }
+	page_view = |id| match id {
+		HomeId => Html.text("home")
+		CountId => Html.focus_try(count, counter)
+		AboutId => Html.text("about")
+	}
 	view = Html.el("div", [Html.on_dblclick(|_| { page: Count(5) })], [Html.switch_on(|m| kind(m.page), [HomeId, CountId, AboutId], page_view)])
 	h1 = TestHost.start(view, { page: Home }).fire_on("div", 0, "dblclick", "")
 	h2 = h1.fire_on("b", 0, "click", "")
@@ -350,7 +368,17 @@ expect {
 	h2 = h1.write(|m| { ..m, theme: "dark" })
 	h3 = h2.write(|m| { ..m, theme: "dark", n: 2 })
 	h4 = h3.write(|m| { ..m, theme: "light" })
-	storage = |h| h.dom().map(|n| match n { El(e) => e.children.keep_if(|c| match c { Sub(x) => x.kind == "storage" and x.arg == "0\tprefs.theme", _ => Bool.False }).len(), _ => 0 })
+	storage = |h| h.dom().map(
+		|n| match n {
+			El(e) => e.children.keep_if(
+				|c| match c {
+					Sub(x) => x.kind == "storage" and x.arg == "0\tprefs.theme"
+					_ => Bool.False
+				},
+			).len()
+			_ => 0
+		},
+	)
 	h0.tasks() == ["persist 0"] and h1.tasks() == ["persist 0"] and h2.tasks() == ["persist 1"] and h3.tasks() == ["persist 1"] and h4.tasks() == ["persist 2"] and storage(h0) == [1] and storage(h4) == [1] and h0.html() == "<p>light</p>" and h2.html() == "<p>dark</p>" and Stored.sub_arg(theme) == "0\tprefs.theme"
 }
 
@@ -360,4 +388,181 @@ expect {
 	lens = Lens.new(|m| m.t, |m, f| { ..m, t: f(m.t) })
 	h = TestHost.start(View.persist(tab, lens, |_, m| m), { t: "" })
 	h.tasks() == ["persist 0"] and Stored.sub_arg(tab) == "1\ttab"
+}
+
+# ---- lazy eaches (WN1): TestHost has no layout, so a lazy each mounts places [0, initial) ----
+
+LazyModel : { rows : List(U64), other : U64, shown : Lazy.Shown, fires : U64 }
+
+lazy_model : U64 -> LazyModel
+lazy_model = |n| { rows: (0.U64..<n).iter().collect(), other: 0, shown: { start: 0, end: 0, len: 0, pinned: Err(None) }, fires: 0 }
+
+lazy_rows : Lens(LazyModel, List(U64))
+lazy_rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
+
+# A row: its number, a button that adds 1000 to it and one that removes it.
+lazy_row : View(U64)
+lazy_row = Html.el("p", [], [Html.text_of(|x| x.to_str()), Html.el("button", [Html.on_click(|x| x + 1000)], []), Html.el("i", [Html.on_click_remove({})], [])])
+
+lazy_view : Lazy(LazyModel) -> View(LazyModel)
+lazy_view = |opts| Html.el("div", [Html.on_click(|m| { ..m, other: m.other + 1 })], [Html.el("section", [], [Lift.each_lazy(lazy_rows, |x| x.to_str(), opts, lazy_row)])])
+
+# `initial`: 50 by default, or the app's; the render law over the host's range.
+expect {
+	h = TestHost.start(lazy_view(Lazy.{}), lazy_model(100))
+	h7 = TestHost.start(lazy_view(Lazy.{ initial: 7 }), lazy_model(100))
+	short = TestHost.start(lazy_view(Lazy.{ initial: 7 }), lazy_model(3))
+	h.count("p") == 50
+		and h7.count("p") == 7
+		and short.count("p") == 3
+		and h.lawful()
+		and h7.lawful()
+		and short.lawful()
+		and h7.range("section") == Ok({ start: 0, end: 7, len: 100, pinned: Err(None) })
+		and TestHost.ranges(h7) == [{ start: 0, end: 7, pin: 0 }]
+		and h7.range("i") == Err(NoLazy)
+}
+
+# `scroll`: the slice moves as a window move: the rows that stay are kept (no hole call),
+# the new rows mount. Calls: the header and the keys, then one hole for each new row.
+expect {
+	h = TestHost.start(lazy_view(Lazy.{ initial: 7 }), lazy_model(100)).scroll("section", 10, 5)
+	h2 = h.scroll("section", 12, 5)
+	h.count("p") == 5
+		and h.lawful()
+		and Str.contains(h.html(), "<p>10<button>")
+		and !Str.contains(h.html(), "<p>9<button>")
+		and h.range("section") == Ok({ start: 10, end: 15, len: 100, pinned: Err(None) })
+		and h2.evals() == 4
+		and h2.lawful()
+		and h2.scroll("section", 95, 10).range("section") == Ok({ start: 95, end: 100, len: 100, pinned: Err(None) })
+}
+
+# An item write reaches the source item; `drop` removes it; a write outside the list calls
+# the header, the keys and the mounted rows' holes only (no read sets here).
+expect {
+	h = TestHost.start(lazy_view(Lazy.{ initial: 7 }), lazy_model(100)).scroll("section", 10, 5)
+	w = h.fire_on("button", 1, "click", "")
+	d = h.fire_on("i", 0, "click", "")
+	o = h.fire_on("div", 0, "click", "")
+	w.model().rows.get(11) == Ok(1011)
+		and w.lawful()
+		and d.model().rows.len() == 99
+		and d.model().rows.get(10) == Ok(11)
+		and d.lawful()
+		and d.count("p") == 5
+		and o.evals() == 2 + 5
+		and o.lawful()
+}
+
+# The range event: on mount, after a scroll and after a write that changes the length; not
+# after a write that changes none of its four values.
+expect {
+	opts : Lazy(LazyModel)
+	opts = Lazy.{ initial: 7, on_range: |r, m| { ..m, shown: r, fires: m.fires + 1 } }
+	h = TestHost.start(lazy_view(opts), lazy_model(100))
+	s = h.scroll("section", 20, 5)
+	o = s.fire_on("div", 0, "click", "")
+	grow = o.write(|m| { ..m, rows: m.rows.append(100) })
+	h.model().shown == { start: 0, end: 7, len: 100, pinned: Err(None) }
+		and h.model().fires == 1
+		and s.model().shown == { start: 20, end: 25, len: 100, pinned: Err(None) }
+		and s.model().fires == 2
+		and o.model().fires == 2
+		and grow.model().fires == 3
+		and grow.model().shown.len == 101
+		and grow.lawful()
+}
+
+# `scroll_to!` on a host with no layout (`Ctx.say!` kind 3): Key and Index, the four alignments.
+expect {
+	h = TestHost.start(lazy_view(Lazy.{ initial: 10 }), lazy_model(100))
+	at = |x, t| (x.scroll_to("section", t).range("section") ?? { start: 0, end: 0, len: 0, pinned: Err(None) }).start
+	at(h, "i 40 start") == 40
+		and at(h, "i 40 center") == 35
+		and at(h, "i 40 end") == 31
+		and at(h, "i 4 nearest") == 0
+		and at(h, "i 40 nearest") == 31
+		and at(h.scroll("section", 50, 10), "i 45 nearest") == 45
+		and at(h, "k 70 start") == 70
+		and at(h, "k nope start") == 0
+		and at(h, "i 500 start") == 99
+		and h.scroll_to("section", "k 70 center").lawful()
+}
+
+# `scroll_to!` with `Key` on a kept list: the place among the kept items, not the source index.
+expect {
+	odd : Lens(LazyModel, List(U64))
+	odd = lazy_rows
+	view = Html.el("section", [], [Lift.each_lazy_kept(odd, |x| x % 2 == 1, |x| x.to_str(), Lazy.{ initial: 4 }, lazy_row)])
+	h = TestHost.start(view, lazy_model(100))
+	h2 = h.scroll_to("section", "k 41 start")
+	h.count("p") == 4
+		and h.lawful()
+		and h2.range("section") == Ok({ start: 20, end: 24, len: 50, pinned: Err(None) })
+		and Str.contains(h2.html(), "<p>41<button>")
+		and h2.lawful()
+		and h2.fire_on("button", 0, "click", "").model().rows.get(41) == Ok(1041)
+}
+
+# Two lazy eaches (a component used twice): two ranges; the law over both.
+expect {
+	part = |id| Html.el("section", [Html.attr("id", id)], [Lift.each_lazy(lazy_rows, |x| x.to_str(), Lazy.{ initial: 3 }, lazy_row)])
+	view = Html.el("div", [], [part("a"), part("b")])
+	h = TestHost.start(view, lazy_model(20)).scroll("section#b", 5, 4)
+	TestHost.ranges(h) == [{ start: 0, end: 3, pin: 0 }, { start: 5, end: 9, pin: 0 }]
+		and h.count("p") == 7
+		and h.lawful()
+}
+
+Group : { id : Str, rows : List(U64) }
+
+group_rows : Lens(Group, List(U64))
+group_rows = Lens.new(|g| g.rows, |g, f| { ..g, rows: f(g.rows) })
+
+groups_lens : Lens({ gs : List(Group) }, List(Group))
+groups_lens = Lens.new(|m| m.gs, |m, f| { ..m, gs: f(m.gs) })
+
+group_view : View(Group)
+group_view = Html.el("section", [Html.attr_of("id", |g| g.id)], [Lift.each_lazy(group_rows, |x| x.to_str(), Lazy.{ initial: 2 }, Html.el("p", [], [Html.text_of(|x| x.to_str())]))])
+
+# A lazy each in the item of another each: one range for each item that is mounted.
+expect {
+	view = Html.el("div", [], [Lift.each(groups_lens, |g| g.id, group_view)])
+	m = { gs: [{ id: "a", rows: [1, 2, 3, 4] }, { id: "b", rows: [5, 6, 7, 8, 9] }] }
+	h = TestHost.start(view, m).scroll("section#b", 2, 3)
+	TestHost.ranges(h) == [{ start: 0, end: 2, pin: 0 }, { start: 2, end: 5, pin: 0 }]
+		and h.html() == "<div><section id=\"a\"><p>1</p><p>2</p></section><section id=\"b\"><p>7</p><p>8</p><p>9</p></section></div>"
+		and h.lawful()
+}
+
+SelModel : { rows : List(Str), sel : Str }
+
+sel_mark : SelModel, List(U64), U64 -> Str
+sel_mark = |m, env, _| {
+	x = m.rows.get(env.last() ?? 0) ?? ""
+	if (x == m.sel) "*${x}" else x
+}
+
+sel_view : View(SelModel)
+sel_view = {
+	pick = On("click", 3, Pure(|m, _, _, _| { ..m, sel: "b" }))
+	row = Html.el("p", [], [TextOf(sel_mark)])
+	each = EachBy(3, |m, env, d| Lift.lazy_keys(m.rows, env, d, |x| x), |m, env, d| "${Lift.lazy_header(m.rows, env, d, |x| x)} ${m.sel}", El(Lazy.options(Lazy.{ initial: 3 }, 2), [], [row]))
+	Html.el("div", [], [Html.el("button", [pick], []), each])
+}
+
+# A selection (flag 2): the header gives the selected key after the pin key; a select write
+# refreshes the old and the new selected row only (the selection hole and two row holes).
+expect {
+	h = TestHost.start(sel_view, { rows: ["a", "b", "c", "d"], sel: "a" }).fire_on("button", 0, "click", "")
+	h.html() == "<div><button></button><p>a</p><p>*b</p><p>c</p></div>" and h.evals() == 3 and h.lawful()
+}
+
+# The render law of a host with lazy eaches: the rows are cut by place to its ranges.
+expect {
+	page = "<s>\u(16)\u(17)<p>0</p>\u(17)<p>1</p>\u(17)<p>2</p>\u(17)<p>3</p>\u(18)</s>"
+	View.ranged(page, [{ start: 1, end: 3, pin: 0 }]) == "<s><p>1</p><p>2</p></s>"
+		and View.ranged(page, [{ start: 2, end: 3, pin: 1 }]) == "<s><p>0</p><p>2</p></s>"
+		and View.ranged(page, []) == "<s></s>"
 }

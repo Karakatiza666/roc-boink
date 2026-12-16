@@ -7,6 +7,8 @@
 ## No platform dependency. The platform and the `Html` package depend on it,
 ## and an app uses the same URL, so all see one nominal `View` type.
 ## Release name `roc-boink-core`; apps import it as `core`.
-package [AnimSpec, App, Attr, Await, Bind, Codec, Ctx, Form, FormUrl, Http, Input, Io, Lens, Lift, Motion, MsgPack, Out, Remote, Router, Stored, Template, TestHost, View, Writer] {
-	roc: "nightly-2026-12-16-0107675",
-}
+package
+	[AnimSpec, App, Attr, Await, Bind, Codec, Ctx, Form, FormUrl, Http, Input, Io, Lazy, Lens, Lift, Motion, MsgPack, Out, Remote, Router, Stored, Template, TestHost, View, Writer]
+	{
+		roc: "nightly-2026-12-16-0107675",
+	}

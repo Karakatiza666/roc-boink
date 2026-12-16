@@ -389,6 +389,34 @@ Ctx(s) := {
 	focus! : Ctx(s), Str => {}
 	focus! = |ctx, selector| say!(ctx, 9, selector, "first")
 
+	## Scroll the first lazy `{#each}` at or in the first element that matches `selector`
+	## so that a row shows, after this update: `Key(k)` the row with key `k` (in the list
+	## the each shows, the kept items with `keep_if`), `Index(i)` the row at place `i`
+	## (clamped to the length). `Start`, `Center`, `End` put the row at the top, the middle
+	## or the bottom of the scroll box; `Nearest` scrolls as little as shows the whole row,
+	## and not at all when it is in view. Nothing when no lazy each or no such key is there.
+	## The focus does not move: `focus!` after it can, as the row is then mounted. A host with
+	## no layout moves its slice of `initial` rows (`Lazy`). `say!` kind 3: `a` the selector,
+	## `b` "k <key> <align>" or "i <index> <align>".
+	scroll_to! : Ctx(s), Str, [Key(Str), Index(U64)], [Start, Center, End, Nearest] => {}
+	scroll_to! = |ctx, selector, target, align| {
+		word = match align {
+			Start => "start"
+			Center => "center"
+			End => "end"
+			Nearest => "nearest"
+		}
+		say!(
+			ctx,
+			3,
+			selector,
+			match target {
+				Key(k) => "k ${k} ${word}"
+				Index(i) => "i ${i.to_str()} ${word}"
+			},
+		)
+	}
+
 	## `focus!` on the last element that matches `selector` (a focus trap's
 	## wrap from the first field back to the last one).
 	focus_last! : Ctx(s), Str => {}
@@ -603,25 +631,25 @@ expect {
 
 # U2: one item, one compared field
 expect {
-	r = Ctx.map_walk(rows3, |x, i| if i == 1 { ..x, label: "b!" } else x, same_rows)
+	r = Ctx.map_walk(rows3, |x, i| if (i == 1) { ..x, label: "b!" } else x, same_rows)
 	r.mask == 2 and r.hit == [1] and Ctx.nums_of(r.mask, r.hit) == "2 1"
 }
 
 # U3: a field outside the compare changes: the write lands, no mask
 expect {
-	r = Ctx.map_walk(rows3, |x, i| if i == 0 { ..x, n: 9 } else x, |o, n| if (o.label == n.label) 0 else 2)
+	r = Ctx.map_walk(rows3, |x, i| if (i == 0) { ..x, n: 9 } else x, |o, n| if (o.label == n.label) 0 else 2)
 	r.mask == 0 and r.hit == [] and r.list.map(|x| x.n) == [9, 2, 3]
 }
 
 # U4: two items, two fields: the mask is the union
 expect {
-	r = Ctx.map_walk(rows3, |x, i| if i == 0 { ..x, n: 7 } else if i == 2 { ..x, label: "z" } else x, same_rows)
+	r = Ctx.map_walk(rows3, |x, i| if (i == 0) { ..x, n: 7 } else if (i == 2) { ..x, label: "z" } else x, same_rows)
 	r.mask == 3 and r.hit == [0, 2]
 }
 
 # U5: more than half changed (the every-item form is the wrapper's rule on these counts)
 expect {
-	r = Ctx.map_walk(rows3, |x, i| if i == 0 x else { ..x, label: "q" }, same_rows)
+	r = Ctx.map_walk(rows3, |x, i| if (i == 0) x else { ..x, label: "q" }, same_rows)
 	r.hit.len() * 2 > rows3.len() and r.mask == 2
 }
 
@@ -643,6 +671,6 @@ expect {
 
 # U7: 0.0 to -0.0 differs by bits
 expect {
-	r = Ctx.map_walk(rows3, |x, i| if i == 1 { ..x, score: -0.0 } else x, same_rows)
+	r = Ctx.map_walk(rows3, |x, i| if (i == 1) { ..x, score: -0.0 } else x, same_rows)
 	r.mask == 4 and r.hit == [1]
 }

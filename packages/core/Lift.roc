@@ -1,6 +1,7 @@
 import Out
 import Attr
 import Ctx
+import Lazy
 import Lens
 import View
 
@@ -209,6 +210,80 @@ Lift :: [].{
 	## `each_with_eq` with the `shared` field of the model (`Lens.shared`).
 	each_shared_eq : Lens({ shared : b, ..r }, List(a)), (a -> Str), View(Lens.Shared(a, b)) -> View({ shared : b, ..r }) where [a.is_eq : a, a -> Bool, b.is_eq : b, b -> Bool]
 	each_shared_eq = |lens, key, item| Lift.each_with_eq(lens, key, Lens.shared({}), item)
+
+	## A keyed list that mounts only the rows in view (WN): the host finds the scroll box
+	## around it, measures the rows and mounts the rows at places `[start, end)` of the list,
+	## plus `overscan` rows past each edge of the view and the row that holds the focus.
+	## A host with no layout mounts places `[0, initial)` (`Lazy`). Item writes, `drop` and edit
+	## reports are as for `each` (a stored list). `on_range` of the options gets the rows in
+	## view (`Lazy.Shown`) after the host moves them. The app writes its own scroll box
+	## around it (`overflow-y: auto`), or the document scrolls.
+	each_lazy : Lens(s, List(a)), (a -> Str), Lazy(s), View(a) -> View(s)
+	each_lazy = |lens, key, opts, item| stored(EachBy(3, |s, env, d| Lift.lazy_keys(lens.read(s), env, d, key), |s, env, d| Lift.lazy_header(lens.read(s), env, d, key), lazy_part(opts, lift(item, item_zoom(lens, Bool.True)))))
+
+	## `each_lazy` over the items of the list that `keep` keeps (`{#each xs.keep_if(f) ... lazy}`):
+	## the places count kept items, and a row's env entry is its index in the list, so item
+	## writes reach the source item. No stored mark: an edit report names indexes of the list.
+	each_lazy_kept : Lens(s, List(a)), (a -> Bool), (a -> Str), Lazy(s), View(a) -> View(s)
+	each_lazy_kept = |lens, keep, key, opts, item| EachBy(3, |s, env, d| Lift.lazy_kept_keys(lens.read(s), keep, env, d, key), |s, env, d| Lift.lazy_kept_header(lens.read(s), keep, env, d, key), lazy_part(opts, lift(item, item_zoom(lens, Bool.False))))
+
+	# The plan of a lazy each, one helper for each hole, so that the L3 form and the code
+	# that boink generates share one plan. The places come from the env (`start`, `end`, `pin`
+	# at `d`, `View.EachBy` kind 3), clamped to the length.
+
+	## The keys hole of a lazy each: the indexed keys (`View.item_at`) of the places `[start, end)`
+	## and of the pinned place, in place order. Every place when the env has no range.
+	lazy_keys : List(a), List(U64), U64, (a -> Str) -> List(Str)
+	lazy_keys = |xs, env, d, key| lazy_place_keys(lazy_plan(xs.len(), env, d), |i| "\u(1)${i.to_str()} ${key(item_at(xs, i))}")
+
+	## The header hole of a lazy each: "<len> <la> <lz> <lp> A Z P", the length, then the keys
+	## of the row just above the places (A), just below them (Z) and at the pinned place (P),
+	## each after its byte length ("-" and "" for no row). The engine reads the edges as MC4b
+	## does and unpins when P is not the key it pinned. With a selection (flag 2 of the options)
+	## boink adds " " and the selected key.
+	lazy_header : List(a), List(U64), U64, (a -> Str) -> Str
+	lazy_header = |xs, env, d, key| {
+		p = lazy_plan(xs.len(), env, d)
+		at = |i| xs.get(i).map_ok(key)
+		lazy_head(
+			p,
+			if (p.start > 0) at(p.start - 1) else Err(None),
+			at(p.end),
+			match p.pin {
+				Ok(i) => at(i)
+				Err(_) => Err(None)
+			},
+		)
+	}
+
+	## `lazy_keys` over the kept items: a place counts kept items, a row's env entry is its
+	## index in `xs`. One pass.
+	lazy_kept_keys : List(a), (a -> Bool), List(U64), U64, (a -> Str) -> List(Str)
+	lazy_kept_keys = |xs, keep, env, d, key| {
+		k = kept_scan(xs, keep, env, d)
+		ids = k.ids
+		row = |at| {
+			i = if (at >= k.plan.start and at < k.plan.end) item_at(ids, at - k.plan.start) else k.pin_id
+			"\u(1)${i.to_str()} ${key(item_at(xs, i))}"
+		}
+		lazy_place_keys(k.plan, row)
+	}
+
+	## `lazy_header` over the kept items. One pass.
+	lazy_kept_header : List(a), (a -> Bool), List(U64), U64, (a -> Str) -> Str
+	lazy_kept_header = |xs, keep, env, d, key| {
+		k = kept_scan(xs, keep, env, d)
+		of = |e| e.map_ok(|i| key(item_at(xs, i)))
+		lazy_head(
+			k.plan,
+			of(k.above),
+			of(k.below),
+			match k.plan.pin {
+				Ok(_) => Ok(key(item_at(xs, k.pin_id)))
+				Err(_) => Err(None)
+			},
+		)
+	}
 
 	## liftMC: show `child` on the `Ok` part, and nothing on `Err`.
 	focus_try : Lens(s, Try(a, e)), View(a) -> View(s)
@@ -589,6 +664,93 @@ win_place_keys = |p, row| {
 		Above(i) => [row(i)].concat(gap_keys(p.start - i - 1)).concat(keys)
 		Below(i) => keys.concat(gap_keys(i - p.end)).append(row(i))
 	}
+}
+
+# The places a lazy each mounts: `start` to `end` of a list of `len`, and the pinned place
+# (in the list, or `Err`).
+LazyPlan : { len : U64, start : U64, end : U64, pin : Try(U64, [None]) }
+
+# The range in the env of a lazy each's holes (`View.EachBy` kind 3) before the length clamps
+# it: `start`, `end` and the pinned place. Every place when the env has none.
+lazy_bounds : List(U64), U64 -> { lo : U64, hi : U64, pin : Try(U64, [None]) }
+lazy_bounds = |env, d|
+	match (env.get(d), env.get(d + 1), env.get(d + 2)) {
+		(Ok(lo), Ok(hi), Ok(p)) => { lo, hi, pin: if (p > 0) Ok(p - 1) else Err(None) }
+		_ => { lo: 0, hi: U64.highest, pin: Err(None) }
+	}
+
+lazy_clamp : U64, { lo : U64, hi : U64, pin : Try(U64, [None]) } -> LazyPlan
+lazy_clamp = |len, b| {
+	end = U64.min(b.hi, len)
+	pin = match b.pin {
+		Ok(p) if p < len => Ok(p)
+		_ => Err(None)
+	}
+	{ len, start: U64.min(b.lo, end), end, pin }
+}
+
+lazy_plan : U64, List(U64), U64 -> LazyPlan
+lazy_plan = |len, env, d| lazy_clamp(len, lazy_bounds(env, d))
+
+# The keys of the places of a plan; `row(p)` is the key of the row at place `p`. The pinned
+# row is at its place: before the others when it is above them, after them when below.
+lazy_place_keys : LazyPlan, (U64 -> Str) -> List(Str)
+lazy_place_keys = |p, row| {
+	keys = (p.start..<p.end).iter().map(row).collect()
+	match p.pin {
+		Ok(i) if i < p.start => [row(i)].concat(keys)
+		Ok(i) if i >= p.end => keys.append(row(i))
+		_ => keys
+	}
+}
+
+# The header text of a plan (`Lift.lazy_header`).
+lazy_head : LazyPlan, Try(Str, e), Try(Str, f), Try(Str, g) -> Str
+lazy_head = |p, a, z, pk| {
+	n = |k|
+		match k {
+			Ok(x) => x.count_utf8_bytes().to_str()
+			Err(_) => "-"
+		}
+	"${p.len.to_str()} ${n(a)} ${n(z)} ${n(pk)} ${a ?? ""} ${z ?? ""} ${pk ?? ""}"
+}
+
+# One pass over the kept items of `xs` for a lazy each: the plan (places count kept items),
+# the source indexes of the places `start` to `end`, of the places just above and below them
+# and of the pinned place.
+kept_scan : List(a), (a -> Bool), List(U64), U64 -> { plan : LazyPlan, ids : List(U64), above : Try(U64, [None]), below : Try(U64, [None]), pin_id : U64 }
+kept_scan = |xs, keep, env, d| {
+	b = lazy_bounds(env, d)
+	s = xs.fold_with_index(
+		{ len: 0, ids: [], above: Err(None), below: Err(None), last: Err(None), pin_id: 0 },
+		|acc, x, i|
+			if keep(x) {
+				{
+					len: acc.len + 1,
+					ids: if (acc.len >= b.lo and acc.len < b.hi) acc.ids.append(i) else acc.ids,
+					above: if (acc.len + 1 == b.lo) Ok(i) else acc.above,
+					below: if (acc.len == b.hi) Ok(i) else acc.below,
+					last: Ok(i),
+					pin_id: if (b.pin == Ok(acc.len)) i else acc.pin_id,
+				}
+			} else {
+				acc
+			},
+	)
+	# A range past the end starts at the end: the last kept item is above it.
+	{ plan: lazy_clamp(s.len, b), ids: s.ids, above: if (b.lo > s.len) s.last else s.above, below: s.below, pin_id: s.pin_id }
+}
+
+# The part of a lazy each (`View.EachBy` kind 3): the carrier of its options, its range
+# handler (a subscription, a full write) when it has one, and its item.
+lazy_part : Lazy(s), View(s) -> View(s)
+lazy_part = |opts, item| {
+	range =
+		match opts.?on_range {
+			Ok(f) => [Sub("range", "", On("range", 0, Pure(|s, _, _, ev| f(Lazy.shown(ev), s))))]
+			Err(_) => []
+		}
+	El(opts.options(0), [], range.append(item))
 }
 
 # Add attributes to the root element of a view (a row's focus handlers).
@@ -1268,4 +1430,57 @@ expect {
 		and p == { ..w, focus: "c", focus_at: 2 }
 		and Lift.window_unpinned(p, 2) == { ..p, focus: "" }
 		and Lift.window_unpinned(p, 3) == p
+}
+
+# The lazy plan (WN): the keys of the places `[start, end)` of the env's range, clamped to the
+# length, with the pinned place before or after them; every place with no range in the env.
+expect {
+	xs = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+	k = |env| Lift.lazy_keys(xs, env, 0, |x| x)
+	ix = |pairs| pairs.map(|(i, x)| "\u(1)${U64.to_str(i)} ${x}")
+	k([]).len() == 10
+		and k([0, 3, 0]) == ix([(0, "a"), (1, "b"), (2, "c")])
+		and k([4, 7, 0]) == ix([(4, "e"), (5, "f"), (6, "g")])
+		and k([8, 20, 0]) == ix([(8, "i"), (9, "j")])
+		and k([15, 20, 0]) == []
+		and Lift.lazy_keys([], [0, 3, 0], 0, |x| x) == []
+		and k([5, 7, 2]) == ix([(1, "b"), (5, "f"), (6, "g")])
+		and k([0, 2, 9]) == ix([(0, "a"), (1, "b"), (8, "i")])
+		and k([0, 3, 2]) == ix([(0, "a"), (1, "b"), (2, "c")])
+		and k([0, 2, 30]) == ix([(0, "a"), (1, "b")])
+		and Lift.lazy_keys(xs, [99, 4, 7, 0], 1, |x| x) == k([4, 7, 0])
+}
+
+# The header: the length, then the keys just above and below the places and at the pinned
+# place, each after its byte length ("-" for none).
+expect {
+	xs = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+	h = |env| Lift.lazy_header(xs, env, 0, |x| x)
+	h([4, 7, 0]) == "10 1 1 - d h "
+		and h([0, 3, 0]) == "10 - 1 -  d "
+		and h([5, 7, 2]) == "10 1 1 1 e h b"
+		and h([8, 20, 0]) == "10 1 - - h  "
+		and h([15, 20, 0]) == "10 1 - - j  "
+		and h([]) == "10 - - -   "
+		and Lift.lazy_header([], [0, 3, 0], 0, |x| x) == "0 - - -   "
+}
+
+# The kept forms equal the plain forms over the kept items, with the source index as the env
+# entry of a row.
+expect {
+	xs = ["a", "B", "c", "D", "E", "f", "g", "H", "i", "j", "K"]
+	keep = |x| (x.to_utf8().first() ?? 0) >= 97
+	kept = xs.keep_if(keep)
+	part = |key|
+		match key.split_first(" ") {
+			Ok({ after, .. }) => after
+			Err(_) => key
+		}
+	slices = [[0, 3, 0], [2, 5, 0], [4, 20, 0], [9, 12, 0], [1, 3, 6], [3, 5, 1], []]
+	same = slices.all(
+		|env|
+			Lift.lazy_kept_keys(xs, keep, env, 0, |x| x).map(part) == Lift.lazy_keys(kept, env, 0, |x| x).map(part)
+				and Lift.lazy_kept_header(xs, keep, env, 0, |x| x) == Lift.lazy_header(kept, env, 0, |x| x),
+	)
+	same and Lift.lazy_kept_keys(xs, keep, [1, 3, 6], 0, |x| x) == ["\u(1)2 c", "\u(1)5 f", "\u(1)9 j"]
 }
