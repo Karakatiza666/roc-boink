@@ -3,7 +3,7 @@
 # `TestHost.run_task!` applies its write; an HTTP task runs on `Io.scripted`. This is a program, not an `expect`:
 # an `expect` cannot call an effectful function, and a task is one.
 app [main!] {
-	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
+	pf: platform "https://github.com/Karakatiza666/basic-cli/releases/download/0.32.0-boink.1/CbqrJzn3RpXkHWXfzy7ypHX1B9VMYdBNa38L7SnaxrME.tar.zst",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }

@@ -17,7 +17,7 @@
 # runner's vocabulary) gets DIR/FILE.refused instead: the runner's verdict
 # lines. Either way the spec counts as written (exit 0).
 app [main!] {
-	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
+	pf: platform "https://github.com/Karakatiza666/basic-cli/releases/download/0.32.0-boink.1/CbqrJzn3RpXkHWXfzy7ypHX1B9VMYdBNa38L7SnaxrME.tar.zst",
 	spec: "../../packages/spec/main.roc",
 }
 
