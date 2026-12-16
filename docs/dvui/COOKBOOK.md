@@ -26,12 +26,12 @@ Which tool to use for an effect:
 
 | You want | Use |
 |---|---|
-| Work that follows the model (load while X, run while the status is `Running`) | a task node: `Dvui.task`, `Dvui.effect`, `Dvui.load` |
+| Work that follows the model (load while X, run while the status is `Running`) | a task node: `Dvui.task`, `Dvui.effect`; a cached load by key: `View.query` |
 | Work that the user starts | `Dvui.on_click_run`, `on_submit_run`, `on_click_latest`, `on_input_latest` |
 | A start that depends on the model, or a cancel | `Dvui.on_click_with(\|m, ctx\| ...)` with `ctx.run!`, `ctx.latest!`, `ctx.cancel!` |
 | Several things at once inside a task | `pf.Task`: `spawn!`/`await!`, `all!`, `race!`, `timeout!`, `scope!` |
 
-The first three rows are the same on the web: `Html.task`, `effect`, `load`, the four `Html.on_*_run`/`on_*_latest` handlers and `Html.on_click_with` take the same arguments ([docs/GUIDE.md](../GUIDE.md#tasks)). `pf.Task` and `pf.WebSocket` are on the web too, with the same API.
+The first three rows are the same on the web: `Html.task`, `effect`, `View.query`, the four `Html.on_*_run`/`on_*_latest` handlers and `Html.on_click_with` take the same arguments ([docs/GUIDE.md](../GUIDE.md#tasks)). `pf.Task` and `pf.WebSocket` are on the web too, with the same API.
 
 ## Many requests at once, each shown as it arrives
 
@@ -119,7 +119,7 @@ view =
 
 ## Search as you type (debounce and cancel)
 
-There are two ways: declarative (a `load` keyed by the query) and imperative (a handler that restarts a task under a key, and a Stop button).
+There are two ways: declarative (an `effect` keyed by the query) and imperative (a handler that restarts a task under a key, and a Stop button).
 
 ```roc
 app [Model, main] {
@@ -131,7 +131,6 @@ app [Model, main] {
 import core.App
 import core.Io
 import core.Ctx
-import core.Lens
 import core.Remote
 import core.View
 import dvui.Dvui
@@ -146,9 +145,6 @@ main = App.{ init!, view }
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { api: Args.first_or(args, "https://search.example.com"), query: "", hits: Idle, other: "", other_hits: [] }
 
-hits_lens : Lens(Model, Remote(List(Str), SearchErr))
-hits_lens = Lens.new(|m| m.hits, |m, f| { ..m, hits: f(m.hits) })
-
 ## The sleep is the debounce: a newer query cancels this task in it.
 search! : Str, Io(Model) => Try(List(Str), SearchErr)
 search! = |q, io|
@@ -161,6 +157,18 @@ search! = |q, io|
 		Ok(body.split_on("\n").drop_if(|l| l == ""))
 	}
 
+## The hits follow the query: a new query cancels the running search, so a stale answer never lands.
+hits_of! : Str, Io(Model) => Try({}, [Canceled])
+hits_of! = |q, io| {
+	io.write!(|m| { ..m, hits: Loading })
+	match search!(q, io) {
+		Ok(v) => io.write!(|m| { ..m, hits: Ready(v) })
+		Err(Canceled) => {}
+		Err(err) => io.write!(|m| { ..m, hits: Failed(err) })
+	}
+	Ok({})
+}
+
 view : View(Model)
 view =
 	Dvui.window(
@@ -169,9 +177,9 @@ view =
 			Dvui.column(
 				[Dvui.pad(16), Dvui.gap(8)],
 				[
-					# Declarative: the hits are a load of the query.
+					# Declarative: the hits are a task node keyed by the query.
 					Dvui.text_input([Dvui.id("query"), Dvui.value_of(|m| m.query), Dvui.on_input(|s, m| { ..m, query: s })]),
-					Dvui.load(|m| m.query, hits_lens, search!),
+					Dvui.effect(|m| m.query, hits_of!),
 					Dvui.text_of(|m| Str.inspect(m.hits)),
 					# Imperative: each key restarts the task under the key "search".
 					Dvui.text_input([
@@ -1258,7 +1266,6 @@ import core.App
 import core.Io
 import core.Http
 import core.Ctx
-import core.Lens
 import core.Remote
 import core.View
 import core.TestHost
@@ -1277,14 +1284,24 @@ init! = |args, _ctx| init(Args.first_or(args, "https://search.example.com"))
 init : Str -> Model
 init = |api| { api, query: "", hits: Idle }
 
-hits_lens : Lens(Model, Remote(Str, LoadErr))
-hits_lens = Lens.new(|m| m.hits, |m, f| { ..m, hits: f(m.hits) })
-
 search! : Str, Io(Model) => Try(Str, LoadErr)
 search! = |q, io| {
 	io.sleep!(250)?
 	api = io.read!(|m| m.api)
 	Http.get("${api}/?q=${q}").send!(io, Http.as_text)
+}
+
+# The hits follow the query: a new query cancels the running search (a keyed task node,
+# `effect`), so a stale answer never lands. (`View.query` keeps answers in a cache instead.)
+hits_of! : Str, Io(Model) => Try({}, [Canceled])
+hits_of! = |q, io| {
+	io.write!(|m| { ..m, hits: Loading })
+	match search!(q, io) {
+		Ok(v) => io.write!(|m| { ..m, hits: Ready(v) })
+		Err(Canceled) => {}
+		Err(err) => io.write!(|m| { ..m, hits: Failed(err) })
+	}
+	Ok({})
 }
 
 view : View(Model)
@@ -1296,7 +1313,7 @@ view =
 				[Dvui.pad(16), Dvui.gap(8)],
 				[
 					Dvui.text_input([Dvui.id("query"), Dvui.value_of(|m| m.query), Dvui.on_input(|s, m| { ..m, query: s })]),
-					Dvui.load(|m| m.query, hits_lens, search!),
+					Dvui.effect(|m| m.query, hits_of!),
 					Dvui.label([], [Dvui.text_of(|m| Str.inspect(m.hits))]),
 				],
 			),
@@ -1332,6 +1349,6 @@ tools/zig/zig build dvui-test -Dapp=examples/dvui/lookup.roc -Dscript=examples/d
 zig-out/dvui/lookup --boink-test examples/dvui/lookup.test.txt --boink-seeds 0..20
 ```
 
-- `TestHost.tasks()` lists the mounted task nodes as `"name key"` (an `effect` or `load` has the name `""`). The test host runs no task.
+- `TestHost.tasks()` lists the mounted task nodes as `"name key"` (an `effect` has the name `""`). The test host runs no task.
 - In the script, `sim` makes time virtual. `route` answers requests, `advance` moves the clock, and `expect requests` lists every request made so far. "ro" was canceled in its sleep, so it never asked.
 - Without `-Ddvui` the test builds the headless host in seconds. All the verbs, seeds and the JSON report are in [TESTING.md](TESTING.md).

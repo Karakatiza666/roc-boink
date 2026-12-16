@@ -228,7 +228,7 @@ Html :: [].{
 	#
 	# The same four as `Dvui`, with the same types, so a handler ports unchanged.
 	# The order to reach for: a pure handler (`on_click`); a task node (`task`,
-	# `effect`, `load`) for work that follows the model; `on_*_run` and
+	# `effect`, `View.query`) for work that follows the model; `on_*_run` and
 	# `on_*_latest` for work the user starts; `on_*_with` + `Ctx` as the escape
 	# hatch. Tasks need JSPI in the browser (`WebAssembly.Suspending`).
 

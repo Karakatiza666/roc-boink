@@ -1,6 +1,6 @@
 ; Converted from tests/dvui/real/search.txt by scripts/spec-from-txt.py dvui
 ; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/search.roc on the real host (phase 12):
-; `load` keyed by the query debounces with a real 250 ms sleep; each key cancels the previous
+; an `effect` keyed by the query debounces with a real 250 ms sleep; each key cancels the previous
 ; task in its sleep; a 503 goes into the model; `ctx.latest!` + Stop.
 (test "DVUI real/search"
   (setup

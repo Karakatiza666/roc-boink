@@ -1,7 +1,7 @@
 args "@BASE@/s"
 # Milestone M4: the DVUI real-host script on tests/blitz/sched/apps/search.roc (the
 # html port of examples/dvui/search.roc), run by tests/blitz/real/run.sh. The DVUI note:
-# examples/dvui/search.roc on the real host (phase 12): `load` keyed by the query
+# examples/dvui/search.roc on the real host (phase 12): an `effect` keyed by the query
 # debounces with a real 250 ms sleep; each key cancels the previous task in its sleep;
 # a 503 goes into the model; `ctx.latest!` + Stop.
 real

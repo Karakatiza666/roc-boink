@@ -8,7 +8,6 @@ import core.App
 import core.Io
 import core.Http
 import core.Ctx
-import core.Lens
 import core.Remote
 import core.View
 import dvui.Dvui
@@ -33,9 +32,6 @@ init! = |args, _ctx| init(Args.first_or(args, "https://search.example.com"))
 
 init : Str -> Model
 init = |api| { api, query: "", hits: Idle, other: "", other_hits: [] }
-
-hits_lens : Lens(Model, Remote(List(Str), SearchErr))
-hits_lens = Lens.new(|m| m.hits, |m, f| { ..m, hits: f(m.hits) })
 
 search_err : Http.Error -> SearchErr
 search_err = |e|
@@ -65,6 +61,19 @@ show = |r|
 		Failed(err) => ["error: ${Str.inspect(err)}"]
 	}
 
+# The hits follow the query: a new query cancels the running search (a keyed task node,
+# `effect`), so a stale answer never lands. (`View.query` keeps answers in a cache instead.)
+hits_of! : Str, Io(Model) => Try({}, [Canceled])
+hits_of! = |q, io| {
+	io.write!(|m| { ..m, hits: Loading })
+	match search!(q, io) {
+		Ok(v) => io.write!(|m| { ..m, hits: Ready(v) })
+		Err(Canceled) => {}
+		Err(err) => io.write!(|m| { ..m, hits: Failed(err) })
+	}
+	Ok({})
+}
+
 view : View(Model)
 view =
 	Dvui.window(
@@ -75,9 +84,9 @@ view =
 				[
 					# Labels: each part names the fields it reads and writes, so a write skips the
 					# holes of the other parts. A task writes in the scope of what started it.
-					# Declarative: the hits are a load of the query.
+					# Declarative: the hits are a task node keyed by the query.
 					Dvui.scope("query", Dvui.text_input([Dvui.id("query"), Dvui.value_of(|m| m.query), Dvui.on_input(|s, m| { ..m, query: s })])),
-					Dvui.scope("query hits", Dvui.load(|m| m.query, hits_lens, search!)),
+					Dvui.scope("query hits", Dvui.effect(|m| m.query, hits_of!)),
 					Dvui.scope("hits", Dvui.lines(|m| show(m.hits))),
 					# Imperative: the handler starts the task under a key; the next
 					# key press replaces it, "Stop" cancels it.
@@ -116,7 +125,7 @@ view =
 		],
 	)
 
-# The hits are a load keyed by the query: each new query replaces the task.
+# The hits are a task node keyed by the query: each new query replaces the task.
 expect {
 	h0 = TestHost.start(view, init("http://a.test"))
 	h1 = h0.fire_on("text_input#query", 0, "input", "ro")

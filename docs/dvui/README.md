@@ -114,7 +114,7 @@ The examples in `examples/dvui/`:
 | `tests/dvui/apps/todos_css.roc` | the same todos styled with a stylesheet, classes and inline CSS (`Dvui.stylesheet`, `class`, `style("...")`) |
 | `examples/dvui/tailwind/todos.roc` | the todos styled with Tailwind v4 classes: `app.css` (Tailwind and the `boink.css` theme preset) generates `tw.css`, compiled in; `--live-css=FILE` reloads it while `tailwindcss --watch` runs (COOKBOOK.md, "Styling with Tailwind") |
 | `signup.roc` | Form widgets, `styled`, `on_click_run` |
-| `search.roc` | Search as you type: `load` keyed by the query, `on_input_latest`, a test script |
+| `search.roc` | Search as you type: an `effect` keyed by the query, `on_input_latest`, a test script |
 | `dashboard.roc` | Five requests at once with partial results, `Task.all!`, `Task.timeout!` |
 | `mirrors.roc` | `Task.race!` inside `Task.all!` inside `Task.timeout!` |
 | `uploads.roc` | A queue with at most 3 uploads at once, per-row tasks, `defer!` |

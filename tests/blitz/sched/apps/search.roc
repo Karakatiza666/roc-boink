@@ -8,7 +8,6 @@ import core.App
 import core.Io
 import core.Http
 import core.Ctx
-import core.Lens
 import core.Remote
 import core.View
 import html.Html exposing [attr, el, text, text_of]
@@ -29,9 +28,6 @@ init! = |args, _ctx| init(Args.first_or(args, "https://search.example.com"))
 
 init : Str -> Model
 init = |api| { api, query: "", hits: Idle, other: "", other_hits: [] }
-
-hits_lens : Lens(Model, Remote(List(Str), SearchErr))
-hits_lens = Lens.new(|m| m.hits, |m, f| { ..m, hits: f(m.hits) })
 
 search_err : Http.Error -> SearchErr
 search_err = |e|
@@ -61,6 +57,19 @@ show = |r|
 		Failed(err) => ["error: ${Str.inspect(err)}"]
 	}
 
+# The hits follow the query: a new query cancels the running search (a keyed task node,
+# `effect`), so a stale answer never lands. (`View.query` keeps answers in a cache instead.)
+hits_of! : Str, Io(Model) => Try({}, [Canceled])
+hits_of! = |q, io| {
+	io.write!(|m| { ..m, hits: Loading })
+	match search!(q, io) {
+		Ok(v) => io.write!(|m| { ..m, hits: Ready(v) })
+		Err(Canceled) => {}
+		Err(err) => io.write!(|m| { ..m, hits: Failed(err) })
+	}
+	Ok({})
+}
+
 view : View(Model)
 view =
 	el(
@@ -75,7 +84,7 @@ view =
 					# writes, so a write skips the holes of the other parts. A task writes in the
 					# scope of what started it.
 					Html.scope("query", el("input", [attr("id", "query"), Html.prop_of("value", |m| m.query), Html.on_input(|s, m| { ..m, query: s })], [])),
-					Html.scope("query hits", Html.load(|m| m.query, hits_lens, search!)),
+					Html.scope("query hits", Html.effect(|m| m.query, hits_of!)),
 					Html.scope("hits", el("label", [], [text_of(|m| Str.join_with(show(m.hits), "\n"))])),
 					Html.scope(
 						"other other_hits",

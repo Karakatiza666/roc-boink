@@ -8,7 +8,6 @@ import core.App
 import core.Io
 import core.Http
 import core.Ctx
-import core.Lens
 import core.Remote
 import core.View
 import core.TestHost
@@ -27,14 +26,24 @@ init! = |args, _ctx| init(Args.first_or(args, "https://search.example.com"))
 init : Str -> Model
 init = |api| { api, query: "", hits: Idle }
 
-hits_lens : Lens(Model, Remote(Str, LoadErr))
-hits_lens = Lens.new(|m| m.hits, |m, f| { ..m, hits: f(m.hits) })
-
 search! : Str, Io(Model) => Try(Str, LoadErr)
 search! = |q, io| {
 	io.sleep!(250)?
 	api = io.read!(|m| m.api)
 	Http.get("${api}/?q=${q}").send!(io, Http.as_text)
+}
+
+# The hits follow the query: a new query cancels the running search (a keyed task node,
+# `effect`), so a stale answer never lands. (`View.query` keeps answers in a cache instead.)
+hits_of! : Str, Io(Model) => Try({}, [Canceled])
+hits_of! = |q, io| {
+	io.write!(|m| { ..m, hits: Loading })
+	match search!(q, io) {
+		Ok(v) => io.write!(|m| { ..m, hits: Ready(v) })
+		Err(Canceled) => {}
+		Err(err) => io.write!(|m| { ..m, hits: Failed(err) })
+	}
+	Ok({})
 }
 
 view : View(Model)
@@ -46,7 +55,7 @@ view =
 				[Dvui.pad(16), Dvui.gap(8)],
 				[
 					Dvui.text_input([Dvui.id("query"), Dvui.value_of(|m| m.query), Dvui.on_input(|s, m| { ..m, query: s })]),
-					Dvui.load(|m| m.query, hits_lens, search!),
+					Dvui.effect(|m| m.query, hits_of!),
 					Dvui.label([], [Dvui.text_of(|m| Str.inspect(m.hits))]),
 				],
 			),
