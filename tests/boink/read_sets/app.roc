@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Sets
 
 # roc check of the golden Sets.roc (tests/spec/read_sets_tpl/Sets.boink, linked): the template of
@@ -23,5 +23,5 @@ init! = |flags, ctx| Sets.init!(flags, ctx)
 view : View(Model)
 view = Sets.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Sets.ops

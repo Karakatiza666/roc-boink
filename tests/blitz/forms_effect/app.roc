@@ -8,7 +8,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Focus
 
 # MR3: the focus effect of a form (tests/blitz/forms_effect/focus.scm), one app on the web and Blitz hosts.
@@ -22,5 +22,5 @@ init! = |flags, ctx| Focus.init!(flags, ctx)
 view : View(Model)
 view = Focus.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Focus.ops

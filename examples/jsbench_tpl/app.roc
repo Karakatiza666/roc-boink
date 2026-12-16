@@ -8,7 +8,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import random.Random
 import Bench
 
@@ -26,7 +26,7 @@ view : View(Model)
 view = Bench.view
 
 # The op list (`main` gives it; the platform runs it in place of lowering `view`).
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Bench.ops
 
 # Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Picks
 
 # Picked files (step M13): a file button and a drop zone send `files`; `Ctx.picked` reads it.
@@ -22,5 +22,5 @@ view : View(Model)
 view = Picks.view
 
 # The view as template ops: the macOS platform takes them (decision D7).
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Picks.ops

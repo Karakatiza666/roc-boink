@@ -68,7 +68,7 @@ import core.Io
 import core.Ctx
 import core.Out
 import core.Await
-import core.Template
+import core.Template exposing [Block]
 import Host
 import Args
 import Clipboard
@@ -138,7 +138,7 @@ keep_load_for_host = |text, b|
 
 # The end of an await task (docs/BOINK_TASK_WRITES.md 4.3): the table of the settled part goes
 # to the host, which swaps it in for the pending part of the await whose block is `block`.
-settle_for! : U32, Template(Model) => {}
+settle_for! : Block, Template(Model) => {}
 settle_for! = |block, table| Host.settle!(block, Box.box(table))
 
 # The roots of a settled table (a stack: the part, then op 0): op 0 is a text hole that
@@ -162,7 +162,7 @@ inspect_for_host = |b| Str.inspect(Box.unbox(b))
 
 # The `Io` of a task whose writes and reads go through `block`: the root
 # model, with the env of the block at the time of each write and read.
-io_for : U32 -> Io(Model)
+io_for : Block -> Io(Model)
 io_for = |block|
 	Io.new({
 		call!: |k, n, t, b| Host.call!(k, n, t, b),
@@ -187,7 +187,7 @@ io_for = |block|
 # debounce is a sleep under its key (so `ctx.cancel!` reaches both). The host
 # has one async mechanism. `Io` tasks (`ctx.run!`, task nodes) are `Task`s:
 # core builds their `Io` from `await_for` and `access!` (`Io.of_task`).
-ctx_for : U32 -> Ctx(Model)
+ctx_for : Block -> Ctx(Model)
 ctx_for = |block| {
 	send!: |q|
 		match q {
@@ -248,7 +248,7 @@ ctx_for = |block| {
 	},
 }
 
-send_effect! : U32, Ctx.Effect, (Ctx.Payload -> Out.Reply(Model)) => {}
+send_effect! : Block, Ctx.Effect, (Ctx.Payload -> Out.Reply(Model)) => {}
 send_effect! = |block, e, reply| {
 	start! = |key, task!| Host.start!(block, key, Box.box(|{}| task!(io_for(block))))
 	match e {
@@ -290,7 +290,7 @@ call_payload = |a| { status: a.status, headers: [], body: a.body, time: a.num.to
 # num in 8 bytes, text length in 4 bytes, little endian). It calls the host
 # directly, not through `io_for(block)`: that `Io` here crashes the compiler at
 # `--opt=speed` (nightly-2026-11-18, post-check monotype; DESIGN.md phase 5 notes).
-await_for : U32 -> Await
+await_for : Block -> Await
 await_for = |block|
 	Await.new(
 		|kind, n, a, b, c|

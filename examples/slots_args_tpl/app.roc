@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Page
 
 # Slot arguments (JF7 C4): the content of a row reads its argument and runs an each over
@@ -24,5 +24,5 @@ view : View(Model)
 view = Page.view
 
 # The op list for the ops platform flavors (scripts/roc-build-app.sh).
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Page.ops

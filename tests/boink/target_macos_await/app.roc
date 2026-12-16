@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import core.TestHost
 import Loads
 
@@ -29,7 +29,7 @@ init! = |_args, _ctx| start
 view : View(Model)
 view = Loads.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Loads.ops
 
 # Two awaits, pending: the default key (the model name `key`) and the short form's "".

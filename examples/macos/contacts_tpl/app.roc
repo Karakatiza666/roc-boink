@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Contacts
 
 # The contacts app of roc-native-macos (examples/contacts) as a .boink template on the macOS
@@ -24,5 +24,5 @@ view : View(Model)
 view = Contacts.view
 
 # The view as template ops: the macOS platform takes them (decision D7).
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Contacts.ops

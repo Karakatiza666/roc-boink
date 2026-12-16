@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- BL0: core exports `Template.Block`, the handle of a block (still `U32`). The `ops` signature that boink emits, `Template.Call.block` and the block arguments of each platform's hosted functions say `Block` in place of `U32`; an app writes `import core.Template exposing [Block]`. No behaviour change.
+
 - R2: FORM PATH checks `Form.check_later!(w, io, spec, "p")` (a misspelled path compiled and the check did nothing) and `F.hint("p")` / `Form.hint(F, "p")`, as it does `issues`, `touch` and `edit`.
 
 - R3: `--route=URL` reaches the app under the Blitz `--boink-ui` harness, as in the window: the command line's other arguments follow the script's `args` line, so a routed app starts at the URL (it started at `/`).

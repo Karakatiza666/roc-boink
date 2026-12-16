@@ -1,6 +1,6 @@
 import core.App
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import core.View
 
 ## The forms of `App` an app writes (the optional fields left out or given), and a consumer
@@ -14,7 +14,7 @@ AppTests :: [].{
 	view : View(AppTests.Model)
 	view = View.text("app")
 
-	ops : (U32 -> Ctx(AppTests.Model)), (U32, View(AppTests.Model) => {}) -> Template(AppTests.Model)
+	ops : (Block -> Ctx(AppTests.Model)), (Block, View(AppTests.Model) => {}) -> Template(AppTests.Model)
 	ops = |ctx_for, _settle!| Template.lower(view, ctx_for)
 
 	keep : Ctx.Keep(AppTests.Model)

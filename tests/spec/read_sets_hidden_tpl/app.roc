@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Hidden
 
 # The template app of tests/spec/specs/read_sets_hidden.scm (docs/TEMPLATES_DESIGN.md 5.5,
@@ -22,5 +22,5 @@ init! = |flags, ctx| Hidden.init!(flags, ctx)
 view : View(Model)
 view = Hidden.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Hidden.ops

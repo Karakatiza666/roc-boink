@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import macos.Mac
 
 # The counter of roc-native-macos (examples/counter) in the L3 form: a view written by
@@ -38,7 +38,7 @@ view =
 	)
 
 # An L3 app lowers its view at run time; a template app exposes the op list of boink.
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)
 
 expect View.render(view, { count: 2 }) == "<vstack spacing=\"12\" padding=\"20 20 20 20\" align=\"center\"><text text-style=\"large-title\" design=\"monospaced-digits\">2</text><hstack spacing=\"8\"><button>-</button><button>Reset</button><button role=\"default\">+</button></hstack></vstack>"

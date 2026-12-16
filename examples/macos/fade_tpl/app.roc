@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Fade
 
 # A fade-in and a fade-out as a .boink template on the macOS platform (the twin of
@@ -25,5 +25,5 @@ view : View(Model)
 view = Fade.view
 
 # The view as template ops: the macOS platform takes them (decision D7).
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Fade.ops

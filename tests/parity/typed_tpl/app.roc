@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Typed
 
 # FM10: the template of tests/parity/specs/typed_binds.scm (typed binds), on the web and Blitz hosts.
@@ -21,5 +21,5 @@ init! = |flags, ctx| Typed.init!(flags, ctx)
 view : View(Model)
 view = Typed.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Typed.ops

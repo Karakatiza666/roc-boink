@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Search
 
 # `{#await}` in a template (docs/BOINK_TASK_WRITES.md 4.1, step AW3): a search with a
@@ -23,5 +23,5 @@ init! = |flags, ctx| Search.init!(flags, ctx)
 view : View(Model)
 view = Search.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Search.ops

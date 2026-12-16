@@ -73,7 +73,7 @@ import core.View
 import core.Ctx
 import core.Out
 import core.Await
-import core.Template
+import core.Template exposing [Block]
 import Host
 import Worker
 
@@ -133,7 +133,7 @@ view_for_host = |{}|
 
 # The end of an await task (docs/BOINK_TASK_WRITES.md 4.3): the table of the settled part goes
 # to the host, which swaps it in for the pending part of the await whose block is `block`.
-settle_for! : U32, Template(Model) => {}
+settle_for! : Block, Template(Model) => {}
 settle_for! = |block, table| Host.settle!(block, Box.box(table))
 
 # The roots of a settled table (a stack: the part, then op 0): op 0 is a text hole that
@@ -157,7 +157,7 @@ inspect_for_host = |b| Str.inspect(Box.unbox(b))
 
 # The Ctx of a block: the hosted functions. A reply carries the block handle.
 # One box for all effects, so the reply code is not repeated for each effect.
-ctx_for : U32 -> Ctx(Model)
+ctx_for : Block -> Ctx(Model)
 ctx_for = |block| {
 	send!: |q|
 		match q {
@@ -244,7 +244,7 @@ pointer! = |kind, text| {
 # The task of a `Call` effect (`ctx.digest!`, `ctx.current_url!`, storage and files): `Host.call!`
 # of its kind, then the answer in a write of the block (`time` the number, `value` the text). A
 # canceled task (status 2) writes nothing.
-call_task! : U32, Box(({ model : Box(Model), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(Model))), U32, U64, Str, List(U8) => {}
+call_task! : Block, Box(({ model : Box(Model), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(Model))), U32, U64, Str, List(U8) => {}
 call_task! = |block, r, kind, num, text, bytes| {
 	a = Host.call!(kind, num, text, bytes)
 	if a.status != 2 {
@@ -256,7 +256,7 @@ call_task! = |block, r, kind, num, text, bytes| {
 # env of the block; kind 100 + k the `Io.call!` kind k, packed for `Io.of_task` (body,
 # text, num in 8 bytes, text length in 4 bytes, little endian); the experimental `Await`
 # kinds 2 (sleep) and 5 (the time).
-await_for : U32 -> Await
+await_for : Block -> Await
 await_for = |block|
 	Await.new(
 		|kind, n, a, _b, c|

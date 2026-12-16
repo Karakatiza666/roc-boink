@@ -8,7 +8,7 @@ import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 
 # A derived value (op 16 with `n` 1, docs/BOINK_CONSOLIDATE.md 11.2, step K1), with an
 # op list written by hand in the shape boink will emit (step K3): `half` is `n // 2`.
@@ -38,7 +38,7 @@ view = el(
 	],
 )
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = |_cx, _settle!| Template.{
 	ops: [
 		op(1, 7, "div", ""),

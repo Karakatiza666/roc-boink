@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Static
 
 # The template app of tests/spec/specs/static_nodes.scm (row MR2): nodes that read no state, in
@@ -22,5 +22,5 @@ init! = |flags, ctx| Static.init!(flags, ctx)
 view : View(Model)
 view = Static.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Static.ops

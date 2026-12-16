@@ -60,7 +60,7 @@ import law.Law
 import core.Ctx
 import core.Out
 import core.Await
-import core.Template
+import core.Template exposing [Block]
 import core.App
 import Host
 import Task
@@ -82,7 +82,7 @@ app_init! = main.init!
 # The host calls the boxed reply with the model, the env of the block at reply
 # time and the payload. One box for all effects, so the reply code is not
 # repeated for each effect (docs 7.2).
-ctx_for : U32 -> Ctx(Model)
+ctx_for : Block -> Ctx(Model)
 ctx_for = |block| {
 	send!: |q|
 		match q {
@@ -151,7 +151,7 @@ view_for_host = |{}|
 
 # The end of an await task (BOINK_TASK_WRITES 4.3): the table of the settled part goes to
 # the host, which swaps it in for the pending part of the await whose block is `block`.
-settle_for! : U32, Template(Model) => {}
+settle_for! : Block, Template(Model) => {}
 settle_for! = |block, table| Host.settle!(block, Box.box(table))
 
 ## The static render of the model, for the render law check. "" in a release build.

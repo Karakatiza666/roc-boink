@@ -7,7 +7,7 @@ app [Model, main] {
 
 import core.App
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import core.View
 import site.Page
 
@@ -22,5 +22,5 @@ init! = |flags, _ctx| Page.of_path(flags)
 view : View(Model)
 view = Page.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Page.ops

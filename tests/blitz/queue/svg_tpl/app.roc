@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Pic
 
 # Desktop work queue Q0 in a template app (Pic.boink, built by boink; `main` names `ops`):
@@ -22,5 +22,5 @@ init! = |_flags, _ctx| { paths: [{ k: 0, d: "M0 0h20v20h-20Z" }, { k: 1, d: "M40
 view : View(Model)
 view = Pic.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Pic.ops

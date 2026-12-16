@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Contacts
 
 # A contact list as a template (docs/TEMPLATES_DESIGN.md 5.13, step LW7): a windowed list
@@ -24,5 +24,5 @@ init! = |flags, ctx| Contacts.init!(flags, ctx)
 view : View(Model)
 view = Contacts.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Contacts.ops

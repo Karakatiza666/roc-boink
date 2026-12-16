@@ -8,7 +8,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Signup
 
 # A sign-up form (FM4): a `Form` whose draft binds to the inputs, checked by a `valid` schema,
@@ -26,5 +26,5 @@ init! = |flags, ctx| Signup.init!(flags, ctx)
 view : View(Model)
 view = Signup.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Signup.ops

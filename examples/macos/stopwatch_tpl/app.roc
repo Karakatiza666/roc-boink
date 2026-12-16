@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Stopwatch
 
 # A stopwatch (step M11): laps kept in the app's store (`Ctx.store!`), so a reload keeps them.
@@ -22,5 +22,5 @@ view : View(Model)
 view = Stopwatch.view
 
 # The view as template ops: the macOS platform takes them (decision D7).
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Stopwatch.ops

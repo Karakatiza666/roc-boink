@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Title
 
 # The template app of tests/spec/specs/title.scm (row RT10): `<boink:title>` on the spec runner,
@@ -22,5 +22,5 @@ init! = |flags, ctx| Title.init!(flags, ctx)
 view : View(Model)
 view = Title.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Title.ops

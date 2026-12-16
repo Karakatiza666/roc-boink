@@ -1,4 +1,4 @@
-import core.Template
+import core.Template exposing [Block]
 
 ## The hosted functions of the Blitz platform. Private: only `main.roc`
 ## (`io_for`, `ctx_for`), `Task` and `WebSocket` call them. A type variable
@@ -18,21 +18,21 @@ Host :: [].{
 	## Apply a write to the model through `block`'s env, now (mode 0) or when
 	## the current scope of the running task ends (mode 1, `Io.defer!`). The
 	## host calls the box with the model and the env at the time it applies it.
-	write! : U32, U32, Box(({ model : Box(m), env : List(U64) } -> Box(m))) => {}
+	write! : Block, U32, Box(({ model : Box(m), env : List(U64) } -> Box(m))) => {}
 
 	## The model now (the host adds a reference) and the env of `block`.
-	model! : U32 => Box(m)
-	env! : U32 => List(U64)
+	model! : Block => Box(m)
+	env! : Block => List(U64)
 
 	## Start a task. From a handler (or a task node's starter): owned by
 	## `block`. From a task: owned by the owner of the running task's tree.
 	## Key "" for none; else the task with that key in the same key table is
 	## canceled first.
-	start! : U32, Str, Box(({} => {})) => {}
+	start! : Block, Str, Box(({} => {})) => {}
 
 	## Cancel the task with this key in `block`'s key table (and the
 	## debounce timer with that key).
-	cancel_key! : U32, Str => {}
+	cancel_key! : Block, Str => {}
 
 	## Dev mode level 2 on (`boink dev`, host `dev.rs`): only an app whose `main` has `dev`
 	## calls it, so only such an app links the host's level-2 code.
@@ -64,7 +64,7 @@ Host :: [].{
 	## its settled part (op 0 its render closure, then the part), for the await whose
 	## pending part is block `block`, the task's owner. The host swaps it in for the
 	## pending part, or drops it when that block is no longer the await's pending block.
-	settle! : U32, Box(Template(a)) => {}
+	settle! : Block, Box(Template(a)) => {}
 
 	## WebSocket operations on host-owned connections, by kind (`docs/gpu/DESIGN.md` 5.3).
 	ws! : U32, U64, U64, List(U8) => { status : U16, num : U64, text : Str, body : List(U8) }

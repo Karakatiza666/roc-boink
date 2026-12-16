@@ -26,7 +26,7 @@ import Template
 App(model) := {
 	init! : Str, Ctx(model) => model,
 	view : View(model),
-	ops ?: (U32 -> Ctx(model)), (U32, View(model) => {}) -> Template(model),
+	ops ?: (Template.Block -> Ctx(model)), (Template.Block, View(model) => {}) -> Template(model),
 	keep ?: Ctx.Keep(model),
 	dev ?: {},
 }

@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Rows
 
 # The rows benchmark (step M17, docs/BOINK_MACOS_HANDOVER.md 3.3): a table of 1,000 rows
@@ -24,5 +24,5 @@ view : View(Model)
 view = Rows.view
 
 # The view as template ops: the macOS platform takes them (decision D7).
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Rows.ops

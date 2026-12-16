@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Page
 
 # A template from a plugin (PL1): Page.up is not a `.boink` file. The Roc plugin of
@@ -23,5 +23,5 @@ init! = |flags, ctx| Page.init!(flags, ctx)
 view : View(Model)
 view = Page.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Page.ops

@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Crash
 
 # A Roc crash on the main stack, for the device runner (PLAN.md A9, tests/android/device.py).
@@ -21,5 +21,5 @@ init! = |args, ctx| Crash.init!(args, ctx)
 view : View(Model)
 view = Crash.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Crash.ops

@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import TodoMvc
 
 # TodoMVC from a template on the Blitz host: TodoMvc.boink (byte for byte the same as
@@ -30,7 +30,7 @@ view : View(Model)
 view = TodoMvc.view
 
 # The op list that boink generates; `main` names it.
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = TodoMvc.ops
 
 # Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

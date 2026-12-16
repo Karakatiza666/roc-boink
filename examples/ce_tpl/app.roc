@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Ce
 
 # Custom element events in a template (CE1, docs/TEMPLATES_DESIGN.md): `onsl-change` on a
@@ -23,5 +23,5 @@ init! = |flags, ctx| Ce.init!(flags, ctx)
 view : View(Model)
 view = Ce.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Ce.ops

@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Rows
 
 # The template app of tests/spec/specs/react_ix.scm (docs/BOINK_SPECS.md 17, RT1b): index holes
@@ -22,5 +22,5 @@ init! = |flags, ctx| Rows.init!(flags, ctx)
 view : View(Model)
 view = Rows.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Rows.ops

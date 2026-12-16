@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Rows
 
 # A windowed template list (docs/TEMPLATES_DESIGN.md 5.13, step LW3): `{#each rows as
@@ -23,5 +23,5 @@ init! = |flags, ctx| Rows.init!(flags, ctx)
 view : View(Model)
 view = Rows.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Rows.ops

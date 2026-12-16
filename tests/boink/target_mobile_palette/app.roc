@@ -6,7 +6,7 @@ app [Model, main] {
 
 import core.App
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import core.View
 import Palette
 
@@ -22,5 +22,5 @@ init! = |_args, _ctx| { dark: Bool.False }
 view : View(Model)
 view = Palette.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Palette.ops

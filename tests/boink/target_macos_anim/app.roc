@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Anims
 
 # T18b: Anims.roc is boink's module of Anims.boink for the macOS target (run.sh). The app checks
@@ -22,5 +22,5 @@ init! = |args, ctx| Anims.init!(args, ctx)
 view : View(Model)
 view = Anims.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Anims.ops

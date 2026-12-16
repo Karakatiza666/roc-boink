@@ -4,7 +4,7 @@ import core.View
 import core.Attr
 import core.Ctx
 import core.Io
-import core.Template
+import core.Template exposing [Block]
 
 # ---- <script lang="roc">, Hits.boink:2 (verbatim) ----
 # AW6.4 (docs/BOINK_TASK_WRITES.md "AW6.4 result"): a read-only `{#each}` over the value of
@@ -38,7 +38,7 @@ Hits :: [].{
 	view = boink_view
 
 	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
-	ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+	ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 	ops = boink_template
 }
 
@@ -292,8 +292,8 @@ boink_op = |boink_o, boink_cx, boink_st, boink_settle!| {
 	}
 }
 
-boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (U32 -> Ctx(Model)), _, (U32, View(Model) => {}) -> List(Template.Op(Model))
+boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Block -> Ctx(Model)), _, (Block, View(Model) => {}) -> List(Template.Op(Model))
 boink_list = |boink_spec, boink_cx, boink_st, boink_settle!| boink_spec.map(|boink_o| boink_op(boink_o, boink_cx, boink_st, boink_settle!))
 
-boink_template : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+boink_template : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 boink_template = |boink_cx, boink_settle!| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({}), boink_settle!), gates: [] }

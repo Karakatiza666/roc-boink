@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Mods
 
 # JF4: the handler modifiers `|prevent` and `|stop` on a plain element, in a component and on a
@@ -22,5 +22,5 @@ init! = |flags, ctx| Mods.init!(flags, ctx)
 view : View(Model)
 view = Mods.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Mods.ops

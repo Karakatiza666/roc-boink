@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Mount
 
 # DF1: `<select>` (tests/blitz/select/mount.scm), one app on the web and Blitz hosts.
@@ -21,5 +21,5 @@ init! = |flags, ctx| Mount.init!(flags, ctx)
 view : View(Model)
 view = Mount.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Mount.ops

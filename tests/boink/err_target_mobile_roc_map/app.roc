@@ -6,7 +6,7 @@ app [Model, main] {
 
 import core.App
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import core.View
 import Bad
 
@@ -22,5 +22,5 @@ init! = |_args, _ctx| { n: 0, label: "" }
 view : View(Model)
 view = Bad.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Bad.ops

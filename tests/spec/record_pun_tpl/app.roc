@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import RecordPun
 
 # The template app of tests/spec/specs/record_pun.scm (PN1): a record pun of a template
@@ -22,5 +22,5 @@ init! = |flags, ctx| RecordPun.init!(flags, ctx)
 view : View(Model)
 view = RecordPun.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = RecordPun.ops

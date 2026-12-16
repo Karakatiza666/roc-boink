@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Calc
 
 # A keyboard calculator from a template: Calc.boink, compiled by boink (zig/boink/)
@@ -25,5 +25,5 @@ view : View(Model)
 view = Calc.view
 
 # The op list (`main` gives it; the platform runs it in place of lowering `view`).
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Calc.ops

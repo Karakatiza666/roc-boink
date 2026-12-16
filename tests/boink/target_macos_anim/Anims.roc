@@ -5,7 +5,7 @@ import core.Attr
 import core.Ctx
 import macos.Mac
 import macos.MacAnim
-import core.Template
+import core.Template exposing [Block]
 
 # ---- <script lang="roc">, Anims.boink:4 (verbatim) ----
 # T18b (docs/TEMPLATE_TARGETS.md, docs/ANIMATION_ENGINES.md 6.4): the animation directives on
@@ -34,7 +34,7 @@ Anims :: [].{
 	view = boink_view
 
 	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
-	ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+	ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 	ops = boink_template
 }
 
@@ -225,8 +225,8 @@ boink_op = |boink_o, _boink_cx, boink_st| {
 	}
 }
 
-boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (U32 -> Ctx(Model)), _ -> List(Template.Op(Model))
+boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Block -> Ctx(Model)), _ -> List(Template.Op(Model))
 boink_list = |boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_o, boink_cx, boink_st))
 
-boink_template : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+boink_template : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 boink_template = |boink_cx, _boink_settle!| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({})), gates: [] }

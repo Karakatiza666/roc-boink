@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import core.TestHost
 import Typed
 
@@ -22,7 +22,7 @@ init! = |flags, ctx| Typed.init!(flags, ctx)
 view : View(Model)
 view = Typed.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Typed.ops
 
 start : Model

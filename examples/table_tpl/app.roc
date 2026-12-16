@@ -8,7 +8,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Table
 
 # A Ui.table mounted with `{@render}` in a template (WT1). The web-apps build at --opt=speed
@@ -23,5 +23,5 @@ init! = |flags, ctx| Table.init!(flags, ctx)
 view : View(Model)
 view = Table.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Table.ops

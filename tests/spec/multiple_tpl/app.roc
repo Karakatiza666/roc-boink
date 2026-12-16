@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Multiple
 
 # FM10: the template of tests/spec/specs/typed_multiple.scm (`select multiple` on `List(t)`).
@@ -21,5 +21,5 @@ init! = |flags, ctx| Multiple.init!(flags, ctx)
 view : View(Model)
 view = Multiple.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Multiple.ops

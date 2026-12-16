@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Comments
 
 # roc check of the golden Comments.roc (KC1).
@@ -21,5 +21,5 @@ init! = |flags, ctx| Comments.init!(flags, ctx)
 view : View(Model)
 view = Comments.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Comments.ops

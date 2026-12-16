@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Docs
 
 # Pages in markdown (PL2): Intro.md, Guide.md and Counter.md are not `.boink` files. The
@@ -25,5 +25,5 @@ view : View(Model)
 view = Docs.view
 
 # The op list for the ops platform flavors (scripts/roc-build-app.sh).
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Docs.ops

@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Names
 
 # Accessible names (AX4, docs/BOINK_SCHEMA.md 21.4) as a .boink template on the macOS platform.
@@ -22,5 +22,5 @@ view : View(Model)
 view = Names.view
 
 # The view as template ops: the macOS platform takes them (decision D7).
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Names.ops

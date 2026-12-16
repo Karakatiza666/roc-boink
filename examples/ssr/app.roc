@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import core.TestHost
 import html.Html
 import Route
@@ -29,7 +29,7 @@ init! = |flags, ctx| Routes.init!(flags, ctx)
 view : View(Model)
 view = Routes.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Routes.ops
 
 # The model of a request, from the flags the server writes: the URL, the history index, the

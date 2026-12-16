@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import TodoMvc
 
 # The mutant of the sets test (scripts/blitz.sh sets): the Blitz TodoMVC
@@ -26,7 +26,7 @@ init! = |flags, ctx| TodoMvc.init!(flags, ctx)
 view : View(Model)
 view = TodoMvc.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = |cx, settle!| wrong(TodoMvc.ops(cx, settle!))
 
 wrong : Template(Model) -> Template(Model)

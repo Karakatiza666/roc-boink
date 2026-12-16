@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import Effects
 
 # Task nodes (`<boink:effect>`): the web twin of examples/macos/effects_tpl, read by the same
@@ -22,5 +22,5 @@ init! = |args, ctx| Effects.init!(args, ctx)
 view : View(Model)
 view = Effects.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = Effects.ops

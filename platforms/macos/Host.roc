@@ -1,4 +1,4 @@
-import core.Template
+import core.Template exposing [Block]
 
 ## The hosted functions of the macOS platform (docs/TEMPLATE_TARGETS.md 3.5). Private to
 ## the platform: only `ctx_for` and `await_for` in main.roc call them, so a reply is typed
@@ -22,7 +22,7 @@ Host :: [].{
 
 	## block, key ("": none), delay in ms. The reply gets the time. A new timer with
 	## the same key replaces the old one.
-	timer! : U32, Str, U64, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
+	timer! : Block, Str, U64, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
 	## Drop the timer with this key.
 	cancel! : Str => {}
@@ -30,7 +30,7 @@ Host :: [].{
 	## An effect that this stage of the host does not run (a digest, the URL).
 	## The host calls the reply after the turn with status 0 and empty fields, as a
 	## failed request, so the app does not wait for ever.
-	fail! : U32, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
+	fail! : Block, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
 	log! : Str => {}
 
@@ -52,18 +52,18 @@ Host :: [].{
 	## scope of the running task ends (mode 1, `Io.defer!`). The bits from 8 up of the mode
 	## name a writer (docs/BOINK_TASK_WRITES.md 3.3). The host calls the box with the model
 	## and the env at the time it applies it.
-	write! : U32, U32, Box(({ model : Box(m), env : List(U64) } -> Box(m))) => {}
+	write! : Block, U32, Box(({ model : Box(m), env : List(U64) } -> Box(m))) => {}
 
 	## The model now (the host adds a reference) and the env of `block`.
-	model! : U32 => Box(m)
-	env! : U32 => List(U64)
+	model! : Block => Box(m)
+	env! : Block => List(U64)
 
 	## Start a task. From a handler: owned by `block`. From a task: owned by the owner of
 	## the running task. Key "" for none.
-	start! : U32, Str, Box(({} => {})) => {}
+	start! : Block, Str, Box(({} => {})) => {}
 
 	## Cancel the task with this key in `block`'s key table.
-	cancel_key! : U32, Str => {}
+	cancel_key! : Block, Str => {}
 
 	## Dev mode on (`boink dev`, `engine/dev.zig`): only an app whose `main` has `dev` calls
 	## it, so only such an app reaches the adapter's dev code (the poll, the swap, the model
@@ -75,7 +75,7 @@ Host :: [].{
 	## pending part is block `block`, the task's owner. The host swaps it in for the
 	## pending part, or drops it when that block is no longer the await's pending block
 	## (or the task was canceled).
-	settle! : U32, Box(Template(a)) => {}
+	settle! : Block, Box(Template(a)) => {}
 
 	## Workers (step M18, `engine/workers.zig`): ask the host to run job `f` on a worker
 	## thread. `spec` is `NAME\tTIMEOUT_MS\tON_CANCEL` (0 stop, 1 finish). `f` is pure: it

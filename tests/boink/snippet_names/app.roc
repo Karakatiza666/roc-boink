@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template
+import core.Template exposing [Block]
 import SnippetNames
 
 # roc check of the golden SnippetNames.roc (tests/spec/snippet_names_tpl/SnippetNames.boink, linked; SN1).
@@ -21,5 +21,5 @@ init! = |flags, ctx| SnippetNames.init!(flags, ctx)
 view : View(Model)
 view = SnippetNames.view
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = SnippetNames.ops

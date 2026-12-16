@@ -281,7 +281,7 @@ import core.Template
 
 main = App.{ init!, view, ops }
 
-ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
 ops = |cx, _settle!| Template.lower(view, cx)
 '
 check_app() { # NAME HEADER EXTRA

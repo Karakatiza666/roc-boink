@@ -1,4 +1,4 @@
-import core.Template
+import core.Template exposing [Block]
 
 ## Functions the host implements, one for each JS feature. Private to the
 ## platform: only `Ctx` calls them (through `ctx_for` in main.roc), so a reply
@@ -11,14 +11,14 @@ import core.Template
 Host :: [].{
 
 	## key ("": none), delay in ms. The reply gets the time. A new timer with the same key replaces the old one.
-	timer! : U32, Str, U64, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
+	timer! : Block, Str, U64, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
 	## Drop the timer with this key.
 	cancel! : Str => {}
 
 	## A `Ctx.Effect` `Call`: kind, num, text, bytes (docs/gpu/DESIGN.md 5.3). The reply
 	## gets the answer: `status`, `time` the number, `value` the text, `body` the bytes.
-	call! : U32, U32, U64, Str, List(U8), Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
+	call! : Block, U32, U64, Str, List(U8), Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
 	log! : Str => {}
 
@@ -35,7 +35,7 @@ Host :: [].{
 
 	## Experimental (docs 5.3): keep a direct-style task. JS runs it later
 	## with JSPI. The task gives the reply, which the host applies at the end.
-	task! : U32, Box((U32 => Box(({ model : Box(a), env : List(U64) } -> Box(a))))) => {}
+	task! : Block, Box((U32 => Box(({ model : Box(a), env : List(U64) } -> Box(a))))) => {}
 
 	## For `Io` tasks (core `Ctx.access!`, `Io.of_task`): mode 0 applies the
 	## write to the model now (dropped once the task is canceled), 1 keeps it for
@@ -62,5 +62,5 @@ Host :: [].{
 	## its settled part (op 0 its render closure, then the part), for the await whose
 	## pending part is block `block`, the task's owner. The host swaps it in for the
 	## pending part, or drops it when that block is no longer the await's pending block.
-	settle! : U32, Box(Template(a)) => {}
+	settle! : Block, Box(Template(a)) => {}
 }
