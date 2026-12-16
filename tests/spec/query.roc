@@ -13,7 +13,7 @@ import core.Lens
 import core.Query
 import core.View
 
-# F11: `View.query` (tests/spec/specs/query.scm). Two nodes of one key on the page Home share
+# F11: `View.query` (tests/spec/specs/query.scm). It starts on the page Other. Two nodes of one key on the page Home share
 # one load; the load is the root's, so it lands also when the page goes first, and a node that
 # mounts again while it runs joins it. A value younger than the max age is not loaded again;
 # `invalidate` loads again and shows the old value meanwhile; `recheck` loads a value older than
@@ -25,7 +25,7 @@ Model : { page : [Home, Other], id : Str, users : Query(Str, Err) }
 main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { page: Home, id: "1", users: Query.empty(10) }
+init! = |_flags, _ctx| { page: Other, id: "1", users: Query.empty(10) }
 
 key_of : Model -> Str
 key_of = |m| "u/${m.id}"

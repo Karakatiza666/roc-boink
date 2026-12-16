@@ -9,8 +9,8 @@
     (app "tests/spec/query.roc")
     (hosts web))
   (steps
+    (expect-text (css "#state") "idle")
     (stub-http "ann" :url "/u/1" :status 200 :body "ann" :after 100)
-    (click (css "#other"))
     (click (css "#home"))
     (expect-text (css "#state") "loading")
     (expect-request :url "/u/1" :method "GET" :count 1)
