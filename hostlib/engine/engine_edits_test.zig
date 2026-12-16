@@ -105,6 +105,18 @@ const ROOT_P = [_]TOp{.{ .code = compile.EL, .n = 4, .a = .{ .s = "div" } }} ++ 
     .{ .code = compile.TEXT_OF, .b = .{ .s = "/rows.tg" }, .text = F_PTG },
 };
 
+/// ROOT_P whose items also read `/tag`, a path outside the list, in a fourth hole
+/// (`class={r.id == selected}`). As boink writes it, an item that reads a field outside its item
+/// makes the each an `each_with` of that field (EL1: op EACH_SEL with `n` 1, its keys `/rows`,
+/// its watch `/tag`); a plain each whose items read outside the item is not a valid op list
+/// (the check host reports a plain write of `/tag` as a broken promise).
+const ROOT_W = ROOT_P[0 .. ROOT_P.len - 5].* ++ [_]TOp{
+    .{ .code = compile.EACH_SEL, .n = 1, .b = .{ .s = "/rows /tag" }, .keys = F_PKEYS, .text = F_TAG },
+    .{ .code = compile.EL, .n = 4, .a = .{ .s = "li" } },
+} ++ ROOT_P[ROOT_P.len - 3 ..].* ++ [_]TOp{
+    .{ .code = compile.TEXT_OF, .b = .{ .s = "/tag" }, .text = F_TAG },
+};
+
 const H_ROWS = 0;
 const H_BOTH = 1;
 const H_TAG = 2;
@@ -120,11 +132,12 @@ const Step = struct { list: u8 = 0, op: enum { append, prepend, insert, remove, 
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 
 fn Fake(comptime host: u8) type {
-    return FakeOf(host, false);
+    return FakeOf(host, &ROOT);
 }
 
-/// `with_p`: the root has the stored each with a field table (ROOT_P) after the two plain ones.
-fn FakeOf(comptime host: u8, comptime with_p: bool) type {
+/// `root`: the ops of the root: ROOT, or one with the stored each with a field table after the
+/// two plain ones (ROOT_P, ROOT_W).
+fn FakeOf(comptime host: u8, comptime root: []const TOp) type {
     return struct {
         pub var LAB: [26]u8 = @splat(0);
         pub var TG: [26]u8 = @splat(0);
@@ -356,7 +369,7 @@ fn FakeOf(comptime host: u8, comptime with_p: bool) type {
         var VIEW: TTemplate = undefined;
 
         pub fn start() !void {
-            const own = try A.dupe(TOp, if (with_p) &ROOT_P else &ROOT);
+            const own = try A.dupe(TOp, root);
             VIEW = .{ .ops = .{ .elements_ptr = own.ptr, .length = own.len, .capacity_or_alloc_ptr = own.len } };
             const rt = E.addTemplates(VIEW);
             try tt.expectEqual(@as(u32, 0), E.mountBlock(rt, NONE, .root, "", 0, NONE));
@@ -602,7 +615,7 @@ test "the index pass runs from the lowest place a report changed (LC1): update a
 }
 
 test "patch reports (PF1): the items named refresh the holes of the fields in the mask only, no keys call; an each without a field table, a key field and a bad mask reconcile in full" {
-    const F = FakeOf(4, true);
+    const F = FakeOf(4, &ROOT_P);
     var b: [64]u8 = undefined;
     F.set("abcd", "wxyz");
     try F.start();
@@ -732,4 +745,33 @@ test "keep and remove: the index pass starts at the lowest place that went (LC1)
     try tt.expectEqualStrings("a/a", F.shown(&b, 0));
     try tt.expectEqualStrings("", F.law());
     try F.stop();
+}
+
+/// PF3: one step of a handler that reports on `rows` and writes `/tag` too (ROOT_W): every item
+/// shows the new tag, not only the reported ones, the labels are right, and the check host finds
+/// nothing stale. The reports refresh only their items (`EDIT_UPDATED`); the other items refresh
+/// because the each's watch read `/tag` changed (`watchChanged`: `all`, so `every`, in
+/// `reconcileKeys`), each skipping its holes by their read sets.
+fn outsideWrite(steps: []const Step, lab: []const u8) !void {
+    const F = FakeOf(5, &ROOT_W);
+    var b: [64]u8 = undefined;
+    F.set("abcd", "wxyz");
+    F.TAG = 'a';
+    try F.start();
+    try tt.expectEqualStrings("aaaa", F.shownP(&b, 3));
+    _ = F.fire(H_TAG, steps);
+    try tt.expectEqualStrings(lab, F.shownP(&b, 1));
+    try tt.expectEqualStrings("bbbb", F.shownP(&b, 3));
+    try tt.expectEqualStrings("", F.law());
+    try F.stop();
+}
+
+test "a patch report and a write outside the list in one handler (PF3): every item refreshes the holes that read the outside path" {
+    // `rows = rows.map(f); tag = x`: f changes the label of item 0 (patch, entry 1).
+    try outsideWrite(&.{ .{ .op = .label, .a = 0 }, .{ .op = .patch, .a = 2, .idx = &.{0} }, .{ .op = .tag } }, "1000");
+}
+
+test "an update report and a write outside the list in one handler (PF3): every item refreshes the holes that read the outside path" {
+    // `rows = rows.update(2, f); tag = x`.
+    try outsideWrite(&.{ .{ .op = .label, .a = 2 }, .{ .op = .update, .a = 2 }, .{ .op = .tag } }, "0010");
 }
