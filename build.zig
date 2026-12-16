@@ -1106,8 +1106,9 @@ fn jniC(b: *std.Build, dir: std.Build.LazyPath, target: std.Build.ResolvedTarget
 /// (`android_root.zig`) and the Android sink root (`android_linux_host.zig`).
 fn androidStage(b: *std.Build) *std.Build.Step.WriteFile {
     const wf = b.addWriteFiles();
-    for ([_][]const u8{ "root.zig", "adapter.zig", "ops.zig", "nav.zig", "tasks.zig", "workers.zig", "dev.zig", "anim_eval.zig", "scene_eval.zig", "linux_host.zig", "adapter_test.zig", "boink_engine.h" }) |f|
-        _ = wf.addCopyFile(b.path(b.fmt("platforms/macos/engine/{s}", .{f})), f);
+    // The whole macOS engine directory, so a new engine file needs no change here. Android has its own
+    // `roc_platform_abi.zig`, copied below.
+    _ = wf.addCopyDirectory(b.path("platforms/macos/engine"), "", .{ .include_extensions = &.{ ".zig", ".h" }, .exclude_extensions = &.{"roc_platform_abi.zig"} });
     _ = wf.addCopyFile(b.path("platforms/android/engine/roc_platform_abi.zig"), "roc_platform_abi.zig");
     _ = wf.addCopyFile(b.path("platforms/android/engine/root.zig"), "android_root.zig");
     _ = wf.addCopyFile(b.path("platforms/android/engine/linux_host.zig"), "android_linux_host.zig");
