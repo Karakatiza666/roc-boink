@@ -21,5 +21,8 @@
         // `bind:value={path}` and `onproblem={|p| ...}`, whose `p` is a `Stored.Problem`. It reads
         // at mount and stores each change after.
         .{ .kind = "persist", .order = 10, .persist = true, .value_type = "Stored.Problem", .doc = "keep a model value stored: stored={Stored key}, bind:value={path}, onproblem={|p| ...}; reads at mount, stores each change" },
+        // F11: keep the value of a key loaded in a `Query` cache (`View.query`): `key={str}`,
+        // `bind:value={path}`, `max_age={ms}` (default 0) and `load={f}`.
+        .{ .kind = "query", .order = 11, .query = true, .doc = "keep a value loaded in a Query cache: key={Str}, bind:value={path of a Query}, max_age={ms}, load={|key, io| ...}; loads when the key is due" },
     },
 }

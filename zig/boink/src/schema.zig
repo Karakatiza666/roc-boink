@@ -276,6 +276,9 @@ pub const Sub = struct {
     /// `bind:value={path}` and `onproblem={|p| ...}` (`value_type`: `Stored.Problem`). It lowers to a plain
     /// view, `View.persist(key, <lens of the path>, <the handler>)`, not to a `Sub`.
     persist: bool = false,
+    /// F11 (`<boink:query>`): keeps a cache entry loaded, `key={str}`, `bind:value={path}` (a
+    /// `Query`), `max_age={ms}` and `load={f}`. It lowers to a plain view, `View.query(...)`.
+    query: bool = false,
     /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
     /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
     value: []const u8 = "",

@@ -3268,12 +3268,13 @@ pub const Gen = struct {
         return .{ .sub = .{ .kind = sub.kind, .arg = try g.strLit(if (h.writers.len > 0) h.writers else ""), .on = h, .key = kh } };
     }
 
-    /// `el` is `<boink:persist>` (its schema subscription has `persist`).
-    fn isPersist(g: *Gen, el: *const parse.Element) bool {
+    /// `el` is `<boink:persist>` or `<boink:query>` (its schema subscription has `persist` or
+    /// `query`): its `bind:value` is a model path, not a bind entry of an input.
+    fn isPathBind(g: *Gen, el: *const parse.Element) bool {
         const tag = el.tag.text(g.src);
         if (!std.mem.startsWith(u8, tag, "boink:")) return false;
         const sub = g.opts.schema.sub(tag["boink:".len..]) orelse return false;
-        return sub.persist;
+        return sub.persist or sub.query;
     }
 
     fn checkHandlerValue(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!void {
@@ -4562,7 +4563,8 @@ pub const Gen = struct {
                         .on, .bind => {
                             // `<boink:persist bind:value>` is a path, not a bind entry of an input: its
                             // type is the stored key's (any type with a codec), `lowerPersist` checks it.
-                            const persist_bind = g.attrKind(at.*) == .bind and g.isPersist(el);
+                            // So is `<boink:query bind:value>`: a `Query` (F11).
+                            const persist_bind = g.attrKind(at.*) == .bind and g.isPathBind(el);
                             if (!persist_bind) try g.checkHandlerValue(at, el);
                             if (g.attrKind(at.*) == .bind) {
                                 const be = at.value.expr;
@@ -5664,6 +5666,7 @@ pub const Gen = struct {
         if (sub.text) return g.lowerTitle(el, tag, sub);
         if (sub.leave) return g.lowerLeave(el, tag);
         if (sub.persist) return g.lowerPersist(el, tag);
+        if (sub.query) return g.lowerQuery(el, tag);
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
         var on: ?*const parse.Attr = null;
@@ -5863,6 +5866,81 @@ pub const Gen = struct {
         // It reads and writes the path, and the handler writes its own set.
         const deps = (try g.placeBits(p)) | h.deps;
         try g.ex_scopes.append(g.a, .{ .pos = se.span.start, .what = "<boink:persist>", .deps = deps });
+        return .{ .raw = .{ .buf = b, .labels = try g.labelsOf(deps) } };
+    }
+
+    /// F11, `<boink:query key={...} bind:value={path} max_age={ms} load={f} />`: the plain view
+    /// `View.query(|boink_m| <key>, Lens.new(<read of path>, <write of path>), <ms>, <f>)`. The key
+    /// reads the model (a text hole); `max_age` (default 0) and `load` are built one time and
+    /// read no model. The path is a `Query` in the model. It goes where `<boink:persist>` goes.
+    fn lowerQuery(g: *Gen, el: *const parse.Element, tag: []const u8) E!VNode {
+        for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
+            return g.fail(el.open, "QUERY", "`<{s}>` has no children: write `<{s} key={{...}} bind:value={{...}} load={{...}} />`.", .{ tag, tag });
+        if (g.component or g.each_stack.items.len > 0 or g.content_depth > 0 or g.cur_part != null)
+            return g.fail(el.open, "QUERY", "`<{s}>` goes in the template of an app, outside an `{{#each}}`, the content of a component use and the parts of an `{{#await}}`: it keeps one cache entry loaded for as long as it is mounted.", .{tag});
+        var key: ?parse.Expr = null;
+        var age: ?parse.Expr = null;
+        var load: ?parse.Expr = null;
+        var bind: ?*const parse.Attr = null;
+        for (el.attrs) |*at| {
+            const name = at.name.text(g.src);
+            const kind = g.attrKind(at.*);
+            const val: ?parse.Expr = switch (at.value) {
+                .expr => |e| e,
+                else => null,
+            };
+            if (kind == .plain and std.mem.eql(u8, name, "key")) {
+                key = val orelse return g.fail(at.name.start, "QUERY", "`key` of `<{s}>` is a `Str` expression: `key={{\"users/${{user_id}}\"}}`.", .{tag});
+            } else if (kind == .plain and std.mem.eql(u8, name, "max_age")) {
+                age = val orelse return g.fail(at.name.start, "QUERY", "`max_age` of `<{s}>` is a number of milliseconds: `max_age={{60_000}}`.", .{tag});
+            } else if (kind == .plain and std.mem.eql(u8, name, "load")) {
+                load = val orelse return g.fail(at.name.start, "QUERY", "`load` of `<{s}>` is a function `Str, Io(Model) => Try(a, [Canceled, ..e])`: `load={{load_user!}}`.", .{tag});
+            } else if (kind == .bind and std.mem.eql(u8, at.arg.text(g.src), "value") and at.value == .expr) {
+                bind = at;
+            } else return g.fail(at.name.start, "QUERY", "`{s}` on `<{s}>`: it takes `key={{...}}`, `bind:value={{path}}`, `max_age={{ms}}` and `load={{...}}`.", .{ name, tag });
+        }
+        const ke = key orelse return g.fail(el.open, "QUERY", "`<{s}>` needs `key={{...}}`: the `Str` that names the value in the cache.", .{tag});
+        const ba = bind orelse return g.fail(el.open, "QUERY", "`<{s}>` needs `bind:value={{path}}`: the model path of the `Query` cache.", .{tag});
+        const le = load orelse return g.fail(el.open, "QUERY", "`<{s}>` needs `load={{...}}`: the function that loads the value of a key.", .{tag});
+        // `max_age` and `load` are built one time: they cannot read the model.
+        const lc = g.exprCode(le);
+        for (try g.uses(lc)) |u| if ((try g.place(u.name, &.{})) != null)
+            return g.fail(u.start, "QUERY", "`load` of `<{s}>` is a function built one time: it cannot read `{s}`; it gets the key and an `Io` that reads the model.", .{ tag, u.name });
+        var ac: ?Code = null;
+        if (age) |e| {
+            const c = g.exprCode(e);
+            for (try g.uses(c)) |u| if ((try g.place(u.name, &.{})) != null)
+                return g.fail(u.start, "QUERY", "`max_age` of `<{s}>` is built one time: it cannot read `{s}`.", .{ tag, u.name });
+            ac = c;
+        }
+        // The path: a model field path.
+        const be = ba.value.expr;
+        const pp = try g.asPath(g.src, be.toks) orelse
+            return g.fail(be.span.start, "QUERY", "`bind:value` of `<{s}>` is a model path: `bind:value={{users}}`.", .{tag});
+        const p = try g.place(pp.root, pp.path) orelse
+            return g.fail(be.span.start, "QUERY", "`{s}` is not a model field.", .{pp.root});
+        if (p.root != .field) return g.fail(be.span.start, "QUERY", "`bind:value` of `<{s}>` is a path of the model, not of `{s}`.", .{ tag, pp.root });
+        // The key: a text hole of the model.
+        const kc = g.exprCode(ke);
+        const kdeps = try g.readSet(try g.bindings(&.{kc}, null));
+        const kh = try g.simpleHole(ke.span.start, "<boink:query> key", "boink_str", ke);
+        try g.addImport("import core.Lens");
+        var full: std.ArrayList([]const u8) = .empty;
+        try full.append(g.a, p.root.field);
+        try full.appendSlice(g.a, p.path);
+        const read = try g.joinPath("boink_m", full.items);
+        var b: Buf = .{};
+        try b.f(g.a, "View.query(|boink_m| ({s})(boink_m, [], 0), Lens.new(|boink_m| {s}, |boink_m, boink_g| ", .{ try g.tRef(kh), read });
+        try b.buf(g.a, try g.pathUpdate("boink_m", full.items, try Buf.of(g.a, try g.print("boink_g({s})", .{read}))));
+        try b.s(g.a, "), ");
+        // A `<script module>` item is bound by a prelude line (`load_user! = Users.load_user!`).
+        if (ac) |c| try b.buf(g.a, try g.constText(c, try g.bindings(&.{c}, null), "boink_m")) else try b.s(g.a, "0");
+        try b.s(g.a, ", ");
+        try b.buf(g.a, try g.constText(lc, try g.bindings(&.{lc}, null), "boink_m"));
+        try b.s(g.a, ")");
+        // It reads the key's fields and the path, and its load writes the path.
+        const deps = (try g.placeBits(p)) | kdeps;
+        try g.ex_scopes.append(g.a, .{ .pos = ke.span.start, .what = "<boink:query>", .deps = deps });
         return .{ .raw = .{ .buf = b, .labels = try g.labelsOf(deps) } };
     }
 

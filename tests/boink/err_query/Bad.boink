@@ -1,0 +1,15 @@
+<script lang="roc">
+import core.Ctx
+import core.Query
+
+Model : { id : Str, users : Query(Str, [Canceled]) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { id: "1", users: Query.empty(10) }
+</script>
+
+<main>
+	<boink:query key={"users/${id}"} bind:value={users} />
+</main>

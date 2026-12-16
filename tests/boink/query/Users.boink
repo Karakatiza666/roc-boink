@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Query
+
+Model : { id : Str, users : Query(Str, [Canceled, Gone]), other : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { id: "1", users: Query.empty(10), other: "" }
+
+load_user! : Str, Io(Model) => Try(Str, [Canceled, Gone])
+load_user! = |k, _io| if k == "users/0" Err(Gone) else Ok("user ${k}")
+</script>
+
+<main>
+	<boink:query key={"users/${id}"} bind:value={users} max_age={60_000} load={load_user!} />
+	<p>{other}</p>
+</main>
