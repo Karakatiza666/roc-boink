@@ -72,6 +72,9 @@ const users = [
 const flaked = new Set();
 // FM4 (examples/form_tpl): the hits of /api/names/<name>, the signup POSTs, the dropped requests.
 let formStats = { names: {}, posts: 0, aborts: [] };
+// GET /held/<name> requests that wait for /held-release/<name> (tests/e2e/comps_tpl_test.roc), by name:
+// the set that waits and the number of requests seen.
+const held = new Map();
 
 // Routes for the effect examples (examples/fetch/app.roc, examples/upload/app.roc and examples/api/app.roc).
 // Absolute paths, so they are not app prefixes.
@@ -95,6 +98,35 @@ function api(req, res, path) {
       res.writeHead(200, headers('application/json'));
       res.end(JSON.stringify(`after ${after[1]}`));
     }, Number(after[1]));
+    return true;
+  }
+  // GET /held/<name>: the answer comes when /held-release/<name> is called, not after a time, so a test
+  // does not race a timer. A request the client drops (an abort) leaves the set. GET /held-count/<name>
+  // answers `<waiting>/<seen>`: how many wait, and how many came in all, so a test can tell the
+  // new request from an old one that is still being aborted. GET /held-release/<name> answers
+  // all that wait with `held <name>` and replies with how many it answered.
+  const hold = /^\/held(|-count|-release)\/([a-z0-9_]+)$/.exec(path);
+  if (req.method === 'GET' && hold) {
+    const [, verb, key] = hold;
+    const entry = held.get(key) ?? { waiting: new Set(), seen: 0 };
+    const { waiting } = entry;
+    held.set(key, entry);
+    if (verb === '') {
+      entry.seen += 1;
+      waiting.add(res);
+      res.on('close', () => waiting.delete(res));
+      return true;
+    }
+    const count = waiting.size;
+    if (verb === '-release') {
+      for (const r of [...waiting]) {
+        r.writeHead(200, headers('application/json'));
+        r.end(JSON.stringify(`held ${key}`));
+      }
+      waiting.clear();
+    }
+    res.writeHead(200, headers('text/plain'));
+    res.end(verb === '-count' ? `${count}/${entry.seen}` : String(count));
     return true;
   }
   // GET /search?q=<query> (examples/search/app.roc): the words that contain the query,

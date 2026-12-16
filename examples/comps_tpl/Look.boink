@@ -9,14 +9,15 @@ Binds : { q : Str, n : U64, tags : List(Str) }
 
 Props : { label : Str }
 
-# The dev server answers `/after/<ms>` after <ms> milliseconds: a query that starts with
-# "slow" takes 2 s. An empty query fails at once (the `{:catch}` part).
+# The dev server answers `/after/<ms>` after <ms> milliseconds. A query that starts with "slow"
+# asks `/held/slow`, which the server answers when the test calls `/held-release/slow`, so no
+# timer decides the order of the steps. An empty query fails at once (the `{:catch}` part).
 look! : Str, Str, Io({}) => Try(Str, [Canceled, Missing(Str), HttpErr(Http.Problem)])
 look! = |q, label, io|
 	if q == "" {
 		Err(Missing(label))
 	} else {
-		body = Http.get(if q.starts_with("slow") "/after/2000" else "/after/300").send!(io, Http.as_text)?
+		body = Http.get(if q.starts_with("slow") "/held/slow" else "/after/300").send!(io, Http.as_text)?
 		Ok("${label} ${q}: ${body}")
 	}
 </script>
