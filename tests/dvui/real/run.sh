@@ -290,7 +290,8 @@ fi
 # per step and the process 60 s; B's 20 s; a sync waits at most 10 s for a line of A's output.
 WD=$DIR/watch-data
 mkdir -p "$WD/storewatch"
-printf '{"shared":"v1"}' > "$WD/storewatch/boink-storage.json"
+# Written as the host writes it, so v1 to v2 is a change of the same size (a size-only watcher misses it).
+printf '{\n  "shared": "v1"\n}\n' > "$WD/storewatch/boink-storage.json"
 await_ok() { # N: A's output has the line "ok N:" within 10 s
 	i=0
 	while ! grep -q "^ok $1:" "$DIR/watch-a.out" 2>/dev/null; do
