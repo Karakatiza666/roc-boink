@@ -1889,7 +1889,9 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       (err) => {
         // A trap in the task (stack overflow, crash): the host gives the stack back. Its
         // tree is canceled from the root down (R14), so its ancestors unwind.
-        const msg = drainLog() || String(err);
+        // The engine's own stack can end before the canary: the same error as its trap.
+        const e = err instanceof RangeError && /^Max/.test(err.message) ? 'RuntimeError: unreachable' : String(err);
+        const msg = drainLog() || e;
         const canceled = x.task_ctl(t.id, 0) !== 1;
         x.task_abort(t.id);
         let root = t;
@@ -1901,7 +1903,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
           // (its defers apply; its heap leaks), as if its read had been its last wait.
           console.warn(`boink: canceled task [${pathOf(t)}] ended at: ${msg}`);
         } else {
-          taskErrors.push(String(err));
+          taskErrors.push(e);
           taskFailures.push(`${pathOf(t)}: ${msg}`);
           console.error(`boink: task failed [${pathOf(t)}]: ${msg}`, err);
         }

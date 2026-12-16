@@ -3,6 +3,7 @@
 ## Unreleased
 
 - BL0: core exports `Template.Block`, the handle of a block (still `U32`). The `ops` signature that boink emits, `Template.Call.block` and the block arguments of each platform's hosted functions say `Block` in place of `U32`; the `ops` signature that boink emits names it `Template.Block`. No behaviour change.
+- SO: a stack overflow in a web task gives one task error, `RuntimeError: unreachable`, whichever ends first: the canary trap or the engine's own stack (`RangeError: Maximum call stack size exceeded`). A recursion whose frames live in wasm locals (roc 0107675) used almost no shadow stack, so the engine ended first and the canary never ran. Other RangeErrors stay as they are.
 
 - R2: FORM PATH checks `Form.check_later!(w, io, spec, "p")` (a misspelled path compiled and the check did nothing) and `F.hint("p")` / `Form.hint(F, "p")`, as it does `issues`, `touch` and `edit`.
 
