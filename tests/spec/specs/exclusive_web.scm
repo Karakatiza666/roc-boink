@@ -2,7 +2,7 @@
 ; of the origin, named under the app's storage prefix (the step `(host expect locks NAMES)` lists the
 ; held names without the prefix, and `unprefixed NAME` for one that has none). The other runners keep
 ; their locks in the host, so this spec has no run there (exclusive_hold.scm is the common one).
-(test "exclusive!: the web lock is named under the app's prefix"
+(test "exclusive!: the web lock is named under the app prefix"
   (setup
     (app "tests/spec/exclusive.roc")
     (seed 1)
@@ -10,5 +10,5 @@
   (steps
     (click (css "#hold"))
     (expect-text (css "#log") "holding")
-    (host expect locks "k")
+    (only web (host expect locks "k"))
     (expect-law)))
