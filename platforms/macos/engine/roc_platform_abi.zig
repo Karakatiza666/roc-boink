@@ -1562,7 +1562,7 @@ pub fn decrefListOfStr(value: RocList(RocStr), roc_host: *RocHost) void {
     value.deinitWith(RocStrRelease, roc_host);
 }
 
-fn decrefBoxPayloadType35(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
+fn decrefBoxPayloadType36(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
     const payload: *Template = @ptrCast(@alignCast(data_ptr orelse return));
     payload.*.decref(roc_host);
 }
@@ -1673,7 +1673,7 @@ pub extern fn roc_model(arg0: u32) callconv(.c) RocBox;
 /// Roc signature: U32, Box(Template(rigid)) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
-///     decrefBoxWith(@ptrCast(arg1), @alignOf(Template), true, &decrefBoxPayloadType35, roc_host);
+///     decrefBoxWith(@ptrCast(arg1), @alignOf(Template), true, &decrefBoxPayloadType36, roc_host);
 pub extern fn roc_settle(arg0: u32, arg1: *Template) callconv(.c) void;
 
 /// Hosted symbol for Host.start!

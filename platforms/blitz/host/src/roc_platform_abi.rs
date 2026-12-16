@@ -2144,7 +2144,7 @@ pub unsafe fn decref_list_of_str(value: RocList<RocStr>, roc_host: &RocHost) {
     unsafe { value.release_with::<RocStrRelease>(roc_host); }
 }
 
-unsafe extern "C" fn decref_box_payload_type26(data_ptr: *mut c_void, roc_host: *mut RocHost) {
+unsafe extern "C" fn decref_box_payload_type27(data_ptr: *mut c_void, roc_host: *mut RocHost) {
     if data_ptr.is_null() || roc_host.is_null() {
         return;
     }
@@ -2278,7 +2278,7 @@ unsafe extern "C" {
     /// Roc signature: U32, Box(Template(rigid)) => {}
     /// Owned arguments. Release each exactly once before returning, unless it is
     /// moved into storage or into the result:
-    ///     unsafe { decref_box_with(arg1 as RocBox, core::mem::align_of::<Template>(), true, Some(decref_box_payload_type26), roc_host); }
+    ///     unsafe { decref_box_with(arg1 as RocBox, core::mem::align_of::<Template>(), true, Some(decref_box_payload_type27), roc_host); }
     pub fn roc_settle(arg0: u32, arg1: *mut Template);
 
     /// Hosted symbol for Host.spawn!
