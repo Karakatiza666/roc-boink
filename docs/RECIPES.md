@@ -962,6 +962,16 @@ A request that has options that only one host knows still runs on the others: th
 
 Cookies: a host never gives the app a cookie to read or write (a session cookie is `HttpOnly`, so a script cannot read it on the web either). The server sets and clears them: a logout is a `Set-Cookie` that ends the cookie. On a desktop host only a request that says `.credentials(Include)` sends and keeps cookies, in memory for the run: a restart is a new session, so an app that must stay logged in across runs sends a token in a header (`.header("authorization", ...)`) it keeps in `Stored`.
 
+### Query cache triggers
+
+`View.query` works on every host: it uses only core tasks (`Ctx.root`, `first!`, `io.now!`). A trigger that loads again is a subscription of the app that calls `recheck` or `invalidate` ([GUIDE](GUIDE.md#query-cache)):
+
+| Trigger | Web | Blitz | macOS | DVUI |
+|---|---|---|---|---|
+| A timer: `every(ms, ...)` with `invalidate` | yes | yes | yes | yes |
+| The window gains focus, with `recheck` | `Html.on_window("focus", ...)` | no window focus event | no window focus event | `Dvui.on_window_focus(\|gained, m\| ...)` |
+| The network comes back, with `recheck` | `Html.on_window("online", ...)` | no network event | no network event | no network event |
+
 ### Streams and uploads on the web: `stream.js`
 
 The transfer kinds are an add-on, so an app that never opens a transfer loads nothing for them (0 B). `runtime.js` loads it at the first `open!`. A site made by `boink build` has it (`_boink/stream.<hash>.js`) and the boot names it. A hand-written page gives it to `mount`:

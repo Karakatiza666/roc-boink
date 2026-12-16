@@ -8,6 +8,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
 - [HTTP](#http)
+- [Query cache](#query-cache)
 - [Storage](#storage)
 - [Forms](#forms)
 - [Routing](#routing)
@@ -168,6 +169,69 @@ On the web, streams use the add-on `stream.js` (release asset `roc-boink-stream.
 ### Tests
 
 `Io.scripted` answers the requests of a task in a unit test. In a spec, `(stub-http ...)` with the options `:after <ms>` and `:chunks (...) :every <ms>` stages answers, and `(expect-request :url ... :method ... :count n)` checks what was sent ([docs/BOINK_SPECS.md](BOINK_SPECS.md) 6.22). Example: `examples/api` (list, create with a 422, search with `latest!`, save with `first!`, a cancel button, retry, a streamed response, an upload with progress; `platforms/web/www/serve.mjs` answers its routes).
+
+## Query cache
+
+A `Query(a, e)` is a cache of loaded values in the model, one value for each key (a `Str`). The view node `View.query(key, lens, max_age_ms, load!)` keeps the value of `key(model)` loaded in the cache behind `lens`:
+
+```roc
+Model : { user_id : U64, users : Query(User, Http.Error) }
+
+init! = |_flags, _ctx| { user_id: 1, users: Query.empty(50) }
+
+users : Lens(Model, Query(User, Http.Error))
+users = Lens.new(|m| m.users, |m, f| { ..m, users: f(m.users) })
+
+user_key : Model -> Str
+user_key = |m| "users/${m.user_id.to_str()}"
+
+load_user! : Str, Io(Model) => Try(User, Http.Error)
+load_user! = |key, io| Http.get("/api/${key}").send!(io, Http.as_json({}))
+
+view =
+	el("main", [], [
+		View.query(user_key, users, 60_000, load_user!),
+		text_of(|m| match m.users.get(user_key(m)) {
+			Idle | Loading => "loading"
+			Ready(u) => u.name
+			Failed(e) => Http.message(e)
+		}),
+	])
+```
+
+In a `.boink` template the node is an element: `<boink:query key={"users/${user_id}"} bind:value={users} max_age={60_000} load={load_user!} />`. `key` reads the model. `max_age` (default 0) and `load` are built one time. The element goes where `<boink:persist>` goes. Any other use is the error QUERY.
+
+When the node loads:
+
+- The key is not in the cache, its last load failed, or its value is older than `max_age_ms`. The node checks at its mount, when its key changes, and after `invalidate`, `recheck` or `remove` of its key. A value that gets older while it shows does not load again by itself.
+- With `max_age_ms` 0, each mount loads, and the cached value shows while the load runs.
+- A failure shows (`Failed(e)`) and does not load again by itself. The next mount, `invalidate` or `recheck` loads it again.
+
+What the cache gives:
+
+| Call | Gives |
+|---|---|
+| `q.get(key)` | `Idle` (not in the cache), `Loading` (the first load runs), `Ready(v)` or `Failed(e)`. A load that runs again keeps `Ready(old)` until the new value comes |
+| `q.loading(key)` | `True` while a load of `key` runs, also a load that runs again (for a spinner beside the old value) |
+| `q.last(key)` | The last `Ready` value, also after a failed load |
+| `q.set(key, value, at)` | Puts a value, loaded at `at` (`io.now!` or `ctx.now!`): after a mutation, or an optimistic update. To roll back, `set` the old value or `remove` the key |
+| `q.invalidate(key)`, `q.invalidate_prefix(prefix)` | Marks keys stale: a mounted node of a key loads it again now, another node at its next mount |
+| `q.recheck()` | Every mounted node of the cache checks its max age again now |
+| `q.remove(key)` | Drops the key; a mounted node of it loads it again |
+
+`Query.empty(keep)` keeps at most `keep` keys. When a load adds one more, the key that loaded longest ago goes.
+
+Who owns the load: the node starts it as a task of the app's root (`ctx.root().first!("query:<key>", ...)`). So two nodes of one key, in any part of the page, share one request. A node that mounts again while its load runs joins that load. A navigation or a key change does not cancel the load: its value goes into the cache. A search as you type therefore waits before it changes the key (`ctx.debounce!` writes the key 300 ms after the last key press), not in the load. To cancel a load, `ctx.root().cancel!("query:<key>")`. A node in an `{#each}` item loads for its item: when the item goes, its load is canceled.
+
+To load when the window gains focus, when the network comes back or on a timer, use the subscription of the event with a cache call:
+
+```roc
+Html.on_window("focus", |_, m| { ..m, users: m.users.recheck() })
+Html.on_window("online", |_, m| { ..m, users: m.users.recheck() })
+Html.every(30_000, |_, m| { ..m, users: m.users.invalidate_prefix("users/") })
+```
+
+`{#await}` and `View.query` do different jobs: `{#await}` loads a value that lives in its block and goes with it; `View.query` keeps a value in the model, shared by key and kept across navigation. A value that follows a key and cancels the old load when the key changes is a `View.effect` that writes a `Remote` (`examples/dvui/search.roc`). The spec `tests/spec/specs/query.scm` shows each rule. The hosts that have each trigger are in [RECIPES.md](RECIPES.md#query-cache-triggers).
 
 ## Storage
 

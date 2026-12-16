@@ -11,7 +11,7 @@ You will build one small app in five steps: a counter, then a todo list, then a 
 | 5 | `Lens` | Where a part lives in the model: read it, and change it in place | 2 |
 | 6 | `each` | A keyed list: each item's view sees only its own item | 2 |
 | 7 | `focus` | Mount a view of a part on the part a lens points at | 3 |
-| 8 | `load`, `Remote` | Keep a value loaded from a key in the model; a new key cancels the old load | 4 |
+| 8 | `View.query`, `Query` | Keep the value of a key loaded in a cache in the model; nodes of one key share one load | 4 |
 | 9 | `Io` | A task: code that waits in place and writes the model | 5 |
 
 Everything else (`Task.all!`, `when!`, sockets, shared state, hints) is in [COOKBOOK.md](COOKBOOK.md) and [CONCEPTS.md](CONCEPTS.md).
@@ -263,7 +263,7 @@ view =
 - A handler is a plain function, so give a non-trivial one a name and test it with no view: `expect add({ todos: [], draft: "milk", next: 0, goal: 3 }).todos.len() == 1`. `roc test examples/dvui/first.roc` runs the expects.
 - `Dvui.focus` redraws the part only when it changed (`==`). For a part without `==` use `Dvui.focus_any`.
 
-## Step 4. Data that loads: `load` and `Remote`
+## Step 4. Data that loads: `View.query` and `Query`
 
 As you type a todo, the app asks a server for hints. The first argument of the app is the server's base URL:
 
@@ -282,7 +282,9 @@ import core.App
 import core.View
 import core.Ctx
 import core.Lens
+import core.Http
 import core.Io
+import core.Query
 import core.Remote
 import pf.Args
 import dvui.Dvui
@@ -291,7 +293,7 @@ Todo : { id : Str, title : Str, done : Bool }
 
 HintErr : Http.Error
 
-Model : { api : Str, todos : List(Todo), draft : Str, next : U64, goal : I64, hints : Remote(List(Str), HintErr) }
+Model : { api : Str, todos : List(Todo), draft : Str, next : U64, goal : I64, asked : Str, hints : Query(List(Str), HintErr) }
 
 main = App.{ init!, view }
 
@@ -302,22 +304,21 @@ init! = |args, _ctx| {
 	draft: "",
 	next: 0,
 	goal: 3,
-	hints: Idle,
+	asked: "",
+	hints: Query.empty(20),
 }
 
-hints_lens : Lens(Model, Remote(List(Str), HintErr))
+hints_lens : Lens(Model, Query(List(Str), HintErr))
 hints_lens = Lens.new(|m| m.hints, |m, f| { ..m, hints: f(m.hints) })
 
-## Suggestions for the draft. 300 ms of quiet first: a new key cancels this
-## task in its sleep (or later, in its request), so only the last draft asks.
+## The suggestions for one draft. `View.query` calls it for each key it loads.
 hints! : Str, Io(Model) => Try(List(Str), HintErr)
 hints! = |draft, io|
 	if draft.trim() == "" {
 		Ok([])
 	} else {
-		io.sleep!(300)?
 		api = io.read!(|m| m.api)
-		body = Http.get("${api}/hints?q=${draft}").send!(io, Http.as_text)?
+		body = Http.get("${api}/hints").query("q", draft).send!(io, Http.as_text)?
 		Ok(body.split_on("\n").drop_if(|l| l == ""))
 	}
 
@@ -341,7 +342,7 @@ add = |m| {
 		m
 	} else {
 		todo = { id: "t${m.next.to_str()}", title, done: False }
-		{ ..m, todos: m.todos.append(todo), draft: "", next: m.next + 1 }
+		{ ..m, todos: m.todos.append(todo), draft: "", asked: "", next: m.next + 1 }
 	}
 }
 
@@ -384,11 +385,16 @@ view =
 					Dvui.text_input([
 						Dvui.placeholder("What needs to be done?"),
 						Dvui.value_of(|m| m.draft),
-						Dvui.on_input(|v, m| { ..m, draft: v }),
+						Dvui.on_input_with(
+							|v, m, ctx| {
+								ctx.debounce!("hints", 300, |later| { ..later, asked: later.draft })
+								{ ..m, draft: v }
+							},
+						),
 						Dvui.on_submit(|_, m| add(m)),
 					]),
-					Dvui.load(|m| m.draft, hints_lens, hints!),
-					Dvui.lines(|m| hint_lines(m.hints)),
+					View.query(|m| m.asked, hints_lens, 60_000, hints!),
+					Dvui.lines(|m| hint_lines(m.hints.get(m.asked))),
 					Dvui.switch(
 						|m| if (m.todos.is_empty()) "empty" else "list",
 						|k|
@@ -405,10 +411,11 @@ view =
 	)
 ```
 
-- `Remote(a, e)` is a value that loads: `Idle`, `Loading`, `Ready(a)` or `Failed(e)`.
-- `Dvui.load(key, lens, load!)` keeps the part behind `lens` loaded from `key(model)`. When the key changes, the part becomes `Loading`, the running load is **canceled**, and a new one starts. A canceled load never writes, so an old answer can never overwrite a newer one.
-- `hints!` is a task body. `io.sleep!(300)?` waits. Every wait is a cancellation point: when you type again within 300 ms, the old task ends in its sleep, so its request never goes out. That sleep is the debounce. No timers, request ids or flags are needed.
-- `?` passes `Err(Canceled)` and HTTP errors up. `load` writes `Failed(err)` for an error, and nothing for `Canceled`.
+- `Query(a, e)` is a cache in the model: one value for each key. `m.hints.get(key)` gives a `Remote(a, e)`: `Idle` (not loaded), `Loading` (the first load runs), `Ready(a)` or `Failed(e)`.
+- `View.query(key, lens, max_age_ms, load!)` keeps the value of `key(model)` loaded in the cache behind `lens`. It calls `load!` when the key is not in the cache, when its value failed, or when its value is older than `max_age_ms`. Here a hint list stays good for one minute: when you type a draft again, its hints show at once and no request goes out.
+- The key is `asked`, not `draft`. `ctx.debounce!("hints", 300, ...)` writes `asked` 300 ms after the last key press, and each key press starts the wait again. So the app asks once for each pause, not once for each letter. A load that started still ends and goes into the cache, for when you type that draft again.
+- `hints!` is a task body. `?` passes HTTP errors up, and the node writes `Failed(err)` for an error.
+- To load a key again before its max age, write `m.hints.invalidate(key)` in a handler. A load that runs again shows the old value until the new value comes (`m.hints.loading(key)` is `True` meanwhile).
 - `pf.Args` reads the arguments: `Args.first_or(args, default)`, `Args.flag(args, "port")`.
 
 ## Step 5. Tasks: `Io`
@@ -424,7 +431,10 @@ import core.App
 import core.View
 import core.Ctx
 import core.Lens
+import core.Codec
+import core.Http
 import core.Io
+import core.Query
 import core.Remote
 import pf.Args
 import dvui.Dvui
@@ -433,7 +443,7 @@ Todo : { id : Str, title : Str, done : Bool }
 
 HintErr : Http.Error
 
-Model : { api : Str, todos : List(Todo), draft : Str, next : U64, goal : I64, hints : Remote(List(Str), HintErr), left : U64, saving : Bool, status : Str }
+Model : { api : Str, todos : List(Todo), draft : Str, next : U64, goal : I64, asked : Str, hints : Query(List(Str), HintErr), left : U64, saving : Bool, status : Str }
 
 main = App.{ init!, view }
 
@@ -444,25 +454,24 @@ init! = |args, _ctx| {
 	draft: "",
 	next: 0,
 	goal: 3,
-	hints: Idle,
+	asked: "",
+	hints: Query.empty(20),
 	left: 0,
 	saving: False,
 	status: "",
 }
 
-hints_lens : Lens(Model, Remote(List(Str), HintErr))
+hints_lens : Lens(Model, Query(List(Str), HintErr))
 hints_lens = Lens.new(|m| m.hints, |m, f| { ..m, hints: f(m.hints) })
 
-## Suggestions for the draft. 300 ms of quiet first: a new key cancels this
-## task in its sleep (or later, in its request), so only the last draft asks.
+## The suggestions for one draft. `View.query` calls it for each key it loads.
 hints! : Str, Io(Model) => Try(List(Str), HintErr)
 hints! = |draft, io|
 	if draft.trim() == "" {
 		Ok([])
 	} else {
-		io.sleep!(300)?
 		api = io.read!(|m| m.api)
-		body = Http.get("${api}/hints?q=${draft}").send!(io, Http.as_text)?
+		body = Http.get("${api}/hints").query("q", draft).send!(io, Http.as_text)?
 		Ok(body.split_on("\n").drop_if(|l| l == ""))
 	}
 
@@ -515,7 +524,7 @@ add = |m| {
 		m
 	} else {
 		todo = { id: "t${m.next.to_str()}", title, done: False }
-		{ ..m, todos: m.todos.append(todo), draft: "", next: m.next + 1 }
+		{ ..m, todos: m.todos.append(todo), draft: "", asked: "", next: m.next + 1 }
 	}
 }
 
@@ -558,11 +567,16 @@ view =
 					Dvui.text_input([
 						Dvui.placeholder("What needs to be done?"),
 						Dvui.value_of(|m| m.draft),
-						Dvui.on_input(|v, m| { ..m, draft: v }),
+						Dvui.on_input_with(
+							|v, m, ctx| {
+								ctx.debounce!("hints", 300, |later| { ..later, asked: later.draft })
+								{ ..m, draft: v }
+							},
+						),
 						Dvui.on_submit(|_, m| add(m)),
 					]),
-					Dvui.load(|m| m.draft, hints_lens, hints!),
-					Dvui.lines(|m| hint_lines(m.hints)),
+					View.query(|m| m.asked, hints_lens, 60_000, hints!),
+					Dvui.lines(|m| hint_lines(m.hints.get(m.asked))),
 					Dvui.switch(
 						|m| if (m.todos.is_empty()) "empty" else "list",
 						|k|
