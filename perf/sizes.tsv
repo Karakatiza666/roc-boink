@@ -6,30 +6,30 @@
 # note: web/size/api.wasm (examples/api/app.roc) measures 495322 B: a JSON codec for each of its three record types (User, FieldError, Rejected), and the request, task, transfer and retry code of every feature of Http; a new row, budget measured + 1 %.
 # note: web/size/form.wasm (examples/form_tpl) measures 447929 B: a Form with a valid schema of four fields and a list of rows, an async name check, a submit and a draft save, the JSON encoder of its output and its request (Http.post and put, get with a path), and the form wiring of its binds; a new row, budget measured + 1 %.
 # note: web/size/routes_tpl.wasm (examples/routes_tpl, RT7) measures 280463 B: core Router, the generated Route and Routes, nine pages and three layouts, Http with a JSON codec for the post, Codec.form for the typed search and a Form; a new row, budget measured + 1 %.
-# commit: 429a4e07
-# date: 2026-12-16T09:10:00Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 3.37 3.49 3.42
+# commit: 234eb164
+# date: 2026-12-16T09:36:00Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 3.29 2.78 2.87
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
 # tools: roc nightly-2026-12-16-0107675, zig 0.17.0, node v26.7.0, boink 0.0.4
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter.wasm	79462	83787
-web/size/jsbench.wasm	103747	104974
-web/size/todomvc.wasm	123438	130333
-web/size/stress.wasm	168518	170240
-web/size/api.wasm	505872	510976
-web/size/form.wasm	254201	452288
-web/size/storage.wasm	152561	154112
-web/size/shared.wasm	103907	110038
-web/size/outer_tpl.wasm	78550	80071
-web/size/widgets.wasm	256901	332372
-web/size/jsbench_tpl.wasm	92917	93581
-web/size/todomvc_tpl.wasm	102607	111220
-web/size/routes_tpl.wasm	301350	304384
-web/speed/jsbench_tpl.wasm	114310	115891
-web/size/parts_tpl.wasm	107744	-
-web/size/slots_nested_tpl.wasm	108466	-
+web/size/counter.wasm	79677	83787
+web/size/jsbench.wasm	103962	104974
+web/size/todomvc.wasm	123653	130333
+web/size/stress.wasm	168733	170432
+web/size/api.wasm	506087	511168
+web/size/form.wasm	254416	452288
+web/size/storage.wasm	152776	154304
+web/size/shared.wasm	104122	110038
+web/size/outer_tpl.wasm	78765	80071
+web/size/widgets.wasm	257116	332372
+web/size/jsbench_tpl.wasm	93132	93581
+web/size/todomvc_tpl.wasm	102822	111220
+web/size/routes_tpl.wasm	301565	304640
+web/speed/jsbench_tpl.wasm	114543	115891
+web/size/parts_tpl.wasm	107959	-
+web/size/slots_nested_tpl.wasm	108681	-
 web/runtime.js.raw	82024	83226
 web/runtime.js.br	21199	21233
 web/router.js.raw	7672	7796
