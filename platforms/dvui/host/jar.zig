@@ -5,8 +5,9 @@
 //!
 //! - A cookie is **host-only** (no `Domain`) or a **domain cookie**. A `Domain` is accepted only
 //!   when the request host is that domain or a subdomain of it, and the domain is not
-//!   single-label (`com`, `localhost`) and not an IP address; otherwise the whole cookie is
-//!   refused. There is no public-suffix list (`co.uk` is accepted).
+//!   single-label (`com`, `localhost`), not an IP address and not a public suffix (`co.uk`,
+//!   `github.io`; hostlib/psl.zig); otherwise the whole cookie is refused. A public suffix
+//!   that is the request host itself gives a host-only cookie, as in browsers.
 //! - `Path` (the default path is the request path up to its last `/`) matches on a `/`
 //!   boundary. `Secure` cookies are neither stored from nor sent over plain `http`.
 //! - `Max-Age` wins over `Expires`; a cookie that is expired when it arrives deletes the cookie
@@ -18,6 +19,7 @@
 //! A `Jar` is not thread-safe; `http.zig` guards its jar with a lock.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const psl = @import("psl");
 
 /// The most cookies kept; a new one over this evicts the oldest.
 pub const max_cookies = 512;
@@ -99,9 +101,16 @@ pub const Jar = struct {
         var host_only = true;
         var cdomain: []const u8 = t.host;
         if (domain) |d| {
-            if (std.mem.indexOfScalar(u8, d, '.') == null or isIp(d) or !domainMatches(t.host, d)) return;
-            cdomain = d;
-            host_only = false;
+            if (std.mem.indexOfScalar(u8, d, '.') == null or isIp(d)) return;
+            if (psl.isPublicSuffix(d)) {
+                // A public suffix is no cookie domain: only the host that is that suffix may
+                // set it, and then for itself alone (as browsers do).
+                if (!std.mem.eql(u8, d, t.host)) return;
+            } else {
+                if (!domainMatches(t.host, d)) return;
+                cdomain = d;
+                host_only = false;
+            }
         }
         if (secure and !t.https) return;
         if (max_age) |n| expires = if (n <= 0) std.math.minInt(i64) else now +| n;

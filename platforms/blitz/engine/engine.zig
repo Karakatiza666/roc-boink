@@ -26,6 +26,12 @@ const ops = @import("ops.zig");
 const compile = shared.compile;
 /// Build options (`host/build.rs` writes the module): `sets`, `gates`, `dev`.
 const options = @import("engine_options");
+/// The public-suffix lookup of the host's cookie jar (hostlib/psl.zig, F12): this object is the
+/// one Zig object the Rust host links, so the C function `boink_psl_suffix_len` lives here.
+const psl = @import("psl");
+comptime {
+    _ = &psl.boink_psl_suffix_len;
+}
 
 const RocStr = abi.RocStr;
 const Callable = abi.RocErasedCallable;

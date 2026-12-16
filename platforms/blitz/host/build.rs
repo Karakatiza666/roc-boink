@@ -59,16 +59,33 @@ fn main() {
     if std::fs::read_to_string(&options).ok().as_deref() != Some(text.as_str()) {
         std::fs::write(&options, text).expect("engine_options.zig");
     }
+    // The public-suffix trie (hostlib/psl.zig, F12): the generator turns the pinned list into
+    // the blob that the `psl` module embeds as `psl_data`.
+    let psl_bin = out.join("psl.bin");
+    let gen_status = Command::new(&zig)
+        .arg("run")
+        .arg(repo.join("hostlib/psl_gen.zig"))
+        .arg("--")
+        .arg(repo.join("hostlib/psl/public_suffix_list.dat"))
+        .arg(&psl_bin)
+        .env("ZIG_LOCAL_CACHE_DIR", out.join("zig-cache"))
+        .env("ZIG_GLOBAL_CACHE_DIR", out.join("zig-global-cache"))
+        .status()
+        .unwrap_or_else(|e| panic!("cannot run {}: {e}", zig.display()));
+    assert!(gen_status.success(), "zig run of hostlib/psl_gen.zig failed");
     let status = Command::new(&zig)
         .args(["build-lib", "-static", "-fPIC", crt, "-fno-ubsan-rt", "-lc", "-ffunction-sections", "-fdata-sections"])
         .arg(format!("-O{mode}"))
         .args(["-target", &target])
         .args(["--name", name])
         .arg(format!("-femit-bin={}", out.join(format!("lib{name}.a")).display()))
-        .args(["--dep", "boink_engine", "--dep", "engine_options"])
+        .args(["--dep", "boink_engine", "--dep", "engine_options", "--dep", "psl"])
         .arg(format!("-Mroot={}", adapter.display()))
         .arg(format!("-Mboink_engine={}", engine.display()))
         .arg(format!("-Mengine_options={}", options.display()))
+        .args(["--dep", "psl_data"])
+        .arg(format!("-Mpsl={}", repo.join("hostlib/psl.zig").display()))
+        .arg(format!("-Mpsl_data={}", psl_bin.display()))
         .env("ZIG_LOCAL_CACHE_DIR", out.join("zig-cache"))
         .env("ZIG_GLOBAL_CACHE_DIR", out.join("zig-global-cache"))
         .status()
@@ -76,7 +93,7 @@ fn main() {
     assert!(status.success(), "zig build-lib of the engine failed");
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static={name}");
-    for dir in ["platforms/blitz/engine", "hostlib/engine"] {
+    for dir in ["platforms/blitz/engine", "hostlib/engine", "hostlib/psl", "hostlib/psl.zig", "hostlib/psl_gen.zig"] {
         println!("cargo:rerun-if-changed={}", repo.join(dir).display());
     }
     println!("cargo:rerun-if-env-changed=BOINK_ZIG");

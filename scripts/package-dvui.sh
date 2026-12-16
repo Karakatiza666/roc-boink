@@ -138,6 +138,11 @@ licenses() { # out_file
 		section "tls-records (the TLS 1.2/1.3 record layer)" "zig/tls-records/LICENSE"
 		section "Taffy (MIT; its Zig port, zig/taffy, is the engine of \`layout: css\`)" "zig/taffy/LICENSE"
 		section "Zig standard library and compiler_rt (MIT)" "zig/boink/licenses/zig-LICENSE"
+		echo "## Public Suffix List (MPL-2.0)"
+		echo
+		echo "The Public Suffix List (\`hostlib/psl/public_suffix_list.dat\`, version 2026-12-13_18-26-49_UTC, commit 52389f110536e0a394bb64e93ed532183506f2da of the list; \`hostlib/psl_gen.zig\` turns it into the trie of the cookie jar): https://publicsuffix.org/list/public_suffix_list.dat, https://github.com/publicsuffix/list. The text of the license follows."
+		echo
+		section "Public Suffix List license (MPL-2.0)" "hostlib/psl/LICENSE-MPL-2.0"
 		echo "## GNU C Library start files (crt1.o, libc_nonshared.a; LGPL-2.1-or-later with the linking exception)"
 		echo
 		echo "Built by Zig from the GNU C Library (glibc $GLIBC); the source is in Zig (https://ziglang.org), \`lib/libc/glibc/\`. The notice of the start code (\`csu/abi-note.S\`) with its exception is below; the full texts are \`licenses/glibc/LICENSES\` and \`licenses/LGPL-2.1.txt\`. The \`*.so.*\` files of the target are stub libraries (symbol tables made by Zig): an executable uses the system's GNU C Library at run time."

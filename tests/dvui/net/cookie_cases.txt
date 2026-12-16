@@ -145,6 +145,39 @@ get http://d.test/x => other=1; w2=1
 set http://d.test/ | other=; Max-Age=0; Path=/x
 get http://d.test/x => w2=1
 
+# A public suffix is no cookie domain (hostlib/psl.zig, the Public Suffix List): `co.uk` is
+# refused, `example.co.uk` is a registrable domain.
+reset
+set http://www.example.co.uk/ | a=1; Domain=co.uk
+get http://www.example.co.uk/ => -
+get http://other.co.uk/ => -
+set http://www.example.co.uk/ | b=1; Domain=example.co.uk
+get http://example.co.uk/ => b=1
+get http://www.example.co.uk/ => b=1
+get http://other.co.uk/ => -
+# The private section too: `github.io` is a suffix, `me.github.io` is not.
+reset
+set http://me.github.io/ | c=1; Domain=github.io
+get http://me.github.io/ => -
+get http://you.github.io/ => -
+set http://me.github.io/ | d=1; Domain=me.github.io
+get http://www.me.github.io/ => d=1
+# A host that is a public suffix may set its own cookie, for itself alone (host-only).
+set http://github.io/ | h=1; Domain=github.io
+get http://github.io/ => h=1
+get http://me.github.io/ => d=1
+# A wildcard rule (`*.ck`): `b.ck` is a suffix, `a.b.ck` is not.
+reset
+set http://a.b.ck/ | w=1; Domain=b.ck
+get http://a.b.ck/ => -
+set http://www.a.b.ck/ | w=2; Domain=a.b.ck
+get http://x.a.b.ck/ => w=2
+# An exception to it (`!www.ck`): `www.ck` is not a suffix, so it is a cookie domain.
+reset
+set http://www.ck/ | e=1; Domain=www.ck
+get http://sub.www.ck/ => e=1
+get http://other.ck/ => -
+
 # HttpOnly and SameSite are accepted and change nothing; so is an unknown attribute.
 reset
 set http://h.test/ | v=1; HttpOnly; SameSite=Strict; Priority=High; Partitioned

@@ -417,6 +417,12 @@ pub fn build(b: *std.Build) void {
     // handle bound, range reads, handle ids after a fresh start. Its libc reads need libc.
     const store_test = b.addTest(.{ .name = "hostlib-store", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/store.zig"), .target = native, .link_libc = true }) });
     test_native.dependOn(&b.addRunArtifact(store_test).step);
+    // The public-suffix lookup of the native hosts' cookie jars (hostlib/psl.zig, F12): the
+    // official test vectors against the trie that psl_gen.zig builds from the pinned list.
+    const psl_test = b.addTest(.{ .name = "hostlib-psl", .root_module = pslModule(b, native, .Debug) });
+    const psl_run = b.addRunArtifact(psl_test);
+    test_native.dependOn(&psl_run.step);
+    b.step("test-psl", "The official public-suffix test vectors against hostlib/psl.zig (part of test-native)").dependOn(&psl_run.step);
     // The allocator through its wasm test driver, with and without block headers.
     {
         const run = b.addSystemCommand(&.{ "node", "tests/alloc/alloc_test.mjs" });
@@ -1614,7 +1620,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
         .optimize = dvui_optimize,
         .link_libc = true,
         .sanitize_thread = dvui_tsan,
-        .imports = &.{.{ .name = "tls_records", .module = tls_records }},
+        .imports = &.{ .{ .name = "tls_records", .module = tls_records }, .{ .name = "psl", .module = pslModule(b, null, null) } },
     });
     const net_unit = b.addRunArtifact(b.addTest(.{ .name = "net-unit", .root_module = net_mod }));
     net_unit.has_side_effects = true;
@@ -1841,7 +1847,24 @@ fn addSpecDvuiWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
     step.dependOn(&run.step);
 }
 
+/// The public-suffix lookup (hostlib/psl.zig) with its trie: `psl_gen.zig`, built for the build
+/// machine, turns hostlib/psl/public_suffix_list.dat into the blob that the module embeds as
+/// `psl_data`. No generated file is committed. The Blitz host's build.rs does the same by hand.
+fn pslModule(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode) *std.Build.Module {
+    const gen = b.addExecutable(.{ .name = "psl-gen", .root_module = b.createModule(.{
+        .root_source_file = b.path("hostlib/psl_gen.zig"),
+        .target = b.graph.host,
+    }) });
+    const run = b.addRunArtifact(gen);
+    run.addFileArg(b.path("hostlib/psl/public_suffix_list.dat"));
+    const blob = run.addOutputFileArg("psl.bin");
+    const m = b.createModule(.{ .root_source_file = b.path("hostlib/psl.zig"), .target = target, .optimize = optimize });
+    m.addAnonymousImport("psl_data", .{ .root_source_file = blob });
+    return m;
+}
+
 fn addTls(b: *std.Build, m: *std.Build.Module) void {
+    m.addImport("psl", pslModule(b, null, null));
     m.addImport("tls_records", b.dependency("tls_records", .{}).module("tls_records"));
     m.addImport("boink_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
     // ST1b: storage and picked files (hostlib/store.zig, the macOS adapter's store).

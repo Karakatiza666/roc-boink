@@ -281,6 +281,7 @@ The licenses of the code in this {WHAT} and in an executable built with it. Boin
 | | Mozilla's CA root certificates, in webpki-root-certs (CDLA-Permissive-2.0) | "License texts", webpki-root-certs |
 | | The shaders of Vello (Apache-2.0 OR MIT, or the Unlicense), wgpu and naga (MIT OR Apache-2.0) | "License texts", vello_shaders, wgpu, wgpu-core, naga |
 | | Blitz's default style sheet, from Firefox (MPL-2.0), with the Mozilla Bullet font in it | `licenses/MPL-2.0.txt`, "Source code under the MPL" |
+| | The Public Suffix List (MPL-2.0), as the trie of the cookie jar | `licenses/MPL-2.0.txt`, "Source code under the MPL" |
 | `targets/*/libunwind.a`{", `targets/x64mingw/unwind.lib`" if bundle else ""} | LLVM libunwind, and `gcc_personality_v0` of LLVM compiler-rt, built by Zig (Apache-2.0 WITH LLVM-exception) | `licenses/boink/llvm-LICENSE.TXT` |
 | `targets/*/Scrt1.o`, `libc_nonshared.a` | Start code and wrappers of the GNU C Library (LGPL-2.1-or-later with the exception below) | "GNU C Library" below, `licenses/glibc/`, `licenses/LGPL-2.1.txt` |
 | `targets/*/*.so.*` | Stub libraries: symbol tables made by Zig. An executable uses the system's GNU C Library at run time | none |
@@ -293,7 +294,7 @@ A crate with a choice of licenses ("A OR B") is used here under any of them.
 ## Source code under the MPL
 
 These parts are under the Mozilla Public License 2.0 (`licenses/MPL-2.0.txt`). Their source code is at these addresses. The patches are in this archive and in {REPO} under `{PATCHES}/`, at the tag of this release.
-""", *mpl, f"- Blitz's default style sheet (`packages/blitz-dom/assets/default.css`): https://github.com/DioxusLabs/blitz at commit {blitz_rev}, with the patches of `licenses/blitz-patches/blitz/`", f"""
+""", *mpl, "- The Public Suffix List (`hostlib/psl/public_suffix_list.dat`, version 2026-12-13_18-26-49_UTC, commit 52389f110536e0a394bb64e93ed532183506f2da of the list; `hostlib/psl_gen.zig` turns it into the trie of the cookie jar): https://publicsuffix.org/list/public_suffix_list.dat, https://github.com/publicsuffix/list", f"- Blitz's default style sheet (`packages/blitz-dom/assets/default.css`): https://github.com/DioxusLabs/blitz at commit {blitz_rev}, with the patches of `licenses/blitz-patches/blitz/`", f"""
 ## Patched crates
 
 Boink builds these with changes: Blitz (blitz-dom, blitz-html, blitz-paint, blitz-traits, accesskit_xplat, stylo_taffy, debug_timer: https://github.com/DioxusLabs/blitz at commit {blitz_rev}, `licenses/blitz-patches/blitz/`) and {', '.join(f'{n} (`licenses/blitz-patches/{d}/`)' for n, d in sorted(patched.items()))}. Each directory's `series` is the order of its patches, and its `README.md` says what they change.

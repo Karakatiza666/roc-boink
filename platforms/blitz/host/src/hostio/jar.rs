@@ -5,8 +5,10 @@
 //!
 //! - A cookie is **host-only** (no `Domain`) or a **domain cookie**. A `Domain` is accepted only
 //!   when the request host is that domain or a subdomain of it, and the domain is not
-//!   single-label (`com`, `localhost`) and not an IP address; otherwise the whole cookie is
-//!   refused. There is no public-suffix list (`co.uk` is accepted).
+//!   single-label (`com`, `localhost`), not an IP address and not a public suffix (`co.uk`,
+//!   `github.io`; `hostlib/psl.zig`, called through the C ABI); otherwise the whole cookie is
+//!   refused. A public suffix that is the request host itself gives a host-only cookie, as in
+//!   browsers.
 //! - `Path` (the default path is the request path up to its last `/`) matches on a `/`
 //!   boundary. `Secure` cookies are neither stored from nor sent over plain `http`.
 //! - `Max-Age` wins over `Expires`; a cookie that is expired when it arrives deletes the cookie
@@ -64,6 +66,18 @@ impl<'a> Target<'a> {
         let path = tail.split(['?', '#']).next().unwrap_or("");
         Some(Target { https, host: host.to_ascii_lowercase(), path: if path.is_empty() { "/" } else { path } })
     }
+}
+
+unsafe extern "C" {
+    /// `hostlib/psl.zig`, in the engine library: the length in bytes of the public suffix at
+    /// the end of a lowercase ASCII host.
+    fn boink_psl_suffix_len(host: *const u8, len: usize) -> usize;
+}
+
+/// Whether `host` is a public suffix itself (`co.uk`, `github.io`), by the Public Suffix List.
+fn is_public_suffix(host: &str) -> bool {
+    // SAFETY: the pointer and length are those of a live `str`; the function only reads them.
+    !host.is_empty() && unsafe { boink_psl_suffix_len(host.as_ptr(), host.len()) } == host.len()
 }
 
 fn is_ip(host: &str) -> bool {
@@ -158,10 +172,21 @@ impl Jar {
         }
         let (cdomain, host_only) = match domain {
             Some(d) => {
-                if !d.contains('.') || is_ip(&d) || !domain_matches(&t.host, &d) {
+                if !d.contains('.') || is_ip(&d) {
                     return;
                 }
-                (d, false)
+                if is_public_suffix(&d) {
+                    // A public suffix is no cookie domain: only the host that is that suffix
+                    // may set it, and then for itself alone (as browsers do).
+                    if d != t.host {
+                        return;
+                    }
+                    (d, true)
+                } else if domain_matches(&t.host, &d) {
+                    (d, false)
+                } else {
+                    return;
+                }
             }
             None => (t.host.clone(), true),
         };
