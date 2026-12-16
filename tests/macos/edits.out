@@ -1,0 +1,82 @@
+> start
+= TEMPLATE 2 PROTO 15 ATTRDEF 10 HANDLER 3 SLOT 1 CLONE 5 TEXT 8 ATTR 16 | views 18 calls 25 blocks 5
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (hstack :spacing "8"
+      (button "Count")
+      (button "Mark")
+      (button "Keep"))
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8"
+        (text "a")
+        (text :color "secondary-label" "0"))
+      (row :spacing "8"
+        (text "b")
+        (text :color "secondary-label" "0"))
+      (row :spacing "8"
+        (text "c")
+        (text :color "secondary-label" "0"))
+      (row :spacing "8"
+        (text "d")
+        (text :color "secondary-label" "0")))))
+> click button "Count"
+= TEXT 2 | views 0 calls 2 blocks 5
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (hstack :spacing "8"
+      (button "Count")
+      (button "Mark")
+      (button "Keep"))
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8"
+        (text "a")
+        (text :color "secondary-label" "0"))
+      (row :spacing "8"
+        (text "b")
+        (text :color "secondary-label" "1"))
+      (row :spacing "8"
+        (text "c")
+        (text :color "secondary-label" "0"))
+      (row :spacing "8"
+        (text "d")
+        (text :color "secondary-label" "1")))))
+> click button "Mark"
+= TEXT 1 | views 0 calls 1 blocks 5
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (hstack :spacing "8"
+      (button "Count")
+      (button "Mark")
+      (button "Keep"))
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8"
+        (text "a!")
+        (text :color "secondary-label" "0"))
+      (row :spacing "8"
+        (text "b")
+        (text :color "secondary-label" "1"))
+      (row :spacing "8"
+        (text "c")
+        (text :color "secondary-label" "0"))
+      (row :spacing "8"
+        (text "d")
+        (text :color "secondary-label" "1")))))
+> click button "Keep"
+= REMOVE 2 | views 0 calls 0 blocks 3
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (hstack :spacing "8"
+      (button "Count")
+      (button "Mark")
+      (button "Keep"))
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8"
+        (text "a!")
+        (text :color "secondary-label" "0"))
+      (row :spacing "8"
+        (text "c")
+        (text :color "secondary-label" "0")))))

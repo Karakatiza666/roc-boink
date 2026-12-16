@@ -1,0 +1,13 @@
+# examples/macos/edits_tpl on the Linux test host (zig build macos-linux-test), PF4: reporting
+# maps and a filter. A map reports `patch` with the mask of the changed fields: "Count" writes
+# `n` of rows 2 and 4, so only their `n` holes are called (2 calls, no keys call); "Mark" writes
+# the label of the first row (1 call). "Keep" removes the two rows with n 1: a REMOVE each, no
+# hole call.
+start
+dump
+click button "Count"
+dump
+click button "Mark"
+dump
+click button "Keep"
+dump

@@ -12,6 +12,8 @@ import core.Http
 # mount is the last report); `twice` (a mount, then a prepend that shifts it) reconciles in
 # full. `both` edits two lists: a report does not name its list, so boink reports the edits
 # of the first list only (ED1b): `items` applies its swap, and `rows` reconciles in full.
+# PF4: `relabel` (a `map`) and `keep-odd` (a `keep_if`) report the changed or removed rows
+# (`patch`, `remove`); the DVUI view flavor has no field table, so a `patch` reconciles in full.
 Row : { id : U64, name : Str }
 
 Item : { id : U64, q : Str }
@@ -69,6 +71,8 @@ init! = |_args, _ctx| {
 			rows = rows.append(row_of(next))
 			next = next + 1
 		}}>two lists</button>
+		<button id="relabel" onclick={|_| rows = rows.map(|r| if r.id == 2 { ..r, name: "${r.name}!" } else r)}>relabel row 2</button>
+		<button id="keep-odd" onclick={|_| rows = rows.keep_if(|r| r.id % 2 == 1)}>keep odd ids</button>
 		{#each rows as row (row.id)}
 			<label class="row">{row.name}</label>
 		{/each}

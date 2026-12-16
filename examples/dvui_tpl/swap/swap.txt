@@ -81,3 +81,14 @@ expect calls 9
 expect texts label.row "r8" "r5" "r1" "r2" "r4" "r6" "r9" "r10"
 expect texts label.got "A" "B" "C"
 expect law
+# PF4: a map and a filter (docs/TEMPLATES_DESIGN.md 4.5). The report is `patch` (row 2 changed):
+# the DVUI engine has no field table, so it reconciles the list in full (the keys hole and the
+# 8 labels: 9 calls). A keep_if reports `remove` and frees the blocks with no keys call.
+click #relabel
+expect calls 9
+expect texts label.row "r8" "r5" "r1" "r2!" "r4" "r6" "r9" "r10"
+expect law
+click #keep-odd
+expect calls 0
+expect texts label.row "r5" "r1" "r9"
+expect law

@@ -1,0 +1,33 @@
+<script lang="roc">
+import core.Ctx
+
+# Reporting maps and filters on the macOS platform (PF4, docs/TEMPLATES_DESIGN.md 4.5; the
+# transcript is tests/macos/edits.out). `rows = rows.map(f)` reports the changed rows with the
+# mask of their changed fields, so the adapter's engine calls only the holes that read a changed
+# field, in those rows: "Count" changes `n` of the even ids (the `n` text of two rows), "Mark" the
+# label of the first row. `keep_if` reports the removed rows: a REMOVE for each, no hole call.
+Row : { id : U64, n : U64, label : Str }
+
+Model : { rows : List(Row) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: [{ id: 1, n: 0, label: "a" }, { id: 2, n: 0, label: "b" }, { id: 3, n: 0, label: "c" }, { id: 4, n: 0, label: "d" }] }
+</script>
+
+<vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(360)}>
+	<hstack spacing={8}>
+		<button onclick={|_| rows = rows.map(|r| if r.id % 2 == 0 { ..r, n: r.n + 1 } else r)}>Count</button>
+		<button onclick={|_| rows = rows.map_with_index(|r, i| if i == 0 { ..r, label: "${r.label}!" } else r)}>Mark</button>
+		<button onclick={|_| rows = rows.keep_if(|r| r.n < 1)}>Keep</button>
+	</hstack>
+	<list opening-height={320} width={Fill} height={Fill}>
+		{#each rows as r (r.id)}
+			<row spacing={8}>
+				<text>{r.label}</text>
+				<text color={SecondaryLabel}>{r.n}</text>
+			</row>
+		{/each}
+	</list>
+</vstack>
