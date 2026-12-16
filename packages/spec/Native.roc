@@ -1745,15 +1745,20 @@ canceled_answer = |kind| if (kind >= 100) pack(2, 0, "", []) else { status: 0, b
 fresh_wait! : Native.Cell(s), State(s), U32, U64, Str, Str, List(U8) => { status : U16, body : List(U8) }
 fresh_wait! = |cell, st, kind, num, a, b, c| {
 	req = request_of(kind, a, b, c)
+	# The lock a take (kind 178) names stands in the entry's `url`: `lock_wait` reads it back.
 	url = match req {
 		Ok(r) => r.url
-		Err(_) => ""
+		Err(_) => if (kind == 178) a else ""
 	}
 	before = (cell.release!)({})
 	(cell.hold!)(before)
-	(ans, delay) = match stream_wait(st, before.log, kind, num, url) {
-		Ok(got) => got
-		Err(_) => (raw_wait!(cell, st, kind, a, b, c), request_delay(st.stubs, kind, url))
+	(ans, delay) = match lock_wait(before.log, kind, num, url) {
+		Ok(got) => (got, 0)
+		Err(_) =>
+			match stream_wait(st, before.log, kind, num, url) {
+				Ok(got) => got
+				Err(_) => (raw_wait!(cell, st, kind, a, b, c), request_delay(st.stubs, kind, url))
+			}
 	}
 	held = (cell.release!)({})
 	entry = { kind, num, url, ans }
@@ -1860,6 +1865,43 @@ stream_wait = |st, log, kind, num, url|
 	} else {
 		Err(NotStream)
 	}
+
+# `Io` kinds 178 and 179 (`io.exclusive!`): a run is one task, so its locks are its own. A take
+# of a name the run holds already is the nested case the host reports at once (6); any other take
+# is granted (a run has no other holder to wait for) with the next hold number; a release of a hold
+# the run has gives 200, any other number 4. A hold ends with the run (its log is gone with it).
+lock_wait : List(LogEntry), U32, U64, Str -> Try({ status : U16, body : List(U8) }, [NotLock])
+lock_wait = |log, kind, num, name|
+	if kind == 178 {
+		held = live_holds(log)
+		if held.any(|h| h.name == name) {
+			Ok(pack(6, 0, "exclusive: already held by this task", []))
+		} else {
+			Ok(pack(200, log.count_if(|e| e.kind == 178).to_u64() + 1, "", []))
+		}
+	} else if kind == 179 {
+		Ok(pack(if (live_holds(log).any(|h| h.id == num)) 200 else 4, 0, "", []))
+	} else {
+		Err(NotLock)
+	}
+
+# The locks a run holds: each granted take (kind 178) by its number, not yet released (179).
+live_holds : List(LogEntry) -> List({ id : U64, name : Str })
+live_holds = |log| {
+	var $n = 0.U64
+	var $out = []
+	for e in log {
+		if e.kind == 178 {
+			$n = $n + 1
+			if e.ans.status == 200 {
+				$out = $out.append({ id: $n, name: e.url })
+			}
+		} else if e.kind == 179 {
+			$out = $out.keep_if(|h| h.id != e.num)
+		}
+	}
+	$out
+}
 
 # One wait that is not a stream's: kind 1 a request by URL from the stubs, 2 sleep at once
 # (16.10 Q3), 3 and 4 digests, 5 the virtual clock, 6 the location, 7 the next `answer-port`;

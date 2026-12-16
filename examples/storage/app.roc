@@ -33,12 +33,18 @@ import core.Lens
 #   key is written and its part shows.
 # - `#ticker` (in the same `show`): a task node that sleeps for a minute. The hide cancels
 #   it, and its end writes nothing: the hide is one update (TC3).
-Model : { shown : Bool, hits : U64, theme : Str, note : Str, out : Str }
+# - `io.exclusive!` (ST10): `#inc` runs a task that adds 1 to the key "cnt" 20 times, each a
+#   read, a wait of 3 ms and a write inside the lock "cnt": two pages of one browser context
+#   that do it give 40, as the lock lets no page read between another's read and write. `#hold`
+#   shows a task node that takes the lock "h" and keeps it; `#wait` shows one that takes "h"
+#   when it can and says so (`#out` "got"); `#release` and `#unwait` hide them. A task hidden
+#   while it holds or waits gives the lock up (the hold belongs to the task).
+Model : { shown : Bool, hits : U64, theme : Str, note : Str, out : Str, holding : Bool, waiting : Bool }
 
 main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { shown: Bool.False, hits: 0, theme: "light", note: "", out: "" }
+init! = |_flags, _ctx| { shown: Bool.False, hits: 0, theme: "light", note: "", out: "", holding: Bool.False, waiting: Bool.False }
 
 counter : Stored(U64)
 counter = Stored.local("n", Codec.json({}))
@@ -114,6 +120,68 @@ write_after! = |key, io| {
 	Ok(key)
 }
 
+cnt_key : Stored(U64)
+cnt_key = Stored.local("cnt", Codec.json({}))
+
+# One increment of "cnt" inside the lock, with a wait between the read and the write.
+bump_cnt! : Io(Model) => Try({}, [Canceled, Failed(Str)])
+bump_cnt! = |io|
+	io.exclusive!(
+		"cnt",
+		|held| {
+			n =
+				match held.load!(cnt_key) {
+					Ok(v) => v
+					Err(Canceled) => return Err(Canceled)
+					Err(_) => 0
+				}
+			held.sleep!(3)?
+			_ = held.store!(cnt_key, n + 1)
+			Ok({})
+		},
+	)
+
+repeat_cnt! : Io(Model), U64 => Try({}, [Canceled, Failed(Str)])
+repeat_cnt! = |io, times| {
+	var $result = Ok({})
+	for _ in List.repeat({}, times) {
+		if ($result.is_ok()) {
+			$result = bump_cnt!(io)
+		}
+	}
+	$result
+}
+
+inc! : Io(Model) => Try({}, [Canceled, Failed(Str)])
+inc! = |io| {
+	repeat_cnt!(io, 20)?
+	io.write!(|m| { ..m, out: "inc done" })
+	Ok({})
+}
+
+# Take "h" and keep it until the task goes.
+hold! : Io(Model) => Try({}, [Canceled, Failed(Str)])
+hold! = |io|
+	io.exclusive!(
+		"h",
+		|held| {
+			held.write!(|m| { ..m, out: "holding" })
+			held.sleep!(600000)?
+			Ok({})
+		},
+	)
+
+# Take "h" when it is free.
+wait_for! : Io(Model) => Try({}, [Canceled, Failed(Str)])
+wait_for! = |io|
+	io.exclusive!(
+		"h",
+		|held| {
+			held.write!(|m| { ..m, out: "got" })
+			Ok({})
+		},
+	)
+
 shows : Str, Str -> View(Model)
 shows = |id, k| el("p", [attr("id", id)], [text(k)])
 
@@ -164,6 +232,20 @@ view =
 					m
 				},
 			),
+			button(
+				"inc",
+				"Inc",
+				|m, ctx| {
+					ctx.run!(inc!)
+					m
+				},
+			),
+			button("hold", "Hold", |m, _| { ..m, holding: Bool.True }),
+			button("release", "Release", |m, _| { ..m, holding: Bool.False }),
+			button("wait", "Wait", |m, _| { ..m, waiting: Bool.True, out: "" }),
+			button("unwait", "Unwait", |m, _| { ..m, waiting: Bool.False }),
+			Html.show(|m| m.holding, Html.task("hold", hold!)),
+			Html.show(|m| m.waiting, Html.task("wait", wait_for!)),
 			Html.await(|_| "tb", bin!, text("tb..."), |v| shows("tb", v), |_| text("tb failed")),
 			Html.await(|_| "a", bump!, text("a..."), |v| shows("a", v), |_| text("a failed")),
 			Html.await(|_| "b", bump!, text("b..."), |v| shows("b", v), |_| text("b failed")),

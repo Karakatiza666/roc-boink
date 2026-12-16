@@ -96,6 +96,7 @@
 use crate::completion::{self, Completion};
 use crate::engine;
 use crate::hostio::{self, Cancel};
+use crate::locks;
 use crate::roc::{self, host};
 use crate::store;
 use crate::roc_platform_abi::{AnonStruct9106d6e78a7e5106 as Answer, RocBox, RocErasedCallable, RocListWith, RocStr, Template, incref_box, roc_drop_model};
@@ -284,7 +285,9 @@ const TAG_WATCH: u64 = 1 << 62;
 const TAG_PROC: u64 = 1 << 61;
 /// An HTTP transfer (`Http.open!`, `hostio::stream`).
 const TAG_XFER: u64 = 1 << 60;
-const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_XFER;
+/// An exclusive section's hold (`io.exclusive!`, `locks.rs`).
+const TAG_LOCK: u64 = 1 << 59;
+const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_XFER | TAG_LOCK;
 
 /// The counters of the run (cumulative).
 #[derive(Default, Clone, Copy)]
@@ -2165,6 +2168,11 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
             wait_status(ok)
         }
         1 => request(i, num, a),
+        78 => lock_take(i, a),
+        79 => {
+            a.release();
+            answer(if locks::release(num & !TAG_MASK) { 200 } else { 4 }, 0, b"", b"")
+        }
         10 => {
             a.release();
             if m == Mode::Real {
@@ -2533,6 +2541,8 @@ fn release_conn(t: *mut Task, id: u64) {
         } else if id & TAG_XFER != 0 {
             note(format!("t{label} transfer x{} released (scope end)", id & !TAG_MASK));
             hostio::stream::remove(id & !TAG_MASK);
+        } else if id & TAG_LOCK != 0 {
+            release_lock(label, id);
         } else {
             let s = ts();
             s.conns_held = s.conns_held.saturating_sub(1);
@@ -2887,7 +2897,9 @@ fn ws_receive_sim(i: *mut Info, id: u64, within: Option<u64>) -> Answer {
 // `real_res_call` (`hostio`).
 
 fn release_res(label: u32, id: u64) {
-    if id & TAG_WATCH != 0 {
+    if id & TAG_LOCK != 0 {
+        release_lock(label, id);
+    } else if id & TAG_WATCH != 0 {
         note(format!("t{label} watch w{} released (scope end)", id & !TAG_MASK));
         if let Some(n) = ts().sim_watches.iter().position(|w| w.id == id) {
             let w = ts().sim_watches.swap_remove(n);
@@ -2901,6 +2913,54 @@ fn release_res(label: u32, id: u64) {
             let s = ts().sim_spawns.swap_remove(n);
             for (tid, seq) in s.waiters {
                 sched::wake_if(tid, seq);
+            }
+        }
+    }
+}
+
+/// A scope ended: end the hold `id` (`TAG_LOCK`), if kind 79 has not ended it already.
+fn release_lock(label: u32, id: u64) {
+    if locks::release(id & !TAG_MASK) {
+        note(format!("t{label} lock l{} released (scope end)", id & !TAG_MASK));
+    }
+}
+
+/// Kind 78 (`io.exclusive!` takes a lock): poll for it until it is free, on the scheduler's
+/// clock, so a canceled task stops waiting at once. 200 and the hold's number (the hold goes
+/// to the task's scope); 6 when this task holds the name already or the lock file cannot be
+/// opened; 2 when canceled.
+fn lock_take(i: *mut Info, a: &mut Args) -> Answer {
+    let name = a.text();
+    a.release();
+    let serial = inf(i).serial;
+    if inf(i).canceled {
+        sched::begin_wait();
+        return wait_status(false);
+    }
+    let dir = if mode() == Mode::Real {
+        let d = hostio::files::data_dir();
+        if d.0 != crate::hostio::status::OK {
+            return answer(6, 0, &d.2, b"");
+        }
+        Some(format!("{}/boink-locks", String::from_utf8_lossy(&d.2)))
+    } else {
+        None
+    };
+    loop {
+        match locks::try_take(dir.as_deref(), serial as u64, &name) {
+            locks::Take::Held(n) => {
+                sched::add_conn(TAG_LOCK | n);
+                note(format!("t{serial} lock l{n} {name}"));
+                return answer(200, TAG_LOCK | n, b"", b"");
+            }
+            locks::Take::Nested => return answer(6, 0, b"exclusive: already held by this task", b""),
+            locks::Take::Failed(why) => return answer(6, 0, why.as_bytes(), b""),
+            locks::Take::Busy => {
+                inf(i).busy_turns = 0;
+                if !sched::sleep_for(locks::POLL_MS * MS) {
+                    note(format!("t{serial} lock {name}: canceled"));
+                    return wait_status(false);
+                }
             }
         }
     }

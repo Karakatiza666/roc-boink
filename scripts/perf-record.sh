@@ -19,6 +19,7 @@
 #                          (scripts/strip-js-comments.mjs, SJ1)
 #   web/router.js.raw, web/router.js.br   the same of router.js, the router's add-on (RT4)
 #   web/stream.js.raw, web/stream.js.br   the same of stream.js, the add-on of HTTP transfers (F10)
+#   web/locks.js.raw, web/locks.js.br     the same of locks.js, the add-on of `Io.exclusive!` (ST10)
 #   web/pointer.js.raw, web/pointer.js.br the same of pointer.js, the pointer add-on (EV2)
 #   blitz/libhost-<profile>.a, dvui/headless/libhost.a     host bytes, recorded only
 #                          (budget "-"): only --hosts measures them (zig build dvui-release,
@@ -134,7 +135,7 @@ while read -r key opt src; do
 done <<< "$APPS"
 
 # The runtime.js and the add-ons a release ships: without their comments (SJ1, scripts/strip-js-comments.mjs).
-for js in runtime.js router.js stream.js pointer.js; do
+for js in runtime.js router.js stream.js pointer.js locks.js; do
 	rt=$WORK/$js
 	if ! node scripts/strip-js-comments.mjs "platforms/web/www/$js" "$rt"; then
 		echo "[perf] FAIL $js: the comments were not stripped" >&2

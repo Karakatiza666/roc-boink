@@ -1006,6 +1006,12 @@ step! = |page, st, s|
 		}
 		# The task layer's line of the Blitz and DVUI hosts: the tasks that run now.
 		Host({ words: ["expect", "running", n], .. }) => stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)
+		# The Web Locks the origin holds (`io.exclusive!`, ST10): their names, each without the app's prefix
+		# (up to its last colon), comma-joined; a name with no prefix shows as `unprefixed NAME`.
+		Host({ words: ["expect", "locks", want], .. }) => {
+			got = page.evaluate!("navigator.locks.query().then((q) => q.held.map((l) => (l.name.includes(':') ? l.name.slice(l.name.lastIndexOf(':') + 1) : 'unprefixed ' + l.name)).join(','))").map_err(Str.inspect)?
+			if (got == want) Ok(st) else Err("held locks: ${Emit.quote(got)}")
+		}
 		# The restarts after a trap (KT6): their count, and the calls of `onFatal`.
 		Host({ words: ["expect", "restarts", n], .. }) => stat!(page, st, "app.restarts", U64.from_str(n) ?? 0)
 		Host({ words: ["expect", "fatal", want], .. }) => {

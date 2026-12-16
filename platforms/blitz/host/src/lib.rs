@@ -75,6 +75,8 @@ pub mod hostio;
 pub mod ignored;
 /// What a click on an `<a href>` does (DF5).
 pub mod links;
+/// Exclusive sections (`io.exclusive!`, call kinds 78 and 79; ST10).
+pub mod locks;
 pub mod motion;
 /// The router's port `boink.nav` (RT5).
 pub mod nav;

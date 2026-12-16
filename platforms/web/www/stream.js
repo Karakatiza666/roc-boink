@@ -2,12 +2,12 @@
 // docs/gpu/DESIGN.md 5.3). An add-on: runtime.js calls the page's importer, `await
 // options.addons.stream()`, the first time a task opens a transfer, then `stream(files)` (the
 // picked files by id), which returns the handler of the kinds:
-// `(k, num, text, body, own)` gives a promise of [status, text, body, num], never a rejection.
+// `(k, num, text, body, task)` gives a promise of [status, text, body, num], never a rejection.
 //
 //   105 open: `num` the timeout until the head (0 none), `text` and `body` as kind 1 (directives
 //       included: `boink-max-bytes`, `boink-file`, `boink-credentials`, `boink-redirect`,
-//       `boink-init`, `boink-stream`). 200 and the transfer's id; `own` gives its abort to the
-//       task's scope, which calls it at its end.
+//       `boink-init`, `boink-stream`). 200 and the transfer's id; the task's scope calls its abort at
+//       its end.
 //   106 the next event (waits): 200 with `num` 1 sent (`text` "SENT\tTOTAL"), 2 the head (`text`
 //       the status, then `name\tvalue` lines and `boink-url`), 3 a chunk (`body`), 4 the end
 //       (again on each later read); or 0 network error (`text`), 1 timeout.
@@ -22,8 +22,8 @@
 export function stream(files) {
   const all = new Map();
   let nextId = 1;
-  return async (k, num, text, body, own) => {
-    if (k === 105) return open(num, text, body, own);
+  return async (k, num, text, body, task) => {
+    if (k === 105) return open(num, text, body, (f) => task?.scopes.at(-1)?.conns.push(f));
     const s = all.get(num);
     if (!s) return [0, 'no such transfer'];
     if (k === 106) return s.next();

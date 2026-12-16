@@ -1,0 +1,185 @@
+//! Exclusive sections of a native host (`io.exclusive!`, call kinds 78 and 79, ST10), shared by
+//! the DVUI host and the macOS engine adapter (`Store.Locks`). A hold is a name this process
+//! keeps. With a lock directory it is an open file `<dir>/<name>.lock` under an advisory `flock`
+//! (`LOCK_EX | LOCK_NB`): another process of the app finds it busy, and so does a second open
+//! of the file in this process, as `flock` belongs to the open file description. With no
+//! directory (the simulation, a spec host) the hold is its name only.
+//!
+//! The host owns the waiting and the ownership: a task that finds the name `.busy` sleeps on
+//! its scheduler (a cancel ends the wait at once, and the loop never blocks in `flock`), and
+//! it ends the hold (`release`) when the task's scope ends or kind 79 comes, so a task that
+//! ends or is canceled while it holds leaves no lock behind; a process that dies drops its
+//! descriptors, which frees the file locks.
+const std = @import("std");
+const builtin = @import("builtin");
+
+// libc, declared by name (the macOS library does not link libc by name).
+extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
+extern fn close(fd: c_int) c_int;
+extern fn flock(fd: c_int, op: c_int) c_int;
+extern fn mkdir(path: [*:0]const u8, mode: c_uint) c_int;
+
+const mac = builtin.os.tag == .macos;
+const O_RDWR: c_int = 2;
+const O_CREAT: c_int = if (mac) 0x200 else 0o100;
+const O_CLOEXEC: c_int = if (mac) 0x1000000 else 0o2000000;
+const LOCK_EX: c_int = 2;
+const LOCK_NB: c_int = 4;
+
+/// How long a task that waits sleeps between two tries, in milliseconds.
+pub const POLL_MS: u64 = 10;
+
+pub const Take = union(enum) {
+    /// The hold's number.
+    held: u64,
+    /// Another task or process holds the name.
+    busy,
+    /// The same task holds the name: waiting would never end.
+    nested,
+    /// Why the lock file could not be taken.
+    failed: []const u8,
+};
+
+const Hold = struct { id: u64, name: []u8, task: u64, fd: c_int };
+
+const Locks = @This();
+
+gpa: std.mem.Allocator,
+holds: std.ArrayList(Hold) = .empty,
+next: u64 = 1,
+
+pub fn init(gpa: std.mem.Allocator) Locks {
+    return .{ .gpa = gpa };
+}
+
+/// Ends every hold (a host that ends; the unit tests).
+pub fn deinit(l: *Locks) void {
+    for (l.holds.items) |h| {
+        if (h.fd >= 0) _ = close(h.fd);
+        l.gpa.free(h.name);
+    }
+    l.holds.deinit(l.gpa);
+}
+
+/// The lock file of `name` in `dir`: letters, digits, `.`, `_` and `-` as they are, any other
+/// byte as `%XX` (the empty name as `%`), so no name leaves the directory or meets another's.
+pub fn path(gpa: std.mem.Allocator, dir: []const u8, name: []const u8) std.mem.Allocator.Error![:0]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    try out.appendSlice(gpa, dir);
+    try out.append(gpa, '/');
+    if (name.len == 0) try out.append(gpa, '%');
+    for (name) |b| {
+        if (std.ascii.isAlphanumeric(b) or b == '.' or b == '_' or b == '-') {
+            try out.append(gpa, b);
+        } else {
+            var hex: [3]u8 = undefined;
+            _ = std.fmt.bufPrint(&hex, "%{X:0>2}", .{b}) catch unreachable;
+            try out.appendSlice(gpa, &hex);
+        }
+    }
+    try out.appendSlice(gpa, ".lock");
+    return out.toOwnedSliceSentinel(gpa, 0);
+}
+
+/// Take `name` for `task` if it is free. `dir` is the lock directory (a real host) or null.
+pub fn tryTake(l: *Locks, dir: ?[]const u8, task: u64, name: []const u8) Take {
+    for (l.holds.items) |h| {
+        if (std.mem.eql(u8, h.name, name)) return if (h.task == task) .nested else .busy;
+    }
+    var fd: c_int = -1;
+    if (dir) |d| {
+        const p = path(l.gpa, d, name) catch return .{ .failed = "out of memory" };
+        defer l.gpa.free(p);
+        // The directory may be new: one level is made here, the data directory is the host's.
+        const dz = l.gpa.dupeSentinel(u8, d, 0) catch return .{ .failed = "out of memory" };
+        defer l.gpa.free(dz);
+        _ = mkdir(dz.ptr, 0o755);
+        fd = open(p.ptr, O_RDWR | O_CREAT | O_CLOEXEC, @as(c_uint, 0o644));
+        if (fd < 0) return .{ .failed = "cannot open the lock file" };
+        if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+            _ = close(fd);
+            // EWOULDBLOCK is the only failure that means "held" (its value differs by system).
+            return if (std.c._errno().* == @intFromEnum(std.c.E.AGAIN)) .busy else .{ .failed = "cannot lock the lock file" };
+        }
+    }
+    const copy = l.gpa.dupe(u8, name) catch {
+        if (fd >= 0) _ = close(fd);
+        return .{ .failed = "out of memory" };
+    };
+    const id = l.next;
+    l.holds.append(l.gpa, .{ .id = id, .name = copy, .task = task, .fd = fd }) catch {
+        if (fd >= 0) _ = close(fd);
+        l.gpa.free(copy);
+        return .{ .failed = "out of memory" };
+    };
+    l.next += 1;
+    return .{ .held = id };
+}
+
+/// End every hold of `task` (a host with no scopes: the task's end). The number of holds ended.
+pub fn releaseTask(l: *Locks, task: u64) usize {
+    var n: usize = 0;
+    var k: usize = 0;
+    while (k < l.holds.items.len) {
+        if (l.holds.items[k].task != task) {
+            k += 1;
+            continue;
+        }
+        const h = l.holds.swapRemove(k);
+        if (h.fd >= 0) _ = close(h.fd);
+        l.gpa.free(h.name);
+        n += 1;
+    }
+    return n;
+}
+
+/// End hold `id` (closing its file frees the lock). False when there is no such hold.
+pub fn release(l: *Locks, id: u64) bool {
+    for (l.holds.items, 0..) |h, n| {
+        if (h.id != id) continue;
+        if (h.fd >= 0) _ = close(h.fd);
+        l.gpa.free(h.name);
+        _ = l.holds.swapRemove(n);
+        return true;
+    }
+    return false;
+}
+
+test "names stay in the directory" {
+    const p = try path(std.testing.allocator, "/d", "a/b");
+    defer std.testing.allocator.free(p);
+    try std.testing.expectEqualStrings("/d/a%2Fb.lock", p);
+    const e = try path(std.testing.allocator, "/d", "");
+    defer std.testing.allocator.free(e);
+    try std.testing.expectEqualStrings("/d/%.lock", e);
+}
+
+test "two opens of one lock file exclude each other, and a released hold frees it" {
+    const root = std.mem.span(std.c.getenv("TMPDIR") orelse "/home/george/dev/.tmp-unused");
+    var dirbuf: [512]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&dirbuf, "{s}/boink-locks-test-{d}", .{ root, std.c.getpid() });
+    var l = init(std.testing.allocator);
+    defer l.deinit();
+    const a = l.tryTake(dir, 1, "n").held;
+    try std.testing.expect(l.tryTake(dir, 2, "n") == .busy);
+    try std.testing.expect(l.tryTake(dir, 1, "n") == .nested);
+    // Another table (another process, as far as the file goes) finds the file locked too.
+    var other = init(std.testing.allocator);
+    defer other.deinit();
+    try std.testing.expect(other.tryTake(dir, 9, "n") == .busy);
+    try std.testing.expect(l.release(a));
+    try std.testing.expect(!l.release(a));
+    // The dropped hold closed its file: any task takes it now.
+    const b = other.tryTake(dir, 9, "n").held;
+    try std.testing.expect(other.release(b));
+}
+
+test "a table with no directory holds names only" {
+    var l = init(std.testing.allocator);
+    defer l.deinit();
+    const a = l.tryTake(null, 7, "sim").held;
+    try std.testing.expect(l.tryTake(null, 8, "sim") == .busy);
+    try std.testing.expect(l.release(a));
+    try std.testing.expect(l.tryTake(null, 8, "sim") == .held);
+}

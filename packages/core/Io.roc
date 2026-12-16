@@ -226,6 +226,31 @@ Io(s) :: {
 		if (r.status == 2) Err(Canceled) else if (r.status == 200) Ok(r.num == 1) else Err(Failed(r.text))
 	}
 
+	## Run `body!` while no other task, tab or process of the app holds the lock `name` (Web Locks on
+	## the web, a file lock on native hosts): the lock makes a read-modify-write of a stored value
+	## safe across tabs and processes. It waits until the lock is free (a time bound is the caller's:
+	## cancel the task) and releases it when `body!` returns, with any result. The hold belongs to the
+	## task: a task canceled while it waits ends `Err(Canceled)`, and the host releases the hold of a
+	## task that ends or is canceled while it holds, so no lock outlives its task. Nesting the same
+	## name in one task would never end: it is `Err(Failed("exclusive: already held by this task"))`
+	## at once. A host without locks answers `Failed` (the web needs JSPI for every task call). The
+	## body's error type has `Failed(Str)` too, as the result has (a row cannot grow in a signature):
+	## `body!` ends `?` on its own calls or returns `Ok`, as every task does.
+	exclusive! : Io(s), Str, (Io(s) => Try(a, [Canceled, Failed(Str), ..e])) => Try(a, [Canceled, Failed(Str), ..e])
+	exclusive! = |io, name, body!| {
+		r = (io.call!)(78, 0, name, [])
+		if (r.status == 2) {
+			Err(Canceled)
+		} else if (r.status == 200) {
+			result = body!(io)
+			_ = (io.call!)(79, r.num, "", [])
+			value = result?
+			Ok(value)
+		} else {
+			Err(Failed(r.text))
+		}
+	}
+
 	# ------------------------------------------------------------ picked files
 
 	## Why an operation on a picked file failed: `Gone` the file was released (or

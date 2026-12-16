@@ -1066,6 +1066,8 @@ Step := [
 	## `expect fatal TEXT`, the calls of the page's `onFatal` so far, each `trap` (a wasm
 	## trap) or the error, joined by commas ("" for none). `expect jspi present|absent`: JSPI
 	## in the page (RD1a; a page URL with `nojspi` gets platforms/web/www/test-nojspi.js).
+	## `expect locks NAMES`: the Web Locks the origin holds (`io.exclusive!`, ST10), each name without
+	## the app's prefix, comma-joined; a name without a prefix reads `unprefixed NAME`.
 	web_host : List(Str) -> Bool
 	web_host = |words|
 		match words {
@@ -1073,7 +1075,7 @@ Step := [
 			["template", _, _, _] => Bool.True
 			["static", _] | ["expect", "static", _] => Bool.True
 			["expect", "running", n] | ["expect", "restarts", n] => U64.from_str(n).is_ok()
-			["expect", "fatal", _] | ["expect", "live", _] => Bool.True
+			["expect", "fatal", _] | ["expect", "live", _] | ["expect", "locks", _] => Bool.True
 			["expect", "jspi", w] => w == "present" or w == "absent"
 			["type", _, _] | ["clipboard", _] => Bool.True
 			["expect", "selection", _, a, z] => U64.from_str(a).is_ok() and U64.from_str(z).is_ok()

@@ -45,6 +45,13 @@ pub const Hooks = struct {
 
 const Store = @This();
 
+/// Exclusive sections (`io.exclusive!`, kinds 78 and 79; ST10): `hostlib/locks.zig`.
+pub const Locks = @import("locks.zig");
+
+test {
+    _ = Locks;
+}
+
 hooks: Hooks,
 areas: [2]Map = .{ .empty, .empty },
 files: std.ArrayList(File) = .empty,

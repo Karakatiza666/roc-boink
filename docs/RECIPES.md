@@ -196,10 +196,10 @@ dist/
 A hand-written page of your own (no `boink build`) mounts with `mount({ wasm, root, flags, check: false, addons })`. `check: true` only with a build without `release` (the check build). `restarts` (default 3) and `onFatal` (default `console.error`): see [Traps and restarts](#traps-and-restarts). `addons` names the add-ons that the page can load, by the name that the runtime asks for:
 
 ```js
-addons: { router: () => import('./router.js'), pointer: () => import('./pointer.js'), stream: () => import('./stream.js') }
+addons: { router: () => import('./router.js'), pointer: () => import('./pointer.js'), stream: () => import('./stream.js'), locks: () => import('./locks.js') }
 ```
 
-A page that gives no add-on that the app needs gets the error `boink: the page gave no add-on "router" (mount option addons)`. `roc-boink-router.js`, `roc-boink-pointer.js` and `roc-boink-stream.js` are the add-ons of a release, beside `roc-boink-runtime.js` ([DEVELOPING.md](DEVELOPING.md#release-bundles-and-using-them)).
+A page that gives no add-on that the app needs gets the error `boink: the page gave no add-on "router" (mount option addons)`. `roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js` and `roc-boink-locks.js` are the add-ons of a release, beside `roc-boink-runtime.js` ([DEVELOPING.md](DEVELOPING.md#release-bundles-and-using-them)).
 
 | Add-on | The app needs it when it uses |
 |---|---|
@@ -763,6 +763,47 @@ A change of the stored type:
 | Bytes that decode as nothing | `load!` gives `Err(Invalid(reason))`; `persist` reports `Invalid` and keeps the model's value. The bytes stay until the next store |
 
 A value has no version byte: a version is a new key name or an `or_older` chain. The prefix of the keys is per app (the mount option `storagePrefix`; `boink build` fixes it to `<base>:`), and one store per app on a desktop host, so two apps on one origin do not meet. Blitz and DVUI keep the values in one file; macOS keeps them in the app's defaults. A `Stored` with `Codec.msgpack` works on every host.
+
+### Exclusive sections: a counter and a rename across tabs and processes
+
+`io.exclusive!(name, body!)` runs `body!` while no other task, tab or process of the app holds the lock `name` (Web Locks on the web, a lock file under the data directory on a desktop host). It waits for the lock, runs `body!` with the same `Io`, and releases the lock when `body!` returns, with any result. A task canceled while it waits ends `Err(Canceled)`; a task that ends or is canceled while it holds gives the lock up. Taking the lock a task holds already is `Err(Failed("exclusive: already held by this task"))`: it would wait for itself. The body ends in `Try(a, [Canceled, Failed(Str), ..e])`: `?` on a call of the task, or `Ok`.
+
+A counter that two tabs add to (a read and a write that no other tab comes between):
+
+```roc
+add_one! : Io(Model), Stored(U64) => Try({}, [Canceled, Failed(Str)])
+add_one! = |io, count|
+	io.exclusive!(
+		"count",
+		|held| {
+			n = held.load!(count) ?? 0
+			_ = held.store!(count, n + 1)
+			Ok({})
+		},
+	)
+```
+
+A key that gets a new name moves its value under the lock, so a second tab that renames at the same time finds the old key gone and does nothing twice:
+
+```roc
+rename! : Io(Model), Stored(Settings), Stored(Settings) => Try({}, [Canceled, Failed(Str)])
+rename! = |io, old, new|
+	io.exclusive!(
+		"rename-settings",
+		|held| {
+			match held.load!(old) {
+				Ok(v) => {
+					_ = held.store!(new, v)
+					_ = held.forget!(old)
+					Ok({})
+				}
+				Err(_) => Ok({})
+			}
+		},
+	)
+```
+
+On the web the lock needs JSPI (every `io.*` call does), and a hand-written page passes the add-on `locks: () => import('./locks.js')` in the mount option `addons` (`boink build` does it). Without it `exclusive!` is `Err(Failed(...))`. A lock has no time bound: cancel the task for one.
 
 ## Forms
 

@@ -31,11 +31,13 @@ web/speed/jsbench_tpl.wasm	113029	115891
 web/size/parts_tpl.wasm	108349	-
 web/size/slots_nested_tpl.wasm	109069	-
 web/runtime.js.raw	82094	83226
-web/runtime.js.br	21222	21233
+web/runtime.js.br	21222	21264
 web/router.js.raw	7672	7796
 web/router.js.br	2466	2550
 web/stream.js.raw	4700	4800
 web/stream.js.br	1645	1664
+web/locks.js.raw	901	960
+web/locks.js.br	414	448
 web/pointer.js.raw	3436	3500
 web/pointer.js.br	1186	1210
 dvui/headless/libhost.a	3645828	-

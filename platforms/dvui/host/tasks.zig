@@ -1707,14 +1707,14 @@ pub fn call(kind: u32, num: u64, a: *Args) Answer {
 /// assets and the clocks, answered before).
 fn taskKind(kind: u32) bool {
     return switch (kind) {
-        1, 2, 3, 10, 12, 13, 14, 15, 17, 30...41, 45, 46, 50...56 => true,
+        1, 2, 3, 10, 12, 13, 14, 15, 17, 30...41, 45, 46, 50...56, 78, 79 => true,
         else => false,
     };
 }
 
 fn waitingKind(kind: u32) bool {
     return switch (kind) {
-        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55 => true,
+        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78 => true,
         else => false,
     };
 }
@@ -1796,6 +1796,11 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             return waitStatus(ok);
         },
         1 => return if (mode == .real) requestReal(i, num, a) else request(i, num, a),
+        78 => return lockTake(i, a),
+        79 => {
+            a.release();
+            return answer(if (locks.release(num & ~TAG_MASK)) 200 else 4, 0, "", "");
+        },
         10 => {
             a.release();
             if (mode == .real) return readLineReal(i);
@@ -2594,7 +2599,9 @@ fn pointerEffect(num: u64, text: []const u8) void {
 
 const TAG_WATCH: u64 = 1 << 62;
 const TAG_PROC: u64 = 1 << 61;
-const TAG_MASK: u64 = TAG_WATCH | TAG_PROC;
+/// An exclusive section's hold (`io.exclusive!`, `hostlib/locks.zig`).
+const TAG_LOCK: u64 = 1 << 59;
+const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_LOCK;
 
 var res_next: u64 = 1;
 var pool: ?*jobs_mod.Pool = null;
@@ -2692,7 +2699,9 @@ fn freeSimSpawn(s: *SimSpawn) void {
 
 /// A scope released a watch or a child (`releaseConn` for the tagged ids).
 fn releaseRes(t: *S.Task, id: u64) void {
-    if (id & TAG_WATCH != 0) {
+    if (id & TAG_LOCK != 0) {
+        if (locks.release(id & ~TAG_MASK)) note("t{d} lock l{d} released (scope end)", .{ t.label, id & ~TAG_MASK });
+    } else if (id & TAG_WATCH != 0) {
         note("t{d} watch w{d} released (scope end)", .{ t.label, id & ~TAG_MASK });
         if (mode == .real) {
             if (watcher) |w| w.remove(id);
@@ -3445,7 +3454,50 @@ fn storeFlush() void {
     }
 }
 
+var locks: Store.Locks = .init(gpa);
+
+/// Kind 78 (`io.exclusive!` takes a lock): try for it every `Locks.POLL_MS` on the task's
+/// scheduler, so a canceled task stops waiting at once and the loop never blocks in `flock`.
+/// 200 and the hold's number (the hold goes to the task's scope, which ends it); 6 when this
+/// task holds the name already or the lock file cannot be taken; 2 when canceled.
+fn lockTake(i: *Info, a: *Args) Answer {
+    const name = gpa.dupe(u8, a.text()) catch oom();
+    defer gpa.free(name);
+    a.release();
+    if (i.canceled) {
+        _ = sched.beginWait();
+        return waitStatus(false);
+    }
+    var buf: [4096]u8 = undefined;
+    var dirbuf: [4200]u8 = undefined;
+    const dir: ?[]const u8 = if (mode == .real) blk: {
+        const d = dataDir(&buf) catch |e| return answer(6, 0, @errorName(e), "");
+        break :blk std.fmt.bufPrint(&dirbuf, "{s}/boink-locks", .{d}) catch return answer(6, 0, "the data directory's name is too long", "");
+    } else null;
+    while (true) {
+        switch (locks.tryTake(dir, i.serial, name)) {
+            .held => |n| {
+                const id = TAG_LOCK | n;
+                sched.addConn(id);
+                note("t{d} lock l{d} {s}", .{ i.serial, n, name });
+                return answer(200, id, "", "");
+            },
+            .nested => return answer(6, 0, "exclusive: already held by this task", ""),
+            .failed => |why| return answer(6, 0, why, ""),
+            .busy => {
+                i.busy_turns = 0;
+                if (!sched.sleepFor(Store.Locks.POLL_MS * ms)) {
+                    note("t{d} lock {s}: canceled", .{ i.serial, name });
+                    return waitStatus(false);
+                }
+            },
+        }
+    }
+}
+
 fn storeDeinit() void {
+    locks.deinit();
+    locks = .init(gpa);
     storeWatchStop();
     for (store_file.external.items) |k| gpa.free(k);
     store_file.external.deinit(gpa);

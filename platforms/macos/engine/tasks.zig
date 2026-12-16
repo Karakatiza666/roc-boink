@@ -25,6 +25,8 @@
 //!   cancels its request (`boink_host_http_cancel`). Storage and picked files (kinds 70 to
 //!   77, 80 to 84; M11, M13) are the store's (hostlib/store.zig), at once; a save (82)
 //!   waits for the save panel the same way (`boink_host_save`, `boink_engine_save_done`).
+//!   Kinds 78 and 79 (`io.exclusive!`, ST10) take and end a lock file under `flock`
+//!   (hostlib/locks.zig): the task tries every 10 ms on its scheduler, and its end ends its holds.
 //!   Every other kind answers status 0 at once.
 //! - **Running**: the adapter calls `run` at the end of every entry. It runs turns while
 //!   a task is runnable now (at most `MAX_TURNS`), then asks for its next wake: a TIMER
@@ -60,6 +62,9 @@ const workers = @import("workers.zig");
 const nav = @import("nav.zig");
 const Store = @import("store");
 const store = &engine.store;
+/// The exclusive sections of `io.exclusive!` (kinds 78 and 79, ST10; hostlib/locks.zig).
+var locks: Store.Locks = .init(engine.heap);
+extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 
 pub const guard = sched_mod.guard;
 const A = engine.A;
@@ -203,6 +208,8 @@ pub fn deinit() void {
         gpa.destroy(i);
     }
     live.deinit(gpa);
+    locks.deinit();
+    locks = .init(engine.heap);
     for (keys.items) |k| gpa.free(k.key);
     keys.deinit(gpa);
     parked.deinit(gpa);
@@ -317,6 +324,7 @@ fn onEnd(t: *S.Task) void {
     const i = infoOf(t);
     t.info = null;
     workers.askerGone(t.id);
+    if (locks.releaseTask(i.serial) > 0) note("t{d} locks released (task end)", .{i.serial});
     if (t.state == .crashed and i.canceled and (t.why orelse .crash) == .crash) {
         // R9 as on the web (this host keeps no snapshot of a freed block): a canceled task
         // that reads through an `each` item that went traps there ("stale each index"); it
@@ -599,6 +607,8 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return answer(200, 0, "");
         },
         83 => return answer(if (store.release(num)) 200 else 4, 0, ""),
+        // `io.exclusive!` ends a hold (the task's end does too, `onEnd`).
+        79 => return answer(if (locks.release(num)) 200 else 4, 0, ""),
         11, 14 => {
             if (current()) |i| if (i.canceled) return answer(200, 0, "");
             engine.log(text);
@@ -647,6 +657,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return answer(200, 0, "");
         },
         1 => return http(i, num, text, body),
+        78 => return lockTake(i, text),
         82 => return save(i, num, text, body),
         40 => return workWait(i, num),
         else => {
@@ -654,6 +665,39 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
             return answer(0, 0, "not on the macOS host yet");
         },
+    }
+}
+
+// Kind 78 (`io.exclusive!` takes a lock, ST10): the file `<dir>/<name>.lock` under `flock`, tried
+// every `Locks.POLL_MS` on the task's scheduler, so a canceled task stops waiting at once and
+// the main thread never blocks. `<dir>` is `$BOINK_LOCK_DIR`, else
+// `$HOME/Library/Application Support/<$BOINK_APP_NAME or boink-app>/boink-locks`; a test run
+// (and a process with neither) holds names only. The hold belongs to the task: `onEnd` ends it.
+// 200 and the hold's number; 6 when this task holds the name already or the file fails; 2
+// when canceled.
+fn lockTake(i: *Info, name: []const u8) Answer {
+    if (i.canceled) {
+        _ = sched.beginWait();
+        return waitStatus(false);
+    }
+    var buf: [1024]u8 = undefined;
+    const dir: ?[]const u8 = if (TRACE) null else if (getenv("BOINK_LOCK_DIR")) |d| std.mem.span(d) else if (getenv("HOME")) |h| blk: {
+        const app = if (getenv("BOINK_APP_NAME")) |n| std.mem.span(n) else "boink-app";
+        break :blk std.fmt.bufPrint(&buf, "{s}/Library/Application Support/{s}/boink-locks", .{ std.mem.span(h), app }) catch null;
+    } else null;
+    while (true) {
+        switch (locks.tryTake(dir, i.serial, name)) {
+            .held => |n| {
+                note("t{d} lock l{d} {s}", .{ i.serial, n, name });
+                return answer(200, n, "");
+            },
+            .nested => return answer(6, 0, "exclusive: already held by this task"),
+            .failed => |why| return answer(6, 0, why),
+            .busy => if (!sched.sleepFor(Store.Locks.POLL_MS *| ns_per_ms)) {
+                note("t{d} lock {s}: canceled", .{ i.serial, name });
+                return waitStatus(false);
+            },
+        }
     }
 }
 
