@@ -13,9 +13,9 @@ create = |m, count| {
 	{ rows, selected: "", next_id: m.next_id + count, seed }
 }
 
-# Append and swap are handler statements that edit `rows` (docs/TEMPLATES_DESIGN.md 4.5):
-# boink reports the edit, so a host with read sets mounts the new rows or moves two,
-# with no keys call. Append needs the rows and the seed after them: `fresh` gives the
+# Append, swap and update are handler statements that edit `rows` (docs/TEMPLATES_DESIGN.md 4.5):
+# boink reports the edit, so a host with read sets mounts the new rows, moves two, or
+# refreshes the label of the changed rows (`map_with_index`), with no keys call. Append needs the rows and the seed after them: `fresh` gives the
 # rows, `skip` the seed after the same draws.
 fresh : U64, Random.Seed -> List(Row)
 fresh = |start_id, seed| build(1000, start_id, seed).0
@@ -31,12 +31,6 @@ skip = |count, seed0|
 			s3
 		},
 	)
-
-update_10th : Model -> Model
-update_10th = |m| { ..m, rows: m.rows.map_with_index(|r, i| if i % 10 == 0 { ..r, label: "${r.label} !!!" } else r) }
-
-clear : Model -> Model
-clear = |m| { ..m, rows: [], selected: "" }
 
 build : U64, U64, Random.Seed -> (List(Row), Random.Seed)
 build = |count, start_id, seed0|
@@ -90,10 +84,10 @@ nouns = ["table", "chair", "house", "bbq", "desk", "car", "pony", "cookie", "san
 							<button type="button" class="btn btn-primary btn-block" id="add" onclick|shape={|_| rows = rows.concat(fresh(next_id, seed)); seed = skip(1000, seed); next_id = next_id + 1000}>Append 1,000 rows</button>
 						</div>
 						<div class="col-sm-6 smallpad">
-							<button type="button" class="btn btn-primary btn-block" id="update" onclick={|_| model = update_10th(model)}>Update every 10th row</button>
+							<button type="button" class="btn btn-primary btn-block" id="update" onclick={|_| rows = rows.map_with_index(|r, i| if i % 10 == 0 { ..r, label: "${r.label} !!!" } else r)}>Update every 10th row</button>
 						</div>
 						<div class="col-sm-6 smallpad">
-							<button type="button" class="btn btn-primary btn-block" id="clear" onclick={|_| model = clear(model)}>Clear</button>
+							<button type="button" class="btn btn-primary btn-block" id="clear" onclick={|_| rows = []; selected = ""}>Clear</button>
 						</div>
 						<div class="col-sm-6 smallpad">
 							<button type="button" class="btn btn-primary btn-block" id="swaprows" onclick={|_| rows = rows.swap(1, 998)}>Swap Rows</button>

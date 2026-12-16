@@ -93,9 +93,10 @@ export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://
 # An add calls 12 holes, as on the L3 app (the test's default): the new-todo keydown is
 # statements that write `todos`, `draft` and `next_id`, not `model` (docs/BOINK_RUN_WRITES.md 16).
 # Before, `model = add_key(e, model)` wrote the root, and an add called 15.
-# "Update every 10th row" is no statement form of the template (docs/TEMPLATES_DESIGN.md 4.5):
-# the list refreshes in full.
-export JSBENCH_UPDATE_KEYS=1000 JSBENCH_UPDATE_CALLS=3002
+# "Update every 10th row" is a `map_with_index` statement (PF4, docs/TEMPLATES_DESIGN.md 4.5): the
+# engine refreshes the label hole of the 100 changed rows (100 calls) and no keys call runs.
+# (A write of the whole list calls 3 holes of each of the 1,000 rows and the keys hole: 3,002 calls, 1,000 keys.)
+export JSBENCH_UPDATE_KEYS=0 JSBENCH_UPDATE_CALLS=100
 # A select calls the selected key hole and the class hole of the old and the new row, not
 # their id and label holes (docs/TEMPLATES_DESIGN.md 5.11).
 export JSBENCH_SELECT_CALLS=3
