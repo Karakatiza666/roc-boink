@@ -1890,7 +1890,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
         // A trap in the task (stack overflow, crash): the host gives the stack back. Its
         // tree is canceled from the root down (R14), so its ancestors unwind.
         // The engine's own stack can end before the canary: the same error as its trap.
-        const e = err instanceof RangeError && /^Max/.test(err.message) ? 'RuntimeError: unreachable' : String(err);
+        const e = String(err).replace(/^RangeError: Max.*/, 'RuntimeError: unreachable');
         const msg = drainLog() || e;
         const canceled = x.task_ctl(t.id, 0) !== 1;
         x.task_abort(t.id);
