@@ -302,6 +302,7 @@ fn Fake(comptime host: u8) type {
         pub fn fire(h: u32, steps: []const Step) [NF]u32 {
             STEPS = steps;
             CALLS = @splat(0);
+            E.STAT_REINDEX = 0;
             E.runActs(0, h, .{}, false);
             return CALLS;
         }
@@ -332,6 +333,12 @@ fn Fake(comptime host: u8) type {
                 at += t.len;
             }
             return buf[0..at];
+        }
+
+        /// Every item of list `l` has its place as its index.
+        pub fn indexesRight(l: usize) bool {
+            for (E.blk(0).slots[l].kids.items, 0..) |kid, n| if (E.blk(kid).index != n) return false;
+            return true;
         }
 
         pub fn stop() !void {
@@ -458,5 +465,63 @@ test "edit reports on two lists in one handler: a report names no list, so both 
     try tt.expectEqualStrings("bacm/bacm", F.shown(&b, 0));
     try tt.expectEqualStrings("zyw/zyw", F.shown(&b, 1));
     try tt.expectEqualStrings("", F.law());
+    try F.stop();
+}
+
+test "the index pass runs from the lowest place a report changed (LC1): update and append visit no item, a remove visits the items from its place, the lowest of several reports counts" {
+    const F = Fake(3);
+    var b: [64]u8 = undefined;
+    F.set("abcdefgh", "wxyz");
+    try F.start();
+    try tt.expectEqual(@as(u32, 0), F.E.STAT_REINDEX);
+
+    // E1: an update of item 5: its hole only; no item visited.
+    var c = F.fire(H_ROWS, &.{.{ .op = .update, .a = 5 }});
+    try tt.expectEqual(@as(u32, 1), c[F_N]);
+    try tt.expectEqual(@as(u32, 0), F.E.STAT_REINDEX);
+    try tt.expectEqualStrings("abcdefgh/abcdefgh", F.shown(&b, 0));
+    try tt.expect(F.indexesRight(0));
+
+    // E2: an append: the new item has index 8; no item visited.
+    c = F.fire(H_ROWS, &.{.{ .op = .append }});
+    try tt.expectEqual(@as(u32, 0), F.E.STAT_REINDEX);
+    try tt.expectEqualStrings("abcdefghm/abcdefghm", F.shown(&b, 0));
+    try tt.expect(F.indexesRight(0));
+    try tt.expectEqual(@as(u32, 8), F.E.blk(F.E.blk(0).slots[0].kids.items[8]).index);
+    try tt.expectEqualStrings("", F.law());
+
+    // E3: a remove of item 3 of 9: the 5 items at places 3..7 left; a hole of the item now at 4 reads its row.
+    c = F.fire(H_ROWS, &.{.{ .op = .remove, .a = 3 }});
+    try tt.expectEqual(@as(u32, 5), F.E.STAT_REINDEX);
+    try tt.expectEqualStrings("abcefghm/abcefghm", F.shown(&b, 0));
+    try tt.expect(F.indexesRight(0));
+    c = F.fire(H_ROWS, &.{.{ .op = .update, .a = 4 }});
+    try tt.expectEqual(@as(u32, 1), c[F_N]);
+    try tt.expectEqualStrings("", F.law());
+
+    // E4: a swap of 6 and 7, then a remove of 1: the lowest is 1; 7 items are left, 6 visited.
+    _ = F.fire(H_ROWS, &.{ .{ .op = .swap, .a = 6, .b = 7 }, .{ .op = .remove, .a = 1 } });
+    try tt.expectEqual(@as(u32, 6), F.E.STAT_REINDEX);
+    try tt.expectEqualStrings("acefgmh/acefgmh", F.shown(&b, 0));
+    try tt.expect(F.indexesRight(0));
+    try tt.expectEqualStrings("", F.law());
+
+    // E5: a move of 2 to 4, then of 4 to 2: the lowest is 2; 7 items, 5 visited.
+    _ = F.fire(H_ROWS, &.{ .{ .op = .move, .a = 2, .b = 4 }, .{ .op = .move, .a = 4, .b = 2 } });
+    try tt.expectEqual(@as(u32, 5), F.E.STAT_REINDEX);
+    try tt.expectEqualStrings("acefgmh/acefgmh", F.shown(&b, 0));
+    try tt.expect(F.indexesRight(0));
+    try tt.expectEqualStrings("", F.law());
+
+    // E6: a prepend visits all 8 items, an insert at 4 the 5 items from there.
+    _ = F.fire(H_ROWS, &.{.{ .op = .prepend }});
+    try tt.expectEqual(@as(u32, 8), F.E.STAT_REINDEX);
+    try tt.expect(F.indexesRight(0));
+    try tt.expectEqualStrings("", F.law());
+    _ = F.fire(H_ROWS, &.{.{ .op = .insert, .a = 4 }});
+    try tt.expectEqual(@as(u32, 5), F.E.STAT_REINDEX);
+    try tt.expect(F.indexesRight(0));
+    try tt.expectEqualStrings("", F.law());
+
     try F.stop();
 }

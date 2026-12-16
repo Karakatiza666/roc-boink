@@ -342,6 +342,7 @@ fn Fake(comptime host: u8, comptime with_sets: bool) type {
         /// Fire handler `n` of the root (a host's event).
         pub fn root(n: u32) Got {
             CALLS = @splat(0);
+            E.STAT_REINDEX = 0;
             E.runActs(0, n, .{}, false);
             return got();
         }
@@ -349,6 +350,7 @@ fn Fake(comptime host: u8, comptime with_sets: bool) type {
         /// Click the drop-self handler of item `k` of the rows.
         pub fn drop(k: usize) Got {
             CALLS = @splat(0);
+            E.STAT_REINDEX = 0;
             E.runActs(E.blk(0).slots[0].kids.items[k], 0, .{}, false);
             return got();
         }
@@ -429,12 +431,16 @@ test "index mark (sets): a drop self, edit reports, a report that does not fit, 
     var g = F.drop(0);
     try expectGot(g, 4, 3, 3, 0);
     try tt.expectEqual(@as(u32, 1), g.keys);
+    // No edit report ran: the index pass of `applyEdits` visited nothing (LC1).
+    try tt.expectEqual(@as(u32, 0), F.E.STAT_REINDEX);
     try tt.expectEqualStrings("0 1 2", F.ixs(&b));
     try tt.expectEqualStrings("b c d", F.rows(&b));
     try tt.expectEqualStrings("", F.law());
 
     // c. Edit reports. A swap of 0 and 2: no keys call; the two items that moved.
     g = F.root(H_SWAP);
+    // The index pass starts at place 0 (LC1) and marks only the two items that changed.
+    try tt.expectEqual(@as(u32, 3), F.E.STAT_REINDEX);
     try expectGot(g, 2, 2, 2, 0);
     try tt.expectEqual(@as(u32, 0), g.f[F_KEYS]);
     try tt.expectEqualStrings("0 1 2", F.ixs(&b));
@@ -448,6 +454,8 @@ test "index mark (sets): a drop self, edit reports, a report that does not fit, 
     try tt.expectEqualStrings("", F.law());
     // A remove of item 1: the 2 items after it.
     g = F.root(H_REMOVE);
+    // From place 1 (LC1): the 2 items left after it.
+    try tt.expectEqual(@as(u32, 2), F.E.STAT_REINDEX);
     try expectGot(g, 2, 2, 2, 0);
     try tt.expectEqualStrings("0 1 2", F.ixs(&b));
     try tt.expectEqualStrings("e c b", F.rows(&b));
@@ -486,6 +494,29 @@ test "index mark (sets): a drop self, edit reports, a report that does not fit, 
     try tt.expectEqualStrings("h f b c e g", F.rows(&b));
     try tt.expectEqualStrings("", F.law());
 
+    try F.stop();
+}
+
+test "drop self finds its writer by index; a stale index falls back to the scan (LC1)" {
+    const F = Fake(4, true);
+    var b: [64]u8 = undefined;
+    F.setRows("abcdefgh");
+    try F.start(&rootOps("# /rows#"));
+    // The index is right: item 5 leaves, the later items move up.
+    const g = F.drop(5);
+    try tt.expectEqual(@as(u32, 1), g.keys);
+    try tt.expectEqualStrings("a b c d e g h", F.rows(&b));
+    try tt.expectEqualStrings("0 1 2 3 4 5 6", F.ixs(&b));
+    try tt.expectEqualStrings("", F.law());
+    // A stale index (forced; the host's act reads it too, so only the engine's side is
+    // checked): the writer is still found by the scan, and its block, not the one at the
+    // stale place, leaves the kids.
+    const kids = F.E.blk(0).slots[0].kids.items;
+    const writer = kids[2];
+    F.E.blk(writer).index = 4;
+    _ = F.drop(2);
+    for (F.E.blk(0).slots[0].kids.items) |id| try tt.expect(id != writer);
+    try tt.expectEqual(@as(usize, 6), F.E.blk(0).slots[0].kids.items.len);
     try F.stop();
 }
 

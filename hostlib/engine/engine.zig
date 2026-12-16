@@ -1014,6 +1014,8 @@ pub fn Engine(comptime H: type) type {
         /// The calls and keys of a drop self, which runs before the refresh resets the stats.
         var PRE_CALLS: u32 = 0;
         var PRE_KEYS: u32 = 0;
+        /// Blocks the index pass of `applyEdits` visited (LC1). Check hosts only: release adds 0 B.
+        pub var STAT_REINDEX: u32 = 0;
 
         /// `at`: what the call counts as (`site`; RT1a): the hole's kind and read set.
         fn callText(f: Callable, at: Site) RocStr {
@@ -2392,6 +2394,10 @@ pub fn Engine(comptime H: type) type {
             // FLIP: the places before the first report that inserts, removes or moves.
             if (FLIP and moves and tmpl(sl.child).anim & compile.ANIM_FLIP != 0) flipFirst(i, sl);
             p = 0;
+            // LC1: the lowest place a report changed, in the list as it was then. An item
+            // before it is before every place any report touched, so its index is still its
+            // place. `update` and `append` change no place (`mountRange` sets the new indexes).
+            var lo: usize = std.math.maxInt(usize);
             while (p < EDIT_NUMS.items.len) {
                 const head = EDIT_NUMS.items[p];
                 const nums = EDIT_NUMS.items[p + 1 ..][0..@intCast(head >> 3)];
@@ -2406,6 +2412,14 @@ pub fn Engine(comptime H: type) type {
                 }
                 const two = op == .swap or op == .move or op == .insert;
                 if (two and nums.len != 2) return false;
+                switch (op) {
+                    .remove, .swap, .move => for (nums) |x| {
+                        lo = @min(lo, @as(usize, @intCast(x)));
+                    },
+                    .insert => lo = @min(lo, @as(usize, @intCast(nums[0]))),
+                    .prepend, .clear => lo = 0,
+                    .append, .update => {},
+                }
                 switch (op) {
                     .append, .prepend, .insert => {
                         const at = if (two) nums[0] else if (op == .append) len else 0;
@@ -2452,9 +2466,13 @@ pub fn Engine(comptime H: type) type {
             }
             // The indexes of the items are their places again. Only when all reports fit: else
             // the full reconcile compares the indexes from before this refresh with the places.
-            for (blk(i).slots[si].kids.items, 0..) |id, n| if (blk(id).index != n) {
-                if (sl.ix != 0) blk(id).moved = EPOCH;
-                blk(id).index = @intCast(n);
+            const all = blk(i).slots[si].kids.items;
+            if (lo < all.len) for (all[lo..], lo..) |id, n| {
+                if (DEBUG) STAT_REINDEX += 1;
+                if (blk(id).index != n) {
+                    if (sl.ix != 0) blk(id).moved = EPOCH;
+                    blk(id).index = @intCast(n);
+                }
             };
             return true;
         }
@@ -2541,15 +2559,23 @@ pub fn Engine(comptime H: type) type {
                 if (blk(it).parent == NONE) return;
             }
             const l = blk(it).parent;
-            // The slot and the place of the writer in it. A plain loop: `indexOfScalar` is
-            // vector code, about 1.5 KB of wasm for this one use.
+            // The slot and the place of the writer in it: by the item's index (LC1), checked
+            // against the kids; else a plain loop (`indexOfScalar` is vector code, about 1.5 KB
+            // of wasm for this one use).
             var si: usize = 0;
             var pos: usize = 0;
+            const ix: usize = blk(it).index;
             find: for (blk(l).slots, 0..) |*st, k| {
+                if (ix < st.kids.items.len and st.kids.items[ix] == it) {
+                    si = k;
+                    pos = ix;
+                    break :find;
+                }
+            } else find2: for (blk(l).slots, 0..) |*st, k| {
                 for (st.kids.items, 0..) |id, n| if (id == it) {
                     si = k;
                     pos = n;
-                    break :find;
+                    break :find2;
                 };
             } else return;
             const sl = &tmpl(blk(l).tmpl).slots[si];
