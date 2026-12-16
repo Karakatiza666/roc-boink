@@ -63,6 +63,31 @@ The crash is the same with the repo's roc cache keying (`scripts/roc-env.sh`) an
 | Bisect | One step was tried: `persist = persist_node(..., 0)` without the derive. It failed with an unrelated type mismatch on `main` (App(Model) against App(_c)), so the result says nothing. Not repeated. |
 | Compiler source | Not read. The crash is in the Roc compiler (no roc-boink code can be shown to be at fault yet). |
 
+## Minimal repro (2026-12-16)
+
+No roc-boink code needed. `roc main.roc`, `roc check`, `roc test` and `roc build --specialize=no` (or `--opt=dev`, `--opt=interpreter`) of this headerless file segfault in `boxy_lowering` on nightly-2026-11-30-67e986d; nightly-2026-12-16-0107675 passes every command, so no upstream issue was filed (closest open one: roc-lang/roc#13714).
+
+```roc
+Wrap(a) := { f : Str -> a }
+
+make : Wrap(a), b -> (Str -> Str)
+make = |w, x|
+	|_s| {
+		_ = w
+		_ = x
+		"ok"
+	}
+
+g = make(Wrap.{ f: |_| "y" }, "x")
+
+main! = |_args| {
+	echo!(g("a"))
+	Ok({})
+}
+```
+
+The shape: a top-level constant holds a closure that captures a value of a generic nominal type with a function field (in `persist_derive`, the `Lens(s, a)`) and a value of another type variable. Any one of these avoids it: a structural record or a plain function instead of the nominal type, a monomorphic second capture, no annotation on `make`, or `g` local to `main!`. A `persist_derive` whose child is a constant still crashes, so `persist_node` is not involved.
+
 ## Who hits it
 
 Every script and `boink` command passes `--specialize=yes` (`scripts/roc-env.sh` `ROC_LOWER`, `build.zig` `roc_lower`, `zig/boink/src/main.zig` `rocArgv`), so the repo's own gates pass. A user who types plain `roc check`, `roc test`, `roc build --opt=size` or `roc run` on an app that calls `View.persist` hits it. The language server path was not checked.
